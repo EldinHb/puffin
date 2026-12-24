@@ -8,13 +8,14 @@ Needs Node 22.13 or later on macOS. `npm install`, then:
 | `npm run check` | Types and lint |
 | `npm test` | Logic, the store, and a real engine behind a real socket |
 | `npm run test:app` | Builds, then drives the real app. Windows stay hidden; `page.screenshot()` still works |
+| `npm run test:real` | The same with the real `claude` and your own sign-in, about 13 tiny turns on Haiku. Start it by hand |
 | `npm run build` | Builds into `out/` |
 
 ## Data and the engine
 
-`PUFFIN_HOME` is the folder for everything a run stores: database, socket, `engine.log`, `engine.pid`, window storage. Setting it also turns the fake agent on. `npm run dev` uses `.puffin-dev`; each app test makes its own folder. Without it, the app uses `~/Library/Application Support/puffin-ide`. Keep the path under about 90 characters, because macOS limits the socket's path. `PUFFIN_HIDDEN=1` keeps windows off the screen.
+`PUFFIN_HOME` is the folder for everything a run stores: database, socket, `engine.log`, `engine.pid`, window storage. Setting it also chooses the fake agent; add `PUFFIN_AGENT=claude` for the real one. `npm run dev` uses `.puffin-dev`; each app test makes its own folder. Without it, the app uses `~/Library/Application Support/puffin-ide`. Keep the path under about 90 characters, because macOS limits the socket's path. `PUFFIN_HIDDEN=1` keeps windows off the screen.
 
-The engine is a process of its own and **keeps running after the app quits**. Stop it with `kill $(cat .puffin-dev/engine.pid)`; then you may delete `.puffin-dev` to start empty. After a change in `src/engine` or `src/protocol`, restart `npm run dev`: the old engine finishes its turns and a new one takes over.
+The engine is a process of its own. After the app quits it finishes its turns, and stops by itself ten seconds after nothing runs any more. A turn that waits for your answer keeps it alive. To stop it at once: `kill $(cat .puffin-dev/engine.pid)`. Delete `.puffin-dev` after that to start empty. After a change in `src/engine` or `src/protocol`, restart `npm run dev`: the old engine finishes its turns and a new one takes over.
 
 ## Where things live
 
@@ -37,6 +38,7 @@ await loadChat(chatId);                                       // when a chat is 
 const { chatId } = await request('startChat', { projectId, agentId, modelId, effortId, text });
 ```
 
+- **Agents** arrive about a second after the engine starts, so `agents` is empty at first. `agent.problem` says what to do when one cannot be used. A model with efforts and no `defaultEffortId` also has the choice “none”: send `effortId: null`, and the agent uses its own.
 - **State** (`ClientState`): `connection`, `problem`, `projects`, `agents`, and `chats` with their `turns` and `items` in order. What did not change keeps its identity, so `memo` works. A selector must return something from the state or a plain value, never a new object.
 - **Before `loadChat`**, a chat has only its last turn and open questions. That is enough for the sidebar. `loaded` tells the difference.
 - **Requests** are listed in `src/protocol/messages.ts`. They throw a `ProblemError`; show `problem.message` and `problem.fix`. `toProblem(error)` handles any error. The changes a request makes are in the state before it returns.
@@ -50,6 +52,36 @@ const { chatId } = await request('startChat', { projectId, agentId, modelId, eff
 - **After a turn** that is `stopped` or `failed`, offer Continue (`continueChat`). `turn.problem` says why it failed.
 - **Folder dialog:** `window.puffin.chooseFolder()`, then `request('addProject', { folder })`.
 - **The connection** restores itself. Requests made without one fail with code `offline`.
+
+## Claude Code
+
+`src/engine/agents/claude.ts` runs the `claude` you installed, through the Agent SDK. Nothing else imports the SDK, and `overrides` in `package.json` keeps npm from downloading the SDK's own copy of `claude`. Each turn is one process that resumes the session. Tested with Claude Code 2.1.358 and SDK 0.3.358; it needs 2.1.327 or later.
+
+**Sign-in** happens in `claude` itself. Puffin only asks it whether somebody is signed in, and passes the environment of your shell on, as a terminal does. While something is wrong it looks again every five seconds.
+
+**Your Claude settings are used**, as in a terminal: your `CLAUDE.md`, allow rules, hooks, skills, plugins and any sign-in set up there. Leaving them out would limit the ways to sign in and give a different agent than you know. Four things differ:
+
+- The permission mode is always the normal one, also when your settings skip permissions.
+- MCP servers are off, including those of plugins and of your account.
+- Tools that schedule work, publish, or message other sessions are off. So is background work, because a turn is one process.
+- When a project has its own `.claude/settings.json`, Puffin asks once whether to trust it, and again when it changes. `claude` skips that question when a program runs it, and those settings can run commands. Without trust the project's `CLAUDE.md` is not read either. Skills and helper agents in a project's `.claude` folder are not part of that question.
+
+**What always asks**, whatever the allow rules say: commands that push, merge, post or publish (`src/engine/guard.ts`), leaving the sandbox, a new network address, writing outside the project, and writing in `.git`. GitHub tokens and the SSH agent are taken out of the agent's environment.
+
+An allowed push first runs inside the sandbox. When it fails there, the agent asks again to run it outside, so a push can take two answers.
+
+**What still gets through:**
+
+- The guard reads the command, not a script it starts. `./deploy.sh`, `npm run release`, `make publish` or a git hook can push. The sandbox then asks for the network address, but shows only the address, not that it is a push.
+- An address you allowed is open to every program for the rest of that turn.
+- A command you allow outside the sandbox can do anything you can.
+- Reading is hardly limited. By default the sandbox keeps commands away from SSH and Azure credentials, but not from most other files. We did not test whether `gh` and git can still use a sign-in from the keychain.
+- Fetching a web page can carry data in its address.
+- Hooks in your own settings and plugins run outside the sandbox and are not asked.
+
+It also asks too much at times, for example about a commit message that contains “git push”.
+
+**Checkpoints** are commits under `refs/puffin/checkpoints/`. They hold all files that git does not ignore. `git log --all` shows them and `git push --mirror` would send them. They go when a removed chat is deleted. The result of a turn is what changed between its start and its end, so what you or another chat change in the same folder meanwhile counts too. After a crash there is no result for that turn.
 
 ## The fake agent
 
