@@ -1,0 +1,67 @@
+import { contextBridge, ipcRenderer } from 'electron';
+import { PROTOCOL_VERSION, type Bridge, type BridgeEvent, type ClientMessage, type Problem, type Reply } from '../protocol/index.ts';
+import type { LinkEvent } from './engine-link.ts';
+
+declare const __BUILD__: string;
+
+const OFFLINE: Problem = {
+  code: 'offline',
+  message: 'There is no connection to the engine.',
+  fix: 'Puffin reconnects by itself. Check whether this went through, then try again.',
+};
+
+const waiting = new Map<number, (reply: Reply<never>) => void>();
+let lastRequest = 0;
+let online = false;
+/** The number of the last change this page has seen. */
+let seq: number | null = null;
+let listener: (event: BridgeEvent) => void = () => {};
+
+const send = (message: ClientMessage) => ipcRenderer.send('engine:send', message);
+
+function goOffline() {
+  online = false;
+  for (const answer of waiting.values()) answer({ ok: false, problem: OFFLINE });
+  waiting.clear();
+}
+
+ipcRenderer.on('engine:event', (_, event: LinkEvent) => {
+  switch (event.type) {
+    case 'open':
+      return send({ type: 'hello', protocol: PROTOCOL_VERSION, build: __BUILD__, since: seq });
+    case 'reply':
+      waiting.get(event.id)?.(event.reply as Reply<never>);
+      waiting.delete(event.id);
+      return;
+    case 'welcome':
+      online = true;
+      if (event.snapshot) seq = event.seq;
+      break;
+    case 'change':
+      seq = event.seq;
+      break;
+    case 'refused':
+    case 'offline':
+      goOffline();
+      break;
+  }
+  listener(event);
+});
+
+const bridge: Bridge = {
+  listen(onEvent) {
+    listener = onEvent;
+    ipcRenderer.send('engine:connect');
+  },
+  request(method, params) {
+    if (!online) return Promise.resolve({ ok: false, problem: OFFLINE });
+    return new Promise((resolve) => {
+      const id = ++lastRequest;
+      waiting.set(id, resolve);
+      send({ type: 'request', id, method, params });
+    });
+  },
+  chooseFolder: () => ipcRenderer.invoke('choose-folder') as Promise<string | null>,
+};
+
+contextBridge.exposeInMainWorld('puffin', bridge);
