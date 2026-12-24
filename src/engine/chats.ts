@@ -116,17 +116,21 @@ export class Chats {
     if (this.isFinding) return;
     this.isFinding = true;
     try {
-      await Promise.all(this.adapters.map(async (adapter) => {
+      const asked = this.adapters.map(async (adapter) => {
         const before = [...this.agents.values()].find((one) => one.adapter === adapter);
-        if (before && !only(before.agent)) return;
+        if (before && !only(before.agent)) return null;
         const processes: ProcessTree[] = [];
         const agent = await adapter.describe((pid) => processes.push(new ProcessTree(this.store, pid)));
         await Promise.all(processes.map((one) => one.end()));
+        return isDeepStrictEqual(before?.agent, agent) ? null : { adapter, agent };
+      });
+      // Always in the same order, whoever answers first: the window starts with the first that works.
+      for (const one of await Promise.all(asked)) {
         if (!this.store.isOpen) return;
-        if (isDeepStrictEqual(before?.agent, agent)) return;
-        this.agents.set(agent.id, { adapter, agent });
-        this.store.announce({ type: 'agent', agent: this.shown(agent) });
-      }));
+        if (!one) continue;
+        this.agents.set(one.agent.id, one);
+        this.store.announce({ type: 'agent', agent: this.shown(one.agent) });
+      }
     } finally {
       this.isFinding = false;
     }
