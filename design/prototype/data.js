@@ -107,7 +107,7 @@ Keep recipes and print them on one page.
   },
 };
 
-/* What each job changes. The "after" text is only written to main when the user lands it. */
+/* What each job changes. The "after" text is only written to main when the user accepts it. */
 const CHANGES = {
   frost: {
     branch: 'fix/frost-day',
@@ -258,7 +258,7 @@ const AGENTS = {
 };
 const APPS = ['Claude Code', 'Codex', 'Antigravity'];
 const LIMITS = ['$2', '$5', '$10', '$25'];
-const STAGES = ['Plan', 'Build', 'Check', 'Land'];
+const STAGES = ['Plan', 'Build', 'Check', 'Finish'];
 
 const EXAMPLE_SMALL = 'The frost warning shows up a day late for some gardens. Can you fix it?';
 const EXAMPLE_BIG = 'I want to share my garden with a neighbour. Some people should only be able to look.';
@@ -274,7 +274,7 @@ function smallScript(c) {
     { t: 1300, run() { m.steps.push(work('description', 'Read 3 files', 'src/frost/warning.ts\nsrc/frost/FrostBanner.tsx\nsrc/frost/warning.test.ts')); m.busy = task.note = 'Writing a test that fails'; } },
     { t: 1300, run() { m.steps.push(work('edit', 'Added a failing test', 'uses the day of the garden, not of the server')); m.steps.push(work('terminal', 'Ran the tests: 1 failed', '$ npm test\n✗ uses the day of the garden, not of the server\n  expected null not to be null\n42 passed, 1 failed')); m.busy = task.note = 'Changing how the day is worked out'; } },
     { t: 1400, run() { m.steps.push(work('edit', 'Changed src/frost/warning.ts', 'The day now comes from the time zone of the garden.')); m.busy = task.note = 'Running the tests'; task.stage = 2; } },
-    { t: 1200, run() { m.steps.push(work('terminal', 'Ran the tests: all passed', '$ npm test\n43 passed in 1.8 s')); m.busy = null; m.took = '48 s'; m.text = 'Fixed. The warning used the date of the server, so a garden east of it was still on “yesterday” in the evening. It now uses the time zone of the garden. I added a test for that case.'; task.stage = 3; task.note = 'Ready to land'; c.spent = '$0.42'; add(c, { type: 'result', job: 'frost', state: 'open' }); } },
+    { t: 1200, run() { m.steps.push(work('terminal', 'Ran the tests: all passed', '$ npm test\n43 passed in 1.8 s')); m.busy = null; m.took = '48 s'; m.text = 'Fixed. The warning used the date of the server, so a garden east of it was still on “yesterday” in the evening. It now uses the time zone of the garden. I added a test for that case.'; task.stage = 3; task.note = 'Ready to accept'; c.spent = '$0.42'; add(c, { type: 'result', job: 'frost', state: 'open' }); } },
   ];
 }
 
@@ -311,7 +311,7 @@ function teamScript(c) {
     { t: 1900, run() { say('reviewer', 'backend', 'A removed link still works if somebody already has the page open. Please check it again when the link is used.'); set(2, 1, 'Fixing a review comment'); } },
     { t: 1800, run() { say('backend', 'reviewer', 'Right. Fixed, with a test: “an invite link stops working when it is removed”.'); set(2, 3, 'Done'); set(4, 2, 'Being reviewed'); T(5).note = 'Running all tests'; T(5).stage = 2; c.spent = '$4.35'; } },
     { t: 1700, run() { say('reviewer', 'lead', '48 tests pass. Two gaps to tell the user: links are not sent by email, and I could not test it on a phone.'); set(4, 3, 'Done'); set(5, 3, 'Done'); } },
-    { t: 900, run() { c.tasks.forEach(t => t.note = 'Ready to land'); c.spent = '$4.61'; review = add(c, { type: 'agent', took: '14 min', steps: [work('groups', 'Four agents worked on five tasks', 'Backend: members, invite links\nInterface: share window, no editing for guests\nReviewer: review and tests'), work('science', 'Ran the tests: all passed', '$ npm test\n48 passed in 3.1 s')], text: 'Sharing works. You make a link, choose what the guest may do, and the link stops working after a week or when you remove it. Reviewer found one mistake and Backend fixed it.' }); add(c, { type: 'result', job: 'share', state: 'open', reviewer: true, gaps: ['Links are not sent by email. You copy and send them yourself.', 'Not tested on a phone.'] }); } },
+    { t: 900, run() { c.tasks.forEach(t => t.note = 'Ready to accept'); c.spent = '$4.61'; review = add(c, { type: 'agent', took: '14 min', steps: [work('groups', 'Four agents worked on five tasks', 'Backend: members, invite links\nInterface: share window, no editing for guests\nReviewer: review and tests'), work('science', 'Ran the tests: all passed', '$ npm test\n48 passed in 3.1 s')], text: 'Sharing works. You make a link, choose what the guest may do, and the link stops working after a week or when you remove it. Reviewer found one mistake and Backend fixed it.' }); add(c, { type: 'result', job: 'share', state: 'open', reviewer: true, gaps: ['Links are not sent by email. You copy and send them yourself.', 'Not tested on a phone.'] }); } },
   ];
 }
 
@@ -335,7 +335,7 @@ const PLUGINS = () => [
   { id: 'board', name: 'Board', icon: 'view_kanban', builtin: true, on: true, level: 'trusted', about: 'See the tasks from your chats in columns.', can: ['Read the tasks in your chats'], versions: ['1.0'] },
   { id: 'schedules', name: 'Schedules', icon: 'schedule', builtin: true, on: true, level: 'trusted', about: 'Start a chat at a set time.', can: ['Start chats'], versions: ['1.0'] },
   { id: 'browser', name: 'Browser', icon: 'language', builtin: true, on: true, level: 'trusted', about: 'Look at your app and point at what should change.', can: ['Open web pages', 'Send what you point at to a chat'], versions: ['1.0'] },
-  { id: 'ledger', name: 'Ledger theme', icon: 'palette', on: true, level: 'data', about: 'Square corners, slab headings and tighter rows. Pick it in Settings, under Appearance.', can: ['Change colour, shape, type, motion, spacing and icons'], versions: ['1.2', '1.1'] },
+  { id: 'ledger', name: 'Ledger theme', icon: 'palette', on: true, level: 'data', about: 'Square corners, slab headings and tighter rows. Pick it in Settings, under Appearance.', can: ['Change colour, shape, type, motion, spacing and icons'], versions: ['1.2', '1.1'], commands: [{ id: 'ledger', name: 'Use the Ledger theme', icon: 'palette', theme: 'ledger' }] },
 ];
 
 const KEYS = [
@@ -347,8 +347,14 @@ const KEYS = [
   ['Make panes equal', '='],
   ['Next or previous tab', '] or ['],
   ['Close the tab', 'X'],
+  ['Split to the right, or down', '| or -'],
+  ['New chat', 'C'],
+  ['Terminal', 'T'],
+  ['Show or hide the sidebar', 'S'],
+  ['Send Control B to a terminal', 'Control B'],
   ['Leave pane keys', 'Escape'],
   ['Everywhere', ''],
+  ['Find anything', 'Command K'],
   ['Next part of the window', 'F6'],
   ['Send a message', 'Enter'],
   ['New line in a message', 'Shift + Enter'],

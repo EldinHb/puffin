@@ -9,6 +9,7 @@ const ic = (name, fill) => `<svg class="ic" viewBox="0 -960 960 960" aria-hidden
 
 /* Patch `el` to match `html` without replacing nodes, so focus, scroll and running motion survive. */
 function morph(el, html) {
+  const first = !el.firstChild;
   const t = document.createElement('template'); t.innerHTML = html;
   kids(el, t.content);
   function kids(a, b) {
@@ -18,7 +19,7 @@ function morph(el, html) {
       let o = a.childNodes[i];
       const key = n.dataset?.key;
       if (key && keyed.has(key)) { const k = keyed.get(key); if (k !== o) a.insertBefore(k, o || null); o = k; }
-      else if (!o || o.nodeName !== n.nodeName || o.dataset?.key || key) { a.insertBefore(n, o || null); if (n.nodeType === 1) [n, ...n.querySelectorAll('[data-v]')].forEach(setVal); return; }
+      else if (!o || o.nodeName !== n.nodeName || o.dataset?.key || key) { a.insertBefore(n, o || null); if (n.nodeType === 1) { [n, ...n.querySelectorAll('[data-v]')].forEach(setVal); arrive(n, first); } return; }
       same(o, n);
     });
     while (a.childNodes.length > want.length) a.lastChild.remove();
@@ -32,6 +33,25 @@ function morph(el, html) {
     if (o.nodeName === 'TEXTAREA' || o.nodeName === 'INPUT') { if (o.dataset.v != null && o.value !== o.dataset.v) o.value = o.dataset.v; if (o.type === 'checkbox') o.checked = n.hasAttribute('checked'); return; }
     kids(o, n);
   }
+}
+
+/* Entrances run once, from here, and only for something really new. They are not CSS animations on purpose:
+   a CSS animation starts again each time its element is shown, moved, or has its `animation` switched off and on. */
+const seen = new Set();
+const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const token = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const ENTER = { grow: [{ opacity: 0, transform: 'scale(.94)' }, '--move', '--spring'], rise: [{ opacity: 0, transform: 'translateY(10px)' }, '--move', '--glide'], open: [{ opacity: 0, transform: 'translateY(10px)' }, '--fast', '--glide'], quick: [{ opacity: 0, transform: 'scale(.96) translateY(-8px)' }, '--fast', '--spring'] };
+function enter(el, kind) {
+  if (still()) return;
+  const [from, time, ease] = ENTER[kind];
+  el.animate([from, {}], { duration: parseFloat(token(time)) * 1000, easing: token(ease) });
+}
+function arrive(n, first) {
+  const key = n.dataset.key, known = key && seen.has(key);
+  [n, ...n.querySelectorAll('[data-key]')].forEach(x => x.dataset.key && seen.add(x.dataset.key));
+  if (first || known) return;
+  const kind = n.matches('.card, .tcard, .pin') ? 'grow' : n.matches('.msg, .say, .hint') ? 'rise' : n.matches('.fold-body') ? 'open' : null;
+  if (kind) enter(n, kind);
 }
 
 /* ---- Menu ---- */
@@ -74,8 +94,8 @@ function approve({ title, lead, rows = [], note, yes, no = 'Not now', run }) {
     ${note ? `<p class="ap-note">${esc(note)}</p>` : ''}
     <div class="ap-row"><button value="no" autofocus>${esc(no)}</button><button value="yes" class="ap-yes">${esc(yes)}</button></div>`;
   document.body.append(d);
-  d.addEventListener('click', e => { const b = e.target.closest('button'); if (b) d.close(b.value); });
-  d.addEventListener('close', () => { d.remove(); if (d.returnValue === 'yes') run(); });
+  d.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; d.close(); d.remove(); if (b.value === 'yes') run(); });
+  d.addEventListener('close', () => d.remove());
   d.showModal();
 }
 
@@ -111,7 +131,7 @@ function applyTheme({ seed, mode, name }) {
   const tone = (p, l, d) => hex(p.tone(dark ? d : l));
   const extra = {
     good: tone(green, 34, 82), 'good-container': tone(softGreen, 92, 22), 'on-good-container': tone(softGreen, 12, 92), 'bad-container': tone(softRed, 92, 24), 'on-bad-container': tone(softRed, 16, 92),
-    pane: tone(s.neutralPalette, 100, 7), 'pane-2': tone(s.neutralPalette, 97, 9), card: tone(s.neutralPalette, 95, 14),
+    pane: tone(s.neutralPalette, 100, 7), 'pane-2': tone(s.neutralPalette, 97, 9), card: tone(s.neutralPalette, 95, 14), raised: tone(s.neutralPalette, 99, 17),
     'code-key': tone(s.primaryPalette, 34, 82), 'code-str': tone(green, 32, 82), 'code-num': tone(s.tertiaryPalette, 36, 82), 'code-fn': tone(s.tertiaryPalette, 36, 85), 'code-dim': tone(s.neutralVariantPalette, 40, 72),
   };
   for (const k in extra) st.setProperty('--' + k, extra[k]);

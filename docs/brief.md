@@ -10,6 +10,7 @@ The user's complaint about Aura: "It's chaotic and has overgrown its purpose."
 - Every feature has exactly one home. No second route to the same screen, no duplicate lists or status systems.
 - The first screen is a chat box. Nothing else asks for attention unless it needs the user.
 - The core stays small. Anything beyond it is a plugin that can be turned off and then leaves no trace in the UI.
+- One exception, asked for by the user: a command palette (Command K). It is a faster way to what already exists, never the only way, and has no features or settings of its own.
 - When in doubt, leave it out.
 
 ## Layout (decided by the user)
@@ -19,7 +20,7 @@ Like VS Code: a minimal icon rail on the far left, the chosen category's content
 - The working area has tabs. Panes snap and split like tmux: drag a tab to an edge, nest splits, resize, zoom one pane, move by keyboard. Each pane has its own tabs. Chat, diff, file, terminal, browser and board can all be panes.
 
 ## Workflow
-Brief -> Plan -> Build -> Check -> Land.
+Brief -> Plan -> Build -> Check -> Accept.
 1. The user chats with one lead agent. Small jobs it does alone, with no ceremony.
 2. For bigger work it proposes a plan and a team; the user approves both.
 3. Agents build in separate git worktrees and message each other. The user can read along; only the lead talks to the user.

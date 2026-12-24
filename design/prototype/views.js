@@ -45,7 +45,7 @@ function diffView(arg) {
   const files = diffFiles(arg), j = S.jobs[arg];
   if (!files.length) return `<div class="empty"><h2>No changes</h2><p>Files you edit yourself show up here until you commit them.</p></div>`;
   const sum = files.map(f => count(f.lines)).reduce((a, b) => [a[0] + b[0], a[1] + b[1]], [0, 0]);
-  return `<div class="scroll diff" tabindex="0" aria-label="Changes"><p class="lede">${plural(files.length, 'file')} changed ${delta(sum)} <span class="dim">${j ? (j.before ? 'landed on main' : 'on ' + j.branch) : 'on main, not committed'}</span></p>
+  return `<div class="scroll diff" tabindex="0" aria-label="Changes"><p class="lede">${plural(files.length, 'file')} changed ${delta(sum)} <span class="dim">${j ? (j.before ? 'accepted into main' : 'on ' + j.branch) : 'on main, not committed'}</span></p>
   ${files.map(f => {
     const keep = new Set(); f.lines.forEach((l, i) => { if (l[0] !== ' ') for (let k = i - 3; k <= i + 3; k++) keep.add(k); });
     let rows = '', skipped = 0;
@@ -98,15 +98,15 @@ function message(c, m) {
 
 function resultCard(c, m, k, arg) {
   const j = S.jobs[m.job], files = diffFiles(m.job);
-  if (m.state === 'landed') return `<div class="msg" ${k}><p class="done">${ic('check_circle', true)}<span><b>Landed on main</b> as ${m.commit}. Not pushed.</span></p><div class="row">${btn('beside', 'diff:' + m.job, plural(files.length, 'changed file'), 'text')}</div></div>`;
+  if (m.state === 'accepted') return `<div class="msg" ${k}><p class="done">${ic('check_circle', true)}<span><b>Accepted into main.</b> Not pushed. <code class="dim">${m.commit}</code></span></p><div class="row">${btn('beside', 'diff:' + m.job, plural(files.length, 'changed file'), 'text')}</div></div>`;
   if (m.state === 'dropped') return `<div class="msg" ${k}><p class="dim">${ic('delete')} You threw these changes away. main is as it was.</p></div>`;
   const tests = TESTS[m.job] || ['43 tests, unchanged'];
   const n = { frost: 43, share: 48 }[m.job] || 43;
-  return `<section class="card result" ${k} aria-label="Finished result"><h3>${ic('check_circle', true)}Ready to land</h3>
+  return `<section class="card result" ${k} aria-label="Finished result"><h3>${ic('check_circle', true)}Ready to accept</h3>
     <ul class="files">${files.map(f => `<li>${btn('beside', 'diff:' + m.job + '|' + f.path, `<span class="path">${esc(f.path)}</span>${delta(count(f.lines))}`, 'rowbtn')}</li>`).join('')}</ul>
     ${fold(m, `<b class="ok">${n} tests passed</b>${m.reviewer === 'before' ? ', reviewed before your last change' : m.reviewer ? ', reviewed by another agent' : ''}`, `<ul class="tests">${tests.map(t => `<li>${ic('check')}${esc(t)}</li>`).join('')}</ul>`)}
     ${m.gaps ? `<div class="gaps"><h4>Good to know</h4><ul>${m.gaps.map(g => `<li>${esc(g)}</li>`).join('')}</ul></div>` : ''}
-    <div class="row end">${on('browser') ? btn('beside', 'web:' + m.job, `${ic('language')}See it running`, 'text') : ''}${btn('drop', arg, 'Throw away', 'text')}${btn('land', arg, 'Land on main', 'filled')}</div></section>`;
+    <div class="row end">${on('browser') ? btn('beside', 'web:' + m.job, `${ic('language')}See it running`, 'text') : ''}${btn('drop', arg, 'Throw away', 'text')}${btn('accept', arg, 'Accept into main', 'filled')}</div></section>`;
 }
 
 function composer(c, hero) {
@@ -121,7 +121,7 @@ function composer(c, hero) {
 
 function chatView(id) {
   const c = S.chats[id];
-  if (!c.msgs.length) return `<div class="hero"><h1>${c.studio ? 'What should the plugin do?' : 'What should we work on?'}</h1>${composer(c, true)}<p class="dim">${c.studio ? 'You see it take shape next to the chat. It is not installed until you say so.' : S.first ? 'One agent starts on it. Nothing is pushed or posted without your yes.' : ''}</p></div>`;
+  if (!c.msgs.length) return `<div class="hero"><h1>${c.studio ? 'What should the plugin do?' : 'What should we work on?'}</h1>${composer(c, true)}<p class="dim">${c.studio ? 'You see it take shape next to the chat. It is not installed until you say so.' : S.first ? 'One agent starts on it. Nothing is pushed or posted without your yes.' : S.usedPalette ? '' : 'Command K finds chats, files and commands.'}</p></div>`;
   return `<div class="scroll chat" data-stick="1"><div class="col">${c.msgs.map(m => message(c, m)).join('')}</div></div><div class="foot">${composer(c)}</div>`;
 }
 
@@ -131,7 +131,7 @@ function talkView(id) {
   const inTeam = [...new Set(c.talk.flatMap(t => [t.from, t.to]))].filter(a => a !== 'all');
   return `<div class="scroll talk" data-stick="1" tabindex="0" aria-label="Agent messages"><div class="col"><p class="dim">You can read along. To say something, write to the lead in the chat.</p>
     <div class="row" role="group" aria-label="Show">${[['', 'Everyone'], ...inTeam.map(a => [a, AGENTS[a].name])].map(([a, n]) => btn('talkFilter', id + '|' + a, n, 'chip', `aria-pressed="${(who || '') === a}"`)).join('')}</div>
-    ${list.map((t, i) => `<div class="say" data-key="t${c.talk.indexOf(t)}">${agentMark(t.from)}<div><p class="from"><b>${AGENTS[t.from].name}</b> to ${t.to === 'all' ? 'everyone' : AGENTS[t.to].name} <time>${t.at}</time></p><p>${esc(t.text)}</p></div></div>`).join('')}</div></div>`;
+    ${list.map((t, i) => `<div class="say" data-key="t-${id}-${c.talk.indexOf(t)}">${agentMark(t.from)}<div><p class="from"><b>${AGENTS[t.from].name}</b> to ${t.to === 'all' ? 'everyone' : AGENTS[t.to].name} <time>${t.at}</time></p><p>${esc(t.text)}</p></div></div>`).join('')}</div></div>`;
 }
 
 /* ---- Files, terminal, browser ---- */
@@ -151,7 +151,7 @@ function webView(id) {
   const w = S.webs[id];
   const pt = (k) => { const o = S.site[k] || {}; const st = [o.scale && `zoom:${o.scale}`, o.round != null && `border-radius:${o.round}px`, o.bg && `background:${o.bg};color:${o.fg}`, o.hide && 'display:none'].filter(Boolean).join(';'); return `data-pt="${k}" style="${st}" class="pt ${w.sel === k ? 'sel' : ''}" ${w.point ? `role="button" tabindex="0" aria-label="${PT[k][0]}"` : ''}`; };
   const cls = (k, c) => pt(k).replace('class="pt', `class="${c} pt`);
-  const hasShare = S.landed.share || w.job === 'share' || S.chats.share?.jobStarted;
+  const hasShare = S.accepted.share || w.job === 'share' || S.chats.share?.jobStarted;
   const link = (path, t) => `<a href="#" data-act="webGo" data-arg="${id}|${path}" ${w.path === path ? 'aria-current="page"' : ''} ${w.point ? 'tabindex="-1"' : ''}>${t}</a>`;
   const bed = (k, n, cells) => `<section ${cls(k, 'bed')}><h2>${n}</h2><div class="cells">${cells.map(c => `<span class="${c}"></span>`).join('')}</div><p>${[...new Set(cells)].map(c => ({ to: 'Tomatoes', be: 'Beans', le: 'Lettuce', ca: 'Carrots', ba: 'Basil' }[c])).join(', ')}</p></section>`;
   const pages = {
@@ -162,7 +162,7 @@ function webView(id) {
   const page = pages[w.path] ?? `<div class="bar"><h1>There is no page here</h1></div><p>${link('/beds', 'Go to your beds')}</p>`;
   const job = w.job && S.jobs[w.job] && !S.jobs[w.job].before ? S.jobs[w.job].branch : 'main';
   return `<div class="webbar">${btn('webBack', id, ic('arrow_back'), 'icon', `aria-label="Back" ${w.pos ? '' : 'disabled'}`)}${btn('webNext', id, ic('arrow_forward'), 'icon', `aria-label="Forward" ${w.pos < w.hist.length - 1 ? '' : 'disabled'}`)}${btn('webReload', id, ic('refresh'), 'icon', 'aria-label="Load again"')}
-      <form data-web="${id}"><input aria-label="Address" spellcheck="false" data-v="localhost:5173${esc(w.path)}"><span class="dim" title="The code you are looking at">${job}</span></form>
+      <form data-web="${id}"><input aria-label="Address" spellcheck="false" data-addr="${id}" data-v="${esc(w.typed ?? 'localhost:5173' + w.path)}"><span class="dim" title="The code you are looking at">${job}</span></form>
       ${btn('point', id, `${ic('ads_click')}<span>Point</span>`, 'toggle', `aria-pressed="${w.point}" data-tip="Point at something to change it"`)}</div>
     <div class="webbody ${w.point ? 'pointing' : ''}" data-web="${id}"><div class="site scroll" data-key="${w.path}-${w.n}"><header ${pt('nav')}><b>Garden planner</b><span>${link('/beds', 'Beds')}${link('/calendar', 'Calendar')}${hasShare ? link('/sharing', 'Sharing') : ''}</span></header><div class="site-main">${page}</div></div>
       ${w.point && !w.sel ? `<p class="hint">Click what you want to change. Escape stops.</p>` : ''}
@@ -171,16 +171,18 @@ function webView(id) {
 }
 
 /* ---- Board ---- */
+/* Accepted work stays on the board for a week. */
+const onBoard = (c) => c.tasks.filter(t => !(t.days > 7));
 function boardView(p) {
   const f = S.boardFilter[p];
-  const chats = S.order.map(i => S.chats[i]).filter(c => c.project === p && c.tasks.length && (!f || c.id === f));
-  if (!chats.length) return `<div class="empty"><h2>No tasks yet</h2><p>Tasks appear here when an agent starts on something you asked for in a chat.</p></div>`;
-  const cards = chats.flatMap(c => c.tasks.map(t => ({ c, t })));
+  const chats = S.order.map(i => S.chats[i]).filter(c => c.project === p && onBoard(c).length && (!f || c.id === f));
+  if (!chats.length) return `<div class="empty"><h2>No tasks yet</h2><p>Tasks appear here when an agent starts on something you asked for in a chat. Accepted work stays for a week.</p></div>`;
+  const cards = chats.flatMap(c => onBoard(c).map(t => ({ c, t })));
   return `<div class="scroll board">${STAGES.map((s, i) => {
     const list = cards.filter(x => x.t.stage === i);
     return `<section data-key="col${i}"><h3>${s} <span class="n">${list.length}</span></h3>${list.map(({ c, t }) => {
       const need = needOfTask(c, t);
-      return `<button type="button" class="tcard ${need ? 'need' : ''}" data-key="${t.id}" data-act="beside" data-arg="chat:${c.id}"><b>${esc(t.title)}</b><span class="dim">${esc(c.title)}</span><span class="who">${agentMark(t.agent, busyTask(c, t))}<span>${need ? `<b>${ic({ 'Ready to land': 'check_circle', 'Stopped at its limit': 'pause_circle', 'Approve the plan first': 'rule' }[need] || 'help')}${need}</b>` : esc(t.note)}</span></span></button>`;
+      return `<button type="button" class="tcard ${need ? 'need' : ''}" data-key="${t.id}" data-act="beside" data-arg="chat:${c.id}"><b>${esc(t.title)}</b><span class="dim">${esc(c.title)}</span><span class="who">${agentMark(t.agent, busyTask(c, t))}<span>${need ? `<b>${ic({ 'Ready to accept': 'check_circle', 'Stopped at its limit': 'pause_circle', 'Approve the plan first': 'rule' }[need] || 'help')}${need}</b>` : esc(t.note)}</span></span></button>`;
     }).join('') || '<p class="dim none">Nothing here</p>'}</section>`;
   }).join('')}</div>`;
 }
@@ -198,7 +200,7 @@ function schedView(id) {
     ${field('What to do', `<textarea rows="3" data-sched="${id}|text" data-v="${esc(s.text)}" aria-label="What to do" placeholder="Write it as you would in a chat"></textarea>`)}
     ${field('When', seg('schedEvery', id + '|', [['Day', 'Every day'], ['Weekday', 'Weekdays'], ['Week', 'Mondays']], s.every, 'When') + `<input type="time" data-sched="${id}|time" data-v="${s.time}" aria-label="Time">`)}
     ${field('Project', `<b class="plain">${s.project}</b>`)}
-    ${field('Limit', btn('schedLimit', id, `Stop at ${s.limit}${ic('keyboard_arrow_down')}`, 'chip', 'aria-haspopup="menu"'), 'Per run. Results wait for you. Nothing lands or is pushed by itself.')}
+    ${field('Limit', btn('schedLimit', id, `Stop at ${s.limit}${ic('keyboard_arrow_down')}`, 'chip', 'aria-haspopup="menu"'), 'Per run. Results wait for you. Nothing is accepted or pushed by itself.')}
     <h3>Last runs</h3>${s.runs.length ? `<ul class="plainlist">${s.runs.map(r => `<li><span>${r[0]}</span><span>${r[1]}</span></li>`).join('')}</ul>` : '<p class="dim">It has not run yet.</p>'}
     <div class="row">${btn('schedDelete', id, `${ic('delete')}Delete schedule`, 'text')}</div></div></div>`;
 }
@@ -239,7 +241,7 @@ function settingsView(id) {
       <label class="hue"><span>Any colour</span><input type="range" min="0" max="359" data-hue="1" data-v="${Math.round(MCU.Hct.fromInt(MCU.argbFromHex(t.seed)).hue)}" aria-label="Any colour"></label>
       <label class="tonal filebtn">${ic('image')}Take it from an image<input type="file" accept="image/*" data-image="1"></label>`, 'One colour sets every colour in the app.')}
     ${field('Theme', `<div class="themes" role="group" aria-label="Theme">${Object.entries(THEMES).filter(([k]) => k === 'standard' || on('ledger')).map(([k, v]) => `<button type="button" class="theme th-${k}" data-act="theme" data-arg="${k}" aria-pressed="${t.name === k}"><span class="sample"><b>Aa</b><i></i><i></i><i></i></span><span><b>${v.name}</b><small>${v.about}</small></span></button>`).join('')}</div>`, 'A theme can change shape, type, spacing, motion and icons too. Approval windows always look the same.')}
-    <h3>How it looks</h3><div class="demo"><section class="card"><h3>${ic('check_circle', true)}Ready to land</h3><div class="lines"><div><div class="ln del"><span class="sg">−</span><code>${code('  const today = now.toISOString()', 'x.ts')}</code></div><div class="ln add"><span class="sg">+</span><code>${code('  const today = dayIn(timeZone, now)', 'x.ts')}</code></div></div></div><p class="row marks">${['lead', 'backend', 'interface', 'reviewer'].map(a => agentMark(a, a === 'backend')).join('')}<span class="dim">Agents, one at work</span></p></section></div></div></div>`;
+    <h3>How it looks</h3><div class="demo"><section class="card"><h3>${ic('check_circle', true)}Ready to accept</h3><div class="lines"><div><div class="ln del"><span class="sg">−</span><code>${code('  const today = now.toISOString()', 'x.ts')}</code></div><div class="ln add"><span class="sg">+</span><code>${code('  const today = dayIn(timeZone, now)', 'x.ts')}</code></div></div></div><p class="row marks">${['lead', 'backend', 'interface', 'reviewer'].map(a => agentMark(a, a === 'backend')).join('')}<span class="dim">Agents, one at work</span></p></section></div></div></div>`;
   if (id === 'agents') return `<div class="scroll"><div class="col page"><h2>Agents</h2><p class="dim">Which agent starts a new chat, and when it has to stop.</p>
     ${field('Start with', `<div class="radios" role="radiogroup" aria-label="Start with">${APPS.map(a => `<button type="button" role="radio" aria-checked="${S.defaults.app === a}" data-act="defApp" data-arg="${a}"><i></i><span><b>${a}</b><small>Signed in on this computer</small></span></button>`).join('')}</div>`)}
     ${field('Limit', btn('defLimit', '', `Stop at ${S.defaults.limit}${ic('keyboard_arrow_down')}`, 'chip', 'aria-haspopup="menu"'), 'For each new chat. You can change it in the chat.')}</div></div>`;
@@ -285,7 +287,7 @@ function railView() {
   }).join('');
 }
 
-const NEED = { question: ['help', 'Question'], plan: ['rule', 'Approve the plan'], result: ['check_circle', 'Ready to land'], limit: ['pause_circle', 'Stopped at its limit'] };
+const NEED = { question: ['help', 'Question'], plan: ['rule', 'Approve the plan'], result: ['check_circle', 'Ready to accept'], limit: ['pause_circle', 'Stopped at its limit'] };
 const item = (tab, icon, title, sub, extra = '') => `<button type="button" class="item ${Panes.focused()?.active === tab ? 'cur' : ''}" data-key="${esc(tab)}" data-act="open" data-arg="${esc(tab)}" ${extra}>${icon}<span class="t">${esc(title)}</span>${sub ? `<small>${sub}</small>` : ''}</button>`;
 const projectHead = (title) => `<h2>${title}</h2>${btn('project', '', `${S.project}${ic('keyboard_arrow_down')}`, 'projbtn', 'aria-haspopup="menu" aria-label="Project: ' + S.project + '"')}`;
 
@@ -310,13 +312,13 @@ function sideView() {
     }
     case 'git': {
       const mine = changedMine(p), log = S.commits[p], ahead = log.filter(c => !c.pushed).length;
-      return `<div class="sidehead">${projectHead('Git')}</div><div class="scroll"><section data-key="mine"><h3>Your changes on main</h3>${mine.length ? mine.map(f => `<button type="button" class="item" data-act="open" data-arg="diff:mine:${p}|${f}"><span class="t">${f}</span>${delta(count(lineDiff(S.head[p][f] || '', S.files[p][f])))}</button>`).join('') + `<form class="commit" data-commit="${p}"><input aria-label="What did you change?" placeholder="What did you change?" data-draftcommit="1"><button class="filled">Commit</button></form>` : '<p class="dim pad">Nothing to commit. Work by agents lands from their chat.</p>'}</section>
+      return `<div class="sidehead">${projectHead('Git')}</div><div class="scroll"><section data-key="mine"><h3>Your changes on main</h3>${mine.length ? mine.map(f => `<button type="button" class="item" data-act="open" data-arg="diff:mine:${p}|${f}"><span class="t">${f}</span>${delta(count(lineDiff(S.head[p][f] || '', S.files[p][f])))}</button>`).join('') + `<form class="commit" data-commit="${p}"><input aria-label="What did you change?" placeholder="What did you change?" data-draftcommit="${p}" data-v="${esc(S.commitDraft[p] || '')}"><button class="filled">Commit</button></form>` : '<p class="dim pad">Nothing to commit. Work by agents arrives here when you accept it in its chat.</p>'}</section>
         <section data-key="log"><h3>Commits</h3>${ahead ? `<div class="pad">${btn('push', p, `${ic('upload')}Push ${plural(ahead, 'commit')}`, 'tonal')}</div>` : ''}<ul class="log">${log.map(c => `<li data-key="${c.id}"><span class="dot ${c.pushed ? '' : 'new'}"></span><span><b>${esc(c.msg)}</b><small>${c.id} · ${c.when}${c.pushed ? '' : ' · not pushed'}</small></span></li>`).join('')}</ul></section></div>`;
     }
     case 'board': {
-      const cs = S.order.map(i => S.chats[i]).filter(c => c.project === p && c.tasks.length), f = S.boardFilter[p] || '';
+      const cs = S.order.map(i => S.chats[i]).filter(c => c.project === p && onBoard(c).length), f = S.boardFilter[p] || '';
       const row = (id, t, n) => `<button type="button" class="item ${f === id && Panes.focused()?.active === 'board:' + p ? 'cur' : ''}" data-act="boardPick" data-arg="${p}|${id}"><span class="t">${esc(t)}</span><small>${n}</small></button>`;
-      return `<div class="sidehead">${projectHead('Board')}</div><div class="scroll">${row('', 'All tasks', cs.reduce((a, c) => a + c.tasks.length, 0))}<section><h3>From one chat</h3>${cs.map(c => row(c.id, c.title, c.tasks.length)).join('') || '<p class="dim pad">No tasks yet</p>'}</section></div>`;
+      return `<div class="sidehead">${projectHead('Board')}</div><div class="scroll">${row('', 'All tasks', cs.reduce((a, c) => a + onBoard(c).length, 0))}<section><h3>From one chat</h3>${cs.map(c => row(c.id, c.title, onBoard(c).length)).join('') || '<p class="dim pad">No tasks yet</p>'}</section></div>`;
     }
     case 'schedules': return `<div class="sidehead"><h2>Schedules</h2>${btn('schedNew', '', `${ic('add')}New`, 'tonal', 'aria-label="New schedule"')}</div><div class="scroll">${S.schedules.map(s => item('sched:' + s.id, '', s.title || 'New schedule', s.on ? nextRun(s) : 'Off')).join('') || '<p class="dim pad">A schedule starts a chat at a set time.</p>'}</div>`;
     case 'plugins': {

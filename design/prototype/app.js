@@ -14,7 +14,7 @@ function needOfTask(c, t) {
   if (c.msgs.some(m => m.type === 'question' && !m.answer) && t.note === 'Waits for your answer') return 'Has a question for you';
   if (c.msgs.some(m => m.type === 'plan' && m.state === 'open')) return 'Approve the plan first';
   if (c.msgs.some(m => m.type === 'limit' && m.state === 'open') && t.stage === 1) return 'Stopped at its limit';
-  if (c.msgs.some(m => m.type === 'result' && m.state === 'open') && t.stage === 3 && t.note === 'Ready to land') return 'Ready to land';
+  if (c.msgs.some(m => m.type === 'result' && m.state === 'open') && t.stage === 3 && t.note === 'Ready to accept') return 'Ready to accept';
   return '';
 }
 const nextRun = (s) => ({ Day: 'Tomorrow', Weekday: 'Mon 28 Dec', Week: 'Mon 28 Dec' }[s.every]) + ', ' + s.time;
@@ -26,7 +26,7 @@ function newChat(id, over = {}) {
 }
 function reset(first) {
   gen++; closeMenu();
-  S = { cat: 'chats', side: !first, first, project: 'garden-planner', projects: ['garden-planner', 'recipe-box'], chats: {}, order: [], shut: {}, q: '', mark: '', files: clone(FILES), head: clone(FILES), talkFilter: {}, boardFilter: {}, terms: {}, webs: {}, site: {}, siteCss: {}, siteBeds: 0, siteLink: '', landed: {},
+  S = { cat: 'chats', side: !first, first, project: 'garden-planner', projects: ['garden-planner', 'recipe-box'], chats: {}, order: [], shut: {}, q: '', mark: '', files: clone(FILES), head: clone(FILES), talkFilter: {}, boardFilter: {}, terms: {}, webs: {}, site: {}, siteCss: {}, commitDraft: {}, recent: [], usedPalette: S?.usedPalette || false, siteBeds: 0, siteLink: '', accepted: {},
     schedules: SCHEDULES(), plugins: PLUGINS(), defaults: { app: 'Claude Code', limit: '$5' }, theme: S?.theme || savedTheme, draftPlugin: { stage: 0, v: { line: false, mark: false } },
     jobs: { frost: { ...clone(CHANGES.frost), title: 'Frost warning', project: 'garden-planner' }, share: { ...clone(CHANGES.share), title: 'Share a garden', project: 'garden-planner' } },
     commits: { 'garden-planner': [{ id: '9fa1c20', msg: 'Update 2 packages', when: 'Monday', pushed: true }, { id: 'b0817de', msg: 'Smaller icons for beds', when: 'Friday', pushed: true }, { id: '55d02f1', msg: 'Add the sowing calendar', when: 'Thursday', pushed: true }], 'recipe-box': [{ id: '1c44e0b', msg: 'Print on one page', when: 'Last week', pushed: true }] } };
@@ -34,11 +34,12 @@ function reset(first) {
   S.files['garden-planner']['README.md'] = S.files['garden-planner']['README.md'].replace('Plan your beds, see', 'Plan your beds together, see');
   const print = newChat('print', { project: 'recipe-box', title: 'Print recipes on one page', spent: '$0.31' });
   add(print, { type: 'user', text: 'A printed recipe takes three pages. Make it fit on one.' });
-  add(print, { type: 'agent', took: '39 s', steps: [work('description', 'Read 2 files'), work('edit', 'Changed src/print.css')], text: 'It fits on one page now, in two columns, without the menu. You landed it last week.' });
+  add(print, { type: 'agent', took: '39 s', steps: [work('description', 'Read 2 files'), work('edit', 'Changed src/print.css')], text: 'It fits on one page now, in two columns, without the menu. You accepted it last week.' });
+  print.tasks = [{ id: 'print-1', title: 'Print on one page', agent: 'lead', stage: 3, note: 'Accepted', days: 9 }];
   const deps = newChat('deps', { title: 'Check for outdated packages', spent: '$0.55', limit: '$2' });
   add(deps, { type: 'user', text: 'Look for outdated packages. Update the safe ones and run the tests.' });
   add(deps, { type: 'agent', took: '2 min', steps: [work('terminal', 'Looked for updates', '$ npm outdated\nreact    19.0.0 → 19.1.0\nfastify  5.3.0 → 5.3.2'), work('terminal', 'Ran the tests: all passed')], text: 'I updated react and fastify. Both are small updates and the tests pass.' });
-  deps.tasks = [{ id: 'deps-1', title: 'Update two packages', agent: 'lead', stage: 3, note: 'Landed' }];
+  deps.tasks = [{ id: 'deps-1', title: 'Update two packages', agent: 'lead', stage: 3, note: 'Accepted', days: 3 }];
   const seeds = newChat('seeds', { title: 'Import the seed list', spent: '$5.00' });
   add(seeds, { type: 'user', text: 'Import seeds.csv so I can pick a variety for each bed.' });
   add(seeds, { type: 'agent', took: '11 min', steps: [work('description', 'Read seeds.csv', '3,120 rows'), work('edit', 'Wrote an importer'), work('terminal', 'Ran it: 2,400 rows in')], text: 'The importer works. Many rows have two names for the same plant, and I am still matching those.' });
@@ -69,10 +70,10 @@ function say(c, text, ref) {
   if (c.studio) return studioSay(c, text, fresh);
   const stopped = c.msgs.find(m => m.type === 'stopped');
   if (c.sim) { add(c, { type: 'agent', text: stopped ? 'I will use that when you carry on.' : 'Noted. I will take that along and pass it on where needed.' }); render(); return; }
-  if (/frost/i.test(text) && !S.landed.frost && !taken('frost', c)) return play(c, smallScript(c));
-  if (/share|sharing|neighbou?r/i.test(text) && !S.landed.share && !taken('share', c)) { c.jobKey = 'share'; if (c.id !== 'share') alias(c, 'share'); return play(c, planScript(c)); }
+  if (/frost/i.test(text) && !S.accepted.frost && !taken('frost', c)) return play(c, smallScript(c));
+  if (/share|sharing|neighbou?r/i.test(text) && !S.accepted.share && !taken('share', c)) { c.jobKey = 'share'; if (c.id !== 'share') alias(c, 'share'); return play(c, planScript(c)); }
   if (fresh) c.title = text.length > 34 ? text.slice(0, 32) + '…' : text;
-  add(c, { type: 'agent', text: NOTE, pick: [!S.landed.frost && !taken('frost', c) && EXAMPLE_SMALL, !S.landed.share && !taken('share', c) && EXAMPLE_BIG].filter(Boolean) });
+  add(c, { type: 'agent', text: NOTE, pick: [!S.accepted.frost && !taken('frost', c) && EXAMPLE_SMALL, !S.accepted.share && !taken('share', c) && EXAMPLE_BIG].filter(Boolean) });
   render();
 }
 const taken = (job, c) => Object.values(S.chats).some(x => x !== c && (x.jobKey === job || x.id === job || x.msgs.some(m => m.type === 'result' && m.job === job)));
@@ -80,6 +81,7 @@ const taken = (job, c) => Object.values(S.chats).some(x => x !== c && (x.jobKey 
 function alias(c, id) {
   const old = c.id; delete S.chats[old]; S.order[S.order.indexOf(old)] = id; c.id = id; S.chats[id] = c;
   const p = Panes.ofTab('chat:' + old); if (p) { p.tabs[p.tabs.indexOf('chat:' + old)] = 'chat:' + id; if (p.active === 'chat:' + old) p.active = 'chat:' + id; }
+  const el = tabEls.get('chat:' + old); if (el) { tabEls.delete('chat:' + old); tabEls.set('chat:' + id, el); el.id = 'tp-chat:' + id; }
 }
 function startTeam(c, m) { m.state = 'approved'; c.jobStarted = true; Object.entries(m.team).forEach(([a, app]) => AGENTS[a].app = app); }
 
@@ -111,6 +113,7 @@ function prepare(tid) {
   if (k === 'web' && !S.webs[a]) { const job = S.jobs[a] ? a : null, path = a === 'share' ? '/sharing' : '/beds'; S.webs[a] = { path, hist: [path], pos: 0, point: false, sel: null, job, n: 0 }; }
 }
 function openTab(tid, { beside, keep } = {}) {
+  recent(tid);
   prepare(tid);
   const have = Panes.ofTab(tid), before = Panes.focusId;
   if (have) { have.active = tid; Panes.focus(have.id); if (Panes.zoomId && Panes.zoomId !== have.id) Panes.zoom(); }
@@ -142,26 +145,41 @@ const closeKinds = (pred) => Panes.all().flatMap(p => [...p.tabs]).filter(pred).
 const paneEls = new Map(), tabEls = new Map();
 let queued = null;
 /* A chat that was at its end stays at its end when its pane changes size. */
-const atEnd = (s) => s.scrollHeight - s.scrollTop - s.clientHeight < 40;
-const grown = new ResizeObserver(es => es.forEach(e => { const s = $('.scroll[data-stick]', e.target); if (s && s.atEnd !== false) s.scrollTop = 1e6; }));
-document.addEventListener('scroll', e => { if (e.target.dataset?.stick) e.target.atEnd = atEnd(e.target); }, true);
+const atEnd = (s) => s.scrollHeight - s.scrollTop - s.clientHeight < 4;
+const grown = new ResizeObserver(es => es.forEach(e => $$('.scroll', e.target).forEach(s => {
+  if (!s.clientHeight) return;
+  s.scrollTop = s.dataset.stick && s.atEnd !== false ? 1e6 : s.want || 0; s.put = s.scrollTop;
+})));
+/* `want` is where the user scrolled to. A pane that gets wider can cut that short; it must not be forgotten. */
+document.addEventListener('scroll', e => { const s = e.target; if (!s.classList?.contains('scroll') || s.scrollTop === s.put) return; s.put = null; s.want = s.scrollTop; s.atEnd = atEnd(s); }, true);
 function render() {
   if (!Panes.root) return;
   closeKinds(t => { const pl = kindOf(t).plugin; return (pl && !on(pl)) || (t.startsWith('diff:mine:') && !on('git')) || (t.startsWith('file:') && !on('files') && !on('search')); });
+  drawSide();
+  drawPanes();
+  $('.palette[open]')?.refresh();
+}
+/* Rail and sidebar only. Choosing a category goes through here, so it cannot touch the working area. */
+const sideAt = {};
+function drawSide() {
   document.body.classList.toggle('noside', !S.side);
   morph($('#rail'), railView());
   const side = $('#side'); side.inert = !S.side; side.setAttribute('aria-label', CATS.find(c => c.id === S.cat).name);
-  side.dataset.cat === S.cat ? 0 : (side.innerHTML = '', side.dataset.cat = S.cat);
+  const other = side.dataset.cat !== S.cat;
+  if (other) { sideAt[side.dataset.cat] = $('.scroll', side)?.scrollTop; side.innerHTML = ''; side.dataset.cat = S.cat; }
   morph(side, sideView());
-  drawPanes();
+  if (other && sideAt[S.cat]) $('.scroll', side).scrollTop = sideAt[S.cat];
 }
+let lastShape = null, springTimer;
 function drawPanes() {
-  const work = work_(), [W, H] = size(), { panes, bars } = Panes.rects(W, H), z = Panes.zoomId, many = Panes.all().length > 1;
+  const work = work_(), z = Panes.zoomId, many = Panes.all().length > 1;
+  const shape = JSON.stringify([Panes.root, z], (k, v) => k === 'tabs' || k === 'active' ? undefined : v), loaded = lastShape !== null;
+  if (loaded && shape !== lastShape && !drag?.bar) { work.classList.add('spring'); clearTimeout(springTimer); springTimer = setTimeout(() => work.classList.remove('spring'), 700); }
+  lastShape = shape;
   for (const p of Panes.all()) {
     let el = paneEls.get(p.id);
-    if (!el) { el = document.createElement('section'); el.className = 'pane'; el.dataset.pane = p.id; el.innerHTML = '<header class="strip"></header><div class="body"></div>'; paneEls.set(p.id, el); work.append(el); }
-    const r = z === p.id ? { x: 0, y: 0, w: W, h: H } : panes[p.id], foc = p.id === Panes.focusId;
-    Object.assign(el.style, { left: r.x + 'px', top: r.y + 'px', width: r.w + 'px', height: r.h + 'px' });
+    if (!el) { el = document.createElement('section'); el.className = 'pane'; el.dataset.pane = p.id; el.innerHTML = '<header class="strip"></header><div class="body"></div>'; paneEls.set(p.id, el); work.append(el); if (loaded) enter(el, 'grow'); }
+    const foc = p.id === Panes.focusId;
     el.classList.toggle('focus', foc); el.classList.toggle('zoomed', z === p.id);
     el.inert = !!z && z !== p.id; el.classList.toggle('away', !!z && z !== p.id);
     el.setAttribute('role', 'group'); el.setAttribute('aria-label', 'Pane: ' + titleOf(p.active));
@@ -176,7 +194,9 @@ function drawPanes() {
       const was = c.hidden; c.hidden = t !== p.active;
       if (!c.hidden) {
         const sc = $('.scroll', c), stuck = !sc || (!was && sc.atEnd !== false);
+        const at = t.startsWith('board:') && !moved && !was ? new Map($$('.tcard', c).map(x => [x.dataset.key, x.getBoundingClientRect()])) : null;
         morph(c, kindOf(t).view(argOf(t)));
+        if (at && !still()) $$('.tcard', c).forEach(x => { const a = at.get(x.dataset.key), b = x.getBoundingClientRect(); if (a && Math.hypot(a.x - b.x, a.y - b.y) > 2) x.animate([{ transform: `translate(${a.x - b.x}px, ${a.y - b.y}px)` }, {}], { duration: parseFloat(token('--move')) * 1000, easing: token('--glide') }); });
         const sn = $('.scroll[data-stick]', c);
         if (sn && (stuck || !c.dataset.seen)) sn.scrollTop = 1e6; else if (moved && old) $('.scroll', c).scrollTop = old;
         c.dataset.seen = '1';
@@ -187,6 +207,13 @@ function drawPanes() {
   for (const [k, el] of paneEls) if (!Panes.byId(k)) { el.remove(); paneEls.delete(k); }
   const open = new Set(Panes.all().flatMap(p => p.tabs));
   for (const [k, el] of tabEls) if (!open.has(k)) { el.remove(); tabEls.delete(k); }
+  placePanes();
+  if (queued) { const q = queued; queued = null; requestAnimationFrame(q); }
+}
+/* Sizes and places only. The window and the sidebar go through here: nothing inside a pane is redrawn. */
+function placePanes() {
+  const work = work_(), [W, H] = size(), { panes, bars } = Panes.rects(W, H), z = Panes.zoomId;
+  for (const [k, r0] of Object.entries(panes)) { const r = z === k ? { x: 0, y: 0, w: W, h: H } : r0; Object.assign(paneEls.get(k).style, { left: r.x + 'px', top: r.y + 'px', width: r.w + 'px', height: r.h + 'px' }); }
   $$('.split', work).slice(bars.length).forEach(e => e.remove());
   bars.forEach((b, i) => {
     let el = $$('.split', work)[i];
@@ -199,7 +226,6 @@ function drawPanes() {
   });
   $$('.pin').forEach(placePin);
   $$('.tab[aria-selected=true]').forEach(t => { const l = t.parentNode; if (l.scrollWidth > l.clientWidth) l.scrollLeft = t.offsetLeft - l.offsetLeft - 30; });
-  if (queued) { const q = queued; queued = null; requestAnimationFrame(q); }
 }
 function placePin(pin) {
   const body = pin.closest('.webbody'), t = $('.pt.sel', body); if (!t) return;
@@ -213,13 +239,14 @@ const focusTab = (pid = Panes.focusId) => $(`[data-pane="${pid}"] .tab[aria-sele
 const focusIn = (tid) => { const c = tabEls.get(tid); const f = c && $('.composer textarea', c); (f || $(`[data-tab="${CSS.escape(tid)}"]`))?.focus({ preventScroll: true }); };
 const tell = (t) => { $('#live').textContent = ''; requestAnimationFrame(() => $('#live').textContent = t); };
 const tab_open = (arg, o) => { const [tid, at] = splitOnce(arg, '|'); openTab(tid, o); if (at) queued = () => { const s = $(`[data-file="${CSS.escape(at)}"]`, tabEls.get(tid)); s?.scrollIntoView({ block: 'start' }); flash(s); }; render(); };
-function flash(el) { if (!el) return; el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); }
+const flash = (el) => el?.animate([{ boxShadow: '0 0 0 3px var(--primary)' }, { boxShadow: '0 0 0 3px var(--primary)', offset: .4 }, { boxShadow: '0 0 0 3px transparent' }], 1400);
+const recent = (id) => { const k = id.startsWith('board:') ? 'cat:board' : id; if (/^(chat|file|settings|cat|cmd|task):/.test(k)) S.recent = [k, ...S.recent.filter(x => x !== k)].slice(0, 12); };
 
 /* ---- Actions ---- */
 const msgOf = (arg) => { const [cid, mid, ...rest] = arg.split('|'); const c = S.chats[cid]; return [c, c.msgs.find(m => m.id == mid), ...rest]; };
 const limitMenu = (el, cur, set) => menu(el, [{ head: 'Stop and ask me at' }, ...LIMITS.map(l => ({ text: l, on: l === cur, run() { set(l); render(); } }))], 'Limit');
 const ACT = {
-  cat(id) { if (S.cat === id && S.side) S.side = false; else { S.cat = id; S.side = true; } live(() => render()); if (id === 'search' && S.side) $('#side input')?.focus(); },
+  cat(id) { if (S.cat === id && S.side) S.side = false; else { S.cat = id; S.side = true; recent('cat:' + id); } drawSide(); if (id === 'search' && S.side) $('#side input')?.focus(); },
   open(a) { tab_open(a); },
   beside(a, el) { const p = el.closest('.pane'); if (p) Panes.focus(p.dataset.pane); tab_open(a, { beside: true }); },
   close(t) { closeTab(t); },
@@ -235,9 +262,9 @@ const ACT = {
   stop(id) { const c = S.chats[id]; if (!c.sim) return; c.sim.paused = true; clearTimeout(c.sim.timer); add(c, { type: 'stopped' }); render(); focusIn('chat:' + id); },
   resume(id) { const c = S.chats[id]; c.msgs = c.msgs.filter(m => m.type !== 'stopped'); if (c.sim) { c.sim.paused = false; tick(c); } render(); },
   rewind(a) {
-    const [c, m] = msgOf(a), i = c.msgs.indexOf(m), keep = clone({ msgs: c.msgs, files: S.files, head: S.head, commits: S.commits, landed: S.landed, tasks: c.tasks, title: c.title, spent: c.spent, talk: c.talk, jobs: S.jobs, draftPlugin: S.draftPlugin });
+    const [c, m] = msgOf(a), i = c.msgs.indexOf(m), keep = clone({ msgs: c.msgs, files: S.files, head: S.head, commits: S.commits, accepted: S.accepted, tasks: c.tasks, title: c.title, spent: c.spent, talk: c.talk, jobs: S.jobs, draftPlugin: S.draftPlugin });
     if (c.sim) { clearTimeout(c.sim.timer); c.sim = null; }
-    c.msgs.slice(i).forEach(x => { if (x.type === 'result') { delete S.landed[x.job]; if (S.jobs[x.job]) delete S.jobs[x.job].before; } });
+    c.msgs.slice(i).forEach(x => { if (x.type === 'result') { delete S.accepted[x.job]; if (S.jobs[x.job]) delete S.jobs[x.job].before; } });
     Object.assign(S, clone({ files: m.snap.files, head: m.snap.head, commits: m.snap.commits })); c.tasks = clone(m.snap.tasks); c.spent = m.snap.spent; c.talk = []; c.jobStarted = false;
     c.msgs = c.msgs.slice(0, i); c.draft = m.text; if (!c.msgs.length) c.title = 'New chat';
     if (c.studio && !i) S.draftPlugin.stage = 0;
@@ -251,17 +278,17 @@ const ACT = {
   answer(a) { const [c, m, t] = msgOf(a); m.answer = t; if (c.sim) tick(c); render(); focusIn('chat:' + c.id); },
   limitMore(a) { const [c, m] = msgOf(a); m.state = 'more'; c.limit = '$10'; let r; const t = c.tasks[0]; t.note = 'Matching plant names'; play(c, [{ t: 500, run() { r = add(c, { type: 'agent', busy: 'Matching the last 720 rows', steps: [], text: '' }); } }, { t: 2200, run() { r.busy = null; r.took = '4 min'; r.steps.push(work('terminal', 'Ran the importer: 720 rows in')); r.text = 'All 3,120 seeds are in. 14 rows had no name, and I listed them in seeds-skipped.csv.'; t.stage = 3; t.note = 'Done'; c.spent = '$6.70'; } }]); },
   limitStop(a) { const [c, m] = msgOf(a); m.state = 'stopped'; c.tasks[0].note = 'Stopped by you'; render(); },
-  land(a) {
+  accept(a) {
     const [c, m] = msgOf(a), j = S.jobs[m.job], p = j.project; j.before = clone(S.head[p]);
     for (const [f, t] of Object.entries(j.files)) S.files[p][f] = S.head[p][f] = t;
-    m.state = 'landed'; m.commit = (0x3f2a91c + uid * 7919).toString(16).slice(0, 7); S.landed[m.job] = true;
+    m.state = 'accepted'; m.commit = (0x3f2a91c + uid * 7919).toString(16).slice(0, 7); S.accepted[m.job] = true;
     S.commits[p].unshift({ id: m.commit, msg: { frost: 'Use the day of the garden for frost warnings', share: 'Share a garden with a link' }[m.job] || c.title, when: 'Now', pushed: false });
-    c.tasks.forEach(t => { if (t.stage === 3) t.note = 'Landed'; }); render(); focusIn('chat:' + c.id); tell('Landed on main');
+    c.tasks.forEach(t => { if (t.stage === 3) t.note = 'Accepted'; }); render(); focusIn('chat:' + c.id); tell('Accepted into main');
   },
   drop(a) { const [c, m] = msgOf(a), tasks = clone(c.tasks); m.state = 'dropped'; c.tasks = []; closeKinds(t => t === 'diff:' + m.job); render(); snack('Changes thrown away.', () => { m.state = 'open'; c.tasks = tasks; render(); }); },
   plus(pid, el) {
-    const go = (t) => { Panes.focus(pid); tab_open(t); }, nextT = () => { let i = 1; while (S.terms[i]) i++; return i; }, nextW = () => { let i = 1; while (S.webs[i]) i++; return i; };
-    menu(el, [{ text: 'Terminal', icon: 'terminal', run() { const i = nextT(); go('term:' + i); $('input', tabEls.get('term:' + i)).focus(); } }, on('browser') && { text: 'Browser', icon: 'language', run() { go('web:' + nextW()); } }, ...S.plugins.filter(p => p.made && p.on).map(p => ({ text: p.name, icon: p.icon, run() { go('panel:bundle'); } }))].filter(Boolean), 'Open in this pane');
+    const go = (f) => { Panes.focus(pid); f(); };
+    menu(el, [{ text: 'Terminal', icon: 'terminal', run: () => go(openTerminal) }, on('browser') && { text: 'Browser', icon: 'language', run: () => go(openBrowser) }, ...S.plugins.filter(p => p.made && p.on).map(p => ({ text: p.name, icon: p.icon, run: () => go(() => tab_open('panel:bundle')) }))].filter(Boolean), 'Open in this pane');
   },
   zoom(pid) { Panes.zoom(pid); render(); },
   hit(a) { const i = a.lastIndexOf(':'); S.mark = a; openTab('file:' + a.slice(0, i)); queued = () => $(`[data-line="${a.slice(i + 1)}"]`, tabEls.get('file:' + a.slice(0, i)))?.scrollIntoView({ block: 'center' }); render(); },
@@ -280,18 +307,18 @@ const ACT = {
     const have = S.plugins.find(p => p.id === 'bundle'), v = have ? (Number(have.versions[0]) + 1).toString() : '1';
     approve({
       title: have ? `Update App size to version ${v}?` : 'Install App size?', lead: `${LEVELS.panel[0]}. ${LEVELS.panel[1]}`,
-      rows: [['It may', ['Show a panel', 'Read dist/stats.json in the open project']], ['It may not', ['Use the network', 'Run commands', 'Read your chats or other files'], 'no']],
+      rows: [['It may', ['Show a panel', 'Add “Open App size” to the command palette', 'Read dist/stats.json in the open project']], ['It may not', ['Use the network', 'Run commands', 'Read your chats or other files'], 'no']],
       note: have ? 'It asks for the same as the version you have. You can go back to that version.' : 'Made in Plugin Studio on this computer. You can turn it off or remove it at any time.', yes: have ? 'Update' : 'Install',
       run() {
         if (have) { have.versions.unshift(v); have.config[v] = clone(S.draftPlugin.v); have.current = v; }
-        else S.plugins.push({ id: 'bundle', name: 'App size', icon: 'bar_chart', made: true, on: true, level: 'panel', about: 'Shows how big the app is after each commit. Open it with + in any pane.', can: ['Show a panel', 'Read dist/stats.json in the open project'], versions: ['1'], current: '1', config: { 1: clone(S.draftPlugin.v) } });
+        else S.plugins.push({ id: 'bundle', name: 'App size', icon: 'bar_chart', made: true, on: true, level: 'panel', about: 'Shows how big the app is after each commit. Open it with + in any pane.', commands: [{ id: 'bundle', name: 'Open App size', icon: 'bar_chart', open: 'panel:bundle' }], can: ['Show a panel', 'Add “Open App size” to the command palette', 'Read dist/stats.json in the open project'], versions: ['1'], current: '1', config: { 1: clone(S.draftPlugin.v) } });
         add(S.chats.studio, { type: 'agent', text: have ? `Version ${v} is in use.` : 'Installed. Open it with + in any pane.' }); render(); $('[data-pane] .k-preview .tonal')?.focus();
       },
     });
   },
   webGo(a) { const [id, path] = a.split('|'), w = S.webs[id]; if (w.point) return; go(w, path); render(); },
-  webBack(id) { const w = S.webs[id]; w.path = w.hist[--w.pos]; w.sel = null; render(); },
-  webNext(id) { const w = S.webs[id]; w.path = w.hist[++w.pos]; w.sel = null; render(); },
+  webBack(id) { const w = S.webs[id]; w.typed = null; w.path = w.hist[--w.pos]; w.sel = null; render(); },
+  webNext(id) { const w = S.webs[id]; w.typed = null; w.path = w.hist[++w.pos]; w.sel = null; render(); },
   webReload(id) { const w = S.webs[id]; w.n++; w.sel = null; S.siteBeds = 0; S.siteLink = ''; render(); },
   webBed(id) { if (!S.webs[id].point) { S.siteBeds++; render(); } },
   webLink(id) { if (!S.webs[id].point) { S.siteLink = 'k7Qm2x'; render(); } },
@@ -300,7 +327,7 @@ const ACT = {
   mode(m) { setTheme({ mode: m }); }, seed(s) { setTheme({ seed: s }); }, theme(n) { setTheme({ name: n }); },
   defApp(a) { S.defaults.app = a; render(); }, defLimit(_, el) { limitMenu(el, S.defaults.limit, l => S.defaults.limit = l); },
 };
-const go = (w, path) => { if (w.path === path) return; w.hist = [...w.hist.slice(0, w.pos + 1), path]; w.pos++; w.path = path; w.sel = null; };
+const go = (w, path) => { if (w.path === path) return; w.hist = [...w.hist.slice(0, w.pos + 1), path]; w.pos++; w.path = path; w.typed = null; w.sel = null; };
 function setTheme(o) { Object.assign(S.theme, o); applyTheme(S.theme); render(); }
 
 /* ---- Point at something ---- */
@@ -329,14 +356,14 @@ function pointSay(id, text) {
     { t: 500, run() { m = add(c, { type: 'agent', busy: `Changing the ${name.toLowerCase()}`, steps: [], text: '' }); } },
     { t: 1400, run() {
       S.site[k] = { ...S.site[k], ...o };
-      let r = c.msgs.find(x => x.type === 'result' && x.state === 'open'), key = r?.job || (c.jobStarted && !S.landed.share ? 'share' : null);
+      let r = c.msgs.find(x => x.type === 'result' && x.state === 'open'), key = r?.job || (c.jobStarted && !S.accepted.share ? 'share' : null);
       if (!key) { key = 'look' + (++uid); S.jobs[key] = { branch: 'look/' + sel.split('.').pop(), title: name, project: 'garden-planner', files: {} }; }
       const path = 'src/look.css', base = S.jobs[key].files[path] ?? S.head['garden-planner'][path] ?? '';
       S.jobs[key].files[path] = base + `${sel} {\n${css.map(x => '  ' + x).join('\n')}\n}\n`;
       m.busy = null; m.took = '9 s'; m.steps.push(work('ads_click', 'Looked at what you pointed at', `${sel} on ${w.path}`), work('edit', 'Changed src/look.css', css.join('\n')));
-      m.text = r ? `Done: the ${name.toLowerCase()} is changed. It is part of the result above, so it lands with the rest.` : `Done. Have a look at the ${name.toLowerCase()} in the browser.`;
+      m.text = r ? `Done: the ${name.toLowerCase()} is changed. It is part of the result above, so you accept it together with the rest.` : `Done. Have a look at the ${name.toLowerCase()} in the browser.`;
       if (r) { if (r.reviewer) r.reviewer = 'before'; c.msgs.splice(c.msgs.indexOf(r), 1); c.msgs.push(r); m.text = m.text.replace('above', 'below'); }
-      else if (key !== 'share') { add(c, { type: 'result', job: key, state: 'open' }); c.tasks.push({ id: key, title: 'Change the ' + name.toLowerCase(), agent: 'lead', stage: 3, note: 'Ready to land' }); }
+      else if (key !== 'share') { add(c, { type: 'result', job: key, state: 'open' }); c.tasks.push({ id: key, title: 'Change the ' + name.toLowerCase(), agent: 'lead', stage: 3, note: 'Ready to accept' }); }
     } },
   ];
   if (paused) { const g = gen; let at = 0; steps.forEach(s => { at += s.t; setTimeout(() => { if (g === gen) { s.run(); render(); } }, at); }); } else play(c, steps);
@@ -353,7 +380,7 @@ function runCommand(id, text) {
   else if (cmd === 'ls') out([...new Set(Object.keys(S.files[p]).map(f => f.split('/')[0]))].join('   '));
   else if (cmd === 'git status') out(`On branch main\n${ahead ? `Your branch is ahead of 'origin/main' by ${plural(ahead, 'commit')}.\n` : ''}${mine.length ? mine.map(f => '  modified:   ' + f).join('\n') : 'nothing to commit, working tree clean'}`);
   else if (cmd === 'git log') out(S.commits[p].map(c => c.id + ' ' + c.msg).join('\n'));
-  else if (/^(npm (run )?test|npm t)$/.test(cmd)) out(p === 'recipe-box' ? 'No tests in this project.' : `✓ src/frost/warning.test.ts\n✓ ${S.landed.share ? 11 : 10} other files\n${42 + (S.landed.frost ? 1 : 0) + (S.landed.share ? 5 : 0)} passed in 1.8 s`, 'ok');
+  else if (/^(npm (run )?test|npm t)$/.test(cmd)) out(p === 'recipe-box' ? 'No tests in this project.' : `✓ src/frost/warning.test.ts\n✓ ${S.accepted.share ? 11 : 10} other files\n${42 + (S.accepted.frost ? 1 : 0) + (S.accepted.share ? 5 : 0)} passed in 1.8 s`, 'ok');
   else if (cmd === 'npm run dev') out('Local: http://localhost:5173/', 'ok');
   else if (cmd.startsWith('cat ')) out(S.files[p][cmd.slice(4)] ?? `cat: ${cmd.slice(4)}: No such file`);
   else if (cmd === 'help') out('This prototype knows: ls, cat <file>, git status, git log, npm test, npm run dev, clear');
@@ -376,13 +403,15 @@ document.addEventListener('submit', e => {
   if (d.term) { const i = $('input', f), v = i.value; i.value = ''; runCommand(d.term, v); }
   if (d.web && f.tagName === 'FORM' && !d.pin) { const w = S.webs[d.web], v = $('input', f).value.trim(), path = '/' + v.replace(/^(https?:\/\/)?(localhost:\d+)?\/?/, ''); go(w, path === '/' ? '/beds' : path); render(); }
   if (d.pin) pointSay(d.pin, $('input', f).value);
-  if (d.commit) { const i = $('input', f), p = d.commit, v = i.value.trim(); if (!v) { snack('First say what you changed.'); i.focus(); return; } changedMine(p).forEach(x => S.head[p][x] = S.files[p][x]); S.commits[p].unshift({ id: (0x7c1d3e5 + uid++ * 104729).toString(16).slice(0, 7), msg: v, when: 'Now', pushed: false }); render(); }
+  if (d.commit) { const i = $('input', f), p = d.commit, v = i.value.trim(); if (!v) { snack('First say what you changed.'); i.focus(); return; } changedMine(p).forEach(x => S.head[p][x] = S.files[p][x]); S.commits[p].unshift({ id: (0x7c1d3e5 + uid++ * 104729).toString(16).slice(0, 7), msg: v, when: 'Now', pushed: false }); S.commitDraft[p] = ''; render(); }
 });
 document.addEventListener('input', e => {
   const t = e.target, d = t.dataset;
   if (d.v != null) d.v = t.value;
   if (d.draft) { S.chats[d.draft].draft = t.value; }
   if (d.edit) { const [p, f] = splitOnce(d.edit, ':'); S.files[p][f] = t.value; render(); }
+  if (d.addr) S.webs[d.addr].typed = t.value;
+  if (d.draftcommit) S.commitDraft[d.draftcommit] = t.value;
   if (d.search) { S.q = t.value; render(); }
   if (d.sched) { const [id, k] = d.sched.split('|'); S.schedules.find(s => s.id === id)[k] = t.value; render(); }
   if (d.hue) { const h = MCU.Hct.from(Number(t.value), 48, 50); setTheme({ seed: MCU.hexFromArgb(h.toInt()) }); }
@@ -409,11 +438,11 @@ document.addEventListener('pointerdown', e => {
   const tab = e.target.closest('.tab'), bar = e.target.closest('.split');
   if (e.button || e.target.closest('.x')) return;
   if (tab) drag = { tid: tab.dataset.tab, x: e.clientX, y: e.clientY, from: tab.closest('.pane').dataset.pane };
-  if (bar) { e.preventDefault(); bar.focus(); drag = { bar: bar.bar, el: bar, at: bar.bar.node.dir === 'row' ? e.clientX : e.clientY }; work_().classList.add('still', 'sizing-' + bar.bar.node.dir); }
+  if (bar) { e.preventDefault(); bar.focus(); drag = { bar: bar.bar, el: bar, at: bar.bar.node.dir === 'row' ? e.clientX : e.clientY }; work_().classList.add('sizing-' + bar.bar.node.dir); }
 });
 document.addEventListener('pointermove', e => {
   if (!drag) return;
-  if (drag.bar) { const p = drag.bar.node.dir === 'row' ? e.clientX : e.clientY; Panes.resizeBar(drag.bar.node, drag.bar.i, drag.bar.total, p - drag.at); drag.at = p; drawPanes(); return; }
+  if (drag.bar) { const p = drag.bar.node.dir === 'row' ? e.clientX : e.clientY; Panes.resizeBar(drag.bar.node, drag.bar.i, drag.bar.total, p - drag.at); drag.at = p; placePanes(); return; }
   if (!drag.on) {
     if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6) return;
     drag.on = true; document.body.classList.add('dragging');
@@ -424,7 +453,7 @@ document.addEventListener('pointermove', e => {
   drag.ghost.style.transform = `translate(${e.clientX + 10}px, ${e.clientY + 10}px)`;
   drag.to = target(e.clientX, e.clientY); showZone(drag.to);
 });
-/* Where would a drop land? The outer rim splits the whole area, a pane edge splits that pane, the middle joins it. */
+/* Where would a drop end up? The outer rim splits the whole area, a pane edge splits that pane, the middle joins it. */
 function target(cx, cy) {
   const w = work_().getBoundingClientRect(), x = cx - w.left, y = cy - w.top, [W, H] = size();
   if (x < -4 || y < -4 || x > W + 4 || y > H + 4) return null;
@@ -457,7 +486,7 @@ function showZone(t) {
 }
 function endDrag(drop) {
   if (!drag) return; const d = drag; drag = null;
-  work_().classList.remove('still', 'sizing-row', 'sizing-col'); document.body.classList.remove('dragging');
+  work_().classList.remove('sizing-row', 'sizing-col'); document.body.classList.remove('dragging');
   d.ghost?.remove(); d.zone?.remove();
   if (d.tid && !d.on && drop) { const p = Panes.ofTab(d.tid); p.active = d.tid; Panes.focus(p.id); render(); markFocus(); }
   if (d.on && drop && d.to) { d.to.edge ? Panes.splitAt(d.to.pid, d.to.edge, d.tid) : Panes.moveTo(d.to.pid, d.tid, d.to.index); render(); focusTab(); }
@@ -468,11 +497,11 @@ document.addEventListener('dblclick', e => { const b = e.target.closest('.split'
 document.addEventListener('auxclick', e => { const t = e.target.closest('.tab'); if (t && e.button === 1) closeTab(t.dataset.tab); });
 
 /* ---- Keyboard ---- */
-let paneKeys = false;
+let paneKeys = false, keysFrom = null;
 function setKeys(v) {
   closeMenu();
   paneKeys = v; document.body.classList.toggle('panekeys', v); const k = $('#keys'); k.hidden = !v;
-  if (v) k.innerHTML = [['← ↑ ↓ →', 'Move'], ['Shift + arrow', 'Push tab'], ['Option + arrow', 'Resize'], ['Z', 'Zoom'], ['=', 'Equal'], ['[ ]', 'Tabs'], ['X', 'Close'], ['Esc', 'Done']].map(([a, b]) => `<span><kbd>${a}</kbd>${b}</span>`).join('');
+  if (v) k.innerHTML = [['← ↑ ↓ →', 'Move'], ['Shift + arrow', 'Push tab'], ['Option + arrow', 'Resize'], ['| -', 'Split'], ['Z', 'Zoom'], ['=', 'Equal'], ['[ ]', 'Tabs'], ['X', 'Close'], ['C', 'New chat'], ['T', 'Terminal'], ['S', 'Sidebar'], ['Esc', 'Done']].map(([a, b]) => `<span><kbd>${a}</kbd>${b}</span>`).join('');
   tell(v ? 'Pane keys on. Arrow keys move, Shift and arrow pushes the tab, Escape stops.' : 'Pane keys off');
 }
 const EDGE = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'top', ArrowDown: 'bottom' };
@@ -484,18 +513,20 @@ function paneKey(e) {
   if (edge && e.shiftKey) { const r = Panes.push(p.active, edge, W, H); said = { split: 'Split. The tab has its own pane now.', joined: 'Moved into the next pane.', small: 'This pane is too small to split.', none: 'Open a second tab first, then you can split.' }[r]; if (r === 'small' || r === 'none') snack(said); }
   else if (edge && e.altKey) { if (!Panes.resizePane(p.id, edge, W, H)) snack('There is no divider in that direction.'); }
   else if (edge) { const to = Panes.neighbour(p.id, edge, W, H); if (to) Panes.focus(to); }
-  else if (e.key === 'z' || e.key === 'Z') { if (Panes.all().length > 1) Panes.zoom(p.id); }
-  else if (e.key === '=') Panes.even();
-  else if (e.key === ']' || e.key === '[') { const i = p.tabs.indexOf(p.active) + (e.key === ']' ? 1 : -1); p.active = p.tabs.at(i % p.tabs.length); }
-  else if (e.key === 'x' || e.key === 'X') closeTab(p.active, true);
-  else return;
+  else {
+    const cmd = commands().find(c => c.key === e.key.toUpperCase());
+    if (!cmd) return;
+    if (cmd.leaves) { setKeys(false); return runCmd(cmd); }
+    cmd.run();
+  }
   render(); markFocus(); focusTab(); tell(said || titleOf(Panes.focused().active));
 }
 document.addEventListener('keydown', e => {
-  if ($('dialog[open]')) return;
   const t = e.target;
+  if (e.key.toLowerCase() === 'k' && !e.altKey && !e.shiftKey && (MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey) && !$('.approve[open]') && !drag) { e.preventDefault(); togglePalette(); return; }
+  if ($('dialog[open]')) return;
   if (e.key === 'Escape' && drag?.on) { endDrag(false); render(); return; }
-  if (e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'b') { e.preventDefault(); setKeys(!paneKeys); return; }
+  if (e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'b') { e.preventDefault(); const i = paneKeys && keysFrom?.closest('.term') ? keysFrom : null; keysFrom = t; setKeys(!paneKeys); if (i) { i.focus(); const at = Math.max(0, i.selectionStart - 1); i.setSelectionRange(at, at); tell('Control B sent to the terminal'); } return; }
   if (paneKeys) return paneKey(e);
   if (e.key === 'F6') { e.preventDefault(); const parts = [() => $('#rail button[tabindex="0"]'), () => S.side && $('#side button, #side input'), () => $(`[data-pane="${Panes.focusId}"] .tab[aria-selected=true]`)]; const at = t.closest('#rail') ? 0 : t.closest('#side') ? 1 : 2; for (let i = 1; i <= 3; i++) { const el = parts[(at + (e.shiftKey ? 3 - i : i)) % 3](); if (el) { el.focus(); break; } } return; }
   if (t.dataset.draft && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); t.form.requestSubmit(); return; }
@@ -541,13 +572,10 @@ const SCENES = {
   theme: ['Colours and themes', () => { base(); S.cat = 'settings'; Panes.set(tabs('settings:look')); }],
 };
 function runQuiet(id, x) { const r = render; render = () => {}; runCommand(id, x); render = r; }
-function scene(k) { SCENES[k][1](); paneEls.forEach(e => e.remove()); paneEls.clear(); tabEls.forEach(e => e.remove()); tabEls.clear(); $('#snack').classList.remove('on'); live(() => render()); const c = Object.values(S.chats).find(c => c.sim); if (c) tick(c); if (k === 'first' || k === 'studio') focusIn(Panes.focused().active); history.replaceState(null, '', '#' + k); }
+function scene(k) { SCENES[k][1](); paneEls.forEach(e => e.remove()); paneEls.clear(); tabEls.forEach(e => e.remove()); tabEls.clear(); $('#snack').classList.remove('on'); lastShape = null; seen.clear(); $('.palette')?.close(); render(); [...S.order.map(i => 'chat:' + i), 'file:garden-planner:src/app.tsx'].forEach(k => { if (!S.recent.includes(k) && !(k.startsWith('chat:') && !S.chats[k.slice(5)].msgs.length) && !S.first) S.recent.push(k); }); const c = Object.values(S.chats).find(c => c.sim); if (c) tick(c); if (k === 'first' || k === 'studio') focusIn(Panes.focused().active); history.replaceState(null, '', '#' + k); }
 $('#tour').addEventListener('click', e => menu(e.currentTarget, [{ head: 'Not part of the app' }, ...Object.entries(SCENES).map(([k, [t]]) => ({ text: t, run: () => scene(k) }))], 'Screens'));
 
-/* Follow the window without springing. */
-let calm;
-function live(fn) { const w = work_(); w.classList.add('still'); fn(); clearTimeout(calm); calm = setTimeout(() => { if (!drag) w.classList.remove('still'); }, 60); }
-new ResizeObserver(() => S && live(drawPanes)).observe(work_());
+new ResizeObserver(() => S && placePanes()).observe(work_());
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { applyTheme(S.theme); });
 
 document.title = PRODUCT;
