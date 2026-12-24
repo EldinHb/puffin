@@ -9,7 +9,7 @@ const RULES: Record<string, { folders: string[]; packages: string[] }> = {
   protocol: { folders: [], packages: ['zod'] },
   engine: { folders: ['protocol'], packages: ['node'] },
   app: { folders: ['protocol'], packages: ['node', 'electron'] },
-  ui: { folders: ['protocol'], packages: ['react', 'react-dom'] },
+  ui: { folders: ['protocol'], packages: ['react', 'react-dom', 'react-markdown', '@material/material-color-utilities'] },
 };
 
 const IMPORT = /(?:from\s*|import\s*\(?\s*)(['"])([^'"\n]+)\1/g;

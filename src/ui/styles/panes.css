@@ -1,0 +1,123 @@
+#work { grid-area: 2 / 3; position: relative; margin: 0 8px 8px 0; min-width: 0; }
+.noside #work { margin-left: 0; }
+
+/* A pane and what is in it are separate elements in one flat layer. A tab moves by getting another
+   place, never by moving in the document, so nothing in it starts again. */
+.pane, .content { position: absolute; transition: background-color .2s, opacity .2s; }
+.pane { display: flex; flex-direction: column; background: var(--pane-2); border-radius: var(--r-pane); overflow: hidden; }
+.pane.focus { background: var(--pane); }
+.content {
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 0 0 var(--r-pane) var(--r-pane);
+  container-type: inline-size;
+}
+/* A tab behind another one keeps its place in the text, but costs no drawing. */
+.content.behind { visibility: hidden; content-visibility: hidden; }
+.content > .scroll { flex: 1; min-height: 0; }
+.zoomed { z-index: 3; }
+.away { opacity: 0; }
+
+/* Panes spring only while the layout itself changes, never because the window or sidebar does. */
+.spring :is(.pane, .content:not(.moved)) {
+  transition: left var(--move) var(--glide), top var(--move) var(--glide), width var(--move) var(--glide),
+    height var(--move) var(--glide), background-color .2s, opacity .2s;
+}
+
+.strip { display: flex; align-items: center; gap: 2px; padding: 6px 8px 4px; height: 42px; flex: none; }
+.tabs { display: flex; gap: 2px; min-width: 0; overflow: auto hidden; scrollbar-width: none; padding: 3px; margin: -3px; }
+.tab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  min-width: 40px;
+  max-width: 200px;
+  padding: 0 10px;
+  border-radius: var(--r-full);
+  color: var(--on-surface-variant);
+  cursor: pointer;
+  user-select: none;
+  touch-action: none;
+  position: relative;
+  font-size: 13px;
+  flex: 0 3 auto;
+  transition: border-radius var(--fast) var(--spring), background-color .15s;
+}
+.tab > .ic { width: 16px; height: 16px; }
+.tab > .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tab:hover { background: var(--surface-container-high); }
+.tab[aria-selected=true] {
+  background: var(--surface-container-highest);
+  color: var(--on-surface);
+  font-weight: 560;
+  flex-shrink: 1;
+  min-width: 72px;
+  padding-right: 6px;
+}
+.focus .tab[aria-selected=true] { background: var(--secondary-container); color: var(--on-secondary-container); font-weight: 640; }
+.tab:active { border-radius: var(--r-press); }
+.x { width: 20px; height: 20px; display: grid; place-items: center; border-radius: var(--r-full); opacity: 0; flex: none; }
+.x .ic { width: 14px; height: 14px; }
+.tab[aria-selected=false] .x { position: absolute; right: 5px; background: var(--surface-container-high); }
+.tab:hover .x, .tab[aria-selected=true] .x { opacity: 1; }
+.x:hover { background: color-mix(in srgb, currentColor 14%, transparent); }
+
+.split { position: absolute; z-index: 2; touch-action: none; }
+.split.row-bar { cursor: col-resize; }
+.split.col-bar { cursor: row-resize; }
+.split::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  border-radius: 9px;
+  background: var(--outline);
+  opacity: 0;
+  transition: opacity .15s, height var(--fast) var(--spring), width var(--fast) var(--spring);
+}
+.split.row-bar::after { width: 4px; height: 28px; }
+.split.col-bar::after { height: 4px; width: 28px; }
+.split:hover::after, .split:focus-visible::after, .split.sizing::after { opacity: 1; }
+.split.row-bar.sizing::after { height: 48px; }
+.split.col-bar.sizing::after { width: 48px; }
+.split:focus-visible { outline-offset: -2px; border-radius: 6px; }
+
+.dragging, .dragging * { cursor: grabbing !important; user-select: none; }
+.dragtab {
+  position: fixed;
+  z-index: 60;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 6px 14px 6px 10px;
+  border-radius: var(--r-full);
+  background: var(--primary);
+  color: var(--on-primary);
+  font-size: 13px;
+  font-weight: 600;
+}
+.dragtab .ic { width: 16px; height: 16px; }
+.zone {
+  position: absolute;
+  z-index: 5;
+  pointer-events: none;
+  opacity: 0;
+  border-radius: var(--r-pane);
+  background: color-mix(in srgb, var(--secondary-container) 93%, transparent);
+  color: var(--on-secondary-container);
+  box-shadow: inset 0 0 0 2px var(--primary);
+  display: grid;
+  place-items: center;
+  font: var(--w-display) var(--t-head) var(--font-display);
+  transition: left var(--fast) var(--glide), top var(--fast) var(--glide), width var(--fast) var(--glide),
+    height var(--fast) var(--glide), opacity .12s;
+}
+.zone.on { opacity: 1; }
+.zone.thin { background: var(--primary); border-radius: 3px; box-shadow: none; }
+.panekeys .pane.focus { box-shadow: 0 0 0 2px var(--primary); }

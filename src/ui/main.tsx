@@ -1,9 +1,53 @@
-import { StrictMode } from 'react';
+import { StrictMode, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { App } from './App.tsx';
+import './styles/base.css';
+import './styles/controls.css';
+import './styles/shell.css';
+import './styles/panes.css';
+import './styles/chat.css';
+import './styles/settings.css';
+import './styles/palette.css';
+import { engineState, subscribe } from './client.ts';
+import { listenToKeys } from './commands/keys.ts';
+import { WorkArea } from './panes/WorkArea.tsx';
+import { followEngine } from './shell/follow.ts';
+import { Connection, Overlays, Starting } from './shell/Overlays.tsx';
+import { Rail } from './shell/Rail.tsx';
+import { Sidebar } from './shell/Sidebar.tsx';
+import { followAppearance } from './theme/theme.ts';
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-);
+const root = (id: string) => createRoot(document.getElementById(id)!);
+const draw = (id: string, node: ReactNode) => root(id).render(<StrictMode>{node}</StrictMode>);
+
+followAppearance();
+const over = root('over');
+over.render(<Starting />);
+
+// The sidebar, the working area and what floats over them are separate trees. Choosing a category
+// cannot draw the work again, and nothing that happens in the work can touch the sidebar.
+const start = () => {
+  if (engineState().connection !== 'online') return false;
+  followEngine();
+  listenToKeys();
+  draw(
+    'shell',
+    <>
+      <Rail />
+      <Sidebar />
+    </>,
+  );
+  draw('work', <WorkArea />);
+  draw('top', <Connection />);
+  over.render(
+    <StrictMode>
+      <Overlays />
+    </StrictMode>,
+  );
+  return true;
+};
+
+if (!start()) {
+  const stop = subscribe(() => {
+    if (start()) stop();
+  });
+}

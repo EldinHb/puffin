@@ -1,0 +1,178 @@
+import { memo, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { chatStatus, needsYou, toProblem, type AskItem, type Chat, type StatusIcon } from '../../protocol/index.ts';
+import { goToAsk, newChat, openChat, removeChat } from '../chat/actions.ts';
+import { request, useEngine } from '../client.ts';
+import { chatCommands, run } from '../commands/commands.ts';
+import { Icon } from '../components/Icon.tsx';
+import type { IconName } from '../icons/icons.ts';
+import { useStore } from '../lib/store.ts';
+import { cx } from '../lib/text.ts';
+import { openMenu, renaming, showSnack, side, toggleProject } from './state.ts';
+import { SideScroll, useIsShown } from './Sidebar.tsx';
+
+export function ChatList() {
+  const projects = useEngine((state) => state.projects);
+  return (
+    <>
+      <div className="sidehead">
+        <h2>Chats</h2>
+        <button type="button" className="tonal" aria-label="New chat" onClick={newChat}>
+          <Icon name="add" />
+          New
+        </button>
+      </div>
+      <SideScroll category="chats">
+        <NeedsYou />
+        {projects.map(({ id, name }) => (
+          <ProjectChats key={id} id={id} name={name} />
+        ))}
+        {!projects.length && <p className="dim pad">Your chats show up here.</p>}
+      </SideScroll>
+    </>
+  );
+}
+
+const ASK_ICONS: Partial<Record<StatusIcon, IconName>> = { question: 'help', approval: 'shield' };
+
+/** Everything that waits for you. Answers are given in the chat; a row only takes you there. */
+function NeedsYou() {
+  const chats = useEngine((state) => state.chats);
+  const waiting = useMemo(() => needsYou({ chats } as Parameters<typeof needsYou>[0]), [chats]);
+  if (!waiting.length) return null;
+  return (
+    <section className="needs" aria-label="Needs you">
+      <h3>Needs you</h3>
+      {waiting.map(({ chat, item }) => (
+        <button key={item.id} type="button" className="item" onClick={() => goToAsk(chat.id, item.id)}>
+          <Icon name={ASK_ICONS[item.kind] ?? 'help'} />
+          <span className="t">
+            <b>{nameOf(item)}</b>
+            <small>{chat.title}</small>
+          </span>
+        </button>
+      ))}
+    </section>
+  );
+}
+
+const nameOf = (item: AskItem) => (item.kind === 'question' ? item.question : `Approve: ${item.title}`);
+
+function ProjectChats({ id, name }: { id: string; name: string }) {
+  const chats = useEngine((state) => state.chats);
+  const isOpen = useStore(side, ({ shut }) => !shut.includes(id));
+  // The ids as one text, so that streaming does not draw the list again.
+  const ids = useMemo(
+    () =>
+      [...chats.values()]
+        .filter(({ chat }) => chat.projectId === id)
+        .sort((a, b) => b.chat.updatedAt - a.chat.updatedAt)
+        .map(({ chat }) => chat.id),
+    [chats, id],
+  );
+  return (
+    <section aria-label={name}>
+      <h3>
+        <button type="button" aria-expanded={isOpen} onClick={() => toggleProject(id)}>
+          <Icon name="chevron_right" />
+          <span>{name}</span>
+        </button>
+      </h3>
+      {isOpen && ids.map((chatId) => <ChatRow key={chatId} chatId={chatId} />)}
+      {isOpen && !ids.length && <p className="dim pad">No chats yet</p>}
+    </section>
+  );
+}
+
+const ChatRow = memo(function ChatRow({ chatId }: { chatId: string }) {
+  const chat = useEngine((state) => state.chats.get(chatId)?.chat);
+  const status = useEngine((state) => {
+    const now = state.chats.get(chatId);
+    return now && chatStatus(now).text;
+  });
+  const state = useEngine((state) => {
+    const now = state.chats.get(chatId);
+    return now && chatStatus(now).state;
+  });
+  const isShown = useIsShown('chat', chatId);
+  const isRenaming = useStore(renaming, (id) => id === chatId);
+  const more = useRef<HTMLButtonElement>(null);
+  const row = useRef<HTMLButtonElement>(null);
+  if (!chat) return null;
+  if (isRenaming) return <Rename chat={chat} />;
+
+  const showMenu = () =>
+    openMenu(
+      more.current!,
+      `Chat: ${chat.title}`,
+      chatCommands(chatId).map((command) => ({ text: command.name.replace(' this chat', ''), icon: command.icon, run: () => (command.leaves ? command.run() : run(command)) })),
+    );
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key === 'F2') renaming.set(chatId);
+    if (event.key === 'Delete' || event.key === 'Backspace') {
+      const next = (row.current!.parentElement!.nextElementSibling ?? row.current!.parentElement!.previousElementSibling)?.querySelector('button');
+      next?.focus();
+      void removeChat(chatId);
+    }
+  };
+  // Done says nothing, and what needs you is at the top of the list already.
+  const isQuiet = state === 'done' || state === 'new' || state === 'needs-you';
+
+  return (
+    <div
+      className="chatrow"
+      onContextMenu={(event) => {
+        event.preventDefault();
+        showMenu();
+      }}
+    >
+      <button ref={row} type="button" className={cx('item', isShown && 'cur')} aria-current={isShown || undefined} onClick={() => openChat(chatId)} onKeyDown={onKeyDown}>
+        <span className="t">{chat.title}</span>
+        {!isQuiet && <small className={cx(state === 'working' && 'working')}>{status}</small>}
+      </button>
+      <button ref={more} type="button" className="icon" aria-label={`More for ${chat.title}`} aria-haspopup="menu" onClick={showMenu}>
+        <Icon name="more_horiz" />
+      </button>
+    </div>
+  );
+});
+
+/** The title as a text box. Enter or leaving it saves, Escape does not. */
+function Rename({ chat }: { chat: Chat }) {
+  const [title, setTitle] = useState(chat.title);
+  const isDone = useRef(false);
+
+  const finish = async (isSaved: boolean) => {
+    if (isDone.current) return;
+    isDone.current = true;
+    renaming.set(null);
+    if (!isSaved || !title.trim() || title.trim() === chat.title) return;
+    try {
+      await request('updateChat', { chatId: chat.id, title });
+    } catch (error) {
+      showSnack(toProblem(error).message);
+    }
+  };
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    void finish(true);
+  };
+
+  return (
+    <form onSubmit={submit}>
+      <input
+        className="input rename"
+        aria-label="Title of this chat"
+        autoFocus
+        value={title}
+        onFocus={(event) => event.target.select()}
+        onChange={(event) => setTitle(event.target.value)}
+        onBlur={() => void finish(true)}
+        onKeyDown={(event) => {
+          if (event.key !== 'Escape') return;
+          event.stopPropagation();
+          void finish(false);
+        }}
+      />
+    </form>
+  );
+}

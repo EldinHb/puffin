@@ -1,0 +1,53 @@
+import { flushSync } from 'react-dom';
+import { focusedPane } from '../panes/tree.ts';
+import { currentLayout } from '../panes/workspace.ts';
+
+/** Draws what just changed, so that the new elements can take the focus. Not for use while drawing. */
+export const drawNow = () => flushSync(() => {});
+
+export const tabElement = (tabId: string) => document.getElementById(`tab-${tabId}`);
+export const panelElement = (tabId: string) => document.getElementById(`panel-${tabId}`);
+
+/** Focuses the shown tab of the focused pane. */
+export function focusTab() {
+  drawNow();
+  tabElement(focusedPane(currentLayout()).active)?.focus();
+}
+
+/** Focuses what you would use first in a tab: its text box, or else the tab itself. */
+export function focusInside(tabId: string) {
+  drawNow();
+  const box = panelElement(tabId)?.querySelector<HTMLElement>('[data-first]');
+  (box ?? tabElement(tabId))?.focus({ preventScroll: true });
+}
+
+const TABBABLE = 'a[href], button, input, textarea, [tabindex]';
+
+const tabbable = (root: Element | null | undefined) =>
+  [...(root?.querySelectorAll<HTMLElement>(TABBABLE) ?? [])].filter(
+    (one) => one.tabIndex >= 0 && !one.hasAttribute('disabled') && !one.closest('[inert]') && one.checkVisibility({ visibilityProperty: true }),
+  );
+
+/**
+ * Tab goes through the panes as they look: the tabs of a pane, what is in it, then the next pane.
+ * In the page the contents are elsewhere (see styles/panes.css), so the browser's own order is wrong.
+ */
+export function moveThroughPanes(event: KeyboardEvent) {
+  const work = document.getElementById('work')!;
+  const panes = [...work.querySelectorAll<HTMLElement>('.pane:not([inert])')].sort(
+    (a, b) => a.offsetLeft - b.offsetLeft || a.offsetTop - b.offsetTop,
+  );
+  const order = [
+    ...tabbable(document.getElementById('rail')),
+    ...tabbable(document.getElementById('side')),
+    ...panes.flatMap((pane) => [
+      ...tabbable(pane),
+      ...tabbable(work.querySelector(`.content[data-pane="${pane.dataset.pane}"]:not(.behind)`)),
+    ]),
+    ...[...work.querySelectorAll<HTMLElement>('.split')],
+  ];
+  const at = order.indexOf(document.activeElement as HTMLElement);
+  if (at === -1) return;
+  event.preventDefault();
+  order.at((at + (event.shiftKey ? -1 : 1)) % order.length)!.focus();
+}

@@ -1,0 +1,145 @@
+body {
+  --side-now: var(--side);
+  display: grid;
+  grid-template: 34px minmax(0, 1fr) / var(--rail) var(--side-now) minmax(0, 1fr);
+  transition: grid-template-columns var(--move) var(--glide);
+}
+@media (max-width: 1200px) { body { --side-now: var(--side-narrow); } }
+body.noside { grid-template-columns: var(--rail) 0 minmax(0, 1fr); }
+#shell { display: contents; }
+
+/* The title bar. The system draws its three buttons at the left. */
+#top { grid-column: 1 / -1; display: flex; align-items: center; justify-content: center; -webkit-app-region: drag; }
+.connection {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100vw - 200px);
+  padding: 2px 14px;
+  border-radius: var(--r-full);
+  background: var(--tertiary-container);
+  color: var(--on-tertiary-container);
+  font-size: var(--t-small);
+}
+.connection > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.connection .ic { width: 16px; height: 16px; }
+
+#rail { grid-area: 2 / 1; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 6px 0 12px; }
+#rail button {
+  width: 44px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--r-full);
+  color: var(--on-surface-variant);
+  position: relative;
+  transition: border-radius var(--fast) var(--spring), background-color .2s, color .2s;
+}
+#rail button .ic { width: 22px; height: 22px; }
+#rail button:hover { background: var(--surface-container-highest); }
+#rail button.open { background: var(--secondary-container); color: var(--on-secondary-container); border-radius: var(--r-m); }
+#rail button.was { color: var(--on-surface); }
+#rail button:active { border-radius: var(--r-press); }
+.badge {
+  position: absolute;
+  top: -2px;
+  right: -1px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: var(--r-full);
+  background: var(--tertiary);
+  color: var(--on-tertiary);
+  font-size: 11px;
+  line-height: 17px;
+  font-weight: 700;
+  text-align: center;
+}
+
+#side {
+  grid-area: 2 / 2;
+  min-width: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 8px;
+  transition: opacity .2s;
+}
+.noside #side { opacity: 0; }
+#side > * { width: calc(var(--side-now) - 8px); }
+#side > .scroll { flex: 1; min-height: 0; padding-bottom: 12px; }
+.sidehead { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 4px 10px 12px; min-height: 48px; }
+.sidehead .tonal { min-height: 30px; padding: 0 12px 0 8px; }
+.sidehead .ic { width: 18px; height: 18px; }
+#side section { margin-bottom: 12px; }
+#side section > h3 {
+  font-family: var(--font);
+  font-size: var(--t-small);
+  font-weight: 600;
+  color: var(--on-surface-variant);
+  padding: 6px 12px 4px;
+}
+#side section > h3 button { display: flex; align-items: center; gap: 2px; max-width: 100%; margin-left: -8px; font-weight: 600; }
+#side section > h3 span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#side h3 .ic { width: 18px; height: 18px; transition: transform var(--fast) var(--spring); }
+#side h3 [aria-expanded=true] > .ic { transform: rotate(90deg); }
+#side .pad { padding: 0 12px 8px; }
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: var(--row);
+  padding: 3px 12px;
+  border-radius: var(--r-full);
+  position: relative;
+  transition: border-radius var(--fast) var(--spring), background-color .15s;
+}
+.item .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.item .ic { width: 18px; height: 18px; color: var(--on-surface-variant); }
+.item small { color: var(--on-surface-variant); white-space: nowrap; }
+.item.cur { background: var(--surface-container-highest); font-weight: 600; border-radius: var(--r-m); }
+.item.cur small { font-weight: 400; }
+#side :focus-visible { outline-offset: -2px; }
+.item .working { color: var(--primary); font-weight: 600; }
+
+/* A chat in the list. Its menu button takes the place of the status while you point at it. */
+.chatrow { position: relative; }
+.chatrow .icon { position: absolute; right: 4px; top: 50%; translate: 0 -50%; opacity: 0; }
+.chatrow .icon:is(:focus-visible, [aria-expanded=true]), .chatrow:hover .icon { opacity: 1; }
+.chatrow:has(.icon:is(:hover, :focus-visible, [aria-expanded=true])) .item, .chatrow:hover .item { padding-right: 36px; }
+.chatrow:is(:hover, :focus-within) small { display: none; }
+.rename { min-height: var(--row); padding: 3px 12px; background: var(--surface-container-lowest); }
+
+.needs { background: var(--tertiary-container); color: var(--on-tertiary-container); border-radius: var(--r-l); padding: 6px 4px; }
+#side .needs > h3 { color: inherit; padding: 4px 10px; }
+.needs .item { padding: 5px 10px; border-radius: var(--r-m); }
+.needs .item .ic, .needs small { color: inherit; }
+.needs b { font-weight: 600; }
+.needs .t :is(b, small) { overflow: hidden; text-overflow: ellipsis; display: block; line-height: 1.35; }
+
+/* Pane keys */
+.keystrip {
+  position: fixed;
+  z-index: 40;
+  left: 50%;
+  bottom: 20px;
+  translate: -50% 0;
+  width: max-content;
+  max-width: calc(100vw - 40px);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 16px;
+  padding: 9px 18px;
+  border-radius: var(--r-full);
+  background: var(--inverse-surface);
+  color: var(--inverse-on-surface);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+.keystrip kbd { font: 600 12px var(--font); color: var(--inverse-primary); margin-right: 5px; }
+
+/* Before the first connection */
+.starting { position: fixed; inset: 0; }

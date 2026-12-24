@@ -1,0 +1,117 @@
+import { useState, type FormEvent } from 'react';
+import type { ApprovalItem, QuestionItem } from '../../protocol/index.ts';
+import { Icon } from '../components/Icon.tsx';
+import { request } from '../client.ts';
+import { focusInside } from '../lib/focus.ts';
+import { activeTab } from '../panes/workspace.ts';
+import { attempt } from './actions.ts';
+import { Entering } from './Entering.tsx';
+
+/** Answers, and puts the focus back in the message box, because the button that had it is gone. */
+async function answer(chatId: string, work: () => Promise<unknown>) {
+  if ((await attempt(chatId, work)) && activeTab().about === chatId) focusInside(activeTab().id);
+}
+
+export function Approval({ item }: { item: ApprovalItem }) {
+  if (item.state !== 'open') {
+    const said = item.allowed === null ? 'Nobody answered this in time:' : item.allowed ? 'You allowed this:' : 'You did not allow this:';
+    return (
+      <Entering as="div" kind="rise" className="msg" id={`${item.id}-answer`}>
+        <p className="dim">
+          <Icon name={item.allowed ? 'check' : 'close'} /> {said} <code>{item.detail}</code>
+        </p>
+      </Entering>
+    );
+  }
+  const give = (allowed: boolean) => answer(item.chatId, () => request('answerApproval', { itemId: item.id, allowed }));
+  return (
+    <Entering as="section" kind="grow" className="card ask" id={item.id} label="Approval">
+      <h3>
+        <Icon name="shield" />
+        {item.title}
+      </h3>
+      <pre>{item.detail}</pre>
+      {item.reason && <p>{item.reason}</p>}
+      <div className="row">
+        <button type="button" className="filled" onClick={() => void give(true)}>
+          Allow
+        </button>
+        <button type="button" className="text" onClick={() => void give(false)}>
+          Don’t allow
+        </button>
+      </div>
+    </Entering>
+  );
+}
+
+export function Question({ item }: { item: QuestionItem }) {
+  const [chosen, setChosen] = useState<string[]>([]);
+  const [text, setText] = useState('');
+
+  if (item.state !== 'open') {
+    const said = [...(item.answer?.choices ?? []), item.answer?.text].filter(Boolean).join(', ');
+    return (
+      <Entering as="div" kind="rise" className="msg" id={`${item.id}-answer`}>
+        <p className="dim">
+          <Icon name={said ? 'check' : 'close'} /> {item.question} {said ? `You chose “${said}”.` : 'You did not answer this in time.'}
+        </p>
+      </Entering>
+    );
+  }
+
+  const give = (choices: string[]) =>
+    answer(item.chatId, () => request('answerQuestion', { itemId: item.id, choices, text: text.trim() || null }));
+  const choose = (label: string) => {
+    if (!item.multiple) void give([label]);
+    else setChosen((now) => (now.includes(label) ? now.filter((one) => one !== label) : [...now, label]));
+  };
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (chosen.length || text.trim()) void give(chosen);
+  };
+  const isShort = !item.multiple && item.options.every(({ description }) => !description);
+
+  return (
+    <Entering as="section" kind="grow" className="card ask" id={item.id} label="Question">
+      <h3>
+        <Icon name="help" />
+        {item.question}
+      </h3>
+      <div className={isShort ? 'row' : 'options'}>
+        {item.options.map(({ label, description }) =>
+          isShort ? (
+            <button key={label} type="button" className="filled" onClick={() => choose(label)}>
+              {label}
+            </button>
+          ) : (
+            <button
+              key={label}
+              type="button"
+              className="option"
+              aria-pressed={item.multiple ? chosen.includes(label) : undefined}
+              onClick={() => choose(label)}
+            >
+              <span>
+                <b>{label}</b>
+                {description && <small>{description}</small>}
+              </span>
+              {chosen.includes(label) && <Icon name="check" />}
+            </button>
+          ),
+        )}
+      </div>
+      <form onSubmit={submit}>
+        <input
+          className="input"
+          aria-label="Your own answer"
+          placeholder={item.multiple ? 'Add something' : 'Or write your own answer'}
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+        />
+        <button className="filled" disabled={!chosen.length && !text.trim()}>
+          Answer
+        </button>
+      </form>
+    </Entering>
+  );
+}

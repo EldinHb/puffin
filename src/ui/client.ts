@@ -22,14 +22,30 @@ const listeners = new Set<() => void>();
 window.puffin.listen((event) => {
   const before = state;
   state = nextState(before, event);
-  if (event.type === 'welcome' && event.snapshot) {
-    // The snapshot does not hold whole chats. Ask again for the ones that were open.
-    for (const { chat, loaded } of before.chats.values()) if (loaded) void loadChat(chat.id);
-  }
-  for (const listener of listeners) listener();
+  if (event.type === 'welcome' && event.snapshot) keepOpenChats(before);
+  for (const listener of [...listeners]) listener();
 });
 
-function subscribe(listener: () => void) {
+/** The snapshot does not hold whole chats. The ones that were open stay as they are until they are fetched again. */
+function keepOpenChats(before: ClientState) {
+  const chats = new Map(state.chats);
+  for (const [id, old] of before.chats) {
+    const now = chats.get(id);
+    if (!old.loaded || !now) continue;
+    chats.set(id, { chat: now.chat, loaded: true, turns: merge(old.turns, now.turns), items: merge(old.items, now.items) });
+    request('loadChat', { chatId: id }).catch(() => {}); // Without a connection, the next welcome does this again.
+  }
+  state = { ...state, chats };
+}
+
+function merge<T extends { id: string; number: number }>(old: T[], now: T[]): T[] {
+  const byId = new Map([...old, ...now].map((record) => [record.id, record]));
+  return [...byId.values()].sort((a, b) => a.number - b.number);
+}
+
+export const engineState = () => state;
+
+export function subscribe(listener: () => void) {
   listeners.add(listener);
   return () => listeners.delete(listener);
 }
