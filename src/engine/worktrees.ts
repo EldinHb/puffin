@@ -16,7 +16,7 @@ import { repository as repositoryWith } from './repositories.ts';
 import { MADE_AGAIN } from './risks.ts';
 import { runCommand } from './run-command.ts';
 import type { Store } from './store.ts';
-import { checkTake, doTake, emptyKeptOf, InTheWay, lateSaves, leaveAsChanges, stateOfTake, TornError, undoing, type Saved } from './take.ts';
+import { AwayError, checkTake, doTake, emptyKeptOf, InTheWay, lateSaves, leaveAsChanges, stateOfTake, TornError, undoing, type Saved } from './take.ts';
 
 /** A larger file is not shown line by line, in bytes. */
 const LARGEST_DIFF = 1024 * 1024;
@@ -446,6 +446,10 @@ export class Worktrees implements Copies {
   private async planOne(chat: Chat, result: ResultItem, repositoryId: string) {
     const { worktree, access } = this.mine(chat, repositoryId);
     if (access === 'read') throw cannot('This chat may only read it now. Nothing was changed.', 'Allow changes in it, then accept again.');
+    const { folder } = repositoryWith(this.store, repositoryId);
+    const kept = this.store.checkpointIn(repositoryId, chat.id, resultName(result.turnId));
+    // Away, or another repository in its place: that one does not have this work.
+    if (identityOf(folder) === null || (kept && !(await commitAt(folder, kept.commit)))) throw new AwayError(folder);
     const { commit, base } = await this.resultOf(chat, result, repositoryId);
     const { message } = result.repositories.find((one) => one.repositoryId === repositoryId)!;
     const repository = await this.repositoryOf(repositoryId);

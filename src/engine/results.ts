@@ -145,7 +145,7 @@ export class Results {
     if (messages.length) this.store.putItem(result); // What the user wrote stays, also when it cannot be accepted now.
     const { accepted, problem } = await this.copies.accept(this.store.chat(id.chatId)!, result).catch((error: unknown) => {
       const { problem } = error instanceof ProblemError ? error : { problem: null };
-      if (result.state === 'open' && (problem?.code === 'conflict' || problem?.code === 'cannot-accept')) this.store.putItem({ ...this.find(id), problem });
+      if (result.state === 'open' && ['conflict', 'cannot-accept', 'folder-missing'].includes(problem?.code ?? '')) this.store.putItem({ ...this.find(id), problem });
       throw error;
     });
     this.endTests(id.chatId);

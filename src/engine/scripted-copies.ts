@@ -144,10 +144,13 @@ export class ScriptedCopies implements Copies {
       return Promise.reject(new ProblemError('conflict', 'Newer commits on main change the same lines: src/frost/warning.ts.', 'Let the agent solve it, then accept the new result.'));
     }
     copy.wasRefused = true;
+    if (isFirst && title.includes('unplugged')) {
+      return Promise.reject(new ProblemError('folder-missing', `The repository is not at /Volumes/Garden/${basename(chat.repositories[0]!.worktree!.folder)} now, or another one is there. Nothing was changed.`, 'Put it back, then accept again.'));
+    }
     if (isFirst && title.includes('editing')) {
       return Promise.reject(new ProblemError('cannot-accept', 'You are changing src/frost/warning.ts yourself. Nothing was changed.', 'Commit or undo your change in that file, then accept again.'));
     }
-    const accepted: Accepted[] = result.repositories.map(({ repositoryId }) => ({ repositoryId, commit: 'c0ffee1c0ffee1c0ffee1c0ffee1c0ffee1c0ffe', branch: 'main', newer: title.includes('newer') ? 3 : 0, isElsewhere: title.includes('elsewhere'), saved: title.includes('saving') ? [{ path: 'src/frost/warning.ts', place: `${chat.repositories[0]!.worktree!.folder}/.git/puffin-saved/2026-07-30T10-00-00.000Z/src/frost/warning.ts` }] : [] }));
+    const accepted: Accepted[] = result.repositories.map(({ repositoryId }) => ({ repositoryId, commit: 'c0ffee1c0ffee1c0ffee1c0ffee1c0ffee1c0ffe', branch: 'main', newer: title.includes('newer') ? 3 : 0, isElsewhere: title.includes('elsewhere'), saved: title.includes('saving') ? [{ path: 'src/frost/warning.ts', place: `${chat.repositories[0]!.worktree!.folder}/.git/puffin-kept/2026-07-30T10-00-00.000Z/was/old/src/frost/warning.ts` }] : [] }));
     if (isFirst && title.includes('halfway') && accepted.length > 1) {
       return Promise.resolve({ accepted: accepted.slice(0, 1), problem: { code: 'cannot-accept' as const, message: `Puffin was cut off, and src/zones.ts changed since then. Only ${basename(chat.repositories[0]!.worktree!.folder)} has the work.`, fix: 'Commit or undo your change in that file, then accept the rest.' } });
     }

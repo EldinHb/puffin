@@ -9,7 +9,7 @@ Needs Node 22.13 or later on macOS. `npm install`, then:
 | `npm run check` | Types and lint |
 | `npm test` | Logic, the store, and a real engine behind a real socket |
 | `npm run test:app` | Builds, then drives the real app. Windows stay hidden; `page.screenshot()` still works |
-| `npm run test:real` | The same with the real agents: about 14 tiny turns of `claude` on Haiku 15 of `codex` on GPT-6-Luna and 13 of `agy` on Gemini 4 Hydrogen, with your own sign-in, and more with a scripted model, which are free. Without Codex or Antigravity its tests are skipped. Only the free ones: add `-- scripted several modes`. Start it by hand |
+| `npm run test:real` | The same with the real agents: about 14 tiny turns of `claude` on Haiku 15 of `codex` on GPT-6-Luna and 13 of `agy` on Gemini 4 Hydrogen, with your own sign-in, and more with a scripted model, which are free. Without Codex or Antigravity its tests are skipped. Only the free ones: add `-- scripted several modes git-commands --grep-invert "the real model"`. Start it by hand |
 | `npm run build` | Builds into `out/` |
 
 These can run beside each other, also on a busy computer. Tests that need a folder outside the system's temporary one use `.test-work`. The tests with the real `git-lfs` are skipped when that program is not on your `PATH`.
@@ -354,7 +354,7 @@ A word in the message chooses what it does:
 | `error` | A failed step, then a failed turn |
 | `long` | About eight seconds of Markdown: headings, code, a table, many paragraphs |
 | `job` in the first message | Work in copies, with an open result. Of a repository with commands, the setup and tests run; one with `fail` in it fails |
-| `clash`, `editing`, `halfway` in that same message | The first Accept is refused by newer commits, by a file you are editing, or is done in part (with two repositories) |
+| `clash`, `editing`, `unplugged`, `halfway` in that same message | The first Accept is refused by newer commits, by a file you are editing, because the repository is away, or is done in part (with two repositories) |
 | `both`, `submodule`, `hook`, `why`, later too | Changes in every repository; a gap; a commit hook that Accept does not run (`skippedHooks`); a turn that changes nothing |
 | `other branch` | Commits on `feature` in the copy, which are not in the result (`worktree.kept`), for removing the chat |
 | `large` | A changed file of 20,000 lines |
