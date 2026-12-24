@@ -187,6 +187,25 @@ test('it stops when no window is open and nothing runs, not before', async () =>
   await eventually(() => expect(replaced).toHaveBeenCalledOnce());
 });
 
+test('agents keep their order, also when a later one answers first', async () => {
+  stop();
+  let answerFirst = () => {};
+  const isAsked = new Promise<void>((resolve) => (answerFirst = resolve));
+  const named = async (id: string) => ({ ...(await new FakeAgent().describe()), id });
+  await start(0, [
+    agentThat(() => Promise.resolve(), async () => {
+      await isAsked;
+      return named('slow');
+    }),
+    agentThat(() => Promise.resolve(), () => {
+      setTimeout(answerFirst, 50);
+      return named('quick');
+    }),
+  ]);
+  const client = await online();
+  await eventually(() => expect(client.state.agents.map(({ id }) => id)).toEqual(['slow', 'quick']));
+});
+
 test('an agent with a problem is noticed again when the problem is gone', async () => {
   stop();
   let problem: Agent['problem'] = { code: 'agent-not-installed', message: 'Not there.', fix: null };
