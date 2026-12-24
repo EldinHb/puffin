@@ -22,6 +22,7 @@ import {
 import type { AgentAdapter, Always, Answer, PlanAnswer, TurnEvents, TurnInput, TurnRepository } from './agents/agent.ts';
 import type { Copies } from './copies.ts';
 import { checkFolder, type ProjectSettings } from './folder.ts';
+import { newestSubjects } from './commits.ts';
 import { capture, changedFiles, deleteCheckpoint, GitError, saveCheckpoint } from './git.ts';
 import { planGitChange, type GitRequest } from './git-tool.ts';
 import { endProcesses, ProcessTree } from './leftovers.ts';
@@ -40,6 +41,8 @@ const END_AGAIN = 1000;
 /** Streamed text is stored and sent this often, not for every word. */
 const TEXT_INTERVAL = 40;
 /** How long a removed chat can be brought back, at least. */
+/** In characters. */
+const LONGEST_MESSAGE = 5000;
 const KEEP_REMOVED = 24 * 60 * 60 * 1000;
 /** After how long without a message the copies of a chat make room. */
 const PARK_AFTER = 14 * 24 * 60 * 60 * 1000;
@@ -64,6 +67,10 @@ interface RunningTurn {
   always: Map<string, Always>;
   /** What the agent got. A repository that is added during the turn comes into it. */
   input: TurnInput | null;
+  /** The commit messages that the agent proposes, by repository. */
+  messages: Map<string, string>;
+  /** The first lines of the newest commits, by repository. They show how the user writes them. */
+  subjects: Map<string, string[]>;
   /** The agent's process and what it started, when it told. */
   processes: ProcessTree | null;
   /** The chat used up what the user allowed. */
@@ -112,7 +119,7 @@ export class Chats {
     if (worksInFolder) return;
     this.changing.add(id);
     await results
-      .show(turn, (item) => this.addItem(turn, item))
+      .show(turn, new Map(), (item) => this.addItem(turn, item))
       .catch((error: unknown) => logFault('looking what a turn changed', error))
       .finally(() => this.changing.delete(id));
   }
@@ -359,8 +366,8 @@ export class Chats {
     return this.results.diff(params);
   }
 
-  acceptResult(id: AskId) {
-    return this.change(id.chatId, (results) => results.accept(id));
+  acceptResult(given: Params<'acceptResult'>) {
+    return this.change(given.chatId, (results) => results.accept(given));
   }
 
   async solveConflict(id: AskId) {
@@ -526,7 +533,7 @@ export class Chats {
       if (messageId) this.store.setReceived(messageId, chat.id);
     });
 
-    const running: RunningTurn = { stop: new AbortController(), waiting: new Map(), setMode: null, addresses: new Set(), always: new Map(), input: null, processes: null, isAtLimit: false, fault: null };
+    const running: RunningTurn = { stop: new AbortController(), waiting: new Map(), setMode: null, addresses: new Set(), always: new Map(), messages: new Map(), subjects: new Map(), input: null, processes: null, isAtLimit: false, fault: null };
     this.running.set(chat.id, running);
     const { signal } = running.stop;
     const events = this.eventsFor(turn, running);
@@ -586,7 +593,7 @@ export class Chats {
     const notes = this.store.project(projectId)?.notes ?? null;
     const session = this.store.session(turn.chatId);
     const isRewound = this.store.isEarlierSession(turn.chatId);
-    const input: TurnInput = { prompt, repositories: repositories as [TurnRepository], ...this.around(turn, repositories), notes, modelId, effortId, modeId, session, isRewound, signal };
+    const input: TurnInput = { prompt, repositories: repositories as [TurnRepository], ...this.around(turn, repositories, running), notes, modelId, effortId, modeId, session, isRewound, signal };
     running.input = input;
     try {
       await adapter.run(input, events);
@@ -594,7 +601,7 @@ export class Chats {
       // A program that the agent left behind could still change files.
       await running.processes?.end();
       if (!chat.worksInFolder && this.store.isOpen) {
-        await this.results!.show(turn, (item) => this.addItem(turn, item)).catch((error: unknown) => {
+        await this.results!.show(turn, running.messages, (item) => this.addItem(turn, item)).catch((error: unknown) => {
           logFault('looking what a turn changed', error);
           if (!(error instanceof GitError)) throw error;
           throw new ProblemError('internal', `The work is done, but Puffin could not look at what changed. ${error.reason}`, 'Solve that, then send a message. Nothing is lost: the work is in the copy of this chat.');
@@ -613,19 +620,20 @@ export class Chats {
   }
 
   /** What the agent has to know about these repositories together. */
-  private around(turn: Turn, repositories: TurnRepository[]): Pick<TurnInput, 'about' | 'innerProjects'> {
+  private around(turn: Turn, repositories: TurnRepository[], running: RunningTurn): Pick<TurnInput, 'about' | 'innerProjects'> {
     const innerProjects = this.store.repositories().flatMap((one) => {
       const outer = repositories.find(({ id, origin }) => id !== one.id && isInside(origin, one.folder));
       return outer ? [{ folder: join(outer.folder, relative(outer.origin, one.folder)), settings: settingsIfTrusted(this.store, one) }] : [];
     });
-    return { about: aboutCopies(this.store.chat(turn.chatId)!, repositories), innerProjects };
+    return { about: aboutCopies(this.store.chat(turn.chatId)!, repositories, running.subjects), innerProjects };
   }
 
   /** One repository as the agent gets it, with its copy made and set up. */
   private async prepare(turn: Turn, given: Repository, settings: ProjectSettings, hasCheckpoint: boolean, running: RunningTurn): Promise<TurnRepository> {
     const { worksInFolder } = this.store.chat(turn.chatId)!;
     const copy = worksInFolder ? null : await this.copyOf(turn, given, running);
-    // A copy is the top of a worktree of its own.
+    // A copy is the top of a repository of its own.
+    if (copy) running.subjects.set(given.id, await newestSubjects(copy.top));
     const top = copy ? null : await findRepository(this.store, given).catch(() => null);
     const { agentId, repositories } = this.store.chat(turn.chatId)!;
     const { id, name, folder, sandbox, allowed } = repository(this.store, given.id);
@@ -655,33 +663,34 @@ export class Chats {
       return worktree;
     };
     signal.throwIfAborted();
-    const isHere = known !== null && this.copies!.isThere(known);
-    if (isHere && known.isReady) return known;
+    // One that is not ready can be half made.
+    if (known?.isReady && this.copies!.isThere(known)) return known;
     const ofWhich = chat.repositories.length > 1 ? ` of ${name}` : '';
-    let copy = known;
-    if (!isHere) {
-      const making = { kind: 'step' as const, action: 'other' as const, title: `Make a copy${ofWhich} to work in`, detail: null, note: null, helper: null, output: null };
-      const step = this.addItem(turn, { ...making, state: 'working' });
-      try {
-        copy = put(await this.copies!.create(chat, repository(this.store, id)));
-      } catch (error) {
-        this.store.putItem({ ...step, ...making, state: 'failed' });
-        throw error;
-      }
-      this.store.putItem({ ...step, ...making, detail: copy.folder, state: 'done' });
+    let copy: Worktree;
+    const making = { kind: 'step' as const, action: 'other' as const, title: `Make a copy${ofWhich} to work in`, detail: null, note: null, helper: null, output: null };
+    const step = this.addItem(turn, { ...making, state: 'working' });
+    if (known) put({ ...known, isReady: false }); // After a crash halfway it is made again.
+    try {
+      copy = put(await this.copies!.create(chat, repository(this.store, id)));
+    } catch (error) {
+      this.store.putItem({ ...step, ...making, state: 'failed' });
+      throw error;
     }
+    this.store.putItem({ ...step, ...making, detail: copy.folder, state: 'done' });
     signal.throwIfAborted();
     if (setup !== null) {
       const title = `Set up the copy${ofWhich}`;
       const doing = { kind: 'step' as const, action: 'command' as const, title, detail: setup, note: null, helper: null };
       const step = this.addItem(turn, { ...doing, output: null, state: 'working' });
-      const { hasWorked, output } = await this.copies!.run(copy!, setup, false, signal);
-      this.store.putItem({ ...step, ...doing, output: visible(output), state: hasWorked ? 'done' : 'failed' });
+      const { hasWorked, output } = await this.copies!.run(copy, setup, false, signal);
+      const changed = hasWorked && !known ? await this.copies!.afterSetup(this.store.chat(turn.chatId)!, id) : [];
+      const note = changed.length ? visible(`This changed ${changed.slice(0, 5).join(', ')}${changed.length > 5 ? ` and ${changed.length - 5} more` : ''}. That stays in the copy: it is not in the result, unless the agent changes it further.`) : null;
+      this.store.putItem({ ...step, ...doing, note, output: visible(output), state: hasWorked ? 'done' : 'failed' });
       if (!hasWorked) throw new ProblemError('setup-failed', `The setup command of ${name} did not work, so the agent did not start with it.`, 'Look at what it printed, correct it, then choose Continue.');
     }
     // The setup runs with only what the user committed. What the agent made comes after it.
     if (known) await this.copies!.refill(this.store.chat(turn.chatId)!, id);
-    return put({ ...copy!, isReady: true });
+    return put({ ...copy, isReady: true });
   }
 
   /** The agent wants to work in another repository too. */
@@ -704,7 +713,7 @@ export class Chats {
     const added = await this.prepare(turn, now, trustedSettings(this.store, now), true, running);
     if (has()) return has()!; // It was asked for twice.
     input.repositories.push(added);
-    Object.assign(input, this.around(turn, input.repositories));
+    Object.assign(input, this.around(turn, input.repositories, running));
     return added;
   }
 
@@ -812,7 +821,7 @@ export class Chats {
 
   private async changeGit(turn: Turn, running: RunningTurn, request: GitRequest, id?: string) {
     const { id: repositoryId, top, folder } = await this.placeOf(turn, id);
-    const { question, run } = await planGitChange(top, folder, request);
+    const { question, run } = await planGitChange(top, folder, request, !this.store.chat(turn.chatId)!.worksInFolder);
     if (question && !this.asksNothing(turn)) {
       const { title, detail, reason } = question;
       const allowed = await this.waitForUser<boolean>(turn, running, { kind: 'approval', title, detail: visible(detail), note: null, reason, ...OPEN, repositoryId });
@@ -921,6 +930,11 @@ export class Chats {
         flush();
         return this.changeGit(turn, running, request, repositoryId);
       },
+      commitMessage: (message, repositoryId) => {
+        const { repositories } = store.chat(turn.chatId)!;
+        const cleaned = visible(message).trim().slice(0, LONGEST_MESSAGE);
+        if (cleaned) running.messages.set(repositoryId ?? repositories[0]!.repositoryId, cleaned);
+      },
       session: (id) => {
         if (id !== null) begun(); // Without a session it could not begin.
         store.setSession(turn.chatId, id);
@@ -932,7 +946,7 @@ export class Chats {
         flush();
         const { worksInFolder, repositories } = store.chat(turn.chatId)!;
         if (!worksInFolder) return;
-        this.addItem(turn, { kind: 'result', repositories: [{ repositoryId: repositories[0]!.repositoryId, files, tests: null, gaps: [], accepted: null, skippedHooks: [] }], state: 'shown', problem: null, canBringBack: false });
+        this.addItem(turn, { kind: 'result', repositories: [{ repositoryId: repositories[0]!.repositoryId, files, tests: null, gaps: [], accepted: null, message: '', skippedHooks: [] }], state: 'shown', problem: null, canBringBack: false });
       },
       usage: (usage) => {
         const now = store.lastTurn(turn.chatId);
@@ -1052,16 +1066,17 @@ export class Chats {
 }
 
 /** What the agent has to know about a copy. The window tells the user the same. */
-function aboutCopies(chat: Chat, repositories: TurnRepository[]): string | null {
+function aboutCopies(chat: Chat, repositories: TurnRepository[], subjects: Map<string, string[]>): string | null {
   if (chat.worksInFolder) return null;
   const lines = repositories.flatMap(({ id, folder, origin, access }) => {
     const { worktree } = chat.repositories.find((one) => one.repositoryId === id)!;
     if (!worktree) return [];
     const { branch, target, uncommitted, missing } = worktree;
-    const place = `- ${folder} is a copy (a git worktree) of ${origin}`;
+    const place = `- ${folder} is a copy of ${origin}`;
     if (access === 'read') return [`${place}, only to read. The user does not want anything in it to change, and Puffin leaves out what does.`];
     return [
       `${place}, on its own branch ${branch}${target ? `, made from ${target}` : ''}.`,
+      ...(subjects.get(id)?.length ? [`  Its newest commits are called: ${subjects.get(id)!.map((one) => `“${one}”`).join(', ')}.`] : []),
       ...(uncommitted ? [`  The user had ${uncommitted === 1 ? 'one file' : `${uncommitted} files`} there with changes that are not committed. Your copy does not have those.`] : []),
       ...(missing.length ? [`  These are there and not in your copy, because git ignores them: ${missing.join(', ')}. When you need one, make it again in your copy (such as with an install) or ask the user.`] : []),
     ];
@@ -1069,7 +1084,7 @@ function aboutCopies(chat: Chat, repositories: TurnRepository[]): string | null 
   const intro = lines.length && repositories.length > 1
     ? `You work in copies of ${repositories.length} repositories of the user, so you cannot disturb what they are doing. You start in the first one. Read and change only the copies, also`
     : 'You work in a copy of the user’s project, so you cannot disturb what they are doing. Read and change only the copy, also';
-  return [`${intro} when the user names a path in their own folder.`, ...lines, `Other projects of the user are not beside your copy. Look for them beside ${repositories[0]!.origin}, only to read.`, 'After your turn the user sees everything that you changed, and Puffin commits it to their branch when they accept it. So do not commit, merge, push or change branches unless the user asks for that.'].join('\n');
+  return [`${intro} when the user names a path in their own folder.`, ...lines, `Other projects of the user are not beside your copy. Look for them beside ${repositories[0]!.origin}, only to read.`, 'After your turn the user sees everything that you changed, and Puffin commits it to their branch when they accept it. So do not commit, merge, push or change branches unless the user asks for that.', 'Each copy has a git repository of its own. It began with all branches and tags of the user, and what they do to theirs comes in when a turn begins. What you do to branches stays in your copy; when the user needs those commits, push them or say where they are. Their stash is not in it: ask when you need something from there.'].join('\n');
 }
 
 /** With what the turn that is going on used up to now. */

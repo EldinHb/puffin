@@ -1,7 +1,8 @@
 import { execFile, execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { afterEach, beforeEach, expect, vi } from 'vitest';
 import type { TurnInput } from '../src/engine/agents/agent.ts';
 import type { Store } from '../src/engine/store.ts';
@@ -28,6 +29,43 @@ export function write(path: string, text: string, place = project) {
 }
 export const read = (path: string, place = project) => readFileSync(join(place, path), 'utf8');
 
+/** Everything that is the user's in a repository. What Puffin keeps in it has a name of its own, and is left out. */
+export function wholeOf(place: string): Record<string, string> {
+  const all: Record<string, string> = {};
+  const look = (at: string, name: string) => {
+    for (const one of readdirSync(at).sort()) {
+      if (one === '.git' && name === '') continue;
+      const path = join(at, one);
+      const stat = lstatSync(path);
+      if (stat.isDirectory()) look(path, `${name}${one}/`);
+      else all[`${name}${one}`] = stat.isSymbolicLink() ? `-> ${readlinkSync(path)}` : `${(stat.mode & 0o777).toString(8)} ${createHash('sha1').update(readFileSync(path)).digest('hex')}`;
+    }
+  };
+  look(place, '');
+  if (!existsSync(join(place, '.git'))) return all;
+  const own = gitIn(place, 'rev-parse', '--absolute-git-dir');
+  const common = resolve(place, gitIn(place, 'rev-parse', '--git-common-dir'));
+  look(join(common, 'hooks'), '.git/hooks/');
+  for (const name of ['config', 'config.worktree', 'packed-refs', 'shallow', 'info/exclude']) if (existsSync(join(common, name))) all[`.git/${name}`] = readFileSync(join(common, name), 'utf8');
+  return {
+    ...all,
+    head: readFileSync(join(own, 'HEAD'), 'utf8'),
+    index: gitIn(place, 'ls-files', '--stage', '-v'),
+    refs: gitIn(place, 'for-each-ref', '--format=%(refname) %(objectname)').split('\n').filter((line) => !line.startsWith('refs/puffin/')).join('\n'),
+    stash: gitIn(place, 'stash', 'list', '--format=%H %s'),
+    worktrees: gitIn(place, 'worktree', 'list', '--porcelain'),
+    inGit: readdirSync(own).filter((name) => /HEAD|MERGE|REVERT|rebase|BISECT|sequencer|lock|puffin/.test(name) && name !== 'puffin-accept-done').join(),
+  };
+}
+
+/** Nothing that happens in here may change anything of the user. */
+export async function changesNothing<T>(work: () => Promise<T>, places = [project]): Promise<T> {
+  const before = places.map(wholeOf);
+  const outcome = await work();
+  expect(places.map(wholeOf)).toEqual(before);
+  return outcome;
+}
+
 export const shellAgent = agentThat(async (input, events) => {
   inputs.push(input);
   events.session('talk');
@@ -37,6 +75,11 @@ export const shellAgent = agentThat(async (input, events) => {
   if (asked) {
     const added = await events.repository({ folder: asked, access: access as 'change', note: 'I need it.' });
     command = added ? `cd '${added.folder}' && ${then}` : 'echo no';
+  }
+  // "@message ..." proposes a commit message.
+  if (command.startsWith('@message ')) {
+    events.commitMessage(command.slice('@message '.length));
+    command = 'echo more > more.txt';
   }
   const output = await new Promise<string>((done) => {
     execFile('/bin/sh', ['-c', command], { cwd: input.repositories[0].folder, signal: input.signal }, (_, stdout, stderr) => done(stdout + stderr));
@@ -92,15 +135,20 @@ export async function begin(text: string, settings: Partial<Params<'updateReposi
   await eventually(() => expect(client.state.agents).toHaveLength(1));
   const projectId = await openTrusted(client, at);
   if (Object.keys(settings).length) await client.ask('updateRepository', { repositoryId: firstOf(client, projectId).id, ...settings });
-  const { chatId } = await client.ask('startChat', { projectId, agentId: 'fake', modelId: 'fake-large', effortId: 'high', text });
-  await settled(client, chatId, 1);
-  const say = async (more: string) => {
+  const chatId = await changesNothing(async () => {
+    const { chatId } = await client.ask('startChat', { projectId, agentId: 'fake', modelId: 'fake-large', effortId: 'high', text });
+    await settled(client, chatId, 1);
+    return chatId;
+  });
+  return { client, chatId, say: sayIn(client, chatId) };
+}
+
+const sayIn = (client: TestClient, chatId: string) => (more: string) =>
+  changesNothing(async () => {
     const count = client.chat(chatId).turns.length;
     await client.ask('sendMessage', { chatId, text: more });
     await settled(client, chatId, count + 1);
-  };
-  return { client, chatId, say };
-}
+  });
 
 /** What a crash is for the records: a new engine finds them as they were. */
 export async function restart(chatId: string): Promise<Begun> {
@@ -109,12 +157,7 @@ export async function restart(chatId: string): Promise<Begun> {
   const client = await online();
   await eventually(() => expect(client.state.agents).toHaveLength(1));
   await client.ask('loadChat', { chatId });
-  const say = async (more: string) => {
-    const count = client.chat(chatId).turns.length;
-    await client.ask('sendMessage', { chatId, text: more });
-    await settled(client, chatId, count + 1);
-  };
-  return { client, chatId, say };
+  return { client, chatId, say: sayIn(client, chatId) };
 }
 
 export const results = ({ client, chatId }: Begun) => client.chat(chatId).items.filter((item): item is ResultItem => item.kind === 'result');

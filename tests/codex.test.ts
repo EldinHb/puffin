@@ -149,7 +149,7 @@ test('without a checkpoint a change of what is there asks, in Auto too, and only
   const asked: string[] = [];
   const guard = (modeId: string) =>
     new CodexGuard(
-      { folder, repository: null, hasCheckpoint: false, sandbox: false, allowRules: [], hookScripts: [join(folder, 'hook.sh')], hasToken: false, places: { gitFolder: null, worktrees: [], branches: null, closed: [], hasFilters: false } },
+      { folder, origin: folder, repository: null, hasCheckpoint: false, sandbox: false, allowRules: [], hookScripts: [join(folder, 'hook.sh')], hasToken: false, places: { gitFolder: null, worktrees: [], branches: null, closed: [], hasFilters: false } },
       join(folder, 'data'),
       modeId,
       { approve: ({ reason }) => (asked.push(reason ?? ''), Promise.resolve(false)) },
@@ -177,7 +177,7 @@ test('the data folder is closed by its real name too, when it is reached through
   mkdirSync(join(folder, 'real/data'), { recursive: true });
   mkdirSync(join(folder, 'project'));
   symlinkSync(join(folder, 'real'), join(folder, 'link'));
-  const turn = { folder: join(folder, 'project'), repository: null, hasCheckpoint: false, sandbox: false, allowRules: [], hookScripts: [], hasToken: false, places: { gitFolder: null, worktrees: [], branches: null, closed: [], hasFilters: false } };
+  const turn = { folder: join(folder, 'project'), origin: join(folder, 'project'), repository: null, hasCheckpoint: false, sandbox: false, allowRules: [], hookScripts: [], hasToken: false, places: { gitFolder: null, worktrees: [], branches: null, closed: [], hasFilters: false } };
   const guard = new CodexGuard(turn, join(folder, 'link/data'), 'full', { approve: () => Promise.resolve(true) }, () => Promise.resolve());
   const call = (tool_name: string, command: string): HookCall => ({ hook_event_name: 'PreToolUse', tool_name, tool_input: { command }, tool_use_id: command, cwd: turn.folder });
   for (const place of ['link/data', 'real/data']) {

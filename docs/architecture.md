@@ -24,7 +24,7 @@ SQLite, from the module built into Node, behind one file so it can be swapped. T
 | --- | --- |
 | Repository | folder, trust, sandbox, kept rules and addresses, setup and test commands, ignored files to copy |
 | Project | its repositories in order, each to change or only to read; a text on how they fit together |
-| Chat | project, lead agent, spending limit, its own list of repositories with a worktree for each |
+| Chat | project, lead agent, spending limit, its own list of repositories with a copy for each |
 | Turn | chat, start, end, cost, the models that worked, checkpoint before it |
 | Item | turn, kind (text, step, plan, question, approval, repository, limit, result), content, needs user, answer |
 | Task | chat, title, role, stage, state, what it waits for |
@@ -81,14 +81,15 @@ Agents get a few MCP tools from Puffin. A secret per run tells the engine who is
 
 ## 5. Git
 
-- **Worktrees.** Every chat, and every team member, works in its own worktree outside the project folder, one for each repository. They lie beside each other as the repositories do, so that relative paths between them keep working where that is possible. A setup command prepares it; ignored files such as `.env` are copied only if the project lists them. The chat says once how much uncommitted work is not included, and names ignored files and submodules that the copy lacks. A folder without git, or without a commit, has no worktree: the chat works in the folder itself, and so do chats from before this.
+- **Copies.** Every chat, and every team member, works in its own copy outside the project folder, one for each repository. Each copy has a **git repository of its own**, with the branches, tags, remotes, settings and hooks that the user's had. A linked worktree was tried first and is wrong for this: it shares the stash, branches, tags, settings and hooks, so an ordinary `git stash pop` or `git commit` of an agent changed those of the user. The commits are cloned on disk, which takes no room on APFS, and not hard-linked or borrowed: a hard link lets a copy damage the user's file, and what is borrowed can vanish when the user's git tidies up. They lie beside each other as the repositories do, so that relative paths between them keep working where that is possible. A setup command prepares it; ignored files such as `.env` are copied only if the project lists them. The chat says once how much uncommitted work is not included, and names ignored files and submodules that the copy lacks. A folder without git, or without a commit, has no copy: the chat works in the folder itself, and so do chats from before this.
+- **Only the engine carries commits** between the two repositories: hidden ones to the user's before and after each turn, and at the start of a turn the branches and tags that the user moved to the copy. A branch that the agent moved in its copy stays there, and the chat says so.
 - **A copy can always be made again.** How it was before each turn, each result, and what was thrown away or rewound are hidden commits in the user's repository. So Puffin deletes copies that lie still for two weeks, unless they hold an ignored file that no build makes.
-- **The engine commits, agents do not.** One route for all is simpler. (Codex failed to commit in a linked worktree because its own sandbox closes the git folder that belongs to a worktree. Our list of folders names it, and then it works.)
+- **The engine commits, agents do not.** One route for all is simpler. The agent proposes the message, in the style of the newest commits, and the user can change it.
 - **Bringing together.** Finished tasks merge into the chat's branch one at a time. A conflict goes to the agent whose task came second; then the tests run again.
-- **Accept** makes one commit of all the work, in the user's name and signed when they sign theirs. It builds the merge without touching any file, and then moves the branch, and the files in the folder where that branch is open. First every file is looked at: if the user is changing one of them, nothing changes and the card names it. Git's own lock keeps other commands out meanwhile. Each file is replaced in one step, so whatever cuts it off, it can be finished or undone. Proven by breaking it off at every step: uncommitted, staged, new and ignored files of the user stay the same byte for byte. Commit hooks do not run, and the result names them.
+- **Accept** makes one commit of all the work, in the user's name and signed when they sign theirs. It builds the merge without touching any file, and then moves the branch, and the files in the folder where that branch is open. First every file is looked at: if the user is changing one of them, nothing changes and the card names it. Git's own lock keeps other commands out meanwhile. A file is never written over: the old one moves away and is looked at again, and the new one only comes where nothing is. So a file that is saved in that very moment stops the Accept, and a version without a place any more is kept in `.git/puffin-saved`, which the result names. Whatever cuts it off, it can be finished or undone, and every repository gets its turn whatever happens to the others. Proven by breaking it off at every step: uncommitted, staged, new and ignored files of the user stay the same byte for byte. Commit hooks do not run, and the result names them.
 - **With several repositories** Accept is one step: all of them are checked first, and when one cannot take it none changes. Each gets its own commit. What was cut off halfway is finished or undone at the next start. When neither is possible, because a file changed in between, the result says “Accepted in part” and which ones have it, and Accept tries the rest again.
-- **Only read.** The agent gets a worktree of such a repository too, so a command never touches the user's folder. What changes there all the same is left out of the result.
-- **Checkpoints** are hidden commits made with a separate index. Proven: they include unstaged and new files, keep what was staged beside it, and leave the user's state alone. They do not hold changes inside submodules, and say so. Accept leaves a changed submodule out, and the result says so. Rewind first saves the present, then restores the worktree and forks the agent's session. It never touches the user's folder and does not undo an Accept.
+- **Only read.** The agent gets a copy of such a repository too, so a command never touches the user's folder. What changes there all the same is left out of the result.
+- **Checkpoints** are hidden commits made with a separate index. Proven: they include unstaged and new files, keep what was staged beside it, and leave the user's state alone. They do not hold changes inside submodules, and say so. Accept leaves a changed submodule out, and the result says so. Rewind first saves the present, then restores the copy and forks the agent's session. It never touches the user's folder and does not undo an Accept.
 
 ## 6. Safety
 
@@ -178,7 +179,7 @@ Agents get a few MCP tools from Puffin. A secret per run tells the engine who is
 2. Reading is hardly limited. The sandbox keeps commands from the usual places for keys, but not from other files, and a web page that is read can carry data in its address.
 3. Hooks and MCP servers run outside the sandbox.
 4. Servers on this computer can be reached without a question.
-5. The setup command runs outside the sandbox, before anything of the agent is in the copy: only what the user committed. A copy shares git's folder with the user's repository. Commands cannot reach what the user has staged or the branches that are open elsewhere, but they can move other branches and use the shared stash.
+5. The setup command runs outside the sandbox, before anything of the agent is in the copy: only what the user committed. What it changes in files that git has is told, and is not in the result.
 
 **In both cases**
 1. Of a hook, only the script that it names is watched. Not covered: what that script itself loads or starts, code behind `npm run` or `make`, the configuration and plugins of a tool that a hook starts (such as ESLint), installed packages, and a script whose place is only known when the hook runs.
@@ -253,7 +254,7 @@ Each milestone is an app the user can use. Protocol changes come first; after th
 | | In it | Done when | In parallel | Main risk |
 | --- | --- | --- | --- | --- |
 | **1. Chat** | Claude Code working in the project folder, with a safety checkpoint before each turn. Approvals, stop, model, effort. Tabs, snapping panes, pane keys, command palette (Command K) for what exists so far. The real design, light and dark | The user works in it for a day. Quit during a turn, reopen, and the answer is there. Tests show panes never remount | Engine and Claude; panes; components and theme; chat view | Panes and motion must feel right from the start |
-| **2. Accept** | Worktree per chat and repository, diff, tests, Accept, throw away, rewind, spending limit, Needs you. Codex and Antigravity | With each agent, a small job goes from message to Accept while uncommitted work stays the same byte for byte | Git; each adapter; result card; Needs you | Worktrees in real projects: installs, `.env` |
+| **2. Accept** | Copy per chat and repository, diff, tests, Accept, throw away, rewind, spending limit, Needs you. Codex and Antigravity | With each agent, a small job goes from message to Accept while uncommitted work stays the same byte for byte | Git; each adapter; result card; Needs you | Worktrees in real projects: installs, `.env` |
 | **3. Daily tools** | Files and editor, search, terminal, git with push, all through the plugin API; the palette finds them too | Small work needs no other editor. Turned off, each leaves no trace. No push without the window | Each tool; approval window | The API grows to fit our own tools |
 | **4. Team** | Plan card, workers, messages, reviewer, board | Two vendors build a real feature and a third session reviews it. A forced loop and a forced overspend both stop | Team logic; plan card and messages; board | Agents spend more on talking than building |
 | **5. Browser, schedules** | Shared browser, pointing, browser tools for agents, scheduled tasks | Point at a button, ask, see it change. A missed schedule runs once after sleep | Browser view; its tools; schedules | Flicker when something floats over the page |
@@ -261,7 +262,7 @@ Each milestone is an app the user can use. Protocol changes come first; after th
 
 ## 11. Where the brief needs adjusting
 
-- **Rewind** covers the chat's worktree, not commands that changed something elsewhere.
+- **Rewind** covers the chat's copy, not commands that changed something elsewhere.
 - **The spending limit** is an estimate (section 3).
 - **"Nothing is posted without a yes"** holds for what goes through Puffin; the gaps in section 6 remain.
 

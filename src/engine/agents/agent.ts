@@ -18,6 +18,8 @@ export interface AgentAdapter {
 export const ADDRESS_REASON =
   'This address could receive a push, a post or your files. A yes covers every port of it. Allow it once, and every command can use it until this turn ends. Allow it for this project, and every command in this project can use it without a question, until you take it back.';
 
+/** Said when a command goes to the folder of the user, past the copy that the chat has. */
+export const THEIRS_REASON = 'This changes your own folder or git repository, not the copy of this chat. Puffin cannot undo it.';
 /** Said with every question about a push or a post. */
 export const SENDS_REASON = 'After a yes it goes out under your name.';
 
@@ -146,6 +148,8 @@ export interface TurnEvents {
    * worktree is a folder that the agent may work in from now on. Throws like `push`.
    */
   git(request: GitRequest, repositoryId?: string): Promise<{ text: string; worktree: string | null }>;
+  /** Proposes the commit message for what this turn changed in its copy. The user can still change it. A later one replaces it. */
+  commitMessage(message: string, repositoryId?: string): void;
   /** The process that does this turn. Call it before that process can do anything, so that it can always be ended. */
   process(pid: number): void;
   /** For the scripted agent in a chat without copies. The engine itself finds out what a real one changed. */

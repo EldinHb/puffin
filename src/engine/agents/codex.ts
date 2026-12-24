@@ -17,7 +17,7 @@ import { CodexReader, type CodexEnd, type Note } from './codex-reader.ts';
 import { LinePeer, PeerEnded, RpcError } from './line-peer.ts';
 import { gitPlaces, withoutFollowing, type GitPlaces } from './places.ts';
 import type { AgentProgram } from './program.ts';
-import { askTool, gitTools } from './puffin-tools.ts';
+import { askTool, gitTools, messageTool } from './puffin-tools.ts';
 import { startTurnServer, type TurnServer } from './turn-server.ts';
 
 // Codex through `codex app-server`, the one the user installed and signed in to. One turn is one
@@ -27,6 +27,7 @@ const NAME = 'Codex';
 // Codex itself tells the model that they may still run.
 const CONTINUE = 'Your last turn was broken off, and the commands that were still running were ended. Look at what is already done, do again what was cut off, and go on from there.';
 const RULES = 'You work inside Puffin, an app in which the user reads along. For your own edits, prefer the tool apply_patch over a script, because then the user sees the change itself. Other commands are fine, also when they write files. To ask the user something, use the tool ask_user of the MCP server puffin.';
+const MESSAGE_RULE = 'Before you end a turn in which you changed files, propose a commit message with the tool propose_commit_message of that server. That commits nothing: when the user asks for a commit, make it with git first.';
 const SANDBOX_RULES =
   'Commands run in a sandbox: they can write in the project and have no network. To push, use the tool push of the MCP server puffin. Commands cannot change git’s settings: use the tool git of that server, also to add a worktree. For another command that needs the network or a place outside the project, set sandbox_permissions to require_escalated, and the user is asked.';
 /** How long Codex gets to stop. */
@@ -189,10 +190,14 @@ class CodexTurn {
     this.guard = new CodexGuard(given, dataFolder, modeId, events, (reviewer) => this.setReviewer(reviewer), (id) => this.reader.helperName(id));
   }
 
+  private get hasCopy() {
+    return this.repository.folder !== this.repository.origin;
+  }
+
   async work() {
     const { signal } = this.turn;
     const { folder, sandbox } = this.repository;
-    const tools = [askTool(this.events), ...(sandbox ? gitTools(this.events, (path) => Promise.resolve(this.guard.addWorktree(path))) : [])];
+    const tools = [askTool(this.events), ...(this.hasCopy ? [messageTool(this.events, this.turn)] : []), ...(sandbox ? gitTools(this.events, (path) => Promise.resolve(this.guard.addWorktree(path))) : [])];
     this.server = await startTurnServer(tools, (input) => this.onHook(input as unknown as HookCall));
     const own = sandbox || this.guard.modeId === 'auto' ? withoutFollowing(this.program.env) : this.program.env;
     const child = spawnRecorded(this.program.path, ['app-server', ...HOOK_FLAGS], { cwd: folder, env: { ...own, PUFFIN_HOOK: this.server.hookUrl } }, (pid) => this.events.process(pid));
@@ -209,7 +214,7 @@ class CodexTurn {
       await greet(this.peer);
       const { config } = await this.peer.call<{ config: UserConfig }>('config/read', { includeLayers: false });
       await this.open();
-      const rules = [RULES, ...(sandbox ? [SANDBOX_RULES] : [])].join(' ');
+      const rules = [RULES, ...(this.hasCopy ? [MESSAGE_RULE] : []), ...(sandbox ? [SANDBOX_RULES] : [])].join(' ');
       await this.talk(instructionsFor(this.turn, rules, { names: config.project_doc_fallback_filenames ?? [], most: config.project_doc_max_bytes ?? undefined }));
       // Then it writes the last of its memory, and exits.
       this.peer.end();

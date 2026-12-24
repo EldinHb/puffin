@@ -3,8 +3,8 @@ import { resolve } from 'node:path';
 import { sendsSomething } from '../guard.ts';
 import { logFault } from '../log.ts';
 import { isInside, realPath } from '../paths.ts';
-import { changesOneOf, changesSomething, destroys, destroysFiles, needsGitTool } from '../risks.ts';
-import { SENDS_REASON, type Always, type TurnEvents, type TurnRepository } from './agent.ts';
+import { changesOneOf, changesSomething, destroys, destroysFiles, needsGitTool, worksIn } from '../risks.ts';
+import { SENDS_REASON, THEIRS_REASON, type Always, type TurnEvents, type TurnRepository } from './agent.ts';
 import { approvalDetail, describeTool, type ToolInput } from './claude-tools.ts';
 import { closedPlace, ruleFor, whatItDoes, type PatchedFile } from './codex-commands.ts';
 import type { GitPlaces } from './places.ts';
@@ -43,7 +43,7 @@ export interface Known {
   isAgreed: boolean;
 }
 
-export interface GuardTurn extends Pick<TurnRepository, 'folder' | 'repository' | 'hasCheckpoint' | 'sandbox' | 'allowRules'> {
+export interface GuardTurn extends Pick<TurnRepository, 'folder' | 'origin' | 'repository' | 'hasCheckpoint' | 'sandbox' | 'allowRules'> {
   places: GitPlaces;
   /** Files that the user's own hooks start. */
   hookScripts: string[];
@@ -147,7 +147,8 @@ export abstract class AgentGuard {
 
   /** Why the user cannot get back what this command changes in the project. */
   private async losesWork({ cwd }: Known, command: string): Promise<string | null> {
-    const { folder, repository, hasCheckpoint } = this.turn;
+    const { folder, origin, repository, hasCheckpoint, sandbox } = this.turn;
+    if (!sandbox && folder !== origin && worksIn(command, cwd, origin)) return THEIRS_REASON;
     if (repository && hasCheckpoint) return destroys(command, cwd, repository, [...this.worktrees]);
     return changesSomething(command, cwd, folder) ? NO_CHECKPOINT : null;
   }

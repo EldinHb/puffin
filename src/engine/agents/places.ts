@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { branchesOf, gitFolderOf, ofOtherWorktrees, worktreesIn } from '../git-tool.ts';
+import { branchesOf, gitFolderOf, worktreesIn } from '../git-tool.ts';
 import { hasOwnFilters, settingsFilesOf, settingsOf } from '../git.ts';
 import type { TurnInput } from './agent.ts';
 
@@ -19,11 +19,10 @@ export interface GitPlaces {
 
 interface Where extends Pick<TurnInput, 'innerProjects'> {
   folder: string;
-  origin: string;
   repository: string | null;
 }
 
-export async function gitPlaces({ repository, folder, origin, innerProjects }: Where): Promise<GitPlaces> {
+export async function gitPlaces({ repository, folder, innerProjects }: Where): Promise<GitPlaces> {
   const inside = innerProjects.map((one) => one.folder);
   const closed = inside.map((inner) => join(inner, '.claude'));
   for (const inner of [folder, ...inside]) {
@@ -35,11 +34,11 @@ export async function gitPlaces({ repository, folder, origin, innerProjects }: W
   const [gitFolder, worktrees, branches, files, settings] = await Promise.all([
     gitFolderOf(repository), worktreesIn(repository, folder), branchesOf(repository), settingsFilesOf(repository), settingsOf(repository),
   ]);
-  return { gitFolder, worktrees, branches, closed: [...closed, ...closedInGit(gitFolder), ...files, ...(folder === origin ? [] : await ofOtherWorktrees(repository, gitFolder))], hasFilters: hasOwnFilters(settings) };
+  return { gitFolder, worktrees, branches, closed: [...closed, ...closedInGit(gitFolder), ...files], hasFilters: hasOwnFilters(settings) };
 }
 
 /** The rest of git's folder is for commands, or they could not commit. */
-function closedInGit(gitFolder: string): string[] {
+export function closedInGit(gitFolder: string): string[] {
   const inside = (name: string) => (existsSync(join(gitFolder, name)) ? readdirSync(join(gitFolder, name), { withFileTypes: true }).filter((one) => one.isDirectory()).map((one) => join(name, one.name)) : []);
   // A submodule can have a name with slashes, and submodules of its own.
   const modules = (name: string, depth = 0): string[] => (depth > 8 ? [] : inside(name).flatMap((one) => (existsSync(join(gitFolder, one, 'HEAD')) ? [one, ...modules(join(one, 'modules'), depth + 1)] : modules(one, depth + 1))));

@@ -2,6 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { platform, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Worktree } from '../protocol/index.ts';
+import { closedInGit } from './agents/places.ts';
 import { ProcessTree, spawnRecorded } from './leftovers.ts';
 import { realPath } from './paths.ts';
 import { shellEnv } from './shell-env.ts';
@@ -15,7 +16,8 @@ const KEPT = 100_000;
 /**
  * Runs a command that the user wrote, in a copy, with the environment of their terminal. What it
  * starts ends with it. In a sandbox, because the tests run code that the agent wrote, it writes only in
- * the copy and a temporary folder, and reaches only this computer.
+ * the copy and a temporary folder, not in the settings and hooks of git, which can start programs, and
+ * reaches only this computer.
  */
 export async function runCommand(store: Store, copy: Worktree, command: string, inSandbox: boolean, signal: AbortSignal): Promise<{ hasWorked: boolean; output: string }> {
   signal.throwIfAborted();
@@ -24,7 +26,7 @@ export async function runCommand(store: Store, copy: Worktree, command: string, 
   delete env.ELECTRON_RUN_AS_NODE;
   const room = await mkdtemp(join(realPath(tmpdir()), 'puffin-run-'));
   const args = ['-c', `exec 2>&1 </dev/null\n${command}`];
-  const [program, given] = inSandbox ? ['/usr/bin/sandbox-exec', ['-p', sandbox([copy.top, room]), '/bin/sh', ...args]] : ['/bin/sh', args];
+  const [program, given] = inSandbox ? ['/usr/bin/sandbox-exec', ['-p', sandbox([copy.top, room], closedInGit(join(copy.top, '.git'))), '/bin/sh', ...args]] : ['/bin/sh', args];
   signal.throwIfAborted();
   let processes: ProcessTree | undefined;
   let output = '';
@@ -56,10 +58,11 @@ export async function runCommand(store: Store, copy: Worktree, command: string, 
   }
 }
 
-const sandbox = (folders: string[]) => `(version 1)
+const sandbox = (folders: string[], closed: string[]) => `(version 1)
 (allow default)
 (deny file-write*)
 (allow file-write* ${folders.map((one) => `(subpath ${JSON.stringify(one)})`).join(' ')} (subpath "/dev"))
+(deny file-write* ${closed.map((one) => `(subpath ${JSON.stringify(one)})`).join(' ')})
 (deny network-outbound)
 (allow network-outbound (remote ip "localhost:*") (literal "/private/var/run/mDNSResponder"))
 `;
