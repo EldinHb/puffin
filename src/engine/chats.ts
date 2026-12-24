@@ -167,7 +167,8 @@ export class Chats {
         return isDeepStrictEqual(before?.agent, agent) ? null : { adapter, agent };
       });
       // Always in the same order, whoever answers first: the window starts with the first that works.
-      for (const one of await Promise.all(asked)) {
+      for (const waiting of asked) {
+        const one = await waiting;
         if (!this.store.isOpen) return;
         if (!one) continue;
         this.agents.set(one.agent.id, one);

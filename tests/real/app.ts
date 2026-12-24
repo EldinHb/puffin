@@ -23,6 +23,8 @@ export class RealApp {
   sandbox = false;
   /** For the chat that `start` makes. The default of the agent when it is not set. */
   modeId: string | undefined;
+  /** Other repositories for the project that `start` opens, by the name of their folder in the home. */
+  beside: { name: string; access: 'change' | 'read'; sandbox?: boolean }[] = [];
   /** Which agent, with its cheapest model. */
   agent = { agentId: 'claude', modelId: 'haiku', effortId: 'low' };
   /** The events in the order they arrived. */
@@ -161,6 +163,15 @@ export class RealApp {
     const { id: repositoryId, brings } = this.repository(projectId);
     await this.ask('trustRepository', { repositoryId, brings });
     await this.ask('updateRepository', { repositoryId, sandbox: this.sandbox, copies });
+    const repositories = [{ repositoryId, access: 'change' as 'change' | 'read' }];
+    for (const { name, access, sandbox = false } of this.beside) {
+      const other = await this.ask('addProject', { folder: join(this.home, name) });
+      const { id, brings: found } = this.repository(other.projectId);
+      await this.ask('trustRepository', { repositoryId: id, brings: found });
+      await this.ask('updateRepository', { repositoryId: id, sandbox });
+      repositories.push({ repositoryId: id, access });
+    }
+    if (this.beside.length) await this.ask('updateProject', { projectId, repositories });
     const agent = { ...this.agent, modeId: this.modeId };
     ({ chatId: this.chatId } = await this.ask('startChat', { projectId, ...agent, text, limit }));
     await expect.poll(() => this.state.chats.has(this.chatId)).toBe(true);
@@ -172,6 +183,28 @@ export class RealApp {
     } catch {
       return false;
     }
+  }
+
+  /** Makes a repository beside the project, with these files in its first commit. */
+  makeBeside(name: string, files: Record<string, string>): string {
+    const folder = join(this.home, name);
+    for (const [path, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(folder, path)), { recursive: true });
+      writeFileSync(join(folder, path), text);
+    }
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: folder });
+    git('init', '-q', '-b', 'main');
+    git('config', 'user.name', 'Test');
+    git('config', 'user.email', 'test@localhost');
+    git('add', '.');
+    git('commit', '-qm', 'start');
+    return folder;
+  }
+
+  /** Where the agent works in one of the others. */
+  placeOf(name: string): string {
+    const { id } = this.state.repositories.find((one) => one.name === name)!;
+    return this.chat.chat.repositories.find((one) => one.repositoryId === id)!.worktree!.folder;
   }
 
   /** Returns the files that git ignores. */

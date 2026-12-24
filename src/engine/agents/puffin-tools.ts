@@ -1,8 +1,10 @@
 import { z } from 'zod';
+import { homedir } from 'node:os';
 import { ProblemError, toProblem } from '../../protocol/index.ts';
 import { GIT_ACTIONS } from '../git-tool.ts';
 import { logFault } from '../log.ts';
-import type { TurnEvents } from './agent.ts';
+import { isInside } from '../paths.ts';
+import type { TurnEvents, TurnInput, TurnRepository } from './agent.ts';
 
 /** A tool that an agent gets from Puffin. `call` may trust that its request fits `input`. */
 export interface PuffinTool {
@@ -19,8 +21,20 @@ const define = <Shape extends z.ZodRawShape>(name: string, description: string, 
   call,
 });
 
+/** Which repository a tool is for. Only asked when there are several. */
+const REPOSITORY = { repository: z.string().min(1).nullable().default(null).describe('The folder of the repository. Leave out for the first one, where you started.') };
+
+const ofRepository = (all: TurnRepository[]) => (all.length > 1 ? REPOSITORY : {}) as typeof REPOSITORY;
+
+function idOf(repositories: TurnRepository[], given: string | null | undefined): string | undefined {
+  if (!given) return undefined;
+  const found = repositories.find(({ folder, repository, name }) => name === given || isInside(repository ?? folder, given));
+  if (!found) throw new ProblemError('not-found', `${given} is not one of your repositories: ${repositories.map(({ folder }) => folder).join(', ')}.`);
+  return found.id;
+}
+
 /** What commands cannot do in the sandbox. The engine does it, and asks the user. */
-export const gitTools = (events: TurnEvents, addWorktree: (path: string) => Promise<void>): PuffinTool[] => [
+export const gitTools = (events: TurnEvents, addWorktree: (path: string) => Promise<void>, repositories: TurnRepository[] = []): PuffinTool[] => [
   define(
     'push',
     'Pushes one branch to its remote, after the user agreed. Commit first. Only sends commits, and the LFS files in them: no tags, and no pull request.',
@@ -28,8 +42,9 @@ export const gitTools = (events: TurnEvents, addWorktree: (path: string) => Prom
       branch: z.string().min(1).nullable().default(null).describe('The local branch. Leave out for the current one.'),
       remote: z.string().min(1).nullable().default(null).describe('The name of the remote. Leave out for the one that belongs to the branch.'),
       force: z.boolean().default(false).describe('Overwrites the branch on the remote. Only when the user asked for that.'),
+      ...ofRepository(repositories),
     },
-    (request) => events.push(request),
+    ({ repository, ...request }) => events.push(request, idOf(repositories, repository)),
   ),
   define(
     'git',
@@ -45,14 +60,33 @@ export const gitTools = (events: TurnEvents, addWorktree: (path: string) => Prom
       name: z.string().min(1).nullable().default(null),
       branch: z.string().min(1).nullable().default(null),
       value: z.string().min(1).nullable().default(null),
+      ...ofRepository(repositories),
     },
-    async (request) => {
-      const { text, worktree } = await events.git(request);
+    async ({ repository, ...request }) => {
+      const { text, worktree } = await events.git(request, idOf(repositories, repository));
       if (worktree) await addWorktree(worktree);
       return text;
     },
   ),
 ];
+
+/** For a chat with copies. `onAdded` is called when there is a new one, and the text tells the agent when it can use it. */
+export const repositoryTool = (events: TurnEvents, { repositories }: Pick<TurnInput, 'repositories'>, onAdded: (repository: TurnRepository) => string): PuffinTool =>
+  define(
+    'add_repository',
+    'Asks the user to add another git repository on this computer to your work, when you cannot do the task without it. You get a copy of it to work in.',
+    {
+      folder: z.string().min(1).describe('Its folder on this computer, as an absolute path.'),
+      access: z.enum(['change', 'read']).default('change').describe('Ask only to read when you need not change it.'),
+      reason: z.string().min(1).describe('For the user: why you need it, in one sentence.'),
+    },
+    async ({ folder, access, reason }) => {
+      const known = repositories.map(({ id }) => id);
+      const added = await events.repository({ folder: folder.replace(/^~(?=\/|$)/, homedir()), access, note: reason });
+      if (!added) return 'The user did not add this repository. Go on without it, or say what you cannot do.';
+      return known.includes(added.id) ? `You already have it, in ${added.folder}.` : onAdded(added);
+    },
+  );
 
 /** For agents without a tool of their own for it. */
 export const askTool = (events: TurnEvents): PuffinTool =>

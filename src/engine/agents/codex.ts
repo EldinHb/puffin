@@ -134,7 +134,8 @@ export class CodexAgent implements AgentAdapter {
   }
 
   async run(turn: TurnInput, events: TurnEvents) {
-    const [work] = turn.repositories; // The engine gives it one.
+    const [work] = turn.repositories;
+    if (turn.repositories.length > 1) throw new ProblemError('invalid', 'Codex cannot work in several repositories at once yet.', 'Start a chat with one, or choose Claude Code.');
     let run: CodexTurn | null = null;
     let modeId = turn.modeId ?? 'edits';
     events.onMode(async (id) => {

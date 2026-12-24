@@ -30,9 +30,9 @@ export function checkTogether(store: Store, list: ProjectRepository[]) {
     // Without a copy, Accept could not be one step for all.
     if (noWorktrees) throw new ProblemError(noWorktrees.code, `${name} cannot stand beside other repositories. ${noWorktrees.code === 'no-commits' ? 'It has no commit yet.' : 'It is not in a git repository.'}`, 'Make it a git repository with a first commit, or work in it alone.');
     const place = places.get(id);
-    const same = all.slice(0, index).find((one) => place && places.get(one.id)?.common === place.common);
+    const same = all.find((one) => one.id !== id && place && places.get(one.id)?.common === place.common);
     // Both would change the same branch.
-    if (same) throw new ProblemError('invalid', `${same.name} and ${name} belong to the same git repository, so they cannot stand beside each other.`, 'Choose one folder of it. The folder at its top has everything.');
+    if (same) throw new ProblemError('invalid', `${name} and ${same.name} belong to the same git repository, so they cannot stand beside each other.`, 'Choose one folder of it. The folder at its top has everything.');
     const inner = all.find((one) => one.id !== id && isInside(place?.top ?? folder, one.folder));
     if (inner) throw new ProblemError('invalid', `${inner.name} is inside ${name}, so they cannot stand beside each other.`, 'Choose only the outer one.');
   }
