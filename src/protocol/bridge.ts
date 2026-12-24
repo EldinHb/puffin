@@ -1,0 +1,15 @@
+import type { EngineMessage, Method, Params, Reply } from './messages.ts';
+import type { Problem } from './problem.ts';
+
+/** What the window hears: the engine's messages, and that the connection is gone. It is restored by itself. */
+export type BridgeEvent = Exclude<EngineMessage, { type: 'reply' }> | { type: 'offline'; problem: Problem | null };
+
+/** All the window can reach outside its own page. The preload puts it on `window.puffin`. */
+export interface Bridge {
+  /** Connects to the engine. Call it once, when the page starts. */
+  listen(listener: (event: BridgeEvent) => void): void;
+  /** Never throws. The changes a request makes arrive before its reply does. */
+  request<M extends Method>(method: M, params: Params<M>): Promise<Reply<M>>;
+  /** Shows the system's folder dialog. Null when the user cancels. */
+  chooseFolder(): Promise<string | null>;
+}

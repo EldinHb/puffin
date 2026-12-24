@@ -4,3 +4,5 @@ out/
 dist/
 .aura-worktrees/
 test-results/
+.puffin-dev/
+*.tsbuildinfo

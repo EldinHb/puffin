@@ -1,0 +1,94 @@
+import { expect, test } from 'vitest';
+import {
+  chatStatus,
+  emptyState,
+  needsYou,
+  nextState,
+  readLines,
+  type ApprovalItem,
+  type Change,
+  type Chat,
+  type ClientState,
+  type Snapshot,
+  type TextItem,
+  type Turn,
+} from '../src/protocol/index.ts';
+
+const chat = (id: string): Chat => ({
+  id, projectId: 'p', title: id, agentId: 'fake', modelId: 'm', effortId: null, createdAt: 1, updatedAt: 1,
+});
+const turn = (state: Turn['state'], number = 1): Turn => ({
+  id: `turn-${number}`, chatId: 'a', number, state, stoppedBy: null, problem: null, startedAt: 1, endedAt: null, checkpointId: null,
+});
+const text = (id: string, number: number, words = ''): TextItem => ({
+  id, chatId: 'a', turnId: 'turn-1', number, createdAt: number, kind: 'text', from: 'agent', text: words,
+});
+const approval = (state: ApprovalItem['state'], number = 5): ApprovalItem => ({
+  id: 'ask', chatId: 'a', turnId: 'turn-1', number, createdAt: number,
+  kind: 'approval', title: 'Run', detail: 'ls', reason: null, state, allowed: null,
+});
+const snapshot = (extra: Partial<Snapshot> = {}): Snapshot => ({
+  projects: [], agents: [], chats: [chat('a'), chat('b')], turns: [], items: [], ...extra,
+});
+const start = (extra?: Partial<Snapshot>) => nextState(emptyState, { type: 'welcome', seq: 0, snapshot: snapshot(extra) });
+const change = (state: ClientState, ...changes: Change[]) =>
+  changes.reduce((now, one, index) => nextState(now, { type: 'change', seq: index + 1, change: one }), state);
+
+test('streamed text is added to its item and leaves the rest as it was', () => {
+  const before = change(start(), { type: 'item', item: text('one', 1, 'Hello') }, { type: 'item', item: text('two', 2) });
+  const after = change(before, { type: 'text', chatId: 'a', itemId: 'two', text: 'wor' }, { type: 'text', chatId: 'a', itemId: 'two', text: 'ld' });
+  expect(after.chats.get('a')!.items[1]).toMatchObject({ text: 'world' });
+  expect(after.chats.get('a')!.items[0]).toBe(before.chats.get('a')!.items[0]);
+  expect(after.chats.get('b')).toBe(before.chats.get('b'));
+  expect(after.projects).toBe(before.projects);
+});
+
+test('a chat that is not loaded shows its status, and loading it brings the rest in order', () => {
+  const partial = start({ turns: [turn('working')], items: [approval('open')] });
+  expect(partial.chats.get('a')!.loaded).toBe(false);
+  expect(chatStatus(partial.chats.get('a')!)).toMatchObject({ state: 'needs-you', icon: 'approval' });
+  expect(needsYou(partial)).toHaveLength(1);
+  // Text whose beginning we do not have is left out.
+  expect(change(partial, { type: 'text', chatId: 'a', itemId: 'one', text: 'x' })).toBe(partial);
+
+  const loaded = nextState(partial, { type: 'chat', chatId: 'a', turns: [turn('working')], items: [text('one', 1), approval('open')] });
+  expect(loaded.chats.get('a')!.loaded).toBe(true);
+  expect(loaded.chats.get('a')!.items.map((item) => item.id)).toEqual(['one', 'ask']);
+});
+
+test('items keep their order and a new version takes the place of the old one', () => {
+  const state = change(
+    start(),
+    { type: 'item', item: approval('open', 2) },
+    { type: 'item', item: text('one', 1) },
+    { type: 'item', item: text('three', 3) },
+    { type: 'item', item: approval('answered', 2) },
+  );
+  const { items } = state.chats.get('a')!;
+  expect(items.map((item) => item.id)).toEqual(['one', 'ask', 'three']);
+  expect(items[1]).toMatchObject({ state: 'answered' });
+  expect(needsYou(state)).toEqual([]);
+});
+
+test('the status follows the last turn', () => {
+  const statusAfter = (...changes: Change[]) => chatStatus(change(start(), ...changes).chats.get('a')!).text;
+  expect(statusAfter()).toBe('New');
+  expect(statusAfter({ type: 'turn', turn: turn('failed') })).toBe('Failed');
+  expect(statusAfter({ type: 'turn', turn: turn('failed') }, { type: 'turn', turn: turn('working', 2) })).toBe('Working');
+});
+
+test('a lost connection keeps what is on screen, and reconnecting goes on from there', () => {
+  const online = change(start(), { type: 'item', item: text('one', 1, 'Hello') });
+  const offline = nextState(online, { type: 'offline', problem: null });
+  expect(offline).toMatchObject({ connection: 'offline' });
+  const back = nextState(offline, { type: 'welcome', seq: 9, snapshot: null });
+  expect(back).toMatchObject({ connection: 'online', problem: null });
+  expect(back.chats).toBe(online.chats);
+});
+
+test('lines are put together from any pieces', () => {
+  const lines: string[] = [];
+  const read = readLines((line) => lines.push(line));
+  for (const piece of ['{"a"', ':1}\n{"b":2}\n', '\n{"c"', ':3}', '\n{"d"']) read(piece);
+  expect(lines).toEqual(['{"a":1}', '{"b":2}', '{"c":3}']);
+});

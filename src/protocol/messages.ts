@@ -1,0 +1,118 @@
+import { z } from 'zod';
+import { Problem } from './problem.ts';
+import { Agent, Chat, Item, Project, Turn } from './records.ts';
+
+/** Raise this when messages change in a way an older client or engine cannot follow. */
+export const PROTOCOL_VERSION = 1;
+
+// ---- What the window can ask for ----
+
+const id = z.string().min(1);
+const text = z.string().trim().min(1, 'Write a message first.');
+const nothing = z.object({});
+
+export const requests = {
+  /** Opening a folder that is already a project returns that project. */
+  addProject: { params: z.object({ folder: z.string().min(1) }), result: z.object({ projectId: id }) },
+  /** A chat exists from its first message on, so there are no empty chats. */
+  startChat: {
+    params: z.object({ projectId: id, agentId: id, modelId: id, effortId: id.nullable(), text }),
+    result: z.object({ chatId: id }),
+  },
+  /** A new title, or another model or effort from the next turn on. */
+  updateChat: {
+    params: z.object({
+      chatId: id,
+      title: z.string().trim().min(1, 'A chat needs a title.').optional(),
+      modelId: id.optional(),
+      effortId: id.nullable().optional(),
+    }),
+    result: nothing,
+  },
+  /** Makes the engine send a "chat" message with all turns and items of this chat. */
+  loadChat: { params: z.object({ chatId: id }), result: nothing },
+  /** Refused with "busy" while the agent works. */
+  sendMessage: { params: z.object({ chatId: id, text }), result: nothing },
+  /** Goes on after a turn that was stopped or failed. */
+  continueChat: { params: z.object({ chatId: id }), result: nothing },
+  stopTurn: { params: z.object({ chatId: id }), result: nothing },
+  answerApproval: { params: z.object({ itemId: id, allowed: z.boolean() }), result: nothing },
+  /** Choices are labels of options. Text is the user's own answer, beside or instead of a choice. */
+  answerQuestion: {
+    params: z.object({ itemId: id, choices: z.array(z.string()), text: z.string().trim().min(1).nullable() }),
+    result: nothing,
+  },
+} as const;
+
+export type Method = keyof typeof requests;
+export type Params<M extends Method> = z.input<(typeof requests)[M]['params']>;
+export type Result<M extends Method> = z.output<(typeof requests)[M]['result']>;
+export type Reply<M extends Method> = { ok: true; value: Result<M> } | { ok: false; problem: Problem };
+
+// ---- From the window to the engine ----
+
+export const Hello = z.object({
+  type: z.literal('hello'),
+  protocol: z.number(),
+  build: z.string(),
+  /** The number of the last change this client saw, or null to start from nothing. */
+  since: z.number().nullable(),
+});
+export type Hello = z.infer<typeof Hello>;
+
+export const Request = z.object({
+  type: z.literal('request'),
+  id: z.number(),
+  method: z.string(),
+  params: z.unknown(),
+});
+export type Request = z.infer<typeof Request>;
+
+export type ClientMessage = Hello | Request;
+
+// ---- From the engine to the window ----
+
+/** Everything needed to draw the app before a chat is opened. */
+export const Snapshot = z.object({
+  projects: z.array(Project),
+  agents: z.array(Agent),
+  chats: z.array(Chat),
+  /** The last turn of each chat. */
+  turns: z.array(Turn),
+  /** The items that wait for the user, of every chat. */
+  items: z.array(Item),
+});
+export type Snapshot = z.infer<typeof Snapshot>;
+
+export const Change = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('project'), project: Project }),
+  z.object({ type: z.literal('agent'), agent: Agent }),
+  z.object({ type: z.literal('chat'), chat: Chat }),
+  z.object({ type: z.literal('turn'), turn: Turn }),
+  /** A new item, or a new version of one. Streamed text does not come this way. */
+  z.object({ type: z.literal('item'), item: Item }),
+  /** Text to add at the end of a text item. */
+  z.object({ type: z.literal('text'), chatId: id, itemId: id, text: z.string() }),
+]);
+export type Change = z.infer<typeof Change>;
+
+export const NumberedChange = z.object({ seq: z.number(), change: Change });
+export type NumberedChange = z.infer<typeof NumberedChange>;
+
+export const EngineMessage = z.discriminatedUnion('type', [
+  /** The answer to hello. Without a snapshot, the changes since the last one the client saw follow. */
+  z.object({ type: z.literal('welcome'), seq: z.number(), snapshot: Snapshot.nullable() }),
+  z.object({ type: z.literal('refused'), problem: Problem }),
+  z.object({ type: z.literal('change'), ...NumberedChange.shape }),
+  /** One whole chat, sent after loadChat. */
+  z.object({ type: z.literal('chat'), chatId: id, turns: z.array(Turn), items: z.array(Item) }),
+  z.object({
+    type: z.literal('reply'),
+    id: z.number(),
+    reply: z.union([
+      z.object({ ok: z.literal(true), value: z.unknown() }),
+      z.object({ ok: z.literal(false), problem: Problem }),
+    ]),
+  }),
+]);
+export type EngineMessage = z.infer<typeof EngineMessage>;

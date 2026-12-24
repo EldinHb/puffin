@@ -1,0 +1,48 @@
+import { globSync, readFileSync } from 'node:fs';
+import { builtinModules } from 'node:module';
+import { dirname, join, relative, sep } from 'node:path';
+import { expect, test } from 'vitest';
+
+// Which folder in src may import which other folder, and which packages. Every folder is listed here.
+// "node" stands for everything built into Node.
+const RULES: Record<string, { folders: string[]; packages: string[] }> = {
+  protocol: { folders: [], packages: ['zod'] },
+  engine: { folders: ['protocol'], packages: ['node'] },
+  app: { folders: ['protocol'], packages: ['node', 'electron'] },
+  ui: { folders: ['protocol'], packages: ['react', 'react-dom'] },
+};
+
+const IMPORT = /(?:from\s*|import\s*\(?\s*)(['"])([^'"\n]+)\1/g;
+
+function forbiddenImports(file: string, source: string): string[] {
+  const folder = file.split(sep)[1]!;
+  const rule = RULES[folder];
+  if (!rule) return [`src/${folder} has no rule in tests/imports.test.ts`];
+  return [...source.matchAll(IMPORT)]
+    .map((match) => match[2]!)
+    .filter((target) => {
+      if (target.startsWith('.')) {
+        const [top, inside] = relative('.', join(dirname(file), target)).split(sep);
+        return top !== 'src' || (inside !== folder && !rule.folders.includes(inside!));
+      }
+      const name = target.startsWith('@') ? target.split('/').slice(0, 2).join('/') : target.split('/')[0]!;
+      const isNode = target.startsWith('node:') || builtinModules.includes(name);
+      return !rule.packages.includes(isNode ? 'node' : name);
+    })
+    .map((target) => `${file} may not import ${target}`);
+}
+
+test('folders import only what they may', () => {
+  const files = globSync('src/**/*.{ts,tsx}');
+  expect(files.length).toBeGreaterThan(10);
+  expect(files.flatMap((file) => forbiddenImports(file, readFileSync(file, 'utf8')))).toEqual([]);
+});
+
+test('the guard notices a forbidden import', () => {
+  const ui = join('src', 'ui', 'App.tsx');
+  expect(forbiddenImports(ui, `import { Store } from '../engine/store.ts';`)).toHaveLength(1);
+  expect(forbiddenImports(ui, `import fs from 'fs';\nconst x = await import("electron");`)).toHaveLength(2);
+  expect(forbiddenImports(ui, `import '../../tests/x.ts';`)).toHaveLength(1);
+  expect(forbiddenImports(join('src', 'extra', 'x.ts'), '')).toHaveLength(1);
+  expect(forbiddenImports(ui, `import { useState } from 'react';\nimport { PRODUCT } from '../protocol/index.ts';`)).toEqual([]);
+});

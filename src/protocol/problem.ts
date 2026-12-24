@@ -1,0 +1,40 @@
+import { z } from 'zod';
+
+/** An error for a person: what went wrong and, when there is something to do about it, what to do. */
+export const Problem = z.object({
+  code: z.enum([
+    'invalid', // the request does not make sense
+    'not-found',
+    'busy', // the agent is still working in this chat
+    'nothing-to-continue',
+    'already-answered',
+    'folder-missing',
+    'agent-unavailable',
+    'agent-failed',
+    'engine-replaced', // an engine from another version is finishing its work
+    'offline', // no connection to the engine
+    'internal',
+  ]),
+  message: z.string(),
+  fix: z.string().nullable(),
+});
+export type Problem = z.infer<typeof Problem>;
+
+/** Throw this to show a problem to the user. Any other error is a fault in Puffin itself. */
+export class ProblemError extends Error {
+  readonly problem: Problem;
+
+  constructor(code: Problem['code'], message: string, fix: string | null = null) {
+    super(message);
+    this.problem = { code, message, fix };
+  }
+}
+
+export function toProblem(error: unknown): Problem {
+  if (error instanceof ProblemError) return error.problem;
+  return {
+    code: 'internal',
+    message: 'Something went wrong inside Puffin.',
+    fix: 'Try again. The details are in engine.log in the data folder.',
+  };
+}
