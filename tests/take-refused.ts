@@ -20,9 +20,11 @@ function another(place: string) {
   return { from, to: git('commit-tree', `${from}^{tree}`, '-p', from, '-m', 'other') };
 }
 
-/** In a file of its own for each, so that they go side by side. */
+const CODES = ['ENOSPC', 'ENOTSUP', 'EACCES'];
+
+/** Each step says no for one of these reasons, and with PUFFIN_ALL=1 for all of them. In a file of its own for each, so that they go side by side. */
 export function refuseEverywhere(isAlways: boolean) {
-  for (const code of ['ENOSPC', 'ENOTSUP', 'EACCES']) {
+  for (const [index, code] of CODES.entries()) {
     test(`${code} at any step, ${isAlways ? 'and from then on for that kind of step' : 'once'}`, { timeout: 600_000 }, async () => {
       const whole = join(room, `whole-${code}-${isAlways}`);
       copy(template, whole);
@@ -30,6 +32,7 @@ export function refuseEverywhere(isAlways: boolean) {
       const [before, after] = [seen(template), seen(whole)];
       const ends = new Set<string>();
       await forEach(count, async (at) => {
+        if (!process.env.PUFFIN_ALL && at % CODES.length !== index) return;
         const place = join(room, `no-${code}-${isAlways}-${at}`);
         const where = `step ${at}`;
         copy(template, place);
