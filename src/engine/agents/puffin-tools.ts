@@ -74,7 +74,7 @@ export const gitTools = (events: TurnEvents, addWorktree: (path: string) => Prom
 export const repositoryTool = (events: TurnEvents, { repositories }: Pick<TurnInput, 'repositories'>, onAdded: (repository: TurnRepository) => string): PuffinTool =>
   define(
     'add_repository',
-    'Asks the user to add another git repository on this computer to your work, when you cannot do the task without it. You get a copy of it to work in.',
+    'Asks the user to add another git repository on this computer to your work, when you cannot do the task without it. You get a copy of it to work in. Use this instead of asking for a path in words, also when you only have to read it. Look for its folder beside the folder of the user, not beside your copy.',
     {
       folder: z.string().min(1).describe('Its folder on this computer, as an absolute path.'),
       access: z.enum(['change', 'read']).default('change').describe('Ask only to read when you need not change it.'),

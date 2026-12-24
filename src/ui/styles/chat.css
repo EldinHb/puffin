@@ -54,12 +54,17 @@
 .new .composer .chips { flex: 1; flex-wrap: wrap; }
 .new .composer .grow { display: none; }
 .composer .chip { min-width: 0; overflow: hidden; }
+.composer .chip.repositories { flex: none; }
 .composer .chip > span { overflow: hidden; text-overflow: ellipsis; }
 /* Full access can be seen at once in every pane, and is no more than that. */
 .composer .mode.full { background: var(--bad-container); color: var(--on-bad-container); }
 .chat:not(.new) .composer { display: flex; align-items: flex-end; gap: 8px; padding: 8px 8px 8px 18px; }
 .chat:not(.new) .composer textarea { margin: 0 0 5px; min-height: 24px; font-size: inherit; flex: 1; min-width: 0; }
-.chat:not(.new) .composer .row { margin: 0; flex: none; max-width: 66%; }
+.chat:not(.new) .composer .row { margin: 0; flex: none; max-width: 74%; }
+/* More to choose from takes the line below the text. */
+.chat:not(.new) .composer.stacked { display: block; padding: 12px 8px 8px 16px; }
+.chat:not(.new) .composer.stacked textarea { margin-bottom: 4px; }
+.chat:not(.new) .composer.stacked .row { margin-left: -8px; max-width: none; }
 /* With less room the text gets a line of its own, and then the rest says less, but never half a word.
    The menu and the tip have all of it. */
 .composer .model .ic:first-child { display: none; }
@@ -68,12 +73,14 @@
   .chat:not(.new) .composer textarea { margin-bottom: 4px; }
   .chat:not(.new) .composer .row { margin-left: -8px; max-width: none; }
 }
+@container (max-width: 600px) { .chat:not(.new) .composer .unit { display: none; } }
 @container (max-width: 520px) { .composer .model .effort { display: none; } }
 @container (max-width: 480px) { .chat.new h1 { font-size: var(--t-title); } }
 @container (max-width: 440px) {
   .composer .model { width: 28px; padding: 0; flex: none; justify-content: center; }
   .composer .model .ic:first-child { display: block; width: 18px; height: 18px; }
   .composer .model > :not(:first-child) { display: none; }
+  .chat:not(.new) .composer .of { display: none; }
 }
 @container (max-width: 300px) {
   .chat:not(.new) .composer .mode { width: 28px; padding: 0; flex: none; justify-content: center; }
@@ -108,7 +115,9 @@
 .notice .ic { width: 16px; height: 16px; margin-top: 1px; color: var(--error); }
 
 .msg { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; min-width: 0; }
-.msg.user { align-items: flex-end; }
+.msg.user { flex-direction: row; justify-content: flex-end; align-items: center; gap: 4px; }
+.msg.user .icon { opacity: 0; }
+.msg.user:hover .icon, .msg.user .icon:focus-visible { opacity: 1; }
 .bubble {
   background: var(--secondary-container);
   color: var(--on-secondary-container);
@@ -188,8 +197,32 @@ button.step:hover > b { text-decoration: underline; text-underline-offset: 3px; 
 .ask .option[aria-pressed=true] { background: var(--primary); color: var(--on-primary); }
 .option > span { flex: 1; min-width: 0; }
 
-.files li { display: flex; justify-content: space-between; gap: 12px; align-items: center; min-height: 28px; }
+.result .notice { padding: 0; }
+.result .row.end { justify-content: flex-end; }
+.repository { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.repository + .repository { padding-top: 4px; }
+.repository h4 { display: flex; align-items: center; gap: 6px; font-weight: 620; font-size: inherit; }
+.repository h4 .ic { width: 16px; height: 16px; color: var(--on-surface-variant); }
+.files { margin: 0 -8px; }
+.rowbtn { position: relative; width: 100%; min-height: 28px; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 2px 8px; border-radius: var(--r-s); text-align: left; }
 .path { font: var(--t-code) var(--font-code); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.path.file { min-width: 0; display: flex; }
+.path.file > span { overflow: hidden; text-overflow: ellipsis; }
+.path.file > :last-child { flex: none; max-width: 100%; }
+.tests .fold { margin-left: -4px; }
+.tests .fold span { font-weight: 620; }
+.tests .passed { color: var(--good); }
+.tests .failed { color: var(--error); }
+.tests pre { margin-top: 4px; padding: 8px 12px; max-height: 320px; overflow: auto; scrollbar-width: thin; background: var(--surface-container-high); border-radius: var(--r-m); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--on-surface-variant); }
+.gaps { font-size: var(--t-small); }
+.gaps h4 { font-size: inherit; font-weight: 620; }
+.gaps li { position: relative; padding-left: 14px; }
+.gaps li::before { content: '•'; position: absolute; left: 2px; }
+.gaps .text { margin: 2px 0 0 4px; min-height: 26px; }
+.accepted p { display: flex; gap: 8px; }
+.accepted .good { color: var(--good); }
+.accepted code { font: var(--t-code) var(--font-code); }
+.accepted > .text { margin-left: -14px; }
 
 /* Markdown from an agent */
 .md { width: 100%; min-width: 0; display: flex; flex-direction: column; gap: 10px; overflow-wrap: break-word; }
@@ -217,8 +250,8 @@ button.step:hover > b { text-decoration: underline; text-underline-offset: 3px; 
 .md th { font-weight: 620; }
 .md tr + tr > *, .md tbody > tr > * { box-shadow: inset 0 1px 0 var(--outline-variant); }
 .code { position: relative; border-radius: var(--r-m); background: var(--surface-container-high); }
-.code pre { padding: 10px 44px 10px 14px; overflow-x: auto; scrollbar-width: thin; scrollbar-color: var(--outline-variant) transparent; border-radius: inherit; }
-.code .icon { position: absolute; top: 4px; right: 4px; background: var(--surface-container-high); }
+.code pre { margin-right: 40px; padding: 10px 4px 10px 14px; overflow-x: auto; scrollbar-width: thin; scrollbar-color: var(--outline-variant) transparent; border-radius: inherit; }
+.code .icon { position: absolute; top: 4px; right: 4px; }
 
 .c-key { color: var(--code-key); font-weight: 560; }
 .c-str { color: var(--code-str); }

@@ -46,7 +46,7 @@ export class Results {
     if (before?.state === 'open' && made.repositories.length && !made.isNew) return;
     const repositories = made.repositories.map((one) => ({ ...one, tests: null, accepted: null }));
     this.store.write(() => {
-      if (before) this.store.putItem({ ...before, state: 'replaced' });
+      if (before) this.store.putItem({ ...before, state: 'replaced', problem: null });
       if (before?.state === 'partly-accepted') this.store.removeJob(before.id); // The new one has the rest.
       if (repositories.length) add({ kind: 'result', repositories, state: 'open', problem: null, canBringBack: false });
     });
@@ -114,7 +114,11 @@ export class Results {
   async accept(id: ResultId) {
     const before = this.find(id);
     const result = before.state === 'partly-accepted' ? before : this.findOpen(id);
-    const { accepted, problem } = await this.copies.accept(this.store.chat(id.chatId)!, result);
+    const { accepted, problem } = await this.copies.accept(this.store.chat(id.chatId)!, result).catch((error: unknown) => {
+      const { problem } = error instanceof ProblemError ? error : { problem: null };
+      if (result.state === 'open' && (problem?.code === 'conflict' || problem?.code === 'cannot-accept')) this.store.putItem({ ...this.find(id), problem });
+      throw error;
+    });
     this.endTests(id.chatId);
     this.settle(result.id, { accepted, problem });
   }
@@ -153,7 +157,7 @@ export class Results {
     const result = this.find(id);
     if (!result.canBringBack) throw new ProblemError('too-late', 'Work went on after this was thrown away, so it cannot be brought back.');
     await this.copies.bringBack(this.store.chat(id.chatId)!, result);
-    this.store.putItem({ ...result, state: 'open', canBringBack: false });
+    this.store.putItem({ ...result, state: 'open', problem: null, canBringBack: false });
   }
 
   async rewind(chatId: string, turn: Turn) {
@@ -183,7 +187,7 @@ export class Results {
       this.store.putChat({ ...chat, rewoundAt: null });
       this.store.restoreTurns(chatId, chat.rewoundAt!);
       this.store.setSession(chatId, this.store.keptSession(chatId) ?? null, true);
-      if (before && this.last(chatId)!.id !== before.id) this.store.putItem({ ...before, state: 'replaced' });
+      if (before && this.last(chatId)!.id !== before.id) this.store.putItem({ ...before, state: 'replaced', problem: null });
     });
   }
 

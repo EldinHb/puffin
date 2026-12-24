@@ -1,4 +1,4 @@
-import type { ClientState, Project, Agent, AgentModel } from '../../protocol/index.ts';
+import { Access, DEFAULT_LIMIT, type Agent, type AgentModel, type ClientState, type Project, type ProjectRepository } from '../../protocol/index.ts';
 import { isRecord } from '../lib/check.ts';
 import { savedStore } from '../lib/saved.ts';
 import { startingMode } from './modes.ts';
@@ -29,14 +29,28 @@ export interface Choice {
   effortId: string | null;
   /** Only for this one chat. Others start in the mode from the settings. */
   modeId: string | null;
+  /** Only for this one chat too. Null is what the project has. */
+  repositories: ProjectRepository[] | null;
+  /** Also only for this one. In dollars; null is no limit. */
+  limit: number | null;
 }
 
-const NO_CHOICE: Choice = { projectId: null, agentId: null, modelId: null, effortId: null, modeId: null };
+const NO_CHOICE: Choice = { projectId: null, agentId: null, modelId: null, effortId: null, modeId: null, repositories: null, limit: DEFAULT_LIMIT };
+
+const isInList = (one: unknown): one is ProjectRepository => isRecord(one) && typeof one.repositoryId === 'string' && Access.safeParse(one.access).success;
 
 const readChoice = (saved: unknown): Choice | null => {
   if (!isRecord(saved)) return null;
   const read = (key: string) => (typeof saved[key] === 'string' ? saved[key] : null);
-  return { projectId: read('projectId'), agentId: read('agentId'), modelId: read('modelId'), effortId: read('effortId'), modeId: read('modeId') };
+  return {
+    projectId: read('projectId'),
+    agentId: read('agentId'),
+    modelId: read('modelId'),
+    effortId: read('effortId'),
+    modeId: read('modeId'),
+    repositories: Array.isArray(saved.repositories) && saved.repositories.length > 0 && saved.repositories.every(isInList) ? saved.repositories : null,
+    limit: saved.limit === null || (typeof saved.limit === 'number' && saved.limit > 0) ? saved.limit : DEFAULT_LIMIT,
+  };
 };
 
 /** What the last new chat was given. The next one starts with the same. */
@@ -49,9 +63,11 @@ export const choices = savedStore<Record<string, Choice>>('choices', {}, (saved)
 });
 
 export function choose(tabId: string, change: Partial<Choice>) {
-  const next = { ...(choices.get()[tabId] ?? lastChoice.get()), ...change };
+  const now = choices.get()[tabId] ?? lastChoice.get();
+  // Another project has repositories of its own.
+  const next = { ...now, ...(change.projectId !== undefined && change.projectId !== now.projectId && { repositories: null }), ...change };
   choices.set((now) => ({ ...now, [tabId]: next }));
-  lastChoice.set({ ...next, modeId: null });
+  lastChoice.set({ ...next, modeId: null, repositories: null, limit: DEFAULT_LIMIT });
 }
 
 /** Forgets a tab that is gone. */
@@ -67,6 +83,8 @@ export interface Start {
   effortId: string | null;
   /** Null when the agent has no modes. */
   modeId: string | null;
+  repositories: ProjectRepository[];
+  limit: number | null;
 }
 
 /** Turns a choice into what a chat can really start with. */
@@ -83,5 +101,7 @@ export function resolve({ projects, agents }: Pick<ClientState, 'projects' | 'ag
     model,
     effortId: knowsEffort ? choice.effortId : (model?.defaultEffortId ?? null),
     modeId: agent && model && startingMode(agent, model.id, choice.modeId),
+    repositories: (project?.id === choice.projectId && choice.repositories) || (project?.repositories ?? []),
+    limit: choice.limit,
   };
 }

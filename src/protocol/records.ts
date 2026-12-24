@@ -406,6 +406,8 @@ export const ResultItem = z.object({
    * "open": the user can accept it or throw it away, all of it. "replaced": a later result holds everything.
    * "partly-accepted": Puffin was cut off during Accept and could not finish or undo it later;
    * `problem` says why. acceptResult tries the rest again.
+   * An open one has a `problem` after an Accept that could not be done, with the code "conflict" or
+   * "cannot-accept". It stays until Accept works, or until there is a newer result.
    */
   state: z.enum(['shown', 'open', 'replaced', 'accepted', 'partly-accepted', 'thrown-away']),
   problem: Problem.nullable(),

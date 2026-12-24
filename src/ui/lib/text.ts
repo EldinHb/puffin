@@ -3,6 +3,9 @@ export const cx = (...names: (string | false | null | undefined)[]) => names.fil
 
 export const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
+/** "one, two and three" */
+export const listed = (words: string[]) => words.join(', ').replace(/, ([^,]*)$/, ' and $1');
+
 /**
  * How many letters at the start of a name are the same in one of the others, up to a whole word. Zero
  * when that is too little to matter, or when nothing would be left.

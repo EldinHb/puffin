@@ -51,6 +51,7 @@
   transition: border-radius var(--fast) var(--spring), background-color .15s;
 }
 .tab > .ic { width: 16px; height: 16px; }
+.tab > .problem { color: var(--error); }
 .tab > .name { display: flex; min-width: 0; }
 .name > span { overflow: hidden; text-overflow: ellipsis; white-space: pre; }
 /* What is the same in another name gives way first, so that the part that differs is left. */

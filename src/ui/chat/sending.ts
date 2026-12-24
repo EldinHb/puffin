@@ -1,4 +1,4 @@
-import { toProblem } from '../../protocol/index.ts';
+import { toProblem, type ProjectRepository } from '../../protocol/index.ts';
 import { engineState, request, subscribe } from '../client.ts';
 import { isRecord } from '../lib/check.ts';
 import { savedStore } from '../lib/saved.ts';
@@ -13,6 +13,9 @@ export interface ChatStart {
   modelId: string;
   effortId: string | null;
   modeId: string | null;
+  /** Null for what the project has. */
+  repositories: ProjectRepository[] | null;
+  limit: number | null;
 }
 
 export interface Sending {
@@ -62,8 +65,8 @@ export async function carryOut({ id, key, text, start }: Sending): Promise<strin
     for (;;) {
       try {
         if (start) {
-          const { modeId, ...rest } = start;
-          return (await request('startChat', { ...rest, ...(modeId && { modeId }), text, messageId: id })).chatId;
+          const { modeId, repositories, ...rest } = start;
+          return (await request('startChat', { ...rest, ...(modeId && { modeId }), ...(repositories && { repositories }), text, messageId: id })).chatId;
         }
         await request('sendMessage', { chatId: key, text, messageId: id });
         return key;

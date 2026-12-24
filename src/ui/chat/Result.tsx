@@ -1,0 +1,283 @@
+import { useState, type ReactNode } from 'react';
+import { resultStatus, type ChangedFile, type ChangedRepository, type ResultItem, type StatusIcon, type TestRun } from '../../protocol/index.ts';
+import { openChanges } from '../changes/open.ts';
+import { useEngine } from '../client.ts';
+import { Delta } from '../components/Delta.tsx';
+import { Icon } from '../components/Icon.tsx';
+import { WorkingMark } from '../components/Mark.tsx';
+import { Words } from '../components/Words.tsx';
+import { useSaidOnce } from '../lib/once.ts';
+import { placeOf } from '../lib/places.ts';
+import { useStore } from '../lib/store.ts';
+import { plainOutput, plural } from '../lib/text.ts';
+import { openRepositorySettings } from '../settings/open.ts';
+import { Entering } from './Entering.tsx';
+import { notesOn, withoutTests } from './notes.ts';
+import { Notice } from './Notice.tsx';
+import { accept, bringBack, dealings, solve, targetOf, throwAway } from './results.ts';
+import { isWorking } from './turns.ts';
+
+const filesOf = ({ repositories }: ResultItem) => repositories.flatMap(({ files }) => files);
+
+/** What changed. It is a card while there is something to decide, and one line after that. */
+export function Result({ item }: { item: ResultItem }) {
+  const count = plural(filesOf(item).length, 'changed file');
+  switch (item.state) {
+    case 'shown':
+      return <Shown item={item} count={count} />;
+    case 'open':
+    case 'partly-accepted':
+      return <OpenResult item={item} />;
+    case 'replaced':
+      return <p className="dim">{count}, also in the newer result below.</p>;
+    case 'accepted':
+      return <Accepted item={item} count={count} />;
+    case 'thrown-away':
+      return (
+        <Entering as="div" kind="rise" className="msg" id={`${item.id}-answer`}>
+          <p className="dim">
+            <Icon name="delete" /> You threw {count} away.
+          </p>
+          {item.canBringBack && (
+            <button type="button" className="tonal" onClick={() => void bringBack(item)}>
+              Bring back
+            </button>
+          )}
+          <Trouble item={item} />
+        </Entering>
+      );
+  }
+}
+
+/** In a chat that works in the folder itself. The changes are there already, which is said once. */
+function Shown({ item, count }: { item: ResultItem; count: string }) {
+  const why = useEngine((state) => state.repositories.find(({ id }) => id === item.repositories[0]?.repositoryId)?.noWorktrees?.message);
+  const saysWhy = useSaidOnce(`in-folder:${item.chatId}`, item.id, true);
+  return (
+    <Entering as="section" kind="grow" className="card result" id={item.id} label="Changed files">
+      <h3>
+        <Icon name="check_circle" filled className="good" />
+        {count}
+      </h3>
+      <Repositories result={item}>{({ files }) => <Files files={files} />}</Repositories>
+      {saysWhy && (
+        <p className="dim">
+          <Words text={why ? `${why} The agent changes your files directly, so there is nothing to accept.` : 'This chat changes the files in your folder directly, so there is nothing to accept. In a new chat you can look first and then accept.'} />
+        </p>
+      )}
+    </Entering>
+  );
+}
+
+function OpenResult({ item }: { item: ResultItem }) {
+  const chat = useEngine((state) => state.chats.get(item.chatId)?.chat);
+  const repositories = useEngine((state) => state.repositories);
+  const isBusy = useEngine((state) => {
+    const chat = state.chats.get(item.chatId);
+    return chat !== undefined && isWorking(chat);
+  });
+  const dealing = useStore(dealings, (all) => all[item.id]);
+  const isUntested = withoutTests(item, repositories).length > 0;
+  const saysNoTests = useSaidOnce(`no-tests:${chat?.projectId}`, item.id, isUntested && !isBusy);
+  const notes = chat && notesOn(item, chat, repositories, saysNoTests);
+  const { text, icon } = resultStatus(item);
+  const isPart = item.state === 'partly-accepted';
+  const target = targetOf(chat, item);
+  const isWaiting = dealing?.isBusy ?? false;
+  const clashes = item.problem?.code === 'conflict';
+
+  return (
+    <Entering as="section" kind="grow" className="card result" id={item.id} label="Result">
+      <h3>
+        {isBusy ? (
+          'The agent goes on with this'
+        ) : (
+          <>
+            <ResultIcon icon={icon} />
+            {text}
+          </>
+        )}
+      </h3>
+      <Repositories result={item}>
+        {(one) => (
+          <>
+            {isPart && <p className="dim">{one.accepted ? <IntoBranch accepted={one.accepted} /> : 'Not accepted yet.'}</p>}
+            <Files files={one.files} onOpen={(path) => openChanges(item, one.repositoryId, path)} />
+            {one.tests && one.tests.state !== 'running' && <Tests tests={one.tests} />}
+            {!isPart && <Notes texts={notes?.own.get(one.repositoryId) ?? []} />}
+          </>
+        )}
+      </Repositories>
+      {!isPart && notes && (
+        <Notes title="Good to know" texts={notes.common}>
+          {notes.settingsOf && (
+            <button type="button" className="text" onClick={() => openRepositorySettings(notes.settingsOf!)}>
+              Project settings
+            </button>
+          )}
+        </Notes>
+      )}
+      <Trouble item={item} />
+      {!isBusy && (
+        <div className="row end">
+          {!isPart && (
+            <button type="button" className="text" aria-disabled={isWaiting || undefined} onClick={() => void throwAway(item)}>
+              Throw away
+            </button>
+          )}
+          {clashes ? (
+            <button type="button" className="filled" aria-disabled={isWaiting || undefined} onClick={() => void solve(item)}>
+              Let the agent solve it
+            </button>
+          ) : (
+            <button type="button" className={icon === 'result' || isPart ? 'filled' : 'tonal'} aria-disabled={isWaiting || undefined} onClick={() => void accept(item)}>
+              {isPart ? 'Accept the rest' : target ? `Accept into ${target}` : 'Accept'}
+            </button>
+          )}
+        </div>
+      )}
+    </Entering>
+  );
+}
+
+/** What a title says, as a shape. While tests run it moves, as an agent does. */
+function ResultIcon({ icon }: { icon: StatusIcon }) {
+  if (icon === 'working') return <WorkingMark />;
+  return icon === 'problem' ? <Icon name="error" className="bad" /> : <Icon name="check_circle" filled className="good" />;
+}
+
+/** What went wrong last. A refused Accept stays with the result; the rest is only of this moment. */
+function Trouble({ item }: { item: ResultItem }) {
+  const problem = useStore(dealings, (all) => all[item.id]?.problem) ?? item.problem;
+  return problem ? <Notice problem={problem} /> : null;
+}
+
+/** The repositories of a result. Their names only show when the chat has more than one. */
+function Repositories({ result, children }: { result: ResultItem; children: (one: ChangedRepository) => ReactNode }) {
+  const count = useEngine((state) => state.chats.get(result.chatId)?.chat.repositories.length ?? 1);
+  const all = useEngine((state) => state.repositories);
+  return result.repositories.map((one) => {
+    const repository = all.find(({ id }) => id === one.repositoryId);
+    const place = repository && placeOf(repository, all);
+    return (
+      <div key={one.repositoryId} className="repository">
+        {count > 1 && repository && (
+          <h4>
+            <Icon name="folder" />
+            {repository.name}
+            {place && <small className="dim">{place}</small>}
+          </h4>
+        )}
+        {children(one)}
+      </div>
+    );
+  });
+}
+
+const FILES_AT_FIRST = 8;
+
+function Files({ files, onOpen }: { files: ChangedFile[]; onOpen?: (path: string) => void }) {
+  const [isAll, setAll] = useState(files.length <= FILES_AT_FIRST + 1);
+  return (
+    <ul className="files">
+      {(isAll ? files : files.slice(0, FILES_AT_FIRST)).map((file) => {
+        const row = (
+          <>
+            <span className="path file" data-tip={file.path}>
+              <Path path={file.path} />
+            </span>
+            <Delta added={file.added} removed={file.removed} />
+          </>
+        );
+        return <li key={file.path}>{onOpen ? <button type="button" className="rowbtn" onClick={() => onOpen(file.path)}>{row}</button> : <span className="rowbtn">{row}</span>}</li>;
+      })}
+      {!isAll && (
+        <li>
+          <button type="button" className="rowbtn dim" onClick={() => setAll(true)}>
+            {files.length - FILES_AT_FIRST} more files
+          </button>
+        </li>
+      )}
+    </ul>
+  );
+}
+
+/** A long path loses letters in its folders, never in the name of the file. */
+export function Path({ path }: { path: string }) {
+  const at = path.lastIndexOf('/') + 1;
+  return (
+    <>
+      <span>{path.slice(0, at)}</span>
+      <span>{path.slice(at)}</span>
+    </>
+  );
+}
+
+const TESTS: Record<TestRun['state'], string> = {
+  running: 'Running the tests',
+  passed: 'Tests passed',
+  failed: 'Tests failed',
+  stopped: 'The tests were stopped',
+};
+
+function Tests({ tests: { command, state, output } }: { tests: TestRun }) {
+  const [isOpen, setOpen] = useState(false);
+  return (
+    <div className="tests">
+      <button type="button" className="fold" aria-expanded={isOpen} onClick={() => setOpen(!isOpen)}>
+        <Icon name="chevron_right" />
+        <span className={state}>{TESTS[state]}</span>
+      </button>
+      {isOpen && (
+        <pre tabIndex={0} role="group" aria-label="What the tests said">
+          {`$ ${command}\n${plainOutput(output)}`}
+        </pre>
+      )}
+    </div>
+  );
+}
+
+/** Without a title it is about the repository it stands with. The children come after the last one. */
+const Notes = ({ title, texts, children }: { title?: string; texts: string[]; children?: ReactNode }) =>
+  (texts.length > 0 || Boolean(children)) && (
+    <div className="gaps">
+      {title && <h4>{title}</h4>}
+      <ul>
+        {texts.map((text) => (
+          <li key={text}>
+            <Words text={text} />
+          </li>
+        ))}
+      </ul>
+      {children}
+    </div>
+  );
+
+const IntoBranch = ({ accepted: { branch, commit, newer } }: { accepted: NonNullable<ChangedRepository['accepted']> }) => (
+  <>
+    <b>Accepted into {branch}</b> on this computer. <code>{commit.slice(0, 7)}</code>
+    {newer > 0 && ` There ${newer === 1 ? 'was 1 newer commit' : `were ${newer} newer commits`} on ${branch} that the agent and the tests did not see.`}
+  </>
+);
+
+function Accepted({ item, count }: { item: ResultItem; count: string }) {
+  return (
+    <Entering as="div" kind="rise" className="msg accepted" id={`${item.id}-answer`}>
+      <Repositories result={item}>
+        {({ accepted }) =>
+          accepted && (
+            <p>
+              <Icon name="check_circle" filled className="good" />
+              <span>
+                <IntoBranch accepted={accepted} />
+              </span>
+            </p>
+          )
+        }
+      </Repositories>
+      <button type="button" className="text" onClick={() => openChanges(item)}>
+        {count}
+      </button>
+    </Entering>
+  );
+}

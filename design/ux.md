@@ -57,6 +57,14 @@ Each chat has a mode: how much the agent asks. It stands in the reply box beside
 - **A ready plan** waits in the chat and in Needs you. One button goes on in the mode you normally use, a menu has the others, and a field says what should be different. Full access is never the proposed one.
 - **Settings:** New chats has the mode that chats start in. Projects has a sandbox switch for each project, off at first, that says what it does and what it does not do.
 
+## Several repositories
+
+With one repository nothing of this shows. “Add a repository” stands where you need it: in the folder choice of a new chat, in the menu with the model of a running one, in the chat's own menu, in the palette and in Settings, Projects.
+
+- **A chat with more** has one extra button, “2 repositories”: for each, whether agents may change it or only read, another one, and “use these for every new chat”. What is running keeps its copy, so a repository cannot leave a running chat.
+- **The agent can ask for one.** The question names the folder, the reason and what the folder brings; one answer both adds and trusts it, for this chat or for new ones too.
+- **Settings, Projects** has the projects of several repositories first: name, repositories, and how they fit together, which every agent gets. After that, once for each repository: test command, setup command, files to copy, the sandbox and what you allowed.
+
 ## Tasks
 
 One task has one stage: **Plan, Build, Check, Finish**. Finish holds both work that is ready to accept and work you accepted, which leaves the board after a week. The chat and the board draw the same tasks. Cards cannot be dragged or added: new work starts in a chat, and a stage changes because work happened.
@@ -73,7 +81,15 @@ One task has one stage: **Plan, Build, Check, Finish**. Finish holds both work t
 - **Work is folded** into one line under each reply, “Worked for 48 s”, which opens to the steps. When another model than the chosen one worked, it stands beside it: “Planned with Sonnet 5.6”.
 - **What a chat cost** stands in the reply box. When the price of a turn is not known, it says “at least”.
 - **Agents talk in their own tab.** The lead's chat shows only a status per task and a message count.
+- **A result** is one card for as long as there is something to decide: the files, the tests, what is good to know, Throw away and Accept. After that it is one line. When work goes on, the newer card holds everything and the older one becomes a line. With several repositories the card is grouped by repository, still with one Accept.
+- **The changes** open beside the chat at the file you chose, one tab per chat, which goes along with newer results. Long lines wrap, so no pane is too narrow. A line number puts that line in the reply box, for you to say something about.
+- **When Accept cannot be done**, the card says which file or repository is in the way and what to do. When newer commits change the same lines, its button lets the agent solve that. After an Accept in part it says for each repository whether it has the work.
+- **Good to know** says only what can matter now: your uncommitted changes that the agent did not have, what Accept leaves out, and, when tests failed or could not run, the files that git leaves out of a copy. That there is no test command is said once per project, with a way to its settings. What is the same for all repositories is said once.
+- **One place decides what a result is called:** ready to accept, running the tests, tests failed, cannot be accepted yet, accepted in part. The card, Needs you, the sidebar and the tab use the same words and icon, also after a restart.
+- **Throwing away and rewinding** ask nothing first, because both can be undone until the next message. After a rewind, a line in the chat says what does not come back: what you accepted, and what commands did outside the project.
 - **Accept** puts work into main on this computer. **Push** is separate, in Git. A push by an agent asks first in every mode but Full access. Puffin reads the command, so it does not see a push inside a script.
+- **The spending limit** is $5 for a new chat, stands beside the cost, and can change at any time. At the limit the chat stops and one card asks: allow more, or stop there. For a model without a known price it says that a limit does not work.
+- **A chat that works in the folder itself**, from before there were copies or without git, says once that there is nothing to accept.
 - **Rewind** is on each of your messages. It takes chat and code back together.
 - **Approval windows** (push, install a plugin) use a fixed look that themes cannot reach.
 

@@ -189,3 +189,16 @@ test('the real model does a small job in two repositories, through Accept', asyn
   await real.ask('acceptResult', { chatId: real.chatId, turnId: result(real).turnId, itemId: result(real).id });
   expect([git(real.project, 'show', 'main:sum.js'), git(web, 'show', 'main:page.txt')]).toEqual(['exports.sum = (a, b) => a + b;', 'The sum of 1 and 2 is 3.']);
 });
+
+test('the real model finds a repository that it needs and asks for it with the tool', async ({ real }) => {
+  const web = real.makeBeside('web', { 'page.txt': 'The sum of 1 and 2 is -1.\n' });
+  await real.start('My other repository, web, has page.txt with a wrong sum in it. Correct the number there. Change nothing else.');
+  const question = () => real.chat.items.find((item): item is RepositoryItem => item.kind === 'repository');
+  const answered = real.answerAll(true);
+  await expect.poll(() => question()?.state, { timeout: 60_000 }).toBe('open');
+  expect([real.state.repositories.find(({ id }) => id === question()!.repositoryId)!.folder, question()!.access]).toEqual([web, 'change']);
+  await real.ask('answerRepository', { chatId: real.chatId, turnId: question()!.turnId, itemId: question()!.id, answer: { access: 'change', forProject: false, trusts: others(real).brings } });
+  await answered;
+  await real.until('Done');
+  expect(files(real)).toEqual([['page.txt']]);
+});

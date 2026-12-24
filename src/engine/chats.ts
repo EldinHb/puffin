@@ -1069,7 +1069,7 @@ function aboutCopies(chat: Chat, repositories: TurnRepository[]): string | null 
   const intro = lines.length && repositories.length > 1
     ? `You work in copies of ${repositories.length} repositories of the user, so you cannot disturb what they are doing. You start in the first one. Read and change only the copies, also`
     : 'You work in a copy of the user’s project, so you cannot disturb what they are doing. Read and change only the copy, also';
-  return [`${intro} when the user names a path in their own folder.`, ...lines, 'After your turn the user sees everything that you changed, and Puffin commits it to their branch when they accept it. So do not commit, merge, push or change branches unless the user asks for that.'].join('\n');
+  return [`${intro} when the user names a path in their own folder.`, ...lines, `Other projects of the user are not beside your copy. Look for them beside ${repositories[0]!.origin}, only to read.`, 'After your turn the user sees everything that you changed, and Puffin commits it to their branch when they accept it. So do not commit, merge, push or change branches unless the user asks for that.'].join('\n');
 }
 
 /** With what the turn that is going on used up to now. */

@@ -65,7 +65,7 @@ test('when the user changed a file after the crash, it goes back in both, or say
     const counts = NAMES.map((name) => Number(git(join(home, name), 'rev-list', '--count', 'main')));
     expect(repositories.map(({ accepted }) => (accepted ? 2 : 1)), `step ${at}: ${state}`).toEqual(counts);
     if (state === 'partly-accepted') {
-      expect(problem!.message).toContain('a.txt changed since then');
+      expect(problem!.message).toMatch(/^Accept was broken off, because a\.txt changed since then\. Only api has the work\./);
       expect(counts).toEqual([2, 1]);
     } else expect(counts[0], `step ${at}: ${state}`).toBe(counts[1]);
     // The user takes their change back, and accepts the rest.

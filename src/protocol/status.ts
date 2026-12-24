@@ -4,7 +4,7 @@ import type { ResultItem, TestRun, Turn } from './records.ts';
 /** What a chat is doing. Tasks will use the same states. */
 export type WorkState = 'new' | 'working' | 'needs-you' | 'done' | 'stopped' | 'failed' | 'accepted' | 'thrown-away';
 
-export type StatusIcon = 'new' | 'working' | 'question' | 'approval' | 'limit' | 'result' | 'done' | 'stopped' | 'failed' | 'accepted' | 'thrown-away';
+export type StatusIcon = 'new' | 'working' | 'question' | 'approval' | 'limit' | 'result' | 'problem' | 'done' | 'stopped' | 'failed' | 'accepted' | 'thrown-away';
 
 export interface Status {
   state: WorkState;
@@ -27,6 +27,15 @@ export function testsOf({ repositories }: Pick<ResultItem, 'repositories'>): Tes
   return (['running', 'failed', 'stopped', 'passed'] as const).find((state) => states.includes(state)) ?? null;
 }
 
+/** What an open result says of itself, wherever it is shown: its card, Needs you, the sidebar and tabs. */
+export function resultStatus(result: ResultItem): Pick<Status, 'text' | 'icon'> {
+  if (result.state === 'partly-accepted') return { text: 'Accepted in part', icon: 'problem' };
+  const tests = testsOf(result);
+  if (tests === 'running') return { text: 'Running the tests', icon: 'working' };
+  if (result.problem) return { text: 'Cannot be accepted yet', icon: 'problem' };
+  return tests === 'failed' ? { text: 'Tests failed', icon: 'problem' } : { text: 'Ready to accept', icon: 'result' };
+}
+
 /** The only place that decides which text and icon a status has. Every list and view uses this. */
 export function statusOf({ turn, need, result }: Work): Status {
   if (need?.kind === 'approval') return { state: 'needs-you', text: 'Asks for approval', icon: 'approval' };
@@ -35,11 +44,8 @@ export function statusOf({ turn, need, result }: Work): Status {
   if (need?.kind === 'repository') return { state: 'needs-you', text: 'Asks for a repository', icon: 'approval' };
   if (need?.kind === 'limit') return { state: 'needs-you', text: 'Stopped at its limit', icon: 'limit' };
   if (turn?.state === 'working') return { state: 'working', text: 'Working', icon: 'working' };
-  if (result && testsOf(result) === 'running') return { state: 'working', text: 'Running the tests', icon: 'working' };
-  if (need?.kind === 'result') {
-    const text = need.state === 'partly-accepted' ? 'Accepted in part' : testsOf(need) === 'failed' ? 'Tests failed' : 'Ready to accept';
-    return { state: 'needs-you', text, icon: 'result' };
-  }
+  if (result && testsOf(result) === 'running') return { state: 'working', ...resultStatus(result) };
+  if (need?.kind === 'result') return { state: 'needs-you', ...resultStatus(need) };
   switch (turn?.state) {
     case undefined:
       return { state: 'new', text: 'New', icon: 'new' };

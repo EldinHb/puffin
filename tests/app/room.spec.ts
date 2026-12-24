@@ -237,7 +237,8 @@ test('mode, model and effort can be chosen in a pane of any width, and their nam
     garden.view.evaluate((view) => {
       view.querySelector('.composer .model > span')!.firstChild!.nodeValue = 'Sonnet 5.6';
       view.querySelector('.composer .effort')!.lastChild!.nodeValue = 'Extra high';
-      view.querySelector('.composer .use')!.firstChild!.nodeValue = 'about $12.34';
+      view.querySelector('.composer .use > span')!.firstChild!.nodeValue = '$12.34';
+      view.querySelector('.composer .of')!.lastChild!.nodeValue = '$25';
     });
   const check = async () => {
     await real();

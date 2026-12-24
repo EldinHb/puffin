@@ -103,9 +103,14 @@ const UNDOS = 20;
 /** Takes back the last thing, or this one. */
 export function undo(which = undos.get().at(-1)) {
   if (!which || !undos.get().includes(which)) return;
+  forgetUndo(which);
+  which.run();
+}
+
+/** It was taken back in another way, or cannot be any more. */
+export function forgetUndo(which: Undo) {
   undos.set((now) => now.filter((one) => one !== which));
   if (snack.get()?.undo === which) snack.set(null);
-  which.run();
 }
 
 interface Snack {
