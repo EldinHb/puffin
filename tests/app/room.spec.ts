@@ -177,7 +177,7 @@ test('a tip comes and stays while a chat streams in another pane', async ({ gard
   await expect(tip).toBeVisible();
   await page.waitForTimeout(500);
   await expect(tip).toBeVisible();
-  await expect(view.getByRole('button', { name: 'Stop' })).toBeVisible(); // It did stream all that time.
+  await expect(view.getByRole('button', { name: 'Stop', exact: true })).toBeVisible(); // It did stream all that time.
 });
 
 test('after scrolling up while text streams, a button goes to the newest', async ({ garden }) => {
@@ -268,7 +268,7 @@ test('mode, model and effort can be chosen in a pane of any width, and their nam
   garden.holdAfter('Paragraph 1.');
   await garden.send('long');
   await garden.box.fill('more');
-  await expect(garden.view.getByRole('button', { name: 'Stop' })).toBeVisible();
+  await expect(garden.view.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
   await fits();
   await model.focus();
   await page.keyboard.press('Enter');

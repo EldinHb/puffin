@@ -83,11 +83,11 @@ test('an agent that cannot be used keeps saying why, also after Enter, and the m
 test('what was not answered says why: you stopped it, or the engine did', async ({ garden }) => {
   await garden.send('I need an approval');
   await expect(garden.view.getByRole('button', { name: 'Allow once' })).toBeVisible();
-  await garden.view.getByRole('button', { name: 'Stop' }).click();
+  await garden.view.getByRole('button', { name: 'Stop', exact: true }).click();
   await expect(garden.view.locator('.answered')).toContainText('Not answered, because you stopped the agent');
   await garden.send('Ask me a question');
   await expect(garden.view.getByText('Which days should the warning cover?')).toBeVisible();
-  await garden.view.getByRole('button', { name: 'Stop' }).click();
+  await garden.view.getByRole('button', { name: 'Stop', exact: true }).click();
   await expect(garden.view).toContainText('Which days should the warning cover? Not answered, because you stopped the agent.');
   await garden.send('Another approval');
   await expect(garden.view.getByRole('button', { name: 'Allow once' })).toBeVisible();
@@ -168,6 +168,19 @@ test('a message that a dying engine never read arrives by itself, once, also whe
   await expect(garden.view.locator('.bubble')).toHaveText('A new start', { timeout: 15_000 });
   await expect(garden.box).toHaveValue('And then this');
   await expect(garden.page.locator('#side').getByRole('button', { name: 'A new start', exact: true })).toHaveCount(1);
+});
+
+test('stopping says so at once, also when what the agent does takes a moment to end', async ({ garden }) => {
+  garden.holdAfter('This is');
+  await garden.send('long');
+  await garden.wrote('This is');
+  process.kill(garden.enginePid, 'SIGSTOP');
+  await garden.view.getByRole('button', { name: 'Stop', exact: true }).click();
+  await expect(garden.view.locator('.busy')).toHaveText('Stopping');
+  process.kill(garden.enginePid, 'SIGCONT');
+  await expect(garden.view).toContainText('You stopped this.');
+  await garden.view.getByRole('button', { name: 'Continue' }).click();
+  await expect(garden.view.locator('.busy')).not.toHaveText('Stopping'); // Only that turn was.
 });
 
 test('a message whose chat is gone comes in a new chat, and a tab closed while its chat starts leaves the chat', async ({ garden }) => {

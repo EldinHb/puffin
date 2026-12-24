@@ -4,7 +4,9 @@ import { Icon } from '../components/Icon.tsx';
 import { WorkingMark } from '../components/Mark.tsx';
 import type { IconName } from '../icons/icons.ts';
 import { enter } from '../lib/motion.ts';
+import { useStore } from '../lib/store.ts';
 import { cx, dollars, dollarsAtLeast, duration, plainOutput, plural, shortNumber } from '../lib/text.ts';
+import { stopping } from './actions.ts';
 
 const STEP_ICONS: Record<StepItem['action'], IconName> = {
   read: 'folder',
@@ -19,6 +21,7 @@ const STEP_ICONS: Record<StepItem['action'], IconName> = {
 export function Work({ turn, steps, others, isWaiting }: { turn: Turn; steps: StepItem[]; others: string | null; isWaiting: boolean }) {
   const [isOpen, setOpen] = useState(false);
   const isWorking = turn.state === 'working';
+  const isStopping = useStore(stopping, (all) => all[turn.id] ?? false);
   const current = steps.findLast((step) => step.state === 'working');
   const took = turn.endedAt === null ? '' : `Worked for ${duration(turn.endedAt - turn.startedAt)}`;
   const label = isWorking ? `${plural(steps.length, 'step')} so far` : took;
@@ -29,7 +32,7 @@ export function Work({ turn, steps, others, isWaiting }: { turn: Turn; steps: St
         {isWorking && !isWaiting && (
           <span className="busy">
             <WorkingMark />
-            <span>{current ? [current.helper, current.title].filter(Boolean).join(': ') : 'Working'}</span>
+            <span>{isStopping ? 'Stopping' : current ? [current.helper, current.title].filter(Boolean).join(': ') : 'Working'}</span>
           </span>
         )}
         {steps.length > 0 ? (

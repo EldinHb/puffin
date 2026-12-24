@@ -209,7 +209,19 @@ export async function takeBack(chatId: string, messageId: string) {
   await attempt(chatId, async () => addToDraft(chatId, (await request('takeBackMessage', { chatId, messageId })).text));
 }
 
-export const stopTurn = (chatId: string) => attempt(chatId, () => request('stopTurn', { chatId }));
+/** The turns that the user stopped but that are still ending, by id. A command or git can take a moment to end. */
+export const stopping = createStore<Record<string, boolean>>({});
+
+const SOON = 300;
+
+export async function stopTurn(chatId: string) {
+  const turn = engineState().chats.get(chatId)?.turns.at(-1);
+  const set = (isStopping: boolean) => turn && stopping.set((now) => ({ ...now, [turn.id]: isStopping }));
+  const timer = setTimeout(() => set(true), SOON);
+  if (await attempt(chatId, () => request('stopTurn', { chatId }))) return;
+  clearTimeout(timer);
+  set(false);
+}
 
 /** Removes a chat at once, and offers to bring it back. */
 export async function removeChat(chatId: string) {

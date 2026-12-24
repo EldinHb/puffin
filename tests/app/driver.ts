@@ -147,7 +147,7 @@ export class Puffin {
   /** Until the agent in view has nothing left to do. */
   async finished() {
     await expect(this.view.getByText(/^Worked for/).last()).toBeVisible({ timeout: 20_000 });
-    await expect(this.view.getByRole('button', { name: 'Stop' })).toHaveCount(0);
+    await expect(this.view.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0);
   }
 
   async say(text: string) {

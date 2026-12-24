@@ -19,7 +19,7 @@ test('quit during a turn, reopen, and the complete answer is there', async ({ ga
   await garden.open();
   expect(garden.enginePid).toBe(engine);
   await garden.wrote('Paragraph 9.');
-  await expect(garden.view.getByRole('button', { name: 'Stop' })).toBeVisible();
+  await expect(garden.view.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
   garden.goOn();
   await garden.finished();
   const text = await garden.view.innerText();
