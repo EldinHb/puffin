@@ -14,14 +14,12 @@ import {
   type SDKResultMessage,
   type SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk';
-import { existsSync, lstatSync, mkdirSync, readdirSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { z } from 'zod';
 import { ProblemError, toProblem, type Agent, type AgentModel, type Usage } from '../../protocol/index.ts';
-import { branchesOf, GIT_ACTIONS, gitFolderOf, settleBranches, ofOtherWorktrees, worktreesIn } from '../git-tool.ts';
-import { hasOwnFilters, settingsFilesOf, settingsOf } from '../git.ts';
+import { settleBranches } from '../git-tool.ts';
 import { sendsSomething } from '../guard.ts';
 import { spawnRecorded } from '../leftovers.ts';
 import { logFault } from '../log.ts';
@@ -35,6 +33,8 @@ import { checkedSettings, modesTurnedOff, leftOutInstructions, ownInstructions, 
 import {
   approvalDetail, changedFile, describeTool, GIT_TOOL, helperName, hostOf, leavesFolder, outputOf, PUSH_TOOL, ruleInWords, ruleText, reaches, readsKeys, type ToolInput,
 } from './claude-tools.ts';
+import { gitPlaces, withoutFollowing, type GitPlaces } from './places.ts';
+import { answer, gitTools } from './puffin-tools.ts';
 
 // Claude Code through the Agent SDK, which runs the `claude` the user installed and signed in to.
 // Nothing outside this file knows the SDK. One turn is one process, which resumes the session.
@@ -273,18 +273,9 @@ interface Work extends TurnInput, Pick<TurnRepository, 'folder' | 'origin' | 're
 }
 
 /** What the agent has to know about the project before it starts, and what changes during the turn. */
-interface Places {
-  /** The folder with the commits and settings. */
-  gitFolder: string | null;
-  /** Other worktrees inside the project. */
-  worktrees: string[];
-  branches: Awaited<ReturnType<typeof branchesOf>> | null;
-  /** Files that say where git's things are or start programs. No command may write them. */
-  closed: string[];
-  /** Those of them that a hook in the Claude settings starts. */
+interface Places extends GitPlaces {
+  /** The closed files that a hook in the Claude settings starts. */
   hookScripts: string[];
-  /** The repository itself names a program that git starts for files. `claude` looks at the status of git outside the sandbox. */
-  hasFilters: boolean;
 }
 
 /** Of this project, and of the user's other projects inside it. The user's own hooks run in all of them. */
@@ -302,36 +293,6 @@ async function placesFor(env: Record<string, string>, input: Work, extras: Extra
   const scripts = scriptsOfHooks(env, extras, input);
   const places = await gitPlaces(input);
   return { ...places, closed: [...places.closed, ...scripts], hookScripts: scripts };
-}
-
-async function gitPlaces({ repository, folder, origin, innerProjects }: Work): Promise<Omit<Places, 'hookScripts'>> {
-  const inside = innerProjects.map((one) => one.folder);
-  const closed = inside.map((inner) => join(inner, '.claude'));
-  for (const inner of [folder, ...inside]) {
-    // Without a folder of git here, one could be made, or a file that points to one elsewhere.
-    if (!lstatSync(join(inner, '.git'), { throwIfNoEntry: false })?.isDirectory()) closed.push(join(inner, '.git'));
-    else if (inner !== folder) closed.push(...closedInGit(join(inner, '.git')));
-  }
-  if (!repository) return { gitFolder: null, worktrees: [], branches: null, closed, hasFilters: false };
-  const [gitFolder, worktrees, branches, files, settings] = await Promise.all([
-    gitFolderOf(repository), worktreesIn(repository, folder), branchesOf(repository), settingsFilesOf(repository), settingsOf(repository),
-  ]);
-  return { gitFolder, worktrees, branches, closed: [...closed, ...closedInGit(gitFolder), ...files, ...(folder === origin ? [] : await ofOtherWorktrees(repository, gitFolder))], hasFilters: hasOwnFilters(settings) };
-}
-
-/** The rest of git's folder is for commands, or they could not commit. */
-function closedInGit(gitFolder: string): string[] {
-  const inside = (name: string) => (existsSync(join(gitFolder, name)) ? readdirSync(join(gitFolder, name), { withFileTypes: true }).filter((one) => one.isDirectory()).map((one) => join(name, one.name)) : []);
-  // A submodule can have a name with slashes, and submodules of its own.
-  const modules = (name: string, depth = 0): string[] => (depth > 8 ? [] : inside(name).flatMap((one) => (existsSync(join(gitFolder, one, 'HEAD')) ? [one, ...modules(join(one, 'modules'), depth + 1)] : modules(one, depth + 1))));
-  const folders = ['', ...inside('worktrees'), ...modules('modules')];
-  return folders.flatMap((folder) => ['hooks', 'config', 'config.worktree', 'commondir', 'gitdir'].map((name) => join(gitFolder, folder, name)));
-}
-
-/** Commands cannot write which branch follows which, and git stops halfway when it tries. The engine does it after them. */
-function withoutFollowing(env: Record<string, string>): Record<string, string> {
-  const count = Number(env.GIT_CONFIG_COUNT) || 0;
-  return { ...env, [`GIT_CONFIG_KEY_${count}`]: 'branch.autoSetupMerge', [`GIT_CONFIG_VALUE_${count}`]: 'false', GIT_CONFIG_COUNT: String(count + 1) };
 }
 
 type OfTurn = Pick<Work, 'folder' | 'origin' | 'about' | 'notes' | 'projectSettings' | 'hasCheckpoint' | 'sandbox' | 'modeId' | 'allowRules'> & { extras: Extras; places: Places };
@@ -477,56 +438,9 @@ async function usedBefore(turn: Query, signal: AbortSignal): Promise<Totals | nu
   }
 }
 
-/** What commands cannot do in the sandbox. The engine does it, and asks the user. */
+/** What commands cannot do in the sandbox. */
 const puffinServer = (events: TurnEvents, addWorktree: (path: string) => Promise<void>) =>
-  createSdkMcpServer({
-    name: 'puffin',
-    alwaysLoad: true,
-    tools: [
-      tool(
-        'push',
-        'Pushes one branch to its remote, after the user agreed. Commit first. Only sends commits, and the LFS files in them: no tags, and no pull request.',
-        {
-          branch: z.string().min(1).nullable().default(null).describe('The local branch. Leave out for the current one.'),
-          remote: z.string().min(1).nullable().default(null).describe('The name of the remote. Leave out for the one that belongs to the branch.'),
-          force: z.boolean().default(false).describe('Overwrites the branch on the remote. Only when the user asked for that.'),
-        },
-        (request) => answer('a push', () => events.push(request)),
-      ),
-      tool(
-        'git',
-        `Changes git's settings of this project, which commands cannot do. Actions:
-- follow: lets the branch (or the current one) follow the remote branch in value, such as origin/main. A branch made from a remote one follows it by itself.
-- rename-branch: gives the branch (or the current one) the new name.
-- add-remote, change-remote: the remote name gets the address in value. remove-remote: removes the remote name.
-- set: gives the setting name, such as user.email, the value.
-- add-worktree: a worktree inside the project for the branch, which is made when it does not exist. The folder in value can be left out.
-- remove-worktree: removes the worktree in the folder value.`,
-        {
-          action: z.enum(GIT_ACTIONS),
-          name: z.string().min(1).nullable().default(null),
-          branch: z.string().min(1).nullable().default(null),
-          value: z.string().min(1).nullable().default(null),
-        },
-        (request) =>
-          answer('a change of git’s settings', async () => {
-            const { text, worktree } = await events.git(request);
-            if (worktree) await addWorktree(worktree);
-            return text;
-          }),
-      ),
-    ],
-  });
-
-async function answer(what: string, work: () => Promise<string>) {
-  try {
-    return { content: [{ type: 'text' as const, text: await work() }] };
-  } catch (error) {
-    const { message, fix } = toProblem(error);
-    if (!(error instanceof ProblemError)) logFault(what, error);
-    return { isError: true, content: [{ type: 'text' as const, text: [message, fix].filter(Boolean).join(' ') }] };
-  }
-}
+  createSdkMcpServer({ name: 'puffin', alwaysLoad: true, tools: gitTools(events, addWorktree).map(({ name, description, input, call }) => tool(name, description, input, (request) => answer(name, () => call(request as never)))) });
 
 /** In the sandbox these run without a question when there is a checkpoint, unless something in the call has to be asked. */
 const FREE = new Set(['Bash', 'Edit', 'Glob', 'Grep', 'LSP', 'NotebookEdit', 'Read', 'Skill', 'Task', 'Agent', 'WebSearch', 'Write']);

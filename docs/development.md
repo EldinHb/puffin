@@ -9,10 +9,12 @@ Needs Node 22.13 or later on macOS. `npm install`, then:
 | `npm run check` | Types and lint |
 | `npm test` | Logic, the store, and a real engine behind a real socket |
 | `npm run test:app` | Builds, then drives the real app. Windows stay hidden; `page.screenshot()` still works |
-| `npm run test:real` | The same with the real `claude`: about 14 tiny turns on Haiku with your own sign-in, and more with a scripted model, which are free. Start it by hand |
+| `npm run test:real` | The same with the real agents: about 14 tiny turns of `claude` on Haiku and 15 of `codex` on GPT-6-Luna with your own sign-in, and more with a scripted model, which are free. Without Codex its tests are skipped. Only the free ones of Codex: add `-- codex-scripted`. Start it by hand |
 | `npm run build` | Builds into `out/` |
 
 These can run beside each other, also on a busy computer. Tests that need a folder outside the system's temporary one use `.test-work`. The tests with the real `git-lfs` are skipped when that program is not on your `PATH`.
+
+The tests with real agents run in the environment of `tests/real/closed.ts` and in no other. `gh`, `glab`, `ssh`, `docker` and others like them are stand-ins there, git only knows remotes on this disk, and no token of yours is in it. When a real one is still in reach, the test does not start. A new program that can post goes in that list.
 
 ## Data and the engine
 
@@ -247,6 +249,26 @@ Rules that keep it calm:
 ## An adapter for another agent
 
 It implements `AgentAdapter` in `src/engine/agents/agent.ts`, and is added in `src/engine/main.ts`. `describe` says what the agent can do; the window shows only that. `run` gets `turn.repositories`, each with its folder, access, settings, rules and sandbox switch, and `turn.notes`. Rules and settings of one repository must not count in another. Work in `repositories[0].folder`; that is a copy, and `origin` is the folder of the user. Give the agent `turn.about` before the notes: it says where it works and what is missing there. The instructions that the agent finds in `origin` and not in the copy have to be added. After a rewind `turn.isRewound` is true: go on from `turn.session` in a fork, so tell `events.session` enough to come back to exactly the last message, and again whenever that changes. Also give the agent the instructions of the others when it does not read them itself. For another repository call `events.repository`, which resolves when its copy is ready. Tell `events.usage` after each call of the model, because the limit is checked there: then `signal` aborts.
+
+### Codex
+
+| File in `src/engine/agents` | What it does |
+| --- | --- |
+| `codex.ts` | A turn: one `codex app-server`, and as many turns of Codex as messages and a plan need |
+| `codex-guard.ts` | What asks, in each mode |
+| `codex-commands.ts` | Which commands only read or make a simple change, rules for good, and the files in a patch |
+| `codex-reader.ts` | From what Codex reports to text, steps, use and problems |
+| `codex-instructions.ts` | `AGENTS.md`, and what else the agent has to know |
+| `codex-program.ts` | Finding it, its version, and the price list |
+| `line-peer.ts`, `turn-server.ts`, `puffin-tools.ts`, `places.ts`, `program.ts` | For any agent: JSON messages over lines, our tools and hook over HTTP, those tools, git's closed files, finding a program |
+
+What to know before you change it:
+- What we give Codex when a thread starts replaces what the flags say. Our hook was silently gone that way, so `open` checks that Codex has it and trusts it.
+- Without our `trust_level`, Codex writes in the user's `config.toml` that it trusts the folder.
+- With the policy `untrusted` a yes lets a command run outside the sandbox. So within a sandbox it is `on-request`.
+- The session is the thread and its last turn, `<thread>@<turn>`, so that a rewind can fork the thread there.
+- `developerInstructions` count only for a new thread. `additionalContext` counts for each turn.
+- A new version: read `codex app-server generate-ts --experimental --out <folder>`, run the tests, then change `TESTED`. A new model needs a line in the price list, or it has tokens and no dollars.
 
 ## The fake agent
 
