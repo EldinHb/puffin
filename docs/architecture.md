@@ -177,5 +177,5 @@ Each milestone is an app the user can use. Protocol changes come first; after th
 
 ## 13. Only the user can decide
 
-1. **Will others use Puffin?** Anthropic's documentation says third-party products may not offer claude.ai login unless approved, and points to API keys, which Puffin does not store. Google's terms allow wrapping the unmodified CLI through ACP. OpenAI's pages did not settle it. We assume personal use; ask Anthropic before sharing.
+1. **Sharing Puffin.** Puffin runs the user's own installed, unmodified `claude`, signed in through Anthropic's own flow. Anthropic's [legal page](https://code.claude.com/docs/en/legal-and-compliance) says its rules do not prevent an end user from doing that. The same page forbids products from offering Claude login themselves, handling credentials, or routing requests through a plan on behalf of users, and tells developers who use the Agent SDK to use API keys. It does not name a local app like this one. So Puffin never shows a Claude login, never reads, stores or passes on credentials, and never changes the binary or limits its sign-in choices. If nobody is signed in, it says to run `claude` in a terminal. Read the page again before publishing Puffin.
 2. **An Apple Developer account** is needed to sign the app for other computers, not for the user's own Mac.
