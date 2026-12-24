@@ -9,10 +9,10 @@ Needs Node 22.13 or later on macOS. `npm install`, then:
 | `npm run check` | Types and lint |
 | `npm test` | Logic, the store, and a real engine behind a real socket |
 | `npm run test:app` | Builds, then drives the real app. Windows stay hidden; `page.screenshot()` still works |
-| `npm run test:real` | The same with the real `claude`: about 13 tiny turns on Haiku with your own sign-in, and more with a scripted model, which are free. Start it by hand |
+| `npm run test:real` | The same with the real `claude`: about 14 tiny turns on Haiku with your own sign-in, and more with a scripted model, which are free. Start it by hand |
 | `npm run build` | Builds into `out/` |
 
-These can run beside each other, also on a busy computer. Tests that need a folder outside the system's temporary one use `.test-work`. The test that uploads with the real `git-lfs` is skipped when that program is not on your `PATH`.
+These can run beside each other, also on a busy computer. Tests that need a folder outside the system's temporary one use `.test-work`. The tests with the real `git-lfs` are skipped when that program is not on your `PATH`.
 
 ## Data and the engine
 
@@ -21,6 +21,10 @@ These can run beside each other, also on a busy computer. Tests that need a fold
 `engine.key` is a random secret that every connection has to start with. `engine.log` tells where a fault happened, never its message, because that can hold a password. The page only reloads by itself in development; the built app refuses every navigation.
 
 The engine is a process of its own. After the app quits it finishes its turns, and stops by itself ten seconds after nothing runs any more. A turn that waits for your answer keeps it alive. To stop it at once: `kill $(cat .puffin-dev/engine.pid)`. Delete `.puffin-dev` after that to start empty. After a change in `src/engine` or `src/protocol`, restart `npm run dev`: the old engine finishes its turns and a new one takes over.
+
+**Copies of projects** are beside the data folder, because an agent may not see that one: in `<PUFFIN_HOME>-copies`, so `.puffin-dev-copies` for `npm run dev`, and in `~/.puffin/copies` for the real app.
+
+**Going back to an older version.** Before a new version changes the database, it keeps the whole of it as `puffin-before-v<n>-<time>.db`, for 30 days. When that copy cannot be made, nothing changes and Puffin does not start. To go back: quit Puffin and wait until its engine has stopped, move `puffin.db`, `puffin.db-wal` and `puffin.db-shm` away, and rename the copy to `puffin.db`. What you did since then is in the files that you moved.
 
 **When something is wrong around it.** A data folder that cannot be used gives a system dialog, and the app ends. When the engine cannot start, its exit code says why (`src/system/problems.ts`): a damaged database, one of a newer version, a full disk, no permission. Errors of files go through `explained` there, so that a person reads which file or folder it is and what to do.
 
@@ -39,6 +43,40 @@ The engine is a process of its own. After the app quits it finishes its turns, a
 | `src/ui` | The page | protocol, React |
 
 `tests/imports.test.ts` guards the last column. A new folder or package needs a line there. The product name is `PRODUCT` in `src/protocol/product.ts`.
+
+## Copies and Accept
+
+This works for a project with one repository. For several, the protocol and the fake agent are there, but the real engine does not do it yet.
+
+`Copies` in `src/engine/copies.ts` says what happens to the files of a chat; `src/engine/results.ts` keeps the records. `Worktrees` does it with git, `ScriptedCopies` plays it for the fake agent.
+
+| File | Does |
+| --- | --- |
+| `worktrees.ts` | Makes a copy, keeps how it is, works out the result, plans an Accept, puts a copy back, recovers after a crash |
+| `take.ts` | Moves a branch of the user with its files. **The only code that writes in the user's folder.** `tests/take-steps.test.ts` breaks it off at every step |
+| `commits.ts` | Commits and merges without files |
+| `jobs.ts` | What the engine is doing, stored before it begins |
+| `run-command.ts` | Setup and tests, at most half an hour each |
+
+A copy is `<copies>/<10 letters>/<name of the repository>`, on a branch `puffin/<the same letters>`. In the hidden commits (`refs/puffin/checkpoints/`) the first parent is the commit that the copy was at.
+
+| In a real project | What the user sees |
+| --- | --- |
+| `node_modules` or `.env` missing | The chat names what the copy lacks, and the agent knows it too. With a setup command and a list of files to copy they are there. A setup that fails stops the turn, with its output; Continue tries again |
+| Submodules | The folder is empty in the copy and is named as missing; `git submodule update --init` can be the setup. A changed submodule is not accepted, and the result says so |
+| LFS | Works with `git-lfs` installed. The lines of such a file are not shown. Without the program no copy can be made, and the step says that a filter failed |
+| A large repository | With 50,000 files (391 MB) the first message took 11 seconds, each later turn about 4 more, and Accept 4.5. The step “Make a copy to work in” shows meanwhile. Each chat takes the room of a checkout |
+| The branch is open in another worktree | Accept changes the files there. When it is open nowhere, only the branch moves |
+| The user is on no branch | The chat works; Accept asks to go to a branch first |
+| Hooks on a commit | They do not run. The result names them |
+| Signed commits | The commit is signed with the user's own program, which may ask for a password. When that fails, nothing changes. Tested with SSH keys, not with GPG |
+| A project in a part of its repository | The agent works in that part. Files outside it are in the result with `../` |
+| The branch moved on | Accept merges beside the newer commits and says how many there were. When both changed the same lines, nothing changes and the agent can solve it |
+| The user is changing a file of the work, or is in a merge or rebase | Nothing changes, and the message names the file or what to finish |
+
+The agent cannot go to the branch that the user is on, because git allows a branch in one worktree only. The stash of git is one for all worktrees.
+
+The setup command runs outside the sandbox, before the work of the agent is in the copy. Tests run code of the agent: with the sandbox on they write only in the copy, and reach only this computer.
 
 ## Using the engine from the UI
 
@@ -92,7 +130,7 @@ const { chatId } = await request('startChat', { projectId, agentId, modelId, eff
 
 ## Claude Code
 
-`src/engine/agents/claude.ts` runs the `claude` you installed, through the Agent SDK. Nothing else imports the SDK, and `overrides` in `package.json` keeps npm from downloading the SDK's own copy of `claude`. Each turn is one process that resumes the session. Tested with Claude Code 2.1.358 and SDK 0.3.358; it needs 2.1.327 or later.
+`src/engine/agents/claude.ts` runs the `claude` you installed, through the Agent SDK. Nothing else imports the SDK, and `overrides` in `package.json` keeps npm from downloading the SDK's own copy of `claude`. Each turn is one process that resumes the session. Tested with Claude Code 2.1.358 and SDK 0.3.358; it needs 2.1.327 or later. After a rewind it goes on in a fork at the last message that still counts. The cost is asked after each step, with a function of the SDK that is still marked as experimental, so that a limit stops a turn halfway; without it the limit counts from the end of the turn.
 
 **Sign-in** happens in `claude` itself. Puffin only asks it whether somebody is signed in, and passes the environment of your shell on, as a terminal does. While something is wrong it looks again every five seconds.
 
@@ -119,7 +157,7 @@ const { chatId } = await request('startChat', { projectId, agentId, modelId, eff
 
 **The engine's own git** (`src/engine/git.ts`) never starts a program that a repository names, because an agent can make a repository inside the project. Files are read and written with settings that Puffin wrote (`withOwnSettings`), and git does not look inside nested repositories; Puffin compares those itself. The only filter is LFS, with a fixed command. This has a price: files of another filter, such as git-crypt, are in a checkpoint as they are on disk. When Puffin cannot tell safely whether a submodule changed, the checkpoint says that it is not covered. A new worktree has LFS files as pointers when their content is not on this computer.
 
-**The sandbox** is a switch per project, off at first. Without it a command can do what you can do in your terminal. With it, commands cannot leave the sandbox, whatever you or the settings say. They write only in the project, in git's folder and in the sandbox's temporary folder, but not in git's hooks and settings, `.claude` and `.mcp.json`, nor in the scripts that hooks start. They cannot see Puffin's data folder. When the sandbox cannot start, the agent does not start either.
+**The sandbox** is a switch per project, off at first. Without it a command can do what you can do in your terminal. With it, commands cannot leave the sandbox, whatever you or the settings say. They write only in the copy, in git's folder and in the sandbox's temporary folder, but not in what the user has staged or a branch that is open elsewhere, but not in git's hooks and settings, `.claude` and `.mcp.json`, nor in the scripts that hooks start. They cannot see Puffin's data folder. When the sandbox cannot start, the agent does not start either.
 
 `gh`, and other programs written in Go, ask macOS whether a certificate is good. The sandbox closes that by default, and then `gh` says that your token is invalid, which is not so. Puffin opens it (`enableWeakerNetworkIsolation`), so `gh` works after you allow its address. A token in `GH_TOKEN` stays out of the sandbox; Puffin then says to sign in with `gh auth login` or to turn the sandbox off.
 
@@ -175,7 +213,7 @@ A project can be a part of its repository or a linked worktree. Worktrees that t
 - Something you commit with an agent can run later, outside Puffin: a changed test, a build script.
 - A program that already runs as you can read the data folder, with the key in it.
 
-**Checkpoints** are commits under `refs/puffin/checkpoints/`. They hold all files that git does not ignore, also ones that git was told to assume unchanged. What was staged is the last parent of the commit. `turn.checkpointGaps` says when changes inside a submodule are not in it, when files kept changing while it was made, or when a merge conflict hid what was staged. When files change while they are read, Puffin tries again for about two seconds before it says that. `git log --all` shows checkpoints and your own `git push --mirror` would send them; Puffin never does. They go when a removed chat is deleted, and only if they are still what Puffin saved. The result of a turn is what changed between its start and its end, so what you or another chat change in the same folder meanwhile counts too. After a crash there is no result for that turn.
+**Checkpoints** are commits under `refs/puffin/checkpoints/`. They hold all files that git does not ignore, also ones that git was told to assume unchanged. What was staged is the last parent of the commit. `turn.checkpointGaps` says when changes inside a submodule are not in it, when files kept changing while it was made, or when a merge conflict hid what was staged. When files change while they are read, Puffin tries again for about two seconds before it says that. `git log --all` shows checkpoints and your own `git push --mirror` would send them; Puffin never does. They go when a removed chat is deleted, and only if they are still what Puffin saved. In a chat that works in the folder itself, the result of a turn is what changed between its start and its end, so what you or another chat change in the same folder meanwhile counts too. In a chat with its own copy that cannot happen, and after a crash the result shows what the agent did until then.
 
 **Processes.** The engine writes down every process of a turn twice a second. When the turn ends they are ended, also ones left in the background; after a crash the next engine does that. A program that starts, detaches from the agent and loses its parent within half a second can be missed.
 
@@ -208,7 +246,7 @@ Rules that keep it calm:
 
 ## An adapter for another agent
 
-It implements `AgentAdapter` in `src/engine/agents/agent.ts`, and is added in `src/engine/main.ts`. `describe` says what the agent can do; the window shows only that. `run` gets `turn.repositories`, each with its folder, access, settings, rules and sandbox switch, and `turn.notes`. Rules and settings of one repository must not count in another. Work in `repositories[0].folder`, and give the agent the instructions of the others when it does not read them itself. For another repository call `events.repository`, which resolves when its copy is ready. Tell `events.usage` after each call of the model, because the limit is checked there: then `signal` aborts.
+It implements `AgentAdapter` in `src/engine/agents/agent.ts`, and is added in `src/engine/main.ts`. `describe` says what the agent can do; the window shows only that. `run` gets `turn.repositories`, each with its folder, access, settings, rules and sandbox switch, and `turn.notes`. Rules and settings of one repository must not count in another. Work in `repositories[0].folder`; that is a copy, and `origin` is the folder of the user. Give the agent `turn.about` before the notes: it says where it works and what is missing there. The instructions that the agent finds in `origin` and not in the copy have to be added. After a rewind `turn.isRewound` is true: go on from `turn.session` in a fork, so tell `events.session` enough to come back to exactly the last message, and again whenever that changes. Also give the agent the instructions of the others when it does not read them itself. For another repository call `events.repository`, which resolves when its copy is ready. Tell `events.usage` after each call of the model, because the limit is checked there: then `signal` aborts.
 
 ## The fake agent
 
