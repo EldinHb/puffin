@@ -56,22 +56,22 @@ test('an approval and a question are answered in place, and wait in the sidebar 
 
   await garden.send('Now a question');
   await view.getByRole('button', { name: 'The whole week' }).click();
-  await expect(view).toContainText('Clear, I go with this: The whole week.');
+  await garden.wrote('Clear, I go with this: The whole week.');
   await garden.send('One more question');
   await view.getByRole('textbox', { name: 'Your own answer' }).fill('Only on Mondays');
   await page.keyboard.press('Enter');
-  await expect(view).toContainText('Clear, I go with this: Only on Mondays.');
+  await garden.wrote('Clear, I go with this: Only on Mondays.');
 });
 
 test('stop, continue, and go on after a failure', async ({ garden }) => {
   const { view } = garden;
   garden.holdAfter('Paragraph 1.');
   await garden.send('Give me a long reply');
-  await expect(view).toContainText('Paragraph 1.');
+  await garden.wrote('Paragraph 1.');
   await view.getByRole('button', { name: 'Stop' }).click();
   await expect(view).toContainText('You stopped this.');
   await view.getByRole('button', { name: 'Continue' }).click();
-  await expect(view).toContainText('Everything is finished now.');
+  await garden.wrote('Everything is finished now.');
   await garden.finished();
   await expect(view.getByRole('button', { name: 'Continue' })).toHaveCount(0);
 
@@ -85,7 +85,7 @@ test('a message while the agent works: it waits, can be taken back, is taken alo
   const waiting = view.getByRole('list', { name: 'Messages that wait' });
   garden.holdAfter('Paragraph 1.');
   await garden.send('Give me a long reply');
-  await expect(view).toContainText('Paragraph 1.');
+  await garden.wrote('Paragraph 1.');
   await garden.send('Also the porch');
   await expect(waiting).toContainText('Also the porch');
   await garden.box.fill('and more');
@@ -101,7 +101,7 @@ test('a message while the agent works: it waits, can be taken back, is taken alo
   await expect(waiting).toHaveCount(0);
   await expect(view.locator('.bubble').last()).toContainText('Also the porch');
   await garden.send('Hurry');
-  await expect(view).toContainText('You also wrote: “Hurry”. I take that along.');
+  await garden.wrote('You also wrote: “Hurry”. I take that along.');
 });
 
 test('text streams without jumping, stays at the end, and never pulls the reader down', async ({ garden }) => {
@@ -138,14 +138,14 @@ test('text streams without jumping, stays at the end, and never pulls the reader
 
   // Now the reader scrolls up while more text comes.
   await garden.send('Give me another long reply');
-  await expect(view.locator('.turn').last()).toContainText('Paragraph 2.');
+  await garden.wrote('Paragraph 2.');
   const box = (await view.getByRole('region', { name: 'Chat' }).boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.wheel(0, -300);
   await page.waitForTimeout(200);
   const top = () => view.locator('.scroll').evaluate((element) => element.scrollTop);
   const before = await top();
-  await expect(view.locator('.turn').last()).toContainText('Paragraph 12.');
+  await garden.wrote('Paragraph 12.');
   expect(await top()).toBe(before);
   await page.mouse.wheel(0, 100_000);
   await garden.finished();

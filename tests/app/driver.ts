@@ -108,6 +108,11 @@ export class Puffin {
     await this.box.press('Enter');
   }
 
+  /** Until the agent wrote this. It writes word by word, and slower on a busy computer. */
+  async wrote(text: string) {
+    await expect(this.view.locator('.turn').last()).toContainText(text, { timeout: 20_000 });
+  }
+
   /** Until the agent in view has nothing left to do. */
   async finished() {
     await expect(this.view.getByText(/^Worked for/).last()).toBeVisible({ timeout: 20_000 });

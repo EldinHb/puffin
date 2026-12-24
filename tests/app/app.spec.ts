@@ -11,14 +11,14 @@ import { expect, test } from './driver.ts';
 test('quit during a turn, reopen, and the complete answer is there', async ({ garden }) => {
   garden.holdAfter('Paragraph 1.');
   await garden.send('Give me a long reply');
-  await expect(garden.view).toContainText('Paragraph 1.');
+  await garden.wrote('Paragraph 1.');
   const engine = garden.enginePid;
   await garden.app.close();
   garden.holdAfter('Paragraph 9.'); // It writes on while there is no window.
 
   await garden.open();
   expect(garden.enginePid).toBe(engine);
-  await expect(garden.view).toContainText('Paragraph 9.');
+  await garden.wrote('Paragraph 9.');
   await expect(garden.view.getByRole('button', { name: 'Stop' })).toBeVisible();
   garden.goOn();
   await garden.finished();
@@ -30,16 +30,16 @@ test('quit during a turn, reopen, and the complete answer is there', async ({ ga
 test('when the engine is killed, the app starts another one and the chat can continue', async ({ garden }) => {
   garden.holdAfter('Paragraph 1.');
   await garden.send('Give me a long reply');
-  await expect(garden.view).toContainText('Paragraph 1.');
+  await garden.wrote('Paragraph 1.');
   await garden.box.fill('typed meanwhile');
   const engine = garden.enginePid;
   process.kill(engine, 'SIGKILL');
   await expect(garden.view).toContainText('Puffin’s engine stopped while the agent was working.');
   await expect.poll(() => garden.enginePid).not.toBe(engine);
-  await expect(garden.view).toContainText('Paragraph 1.');
+  await garden.wrote('Paragraph 1.');
   await expect(garden.box).toHaveValue('typed meanwhile');
   await garden.view.getByRole('button', { name: 'Continue' }).click();
-  await expect(garden.view).toContainText('Everything is finished now.');
+  await garden.wrote('Everything is finished now.');
 });
 
 test('a lost connection is said calmly, and what you do meanwhile is not lost', async ({ garden }) => {
@@ -83,7 +83,7 @@ test('when the folder of a chat is gone, it says so and can go on once it is bac
   await expect(garden.view.getByRole('alert')).toContainText(/The folder of this project is not there: .*garden-planner\. Put it back, then choose Continue\./);
   renameSync(`${folder}-away`, folder);
   await garden.view.getByRole('button', { name: 'Continue' }).click();
-  await expect(garden.view).toContainText('You asked: “Again”.');
+  await garden.wrote('You asked: “Again”.');
 });
 
 test('the window is sandboxed, never shown, and never leaves its page', async ({ garden }) => {
@@ -140,7 +140,7 @@ test('the engine lets the agent finish after the app quits, and then stops by it
   const engine = garden.enginePid;
   garden.holdAfter('Paragraph 1.');
   await garden.send('Give me a long reply');
-  await expect(garden.view).toContainText('Paragraph 1.');
+  await garden.wrote('Paragraph 1.');
   const isAlive = () => {
     try {
       return process.kill(engine, 0);
