@@ -15,7 +15,7 @@ export interface AgentAdapter {
 
 /** What a yes to a network address means. */
 export const ADDRESS_REASON =
-  'This address could receive a push, a post or your files. Allow it once, and every command can use it until this turn ends. Allow it for this project, and every command in this project can use it without a question, until you take it back.';
+  'This address could receive a push, a post or your files. A yes covers every port of it. Allow it once, and every command can use it until this turn ends. Allow it for this project, and every command in this project can use it without a question, until you take it back.';
 
 export interface TurnInput {
   /** Null to go on with the turn that was broken off. */
@@ -25,6 +25,8 @@ export interface TurnInput {
   repository: string | null;
   /** False when what the agent changes in this turn cannot be got back, so that it has to ask more. */
   hasCheckpoint: boolean;
+  /** Other projects of the user inside this folder. This agent may not change how they work. */
+  innerProjects: string[];
   modelId: string;
   effortId: string | null;
   /** What `session` was last told in this chat, so that the agent remembers what was said. */

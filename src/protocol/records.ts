@@ -8,7 +8,8 @@ const id = z.string().min(1);
 const time = z.number(); // milliseconds since 1970
 
 /**
- * Something in a project's folder that can run commands on this computer once the folder is trusted.
+ * Something in a project's folder that can run commands on this computer once the folder is trusted,
+ * or a setting that Puffin leaves out for safety.
  * Names come from the folder, so show them as plain text.
  */
 export const Brought = z.object({
@@ -18,6 +19,7 @@ export const Brought = z.object({
     'git-filter',
     'git-fsmonitor',
     'git-program', // another git setting that names a program
+    'ignored-setting', // in the Claude settings of the folder, but only the user may set it, so Puffin does not use it
   ]),
   /** A file, or the name of a git setting. */
   name: z.string(),

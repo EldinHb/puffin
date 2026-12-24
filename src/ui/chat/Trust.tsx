@@ -11,12 +11,15 @@ const KINDS: Record<Brought['kind'], string> = {
   'git-filter': 'Runs when git reads or writes a file',
   'git-fsmonitor': 'Tells git which files changed',
   'git-program': 'A program that git starts',
+  'ignored-setting': 'Not used: only your own settings may decide this',
 };
 
 /** Asked once per folder, before anything runs in it. What you typed stays in the box meanwhile. */
 export function Trust({ project, onChooseOther, onDone }: { project: Project; onChooseOther: (() => void) | undefined; onDone: () => void }) {
   const [problem, setProblem] = useState<Problem | null>(null);
   const { id, folder, brings } = project;
+  const ignored = brings.filter(({ kind }) => kind === 'ignored-setting');
+  const active = brings.filter(({ kind }) => kind !== 'ignored-setting');
 
   const trust = async () => {
     try {
@@ -38,24 +41,19 @@ export function Trust({ project, onChooseOther, onDone }: { project: Project; on
           <Exact text={folder} />
         </code>
       </p>
-      {brings.length > 0 ? (
+      {active.length > 0 ? (
         <>
           <p className="why">The agent will read, change and run things here. The folder also brings these along, and they can run by themselves:</p>
-          <ReadAll label="What the folder brings">
-            <ul>
-              {brings.map(({ kind, name, version }) => (
-                <li key={`${kind} ${name} ${version}`}>
-                  <code>
-                    <Exact text={name} />
-                  </code>
-                  <span>{KINDS[kind]}</span>
-                </li>
-              ))}
-            </ul>
-          </ReadAll>
+          <Brings label="What the folder brings" items={active} />
         </>
       ) : (
         <p className="why">The agent will read, change and run things here.</p>
+      )}
+      {ignored.length > 0 && (
+        <>
+          <p className="why">The folder also has these Claude settings. {PRODUCT} does not use them, because they can send your chat elsewhere or start programs:</p>
+          <Brings label="Settings that are not used" items={ignored} />
+        </>
       )}
       {problem && (
         <p className="more" role="alert">
@@ -73,5 +71,22 @@ export function Trust({ project, onChooseOther, onDone }: { project: Project; on
         </button>
       </div>
     </Entering>
+  );
+}
+
+function Brings({ label, items }: { label: string; items: Brought[] }) {
+  return (
+    <ReadAll label={label}>
+      <ul>
+        {items.map(({ kind, name, version }) => (
+          <li key={`${kind} ${name} ${version}`}>
+            <code>
+              <Exact text={name} />
+            </code>
+            <span>{KINDS[kind]}</span>
+          </li>
+        ))}
+      </ul>
+    </ReadAll>
   );
 }
