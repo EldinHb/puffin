@@ -11,7 +11,7 @@ import { logFault } from '../src/engine/log.ts';
 import { Store } from '../src/engine/store.ts';
 import type { ApprovalItem } from '../src/protocol/index.ts';
 import { connectionKey, openDataFolder } from '../src/system/data-folder.ts';
-import { agentThat, firstOf, folder, naming, online, openTrusted, start, startChat, stop, TestClient, until } from './engine-client.ts';
+import { agentThat, eventually, firstOf, folder, naming, online, openTrusted, start, startChat, stop, TestClient, until } from './engine-client.ts';
 
 const chatIn = (projectId: string, text = 'Hi') => ({ projectId, agentId: 'fake', modelId: 'fake-large', effortId: null, text });
 
@@ -75,7 +75,7 @@ test('settings in a parent folder of the repository are named, and given to the 
   // Changed after that: the same question again, and the message is not lost.
   writeFileSync(settings, '{"language":"three"}');
   expect(await client.request('sendMessage', { chatId, text: 'Again' })).toMatchObject({ problem: { code: 'not-trusted' } });
-  await vi.waitFor(() => expect(shown().brings).not.toEqual(brings));
+  await eventually(() => expect(shown().brings).not.toEqual(brings));
   expect(shown().trustedAt).toBeNull();
   expect(given).toHaveLength(1);
 });
@@ -217,14 +217,14 @@ test('a push asked by the agent waits for the user, and only the shown one happe
     const projectId = await openTrusted(client, project);
     const { chatId } = await client.ask('startChat', chatIn(projectId));
     for (const allowed of [false, true]) {
-      await vi.waitFor(() => expect(client.chat(chatId).items.at(-1)).toMatchObject({ kind: 'approval', state: 'open' }), 3000);
+      await eventually(() => expect(client.chat(chatId).items.at(-1)).toMatchObject({ kind: 'approval', state: 'open' }));
       const item = client.chat(chatId).items.at(-1) as ApprovalItem;
       expect(item.title).toBe('Push to a remote');
       expect(item.detail).toContain('⟨U+202E⟩title');
       expect(refs()).toBe('');
       await client.ask('answerApproval', { ...naming(item), allowed });
-      await vi.waitFor(() => expect(client.chat(chatId).items.find((one) => one.id === item.id)).toMatchObject({ state: 'answered' }));
-      if (!allowed) await vi.waitFor(() => expect(heard).toHaveLength(1));
+      await eventually(() => expect(client.chat(chatId).items.find((one) => one.id === item.id)).toMatchObject({ state: 'answered' }));
+      if (!allowed) await eventually(() => expect(heard).toHaveLength(1));
     }
     await until(client, chatId, 'Done');
     expect(heard).toEqual([expect.stringContaining('did not allow'), expect.stringContaining('Pushed')]);
@@ -241,7 +241,7 @@ test('checkpoints of a deleted chat go only while the project is trusted', async
   const { chatId } = await client.ask('startChat', chatIn(projectId, 'question'));
   await until(client, chatId, 'Has a question');
   await client.ask('removeChat', { chatId });
-  await vi.waitFor(() => expect(git('for-each-ref', 'refs/puffin')).not.toBe(''));
+  await eventually(() => expect(git('for-each-ref', 'refs/puffin')).not.toBe(''));
   const repositoryId = firstOf(client, projectId).id;
   client.close();
   const refsAfterStart = async (trustedAt: number | null) => {
@@ -272,7 +272,7 @@ async function family(store: Store) {
   });
   let output = '';
   leader.stdout.on('data', (data: Buffer) => (output += data.toString()));
-  await vi.waitFor(() => expect(store.processes().length).toBeGreaterThanOrEqual(3), 5000);
+  await eventually(() => expect(store.processes().length).toBeGreaterThanOrEqual(3));
   const children = output.trim().split('\n').map(Number);
   expect(children).toHaveLength(2);
   const gone = new Promise((resolve) => leader.once('exit', resolve));
@@ -331,7 +331,7 @@ test('a program does nothing when the engine is gone before it was written down'
 test('without the key nothing is told, and an engine is not replaced', async () => {
   for (const key of ['x'.repeat(64), '', JSON.stringify({ type: 'hello' })]) {
     const stranger = new TestClient({ build: 'newer' }, undefined, key);
-    await vi.waitFor(() => expect(stranger.isClosed).toBe(true));
+    await eventually(() => expect(stranger.isClosed).toBe(true));
     expect(stranger.messages).toEqual([]);
   }
   await new Promise((resolve) => setTimeout(resolve, 300));
@@ -343,10 +343,10 @@ test('who says too much is cut off, and others go on', async () => {
   const flood = await online();
   const piece = 'x'.repeat(1024 * 1024);
   for (let count = 0; count < 17; count++) flood.writeRaw(piece);
-  await vi.waitFor(() => expect(flood.isClosed).toBe(true), 20_000);
+  await eventually(() => expect(flood.isClosed).toBe(true));
   const odd = await online();
   odd.writeRaw('{"type":"request","id":1,"method":"stopTurn","params":{},"extra":1}\n');
-  await vi.waitFor(() => expect(odd.isClosed).toBe(true));
+  await eventually(() => expect(odd.isClosed).toBe(true));
   expect((await good.request('stopTurn', { chatId: 'x' })).ok).toBe(true);
 });
 
@@ -406,6 +406,6 @@ test('the agent hears of the hooks of a project inside this one, but only when t
   await until(client, chatId, 'Done');
   await client.ask('trustRepository', { repositoryId: firstOf(client, projectId).id, brings: firstOf(client, projectId).brings });
   await client.ask('sendMessage', { chatId, text: 'two' });
-  await vi.waitFor(() => expect(given).toHaveLength(2));
+  await eventually(() => expect(given).toHaveLength(2));
   expect(given).toEqual([[{ folder: inner, settings: [] }], [{ folder: inner, settings: [settings] }]]);
 });

@@ -1,14 +1,14 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test, vi } from 'vitest';
+import { expect, test } from 'vitest';
 import type { TurnInput } from '../src/engine/agents/agent.ts';
 import { FakeAgent } from '../src/engine/agents/fake.ts';
 import { readSettings } from '../src/engine/folder.ts';
 import { Store } from '../src/engine/store.ts';
 import { needsYou, type Agent } from '../src/protocol/index.ts';
 import { aChat, aProject, aRepository, aTurn } from './records.ts';
-import { agentThat, firstOf, folder, naming, online, openTrusted, replaced, start, startChat, stop, TestClient, until } from './engine-client.ts';
+import { agentThat, eventually, firstOf, folder, naming, online, openTrusted, replaced, start, startChat, stop, TestClient, until } from './engine-client.ts';
 
 test('nothing runs in a folder before it is trusted, and trust is only for what was shown', async () => {
   const project = join(folder, 'project');
@@ -107,11 +107,11 @@ test('an engine of another version refuses, finishes its turns and makes room', 
   await until(client, waiting, 'Has a question');
 
   const newer = new TestClient({ build: 'newer' });
-  await vi.waitFor(() => expect(newer.messages).toMatchObject([{ type: 'refused', problem: { code: 'engine-replaced' } }]));
+  await eventually(() => expect(newer.messages).toMatchObject([{ type: 'refused', problem: { code: 'engine-replaced' } }]));
   expect(client.status(working)).toBe('Working');
   expect(replaced).not.toHaveBeenCalled();
   await until(client, working, 'Done');
-  await vi.waitFor(() => expect(replaced).toHaveBeenCalledOnce());
+  await eventually(() => expect(replaced).toHaveBeenCalledOnce());
 });
 
 test('a turn gets a checkpoint first, and its result shows only what the turn changed', async () => {
@@ -166,7 +166,7 @@ test('the agent gets its session back in the next turn, also after a restart', a
   await start(0, agent);
   client = await online();
   await client.ask('sendMessage', { chatId, text: 'two' });
-  await vi.waitFor(() => expect(sessions).toEqual([null, 'session-1']));
+  await eventually(() => expect(sessions).toEqual([null, 'session-1']));
   await until(client, chatId, 'Done');
 });
 
@@ -184,7 +184,7 @@ test('it stops when no window is open and nothing runs, not before', async () =>
   await back.ask('stopTurn', { chatId });
   await until(back, chatId, 'Stopped');
   back.close();
-  await vi.waitFor(() => expect(replaced).toHaveBeenCalledOnce(), { timeout: 3000 });
+  await eventually(() => expect(replaced).toHaveBeenCalledOnce());
 });
 
 test('an agent with a problem is noticed again when the problem is gone', async () => {
@@ -193,10 +193,10 @@ test('an agent with a problem is noticed again when the problem is gone', async 
   const ready = await new FakeAgent().describe();
   await start(0, agentThat(() => Promise.resolve(), () => Promise.resolve({ ...ready, problem })));
   const client = await online();
-  await vi.waitFor(() => expect(client.state.agents[0]?.problem).toMatchObject({ code: 'agent-not-installed' }));
+  await eventually(() => expect(client.state.agents[0]?.problem).toMatchObject({ code: 'agent-not-installed' }));
   await expect(startChat(client, 'Hello')).rejects.toThrow('Not there.');
   problem = null;
-  await vi.waitFor(() => expect(client.state.agents[0]?.problem).toBeNull(), { timeout: 7000, interval: 100 });
+  await eventually(() => expect(client.state.agents[0]?.problem).toBeNull());
 }, 10_000);
 
 test('a turn in a folder that is gone says so, and goes on with the same message when it is back', async () => {

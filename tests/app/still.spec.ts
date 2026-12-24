@@ -99,11 +99,12 @@ test('nothing in an open tab loads, moves or enters again, whatever you do aroun
     [first]: { reading: 'Paragraph 3. ', typed: 'half a thought' },
     [second]: { reading: 'Paragraph 5. ', typed: 'and another' },
   };
-  await page.waitForTimeout(800);
+  await garden.settled();
   await installRecorder(page);
 
   const work = page.locator('#work');
   const drag = async (name: string, to: { x: number; y: number }, isMiddle = false) => {
+    await garden.settled();
     const from = (await garden.tab(name).boundingBox())!;
     const area = (await work.boundingBox())!;
     await page.mouse.move(from.x + 30, from.y + 15);

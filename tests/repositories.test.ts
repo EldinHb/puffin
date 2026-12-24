@@ -8,7 +8,7 @@ import type { TurnInput } from '../src/engine/agents/agent.ts';
 import { rescue } from '../src/engine/rescue.ts';
 import { Store } from '../src/engine/store.ts';
 import { needsYou, repositoriesOf, type Params, type RepositoryItem, type ResultItem } from '../src/protocol/index.ts';
-import { agentThat, firstOf, folder, naming, online, start, stop, until, type TestClient } from './engine-client.ts';
+import { agentThat, eventually, firstOf, folder, naming, online, start, stop, type TestClient, until } from './engine-client.ts';
 
 // Projects and chats with several repositories, and what older versions stored.
 
@@ -99,7 +99,7 @@ test('the agent gets each repository with its own settings, rules and access, an
   await client.ask('updateRepository', { repositoryId: strict, sandbox: true });
   const { web, projectId } = await two(client);
   await client.ask('startChat', { projectId, ...agent, text: 'Go', repositories: [{ repositoryId: web, access: 'change' }, { repositoryId: strict, access: 'read' }] });
-  await vi.waitFor(() => expect(given).toHaveLength(1));
+  await eventually(() => expect(given).toHaveLength(1));
   expect(given[0]!.notes).toBe('The site calls the API.');
   expect(given[0]!.repositories).toMatchObject([
     { name: 'web', access: 'change', sandbox: false, settings: [], hasCheckpoint: true },
@@ -142,7 +142,7 @@ test('a chat can add a repository and change its access, and cannot lose one', a
   expect(client.chat(chatId).chat.repositories).toMatchObject([{ worktree: { isReady: true } }, { repositoryId: api, access: 'read', worktree: null }]);
   expect(await client.request('updateChat', { chatId, repositories: only })).toMatchObject({ problem: { message: expect.stringContaining('api') as unknown } });
   await client.ask('sendMessage', { chatId, text: 'More' });
-  await vi.waitFor(() => expect(client.chat(chatId).chat.repositories[1]!.worktree?.isReady).toBe(true));
+  await eventually(() => expect(client.chat(chatId).chat.repositories[1]!.worktree?.isReady).toBe(true));
   // The project itself stays as it was.
   expect(repositoriesOf(client.state, client.state.projects[0]!).map(({ name }) => name)).toEqual(['web', 'api']);
 

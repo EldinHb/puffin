@@ -7,7 +7,7 @@ import type { TurnInput } from '../src/engine/agents/agent.ts';
 import type { Store } from '../src/engine/store.ts';
 import { Worktrees } from '../src/engine/worktrees.ts';
 import type { Params, ResultItem, Worktree } from '../src/protocol/index.ts';
-import { agentThat, firstOf, naming, online, openTrusted, start, stop, type TestClient } from './engine-client.ts';
+import { agentThat, eventually, firstOf, naming, online, openTrusted, start, stop, type TestClient } from './engine-client.ts';
 
 // A chat in its own copy, with real git. Each message to the agent is a command that it runs there.
 
@@ -69,20 +69,18 @@ export interface Begun {
 
 /** Waits until the turn of the last message ended, and what follows it. */
 export async function settled(client: TestClient, chatId: string, turns: number) {
-  await vi.waitFor(
+  await eventually(
     () => {
       const chat = client.chat(chatId);
       expect(chat.turns).toHaveLength(turns);
       expect(chat.turns.at(-1)!.state).not.toBe('working');
       expect(chat.items.some((item) => item.kind === 'result' && item.repositories.some(({ tests }) => tests?.state === 'running'))).toBe(false);
-    },
-    { timeout: 15_000, interval: 10 },
-  );
+    });
 }
 
 export async function begin(text: string, settings: Partial<Params<'updateRepository'>> = {}, at = project): Promise<Begun> {
   const client = await online();
-  await vi.waitFor(() => expect(client.state.agents).toHaveLength(1));
+  await eventually(() => expect(client.state.agents).toHaveLength(1));
   const projectId = await openTrusted(client, at);
   if (Object.keys(settings).length) await client.ask('updateRepository', { repositoryId: firstOf(client, projectId).id, ...settings });
   const { chatId } = await client.ask('startChat', { projectId, agentId: 'fake', modelId: 'fake-large', effortId: 'high', text });
@@ -100,7 +98,7 @@ export async function restart(chatId: string): Promise<Begun> {
   stop();
   await startReal();
   const client = await online();
-  await vi.waitFor(() => expect(client.state.agents).toHaveLength(1));
+  await eventually(() => expect(client.state.agents).toHaveLength(1));
   await client.ask('loadChat', { chatId });
   const say = async (more: string) => {
     const count = client.chat(chatId).turns.length;

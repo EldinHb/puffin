@@ -1,9 +1,9 @@
 import { existsSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { expect, test, vi } from 'vitest';
+import { expect, test } from 'vitest';
 import { Store } from '../src/engine/store.ts';
 import { Worktrees } from '../src/engine/worktrees.ts';
-import { folder, naming, online, openTrusted, stop } from './engine-client.ts';
+import { eventually, folder, naming, online, openTrusted, stop } from './engine-client.ts';
 import { accept, begin, copiesRoot, copy, filesIn, git, gitIn, inputs, problemOf, project, read, restart, result, setCopies, settled, startReal, write } from './worktree-client.ts';
 
 // A job in its own copy: from message to Accept, thrown away, rewound, and after a crash.
@@ -152,12 +152,12 @@ test('a copy that could not be set up again keeps the work, and Accept still wor
 
 test('after a crash in a turn, the result shows what the agent did until then', async () => {
   const client = await online();
-  await vi.waitFor(() => expect(client.state.agents).toHaveLength(1));
+  await eventually(() => expect(client.state.agents).toHaveLength(1));
   const projectId = await openTrusted(client, project);
   const { chatId } = await client.ask('startChat', { projectId, agentId: 'fake', modelId: 'fake-large', effortId: 'high', text: 'echo half > half.txt; sleep 30' });
-  await vi.waitFor(() => expect(existsSync(join(copy({ client, chatId, say: () => Promise.resolve() }).folder, 'half.txt'))).toBe(true), { timeout: 10_000 });
+  await eventually(() => expect(existsSync(join(copy({ client, chatId, say: () => Promise.resolve() }).folder, 'half.txt'))).toBe(true));
   const again = await restart(chatId);
-  await vi.waitFor(() => expect(filesIn(again)).toEqual(['added half.txt']), { timeout: 5000 });
+  await eventually(() => expect(filesIn(again)).toEqual(['added half.txt']));
   expect(again.client.chat(chatId).turns[0]).toMatchObject({ state: 'stopped', stoppedBy: 'engine' });
   expect(await accept(again)).toMatchObject({ ok: true });
   expect(read('half.txt')).toBe('half\n');
@@ -183,14 +183,14 @@ for (const [when, diesBefore] of [['was decided', true], ['was done', false]] as
     await startReal();
     const begun = await begin('echo six >> a.txt; echo x > x.txt');
     void accept(begun);
-    await vi.waitFor(() => {
+    await eventually(() => {
       const store = new Store(folder);
       const kinds = store.jobs().map(({ kind }) => kind);
       store.close();
       expect(kinds).toEqual(['accept']);
       if (!diesBefore) expect(git('log', '--oneline').split('\n')).toHaveLength(2);
-    }, { timeout: 10_000, interval: 50 });
-    if (!diesBefore) await vi.waitFor(() => expect(gitIn(copy(begun).top, 'rev-parse', 'HEAD')).toBe(git('rev-parse', 'main')), { timeout: 5000 });
+    });
+    if (!diesBefore) await eventually(() => expect(gitIn(copy(begun).top, 'rev-parse', 'HEAD')).toBe(git('rev-parse', 'main')));
     setCopies((store) => new Worktrees(store, copiesRoot));
     const again = await restart(begun.chatId);
     expect(result(again)).toMatchObject({ state: 'accepted', repositories: [{ accepted: { commit: git('rev-parse', 'main') } }] });
