@@ -13,7 +13,7 @@ import { repository as repositoryWith } from './repositories.ts';
 import { MADE_AGAIN } from './risks.ts';
 import { runCommand } from './run-command.ts';
 import type { Store } from './store.ts';
-import { checkTake, doTake, hasBegun, InTheWay, leaveAsChanges, TornError, undoing } from './take.ts';
+import { checkTake, doTake, InTheWay, leaveAsChanges, stateOfTake, TornError, undoing } from './take.ts';
 
 /** A larger file is not shown line by line, in bytes. */
 const LARGEST_DIFF = 1024 * 1024;
@@ -282,13 +282,13 @@ export class Worktrees implements Copies {
       if (places.every(Boolean)) {
         // The agent may have worked on since then.
         const puts = await Promise.all(left.takes.map(async ({ repositoryId, to }) => this.afterAccept(chat, repositoryId, (await this.resultOf(chat, result, repositoryId)).commit, to)));
-        return this.carryOut({ ...left, puts }, true);
+        return this.carryOut({ ...left, puts });
       }
       this.store.removeJob(left.id);
     }
     const job = await this.planAccept(chat, result);
     this.store.putJob(job);
-    return this.carryOut(job, false);
+    return this.carryOut(job);
   }
 
   /** Looks at all repositories before anything changes. */
@@ -349,28 +349,31 @@ export class Worktrees implements Copies {
   }
 
   /** Does all takes, or none. Then the copies follow. */
-  private async carryOut(job: Extract<Job, { kind: 'accept' }>, isAgain: boolean): Promise<{ accepted: Accepted[]; problem: Problem | null }> {
-    const done: typeof job.takes = [];
+  private async carryOut(job: Extract<Job, { kind: 'accept' }>): Promise<{ accepted: Accepted[]; problem: Problem | null }> {
+    let failed: { error: unknown } | null = null;
     for (const take of job.takes) {
-      try {
-        await doTake(take);
-        done.push(take);
-      } catch (error) {
-        const problem = error instanceof TornError ? error.problem : error;
-        const isTorn = error instanceof TornError || (isAgain && (await hasBegun(take)));
-        const stuck = isTorn && !(await works(doTake(undoing(take))));
-        while (!stuck && done.length && (await works(doTake(undoing(done.at(-1)!))))) done.pop();
-        if (!stuck && !done.length && !job.done?.length) {
-          this.store.removeJob(job.id);
-          throw problem;
-        }
-        if (stuck) await leaveAsChanges(take).catch((second: unknown) => logFault('bringing a branch back', second));
-        const accepted = await this.keepDone(job, done);
-        const names = accepted.map(({ repositoryId }) => repositoryWith(this.store, repositoryId).name);
-        return { accepted, problem: halfDone(problem, names, stuck ? repositoryWith(this.store, take.repositoryId).folder : null) };
+      failed = await doTake(take).then(() => null, (error: unknown) => ({ error }));
+      if (failed) break;
+    }
+    if (!failed) return { accepted: await this.keepDone(job, job.takes), problem: null };
+    // None then, also not of those that an earlier try left half done. Whatever happens to one, all get their turn.
+    const done: typeof job.takes = [];
+    let stuckIn: string | null = null;
+    for (const take of job.takes.toReversed()) {
+      if ((await stateOfTake(take)) === 'before' || (await works(doTake(undoing(take))))) continue;
+      if (await works(doTake(take))) done.unshift(take);
+      else {
+        const isLeft = await leaveAsChanges(take).catch((error: unknown) => (logFault('bringing a branch back', error), true));
+        if (isLeft) stuckIn = repositoryWith(this.store, take.repositoryId).folder;
       }
     }
-    return { accepted: await this.keepDone(job, done), problem: null };
+    const problem = failed.error instanceof TornError ? failed.error.problem : failed.error;
+    if (!stuckIn && !done.length && !job.done?.length) {
+      this.store.removeJob(job.id);
+      throw problem;
+    }
+    const accepted = await this.keepDone(job, done);
+    return { accepted, problem: halfDone(problem, accepted.map(({ repositoryId }) => repositoryWith(this.store, repositoryId).name), stuckIn) };
   }
 
   /** The copies of what is accepted follow it. What is not, stays in the job for the next try. */
@@ -501,7 +504,7 @@ export class Worktrees implements Copies {
       try {
         if (job.kind === 'put') await this.putAll(job);
         if (job.kind === 'remove') await this.removeCopy(job);
-        if (job.kind === 'accept' && this.isWaiting(job)) found.push({ chatId: job.chatId, itemId: job.id, ...(await this.carryOut(job, true)) });
+        if (job.kind === 'accept' && this.isWaiting(job)) found.push({ chatId: job.chatId, itemId: job.id, ...(await this.carryOut(job)) });
       } catch (error) {
         // It is as it was before, or a repository is away; then it is tried again at the next start.
         if (!(error instanceof ProblemError)) logFault('finishing what was broken off', error);
