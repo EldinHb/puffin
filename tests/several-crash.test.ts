@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
-import { acceptIn, AFTER, BEFORE, clone, forAll, git, homes, idOf, NAMES, NEW, OLD, open, placesIn, reset, resultIn, useHomes } from './two-homes.ts';
+import { acceptIn, AFTER, BEFORE, clone, forAll, git, homes, idOf, NAMES, NEW, open, placesIn, reset, resultIn, useHomes } from './two-homes.ts';
 
 // One Accept for two repositories, after a crash at every step of it.
 
@@ -52,30 +52,72 @@ test('after a crash at any step, the next start finishes it in both, or it never
   expect(new Set(ends)).toEqual(new Set(['open', 'accepted']));
 });
 
-test('when the user changed a file after the crash, it goes back in both, or says which one has it', { timeout: 480_000 }, async () => {
-  const ends = await forAll(crashes, async (home, at) => {
-    reset(home, `${home}-crash-${at}`);
-    const file = join(home, 'web/a.txt');
-    const theirs = `${readFileSync(file, 'utf8')}the user\n`;
-    writeFileSync(file, theirs);
-    const { store, results } = open(home);
-    await results.start();
-    expect(readFileSync(file, 'utf8'), `step ${at}`).toBe(theirs);
-    const { state, repositories, problem } = resultIn(store);
-    const counts = NAMES.map((name) => Number(git(join(home, name), 'rev-list', '--count', 'main')));
-    expect(repositories.map(({ accepted }) => (accepted ? 2 : 1)), `step ${at}: ${state}`).toEqual(counts);
-    if (state === 'partly-accepted') {
-      expect(problem!.message).toMatch(/^Accept was broken off, because a\.txt changed since then\. Only api has the work\./);
-      expect(counts).toEqual([2, 1]);
-    } else expect(counts[0], `step ${at}: ${state}`).toBe(counts[1]);
-    // The user takes their change back, and accepts the rest.
-    writeFileSync(file, counts[1] === 2 ? NEW : OLD);
-    if (state !== 'accepted') await results.accept(idOf(resultIn(store)));
-    expect(resultIn(store).state, `step ${at}`).toBe('accepted');
-    expect(placesIn(home), `step ${at}: ${state}`).toEqual([AFTER, AFTER]);
-    expect(store.jobs()).toEqual([]);
-    store.close();
-    return state;
+// What the user does after the crash, before Puffin starts again. Each returns what may not get lost, by its path.
+const EDITS: Record<string, (home: string) => Record<string, string>> = {
+  'changes a file in the first': (home) => edit(home, ['api/a.txt']),
+  'changes a file in the second': (home) => edit(home, ['web/a.txt']),
+  'changes a file in both': (home) => edit(home, ['api/a.txt', 'web/a.txt']),
+  'makes a file where the agent has a new one': (home) => (existsSync(join(home, 'web/new.txt')) ? {} : edit(home, ['web/new.txt'])),
+  'deletes the lock and commits in the first': (home) => {
+    rmSync(join(home, 'api/.git/index.lock'), { force: true });
+    writeFileSync(join(home, 'api/own.txt'), 'mine\n');
+    git(join(home, 'api'), 'add', 'own.txt');
+    git(join(home, 'api'), 'commit', '-qm', 'my own', '--', 'own.txt');
+    return { 'api/own.txt': 'mine\n' };
+  },
+};
+function edit(home: string, paths: string[]) {
+  return Object.fromEntries(paths.map((path) => {
+    const text = `${existsSync(join(home, path)) ? readFileSync(join(home, path), 'utf8') : ''}the user\n`;
+    writeFileSync(join(home, path), text);
+    return [path, text];
+  }));
+}
+
+for (const [what, change] of Object.entries(EDITS)) {
+  test(`when the user ${what} after a crash, nothing is lost and no repository is left broken`, { timeout: 480_000 }, async () => {
+    const ends = await forAll(crashes, async (home, at) => {
+      reset(home, `${home}-crash-${at}`);
+      const theirs = change(home);
+      const { store, results } = open(home);
+      await results.start();
+      const kept = () => Object.entries(theirs).forEach(([path, text]) => expect(readFileSync(join(home, path), 'utf8'), `${path}, step ${at}`).toBe(text));
+      kept();
+      const { state, repositories, problem } = resultIn(store);
+      for (const [index, name] of NAMES.entries()) {
+        const where = `${name}, step ${at}: ${state}, ${problem?.message}`;
+        const folder = join(home, name);
+        expect(readdirSync(join(folder, '.git')).filter((one) => /lock$|puffin-accept$/.test(one)), where).toEqual([]);
+        const hasWork = git(folder, 'log', '--format=%s').split('\n').includes('The work');
+        expect(hasWork, where).toBe(repositories[index]!.accepted !== null);
+        // Without edits in it, all of the work is there or nothing. When it is half there, the user is told where.
+        const isEdited = Object.keys(theirs).some((path) => path.startsWith(name));
+        const files = [['a.txt', NEW], ['new.txt', 'new\n'], ['gone.txt', null]].filter(([path]) => !(`${name}/${path}` in theirs)).map(([path, text]) => (existsSync(join(folder, path!)) ? readFileSync(join(folder, path!), 'utf8') : null) === text);
+        const isWhole = files.every((one) => one === hasWork);
+        if (!isEdited) expect(isWhole, where).toBe(true);
+        if (!isWhole) expect(problem?.message, where).toContain(folder);
+      }
+      if (state === 'accepted') expect(repositories.every(({ accepted }) => accepted)).toBe(true);
+      if (state === 'open') expect(repositories.some(({ accepted }) => accepted)).toBe(false);
+      // The user puts their change away, and accepts what is left.
+      if (state !== 'accepted') {
+        for (const path of Object.keys(theirs)) {
+          const folder = join(home, path.split('/')[0]!);
+          const name = path.slice(path.indexOf('/') + 1);
+          if (name === 'own.txt') continue;
+          rmSync(join(folder, name));
+          if (name !== 'new.txt') git(folder, 'checkout', '-q', 'HEAD', '--', name);
+          if (problem?.message.includes(folder)) git(folder, 'checkout', '-q', 'HEAD', '--', 'a.txt', 'gone.txt');
+          if (problem?.message.includes(folder)) rmSync(join(folder, 'new.txt'), { force: true });
+        }
+        await results.accept(idOf(resultIn(store)));
+        expect(resultIn(store).state, `step ${at}`).toBe('accepted');
+        expect(NAMES.map((name) => git(join(home, name), 'show', 'main:a.txt')), `step ${at}`).toEqual([NEW.trimEnd(), NEW.trimEnd()]);
+      }
+      expect(store.jobs().filter(({ kind }) => kind !== 'late'), `step ${at}`).toEqual([]); // It still looks what was saved at the last moment.
+      store.close();
+      return state;
+    });
+    expect(new Set(ends).size).toBeGreaterThan(1);
   });
-  expect(new Set(ends)).toEqual(new Set(['open', 'partly-accepted', 'accepted']));
-});
+}

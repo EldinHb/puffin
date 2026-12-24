@@ -53,21 +53,26 @@ The engine is a process of its own. After the app quits it finishes its turns, a
 | File | Does |
 | --- | --- |
 | `worktrees.ts` | Makes a copy, keeps how it is, works out the result, plans an Accept, puts a copy back, recovers after a crash |
+| `own-repository.ts` | Makes the git repository of a copy, and carries commits, branches and large files between it and that of the user |
 | `take.ts` | Moves a branch of the user with its files. **The only code that writes in the user's folder.** `tests/take-steps.test.ts` breaks it off at every step |
 | `commits.ts` | Commits and merges without files |
 | `jobs.ts` | What the engine is doing, stored before it begins |
 | `run-command.ts` | Setup and tests, at most half an hour each |
 
-A copy is `<copies>/<10 letters>/<name of the repository>`, on a branch `puffin/<the same letters>`. With several repositories they lie as the user's folders do, from the folder that holds them all, so `../web` keeps working. In the hidden commits (`refs/puffin/checkpoints/`) the first parent is the commit that the copy was at.
+A copy is `<copies>/<10 letters>/<name of the repository>`, with a git repository of its own, on a branch `puffin/<the same letters>` that only exists there. With several repositories they lie as the user's folders do, from the folder that holds them all, so `../web` keeps working. In the hidden commits (`refs/puffin/checkpoints/`) the first parent is the commit that the copy was at.
 
 | In a real project | What the user sees |
 | --- | --- |
 | `node_modules` or `.env` missing | The chat names what the copy lacks, and the agent knows it too. With a setup command and a list of files to copy they are there. A setup that fails stops the turn, with its output; Continue tries again |
 | Submodules | The folder is empty in the copy and is named as missing; `git submodule update --init` can be the setup. A changed submodule is not accepted, and the result says so |
+| The setup changes files that git has, such as a lock file | They stay in the copy and are named with the step. They are not in the result, unless the agent changes them further |
+| A listed file is a link | The copy gets its content, not the link, so nothing leads back to the user's file. A link that leads out of the project is not copied and is named as missing |
 | LFS | Works with `git-lfs` installed. The lines of such a file are not shown. Without the program no copy can be made, and the step says that a filter failed |
-| A large repository | With 50,000 files (391 MB) the first message took 11 seconds, each later turn about 4 more, and Accept 4.5. The step “Make a copy to work in” shows meanwhile. Each chat takes the room of a checkout |
+| A large repository | With 50,000 files (391 MB) the first message took 11 seconds, each later turn about 4 more, and Accept 4.5. The step “Make a copy to work in” shows meanwhile. Each chat takes the room of a checkout. Its commits take none on APFS; on another disk they are copied whole |
+| Shallow, partial, sha256 and sparse repositories, borrowed objects, a linked worktree | A copy works. A partial one fetches what it lacks from its remote |
+| Settings that count by place (`includeIf`) | What counts in the user's folder is written into the copy, so commits have the right name |
 | The branch is open in another worktree | Accept changes the files there. When it is open nowhere, only the branch moves |
-| The user is on no branch | The chat works; Accept asks to go to a branch first |
+| The user is on no branch | The chat works; Accept asks to go to a branch first. When they left the branch after the chat began, the branch gets the work and the result says that their files did not change (`isElsewhere`) |
 | Hooks on a commit | They do not run. The result names them |
 | Signed commits | The commit is signed with the user's own program, which may ask for a password. When that fails, nothing changes. Tested with SSH keys, not with GPG |
 | A project in a part of its repository | The agent works in that part. Files outside it are in the result with `../` |
@@ -76,9 +81,13 @@ A copy is `<copies>/<10 letters>/<name of the repository>`, on a branch `puffin/
 
 **With several repositories** Accept is one job. All plans are made first, and when one cannot, nothing changes and the message names it. After a crash or a fault it is finished; when that is not possible, what was done is undone; when that is not possible either, the result is “Accepted in part”, and Accept does the rest. `tests/several-crash.test.ts` and `tests/several-fault.test.ts` break it off at every step in two repositories. What changed in a repository that is only read is left out of the result, and a step says so. Two folders of one git repository, or one inside the other, cannot stand beside each other; neither can a folder without a commit.
 
-The agent cannot go to the branch that the user is on, because git allows a branch in one worktree only. The stash of git is one for all worktrees.
+**Nothing in a copy reaches the user's repository:** not the stash, branches, tags, settings, hooks or staged files, in any mode. `tests/own-repository.test.ts` runs the git commands that would, and `begin` and `say` in `tests/worktree-client.ts` compare the user's whole repository before and after every turn. What remains: without the sandbox a command can name the user's own folder (`git -C ~/garden stash pop`). That asks and says so, whatever the allow rules say, but not in Full access or Auto. A script that does it is not seen.
 
-The setup command runs outside the sandbox, before the work of the agent is in the copy. Tests run code of the agent: with the sandbox on they write only in the copy, and reach only this computer.
+When an agent breaks the repository of its copy, or lets a part of it lead elsewhere, it gets a new one around the same files. Branches of the user are as they were at the start of the turn. Commits that the agent makes on another branch stay in the copy, which is then not cleared away; they go when the chat is deleted. A push from a chat goes to the real remote, and the user's own repository knows of it after a `git fetch`.
+
+The setup command runs outside the sandbox, before the work of the agent is in the copy. Tests run code of the agent: with the sandbox on they write only in the copy, not in git's settings and hooks there, and reach only this computer.
+
+**What was saved at the last moment.** A program can hold a file open that Accept replaces, and write in the old one. Two seconds after an Accept, or at the next start, the engine looks for that and keeps it in `.git/puffin-saved/<time>/`; `accepted.saved` names it. A program that writes later than that is not caught.
 
 ## Using the engine from the UI
 
@@ -107,6 +116,8 @@ const { chatId } = await request('startChat', { projectId, agentId, modelId, eff
 - **The agent asks for a repository** with an item of kind `repository`. Show the folder, the agent's `note`, the `access` it wants, and when `trustedAt` is null also what the folder brings. `answerRepository` takes `{ access, forProject, trusts }`, where `trusts` is the `brings` on screen or null when it was trusted; `answer: null` is a no.
 - **Copies:** `chat.repositories[].worktree` has the branch, the target and how many of the user's changes are not in it (`uncommitted`), and what git leaves out of it, such as `.env` and `node_modules/` (`missing`); say both once, and offer `repository.copies` and `repository.setup` for the next chat. It is null until the first turn made it. When `chat.worksInFolder` is true the agent works in the user's folder: a chat from before, or a folder without git. Then a result has the state `shown`, without Accept, Throw away and Rewind.
 - **Result:** one item for all repositories, `result.repositories`, each with `files`, `tests` and what Accept leaves out (`gaps`). One that did not change is not there. `testsOf(result)` sums up the tests. Lines come from `loadDiff({ ...ids, repositoryId, path })`. An `open` one has `acceptResult` and `throwAwayResult`. When Accept was refused, `problem` says why and stays with the result until Accept works or a newer result comes; after `conflict`, offer `solveConflict`. `resultStatus(result)` has the title and icon for each of these. In the state `partly-accepted`, `problem` says why and `accepted` which ones have it; `acceptResult` tries the rest again. `canBringBack` tells whether `bringBackResult` is possible.
+- **After an Accept:** say it when `accepted.isElsewhere` is true (the user's folder is not on that branch, so their files did not change), and name what is in `accepted.saved` with its `place`: a version that the user saved while Puffin replaced the file. That list can come two seconds later.
+- **Commit message:** `result.repositories[].message` has the proposal, a first line and sometimes more below an empty line. Let the user change it, and give only what they changed: `acceptResult({ ...ids, messages: [{ repositoryId, message }] })`. An empty one is refused. It stays with the result, also when Accept is refused.
 - **Rewind:** `rewind({ chatId, turnId })` takes that turn and later ones away in all copies, and returns the text for the draft. While `chat.rewoundAt` is set, `undoRewind` brings them back.
 - **Limit:** `chat.limit` in dollars. `usedBy(chatState)` is what the chat used, with the turn that is going on. A `limit` item waits for `answerLimit`.
 - **What agents can do:** `agent.takesMessages` is false when a message waits for the end of the turn. `agent.warnings` are for the user to read once.
@@ -330,6 +341,8 @@ A word in the message chooses what it does:
 | `both`, `submodule`, `hook`, `why`, later too | Changes in every repository; a gap; a commit hook that Accept does not run (`skippedHooks`); a turn that changes nothing |
 | `large` | A changed file of 20,000 lines |
 | `newer` in the first message | Accept finds three newer commits on the branch and takes the work in beside them (`accepted.newer`) |
+| `elsewhere`, `saving` in the first message | Accept only moves the branch (`accepted.isElsewhere`); a file was saved during it (`accepted.saved`) |
+| `unnamed` | The agent proposes no commit message, so it is made from yours |
 | `repository` | Asks for the folder `greenhouse-api` beside yours. With `only read` too: to read it |
 | `expensive` | Two dollars for each of four steps, to reach a limit |
 | anything, in the mode Plan | A plan that waits for you. After your yes the rest of this table |

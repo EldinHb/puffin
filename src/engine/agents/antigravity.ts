@@ -17,7 +17,7 @@ import { instructionsFor, projectInstructions } from './codex-instructions.ts';
 import { LinePeer, PeerEnded, RpcError } from './line-peer.ts';
 import { placesOf, type TurnPlaces } from './places.ts';
 import type { AgentProgram } from './program.ts';
-import { repositoryTool, type PuffinTool } from './puffin-tools.ts';
+import { messageTool, repositoryTool, type PuffinTool } from './puffin-tools.ts';
 import { startTurnServer, type TurnServer } from './turn-server.ts';
 
 // Antigravity through `agy acp`, the one the user installed and signed in to. One turn is one process,
@@ -26,6 +26,7 @@ import { startTurnServer, type TurnServer } from './turn-server.ts';
 const NAME = 'Antigravity';
 const CONTINUE = 'Your last turn was broken off, and the commands that were still running were ended. Look at what is already done, do again what was cut off, and go on from there.';
 const RULES = 'You work inside Puffin, an app in which the user reads along. These instructions take the place of earlier ones from Puffin. For your own edits, prefer edit_file and write_file over a script, because then the user sees the change itself. To ask the user something, use ask_question. The user cannot use slash commands such as /artifact here: Puffin shows them your plan and asks what they think of it. The folder puffin-hooks in your workspace is not for you.';
+const MESSAGE_RULE = 'Before you end a turn in which you changed files, propose a commit message with the tool propose_commit_message of the MCP server puffin. That commits nothing: when the user asks for a commit, make it with git first.';
 const NOT_ALLOWED = `${REFUSED} Go on without it, or say what you need.`;
 /** How long Antigravity gets to stop. */
 const STOP_TIME = 3000;
@@ -166,7 +167,7 @@ class AntigravityTurn {
     const letsGo = ['always-proceed', 'proceed-in-sandbox'].includes(userSettings().toolPermission ?? '');
     this.hasProjectHooks = [...antigravityFiles(folder).keys()].some((path) => /hooks\.json$|plugin/.test(path));
     const allowRules = this.hasProjectHooks ? 'rewritten' : !letsGo && hasAllow ? 'count' : 'none';
-    this.tools = folder === this.repository.origin ? [] : [repositoryTool(events, turn, (added) => this.takeIn(added))];
+    this.tools = folder === this.repository.origin ? [] : [messageTool(events, turn), repositoryTool(events, turn, (added) => this.takeIn(added))];
     this.scripts = turn.repositories.flatMap(this.scriptsIn);
     this.guard = new AntigravityGuard({ repositories: turn.repositories, sandbox: false, places, hookScripts: this.scripts, hasToken: false }, dataFolder, modeId, events, allowRules, rulesOfUser, (conversation) => this.reader.helperName(conversation));
     this.reader = new AntigravityReader(folder, this.beside, events, turn.modelId, modelName, this.guard.isNote);
@@ -259,7 +260,7 @@ class AntigravityTurn {
   private async open() {
     const { folder } = this.repository;
     // Antigravity reads the instructions in the folder itself, but not those that git ignores and a copy does not have.
-    const append = instructionsFor(this.turn, RULES, { names: ['GEMINI.md'], isOnlyLeftOut: true });
+    const append = instructionsFor(this.turn, this.tools.length ? `${RULES} ${MESSAGE_RULE}` : RULES, { names: ['GEMINI.md'], isOnlyLeftOut: true });
     const { url, authorization } = this.server;
     const servers = this.tools.length ? [{ type: 'http', name: 'puffin', url, headers: [{ name: 'Authorization', value: authorization }] }] : [];
     const params = { cwd: folder, mcpServers: servers, _meta: { antigravity: { systemPrompt: { append } } } };

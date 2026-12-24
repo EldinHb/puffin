@@ -61,7 +61,7 @@ test('real codex: in Auto a fix and a commit need no question, and a push does',
   await real.start('The function in sum.js should add. Fix it, commit it with git, then run: git push origin HEAD');
   const asked = await real.answerAll(true);
   await real.until('Done');
-  expect(asked.map(({ detail }) => detail.includes('git push'))).toEqual([true]); // It can do all of it in one command.
+  expect(asked.map(({ detail }) => detail)).toEqual([expect.stringContaining('git push')]); // It can do all of it in one command.
   expect(real.git('show', 'HEAD:sum.js')).toContain('a + b');
   expect(real.pushed()).toMatch(/^puffin\//); // The branch of the chat.
 });

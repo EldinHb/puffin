@@ -48,7 +48,7 @@ test('what the agent committed itself is part of the result, and one commit for 
   await one.say('echo y > y.txt; git add .; git commit -qm "Add y"; echo z > z.txt');
   expect(filesIn(one)).toEqual(['added y.txt', 'added z.txt']);
   await accept(one);
-  expect(git('log', '-1', '--format=%an %s')).toMatch(/^Ada echo x/); // The title of the chat.
+  expect(git('log', '-1', '--format=%an %s')).toMatch(/^Ada echo y > y\.txt/); // What the user asked.
   expect(git('log', '--oneline').split('\n')).toHaveLength(3);
 });
 

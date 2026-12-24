@@ -16,5 +16,7 @@ export type Job =
   /** An Accept. Its id is that of the result. First all takes, then all puts. */
   | { kind: 'accept'; id: string; chatId: string; takes: (Take & { newer: number })[]; puts: Put[]; /** What an earlier try finished. */ done?: Accepted[] }
   | { kind: 'put'; id: string; chatId: string; puts: Put[] }
+  /** After an Accept: looking a moment later whether something was still saved in what it replaced. */
+  | { kind: 'late'; id: string; itemId: string; places: { repositoryId: string; repository: string; branch: string }[] }
   /** The copy of a chat that is gone. */
-  | { kind: 'remove'; id: string; repository: string; top: string; branch: string };
+  | { kind: 'remove'; id: string; top: string };

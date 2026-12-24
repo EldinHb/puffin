@@ -3,8 +3,8 @@ import { resolve } from 'node:path';
 import { sendsSomething } from '../guard.ts';
 import { logFault } from '../log.ts';
 import { isInside, realPath } from '../paths.ts';
-import { changesIn, changesOneOf, changesSomething, destroys, destroysFiles, needsGitTool } from '../risks.ts';
-import { SENDS_REASON, type Always, type TurnEvents, type TurnRepository } from './agent.ts';
+import { changesIn, changesOneOf, changesSomething, destroys, destroysFiles, needsGitTool, worksIn } from '../risks.ts';
+import { SENDS_REASON, THEIRS_REASON, type Always, type TurnEvents, type TurnRepository } from './agent.ts';
 import { placeOf } from './claude-rules.ts';
 import { approvalDetail, describeTool, type ToolInput } from './claude-tools.ts';
 import { closedPlace, ruleFor, whatItDoes, type PatchedFile } from './codex-commands.ts';
@@ -199,6 +199,8 @@ export abstract class AgentGuard {
 
   /** Why the user cannot get back what this command changes in the project. */
   private async losesWork({ cwd }: Known, command: string): Promise<string | null> {
+    // First, because it is not in any checkpoint of this chat.
+    if (!this.turn.sandbox && this.turn.repositories.some(({ folder, origin }) => folder !== origin && worksIn(command, cwd, origin))) return THEIRS_REASON;
     for (const { folder, repository, hasCheckpoint } of this.writable) {
       const reason = repository && hasCheckpoint ? await destroys(command, cwd, repository, [...this.worktrees]) : changesSomething(command, cwd, folder) ? NO_CHECKPOINT : null;
       if (reason) return reason;
