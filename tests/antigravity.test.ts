@@ -7,7 +7,8 @@ import { AntigravityGuard, type AgyCall } from '../src/engine/agents/antigravity
 import { readModels, usageOf } from '../src/engine/agents/antigravity-program.ts';
 import { AntigravityReader } from '../src/engine/agents/antigravity-reader.ts';
 import { AntigravityAgent } from '../src/engine/agents/antigravity.ts';
-import type { Step, TurnEvents } from '../src/engine/agents/agent.ts';
+import type { Step, TurnEvents, TurnInput } from '../src/engine/agents/agent.ts';
+import { CodexAgent } from '../src/engine/agents/codex.ts';
 import { projectInstructions } from '../src/engine/agents/codex-instructions.ts';
 import { readSettings, whatFolderBrings } from '../src/engine/folder.ts';
 import type { Usage } from '../src/protocol/index.ts';
@@ -188,4 +189,12 @@ test('only the instructions that a copy lacks are passed on, because it reads th
   const text = projectInstructions(copy, { names: ['GEMINI.md'], isOnlyLeftOut: true });
   expect(text).toContain('ignored by git');
   expect(text).not.toContain('in both');
+});
+
+test('several repositories are refused before anything starts', async () => {
+  const turn = { repositories: [{ folder }, { folder }], signal: new AbortController().signal } as unknown as TurnInput;
+  const events = { onMode: () => {} } as unknown as TurnEvents;
+  for (const agent of [new AntigravityAgent(join(folder, 'data')), new CodexAgent(join(folder, 'data'))]) {
+    await expect(agent.run(turn, events)).rejects.toThrow('several repositories');
+  }
 });

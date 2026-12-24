@@ -38,7 +38,7 @@ const DESCRIPTIONS: Record<string, string> = {
   auto: 'Commands work in the project, without network. When one needs more, another model of Codex judges it, and not you. A push, a post and what no checkpoint has still ask you.',
   full: 'Asks nothing, also not before a push. Only with the sandbox on, leaving it still asks. Use it only where nothing can be lost.',
 };
-const CODEX_MODES: AgentMode[] = MODES.map((mode) => ({ ...mode, description: DESCRIPTIONS[mode.id]! }));
+const CODEX_MODES: AgentMode[] = MODES.map((mode) => ({ ...mode, description: DESCRIPTIONS[mode.id]!, onlyBetweenTurns: mode.id === 'auto' }));
 
 /** Gives our hook what Codex says about a tool, and Codex what it answers. When that fails, the tool does not run. */
 const HOOK_COMMAND = '/usr/bin/curl -sS --fail --noproxy "*" --data-binary @- "$PUFFIN_HOOK"';

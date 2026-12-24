@@ -35,7 +35,7 @@ const DESCRIPTIONS: Record<string, string> = {
   auto: 'Another model of Antigravity judges commands, and not you. Those with git run outside its sandbox. A push, a post and what no checkpoint has still ask you. Not every account has this.',
   full: 'Asks nothing, also not before a push. Use it only where nothing can be lost.',
 };
-const AGY_MODES: AgentMode[] = MODES.map((mode) => ({ ...mode, description: DESCRIPTIONS[mode.id]! }));
+const AGY_MODES: AgentMode[] = MODES.map((mode) => ({ ...mode, description: DESCRIPTIONS[mode.id]!, onlyBetweenTurns: mode.id === 'auto' }));
 
 /** It can wait for the user this long, in seconds: a week. */
 const LONG_WAIT = 604_800;
@@ -89,7 +89,8 @@ export class AntigravityAgent implements AgentAdapter {
   }
 
   async run(turn: TurnInput, events: TurnEvents) {
-    const [work] = turn.repositories; // The engine gives it one.
+    const [work] = turn.repositories;
+    if (turn.repositories.length > 1) throw new ProblemError('invalid', 'Antigravity cannot work in several repositories at once yet.', 'Start a chat with one, or choose Claude Code.');
     let run: AntigravityTurn | null = null;
     let modeId = turn.modeId ?? 'edits';
     events.onMode(async (id) => {
