@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, expect, test } from 'vitest';
+import { realPath } from '../src/engine/paths.ts';
 import { changesOneOf, changesSomething, destroys, destroysFiles, needsGitTool } from '../src/engine/risks.ts';
 
 let folder: string;
@@ -240,4 +241,9 @@ test('a file deep in a folder that git ignores counts too', async () => {
   mkdirSync(join(folder, 'private/deep/er'), { recursive: true });
   writeFileSync(join(folder, 'private/deep/er/x.js'), 'x');
   expect(await destroysFiles(folder, [join(folder, 'private/deep/er/x.js')])).toContain('git ignores');
+});
+
+test('below a file there is nothing to lose, as with `.git` in a linked worktree', async () => {
+  expect(await destroys('echo x > a.txt/hooks/x', folder, folder)).toBeNull();
+  expect(realPath(join(folder, 'a.txt/hooks/x'))).toBe(join(folder, 'a.txt/hooks/x'));
 });

@@ -12,7 +12,17 @@ export function realPath(path: string, links = 0): string {
   const parent = dirname(path);
   if (parent === path) return path;
   const here = join(realPath(parent, links), basename(path));
-  if (!lstatSync(here, { throwIfNoEntry: false })?.isSymbolicLink()) return here;
+  if (!isLink(here)) return here;
   if (links > 40) return sep; // A circle leads nowhere, so not into the project either.
   return realPath(resolve(dirname(here), readlinkSync(here)), links + 1);
+}
+
+function isLink(path: string): boolean {
+  try {
+    return lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() ?? false;
+  } catch (error) {
+    // Below a file there is nothing. In a linked worktree `.git` is one.
+    if ((error as NodeJS.ErrnoException).code === 'ENOTDIR') return false;
+    throw error;
+  }
 }
