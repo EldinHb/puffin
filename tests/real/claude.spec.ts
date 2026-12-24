@@ -155,8 +155,7 @@ test('when nobody is signed in, it names the command to run', () => {
   const folder = mkdtempSync(join(tmpdir(), 'puffin-signed-out-'));
   const program = `
     import { ClaudeAgent } from ${JSON.stringify(join(import.meta.dirname, '../../src/engine/agents/claude.ts'))};
-    console.log(JSON.stringify((await new ClaudeAgent(${JSON.stringify(folder)}).describe(() => {})).problem));
-    process.exit();`;
+    console.log(JSON.stringify((await new ClaudeAgent(${JSON.stringify(folder)}).describe(() => {})).problem));`; // It ends when `claude` has, which still writes in the folder at its end.
   const output = execFileSync('node', ['--experimental-transform-types', '--no-warnings', '--input-type=module', '-e', program], {
     env: { ...process.env, CLAUDE_CONFIG_DIR: folder },
     encoding: 'utf8',
