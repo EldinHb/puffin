@@ -44,6 +44,7 @@ const REASONS: [RegExp, string][] = [
   [/does not have a commit checked out/i, 'A folder in this project is a git repository of its own, without commits.'],
   [/No space left/i, 'The disk is full.'],
   [/Permission denied|unable to (read|open|index)/i, 'Git could not read one of the files.'],
+  [/is already (used by|checked out)/i, 'This branch is open in another worktree.'],
   [/dubious ownership/i, 'The repository belongs to another user.'],
 ];
 
@@ -78,7 +79,7 @@ interface GitOptions {
  * folder the user trusts.
  */
 export async function git(folder: string, args: string[], options: GitOptions = {}): Promise<string> {
-  const reads = ['rev-parse', 'config', 'init'].includes(args[0]!);
+  const reads = ['rev-parse', 'config', 'init', 'check-ref-format'].includes(args[0]!);
   const settings = [...QUIET, ...(reads ? [] : await hooksInSettings(folder)), ...(options.settings ?? [])];
   return run(folder, args, settings, options);
 }
