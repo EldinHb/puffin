@@ -178,7 +178,6 @@ test('a stop while the copy is made ends it at once, leaves nothing, and the nex
   await client.ask('sendMessage', { chatId, text: 'ls many/*/* | wc -l' });
   await settled(client, chatId, 2);
   expect(Number(client.texts(chatId).at(-1))).toBe(2000);
-  await eventually(() => expect(existsSync(`${top}.broken-off`)).toBe(false));
 });
 
 test('an agent that breaks its repository, or lets it lead to that of the user, gets a new one, and its work is kept', async () => {

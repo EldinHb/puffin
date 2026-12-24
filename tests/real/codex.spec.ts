@@ -47,7 +47,17 @@ test('real codex: a plan waits, and is then carried out', async ({ codex: real }
   real.modeId = 'plan';
   await real.start('The function in sum.js should add. Make a very short plan for that one change. Ask me nothing.');
   const plan = () => real.chat.items.find((item): item is PlanItem => item.kind === 'plan');
-  await expect.poll(() => plan() !== undefined, { timeout: 60_000 }).toBe(true);
+  // To look around it can want to run something that could change a file. That asks, and then the plan waits for the user.
+  const asked = () => real.chat.items.find((item) => item.kind === 'approval' && item.state === 'open');
+  for (let questions = 0; !plan(); questions++) {
+    await expect.poll(() => plan() !== undefined || asked() !== undefined, { timeout: 60_000 }).toBe(true);
+    const item = asked();
+    if (!item) break;
+    console.log(`planning asked: ${item.kind === 'approval' ? item.detail : ''}`);
+    expect(questions).toBeLessThan(6);
+    await real.ask('answerApproval', { chatId: item.chatId, turnId: item.turnId, itemId: item.id, allowed: false });
+    await expect.poll(() => asked()?.id).not.toBe(item.id);
+  }
   expect(real.read('sum.js')).toContain('a - b');
   const { chatId, turnId, id: itemId } = plan()!;
   await real.ask('answerPlan', { chatId, turnId, itemId, modeId: 'edits', text: null });

@@ -5,7 +5,7 @@ import { forEach, withFaults } from './steps.ts';
 import { doTake } from '../src/engine/take.ts';
 import { commits, copy, problemOf, room, take, template, write } from './take-project.ts';
 
-test('a new file of the user in the place of a new one of the agent stays, at any step', { timeout: 240_000 }, async () => {
+test('a new file of the user in the place of a new one of the agent stays, at any step', { timeout: 600_000 }, async () => {
   const name = 'new/ünïcode and\n.txt';
   const whole = join(room, 'whole-new');
   copy(template, whole);

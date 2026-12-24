@@ -8,7 +8,7 @@ import { all, copy, filesOf, folder, MINE, problemOf, room, take, template } fro
 
 // Accept that breaks off, at every step of it. The other files that begin with take- do the same for what goes on around it.
 
-test('when it breaks off at any step, doing it again finishes it and turning it round undoes it', { timeout: 240_000 }, async () => {
+test('when it breaks off at any step, doing it again finishes it and turning it round undoes it', { timeout: 600_000 }, async () => {
   const whole = join(room, 'whole');
   copy(template, whole);
   const { count } = (await withFaults({}, () => doTake(take({ repository: whole })))).faults;

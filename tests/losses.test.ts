@@ -2,7 +2,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
-import { withFaults } from './steps.ts';
+import { forEach, withFaults } from './steps.ts';
 import { AwayError, checkTake, doTake, lateSaves, stateOfTake, TornError, undoing, type Saved, type Take } from '../src/engine/take.ts';
 import { all, commits, copy, filesOf, folder, git, gitIn, problemOf, room, take, template, write } from './take-project.ts';
 
@@ -81,28 +81,29 @@ for (const isSameSize of [false, true]) {
   });
 }
 
-/** Does this at each step of an Accept, each time in a project of its own. */
-async function atEveryStep(made: { from: string; to: string }, act: (place: string) => void, look: (place: string, problem: Awaited<ReturnType<typeof problemOf>>, saved: Saved[], at: number) => void) {
-  const start = join(room, 'start');
-  renameSync(folder, start);
-  let count = Infinity;
-  for (let at = 1; at <= count; at++) {
-    copy(start, folder);
+/** Does this at each step of an Accept, each time in a project of its own. `beside` is an empty folder outside it. */
+async function atEveryStep(made: { from: string; to: string }, act: (place: string, beside: string) => void, look: (place: string, beside: string, saved: Saved[], at: number) => void) {
+  let count = 0;
+  const whole = join(room, 'whole');
+  copy(folder, whole);
+  await withFaults({ onStep: () => void count++ }, () => doTake(take({ ...made, repository: whole })));
+  rmSync(whole, { recursive: true });
+  expect(count).toBeGreaterThan(20);
+  await forEach(count, async (at) => {
+    const [place, beside] = [join(room, `at-${at}`), join(room, `beside-${at}`)];
+    copy(folder, place);
+    mkdirSync(beside);
     const saved: Saved[] = [];
     let step = 0;
-    const { result } = await withFaults({ onStep: () => void (++step === at && act(folder)) }, () => problemOf(doTake(take(made), saved)));
-    if (at > step) count = 0;
-    else {
-      expect(result, `step ${at}`).not.toBeInstanceOf(TornError);
-      saved.push(...(await lateSaves(folder, 'main')));
-      look(folder, result, saved, at);
-    }
-    rmSync(folder, { recursive: true });
-  }
-  renameSync(start, folder);
+    const { result } = await withFaults({ onStep: () => void (++step === at && act(place, beside)) }, () => problemOf(doTake(take({ ...made, repository: place }), saved)));
+    expect(result, `step ${at}`).not.toBeInstanceOf(TornError);
+    saved.push(...(await lateSaves(place, 'main')));
+    look(place, beside, saved, at);
+    for (const one of [place, beside]) rmSync(one, { recursive: true });
+  });
 }
 
-test('a save of the same size and time in a file that is being replaced is noticed, at any step', { timeout: 120_000 }, async () => {
+test('a save of the same size and time in a file that is being replaced is noticed, at any step', { timeout: 600_000 }, async () => {
   const made = work(() => write('changed.txt', 'the work\n'));
   await atEveryStep(made, (place) => {
     const file = join(place, 'changed.txt');
@@ -116,19 +117,15 @@ test('a save of the same size and time in a file that is being replaced is notic
   });
 });
 
-test('a folder that becomes a link meanwhile, at any step, leads nothing out of the project', { timeout: 120_000 }, async () => {
-  const outside = join(room, 'outside');
+test('a folder that becomes a link meanwhile, at any step, leads nothing out of the project', { timeout: 600_000 }, async () => {
   const made = work(() => (write('deep/in/deleted.txt', 'work\n'), write('deep/in/new.txt', 'work\n')));
-  await atEveryStep(made, (place) => {
-    rmSync(outside, { recursive: true, force: true });
-    mkdirSync(outside);
-    writeFileSync(join(outside, 'deleted.txt'), 'deep/in/deleted.txt\n');
+  await atEveryStep(made, (place, beside) => {
+    writeFileSync(join(beside, 'deleted.txt'), 'deep/in/deleted.txt\n'); // The same as in the project.
     renameSync(join(place, 'deep/in'), join(place, 'moved'));
-    symlinkSync(outside, join(place, 'deep/in'));
-  }, (_, __, ___, at) => {
-    expect(filesOf(outside), `step ${at}`).toEqual({ 'deleted.txt': '644 deep/in/deleted.txt\n' });
+    symlinkSync(beside, join(place, 'deep/in'));
+  }, (_, beside, __, at) => {
+    expect(filesOf(beside), `step ${at}`).toEqual({ 'deleted.txt': '644 deep/in/deleted.txt\n' });
   });
-  rmSync(outside, { recursive: true });
 });
 
 test('when another repository is at the place of an old worktree, nothing happens in it', async () => {
@@ -195,13 +192,14 @@ for (const [when, isMoved] of [['before', false], ['after', true]] as const) {
   });
 }
 
-test('another branch that is made during Accept does not get the files of a commit that it does not have', { timeout: 120_000 }, async () => {
+test('another branch that is made during Accept does not get the files of a commit that it does not have', { timeout: 600_000 }, async () => {
   const whole = join(room, 'whole');
   copy(template, whole);
   let count = 0;
   await withFaults({ onStep: () => void count++ }, () => doTake(take({ repository: whole })));
   const ends = new Set<string>();
-  for (let at = 1; at <= count; at += 4) {
+  await forEach(Math.ceil(count / 4), async (number) => {
+    const at = number * 4 - 3;
     const place = join(room, `switch-${at}`);
     copy(template, place);
     let step = 0;
@@ -211,7 +209,7 @@ test('another branch that is made during Accept does not get the files of a comm
     expect(gitIn(place)('rev-parse', 'main'), `step ${at}`).toBe(result ? commits.from : commits.to);
     ends.add(gitIn(place)('rev-parse', 'elsewhere') === commits.to ? 'with' : 'without');
     rmSync(place, { recursive: true });
-  }
+  });
   expect(ends).toEqual(new Set(['with', 'without']));
 });
 

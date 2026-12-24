@@ -229,7 +229,10 @@ interface Step {
   new: string | null;
 }
 
-interface List extends Pick<Take, 'from' | 'to' | 'branch'> {
+interface List {
+  from: string;
+  to: string;
+  branch: string;
   steps: Step[];
 }
 
