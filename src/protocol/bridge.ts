@@ -12,4 +12,6 @@ export interface Bridge {
   request<M extends Method>(method: M, params: Params<M>): Promise<Reply<M>>;
   /** Shows the system's folder dialog. Null when the user cancels. */
   chooseFolder(): Promise<string | null>;
+  /** Opens an http, https or mailto address in the user's browser or mail program. Call it only after a click. */
+  openLink(address: string): Promise<void>;
 }

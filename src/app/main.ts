@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, session, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, session, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { PRODUCT, type ClientMessage } from '../protocol/index.ts';
@@ -28,7 +28,11 @@ function openWindow() {
     height: 900,
     minWidth: 720,
     minHeight: 480,
-    show: !isHidden,
+    show: false,
+    // The page draws the bar itself; the system only adds its three buttons.
+    titleBarStyle: 'hidden',
+    trafficLightPosition: { x: 12, y: 11 },
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#171d1e' : '#e4eff1',
     webPreferences: {
       preload: join(import.meta.dirname, '../preload/preload.cjs'),
       sandbox: true,
@@ -37,6 +41,7 @@ function openWindow() {
       backgroundThrottling: !isHidden,
     },
   });
+  if (!isHidden) window.once('ready-to-show', () => window?.show());
   // The page never leaves itself and opens nothing. Only the development server may load it again.
   window.webContents.on('will-navigate', (event) => {
     if (!isDevelopment || event.url !== page || !event.isMainFrame) event.preventDefault();
@@ -80,6 +85,19 @@ ipcMain.handle('choose-folder', async (event) => {
   return filePaths[0] ?? null;
 });
 
+ipcMain.handle('open-link', async (event, address: unknown) => {
+  if (!isOurPage(event) || typeof address !== 'string' || !URL.canParse(address)) return;
+  const { protocol, href } = new URL(address);
+  if (['http:', 'https:', 'mailto:'].includes(protocol)) await shell.openExternal(href);
+});
+
+// Without the standard menu, whose Reload and Close Window keys would throw work away by accident.
+function setMenu() {
+  const roles = ['appMenu', 'editMenu', 'windowMenu'] as const;
+  const forDevelopment = isDevelopment ? [{ role: 'viewMenu' as const }] : [];
+  Menu.setApplicationMenu(Menu.buildFromTemplate([...roles.map((role) => ({ role })), ...forDevelopment]));
+}
+
 if (app.requestSingleInstanceLock()) {
   app.on('second-instance', () => {
     if (window?.isMinimized()) window.restore();
@@ -87,8 +105,11 @@ if (app.requestSingleInstanceLock()) {
   });
   app.on('window-all-closed', () => app.quit());
   void app.whenReady().then(() => {
-    session.defaultSession.setPermissionRequestHandler((_, __, allow) => allow(false));
-    session.defaultSession.setPermissionCheckHandler(() => false);
+    // Copying text is the only thing the page may do. It cannot read the clipboard.
+    const mayUse = (permission: string) => permission === 'clipboard-sanitized-write';
+    session.defaultSession.setPermissionRequestHandler((_, permission, allow) => allow(mayUse(permission)));
+    session.defaultSession.setPermissionCheckHandler((_, permission) => mayUse(permission));
+    setMenu();
     openWindow();
   });
 } else {

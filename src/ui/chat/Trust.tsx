@@ -1,0 +1,77 @@
+import { useState } from 'react';
+import { PRODUCT, toProblem, type Brought, type Problem, type Project } from '../../protocol/index.ts';
+import { request } from '../client.ts';
+import { FixedIcon } from '../components/Icon.tsx';
+import { Entering } from './Entering.tsx';
+import { Exact, ReadAll } from './Exact.tsx';
+
+const KINDS: Record<Brought['kind'], string> = {
+  'claude-settings': 'Settings for Claude Code, which can start commands',
+  'git-hook': 'Runs when git does something',
+  'git-filter': 'Runs when git reads or writes a file',
+  'git-fsmonitor': 'Tells git which files changed',
+  'git-program': 'A program that git starts',
+};
+
+/** Asked once per folder, before anything runs in it. What you typed stays in the box meanwhile. */
+export function Trust({ project, onChooseOther, onDone }: { project: Project; onChooseOther: (() => void) | undefined; onDone: () => void }) {
+  const [problem, setProblem] = useState<Problem | null>(null);
+  const { id, folder, brings } = project;
+
+  const trust = async () => {
+    try {
+      await request('trustProject', { projectId: id, brings });
+      onDone();
+    } catch (error) {
+      setProblem(toProblem(error));
+    }
+  };
+
+  return (
+    <Entering as="section" kind="grow" className="approval trust" id={`trust-${id}`} label="Do you trust this folder?">
+      <p className="by">
+        <FixedIcon name="shield" /> {PRODUCT} asks this once, and again when the Claude settings of the folder change
+      </p>
+      <h3>Do you trust this folder?</h3>
+      <p>
+        <code>
+          <Exact text={folder} />
+        </code>
+      </p>
+      {brings.length > 0 ? (
+        <>
+          <p className="why">The agent will read, change and run things here. The folder also brings these along, and they can run by themselves:</p>
+          <ReadAll label="What the folder brings">
+            <ul>
+              {brings.map(({ kind, name, version }) => (
+                <li key={`${kind} ${name} ${version}`}>
+                  <code>
+                    <Exact text={name} />
+                  </code>
+                  <span>{KINDS[kind]}</span>
+                </li>
+              ))}
+            </ul>
+          </ReadAll>
+        </>
+      ) : (
+        <p className="why">The agent will read, change and run things here.</p>
+      )}
+      {problem && (
+        <p className="more" role="alert">
+          {problem.message} {problem.fix}
+        </p>
+      )}
+      <div className="answers">
+        {onChooseOther && (
+          <button type="button" onClick={onChooseOther}>
+            Choose another folder
+          </button>
+        )}
+        <button type="button" className="yes" onClick={() => void trust()}>
+          Trust this folder
+        </button>
+      </div>
+    </Entering>
+  );
+}

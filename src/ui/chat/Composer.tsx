@@ -1,0 +1,270 @@
+import { useLayoutEffect, useRef, type FormEvent, type KeyboardEvent } from 'react';
+import type { Agent, ChatState } from '../../protocol/index.ts';
+import { request, useEngine } from '../client.ts';
+import { Icon } from '../components/Icon.tsx';
+import type { IconName } from '../icons/icons.ts';
+import { focusInside } from '../lib/focus.ts';
+import { cx, dollars, shortNumber } from '../lib/text.ts';
+import { useStore } from '../lib/store.ts';
+import { openMenu, type MenuItem } from '../shell/state.ts';
+import { attempt, openFolder, problems, sendDraft, setProblem, startChat, stopTurn, takeBack } from './actions.ts';
+import { choices, choose, drafts, lastChoice, resolve, setDraft, type Start } from './drafts.ts';
+import { Notice } from './Notice.tsx';
+import { Trust } from './Trust.tsx';
+import { isWorking, totalUse } from './turns.ts';
+import { describeUse } from './Work.tsx';
+
+/** The message box of a chat, with everything that belongs to it. A chat without `chat` has not started. */
+export function Composer({ tabId, chat, onSend }: { tabId: string; chat: ChatState | undefined; onSend: () => void }) {
+  const key = chat?.chat.id ?? tabId;
+  const text = useStore(drafts, (all) => all[key] ?? '');
+  const box = useRef<HTMLTextAreaElement>(null);
+  const isBusy = chat !== undefined && isWorking(chat);
+
+  const submit = (event?: FormEvent) => {
+    event?.preventDefault();
+    if (!chat) void startChat(tabId);
+    else {
+      void sendDraft(key);
+      onSend();
+    }
+    box.current?.focus();
+  };
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
+    event.preventDefault();
+    submit();
+  };
+
+  // The box is emptied by sending, not by typing, so its scroll place is of an older text.
+  useLayoutEffect(() => {
+    if (!text && box.current) box.current.scrollTop = 0;
+  }, [text]);
+
+  return (
+    <form className="composer" onSubmit={submit}>
+      <textarea
+        ref={box}
+        rows={1}
+        data-first
+        aria-label="Message"
+        placeholder={!chat ? 'Say what you want to make or fix' : isBusy ? 'Add something while it works' : 'Reply'}
+        value={text}
+        onChange={(event) => setDraft(key, event.target.value)}
+        onKeyDown={onKeyDown}
+      />
+      <div className="row">
+        {chat ? <ChatChips chat={chat} /> : <StartChips tabId={tabId} />}
+        <span className="grow" />
+        {isBusy && (
+          <button type="button" className="send" aria-label="Stop" data-tip="Stop the agent" onClick={() => void stopTurn(key)}>
+            <Icon name="stop" filled />
+          </button>
+        )}
+        {(!isBusy || text.trim()) && (
+          <button className="send" aria-label="Send">
+            <Icon name="arrow_upward" />
+          </button>
+        )}
+      </div>
+    </form>
+  );
+}
+
+/** Below the box of a new chat, above that of a running one: what went wrong, and what waits. */
+export function ComposerNews({ tabId, chat }: { tabId: string; chat: ChatState | undefined }) {
+  const problem = useStore(problems, (all) => all[chat?.chat.id ?? tabId]);
+  const agent = useEngine((state) => state.agents.find((one) => one.id === chat?.chat.agentId));
+  const start = useStart(tabId);
+  const chatProject = useEngine((state) => state.projects.find((one) => one.id === chat?.chat.projectId));
+  const project = chat ? chatProject : start.project;
+  const shown = problem ?? (chat ? agent?.problem : start.agent?.problem);
+  const onTrusted = () => {
+    setProblem(chat?.chat.id ?? tabId, undefined);
+    focusInside(tabId);
+  };
+  return (
+    <>
+      {project?.trustedAt === null && (
+        <Trust key={project.id} project={project} onChooseOther={chat ? undefined : () => void chooseFolder(tabId)} onDone={onTrusted} />
+      )}
+      {shown && <Notice problem={shown} />}
+      {chat && chat.chat.waiting.length > 0 && <Waiting chat={chat} />}
+    </>
+  );
+}
+
+function Waiting({ chat: state }: { chat: ChatState }) {
+  const { chat } = state;
+  const isBusy = isWorking(state);
+  return (
+    <ul className="waiting" aria-label="Messages that wait">
+      {chat.waiting.map((message) => (
+        <li key={message.id}>
+          <span data-tip={message.text}>{message.text}</span>
+          <small className="dim">{isBusy ? 'Waits for the agent' : 'Not sent'}</small>
+          <button type="button" className="icon" aria-label="Take back" data-tip="Take back" onClick={() => void takeBack(chat.id, message.id)}>
+            <Icon name="undo" />
+          </button>
+        </li>
+      ))}
+      {!isBusy && (
+        <li>
+          <span />
+          <button type="button" className="text" onClick={() => void attempt(chat.id, () => request('sendWaiting', { chatId: chat.id }))}>
+            Send now
+          </button>
+        </li>
+      )}
+    </ul>
+  );
+}
+
+// ---- What a new chat starts with ----
+
+export function useStart(tabId: string): Start {
+  const projects = useEngine((state) => state.projects);
+  const agents = useEngine((state) => state.agents);
+  const own = useStore(choices, (all) => all[tabId]);
+  const last = useStore(lastChoice);
+  return resolve({ projects, agents }, own ?? last);
+}
+
+const chooseFolder = (tabId: string) =>
+  attempt(tabId, async () => {
+    const projectId = await openFolder();
+    if (projectId) choose(tabId, { projectId });
+  });
+
+function StartChips({ tabId }: { tabId: string }) {
+  const projects = useEngine((state) => state.projects);
+  const agents = useEngine((state) => state.agents);
+  const { project, agent, model, effortId } = useStart(tabId);
+
+  const pickProject = (anchor: HTMLElement) => {
+    if (!projects.length) return void chooseFolder(tabId);
+    openMenu(anchor, 'Project', [
+      ...projects.map(({ id, name, folder }) => ({ text: name, sub: folder, checked: id === project?.id, run: () => choose(tabId, { projectId: id }) })),
+      { text: 'Open another folder', icon: 'folder_open', run: () => void chooseFolder(tabId) },
+    ]);
+  };
+
+  return (
+    <>
+      <Chip icon="folder" label={project ? `Project: ${project.name}` : undefined} onOpen={pickProject}>
+        {project?.name ?? 'Choose a folder'}
+      </Chip>
+      {!agents.length && <span className="dim">Looking for agents…</span>}
+      {agent && (
+        <Chip
+          label={`Agent: ${agent.name}`}
+          onOpen={(anchor) =>
+            openMenu(
+              anchor,
+              'Agent',
+              agents.map(({ id, name, problem }) => ({
+                text: name,
+                sub: problem?.message ?? null,
+                checked: id === agent.id,
+                run: () => choose(tabId, { agentId: id, modelId: null, effortId: null }),
+              })),
+            )
+          }
+        >
+          {agent.name}
+        </Chip>
+      )}
+      {agent && model && (
+        <Chip
+          label={`Model: ${model.name}`}
+          onOpen={(anchor) => openMenu(anchor, 'Model', modelItems(agent, model.id, (modelId) => choose(tabId, { modelId })))}
+        >
+          {shortName(model.name)}
+        </Chip>
+      )}
+      {agent && model && model.efforts.length > 0 && (
+        <Chip
+          label={`Effort: ${effortName(agent, model.id, effortId)}`}
+          onOpen={(anchor) => openMenu(anchor, 'Effort', effortItems(agent, model.id, effortId, (id) => choose(tabId, { effortId: id })))}
+        >
+          {effortName(agent, model.id, effortId)}
+        </Chip>
+      )}
+    </>
+  );
+}
+
+const modelItems = (agent: Agent, modelId: string, pick: (modelId: string) => void): MenuItem[] =>
+  agent.models.map(({ id, name }) => ({ text: name, checked: id === modelId, run: () => pick(id) }));
+
+function effortItems(agent: Agent, modelId: string, effortId: string | null, pick: (effortId: string | null) => void): MenuItem[] {
+  const model = agent.models.find((one) => one.id === modelId);
+  if (!model?.efforts.length) return [];
+  const item = (id: string | null, text: string): MenuItem => ({ text, checked: id === effortId, run: () => pick(id) });
+  // Without a default of its own, the model can also be left to choose.
+  return [...(model.defaultEffortId ? [] : [item(null, DEFAULT_EFFORT)]), ...model.efforts.map(({ id, name }) => item(id, name))];
+}
+
+/** "Default (recommended)" leaves no room for the folder. The menu has the whole name. */
+const shortName = (name: string) => name.replace(/ \(.*\)$/, '');
+
+const DEFAULT_EFFORT = 'Default effort';
+const effortName = (agent: Agent, modelId: string, effortId: string | null) =>
+  agent.models.find((model) => model.id === modelId)?.efforts.find((effort) => effort.id === effortId)?.name ?? DEFAULT_EFFORT;
+
+// ---- A running chat: its model, and what it used, both quiet ----
+
+function ChatChips({ chat: { chat, turns } }: { chat: ChatState }) {
+  const agent = useEngine((state) => state.agents.find((one) => one.id === chat.agentId));
+  const model = agent?.models.find((one) => one.id === chat.modelId);
+  const use = totalUse(turns);
+
+  const update = (change: { modelId?: string; effortId?: string | null }) =>
+    void attempt(chat.id, () => request('updateChat', { chatId: chat.id, ...change }));
+  const pickModel = (anchor: HTMLElement) => {
+    if (!agent) return;
+    const efforts = effortItems(agent, chat.modelId, chat.effortId, (effortId) => update({ effortId }));
+    openMenu(anchor, 'Model and effort', [
+      { head: 'Model, from the next message on' },
+      ...modelItems(agent, chat.modelId, (modelId) => update({ modelId })),
+      ...(efforts.length ? [{ head: 'Effort' }, ...efforts] : []),
+    ]);
+  };
+
+  return (
+    <>
+      {agent && model && (
+        <Chip className="quiet model" label={`Model: ${model.name}`} onOpen={pickModel}>
+          {[shortName(model.name), chat.effortId && effortName(agent, model.id, chat.effortId)].filter(Boolean).join(', ')}
+        </Chip>
+      )}
+      {use && (
+        <span className="dim use" data-tip={describeUse(use)}>
+          {use.dollars === null ? `${shortNumber(use.inputTokens + use.outputTokens)} tokens` : dollars(use.dollars)}
+        </span>
+      )}
+    </>
+  );
+}
+
+function Chip({
+  icon,
+  label,
+  className,
+  onOpen,
+  children,
+}: {
+  icon?: IconName;
+  label?: string | undefined;
+  className?: string;
+  onOpen: (anchor: HTMLElement) => void;
+  children: string;
+}) {
+  return (
+    <button type="button" className={cx('chip', className)} aria-haspopup="menu" aria-label={label} onClick={(event) => onOpen(event.currentTarget)}>
+      {icon && <Icon name={icon} />}
+      <span>{children}</span>
+      {!icon && <Icon name="keyboard_arrow_down" />}
+    </button>
+  );
+}

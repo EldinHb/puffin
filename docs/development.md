@@ -4,6 +4,7 @@ Needs Node 22.13 or later on macOS. `npm install`, then:
 
 | Command | Does |
 | --- | --- |
+| `npm start` | Builds and starts the app as a user has it: the real `claude`, and your own data folder |
 | `npm run dev` | Starts the app with the fake agent. Changes in `src/ui` show at once |
 | `npm run check` | Types and lint |
 | `npm test` | Logic, the store, and a real engine behind a real socket |
@@ -35,7 +36,7 @@ The engine is a process of its own. After the app quits it finishes its turns, a
 
 ## Using the engine from the UI
 
-`src/ui/client.ts` is all you need. `App.tsx` is a bare example of every part; replace it.
+`src/ui/client.ts` is all you need.
 
 ```tsx
 const chat = useEngine((state) => state.chats.get(chatId));   // draws again only when this chat changes
@@ -64,7 +65,7 @@ const { chatId } = await request('startChat', { projectId, agentId, modelId, eff
 - **A folder that is gone** makes the turn fail with `folder-missing`. After Continue the agent gets the same message.
 - **Checkpoint gaps:** `turn.checkpointGaps` lists what a checkpoint may not hold.
 - **A failed checkpoint** is an approval, “Go on without a checkpoint”. After a no the turn fails, and Continue tries again with the same message.
-- **Hidden characters** in approvals and steps arrive as `⟨U+202E⟩`. Show them as they are.
+- **Hidden characters** in approvals and steps arrive as `⟨U+202E⟩`. Show them as they are; the window marks them.
 - **The connection** restores itself. Requests made without one fail with code `offline`.
 
 ## Claude Code
@@ -136,18 +137,41 @@ A project can be a part of its repository or a linked worktree. Worktrees that t
 
 **Processes.** The engine writes down every process of a turn twice a second. When the turn ends they are ended, also ones left in the background; after a crash the next engine does that. A program that starts, detaches from the agent and loses its parent within half a second can be missed.
 
+## The window
+
+| Folder in `src/ui` | Holds |
+| --- | --- |
+| `panes` | `tree.ts` is the layout, as plain functions. `workspace.ts` says what is open. `WorkArea.tsx` draws it |
+| `tabs` | The types of tabs. A new type is one entry in `kinds.tsx` |
+| `commands` | `commands.ts` is the one list that the palette, pane keys, menus and buttons read |
+| `chat`, `settings`, `shell` | What is in a tab, and what is around the panes |
+| `theme` | `tokens.ts` lists every token and theme; `colour.ts` makes all colours from one |
+| `lib` | Small stores, saved state, focus and motion |
+
+Rules that keep it calm:
+
+- **A tab never moves in the page.** Panes and what is in them are separate elements in one flat layer, and get another place instead. Moving an element would lose its scroll place and start its animations again.
+- **Entrances come from `lib/motion.ts`**, once per thing, and never from a CSS animation. Those start again whenever something is shown or moved. `tests/app/still.spec.ts` records all of it.
+- **Approvals use no token of the theme** (`styles/approval.css`), and mark characters that would be invisible.
+- **Agent text** goes through `chat/markdown`. HTML in it stays text and pictures are not loaded. Links open with `window.puffin.openLink`, which only takes web and mail addresses.
+
+`npm run test:app` runs `speed.spec.ts` last and alone, because it measures time.
+
 ## The fake agent
 
 A word in the message chooses what it does:
 
 | Word | Shows |
 | --- | --- |
-| `approval` | Text, an approval, then a step or a refusal |
+| `approval` | Text, an approval, then a step or a refusal. With `long` too: a command that has to be scrolled, with a hidden character |
+| `push` | Asks the engine to push the current branch, so after your yes it **really pushes**. With `force` too: a push that may overwrite commits |
 | `network` | A question about a network address |
-| `helper` | A helper agent with two steps of its own |
+| `helper` | A helper agent with two steps of its own. With `approval` too: the helper asks for one |
 | `question` | A question with two options |
 | `error` | A failed step, then a failed turn |
 | `long` | About eight seconds of Markdown: headings, code, a table, many paragraphs |
 | anything else | Text, four steps, an answer and a result with changed files |
 
 It takes a message you send during a turn after its next step. During `long` there are no steps, so the message waits for the end. It has one model with efforts and a price, and one without either. New behaviour goes in `src/engine/agents/fake.ts`.
+
+One more thing to try: a file named `signed-out` in the data folder makes it report that nobody is signed in, until you delete it.

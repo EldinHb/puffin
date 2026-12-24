@@ -10,7 +10,7 @@ const RULES: Record<string, { folders: string[]; packages: string[] }> = {
   system: { folders: [], packages: ['node'] },
   engine: { folders: ['protocol', 'system'], packages: ['node', 'zod'] },
   app: { folders: ['protocol', 'system'], packages: ['node', 'electron'] },
-  ui: { folders: ['protocol'], packages: ['react', 'react-dom'] },
+  ui: { folders: ['protocol'], packages: ['react', 'react-dom', 'react-markdown', '@material/material-color-utilities'] },
 };
 
 // The SDK of an agent stays inside its adapter, so that it can be replaced.

@@ -1,6 +1,10 @@
+import { existsSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { ProblemError, type Agent } from '../../protocol/index.ts';
 import { ADDRESS_REASON, type AgentAdapter, type Step, type TurnEvents, type TurnInput } from './agent.ts';
+
+/** While a file with this name is in the data folder, where the engine runs, nobody is signed in. */
+const SIGNED_OUT = 'signed-out';
 
 /**
  * An agent that follows a script, for development and tests. It costs nothing and touches no files.
@@ -20,7 +24,9 @@ export class FakeAgent implements AgentAdapter {
         { id: 'fake-small', name: 'Fake Small', efforts: [], defaultEffortId: null },
       ],
       defaultModelId: 'fake-large',
-      problem: null,
+      problem: existsSync(SIGNED_OUT)
+        ? { code: 'agent-not-signed-in', message: 'Nobody is signed in to the fake agent.', fix: 'Sign in in a terminal. Puffin notices it by itself.' }
+        : null,
     });
   }
 
@@ -53,27 +59,32 @@ export class FakeAgent implements AgentAdapter {
     if (prompt === null) return say('I picked up where I was. Everything is finished now.');
     const asks = (word: string) => prompt.toLowerCase().includes(word);
 
-    if (asks('approval')) {
-      await say('I need one more package for this.');
-      const command = 'npm install date-fns';
-      const allowed = await events.approve({ title: 'Run a command', detail: command, reason: 'It downloads from the internet.' });
-      if (!allowed) return say('Then I leave it out. Nothing was installed.');
-      await step({ action: 'command', title: 'Run a command', detail: command }, 'added 1 package in 2s');
-      return say('Installed. You can use it now.');
-    }
-
-    if (asks('network')) {
-      const ask = { title: 'Connect to a network address', detail: 'registry.npmjs.org', address: 'registry.npmjs.org', reason: ADDRESS_REASON };
-      return say((await events.approve(ask)) ? 'I can reach it.' : 'Then I do it without.');
-    }
-
     if (asks('helper')) {
       const ask = { action: 'other' as const, title: 'Ask the helper agent Explore', detail: 'Find where the time zone is set.', note: 'Find the time zone', output: null };
       events.step('helper', { ...ask, state: 'working' });
       await step({ action: 'search', title: 'Search the code', detail: 'timeZone', helper: 'Explore' }, 'src/garden.ts');
       await step({ action: 'read', title: 'Read a file', detail: 'src/garden.ts', helper: 'Explore' }, null);
+      if (asks('approval')) await events.approve({ title: 'Run a command', detail: 'rm .env', reason: 'It deletes a file that no checkpoint has.', helper: 'Explore' });
       events.step('helper', { ...ask, output: 'It is set in src/garden.ts.', state: 'done' });
       return say('The helper found it in src/garden.ts.');
+    }
+
+    if (asks('approval')) {
+      await say('I need one more package for this.');
+      const command = asks('long') ? LONG_COMMAND : 'npm install date-fns';
+      const allowed = await events.approve({ title: 'Run a command', detail: command, reason: 'It downloads from the internet.', note: 'I need this to compare dates.' });
+      if (!allowed) return say('Then I leave it out. Nothing was installed.');
+      await step({ action: 'command', title: 'Run a command', detail: command }, 'added 1 package in 2s');
+      return say('Installed. You can use it now.');
+    }
+
+    if (asks('push')) {
+      return say(await events.push({ branch: null, remote: null, force: asks('force') }));
+    }
+
+    if (asks('network')) {
+      const ask = { title: 'Connect to a network address', detail: 'registry.npmjs.org', address: 'registry.npmjs.org', reason: ADDRESS_REASON };
+      return say((await events.approve(ask)) ? 'I can reach it.' : 'Then I do it without.');
     }
 
     if (asks('question')) {
@@ -122,4 +133,12 @@ export const LONG_REPLY = [
       `Paragraph ${index + 1}. The garden is in one place and the server in another, so midnight does not come at the same moment for both of them.\n`,
   ),
   'This is the end of the long reply.',
+].join('\n');
+
+/** Too long to see at once, and with a character that turns the text after it around. */
+const LONG_COMMAND = [
+  "cat > notes.txt <<'END'",
+  ...Array.from({ length: 40 }, (_, index) => `Line ${index + 1} of a long command.`),
+  'END',
+  'open report\u202Efdp.sh',
 ].join('\n');

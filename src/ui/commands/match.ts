@@ -1,0 +1,115 @@
+// Finding by a few letters. In order of worth: the start of the name, initials ("nc" is New chat),
+// the start of a word, inside a word, and then a small typo ("temrinal").
+
+/** Where to mark the letters that matched: from, and how many. */
+export type Marks = [from: number, length: number][];
+
+export interface Findable {
+  id: string;
+  title: string;
+  /** Shown beside the title, and searched with less weight. */
+  sub?: string;
+  /** Searched as well, but not shown. */
+  also?: string;
+}
+
+interface Hit {
+  score: number;
+  marks: Marks;
+}
+
+const wordsOf = (text: string) =>
+  [...text.matchAll(/\p{Lu}?[\p{Ll}\d]+|\p{Lu}+/gu)].map((match) => ({ word: match[0].toLowerCase(), at: match.index }));
+
+/** Edits between two words. Two swapped letters count as one. */
+function edits(a: string, b: string): number {
+  const cost = [Array.from({ length: b.length + 1 }, (_, column) => column)];
+  for (let i = 1; i <= a.length; i++) {
+    cost[i] = [i];
+    for (let j = 1; j <= b.length; j++) {
+      const replaced = cost[i - 1]![j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1);
+      let least = Math.min(cost[i - 1]![j]! + 1, cost[i]![j - 1]! + 1, replaced);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) least = Math.min(least, cost[i - 2]![j - 2]! + 1);
+      cost[i]![j] = least;
+    }
+  }
+  return cost[a.length]![b.length]!;
+}
+
+function matchPart(part: string, text: string): Hit | null {
+  const at = text.toLowerCase().indexOf(part);
+  if (at === 0) return { score: part.length === text.length ? 130 : 100, marks: [[0, part.length]] };
+  const words = wordsOf(text);
+  const start = words.find(({ word }) => word.startsWith(part));
+  if (start) return { score: 88, marks: [[start.at, part.length]] };
+  if (at > 0 && part.length > 1) return { score: 60, marks: [[at, part.length]] };
+
+  const allowed = part.length >= 8 ? 2 : part.length >= 4 ? 1 : 0;
+  let best: Hit | null = null;
+  if (!allowed) return best;
+  for (const { word, at } of words) {
+    for (const length of [part.length - 1, part.length, part.length + 1]) {
+      if (word.length < length) continue;
+      const wrong = edits(part, word.slice(0, length));
+      const score = 48 - wrong * 6 - (word[0] === part[0] ? 0 : 8);
+      if (wrong <= allowed && score > (best?.score ?? 0)) best = { score, marks: [[at, length]] };
+    }
+  }
+  return best;
+}
+
+export function match(query: string, { title, sub, also }: Findable): Hit | null {
+  const parts = query.toLowerCase().split(/\s+/).filter(Boolean);
+  let score = 0;
+  let marks: Marks = [];
+  for (const part of parts) {
+    const inTitle = matchPart(part, title);
+    if (inTitle) marks.push(...inTitle.marks);
+    const beside = [also, sub].map((text) => (text ? (matchPart(part, text)?.score ?? 0) : 0));
+    const worth = inTitle?.score ?? Math.max(...beside) * 0.55;
+    if (!worth) {
+      score = 0;
+      break;
+    }
+    score += worth / parts.length;
+  }
+  if (parts.length > 1 && title.toLowerCase().startsWith(parts.join(' '))) score = 125;
+
+  const letters = parts.join('');
+  if (letters.length > 1) {
+    const words = wordsOf(title);
+    const at = words.map(({ word }) => word[0]).join('').indexOf(letters);
+    const worth = at === 0 ? 92 : at > 0 ? 66 : 0;
+    if (worth > score) {
+      score = worth;
+      marks = words.slice(at, at + letters.length).map((word) => [word.at, 1]);
+    }
+  }
+  return score ? { score, marks } : null;
+}
+
+/** The best matches first. What was used lately, and short names, win a tie. */
+export function search<T extends Findable>(query: string, list: T[], recent: string[]): { found: T; marks: Marks }[] {
+  return list
+    .flatMap((found) => {
+      const hit = match(query, found);
+      if (!hit) return [];
+      const age = recent.indexOf(found.id);
+      const score = hit.score - Math.floor(found.title.length / 4) * 0.2 + (age === -1 ? 0 : 6 - age * 0.4);
+      return [{ found, marks: hit.marks, score }];
+    })
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 30);
+}
+
+/** Cuts a text in pieces with and without a mark. */
+export function pieces(text: string, marks: Marks): { text: string; isMarked: boolean }[] {
+  const out: { text: string; isMarked: boolean }[] = [];
+  [...text].forEach((letter, index) => {
+    const isMarked = marks.some(([from, length]) => index >= from && index < from + length);
+    const last = out.at(-1);
+    if (last?.isMarked === isMarked) last.text += letter;
+    else out.push({ text: letter, isMarked });
+  });
+  return out;
+}

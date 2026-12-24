@@ -1,0 +1,133 @@
+import { _electron, expect, test as base, type ElectronApplication, type Locator, type Page } from '@playwright/test';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+/** Drives the real app and the real engine with the fake agent, in a data folder of its own. */
+export class Puffin {
+  app!: ElectronApplication;
+  page!: Page;
+  /** What went wrong in the page. Has to stay empty. */
+  readonly errors: string[] = [];
+
+  constructor(readonly home: string) {}
+
+  async open() {
+    await this.launch();
+    await expect(this.page.locator('.composer:visible, .settings:visible').first()).toBeVisible({ timeout: 15_000 });
+    await this.size(1440, 900);
+  }
+
+  /** Only starts the app. Without an engine there is nothing to see but why. */
+  async launch() {
+    this.app = await _electron.launch({ args: ['.'], env: { ...process.env, PUFFIN_HOME: this.home, PUFFIN_HIDDEN: '1' } });
+    this.page = await this.app.firstWindow();
+    this.page.on('pageerror', (error) => this.errors.push(error.message));
+    this.page.on('console', (message) => message.type() === 'error' && this.errors.push(message.text()));
+  }
+
+  size(width: number, height: number) {
+    return this.app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0]!.setContentSize(w, h), [width, height] as const);
+  }
+
+  get enginePid() {
+    return Number(readFileSync(join(this.home, 'engine.pid'), 'utf8'));
+  }
+
+  /** The system's folder dialog cannot be driven, so its answer is given here. */
+  async answerFolderDialog(name: string) {
+    const folder = join(this.home, name);
+    mkdirSync(folder, { recursive: true });
+    await this.app.evaluate(({ dialog }, path) => {
+      dialog.showOpenDialog = () => Promise.resolve({ canceled: false, filePaths: [path] });
+    }, folder);
+  }
+
+  async chooseFolder(name = 'garden-planner', { isTrusted = true } = {}) {
+    await this.answerFolderDialog(name);
+    await this.page.getByRole('button', { name: 'Choose a folder' }).click();
+    await expect(this.page.getByRole('button', { name: `Project: ${name}` })).toBeVisible();
+    if (!isTrusted) return;
+    await this.view.getByRole('button', { name: 'Trust this folder' }).click();
+    await expect(this.view.locator('.trust')).toHaveCount(0);
+  }
+
+  /** The tab in the focused pane, which is the one you work in. */
+  get view(): Locator {
+    return this.page.locator('.content[data-focus]');
+  }
+
+  get box(): Locator {
+    return this.view.getByRole('textbox', { name: 'Message' });
+  }
+
+  async send(text: string) {
+    await this.box.fill(text);
+    await this.box.press('Enter');
+  }
+
+  /** Until the agent in view has nothing left to do. */
+  async finished() {
+    await expect(this.view.getByText(/^Worked for/).last()).toBeVisible({ timeout: 20_000 });
+    await expect(this.view.getByRole('button', { name: 'Stop' })).toHaveCount(0);
+  }
+
+  async say(text: string) {
+    await this.send(text);
+    await expect(this.view.locator('.bubble').last()).toHaveText(text);
+    await this.finished();
+  }
+
+  async newChat() {
+    await this.paneKey('c');
+    await expect(this.view.getByRole('heading', { name: 'What should we work on?' })).toBeVisible();
+  }
+
+  /** Control B and a key, and out of the pane keys again. */
+  async paneKey(...keys: string[]) {
+    await this.page.keyboard.press('Control+b');
+    for (const key of keys) await this.page.keyboard.press(key);
+    if (await this.page.locator('.keystrip').count()) await this.page.keyboard.press('Escape');
+  }
+
+  async palette(query: string) {
+    await this.page.keyboard.press('Meta+k');
+    await this.page.keyboard.type(query);
+    await this.page.keyboard.press('Enter');
+  }
+
+  tab(name: string): Locator {
+    return this.page.getByRole('tab', { name });
+  }
+
+  async close() {
+    await this.app.close().catch(() => {});
+    try {
+      process.kill(this.enginePid, 'SIGTERM');
+    } catch {
+      // It stopped by itself, or never started.
+    }
+  }
+}
+
+export const makeHome = () => mkdtempSync(join(tmpdir(), 'puffin-app-'));
+export const removeHome = (home: string) => rmSync(home, { recursive: true, force: true, maxRetries: 10 });
+
+/** `puffin` is a first launch; `garden` has a folder chosen too. */
+export const test = base.extend<{ puffin: Puffin; garden: Puffin }>({
+  // eslint-disable-next-line no-empty-pattern -- Playwright wants a pattern here
+  puffin: async ({}, use) => {
+    const puffin = new Puffin(makeHome());
+    await puffin.open();
+    await use(puffin);
+    await puffin.close();
+    removeHome(puffin.home);
+    expect(puffin.errors).toEqual([]);
+  },
+  garden: async ({ puffin }, use) => {
+    await puffin.chooseFolder();
+    await use(puffin);
+  },
+});
+
+export { expect };

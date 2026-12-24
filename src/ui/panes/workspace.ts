@@ -1,0 +1,154 @@
+import { isRecord } from '../lib/check.ts';
+import { savedStore } from '../lib/saved.ts';
+import { createStore } from '../lib/store.ts';
+import {
+  closeTab,
+  fits,
+  focusedPane,
+  focusPane,
+  moveTo,
+  neighbour,
+  paneOfTab,
+  panesOf,
+  placesOf,
+  readLayout,
+  showTab,
+  singlePane,
+  splitAt,
+  type Edge,
+  type Layout,
+  type Size,
+} from './tree.ts';
+
+// What is open, and where. Everything that opens, closes or moves a tab goes through here.
+
+export interface Tab {
+  /** Stays the same for as long as the tab is open, whatever happens to it. */
+  id: string;
+  /** A name from tabs/kinds.ts. */
+  kind: string;
+  /** What it shows, such as the id of a chat. Null for a chat that has not started yet. */
+  about: string | null;
+}
+
+export interface Workspace {
+  layout: Layout;
+  /** In the order they were opened. They are drawn in this order, so that none ever moves in the page. */
+  tabs: Tab[];
+}
+
+const newTab = (kind: string, about: string | null): Tab => ({ id: crypto.randomUUID(), kind, about });
+
+function fresh(): Workspace {
+  const tab = newTab('chat', null);
+  return { layout: singlePane(tab.id), tabs: [tab] };
+}
+
+export const workspace = savedStore<Workspace>('workspace', fresh(), (saved) => {
+  if (!isRecord(saved) || !Array.isArray(saved.tabs)) return null;
+  const tabs = saved.tabs
+    .filter(isRecord)
+    .filter((tab) => typeof tab.id === 'string' && typeof tab.kind === 'string')
+    .map((tab) => ({ id: tab.id, kind: tab.kind, about: typeof tab.about === 'string' ? tab.about : null }) as Tab);
+  const layout = readLayout(saved.layout, (tabId) => tabs.some((tab) => tab.id === tabId));
+  return layout && { layout, tabs: tabs.filter((tab) => paneOfTab(layout, tab.id)) };
+});
+
+/** The size of the working area, in pixels. */
+export const area = createStore<Size>({ w: 0, h: 0 });
+
+/**
+ * While panes glide to their new places: the tabs that went to another pane. What is in them is at its
+ * new place at once, because sliding there would take it across the panes in between. Null at rest.
+ */
+export const moving = createStore<ReadonlySet<string> | null>(null);
+let movingTimer: ReturnType<typeof setTimeout> | undefined;
+
+const shapeOf = ({ root, zoomId }: Layout) =>
+  JSON.stringify([root, zoomId], (key, value: unknown) => (key === 'tabs' || key === 'active' ? undefined : value));
+
+function update(next: Workspace, glide: boolean) {
+  const { layout } = workspace.get();
+  if (glide && shapeOf(next.layout) !== shapeOf(layout)) {
+    const changed = next.tabs.filter(({ id }) => paneOfTab(next.layout, id)?.id !== paneOfTab(layout, id)?.id);
+    moving.set(new Set(changed.map(({ id }) => id)));
+    clearTimeout(movingTimer);
+    movingTimer = setTimeout(() => moving.set(null), 700);
+  }
+  workspace.set(next);
+}
+
+/** Replaces the layout. Panes glide to their new places, unless the user is dragging a divider. */
+export function setLayout(layout: Layout, { glide = true } = {}) {
+  const now = workspace.get();
+  if (layout !== now.layout) update({ ...now, layout }, glide);
+}
+
+export const currentLayout = () => workspace.get().layout;
+export const activeTab = (): Tab => tabById(focusedPane(currentLayout()).active)!;
+export const tabById = (id: string) => workspace.get().tabs.find((tab) => tab.id === id);
+export const findTab = (kind: string, about: string | null) =>
+  workspace.get().tabs.find((tab) => tab.kind === kind && tab.about === about);
+
+/** Tabs that make way as soon as something else is opened in their pane, such as an untouched new chat. */
+let isBlank: (tab: Tab) => boolean = () => false;
+export const setBlankTest = (test: typeof isBlank) => (isBlank = test);
+
+/** Opens something in the focused pane, or shows the tab that already has it. Nothing is ever open twice. */
+export function openTab(kind: string, about: string | null): Tab {
+  const { layout, tabs } = workspace.get();
+  const open = findTab(kind, about);
+  if (open) {
+    const pane = paneOfTab(layout, open.id)!;
+    const isHidden = layout.zoomId !== null && layout.zoomId !== pane.id;
+    setLayout(showTab(isHidden ? { ...layout, zoomId: null } : layout, open.id));
+    return open;
+  }
+  const tab = newTab(kind, about);
+  const pane = focusedPane(layout);
+  const blank = tabs.find((one) => pane.tabs.includes(one.id) && isBlank(one));
+  const next = moveTo(layout, pane.id, tab.id);
+  update({ layout: (blank && closeTab(next, blank.id)) ?? next, tabs: [...tabs.filter((one) => one !== blank), tab] }, true);
+  return tab;
+}
+
+/** Closes a tab. The working area is never empty: after the last tab a new chat opens. */
+export function close(tabId: string) {
+  const { layout, tabs } = workspace.get();
+  const next = closeTab(layout, tabId);
+  update(next ? { layout: next, tabs: tabs.filter((tab) => tab.id !== tabId) } : fresh(), true);
+}
+
+/** Changes what a tab shows. The tab itself stays, with everything the user sees in it. */
+export function retarget(tabId: string, about: string) {
+  const now = workspace.get();
+  workspace.set({ ...now, tabs: now.tabs.map((tab) => (tab.id === tabId ? { ...tab, about } : tab)) });
+}
+
+export function focus(paneId: string) {
+  setLayout(focusPane(currentLayout(), paneId));
+}
+
+export const focusedPlace = () => {
+  const layout = currentLayout();
+  return placesOf(layout.root, area.get()).panes.get(focusedPane(layout).id)!;
+};
+
+export const canSplit = (edge: Edge) => fits(focusedPlace(), edge);
+
+/** The open tab gets its own pane. When it is alone in its pane, a new chat opens beside it. */
+export function splitFocused(edge: Edge) {
+  const now = workspace.get();
+  const pane = focusedPane(now.layout);
+  if (pane.tabs.length > 1) return setLayout(splitAt(now.layout, pane.id, edge, pane.active));
+  const tab = newTab('chat', null);
+  update({ layout: splitAt(now.layout, pane.id, edge, tab.id), tabs: [...now.tabs, tab] }, true);
+}
+
+export function focusNeighbour(edge: Edge) {
+  const layout = currentLayout();
+  const to = neighbour(layout, focusedPane(layout).id, edge, area.get());
+  if (to) focus(to);
+}
+
+export const paneCount = () => panesOf(currentLayout().root).length;

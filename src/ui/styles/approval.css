@@ -1,0 +1,57 @@
+/* An approval, and the question whether to trust a folder. They always look the same: nothing in here
+   uses a token of the theme, and everything that would be inherited is set, so that no theme can make
+   a warning small or a button look like another one. tests/app/approval.spec.ts holds on to that. */
+
+.approval {
+  --ink: light-dark(#1b1b1b, #f2f2f2);
+  --paper: light-dark(#fff, #232323);
+  --soft: light-dark(#5a5a5a, #bdbdbd);
+  --well: light-dark(#f1f1f1, #161616);
+  --go: light-dark(#1450a3, #a8c7fa);
+  --go-ink: light-dark(#fff, #0b2149);
+  --look: light-dark(#8a3b00, #ffc48a);
+  width: 100%;
+  padding: 18px 20px;
+  border-radius: 14px;
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px light-dark(#0003, #fff3);
+  font: 14px/1.5 system-ui, sans-serif;
+  font-variation-settings: normal;
+  letter-spacing: normal;
+  scrollbar-color: var(--soft) transparent;
+  text-align: left;
+}
+.approval .by { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--soft); }
+.approval .by .ic { width: 17px; height: 17px; }
+.approval h3 { font: 650 17px/1.35 system-ui, sans-serif; margin: 8px 0 4px; }
+.approval :is(pre, code) { font: 13px/1.55 ui-monospace, Menlo, monospace; }
+.approval li { display: flex; flex-wrap: wrap; gap: 0 10px; padding: 2px 0; }
+.approval li code { font-weight: 600; }
+.approval li span { color: var(--soft); }
+.read-all { margin-top: 10px; }
+.read-all > div {
+  max-height: 232px;
+  overflow: auto;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--well);
+  overflow-wrap: anywhere;
+}
+.approval pre { white-space: pre-wrap; }
+.approval mark { background: var(--look); color: var(--paper); border-radius: 3px; padding: 0 3px; font-size: 11px; font-weight: 700; }
+.approval .more { margin-top: 6px; color: var(--look); font-size: 13px; font-weight: 600; }
+.approval .why { margin-top: 10px; color: var(--soft); }
+.approval .answers { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.approval button {
+  min-height: 34px;
+  padding: 0 16px;
+  border-radius: 8px;
+  font: 600 14px system-ui, sans-serif;
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--soft);
+}
+.approval button.yes { background: var(--go); color: var(--go-ink); box-shadow: none; }
+.approval button:hover { filter: brightness(1.12); }
+.approval :focus-visible { outline: 3px solid var(--go); outline-offset: 2px; }
+.foot > .trust { margin-block: 14px 8px; }
