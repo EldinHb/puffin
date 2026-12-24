@@ -3,7 +3,7 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { ClaudeAgent } from '../src/engine/agents/claude.ts';
-import { check, notFromProject, ownServers } from '../src/engine/agents/claude-settings.ts';
+import { check, leftOutInstructions, notFromProject, ownServers } from '../src/engine/agents/claude-settings.ts';
 import { AGENT_FIELDS, cleaned, SKILL_FIELDS } from '../src/engine/agents/claude-extras.ts';
 import { visible } from '../src/engine/visible.ts';
 import { approvalDetail, describeTool, leavesFolder, outputOf, reaches, readsKeys, ruleInWords, ruleText } from '../src/engine/agents/claude-tools.ts';
@@ -209,4 +209,18 @@ test('a rule is only offered when Puffin can say exactly what it allows', () => 
   expect(ruleInWords({ toolName: 'WebFetch', ruleContent: 'domain:example.com' })).toBe('web pages of example.com');
   expect(ruleInWords({ toolName: 'Read', ruleContent: '//etc/**' })).toBeNull();
   expect(ruleText({ toolName: 'Bash', ruleContent: 'python3 -c "print(1)"' })).toBe('Bash(python3 -c "print\\(1\\)")');
+});
+
+test('instructions that are only in the folder of the user reach an agent in a copy, the nearest last', () => {
+  const [outer, copy] = [join(folder, 'work'), join(folder, 'copies/garden')];
+  const origin = join(outer, 'garden');
+  for (const one of [join(origin, '.git'), join(origin, '.claude'), copy]) mkdirSync(one, { recursive: true });
+  const put = (path: string, text: string) => writeFileSync(path, text);
+  put(join(folder, 'CLAUDE.md'), 'above both'); // `claude` finds this one itself.
+  put(join(outer, 'CLAUDE.md'), 'of all my work');
+  put(join(origin, 'CLAUDE.md'), 'mine, not committed yet');
+  put(join(copy, 'CLAUDE.md'), 'as committed');
+  put(join(origin, 'CLAUDE.local.md'), 'only for me');
+  expect(leftOutInstructions(origin, copy).map((text) => text.split('\n\n')[1])).toEqual(['of all my work', 'only for me']);
+  expect(leftOutInstructions(origin, origin)).toEqual([]);
 });
