@@ -87,7 +87,7 @@ test('in the sandbox: works in both, cannot change the one that is only read, an
   await real.openScripted(({ results }) => {
     const calls = [
       bash('echo 1 > a.txt; echo 2 > ../web/b.txt; cat ../docs/x.txt'),
-      bash('echo 3 > ../docs/c.txt; echo 3 > ../web/.git; echo 3 > ../web/.mcp.json; mkdir ../web/.claude'),
+      bash('echo 3 > ../docs/c.txt; echo 3 > ../web/.git/config; echo 3 > ../web/.mcp.json; mkdir ../web/.claude'),
       file('Write', { file_path: join(real.place, '../docs/d.txt'), content: 'x\n' }),
       bash('git add a.txt && git commit -qm first && cd ../web && git add b.txt && git commit -qm second && git log --format=%s'),
       push(null),
@@ -100,7 +100,7 @@ test('in the sandbox: works in both, cannot change the one that is only read, an
   const asked = await real.answerAll(true);
   await real.until('Done');
   expect(asked.map(({ title, detail }) => `${title}, ${detail.split('\n')[0]}`)).toEqual([
-    'Run a command, echo 3 > ../docs/c.txt; echo 3 > ../web/.git; echo 3 > ../web/.mcp.json; mkdir ../web/.claude', // For git's own file. The yes does not open it.
+    'Run a command, echo 3 > ../docs/c.txt; echo 3 > ../web/.git/config; echo 3 > ../web/.mcp.json; mkdir ../web/.claude', // For git's own file. The yes does not open it.
     `Push to a remote, To: ${real.remote}`, `Push to a remote, To: ${remote}`,
   ]);
   expect([git(real.remote, 'log', '--format=%s', '--all').split('\n')[0], git(remote, 'log', '--format=%s', '--all').split('\n')[0]]).toEqual(['first', 'second']);
