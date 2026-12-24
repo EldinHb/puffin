@@ -76,6 +76,10 @@ Agents get a few MCP tools from Puffin. A secret per run tells the engine who is
 
 **The sandbox is the boundary.** Commands of an agent always run in it. They write in the project and in the sandbox's temporary folder, cannot see Puffin's data folder, and the user is asked for each network address. That question says that the address could receive a push, a post or files.
 
+**No git call of the engine runs a program that a repository names.** An agent can make a repository inside the project, with settings of its own. So the engine runs git with hooks, the file watcher and every filter but LFS off, reads files through a settings file it wrote itself, and never lets git look inside a nested repository. What it cannot know safely, it reports as not covered.
+
+**The project does not decide where the conversation goes.** Addresses, keys, proxies, certificates, sign-in helpers and variables that load programs count only from the user. From a project's Claude settings only a short list of harmless ones is used; the trust question names the others and says that they are not used.
+
 **Only the engine pushes.** The agent has a tool to ask for it. The engine works out the address, branch, commits and large files (LFS), shows exactly those, checks again right after the yes, and sends that one commit to that one address from an empty repository in which the project's git settings and hooks do not count. Large files are uploaded first, to the same address. Overwriting commits on the remote is a separate question that lists what is lost. A `pre-push` hook does not run, and the question says so. Pull requests and other posts are refused for now.
 
 **Reading commands** is only for early and clear messages: a direct `git push` is refused with a pointer to the tool, what may send something is asked, and so is what destroys work that no checkpoint has. It is not a boundary.
@@ -88,14 +92,14 @@ Agents get a few MCP tools from Puffin. A secret per run tells the engine who is
 
 | | How it is enforced | What is left |
 | --- | --- | --- |
-| Claude Code | It gets a checked copy of the settings, in which nothing can open the sandbox or answer a question. Leaving the sandbox is off. Our hook runs before every tool. Tested with the real agent and settings that allow everything | An approved address is open to every command, until the turn ends or for the whole project |
+| Claude Code | It gets a checked copy of the settings, in which nothing can open the sandbox or answer a question. Leaving the sandbox is off. Our hook runs before every tool. Tested with the real agent and settings that allow everything | An approved address is open to every command and on every port, until the turn ends or for the whole project |
 | Codex | Sandbox without network (proven). By its documentation, leaving it needs approval | That approval did not come up in our test |
 | Antigravity | Asks before commands; its sandbox blocked the network (proven) | By its documentation, the user's own allow rules skip our question. We show those rules and warn |
 
 **Gaps**
 1. An approval shows a command, not what a script inside it does. The sandbox limits that, but not what a script does to ignored files in the project.
 2. Reading is hardly limited. Claude Code's sandbox keeps commands from the usual places for keys, but not from other files, and a web page that is read can carry data in its address.
-3. Hooks in Claude settings, of the user and of a trusted project, run outside the sandbox and are not asked. The same goes for the project's git filters, which the engine needs for large files.
+3. Hooks in Claude settings, of the user and of a trusted project, run outside the sandbox and are not asked. A script that such a hook starts can be changed by the agent.
 4. Servers on this computer can be reached without a question.
 5. An organisation's managed Claude settings are applied by `claude` itself, and Puffin does not check them.
 6. MCP servers the user added run outside the sandbox with their own logins and could post something. Puffin starts Claude Code without them; the same for the other two is still to be tested. Turning one on is a choice per project.

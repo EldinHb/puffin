@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { delimiter, isAbsolute } from 'node:path';
 import { promisify } from 'node:util';
 import { logFault } from './log.ts';
 
@@ -23,3 +24,9 @@ async function readShellEnv(): Promise<NodeJS.ProcessEnv> {
     return process.env;
   }
 }
+
+/**
+ * Where to look for programs that run outside the sandbox. Not in places that depend on the current
+ * folder or that a project fills, because an agent could put a program there.
+ */
+export const safePath = (path = '') => path.split(delimiter).filter((folder) => isAbsolute(folder) && !/(^|\/)node_modules(\/|$)/.test(folder)).join(delimiter);

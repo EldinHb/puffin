@@ -80,21 +80,23 @@ const { chatId } = await request('startChat', { projectId, agentId, modelId, eff
 
 | Used | Not used |
 | --- | --- |
-| Ways to sign in, and `env`. From a project only the variables for signing in | Allow rules, permission modes, extra folders |
+| Ways to sign in, addresses, proxies and `env`, only from your own settings. From a project's `env` only time limits, token limits, language, time zone and the like (`PROJECT_ENV`) | A project's sign-in, address, proxy, certificate, helper programs, `PATH`, `NODE_OPTIONS`. The trust question names them. Allow rules, permission modes, extra folders |
 | Rules that deny or ask; closed domains, files and credentials | Everything that opens the sandbox: excluded commands, allowed domains, sockets, proxy ports, writable folders |
 | Hooks, except the ones on the right | `PreToolUse`, `PermissionRequest` and `PermissionDenied` hooks, because they can answer for you. **A hook of yours that blocks something does not work here; use a deny rule** |
 | Language, output style, attribution, which skills are off | MCP servers; hooks, servers and programs of plugins |
 
 `CLAUDE.md` of the project, the folders above it and `CLAUDE.local.md` work as in a terminal, with imports. Your own `~/.claude/CLAUDE.md` is added too, but its imports are not followed. Your rules in `~/.claude/rules` are not read. A relative path in the settings of a parent folder counts from the project. Settings that your organisation manages are applied by `claude` itself, and Puffin does not check them.
 
-**Trust.** Before you trust a folder, Puffin runs only git commands that read git's own settings, with hooks and the file watcher off. It names settings files without reading them. Settings count from the project up to the top of its repository. A settings file that is a link, not an ordinary file, or larger than 256 KB is refused. When the content of the Claude settings changes, Puffin asks again. Git hooks and filters that change later are not asked again; the engine never runs the hooks.
+**Trust.** Before you trust a folder, Puffin runs only git commands that read git's own settings, with hooks and the file watcher off. It names settings files without reading them. Settings count from the project up to the top of its repository. A settings file that is a link, not an ordinary file, or larger than 256 KB is refused. When the content of the Claude settings changes, Puffin asks again. Git hooks and filters that change later are not asked again; the engine runs neither. Something in `project.brings` with the kind `ignored-setting` is a Claude setting that Puffin does not use.
+
+**The engine's own git** (`src/engine/git.ts`) never starts a program that a repository names, because an agent can make a repository inside the project. Files are read and written with settings that Puffin wrote (`withOwnSettings`), and git does not look inside nested repositories; Puffin compares those itself. The only filter is LFS, with a fixed command. This has a price: files of another filter, such as git-crypt, are in a checkpoint as they are on disk. When Puffin cannot tell safely whether a submodule changed, the checkpoint says that it is not covered. A new worktree has LFS files as pointers when their content is not on this computer.
 
 **The sandbox** is what stops an agent. Commands cannot leave it, whatever you or the settings say. They write only in the project, in git's folder and in the sandbox's temporary folder, but not in git's hooks and settings and not in `.claude`. They cannot see Puffin's data folder. When the sandbox cannot start, the agent does not start either.
 
 **What is asked.** In a turn with a checkpoint, reading, changes inside the project and commands run without a question. These do ask:
 
 - A push, and a command that may send something.
-- A network address, also for reading a web page. Your yes counts until the turn ends, or for this project until you take it back. `project.addresses` keeps those.
+- A network address, also for reading a web page. Your yes covers every port of it, and counts until the turn ends, or for this project until you take it back. `project.addresses` keeps those.
 - Writing outside the project, in `.git` or in `.claude`. Reading or searching where keys are, such as `~/.ssh`.
 - Destroying what no checkpoint has (`src/engine/risks.ts`): files that git ignores, forced changes of branches and tags, stashes, `git gc`, the reflog, repositories inside the project, `refs/puffin`. Folders that a build makes again, such as `node_modules` and `dist`, are not asked. The list is in that file.
 - What your own `ask` rules say. Your `deny` rules refuse.
@@ -129,7 +131,7 @@ A project can be a part of its repository or a linked worktree. Worktrees that t
 - Commands can read most files. The sandbox keeps them from the usual places for keys. A web page from an address you allowed can carry data out, and so can a web search.
 - What a script does to files that git ignores is not seen: `sh clean.sh` or `npm run reset` can delete `.env` without a question. A `git reset` on another branch than the one at the start of the turn can lose commits from it; git's reflog still has them.
 - Servers on this computer can be reached without a question, because tests need that. A server that sends things on is a way out.
-- Hooks in your settings and in those of a trusted project run outside the sandbox without a question. So do the project's git filters, when Puffin makes a checkpoint.
+- Hooks in your settings and in those of a trusted project run outside the sandbox without a question. When such a hook starts a script in the project, an agent can change that script.
 - Something you commit with an agent can run later, outside Puffin: a changed test, a build script.
 - A program that already runs as you can read the data folder, with the key in it.
 

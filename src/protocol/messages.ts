@@ -3,7 +3,7 @@ import { Problem } from './problem.ts';
 import { Agent, Brought, Chat, Item, Project, Turn } from './records.ts';
 
 /** Raise this when messages change in a way an older client or engine cannot follow. */
-export const PROTOCOL_VERSION = 4;
+export const PROTOCOL_VERSION = 5;
 
 // ---- What the window can ask for ----
 

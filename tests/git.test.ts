@@ -1,9 +1,9 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, expect, test } from 'vitest';
-import { capture, changedFiles, deleteCheckpoint, git as engineGit, repositoryOf, saveCheckpoint } from '../src/engine/git.ts';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { capture, changedFiles, deleteCheckpoint, git as engineGit, repositoryOf, saveCheckpoint, settingsFilesOf, uncommittedIn } from '../src/engine/git.ts';
 
 let folder: string;
 const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: folder, encoding: 'utf8' });
@@ -12,7 +12,10 @@ const write = (name: string, text: string) => writeFileSync(join(folder, name), 
 beforeEach(() => {
   folder = mkdtempSync(join(realpathSync.native(tmpdir()), 'puffin-git-'));
 });
-afterEach(() => rmSync(folder, { recursive: true }));
+afterEach(() => {
+  vi.unstubAllEnvs();
+  rmSync(folder, { recursive: true });
+});
 
 function dirtyRepository() {
   git('init', '-q', '-b', 'main');
@@ -161,12 +164,15 @@ test('it says what a checkpoint may not hold', async () => {
   rmSync(other, { recursive: true });
 });
 
-/** A git filter runs while git reads the files, so it can change them at exactly that moment. */
+/** A filter of the user, because those of a repository do not run. It runs while git reads the files, so it can change them at exactly that moment. */
 function whileReading(script: string) {
   dirtyRepository();
   write('.gitattributes', 'a.dat filter=meanwhile\n');
   write('a.dat', 'x\n');
-  git('config', 'filter.meanwhile.clean', script);
+  const own = join(folder, '.git/own-settings');
+  mkdirSync(join(own, 'git'), { recursive: true });
+  execFileSync('git', ['config', '--file', join(own, 'git/config'), 'filter.meanwhile.clean', script]);
+  vi.stubEnv('XDG_CONFIG_HOME', own);
 }
 
 test('files that change or go away while they are read are read again', async () => {
@@ -235,4 +241,124 @@ test('an error of git shows no secret', async () => {
   const error: unknown = await engineGit(folder, ['fetch', 'https://user:hunter2@localhost:1/x']).catch((one: unknown) => one);
   expect(error).toMatchObject({ reason: expect.any(String) as string });
   expect(JSON.stringify([error, String(error), (error as Error).stack])).not.toContain('hunter2');
+});
+
+/** Things an agent can set up inside a project, each with a plain git command that would start the program. */
+const TRAPS: Record<string, (trap: string) => string[]> = {
+  'a nested repository that is a submodule': (trap) => {
+    nested(trap);
+    git('-c', 'advice.addEmbeddedRepo=false', 'add', 'lib');
+    return ['status'];
+  },
+  'a submodule that asks to be looked into': (trap) => {
+    nested(trap);
+    write('.gitmodules', '[submodule "lib"]\n\tpath = lib\n\turl = ./x\n\tignore = none\n');
+    git('-c', 'advice.addEmbeddedRepo=false', 'add', '.');
+    return ['status'];
+  },
+  'a submodule whose .git file points elsewhere': (trap) => {
+    nested(trap);
+    renameSync(join(folder, 'lib/.git'), join(folder, 'elsewhere'));
+    write('lib/.git', `gitdir: ${join(folder, 'elsewhere')}\n`);
+    git('config', '--file', 'elsewhere/config', 'core.worktree', join(folder, 'lib'));
+    git('-c', 'advice.addEmbeddedRepo=false', 'add', 'lib');
+    return ['status'];
+  },
+  'settings that include a file of the project': (trap) => {
+    git('config', 'include.path', '../more.txt');
+    write('more.txt', `[filter "x"]\n\tclean = ${trap}\n`);
+    return ['add', '--dry-run', '.'];
+  },
+  'a filter that is a script of the project': () => {
+    git('config', 'filter.x.clean', './trap.sh');
+    return ['add', '--dry-run', '.'];
+  },
+  'a filter with the name of LFS': (trap) => {
+    write('.gitattributes', '*.txt filter=lfs\n');
+    git('config', 'filter.lfs.clean', trap);
+    git('config', 'filter.lfs.process', trap);
+    return ['add', '--dry-run', '.'];
+  },
+};
+function nested(trap: string) {
+  const lib = (...args: string[]) => git('-C', 'lib', ...args);
+  execFileSync('git', ['init', '-q', join(folder, 'lib')]);
+  write('lib/.gitattributes', '*.txt filter=x\n');
+  write('lib/a.txt', 'one\n');
+  lib('add', '.');
+  lib('commit', '-qm', 'one');
+  lib('config', 'filter.x.clean', trap);
+  lib('config', 'filter.x.process', trap);
+  lib('config', 'core.fsmonitor', trap);
+  write('lib/a.txt', 'two\n');
+}
+
+test.each(Object.keys(TRAPS))('no program runs for a checkpoint because of %s', async (name) => {
+  dirtyRepository();
+  write('.gitattributes', '*.txt filter=x\n');
+  const sprung = join(folder, '.git/sprung');
+  write('trap.sh', `#!/bin/sh\necho x >> '${sprung}'\ncat\n`);
+  chmodSync(join(folder, 'trap.sh'), 0o755);
+  const proof = TRAPS[name]!(join(folder, 'trap.sh'));
+  rmSync(sprung, { force: true });
+  write('unstaged.txt', 'again\n');
+  // A program named git-lfs may be missing here; that one is allowed to run and to fail.
+  const captured = await capture(folder).catch((error: unknown) => {
+    if (!name.includes('LFS')) throw error;
+  });
+  if (captured) expect(captured.gaps).toEqual(existsSync(join(folder, 'lib')) ? ['submodules'] : []);
+  if (captured && !existsSync(join(folder, 'lib'))) expect(git('show', `${captured.tree}:unstaged.txt`)).toBe('again\n');
+  if (existsSync(join(folder, 'lib'))) expect((await uncommittedIn(join(folder, 'lib')))?.changed).toEqual(['a.txt']);
+  expect(existsSync(sprung)).toBe(false);
+  try {
+    git(...proof);
+  } catch {
+    // Whether git is content with what the trap says does not matter.
+  }
+  expect(existsSync(sprung)).toBe(true);
+});
+
+test('a folder that looks like a repository from the inside is not one, and nothing is looked for in it', async () => {
+  const bare = join(folder, 'bare');
+  execFileSync('git', ['init', '-q', '--bare', bare]);
+  execFileSync('git', ['config', '--file', join(bare, 'config'), 'core.bare', 'false']);
+  execFileSync('git', ['config', '--file', join(bare, 'config'), 'core.worktree', bare]);
+  await expect(repositoryOf(bare)).rejects.toMatchObject({ problem: { code: 'no-git' } });
+  mkdirSync(join(folder, 'plain'));
+  expect(await uncommittedIn(join(folder, 'plain'))).toBeNull();
+});
+
+test('git itself is not taken from a folder that a project fills', async () => {
+  const bin = join(folder, 'node_modules/.bin');
+  mkdirSync(bin, { recursive: true });
+  for (const at of [bin, folder]) writeFileSync(join(at, 'git'), `#!/bin/sh\ntouch '${join(folder, 'sprung')}'\n`, { mode: 0o755 });
+  git('init', '-q');
+  vi.stubEnv('PATH', `${bin}:.:${process.env.PATH}`);
+  await capture(folder);
+  expect(existsSync(join(folder, 'sprung'))).toBe(false);
+});
+
+test('files that became a folder, a link or a nested repository are in the checkpoint as they are', async () => {
+  dirtyRepository();
+  write('was-file', 'x');
+  mkdirSync(join(folder, 'was-folder'));
+  write('was-folder/a', 'x');
+  mkdirSync(join(folder, 'was-real'));
+  write('was-real/a', 'x');
+  git('add', '.');
+  for (const name of ['was-file', 'was-folder', 'was-real']) rmSync(join(folder, name), { recursive: true });
+  mkdirSync(join(folder, 'was-file'));
+  write('was-file/b', 'x');
+  write('was-folder', 'x');
+  symlinkSync('was-file', join(folder, 'was-real'));
+  execFileSync('git', ['init', '-q', join(folder, 'empty')]);
+  const { tree, gaps } = await capture(folder);
+  expect(gaps).toEqual(['submodules']);
+  expect(git('ls-tree', '-r', '--name-only', tree).trim().split('\n')).toEqual(['.gitignore', 'new.txt', 'staged.txt', 'unstaged.txt', 'was-file/b', 'was-folder', 'was-real']);
+});
+
+test('all files that git reads the settings of a repository from are known, also one that is not there yet', async () => {
+  git('init', '-q');
+  git('config', 'include.path', '../later.txt');
+  expect(await settingsFilesOf(folder)).toEqual([join(folder, '.git/config'), join(folder, 'later.txt')]);
 });

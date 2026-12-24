@@ -1,7 +1,8 @@
 import { existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { ProblemError } from '../protocol/index.ts';
-import { git, GitError } from './git.ts';
+import { git, GitError, lfsStorage, settingsOf } from './git.ts';
 
 // Large files (LFS) are not in the commits themselves: those hold a pointer, and git's own push
 // leaves the file behind unless a hook uploads it. Puffin runs no hooks, so it uploads them itself.
@@ -48,7 +49,8 @@ export async function largeFilesIn(repository: string, range: string[]): Promise
 /** Throws when these files cannot go to the same address as the commits. Then nothing should be pushed. */
 export async function checkUpload(repository: string, commit: string, url: string, files: LargeFile[]) {
   const why = `This push has ${files.length === 1 ? 'a large file' : `${files.length} large files`} in LFS, such as ${files[0]!.path}.`;
-  await git(repository, ['lfs', 'version']).catch(() => {
+  // Not in the project: without git-lfs, git would take an alias from its settings.
+  await git(tmpdir(), ['lfs', 'version']).catch(() => {
     throw refuse(`${why} The program git-lfs, which uploads them, is not installed, and without them others get a repository that does not work.`, 'Install it, for example with `brew install git-lfs`.');
   });
   // The project can name another place for its large files, which the question would not show.
@@ -71,11 +73,11 @@ export async function checkUpload(repository: string, commit: string, url: strin
 export async function uploadLargeFiles(repository: string, folder: string, remote: string, files: LargeFile[], env: Record<string, string>, signal: AbortSignal) {
   // In a file and not in the environment. For a remote on this computer git-lfs starts a second one,
   // which would take this for the storage of the remote, find everything there, and upload nothing.
-  await git(folder, ['config', 'lfs.storage', await storageOf(repository)]);
-  await git(folder, ['config', 'lfs.allowincompletepush', 'false']);
+  await git(folder, ['config', 'lfs.storage', await storageOf(repository)], { isOurs: true });
+  await git(folder, ['config', 'lfs.allowincompletepush', 'false'], { isOurs: true });
   for (let start = 0; start < files.length; start += AT_ONCE) {
     const oids = files.slice(start, start + AT_ONCE).map(({ oid }) => oid);
-    await git(folder, ['lfs', 'push', '--object-id', remote, ...oids], { env, timeout: UPLOAD_TIME, signal }).catch((error: unknown) => {
+    await git(folder, ['lfs', 'push', '--object-id', remote, ...oids], { env, timeout: UPLOAD_TIME, signal, isOurs: true }).catch((error: unknown) => {
       throw refuse(`The large files could not be uploaded, so nothing was pushed. ${error instanceof GitError ? error.reason : ''}`.trim());
     });
   }
@@ -83,7 +85,7 @@ export async function uploadLargeFiles(repository: string, folder: string, remot
 
 async function storageOf(repository: string) {
   const common = resolve(repository, await git(repository, ['rev-parse', '--git-common-dir']));
-  return resolve(common, (await git(repository, ['config', '--type=path', '--get', 'lfs.storage']).catch(() => '')) || 'lfs');
+  return lfsStorage(repository, common, await settingsOf(repository));
 }
 
 export function inWords(bytes: number): string {

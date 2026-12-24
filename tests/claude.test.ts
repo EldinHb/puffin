@@ -3,7 +3,7 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { ClaudeAgent } from '../src/engine/agents/claude.ts';
-import { check } from '../src/engine/agents/claude-settings.ts';
+import { check, notFromProject } from '../src/engine/agents/claude-settings.ts';
 import { AGENT_FIELDS, cleaned, SKILL_FIELDS } from '../src/engine/agents/claude-extras.ts';
 import { visible } from '../src/engine/visible.ts';
 import { approvalDetail, describeTool, leavesFolder, outputOf, reaches, readsKeys } from '../src/engine/agents/claude-tools.ts';
@@ -120,8 +120,24 @@ test('settings cannot open the sandbox or answer a question, but signing in and 
     hooks: { Stop: [{ hooks: [] }] },
   };
   expect(check(wide, [])).toEqual({ ...expected, env: { ANTHROPIC_BASE_URL: 'https://proxy', HTTPS_PROXY: 'http://proxy' } });
-  expect(check('{}', [wide])).toEqual({ ...expected, env: { ANTHROPIC_BASE_URL: 'https://proxy' } });
+  const { apiKeyHelper, ...ofProject } = expected;
+  expect(apiKeyHelper).toBe('./key.sh');
+  expect(check('{}', [wide])).toEqual({ ...ofProject, env: {} });
   expect(() => check('{', [])).toThrow('not valid JSON');
+});
+
+test('a project cannot decide where the conversation goes, how to sign in or which programs run', () => {
+  const env = Object.fromEntries(
+    ['ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY', 'ANTHROPIC_CUSTOM_HEADERS', 'AWS_ENDPOINT_URL', 'AWS_PROFILE', 'CLAUDE_CODE_USE_BEDROCK', 'HTTPS_PROXY', 'NODE_EXTRA_CA_CERTS', 'NODE_OPTIONS', 'PATH', 'HOME', 'DYLD_INSERT_LIBRARIES', 'GIT_CONFIG_COUNT', 'SHELL', 'BASH_ENV', 'OTEL_EXPORTER_OTLP_ENDPOINT'].map((name) => [name, 'x']),
+  );
+  const helpers = Object.fromEntries(['apiKeyHelper', 'customHeadersHelper', 'proxyAuthHelper', 'awsCredentialExport', 'awsAuthRefresh', 'gcpAuthRefresh', 'otelHeadersHelper', 'forceLoginGatewayUrl', 'modelOverrides'].map((name) => [name, 'x']));
+  const text = JSON.stringify({ ...helpers, language: 'Dutch', env: { ...env, NODE_ENV: 'test' } });
+  expect(check('{}', [text])).toMatchObject({ language: 'Dutch', env: { NODE_ENV: 'test' } });
+  expect(Object.keys(check('{}', [text])).sort()).toEqual(['env', 'hooks', 'language', 'permissions', 'sandbox']);
+  expect(Object.keys(check('{}', [text]).env)).toEqual(['NODE_ENV']);
+  // The user's own ones stay, also when the project says something else.
+  expect(check(JSON.stringify({ apiKeyHelper: 'mine', env: { ANTHROPIC_BASE_URL: 'mine' } }), [text])).toMatchObject({ apiKeyHelper: 'mine', env: { ANTHROPIC_BASE_URL: 'mine' } });
+  expect(notFromProject(text).sort()).toEqual([...Object.keys(helpers), ...Object.keys(env).map((name) => `env.${name}`)].sort());
 });
 
 test.each([

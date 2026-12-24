@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { promisify } from 'node:util';
 import { ProblemError } from '../../protocol/index.ts';
-import { shellEnv } from '../shell-env.ts';
+import { safePath, shellEnv } from '../shell-env.ts';
 import { PUSH_KEYS } from './claude-settings.ts';
 
 const run = promisify(execFile);
@@ -19,7 +19,7 @@ export interface ClaudeProgram {
 
 export async function findClaude(): Promise<ClaudeProgram> {
   const env = agentEnv(await shellEnv());
-  const folders = [...(env.PATH ?? '').split(delimiter), join(homedir(), '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin'];
+  const folders = [...safePath(env.PATH).split(delimiter), join(homedir(), '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin'];
   const path = folders.filter(Boolean).map((folder) => join(folder, 'claude')).find(isProgram);
   if (!path) {
     throw new ProblemError(
@@ -42,12 +42,12 @@ export async function checkVersion({ path, env }: ClaudeProgram) {
 
 /** Asks `claude` itself. Only its yes or no is used. */
 export async function isSignedIn({ path, env }: ClaudeProgram): Promise<boolean> {
+  // It also ends with an error when nobody is signed in.
+  const { stdout } = await run(path, ['auth', 'status'], { env, timeout: 15_000 }).catch((error: { stdout?: string }) => ({ stdout: error.stdout ?? '' }));
   try {
-    const { stdout } = await run(path, ['auth', 'status'], { env, timeout: 15_000 });
     return (JSON.parse(stdout) as { loggedIn?: boolean }).loggedIn !== false;
-  } catch (error) {
-    // It ends with an error when nobody is signed in. Any other fault shows up in the turn itself.
-    return !String((error as { stdout?: string }).stdout).includes('"loggedIn": false');
+  } catch {
+    return true; // It did not say. A fault shows up in the turn itself.
   }
 }
 

@@ -1,11 +1,12 @@
 import { execFile } from 'node:child_process';
-import { constants } from 'node:fs';
-import { access, copyFile, mkdtemp, rm, stat, utimes } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join, relative, resolve } from 'node:path';
+import { constants, lstatSync } from 'node:fs';
+import { access, appendFile, copyFile, mkdir, mkdtemp, readdir, rm, stat, utimes } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
+import { dirname, join, relative, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { ProblemError, type ResultItem, type Turn } from '../protocol/index.ts';
-import { shellEnv } from './shell-env.ts';
+import { isInside, realPath } from './paths.ts';
+import { safePath, shellEnv } from './shell-env.ts';
 
 const REFS = 'refs/puffin/checkpoints';
 /** How long to wait between two looks at files that change, in milliseconds. A build or a formatter is often done by then. */
@@ -23,9 +24,9 @@ const QUIET: [string, string][] = [
   ['maintenance.auto', 'false'],
   ['gc.auto', '0'],
   ['submodule.recurse', 'false'],
-  ['diff.ignoreSubmodules', 'dirty'],
+  // An ordinary folder can be made to look like a repository.
+  ['safe.bareRepository', 'explicit'],
   // These would leave changes out, or stop on them.
-  ['add.ignoreErrors', 'false'],
   ['core.safecrlf', 'false'],
   ['core.trustctime', 'true'],
   ['core.checkStat', 'default'],
@@ -33,7 +34,7 @@ const QUIET: [string, string][] = [
 
 /** What a person can be told about a fault. What git itself said may hold a password or a piece of a file. */
 const REASONS: [RegExp, string][] = [
-  [/not a git repository|must be run in a work tree/i, 'This is not a git repository.'],
+  [/not a git repository|must be run in a work tree|cannot use bare repository/i, 'This is not a git repository.'],
   [/\.lock'?: File exists|Another git process/i, 'Another git command is busy in this repository.'],
   [/stale info|fetch first|non-fast-forward/i, 'The remote has other commits than this computer knows. Fetch them first.'],
   [/Authentication failed|could not read (Username|Password)|Permission denied \(|terminal prompts disabled/i, 'Git is not signed in to this remote.'],
@@ -71,29 +72,31 @@ interface GitOptions {
   settings?: [string, string][];
   timeout?: number;
   signal?: AbortSignal;
+  /** The folder is itself a bare repository, one that Puffin made. */
+  isOurs?: boolean;
 }
 
 /**
- * Runs git with a small environment, and without hooks and the file watcher. Filters of the project
- * do run in commands that read files, because large files (LFS) need them; so only call those in a
- * folder the user trusts.
+ * Runs git with a small environment, and without hooks and the file watcher. That is not enough for
+ * a command that reads or writes the files of a project, because it runs filters: programs that the
+ * settings of a repository name. Those commands only go through `withOwnSettings`.
  */
 export async function git(folder: string, args: string[], options: GitOptions = {}): Promise<string> {
   const reads = ['rev-parse', 'config', 'init', 'check-ref-format'].includes(args[0]!);
-  const settings = [...QUIET, ...(reads ? [] : await hooksInSettings(folder)), ...(options.settings ?? [])];
+  const settings = [...QUIET, ...(reads ? [] : await hooksInSettings(folder, options)), ...(options.settings ?? [])];
   return run(folder, args, settings, options);
 }
 
 /** Newer git can also have hooks in its settings, which `core.hooksPath` does not turn off. */
-async function hooksInSettings(folder: string): Promise<[string, string][]> {
-  const names = await run(folder, ['config', '--name-only', '-z', '--get-regexp', '^hook\\.'], QUIET, {}).catch(() => '');
+async function hooksInSettings(folder: string, { env, isOurs }: GitOptions): Promise<[string, string][]> {
+  const names = await run(folder, ['config', '--name-only', '-z', '--get-regexp', '^hook\\.'], QUIET, { env, isOurs }).catch(() => '');
   const hooks = names.split('\0').filter(Boolean).map((name) => name.slice(0, name.lastIndexOf('.')));
   return [...new Set(hooks)].map((hook) => [`${hook}.enabled`, 'false']);
 }
 
-async function run(folder: string, args: string[], settings: [string, string][], { env, input, timeout, signal }: GitOptions): Promise<string> {
+async function run(folder: string, args: string[], settings: [string, string][], { env, input, timeout, signal, isOurs }: GitOptions): Promise<string> {
   const shell = await shellEnv();
-  const kept = ['PATH', 'HOME', 'USER', 'LOGNAME', 'TMPDIR', 'XDG_CONFIG_HOME'].flatMap((name) => (shell[name] ? [[name, shell[name]]] : []));
+  const kept = ['HOME', 'USER', 'LOGNAME', 'TMPDIR', 'XDG_CONFIG_HOME'].flatMap((name) => (shell[name] ? [[name, shell[name]]] : []));
   const given = settings.flatMap(([key, value], index) => [[`GIT_CONFIG_KEY_${index}`, key], [`GIT_CONFIG_VALUE_${index}`, value]]);
   return new Promise((done, fail) => {
     const child = execFile(
@@ -106,6 +109,8 @@ async function run(folder: string, args: string[], settings: [string, string][],
         signal,
         env: {
           ...Object.fromEntries([...kept, ...given]) as Record<string, string>,
+          PATH: safePath(shell.PATH),
+          ...(isOurs && { GIT_DIR: folder }),
           GIT_CONFIG_COUNT: String(settings.length),
           LC_ALL: 'C',
           GIT_OPTIONAL_LOCKS: '0',
@@ -154,27 +159,149 @@ export interface Capture {
 
 /** Looks at all files through a copy of the index, so the user's files, index and branch stay exactly as they are. */
 export async function capture(repository: string): Promise<Capture> {
-  const scratch = await mkdtemp(join(tmpdir(), 'puffin-index-'));
-  try {
-    const index = join(scratch, 'index');
-    const env = { GIT_INDEX_FILE: index };
-    const inCopy = (args: string[], input?: string) => git(repository, args, { env, input });
-    const current = resolve(repository, await git(repository, ['rev-parse', '--git-path', 'index']));
-    await copyIndex(current, index);
-
+  return withOwnSettings(repository, { filters: true }, async (inCopy) => {
     const gaps: Capture['gaps'] = [];
     const conflicts = await inCopy(['ls-files', '--unmerged', '-z']);
-    const staged = conflicts ? null : await inCopy(['write-tree']);
+    const staged = conflicts ? null : await inCopy(['write-tree', '--missing-ok']);
     if (conflicts) gaps.push('staged');
     await seeAllFiles(repository, inCopy);
-
-    const { tree, isOneMoment } = await readFiles(inCopy);
+    const { tree, isOneMoment, hasEmptyRepository } = await readFiles(repository, inCopy);
     if (!isOneMoment) gaps.push('changing-files');
-    if (await submodulesChanged(repository, inCopy)) gaps.push('submodules');
+    if (hasEmptyRepository || (await submodulesChanged(repository, inCopy))) gaps.push('submodules');
     return { tree, staged, gaps };
+  });
+}
+
+/** Settings of a repository that only say how files are read. No other one counts, so none can start a program. */
+const ABOUT_FILES = new Set(
+  `core.autocrlf core.eol core.ignorecase core.precomposeunicode core.symlinks core.filemode core.excludesfile core.attributesfile
+  core.bigfilethreshold core.sparsecheckout core.sparsecheckoutcone index.sparse`.split(/\s+/),
+);
+/** What `git lfs install` writes. The only filter that a repository itself can turn on, and always in these words. */
+const LFS_FILTER = '[filter "lfs"]\n\tclean = git-lfs clean -- %f\n\tsmudge = git-lfs smudge -- %f\n\tprocess = git-lfs filter-process\n\trequired = true\n';
+const LFS_WORDS = /^(git-lfs|git lfs) (clean|smudge|filter-process)( --skip)?( -- %f)?$/;
+
+interface Setting {
+  /** "system", "global", "local", "worktree" or "command". */
+  scope: string;
+  name: string;
+  value: string;
+}
+
+const isOfRepository = ({ scope }: Pick<Setting, 'scope'>) => scope === 'local' || scope === 'worktree';
+
+export async function settingsOf(repository: string): Promise<Setting[]> {
+  const parts = (await git(repository, ['config', '--includes', '--show-scope', '-z', '--list'])).split('\0');
+  return parts.flatMap((scope, index) => {
+    const [name, ...value] = (parts[index + 1] ?? '').split('\n');
+    return index % 2 === 0 && name ? [{ scope, name, value: value.join('\n') }] : [];
+  });
+}
+
+/** The files that the settings of a repository are in, also those they include and that are not there yet. */
+export async function settingsFilesOf(repository: string): Promise<string[]> {
+  const parts = (await git(repository, ['config', '--includes', '--show-scope', '--show-origin', '-z', '--list'])).split('\0');
+  const files = new Set<string>();
+  for (let at = 0; at + 2 < parts.length; at += 3) {
+    const [scope, origin, setting] = parts.slice(at, at + 3) as [string, string, string];
+    if (!isOfRepository({ scope }) || !origin.startsWith('file:')) continue;
+    const file = resolve(repository, origin.slice('file:'.length));
+    files.add(file);
+    const included = /^include(?:if\..*)?\.path\n([^]+)$/.exec(setting)?.[1];
+    if (included) files.add(resolve(dirname(file), included.replace(/^~(?=\/)/, homedir())));
+  }
+  return [...files];
+}
+
+/** True when the settings of the repository itself name a filter that Puffin does not run. */
+export const hasOwnFilters = (settings: Setting[]) =>
+  settings.some((one) => isOfRepository(one) && /^filter\..*\.(clean|smudge|process)$/.test(one.name) && !(one.name.startsWith('filter.lfs.') && LFS_WORDS.test(one.value)));
+
+/**
+ * Lets git work on the files of a repository without reading its settings. An agent can write those
+ * in a nested repository, or in a file that they include, and they can name any program. So git gets
+ * a folder of its own with a copy of the index and the few settings above. The user's own settings
+ * do count. Without `filters` no filter of the repository runs, not even that of LFS.
+ */
+async function withOwnSettings<T>(worktree: string, { filters, isReadOnly = false }: { filters: boolean; isReadOnly?: boolean }, work: (run: InCopy, index: string) => Promise<T>): Promise<T> {
+  const [own, common, format, settings] = await Promise.all([
+    git(worktree, ['rev-parse', '--absolute-git-dir']),
+    git(worktree, ['rev-parse', '--git-common-dir']).then((path) => resolve(worktree, path)),
+    git(worktree, ['rev-parse', '--show-object-format']),
+    settingsOf(worktree),
+  ]);
+  const scratch = await mkdtemp(join(tmpdir(), 'puffin-index-'));
+  try {
+    await git(scratch, ['init', '--quiet', '--bare', '--template=', `--object-format=${format}`, scratch]);
+    const lines = settings.filter((one) => isOfRepository(one) && ABOUT_FILES.has(one.name)).map(({ name, value }) => `[${name.split('.')[0]}]\n\t${name.split('.')[1]} = ${quoted(value)}\n`);
+    const wantsLfs = filters && settings.some(({ name }) => /^filter\.lfs\.(clean|process)$/.test(name));
+    if (wantsLfs) lines.push(LFS_FILTER, `[lfs]\n\tstorage = ${quoted(lfsStorage(worktree, common, settings))}\n\tskipdownloaderrors = true\n`);
+    await appendFile(join(scratch, 'config'), `[core]\n\tbare = false\n${lines.join('')}`);
+    await mkdir(join(scratch, 'info'), { recursive: true });
+    const index = join(scratch, 'index');
+    const shared = (await readdir(own)).filter((name) => name.startsWith('sharedindex.'));
+    await Promise.all([
+      copyIndex(join(own, 'index'), index),
+      ...shared.map((name) => copyFile(join(own, name), join(scratch, name))),
+      ...[join(common, 'info/exclude'), join(common, 'info/attributes'), join(own, 'info/sparse-checkout')].map((from) => copyFile(from, join(scratch, 'info', relative(dirname(from), from))).catch(ifMissing)),
+    ]);
+    const objects = join(common, 'objects');
+    const env = {
+      GIT_DIR: scratch,
+      GIT_WORK_TREE: worktree,
+      GIT_INDEX_FILE: index,
+      ...(isReadOnly ? { GIT_ALTERNATE_OBJECT_DIRECTORIES: JSON.stringify(objects) } : { GIT_OBJECT_DIRECTORY: objects }),
+    };
+    return await work((args, input) => git(worktree, args, { env, input }), index);
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
+}
+
+/** Where git-lfs keeps the large files of a repository. It does not decide that itself for a place outside it. */
+export function lfsStorage(worktree: string, common: string, settings: Setting[]): string {
+  const set = settings.findLast(({ name }) => name === 'lfs.storage');
+  if (set && !isOfRepository(set)) return resolve(common, set.value);
+  const path = realPath(resolve(common, set?.value || 'lfs'));
+  if (!isInside(realPath(common), path) && !isInside(realPath(worktree), path)) throw new ProblemError('invalid', 'The large files (LFS) of this repository are kept outside it, and Puffin does not write there.');
+  return path;
+}
+
+export interface Uncommitted {
+  changed: string[];
+  ignored: string[];
+}
+
+/**
+ * What is not committed in another worktree or repository, looked at without running anything of it.
+ * Null when that cannot be known. A file with a filter can count as changed when it is not.
+ */
+export async function uncommittedIn(worktree: string): Promise<Uncommitted | null> {
+  try {
+    // Without a repository of its own git would look at the one around it.
+    if (!lstatSync(join(worktree, '.git'), { throwIfNoEntry: false }) || realPath(await git(worktree, ['rev-parse', '--show-toplevel'])) !== realPath(worktree)) return null;
+    const head = await git(worktree, ['rev-parse', '--verify', '--quiet', 'HEAD^{tree}']).catch(() => null);
+    return await withOwnSettings(worktree, { filters: false, isReadOnly: true }, async (run) => {
+      const list = async (...args: string[]) => (await run(args)).split('\0').filter(Boolean);
+      await seeAllFiles(worktree, run);
+      const files = await list('ls-files', '-z', '--modified', '--deleted', '--others', '--exclude-standard');
+      const staged = head ? await list('diff-index', '--cached', '--name-only', '-z', '--no-ext-diff', '--no-textconv', '--ignore-submodules=dirty', head) : await list('ls-files', '-z');
+      const ignored = await list('ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory');
+      return { changed: [...new Set([...staged, ...files])], ignored };
+    });
+  } catch {
+    return null;
+  }
+}
+
+/** Writes the files of a new worktree, which has none yet. */
+export async function fillWorktree(worktree: string) {
+  const commit = await git(worktree, ['rev-parse', '--verify', 'HEAD^{commit}']);
+  const own = await git(worktree, ['rev-parse', '--absolute-git-dir']);
+  await withOwnSettings(worktree, { filters: true }, async (run, index) => {
+    await run(['read-tree', '--reset', '-u', commit]);
+    await copyFile(index, join(own, 'index'), constants.COPYFILE_EXCL);
+  });
 }
 
 type InCopy = (args: string[], input?: string) => Promise<string>;
@@ -189,37 +316,99 @@ async function copyIndex(from: string, to: string) {
     await copyFile(from, to);
     await utimes(to, Math.floor(mtimeMs / 1000), Math.floor(mtimeMs / 1000));
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; // A new repository has no index yet.
+    ifMissing(error); // A new repository has no index yet.
   }
 }
+
+function ifMissing(error: unknown) {
+  if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+}
+
+const quoted = (value: string) => `"${value.replace(/[\\"]/g, '\\$&').replace(/\n/g, '\\n')}"`;
 
 /**
  * Files can change while they are read. Two times the same means that this is one moment. When they
  * never stop changing, the tree has each file as it was at some moment, without those git could not read.
  */
-async function readFiles(inCopy: InCopy): Promise<{ tree: string; isOneMoment: boolean }> {
-  const add = (...options: string[]) => inCopy(['add', '--all', '--sparse', ...options, '--', ':/']);
-  const unlessPassing = (error: unknown) => {
-    if (!(error instanceof GitError) || !error.isPassing) throw error;
-    return false;
-  };
+async function readFiles(repository: string, inCopy: InCopy): Promise<{ tree: string; isOneMoment: boolean; hasEmptyRepository: boolean }> {
   let last = '';
+  let hasEmptyRepository = false;
+  // Not with `git add`: that looks inside nested repositories, with their settings.
+  const add = async (canSkip = false) => {
+    const list = async (...which: string[]) => (await inCopy(['ls-files', '-z', ...which])).split('\0').filter(Boolean);
+    const [known, others] = [await list('--cached'), await list('--others', '--exclude-standard')];
+    // A file that is a folder with new files now.
+    const folders = new Set<string>();
+    for (const name of others) for (let up = dirname(name); up !== '.' && !folders.has(up); up = dirname(up)) folders.add(up);
+    const names = new Set([...known, ...others]);
+    const paths: string[] = [];
+    hasEmptyRepository = false;
+    for (const name of names) {
+      if (!name.endsWith('/')) paths.push(name);
+      else if (await hasCommit(join(repository, name))) paths.push(name.slice(0, -1));
+      else hasEmptyRepository = true;
+    }
+    const isBehindLink = linksIn(repository);
+    const isGone = (path: string) => folders.has(path) || isBehindLink(path);
+    const [gone, there] = [paths.filter(isGone), paths.filter((path) => !isGone(path))];
+    if (gone.length) await inCopy(['update-index', '--force-remove', '-z', '--stdin'], asInput(gone));
+    await addPaths(inCopy, there, canSkip);
+  };
   for (const pause of PAUSES) {
     if (pause) await sleep(pause);
-    if ((await add().catch(unlessPassing)) === false) continue;
-    const tree = await inCopy(['write-tree']);
-    if (tree === last) return { tree, isOneMoment: true };
+    try {
+      await add();
+    } catch (error) {
+      if (error instanceof GitError && error.isPassing) continue;
+      throw error;
+    }
+    const tree = await inCopy(['write-tree', '--missing-ok']);
+    if (tree === last) return { tree, isOneMoment: true, hasEmptyRepository };
     last = tree;
   }
-  await add('--ignore-errors').catch(unlessPassing);
-  return { tree: await inCopy(['write-tree']), isOneMoment: false };
+  await add(true);
+  return { tree: await inCopy(['write-tree', '--missing-ok']), isOneMoment: false, hasEmptyRepository };
 }
+
+/** All at once. When one cannot be read and may be skipped, it looks for that one by halves. */
+async function addPaths(inCopy: InCopy, paths: string[], canSkip: boolean) {
+  if (!paths.length) return;
+  try {
+    await inCopy(['update-index', '--add', '--remove', '--replace', '--ignore-skip-worktree-entries', '-z', '--stdin'], asInput(paths));
+  } catch (error) {
+    if (!canSkip || !(error instanceof GitError) || !error.isPassing) throw error;
+    if (paths.length === 1) return;
+    const half = Math.ceil(paths.length / 2);
+    await addPaths(inCopy, paths.slice(0, half), canSkip);
+    await addPaths(inCopy, paths.slice(half), canSkip);
+  }
+}
+
+const asInput = (paths: string[]) => paths.map((path) => `${path}\0`).join('');
+
+/** Tells whether a file is behind a link to a folder. Then git does not have that file any more. */
+function linksIn(repository: string) {
+  const known = new Map<string, boolean>([['.', false]]);
+  const isBehind = (path: string): boolean => {
+    const folder = dirname(path);
+    let found = known.get(folder);
+    if (found === undefined) {
+      found = isBehind(folder) || (lstatSync(join(repository, folder), { throwIfNoEntry: false })?.isSymbolicLink() ?? false);
+      known.set(folder, found);
+    }
+    return found;
+  };
+  return isBehind;
+}
+
+const hasCommit = (folder: string) =>
+  git(folder, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']).then(() => true, () => false);
 
 /** Git can be told to act as if a file did not change. For a checkpoint it has to look. */
 async function seeAllFiles(repository: string, inCopy: InCopy) {
   const entries = (await inCopy(['ls-files', '-v', '-z'])).split('\0').filter(Boolean).map((line) => ({ mark: line[0]!, path: line.slice(2) }));
   const assumed = entries.filter(({ mark }) => mark !== mark.toUpperCase());
-  if (assumed.length) await inCopy(['update-index', '--no-assume-unchanged', '-z', '--stdin'], assumed.map(({ path }) => `${path}\0`).join(''));
+  if (assumed.length) await inCopy(['update-index', '--no-assume-unchanged', '-z', '--stdin'], asInput(assumed.map(({ path }) => path)));
   const present = [];
   for (const { mark, path } of entries) {
     if (mark.toUpperCase() === 'S' && (await exists(join(repository, path)))) present.push(`${path}\0`);
@@ -227,14 +416,16 @@ async function seeAllFiles(repository: string, inCopy: InCopy) {
   if (present.length) await inCopy(['update-index', '--no-skip-worktree', '-z', '--stdin'], present.join(''));
 }
 
-/** A checkpoint holds which commit a submodule is at, not the changes inside it. */
-async function submodulesChanged(repository: string, inCopy: InCopy): Promise<boolean> {
+/** A checkpoint holds which commit a submodule is at, not the changes inside it. True also when that cannot be known. */
+async function submodulesChanged(repository: string, inCopy: InCopy, depth = 0): Promise<boolean> {
   const lines = (await inCopy(['ls-files', '--stage', '-z'])).split('\0');
   for (const line of lines) {
     if (!line.startsWith('160000 ')) continue;
     const submodule = join(repository, line.slice(line.indexOf('\t') + 1));
     if (!(await exists(join(submodule, '.git')))) continue;
-    if (await git(submodule, ['status', '--porcelain', '-z'], { settings: [['diff.ignoreSubmodules', 'none']] })) return true;
+    const found = await uncommittedIn(submodule);
+    if (!found || found.changed.length) return true;
+    if (depth > 5 || (await submodulesChanged(submodule, (args) => git(submodule, args), depth + 1))) return true;
   }
   return false;
 }

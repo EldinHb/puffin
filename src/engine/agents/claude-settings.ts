@@ -20,16 +20,20 @@ export interface CheckedSettings extends Json {
   };
 }
 
-const KEPT = [
-  // Signing in.
-  'apiKeyHelper', 'customHeadersHelper', 'proxyAuthHelper', 'awsCredentialExport', 'awsAuthRefresh', 'gcpAuthRefresh', 'otelHeadersHelper',
-  'forceLoginMethod', 'forceLoginGatewayUrl', 'forceLoginOrgUUID', 'inferenceIdpOidc',
-  // How it answers and writes.
+/** How it answers and writes, and which skills there are. A project may say this too. */
+const FROM_ALL = [
   'language', 'outputStyle', 'attribution', 'includeCoAuthoredBy', 'includeGitInstructions', 'alwaysThinkingEnabled', 'effortLevel',
-  'availableModels', 'modelOverrides', 'cleanupPeriodDays', 'respectGitignore', 'claudeMdExcludes', 'bashOutputMaxChars', 'autoCompactEnabled',
-  // Which skills there are.
-  'skillOverrides', 'disableBundledSkills',
+  'respectGitignore', 'claudeMdExcludes', 'bashOutputMaxChars', 'autoCompactEnabled', 'skillOverrides', 'disableBundledSkills',
 ];
+/** Only from the user: ways to sign in, which can start programs, and what decides where the conversation goes. */
+const FROM_USER = [
+  'apiKeyHelper', 'customHeadersHelper', 'proxyAuthHelper', 'awsCredentialExport', 'awsAuthRefresh', 'gcpAuthRefresh', 'otelHeadersHelper',
+  'forceLoginMethod', 'forceLoginGatewayUrl', 'forceLoginOrgUUID', 'inferenceIdpOidc', 'availableModels', 'modelOverrides', 'cleanupPeriodDays',
+];
+/** The variables that a project may set. None of them names an address, a key, a file or a program. */
+const PROJECT_ENV = new Set([
+  'BASH_DEFAULT_TIMEOUT_MS', 'BASH_MAX_TIMEOUT_MS', 'MAX_THINKING_TOKENS', 'CLAUDE_CODE_MAX_OUTPUT_TOKENS', 'NODE_ENV', 'CI', 'TZ', 'LANG', 'LC_ALL', 'NO_COLOR', 'FORCE_COLOR',
+]);
 
 /** These can say yes to a tool, or change what it does after the user saw it. */
 const ANSWERING_HOOKS = ['PreToolUse', 'PermissionRequest', 'PermissionDenied'];
@@ -63,9 +67,10 @@ export function check(own: string, projectSettings: string[]): CheckedSettings {
   };
   const { permissions, sandbox } = checked;
   for (const [index, settings] of all.entries()) {
-    for (const key of KEPT) if (settings[key] !== undefined) checked[key] = settings[key];
+    const isUser = index === 0;
+    for (const key of isUser ? [...FROM_ALL, ...FROM_USER] : FROM_ALL) if (settings[key] !== undefined) checked[key] = settings[key];
     for (const [name, value] of Object.entries(object(settings.env))) {
-      const isKept = SIGN_IN.test(name) || (index === 0 && !name.startsWith('CLAUDE'));
+      const isKept = isUser ? SIGN_IN.test(name) || !name.startsWith('CLAUDE') : PROJECT_ENV.has(name);
       if (isKept && !PUSH_KEYS.includes(name)) checked.env[name] = String(value);
     }
     for (const [event, hooks] of Object.entries(object(settings.hooks))) {
@@ -83,6 +88,12 @@ export function check(own: string, projectSettings: string[]): CheckedSettings {
     sandbox.credentials.envVars.push(...texts(list(envVars).map((one) => object(one).name)).map((name) => ({ name, mode: 'deny' as const })));
   }
   return checked;
+}
+
+/** What is in the settings of a project and only counts in those of the user. Names only: a value can be a secret. */
+export function notFromProject(text: string): string[] {
+  const settings = parse(text, 'the Claude settings of this project');
+  return [...FROM_USER.filter((key) => settings[key] !== undefined), ...Object.keys(object(settings.env)).filter((name) => !PROJECT_ENV.has(name)).map((name) => `env.${name}`)];
 }
 
 function readOwn(env: Record<string, string>, name: string): string {

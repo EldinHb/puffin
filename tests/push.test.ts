@@ -204,8 +204,16 @@ describe('large files', () => {
     largeFile('big.bin', 'x');
     process.env.PATH = without;
     await expect(planPush(project, plain)).rejects.toMatchObject({ message: expect.stringMatching(/a large file in LFS, such as big.bin.*git-lfs.*not installed/) as string });
+    git('config', 'alias.lfs', `!touch '${base}/sprung'`); // Git would take this instead of the program.
+    await expect(planPush(project, plain)).rejects.toThrow('not installed');
+    expect(existsSync(join(base, 'sprung'))).toBe(false);
     process.env.PATH = path;
     standIn();
+    const elsewhere = mkdtempSync(join(tmpdir(), 'puffin-lfs-'));
+    git('config', 'lfs.storage', elsewhere);
+    await expect(planPush(project, plain)).rejects.toThrow('kept outside');
+    rmSync(elsewhere, { recursive: true });
+    git('config', '--unset', 'lfs.storage');
     git('config', 'lfs.url', 'https://elsewhere.invalid/lfs');
     await expect(planPush(project, plain)).rejects.toThrow('another address');
     git('config', 'lfs.url', `${remote}/info/lfs`);

@@ -2,10 +2,11 @@ import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { ProblemError, type Brought } from '../protocol/index.ts';
+import { notFromProject } from './agents/claude-settings.ts';
 import { git, repositoryOf } from './git.ts';
 
 // Looks at what a folder brings along, before the user trusts it. Nothing in the folder is run for
-// this, and no settings are read: only that files exist, and the names of git's settings.
+// this. Of settings it only takes names, never a value.
 
 const CLAUDE_SETTINGS = ['.claude/settings.json', '.claude/settings.local.json'];
 /** More than this is not worth naming one by one. */
@@ -29,7 +30,17 @@ export async function whatFolderBrings(folder: string): Promise<Brought[]> {
   const settings = settingsFolders(folder).flatMap((from) =>
     CLAUDE_SETTINGS.flatMap((name) => found('claude-settings', join(from, name), relative(folder, join(from, name)))),
   );
-  return [...settings, ...(await gitHooks(folder)), ...(await gitSettings(folder))].slice(0, MOST_NAMED);
+  return [...settings, ...(await gitHooks(folder)), ...(await gitSettings(folder)), ...ignoredSettings(folder)].slice(0, MOST_NAMED);
+}
+
+/** Such as another address for the agent. The user has to know that they are there and do nothing. */
+function ignoredSettings(folder: string): Brought[] {
+  try {
+    const names = readSettings(folder).texts.flatMap(notFromProject);
+    return [...new Set(names)].map((name) => ({ kind: 'ignored-setting', name, version: '' }));
+  } catch {
+    return []; // Settings that Puffin cannot read are refused when the user trusts the folder.
+  }
 }
 
 /** Our own git calls have no hooks folder, so the real one has to be asked for by where it is set. */
