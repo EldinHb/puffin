@@ -165,7 +165,7 @@ test('always allow says exactly what it allows, and the settings take it back', 
   await garden.finished();
 
   await garden.send('Ask for approval');
-  await expect(card).toContainText('“Always allow” also lets the agent do this later without a question: npm install, with anything after it, in this project');
+  await expect(card).toContainText('“Always allow” also lets the agent do this later without a question: npm install, with any options or words after it but no other command, in this project');
   await expect(card.getByRole('button')).toHaveText(['Don’t allow', 'Allow once', 'Always allow']);
   await card.getByRole('button', { name: 'Always allow' }).press('Enter');
   await expect(view).toContainText('You always allow this in the project: Run a command · npm install date-fns');
@@ -177,6 +177,8 @@ test('always allow says exactly what it allows, and the settings take it back', 
 
   await garden.palette('settings projects');
   const project = view.getByRole('region', { name: 'garden-planner' });
+  await garden.size(700, 600);
+  await expect.poll(() => project.locator('.rule').evaluate((rule) => rule.scrollWidth <= rule.clientWidth)).toBe(true); // Every word can be read.
   await project.getByRole('button', { name: /^Take back npm install/ }).press('Enter');
   await expect(project).not.toContainText('npm install');
   await garden.tab('Ask for approval, long').click();

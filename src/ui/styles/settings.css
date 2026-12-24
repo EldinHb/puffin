@@ -95,4 +95,4 @@
 .setting { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .page .option { background: var(--card); }
 .page .option[aria-pressed=true] { background: var(--secondary-container); color: var(--on-secondary-container); }
-.project .path.rule { font: inherit; }
+.project .path.rule { font: inherit; white-space: normal; padding: 6px 0; }

@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { dollars, plainOutput, sharedStart } from '../../src/ui/lib/text.ts';
+import { dollars, dollarsAtLeast, plainOutput, sharedStart } from '../../src/ui/lib/text.ts';
 
 test('output loses the codes of a terminal and nothing else', () => {
   expect(plainOutput('\u001B[33mtrue\u001B[39m [33m] \u001B[1;32mok\u001B[0m')).toBe('true [33m] ok');
@@ -18,4 +18,8 @@ test('the start that two names share ends at a whole word, and leaves something 
   expect(sharedStart('Same', ['Same'])).toBe(0);
   expect(sharedStart('A pear', ['A plum'])).toBe(0);
   expect(sharedStart('topics', ['topic one'])).toBe(0);
+});
+
+test('a sum that misses a price never says too much', () => {
+  expect([0.0049, 0.019, 1.999].map(dollarsAtLeast)).toEqual(['at least $0.004', 'at least $0.01', 'at least $1.99']);
 });

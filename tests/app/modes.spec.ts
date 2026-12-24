@@ -20,7 +20,7 @@ test('the mode is chosen before the first message, explained in the menu, and ch
   await expect(view).not.toContainText('without your yes');
   await chip(garden).press('Enter');
   const items = page.getByRole('menu', { name: 'Mode' }).getByRole('menuitemradio');
-  await expect(items).toHaveText([/^Ask.+unless a rule allows them/, /^Accept edits.+if you can get them back/, /^Plan.+until you agree/, /^Auto.+safe/, /^Full access.+push/]);
+  await expect(items).toHaveText([/^Ask.+unless they only read or a rule allows them/, /^Accept edits.+if you can get them back/, /^Plan.+until you agree/, /^Auto.+safe/, /^Full access.+push/]);
   await expect(items.nth(1)).toHaveAttribute('aria-checked', 'true');
   await page.keyboard.press('Escape');
 
@@ -96,6 +96,32 @@ test('a plan waits, also over a restart, can be changed, and goes on in a chosen
   await expect(garden.view).toContainText('It went on in Auto.');
 });
 
+test('a turn names the model that worked when it was not the chosen one, and a sum without all prices says so', async ({ garden }) => {
+  const { page, view } = garden;
+  const cost = view.locator('.composer .use');
+  const model = async (name: string) => {
+    await view.getByRole('button', { name: /^Model:/ }).click();
+    await page.getByRole('menuitemradio', { name }).click();
+  };
+  await garden.send('Fix the warning');
+  await garden.finished();
+  await expect(cost).toHaveText(/^about \$/);
+  await expect(view.getByText('Fake Large', { exact: false }).filter({ hasText: /used|with/i })).toHaveCount(0);
+
+  await model('Fake Small');
+  await pick(garden, 'Plan');
+  await garden.send('Fix it once more');
+  await view.getByRole('button', { name: /^Go on in/ }).press('Enter');
+  await garden.finished();
+  await expect(view.getByText('Planned with Fake Large')).toHaveCount(1);
+  await expect(cost).toHaveText(/^at least \$/);
+  await cost.hover();
+  await expect(page.locator('.tip')).toContainText('The price of a part is not known.');
+
+  await model('Fake Large'); // What was chosen later says nothing about an earlier turn.
+  await expect(view.getByText('Planned with Fake Large')).toHaveCount(1);
+});
+
 test('settings: the mode of new chats, and a sandbox per project that is off at first', async ({ garden }) => {
   const { page, view } = garden;
   await garden.palette('settings new chats');
@@ -130,6 +156,7 @@ test('full access is seen at a glance: both themes, light and dark, both sizes, 
     });
     expect.soft(seen, where).toEqual({ hasOwnColour: true, isInside: true, isShown: true });
   };
+  await garden.turnOnSandbox(); // One line more in the menu.
   await pick(garden, 'Plan');
   await garden.send('Fix the warning');
   await expect(plan(garden)).toBeVisible();

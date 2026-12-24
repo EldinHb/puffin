@@ -4,7 +4,7 @@ import { request, useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import type { IconName } from '../icons/icons.ts';
 import { focusInside } from '../lib/focus.ts';
-import { cx, dollars } from '../lib/text.ts';
+import { cx, dollars, dollarsAtLeast } from '../lib/text.ts';
 import { useStore } from '../lib/store.ts';
 import { placeOf } from '../lib/places.ts';
 import { tabById } from '../panes/workspace.ts';
@@ -308,8 +308,8 @@ function ChatChips({ tabId, chat: { chat, turns } }: { tabId: string; chat: Chat
         </button>
       )}
       {use && use.dollars !== null && (
-        <span className="dim use" data-tip={describeUse(use)}>
-          {dollars(use.dollars)}
+        <span className="dim use" data-tip={describeUse(use, use.isPartial)}>
+          {use.isPartial ? dollarsAtLeast(use.dollars) : dollars(use.dollars)}
         </span>
       )}
     </>

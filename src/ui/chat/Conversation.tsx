@@ -11,7 +11,7 @@ import { Approval, Plan, Question } from './Ask.tsx';
 import { Entering } from './Entering.tsx';
 import { Markdown } from './markdown/Markdown.tsx';
 import { Notice } from './Notice.tsx';
-import { isWorking, turnsOf, whyUnanswered, type TurnView } from './turns.ts';
+import { isWorking, otherModels, turnsOf, whyUnanswered, type TurnView } from './turns.ts';
 import { useStickyScroll } from './useStickyScroll.ts';
 import { Work } from './Work.tsx';
 
@@ -96,7 +96,7 @@ const TurnBlock = memo(function TurnBlock({ view: { turn, items }, isLast }: { v
     <div className="turn">
       {items.map((item) => (item.kind === 'step' || item.kind === 'result' ? null : <Said key={item.id} item={item} isStreaming={item.id === writing} unanswered={whyUnanswered(turn)} />))}
       <Entering as="div" kind="rise" className="msg" id={`${turn.id}-work`}>
-        <Work turn={turn} steps={steps} isWaiting={items.some(waitsForUser)} />
+        <Work turn={turn} steps={steps} others={otherModels(turn, items)} isWaiting={items.some(waitsForUser)} />
       </Entering>
       {items.map((item) => item.kind === 'result' && <Said key={item.id} item={item} isStreaming={false} unanswered="" />)}
       {(turn.state === 'stopped' || turn.state === 'failed') && <Ending turn={turn} canContinue={isLast} />}

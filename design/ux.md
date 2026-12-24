@@ -42,7 +42,7 @@ Each chat has a mode: how much the agent asks. It stands in the reply box beside
 
 | Mode | In short |
 | --- | --- |
-| Ask | Asks before edits and commands, unless a rule allows them |
+| Ask | Asks before edits and commands, unless they only read or a rule allows them |
 | Accept edits | Changes project files without asking if you can get them back. Outside the sandbox, most commands ask. New chats start here |
 | Plan | Reads and makes a plan, changes nothing until you agree |
 | Auto | Judges by itself what is safe, asks about the rest |
@@ -70,7 +70,8 @@ One task has one stage: **Plan, Build, Check, Finish**. Finish holds both work t
 | Reviewed and tested | **Yes**: accept it or throw it away |
 | Accepted, thrown away or stopped by you | No |
 
-- **Work is folded** into one line under each reply, “Worked for 48 s”, which opens to the steps.
+- **Work is folded** into one line under each reply, “Worked for 48 s”, which opens to the steps. When another model than the chosen one worked, it stands beside it: “Planned with Sonnet 5.6”.
+- **What a chat cost** stands in the reply box. When the price of a turn is not known, it says “at least”.
 - **Agents talk in their own tab.** The lead's chat shows only a status per task and a message count.
 - **Accept** puts work into main on this computer. **Push** is separate, in Git. A push by an agent asks first in every mode but Full access. Puffin reads the command, so it does not see a push inside a script.
 - **Rewind** is on each of your messages. It takes chat and code back together.

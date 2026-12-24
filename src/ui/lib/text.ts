@@ -36,6 +36,12 @@ export function shortNumber(count: number): string {
 
 export const dollars = (amount: number) => (amount > 0 && amount < 0.01 ? 'under $0.01' : `about $${amount.toFixed(2)}`);
 
+/** Of a sum in which a price is missing. Rounded down, or it could say too much. */
+export const dollarsAtLeast = (amount: number) => {
+  const digits = amount < 0.01 ? 3 : 2;
+  return `at least $${(Math.floor(amount * 10 ** digits) / 10 ** digits).toFixed(digits)}`;
+};
+
 /** What a terminal would show: without the codes for colours, and of a line that was written over only the last. */
 export const plainOutput = (text: string) =>
   text

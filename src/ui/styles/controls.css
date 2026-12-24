@@ -186,7 +186,7 @@ textarea { resize: none; field-sizing: content; }
   box-shadow: 0 4px 18px #0003;
 }
 /* A low window, also by zooming in: wider, so that the explanations take fewer lines. */
-@media (max-height: 420px) { .menu { max-width: min(440px, 100vw - 16px); } }
+@media (max-height: 420px) { .menu { max-width: min(490px, 100vw - 16px); } }
 .menu button {
   display: flex;
   align-items: center;

@@ -35,14 +35,34 @@ export function whyUnanswered({ state, stoppedBy }: Turn): string {
   return state === 'done' ? 'Not answered, because the agent went on without it' : 'Not answered';
 }
 
+/**
+ * The models that worked beside or instead of the chosen one, or null when there were none. A plan is
+ * said to be theirs only when it can be nobody else's: one other model, that came first.
+ */
+export function otherModels({ models, chosenModel }: Turn, items: Item[]): string | null {
+  if (chosenModel === null) return null;
+  const others = models.filter((name) => name !== chosenModel);
+  if (!others.length) return null;
+  const isPlanner = others.length === 1 && models[0] === others[0] && items.some(({ kind }) => kind === 'plan');
+  const verb = isPlanner ? 'Planned with' : others.length < models.length ? 'Also used' : 'Used';
+  return `${verb} ${others.join(', ').replace(/, ([^,]*)$/, ' and $1')}`;
+}
+
+export interface TotalUse extends Usage {
+  /** Whether a finished turn has no known price, for example because the agent was killed. */
+  isPartial: boolean;
+}
+
 /** What the turns used together. Dollars are of the turns with a known price, and null when there are none. */
-export function totalUse(turns: Turn[]): Usage | null {
+export function totalUse(turns: Turn[]): TotalUse | null {
   const used = turns.flatMap(({ usage }) => usage ?? []);
   if (!used.length) return null;
-  return used.reduce((sum, one) => ({
+  const isPartial = turns.some(({ usage, state }) => usage?.dollars === null && state !== 'working');
+  const sum = used.reduce((sum, one) => ({
     inputTokens: sum.inputTokens + one.inputTokens,
     cachedTokens: sum.cachedTokens + one.cachedTokens,
     outputTokens: sum.outputTokens + one.outputTokens,
     dollars: sum.dollars === null ? one.dollars : sum.dollars + (one.dollars ?? 0),
   }));
+  return { ...sum, isPartial };
 }
