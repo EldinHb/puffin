@@ -166,3 +166,19 @@ test('an approval without “always” cannot be kept', async () => {
   expect(item).toMatchObject({ detail: 'rm .env', always: null });
   expect(await client.request('answerApproval', { ...naming(item), allowed: true, forProject: true })).toMatchObject({ problem: { code: 'invalid' } });
 });
+
+test('a mode that an agent only takes between two turns is told beforehand, and refused during one', async () => {
+  const client = await online();
+  await eventually(() => expect(client.state.agents).toHaveLength(3));
+  const only = client.state.agents.map(({ id, modes }) => [id, modes.filter(({ onlyBetweenTurns }) => onlyBetweenTurns).map((mode) => mode.id)]);
+  expect(only).toEqual([['fake', []], ['codex', []], ['antigravity', ['auto']]]);
+
+  const projectId = await openTrusted(client, folder);
+  const { chatId } = await client.ask('startChat', { projectId, agentId: 'antigravity', modelId: 'fake-gemini', effortId: null, modeId: 'ask', text: 'Hello' });
+  await until(client, chatId, 'Asks for approval');
+  expect(await client.request('updateChat', { chatId, modeId: 'auto' })).toMatchObject({ ok: false, problem: { message: 'Fake Antigravity can only go to Auto between two turns.' } });
+  await client.ask('stopTurn', { chatId });
+  await until(client, chatId, 'Stopped');
+  await client.ask('updateChat', { chatId, modeId: 'auto' });
+  expect(modeOf(client, chatId)).toBe('auto');
+});

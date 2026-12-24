@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { ProblemError, type Agent } from '../../protocol/index.ts';
+import { ProblemError, type Agent, type AgentMode } from '../../protocol/index.ts';
 import type { ScriptedCopies } from '../scripted-copies.ts';
 import { ADDRESS_REASON, MODES, SENDS_REASON, type AgentAdapter, type Step, type TurnEvents, type TurnInput } from './agent.ts';
 
@@ -52,7 +52,7 @@ const KINDS = {
   antigravity: {
     name: 'Fake Antigravity',
     models: [{ id: 'fake-gemini', name: 'Fake Gemini', efforts: [], defaultEffortId: null, hasPrice: true, withoutModes: [] }],
-    modes: MODES,
+    modes: MODES.map((mode) => ({ ...mode, onlyBetweenTurns: mode.id === 'auto' })),
     defaultModeId: 'edits',
     warnings: ['Puffin was not tested with this version.', 'Your own settings allow “npm *” without a question.'],
     takesMessages: false,
@@ -85,12 +85,14 @@ export class FakeAgent implements AgentAdapter {
 
   async run({ prompt, repositories, modelId, effortId, modeId, signal }: TurnInput, events: TurnEvents) {
     const [{ folder, sandbox, allowRules }] = repositories;
-    const { models, takesMessages } = KINDS[this.id];
+    const { models, modes, takesMessages } = KINDS[this.id];
     const hasPrice = models.find((model) => model.id === modelId)?.hasPrice;
     let spent = 0;
     this.copies?.heard(folder, prompt ?? '');
     let mode = modeId;
     events.onMode((next) => {
+      const chosen: AgentMode | undefined = modes.find(({ id }) => id === next);
+      if (chosen?.onlyBetweenTurns) return Promise.reject(new ProblemError('agent-failed', `${KINDS[this.id].name} can only go to ${chosen.name} between two turns.`, 'Wait until it is done, or stop it, and choose it then.'));
       mode = next;
       return Promise.resolve();
     });
