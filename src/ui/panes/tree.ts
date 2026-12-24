@@ -60,7 +60,7 @@ export interface Bar extends Rect {
 
 export const GAP = 8;
 /** Less than this is no use: a message box and a few lines of text. */
-export const MIN_WIDTH = 280;
+export const MIN_WIDTH = 260;
 export const MIN_HEIGHT = 200;
 
 const isAcross = (edge: Edge) => edge === 'left' || edge === 'right';

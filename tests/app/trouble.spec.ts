@@ -119,3 +119,25 @@ test('when the engine does not respond, a message stays visible and the window s
   await expect(garden.view.locator('.bubble')).toHaveCount(2);
   await expect(garden.view.locator('.waiting')).toHaveCount(0);
 });
+
+test('a message that a dying engine never read comes back in the box, also when the app quit meanwhile', async ({ garden }) => {
+  await garden.say('Hello');
+  process.kill(garden.enginePid, 'SIGSTOP');
+  await garden.send('Lost on the way');
+  await expect(garden.view.locator('.waiting')).toContainText('Lost on the way');
+  process.kill(garden.enginePid, 'SIGKILL');
+  await expect(garden.box).toHaveValue('Lost on the way', { timeout: 15_000 });
+  await expect(garden.view.getByRole('alert')).toContainText('Your message did not arrive. Send it again.');
+
+  await expect(garden.page.locator('.connection')).toHaveCount(0);
+  const engine = garden.enginePid;
+  process.kill(engine, 'SIGSTOP');
+  await garden.box.press('Enter');
+  await expect(garden.view.locator('.waiting')).toContainText('Lost on the way');
+  await garden.app.close();
+  process.kill(engine, 'SIGKILL');
+  await garden.open();
+  await expect(garden.box).toHaveValue('Lost on the way', { timeout: 15_000 });
+  await garden.box.press('Enter');
+  await expect(garden.view.locator('.bubble')).toHaveText(['Hello', 'Lost on the way']);
+});

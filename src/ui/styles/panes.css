@@ -12,7 +12,7 @@
   flex-direction: column;
   overflow: hidden;
   border-radius: 0 0 var(--r-pane) var(--r-pane);
-  container-type: inline-size;
+  container-type: size;
 }
 /* A tab behind another one keeps its place in the text, but costs no drawing. */
 .content.behind { visibility: hidden; content-visibility: hidden; }

@@ -30,7 +30,7 @@ test('a small window shows fewer panes of a useful size, and all of them again w
   await garden.size(720, 480);
   await expect.poll(async () => (await shown(garden)).length).toBeLessThan(4);
   for (const { width, height } of await shown(garden)) {
-    expect(width).toBeGreaterThanOrEqual(279);
+    expect(width).toBeGreaterThanOrEqual(259);
     expect(height).toBeGreaterThanOrEqual(199);
   }
   await expect(garden.box).toHaveValue('fourth');
@@ -52,7 +52,9 @@ test('zoom from the menu, the keys and the palette, and it is still there after 
   const zoom = () => garden.app.evaluate(({ BrowserWindow }) => Math.round(BrowserWindow.getAllWindows()[0]!.webContents.getZoomFactor() * 100));
   const items = await app.evaluate(({ Menu }) => Menu.getApplicationMenu()!.items.find(({ label }) => label === 'View')?.submenu?.items.map(({ label }) => label));
   expect(items?.slice(0, 3)).toEqual(['Zoom In', 'Zoom Out', 'Actual Size']);
-  await app.evaluate(({ Menu }) => Menu.getApplicationMenu()!.getMenuItemById('zoom-in')!.click() as unknown);
+  await app.evaluate(({ Menu }) => {
+    (Menu.getApplicationMenu()!.getMenuItemById('zoom-in')!.click as () => void)();
+  });
   await expect.poll(zoom).toBe(110);
   await page.keyboard.press('Meta+=');
   await expect.poll(zoom).toBe(125);
@@ -67,7 +69,7 @@ test('zoom from the menu, the keys and the palette, and it is still there after 
   // Everything still fits: nothing is wider than the window, and the box can be used.
   await garden.say('Hello');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  for (const { width } of await shown(garden)) expect(width).toBeGreaterThan(270);
+  for (const { width } of await shown(garden)) expect(width).toBeGreaterThan(259);
   await page.waitForTimeout(400);
   await garden.app.close();
   await garden.open();

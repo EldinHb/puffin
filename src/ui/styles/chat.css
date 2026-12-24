@@ -60,6 +60,11 @@
   .chat.new h1 { font-size: var(--t-title); }
   .chat:not(.new) .composer .model { display: none; }
 }
+/* A low pane has room for the box, not for a question above it. */
+@container (max-height: 300px) {
+  .chat.new { padding-block: 8px; gap: 12px; }
+  .chat.new h1 { display: none; }
+}
 @container (max-width: 340px) { .chat:not(.new) .composer .use { display: none; } }
 
 /* Messages that wait until the agent can take them. */
@@ -75,6 +80,7 @@
 }
 .waiting li > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .waiting .dim { flex: none; }
+.waiting .dim:last-child { padding-right: 14px; }
 
 /* One line that says what is wrong and what to do about it. */
 .notice { display: flex; gap: 8px; align-items: flex-start; font-size: var(--t-small); padding: 0 18px 8px; }

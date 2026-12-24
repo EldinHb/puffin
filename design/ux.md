@@ -72,7 +72,9 @@ Drag a tab to a pane edge to split it, to the middle or the tab row to join it, 
 | C, T, S | New chat, terminal, sidebar |
 | Control B again, Escape | Send Control B to a terminal, done |
 
-F6 moves between rail, sidebar and panes. Dividers also take focus and arrow keys. A mode avoids clashes with editors, terminals and window managers.
+When there is no room for all panes at a useful size, the ones you used longest ago make way until there is; a list beside the tabs still has them. Messages with Undo and the strip with keys are in the title bar, where they cover nothing.
+
+F6 moves between rail, sidebar, panes and Undo. Command Z takes back the last removal when you are not typing. Dividers also take focus and arrow keys. A mode avoids clashes with editors, terminals and window managers.
 
 ## Look and motion
 
@@ -89,7 +91,7 @@ One seed colour sets every colour. Focus is a lighter or darker pane, not a bord
 ## Decided by the user
 
 - Needs you stays at the top of the chats sidebar.
-- Control B starts the pane keys and can be changed (not yet in the prototype).
+- Control B starts the pane keys and can be changed in Settings, Keyboard (not in the prototype).
 - Small jobs get no second reviewer, unless you ask for one in the chat.
 - The lead may spend up to the limit without asking: $5 for a chat, $10 proposed for a team.
 - Accepted work leaves the board after a week. The word is Accept, not Land.

@@ -85,7 +85,7 @@
 .panekey { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; max-width: 480px; }
 .panekey > span { flex: 1; }
 .panekey > p { flex-basis: 100%; }
-:is(.keys, .panekey) kbd { background: var(--surface-container-high); padding: 3px 10px; border-radius: var(--r-s); }
+:is(.keys, .panekey) kbd { white-space: nowrap; background: var(--surface-container-high); padding: 3px 10px; border-radius: var(--r-s); }
 
 .project h3 { align-self: flex-start; }
 .project li { display: flex; align-items: center; gap: 10px; min-height: 40px; }
