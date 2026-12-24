@@ -75,7 +75,7 @@ export async function startChat(tabId: string) {
   starting.add(tabId);
   await attempt(tabId, async () => {
     if (!project) throw new ProblemError('invalid', 'Choose a folder first.', 'The agent works in that folder.');
-    if (!agent || !model) throw new ProblemError('agent-unavailable', 'There is no agent to start.');
+    if (!agent || !model) throw new ProblemError('agent-unavailable', 'Puffin is still looking for agents.', 'Try again in a moment.');
     const isFirst = engineState().chats.size === 0;
     const { chatId } = await request('startChat', { projectId: project.id, agentId: agent.id, modelId: model.id, effortId, text });
     retarget(tabId, chatId);

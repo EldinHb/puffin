@@ -3,7 +3,7 @@ import reactHooks from 'eslint-plugin-react-hooks';
 import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
-  { ignores: ['node_modules', 'out', 'design', 'spikes', 'test-results', '.puffin-dev'] },
+  { ignores: ['node_modules', 'out', 'design', 'spikes', 'test-results', '.puffin-dev', '.aura-worktrees'] },
   js.configs.recommended,
   {
     files: ['**/*.{ts,tsx}'],

@@ -12,6 +12,9 @@ const RULES: Record<string, { folders: string[]; packages: string[] }> = {
   ui: { folders: ['protocol'], packages: ['react', 'react-dom', 'react-markdown', '@material/material-color-utilities'] },
 };
 
+// The SDK of an agent stays inside its adapter, so that it can be replaced.
+const ONLY_IN: Record<string, string> = { '@anthropic-ai/claude-agent-sdk': join('src', 'engine', 'agents', 'claude.ts') };
+
 const IMPORT = /(?:from\s*|import\s*\(?\s*)(['"])([^'"\n]+)\1/g;
 
 function forbiddenImports(file: string, source: string): string[] {
@@ -27,6 +30,7 @@ function forbiddenImports(file: string, source: string): string[] {
       }
       const name = target.startsWith('@') ? target.split('/').slice(0, 2).join('/') : target.split('/')[0]!;
       const isNode = target.startsWith('node:') || builtinModules.includes(name);
+      if (name in ONLY_IN) return file !== ONLY_IN[name];
       return !rule.packages.includes(isNode ? 'node' : name);
     })
     .map((target) => `${file} may not import ${target}`);
@@ -43,6 +47,7 @@ test('the guard notices a forbidden import', () => {
   expect(forbiddenImports(ui, `import { Store } from '../engine/store.ts';`)).toHaveLength(1);
   expect(forbiddenImports(ui, `import fs from 'fs';\nconst x = await import("electron");`)).toHaveLength(2);
   expect(forbiddenImports(ui, `import '../../tests/x.ts';`)).toHaveLength(1);
+  expect(forbiddenImports(join('src', 'engine', 'chats.ts'), `import '@anthropic-ai/claude-agent-sdk';`)).toHaveLength(1);
   expect(forbiddenImports(join('src', 'extra', 'x.ts'), '')).toHaveLength(1);
   expect(forbiddenImports(ui, `import { useState } from 'react';\nimport { PRODUCT } from '../protocol/index.ts';`)).toEqual([]);
 });

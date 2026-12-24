@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { Change, Chat, Item, Project, Turn, type NumberedChange, type Snapshot } from '../protocol/index.ts';
+import type { AgentProcess } from './leftovers.ts';
+import { Change, Chat, Item, Project, Turn, type Checkpoint, type NumberedChange, type Snapshot } from '../protocol/index.ts';
 
 /** How many changes are kept for a window that lost its connection. Past that it gets a snapshot. */
 const KEPT_CHANGES = 10_000;
@@ -29,6 +30,14 @@ const MIGRATIONS = [
   create index openItem on item (body ->> 'state') where body ->> 'state' = 'open';
   create table change (seq integer primary key autoincrement, body text not null) strict;
   `,
+  // Only the engine needs these: the agent's own session of a chat, the hidden commits, and the
+  // processes that may still be there after a crash.
+  `
+  create table session (chatId text primary key, id text not null) strict;
+  create table checkpoint (id text primary key, chatId text not null, repository text not null, body text not null) strict;
+  create index checkpointOfChat on checkpoint (chatId);
+  create table process (pid integer primary key, started text not null) strict;
+  `,
 ];
 
 type StoredKind = 'project' | 'chat' | 'turn' | 'item';
@@ -46,6 +55,11 @@ export class Store {
     this.db = new DatabaseSync(join(folder, 'puffin.db'));
     this.db.exec('pragma journal_mode = wal; pragma synchronous = normal;');
     this.migrate();
+  }
+
+  /** False once the engine is stopping. Work that was still going on then has nowhere to write. */
+  get isOpen(): boolean {
+    return this.db.isOpen;
   }
 
   close() {
@@ -129,15 +143,45 @@ export class Store {
     return this.read(Chat, 'from chat where id = ?', id)[0];
   }
 
-  /** Deletes chats that were removed before this time, with everything in them. */
-  purgeRemoved(before: number) {
-    this.write(() => {
+  /** Deletes chats that were removed before this time, with everything in them. Returns their checkpoints. */
+  purgeRemoved(before: number): { id: string; repository: string }[] {
+    return this.write(() => {
       const old = this.db.prepare(`select id from chat where body ->> 'removedAt' < ?`).all(before);
+      const checkpoints = old.flatMap(({ id }) => this.db.prepare('select id, repository from checkpoint where chatId = ?').all(id!));
       for (const { id } of old) {
-        for (const table of ['item', 'turn']) this.db.prepare(`delete from ${table} where chatId = ?`).run(id!);
+        for (const table of ['item', 'turn', 'session', 'checkpoint']) this.db.prepare(`delete from ${table} where chatId = ?`).run(id!);
         this.db.prepare('delete from chat where id = ?').run(id!);
       }
+      return checkpoints.map(({ id, repository }) => ({ id: String(id), repository: String(repository) }));
     });
+  }
+
+  session(chatId: string): string | null {
+    const row = this.db.prepare('select id from session where chatId = ?').get(chatId);
+    return row ? String(row.id) : null;
+  }
+
+  setSession(chatId: string, id: string | null) {
+    if (id === null) this.db.prepare('delete from session where chatId = ?').run(chatId);
+    else this.db.prepare('insert or replace into session (chatId, id) values (?, ?)').run(chatId, id);
+  }
+
+  addCheckpoint(checkpoint: Checkpoint, repository: string) {
+    this.db
+      .prepare('insert into checkpoint (id, chatId, repository, body) values (?, ?, ?, ?)')
+      .run(checkpoint.id, checkpoint.chatId, repository, JSON.stringify(checkpoint));
+  }
+
+  processes(): AgentProcess[] {
+    return this.db.prepare('select pid, started from process').all().map(({ pid, started }) => ({ pid: Number(pid), started: String(started) }));
+  }
+
+  addProcess({ pid, started }: AgentProcess) {
+    this.db.prepare('insert or replace into process (pid, started) values (?, ?)').run(pid, started);
+  }
+
+  removeProcess(pid: number) {
+    this.db.prepare('delete from process where pid = ?').run(pid);
   }
 
   item(id: string): Item | undefined {

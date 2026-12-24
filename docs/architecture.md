@@ -43,7 +43,7 @@ SQLite, from the module built into Node, behind one file so it can be swapped. T
 | Streamed text, tool calls, approval yes and no, stop, Puffin's tools over MCP | Proven | Proven | Proven |
 | Resume | Proven after a normal close | Proven after a kill | Proven after a kill |
 | Model and effort | Accepted | Accepted | Accepted |
-| Message while it works | In the SDK, not tested | Proven | Not advertised; waits for the turn to end |
+| Message while it works | Proven: it is taken after the next tool call | Proven | Not advertised; waits for the turn to end |
 | Rewind the chat | Proven: fork at a message | Proven: fork at a turn | Proven: fork before each turn, keep the copy |
 | Use | Tokens, estimated dollars | Tokens, share of quota | Tokens, after each step |
 

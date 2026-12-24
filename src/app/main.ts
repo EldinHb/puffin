@@ -57,14 +57,14 @@ function isOurPage(event: IpcMainEvent | IpcMainInvokeEvent) {
   return window !== null && event.senderFrame === window.webContents.mainFrame;
 }
 
-ipcMain.on('engine:connect', (event) => {
+ipcMain.on('engine:connect', (event, connection: number) => {
   if (!isOurPage(event)) return;
   link?.close(); // Of the page before a reload.
-  link = new EngineLink(event.sender, home);
+  link = new EngineLink(event.sender, home, connection);
 });
 
-ipcMain.on('engine:send', (event, message: ClientMessage) => {
-  if (isOurPage(event)) link?.send(message);
+ipcMain.on('engine:send', (event, connection: number, message: ClientMessage) => {
+  if (isOurPage(event) && link?.connection === connection) link.send(message);
 });
 
 ipcMain.handle('choose-folder', async (event) => {

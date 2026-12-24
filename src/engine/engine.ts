@@ -4,6 +4,9 @@ import { addProject } from './projects.ts';
 import { EngineServer } from './server.ts';
 import { Store } from './store.ts';
 
+/** How often it looks again for an agent that has a problem, in milliseconds. */
+const AGENT_CHECK = 5000;
+
 export interface EngineOptions {
   /** Holds the database. */
   folder: string;
@@ -11,31 +14,32 @@ export interface EngineOptions {
   /** Tells engines of different versions apart. */
   build: string;
   agents: AgentAdapter[];
-  /** Called once, when an app of another version connected and no agent is working any more. */
-  onReplaced: () => void;
+  /** How long it stays when no window is open and nothing runs, in milliseconds. */
+  idleTime?: number;
+  /** Called once, when it is idle, or when an app of another version waits and no agent is working. */
+  onDone: () => void;
 }
 
-export async function startEngine({ folder, socketPath, build, agents, onReplaced }: EngineOptions) {
+export async function startEngine({ folder, socketPath, build, agents, idleTime = 10_000, onDone }: EngineOptions) {
   const store = new Store(folder);
   const chats = new Chats(store);
   await chats.start(agents);
 
-  let replacing: NodeJS.Timeout | undefined;
+  let isReplaced = false;
+  let idleSince = Date.now();
+  let agentsCheckedAt = Date.now();
   const server = new EngineServer({
     socketPath,
     build,
     snapshot: () => ({ ...store.snapshot(), agents: chats.agentList() }),
     lastSeq: () => store.lastSeq(),
     changesSince: (seq) => store.changesSince(seq),
-    onReplaced: () => {
-      // A turn that waits for the user cannot finish, because no window can reach this engine.
-      // It is left as it is; the next engine marks it as stopped and the chat offers Continue.
-      replacing ??= setInterval(() => {
-        if (chats.isWorking()) return;
-        clearInterval(replacing);
-        onReplaced();
-      }, 200);
+    onConnected: () => {
+      if (Date.now() - agentsCheckedAt < AGENT_CHECK) return;
+      agentsCheckedAt = Date.now();
+      void chats.findAgents();
     },
+    onReplaced: () => (isReplaced = true),
     handlers: {
       addProject: ({ folder }) => ({ projectId: addProject(store, folder) }),
       startChat: (params) => ({ chatId: chats.startChat(params) }),
@@ -85,9 +89,25 @@ export async function startEngine({ folder, socketPath, build, agents, onReplace
   store.onChange = (change) => server.broadcast(change);
   await server.listen();
 
+  const clock = setInterval(() => {
+    const now = Date.now();
+    if (server.hasWindows() || !chats.isIdle()) idleSince = now;
+    // A turn that waits for the user cannot finish when no window can reach this engine. It is left
+    // as it is; the next engine marks it as stopped and the chat offers Continue.
+    if (isReplaced ? !chats.isWorking() : now - idleSince >= idleTime) {
+      clearInterval(clock);
+      onDone();
+      return;
+    }
+    if (server.hasWindows() && now - agentsCheckedAt >= AGENT_CHECK) {
+      agentsCheckedAt = now;
+      void chats.findAgents((agent) => agent.problem !== null);
+    }
+  }, 200);
+
   return {
     close() {
-      clearInterval(replacing);
+      clearInterval(clock);
       server.close();
       store.close();
     },

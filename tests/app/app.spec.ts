@@ -1,5 +1,8 @@
 import { _electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { createRequire } from 'node:module';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -39,7 +42,11 @@ test.beforeEach(async () => {
 
 test.afterEach(async () => {
   await app.close();
-  process.kill(enginePid(), 'SIGTERM');
+  try {
+    process.kill(enginePid(), 'SIGTERM');
+  } catch {
+    // It stopped by itself already.
+  }
   rmSync(home, { recursive: true, force: true, maxRetries: 10 });
 });
 
@@ -103,4 +110,35 @@ test('the window is sandboxed and never shown', async () => {
   expect(page.url()).toBe(address);
   expect(app.windows()).toHaveLength(1);
   await page.screenshot({ path: test.info().outputPath('page.png') });
+});
+
+test('the engine stops by itself after the app quits', async () => {
+  const engine = enginePid();
+  const isAlive = () => {
+    try {
+      return process.kill(engine, 0);
+    } catch {
+      return false;
+    }
+  };
+  await app.close();
+  expect(isAlive()).toBe(true);
+  await expect.poll(isAlive, { timeout: 15_000 }).toBe(false);
+});
+
+test('a second engine cannot take over the data of the first', async () => {
+  const folder = join(home, 'two');
+  mkdirSync(folder);
+  const electron = createRequire(import.meta.url)('electron') as string;
+  // Collecting garbage all the time: the lock was once lost that way.
+  const args = ['--gc-interval=200', 'out/main/engine.js', folder, join(folder, 'engine.sock'), 'fake'];
+  const start = () => spawn(electron, args, { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: 'ignore' });
+  const first = start();
+  await expect.poll(() => existsSync(join(folder, 'engine.pid'))).toBe(true);
+  const second = start();
+  const [code] = (await once(second, 'exit')) as [number];
+  expect(code).toBe(1);
+  expect(first.exitCode).toBeNull();
+  expect(readFileSync(join(folder, 'engine.pid'), 'utf8')).toBe(String(first.pid));
+  first.kill();
 });

@@ -142,6 +142,7 @@ function StartChips({ tabId }: { tabId: string }) {
       <Chip icon="folder" label={project ? `Project: ${project.name}` : undefined} onOpen={pickProject}>
         {project?.name ?? 'Choose a folder'}
       </Chip>
+      {!agents.length && <span className="dim">Looking for agents…</span>}
       {agent && (
         <Chip
           label={`Agent: ${agent.name}`}
@@ -184,15 +185,17 @@ function StartChips({ tabId }: { tabId: string }) {
 const modelItems = (agent: Agent, modelId: string, pick: (modelId: string) => void): MenuItem[] =>
   agent.models.map(({ id, name }) => ({ text: name, checked: id === modelId, run: () => pick(id) }));
 
-const effortItems = (agent: Agent, modelId: string, effortId: string | null, pick: (effortId: string) => void): MenuItem[] =>
-  (agent.models.find((model) => model.id === modelId)?.efforts ?? []).map(({ id, name }) => ({
-    text: name,
-    checked: id === effortId,
-    run: () => pick(id),
-  }));
+function effortItems(agent: Agent, modelId: string, effortId: string | null, pick: (effortId: string | null) => void): MenuItem[] {
+  const model = agent.models.find((one) => one.id === modelId);
+  if (!model?.efforts.length) return [];
+  const item = (id: string | null, text: string): MenuItem => ({ text, checked: id === effortId, run: () => pick(id) });
+  // Without a default of its own, the model can also be left to choose.
+  return [...(model.defaultEffortId ? [] : [item(null, DEFAULT_EFFORT)]), ...model.efforts.map(({ id, name }) => item(id, name))];
+}
 
+const DEFAULT_EFFORT = 'Default effort';
 const effortName = (agent: Agent, modelId: string, effortId: string | null) =>
-  agent.models.find((model) => model.id === modelId)?.efforts.find((effort) => effort.id === effortId)?.name ?? 'Effort';
+  agent.models.find((model) => model.id === modelId)?.efforts.find((effort) => effort.id === effortId)?.name ?? DEFAULT_EFFORT;
 
 // ---- A running chat: its model, and what it used, both quiet ----
 
@@ -201,7 +204,7 @@ function ChatChips({ chat: { chat, turns } }: { chat: ChatState }) {
   const model = agent?.models.find((one) => one.id === chat.modelId);
   const use = totalUse(turns);
 
-  const update = (change: { modelId?: string; effortId?: string }) =>
+  const update = (change: { modelId?: string; effortId?: string | null }) =>
     void attempt(chat.id, () => request('updateChat', { chatId: chat.id, ...change }));
   const pickModel = (anchor: HTMLElement) => {
     if (!agent) return;

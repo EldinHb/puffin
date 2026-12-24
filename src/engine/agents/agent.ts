@@ -17,6 +17,8 @@ export interface TurnInput {
   folder: string;
   modelId: string;
   effortId: string | null;
+  /** What `session` was last told in this chat, so that the agent remembers what was said. */
+  session: string | null;
   signal: AbortSignal;
 }
 
@@ -34,7 +36,11 @@ export interface TurnEvents {
   approve(ask: { title: string; detail: string; reason: string | null }): Promise<boolean>;
   /** Waits for the user. Rejects when the turn is stopped. */
   ask(question: Question): Promise<Answer>;
-  /** The files this turn changed. */
+  /** The agent's name for this conversation. Null when its memory of it is gone. */
+  session(id: string | null): void;
+  /** The process that does this turn, so that it can be ended if the engine crashes. */
+  process(pid: number): void;
+  /** For the scripted agent. The engine itself finds out what a real one changed. */
   result(files: ResultItem['files']): void;
   /** What the turn used up to now, not what was added. */
   usage(usage: Usage): void;

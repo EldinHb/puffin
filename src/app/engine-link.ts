@@ -1,5 +1,5 @@
 import type { WebContents } from 'electron';
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { closeSync, openSync } from 'node:fs';
 import { connect, type Socket } from 'node:net';
 import { join } from 'node:path';
@@ -21,6 +21,8 @@ export class EngineLink {
   constructor(
     private readonly window: WebContents,
     private readonly home: Home,
+    /** Chosen by the page. Goes with every event, so that it can tell its connections apart. */
+    readonly connection: number,
   ) {
     void this.keepConnected();
   }
@@ -69,15 +71,20 @@ export class EngineLink {
   }
 
   private tell(event: LinkEvent) {
-    if (!this.stopped.signal.aborted && !this.window.isDestroyed()) this.window.send('engine:event', event);
+    if (!this.stopped.signal.aborted && !this.window.isDestroyed()) this.window.send('engine:event', this.connection, event);
   }
 }
+
+/** The engine that this app started last. */
+let started: ChildProcess | null = null;
 
 async function connectOrStart(home: Home): Promise<Socket> {
   const running = await tryConnect(home.socketPath);
   if (running) return running;
 
-  const engine = startEngine(home);
+  // A page that reloads while the engine is starting waits for that one.
+  const isStarting = started !== null && started.exitCode === null && started.signalCode === null;
+  const engine = isStarting ? started! : (started = startEngine(home));
   const deadline = Date.now() + START_TIME;
   while (Date.now() < deadline && engine.exitCode === null && engine.signalCode === null) {
     await sleep(50);
@@ -100,10 +107,10 @@ function tryConnect(path: string): Promise<Socket | null> {
 }
 
 /** The engine is a process of its own, so that agents go on when the app quits. */
-function startEngine({ folder, socketPath, isTrial }: Home) {
+function startEngine({ folder, socketPath, agent }: Home) {
   const log = openSync(join(folder, 'engine.log'), 'a', 0o600);
   const script = join(import.meta.dirname, 'engine.js');
-  const engine = spawn(process.execPath, [script, folder, socketPath, ...(isTrial ? ['--fake-agent'] : [])], {
+  const engine = spawn(process.execPath, [script, folder, socketPath, agent], {
     cwd: folder,
     detached: true,
     stdio: ['ignore', log, log],

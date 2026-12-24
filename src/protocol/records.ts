@@ -28,7 +28,7 @@ export const Chat = z.object({
   agentId: id,
   /** Used from the next turn on. */
   modelId: id,
-  /** Null when the model has no choice of effort. */
+  /** Null when the model has no choice of effort, or when the agent uses its own default. */
   effortId: id.nullable(),
   createdAt: time,
   /** When the user last sent something. */
@@ -158,6 +158,7 @@ const Choice = z.object({ id, name: z.string() });
 export const AgentModel = Choice.extend({
   /** Empty when the model has no choice of effort. */
   efforts: z.array(Choice),
+  /** Null when there is no choice, or when the agent does not say. Then no effort is a choice too: its own default. */
   defaultEffortId: id.nullable(),
 });
 export type AgentModel = z.infer<typeof AgentModel>;

@@ -9,8 +9,8 @@ export interface Home {
   /** Everything Puffin stores is in here: database, socket, log and the window's own storage. */
   folder: string;
   socketPath: string;
-  /** True for development and test runs, which get the fake agent. */
-  isTrial: boolean;
+  /** Development and test runs get the fake agent, unless PUFFIN_AGENT says claude. */
+  agent: 'claude' | 'fake';
 }
 
 /**
@@ -25,5 +25,5 @@ export function findHome(): Home {
     throw new Error(`The data folder needs a shorter path, for the engine's socket: ${folder}`);
   }
   mkdirSync(folder, { recursive: true, mode: 0o700 });
-  return { folder, socketPath, isTrial: Boolean(trial) };
+  return { folder, socketPath, agent: trial && process.env.PUFFIN_AGENT !== 'claude' ? 'fake' : 'claude' };
 }

@@ -1,0 +1,382 @@
+import {
+  query,
+  type CanUseTool,
+  type HookCallback,
+  type Options,
+  type SDKAssistantMessage,
+  type SDKPartialAssistantMessage,
+  type SDKResultMessage,
+  type SDKUserMessage,
+} from '@anthropic-ai/claude-agent-sdk';
+import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { ProblemError, toProblem, type Agent, type Usage } from '../../protocol/index.ts';
+import { sendsSomething } from '../guard.ts';
+import type { AgentAdapter, TurnEvents, TurnInput } from './agent.ts';
+import { checkVersion, findClaude, isSignedIn, notSignedIn, type ClaudeProgram } from './claude-program.ts';
+import { describeTool, leavesFolder, outputOf, type ToolInput } from './claude-tools.ts';
+
+// Claude Code through the Agent SDK, which runs the `claude` the user installed and signed in to.
+// Nothing outside this file knows the SDK. One turn is one process, which resumes the session.
+
+const NAME = 'Claude Code';
+const CONTINUE = 'Your last turn was broken off. Look at what is already done, and go on from there.';
+const REFUSED = 'The user did not allow this. Do not try to do it another way.';
+/** How long `claude` gets to stop, or to save its session and exit after the last answer. */
+const STOP_TIME = 3000;
+
+// Tools for work in the project. Left out are the ones that schedule work, message other sessions,
+// publish something, or make their own worktrees. A tool that is new in `claude` is off until it is added.
+const TOOLS = [
+  'AskUserQuestion', 'Bash', 'Edit', 'Glob', 'Grep', 'LSP', 'NotebookEdit', 'Read', 'Skill', 'Task',
+  'TaskCreate', 'TaskGet', 'TaskList', 'TaskUpdate', 'TodoWrite', 'ToolSearch', 'WebFetch', 'WebSearch', 'Write',
+];
+
+export class ClaudeAgent implements AgentAdapter {
+  /** The file remembers which project settings the user trusts. */
+  constructor(private readonly trustFile: string) {}
+
+  async describe(): Promise<Agent> {
+    const agent: Agent = { id: 'claude', name: NAME, models: [], defaultModelId: null, problem: null };
+    try {
+      const program = await findClaude();
+      await checkVersion(program);
+      const signedIn = await isSignedIn(program);
+      agent.models = await modelsOf(program);
+      agent.defaultModelId = agent.models[0]?.id ?? null;
+      if (!signedIn) throw notSignedIn();
+    } catch (error) {
+      if (!(error instanceof ProblemError)) console.error(error);
+      agent.problem =
+        error instanceof ProblemError
+          ? toProblem(error)
+          : { code: 'agent-unavailable', message: 'Claude Code did not answer.', fix: 'Run `claude` in a terminal to see what is wrong.' };
+    }
+    return agent;
+  }
+
+  async run(input: TurnInput, events: TurnEvents) {
+    const { signal } = input;
+    const program = await findClaude();
+    const settingSources = await this.settingSources(input.folder, events);
+    signal.throwIfAborted();
+
+    const messages = new MessageQueue();
+    messages.add(input.prompt ?? CONTINUE);
+    const turn = query({
+      prompt: messages.stream(),
+      options: {
+        ...optionsFor(program, events),
+        cwd: input.folder,
+        model: input.modelId,
+        effort: (input.effortId as Options['effort']) ?? undefined,
+        resume: input.session ?? undefined,
+        settingSources,
+        includePartialMessages: true,
+        canUseTool: askUser(input.folder, events),
+        hooks: {
+          PreToolUse: [{ hooks: [guard(input.folder)], onFailure: 'block' }],
+          // Between two steps is the moment that `claude` can take a message.
+          PostToolUse: [{ hooks: [() => Promise.resolve(pass(events, messages))] }],
+        },
+      },
+    });
+
+    let killTimer: NodeJS.Timeout | undefined;
+    const closeSoon = () => (killTimer ??= setTimeout(() => turn.close(), STOP_TIME));
+    const stop = () => {
+      turn.interrupt().catch(() => {});
+      closeSoon();
+    };
+    signal.addEventListener('abort', stop, { once: true });
+    if (signal.aborted) stop();
+
+    const reader = new TurnReader(input.folder, events);
+    let isFinished = false;
+    try {
+      for await (const message of turn) {
+        if (message.type === 'system' && message.subtype === 'init') events.session(message.session_id);
+        if (message.type === 'stream_event') reader.stream(message);
+        if (message.type === 'assistant') reader.assistant(message);
+        if (message.type === 'user') reader.toolResults(message);
+        if (message.type !== 'result') continue;
+
+        reader.result(message, events);
+        // A message that arrived too late for this answer starts another one by itself.
+        if (!signal.aborted && message.queued_turn_count) continue;
+        if (!signal.aborted && events.takeMessages().map((text) => messages.add(text)).length) continue;
+        isFinished = true;
+        messages.end(); // Then `claude` exits, and this loop ends.
+        closeSoon();
+      }
+      if (!signal.aborted && !isFinished) throw new ProblemError('agent-failed', 'Claude Code stopped in the middle of its work.', 'Choose Continue to go on.');
+    } finally {
+      clearTimeout(killTimer);
+      signal.removeEventListener('abort', stop);
+      messages.end();
+      turn.close();
+    }
+  }
+
+  /**
+   * The user's settings and the project's, as in a terminal. A project's settings can run commands
+   * and allow tools. In a terminal `claude` asks whether to trust a folder; through the SDK it does
+   * not, so we ask, and again when those settings change.
+   */
+  private async settingSources(folder: string, events: TurnEvents): Promise<Options['settingSources']> {
+    const files = ['.claude/settings.json', '.claude/settings.local.json'].filter((file) => existsSync(join(folder, file)));
+    if (!files.length) return ['user', 'project', 'local'];
+    const detail = files.map((file) => `${file}\n${readFileSync(join(folder, file), 'utf8')}`).join('\n\n');
+    const key = createHash('sha256').update(`${folder}\0${detail}`).digest('hex');
+    const trusted = existsSync(this.trustFile) ? (JSON.parse(readFileSync(this.trustFile, 'utf8')) as string[]) : [];
+    if (!trusted.includes(key)) {
+      const allowed = await events.approve({
+        title: 'Trust this project’s Claude settings',
+        detail,
+        reason: 'They can run commands and allow tools without asking. Without them, the project’s CLAUDE.md is not used either.',
+      });
+      if (!allowed) return ['user'];
+      writeFileSync(this.trustFile, JSON.stringify([...trusted, key]));
+    }
+    return ['user', 'project', 'local'];
+  }
+}
+
+function optionsFor({ path, env }: ClaudeProgram, events?: TurnEvents): Options {
+  return {
+    pathToClaudeCodeExecutable: path,
+    env,
+    tools: TOOLS,
+    systemPrompt: { type: 'preset', preset: 'claude_code' },
+    permissionMode: 'default', // Whatever the user's settings say, such as skipping permissions.
+    strictMcpConfig: true, // No MCP servers from settings, plugins or the user's account.
+    settingsDelivery: 'initialize',
+    // Commands may write in the project. A new network address and leaving the sandbox are asked.
+    sandbox: {
+      enabled: true,
+      failIfUnavailable: true,
+      autoAllowBashIfSandboxed: false,
+      allowUnsandboxedCommands: true,
+      network: { allowLocalBinding: true },
+    },
+    stderr: (text) => console.error(`claude: ${text}`),
+    spawnClaudeCodeProcess: ({ command, args, cwd, env, signal }) => {
+      // In a process group of its own, so that all of it can be ended after a crash of the engine.
+      const child = spawn(command, args, { cwd, env, signal, detached: true, stdio: ['pipe', 'pipe', 'inherit'] });
+      if (child.pid) events?.process(child.pid);
+      return child;
+    },
+  };
+}
+
+/** What `claude` offers this user. Starting it for this costs nothing, because no message is sent. */
+async function modelsOf(program: ClaudeProgram): Promise<Agent['models']> {
+  const messages = new MessageQueue();
+  const session = query({ prompt: messages.stream(), options: { ...optionsFor(program), settingSources: ['user'], persistSession: false } });
+  const timer = setTimeout(() => session.close(), 20_000);
+  try {
+    const models = await session.supportedModels();
+    return models.map((model) => ({
+      id: model.value,
+      name: model.displayName,
+      efforts: (model.supportedEffortLevels ?? []).map((id) => ({ id, name: id === 'xhigh' ? 'Extra high' : capital(id) })),
+      defaultEffortId: null, // `claude` does not say; without a choice it uses its own.
+    }));
+  } finally {
+    clearTimeout(timer);
+    messages.end();
+    session.close();
+  }
+}
+
+/** Why a tool has to be asked, whatever the user's allow rules say. */
+function mustAsk(folder: string, tool: string, input: ToolInput): string | null {
+  if (typeof input.command === 'string') {
+    const reasons = [
+      sendsSomething(input.command),
+      input.dangerouslyDisableSandbox === true ? 'It runs outside the sandbox, with full access to your files and the network.' : null,
+    ];
+    return reasons.filter(Boolean).join(' ') || null;
+  }
+  return leavesFolder(folder, tool, input);
+}
+
+const guard =
+  (folder: string): HookCallback =>
+  (hook) => {
+    if (hook.hook_event_name !== 'PreToolUse') return Promise.resolve({});
+    const reason = mustAsk(folder, hook.tool_name, hook.tool_input as ToolInput);
+    if (!reason) return Promise.resolve({});
+    return Promise.resolve({
+      hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: reason },
+    });
+  };
+
+function pass(events: TurnEvents, messages: MessageQueue) {
+  for (const text of events.takeMessages()) messages.add(text);
+  return {};
+}
+
+const askUser =
+  (folder: string, events: TurnEvents): CanUseTool =>
+  async (tool, input, { decisionReason }) => {
+    try {
+      if (tool === 'AskUserQuestion') return { behavior: 'allow', updatedInput: { ...input, answers: await answers(input, events) } };
+      const { title, detail, full } = describeTool(folder, tool, input);
+      const allowed = await events.approve({
+        title,
+        detail: full ?? detail ?? JSON.stringify(input, null, 2),
+        reason: mustAsk(folder, tool, input) ?? decisionReason ?? null,
+      });
+      return allowed ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: REFUSED };
+    } catch {
+      return { behavior: 'deny', message: 'The user stopped the turn.', interrupt: true };
+    }
+  };
+
+interface AskedQuestion {
+  question: string;
+  options: { label: string; description?: string }[];
+  multiSelect?: boolean;
+}
+
+async function answers(input: ToolInput, events: TurnEvents) {
+  const given: Record<string, string> = {};
+  for (const { question, options, multiSelect } of input.questions as AskedQuestion[]) {
+    const { choices, text } = await events.ask({
+      question,
+      options: options.map(({ label, description }) => ({ label, description: description ?? null })),
+      multiple: multiSelect ?? false,
+    });
+    given[question] = [...choices, ...(text ? [text] : [])].join(', ');
+  }
+  return given;
+}
+
+/** Turns what `claude` reports into text, steps, use and problems. Helper agents only show as one step. */
+class TurnReader {
+  private messageId = '';
+  /** Messages whose text came in pieces, so that it is not shown again as a whole. */
+  private readonly streamed = new Set<string>();
+  private readonly steps = new Map<string, ReturnType<typeof describeTool>>();
+  private readonly used = new Map<string, Omit<Usage, 'dollars'>>();
+  private problem: ProblemError | null = null;
+
+  constructor(
+    private readonly folder: string,
+    private readonly events: TurnEvents,
+  ) {}
+
+  stream({ event, parent_tool_use_id }: SDKPartialAssistantMessage) {
+    if (parent_tool_use_id) return;
+    if (event.type === 'message_start') {
+      this.messageId = event.message.id;
+      this.count(event.message.usage);
+    }
+    if (event.type === 'message_delta') this.count({ ...event.usage, input_tokens: null });
+    if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') {
+      this.streamed.add(this.messageId);
+      this.events.text(`${this.messageId}-${event.index}`, event.delta.text);
+    }
+  }
+
+  assistant({ message, error, parent_tool_use_id }: SDKAssistantMessage) {
+    if (parent_tool_use_id) return;
+    for (const block of message.content) {
+      if (block.type === 'text' && error) this.problem = problemFor(error, block.text);
+      else if (block.type === 'text' && !this.streamed.has(message.id)) this.events.text(message.id, block.text);
+      if (block.type !== 'tool_use') continue;
+      const step = describeTool(this.folder, block.name, block.input as ToolInput);
+      if (step.hidden) continue;
+      this.steps.set(block.id, step);
+      this.show(block.id, 'working', null);
+    }
+  }
+
+  toolResults({ message, parent_tool_use_id }: Pick<SDKUserMessage, 'message' | 'parent_tool_use_id'>) {
+    if (parent_tool_use_id || typeof message.content === 'string') return;
+    for (const block of message.content) {
+      if (block.type === 'tool_result') this.show(block.tool_use_id, block.is_error ? 'failed' : 'done', outputOf(block.content));
+    }
+  }
+
+  result(result: SDKResultMessage, events: TurnEvents) {
+    const models = Object.values(result.modelUsage);
+    if (models.length) {
+      const sum = (pick: (model: (typeof models)[number]) => number) => models.reduce((total, model) => total + pick(model), 0);
+      events.usage({
+        inputTokens: sum((model) => model.inputTokens + model.cacheReadInputTokens + model.cacheCreationInputTokens),
+        cachedTokens: sum((model) => model.cacheReadInputTokens),
+        outputTokens: sum((model) => model.outputTokens),
+        dollars: models.some((model) => model.costBasis === 'unknown') ? null : result.total_cost_usd,
+      });
+    }
+    if (result.subtype !== 'success' && result.startup_failure_reason === 'resume_target_not_found') {
+      events.session(null);
+      throw new ProblemError('agent-failed', 'Claude Code no longer has the memory of this chat.', 'Choose Continue to go on without it.');
+    }
+    if (this.problem) throw this.problem;
+    if (result.is_error) {
+      const text = result.subtype === 'success' ? result.result : result.errors.join(' ');
+      throw new ProblemError('agent-failed', `Claude Code stopped: ${text || 'it did not say why.'}`, 'Choose Continue to try again.');
+    }
+  }
+
+  private show(id: string, state: 'working' | 'done' | 'failed', output: string | null) {
+    const step = this.steps.get(id);
+    if (step) this.events.step(id, { action: step.action, title: step.title, detail: step.detail, output, state });
+  }
+
+  /** Dollars follow at the end, when `claude` reports them. */
+  private count(usage: { input_tokens: number | null; output_tokens: number; cache_read_input_tokens?: number | null; cache_creation_input_tokens?: number | null }) {
+    const cached = usage.cache_read_input_tokens ?? 0;
+    const before = this.used.get(this.messageId);
+    this.used.set(this.messageId, {
+      ...(usage.input_tokens === null && before
+        ? before
+        : { inputTokens: (usage.input_tokens ?? 0) + cached + (usage.cache_creation_input_tokens ?? 0), cachedTokens: cached }),
+      outputTokens: usage.output_tokens,
+    });
+    const total = { inputTokens: 0, cachedTokens: 0, outputTokens: 0, dollars: null };
+    for (const one of this.used.values()) {
+      total.inputTokens += one.inputTokens;
+      total.cachedTokens += one.cachedTokens;
+      total.outputTokens += one.outputTokens;
+    }
+    this.events.usage(total);
+  }
+}
+
+function problemFor(error: NonNullable<SDKAssistantMessage['error']>, text: string): ProblemError {
+  if (error === 'authentication_failed') return notSignedIn();
+  return new ProblemError('agent-failed', `Claude Code stopped: ${text}`, 'Choose Continue to try again.');
+}
+
+/** What the user says, as the stream that the SDK reads. */
+class MessageQueue {
+  private readonly waiting: SDKUserMessage[] = [];
+  private wake = () => {};
+  private ended = false;
+
+  add(text: string) {
+    this.waiting.push({ type: 'user', message: { role: 'user', content: text }, parent_tool_use_id: null, priority: 'next' });
+    this.wake();
+  }
+
+  end() {
+    this.ended = true;
+    this.wake();
+  }
+
+  async *stream(): AsyncGenerator<SDKUserMessage> {
+    while (!this.ended) {
+      const next = this.waiting.shift();
+      if (next) yield next;
+      else await new Promise<void>((resolve) => (this.wake = resolve));
+    }
+  }
+}
+
+const capital = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
