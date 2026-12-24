@@ -31,8 +31,10 @@ function openWindow() {
       backgroundThrottling: !isHidden,
     },
   });
-  // The page never leaves itself and opens nothing.
-  window.webContents.on('will-navigate', (event) => event.preventDefault());
+  // The page never leaves itself and opens nothing. It may reload, as the development server does.
+  window.webContents.on('will-navigate', (event) => {
+    if (event.url !== event.initiator?.url) event.preventDefault();
+  });
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.on('closed', () => {
     link?.close();

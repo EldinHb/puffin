@@ -2,6 +2,7 @@ import react from '@vitejs/plugin-react';
 import { defineConfig } from 'electron-vite';
 import { createHash } from 'node:crypto';
 import { globSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 
 // Changes when the engine or the protocol changes. An app that meets an engine from
 // another build knows by this that the engine has to be replaced.
@@ -51,6 +52,6 @@ export default defineConfig({
   renderer: {
     root: 'src/ui',
     plugins: [react(), contentPolicy],
-    build: { rollupOptions: { input: 'src/ui/index.html' } },
+    build: { rollupOptions: { input: resolve('src/ui/index.html') } },
   },
 });

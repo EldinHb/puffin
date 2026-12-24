@@ -94,5 +94,13 @@ test('the window is sandboxed and never shown', async () => {
     data: app.getPath('userData'),
   }));
   expect(window).toEqual({ visible: [false], data: home });
+
+  const address = page.url();
+  await page.evaluate(`location.href = 'https://example.com/'`);
+  await page.evaluate(`window.open('https://example.com/') === null`);
+  await page.evaluate('location.reload()');
+  await expect(page.getByTestId('connection')).toHaveText('online');
+  expect(page.url()).toBe(address);
+  expect(app.windows()).toHaveLength(1);
   await page.screenshot({ path: test.info().outputPath('page.png') });
 });

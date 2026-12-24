@@ -7,7 +7,7 @@ Needs Node 22.13 or later on macOS. `npm install`, then:
 | `npm run dev` | Starts the app with the fake agent. Changes in `src/ui` show at once |
 | `npm run check` | Types and lint |
 | `npm test` | Logic, the store, and a real engine behind a real socket |
-| `npm run test:app` | Builds, then drives the real app. Windows stay hidden |
+| `npm run test:app` | Builds, then drives the real app. Windows stay hidden; `page.screenshot()` still works |
 | `npm run build` | Builds into `out/` |
 
 ## Data and the engine
