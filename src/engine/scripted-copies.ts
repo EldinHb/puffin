@@ -181,13 +181,16 @@ export class ScriptedCopies implements Copies {
     if (isFirst && title.includes('full disk')) {
       return Promise.reject(new ProblemError('cannot-accept', 'The disk is full. Nothing was changed.', 'Make some room, then accept again.'));
     }
+    if (isFirst && title.includes('no room')) {
+      return Promise.reject(new ProblemError('disk-full', 'The disk is full.', 'Make some room, then try again.')); // Found out before Accept looked at anything.
+    }
     if (isFirst && title.includes('locked')) {
       return Promise.reject(new ProblemError('cannot-accept', 'Puffin cannot replace src/frost/warning.ts in /tmp/puffin-fake/garden, because the file or its folder is locked or read-only. Nothing was changed.', 'Unlock it, then accept again.'));
     }
     if (isFirst && title.includes('editing')) {
       return Promise.reject(new ProblemError('cannot-accept', 'You are changing src/frost/warning.ts yourself. Nothing was changed.', 'Commit or undo your change in that file, then accept again.'));
     }
-    const accepted: Accepted[] = result.repositories.map(({ repositoryId }) => ({ repositoryId, commit: 'c0ffee1c0ffee1c0ffee1c0ffee1c0ffee1c0ffe', branch: 'main', newer: title.includes('newer') ? 3 : 0, isElsewhere: title.includes('elsewhere'), saved: title.includes('saving') ? [{ path: 'src/frost/warning.ts', place: `${chat.repositories[0]!.worktree!.folder}/.git/puffin-kept/2026-07-30T10-00-00.000Z/was/old/src/frost/warning.ts` }] : [] }));
+    const accepted: Accepted[] = result.repositories.map(({ repositoryId }) => ({ repositoryId, commit: 'c0ffee1c0ffee1c0ffee1c0ffee1c0ffee1c0ffe', branch: 'main', newer: title.includes('newer') ? 3 : 0, isElsewhere: title.includes('elsewhere'), saved: title.includes('saving') ? [{ path: 'src/frost/warning.ts', place: '/tmp/puffin-fake/kept/now/was/old/src/frost/warning.ts' }] : [] }));
     if (isFirst && title.includes('halfway') && accepted.length > 1) {
       return Promise.resolve({ accepted: accepted.slice(0, 1), problem: { code: 'cannot-accept' as const, message: `Puffin was cut off, and src/zones.ts changed since then. Only ${basename(chat.repositories[0]!.worktree!.folder)} has the work.`, fix: 'Commit or undo your change in that file, then accept the rest.' } });
     }
@@ -214,7 +217,7 @@ export class ScriptedCopies implements Copies {
   bringBack(chat: Chat, result: ResultItem) {
     const copy = this.copy(chat.id);
     this.set(copy, copy.history.at(-1)?.turn ?? 1, Object.fromEntries(result.repositories.map(({ repositoryId, files }) => [repositoryId, files])));
-    return Promise.resolve([]);
+    return Promise.resolve(this.changedByHand(chat));
   }
 
   rewind(chat: Chat, turn: Turn) {
@@ -227,7 +230,12 @@ export class ScriptedCopies implements Copies {
   undoRewind(chat: Chat) {
     const copy = this.copy(chat.id);
     copy.files = copy.before;
-    return Promise.resolve([]);
+    return Promise.resolve(this.changedByHand(chat));
+  }
+
+  /** What the user changed in the copy, which a way back replaces. */
+  private changedByHand({ title }: Chat) {
+    return title.toLowerCase().includes('by hand') ? [{ path: 'src/frost/warning.ts', place: '/tmp/puffin-fake/kept/now/was/src/frost/warning.ts' }] : [];
   }
 
   private set(copy: Copy, turn: number, files: Files) {

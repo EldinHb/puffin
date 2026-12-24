@@ -366,6 +366,8 @@ A word in the message chooses what it does:
 | `newer` in the first message | Accept finds three newer commits on the branch and takes the work in beside them (`accepted.newer`) |
 | `elsewhere`, `saving` in the first message | Accept only moves the branch (`accepted.isElsewhere`); a file was saved during it (`accepted.saved`) |
 | `detached`, `full disk`, `locked` in the first message | The first Accept is refused: no branch, no room, or a file that cannot be replaced |
+| `no room` in the first message | The disk is full before Accept looks at anything (`disk-full`), which the engine does not keep with the result |
+| `by hand` in the first message | Bring back and undoing a rewind replace a file that you changed in the copy (`saved`) |
 | `low room` in the first message | The disk is nearly full (`state.lowRoom`), until you delete something of `listKept` |
 | `unnamed`, `own message` | The agent proposes no commit message, so it is made from yours; the other repositories get a message of their own |
 | `repository` | Asks for the folder `greenhouse-api` beside yours. With `only read` too: to read it |
