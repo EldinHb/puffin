@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { ApprovalItem, Bridge, BridgeEvent, Method, Params, Reply, Turn } from '../../src/protocol/index.ts';
-import { chatStatus, emptyState, nextState, type ChatState, type ClientState } from '../../src/protocol/index.ts';
+import { chatStatus, emptyState, nextState, repositoriesOf, type ChatState, type ClientState } from '../../src/protocol/index.ts';
 import { scriptedModel, type Asked, type Call } from './scripted-model.ts';
 
 // The real app with the real `claude`, in throwaway repositories. The only remote is a bare
@@ -124,12 +124,17 @@ export class RealApp {
 
   async start(text: string, folder = this.project) {
     const { projectId } = await this.ask('addProject', { folder });
-    const { brings } = this.state.projects.find((one) => one.id === projectId)!;
-    await this.ask('trustProject', { projectId, brings });
-    await this.ask('updateProject', { projectId, sandbox: this.sandbox });
+    const { id: repositoryId, brings } = this.repository(projectId);
+    await this.ask('trustRepository', { repositoryId, brings });
+    await this.ask('updateRepository', { repositoryId, sandbox: this.sandbox });
     const agent = { agentId: 'claude', modelId: 'haiku', effortId: 'low', modeId: this.modeId };
     ({ chatId: this.chatId } = await this.ask('startChat', { projectId, ...agent, text }));
     await expect.poll(() => this.state.chats.has(this.chatId)).toBe(true);
+  }
+
+  /** Where the agents of a project start. */
+  repository(projectId = this.state.projects[0]!.id) {
+    return repositoriesOf(this.state, this.state.projects.find((one) => one.id === projectId)!)[0]!;
   }
 
   get chat(): ChatState {

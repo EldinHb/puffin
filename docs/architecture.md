@@ -22,14 +22,17 @@ SQLite, from the module built into Node, behind one file so it can be swapped. T
 
 | Record | Main fields |
 | --- | --- |
-| Project | folder, setup and test commands |
-| Chat | project, lead agent, spending limit, worktree |
-| Turn | chat, start, end, cost, checkpoint before it |
-| Item | turn, kind (text, step, plan, question, approval, limit, result), content, needs user, answer |
+| Repository | folder, trust, sandbox, kept rules and addresses, setup and test commands, ignored files to copy |
+| Project | its repositories in order, each to change or only to read; a text on how they fit together |
+| Chat | project, lead agent, spending limit, its own list of repositories with a worktree for each |
+| Turn | chat, start, end, cost, the models that worked, checkpoint before it |
+| Item | turn, kind (text, step, plan, question, approval, repository, limit, result), content, needs user, answer |
 | Task | chat, title, role, stage, state, what it waits for |
 | Agent run | task or chat, agent, model, effort, session id, state, tokens, cost |
 | Message | from, to, task, text, when delivered |
 | Checkpoint | chat, git commit, agent session, time |
+
+**A project is one or more repositories,** anywhere on the computer. Most have one, and then nothing shows of this. Trust, settings, rules and the sandbox belong to the repository, so that a yes in one never counts in another. A chat starts with the list of its project and keeps its own from then on: a repository can be added, by the user or after a question from the agent, but not taken out. A folder without git, or without a first commit, can only stand alone, and so can a chat that works in the folder itself: without a copy, Accept could not be one step for all.
 
 **One status.** A task has a stage (Plan, Build, Check, Finish) and a state (waiting, working, needs you, stopped, accepted, dropped). One function turns them into the text and icon that chat, board and Needs you all show. Needs you is not stored: it is every open item that needs the user.
 
@@ -49,6 +52,15 @@ SQLite, from the module built into Node, behind one file so it can be swapped. T
 | Rewind the chat | Proven: fork at a message | Proven: fork at a turn | Proven: fork before each turn, keep the copy |
 | Use | Tokens, estimated dollars | Tokens, share of quota | Tokens, after each step |
 
+**Several repositories.** The agent works in the first one, and gets the others beside it.
+
+| | Claude Code | Codex | Antigravity |
+| --- | --- | --- | --- |
+| Other folders | `additionalDirectories`, also during a turn | writable roots per turn | `--add-dir` |
+| Instructions of the others | `CLAUDE.md` at their top, only with `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1`. Deeper ones are not read | `AGENTS.md` only of the working folder: Puffin has to add the others | Not tested |
+| Rules in their settings | Allow and deny rules do not count: Puffin has to check them. Skills do count | Not tested | Not tested |
+| Sandbox | One for the whole process, so it is on for all when one of them wants it | The same | The same |
+
 One adapter per agent turns this into the same few events. **Dollars are estimates**, since a subscription is not billed per call. For Codex and Antigravity we multiply tokens by a price list, and show tokens where no price is known. A limit can be passed by about one model call.
 
 These tools change fast; `agy` updated itself during the tests. Each adapter names the versions it was tested with, warns on others, and is tested against a recorded conversation.
@@ -66,10 +78,11 @@ Agents get a few MCP tools from Puffin. A secret per run tells the engine who is
 
 ## 5. Git
 
-- **Worktrees.** Every chat, and every team member, works in its own worktree outside the project folder. A setup command prepares it; ignored files such as `.env` are copied only if the project lists them. The chat says once that uncommitted work is not included.
+- **Worktrees.** Every chat, and every team member, works in its own worktree outside the project folder, one for each repository. They lie beside each other as the repositories do, so that relative paths between them keep working where that is possible. A setup command prepares it; ignored files such as `.env` are copied only if the project lists them. The chat says once that uncommitted work is not included.
 - **The engine commits, agents do not.** Codex failed to commit in a linked worktree, and one route for all is simpler.
 - **Bringing together.** Finished tasks merge into the chat's branch one at a time. A conflict goes to the agent whose task came second; then the tests run again.
-- **Accept** builds the merge without touching any file, then moves main forward. Proven: uncommitted work in other files stays as it was. If the user is editing the same file, git refuses, nothing changes, and the card names the file.
+- **Accept** builds the merge without touching any file, then moves main forward. Proven: uncommitted work in other files stays as it was. If the user is editing the same file, git refuses, nothing changes, and the card names the file. With several repositories Accept is one step: all of them are checked first, and when one cannot take it none changes. Each gets its own commit. What was cut off halfway is finished or undone at the next start. When neither is possible, because a file changed in between, the result says “Accepted in part” and which ones have it, and Accept tries the rest again.
+- **Only read.** The agent gets a worktree of such a repository too. Its edits there are refused, and what a command changes all the same is put back after the turn.
 - **Checkpoints** are hidden commits made with a separate index. Proven: they include unstaged and new files, keep what was staged beside it, and leave the user's state alone. They do not hold changes inside submodules, and say so. Rewind first saves the present, then restores the worktree and forks the agent's session. It never touches the user's folder and does not undo an Accept.
 
 ## 6. Safety
@@ -201,7 +214,7 @@ Each milestone is an app the user can use. Protocol changes come first; after th
 | | In it | Done when | In parallel | Main risk |
 | --- | --- | --- | --- | --- |
 | **1. Chat** | Claude Code working in the project folder, with a safety checkpoint before each turn. Approvals, stop, model, effort. Tabs, snapping panes, pane keys, command palette (Command K) for what exists so far. The real design, light and dark | The user works in it for a day. Quit during a turn, reopen, and the answer is there. Tests show panes never remount | Engine and Claude; panes; components and theme; chat view | Panes and motion must feel right from the start |
-| **2. Accept** | Worktree per chat, diff, tests, Accept, throw away, rewind, spending limit, Needs you. Codex and Antigravity | With each agent, a small job goes from message to Accept while uncommitted work stays the same byte for byte | Git; each adapter; result card; Needs you | Worktrees in real projects: installs, `.env` |
+| **2. Accept** | Worktree per chat and repository, diff, tests, Accept, throw away, rewind, spending limit, Needs you. Codex and Antigravity | With each agent, a small job goes from message to Accept while uncommitted work stays the same byte for byte | Git; each adapter; result card; Needs you | Worktrees in real projects: installs, `.env` |
 | **3. Daily tools** | Files and editor, search, terminal, git with push, all through the plugin API; the palette finds them too | Small work needs no other editor. Turned off, each leaves no trace. No push without the window | Each tool; approval window | The API grows to fit our own tools |
 | **4. Team** | Plan card, workers, messages, reviewer, board | Two vendors build a real feature and a third session reviews it. A forced loop and a forced overspend both stop | Team logic; plan card and messages; board | Agents spend more on talking than building |
 | **5. Browser, schedules** | Shared browser, pointing, browser tools for agents, scheduled tasks | Point at a button, ask, see it change. A missed schedule runs once after sleep | Browser view; its tools; schedules | Flicker when something floats over the page |

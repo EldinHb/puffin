@@ -7,13 +7,13 @@ const agent = (defaultModeId: string): Agent => ({
   id: 'one',
   name: 'One',
   models: [
-    { id: 'all', name: 'All', efforts: [], defaultEffortId: null, withoutModes: [] },
-    { id: 'few', name: 'Few', efforts: [], defaultEffortId: null, withoutModes: [{ modeId: 'auto', reason: 'It cannot judge.' }] },
+    { id: 'all', name: 'All', efforts: [], defaultEffortId: null, hasPrice: true, withoutModes: [] },
+    { id: 'few', name: 'Few', efforts: [], defaultEffortId: null, hasPrice: true, withoutModes: [{ modeId: 'auto', reason: 'It cannot judge.' }] },
   ],
   defaultModelId: 'all',
   modes,
   defaultModeId,
-  problem: null,
+  problem: null, warnings: [], takesMessages: true,
 });
 
 test('a mode the model does not have stays in the list, with the reason', () => {

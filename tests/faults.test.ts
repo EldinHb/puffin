@@ -8,9 +8,9 @@ import { afterEach, expect, test } from 'vitest';
 import { endEngine, watch } from '../src/app/engine-process.ts';
 import { rescue } from '../src/engine/rescue.ts';
 import { Store } from '../src/engine/store.ts';
-import type { Chat, Project } from '../src/protocol/index.ts';
 import { openDataFolder } from '../src/system/data-folder.ts';
 import { exitCodeFor, explained, startProblem } from '../src/system/problems.ts';
+import { aChat, aProject, aRepository, aTurn } from './records.ts';
 import { agentThat, eventually, folder, online, openTrusted, start, startChat, stop, TestClient, until } from './engine-client.ts';
 
 // What the user hears when something outside Puffin is wrong: files, the disk, the database, the connection.
@@ -201,21 +201,16 @@ test('an engine that stands still is noticed within seconds, and one that is bus
 
 // ---- A damaged database ----
 
-const chat = (id: string, projectId = 'p'): Chat => ({ id, projectId, title: id, agentId: 'a', modelId: 'm', effortId: null, modeId: 'edits', createdAt: 1, updatedAt: 1, waiting: [], removedAt: null });
-const project: Project = { id: 'p', name: 'p', folder: '/p', createdAt: 1, trustedAt: 5, brings: [], noCheckpoints: null, addresses: [], allowed: [], sandbox: false };
-const turn = (chatId: string) => ({
-  id: `${chatId}-t`, chatId, number: 1, state: 'done' as const, stoppedBy: null, problem: null, startedAt: 1, endedAt: 2, checkpointId: null, checkpointGaps: [], models: [], chosenModel: null, usage: null,
-});
-
 function filled(data: string, chats: number) {
   const store = new Store(data);
   store.write(() => {
-    store.putProject(project);
+    store.putRepository(aRepository('p', { trustedAt: 5 }));
+    store.putProject(aProject('p'));
     store.setTrust('p', 'digest');
     for (let count = 0; count < chats; count++) {
       const id = `chat-${count}`;
-      store.putChat(chat(id));
-      store.putTurn(turn(id));
+      store.putChat(aChat(id, 'p'));
+      store.putTurn(aTurn(`${id}-t`, id));
       for (let number = 1; number <= 5; number++) store.putItem({ id: `${id}-${number}`, chatId: id, turnId: `${id}-t`, number, createdAt: 1, kind: 'text', from: 'agent', text: `text ${number} `.repeat(60) });
     }
     store.setSession('chat-0', 'session');
@@ -267,7 +262,7 @@ test('a damaged database is told, its file is kept, and the chats that can be re
   expect(items.length).toBeLessThan(200);
   expect(store.items('chat-39')).toHaveLength(5);
   expect(store.session('chat-0')).toBe('session');
-  expect(store.project('p')).toMatchObject({ trustedAt: 5 });
+  expect(store.repository('p')).toMatchObject({ trustedAt: 5 });
   expect(store.trust('p')).toBe('digest');
   // A window that followed the old one must not think that it is up to date.
   expect(store.changesSince(1)).toBeNull();
@@ -299,7 +294,7 @@ test('a record that makes no sense is damage too, and trust is asked again when 
   expect(() => new Store(data)).toThrow(isDamaged);
   expect(rescue(data)).toMatchObject({ chats: 1, isComplete: false });
   const store = new Store(data);
-  expect(store.project('p')).toMatchObject({ trustedAt: null });
+  expect(store.repository('p')).toMatchObject({ trustedAt: null });
   store.close();
 });
 

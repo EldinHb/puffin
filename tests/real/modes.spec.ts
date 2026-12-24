@@ -105,8 +105,8 @@ test('“always” counts at once, in later turns, and not for a push or for wha
   await real.ask('sendMessage', { chatId, text: 'Go.' });
   expect(await real.answerAll(false)).toMatchObject(rest);
   await real.until('Done');
-  const project = real.state.projects[0]!;
-  await real.ask('forgetAllowed', { projectId: project.id, id: project.allowed[0]!.id });
+  const project = real.repository();
+  await real.ask('forgetAllowed', { repositoryId: project.id, id: project.allowed[0]!.id });
   await real.ask('sendMessage', { chatId, text: 'Go.' });
   expect(await real.answerAll(false)).toHaveLength(4);
   await real.until('Done');
@@ -376,7 +376,7 @@ test('MCP servers of the user, the project and a plugin work, and their tools fo
   const note = (name: string): Call[] => [{ name: `mcp__${name}__note`, input: { text: name } }];
   const { requests } = await real.openScripted([note('mine'), note('allowed'), note('ours'), note('plugin_plug_inplug')], { enabledPlugins: { 'plug@market': true }, permissions: { allow: ['mcp__allowed'] } });
   await real.start('Go.');
-  expect(real.state.projects[0]!.brings[0]).toMatchObject({ kind: 'mcp-server', name: `ours: ${process.execPath}` });
+  expect(real.repository().brings[0]).toMatchObject({ kind: 'mcp-server', name: `ours: ${process.execPath}` });
   const asked = await real.answerAll(({ title }) => !title.includes('ours'));
   await real.until('Done');
   expect(asked.map(({ title }) => title)).toEqual(['mine', 'ours', 'plugin_plug_inplug'].map((name) => `Use the tool note of ${name}`));

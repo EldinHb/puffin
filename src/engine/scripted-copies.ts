@@ -1,0 +1,151 @@
+import { basename, dirname } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { ProblemError, type ChangedFile, type Chat, type FileDiff, type Repository, type ResultItem, type Turn, type Worktree } from '../protocol/index.ts';
+import type { Accepted, Copies, Finished } from './copies.ts';
+
+/** What a chat changes, one more file after each turn. */
+const WORK: ChangedFile[] = [
+  { path: 'src/frost/warning.ts', added: 2, removed: 1, change: 'changed' },
+  { path: 'src/frost/zones.ts', added: 2, removed: 0, change: 'added' },
+  { path: 'src/frost/old-day.ts', added: 0, removed: 2, change: 'deleted' },
+];
+
+/** What it changes in every other repository, when the message says so. */
+const OTHER_WORK: ChangedFile[] = [{ path: 'src/zones.ts', added: 3, removed: 1, change: 'changed' }];
+
+const DIFFS: Record<string, FileDiff> = {
+  'src/frost/warning.ts': {
+    before: 'export function frostWarning(garden: Garden, now: Date) {\n  const today = now.toISOString().slice(0, 10);\n  return garden.lows[today] < 2;\n}\n',
+    after: 'import { dayIn } from "./zones";\n\nexport function frostWarning(garden: Garden, now: Date) {\n  const today = dayIn(garden.timeZone, now);\n  return garden.lows[today] < 2;\n}\n',
+    omitted: null,
+  },
+  'src/frost/zones.ts': { before: null, after: 'export const dayIn = (timeZone: string, now: Date) =>\n  new Intl.DateTimeFormat("sv-SE", { timeZone }).format(now);\n', omitted: null },
+  'src/frost/old-day.ts': { before: 'export const today = () =>\n  new Date().toISOString();\n', after: null, omitted: null },
+};
+
+type Files = Record<string, ChangedFile[]>;
+
+interface Copy {
+  /** What the user asked last. */
+  text: string;
+  /** By the id of the repository. */
+  files: Files;
+  /** How the files were after each turn, and after what the user did with the result. */
+  history: { turn: number; files: Files }[];
+  /** For undoing. */
+  before: Files;
+  /** The first Accept did not work, for a chat that plays that. */
+  wasRefused: boolean;
+}
+
+/**
+ * Plays copies for the fake agent, in memory only: no file is touched and no command is run. A chat
+ * gets them when the word "job" is in its first message, or when it has several repositories;
+ * docs/development.md lists the other words.
+ */
+export class ScriptedCopies implements Copies {
+  private readonly copies = new Map<string, Copy>();
+
+  constructor(private readonly pace = 15) {}
+
+  /** The fake agent tells what it was asked. */
+  heard(folder: string, text: string) {
+    this.copy(basename(dirname(folder))).text = text.toLowerCase();
+  }
+
+  areFor(chat: Chat, repositories: Repository[]) {
+    return repositories.length > 1 || chat.title.toLowerCase().includes('job');
+  }
+
+  create(chat: Chat, { folder, name }: Repository): Promise<Worktree> {
+    const copy = `${folder}-copies/${chat.id}/${name}`;
+    return Promise.resolve({ folder: copy, top: copy, branch: `puffin/${chat.id.slice(0, 8)}`, target: 'main', uncommitted: 2, missing: ['.env', 'node_modules/'], isReady: false });
+  }
+
+  async run(_: Worktree, command: string, signal: AbortSignal) {
+    await sleep(this.pace * 60, undefined, { signal });
+    const hasWorked = !command.includes('fail');
+    return { hasWorked, output: hasWorked ? '43 passed in 1.8 s' : '✗ uses the day of the garden\n42 passed, 1 failed' };
+  }
+
+  finish(chat: Chat, turn: Turn): Promise<Finished> {
+    const copy = this.copy(chat.id);
+    const isNew = !copy.text.includes('why');
+    const [first, ...others] = chat.repositories.filter(({ access }) => access === 'change').map(({ repositoryId }) => repositoryId);
+    const files = { ...copy.files };
+    if (isNew && first) {
+      const known = files[first] ?? [];
+      files[first] = [...known, WORK[known.length] ?? { path: `notes/${turn.number}.md`, added: 1, removed: 0, change: 'added' }];
+    }
+    if (isNew && copy.text.includes('both')) for (const id of others) files[id] = OTHER_WORK;
+    this.set(copy, turn.number, files);
+    const changed = chat.repositories.filter(({ repositoryId }) => files[repositoryId]?.length);
+    const gaps: Finished['repositories'][number]['gaps'] = copy.text.includes('submodule') ? ['submodules'] : [];
+    return Promise.resolve({ repositories: changed.map(({ repositoryId }) => ({ repositoryId, files: files[repositoryId]!, gaps, skippedHooks: copy.text.includes('hook') ? ['pre-commit'] : [] })), isNew });
+  }
+
+  diff(_: Chat, __: ResultItem, ___: string, path: string): Promise<FileDiff> {
+    return Promise.resolve(DIFFS[path] ?? { before: null, after: 'A note.\n', omitted: null });
+  }
+
+  accept(chat: Chat, result: ResultItem) {
+    const copy = this.copy(chat.id);
+    const title = chat.title.toLowerCase();
+    const isFirst = !copy.wasRefused;
+    if (isFirst && title.includes('clash')) {
+      return Promise.reject(new ProblemError('conflict', 'Newer commits on main change the same lines: src/frost/warning.ts.', 'Let the agent solve it, then accept the new result.'));
+    }
+    copy.wasRefused = true;
+    if (isFirst && title.includes('editing')) {
+      return Promise.reject(new ProblemError('cannot-accept', 'You are changing src/frost/warning.ts yourself. Nothing was changed.', 'Commit or undo your change in that file, then accept again.'));
+    }
+    const accepted: Accepted[] = result.repositories.map(({ repositoryId }) => ({ repositoryId, commit: 'c0ffee1c0ffee1c0ffee1c0ffee1c0ffee1c0ffe', branch: 'main', newer: title.includes('newer') ? 3 : 0 }));
+    if (isFirst && title.includes('halfway') && accepted.length > 1) {
+      return Promise.resolve({ accepted: accepted.slice(0, 1), problem: { code: 'cannot-accept' as const, message: 'Puffin was cut off, and src/zones.ts changed since then. Only the first repository has the work.', fix: 'Commit or undo your change in that file, then accept the rest.' } });
+    }
+    this.set(copy, copy.history.at(-1)?.turn ?? 1, {});
+    return Promise.resolve({ accepted, problem: null });
+  }
+
+  update(chat: Chat) {
+    this.copy(chat.id).wasRefused = true;
+    return Promise.resolve(['src/frost/warning.ts']);
+  }
+
+  throwAway(chat: Chat) {
+    const copy = this.copy(chat.id);
+    copy.before = copy.files;
+    this.set(copy, copy.history.at(-1)?.turn ?? 1, {});
+    return Promise.resolve();
+  }
+
+  bringBack(chat: Chat, result: ResultItem) {
+    const copy = this.copy(chat.id);
+    this.set(copy, copy.history.at(-1)?.turn ?? 1, Object.fromEntries(result.repositories.map(({ repositoryId, files }) => [repositoryId, files])));
+    return Promise.resolve();
+  }
+
+  rewind(chat: Chat, turn: Turn) {
+    const copy = this.copy(chat.id);
+    copy.before = copy.files;
+    copy.files = copy.history.findLast((one) => one.turn < turn.number)?.files ?? {};
+    return Promise.resolve();
+  }
+
+  undoRewind(chat: Chat) {
+    const copy = this.copy(chat.id);
+    copy.files = copy.before;
+    return Promise.resolve();
+  }
+
+  private set(copy: Copy, turn: number, files: Files) {
+    copy.files = files;
+    copy.history.push({ turn, files });
+  }
+
+  private copy(chatId: string): Copy {
+    let copy = this.copies.get(chatId);
+    if (!copy) this.copies.set(chatId, (copy = { text: '', files: {}, history: [], before: {}, wasRefused: false }));
+    return copy;
+  }
+}

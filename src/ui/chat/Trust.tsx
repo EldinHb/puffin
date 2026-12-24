@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { PRODUCT, toProblem, type Brought, type Problem, type Project } from '../../protocol/index.ts';
+import { PRODUCT, toProblem, type Brought, type Problem, type Repository } from '../../protocol/index.ts';
 import { request } from '../client.ts';
 import { FixedIcon } from '../components/Icon.tsx';
 import { Entering } from './Entering.tsx';
@@ -9,6 +9,8 @@ const KINDS: Record<Brought['kind'], string> = {
   'mcp-server': 'Starts with the agent, and gives it tools',
   'allow-rule': 'Lets the agent do this without a question',
   'claude-settings': 'Settings for Claude Code, which can start commands',
+  'codex-settings': 'Settings for Codex, which can start commands',
+  'antigravity-settings': 'Settings for Antigravity, which can start commands',
   'git-hook': 'Runs when git does something',
   'git-filter': 'Runs when git reads or writes a file',
   'git-fsmonitor': 'Tells git which files changed',
@@ -17,15 +19,15 @@ const KINDS: Record<Brought['kind'], string> = {
 };
 
 /** Asked once per folder, before anything runs in it. What you typed stays in the box meanwhile. */
-export function Trust({ project, onChooseOther, onDone }: { project: Project; onChooseOther: (() => void) | undefined; onDone: () => void }) {
+export function Trust({ repository, onChooseOther, onDone }: { repository: Repository; onChooseOther: (() => void) | undefined; onDone: () => void }) {
   const [problem, setProblem] = useState<Problem | null>(null);
-  const { id, folder, brings } = project;
+  const { id, folder, brings } = repository;
   const ignored = brings.filter(({ kind }) => kind === 'ignored-setting');
   const active = brings.filter(({ kind }) => kind !== 'ignored-setting');
 
   const trust = async () => {
     try {
-      await request('trustProject', { projectId: id, brings });
+      await request('trustRepository', { repositoryId: id, brings });
       onDone();
     } catch (error) {
       setProblem(toProblem(error));

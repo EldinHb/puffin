@@ -125,7 +125,7 @@ test('a turn names the model that worked when it was not the chosen one, and a s
 test('settings: the mode of new chats, and a sandbox per project that is off at first', async ({ garden }) => {
   const { page, view } = garden;
   await garden.palette('settings new chats');
-  const option = view.getByRole('button', { name: /^Ask/ });
+  const option = view.getByRole('region', { name: 'Fake agent' }).getByRole('button', { name: /^Ask/ });
   await option.press('Enter');
   await expect(option).toHaveAttribute('aria-pressed', 'true');
   await garden.newChat();

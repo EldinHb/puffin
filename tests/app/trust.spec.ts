@@ -58,7 +58,7 @@ test('a chat from before the question keeps what you type until the folder is tr
   await garden.app.close();
   process.kill(garden.enginePid, 'SIGKILL');
   const data = new DatabaseSync(join(garden.home, 'puffin.db'));
-  data.exec(`update project set body = json_set(body, '$.trustedAt', null)`);
+  data.exec(`update repository set body = json_set(body, '$.trustedAt', null)`);
   data.close();
   await garden.open();
   const card = garden.view.getByRole('region', { name: 'Do you trust this folder?' });

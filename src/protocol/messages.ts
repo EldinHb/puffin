@@ -1,43 +1,66 @@
 import { z } from 'zod';
 import { Problem } from './problem.ts';
-import { Agent, Brought, Chat, Item, Project, Turn } from './records.ts';
+import { Access, Agent, Brought, Chat, FileDiff, Item, Project, ProjectRepository, Repository, Turn } from './records.ts';
 
 /** Raise this when messages change in a way an older client or engine cannot follow. */
-export const PROTOCOL_VERSION = 7;
+export const PROTOCOL_VERSION = 8;
 
 // ---- What the window can ask for ----
 
 const id = z.string().min(1);
 const text = z.string().trim().min(1, 'Write a message first.');
 const nothing = z.object({});
+/** In dollars. */
+const limit = z.number().positive('A limit is more than nothing.').max(10_000).nullable();
+const command = z.string().trim().min(1).max(10_000).nullable();
 /**
  * Made by the window, a new one for each message the user sends. The engine carries out the same one
  * only once, so after a lost connection the window can safely send it again.
  */
 const messageId = z.string().min(1).max(100).optional();
+/** In order: the agent starts in the first. Every one is there once. */
+const repositories = z.array(ProjectRepository.strict()).min(1, 'Choose a repository.').max(20);
 const ask = { chatId: id, turnId: id, itemId: id };
 
 export const requests = {
-  /** Opening a folder that is already a project returns that project. */
+  /** A project with this folder. When there is one that starts in it, that one is returned. */
   addProject: { params: z.strictObject({ folder: z.string().min(1) }), result: z.object({ projectId: id }) },
   /**
-   * The user trusts the folder of this project. Send back the `brings` that was on screen. When the
-   * folder brings something else by now, it is refused with "folder-changed" and the project is updated.
+   * Makes a folder known, to put it in a project (updateProject) or a chat (startChat, updateChat).
+   * It is in none until then. The same folder always gives the same repository.
    */
-  trustProject: { params: z.strictObject({ projectId: id, brings: z.array(Brought) }), result: nothing },
-  /** A chat exists from its first message on, so there are no empty chats. */
+  openRepository: { params: z.strictObject({ folder: z.string().min(1) }), result: z.object({ repositoryId: id }) },
+  /**
+   * The user trusts this folder, and no other. Send back the `brings` that was on screen. When the
+   * folder brings something else by now, it is refused with "folder-changed" and the repository is updated.
+   */
+  trustRepository: { params: z.strictObject({ repositoryId: id, brings: z.array(Brought) }), result: nothing },
+  /** What is left out stays as it is. The sandbox counts from the next turn on; the rest for new copies. */
+  updateRepository: {
+    params: z.strictObject({ repositoryId: id, sandbox: z.boolean().optional(), setup: command.optional(), test: command.optional(), copies: z.array(z.string().trim().min(1)).max(100).optional() }),
+    result: nothing,
+  },
+  /** What is left out stays as it is. `repositories` is the whole new list, for new chats; chats that are there keep theirs. */
+  updateProject: {
+    params: z.strictObject({ projectId: id, name: z.string().trim().min(1, 'A project needs a name.').optional(), repositories: repositories.optional(), notes: z.string().trim().min(1).max(20_000).nullable().optional() }),
+    result: nothing,
+  },
+  /**
+   * A chat exists from its first message on, so there are no empty chats. `repositories` is for
+   * another mix than the project has. Refused with "not-trusted" when the user has to trust one first.
+   */
   startChat: {
-    params: z.strictObject({ projectId: id, agentId: id, modelId: id, effortId: id.nullable(), /** Without it: the default of the agent. */ modeId: id.optional(), text, messageId }),
+    params: z.strictObject({ projectId: id, agentId: id, modelId: id, effortId: id.nullable(), /** Without it: the default of the agent. */ modeId: id.optional(), limit: limit.default(null), repositories: repositories.optional(), text, messageId }),
     result: z.object({ chatId: id }),
   },
-  /** Switches the sandbox for the project, from the next turn on. */
-  updateProject: { params: z.strictObject({ projectId: id, sandbox: z.boolean() }), result: nothing },
   /** The mode that new chats with this agent start in. It comes back as `agent.defaultModeId`. */
   setDefaultMode: { params: z.strictObject({ agentId: id, modeId: id }), result: nothing },
   /**
    * A new title, or another model or effort from the next turn on. Another mode counts at once, also
    * during a turn; a question that is already open stays. When the agent refuses the mode, nothing
-   * changes. A model that does not have the mode of the chat puts it on the most careful one it has.
+   * changes. Another limit counts at once too. A model that does not have the mode of the chat puts
+   * it on the most careful one it has. `repositories` is the whole new list, from the next turn on:
+   * to add one, or to change its access. One that is there cannot leave the chat.
    */
   updateChat: {
     params: z.strictObject({
@@ -46,6 +69,8 @@ export const requests = {
       modelId: id.optional(),
       effortId: id.nullable().optional(),
       modeId: id.optional(),
+      limit: limit.optional(),
+      repositories: repositories.optional(),
     }),
     result: nothing,
   },
@@ -70,10 +95,45 @@ export const requests = {
     params: z.strictObject({ ...ask, allowed: z.boolean(), forProject: z.boolean().optional() }),
     result: nothing,
   },
-  /** Takes back that an address was allowed for the project. It is asked again from the next turn on. */
-  forgetAddress: { params: z.strictObject({ projectId: id, address: z.string().min(1) }), result: nothing },
-  /** Takes back an “always” of the user (`project.allowed`). It is asked again from the next turn on. */
-  forgetAllowed: { params: z.strictObject({ projectId: id, id }), result: nothing },
+  /**
+   * Null means no. `trusts` is the `brings` that was on screen, when the user had to trust the folder;
+   * otherwise null. With `forProject` new chats of the project have it too. The agent goes on with it at once.
+   */
+  answerRepository: {
+    params: z.strictObject({ ...ask, answer: z.strictObject({ access: Access, forProject: z.boolean(), trusts: z.array(Brought).nullable() }).nullable() }),
+    result: nothing,
+  },
+  /**
+   * `limit` is the new one, and more than was used: the agent goes on, or gets the message that
+   * waits. Null stops here; the work so far is kept.
+   */
+  answerLimit: { params: z.strictObject({ ...ask, limit }), result: nothing },
+  /** One changed file of a result, whatever became of the result. */
+  loadDiff: { params: z.strictObject({ ...ask, repositoryId: id, path: z.string().min(1) }), result: FileDiff },
+  /**
+   * Brings an open result into all its repositories, on this computer only, with a commit in each.
+   * When one of them cannot take it, none changes and the message names that one. Files the user is
+   * changing stay as they are; if one of them is in the result, it is refused with "cannot-accept".
+   * "conflict" means that newer commits clash with it.
+   */
+  acceptResult: { params: z.strictObject(ask), result: nothing },
+  /** After "conflict": brings the newer commits into the chat's copies and lets the agent solve it. A new result follows. */
+  solveConflict: { params: z.strictObject(ask), result: nothing },
+  /** Puts all copies of the chat back to where the result began. */
+  throwAwayResult: { params: z.strictObject(ask), result: nothing },
+  /** Undoes throwAwayResult, as long as the result says `canBringBack`. */
+  bringBackResult: { params: z.strictObject(ask), result: nothing },
+  /**
+   * Takes this turn and all after it away, with what they changed in all copies of the chat. The agent
+   * forgets them too. What was accepted stays. Returns what the user wrote, for the draft.
+   */
+  rewind: { params: z.strictObject({ chatId: id, turnId: id }), result: z.object({ text: z.string() }) },
+  /** Possible while `chat.rewoundAt` is set. */
+  undoRewind: { params: z.strictObject({ chatId: id }), result: nothing },
+  /** Takes back that an address was allowed. It is asked again from the next turn on. */
+  forgetAddress: { params: z.strictObject({ repositoryId: id, address: z.string().min(1) }), result: nothing },
+  /** Takes back an “always” of the user (`repository.allowed`). It is asked again from the next turn on. */
+  forgetAllowed: { params: z.strictObject({ repositoryId: id, id }), result: nothing },
   /** Choices are labels of options. Text is the user's own answer, beside or instead of a choice. */
   answerQuestion: {
     params: z.strictObject({ ...ask, choices: z.array(z.string()), text: z.string().trim().min(1).nullable() }),
@@ -124,21 +184,27 @@ export type ClientMessage = Hello | Request | z.infer<typeof Ping>;
 export const Snapshot = z.object({
   projects: z.array(Project),
   agents: z.array(Agent),
+  /** All that are known, also those that are only in a chat. */
+  repositories: z.array(Repository),
   chats: z.array(Chat),
   /** The last turn of each chat. */
   turns: z.array(Turn),
-  /** The items that wait for the user, of every chat. */
+  /** Of each chat what waits for the user, and its last result. */
   items: z.array(Item),
 });
 export type Snapshot = z.infer<typeof Snapshot>;
 
 export const Change = z.discriminatedUnion('type', [
   z.object({ type: z.literal('project'), project: Project }),
+  z.object({ type: z.literal('repository'), repository: Repository }),
   z.object({ type: z.literal('agent'), agent: Agent }),
   z.object({ type: z.literal('chat'), chat: Chat }),
   z.object({ type: z.literal('chat-removed'), chatId: id }),
-  /** With its last turn, as in the snapshot. */
-  z.object({ type: z.literal('chat-restored'), chat: Chat, turns: z.array(Turn) }),
+  /** With its last turn and items, as in the snapshot. */
+  z.object({ type: z.literal('chat-restored'), chat: Chat, turns: z.array(Turn), items: z.array(Item).default([]) }),
+  /** The turns from this number on are gone. With what is the last turn and result now. */
+  z.object({ type: z.literal('turns-removed'), chatId: id, from: z.number(), turns: z.array(Turn), items: z.array(Item) }),
+  z.object({ type: z.literal('turns-restored'), chatId: id, turns: z.array(Turn), items: z.array(Item) }),
   z.object({ type: z.literal('turn'), turn: Turn }),
   /** A new item, or a new version of one. Streamed text does not come this way. */
   z.object({ type: z.literal('item'), item: Item }),

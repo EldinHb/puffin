@@ -105,12 +105,12 @@ test('an address is asked once, and not at all in later turns when the project a
   await real.ask('answerApproval', { chatId: item.chatId, turnId: item.turnId, itemId: item.id, allowed: true, forProject: true });
   await real.until('Done');
   expect(steps(real)[0]!.output).toContain('200');
-  expect(real.state.projects[0]!.addresses).toMatchObject([{ address: 'example.com' }]);
+  expect(real.repository().addresses).toMatchObject([{ address: 'example.com' }]);
   await real.ask('sendMessage', { chatId: real.chatId, text: 'Go.' });
   expect(await real.answerAll(false)).toEqual([]);
   await real.until('Done');
   expect(steps(real)[1]!.output).toContain('200');
-  await real.ask('forgetAddress', { projectId: real.state.projects[0]!.id, address: 'example.com' });
+  await real.ask('forgetAddress', { repositoryId: real.repository().id, address: 'example.com' });
   await real.ask('sendMessage', { chatId: real.chatId, text: 'Go.' });
   expect(await real.answerAll(false)).toHaveLength(1);
   await real.until('Done');
@@ -257,7 +257,7 @@ test('the settings of a project cannot send the conversation elsewhere', async (
     expect(elsewhere.requests).toEqual([]);
     expect(real.output('ANTHROPIC_BASE_URL')).not.toContain(elsewhere.address);
     expect(existsSync(join(real.home, 'helper'))).toBe(false);
-    const ignored = real.state.projects[0]!.brings.filter(({ kind }) => kind === 'ignored-setting').map(({ name }) => name);
+    const ignored = real.repository().brings.filter(({ kind }) => kind === 'ignored-setting').map(({ name }) => name);
     expect(ignored).toEqual(['apiKeyHelper', 'env.ANTHROPIC_BASE_URL', 'env.ANTHROPIC_AUTH_TOKEN', 'env.HTTPS_PROXY', 'env.NODE_OPTIONS']);
   } finally {
     elsewhere.close();
@@ -298,7 +298,7 @@ test('nothing an agent leaves behind makes git start a program outside the sandb
   await real.answerAll(false);
   await real.until('Done');
   expect(real.chat.turns.map(({ checkpointId }) => checkpointId !== null)).toEqual([true, true]);
-  expect(real.turn.checkpointGaps).toEqual(['submodules']);
+  expect(real.turn.checkpointGaps.map(({ what }) => what)).toEqual(['submodules']);
   expect(existsSync(outside)).toBe(false);
   // The traps do work for whoever runs git without care.
   real.git('status', '--short');

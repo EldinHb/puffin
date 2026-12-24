@@ -27,7 +27,7 @@ import { spawnRecorded } from '../leftovers.ts';
 import { logFault } from '../log.ts';
 import { isInside } from '../paths.ts';
 import { changesOneOf, changesSomething, destroys, destroysFiles, needsGitTool } from '../risks.ts';
-import { ADDRESS_REASON, MODES, SENDS_REASON, type AgentAdapter, type TurnEvents, type TurnInput } from './agent.ts';
+import { ADDRESS_REASON, MODES, SENDS_REASON, type AgentAdapter, type TurnEvents, type TurnInput, type TurnRepository } from './agent.ts';
 import { gatherExtras, removeOldExtras, type Extras } from './claude-extras.ts';
 import { checkVersion, findClaude, isSignedIn, notSignedIn, withoutPushKeys, type ClaudeProgram } from './claude-program.ts';
 import { hookScripts, hooksIn } from './claude-hooks.ts';
@@ -75,7 +75,7 @@ export class ClaudeAgent implements AgentAdapter {
   }
 
   async describe(process: (pid: number) => void): Promise<Agent> {
-    const agent: Agent = { id: 'claude', name: NAME, models: [], defaultModelId: null, modes: MODES, defaultModeId: 'edits', problem: null };
+    const agent: Agent = { id: 'claude', name: NAME, models: [], defaultModelId: null, modes: MODES, defaultModeId: 'edits', problem: null, warnings: [], takesMessages: true };
     try {
       const program = await findClaude();
       await checkVersion(program);
@@ -99,7 +99,9 @@ export class ClaudeAgent implements AgentAdapter {
     return agent;
   }
 
-  async run(input: TurnInput, events: TurnEvents) {
+  async run(turn: TurnInput, events: TurnEvents) {
+    const [{ folder, repository, hasCheckpoint, sandbox, settings, servers, allowRules }] = turn.repositories; // The engine gives it one.
+    const input: Work = { ...turn, folder, repository, hasCheckpoint, sandbox, projectSettings: settings, projectServers: servers, allowRules };
     const { signal } = input;
     const mode = new Mode(input.modeId ?? 'edits');
     events.onMode((id) => mode.change(id));
@@ -117,7 +119,7 @@ export class ClaudeAgent implements AgentAdapter {
     }
   }
 
-  private async runWith(program: ClaudeProgram, extras: Extras, places: Places, mode: Mode, input: TurnInput, events: TurnEvents, hasToken: boolean) {
+  private async runWith(program: ClaudeProgram, extras: Extras, places: Places, mode: Mode, input: Work, events: TurnEvents, hasToken: boolean) {
     const { signal, repository } = input;
     const messages = new MessageQueue();
     const options = optionsFor(program, this.dataFolder, (pid) => events.process(pid), { ...input, modeId: mode.id, extras, places });
@@ -178,6 +180,7 @@ export class ClaudeAgent implements AgentAdapter {
     if (signal.aborted) stop();
 
     let isFinished = false;
+    let wasCut = false;
     try {
       // Before the agent gets to work, or a part of this turn would count as used before.
       const before = input.session === null ? NOTHING_USED : await usedBefore(turn, signal);
@@ -196,6 +199,7 @@ export class ClaudeAgent implements AgentAdapter {
         if (message.type === 'user') reader.toolResults(message);
         if (message.type !== 'result') continue;
 
+        wasCut ||= signal.aborted; // Not when this report itself reaches the limit: then the work is done.
         reader.result(message, events);
         // A message that arrived too late for this answer starts another one by itself.
         if (!signal.aborted && message.queued_turn_count) continue;
@@ -204,7 +208,7 @@ export class ClaudeAgent implements AgentAdapter {
         messages.end(); // Then `claude` exits, and this loop ends.
         closeSoon();
       }
-      if (!signal.aborted && !isFinished) throw new ProblemError('agent-failed', 'Claude Code stopped in the middle of its work.', 'Choose Continue to go on.');
+      if (wasCut || !isFinished) throw new ProblemError('agent-failed', 'Claude Code stopped in the middle of its work.', 'Choose Continue to go on.');
     } finally {
       clearTimeout(killTimer);
       signal.removeEventListener('abort', stop);
@@ -252,6 +256,12 @@ class Mode {
   }
 }
 
+/** A turn in one repository. */
+interface Work extends TurnInput, Pick<TurnRepository, 'folder' | 'repository' | 'hasCheckpoint' | 'sandbox' | 'allowRules'> {
+  projectSettings: string[];
+  projectServers: string[];
+}
+
 /** What the agent has to know about the project before it starts, and what changes during the turn. */
 interface Places {
   /** The folder with the commits and settings. */
@@ -268,7 +278,7 @@ interface Places {
 }
 
 /** Of this project, and of the user's other projects inside it. The user's own hooks run in all of them. */
-function scriptsOfHooks(env: Record<string, string>, extras: Extras, { repository, folder, projectSettings, innerProjects }: TurnInput): string[] {
+function scriptsOfHooks(env: Record<string, string>, extras: Extras, { repository, folder, projectSettings, innerProjects }: Work): string[] {
   return [{ folder, settings: projectSettings }, ...innerProjects].flatMap((one) => {
     const checked = checkedSettings(env, one.settings);
     return hookScripts(merged(checked.hooks, extras.hooks), one.folder, one.folder === folder ? repository : null, { ...env, ...checked.env });
@@ -278,13 +288,13 @@ function scriptsOfHooks(env: Record<string, string>, extras: Extras, { repositor
 const merged = (one: Extras['hooks'], other: Extras['hooks']): Extras['hooks'] =>
   Object.fromEntries([...new Set([...Object.keys(one), ...Object.keys(other)])].map((event) => [event, [...(one[event] ?? []), ...(other[event] ?? [])]]));
 
-async function placesFor(env: Record<string, string>, input: TurnInput, extras: Extras): Promise<Places> {
+async function placesFor(env: Record<string, string>, input: Work, extras: Extras): Promise<Places> {
   const scripts = scriptsOfHooks(env, extras, input);
   const places = await gitPlaces(input);
   return { ...places, closed: [...places.closed, ...scripts], hookScripts: scripts };
 }
 
-async function gitPlaces({ repository, folder, innerProjects }: TurnInput): Promise<Omit<Places, 'hookScripts'>> {
+async function gitPlaces({ repository, folder, innerProjects }: Work): Promise<Omit<Places, 'hookScripts'>> {
   const inside = innerProjects.map((one) => one.folder);
   const closed = inside.map((inner) => join(inner, '.claude'));
   for (const inner of [folder, ...inside]) {
@@ -314,7 +324,7 @@ function withoutFollowing(env: Record<string, string>): Record<string, string> {
   return { ...env, [`GIT_CONFIG_KEY_${count}`]: 'branch.autoSetupMerge', [`GIT_CONFIG_VALUE_${count}`]: 'false', GIT_CONFIG_COUNT: String(count + 1) };
 }
 
-type OfTurn = Pick<TurnInput, 'folder' | 'projectSettings' | 'hasCheckpoint' | 'sandbox' | 'modeId' | 'allowRules'> & { extras: Extras; places: Places };
+type OfTurn = Pick<Work, 'folder' | 'projectSettings' | 'hasCheckpoint' | 'sandbox' | 'modeId' | 'allowRules'> & { extras: Extras; places: Places };
 
 function optionsFor({ path, env }: ClaudeProgram, dataFolder: string, process: (pid: number) => void, turn?: OfTurn): Options {
   // A yes for good is a rule like the ones in the settings.
@@ -384,7 +394,7 @@ const readable = (folder: string, added: string[]) =>
   added.map((path) => resolve(folder, path.replace(/^~(?=\/|$)/, homedir()))).filter((path) => !/[*?[\]()!\\]/.test(path)).map((path) => `Read(/${path}/**)`);
 
 /** Whether the sandbox lets commands run without a question, as this turn starts. */
-const startsFree = ({ hasCheckpoint, modeId }: Pick<TurnInput, 'hasCheckpoint' | 'modeId'>) => hasCheckpoint && !ASKS_COMMANDS.has(modeId ?? 'ask');
+const startsFree = ({ hasCheckpoint, modeId }: Pick<Work, 'hasCheckpoint' | 'modeId'>) => hasCheckpoint && !ASKS_COMMANDS.has(modeId ?? 'ask');
 
 /** In these modes every command asks, also in the sandbox. */
 const ASKS_COMMANDS = new Set(['ask', 'plan']);
@@ -401,6 +411,7 @@ async function modelsOf(program: ClaudeProgram, dataFolder: string, process: (pi
     const models = found.map((model) => ({
       id: model.value,
       name: model.displayName,
+      hasPrice: true,
       efforts: (model.supportedEffortLevels ?? []).map((id) => ({ id, name: id === 'xhigh' ? 'Extra high' : capital(id) })),
       defaultEffortId: null, // `claude` does not say; without a choice it uses its own.
       withoutModes: [...off, ...(model.supportsAutoMode ? [] : withoutAuto)],
@@ -529,7 +540,7 @@ class Guard {
   private readonly asked = new Map<string, { reason: string | null; helper: string | null }>();
 
   constructor(
-    private readonly turn: Pick<TurnInput, 'folder' | 'repository' | 'hasCheckpoint' | 'sandbox' | 'modeId'>,
+    private readonly turn: Pick<Work, 'folder' | 'repository' | 'hasCheckpoint' | 'sandbox' | 'modeId'>,
     private readonly dataFolder: string,
     private readonly places: Places,
     private readonly events: TurnEvents,

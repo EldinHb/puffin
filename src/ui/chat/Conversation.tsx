@@ -118,15 +118,16 @@ const Said = memo(function Said({ item, isStreaming, unanswered }: { item: Exclu
       return <Plan item={item} unanswered={unanswered} />;
     case 'question':
       return <Question item={item} unanswered={unanswered} />;
-    case 'result':
+    case 'result': {
+      const files = item.repositories.flatMap((one) => one.files);
       return (
         <Entering as="section" kind="grow" className="card" id={item.id} label="Changed files">
           <h3>
             <Icon name="check_circle" filled className="good" />
-            {plural(item.files.length, 'changed file')}
+            {plural(files.length, 'changed file')}
           </h3>
           <ul className="files">
-            {item.files.map((file) => (
+            {files.map((file) => (
               <li key={file.path}>
                 <span className="path" data-tip={file.path}>
                   {file.path}
@@ -137,6 +138,7 @@ const Said = memo(function Said({ item, isStreaming, unanswered }: { item: Exclu
           </ul>
         </Entering>
       );
+    }
   }
 });
 

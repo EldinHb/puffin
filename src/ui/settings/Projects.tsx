@@ -1,4 +1,4 @@
-import { toProblem, type Project } from '../../protocol/index.ts';
+import { toProblem, type Repository } from '../../protocol/index.ts';
 import { request, useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import type { IconName } from '../icons/icons.ts';
@@ -10,7 +10,7 @@ import { showSnack } from '../shell/state.ts';
 
 /** Per project: whether commands run in a sandbox, and what you allowed there, with a way to take it back. */
 export function Projects() {
-  const projects = useEngine((state) => state.projects);
+  const projects = useEngine((state) => state.repositories);
   return (
     <>
       <h2>Projects</h2>
@@ -26,10 +26,10 @@ export function Projects() {
   );
 }
 
-function ProjectSettings({ project: { id, name, folder, addresses, allowed, sandbox } }: { project: Project }) {
+function ProjectSettings({ project: { id, name, folder, addresses, allowed, sandbox } }: { project: Repository }) {
   const setSandbox = async () => {
     try {
-      await request('updateProject', { projectId: id, sandbox: !sandbox });
+      await request('updateRepository', { repositoryId: id, sandbox: !sandbox });
     } catch (error) {
       showSnack(toProblem(error).message);
     }
@@ -56,7 +56,7 @@ function ProjectSettings({ project: { id, name, folder, addresses, allowed, sand
           <p className="dim">The agent can do these without a question. After you take one back, it asks again from the next turn on.</p>
           <ul>
             {allowed.map((one) => (
-              <Kept key={one.id} icon="check" name={one.rule} allowedAt={one.allowedAt} onTakeBack={() => void takeBack(request('forgetAllowed', { projectId: id, id: one.id }))} />
+              <Kept key={one.id} icon="check" name={one.rule} allowedAt={one.allowedAt} onTakeBack={() => void takeBack(request('forgetAllowed', { repositoryId: id, id: one.id }))} />
             ))}
           </ul>
         </>
@@ -69,7 +69,7 @@ function ProjectSettings({ project: { id, name, folder, addresses, allowed, sand
       {addresses.length > 0 ? (
         <ul>
           {addresses.map(({ address, allowedAt }) => (
-            <Kept key={address} icon="web" name={address} allowedAt={allowedAt} onTakeBack={() => void takeBack(request('forgetAddress', { projectId: id, address }))} />
+            <Kept key={address} icon="web" name={address} allowedAt={allowedAt} onTakeBack={() => void takeBack(request('forgetAddress', { repositoryId: id, address }))} />
           ))}
         </ul>
       ) : (

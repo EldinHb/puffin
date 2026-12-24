@@ -47,7 +47,7 @@ export function Work({ turn, steps, others, isWaiting }: { turn: Turn; steps: St
   );
 }
 
-const GAPS: Record<Turn['checkpointGaps'][number], string> = {
+const GAPS: Record<Turn['checkpointGaps'][number]['what'], string> = {
   submodules: 'changes inside submodules',
   'changing-files': 'files that kept changing while it was made',
   staged: 'which changes were staged, because of a merge conflict',
@@ -63,7 +63,7 @@ function Steps({ steps, turn: { usage, checkpointGaps } }: { steps: StepItem[]; 
           <Step key={step.id} step={step} />
         ))}
       </ol>
-      {checkpointGaps.length > 0 && <p className="dim">The checkpoint before this work may miss {checkpointGaps.map((gap) => GAPS[gap]).join(', and ')}.</p>}
+      {checkpointGaps.length > 0 && <p className="dim">The checkpoint before this work may miss {checkpointGaps.map((gap) => GAPS[gap.what]).join(', and ')}.</p>}
       {usage && <p className="dim">{describeUse(usage)}</p>}
     </div>
   );

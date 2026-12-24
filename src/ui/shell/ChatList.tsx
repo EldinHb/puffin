@@ -1,12 +1,12 @@
 import { memo, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { chatStatus, needsYou, toProblem, type AskItem, type Chat } from '../../protocol/index.ts';
+import { chatStatus, needsYou, testsOf, toProblem, type Chat, type NeedsYouItem } from '../../protocol/index.ts';
 import { goToAsk, newChat, openChat, removeChat } from '../chat/actions.ts';
 import { request, useEngine } from '../client.ts';
 import { chatCommands, run } from '../commands/commands.ts';
 import { Icon } from '../components/Icon.tsx';
 import type { IconName } from '../icons/icons.ts';
 import { drawNow } from '../lib/focus.ts';
-import { placeOf } from '../lib/places.ts';
+import { placed, placeOf } from '../lib/places.ts';
 import { useStore } from '../lib/store.ts';
 import { cx } from '../lib/text.ts';
 import { openMenu, renaming, showSnack, side, toggleProject } from './state.ts';
@@ -14,6 +14,7 @@ import { SideScroll, useIsShown } from './Sidebar.tsx';
 
 export function ChatList() {
   const projects = useEngine((state) => state.projects);
+  const repositories = useEngine((state) => state.repositories);
   return (
     <>
       <div className="sidehead">
@@ -26,7 +27,7 @@ export function ChatList() {
       <SideScroll category="chats">
         <NeedsYou />
         {projects.map((project) => (
-          <ProjectChats key={project.id} id={project.id} name={project.name} place={placeOf(project, projects)} />
+          <ProjectChats key={project.id} id={project.id} name={project.name} place={placeOf(project, placed(projects, repositories))} />
         ))}
         {!projects.length && <p className="dim pad">Your chats show up here.</p>}
       </SideScroll>
@@ -34,7 +35,7 @@ export function ChatList() {
   );
 }
 
-const ASK_ICONS: Record<AskItem['kind'], IconName> = { question: 'help', approval: 'shield', plan: 'checklist' };
+const ASK_ICONS: Record<NeedsYouItem['kind'], IconName> = { question: 'help', approval: 'shield', plan: 'checklist', limit: 'pause_circle', result: 'check_circle', repository: 'folder' };
 
 /** Everything that waits for you. Answers are given in the chat; a row only takes you there. */
 function NeedsYou() {
@@ -57,7 +58,13 @@ function NeedsYou() {
   );
 }
 
-const nameOf = (item: AskItem) => (item.kind === 'question' ? item.question : item.kind === 'plan' ? 'A plan is ready' : `Approve: ${item.title}`);
+function nameOf(item: NeedsYouItem): string {
+  if (item.kind === 'limit') return 'Stopped at its limit';
+  if (item.kind === 'result') return testsOf(item) === 'failed' ? 'Tests failed' : 'Ready to accept';
+  if (item.kind === 'repository') return 'Asks for a repository';
+  if (item.kind === 'plan') return 'A plan is ready';
+  return item.kind === 'question' ? item.question : `Approve: ${item.title}`;
+}
 
 /** `place` tells it apart from another folder with the same name. */
 function ProjectChats({ id, name, place }: { id: string; name: string; place: string | null }) {

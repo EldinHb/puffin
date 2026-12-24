@@ -1,4 +1,4 @@
-import { ProblemError, toProblem, type Problem } from '../../protocol/index.ts';
+import { ProblemError, repositoriesOf, toProblem, type Problem } from '../../protocol/index.ts';
 import { engineState, request } from '../client.ts';
 import { drawNow, focusInside, panelElement } from '../lib/focus.ts';
 import { flash } from '../lib/motion.ts';
@@ -186,8 +186,9 @@ export function modeOf(tab: Tab): { all: ModeChoice[]; nowId: string | null; has
     else if (!(await attempt(chat.id, () => request('updateChat', { chatId: chat.id, modeId })))) return;
     say(`Mode: ${name}`);
   };
-  const project = chat ? state.projects.find(({ id }) => id === chat.projectId) : start.project;
-  return { all: modesFor(agent, modelId), hasSandbox: project?.sandbox ?? false, nowId: chat ? chat.modeId : start.modeId, pick: (mode) => void pick(mode) };
+  const place = chat ?? start.project;
+  const hasSandbox = place !== undefined && place !== null && repositoriesOf(state, place).some(({ sandbox }) => sandbox);
+  return { all: modesFor(agent, modelId), hasSandbox, nowId: chat ? chat.modeId : start.modeId, pick: (mode) => void pick(mode) };
 }
 
 export async function takeBack(chatId: string, messageId: string) {

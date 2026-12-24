@@ -109,7 +109,7 @@ test('without a checkpoint the user decides whether the agent goes on', async ({
     await garden.send('Hello');
     const card = view.getByRole('region', { name: 'Approval' });
     await expect(card.getByRole('heading')).toHaveText('Go on without a checkpoint');
-    await expect(card.locator('pre')).toContainText('Puffin could not save the project as it is now.');
+    await expect(card.locator('pre')).toContainText('Puffin could not save the folder as it is now.');
     await expect(card).toContainText('you cannot get back what the agent changes');
     await card.getByRole('button', { name: 'Don’t allow' }).click();
     await expect(view.getByRole('alert')).toContainText('The agent did not start, because there is no checkpoint.');

@@ -6,12 +6,14 @@ import { afterEach, beforeEach, expect, vi } from 'vitest';
 import type { AgentAdapter } from '../src/engine/agents/agent.ts';
 import { FakeAgent } from '../src/engine/agents/fake.ts';
 import { startEngine } from '../src/engine/engine.ts';
+import { ScriptedCopies } from '../src/engine/scripted-copies.ts';
 import {
   chatStatus,
   emptyState,
   nextState,
   PROTOCOL_VERSION,
   readLines,
+  repositoriesOf,
   type ClientState,
   type EngineMessage,
   type Hello,
@@ -99,8 +101,10 @@ export class TestClient {
   }
 }
 
-export async function start(pace = 0, agent: AgentAdapter = new FakeAgent(pace), idleTime?: number) {
-  engine = await startEngine({ folder, socketPath: join(folder, 'engine.sock'), key: KEY, build: 'test', agents: [agent], idleTime, onDone: replaced });
+export async function start(pace = 0, agent?: AgentAdapter, idleTime?: number) {
+  const copies = new ScriptedCopies(pace);
+  const agents = agent ? [agent] : (['fake', 'codex', 'antigravity'] as const).map((id) => new FakeAgent(pace, id, copies));
+  engine = await startEngine({ folder, socketPath: join(folder, 'engine.sock'), key: KEY, build: 'test', agents, copies, idleTime, onDone: replaced });
 }
 
 export const stop = () => engine.close();
@@ -120,10 +124,14 @@ export async function online(client = new TestClient()) {
 
 export async function openTrusted(client: TestClient, folder: string) {
   const { projectId } = await client.ask('addProject', { folder });
-  const { brings, trustedAt } = client.state.projects.find((one) => one.id === projectId)!;
-  if (trustedAt === null) await client.ask('trustProject', { projectId, brings });
+  const { id, brings, trustedAt } = firstOf(client, projectId);
+  if (trustedAt === null) await client.ask('trustRepository', { repositoryId: id, brings });
   return projectId;
 }
+
+/** The repository in which the agents of a project start. */
+export const firstOf = (client: TestClient, projectId = client.state.projects[0]!.id) =>
+  repositoriesOf(client.state, client.state.projects.find((one) => one.id === projectId)!)[0]!;
 
 export const naming = ({ chatId, turnId, id }: Item) => ({ chatId, turnId, itemId: id });
 

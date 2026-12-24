@@ -7,7 +7,7 @@ import type { IconName } from '../icons/icons.ts';
 import { focusInside } from '../lib/focus.ts';
 import { enter } from '../lib/motion.ts';
 import { useStore } from '../lib/store.ts';
-import { placeOf } from '../lib/places.ts';
+import { placed, placeOf } from '../lib/places.ts';
 import { cx, plural } from '../lib/text.ts';
 import { activeTab, openTab } from '../panes/workspace.ts';
 import { SETTINGS } from '../settings/pages.ts';
@@ -35,7 +35,7 @@ interface Row {
   head?: string | undefined;
 }
 
-function entries({ chats, projects }: Pick<ClientState, 'chats' | 'projects'>): Entry[] {
+function entries({ chats, projects, repositories }: Pick<ClientState, 'chats' | 'projects' | 'repositories'>): Entry[] {
   return [
     ...commands().map((command) => ({
       id: `cmd:${command.id}`,
@@ -76,7 +76,7 @@ function entries({ chats, projects }: Pick<ClientState, 'chats' | 'projects'>): 
       .map(({ chat }) => ({
         id: `chat:${chat.id}`,
         title: chat.title,
-        sub: nameWithPlace(projects.find((project) => project.id === chat.projectId), projects),
+        sub: nameWithPlace(projects.find((project) => project.id === chat.projectId), placed(projects, repositories)),
         icon: 'forum' as const,
         kind: 'Chat',
         run: () => focusInside(openChat(chat.id).id),
@@ -84,7 +84,7 @@ function entries({ chats, projects }: Pick<ClientState, 'chats' | 'projects'>): 
   ];
 }
 
-const nameWithPlace = (project: Project | undefined, all: Project[]) => (project ? [project.name, placeOf(project, all)].filter(Boolean).join(', ') : '');
+const nameWithPlace = (project: Project | undefined, all: Parameters<typeof placeOf>[1]) => (project ? [project.name, placeOf(project, all)].filter(Boolean).join(', ') : '');
 
 const SUGGESTED = ['cmd:chat', 'cmd:folder', 'cmd:right', 'cmd:side'];
 
@@ -111,10 +111,11 @@ export function Palette() {
   // Work goes on behind the palette, so its list follows; the chosen row stays chosen.
   const chats = useEngine((state) => state.chats);
   const projects = useEngine((state) => state.projects);
+  const repositories = useEngine((state) => state.repositories);
   const recent = useStore(memory, (now) => now.recent);
   const canUndo = useStore(undos);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the commands read what can be undone
-  const rows = useMemo(() => rowsFor(query, entries({ chats, projects }), recent), [query, chats, projects, recent, canUndo]);
+  const rows = useMemo(() => rowsFor(query, entries({ chats, projects, repositories }), recent), [query, chats, projects, repositories, recent, canUndo]);
   // Nothing is chosen by itself when the first row is one that a quick Enter must not run.
   const chosen = Math.max(rows[0]?.found.onlyBy ? -1 : 0, rows.findIndex(({ found }) => found.id === chosenId));
 

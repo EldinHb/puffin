@@ -1,6 +1,8 @@
 import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { ProblemError, type Agent } from '../../protocol/index.ts';
+import type { ScriptedCopies } from '../scripted-copies.ts';
 import { ADDRESS_REASON, MODES, SENDS_REASON, type AgentAdapter, type Step, type TurnEvents, type TurnInput } from './agent.ts';
 
 /** While a file with this name is in the data folder, where the engine runs, nobody is signed in. */
@@ -17,36 +19,76 @@ const isHeld = (written: string) => {
   }
 };
 
+const efforts = ['Low', 'Medium', 'High'].map((name) => ({ id: name.toLowerCase(), name }));
+
+/** Three agents that can do different things, as the real ones. */
+const KINDS = {
+  fake: {
+    name: 'Fake agent',
+    models: [
+      { id: 'fake-large', name: 'Fake Large', efforts, defaultEffortId: 'medium', hasPrice: true, withoutModes: [] },
+      { id: 'fake-small', name: 'Fake Small', efforts: [], defaultEffortId: null, hasPrice: false, withoutModes: [{ modeId: 'auto', reason: 'Fake Small cannot judge by itself what is safe.' }] },
+      { id: 'fake-mini-2', name: 'Fake Mini 2', efforts: [], defaultEffortId: null, hasPrice: false, withoutModes: [] },
+      { id: 'fake-mini-1', name: 'Fake Mini 1', efforts: [], defaultEffortId: null, hasPrice: false, withoutModes: [] },
+    ],
+    modes: MODES,
+    defaultModeId: 'edits',
+    warnings: [],
+    takesMessages: true,
+  },
+  codex: {
+    name: 'Fake Codex',
+    models: [{ id: 'fake-codex', name: 'Fake Codex Model', efforts, defaultEffortId: 'medium', hasPrice: false, withoutModes: [] }],
+    // Other names for some of it, and no plan or auto.
+    modes: [
+      { id: 'read-only', name: 'Read only', kind: 'ask', description: 'Reads by itself, and asks before edits and commands.' },
+      { id: 'workspace', name: 'Workspace', kind: 'edits', description: 'Changes project files and runs commands in its own sandbox.' },
+      { id: 'full', name: 'Full access', kind: 'full', description: 'Asks nothing, also not before a push. Use it only where nothing can be lost.' },
+    ],
+    defaultModeId: 'workspace',
+    warnings: [],
+    takesMessages: true,
+  },
+  antigravity: {
+    name: 'Fake Antigravity',
+    models: [{ id: 'fake-gemini', name: 'Fake Gemini', efforts: [], defaultEffortId: null, hasPrice: true, withoutModes: [] }],
+    modes: MODES,
+    defaultModeId: 'edits',
+    warnings: ['Puffin was not tested with this version.', 'Your own settings allow “npm *” without a question.'],
+    takesMessages: false,
+  },
+} satisfies Record<string, Pick<Agent, 'name' | 'models' | 'modes' | 'defaultModeId' | 'warnings' | 'takesMessages'>>;
+
 /**
  * An agent that follows a script, for development and tests. It costs nothing and touches no files.
  * A word in the message chooses what it does; docs/development.md lists them.
  */
 export class FakeAgent implements AgentAdapter {
   /** The time between two words, in milliseconds. */
-  constructor(private readonly pace = 15) {}
+  constructor(
+    private readonly pace = 15,
+    private readonly id: keyof typeof KINDS = 'fake',
+    private readonly copies?: ScriptedCopies,
+  ) {}
 
   describe(): Promise<Agent> {
-    const withoutModes = [{ modeId: 'auto', reason: 'Fake Small cannot judge by itself what is safe.' }];
-    const efforts = ['Low', 'Medium', 'High'].map((name) => ({ id: name.toLowerCase(), name }));
+    const { models } = KINDS[this.id];
     return Promise.resolve({
-      id: 'fake',
-      name: 'Fake agent',
-      models: [
-        { id: 'fake-large', name: 'Fake Large', efforts, defaultEffortId: 'medium', withoutModes: [] },
-        { id: 'fake-small', name: 'Fake Small', efforts: [], defaultEffortId: null, withoutModes },
-        { id: 'fake-mini-2', name: 'Fake Mini 2', efforts: [], defaultEffortId: null, withoutModes: [] },
-        { id: 'fake-mini-1', name: 'Fake Mini 1', efforts: [], defaultEffortId: null, withoutModes: [] },
-      ],
-      defaultModelId: 'fake-large',
-      modes: MODES,
-      defaultModeId: 'edits',
+      id: this.id,
+      ...KINDS[this.id],
+      defaultModelId: models[0]!.id,
       problem: existsSync(SIGNED_OUT)
         ? { code: 'agent-not-signed-in', message: 'Nobody is signed in to the fake agent.', fix: 'Sign in in a terminal. Puffin notices it by itself.' }
         : null,
     });
   }
 
-  async run({ prompt, modelId, effortId, modeId, sandbox, allowRules, signal }: TurnInput, events: TurnEvents) {
+  async run({ prompt, repositories, modelId, effortId, modeId, signal }: TurnInput, events: TurnEvents) {
+    const [{ folder, sandbox, allowRules }] = repositories;
+    const { models, takesMessages } = KINDS[this.id];
+    const hasPrice = models.find((model) => model.id === modelId)?.hasPrice;
+    let spent = 0;
+    this.copies?.heard(folder, prompt ?? '');
     let mode = modeId;
     events.onMode((next) => {
       mode = next;
@@ -62,8 +104,7 @@ export class FakeAgent implements AgentAdapter {
     let words = 0;
     const report = () => {
       const inputTokens = 12_000 + words * 2;
-      // The small model has no known price, so that the window can show that too.
-      const dollars = modelId === 'fake-large' ? (inputTokens + words * 5) / 1_000_000 : null;
+      const dollars = hasPrice ? spent + (inputTokens + words * 5) / 1_000_000 : null;
       events.usage({ inputTokens, cachedTokens: 10_000, outputTokens: words, dollars });
     };
     const say = async (text: string) => {
@@ -83,7 +124,7 @@ export class FakeAgent implements AgentAdapter {
       events.step(key, { ...doing, output: null, state: 'working' });
       await sleep(this.pace * 30, undefined, { signal });
       events.step(key, { ...doing, output, state: ok ? 'done' : 'failed' });
-      for (const message of events.takeMessages()) await say(`You also wrote: “${message}”. I take that along.`);
+      for (const message of takesMessages ? events.takeMessages() : []) await say(`You also wrote: “${message}”. I take that along.`);
     };
 
     if (prompt === null) return say('I picked up where I was. Everything is finished now.');
@@ -102,6 +143,13 @@ export class FakeAgent implements AgentAdapter {
         wish = answer.text ?? 'nothing yet';
         await say('I change the plan.');
       }
+    }
+
+    if (asks('repository')) {
+      await say('The server is in another repository, so I need that one too.');
+      const own = folder.replace(/-copies\/.*$/, ''); // Beside the user's folder, not beside the copy.
+      const added = await events.repository({ folder: join(dirname(own), 'greenhouse-api'), access: asks('only read') ? 'read' : 'change', note: 'The API that gives the time zone is there.' });
+      return say(added ? `I can work in ${added.name} now${added.access === 'read' ? ', and only read there' : ''}.` : 'Then I stay in this one.');
     }
 
     if (asks('helper')) {
@@ -153,6 +201,15 @@ export class FakeAgent implements AgentAdapter {
       return say(`Clear, I go with this: ${[...choices, text].filter(Boolean).join(', ')}.`);
     }
 
+    if (asks('expensive')) {
+      for (const part of ['first', 'second', 'third', 'last']) {
+        await step({ action: 'command', title: 'Match plant names', detail: `the ${part} 700 rows` }, '700 rows matched');
+        spent += 2;
+        report();
+      }
+      return say('All rows are in.');
+    }
+
     if (asks('error')) {
       await say('Let me look at that.');
       await step({ action: 'command', title: 'Run the tests', detail: 'npm test' }, 'Error: connection reset', false);
@@ -174,8 +231,8 @@ export class FakeAgent implements AgentAdapter {
       `Fixed. The warning used the date of the server; it now uses the time zone of the garden.\n\nYou asked: “${prompt}”. This was ${modelId}${effortId ? `, effort ${effortId}` : ''}.`,
     );
     events.result([
-      { path: 'src/frost/warning.ts', added: 6, removed: 1 },
-      { path: 'src/frost/warning.test.ts', added: 7, removed: 1 },
+      { path: 'src/frost/warning.ts', added: 6, removed: 1, change: 'changed' },
+      { path: 'src/frost/warning.test.ts', added: 7, removed: 1, change: 'changed' },
     ]);
   }
 }

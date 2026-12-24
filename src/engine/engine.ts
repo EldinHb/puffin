@@ -1,6 +1,8 @@
 import type { AgentAdapter } from './agents/agent.ts';
 import { Chats } from './chats.ts';
-import { addProject, forgetAddress, forgetAllowed, refreshUntrusted, trustProject, updateProject } from './projects.ts';
+import type { Copies } from './copies.ts';
+import { addProject, updateProject } from './projects.ts';
+import { forgetAddress, forgetAllowed, openRepository, refreshUntrusted, trustRepository, updateRepository } from './repositories.ts';
 import { EngineServer } from './server.ts';
 import { Store } from './store.ts';
 
@@ -18,6 +20,7 @@ export interface EngineOptions {
   /** Tells engines of different versions apart. */
   build: string;
   agents: AgentAdapter[];
+  copies?: Copies;
   /** How long it stays when no window is open and nothing runs, in milliseconds. */
   idleTime?: number;
   /** The database turned out to be damaged. The next engine tells the user. */
@@ -26,9 +29,9 @@ export interface EngineOptions {
   onDone: () => void;
 }
 
-export async function startEngine({ folder, socketPath, key, build, agents, idleTime = 10_000, onDamaged = () => {}, onDone }: EngineOptions) {
+export async function startEngine({ folder, socketPath, key, build, agents, copies, idleTime = 10_000, onDamaged = () => {}, onDone }: EngineOptions) {
   const store = new Store(folder);
-  const chats = new Chats(store);
+  const chats = new Chats(store, copies);
   await chats.start(agents);
 
   let isReplaced = false;
@@ -51,17 +54,22 @@ export async function startEngine({ folder, socketPath, key, build, agents, idle
     onDamaged,
     handlers: {
       addProject: async ({ folder }) => ({ projectId: await addProject(store, folder) }),
-      trustProject: async ({ projectId, brings }) => {
-        await trustProject(store, projectId, brings);
+      openRepository: async ({ folder }) => ({ repositoryId: (await openRepository(store, folder)).id }),
+      trustRepository: async ({ repositoryId, brings }) => {
+        await trustRepository(store, repositoryId, brings);
+        return {};
+      },
+      updateRepository: (params) => {
+        updateRepository(store, params);
+        return {};
+      },
+      updateProject: (params) => {
+        updateProject(store, params);
         return {};
       },
       startChat: (params) => ({ chatId: chats.startChat(params) }),
       updateChat: async (params) => {
         await chats.updateChat(params);
-        return {};
-      },
-      updateProject: ({ projectId, sandbox }) => {
-        updateProject(store, projectId, { sandbox });
         return {};
       },
       setDefaultMode: ({ agentId, modeId }) => {
@@ -97,16 +105,46 @@ export async function startEngine({ folder, socketPath, key, build, agents, idle
         chats.stopTurn(chatId);
         return {};
       },
-      forgetAddress: ({ projectId, address }) => {
-        forgetAddress(store, projectId, address);
+      forgetAddress: ({ repositoryId, address }) => {
+        forgetAddress(store, repositoryId, address);
         return {};
       },
-      forgetAllowed: ({ projectId, id }) => {
-        forgetAllowed(store, projectId, id);
+      forgetAllowed: ({ repositoryId, id }) => {
+        forgetAllowed(store, repositoryId, id);
         return {};
       },
       answerApproval: ({ allowed, forProject, ...ask }) => {
         chats.answerApproval(ask, allowed, forProject ?? false);
+        return {};
+      },
+      answerRepository: async ({ answer, ...ask }) => {
+        await chats.answerRepository(ask, answer);
+        return {};
+      },
+      answerLimit: ({ limit, ...ask }) => {
+        chats.answerLimit(ask, limit);
+        return {};
+      },
+      loadDiff: (params) => chats.loadDiff(params),
+      acceptResult: async (result) => {
+        await chats.acceptResult(result);
+        return {};
+      },
+      solveConflict: async (result) => {
+        await chats.solveConflict(result);
+        return {};
+      },
+      throwAwayResult: async (result) => {
+        await chats.throwAwayResult(result);
+        return {};
+      },
+      bringBackResult: async (result) => {
+        await chats.bringBackResult(result);
+        return {};
+      },
+      rewind: async (params) => ({ text: await chats.rewind(params) }),
+      undoRewind: async ({ chatId }) => {
+        await chats.undoRewind(chatId);
         return {};
       },
       answerQuestion: ({ choices, text, ...ask }) => {

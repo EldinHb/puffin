@@ -1,8 +1,7 @@
 import { expect, test } from 'vitest';
 import { ProblemError, type PlanItem } from '../src/protocol/index.ts';
-import type { TurnInput } from '../src/engine/agents/agent.ts';
 import { Store } from '../src/engine/store.ts';
-import { agentThat, eventually, folder, naming, online, openTrusted, start, startChat, stop, type TestClient, until } from './engine-client.ts';
+import { agentThat, eventually, firstOf, folder, naming, online, openTrusted, start, startChat, stop, type TestClient, until } from './engine-client.ts';
 
 const modeOf = (client: TestClient, chatId: string) => client.chat(chatId).chat.modeId;
 const last = (client: TestClient, chatId: string) => client.chat(chatId).items.at(-1)!;
@@ -22,7 +21,7 @@ test('a chat starts in “Accept edits”, or in the mode that the user chose fo
   stop();
   await start();
   client = await online();
-  await eventually(() => expect(client.state.agents).toHaveLength(1));
+  await eventually(() => expect(client.state.agents).toHaveLength(3));
   expect(modeOf(client, await chat(client, 'Hello'))).toBe('auto');
   expect(modeOf(client, await chat(client, 'Hello', 'ask'))).toBe('ask');
   // This model has no Auto. It then starts in the most careful one.
@@ -102,34 +101,34 @@ test('only Full access lets a push go without a question', async () => {
 });
 
 test('the sandbox is off until the user turns it on, and the agent hears of it in the next turn', async () => {
-  const seen: Pick<TurnInput, 'sandbox' | 'modeId'>[] = [];
+  const seen: { sandbox: boolean; modeId: string | null }[] = [];
   stop();
-  await start(0, agentThat(({ sandbox, modeId }) => Promise.resolve(void seen.push({ sandbox, modeId }))));
+  await start(0, agentThat(({ repositories: [{ sandbox }], modeId }) => Promise.resolve(void seen.push({ sandbox, modeId }))));
   const client = await online();
   const chatId = await startChat(client, 'Hello');
   await until(client, chatId, 'Done');
-  await client.ask('updateProject', { projectId: client.state.projects[0]!.id, sandbox: true });
-  expect(client.state.projects[0]!.sandbox).toBe(true);
+  await client.ask('updateRepository', { repositoryId: firstOf(client).id, sandbox: true });
+  expect(firstOf(client).sandbox).toBe(true);
   await client.ask('sendMessage', { chatId, text: 'Again' });
   await eventually(() => expect(seen).toEqual([{ sandbox: false, modeId: 'edits' }, { sandbox: true, modeId: 'edits' }]));
 });
 
-test('chats and projects of before this version keep loading, with “Accept edits” and without the sandbox', async () => {
+test('chats and repositories of before this version keep loading, with “Accept edits” and without the sandbox', async () => {
   const client = await online();
   const chatId = await startChat(client, 'Hello');
   await until(client, chatId, 'Done');
   const { chat: body } = client.chat(chatId);
-  const project = client.state.projects[0]!;
+  const known = firstOf(client);
   stop();
   const store = new Store(folder);
   const without = (record: object, field: string) => JSON.parse(JSON.stringify({ ...record, [field]: undefined })) as never;
   store.putChat(without(body, 'modeId'));
-  store.putProject(without(project, 'sandbox'));
+  store.putRepository(without(known, 'sandbox'));
   store.close();
   await start();
   const again = await online();
   expect(modeOf(again, chatId)).toBe('edits');
-  expect(again.state.projects[0]).toMatchObject({ sandbox: false, folder: project.folder });
+  expect(firstOf(again)).toMatchObject({ sandbox: false, folder: known.folder });
 });
 
 test('“always” is kept for the project, also after a restart, and can be taken back', async () => {
@@ -142,19 +141,19 @@ test('“always” is kept for the project, also after a restart, and can be tak
   await client.ask('answerApproval', { ...naming(asked()[0]!), allowed: true, forProject: true });
   await until(client, chatId, 'Done');
   expect(asked()[0]).toMatchObject({ forProject: true });
-  const kept = client.state.projects[0]!.allowed;
+  const kept = firstOf(client).allowed;
   expect(kept).toMatchObject([{ agentId: 'fake', rule: '`npm install`, with any options or words after it but no other command, in this project', rules: ['npm install *'] }]);
 
   stop();
   await start();
   client = await online();
-  await eventually(() => expect(client.state.agents).toHaveLength(1));
+  await eventually(() => expect(client.state.agents).toHaveLength(3));
   await client.ask('loadChat', { chatId });
   await client.ask('sendMessage', { chatId, text: 'approval' });
   await until(client, chatId, 'Done');
   expect(asked()).toHaveLength(1);
-  await client.ask('forgetAllowed', { projectId: client.state.projects[0]!.id, id: kept[0]!.id });
-  expect(client.state.projects[0]!.allowed).toEqual([]);
+  await client.ask('forgetAllowed', { repositoryId: firstOf(client).id, id: kept[0]!.id });
+  expect(firstOf(client).allowed).toEqual([]);
   await client.ask('sendMessage', { chatId, text: 'approval' });
   await until(client, chatId, 'Asks for approval');
 });

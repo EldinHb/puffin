@@ -4,7 +4,7 @@ import { access, appendFile, copyFile, mkdir, mkdtemp, readdir, rm, stat, utimes
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { ProblemError, type ResultItem, type Turn } from '../protocol/index.ts';
+import { ProblemError, type ChangedFile, type Turn } from '../protocol/index.ts';
 import { isInside, realPath } from './paths.ts';
 import { safePath, shellEnv } from './shell-env.ts';
 
@@ -149,12 +149,15 @@ export async function repositoryOf(folder: string): Promise<string> {
   }
 }
 
+/** False right after `git init`. */
+export const hasCommits = (repository: string) => git(repository, ['rev-parse', '--verify', '--quiet', 'HEAD']).then(() => true, () => false);
+
 export interface Capture {
   /** All files as they are now, staged or not. Ignored files are left out. */
   tree: string;
   /** What is staged. Null during a merge conflict. */
   staged: string | null;
-  gaps: Turn['checkpointGaps'];
+  gaps: Turn['checkpointGaps'][number]['what'][];
 }
 
 /** Looks at all files through a copy of the index, so the user's files, index and branch stay exactly as they are. */
@@ -452,16 +455,27 @@ export async function deleteCheckpoint(repository: string, id: string, commit: s
 }
 
 /** What changed between two trees, with paths as seen from the folder. */
-export async function changedFiles(repository: string, folder: string, before: string, after: string): Promise<ResultItem['files']> {
+export async function changedFiles(repository: string, folder: string, before: string, after: string): Promise<ChangedFile[]> {
   if (before === after) return [];
-  const output = await git(repository, ['diff-tree', '-r', '-z', '--numstat', '--no-renames', '--no-ext-diff', '--no-textconv', before, after]);
-  return output
-    .split('\0')
-    .filter(Boolean)
+  const output = await git(repository, ['diff-tree', '-r', '-z', '--raw', '--numstat', '--no-renames', '--no-ext-diff', '--no-textconv', before, after]);
+  const parts = output.split('\0').filter(Boolean);
+  // First ":100644 100644 <old> <new> M" and the path for each file, then the lines with numbers.
+  const kinds = new Map<string, string>();
+  while (parts[0]?.startsWith(':')) {
+    const [about, path] = parts.splice(0, 2);
+    kinds.set(path!, about!.at(-1)!);
+  }
+  return parts
     .map((line) => {
       const [added, removed, ...path] = line.split('\t');
       // Git shows "-" for the lines of a binary file.
-      return { path: relative(folder, join(repository, path.join('\t'))), added: Number(added) || 0, removed: Number(removed) || 0 };
+      const kind = kinds.get(path.join('\t'));
+      return {
+        path: relative(folder, join(repository, path.join('\t'))),
+        added: Number(added) || 0,
+        removed: Number(removed) || 0,
+        change: kind === 'A' ? 'added' : kind === 'D' ? 'deleted' : 'changed',
+      };
     });
 }
 
