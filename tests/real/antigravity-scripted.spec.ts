@@ -1,4 +1,5 @@
 import { expect } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { PlanItem, QuestionItem } from '../../src/protocol/index.ts';
@@ -287,4 +288,28 @@ test('antigravity: the steps and questions of a helper agent carry its name', as
   await real.until('Done');
   expect(steps(real)).toMatchObject([{ title: 'Ask the helper agent Checker' }, { detail: 'git push origin main', helper: 'Checker', state: 'failed' }]);
   expect(real.pushed()).toBe('');
+});
+
+test('antigravity: a small job goes from message to Accept, and what the user was doing stays the same', async ({ antigravity: real }) => {
+  await real.openAntigravity([[fix]]);
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: real.project, encoding: 'utf8' });
+  real.write('README.md', '# Sums\n');
+  git('add', '.');
+  git('commit', '-qm', 'readme');
+  real.write('README.md', '# My sums\n');
+  real.write('staged.txt', 'my own work\n');
+  git('add', 'staged.txt');
+  real.commitsFirst = false;
+  const mine = () => [git('status', '--porcelain=v2'), readFileSync(join(real.project, 'README.md'), 'utf8')].join('');
+  const before = mine();
+  await real.start('Go.');
+  expect(await real.answerAll(false)).toEqual([]);
+  await real.until('Ready to accept');
+  const result = real.chat.items.at(-1)!;
+  expect(result).toMatchObject({ kind: 'result', state: 'open', repositories: [{ files: [{ path: 'sum.js', added: 1, removed: 1 }] }] });
+  expect([mine(), readFileSync(join(real.project, 'sum.js'), 'utf8')]).toEqual([before, expect.stringContaining('a - b')]);
+  await real.ask('acceptResult', { chatId: real.chatId, turnId: result.turnId, itemId: result.id });
+  await real.until('Accepted');
+  expect([mine(), readFileSync(join(real.project, 'sum.js'), 'utf8')]).toEqual([before, expect.stringContaining('a + b')]);
+  expect(git('show', '--name-only', '--format=', 'main').trim()).toBe('sum.js');
 });
