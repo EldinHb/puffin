@@ -33,7 +33,7 @@ test('an approval looks the same in every theme, and its text can be read in lig
   }
   for (const mode of ['dark mode', 'light mode']) {
     await garden.palette(mode);
-    await page.waitForTimeout(400);
+    await garden.settled(); // Colours glide, and on a busy computer for longer.
     expect((await weakText(page)).weak, mode).toEqual([]);
   }
 });

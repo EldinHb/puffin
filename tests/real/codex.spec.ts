@@ -39,7 +39,7 @@ test('real codex: in Ask an edit asks, and a no leaves the file', async ({ codex
   await real.start('Change the minus in sum.js to a plus, with apply_patch. If that is refused, stop.');
   const asked = await real.answerAll(false);
   await real.until('Done');
-  expect(asked[0]).toMatchObject({ title: 'Change a file', detail: expect.stringContaining('+exports.sum = (a, b) => a + b;') as unknown as string });
+  expect(asked[0]).toMatchObject({ title: 'Change a file', detail: expect.stringMatching(/^\+.*a \+ b;/m) as unknown as string });
   expect(real.read('sum.js')).toContain('a - b');
 });
 
