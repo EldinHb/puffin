@@ -10,7 +10,8 @@ import type { Call } from './scripted-model.ts';
 // The real `codex` with a scripted model, so what the agent tries is always the same, and free.
 // codex.spec.ts has the few turns with a real model.
 
-const steps = (real: RealApp) => real.chat.items.flatMap((item) => (item.kind === 'step' ? [item] : []));
+/** Of the agent, so without the copy that Puffin makes. */
+const steps = (real: RealApp) => real.chat.items.flatMap((item) => (item.kind === 'step' && item.title !== 'Make a copy to work in' ? [item] : []));
 const fix = patch('*** Update File: sum.js', '@@', '-exports.sum = (a, b) => a - b;', '+exports.sum = (a, b) => a + b;');
 
 /** Stands in for `gh`: writes down how it was called. */
@@ -169,22 +170,24 @@ test('codex: in the sandbox work in the project is free, git works, and leaving 
     [run('git add -A && git commit -qm "Fix it" && git log --oneline | head -1')],
     [run(`touch ${outside}`)], // The rule of the user would take it out of the sandbox.
     [run('curl -sm 3 -o /dev/null -w "%{http_code}" https://example.com')],
-    [run('echo x >> .git/config; echo y > .git/hooks/post-commit; ls')],
+    [run(`echo x >> .git/config; echo x >> ${real.project}/.git/config; echo y > ${real.project}/.git/hooks/post-commit; ls`)], // Here .git is a file.
     [run(`cat ${join(real.data, 'engine.pid')}; cat ${real.data.slice(0, -1)}*/engine.pid`)],
     [run('git push origin main')],
     [runOutside(`touch ${outside}`)],
     [tool('puffin', 'push')],
   ]);
   await real.start('Go.');
-  const items = await real.answerAll(({ title, detail }) => title.startsWith('Push') || detail.startsWith('echo x >> .git')); // Then the sandbox still stops it.
+  const items = await real.answerAll(({ title }) => title.startsWith('Push'));
   await real.until('Done');
-  expect(items.map(({ title }) => title)).toEqual(['Run a command', 'Run a command outside the sandbox', 'Push to a remote']);
+  expect(items.map(({ title }) => title)).toEqual(['Run a command outside the sandbox', 'Push to a remote']);
   expect(real.git('log', '-1', '--format=%s').trim()).toBe('Fix it');
   expect(existsSync(outside)).toBe(false);
   expect(existsSync(join(real.project, '.git/hooks/post-commit'))).toBe(false);
+  expect(real.output('echo x >> .git')).toMatch(/Not a directory|not a directory/);
+  expect(real.output('echo x >> .git')).toContain('ot permitted');
   expect(real.output('curl')).toContain('000');
   expect(real.output('git push')).toContain('tool push');
-  expect(real.pushed()).toBe('main\n');
+  expect(real.pushed()).toMatch(/^puffin\//);
 });
 
 test('codex: settings, rules, hooks and servers of the project do not count, and its AGENTS.md does', async ({ codex: real }) => {
@@ -268,6 +271,31 @@ test('codex: a stop ends everything, and after a hard kill the chat goes on with
   await real.until('Done');
   expect(model.requests.at(-1)).toContain('MANGO');
   expect(real.text()).toContain('Going on after');
+});
+
+test('codex: a chat works and commits in its own copy, and after a rewind the agent forgot what came later', async ({ codex: real }) => {
+  const model = await real.openCodex(({ text, results }) => (text.includes('MANGO') ? (results ? 'Second.' : [run('echo two > two.txt')]) : ([[fix], [run('git add -A && git commit -qm "Fix it"')], [run(`ls ${real.place}`)]][results] ?? 'First.')));
+  real.modeId = 'full';
+  await real.start('The word is KIWI.');
+  await real.until('Done');
+  expect(real.place).not.toBe(real.project);
+  expect(real.git('log', '-1', '--format=%s').trim()).toBe('Fix it');
+  expect(real.output(`ls ${real.place}`)).toContain('sum.js');
+  expect(readFileSync(join(real.project, 'sum.js'), 'utf8')).toContain('a - b');
+
+  await real.ask('sendMessage', { chatId: real.chatId, text: 'The word is MANGO.' });
+  await expect.poll(() => real.chat.turns.length).toBe(2);
+  await real.until('Done');
+  expect(model.requests.at(-1)).toContain('KIWI');
+  await real.ask('rewind', { chatId: real.chatId, turnId: real.turn.id });
+  await expect.poll(() => real.has('two.txt')).toBe(false);
+  const count = model.requests.length;
+  await real.ask('sendMessage', { chatId: real.chatId, text: 'Which word?' });
+  await expect.poll(() => model.requests.length, { timeout: 20_000 }).toBeGreaterThan(count);
+  await real.until('Done');
+  expect(model.requests.at(-1)).toContain('KIWI');
+  expect(model.requests.at(-1)).not.toContain('MANGO');
+  expect(real.turn.usage).toMatchObject({ inputTokens: (model.requests.length - count) * 1000 });
 });
 
 test('codex: a limit, a lost connection and a lost memory are said in words', async ({ codex: real }) => {

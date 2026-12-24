@@ -20,12 +20,13 @@ export function projectInstructions({ folder, repository, origin }: Pick<TurnRep
   const top = repository && isInside(repository, folder) ? repository : folder;
   const folders = [folder];
   while (folders[0] !== top) folders.unshift(dirname(folders[0]!));
+  const ownTop = join(origin, relative(folder, top));
   let left = most;
   const found = folders.flatMap((from) => {
     // A personal file that git ignores is only in the user's own folder, not in a copy.
-    const own = isInside(folder, from) ? join(origin, relative(folder, from)) : null;
+    const own = join(origin, relative(folder, from));
     for (const name of ['AGENTS.override.md', 'AGENTS.md', ...names]) {
-      const text = read(top, join(from, name)) ?? (own && own !== from ? read(origin, join(own, name)) : null);
+      const text = read(top, join(from, name)) ?? (own === from ? null : read(ownTop, join(own, name)));
       if (!text?.trim() || left <= 0) continue;
       const part = Buffer.from(text).subarray(0, left).toString('utf8');
       left -= Buffer.byteLength(text);

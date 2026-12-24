@@ -226,6 +226,7 @@ What to know before you change it:
 - What we give Codex when a thread starts replaces what the flags say. Our hook was silently gone that way, so `open` checks that Codex has it and trusts it.
 - Without our `trust_level`, Codex writes in the user's `config.toml` that it trusts the folder.
 - With the policy `untrusted` a yes lets a command run outside the sandbox. So within a sandbox it is `on-request`.
+- The session is the thread and its last turn, `<thread>@<turn>`, so that a rewind can fork the thread there.
 - `developerInstructions` count only for a new thread. `additionalContext` counts for each turn.
 - A new version: read `codex app-server generate-ts --experimental --out <folder>`, run the tests, then change `TESTED`. A new model needs a line in the price list, or it has tokens and no dollars.
 

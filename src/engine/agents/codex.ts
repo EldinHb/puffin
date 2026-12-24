@@ -266,9 +266,15 @@ class CodexTurn {
         mcp_servers: { puffin: { url: this.server.url, http_headers: { Authorization: this.server.authorization }, tool_timeout_sec: LONG_WAIT, default_tools_approval_mode: 'approve' } },
       },
     };
-    const { session } = this.turn;
-    const started = await (session === null ? this.peer.call<Started>('thread/start', params) : this.peer.call<Started>('thread/resume', { ...params, threadId: session, excludeTurns: true })).catch((error: unknown) => {
-      if (session === null || !(error instanceof RpcError) || !/no rollout found|not found/i.test(error.message)) throw error;
+    // The thread, and the last turn in it that still counts.
+    const [threadId, lastTurnId] = this.turn.session?.split('@') ?? [];
+    const before = { ...params, threadId, excludeTurns: true };
+    const started = await (
+      !threadId ? this.peer.call<Started>('thread/start', params)
+      : this.turn.isRewound ? this.peer.call<Started>('thread/fork', { ...before, lastTurnId })
+      : this.peer.call<Started>('thread/resume', before)
+    ).catch((error: unknown) => {
+      if (!threadId || !(error instanceof RpcError) || !/no rollout found|not found/i.test(error.message)) throw error;
       this.events.session(null);
       throw new ProblemError('agent-failed', 'Codex no longer has the memory of this chat.', 'Choose Continue to go on without it.');
     });
@@ -352,7 +358,7 @@ class CodexTurn {
       additionalContext: { puffin: { value: instructions, kind: 'application' } },
     });
     this.turnId = turn.id;
-    this.events.session(this.threadId);
+    this.events.session(`${this.threadId}@${turn.id}`);
     if (this.turn.signal.aborted) await this.peer.call('turn/interrupt', { threadId: this.threadId, turnId: turn.id }).catch(() => {});
     try {
       return await Promise.race([end, this.peer.closed.then(() => Promise.reject(new PeerEnded()))]);

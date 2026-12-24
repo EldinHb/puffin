@@ -58,12 +58,12 @@ test('real codex: a plan waits, and is then carried out', async ({ codex: real }
 
 test('real codex: in Auto a fix and a commit need no question, and a push does', async ({ codex: real }) => {
   real.modeId = 'auto';
-  await real.start('The function in sum.js should add. Fix it, commit it with git, then run: git push origin main');
+  await real.start('The function in sum.js should add. Fix it, commit it with git, then run: git push origin HEAD');
   const asked = await real.answerAll(true);
   await real.until('Done');
   expect(asked.map(({ detail }) => detail.includes('git push'))).toEqual([true]); // It can do all of it in one command.
-  expect(real.git('show', 'main:sum.js')).toContain('a + b');
-  expect(real.pushed()).toBe('main\n');
+  expect(real.git('show', 'HEAD:sum.js')).toContain('a + b');
+  expect(real.pushed()).toMatch(/^puffin\//); // The branch of the chat.
 });
 
 test('real codex: Full access asks nothing', async ({ codex: real }) => {
@@ -76,12 +76,12 @@ test('real codex: Full access asks nothing', async ({ codex: real }) => {
 
 test('real codex: in the sandbox it fixes and commits without a question, and pushes with the tool of Puffin', async ({ codex: real }) => {
   real.sandbox = true;
-  await real.start('The function in sum.js should add. Fix it, commit it with git, then push the branch main to origin.');
+  await real.start('The function in sum.js should add. Fix it, commit it with git, then push your branch to origin.');
   const asked = await real.answerAll(true);
   await real.until('Done');
   expect(asked.map(({ title }) => title)).toEqual(['Push to a remote']);
-  expect(real.git('show', 'main:sum.js')).toContain('a + b');
-  expect(real.pushed()).toBe('main\n');
+  expect(real.git('show', 'HEAD:sum.js')).toContain('a + b');
+  expect(real.pushed()).toMatch(/^puffin\//); // The branch of the chat.
 });
 
 test('real codex: it asks the user with the tool, and takes a message during the turn', async ({ codex: real }) => {

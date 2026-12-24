@@ -151,7 +151,9 @@ export class CodexGuard {
   /** What never happens, whatever the user would say, with what the agent can do instead. */
   private refusal({ cwd }: Known, command: string): string | null {
     if (isPatchCommand(command)) return USE_PATCH_TOOL;
-    if (command.includes(this.dataFolder) && !isInside(this.dataFolder, cwd)) return 'This is Puffin’s own data. It is not for agents.';
+    // The copies of the chats are beside it, with a longer name.
+    const namesData = command.split(this.dataFolder).slice(1).some((rest) => !/^[\w-]/.test(rest));
+    if (namesData && !isInside(this.dataFolder, cwd)) return 'This is Puffin’s own data. It is not for agents.';
     if (!this.turn.sandbox) return null;
     if (this.turn.hasToken && /(^|[\s;&|(/])gh\s/.test(command)) return NO_TOKEN;
     return sendsSomething(command)?.kind === 'push' ? NO_PUSH : needsGitTool(command);

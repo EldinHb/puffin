@@ -128,9 +128,11 @@ test('AGENTS.md is passed on as Codex reads it, also the personal one that a cop
   expect(text).not.toContain('of the part');
   expect(projectInstructions(copy, { most: 6 })).toContain('at the');
   expect(projectInstructions(copy, { most: 6 })).not.toContain('personal');
+  rmSync(join(folder, 'copy/AGENTS.md'));
+  put('user/AGENTS.override.md', 'ignored by git');
+  expect(projectInstructions(copy)).toContain('ignored by git');
   put('secret', 'KEY');
   symlinkSync(join(folder, 'secret'), join(folder, 'copy/GUIDE.md'));
-  rmSync(join(folder, 'copy/AGENTS.md'));
   expect(projectInstructions({ ...copy, origin: join(folder, 'copy/pkg') }, { names: ['GUIDE.md'] })).not.toContain('KEY');
   const all = instructionsFor({ about: 'ABOUT', notes: 'NOTES', repositories: [{ ...copy, id: 'r', name: 'r', access: 'change', hasCheckpoint: true, sandbox: false, settings: [], servers: [], allowRules: [] }] }, 'RULES');
   expect(all.indexOf('RULES') < all.indexOf('ABOUT') && all.indexOf('ABOUT') < all.indexOf('NOTES') && all.indexOf('NOTES') < all.indexOf('personal')).toBe(true);
@@ -163,6 +165,10 @@ test('without a checkpoint a change of what is there asks, in Auto too, and only
   expect(asked.filter((reason) => reason.includes('no checkpoint'))).toHaveLength(6);
   expect(await guard('full').before(call('Bash', 'rm there.txt'))).toEqual({ do: 'pass' });
   expect(await guard('full').before(call('apply_patch', `*** Add File: ${join(folder, 'data/x')}`))).toEqual({ do: 'pass' }); // The data folder is inside the project here.
+  const data = join(folder, 'data');
+  expect(await guard('full').before(call('Bash', `cat ${data}/engine.key`))).toMatchObject({ do: 'refuse' });
+  expect(await guard('full').before(call('Bash', `ls "${data}"`))).toMatchObject({ do: 'refuse' });
+  expect(await guard('full').before(call('Bash', `ls ${data}-copies/one`))).toEqual({ do: 'pass' }); // Where chats work.
   expect(await guard('edits').before(call('apply_patch', '*** Add File: new.txt'))).toEqual({ do: 'pass' });
   expect(await guard('plan').before(call('apply_patch', '*** Add File: new.txt'))).toMatchObject({ do: 'refuse' });
 });
