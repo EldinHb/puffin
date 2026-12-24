@@ -210,7 +210,7 @@ export const doTake = (take: Take, saved: Saved[] = []) => inWords(async () => {
 });
 
 /** Where files of the user stay after an Accept, a rollback or a crash. */
-const keptFor = (own: string) => join(own, 'puffin-kept');
+export const keptFor = (own: string) => join(own, 'puffin-kept');
 /** Of a repository and all its worktrees. */
 export async function emptyKeptOf(repository: string) {
   for (const own of await gitDirsOf(repository)) await emptyKept(keptFor(own));

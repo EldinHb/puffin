@@ -256,6 +256,8 @@ export const EngineMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('change'), ...NumberedChange.shape }),
   /** For a watchPlugin. Not numbered and not kept. */
   z.object({ type: z.literal('plugin'), watchId: id, value: z.unknown() }),
+  /** Nothing more comes for this watchPlugin, such as when the copy it shows is gone. */
+  z.object({ type: z.literal('plugin-ended'), watchId: id, problem: Problem }),
   /** One whole chat, sent after loadChat. */
   z.object({ type: z.literal('chat'), chatId: id, turns: z.array(Turn), items: z.array(Item) }),
   z.object({

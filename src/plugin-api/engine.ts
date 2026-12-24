@@ -11,8 +11,8 @@ export interface EnginePlugin<C extends Contract = Contract> {
 
 export interface EngineHalf<C extends Contract> {
   calls: { [K in keyof C['calls']]: (params: CallParams<C, K>) => CallResult<C, K> | Promise<CallResult<C, K>> };
-  /** Returns what ends it. It may send its first value before or after that. */
-  topics: { [K in keyof C['topics']]: (params: TopicParams<C, K>, send: (value: TopicValue<C, K>) => void) => (() => void) | Promise<() => void> };
+  /** Returns what ends it. It may send its first value before or after that. With `refuse` it ends by itself, and says why. */
+  topics: { [K in keyof C['topics']]: (params: TopicParams<C, K>, send: (value: TopicValue<C, K>) => void, refuse: (error: unknown) => void) => (() => void) | Promise<() => void> };
   /** What would stop now that the user would miss, in words. While there is any, the engine stays when all windows are closed. */
   running?(): string[];
   /** When it is turned off, or the engine ends. Nothing of it runs after this. */
@@ -29,6 +29,13 @@ export interface Host {
   folderOf(place: Place): Promise<{ folder: string; /** False in a copy: only the agent of the chat changes files there. */ canWrite: boolean }>;
   /** Runs one thing after another that changes a repository, also with Accept and pushes of agents. */
   inTurn<T>(repositoryId: string, work: () => Promise<T>): Promise<T>;
+  /**
+   * Git as Puffin uses it by itself: it starts nothing that a repository names, so no hook, filter or
+   * watcher. Throws a GitFailure. For what the user asks for as in a terminal, start git yourself, with `env`.
+   */
+  git(folder: string, args: string[], options?: GitOptions): Promise<string>;
+  /** Takes a file or folder of the user away, as it is at that moment. It stays with Puffin for 14 days. Returns where it is now. */
+  takeAway(folder: string, path: string): Promise<string>;
   /** The environment of the user's terminal. */
   env(): Promise<NodeJS.ProcessEnv>;
   /** Its own data, in the database of the engine. All of `write` is stored, or nothing. */
@@ -55,6 +62,23 @@ export interface Host {
     changeItem(itemId: string, change: Partial<Item>): void;
     item(itemId: string): Item | undefined;
   };
+}
+
+export interface GitOptions {
+  /** For a command that reads the files, such as `status`. Then the folder has to be the top of the repository, and branches have no name. */
+  looksAtFiles?: boolean;
+  input?: string;
+  signal?: AbortSignal;
+  /** Each piece of what it prints, as it comes. */
+  onText?: (text: string) => void;
+}
+
+export interface GitFailure extends Error {
+  exitCode: number | null;
+  /** For a person. */
+  reason: string;
+  /** What git itself said. */
+  said: string;
 }
 
 type Unplaced<T> = T extends Item ? Omit<T, 'id' | 'chatId' | 'turnId' | 'number' | 'createdAt'> : never;

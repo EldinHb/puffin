@@ -84,6 +84,8 @@ export class GitError extends Error {
     readonly output = '',
     /** Git often does not say that the disk is the reason. */
     isFull = false,
+    /** Its own words. Only for the user who asked for this very command. */
+    readonly said = '',
   ) {
     super(`git ${command} failed`);
     this.name = 'GitError';
@@ -112,6 +114,8 @@ interface GitOptions {
   isOurs?: boolean;
   /** Everything it prints, for the content of a file. Otherwise the last line end goes. */
   isWhole?: boolean;
+  /** Each piece of what it prints, as it comes. */
+  onText?: (text: string) => void;
 }
 
 /**
@@ -132,7 +136,7 @@ async function hooksInSettings(folder: string, { env, isOurs, settings = [] }: G
   return [...new Set(hooks)].map((hook) => [`${hook}.enabled`, 'false']);
 }
 
-async function run(folder: string, args: string[], settings: [string, string][], { env, input, timeout, signal, isOurs, isWhole }: GitOptions): Promise<string> {
+async function run(folder: string, args: string[], settings: [string, string][], { env, input, timeout, signal, isOurs, isWhole, onText }: GitOptions): Promise<string> {
   const shell = await shellEnv();
   const kept = ['HOME', 'USER', 'LOGNAME', 'TMPDIR', 'XDG_CONFIG_HOME'].flatMap((name) => (shell[name] ? [[name, shell[name]]] : []));
   const given = settings.flatMap(([key, value], index) => [[`GIT_CONFIG_KEY_${index}`, key], [`GIT_CONFIG_VALUE_${index}`, value]]);
@@ -166,13 +170,14 @@ async function run(folder: string, args: string[], settings: [string, string][],
         // Only the line end that git adds: a name may itself end in a space or a line end.
         if (!error) done(!isWhole && stdout.endsWith('\n') ? stdout.slice(0, -1) : stdout);
         else {
-          const end = () => fail(new GitError(args[0]!, typeof error.code === 'number' ? error.code : null, `${stderr}\n${args[0] === 'push' ? stdout : ''}`, stdout, hasNoRoom(folder)));
+          const end = () => fail(new GitError(args[0]!, typeof error.code === 'number' ? error.code : null, `${stderr}\n${args[0] === 'push' ? stdout : ''}`, stdout, hasNoRoom(folder), stderr));
           // After a stop it can still be writing for a moment.
           if (signal?.aborted && child.pid !== undefined && child.exitCode === null && child.signalCode === null) child.once('exit', end);
           else end();
         }
       },
     );
+    if (onText) child.stdout!.on('data', onText);
     child.stdin!.on('error', () => {}); // Git may stop before it read everything; its exit code tells.
     child.stdin!.end(input ?? '');
   });
@@ -421,7 +426,7 @@ export async function fillWorktree(worktree: string, repository: string, signal?
 }
 
 /** Git in a repository, with settings that Puffin wrote and a copy of the index. */
-export type InCopy = (args: string[], input?: string, more?: Pick<GitOptions, 'env' | 'settings' | 'timeout' | 'signal'>) => Promise<string>;
+export type InCopy = (args: string[], input?: string, more?: Pick<GitOptions, 'env' | 'settings' | 'timeout' | 'signal' | 'isWhole'>) => Promise<string>;
 
 /**
  * Git looks again at a file that is as new as the index, because it may have changed just after it was

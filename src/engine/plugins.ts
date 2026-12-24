@@ -1,12 +1,17 @@
 import { randomUUID as newId } from 'node:crypto';
+import { writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import type { Contract, EngineHalf, EnginePlugin, Host, TopicValue } from '../plugin-api/index.ts';
 import { ProblemError, type Change, type Item, type Plugin, type Turn } from '../protocol/index.ts';
+import { git, withOwnSettings } from './git.ts';
+import { emptyKept, moveAside } from './kept.ts';
 import { logFault } from './log.ts';
 import type { Chats } from './chats.ts';
 import type { Queue } from './queue.ts';
 import { repository } from './repositories.ts';
 import { shellEnv } from './shell-env.ts';
 import type { Store } from './store.ts';
+import { keptFor } from './take.ts';
 
 /** What one connection follows, by the id that the window gave it. Each ends once. */
 export type Watches = Map<string, () => void>;
@@ -28,9 +33,12 @@ export class Plugins {
     private readonly chats: Chats,
     private readonly queue: Queue,
     private readonly plugins: EnginePlugin[],
+    /** Where files stay that a plugin took away from a folder without git. */
+    private readonly kept: string,
   ) {}
 
   start() {
+    void emptyKept(this.kept).catch((error: unknown) => logFault('emptying what was taken away', error));
     for (const one of this.plugins) if (!this.off().includes(one.manifest.id)) this.turnOn(one);
   }
 
@@ -71,7 +79,7 @@ export class Plugins {
   }
 
   /** Values can come before this resolves. It ends with `watches`, with `unwatch`, or when the plugin is turned off. */
-  async watch(watches: Watches, watchId: string, { pluginId, topic, params }: { pluginId: string; topic: string; params: unknown }, send: (value: unknown) => void) {
+  async watch(watches: Watches, watchId: string, { pluginId, topic, params }: { pluginId: string; topic: string; params: unknown }, send: (value: unknown) => void, ended: (error: unknown) => void) {
     const { one, half } = this.on(pluginId);
     if (!Object.hasOwn(one.contract.topics, topic)) throw new ProblemError('invalid', `${one.manifest.name} has no “${topic}”.`);
     if (watches.has(watchId)) throw new ProblemError('invalid', 'This is followed already.');
@@ -93,6 +101,10 @@ export class Plugins {
     try {
       stop = await half.topics[topic]!(given, (next: TopicValue<Contract, string>) => {
         if (!hasEnded) send(value.parse(next));
+      }, (error) => {
+        if (hasEnded) return;
+        end();
+        ended(error);
       });
       if (hasEnded) (stop)(); // While it was starting.
     } catch (error) {
@@ -129,6 +141,8 @@ export class Plugins {
     return {
       folderOf: (place) => this.chats.folderOf(place),
       inTurn: (repositoryId, work) => this.queue.run([repository(store, repositoryId).folder], work),
+      git: (folder, args, { looksAtFiles, ...options } = {}) => (looksAtFiles ? lookAtFiles(folder, args, options) : git(folder, args, { ...options, isWhole: true })),
+      takeAway: (folder, path) => takeAway(folder, path, one.manifest.name, this.kept),
       env: shellEnv,
       changed: () => this.tell(one),
       store: {
@@ -197,6 +211,28 @@ export class Plugins {
 
   private off(): string[] {
     return (json(this.store.setting(OFF)) as string[] | undefined) ?? [];
+  }
+}
+
+/** With the files as they are now, without a change to the index of the user. */
+const lookAtFiles = (top: string, args: string[], { input, signal }: { input?: string; signal?: AbortSignal }) =>
+  withOwnSettings(top, { filters: true, isReadOnly: true }, async (run, index) => {
+    const head = await git(top, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']).catch(() => null);
+    if (head) await writeFile(join(dirname(index), 'HEAD'), `${head}\n`);
+    return run(args, input, { signal, isWhole: true });
+  });
+
+/** Beside what Accept replaced, or in the data folder when there is no git. */
+async function takeAway(folder: string, path: string, name: string, kept: string): Promise<string> {
+  const own = await git(folder, ['rev-parse', '--absolute-git-dir']).catch(() => null);
+  try {
+    return await moveAside(own ? keptFor(own) : kept, join(folder, path), { what: `Removed by the user, in ${name}.` });
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === 'EXDEV') throw new ProblemError('no-access', `${path} is on another disk than where Puffin keeps what is removed. Nothing was changed.`, 'Remove it in the Finder or a terminal.');
+    if (code === 'EACCES' || code === 'EPERM' || code === 'EROFS') throw new ProblemError('no-access', `The system does not let Puffin remove ${path}. Nothing was changed.`);
+    if (code === 'ENOENT') throw new ProblemError('not-found', `${path} is not there any more.`);
+    throw error;
   }
 }
 

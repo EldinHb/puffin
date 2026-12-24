@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
 import type { EnginePlugin } from '../plugin-api/index.ts';
-import { ProblemError } from '../protocol/index.ts';
+import { ProblemError, toProblem } from '../protocol/index.ts';
+import { explained } from '../system/problems.ts';
 import type { AgentAdapter } from './agents/agent.ts';
 import { Chats } from './chats.ts';
 import type { Copies } from './copies.ts';
@@ -8,6 +10,7 @@ import { addProject, updateProject } from './projects.ts';
 import { forgetAddress, forgetAllowed, openRepository, refreshUntrusted, trustRepository, updateRepository } from './repositories.ts';
 import { Plugins } from './plugins.ts';
 import { Queue } from './queue.ts';
+import { logFault } from './log.ts';
 import { EngineServer } from './server.ts';
 import { Store } from './store.ts';
 
@@ -40,7 +43,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
   const queue = new Queue();
   const chats = new Chats(store, typeof copies === 'function' ? copies(store, queue) : copies, queue);
   await chats.start(agents);
-  const plugins = new Plugins(store, chats, queue, builtIn);
+  const plugins = new Plugins(store, chats, queue, builtIn, join(folder, 'kept'));
   plugins.start();
 
   let isReplaced = false;
@@ -183,7 +186,10 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
       },
       callPlugin: async ({ pluginId, name, params }) => ({ value: await plugins.call(pluginId, name, params) }),
       watchPlugin: async ({ watchId, ...what }, { send, watches }) => {
-        await plugins.watch(watches, watchId, what, (value) => send({ type: 'plugin', watchId, value }));
+        await plugins.watch(watches, watchId, what, (value) => send({ type: 'plugin', watchId, value }), (error) => {
+          if (!(error instanceof ProblemError)) logFault(`following ${what.pluginId}`, error);
+          send({ type: 'plugin-ended', watchId, problem: toProblem(explained(error)) });
+        });
         return {};
       },
       unwatchPlugin: ({ watchId }, { watches }) => {

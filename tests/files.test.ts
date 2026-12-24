@@ -1,0 +1,278 @@
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { beforeEach, expect, test } from 'vitest';
+import { filesPlugin } from '../src/plugins/files/engine.ts';
+import { decode, encode, withEndsOf } from '../src/plugins/files/text.ts';
+import type { Place } from '../src/protocol/index.ts';
+import { eventually, firstOf, online, openTrusted, stop, type TestClient } from './engine-client.ts';
+import { begin, changesNothing, copiesRoot, git, gitIn, home, project, read, setCopies, startReal, write } from './worktree-client.ts';
+import { Worktrees } from '../src/engine/worktrees.ts';
+
+// Files and the editor, with a real folder, a real git and what the disk says about changes.
+
+const f = filesPlugin;
+let client: TestClient;
+let own: Place;
+
+const refusal = (work: Promise<unknown>) => work.then(() => 'It worked.', (error: Error) => error.message);
+const fileOf = async (path: string, place = own) => (await client.watch(f, 'file', { place, path })).at(-1)!;
+const bytes = (path: string) => readFileSync(join(project, path));
+
+beforeEach(async () => {
+  stop();
+  await startReal([f]);
+  client = await online();
+  const projectId = await openTrusted(client, project);
+  own = { kind: 'own', repositoryId: firstOf(client, projectId).id };
+});
+
+test('a folder shows what is in it with what git says, again at every change on the disk or in git', async () => {
+  write('.env', 'SECRET');
+  write('node_modules/x/index.js', '');
+  write('src/new.ts', 'new');
+  write('src/deep/other.ts', 'other');
+  write('a.txt', 'changed\n');
+  symlinkSync('a.txt', join(project, 'link'));
+  const top = await client.watch(f, 'folder', { place: own, path: '' });
+  const src = await client.watch(f, 'folder', { place: own, path: 'src' });
+  const said = () => Object.fromEntries(top.at(-1)!.entries.map(({ name, kind, isIgnored, change }) => [name, `${kind} ${isIgnored ? 'ignored' : change}`]));
+  await eventually(() => expect(said()).toEqual({ node_modules: 'folder ignored', src: 'folder added', '.env': 'file ignored', '.gitignore': 'file null', 'a.txt': 'file changed', 'b.txt': 'file null', link: 'link added' }));
+  expect(top.at(-1)!.entries.map(({ name }) => name).slice(0, 2)).toEqual(['node_modules', 'src']);
+  await eventually(() => expect(src.at(-1)!.entries).toEqual([{ name: 'deep', kind: 'folder', isIgnored: false, change: 'added' }, { name: 'new.ts', kind: 'file', isIgnored: false, change: 'added' }]));
+
+  write('src/later.ts', '');
+  await eventually(() => expect(src.at(-1)!.entries.map(({ name }) => name)).toEqual(['deep', 'later.ts', 'new.ts']));
+  git('add', '-A');
+  git('commit', '-qm', 'all');
+  rmSync(join(project, 'src/new.ts'));
+  await eventually(() => expect(said()).toMatchObject({ src: 'folder deleted', 'a.txt': 'file null', link: 'link null' }));
+  rmSync(join(project, 'src'), { recursive: true });
+  await eventually(() => expect(src.at(-1)!.entries).toEqual([]));
+});
+
+test('looking changes nothing, and starts no program of the project', async () => {
+  write('.gitattributes', '*.txt filter=evil\n');
+  git('add', '.');
+  git('commit', '-qm', 'filter');
+  const look = async () => {
+    const top = await client.watch(f, 'folder', { place: own, path: '' });
+    await eventually(() => expect(top.at(-1)!.entries.find(({ name }) => name === 'a.txt')!.change).toBe('changed'));
+    await fileOf('a.txt');
+    await client.call(f, 'find', { place: own, text: 'a' });
+  };
+  write('a.txt', 'changed\n');
+  await changesNothing(look);
+  // The git of the test would start them too, so from here on it does not run.
+  git('config', 'filter.evil.clean', `touch '${join(home, 'ran')}'; cat`);
+  git('config', 'core.fsmonitor', `touch '${join(home, 'ran')}'`);
+  write('a.txt', 'changed again\n');
+  await look();
+  expect(existsSync(join(home, 'ran'))).toBe(false);
+});
+
+test('a project that is a part of its repository, and one without git', async () => {
+  write('part/src/x.ts', 'x');
+  write('elsewhere.txt', 'x');
+  const part: Place = { kind: 'own', repositoryId: firstOf(client, await openTrusted(client, join(project, 'part'))).id };
+  const inPart = await client.watch(f, 'folder', { place: part, path: 'src' });
+  await eventually(() => expect(inPart.at(-1)!.entries).toEqual([{ name: 'x.ts', kind: 'file', isIgnored: false, change: 'added' }]));
+  expect((await client.call(f, 'find', { place: part, text: 'x' })).paths).toEqual(['src/x.ts']);
+  git('add', '.');
+  git('commit', '-qm', 'part');
+  await eventually(() => expect(inPart.at(-1)!.entries[0]!.change).toBeNull());
+
+  const plain = join(home, 'plain');
+  write('notes/one.txt', 'one', plain);
+  write('node_modules/two.txt', 'two', plain);
+  const place: Place = { kind: 'own', repositoryId: firstOf(client, await openTrusted(client, plain)).id };
+  const top = await client.watch(f, 'folder', { place, path: '' });
+  expect(top.at(-1)!.entries.map(({ name, change }) => [name, change])).toEqual([['node_modules', null], ['notes', null]]);
+  expect((await client.call(f, 'find', { place, text: 't' })).paths).toEqual(['notes/one.txt']);
+  const { undo } = await client.call(f, 'remove', { place, path: 'notes' });
+  expect(existsSync(join(plain, 'notes'))).toBe(false);
+  await client.call(f, 'bringBack', { undo });
+  expect(read('notes/one.txt', plain)).toBe('one');
+});
+
+test('finding is by name first, with every word, and leaves out what git ignores or what is gone', async () => {
+  for (const path of ['src/engine/chat.ts', 'src/chat/index.ts', 'docs/chats of mine.md', 'src/c-h-a-t.ts', 'node_modules/chat.js', 'gone-chat.ts']) write(path, '');
+  git('add', '.');
+  rmSync(join(project, 'gone-chat.ts'));
+  const find = async (text: string) => (await client.call(f, 'find', { place: own, text })).paths;
+  expect(await find('chat')).toEqual(['src/engine/chat.ts', 'docs/chats of mine.md', 'src/chat/index.ts', 'src/c-h-a-t.ts']);
+  expect(await find('CHAT engine')).toEqual(['src/engine/chat.ts']);
+  expect(await find('nothing like it')).toEqual([]);
+});
+
+test('an open file follows the disk, and is null while it is gone', async () => {
+  const values = await client.watch(f, 'file', { place: own, path: 'a.txt' });
+  expect(values.at(-1)).toMatchObject({ text: 'one\ntwo\nthree\nfour\nfive\n', omitted: null, canWrite: true });
+  write('a.txt', 'other');
+  await eventually(() => expect(values.at(-1)!.text).toBe('other'));
+  rmSync(join(project, 'a.txt'));
+  await eventually(() => expect(values.at(-1)).toBeNull());
+  write('a.txt', 'again');
+  await eventually(() => expect(values.at(-1)!.text).toBe('again'));
+  write('b.txt', 'something else');
+  chmodSync(join(project, 'a.txt'), 0o444);
+  await eventually(() => expect(values.at(-1)!.canWrite).toBe(false));
+  expect(values).toHaveLength(5); // Nothing was said about b.txt.
+});
+
+test('writing needs the version that was read, and keeps rights, line ends, encoding and what macOS keeps with a file', async () => {
+  writeFileSync(join(project, 'mixed.sh'), '\ufeffone\r\ntwo\nthree\r\nfour', { mode: 0o755 });
+  const old = (await fileOf('mixed.sh'));
+  expect(old.text).toBe('one\ntwo\nthree\nfour');
+  const { version } = await client.call(f, 'write', { place: own, path: 'mixed.sh', text: 'one\ntwo\nnew\nthree\nfour', version: old.version });
+  expect(bytes('mixed.sh').toString()).toBe('\ufeffone\r\ntwo\nnew\r\nthree\r\nfour');
+  expect(statSync(join(project, 'mixed.sh')).mode & 0o777).toBe(0o755);
+
+  write('mixed.sh', 'by another program');
+  expect(await refusal(client.call(f, 'write', { place: own, path: 'mixed.sh', text: 'mine', version }))).toContain('changed on the disk');
+  expect(read('mixed.sh')).toBe('by another program');
+  rmSync(join(project, 'mixed.sh'));
+  expect(await refusal(client.call(f, 'write', { place: own, path: 'mixed.sh', text: 'mine', version }))).toContain('changed on the disk');
+  expect(await client.request('callPlugin', { pluginId: 'files', name: 'write', params: { place: own, path: 'b.txt', text: 'mine', version: null } })).toMatchObject({ ok: false, problem: { code: 'file-changed' } });
+  expect(read('b.txt')).toBe('b\n');
+  await client.call(f, 'write', { place: own, path: 'c.txt', text: 'new\n', version: null });
+  expect([read('c.txt'), git('status', '--short')]).toEqual(['new\n', '?? c.txt']);
+
+  write('.puffin-writes-0123', 'half');
+  utimesSync(join(project, '.puffin-writes-0123'), 0, 0);
+  // Of two that write at the same moment, one wins and the other hears of it.
+  const same = (await fileOf('c.txt')).version;
+  const both = await Promise.all(['A', 'B'].map((text) => refusal(client.call(f, 'write', { place: own, path: 'c.txt', text, version: same }))));
+  expect(both.filter((said) => said === 'It worked.')).toHaveLength(1);
+  expect(existsSync(join(project, '.puffin-writes-0123')), 'what a crash left').toBe(false);
+  expect(read('c.txt')).toBe(both[0] === 'It worked.' ? 'A' : 'B');
+  chmodSync(join(project, 'c.txt'), 0o444);
+  const locked = (await fileOf('c.txt'));
+  expect(await refusal(client.call(f, 'write', { place: own, path: 'c.txt', text: 'x', version: locked.version }))).toContain('does not let Puffin');
+});
+
+test('what is no text or too large is not opened, and other encodings stay what they are', async () => {
+  writeFileSync(join(project, 'image'), Buffer.from([1, 0, 2]));
+  writeFileSync(join(project, 'large'), Buffer.alloc(5 * 1024 * 1024 + 1, 'a'));
+  expect(await fileOf('image')).toMatchObject({ text: null, omitted: 'binary', canWrite: false });
+  expect(await fileOf('large')).toMatchObject({ text: null, omitted: 'too-large', canWrite: false });
+  for (const [encoding, text] of [['UTF-8', 'é€😀'], ['UTF-8 with BOM', 'é€😀'], ['UTF-16 LE', 'é€😀'], ['UTF-16 BE', 'é€😀'], ['Windows-1252', 'é€“ÿ\u0081']] as const) {
+    expect(decode(encode(text, encoding) as Buffer), encoding).toEqual({ text, encoding });
+  }
+  const every = Buffer.from(Array.from({ length: 255 }, (_, at) => at + 1));
+  expect(encode(decode(every)!.text, 'Windows-1252')).toEqual(every);
+
+  writeFileSync(join(project, 'old.txt'), Buffer.from('caf\xe9\r\n', 'latin1'));
+  const old = (await fileOf('old.txt'));
+  expect(old.text).toBe('café\n');
+  expect(await refusal(client.call(f, 'write', { place: own, path: 'old.txt', text: 'café 😀\n', version: old.version }))).toContain('has no “😀”');
+  await client.call(f, 'write', { place: own, path: 'old.txt', text: 'café €\n', version: old.version });
+  expect(bytes('old.txt')).toEqual(Buffer.from('caf\xe9 \x80\r\n', 'latin1'));
+});
+
+test('line ends of lines that stayed do not change', () => {
+  expect(withEndsOf('a\r\nb\r\n', 'a\nx\nb\n')).toBe('a\r\nx\r\nb\r\n');
+  expect(withEndsOf('a\nb\r\nc\n', 'a\nb\nc\nd\n')).toBe('a\nb\r\nc\nd\n');
+  expect(withEndsOf('a\nb\r\nc\nd', 'b\nc\nd')).toBe('b\r\nc\nd');
+  expect(withEndsOf('', 'a\nb')).toBe('a\nb');
+  expect(withEndsOf('a\rb\r', 'a\nb\nc\n')).toBe('a\rb\rc\r');
+});
+
+test('nothing leaves the folder, touches git itself, or goes over something else', async () => {
+  const secret = join(home, 'secret');
+  write('x.txt', 'secret', secret);
+  symlinkSync(secret, join(project, 'out'));
+  symlinkSync(join(secret, 'x.txt'), join(project, 'out.txt'));
+  const others = join(home, 'garden-2');
+  write('x.txt', 'other', others);
+  await changesNothing(async () => {
+    for (const path of ['../secret/x.txt', 'out/x.txt', 'out.txt', '.git/config', '.GIT/config', '/etc/hosts', 'src/../../secret/x.txt', '../garden-2/x.txt', './a.txt']) {
+      expect(await refusal(client.watch(f, 'file', { place: own, path })), path).not.toBe('It worked.');
+      const calls = [
+        () => client.call(f, 'write', { place: own, path, text: 'mine', version: null }), () => client.call(f, 'write', { place: own, path, text: 'mine', version: 'x' }),
+        () => client.call(f, 'move', { place: own, path: 'b.txt', to: path }), () => client.call(f, 'makeFolder', { place: own, path: `${path}-new/x` }),
+      ];
+      for (const call of calls) expect(await refusal(call()), path).not.toBe('It worked.');
+      // A link itself may go; what it leads to stays.
+      if (path !== 'out.txt') expect(await refusal(client.call(f, 'remove', { place: own, path })), path).not.toBe('It worked.');
+    }
+    for (const to of ['a.txt', 'out', 'missing/b.txt', 'b.txt/x']) expect(await refusal(client.call(f, 'move', { place: own, path: 'b.txt', to })), to).not.toBe('It worked.');
+    expect(await refusal(client.call(f, 'makeFolder', { place: own, path: 'a.txt' }))).toContain('there already');
+  }, [project, secret, others]);
+});
+
+test('a file or folder moves with its rights, also when only its capitals change', async () => {
+  write('Docs/one.md', 'one');
+  chmodSync(join(project, 'Docs/one.md'), 0o600);
+  await client.call(f, 'move', { place: own, path: 'Docs', to: 'docs' });
+  await client.call(f, 'makeFolder', { place: own, path: 'more' });
+  await client.call(f, 'move', { place: own, path: 'docs', to: 'more/docs' });
+  expect(read('more/docs/one.md')).toBe('one');
+  expect(statSync(join(project, 'more/docs/one.md')).mode & 0o777).toBe(0o600);
+  expect(await refusal(client.call(f, 'move', { place: own, path: 'more', to: 'more/docs/more' }))).toContain('cannot go there');
+  // Two names of one file are still two files.
+  linkSync(join(project, 'b.txt'), join(project, 'c.txt'));
+  expect(await refusal(client.call(f, 'move', { place: own, path: 'b.txt', to: 'c.txt' }))).toContain('there already');
+  expect(existsSync(join(project, 'b.txt'))).toBe(true);
+});
+
+test('what is removed comes back as it was, also after a restart, and never over something new', async () => {
+  write('src/run.sh', 'run');
+  chmodSync(join(project, 'src/run.sh'), 0o755);
+  symlinkSync('/nowhere', join(project, 'src/link'));
+  const { undo } = await client.call(f, 'remove', { place: own, path: 'src' });
+  expect(existsSync(join(project, 'src'))).toBe(false);
+  expect(git('status', '--short')).toBe('');
+  stop();
+  await startReal([f]);
+  client = await online();
+  write('src', 'a file now');
+  expect(await refusal(client.call(f, 'bringBack', { undo }))).toContain('there already');
+  expect(read('src')).toBe('a file now');
+  rmSync(join(project, 'src'));
+  await client.call(f, 'bringBack', { undo });
+  expect(read('src/run.sh')).toBe('run');
+  expect([statSync(join(project, 'src/run.sh')).mode & 0o777, lstatSync(join(project, 'src/link')).isSymbolicLink()]).toEqual([0o755, true]);
+  expect(await refusal(client.call(f, 'bringBack', { undo }))).toContain('does not have this');
+
+  const inFolder = await client.call(f, 'remove', { place: own, path: 'src/run.sh' });
+  rmSync(join(project, 'src'), { recursive: true });
+  await client.call(f, 'bringBack', inFolder);
+  expect(read('src/run.sh')).toBe('run');
+});
+
+test('a copy can be read and followed but not changed, and says so when it is gone', async () => {
+  stop();
+  let copies!: Worktrees;
+  setCopies((store, queue) => (copies = new Worktrees(store, copiesRoot, queue)));
+  await startReal([f]);
+  const begun = await begin('echo agent > a.txt; echo new > new.txt');
+  client = begun.client;
+  const place: Place = { kind: 'copy', chatId: begun.chatId, repositoryId: firstOf(client).id };
+  const values = await client.watch(f, 'file', { place, path: 'a.txt' });
+  expect(values.at(-1)).toMatchObject({ text: 'agent\n', canWrite: false });
+  const top = await client.watch(f, 'folder', { place, path: '' });
+  await eventually(() => expect(top.at(-1)!.entries.find(({ name }) => name === 'new.txt')!.change).toBe('added'));
+  const { folder } = client.chat(begun.chatId).chat.repositories[0]!.worktree!;
+  const before = read('a.txt', folder);
+  await changesNothing(async () => {
+    for (const call of [
+      () => client.call(f, 'write', { place, path: 'a.txt', text: 'mine', version: values.at(-1)!.version }), () => client.call(f, 'remove', { place, path: 'a.txt' }),
+      () => client.call(f, 'move', { place, path: 'a.txt', to: 'z.txt' }), () => client.call(f, 'makeFolder', { place, path: 'z' }),
+    ]) expect(await refusal(call())).toContain('files of the chat');
+  });
+  expect([read('a.txt', folder), gitIn(folder, 'status', '--short')]).toEqual([before, ' M a.txt\n?? new.txt']);
+  await begun.say('echo more > a.txt');
+  await eventually(() => expect(values.at(-1)!.text).toBe('more\n'));
+
+  // Put away as after two weeks: who follows it gets it back.
+  await copies.park(client.chat(begun.chatId).chat);
+  const isThere = () => client.chat(begun.chatId).chat.repositories[0]!.worktree!.isReady && existsSync(join(folder, 'a.txt'));
+  await eventually(() => expect(isThere()).toBe(true));
+  write('a.txt', 'seen\n', folder); // As its agent would.
+  await eventually(() => expect(values.at(-1)!.text).toBe('seen\n'));
+  await client.ask('removeChat', { chatId: begun.chatId });
+  renameSync(folder, `${folder}-gone`);
+  await eventually(() => expect(client.messages.findLast(({ type }) => type === 'plugin-ended')).toMatchObject({ problem: { message: expect.any(String) as string } }));
+  mkdirSync(folder); // For the end of the test.
+  expect(gitIn(project, 'status', '--short')).toBe('');
+});

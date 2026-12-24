@@ -61,6 +61,7 @@ export function nextState(state: ClientState, event: BridgeEvent): ClientState {
     case 'change':
       return applyChange(state, event.change);
     case 'plugin':
+    case 'plugin-ended':
       return state; // For who follows it, and not for all.
   }
 }
