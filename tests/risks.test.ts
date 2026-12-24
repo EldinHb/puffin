@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import { realPath } from '../src/engine/paths.ts';
-import { changesOneOf, changesSomething, destroys, destroysFiles, needsGitTool } from '../src/engine/risks.ts';
+import { changesIn, changesOneOf, changesSomething, destroys, destroysFiles, needsGitTool } from '../src/engine/risks.ts';
 
 let folder: string;
 beforeAll(() => {
@@ -246,4 +246,10 @@ test('a file deep in a folder that git ignores counts too', async () => {
 test('below a file there is nothing to lose, as with `.git` in a linked worktree', async () => {
   expect(await destroys('echo x > a.txt/hooks/x', folder, folder)).toBeNull();
   expect(realPath(join(folder, 'a.txt/hooks/x'))).toBe(join(folder, 'a.txt/hooks/x'));
+});
+
+test('a command that changes or makes something in a project that is only read is found, and one that reads it is not', () => {
+  const other = join(folder, 'src');
+  for (const command of ['touch src/x.txt', 'mkdir -p src/lib', 'rm src/b.txt', 'echo x > src/x.txt', 'cd src && touch x.txt', 'cp a.txt src/', 'rm -rf .']) expect(changesIn(command, folder, other), command).toBe(true);
+  for (const command of ['cat src/b.txt', 'cp src/b.txt b.txt', 'touch x.txt', 'cd src && ls', 'grep -r x src > found.txt']) expect(changesIn(command, folder, other), command).toBe(false);
 });

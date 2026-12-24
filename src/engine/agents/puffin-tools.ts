@@ -70,8 +70,11 @@ export const gitTools = (events: TurnEvents, addWorktree: (path: string) => Prom
   ),
 ];
 
+/** Said to a helper agent, whose question nobody could place. */
+export const ONLY_MAIN = 'Only the main agent can ask for a repository. Say in your answer which one you need.';
+
 /** For a chat with copies. `onAdded` is called when there is a new one, and the text tells the agent when it can use it. */
-export const repositoryTool = (events: TurnEvents, { repositories }: Pick<TurnInput, 'repositories'>, onAdded: (repository: TurnRepository) => string): PuffinTool =>
+export const repositoryTool = (events: TurnEvents, { repositories }: Pick<TurnInput, 'repositories'>, onAdded: (repository: TurnRepository) => string | Promise<string>): PuffinTool =>
   define(
     'add_repository',
     'Asks the user to add another git repository on this computer to your work, when you cannot do the task without it. You get a copy of it to work in. Use this instead of asking for a path in words, also when you only have to read it. Look for its folder beside the folder of the user, not beside your copy.',

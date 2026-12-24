@@ -27,6 +27,9 @@ const IN_PLACE: Record<string, RegExp> = { sed: /^-[a-zA-Z]*i|^--in-place/, gsed
 const OUTPUT: Record<string, RegExp> = { curl: /^(-[a-zA-Z#]*o|--output)$/, wget: /^(-[a-zA-Z]*O|--output-document)$/, sort: /^(-[a-zA-Z]*o|--output)$/ };
 const WRITERS = new Set([...COPIERS, ...Object.keys(IN_PLACE), ...Object.keys(OUTPUT), 'dd', 'find', 'patch']);
 
+/** They only make what is not there yet, which loses nothing. */
+const MAKERS = new Set(['touch', 'mkdir']);
+
 /** One program with its words, also from inside `sh -c`, `xargs` and the like. */
 interface Call {
   program: string;
@@ -71,13 +74,19 @@ export function changesSomething(source: string, folder: string, project: string
   return isUnclear || targets.map(whereItIs).some((path) => path !== null && isInside(project, path));
 }
 
-function changedBy(source: string, folder: string) {
+/** True when this command names something in the project, or the project itself, to change or make it. Only what can be read in it. */
+export function changesIn(source: string, folder: string, project: string): boolean {
+  return changedBy(source, folder, MAKERS).targets.map((path) => realPath(path)).some((path) => isInside(project, path) || isInside(path, project));
+}
+
+function changedBy(source: string, folder: string, makers = new Set<string>()) {
   const targets: string[] = [];
   const folders = [folder];
   let isUnclear = false;
   for (const found of readAll(source, 0)) {
     if ('writes' in found) isUnclear = !add(found.writes, folders, targets) || isUnclear;
     else if (found.program === 'cd' || found.program === 'pushd') enter(found.args, folders);
+    else if (makers.has(found.program)) add(plain(found.args), folders, targets);
     else isUnclear = ofCall(found, folders, '/dev/null', targets) !== null || (found.program === 'git' && discards(found.args, folders)) || isUnclear;
   }
   return { targets, folders, isUnclear };

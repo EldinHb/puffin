@@ -21,8 +21,8 @@ export const placedRules = (folder: string, rules: string[]): string[] =>
     return [`${tool}(/${folder}/${inside})`, ...(path === inside ? [`${tool}(/${folder}/**/${inside})`] : [])];
   });
 
-/** The one folder of these in which all of a command happens, or null when that is not certain. */
-export function placeOf(source: string, cwd: string, folders: string[]): { folder: string; commands: string[] } | null {
+/** The one folder of these in which all of a command happens, with what it does there, or null when that is not certain. */
+export function placeOf(source: string, cwd: string, folders: string[]): { folder: string; commands: string[]; rest: string } | null {
   let at = cwd;
   let rest = source.trim();
   // Only like this it is certain that what follows runs there.
@@ -48,7 +48,7 @@ export function placeOf(source: string, cwd: string, folders: string[]): { folde
     if (paths.some((path) => folders.some((one) => one !== folder && isInside(one, realPath(resolve(at, path)))))) return null;
     found.push(texts.join(' '));
   }
-  return found.length ? { folder, commands: found } : null;
+  return found.length ? { folder, commands: found, rest } : null;
 }
 
 /** Whether the rules of the repository in `folder` allow this without a question. */

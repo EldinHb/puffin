@@ -49,6 +49,6 @@ test('what is denied in a repository beside the first one is about its own files
 });
 
 test('the place of a command', () => {
-  expect(placeOf(`cd ${web} && npm run build`, api, [api, web])).toEqual({ folder: web, commands: ['npm run build'] });
+  expect(placeOf(`cd ${web} && npm run build`, api, [api, web])).toEqual({ folder: web, commands: ['npm run build'], rest: 'npm run build' });
   expect(placeOf('ls', join(home, 'other'), [api, web])).toBeNull();
 });
