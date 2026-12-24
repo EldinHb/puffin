@@ -66,7 +66,7 @@ export class ScriptedCopies implements Copies {
 
   create(chat: Chat, { folder, name }: Repository): Promise<Worktree> {
     const copy = `${folder}-copies/${chat.id}/${name}`;
-    return Promise.resolve({ folder: copy, top: copy, branch: `puffin/${chat.id.slice(0, 8)}`, target: 'main', uncommitted: 2, missing: ['.env', 'node_modules/'], kept: [], isReady: false });
+    return Promise.resolve({ folder: copy, top: copy, branch: `puffin/${chat.id.slice(0, 8)}`, target: 'main', uncommitted: 2, missing: ['.env', 'node_modules/'], kept: [], identity: '', isReady: false });
   }
 
   refill() {
@@ -90,6 +90,10 @@ export class ScriptedCopies implements Copies {
   }
 
   park() {
+    return Promise.resolve();
+  }
+
+  empty() {
     return Promise.resolve();
   }
 

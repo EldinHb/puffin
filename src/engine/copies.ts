@@ -42,6 +42,8 @@ export interface Copies {
   remove(chat: Chat): Promise<void>;
   /** Makes room by deleting copies that nobody used for a long time. They come back when they are needed. */
   park(chat: Chat): Promise<void>;
+  /** Deletes for good what was taken away long ago, such as the copies of removed chats. */
+  empty(): Promise<void>;
   /** After a crash: finishes or undoes what was going on. Returns the Accepts among it. */
   recover(): Promise<Recovered[]>;
 }

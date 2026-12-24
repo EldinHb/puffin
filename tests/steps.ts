@@ -10,22 +10,26 @@ interface Faults {
   at: number;
   isCrash: boolean;
   isDown: boolean;
-  onStep?: (name: string) => void;
+  /** What someone else does before a step and after it, or a crash right there. */
+  onStep?: (name: string) => void | 'die';
 }
 /** Of each run its own, so that they can go side by side. */
 const run = await vi.hoisted(async () => new (await import('node:async_hooks')).AsyncLocalStorage<Faults>());
 export function step(name: string) {
   const faults = run.getStore();
   if (!faults) return;
-  faults.onStep?.(name);
+  look(faults, name);
   if (faults.isDown) throw new Error('crashed');
   if (++faults.count !== faults.at) return;
   faults.isDown = faults.isCrash;
   throw Object.assign(new Error('no room'), { code: 'ENOSPC' });
 }
+function look(faults: Faults | undefined, name: string) {
+  if (faults && !faults.isDown && faults.onStep?.(name) === 'die') faults.isDown = true;
+}
 vi.mock('node:fs/promises', async (original) => {
   const real = await original<typeof fsPromises>();
-  const writing = ['chmod', 'copyFile', 'link', 'mkdir', 'open', 'rename', 'rm', 'rmdir', 'symlink', 'unlink'] as const;
+  const writing = ['chmod', 'copyFile', 'cp', 'link', 'mkdir', 'open', 'rename', 'rm', 'rmdir', 'symlink', 'unlink', 'utimes', 'writeFile'] as const;
   const counted = writing.map((name) => [
     name,
     (...args: unknown[]) => {
@@ -36,7 +40,8 @@ vi.mock('node:fs/promises', async (original) => {
           return Promise.reject(error as Error);
         }
       }
-      return (real[name] as (...given: unknown[]) => Promise<unknown>)(...args);
+      const done = (real[name] as (...given: unknown[]) => Promise<unknown>)(...args);
+      return done.then((value) => (look(run.getStore(), `after ${name}`), value));
     },
   ]);
   return { ...real, ...(Object.fromEntries(counted) as object) };

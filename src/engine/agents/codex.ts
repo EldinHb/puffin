@@ -26,9 +26,11 @@ import { startTurnServer, type TurnServer } from './turn-server.ts';
 
 const NAME = 'Codex';
 // Codex itself tells the model that they may still run.
-const CONTINUE = 'Your last turn was broken off, and the commands that were still running were ended. Look at what is already done, do again what was cut off, and go on from there.';
+const CONTINUE = 'Your last turn was broken off, and the commands that were still running were ended. The user wants you to finish that work now. Look at what is already done, run again what was cut off, and answer only when it is finished.';
 const RULES = 'You work inside Puffin, an app in which the user reads along. For your own edits, prefer the tool apply_patch over a script, because then the user sees the change itself. Other commands are fine, also when they write files. To ask the user something, use the tool ask_user of the MCP server puffin.';
 const MESSAGE_RULE = 'Before you end a turn in which you changed files, propose a commit message with the tool propose_commit_message of that server. That commits nothing: when the user asks for a commit, make it with git first.';
+/** A small model sometimes writes its plan as ordinary text, and then the user gets nothing to agree with. */
+const PLAN_RULE = 'A plan only reaches the user in a <proposed_plan> block. So always end with the whole plan in one, also when it is very short.';
 const SANDBOX_RULES =
   'Commands run in a sandbox: they can write in the project and have no network. To push, use the tool push of the MCP server puffin. Commands cannot change git’s settings: use the tool git of that server, also to add a worktree. For another command that needs the network or a place outside the project, set sandbox_permissions to require_escalated, and the user is asked.';
 const RESTARTS = 'Puffin starts you again with the new repository. Do nothing more until then.';
@@ -396,7 +398,7 @@ class CodexTurn {
       approvalsReviewer,
       ...(this.guard.wall ? { permissions: PROFILE } : { sandboxPolicy: { type: 'dangerFullAccess' } }),
       collaborationMode: { mode: this.guard.modeId === 'plan' ? 'plan' : 'default', settings },
-      additionalContext: { puffin: { value: instructions, kind: 'application' } },
+      additionalContext: { puffin: { value: this.guard.modeId === 'plan' ? `${instructions} ${PLAN_RULE}` : instructions, kind: 'application' } },
     });
     this.turnId = turn.id;
     this.events.session(`${this.threadId}@${turn.id}`);

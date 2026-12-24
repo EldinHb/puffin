@@ -165,7 +165,9 @@ test('line ends, a sparse checkout, a split index and capitals are as git would 
   expect(readFileSync(join(folder, 'in/a.txt'), 'utf8')).toBe('A\n');
   expect(existsSync(join(folder, 'out/b.txt'))).toBe(false);
   expect(git('diff', 'HEAD', '--', 'in')).toBe('');
-  expect(git('ls-files', '-t', 'out/b.txt')).toBe('S out/b.txt');
+  // Also a new file does not come on the disk there, as with git, and git does not see that as a deletion.
+  expect(existsSync(join(folder, 'out'))).toBe(false);
+  expect([git('ls-files', '-t', 'out').split('\n'), git('status', '--porcelain')]).toEqual([['S out/b.txt', 'S out/new.txt'], '']);
 
   made = make('split', () => { git('config', 'core.splitIndex', 'true'); write('a.txt', 'a\n'); write('b.txt', 'b\n'); }, () => write('a.txt', 'A\n'));
   await doTake(take(made));

@@ -1,10 +1,11 @@
 import { execFileSync } from 'node:child_process';
-import { constants, cpSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { constants, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, expect, vi } from 'vitest';
 import { step, withFaults } from './steps.ts';
 import type { Chat, Item, ResultItem, Turn } from '../src/protocol/index.ts';
+import { identityOf } from '../src/engine/kept.ts';
 import { openRepository } from '../src/engine/repositories.ts';
 import { Results } from '../src/engine/results.ts';
 import { Store } from '../src/engine/store.ts';
@@ -22,28 +23,6 @@ export let homes: string[];
 export const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trimEnd();
 export function clone(from: string, to: string) {
   cpSync(from, to, { recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE, preserveTimestamps: true });
-  // Accept tells files apart by their number on the disk, and a copy has other numbers.
-  for (const name of NAMES) {
-    const [before, now] = [from, to].map((home) => join(home, name, '.git')) as [string, string];
-    for (const room of ['puffin-accept', 'puffin-accept-done']) {
-      const inode = (path: string) => statSync(path, { throwIfNoEntry: false })?.ino;
-      const mark = inode(join(before, room, 'lock'));
-      if (mark !== undefined && mark === inode(join(before, 'index.lock'))) {
-        rmSync(join(now, 'index.lock'));
-        linkSync(join(now, room, 'lock'), join(now, 'index.lock'));
-      }
-      const list = join(room, 'list');
-      if (!existsSync(join(before, list))) continue;
-      const listed = JSON.parse(readFileSync(join(before, list), 'utf8') || '[]') as { path: string; number: number; mark: { size: number; mtimeMs: number; ino: number } | null }[];
-      for (const { path, number, mark } of listed) {
-        const place = [join(room, 'old', String(number)), join('..', path)].find((one) => mark && lstatSync(join(before, one), { throwIfNoEntry: false })?.ino === mark.ino);
-        if (!mark || !place) continue;
-        const { ino, mtimeMs } = lstatSync(join(now, place));
-        Object.assign(mark, { ino, mtimeMs });
-      }
-      writeFileSync(join(now, list), JSON.stringify(listed));
-    }
-  }
 }
 
 /** The records can break off too. */
@@ -64,7 +43,8 @@ class FaultyStore extends Store {
 
 export const open = (home: string) => {
   const store = new FaultyStore(join(home, 'data'));
-  return { store, results: new Results(store, new Worktrees(store, join(home, 'copies'))) };
+  const copies = new Worktrees(store, join(home, 'copies'));
+  return { store, copies, results: new Results(store, copies) };
 };
 export const resultIn = (store: Store) => store.lastItems('c').find((item): item is ResultItem => item.kind === 'result')!;
 export const idOf = ({ chatId, turnId, id }: Item) => ({ chatId, turnId, itemId: id });
@@ -125,6 +105,17 @@ export const AFTER = { count: 2, files: [NEW, 'new\n', null] };
 export const reset = (home: string, from = `${home}-as-it-was`) => {
   rmSync(home, { recursive: true, force: true });
   clone(from, home);
+  // The folders in it are other ones now, and the records know them by their number on the disk.
+  const store = new Store(join(home, 'data'));
+  for (const { id } of store.snapshot().chats) {
+    const chat = store.chat(id)!;
+    store.putChat({ ...chat, repositories: chat.repositories.map((one) => (one.worktree ? { ...one, worktree: { ...one.worktree, identity: identityOf(one.worktree.top) ?? '' } } : one)) });
+  }
+  for (const job of store.jobs()) {
+    if (job.kind === 'accept') store.putJob({ ...job, takes: job.takes.map((take) => ({ ...take, at: take.at && { ...take.at, identities: [take.repository, ...(take.at.folder ? [take.at.folder] : [])].map((one) => identityOf(one)!) } })) });
+    if (job.kind === 'remove') store.putJob({ ...job, identity: identityOf(job.top) ?? '' });
+  }
+  store.close();
 };
 
 /** Accepts, and counts the steps. With a number it breaks off there, once. */
@@ -146,14 +137,14 @@ export async function forAll(count: number, work: (home: string, one: number) =>
 }
 
 /** Calls this in a test file. `prepare` is for what the tests in it need besides. */
-export function useHomes(prepare = async () => {}) {
+export function useHomes(prepare = async () => {}, count = 8) {
   beforeAll(async () => {
     room = realpathSync.native(mkdtempSync(join(tmpdir(), 'puffin-steps-')));
     vi.spyOn(console, 'error').mockReturnValue(); // Every fault here is ours.
     vi.stubEnv('HOME', room);
     vi.stubEnv('XDG_CONFIG_HOME', '');
     writeFileSync(join(room, '.gitconfig'), '[user]\n\tname = Ada\n\temail = ada@example.com\n[init]\n\tdefaultBranch = main\n');
-    homes = Array.from({ length: 8 }, (_, index) => join(room, `home-${index}`));
+    homes = Array.from({ length: count }, (_, index) => join(room, `home-${index}`));
     await Promise.all(homes.map(makeHome));
     await prepare();
   }, 240_000);

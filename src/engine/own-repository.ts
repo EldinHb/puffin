@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto';
-import { constants, createReadStream, existsSync, lstatSync } from 'node:fs';
+import { createReadStream, existsSync, lstatSync } from 'node:fs';
 import { chmod, copyFile, mkdir, mkdtemp, open, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { git, lfsStorage, quoted, settingsOf, type Setting } from './git.ts';
 import { largeFilesIn } from './lfs.ts';
+import { cloneFolder } from './clone.ts';
 import { logFault } from './log.ts';
 import { isInside, realPath } from './paths.ts';
 
@@ -106,9 +107,10 @@ export async function keepOthers(top: string, repository: string, branch: string
 
 /**
  * Whether the repository of a copy is one that the engine can write in. Without a sandbox an agent can
- * delete it, or make a part of it lead to the repository of the user.
+ * delete it, begin another one there, or make a part of it lead to the repository of the user. `known`
+ * is a commit that it had.
  */
-export async function isSound(top: string, branch: string): Promise<boolean> {
+export async function isSound(top: string, branch: string, known: string | null): Promise<boolean> {
   const own = join(top, '.git');
   const kind = (name: string) => lstatSync(join(own, name), { throwIfNoEntry: false });
   if (!kind('')?.isDirectory() || kind('commondir')) return false;
@@ -116,6 +118,7 @@ export async function isSound(top: string, branch: string): Promise<boolean> {
   if (['HEAD', 'index', 'config', 'packed-refs', 'objects', 'objects/pack', 'info', 'lfs', 'puffin-refs', ...folders].some((name) => kind(name)?.isSymbolicLink())) return false;
   const place = await git(top, ['rev-parse', '--show-toplevel']).catch(() => null);
   if (place === null || realPath(place) !== realPath(top)) return false;
+  if (known && !(await git(top, ['cat-file', '-e', `${known}^{commit}`]).then(() => true, () => false))) return false;
   for (const name of ['HEAD', `refs/heads/${branch}`]) if (await git(top, ['cat-file', '-e', `${name}^{tree}`]).then(() => true, () => false)) return true;
   return false;
 }
@@ -222,43 +225,35 @@ async function takeIn(repository: string, pack: string) {
   // Git sees it when the index is there, so that comes last.
   for (const end of ['pack', 'idx']) {
     const passing = join(objects, `tmp_puffin_${name}.${end}`);
-    await copyFile(`${pack}.${end}`, passing, constants.COPYFILE_FICLONE);
+    await copyFile(`${pack}.${end}`, passing);
     await chmod(passing, 0o444);
     await rename(passing, join(objects, `${name}.${end}`));
   }
 }
 
-/** Without what git was still writing. */
-async function cloneFolder(from: string, to: string, { skip = [], signal }: { skip?: string[]; signal?: AbortSignal } = {}): Promise<boolean> {
-  signal?.throwIfAborted();
-  await mkdir(to, { recursive: true });
-  const inside = await readdir(from, { withFileTypes: true }).catch((error: unknown) => (ifMissing(error), []));
-  const all = await Promise.all(inside.filter(({ name }) => !skip.includes(name) && !/^(tmp_|incoming-|.*\.lock$)/.test(name)).map((one) => {
-    const [source, target] = [join(from, one.name), join(to, one.name)];
-    if (one.isDirectory()) return cloneFolder(source, target, { signal });
-    return copyFile(source, target, constants.COPYFILE_FICLONE).then(() => true, (error: unknown) => (ifMissing(error), false));
-  }));
-  return all.every(Boolean);
-}
+/** Without what git was still writing. Returns whether nothing went away meanwhile. */
+const cloneOfGit = async (from: string, to: string, skip: string[], signal?: AbortSignal) =>
+  (await cloneFolder(from, to, { signal, wants: (name, isTop) => !(isTop && skip.includes(name)) && !/^(tmp_|incoming-|.*\.lock$)/.test(name) })).length === 0;
 
 /**
  * The user may work on, and git may tidy up at the same time: it first writes a new file with many
  * objects, and then deletes them where they were. So what is alone comes first, and the lists of what
  * is together are read until nothing was missing.
  */
-async function cloneObjects(from: string, to: string, signal?: AbortSignal) {
-  await cloneFolder(from, to, { skip: ['pack', 'info'], signal });
-  for (let left = 5; !(await cloneFolder(join(from, 'pack'), join(to, 'pack'), { signal })) && left; left--);
-  // It can borrow from another repository, named by where that is from here.
+async function cloneObjects(from: string, to: string, signal?: AbortSignal, depth = 0) {
+  await cloneOfGit(from, to, ['pack', 'info'], signal);
+  for (let left = 5; !(await cloneOfGit(join(from, 'pack'), join(to, 'pack'), [], signal)) && left; left--);
+  // It can borrow from another repository, named by where that is from here. The copy gets those too, or they would go with their owner.
   const others = await readFile(join(from, 'info/alternates'), 'utf8').catch(() => '');
-  const lines = others.split('\n').filter((line) => line && !line.startsWith('#')).map((line) => (isAbsolute(line) || line.startsWith('"') ? line : join(from, line)));
-  await mkdir(join(to, 'info'), { recursive: true });
-  if (lines.length) await writeFile(join(to, 'info/alternates'), `${lines.join('\n')}\n`);
+  for (const line of others.split('\n').filter((one) => one && !one.startsWith('#'))) {
+    const other = resolve(from, line.startsWith('"') ? (JSON.parse(line) as string) : line);
+    if (depth < 5 && existsSync(other)) await cloneObjects(other, to, signal, depth + 1);
+  }
 }
 
 async function cloneHooks(from: string, to: string) {
   const names = (await readdir(from).catch(() => [])).filter((name) => !name.endsWith('.sample'));
-  if (names.length) await cloneFolder(from, to);
+  if (names.length) await cloneOfGit(from, to, []);
 }
 
 /** Files that git reads by a name, seen from the top of the repository. */
@@ -289,22 +284,20 @@ async function writeSettings(repository: string, common: string, top: string) {
   await writeFile(file, `${begin}${first.join('')}${lines.join('')}${hooks}`);
 }
 
-/** Hooks in the project itself come from the copy, those in git's own folder were or are copied, and others stay where they are. */
+/** Hooks in the project itself come from the copy. The copy gets its own of all others, so that nobody changes those of the user in it. */
 async function hooksLine(repository: string, common: string, top: string, given: Setting | undefined): Promise<string> {
   if (!given) return '';
   const folder = realPath(resolve(repository, given.value.replace(/^~(?=\/)/, homedir())));
   const line = (value: string) => settingLine({ name: 'core.hooksPath', value, hasValue: true });
-  if (isInside(common, folder)) {
-    const own = join(top, '.git/hooks');
-    if (folder !== join(common, 'hooks')) {
-      await rm(own, { recursive: true, force: true });
-      await cloneHooks(folder, own);
-    }
-    return line(own);
-  }
   // From a linked worktree it can name the main one.
-  const around = [realPath(repository), dirname(common)].find((one) => isInside(one, folder));
-  return line(around === undefined ? folder : relative(around, folder) || '.');
+  const around = [realPath(repository), dirname(common)].find((one) => isInside(one, folder) && !isInside(common, folder));
+  if (around !== undefined) return line(relative(around, folder) || '.');
+  const own = join(top, '.git/hooks');
+  if (folder !== join(common, 'hooks')) {
+    await rm(own, { recursive: true, force: true });
+    if (lstatSync(folder, { throwIfNoEntry: false })?.isDirectory()) await cloneHooks(folder, own);
+  }
+  return line(own);
 }
 
 /** One that git does not have is not in the copy, so it gets the file as it is now. */
@@ -342,7 +335,7 @@ async function cloneLargeFiles(repository: string, common: string, top: string, 
   const settings = await settingsOf(repository);
   if (!usesLargeFiles(settings)) return;
   const [from, to] = [largeFilesOf(repository, common, settings), largeFilesOf(top, join(top, '.git'), await settingsOf(top))];
-  if (from !== to && existsSync(from)) await cloneFolder(from, to, { signal });
+  if (from !== to && existsSync(from)) await cloneOfGit(from, to, [], signal);
 }
 
 /** Each is only taken when it is what its name says. */
@@ -355,7 +348,7 @@ async function bringLargeFiles(from: string, to: string, range: string[], settin
     if (existsSync(join(target, name)) || !existsSync(join(source, name))) continue; // It was never fetched: then the file is a pointer everywhere.
     await mkdir(dirname(join(target, name)), { recursive: true });
     const passing = join(target, `${name}.puffin`);
-    await copyFile(join(source, name), passing, constants.COPYFILE_FICLONE);
+    await copyFile(join(source, name), passing);
     if ((await numberOf(passing)) === oid) await rename(passing, join(target, name));
     else {
       await rm(passing, { force: true });

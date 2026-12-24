@@ -140,6 +140,8 @@ export class Store {
   onChange: (change: NumberedChange) => void = () => {};
 
   private readonly db: DatabaseSync;
+  /** The write that is going on has a job in it. */
+  private hasJob = false;
   /** Changes of the write that is going on. */
   private pending: NumberedChange[] | null = null;
 
@@ -149,7 +151,7 @@ export class Store {
     if (name === DATABASE && !existsSync(path) && existsSync(join(folder, RESCUED))) renameSync(join(folder, RESCUED), path);
     this.db = new DatabaseSync(path);
     try {
-      this.db.exec('pragma journal_mode = wal; pragma synchronous = normal; pragma secure_delete = on;');
+      this.db.exec('pragma journal_mode = wal; pragma synchronous = normal; pragma fullfsync = on; pragma secure_delete = on;');
       this.migrate(folder);
       if (this.db.prepare('pragma quick_check(1)').get()?.quick_check !== 'ok') throw damaged();
       this.checkRecords();
@@ -187,11 +189,14 @@ export class Store {
     try {
       result = work();
       this.db.exec('commit');
+      // A checkpoint of the database flushes what was committed, and an ordinary commit does not.
+      if (this.hasJob) this.db.exec('pragma wal_checkpoint(passive)');
     } catch (error) {
       if (this.db.isTransaction) this.db.exec('rollback'); // After some errors it is already undone.
       throw error;
     } finally {
       this.pending = null;
+      this.hasJob = false;
     }
     for (const change of changes) this.onChange(change);
     return result;
@@ -433,11 +438,19 @@ export class Store {
   }
 
   putJob(job: Job) {
-    this.db.prepare('insert or replace into job (id, body) values (?, ?)').run(job.id, JSON.stringify(job));
+    this.onDisk(() => this.db.prepare('insert or replace into job (id, body) values (?, ?)').run(job.id, JSON.stringify(job)));
   }
 
   removeJob(id: string) {
-    this.db.prepare('delete from job where id = ?').run(id);
+    this.onDisk(() => this.db.prepare('delete from job where id = ?').run(id));
+  }
+
+  /** The engine changes files right after this, so it has to be on the disk itself, also after a power cut. */
+  private onDisk(work: () => void) {
+    this.write(() => {
+      work();
+      this.hasJob = true;
+    });
   }
 
   /** One checkpoint has a commit in each repository of the chat. `repository` is the top of the git repository. */
