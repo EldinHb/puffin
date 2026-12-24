@@ -59,6 +59,7 @@ const { chatId } = await request('startChat', { projectId, agentId, modelId, eff
 - **Approvals:** always show all of `detail`. `note` is what the agent says about it; show it as the agent's words. Steps have a `note` too.
 - **Network addresses:** an approval with an `address` has three answers: no, yes for this turn, and yes for this project (`forProject: true`). Show all of `reason`, which says what each means. `project.addresses` lists the kept ones; show them with the project, each with a button that calls `forgetAddress`. The fake agent asks for one with the word `network`.
 - **Helper agents:** a step or approval with a `helper` comes from that helper agent. Show its name.
+- **A folder that is gone** makes the turn fail with `folder-missing`. After Continue the agent gets the same message.
 - **Checkpoint gaps:** `turn.checkpointGaps` lists what a checkpoint may not hold.
 - **A failed checkpoint** is an approval, “Go on without a checkpoint”. After a no the turn fails, and Continue tries again with the same message.
 - **Hidden characters** in approvals and steps arrive as `⟨U+202E⟩`. Show them as they are.

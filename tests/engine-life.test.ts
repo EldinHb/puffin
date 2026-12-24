@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, vi } from 'vitest';
 import type { TurnInput } from '../src/engine/agents/agent.ts';
@@ -195,6 +195,28 @@ test('an agent with a problem is noticed again when the problem is gone', async 
   problem = null;
   await vi.waitFor(() => expect(client.state.agents[0]?.problem).toBeNull(), { timeout: 7000, interval: 100 });
 }, 10_000);
+
+test('a turn in a folder that is gone says so, and goes on with the same message when it is back', async () => {
+  stop();
+  const prompts: TurnInput['prompt'][] = [];
+  await start(0, agentThat(({ prompt }, events) => {
+    prompts.push(prompt);
+    events.text('a', 'ok');
+    return Promise.resolve();
+  }));
+  const project = join(folder, 'project');
+  mkdirSync(project);
+  const client = await online();
+  const projectId = await openTrusted(client, project);
+  renameSync(project, `${project}-away`);
+  const { chatId } = await client.ask('startChat', { projectId, agentId: 'fake', modelId: 'fake-large', effortId: null, text: 'Do it' });
+  await until(client, chatId, 'Failed');
+  expect(client.chat(chatId).turns[0]!.problem).toMatchObject({ code: 'folder-missing', fix: 'Put it back, then choose Continue.' });
+  renameSync(`${project}-away`, project);
+  await client.ask('continueChat', { chatId });
+  await until(client, chatId, 'Done');
+  expect(prompts).toEqual(['Do it']);
+});
 
 test('an address is asked once per turn, or not at all when the project allows it, until that is taken back', async () => {
   stop();

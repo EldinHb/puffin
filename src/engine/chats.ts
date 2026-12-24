@@ -1,3 +1,4 @@
+import { statSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import {
   ProblemError,
@@ -217,7 +218,8 @@ export class Chats {
     if (agent.problem && agent.problem.code !== 'agent-not-signed-in') throw new ProblemError(agent.problem.code, agent.problem.message, agent.problem.fix);
     const project = this.store.project(chat.projectId);
     if (!project) throw new ProblemError('not-found', 'The project of this chat does not exist any more.');
-    const settings = trustedSettings(this.store, project);
+    // Without its folder the turn starts and fails, so that the chat shows why and offers Continue.
+    const settings = isThere(project.folder) ? trustedSettings(this.store, project) : { texts: [], digest: '' };
     // What the agent never got, because the last turn broke off before it began, goes along.
     const prompt = [this.store.prompt(chat.id), ...(messages ?? []).map((message) => message.text)].filter((text) => text !== null).join('\n\n') || null;
 
@@ -275,6 +277,9 @@ export class Chats {
     events: TurnEvents,
   ) {
     const { signal } = running.stop;
+    if (!isThere(project.folder)) {
+      throw new ProblemError('folder-missing', `The folder of this project is not there: ${project.folder}.`, 'Put it back, then choose Continue.');
+    }
     const before = await this.checkpoint(turn, project, running);
     signal.throwIfAborted();
     const { modelId, effortId } = this.store.chat(turn.chatId)!;
@@ -531,6 +536,8 @@ export class Chats {
     return { modelId, effortId: known ? effortId : model.defaultEffortId };
   }
 }
+
+const isThere = (folder: string) => statSync(folder, { throwIfNoEntry: false })?.isDirectory() ?? false;
 
 /** A question for the user that has no answer yet. */
 const OPEN = { state: 'open' as const, allowed: null, forProject: false, helper: null, address: null };
