@@ -87,6 +87,8 @@ export const requests = {
   continueChat: { params: z.strictObject({ chatId: id }), result: nothing },
   /** Stops the agent and takes the chat away. The user's files stay as they are. */
   removeChat: { params: z.strictObject({ chatId: id }), result: nothing },
+  /** Makes a branch in the user's own repository of each `worktree.kept`. `as` differs from `name` when the user has another branch with that name. No file changes. */
+  keepBranches: { params: z.strictObject({ chatId: id }), result: z.object({ kept: z.array(z.object({ repositoryId: id, name: z.string(), as: z.string() })) }) },
   /** Brings a removed chat back. Possible for at least a day. */
   restoreChat: { params: z.strictObject({ chatId: id }), result: nothing },
   stopTurn: { params: z.strictObject({ chatId: id }), result: nothing },
@@ -105,10 +107,10 @@ export const requests = {
     result: nothing,
   },
   /**
-   * `limit` is the new one, and more than was used: the agent goes on, or gets the message that
+   * `limit` is the new one, and more than was used, or `none` to go on without one: the agent goes on, or gets the message that
    * waits. Null stops here; the work so far is kept.
    */
-  answerLimit: { params: z.strictObject({ ...ask, limit }), result: nothing },
+  answerLimit: { params: z.strictObject({ ...ask, limit: z.union([limit, z.literal('none')]) }), result: nothing },
   /** One changed file of a result, whatever became of the result. */
   loadDiff: { params: z.strictObject({ ...ask, repositoryId: id, path: z.string().min(1) }), result: FileDiff },
   /**

@@ -1,7 +1,7 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, session, shell, type IpcMainEvent, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, powerMonitor, session, shell, type IpcMainEvent, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from 'electron';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { PRODUCT, toProblem, type ClientMessage } from '../protocol/index.ts';
+import { PRODUCT, toProblem, type ClientMessage, type Notice, type SystemEvent } from '../protocol/index.ts';
 import { EngineLink } from './engine-link.ts';
 import { recoverPage } from './recover.ts';
 import { explained } from '../system/problems.ts';
@@ -24,7 +24,10 @@ app.setName(PRODUCT);
 
 // Test runs set this, so that they do not take the screen or the keyboard.
 const isHidden = process.env.PUFFIN_HIDDEN === '1';
-if (isHidden) app.dock?.hide();
+if (isHidden) {
+  app.dock?.hide();
+  Notification.prototype.show = () => {};
+}
 
 const devServer = app.isPackaged ? undefined : process.env.ELECTRON_RENDERER_URL;
 const isDevelopment = devServer !== undefined;
@@ -33,6 +36,9 @@ const page = devServer ? new URL(devServer).href : pathToFileURL(join(import.met
 
 let window: BrowserWindow | null = null;
 let link: EngineLink | null = null;
+let notice: Notification | null = null;
+let isFront = false;
+let isQuitting = false;
 
 function openWindow() {
   window = new BrowserWindow({
@@ -65,6 +71,17 @@ function openWindow() {
   window.webContents.on('will-redirect', (event) => event.preventDefault());
   window.webContents.on('will-attach-webview', (event) => event.preventDefault());
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  window.on('focus', () => setFront(true));
+  window.on('blur', () => setFront(false));
+  window.on('hide', () => setFront(false));
+  // On a Mac an app goes on without a window. The page stays, so that it can still say when an agent needs the user.
+  window.on('close', (event) => {
+    if (process.platform !== 'darwin' || isQuitting || !window) return;
+    event.preventDefault();
+    if (!window.isFullScreen()) return window.hide();
+    window.once('leave-full-screen', () => window?.hide()); // Otherwise its empty space stays.
+    window.setFullScreen(false);
+  });
   window.on('closed', () => {
     link?.close();
     link = null;
@@ -74,6 +91,38 @@ function openWindow() {
   const load = () => void window?.loadURL(page);
   recoverPage(window, load, () => app.quit());
   load();
+}
+
+function tell(event: SystemEvent) {
+  window?.webContents.send('system', event);
+}
+
+function setFront(now: boolean) {
+  isFront = now;
+  tell({ type: 'front', isFront });
+}
+
+function bringForward() {
+  if (!window || isHidden) return;
+  if (window.isMinimized()) window.restore();
+  window.show();
+  app.focus({ steal: true });
+}
+
+/** There is one at most. The page decides when, and what it says. */
+function showNotice(next: Notice | null) {
+  notice?.close();
+  notice = null;
+  if (!next) return;
+  const mine = new Notification({ title: next.title, body: next.text, silent: true });
+  mine.on('show', () => tell({ type: 'notice-shown', isShown: true }));
+  mine.on('failed', () => tell({ type: 'notice-shown', isShown: false }));
+  mine.on('click', () => {
+    bringForward();
+    tell({ type: 'notice-clicked', chatId: next.chatId });
+  });
+  notice = mine; // The system forgets the click of one that nothing holds.
+  mine.show();
 }
 
 /** Only our own page may talk to us: not a frame inside it, and nothing else that got into the window. */
@@ -89,6 +138,14 @@ ipcMain.on('engine:connect', (event, connection: number) => {
 
 ipcMain.on('engine:send', (event, connection: number, message: ClientMessage) => {
   if (isOurPage(event) && link?.connection === connection) link.send(message);
+});
+
+ipcMain.on('system:listen', (event) => {
+  if (isOurPage(event)) tell({ type: 'front', isFront });
+});
+
+ipcMain.on('notify', (event, next: Notice | null) => {
+  if (isOurPage(event)) showNotice(next);
 });
 
 ipcMain.handle('restart-engine', (event) => (isOurPage(event) ? link?.restartEngine() : undefined));
@@ -131,9 +188,11 @@ function setMenu() {
 }
 
 if (app.requestSingleInstanceLock()) {
-  app.on('second-instance', () => {
-    if (window?.isMinimized()) window.restore();
-    window?.focus();
+  app.on('second-instance', bringForward);
+  app.on('activate', bringForward);
+  app.on('before-quit', () => {
+    isQuitting = true;
+    showNotice(null); // A click could no longer open the chat.
   });
   app.on('window-all-closed', () => app.quit());
   void app.whenReady().then(() => {
@@ -141,6 +200,9 @@ if (app.requestSingleInstanceLock()) {
     const mayUse = (permission: string) => permission === 'clipboard-sanitized-write';
     session.defaultSession.setPermissionRequestHandler((_, permission, allow) => allow(mayUse(permission)));
     session.defaultSession.setPermissionCheckHandler((_, permission) => mayUse(permission));
+    // A locked screen can leave the window in front.
+    powerMonitor.on('lock-screen', () => setFront(false));
+    powerMonitor.on('unlock-screen', () => setFront(window?.isFocused() ?? false));
     setMenu();
     openWindow();
   });

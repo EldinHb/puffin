@@ -13,13 +13,18 @@ export const MODE_ICONS: Record<AgentMode['kind'], IconName> = {
 };
 
 export interface ModeChoice extends AgentMode {
-  /** Why it cannot be chosen with this model. */
+  /** Why it cannot be chosen now, or with this model. */
   cannot: string | null;
 }
 
-export function modesFor(agent: Agent, modelId: string): ModeChoice[] {
+/** `duringTurnIn` is the mode of a chat whose turn goes on, also while that waits for the user. */
+export function modesFor(agent: Agent, modelId: string, duringTurnIn: string | null = null): ModeChoice[] {
   const without = agent.models.find(({ id }) => id === modelId)?.withoutModes ?? [];
-  return agent.modes.map((mode) => ({ ...mode, cannot: without.find(({ modeId }) => modeId === mode.id)?.reason ?? null }));
+  const isTooEarly = ({ id, onlyBetweenTurns }: AgentMode) => onlyBetweenTurns && duringTurnIn !== null && id !== duringTurnIn;
+  return agent.modes.map((mode) => ({
+    ...mode,
+    cannot: without.find(({ modeId }) => modeId === mode.id)?.reason ?? (isTooEarly(mode) ? 'Only between two turns. Stop it or wait until it is done.' : null),
+  }));
 }
 
 /** The mode a new chat gets: the chosen one, or the user's own default. When the model does not have it, the most careful one. */

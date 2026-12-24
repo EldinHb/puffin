@@ -9,11 +9,15 @@ import { Words } from '../components/Words.tsx';
 import { useSaidOnce } from '../lib/once.ts';
 import { placeOf } from '../lib/places.ts';
 import { useStore } from '../lib/store.ts';
-import { plainOutput, plural } from '../lib/text.ts';
+import { listed, plainOutput, plural } from '../lib/text.ts';
 import { openRepositorySettings } from '../settings/open.ts';
+import { useCopy } from '../shell/copy.ts';
+import { CommitMessage } from './CommitMessage.tsx';
 import { Entering } from './Entering.tsx';
+import { messageGroups } from './messages.ts';
 import { notesOn, withoutTests } from './notes.ts';
 import { Notice } from './Notice.tsx';
+import { nameOf } from './repositories.ts';
 import { accept, bringBack, dealings, solve, targetOf, throwAway } from './results.ts';
 import { isWorking } from './turns.ts';
 
@@ -29,7 +33,8 @@ export function Result({ item }: { item: ResultItem }) {
     case 'partly-accepted':
       return <OpenResult item={item} />;
     case 'replaced':
-      return <p className="dim">{count}, also in the newer result below.</p>;
+      if (item.repositories.some(({ accepted }) => accepted)) return <AcceptedInPart item={item} />;
+      return <Replaced item={item} count={count} />;
     case 'accepted':
       return <Accepted item={item} count={count} />;
     case 'thrown-away':
@@ -69,6 +74,26 @@ function Shown({ item, count }: { item: ResultItem; count: string }) {
   );
 }
 
+/** The newer result holds everything, but not what lies in a repository that the agent may only read since. */
+function Replaced({ item, count }: { item: ResultItem; count: string }) {
+  const left = useEngine((state) => {
+    const chat = state.chats.get(item.chatId);
+    const newest = chat?.items.findLast((one) => one.kind === 'result' && one.state !== 'replaced');
+    if (!chat || newest?.kind !== 'result') return '';
+    const isLeft = ({ repositoryId, files }: ResultItem['repositories'][number]) =>
+      files.length > 0 &&
+      !newest.repositories.some((one) => one.repositoryId === repositoryId) &&
+      chat.chat.repositories.some((one) => one.repositoryId === repositoryId && one.access === 'read');
+    return listed(item.repositories.filter(isLeft).map(({ repositoryId }) => nameOf(repositoryId)));
+  });
+  if (!left) return <p className="dim">{count}, also in the newer result below.</p>;
+  return (
+    <p className="dim">
+      {count}. What changed in {left} is not in the newer result, because the agent may only read there now.
+    </p>
+  );
+}
+
 function OpenResult({ item }: { item: ResultItem }) {
   const chat = useEngine((state) => state.chats.get(item.chatId)?.chat);
   const repositories = useEngine((state) => state.repositories);
@@ -85,6 +110,8 @@ function OpenResult({ item }: { item: ResultItem }) {
   const target = targetOf(chat, item);
   const isWaiting = dealing?.isBusy ?? false;
   const clashes = item.problem?.code === 'conflict';
+  const groups = messageGroups(item);
+  const messageFor = (group: ChangedRepository[], of: string | null) => <CommitMessage chatId={item.chatId} repositories={group} of={of} isWaiting={isWaiting} />;
 
   return (
     <Entering as="section" kind="grow" className="card result" id={item.id} label="Result">
@@ -93,8 +120,8 @@ function OpenResult({ item }: { item: ResultItem }) {
           'The agent goes on with this'
         ) : (
           <>
-            <ResultIcon icon={icon} />
-            {text}
+            <ResultIcon icon={dealing?.name ? 'working' : icon} />
+            {dealing?.name ?? text}
           </>
         )}
       </h3>
@@ -102,12 +129,15 @@ function OpenResult({ item }: { item: ResultItem }) {
         {(one) => (
           <>
             {isPart && <p className="dim">{one.accepted ? <IntoBranch accepted={one.accepted} /> : 'Not accepted yet.'}</p>}
+            {one.accepted && <Saved saved={one.accepted.saved} />}
             <Files files={one.files} onOpen={(path) => openChanges(item, one.repositoryId, path)} />
             {one.tests && one.tests.state !== 'running' && <Tests tests={one.tests} />}
             {!isPart && <Notes texts={notes?.own.get(one.repositoryId) ?? []} />}
+            {groups.length > 1 && !one.accepted && messageFor([one], nameOf(one.repositoryId))}
           </>
         )}
       </Repositories>
+      {groups.length === 1 && messageFor(groups[0]!, null)}
       {!isPart && notes && (
         <Notes title="Good to know" texts={notes.common}>
           {notes.settingsOf && (
@@ -253,28 +283,68 @@ const Notes = ({ title, texts, children }: { title?: string; texts: string[]; ch
     </div>
   );
 
-const IntoBranch = ({ accepted: { branch, commit, newer } }: { accepted: NonNullable<ChangedRepository['accepted']> }) => (
+const IntoBranch = ({ accepted: { branch, commit, newer, isElsewhere } }: { accepted: NonNullable<ChangedRepository['accepted']> }) => (
   <>
     <b>Accepted into {branch}</b> on this computer. <code>{commit.slice(0, 7)}</code>
+    {(isElsewhere || newer > 0) && '.'}
+    {isElsewhere && ` Your folder is not on ${branch}, so the files there did not change. Switch to ${branch} to see the work.`}
     {newer > 0 && ` There ${newer === 1 ? 'was 1 newer commit' : `were ${newer} newer commits`} on ${branch} that the agent and the tests did not see.`}
   </>
+);
+
+function CopyPath({ path }: { path: string }) {
+  const [isCopied, copy] = useCopy(path);
+  return (
+    <button type="button" className="text" onClick={copy}>
+      {isCopied ? 'Copied' : 'Copy path'}
+    </button>
+  );
+}
+
+/** What the user saved at the very moment that Accept replaced the file. It can come a moment after the rest. */
+const Saved = ({ saved }: { saved: NonNullable<ChangedRepository['accepted']>['saved'] }) =>
+  saved.map(({ path, place }) => (
+    <div key={place} className="saved" role="status">
+      <p>
+        <Icon name="error" />
+        <span>
+          You saved <code>{path}</code> while Accept replaced it. Your version is not in the project any more, but it is kept here:
+        </span>
+      </p>
+      <div className="row">
+        <code tabIndex={0} role="group" aria-label={`Where your version of ${path} is`}>
+          {place}
+        </code>
+        <CopyPath path={place} />
+      </div>
+    </div>
+  ));
+
+const WhereItWent = ({ accepted }: ChangedRepository) =>
+  accepted && (
+    <>
+      <p>
+        <Icon name="check_circle" filled className="good" />
+        <span>
+          <IntoBranch accepted={accepted} />
+        </span>
+      </p>
+      <Saved saved={accepted.saved} />
+    </>
+  );
+
+/** Work went on after an Accept in part. The newer result only has what was left. */
+const AcceptedInPart = ({ item }: { item: ResultItem }) => (
+  <div className="msg accepted">
+    <Repositories result={{ ...item, repositories: item.repositories.filter(({ accepted }) => accepted) }}>{WhereItWent}</Repositories>
+    <p className="dim">The rest is in the newer result below.</p>
+  </div>
 );
 
 function Accepted({ item, count }: { item: ResultItem; count: string }) {
   return (
     <Entering as="div" kind="rise" className="msg accepted" id={`${item.id}-answer`}>
-      <Repositories result={item}>
-        {({ accepted }) =>
-          accepted && (
-            <p>
-              <Icon name="check_circle" filled className="good" />
-              <span>
-                <IntoBranch accepted={accepted} />
-              </span>
-            </p>
-          )
-        }
-      </Repositories>
+      <Repositories result={item}>{WhereItWent}</Repositories>
       <button type="button" className="text" onClick={() => openChanges(item)}>
         {count}
       </button>

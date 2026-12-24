@@ -11,7 +11,8 @@ import { enter } from '../lib/motion.ts';
 import { useStore } from '../lib/store.ts';
 import { cx, plural } from '../lib/text.ts';
 import { useCopy } from './copy.ts';
-import { closeMenu, holdSnack, kept, menu, paletteOpen, paneKeys, showSnack, snack, spoken, undo, type Kept } from './state.ts';
+import { Removal } from './Removal.tsx';
+import { closeMenu, holdSnack, kept, menu, paletteOpen, paneKeys, removal, showSnack, snack, spoken, undo, type Kept } from './state.ts';
 
 /** Everything that floats over the window, in a tree of its own. */
 export function Overlays() {
@@ -28,6 +29,7 @@ function CloseAll({ onDone }: { onDone: () => void }) {
     menu.set(null);
     paletteOpen.set(false);
     paneKeys.set(false);
+    removal.set(null);
     snack.set(null);
     const timer = setTimeout(onDone, 500);
     return () => clearTimeout(timer);
@@ -39,6 +41,7 @@ function All() {
   const openMenu = useStore(menu);
   const isPaletteOpen = useStore(paletteOpen);
   const hasPaneKeys = useStore(paneKeys);
+  const asked = useStore(removal);
   const text = useStore(spoken);
   return (
     <>
@@ -46,6 +49,7 @@ function All() {
       {hasPaneKeys && <KeyStrip />}
       {openMenu && <Menu key={openMenu.label} />}
       {isPaletteOpen && <Palette />}
+      {asked && <Removal key={asked.chatId} {...asked} />}
       <Tip />
       <div className="sr" aria-live="polite">
         {text}
@@ -56,7 +60,9 @@ function All() {
 
 function Menu() {
   const element = useRef<HTMLDivElement>(null);
-  const [{ anchor, label, items }] = useState(() => menu.get()!);
+  const [{ anchor, label, items: given }] = useState(() => menu.get()!);
+  useEngine(({ agents }) => agents);
+  const items = typeof given === 'function' ? given() : given;
 
   useLayoutEffect(() => {
     const own = element.current!;
@@ -77,6 +83,13 @@ function Menu() {
       anchor.setAttribute('aria-expanded', 'false');
     };
   }, [anchor]);
+
+  // One that grew stays in the window.
+  useLayoutEffect(() => {
+    const own = element.current!;
+    const over = own.offsetTop + own.offsetHeight - (innerHeight - 8);
+    if (over > 0) own.style.top = `${Math.max(8, own.offsetTop - over)}px`;
+  }, [items.length]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     const buttons = [...event.currentTarget.querySelectorAll('button')];
@@ -105,7 +118,7 @@ function Menu() {
         const isChoice = item.checked !== undefined;
         return (
           <button
-            key={index}
+            key={item.id ?? index}
             type="button"
             tabIndex={-1}
             role={isChoice ? 'menuitemradio' : 'menuitem'}

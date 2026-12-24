@@ -74,7 +74,7 @@ One task has one stage: **Plan, Build, Check, Finish**. Finish holds both work t
 | Waiting, working, being reviewed, agents talking | No. Visible in the chat, on the board and in the agent messages |
 | Plan and team are ready | **Yes**: approve, change the agents or the limit |
 | An agent cannot go on without a decision | **Yes**: the lead asks one question; other tasks go on |
-| The spending limit is reached | **Yes**: allow more, or stop and keep the work |
+| The spending limit is reached | **Yes**: allow more, go on without a limit, or stop and keep the work |
 | Reviewed and tested | **Yes**: accept it or throw it away |
 | Accepted, thrown away or stopped by you | No |
 
@@ -84,11 +84,17 @@ One task has one stage: **Plan, Build, Check, Finish**. Finish holds both work t
 - **A result** is one card for as long as there is something to decide: the files, the tests, what is good to know, Throw away and Accept. After that it is one line. When work goes on, the newer card holds everything and the older one becomes a line. With several repositories the card is grouped by repository, still with one Accept.
 - **The changes** open beside the chat at the file you chose, one tab per chat, which goes along with newer results. Long lines wrap, so no pane is too narrow. A line number puts that line in the reply box, for you to say something about.
 - **When Accept cannot be done**, the card says which file or repository is in the way and what to do. When newer commits change the same lines, its button lets the agent solve that. After an Accept in part it says for each repository whether it has the work.
+- **A notification of the system** comes when an agent needs you, is done or has failed, only while you are not looking at that chat. It has the name of the chat and what is needed, never a question, a command or code, and no sound. There is one at most: several chats share it. A click opens the chat; opening or answering takes it away. Settings → Notifications has one switch. On a Mac closing the window leaves Puffin running, so that it can still tell you.
+- **An answered approval** is one line, cut off at the end, that opens to all of it. Several that you allowed in a row are one line together. What you refused stays on its own.
+- **The commit message** is one line in the card: what the agent proposes, or else what you asked. It opens to all of it, to change it. It is there once for all repositories, and once for each when they differ. What you wrote stays through a restart and a refused Accept, until the agent proposes something new.
+- **After Accept**, one more sentence only when it matters: your folder is on another branch, so its files did not change; or you saved a file while Accept replaced it, with the place where your version is and a button to copy that path.
+- **Removing a chat** happens at once and can be undone. Only when the agent has work on another branch, in a tag or in its stash, a small question names it first: make a branch of it and remove, remove, or cancel. Puffin keeps that work either way, but without the chat nothing shows it. The branches are in your own repository, under another name when yours is taken. No file changes.
+- **What Puffin says about a step** of its own, such as commits that stay in the copy, is plain text. Quotes are only for words of the agent, and the code font only for commands and files.
 - **Good to know** says only what can matter now: your uncommitted changes that the agent did not have, what Accept leaves out, and, when tests failed or could not run, the files that git leaves out of a copy. That there is no test command is said once per project, with a way to its settings. What is the same for all repositories is said once.
-- **One place decides what a result is called:** ready to accept, running the tests, tests failed, cannot be accepted yet, accepted in part. The card, Needs you, the sidebar and the tab use the same words and icon, also after a restart.
+- **One place decides what a result is called:** ready to accept, running the tests, tests failed, cannot be accepted yet, accepted in part. The card, Needs you, the sidebar and the tab use the same words and icon, also after a restart. While Accept is busy, the card says so. When work goes on after an Accept in part, the older card keeps saying where its part went.
 - **Throwing away and rewinding** ask nothing first, because both can be undone until the next message. After a rewind, a line in the chat says what does not come back: what you accepted, and what commands did outside the project.
 - **Accept** puts work into main on this computer. **Push** is separate, in Git. A push by an agent asks first in every mode but Full access. Puffin reads the command, so it does not see a push inside a script.
-- **The spending limit** is $5 for a new chat, stands beside the cost, and can change at any time. At the limit the chat stops and one card asks: allow more, or stop there. For a model without a known price it says that a limit does not work.
+- **The spending limit** is something you choose; at first there is none, because most people pay by subscription. Settings → New chats sets one for every new chat, and the cost in a chat sets it for that chat, at any time. Without a limit only the cost shows. At the limit the chat stops and one card asks: allow more, go on without a limit, or stop there. Changing the limit in the menu answers it too. For a model without a known price it says that a limit does not work.
 - **A chat that works in the folder itself**, from before there were copies or without git, says once that there is nothing to accept.
 - **Rewind** is on each of your messages. It takes chat and code back together.
 - **Approval windows** (push, install a plugin) use a fixed look that themes cannot reach.
@@ -112,7 +118,7 @@ Drag a tab to a pane edge to split it, to the middle or the tab row to join it, 
 
 When there is no room for all panes at a useful size, the ones you used longest ago make way until there is; a list beside the tabs still has them. Messages with Undo and the strip with keys are in the title bar, where they cover nothing.
 
-Shift + Tab in the reply box goes to the next mode. F6 moves between rail, sidebar, panes and Undo. Command Z takes back the last removal when you are not typing. Dividers also take focus and arrow keys. A mode avoids clashes with editors, terminals and window managers.
+Shift + Tab in the reply box goes to the next mode. F6 moves between rail, sidebar, panes and Undo. Command Z takes back the last removal when you are not typing. Dividers also take focus and arrow keys. A mode avoids clashes with editors, terminals and window managers. A mode that an agent only takes between two turns is grey while it works, with the reason, and Shift + Tab passes it.
 
 ## Look and motion
 
@@ -122,7 +128,7 @@ One seed colour sets every colour. Focus is a lighter or darker pane, not a bord
 
 ## Left out, and why
 
-- **Status bar, notification centre, dashboard:** each is a second route or a second list.
+- **Status bar, notification centre, dashboard:** each is a second route or a second list. A notification of the system is only a tap on the shoulder: Needs you is the list.
 - **Agent worktrees in Git:** their diff has a home in the chat. Git is for your own changes and for pushing.
 - **Only missing from the prototype:** opening a folder, signing in, a plugin store, and error screens for a lost connection or a failed agent.
 
@@ -131,5 +137,5 @@ One seed colour sets every colour. Focus is a lighter or darker pane, not a bord
 - Needs you stays at the top of the chats sidebar.
 - Control B starts the pane keys and can be changed in Settings, Keyboard (not in the prototype).
 - Small jobs get no second reviewer, unless you ask for one in the chat.
-- The lead may spend up to the limit without asking: $5 for a chat, $10 proposed for a team.
+- The lead may spend up to the limit of the chat without asking. For a team Puffin proposes $10.
 - Accepted work leaves the board after a week. The word is Accept, not Land.

@@ -124,7 +124,7 @@ const { chatId } = await request('startChat', { projectId, agentId, modelId, eff
 - **A message while the agent works** goes to `chat.waiting`; show it as waiting. `takeBackMessage` returns its text, for the draft. When the agent gets it, it leaves the list and becomes an item. After a stopped or failed turn it stays, and `sendWaiting`, a new message or Continue sends it.
 - **Use:** `turn.usage` has tokens and dollars. Dollars are an estimate, or null when no price is known. It is what this turn itself used, also after a restart, so a chat used the sum of its turns. After a hard kill in the middle of a turn, `claude` never says the price of that turn: it keeps its tokens and has no dollars. Turns from before protocol version 7 can hold the running total of the whole chat instead, which cannot be told apart with certainty, so they stay as they are.
 - **Models:** `turn.models` names the models that worked in the turn, helper agents included. It can differ from the chosen one: with Haiku chosen, Claude Code itself plans with Sonnet. `turn.chosenModel` has the chosen one under the same name, also when “Default” was chosen. Show the others only. The fake agent does the same: Fake Small plans with Fake Large.
-- **Removing a chat:** `removeChat` at once, then offer Undo with `restoreChat`. That works for at least a day.
+- **Removing a chat:** `removeChat` at once, then offer Undo with `restoreChat`. That works for at least a day. When a copy has something `kept`, name it and ask first; `keepBranches` makes branches of it in the user's own repository, under another name when that one is taken.
 - **No checkpoints:** `repository.noCheckpoints` says why, for example because the folder has no git.
 - **Streaming:** text grows about 25 times a second. The text being written is the last item of a turn that is `working`.
 - **After a turn** that is `stopped` or `failed`, offer Continue (`continueChat`). `turn.problem` says why it failed.
@@ -136,8 +136,9 @@ const { chatId } = await request('startChat', { projectId, agentId, modelId, eff
 - **Before removing a chat:** `worktree.kept` names what the agent committed on other branches (`name`, such as `feature`, `tag v2` or `stash`) and where it stays (`ref`). `worktree.identity` is not for the window.
 - **Commit message:** `result.repositories[].message` has the proposal, a first line and sometimes more below an empty line. Let the user change it, and give only what they changed: `acceptResult({ ...ids, messages: [{ repositoryId, message }] })`. An empty one is refused. It stays with the result, also when Accept is refused.
 - **Rewind:** `rewind({ chatId, turnId })` takes that turn and later ones away in all copies, and returns the text for the draft. While `chat.rewoundAt` is set, `undoRewind` brings them back.
-- **Limit:** `chat.limit` in dollars. `usedBy(chatState)` is what the chat used, with the turn that is going on. A `limit` item waits for `answerLimit`.
+- **Limit:** `chat.limit` in dollars. `usedBy(chatState)` is what the chat used, with the turn that is going on. A `limit` item waits for `answerLimit`: another limit, `none` to go on without one, or null to stop. `updateChat({ chatId, limit })` changes it at any time, also while the agent works.
 - **What agents can do:** `agent.takesMessages` is false when a message waits for the end of the turn. `agent.warnings` are for the user to read once.
+- **Notifications of the system:** `src/ui/shell/news.ts` decides what one says and when it is over, `notices.ts` beside it follows the window, and the app only shows it (`window.puffin.notify`). With `PUFFIN_HIDDEN=1` nothing is shown. macOS shows them only for a signed app; without a certificate, as with `npm start`, the app is called Electron in System Settings, and macOS may refuse.
 - **Folder dialog:** `window.puffin.chooseFolder()`, then `request('addProject', { folder })`.
 - **Trust:** while `repository.trustedAt` is null nothing runs in the folder, and starting or continuing a chat is refused with `not-trusted`. Ask one question that names what is in `repository.brings`, then `request('trustRepository', { repositoryId, brings })` with the same list. `folder-changed` means the list is new: show it and ask again. `trustedAt` can become null again, when the project's Claude settings changed. A message that is refused for this was not sent, so keep it in the draft.
 - **Answers** name `chatId`, `turnId` and `itemId`, taken from the item.
@@ -372,6 +373,7 @@ A word in the message chooses what it does:
 
 | Word | Shows |
 | --- | --- |
+| `approvals` | Three commands that ask, one after the other |
 | `approval` | Text, an approval, then a step or a refusal. With `long` too: a command that has to be scrolled, with a hidden character |
 | `push` | A question about `git push`; nothing is really pushed. With the repository's sandbox on: asks the engine to push the current branch, so after your yes it **really pushes**. With `force` too: a push that may overwrite commits |
 | `network` | A question about a network address |
@@ -382,11 +384,12 @@ A word in the message chooses what it does:
 | `job` in the first message | Work in copies, with an open result. Of a repository with commands, the setup and tests run; one with `fail` in it fails |
 | `clash`, `editing`, `halfway` in that same message | The first Accept is refused by newer commits, by a file you are editing, or is done in part (with two repositories) |
 | `both`, `submodule`, `hook`, `why`, later too | Changes in every repository; a gap; a commit hook that Accept does not run (`skippedHooks`); a turn that changes nothing |
+| `other branch` | Commits on `feature` in the copy, which are not in the result (`worktree.kept`), for removing the chat |
 | `large` | A changed file of 20,000 lines |
 | `newer` in the first message | Accept finds three newer commits on the branch and takes the work in beside them (`accepted.newer`) |
 | `other branch` | The agent committed on another branch of its copy (`worktree.kept`) |
 | `elsewhere`, `saving` in the first message | Accept only moves the branch (`accepted.isElsewhere`); a file was saved during it (`accepted.saved`) |
-| `unnamed` | The agent proposes no commit message, so it is made from yours |
+| `unnamed`, `own message` | The agent proposes no commit message, so it is made from yours; the other repositories get a message of their own |
 | `repository` | Asks for the folder `greenhouse-api` beside yours. With `only read` too: to read it |
 | `expensive` | Two dollars for each of four steps, to reach a limit |
 | anything, in the mode Plan | A plan that waits for you. After your yes the rest of this table |
@@ -395,4 +398,4 @@ A word in the message chooses what it does:
 
 It takes a message you send during a turn after its next step. During `long` there are no steps, so the message waits for the end. There are three: Fake agent, Fake Codex with modes of its own and no known price, and Fake Antigravity, which takes no messages during a turn, has warnings, and goes to Auto only between two turns. A chat with several repositories always works in copies. The fake agent has one model with efforts and a price, others without either, and one that is older than another. Fake Small has no Auto. In Auto and Full access the words above ask nothing, except `push` in Auto. New behaviour goes in `src/engine/agents/fake.ts`.
 
-One more thing to try: a file named `signed-out` in the data folder makes it report that nobody is signed in, until you delete it. A file named `hold` there makes it stop writing after the words in the file, until you change or delete it.
+One more thing to try: a file named `signed-out` in the data folder makes it report that nobody is signed in, until you delete it. With a file named `late`, Fake Codex does not answer until you delete it. A file named `hold` there makes it stop writing after the words in the file, until you change or delete it.

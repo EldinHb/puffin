@@ -1,5 +1,5 @@
 import type { Locator } from '@playwright/test';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { weakText } from './contrast.ts';
 import { expect, test, type Puffin } from './driver.ts';
@@ -34,6 +34,7 @@ test('a second repository from the folder choice of a new chat: only for this ch
   await item(puffin, 'greenhouse-api').click();
   await item(puffin, 'Only read').click();
   await puffin.say('A job for both');
+  await expect(several(view)).toHaveAttribute('data-tip', 'This chat works in garden-planner and greenhouse-api (only read)');
   await several(view).click();
   await expect(page.getByRole('menu')).toContainText('Only read');
   await expect(page.getByRole('menu')).toContainText('from the next message on');
@@ -63,6 +64,25 @@ test('a running chat gets another repository from its own menu, by keyboard', as
   await expect(view.locator('.trust')).toHaveCount(0);
   await puffin.say('Both now');
   await expect(view.getByRole('region', { name: 'Result' }).locator('.repository > h4')).toHaveText(['garden-planner', 'greenhouse-api']);
+});
+
+test('a repository that the agent may only read from now on leaves the result, and the chat says so', async ({ puffin }) => {
+  await puffin.chooseTwo();
+  await puffin.say('A job for both');
+  const { view, page } = puffin;
+  const result = view.getByRole('region', { name: 'Result' });
+  await expect(result.locator('.repository > h4')).toHaveText(['garden-planner', 'greenhouse-api']);
+  await several(view).click();
+  await item(puffin, 'greenhouse-api').click();
+  // The choices stand below each other, also the one without a check.
+  const starts = await page.getByRole('menu').locator('button > span:not(.ic)').evaluateAll((all) => all.map((one) => Math.round(one.getBoundingClientRect().left)));
+  expect(starts).toHaveLength(2);
+  expect(starts[0]).toBe(starts[1]);
+  await expect(item(puffin, 'Only read')).toContainText('What it changed there leaves the result with the next message');
+  await item(puffin, 'Only read').click();
+  await puffin.say('One more thing');
+  await expect(view.getByText('What changed in greenhouse-api is not in the newer result, because the agent may only read there now.')).toBeVisible();
+  await expect(result.locator('.repository > h4')).toHaveText(['garden-planner']);
 });
 
 test('the agent asks for a repository: one yes gives it and trusts its folder', async ({ puffin }) => {
@@ -133,6 +153,12 @@ test('Settings, Projects: what is in a project, how it fits together, and what e
 
 test('at its limit a chat stops and asks; you allow more, or stop there', async ({ garden }) => {
   const { view, page } = garden;
+  await expect(view.getByRole('button', { name: /^Spending limit/ })).toHaveCount(0); // There is none, unless you want one.
+  await garden.palette('new chats');
+  const own = garden.view.getByRole('group', { name: 'Spending limit for new chats' });
+  await expect(own.getByRole('button', { name: 'No limit' })).toHaveAttribute('aria-pressed', 'true');
+  await own.getByRole('button', { name: '$5', exact: true }).press('Enter');
+  await garden.newChat();
   await expect(view.getByRole('button', { name: 'Spending limit: Stop at $5' })).toBeVisible();
   await garden.send('An expensive one');
   const card = view.getByRole('region', { name: 'Limit' });
@@ -153,10 +179,74 @@ test('at its limit a chat stops and asks; you allow more, or stop there', async 
   await expect(page.getByRole('menu').locator('button', { hasText: '$5' })).toContainText('This chat already used more.');
   await item(garden, 'No limit').click();
   await expect(view.locator('.use')).toHaveText(/^about \$1\d/);
+  await expect(view.getByText('It stopped here. This chat has no limit any more.')).toBeVisible();
 
-  // The next chat starts with the usual limit.
+  // The next chat starts with the limit from the settings.
   await garden.newChat();
   await expect(garden.view.getByRole('button', { name: 'Spending limit: Stop at $5' })).toBeVisible();
+});
+
+test('no limit can be chosen at the limit, in the menu of the cost, and while the agent works', async ({ garden }) => {
+  const { view, page } = garden;
+  const card = view.getByRole('region', { name: 'Limit' });
+  const cost = view.locator('.use');
+  await garden.palette('limit: stop at $5');
+  await garden.send('An expensive one');
+  await card.getByRole('button', { name: 'Go on without a limit' }).press('Enter');
+  await expect(view.getByText('You took the limit away.')).toBeVisible();
+  await garden.wrote('Everything is finished now.');
+  await expect(cost).toHaveText(/^about \$/);
+
+  // While the agent works. What comes after it is not stopped either.
+  await cost.click();
+  await item(garden, '$10').click();
+  await expect(cost).toHaveText(/of \$10$/);
+  garden.holdAfter('Paragraph 1.');
+  await garden.send('Give me a long reply');
+  await garden.wrote('Paragraph 1.');
+  await expect(view.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
+  await cost.click();
+  await item(garden, 'No limit').click();
+  await expect(cost).toHaveText(/^about \$/);
+  garden.goOn();
+  await garden.wrote('This is the end of the long reply.');
+  await garden.finished();
+  await garden.send('An expensive one');
+  await expect(cost).toHaveText(/^about \$1[1-9]/);
+  await garden.finished();
+  await expect(card).toHaveCount(0);
+
+  // The menu is an answer too, when the chat waits at its limit.
+  await garden.newChat();
+  await garden.palette('limit: stop at $2');
+  await garden.send('An expensive one');
+  await expect(card).toBeVisible();
+  await cost.click();
+  await item(garden, 'No limit').click();
+  await expect(view.getByText('You took the limit away.')).toBeVisible();
+  await garden.wrote('Everything is finished now.');
+  await garden.finished();
+  await expect(page.getByRole('region', { name: 'Needs you' })).toHaveCount(0);
+});
+
+test('an agent that answers late joins the open menu, and nothing in it moves', async ({ garden }) => {
+  await garden.app.close();
+  garden.endEngine();
+  writeFileSync(join(garden.home, 'late'), '');
+  await garden.open();
+  await garden.newChat();
+  await garden.view.getByRole('button', { name: 'Agent: Fake agent' }).press('Enter');
+  const choices = garden.page.getByRole('menu', { name: 'Agent' }).getByRole('menuitemradio');
+  await expect(choices).toHaveText(['Fake agent']);
+  await garden.settled();
+  const before = await choices.first().boundingBox();
+  rmSync(join(garden.home, 'late'));
+  await expect(choices).toHaveText(['Fake agent', 'Fake Codex', 'Fake Antigravity']);
+  await expect(choices.first()).toBeFocused();
+  expect(await choices.first().boundingBox()).toEqual(before);
+  await garden.page.keyboard.press('ArrowDown');
+  await garden.page.keyboard.press('Enter');
+  await expect(garden.view.getByRole('button', { name: 'Agent: Fake Codex' })).toBeVisible();
 });
 
 test('each agent has its own models, modes, warnings and limit', async ({ garden }) => {
@@ -165,6 +255,8 @@ test('each agent has its own models, modes, warnings and limit', async ({ garden
     await view.getByRole('button', { name: `Agent: ${from}` }).click();
     await item(garden, to).click();
   };
+  await garden.palette('limit: stop at $5');
+  await expect(view.getByRole('button', { name: 'Spending limit: Stop at $5' })).toBeVisible();
   await choose('Fake agent', 'Fake Codex');
   await expect(view.getByRole('button', { name: 'Model: Fake Codex Model' })).toBeVisible();
   await expect(view.getByRole('button', { name: 'Mode: Workspace' })).toBeVisible();
@@ -206,6 +298,7 @@ test('all of it can be read, and nothing is cut off: light, dark and Ledger, bot
   await puffin.send('A job in another repository');
   await expect(puffin.view.getByRole('region', { name: 'Repository' }).or(puffin.view.getByText('Worked for'))).toBeVisible();
   await puffin.finished();
+  await puffin.palette('limit: stop at $5');
   await puffin.send('An expensive one');
   await expect(puffin.view.getByRole('region', { name: 'Limit' })).toBeVisible();
 
@@ -225,6 +318,13 @@ test('all of it can be read, and nothing is cut off: light, dark and Ledger, bot
     await look(`${mode}, large`);
     await puffin.size(1100, 700);
     await look(`${mode}, small`);
+  }
+  // A number alone does not say of what.
+  const chip = puffin.view.locator('.repositories');
+  for (const width of [1440, 1100, 900, 820, 720]) {
+    await puffin.size(width, 700);
+    expect(await chip.innerText(), `at ${width}`).toMatch(/^2\s+(repositories|repos)$/);
+    await look(`at ${width}`);
   }
   await puffin.palette('Ledger');
   await look('Ledger');

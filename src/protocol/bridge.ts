@@ -22,6 +22,22 @@ export const FreshStart = z.object({
 export type FreshStart = z.infer<typeof FreshStart>;
 export type FreshStartReply = { ok: true; value: FreshStart } | { ok: false; problem: Problem };
 
+/** One notification of the system. It can appear on a locked screen, so it holds no code, commands or keys. */
+export interface Notice {
+  title: string;
+  text: string;
+  /** The chat that a click opens. */
+  chatId: string;
+}
+
+/** What the window hears from the system. */
+export type SystemEvent =
+  /** Whether the user can be looking at the window. */
+  | { type: 'front'; isFront: boolean }
+  | { type: 'notice-clicked'; chatId: string }
+  /** Whether the system showed the last notification. It does not when the user or the system does not allow it. */
+  | { type: 'notice-shown'; isShown: boolean };
+
 /** All the window can reach outside its own page. The preload puts it on `window.puffin`. */
 export interface Bridge {
   /** Connects to the engine. Call it once, when the page starts. */
@@ -36,6 +52,10 @@ export interface Bridge {
   zoom(factor: number): void;
   /** Tells which command the user chose in the menu bar. */
   onMenu(listener: (commandId: string) => void): void;
+  /** Shows a notification of the system, in the place of the one before. Null takes it away. */
+  notify(notice: Notice | null): void;
+  /** Starts with whether the window is in front. Call it once. */
+  onSystem(listener: (event: SystemEvent) => void): void;
   /** Ends an engine that hangs and starts a new one. Does nothing while the engine answers. */
   restartEngine(): Promise<void>;
   /** With the problem "data-damaged": keeps the damaged file under another name and saves the chats that can be read. */

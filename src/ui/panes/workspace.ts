@@ -102,6 +102,14 @@ export const tabById = (id: string) => workspace.get().tabs.find((tab) => tab.id
 export const findTab = (kind: string, about: string | null) =>
   workspace.get().tabs.find((tab) => tab.kind === kind && tab.about === about);
 
+/** Whether it is on screen, in any pane. */
+export const isInView = (kind: string, about: string) => {
+  const { layout, tabs } = workspace.get();
+  const shown = shownIn(layout, area.get()).panes;
+  const active = panesOf(layout.root).flatMap((pane) => (shown.has(pane.id) ? [pane.active] : []));
+  return tabs.some((tab) => tab.kind === kind && tab.about === about && active.includes(tab.id));
+};
+
 /** Tabs that make way as soon as something else is opened in their pane, such as an untouched new chat. */
 let isBlank: (tab: Tab) => boolean = () => false;
 export const setBlankTest = (test: typeof isBlank) => (isBlank = test);

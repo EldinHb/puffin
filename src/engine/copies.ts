@@ -38,6 +38,8 @@ export interface Copies {
   /** Puts the copies back to how they were before this turn, and keeps how they are now. */
   rewind(chat: Chat, turn: Turn): Promise<void>;
   undoRewind(chat: Chat): Promise<void>;
+  /** Makes branches of the user of what is `kept`, and never moves one that is there. */
+  keepBranches(chat: Chat): Promise<{ repositoryId: string; name: string; as: string }[]>;
   /** Deletes the copies of a chat that does not exist any more. */
   remove(chat: Chat): Promise<void>;
   /** Makes room by deleting copies that nobody used for a long time. They come back when they are needed. */

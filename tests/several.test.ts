@@ -75,7 +75,7 @@ test('what changes in a repository that is only read is said, and stays out', as
   expect(inputs[0]!.about).toMatch(/shop, only to read/);
   expect(grouped(begun)).toEqual({ garden: ['changed a.txt'] });
   const said = () => begun.client.chat(begun.chatId).items.filter((item) => item.kind === 'step' && item.title === 'Leave out what changed in shop');
-  expect(said()).toMatchObject([{ detail: expect.stringMatching(/: b\.txt, c\.txt$/) as unknown }]);
+  expect(said()).toMatchObject([{ about: expect.stringMatching(/: b\.txt, c\.txt$/) as unknown }]);
   await begun.say('echo more >> a.txt');
   expect(said()).toHaveLength(1);
   expect(await accept(begun)).toMatchObject({ ok: true });

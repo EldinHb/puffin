@@ -55,7 +55,7 @@ export function Approval({ item, unanswered }: { item: ApprovalItem; unanswered:
       )}
       {item.always && (
         <p className="why">
-          “Always allow” also lets the agent do this later without a question: <Rule text={item.always} />.
+          “Always allow” covers <Rule text={item.always} />.
         </p>
       )}
       <div className="answers">
@@ -80,34 +80,74 @@ export function Approval({ item, unanswered }: { item: ApprovalItem; unanswered:
 const Rule = ({ text }: { text: string }) =>
   text.split('`').map((part, index) => (index % 2 ? <code key={index}><Exact text={part} /></code> : <Exact key={index} text={part} />));
 
-/** One quiet line. What takes more lines, such as a push, opens below it. */
-function AnsweredApproval({ item: { id, title, detail, always, allowed, forProject }, unanswered }: { item: ApprovalItem; unanswered: string }) {
-  const [isOpen, setOpen] = useState(false);
-  const isLong = detail.includes('\n');
-  const said = allowed === null ? unanswered : forProject ? (always ? 'You always allow this in the project' : 'You allowed this for the project') : allowed ? 'You allowed this' : 'You did not allow this';
+/** The first line. Agents often go to a folder first, and its long path would fill the line. */
+const GIST = /^(cd (?:"[^"\n]*"|'[^'\n]*'|[^\s;&|]+) && )?(.*)([^]*)$/;
+
+/** One quiet line at every width, that opens to all of it. */
+function AnsweredApproval({ item, unanswered }: { item: ApprovalItem; unanswered: string }) {
   return (
-    <Entering as="div" kind="rise" className="msg answered" id={`${id}-answer`}>
-      <p className="dim">
-        <Icon name={allowed ? 'check' : 'close'} /> {said}: <Exact text={title} />
-        {!isLong && (
-          <>
-            {' · '}
-            <code>
-              <Exact text={detail} />
-            </code>
-          </>
-        )}
-      </p>
-      {isLong && (
-        <button type="button" className="fold" aria-expanded={isOpen} onClick={() => setOpen(!isOpen)}>
-          <Icon name="chevron_right" />
-          <span>What it was</span>
-        </button>
-      )}
+    <Entering as="div" kind="rise" className="msg answered" id={`${item.id}-answer`}>
+      <AnsweredLine item={item} unanswered={unanswered} />
+    </Entering>
+  );
+}
+
+/** Without `unanswered` it stands in a list of what was allowed. */
+function AnsweredLine({ item: { title, detail, always, allowed, forProject }, unanswered }: { item: ApprovalItem; unanswered?: string }) {
+  const [isOpen, setOpen] = useState(false);
+  const said = allowed === null ? unanswered : forProject ? (always ? 'You always allow this in the project' : 'You allowed this for the project') : allowed ? 'You allowed this' : 'You did not allow this';
+  const [, folder, first, more] = GIST.exec(detail.trim())!;
+  return (
+    <>
+      <button type="button" className="fold line" aria-expanded={isOpen} onClick={() => setOpen(!isOpen)}>
+        <Icon name="chevron_right" />
+        <span>
+          <Icon name={allowed ? 'check' : 'close'} /> {(unanswered !== undefined || forProject) && `${said}: `}
+          <Exact text={title} />
+          {!isOpen && (
+            <>
+              {' · '}
+              <code>
+                {folder && '… '}
+                <Exact text={first!} />
+                {more && ' …'}
+              </code>
+            </>
+          )}
+        </span>
+      </button>
       {isOpen && (
-        <pre>
+        <pre tabIndex={0} role="group" aria-label="What it was">
           <Exact text={detail} />
         </pre>
+      )}
+    </>
+  );
+}
+
+/** What the user allowed, one or several in a row. Together they are one line, that opens to a line for each. */
+export function Allowed({ items }: { items: ApprovalItem[] }) {
+  const [isOpen, setOpen] = useState(false);
+  const what = items.every(({ title }) => title === 'Run a command') ? 'commands' : 'things';
+  return (
+    <Entering as="div" kind="rise" className="msg answered" id={`${items[0]!.id}-answer`}>
+      {items.length > 1 && (
+        <button type="button" className="fold line" aria-expanded={isOpen} onClick={() => setOpen(!isOpen)}>
+          <Icon name="chevron_right" />
+          <span>
+            <Icon name="check" /> You allowed {items.length} {what}
+          </span>
+        </button>
+      )}
+      {items.length === 1 && <AnsweredLine item={items[0]!} unanswered="" />}
+      {items.length > 1 && isOpen && (
+        <ul>
+          {items.map((item) => (
+            <li key={item.id}>
+              <AnsweredLine item={item} />
+            </li>
+          ))}
+        </ul>
       )}
     </Entering>
   );
@@ -184,17 +224,22 @@ export function AskedRepository({ item, unanswered }: { item: RepositoryItem; un
 
 /** The chat stopped at its limit, and stays so until you decide. */
 export function Limit({ item }: { item: LimitItem }) {
+  const hasLimit = useEngine((state) => state.chats.get(item.chatId)?.chat.limit != null);
   if (item.state === 'answered') {
+    const { raisedTo, limit } = item;
+    // The $5 that every chat once had went away by itself.
+    const stopped = hasLimit ? 'You stopped it here. The work so far is kept.' : 'It stopped here. This chat has no limit any more.';
+    const said = raisedTo === null ? stopped : raisedTo === 'none' ? 'You took the limit away.' : `You allowed ${money(raisedTo - limit)} more.`;
     return (
       <Entering as="div" kind="rise" className="msg" id={`${item.id}-answer`}>
         <p className="dim">
-          <Icon name={item.raisedTo === null ? 'pause_circle' : 'check'} /> {item.raisedTo === null ? 'You stopped it here. The work so far is kept.' : `You allowed ${money(item.raisedTo - item.limit)} more.`}
+          <Icon name={item.raisedTo === null ? 'pause_circle' : 'check'} /> {said}
         </p>
       </Entering>
     );
   }
   const more = raised(item);
-  const give = (limit: number | null) => void answer(item.chatId, () => request('answerLimit', { ...naming(item), limit }));
+  const give = (limit: number | 'none' | null) => void answer(item.chatId, () => request('answerLimit', { ...naming(item), limit }));
   return (
     <Entering as="section" kind="grow" className="card ask" id={item.id} label="Limit">
       <h3>
@@ -205,6 +250,9 @@ export function Limit({ item }: { item: LimitItem }) {
       <div className="row">
         <button type="button" className="filled" onClick={() => give(more)}>
           Allow {money(more - item.limit)} more
+        </button>
+        <button type="button" className="text" onClick={() => give('none')}>
+          Go on without a limit
         </button>
         <button type="button" className="text" onClick={() => give(null)}>
           Stop here

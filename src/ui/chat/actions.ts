@@ -5,9 +5,11 @@ import { isTextList } from '../lib/check.ts';
 import { flash } from '../lib/motion.ts';
 import { savedStore } from '../lib/saved.ts';
 import { createStore } from '../lib/store.ts';
+import { listed } from '../lib/text.ts';
 import { activeTab, close, findTab, openTab, retarget, tabById, workspace, type Tab } from '../panes/workspace.ts';
-import { remember, say, side, showSnack } from '../shell/state.ts';
+import { remember, removal, say, side, showSnack } from '../shell/state.ts';
 import { modesFor, type ModeChoice } from './modes.ts';
+import { isWorking } from './turns.ts';
 import { carryOut, isStarting, putOnItsWay, sending, type Sending } from './sending.ts';
 import { addToDraft, choices, choose, drafts, forgetDraft, lastChoice, resolve, setDraft, type Choice } from './drafts.ts';
 
@@ -189,7 +191,8 @@ export function resumeSending() {
 /** The modes for the chat in this tab, which may not have started, and how to change it. Null when there are none. */
 export function modeOf(tab: Tab): { all: ModeChoice[]; nowId: string | null; hasSandbox: boolean; pick: (mode: ModeChoice) => void } | null {
   const state = engineState();
-  const chat = tab.about === null ? undefined : state.chats.get(tab.about)?.chat;
+  const talk = tab.about === null ? undefined : state.chats.get(tab.about);
+  const chat = talk?.chat;
   const start = resolve(state, choices.get()[tab.id] ?? lastChoice.get());
   const agent = chat ? state.agents.find(({ id }) => id === chat.agentId) : start.agent;
   const modelId = chat?.modelId ?? start.model?.id;
@@ -200,17 +203,58 @@ export function modeOf(tab: Tab): { all: ModeChoice[]; nowId: string | null; has
     say(`Mode: ${name}`);
   };
   const hasSandbox = repositoriesOf(state, chat ?? start).some(({ sandbox }) => sandbox);
-  return { all: modesFor(agent, modelId), hasSandbox, nowId: chat ? chat.modeId : start.modeId, pick: (mode) => void pick(mode) };
+  return { all: modesFor(agent, modelId, talk && isWorking(talk) ? talk.chat.modeId : null), hasSandbox, nowId: chat ? chat.modeId : start.modeId, pick: (mode) => void pick(mode) };
 }
 
 export async function takeBack(chatId: string, messageId: string) {
   await attempt(chatId, async () => addToDraft(chatId, (await request('takeBackMessage', { chatId, messageId })).text));
 }
 
-export const stopTurn = (chatId: string) => attempt(chatId, () => request('stopTurn', { chatId }));
+/** Another limit, at any time. When the chat waits at its limit, this is the answer, and the agent goes on. */
+export function setLimit(chatId: string, limit: number | null) {
+  const open = engineState().chats.get(chatId)?.items.find((item) => item.kind === 'limit' && item.state === 'open');
+  return attempt(chatId, () =>
+    open ? request('answerLimit', { chatId, turnId: open.turnId, itemId: open.id, limit: limit ?? 'none' }) : request('updateChat', { chatId, limit }),
+  );
+}
 
-/** Removes a chat at once, and offers to bring it back. */
-export async function removeChat(chatId: string) {
+/** The turns that the user stopped but that are still ending, by id. A command or git can take a moment to end. */
+export const stopping = createStore<Record<string, boolean>>({});
+
+const SOON = 300;
+
+export async function stopTurn(chatId: string) {
+  const turn = engineState().chats.get(chatId)?.turns.at(-1);
+  const set = (isStopping: boolean) => turn && stopping.set((now) => ({ ...now, [turn.id]: isStopping }));
+  const timer = setTimeout(() => set(true), SOON);
+  if (await attempt(chatId, () => request('stopTurn', { chatId }))) return;
+  clearTimeout(timer);
+  set(false);
+}
+
+/** Removes a chat at once, unless only the chat shows some of its work: then the user is asked first. */
+export async function removeChat(chatId: string, leave = () => {}) {
+  const chat = engineState().chats.get(chatId)?.chat;
+  if (!chat) return;
+  const branches = chat.repositories.flatMap(({ repositoryId, worktree }) => (worktree?.kept ?? []).map(({ name }) => ({ repositoryId, name })));
+  if (branches.length) removal.set({ chatId, title: chat.title, branches, hasMore: chat.repositories.length > 1, leave });
+  else await removeNow(chatId, leave);
+}
+
+/** Returns why the branches could not be kept. Then the chat stays. */
+export async function keepAndRemove(chatId: string, leave: () => void): Promise<Problem | null> {
+  try {
+    const { kept } = await request('keepBranches', { chatId });
+    removal.set(null);
+    await removeNow(chatId, leave, kept.length ? `Now in your own repository: ${listed(kept.map((one) => one.as))}.` : undefined);
+    return null;
+  } catch (error) {
+    return toProblem(error);
+  }
+}
+
+/** Offers to bring it back. */
+export async function removeNow(chatId: string, leave: () => void, about = 'Your files stay as they are.') {
   const title = engineState().chats.get(chatId)?.chat.title ?? '';
   const wasOpen = findTab('chat', chatId) !== undefined;
   try {
@@ -219,6 +263,7 @@ export async function removeChat(chatId: string) {
     showSnack(toProblem(error).message);
     return;
   }
+  leave();
   const bringBack = async () => {
     try {
       await request('restoreChat', { chatId });
@@ -227,7 +272,7 @@ export async function removeChat(chatId: string) {
       showSnack(toProblem(error).message);
     }
   };
-  showSnack(`“${title}” is removed. Your files stay as they are.`, { name: `Bring back “${title}”`, run: () => void bringBack() });
+  showSnack(`“${title}” is removed. ${about}`, { name: `Bring back “${title}”`, run: () => void bringBack() });
 }
 
 /** Goes to something that waits for the user: opens its chat and focuses the first answer. */

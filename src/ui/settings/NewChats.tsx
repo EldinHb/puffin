@@ -1,21 +1,43 @@
 import { toProblem, type Agent } from '../../protocol/index.ts';
+import { newChatLimit } from '../chat/drafts.ts';
+import { LIMITS, money } from '../chat/limit.ts';
 import { MODE_ICONS } from '../chat/modes.ts';
 import { request, useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
+import { useStore } from '../lib/store.ts';
 import { showSnack } from '../shell/state.ts';
 
-/** The mode that new chats start in, per agent. */
+/** What new chats start with: the mode, per agent, and a spending limit. */
 export function NewChats() {
   const agents = useEngine((state) => state.agents).filter(({ modes }) => modes.length > 0);
   return (
     <>
       <h2>New chats</h2>
-      <p className="dim">The mode says how much an agent asks. This is the one that new chats start in. You can change it in each chat, also while the agent works.</p>
+      <p className="dim">What new chats start with. You can change it in each chat, also while the agent works.</p>
+      <DefaultLimit />
+      {agents.length > 0 && <p className="dim">The mode says how much an agent asks.</p>}
       {agents.map((agent) => (
         <DefaultMode key={agent.id} agent={agent} />
       ))}
       {!agents.length && <p>There are no agents with modes.</p>}
     </>
+  );
+}
+
+function DefaultLimit() {
+  const now = useStore(newChatLimit);
+  return (
+    <section aria-label="Spending limit">
+      <h3>Spending limit</h3>
+      <p className="dim">At the limit a chat stops and asks. The price is an estimate, also when you pay by subscription.</p>
+      <div className="seg" role="group" aria-label="Spending limit for new chats">
+        {[null, ...LIMITS].map((limit) => (
+          <button key={limit} type="button" aria-pressed={limit === now} onClick={() => newChatLimit.set(limit)}>
+            {limit === null ? 'No limit' : money(limit)}
+          </button>
+        ))}
+      </div>
+    </section>
   );
 }
 

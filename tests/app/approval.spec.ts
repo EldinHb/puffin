@@ -83,9 +83,50 @@ test('a push names the address, the branch and the commits', async ({ garden }) 
   await card.getByRole('button', { name: 'Don’t allow' }).click();
   await expect(view).toContainText('You did not allow this: Push to a remote');
   await expect(view).not.toContainText(commit);
-  await view.getByRole('button', { name: 'What it was' }).click();
+  await view.getByRole('button', { name: /^You did not allow this/ }).click();
   await expect(view.locator('.answered pre')).toContainText(commit);
   await expect(view).toContainText('The user did not allow this push.');
+});
+
+test('answered approvals take one line at every width; several in a row are one, and a refusal stays on its own', async ({ garden }) => {
+  const { page, view } = garden;
+  const card = view.getByRole('region', { name: 'Approval' });
+  const lines = view.locator('.answered');
+  const isOneLine = async () => {
+    for (const line of await view.locator('.answered .line').all()) expect((await line.boundingBox())!.height).toBeLessThan(34);
+    expect(await page.evaluate(() => [...document.querySelectorAll('.answered')].every((one) => one.scrollWidth <= one.clientWidth + 1))).toBe(true);
+  };
+  const answer = async (name: string) => {
+    const text = await card.locator('pre').textContent();
+    await card.getByRole('button', { name, exact: true }).click();
+    await expect(card.locator('pre').filter({ hasText: text! })).toHaveCount(0);
+  };
+  await garden.send('Three approvals');
+  await answer('Allow');
+  await expect(lines).toHaveText([/^ ?You allowed this: Run a command/]);
+  await isOneLine();
+  await answer('Allow');
+  await expect(lines).toHaveText([/You allowed 2 commands$/]);
+  await answer('Allow');
+  await garden.finished();
+  await expect(lines).toHaveText([/You allowed 3 commands$/]);
+
+  await lines.getByRole('button').press('Enter');
+  await expect(lines.locator('li')).toHaveCount(3);
+  await expect(lines.locator('li').last()).toContainText('cat > notes.txt <<EOF …');
+  await lines.locator('li').last().getByRole('button').click();
+  await expect(lines.getByRole('group', { name: 'What it was' })).toHaveText('cat > notes.txt <<EOF\nThe day of the garden\nEOF');
+
+  await garden.send('Three approvals again');
+  for (const name of ['Allow', 'Don’t allow', 'Allow']) await answer(name);
+  await garden.finished();
+  await expect(lines).toHaveText([/3 commands/, /You allowed this/, /You did not allow this: Run a command · … npm run build/, /You allowed this/]);
+  await view.getByRole('button', { name: /^You did not allow this/ }).click();
+  await expect(lines.getByRole('group', { name: 'What it was' }).last()).toHaveText('cd /Users/someone/Projects/garden-planner/packages/website && npm run build');
+  await garden.size(700, 700);
+  await garden.paneKey('|');
+  await garden.settled();
+  await isOneLine();
 });
 
 test('a push with force names what the remote loses', async ({ garden }) => {
@@ -165,7 +206,7 @@ test('always allow says exactly what it allows, and the settings take it back', 
   await garden.finished();
 
   await garden.send('Ask for approval');
-  await expect(card).toContainText('“Always allow” also lets the agent do this later without a question: npm install, with any options or words after it but no other command, in this project');
+  await expect(card).toContainText('“Always allow” covers any single npm install … command, in this project');
   await expect(card.getByRole('button')).toHaveText(['Don’t allow', 'Allow once', 'Always allow']);
   await card.getByRole('button', { name: 'Always allow' }).press('Enter');
   await expect(view).toContainText('You always allow this in the project: Run a command · npm install date-fns');
@@ -179,7 +220,7 @@ test('always allow says exactly what it allows, and the settings take it back', 
   const project = view.getByRole('region', { name: 'garden-planner' });
   await garden.size(700, 600);
   await expect.poll(() => project.locator('.rule').evaluate((rule) => rule.scrollWidth <= rule.clientWidth)).toBe(true); // Every word can be read.
-  await project.getByRole('button', { name: /^Take back npm install/ }).press('Enter');
+  await project.getByRole('button', { name: /^Take back any single npm install/ }).press('Enter');
   await expect(project).not.toContainText('npm install');
   await garden.tab('Ask for approval, long').click();
   await garden.send('Ask for approval once more');

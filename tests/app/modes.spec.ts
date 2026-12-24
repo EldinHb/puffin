@@ -76,6 +76,23 @@ test('a mode that the model does not have says why and cannot be chosen', async 
   await page.keyboard.press('Escape');
 });
 
+test('a mode that an agent only takes between two turns says so while it works', async ({ garden }) => {
+  const { page, view } = garden;
+  await view.getByRole('button', { name: /^Agent:/ }).click();
+  await page.getByRole('menuitemradio', { name: 'Fake Antigravity' }).click();
+  await pick(garden, 'Ask');
+  await garden.send('Fix the warning');
+  await expect(view.getByRole('region', { name: 'Approval' })).toBeVisible();
+  const auto = page.getByRole('menuitemradio', { name: /^Auto/ });
+  await chip(garden).click();
+  await expect(auto).toContainText('Only between two turns. Stop it or wait until it is done.');
+  await expect(auto).toHaveAttribute('aria-disabled', 'true');
+  await page.keyboard.press('Escape');
+  await view.getByRole('button', { name: 'Stop', exact: true }).click();
+  await expect(view.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0);
+  await pick(garden, 'Auto');
+});
+
 test('a plan waits, also over a restart, can be changed, and goes on in a chosen mode', async ({ garden }) => {
   await pick(garden, 'Plan');
   await garden.send('Fix the warning');
@@ -105,7 +122,7 @@ test('a turn names the model that worked when it was not the chosen one, and a s
   };
   await garden.send('Fix the warning');
   await garden.finished();
-  await expect(cost).toHaveText(/^(under )?\$\S+ of \$5$/);
+  await expect(cost).toHaveText(/^(about|under) \$\S+$/);
   await expect(view.getByText('Fake Large', { exact: false }).filter({ hasText: /used|with/i })).toHaveCount(0);
 
   await model('Fake Small');

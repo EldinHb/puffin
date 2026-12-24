@@ -170,9 +170,6 @@ export const ChatRepository = ProjectRepository.extend({
 });
 export type ChatRepository = z.infer<typeof ChatRepository>;
 
-/** What the user decided for a new chat, in dollars. */
-export const DEFAULT_LIMIT = 5;
-
 export const Chat = z.object({
   id,
   projectId: id,
@@ -283,6 +280,8 @@ export const StepItem = z.object({
   detail: z.string().nullable(),
   /** What the agent itself says about it. Not checked, so show it as the agent's words. */
   note: z.string().nullable().default(null),
+  /** What Puffin itself says about it. */
+  about: z.string().optional(),
   output: z.string().nullable(),
   /** The name of the helper agent that does this step. Null for the agent of the chat itself. */
   helper: z.string().nullable().default(null),
@@ -373,8 +372,8 @@ export const LimitItem = z.object({
   limit: z.number(),
   used: z.number(),
   state: z.enum(['open', 'answered']),
-  /** The new limit. Null when the user stopped here. */
-  raisedTo: z.number().nullable(),
+  /** The new limit, or `none` to go on without one. Null when the user stopped here. */
+  raisedTo: z.union([z.number(), z.literal('none')]).nullable(),
 });
 export type LimitItem = z.infer<typeof LimitItem>;
 

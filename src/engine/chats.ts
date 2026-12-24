@@ -310,7 +310,7 @@ export class Chats {
     this.store.write(() => {
       this.store.putChat(changed);
       const open = this.openLimit(chatId);
-      if (open && !isAtLimit(changed, turn)) this.store.putItem({ ...open, state: 'answered', raisedTo: changed.limit });
+      if (open && !isAtLimit(changed, turn)) this.store.putItem({ ...open, state: 'answered', raisedTo: changed.limit ?? 'none' });
     });
     if (isAtLimit(changed, turn)) this.stopAtLimit(chatId);
   }
@@ -385,12 +385,12 @@ export class Chats {
     this.stopTurn(chatId);
   }
 
-  answerLimit({ chatId, turnId, itemId }: AskId, limit: number | null) {
+  answerLimit({ chatId, turnId, itemId }: AskId, limit: number | 'none' | null) {
     const item = this.store.item(itemId);
     const chat = this.chat(chatId);
     if (item?.kind !== 'limit' || item.chatId !== chatId || item.turnId !== turnId) throw new ProblemError('not-found', 'This question does not exist any more.');
     if (item.state !== 'open') throw new ProblemError('already-answered', 'This was already answered.');
-    const raised = { ...chat, limit: limit ?? chat.limit };
+    const raised = { ...chat, limit: limit === 'none' ? null : (limit ?? chat.limit) };
     if (limit !== null && isAtLimit(raised, undefined)) throw new ProblemError('invalid', `This chat already used about $${chat.used!.dollars!.toFixed(2)}.`, 'Choose a higher limit.');
     this.store.write(() => {
       this.store.putItem({ ...item, state: 'answered', raisedTo: limit });
@@ -438,6 +438,15 @@ export class Chats {
 
   undoRewind(chatId: string) {
     return this.change(chatId, (results) => results.undoRewind(chatId));
+  }
+
+  async keepBranches(chatId: string) {
+    const made = this.copies ? await this.copies.keepBranches(this.chat(chatId)) : [];
+    const chat = this.chat(chatId);
+    const isMade = (id: string, name: string) => made.some((one) => one.repositoryId === id && one.name === name);
+    const repositories = chat.repositories.map((one) => (one.worktree ? { ...one, worktree: { ...one.worktree, kept: one.worktree.kept.filter(({ name }) => !isMade(one.repositoryId, name)) } } : one));
+    if (made.length) this.store.putChat({ ...chat, repositories });
+    return made;
   }
 
   /** Changes the copies of a chat while no agent works in it. */
@@ -710,8 +719,8 @@ export class Chats {
       const step = this.addItem(turn, { ...doing, output: null, state: 'working' });
       const { hasWorked, output } = await this.copies!.run(copy, setup, false, signal);
       const changed = hasWorked && !known ? await this.copies!.afterSetup(this.store.chat(turn.chatId)!, id) : [];
-      const note = changed.length ? visible(`This changed ${changed.slice(0, 5).join(', ')}${changed.length > 5 ? ` and ${changed.length - 5} more` : ''}. That stays in the copy: it is not in the result, unless the agent changes it further.`) : null;
-      this.store.putItem({ ...step, ...doing, note, output: visible(output), state: hasWorked ? 'done' : 'failed' });
+      const about = changed.length ? visible(`This changed ${changed.slice(0, 5).join(', ')}${changed.length > 5 ? ` and ${changed.length - 5} more` : ''}. That stays in the copy: it is not in the result, unless the agent changes it further.`) : undefined;
+      this.store.putItem({ ...step, ...doing, ...(about && { about }), output: visible(output), state: hasWorked ? 'done' : 'failed' });
       if (!hasWorked) throw new ProblemError('setup-failed', `The setup command of ${name} did not work, so the agent did not start with it.`, 'Look at what it printed, correct it, then choose Continue.');
     }
     // The setup runs with only what the user committed. What the agent made comes after it.

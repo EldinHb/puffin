@@ -1,9 +1,10 @@
-import { DEFAULT_LIMIT, type AgentModel, type LimitItem } from '../../protocol/index.ts';
+import type { AgentModel, LimitItem } from '../../protocol/index.ts';
 import type { MenuItem } from '../shell/state.ts';
 
 // Where a chat stops and asks, in dollars.
 
-const LIMITS = [2, 5, 10, 25];
+export const LIMITS = [2, 5, 10, 25];
+const STEP = 5;
 
 export const money = (amount: number) => `$${Number.isInteger(amount) ? amount : amount.toFixed(2)}`;
 export const limitName = (limit: number | null) => (limit === null ? 'No limit' : `Stop at ${money(limit)}`);
@@ -31,5 +32,5 @@ export const limitItems = (choices: LimitChoice[], why: string | null, pick: (li
 
 /** The next limit to propose, which is always more than was used. */
 export function raised({ limit, used }: Pick<LimitItem, 'limit' | 'used'>): number {
-  return limit + DEFAULT_LIMIT * Math.max(1, Math.floor((used - limit) / DEFAULT_LIMIT) + 1);
+  return limit + STEP * Math.max(1, Math.floor((used - limit) / STEP) + 1);
 }

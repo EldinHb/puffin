@@ -73,7 +73,14 @@
   .chat:not(.new) .composer textarea { margin-bottom: 4px; }
   .chat:not(.new) .composer .row { margin-left: -8px; max-width: none; }
 }
-@container (max-width: 600px) { .chat:not(.new) .composer .unit { display: none; } }
+.composer .unit-short { display: none; }
+@container (max-width: 600px) {
+  .chat:not(.new) .composer .unit { display: none; }
+  .chat:not(.new) .composer .unit-short { display: inline; }
+  .composer.stacked .model .effort { display: none; }
+}
+@container (max-width: 480px) { .composer.stacked .of { display: none; } }
+@container (max-width: 420px) { .chat:not(.new) .composer.stacked .use { display: none; } }
 @container (max-width: 520px) { .composer .model .effort { display: none; } }
 @container (max-width: 480px) { .chat.new h1 { font-size: var(--t-title); } }
 @container (max-width: 440px) {
@@ -158,7 +165,9 @@ button.fold:hover { background: var(--surface-container-high); }
 .step { display: flex; align-items: center; gap: 8px; text-align: left; border-radius: var(--r-s); }
 .step > b { flex: none; max-width: 100%; font-weight: 520; }
 .step > .dim { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.step[aria-expanded=true] > .dim { white-space: normal; }
+.step[aria-expanded=true] > .dim, .step > .ours { white-space: normal; }
+.step:has(> .ours) { flex-wrap: wrap; row-gap: 0; }
+.step > .ours { flex-basis: 100%; order: 1; }
 .steps .step > .ic { flex: none; margin: 0; transition: transform var(--fast) var(--spring); }
 .step[aria-expanded=true] > .ic { transform: rotate(90deg); }
 button.step:hover > b { text-decoration: underline; text-underline-offset: 3px; }
@@ -174,6 +183,14 @@ button.step:hover > b { text-decoration: underline; text-underline-offset: 3px; 
 }
 :is(.steps, .answered) pre { max-height: 320px; overflow: auto; scrollbar-width: thin; }
 .answered .fold { align-self: flex-start; }
+.answered > *, .answered li { max-width: 100%; min-width: 0; }
+.answered > pre { width: 100%; }
+.answered:has(> .line) { gap: 0; }
+.answered ul { width: 100%; padding-left: 20px; }
+.line { max-width: 100%; text-align: left; }
+.line > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.line > span > .ic { display: inline-block; width: 16px; height: 16px; vertical-align: -3px; }
+.line code { font: var(--t-code) var(--font-code); }
 .answered mark { background: var(--tertiary-container); color: var(--on-tertiary-container); border-radius: 3px; padding: 0 3px; }
 
 .ask { background: var(--tertiary-container); color: var(--on-tertiary-container); }
@@ -214,6 +231,10 @@ button.step:hover > b { text-decoration: underline; text-underline-offset: 3px; 
 .tests .passed { color: var(--good); }
 .tests .failed { color: var(--error); }
 .tests pre { margin-top: 4px; padding: 8px 12px; max-height: 320px; overflow: auto; scrollbar-width: thin; background: var(--surface-container-high); border-radius: var(--r-m); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--on-surface-variant); }
+.message .fold { max-width: 100%; }
+.message .fold > b { flex: none; font-weight: 620; }
+.message .fold > span { min-width: 0; margin-left: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.message .input { display: block; margin-top: 6px; max-height: 240px; overflow-wrap: anywhere; scrollbar-width: thin; }
 .gaps { font-size: var(--t-small); }
 .gaps h4 { font-size: inherit; font-weight: 620; }
 .gaps li { position: relative; padding-left: 14px; }
@@ -223,6 +244,12 @@ button.step:hover > b { text-decoration: underline; text-underline-offset: 3px; 
 .accepted .good { color: var(--good); }
 .accepted code { font: var(--t-code) var(--font-code); }
 .accepted > .text { margin-left: -14px; }
+.saved { width: 100%; padding-left: 26px; }
+.saved p { display: flex; gap: 8px; margin-left: -26px; }
+.saved p > .ic { flex: none; color: var(--error); }
+.saved code { font: var(--t-code) var(--font-code); overflow-wrap: anywhere; }
+.saved .row { gap: 4px; }
+.saved .row > code { flex: 1; min-width: 0; padding: 4px 0; color: var(--on-surface-variant); }
 
 /* Markdown from an agent */
 .md { width: 100%; min-width: 0; display: flex; flex-direction: column; gap: 10px; overflow-wrap: break-word; }

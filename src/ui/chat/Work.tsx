@@ -4,7 +4,9 @@ import { Icon } from '../components/Icon.tsx';
 import { WorkingMark } from '../components/Mark.tsx';
 import type { IconName } from '../icons/icons.ts';
 import { enter } from '../lib/motion.ts';
+import { useStore } from '../lib/store.ts';
 import { cx, dollars, dollarsAtLeast, duration, plainOutput, plural, shortNumber } from '../lib/text.ts';
+import { stopping } from './actions.ts';
 
 const STEP_ICONS: Record<StepItem['action'], IconName> = {
   read: 'folder',
@@ -19,6 +21,7 @@ const STEP_ICONS: Record<StepItem['action'], IconName> = {
 export function Work({ turn, steps, others, isWaiting }: { turn: Turn; steps: StepItem[]; others: string | null; isWaiting: boolean }) {
   const [isOpen, setOpen] = useState(false);
   const isWorking = turn.state === 'working';
+  const isStopping = useStore(stopping, (all) => all[turn.id] ?? false);
   const current = steps.findLast((step) => step.state === 'working');
   const took = turn.endedAt === null ? '' : `Worked for ${duration(turn.endedAt - turn.startedAt)}`;
   const label = isWorking ? `${plural(steps.length, 'step')} so far` : took;
@@ -29,7 +32,7 @@ export function Work({ turn, steps, others, isWaiting }: { turn: Turn; steps: St
         {isWorking && !isWaiting && (
           <span className="busy">
             <WorkingMark />
-            <span>{current ? [current.helper, current.title].filter(Boolean).join(': ') : 'Working'}</span>
+            <span>{isStopping ? 'Stopping' : current ? [current.helper, current.title].filter(Boolean).join(': ') : 'Working'}</span>
           </span>
         )}
         {steps.length > 0 ? (
@@ -71,9 +74,10 @@ function Steps({ steps, turn: { usage, checkpointGaps } }: { steps: StepItem[]; 
 
 /** One line, because an agent takes many steps with a lot of output. Opens to all of it. */
 function Step({ step }: { step: StepItem }) {
-  const { action, title, detail, note, output, helper, state } = step;
+  const { action, title, detail, note, about: ours, output, helper, state } = step;
   const [isOpen, setOpen] = useState(false);
-  const about = note ? `“${note}”` : detail;
+  const words = ours ?? (note && `“${note}”`);
+  const about = words ?? detail;
   const line = (
     <>
       <b>
@@ -82,7 +86,7 @@ function Step({ step }: { step: StepItem }) {
         {state === 'failed' && ' (failed)'}
         {state === 'stopped' && ' (stopped)'}
       </b>
-      {about && <span className={cx('dim', !note && 'path')}>{isOpen && !note ? '' : about}</span>}
+      {about && <span className={cx('dim', !words && 'path', ours && 'ours')}>{isOpen && !words ? '' : about}</span>}
     </>
   );
   return (

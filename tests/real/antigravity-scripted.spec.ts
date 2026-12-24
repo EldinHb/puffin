@@ -212,7 +212,7 @@ test('antigravity: servers and hooks of the user work, a tool that changes somet
   await real.openAntigravity(({ results }) => [[tool('notes', 'note', { text: 'hello' })], [run('npm run build --silent')]][results] ?? 'Ready.');
   real.write('package.json', JSON.stringify({ scripts: { build: 'echo built' } }));
   await real.start('Go.');
-  for (const always of ['the tool note of notes, in this project', '`npm run build`, with any options or words after it but no other command, in this project']) {
+  for (const always of ['the tool note of notes, in this project', 'any single `npm run build …` command, in this project']) {
     await real.until('Asks for approval');
     const item = real.chat.items.findLast(({ kind }) => kind === 'approval')!;
     expect(item).toMatchObject({ always });

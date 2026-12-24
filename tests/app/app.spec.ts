@@ -19,7 +19,7 @@ test('quit during a turn, reopen, and the complete answer is there', async ({ ga
   await garden.open();
   expect(garden.enginePid).toBe(engine);
   await garden.wrote('Paragraph 9.');
-  await expect(garden.view.getByRole('button', { name: 'Stop' })).toBeVisible();
+  await expect(garden.view.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
   garden.goOn();
   await garden.finished();
   const text = await garden.view.innerText();
@@ -94,7 +94,7 @@ test('the window is sandboxed, never shown, and never leaves its page', async ({
   });
   expect(reach).toEqual({
     node: 'undefinedundefined',
-    bridge: ['chooseFolder', 'listen', 'onMenu', 'openLink', 'request', 'restartEngine', 'startFresh', 'zoom'],
+    bridge: ['chooseFolder', 'listen', 'notify', 'onMenu', 'onSystem', 'openLink', 'request', 'restartEngine', 'startFresh', 'zoom'],
   });
   const window = await app.evaluate(({ app, BrowserWindow }) => ({
     visible: BrowserWindow.getAllWindows().map((one) => one.isVisible()),

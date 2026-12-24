@@ -7,6 +7,8 @@ import { ADDRESS_REASON, MODES, SENDS_REASON, type AgentAdapter, type Step, type
 
 /** While a file with this name is in the data folder, where the engine runs, nobody is signed in. */
 const SIGNED_OUT = 'signed-out';
+/** While a file with this name is there, Fake Codex does not answer, as an agent that takes long to start. */
+const LATE = 'late';
 
 /** While a file with this name is there too, the agent stops writing once it wrote the words in it. For tests that need a turn to last. */
 const HOLD = 'hold';
@@ -74,10 +76,11 @@ export class FakeAgent implements AgentAdapter {
     private readonly copies?: ScriptedCopies,
   ) {}
 
-  describe(): Promise<Agent> {
+  async describe(): Promise<Agent> {
     const { models, subscription } = KINDS[this.id];
     const now = Date.now();
-    return Promise.resolve({
+    while (this.id === 'codex' && existsSync(LATE)) await sleep(50);
+    return {
       id: this.id,
       ...KINDS[this.id],
       subscription: subscription && { ...subscription, windows: subscription.windows.map((one) => ({ ...one, resetsAt: now + (one.name === 'Week' ? 3 * 24 : 2) * 60 * 60 * 1000 })), readAt: now },
@@ -85,7 +88,7 @@ export class FakeAgent implements AgentAdapter {
       problem: existsSync(SIGNED_OUT)
         ? { code: 'agent-not-signed-in', message: 'Nobody is signed in to the fake agent.', fix: 'Sign in in a terminal. Puffin notices it by itself.' }
         : null,
-    });
+    };
   }
 
   commands() {
@@ -176,11 +179,18 @@ export class FakeAgent implements AgentAdapter {
       return say('The helper found it in src/garden.ts.');
     }
 
+    if (asks('approvals')) {
+      for (const detail of [LONG_COMMAND, 'cd /Users/someone/Projects/garden-planner/packages/website && npm run build', 'cat > notes.txt <<EOF\nThe day of the garden\nEOF']) {
+        if (!(await approve({ title: 'Run a command', detail, reason: null }))) await say('Then I go on without it.');
+      }
+      return say('That was all.');
+    }
+
     if (asks('approval')) {
       await say('I need one more package for this.');
       const command = asks('long') ? LONG_COMMAND : 'npm install date-fns';
       const rules = ['npm install *'];
-      const always = asks('long') ? undefined : { rule: '`npm install`, with any options or words after it but no other command, in this project', rules, onChosen: () => {} };
+      const always = asks('long') ? undefined : { rule: 'any single `npm install …` command, in this project', rules, onChosen: () => {} };
       const isKnown = always && rules.every((rule) => allowRules.includes(rule));
       const allowed = isKnown || await approve({ title: 'Run a command', detail: command, reason: 'It downloads from the internet.', note: 'I need this to compare dates.', always });
       if (!allowed) return say('Then I leave it out. Nothing was installed.');

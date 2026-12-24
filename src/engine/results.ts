@@ -45,8 +45,8 @@ export class Results {
     if (!this.store.isOpen) return;
     for (const { repositoryId, paths } of made.leftOut) {
       const title = `Leave out what changed in ${this.store.repository(repositoryId)!.name}`;
-      const detail = `This chat may only read it, so this is not in the result: ${paths.slice(0, MOST_NAMED).join(', ')}${paths.length > MOST_NAMED ? ` and ${paths.length - MOST_NAMED} more` : ''}`;
-      add({ kind: 'step', action: 'other', title, detail: visible(detail), note: null, helper: null, output: null, state: 'done' });
+      const about = `This chat may only read it, so this is not in the result: ${paths.slice(0, MOST_NAMED).join(', ')}${paths.length > MOST_NAMED ? ` and ${paths.length - MOST_NAMED} more` : ''}`;
+      add({ kind: 'step', action: 'other', title, detail: null, about: visible(about), note: null, helper: null, output: null, state: 'done' });
     }
     const chat = this.store.chat(turn.chatId)!;
     const keptIn = (id: string) => made.kept.find(({ repositoryId }) => repositoryId === id)?.kept;
@@ -54,8 +54,8 @@ export class Results {
     if (!isDeepStrictEqual(repositoriesNow, chat.repositories)) this.store.putChat({ ...chat, repositories: repositoriesNow });
     for (const { repositoryId, names } of made.branches) {
       const title = `Keep commits on ${names.join(', ')} in the copy`;
-      const detail = `The agent made them in its copy of ${this.store.repository(repositoryId)!.name}. Your own ${names.length === 1 ? 'branch did' : 'branches did'} not change, and Accept does not bring them. Ask the agent to push or merge them when you want them. Puffin keeps them, also when this chat is removed.`;
-      add({ kind: 'step', action: 'other', title: visible(title), detail, note: null, helper: null, output: null, state: 'done' });
+      const about = `The agent made them in its copy of ${this.store.repository(repositoryId)!.name}. Your own ${names.length === 1 ? 'branch did' : 'branches did'} not change, and Accept does not bring them. Ask the agent to push or merge them when you want them. Puffin keeps them, also when this chat is removed.`;
+      add({ kind: 'step', action: 'other', title: visible(title), detail: null, about: visible(about), note: null, helper: null, output: null, state: 'done' });
     }
     const last = this.last(turn.chatId);
     const before = last?.state === 'open' || last?.state === 'partly-accepted' ? last : undefined;

@@ -679,6 +679,18 @@ export class Worktrees implements Copies {
     if (this.isThere(worktree) && (await isSound(top, branch, await this.firstOf(chat, repositoryId)))) await keepOthers(top, await this.repositoryOf(repositoryId), branch, keptOf(chat));
   }
 
+  async keepBranches(chat: Chat) {
+    const made: { repositoryId: string; name: string; as: string }[] = [];
+    for (const { repositoryId, worktree } of this.all(chat)) {
+      const repository = await this.repositoryOf(repositoryId);
+      for (const { name, ref } of worktree.kept) {
+        const commit = await commitAt(repository, ref);
+        if (commit) made.push({ repositoryId, name, as: await makeBranch(repository, name.replace(/^tag /, '').replaceAll(' ', '-'), commit) });
+      }
+    }
+    return made;
+  }
+
   async recover(): Promise<Recovered[]> {
     const found: Recovered[] = [];
     // An Accept first, because the copies follow it.
@@ -776,6 +788,18 @@ async function turnLinks(at: string, from: string[], to: string) {
     if (one.isDirectory()) return turnLinks(path, from, to);
     if (one.isSymbolicLink()) await turnLink(path, from, to);
   }));
+}
+
+/** Under this name, or else under one like it. */
+async function makeBranch(repository: string, name: string, commit: string): Promise<string> {
+  const taken = [...(await refsOf(repository, 'refs/heads')).keys()].map((ref) => ref.slice('refs/heads/'.length).toLowerCase());
+  // `a` and `a/b` cannot both be there, and on most Macs neither can `a` and `A`.
+  const isTaken = (one: string) => taken.some((other) => `${other}/`.startsWith(`${one.toLowerCase()}/`) || `${one.toLowerCase()}/`.startsWith(`${other}/`));
+  const plain = name.replaceAll('/', '-');
+  let as = isTaken(name) ? plain : name;
+  for (let count = 2; isTaken(as); count++) as = `${plain}-${count}`;
+  await git(repository, ['update-ref', '--no-deref', '-m', 'puffin: keep', `refs/heads/${as}`, commit, '']);
+  return as;
 }
 
 async function turnLink(path: string, from: string[], to: string): Promise<boolean> {

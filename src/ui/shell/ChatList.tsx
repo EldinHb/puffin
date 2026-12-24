@@ -42,7 +42,7 @@ const iconOf = (item: NeedsYouItem) => (item.kind !== 'result' ? ASK_ICONS[item.
 /** Everything that waits for you. Answers are given in the chat; a row only takes you there. */
 function NeedsYou() {
   const chats = useEngine((state) => state.chats);
-  const waiting = useMemo(() => needsYou({ chats } as Parameters<typeof needsYou>[0]), [chats]);
+  const waiting = useMemo(() => needsYou({ chats }), [chats]);
   if (!waiting.length) return null;
   return (
     <section className="needs" aria-label="Needs you">
@@ -127,8 +127,7 @@ const ChatRow = memo(function ChatRow({ chatId }: { chatId: string }) {
     if (event.key === 'F2') renaming.set(chatId);
     if (event.key === 'Delete' || event.key === 'Backspace') {
       const next = (row.current!.parentElement!.nextElementSibling ?? row.current!.parentElement!.previousElementSibling)?.querySelector('button');
-      next?.focus();
-      void removeChat(chatId);
+      void removeChat(chatId, () => next?.focus());
     }
   };
   // Done says nothing, and what needs you is at the top of the list already.

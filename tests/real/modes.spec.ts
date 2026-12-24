@@ -120,7 +120,7 @@ for (const modeId of ['ask', 'edits']) {
     await real.start('Go.');
     await real.until('Asks for approval');
     const { chatId, turnId, id: itemId, ...item } = real.chat.items.at(-1)!;
-    expect(item).toMatchObject({ detail: 'npm test', always: '`npm test`, with any options or words after it but no other command, in this project' });
+    expect(item).toMatchObject({ detail: 'npm test', always: 'any single `npm test …` command, in this project' });
     await real.ask('answerApproval', { chatId, turnId, itemId, allowed: true, forProject: true });
     const asked = (await real.answerAll(false)).map(({ detail }) => detail);
     await real.until('Done');
