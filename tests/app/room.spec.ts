@@ -183,7 +183,7 @@ test('a tip comes and stays while a chat streams in another pane', async ({ gard
 test('after scrolling up while text streams, a button goes to the newest', async ({ garden }) => {
   const { page } = garden;
   await garden.send('Give me a long reply');
-  await expect(garden.view).toContainText('Paragraph 8.');
+  await garden.wrote('Paragraph 8.');
   const button = garden.view.getByRole('button', { name: 'To the newest' });
   await expect(button).toHaveCount(0);
   await garden.view.locator('.scroll').hover();
