@@ -9,6 +9,8 @@ import { git, repositoryOf } from './git.ts';
 // this. Of settings it only takes names, never a value.
 
 const SERVERS = '.mcp.json';
+/** What Codex would take from a project that the user trusts in a terminal. Puffin does not let it. */
+const CODEX_SETTINGS = ['.codex/config.toml', '.codex/hooks.json', '.codex/rules'];
 const CLAUDE_SETTINGS = ['.claude/settings.json', '.claude/settings.local.json'];
 /** More than this is not worth naming one by one. */
 const MOST_NAMED = 50;
@@ -54,7 +56,7 @@ export async function whatFolderBrings(folder: string): Promise<Brought[]> {
   const settings = settingsFolders(folder).flatMap((from) =>
     CLAUDE_SETTINGS.flatMap((name) => found('claude-settings', join(from, name), relative(folder, join(from, name)))),
   );
-  return [...grants(folder), ...settings, ...(await gitHooks(folder)), ...(await gitSettings(folder)), ...ignoredSettings(folder)].slice(0, MOST_NAMED);
+  return [...grants(folder), ...settings, ...(await gitHooks(folder)), ...(await gitSettings(folder)), ...ignoredSettings(folder), ...ignoredOfCodex(folder)].slice(0, MOST_NAMED);
 }
 
 /** First what gives the agent more: the servers that start with it, and what it may do without a question. */
@@ -90,6 +92,9 @@ function ignoredSettings(folder: string): Brought[] {
     return []; // Settings that Puffin cannot read are refused when the user trusts the folder.
   }
 }
+
+const ignoredOfCodex = (folder: string) =>
+  settingsFolders(folder).flatMap((from) => CODEX_SETTINGS.flatMap((name) => found('ignored-setting', join(from, name), relative(folder, join(from, name)))));
 
 /** Our own git calls have no hooks folder, so the real one has to be asked for by where it is set. */
 async function hooksFolder(folder: string, ...from: ('--local' | '--global')[]): Promise<string> {
