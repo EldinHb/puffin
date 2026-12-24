@@ -531,7 +531,7 @@ export class Chats {
       .filter(({ id, folder }) => all.some((one) => one.id !== id && isInside(one.folder, folder)))
       .map((one) => ({ folder: one.folder, settings: settingsIfTrusted(this.store, one) }));
     try {
-      await adapter.run({ prompt, repositories: repositories as [TurnRepository], notes, innerProjects, modelId, effortId, modeId, session, signal }, events);
+      await adapter.run({ prompt, repositories: repositories as [TurnRepository], about: null, notes, innerProjects, modelId, effortId, modeId, session, signal }, events);
     } finally {
       // A program that the agent left behind could still change files.
       await running.processes?.end();
@@ -560,7 +560,8 @@ export class Chats {
       id,
       name,
       folder: copy?.folder ?? folder,
-      repository: copy?.folder ?? top,
+      origin: folder,
+      repository: copy?.top ?? top,
       access: repositories.find((one) => one.repositoryId === id)!.access,
       hasCheckpoint: copy !== null || hasCheckpoint,
       sandbox,
@@ -691,7 +692,7 @@ export class Chats {
     if (one.access === 'read') throw new ProblemError('invalid', 'The user lets this chat only read this repository.');
     const known = repository(this.store, one.repositoryId);
     const folder = one.worktree?.folder ?? known.folder;
-    const top = one.worktree?.folder ?? (await findRepository(this.store, known));
+    const top = one.worktree?.top ?? (await findRepository(this.store, known));
     if (!top) throw new ProblemError('no-git', 'This folder is not in a git repository.');
     return { id: known.id, folder, top };
   }
@@ -831,7 +832,7 @@ export class Chats {
         flush();
         const { worksInFolder, repositories } = store.chat(turn.chatId)!;
         if (!worksInFolder) return;
-        this.addItem(turn, { kind: 'result', repositories: [{ repositoryId: repositories[0]!.repositoryId, files, tests: null, gaps: [], accepted: null }], state: 'shown', problem: null, canBringBack: false });
+        this.addItem(turn, { kind: 'result', repositories: [{ repositoryId: repositories[0]!.repositoryId, files, tests: null, gaps: [], accepted: null, skippedHooks: [] }], state: 'shown', problem: null, canBringBack: false });
       },
       usage: (usage) => {
         const now = store.lastTurn(turn.chatId);

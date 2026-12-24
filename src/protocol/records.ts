@@ -124,12 +124,21 @@ export type Usage = z.infer<typeof Usage>;
 
 /** The chat's own copy of a repository, on a branch of its own. Agents never touch the user's folder. The copies of a chat lie beside each other. */
 export const Worktree = z.object({
+  /** Where the agent works. */
   folder: z.string(),
+  /** The top of the copy. Another folder than `folder` when the project is only a part of its repository. */
+  top: z.string(),
   branch: z.string(),
   /** The branch that Accept brings the work into. Null when the repository was on no branch. */
   target: z.string().nullable(),
   /** How many files of the user had changes that were not committed, so that the agent does not have them. Say this once. */
   uncommitted: z.number().int(),
+  /**
+   * What the user's folder has and git leaves out of a copy, such as `.env`, `node_modules/` or the
+   * content of a submodule. Paths from the folder. Say this once too, and offer `repository.copies` and
+   * `repository.setup`: those count for the next chat.
+   */
+  missing: z.array(z.string()).default([]),
   /** False until the setup command has worked. */
   isReady: z.boolean(),
 });
@@ -373,7 +382,16 @@ export const ChangedRepository = z.object({
   /** Work in the copy that Accept does not bring along. The same words as in `turn.checkpointGaps`. */
   gaps: z.array(z.enum(['submodules', 'changing-files'])),
   /** The commit that Accept made, and the branch it is on. */
-  accepted: z.object({ commit: z.string(), branch: z.string() }).nullable(),
+  accepted: z
+    .object({
+      commit: z.string(),
+      branch: z.string(),
+      /** How many newer commits the branch had, that the agent and the tests did not see. */
+      newer: z.number().int().default(0),
+    })
+    .nullable(),
+  /** Git hooks of the user or the project that do not run at Accept, such as "pre-commit". Say so with it. */
+  skippedHooks: z.array(z.string()).default([]),
 });
 export type ChangedRepository = z.infer<typeof ChangedRepository>;
 

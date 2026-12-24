@@ -107,7 +107,7 @@ export class Results {
     const now = this.find(id);
     const repositories = now.repositories.map((one) => {
       const done = accepted.find(({ repositoryId }) => repositoryId === one.repositoryId);
-      return done ? { ...one, accepted: { commit: done.commit, branch: done.branch } } : one;
+      return done ? { ...one, accepted: { commit: done.commit, branch: done.branch, newer: done.newer } } : one;
     });
     this.store.putItem({ ...now, repositories, problem, state: problem ? 'partly-accepted' : 'accepted' });
   }

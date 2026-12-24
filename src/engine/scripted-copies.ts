@@ -58,7 +58,8 @@ export class ScriptedCopies implements Copies {
   }
 
   create(chat: Chat, { folder, name }: Repository): Promise<Worktree> {
-    return Promise.resolve({ folder: `${folder}-copies/${chat.id}/${name}`, branch: `puffin/${chat.id.slice(0, 8)}`, target: 'main', uncommitted: 2, isReady: false });
+    const copy = `${folder}-copies/${chat.id}/${name}`;
+    return Promise.resolve({ folder: copy, top: copy, branch: `puffin/${chat.id.slice(0, 8)}`, target: 'main', uncommitted: 2, missing: ['.env', 'node_modules/'], isReady: false });
   }
 
   async run(_: Worktree, command: string, signal: AbortSignal) {
@@ -80,7 +81,7 @@ export class ScriptedCopies implements Copies {
     this.set(copy, turn.number, files);
     const changed = chat.repositories.filter(({ repositoryId }) => files[repositoryId]?.length);
     const gaps: Finished['repositories'][number]['gaps'] = copy.text.includes('submodule') ? ['submodules'] : [];
-    return Promise.resolve({ repositories: changed.map(({ repositoryId }) => ({ repositoryId, files: files[repositoryId]!, gaps })), isNew });
+    return Promise.resolve({ repositories: changed.map(({ repositoryId }) => ({ repositoryId, files: files[repositoryId]!, gaps, skippedHooks: copy.text.includes('hook') ? ['pre-commit'] : [] })), isNew });
   }
 
   diff(_: Chat, __: ResultItem, ___: string, path: string): Promise<FileDiff> {
@@ -98,7 +99,7 @@ export class ScriptedCopies implements Copies {
     if (isFirst && title.includes('editing')) {
       return Promise.reject(new ProblemError('cannot-accept', 'You are changing src/frost/warning.ts yourself. Nothing was changed.', 'Commit or undo your change in that file, then accept again.'));
     }
-    const accepted: Accepted[] = result.repositories.map(({ repositoryId }) => ({ repositoryId, commit: 'c0ffee1c0ffee1c0ffee1c0ffee1c0ffee1c0ffe', branch: 'main' }));
+    const accepted: Accepted[] = result.repositories.map(({ repositoryId }) => ({ repositoryId, commit: 'c0ffee1c0ffee1c0ffee1c0ffee1c0ffee1c0ffe', branch: 'main', newer: title.includes('newer') ? 3 : 0 }));
     if (isFirst && title.includes('halfway') && accepted.length > 1) {
       return Promise.resolve({ accepted: accepted.slice(0, 1), problem: { code: 'cannot-accept' as const, message: 'Puffin was cut off, and src/zones.ts changed since then. Only the first repository has the work.', fix: 'Commit or undo your change in that file, then accept the rest.' } });
     }

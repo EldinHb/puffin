@@ -33,7 +33,7 @@ export interface Accepted extends NonNullable<ChangedRepository['accepted']> {
 
 export interface Finished {
   /** Only those that differ from the user's. */
-  repositories: Pick<ChangedRepository, 'repositoryId' | 'files' | 'gaps'>[];
+  repositories: Pick<ChangedRepository, 'repositoryId' | 'files' | 'gaps' | 'skippedHooks'>[];
   /** False when nothing changed since the last time. */
   isNew: boolean;
 }

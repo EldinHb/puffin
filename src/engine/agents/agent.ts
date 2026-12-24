@@ -38,6 +38,12 @@ export interface TurnRepository {
   folder: string;
   /** The top of the git repository that the folder is in, or null. */
   repository: string | null;
+  /**
+   * The user's own folder. Another one than `folder` when the agent works in a copy. What the user set
+   * for their folder in the agent's own configuration is found under this name, and so are files that
+   * git leaves out of a copy, such as personal instructions. The agent does not change anything here.
+   */
+  origin: string;
   /** With "read" the agent may change nothing in it. The engine puts back what changed all the same. */
   access: Access;
   /** False when what the agent changes in this turn cannot be got back, so that it has to ask more. */
@@ -57,6 +63,8 @@ export interface TurnInput {
   prompt: string | null;
   /** The agent starts in the first. An agent that pushes several does it in this order. */
   repositories: [TurnRepository, ...TurnRepository[]];
+  /** Where the agent works and what that means, in the engine's words. For the agent's instructions, before `notes`. */
+  about: string | null;
   /** How the repositories fit together, in the user's words. For the agent's instructions. */
   notes: string | null;
   /**
