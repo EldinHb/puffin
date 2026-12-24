@@ -76,13 +76,14 @@ test('drag a tab: a preview shows where it lands, Escape stops, and dividers res
   const work = (await page.locator('#work').boundingBox())!;
   const at = (x: number, y: number) => [work.x + work.width * x, work.y + work.height * y] as const;
   const pick = async (name: string) => {
+    await garden.settled();
     const { x, y } = await center(garden.tab(name));
     await page.mouse.move(x, y);
     await page.mouse.down();
   };
   const zone = page.locator('.zone');
   const settled = async () => {
-    await page.waitForTimeout(450);
+    await garden.settled();
     const { x, y, width, height } = (await zone.boundingBox())!;
     return { x: (x - work.x) / work.width, y: (y - work.y) / work.height, w: width / work.width, h: height / work.height };
   };
@@ -123,6 +124,7 @@ test('drag a tab: a preview shows where it lands, Escape stops, and dividers res
   expect(now.map(({ tabs }) => tabs)).toEqual([['New chat'], ['Appearance', 'Keyboard']]);
 
   const divider = page.getByRole('separator');
+  await garden.settled();
   const { x, y } = await center(divider);
   await page.mouse.move(x, y);
   await page.mouse.down();

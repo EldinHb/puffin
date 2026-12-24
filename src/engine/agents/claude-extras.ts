@@ -37,7 +37,7 @@ export interface Extras {
   remove(): void;
 }
 
-export async function gatherExtras(program: ClaudeProgram, folder: string, projectSettings: string[], servers: Record<string, unknown>): Promise<Extras> {
+export async function gatherExtras(program: ClaudeProgram, folder: string, projectSettings: string[], servers: Record<string, unknown>, workFolder = folder): Promise<Extras> {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), PREFIX)));
   const remove = () => rmSync(root, { recursive: true, force: true, maxRetries: 3 });
   try {
@@ -53,7 +53,7 @@ export async function gatherExtras(program: ClaudeProgram, folder: string, proje
     for (const one of from) copy.texts('agents', join(one, 'agents'), top);
     copy.texts('agents', join(own, 'agents'), null);
 
-    if (Object.keys(servers).length) writeFileSync(join(root, '.mcp.json'), JSON.stringify({ mcpServers: servers }).replaceAll(/\$\{CLAUDE_PROJECT_DIR(:-[^}]*)?\}/g, () => inJson(folder)));
+    if (Object.keys(servers).length) writeFileSync(join(root, '.mcp.json'), JSON.stringify({ mcpServers: servers }).replaceAll(/\$\{CLAUDE_PROJECT_DIR(:-[^}]*)?\}/g, () => inJson(workFolder)));
 
     const plugins: string[] = [];
     const hooks: Extras['hooks'] = {};

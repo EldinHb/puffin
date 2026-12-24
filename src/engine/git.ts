@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { constants, lstatSync } from 'node:fs';
-import { access, appendFile, copyFile, mkdir, mkdtemp, readdir, rm, stat, utimes } from 'node:fs/promises';
+import { access, appendFile, copyFile, mkdir, mkdtemp, readdir, rename, rm, stat, utimes } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -55,7 +55,13 @@ export class GitError extends Error {
   /** Only because a file changed meanwhile, so trying again makes sense. */
   readonly isPassing: boolean;
 
-  constructor(command: string, exitCode: number | null, stderr: string) {
+  constructor(
+    command: string,
+    exitCode: number | null,
+    stderr: string,
+    /** For a command that answers with its exit code too. It can hold names of files. */
+    readonly output = '',
+  ) {
     super(`git ${command} failed`);
     this.name = 'GitError';
     this.exitCode = exitCode;
@@ -64,6 +70,9 @@ export class GitError extends Error {
     this.reason = known?.[1] ?? (this.isPassing ? 'Files kept changing while git read them.' : `“git ${command}” failed.`);
   }
 }
+
+/** Commands that no hook goes with, so that there is nothing to turn off. */
+const RUNS_NO_HOOK = new Set(['rev-parse', 'config', 'init', 'check-ref-format', 'ls-files', 'diff-tree', 'cat-file', 'merge-base', 'rev-list', 'write-tree', 'commit-tree']);
 
 interface GitOptions {
   env?: Record<string, string>;
@@ -74,6 +83,8 @@ interface GitOptions {
   signal?: AbortSignal;
   /** The folder is itself a bare repository, one that Puffin made. */
   isOurs?: boolean;
+  /** Everything it prints, for the content of a file. Otherwise the last line end goes. */
+  isWhole?: boolean;
 }
 
 /**
@@ -82,7 +93,7 @@ interface GitOptions {
  * settings of a repository name. Those commands only go through `withOwnSettings`.
  */
 export async function git(folder: string, args: string[], options: GitOptions = {}): Promise<string> {
-  const reads = ['rev-parse', 'config', 'init', 'check-ref-format'].includes(args[0]!);
+  const reads = RUNS_NO_HOOK.has(args[0]!);
   const settings = [...QUIET, ...(reads ? [] : await hooksInSettings(folder, options)), ...(options.settings ?? [])];
   return run(folder, args, settings, options);
 }
@@ -94,7 +105,7 @@ async function hooksInSettings(folder: string, { env, isOurs, settings = [] }: G
   return [...new Set(hooks)].map((hook) => [`${hook}.enabled`, 'false']);
 }
 
-async function run(folder: string, args: string[], settings: [string, string][], { env, input, timeout, signal, isOurs }: GitOptions): Promise<string> {
+async function run(folder: string, args: string[], settings: [string, string][], { env, input, timeout, signal, isOurs, isWhole }: GitOptions): Promise<string> {
   const shell = await shellEnv();
   const kept = ['HOME', 'USER', 'LOGNAME', 'TMPDIR', 'XDG_CONFIG_HOME'].flatMap((name) => (shell[name] ? [[name, shell[name]]] : []));
   const given = settings.flatMap(([key, value], index) => [[`GIT_CONFIG_KEY_${index}`, key], [`GIT_CONFIG_VALUE_${index}`, value]]);
@@ -126,8 +137,8 @@ async function run(folder: string, args: string[], settings: [string, string][],
       },
       (error, stdout, stderr) => {
         // Only the line end that git adds: a name may itself end in a space or a line end.
-        if (!error) done(stdout.endsWith('\n') ? stdout.slice(0, -1) : stdout);
-        else fail(new GitError(args[0]!, typeof error.code === 'number' ? error.code : null, `${stderr}\n${args[0] === 'push' ? stdout : ''}`));
+        if (!error) done(!isWhole && stdout.endsWith('\n') ? stdout.slice(0, -1) : stdout);
+        else fail(new GitError(args[0]!, typeof error.code === 'number' ? error.code : null, `${stderr}\n${args[0] === 'push' ? stdout : ''}`, stdout));
       },
     );
     child.stdin!.on('error', () => {}); // Git may stop before it read everything; its exit code tells.
@@ -226,7 +237,7 @@ export const hasOwnFilters = (settings: Setting[]) =>
  * a folder of its own with a copy of the index and the few settings above. The user's own settings
  * do count. Without `filters` no filter of the repository runs, not even that of LFS.
  */
-async function withOwnSettings<T>(worktree: string, { filters, isReadOnly = false }: { filters: boolean; isReadOnly?: boolean }, work: (run: InCopy, index: string) => Promise<T>): Promise<T> {
+export async function withOwnSettings<T>(worktree: string, { filters, isReadOnly = false }: { filters: boolean; isReadOnly?: boolean }, work: (run: InCopy, index: string) => Promise<T>): Promise<T> {
   const [own, common, format, settings] = await Promise.all([
     git(worktree, ['rev-parse', '--absolute-git-dir']),
     git(worktree, ['rev-parse', '--git-common-dir']).then((path) => resolve(worktree, path)),
@@ -255,7 +266,7 @@ async function withOwnSettings<T>(worktree: string, { filters, isReadOnly = fals
       GIT_INDEX_FILE: index,
       ...(isReadOnly ? { GIT_ALTERNATE_OBJECT_DIRECTORIES: JSON.stringify(objects) } : { GIT_OBJECT_DIRECTORY: objects }),
     };
-    return await work((args, input) => git(worktree, args, { env, input }), index);
+    return await work((args, input, more) => git(worktree, args, { ...more, env: { ...env, ...more?.env }, input }), index);
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
@@ -297,6 +308,47 @@ export async function uncommittedIn(worktree: string): Promise<Uncommitted | nul
   }
 }
 
+/** A tree without what changed in submodules since `base`: Accept cannot bring that along. */
+export async function withoutSubmodules(repository: string, tree: string, base: string): Promise<{ tree: string; hadSome: boolean }> {
+  const parts = (await git(repository, ['diff-tree', '-r', '-z', '--raw', '--no-abbrev', '--no-renames', '--no-ext-diff', base, tree])).split('\0').filter(Boolean);
+  const lines = parts.flatMap((about, index) => {
+    const [oldMode, mode, oldOid] = about.slice(1).split(' ');
+    if (index % 2 || (oldMode !== '160000' && mode !== '160000')) return [];
+    return [`${/^0+$/.test(oldMode!) ? '0' : oldMode} ${oldOid}\t${parts[index + 1]}\0`];
+  });
+  if (!lines.length) return { tree, hadSome: false };
+  return withOwnSettings(repository, { filters: false }, async (run) => {
+    await run(['read-tree', '--reset', tree]);
+    await run(['update-index', '-z', '--index-info'], lines.join(''));
+    return { tree: await run(['write-tree', '--missing-ok']), hadSome: true };
+  });
+}
+
+/**
+ * Gives a copy the files of `tree`, whatever is in it now, and puts its own branch at `head`. Files
+ * that git ignores stay, unless the tree has one in that place. Only for a copy that Puffin made.
+ */
+export async function putWorktree(top: string, { branch, head, tree }: { branch: string; head: string; tree: string }) {
+  const own = await git(top, ['rev-parse', '--absolute-git-dir']);
+  const made = join(own, 'puffin-index');
+  await withOwnSettings(top, { filters: true }, async (run, index) => {
+    if (await run(['ls-files', '--unmerged', '-z'])) await run(['read-tree', '--reset', head]);
+    await seeAllFiles(top, run);
+    await readFiles(top, run); // Now git knows every file that is there, and removes what the tree does not have.
+    await run(['read-tree', '--reset', '-u', tree]);
+    await run(['read-tree', '--reset', head]);
+    await run(['update-index', '-q', '--refresh']).catch(() => {}); // It fails when the tree differs from the commit.
+    await copyFile(index, made);
+  });
+  // What the agent was in the middle of, such as a merge, is over.
+  for (const name of ['MERGE_HEAD', 'MERGE_MSG', 'MERGE_MODE', 'AUTO_MERGE', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'REBASE_HEAD', 'SQUASH_MSG', 'BISECT_START', 'rebase-merge', 'rebase-apply', 'sequencer', 'index.lock']) {
+    await rm(join(own, name), { recursive: true, force: true });
+  }
+  await git(top, ['update-ref', '-m', 'puffin', `refs/heads/${branch}`, head]);
+  await git(top, ['symbolic-ref', 'HEAD', `refs/heads/${branch}`]);
+  await rename(made, join(own, 'index'));
+}
+
 /** Writes the files of a new worktree, which has none yet. */
 export async function fillWorktree(worktree: string) {
   const commit = await git(worktree, ['rev-parse', '--verify', 'HEAD^{commit}']);
@@ -307,13 +359,14 @@ export async function fillWorktree(worktree: string) {
   });
 }
 
-type InCopy = (args: string[], input?: string) => Promise<string>;
+/** Git in a repository, with settings that Puffin wrote and a copy of the index. */
+export type InCopy = (args: string[], input?: string, more?: Pick<GitOptions, 'env' | 'settings' | 'timeout'>) => Promise<string>;
 
 /**
  * Git looks again at a file that is as new as the index, because it may have changed just after it was
  * added. A copy is newer, so it gets the time of the original; otherwise git would miss that change.
  */
-async function copyIndex(from: string, to: string) {
+export async function copyIndex(from: string, to: string) {
   try {
     const { mtimeMs } = await stat(from);
     await copyFile(from, to);
@@ -333,7 +386,7 @@ const quoted = (value: string) => `"${value.replace(/[\\"]/g, '\\$&').replace(/\
  * Files can change while they are read. Two times the same means that this is one moment. When they
  * never stop changing, the tree has each file as it was at some moment, without those git could not read.
  */
-async function readFiles(repository: string, inCopy: InCopy): Promise<{ tree: string; isOneMoment: boolean; hasEmptyRepository: boolean }> {
+export async function readFiles(repository: string, inCopy: InCopy): Promise<{ tree: string; isOneMoment: boolean; hasEmptyRepository: boolean }> {
   let last = '';
   let hasEmptyRepository = false;
   // Not with `git add`: that looks inside nested repositories, with their settings.
@@ -387,7 +440,7 @@ async function addPaths(inCopy: InCopy, paths: string[], canSkip: boolean) {
   }
 }
 
-const asInput = (paths: string[]) => paths.map((path) => `${path}\0`).join('');
+export const asInput = (paths: string[]) => paths.map((path) => `${path}\0`).join('');
 
 /** Tells whether a file is behind a link to a folder. Then git does not have that file any more. */
 function linksIn(repository: string) {
@@ -408,7 +461,7 @@ const hasCommit = (folder: string) =>
   git(folder, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']).then(() => true, () => false);
 
 /** Git can be told to act as if a file did not change. For a checkpoint it has to look. */
-async function seeAllFiles(repository: string, inCopy: InCopy) {
+export async function seeAllFiles(repository: string, inCopy: InCopy) {
   const entries = (await inCopy(['ls-files', '-v', '-z'])).split('\0').filter(Boolean).map((line) => ({ mark: line[0]!, path: line.slice(2) }));
   const assumed = entries.filter(({ mark }) => mark !== mark.toUpperCase());
   if (assumed.length) await inCopy(['update-index', '--no-assume-unchanged', '-z', '--stdin'], asInput(assumed.map(({ path }) => path)));
@@ -444,9 +497,14 @@ export async function saveCheckpoint(repository: string, id: string, { tree, sta
     parents.push('-p', await git(repository, ['commit-tree', staged, ...parents, '-m', 'Puffin checkpoint: what was staged']));
   }
   const commit = await git(repository, ['commit-tree', tree, ...parents, '-m', 'Puffin checkpoint']);
+  await keepCommit(repository, id, commit);
+  return commit;
+}
+
+/** Keeps a commit under a name that no branch or tag shows. */
+export async function keepCommit(repository: string, id: string, commit: string) {
   // The empty last word means: only when there is no such ref yet.
   await git(repository, ['update-ref', '--no-deref', `${REFS}/${id}`, commit, '']);
-  return commit;
 }
 
 /** Only when it still is the commit that we saved. A ref that points to a branch does not touch that branch. */

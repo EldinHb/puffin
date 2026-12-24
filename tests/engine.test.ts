@@ -1,10 +1,10 @@
 import { mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { connect } from 'node:net';
 import { join } from 'node:path';
-import { expect, test, vi } from 'vitest';
+import { expect, test } from 'vitest';
 import { LONG_REPLY } from '../src/engine/agents/fake.ts';
 import { needsYou, type Method } from '../src/protocol/index.ts';
-import { folder, naming, online, openTrusted, start, startChat, stop, TestClient, until } from './engine-client.ts';
+import { eventually, folder, naming, online, openTrusted, start, startChat, stop, TestClient, until } from './engine-client.ts';
 
 test('a message gets a streamed reply with steps and a result', async () => {
   const client = await online();
@@ -24,13 +24,13 @@ test('a client that followed, one that reconnected and a new one all have the sa
   const follower = await online();
   const leaver = await online();
   const chatId = await startChat(follower, 'Give me a long reply');
-  await vi.waitFor(() => expect(leaver.texts(chatId)[1]?.length).toBeGreaterThan(100));
+  await eventually(() => expect(leaver.texts(chatId)[1]?.length).toBeGreaterThan(100));
   leaver.close();
   const missed = leaver.texts(chatId)[1]!.length;
   await until(follower, chatId, 'Done');
 
   const returned = await online(new TestClient({}, leaver));
-  await vi.waitFor(() => expect(returned.seq).toBe(follower.seq));
+  await eventually(() => expect(returned.seq).toBe(follower.seq));
   expect(returned.messages[0]).toMatchObject({ type: 'welcome', snapshot: null });
   const fresh = await online();
   expect(fresh.chat(chatId).loaded).toBe(false);

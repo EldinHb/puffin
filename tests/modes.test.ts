@@ -1,7 +1,7 @@
-import { expect, test, vi } from 'vitest';
+import { expect, test } from 'vitest';
 import { ProblemError, type PlanItem } from '../src/protocol/index.ts';
 import { Store } from '../src/engine/store.ts';
-import { agentThat, firstOf, folder, naming, online, openTrusted, start, startChat, stop, until, type TestClient } from './engine-client.ts';
+import { agentThat, eventually, firstOf, folder, naming, online, openTrusted, start, startChat, stop, until, type TestClient } from './engine-client.ts';
 
 const modeOf = (client: TestClient, chatId: string) => client.chat(chatId).chat.modeId;
 const last = (client: TestClient, chatId: string) => client.chat(chatId).items.at(-1)!;
@@ -21,7 +21,7 @@ test('a chat starts in “Accept edits”, or in the mode that the user chose fo
   stop();
   await start();
   client = await online();
-  await vi.waitFor(() => expect(client.state.agents).toHaveLength(3));
+  await eventually(() => expect(client.state.agents).toHaveLength(3));
   expect(modeOf(client, await chat(client, 'Hello'))).toBe('auto');
   expect(modeOf(client, await chat(client, 'Hello', 'ask'))).toBe('ask');
   // This model has no Auto. It then starts in the most careful one.
@@ -64,7 +64,7 @@ test('when the agent refuses a mode, the chat keeps the one it has; what the age
   }));
   const client = await online();
   const chatId = await startChat(client, 'Hello');
-  await vi.waitFor(() => expect(modeOf(client, chatId)).toBe('plan'));
+  await eventually(() => expect(modeOf(client, chatId)).toBe('plan'));
   expect(await client.request('updateChat', { chatId, modeId: 'full' })).toMatchObject({ ok: false, problem: { message: 'Not now.' } });
   expect(modeOf(client, chatId)).toBe('plan');
   finish();
@@ -78,7 +78,7 @@ test('a plan can be changed, and is carried out in the mode that the user choose
   const chatId = await chat(client, 'Hello', 'plan');
   const plan = async (count: number) => {
     const plans = () => client.chat(chatId).items.filter((item): item is PlanItem => item.kind === 'plan');
-    await vi.waitFor(() => expect(plans()).toHaveLength(count));
+    await eventually(() => expect(plans()).toHaveLength(count));
     expect(client.status(chatId)).toBe('Has a plan');
     return naming(plans().at(-1)!);
   };
@@ -110,7 +110,7 @@ test('the sandbox is off until the user turns it on, and the agent hears of it i
   await client.ask('updateRepository', { repositoryId: firstOf(client).id, sandbox: true });
   expect(firstOf(client).sandbox).toBe(true);
   await client.ask('sendMessage', { chatId, text: 'Again' });
-  await vi.waitFor(() => expect(seen).toEqual([{ sandbox: false, modeId: 'edits' }, { sandbox: true, modeId: 'edits' }]));
+  await eventually(() => expect(seen).toEqual([{ sandbox: false, modeId: 'edits' }, { sandbox: true, modeId: 'edits' }]));
 });
 
 test('chats and repositories of before this version keep loading, with “Accept edits” and without the sandbox', async () => {
@@ -147,7 +147,7 @@ test('“always” is kept for the project, also after a restart, and can be tak
   stop();
   await start();
   client = await online();
-  await vi.waitFor(() => expect(client.state.agents).toHaveLength(3));
+  await eventually(() => expect(client.state.agents).toHaveLength(3));
   await client.ask('loadChat', { chatId });
   await client.ask('sendMessage', { chatId, text: 'approval' });
   await until(client, chatId, 'Done');

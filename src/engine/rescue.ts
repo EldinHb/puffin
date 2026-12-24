@@ -2,6 +2,7 @@ import { copyFileSync, existsSync, mkdtempSync, renameSync, rmSync } from 'node:
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { Chat, Checkpoint, Item, Project, Repository, Turn, type FreshStart } from '../protocol/index.ts';
+import type { Job } from './jobs.ts';
 import { DATABASE, RESCUED, Store } from './store.ts';
 import { repositoryIn, upgradeChat, upgradeItem, upgradeProject, upgradeTurn } from './upgrade.ts';
 
@@ -92,7 +93,11 @@ function save(from: string, folder: string) {
       keep(chats, (chat) => projects.has(chat.projectId) && areThere(chat.repositories), (chat) => store.putChat(chat));
       keep(turns, (turn) => chats.has(turn.chatId), (turn) => store.putTurn(turn));
       keep(items, (item) => turns.has(item.turnId), (item) => store.putItem(item));
-      for (const row of rows.session) if (chats.has(String(row.chatId))) store.setSession(String(row.chatId), String(row.id));
+      for (const row of rows.session) if (chats.has(String(row.chatId))) store.setSession(String(row.chatId), String(row.id), row.isEarlier === 1);
+      for (const row of rows.sessionBefore) if (chats.has(String(row.chatId))) store.putKeptSession(String(row.id), String(row.chatId), typeof row.session === 'string' ? row.session : null);
+      for (const { name, value } of rows.setting) store.setSetting(String(name), String(value));
+      // An Accept that broke off holds git's lock, and only this knows how to finish it.
+      for (const row of rows.job) if (json(row.body)) store.putJob(json(row.body) as Job);
       for (const row of rows.prompt) if (chats.has(String(row.chatId))) store.setPrompt(String(row.chatId), String(row.text));
       for (const row of rows.received) if (chats.has(String(row.chatId))) store.setReceived(String(row.id), String(row.chatId));
       for (const row of rows.checkpoint) {
@@ -116,7 +121,7 @@ interface Parser<T> {
   safeParse(value: unknown): { data?: T };
 }
 
-const TABLES = ['project', 'repository', 'chat', 'turn', 'item', 'change', 'trust', 'session', 'prompt', 'received', 'checkpoint', 'process'] as const;
+const TABLES = ['project', 'repository', 'chat', 'turn', 'item', 'change', 'trust', 'session', 'prompt', 'received', 'checkpoint', 'process', 'setting', 'job', 'sessionBefore'] as const;
 
 function readAll(path: string, onLoss: () => void): Record<(typeof TABLES)[number], Row[]> {
   const rows = Object.fromEntries(TABLES.map((table) => [table, [] as Row[]])) as Record<(typeof TABLES)[number], Row[]>;

@@ -4,14 +4,14 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, r
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { afterEach, expect, test, vi } from 'vitest';
+import { afterEach, expect, test } from 'vitest';
 import { endEngine, watch } from '../src/app/engine-process.ts';
 import { rescue } from '../src/engine/rescue.ts';
 import { Store } from '../src/engine/store.ts';
 import { openDataFolder } from '../src/system/data-folder.ts';
 import { exitCodeFor, explained, startProblem } from '../src/system/problems.ts';
 import { aChat, aProject, aRepository, aTurn } from './records.ts';
-import { agentThat, folder, online, openTrusted, start, startChat, stop, TestClient, until } from './engine-client.ts';
+import { agentThat, eventually, folder, online, openTrusted, start, startChat, stop, TestClient, until } from './engine-client.ts';
 
 // What the user hears when something outside Puffin is wrong: files, the disk, the database, the connection.
 
@@ -53,7 +53,7 @@ test('a project that cannot be read any more fails with the reason, and does not
   chmodSync(untrusted, 0o000);
   try {
     await client.ask('sendMessage', { chatId, text: 'Again' });
-    await vi.waitFor(() => expect(client.chat(chatId).turns.at(-1)).toMatchObject({ state: 'failed', problem: { code: 'no-access', message: expect.stringContaining(project) as string } }));
+    await eventually(() => expect(client.chat(chatId).turns.at(-1)).toMatchObject({ state: 'failed', problem: { code: 'no-access', message: expect.stringContaining(project) as string } }));
     client.close();
     stop();
     await start();
@@ -110,7 +110,7 @@ test('when nothing can be stored for a while, the engine lives on and the turn e
   }));
   const client = await online();
   const chatId = await startChat(client, 'Hi');
-  await vi.waitFor(() => expect(client.texts(chatId)).toContain('first'));
+  await eventually(() => expect(client.texts(chatId)).toContain('first'));
   const other = new DatabaseSync(join(folder, 'puffin.db'));
   other.exec('begin immediate');
   go();
@@ -118,7 +118,7 @@ test('when nothing can be stored for a while, the engine lives on and the turn e
   expect(client.chat(chatId).turns.at(-1)!.state).toBe('working');
   other.exec('rollback');
   other.close();
-  await vi.waitFor(() => expect(client.chat(chatId).turns.at(-1)).toMatchObject({ state: 'failed', problem: { code: 'internal' } }), 4000);
+  await eventually(() => expect(client.chat(chatId).turns.at(-1)).toMatchObject({ state: 'failed', problem: { code: 'internal' } }));
   expect(client.texts(chatId)).toContain('first second');
 });
 
@@ -152,14 +152,14 @@ test('a refused message is not remembered as sent', async () => {
   expect((await client.request('sendMessage', { chatId, text: 'Later', messageId: 'm' })).ok).toBe(false);
   await client.ask('restoreChat', { chatId });
   await client.ask('sendMessage', { chatId, text: 'Later', messageId: 'm' });
-  await vi.waitFor(() => expect(client.texts(chatId)).toContain('Later'));
+  await eventually(() => expect(client.texts(chatId)).toContain('Later'));
 });
 
 test('the engine gives a sign of life while an agent works', async () => {
   const client = await online();
   await startChat(client, 'long');
   client.write({ type: 'ping' });
-  await vi.waitFor(() => expect(client.messages).toContainEqual({ type: 'pong' }));
+  await eventually(() => expect(client.messages).toContainEqual({ type: 'pong' }));
   expect(client.isClosed).toBe(false);
   expect(new TestClient().isClosed).toBe(false);
 });
@@ -180,14 +180,14 @@ test('an engine that stands still is noticed within seconds, and one that is bus
   const still = program('setInterval(() => {}, 1e6)');
   const busy = program('for (;;);');
   try {
-    await vi.waitFor(() => expect(still.heard).toEqual([true]), { timeout: 20_000 });
+    await eventually(() => expect(still.heard).toEqual([true]));
     expect(still.asked()).toBe(1);
     still.life.sign();
     expect(still.heard).toEqual([true, false]);
     await new Promise((resolve) => setTimeout(resolve, 2000));
     expect(busy.heard).toEqual([]);
     await endEngine(still.home);
-    await vi.waitFor(() => expect(still.engine.signalCode).toBe('SIGKILL'));
+    await eventually(() => expect(still.engine.signalCode).toBe('SIGKILL'));
     // The number of a process that is not our engine is left alone.
     await endEngine({ ...busy.home, socketPath: '/another/engine.sock' });
     expect(busy.engine.signalCode).toBeNull();

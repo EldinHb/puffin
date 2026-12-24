@@ -78,6 +78,11 @@ export interface TurnInput {
   modeId: string | null;
   /** What `session` was last told in this chat, so that the agent remembers what was said. */
   session: string | null;
+  /**
+   * True after a rewind: the conversation went on after this point, and that has to be forgotten. Go
+   * on in a fork, and tell its name with `session`. The old one has to stay as it is.
+   */
+  isRewound: boolean;
   signal: AbortSignal;
 }
 
@@ -124,7 +129,11 @@ export interface TurnEvents {
    * throws a ProblemError when the agent refuses. Without this, a change counts from the next turn on.
    */
   onMode(change: (modeId: string) => Promise<void>): void;
-  /** The agent's name for this conversation. Null when its memory of it is gone. */
+  /**
+   * The agent's name for this conversation, with what is needed to come back to exactly this point
+   * after a rewind. Tell it again whenever that changes, so also at the end of a turn. The engine
+   * only keeps it and gives it back. Null when its memory of it is gone.
+   */
   session(id: string | null): void;
   /**
    * Asks the engine to push, which asks the user. Resolves to what the agent should know about it.

@@ -1,8 +1,8 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test, vi } from 'vitest';
+import { expect, test } from 'vitest';
 import { needsYou, testsOf, type LimitItem, type Params, type ResultItem } from '../src/protocol/index.ts';
-import { firstOf, folder, naming, online, openTrusted, start, stop, TestClient, until } from './engine-client.ts';
+import { eventually, firstOf, folder, naming, online, openTrusted, start, stop, TestClient, until } from './engine-client.ts';
 
 // A job from the first message to Accept: the records and what a window sees. The copies are scripted.
 
@@ -13,7 +13,7 @@ const need = (client: TestClient) => needsYou(client.state).map(({ item }) => it
 
 async function begin(text: string, { commands = {}, ...chat }: { commands?: Partial<Params<'updateRepository'>> } & Partial<Params<'startChat'>> = {}) {
   const client = await online();
-  await vi.waitFor(() => expect(client.state.agents).toHaveLength(3));
+  await eventually(() => expect(client.state.agents).toHaveLength(3));
   const projectId = await openTrusted(client, folder);
   const repositoryId = firstOf(client, projectId).id;
   await client.ask('updateRepository', { repositoryId, ...commands });
@@ -28,7 +28,10 @@ test('a job is set up in its own copy, tested, shown and accepted', async () => 
   await until(client, chatId, 'Running the tests');
   expect(need(client)).toEqual([]);
   expect(client.chat(chatId).chat.repositories[0]!.worktree).toMatchObject({ target: 'main', uncommitted: 2, isReady: true });
-  expect(client.chat(chatId).items.find((item) => item.kind === 'step')).toMatchObject({ title: 'Set up the copy', detail: 'npm ci', state: 'done' });
+  expect(client.chat(chatId).items.filter((item) => item.kind === 'step').slice(0, 2)).toMatchObject([
+    { title: 'Make a copy to work in', state: 'done' },
+    { title: 'Set up the copy', detail: 'npm ci', state: 'done' },
+  ]);
   await until(client, chatId, 'Ready to accept');
   expect(need(client)).toEqual(['result']);
   const result = last(client, chatId);
@@ -57,7 +60,7 @@ test('a later result holds everything, and a turn that changes nothing leaves th
   await until(client, chatId, 'Ready to accept');
   expect(last(client, chatId)).toBe(first);
   await say('More');
-  await vi.waitFor(() => expect(states(client, chatId)).toEqual(['replaced', 'open']));
+  await eventually(() => expect(states(client, chatId)).toEqual(['replaced', 'open']));
   expect(last(client, chatId).repositories[0]!.files).toHaveLength(2);
   expect(await client.request('acceptResult', naming(first))).toMatchObject({ problem: { code: 'already-answered' } });
 });
@@ -72,7 +75,7 @@ test('failed tests are said, and tests that a message cuts short run again later
   const again = await online();
   await again.ask('updateRepository', { repositoryId, test: 'npm test' });
   await again.ask('loadChat', { chatId });
-  await vi.waitFor(() => expect(again.state.agents).toHaveLength(3));
+  await eventually(() => expect(again.state.agents).toHaveLength(3));
   await again.ask('sendMessage', { chatId, text: 'More' });
   await until(again, chatId, 'Running the tests');
   await again.ask('sendMessage', { chatId, text: 'Tell me why' });
@@ -95,7 +98,7 @@ test('Accept that is not possible changes nothing, and the agent can solve what 
   expect(await client.request('acceptResult', naming(last(client, chatId)))).toMatchObject({ problem: { code: 'conflict' } });
   await client.ask('solveConflict', naming(last(client, chatId)));
   expect(client.status(chatId)).toBe('Working');
-  await vi.waitFor(() => expect(states(client, chatId)).toEqual(['replaced', 'open']));
+  await eventually(() => expect(states(client, chatId)).toEqual(['replaced', 'open']));
   await until(client, chatId, 'Ready to accept');
   await client.ask('acceptResult', naming(last(client, chatId)));
 });
@@ -119,7 +122,7 @@ test('rewind takes turns and their work away, and undo brings them back until th
   const { client, chatId, say } = await begin('A job');
   await until(client, chatId, 'Ready to accept');
   await say('More');
-  await vi.waitFor(() => expect(states(client, chatId)).toEqual(['replaced', 'open']));
+  await eventually(() => expect(states(client, chatId)).toEqual(['replaced', 'open']));
   await until(client, chatId, 'Ready to accept');
   const before = client.chat(chatId);
   const second = before.turns[1]!;
@@ -164,7 +167,7 @@ test('at the limit the work stops, and goes on when the user allows more', async
   stop();
   await start();
   const again = await online();
-  await vi.waitFor(() => expect(again.state.agents).toHaveLength(3));
+  await eventually(() => expect(again.state.agents).toHaveLength(3));
   expect(again.chat(chatId).chat.waiting).toMatchObject([{ text: 'Go on' }]);
   const second = needsYou(again.state)[0]!.item;
   await again.ask('answerLimit', { ...naming(second), limit: 10 });
@@ -209,7 +212,7 @@ test('agents differ: one takes no messages while it works, and one has no known 
   const agent = client.state.agents.find(({ id }) => id === 'antigravity')!;
   expect(agent).toMatchObject({ takesMessages: false, warnings: [expect.any(String), expect.any(String)] as unknown[] });
   await say('Tell me why');
-  await vi.waitFor(() => expect(client.chat(chatId).turns).toHaveLength(2), { timeout: 4000 });
+  await eventually(() => expect(client.chat(chatId).turns).toHaveLength(2));
   expect(client.texts(chatId).join('\n')).not.toContain('You also wrote');
 
   const codex = await begin('An expensive job', { agentId: 'codex', modelId: 'fake-codex', limit: 1 });

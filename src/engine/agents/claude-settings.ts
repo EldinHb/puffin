@@ -1,7 +1,9 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { ProblemError } from '../../protocol/index.ts';
+import { settingsFolders } from '../folder.ts';
+import { isInside } from '../paths.ts';
 
 // `claude` does not read settings files itself. It gets a copy, so that Puffin's mode for the chat
 // counts, hooks run in the project, and a project cannot do more than what is listed here. From the
@@ -55,6 +57,27 @@ export function checkedSettings(env: Record<string, string>, projectSettings: st
 
 /** The user's own instructions. `claude` only reads those itself together with the settings beside them. */
 export const ownInstructions = (env: Record<string, string>): string => readOwn(env, 'CLAUDE.md');
+
+/**
+ * Instructions that `claude` would read in the user's folder and cannot find from a copy of it: files
+ * that git ignores, such as CLAUDE.local.md, and those in the folders above the repository.
+ */
+export function leftOutInstructions(origin: string, folder: string): string[] {
+  if (origin === folder) return [];
+  const found: string[] = [];
+  const top = settingsFolders(origin)[0]!;
+  for (let from = origin; ; from = dirname(from)) {
+    const inCopy = isInside(top, from) ? resolve(folder, relative(origin, from)) : null;
+    // A folder above both is read all the same.
+    if (inCopy !== null || !isInside(from, folder)) {
+      for (const name of ['CLAUDE.local.md', '.claude/CLAUDE.md', 'CLAUDE.md']) {
+        const text = inCopy !== null && existsSync(join(inCopy, name)) ? '' : readFile(join(from, name));
+        if (text) found.unshift(`From ${join(from, name)}:\n\n${text}`);
+      }
+    }
+    if (dirname(from) === from) return found;
+  }
+}
 
 export function check(own: string, projectSettings: string[]): CheckedSettings {
   const user = parse(own, 'your Claude settings');

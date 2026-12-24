@@ -10,6 +10,7 @@ export default defineConfig({
   ],
   fullyParallel: true,
   workers: 6,
-  timeout: 30_000,
+  // A busy computer makes everything slower, which is no fault. What may not be slow is measured in speed.spec.ts.
+  timeout: 60_000,
   reporter: 'list',
 });

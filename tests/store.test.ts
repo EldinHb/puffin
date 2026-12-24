@@ -134,6 +134,7 @@ test('settings that an earlier version stored in an approval are removed', () =>
   // Back to the version before.
   const db = new DatabaseSync(join(folder, 'puffin.db'));
   db.exec(`drop table trust; drop table prompt; drop table received; drop table setting; drop table repository; drop index if exists resultOfChat; drop index if exists removedTurn; drop table checkpoint;
+    drop table job; drop table sessionBefore; alter table session drop column isEarlier;
     create table checkpoint (id text primary key, chatId text not null, repository text not null, body text not null) strict; pragma user_version = 2`);
   db.close();
   store = new Store(folder);

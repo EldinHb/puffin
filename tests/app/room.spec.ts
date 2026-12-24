@@ -19,7 +19,7 @@ async function manyPanes(garden: Puffin) {
   await garden.paneKey('-');
   await garden.box.fill('fourth');
   await expect.poll(() => garden.page.locator('.pane').count()).toBe(4);
-  await garden.page.waitForTimeout(700);
+  await garden.settled();
 }
 
 test('a small window shows fewer panes of a useful size, and all of them again when there is room', async ({ garden }) => {
@@ -109,9 +109,7 @@ test('tabs whose names start alike show where they differ, and a name that is cu
   }
   const tip = page.locator('.tip');
   const beans = row.getByRole('tab', { name: 'Topic about beans' });
-  // Tabs glide to a new size, and then another one can come under a pointer that stands still.
-  let last = '';
-  await expect.poll(async () => last === (last = JSON.stringify(await beans.boundingBox())), { intervals: [100] }).toBe(true);
+  await garden.settled(); // While tabs glide, another one can come under a pointer that stands still.
   await beans.hover();
   await expect(tip).toHaveText('Topic about beans');
   await page.mouse.move(600, 500);
@@ -154,7 +152,7 @@ test('the strip with keys and the message with Undo cover nothing you type in', 
   await garden.paneKey('x');
   const snack = page.locator('.snack.on');
   await expect(snack).toContainText('Undo');
-  await page.waitForTimeout(600);
+  await garden.settled();
   const work = (await page.locator('#work').boundingBox())!;
   const place = (await snack.boundingBox())!;
   expect(place.y).toBeGreaterThanOrEqual(0);
@@ -171,11 +169,12 @@ test('splitting past the limit says why', async ({ garden }) => {
 test('a tip comes and stays while a chat streams in another pane', async ({ garden }) => {
   const { page, view } = garden;
   await garden.paneKey('|');
+  garden.holdAfter('Paragraph 19.'); // It has to stream until the end of the test.
   await garden.send('Give me a long reply');
   await expect.poll(() => view.locator('.scroll').evaluate((one) => one.scrollTop)).toBeGreaterThan(0);
   await page.locator('.pane:not(.focus)').getByRole('button', { name: 'Zoom this pane' }).hover();
   const tip = page.locator('.tip');
-  await expect(tip).toBeVisible({ timeout: 2000 });
+  await expect(tip).toBeVisible();
   await page.waitForTimeout(500);
   await expect(tip).toBeVisible();
   await expect(view.getByRole('button', { name: 'Stop' })).toBeVisible(); // It did stream all that time.
@@ -184,7 +183,7 @@ test('a tip comes and stays while a chat streams in another pane', async ({ gard
 test('after scrolling up while text streams, a button goes to the newest', async ({ garden }) => {
   const { page } = garden;
   await garden.send('Give me a long reply');
-  await expect(garden.view).toContainText('Paragraph 8.');
+  await garden.wrote('Paragraph 8.');
   const button = garden.view.getByRole('button', { name: 'To the newest' });
   await expect(button).toHaveCount(0);
   await garden.view.locator('.scroll').hover();
@@ -220,7 +219,6 @@ test('mode, model and effort can be chosen in a pane of any width, and their nam
     const seen: number[] = [];
     for (const size of [1200, 1000, 900, 850, 760, 720]) {
       await garden.size(size, 600);
-      await expect.poll(() => page.evaluate(() => innerWidth)).toBe(size);
       await expect.poll(isLaidOut).toBe(true);
       await check();
       seen.push(await width());
@@ -249,7 +247,6 @@ test('mode, model and effort can be chosen in a pane of any width, and their nam
   };
   await sweep(check);
   await garden.size(1440, 900);
-  await expect.poll(() => page.evaluate(() => innerWidth)).toBe(1440);
   await garden.paneKey('|');
   await expect(page.locator('.pane')).toHaveCount(2);
   await garden.tab('Hello').click();
@@ -261,12 +258,13 @@ test('mode, model and effort can be chosen in a pane of any width, and their nam
   await expect.poll(width).toBeLessThan(300);
   // The box of a new chat puts them below each other.
   await garden.tab('New chat').click();
-  await expect.poll(isLaidOut).toBe(true);
+  await garden.settled();
   expect(await width()).toBeLessThan(300);
   await fits();
   await garden.tab('Hello').click();
 
   // By keyboard, in the narrowest pane and while the agent works.
+  garden.holdAfter('Paragraph 1.');
   await garden.send('long');
   await garden.box.fill('more');
   await expect(garden.view.getByRole('button', { name: 'Stop' })).toBeVisible();

@@ -29,7 +29,7 @@ import { ADDRESS_REASON, MODES, SENDS_REASON, type AgentAdapter, type TurnEvents
 import { gatherExtras, removeOldExtras, type Extras } from './claude-extras.ts';
 import { checkVersion, findClaude, isSignedIn, notSignedIn, withoutPushKeys, type ClaudeProgram } from './claude-program.ts';
 import { hookScripts, hooksIn } from './claude-hooks.ts';
-import { checkedSettings, modesTurnedOff, ownInstructions, ownServers, serversIn, settingsFolder } from './claude-settings.ts';
+import { checkedSettings, modesTurnedOff, leftOutInstructions, ownInstructions, ownServers, serversIn, settingsFolder } from './claude-settings.ts';
 import {
   approvalDetail, changedFile, describeTool, GIT_TOOL, helperName, hostOf, leavesFolder, outputOf, PUSH_TOOL, ruleInWords, ruleText, reaches, readsKeys, type ToolInput,
 } from './claude-tools.ts';
@@ -100,8 +100,8 @@ export class ClaudeAgent implements AgentAdapter {
   }
 
   async run(turn: TurnInput, events: TurnEvents) {
-    const [{ folder, repository, hasCheckpoint, sandbox, settings, servers, allowRules }] = turn.repositories; // The engine gives it one.
-    const input: Work = { ...turn, folder, repository, hasCheckpoint, sandbox, projectSettings: settings, projectServers: servers, allowRules };
+    const [{ folder, origin, repository, hasCheckpoint, sandbox, settings, servers, allowRules }] = turn.repositories; // The engine gives it one.
+    const input: Work = { ...turn, folder, origin, repository, hasCheckpoint, sandbox, projectSettings: settings, projectServers: servers, allowRules };
     const { signal } = input;
     const mode = new Mode(input.modeId ?? 'edits');
     events.onMode((id) => mode.change(id));
@@ -109,7 +109,7 @@ export class ClaudeAgent implements AgentAdapter {
     const program = input.sandbox ? { ...found, env: withoutPushKeys(found.env) } : found;
     signal.throwIfAborted();
 
-    const extras = await gatherExtras(program, input.folder, input.projectSettings, serversIn(input.projectServers));
+    const extras = await gatherExtras(program, input.origin, input.projectSettings, serversIn(input.projectServers), input.folder);
     try {
       signal.throwIfAborted();
       const places = await placesFor(program.env, input, extras);
@@ -140,6 +140,13 @@ export class ClaudeAgent implements AgentAdapter {
       const { permissions } = options.settings as { permissions: object };
       await turn.applyFlagSettings({ permissions: { ...permissions, additionalDirectories: places.worktrees } });
     };
+    // The session, and the last message in it that still counts.
+    const [session, lastMessage] = input.session?.split('@') ?? [];
+    let reader: TurnReader | undefined;
+    const lookAtUse: HookCallback = () => {
+      void turn.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }).then(({ session: now }) => reader?.live(now.model_usage, now.total_cost_usd)).catch(() => {}); // Then the price comes at the end.
+      return Promise.resolve({});
+    };
     const turn = query({
       prompt: messages.stream(),
       options: {
@@ -147,10 +154,11 @@ export class ClaudeAgent implements AgentAdapter {
         cwd: input.folder,
         model: input.modelId,
         effort: (input.effortId as Options['effort']) ?? undefined,
-        resume: input.session ?? undefined,
+        resume: session,
+        ...(input.isRewound && session && { forkSession: true, resumeSessionAt: lastMessage }),
         includePartialMessages: true,
         mcpServers: {
-          ...withoutNames(ownServers(program.env, input.folder), Object.keys(serversIn(input.projectServers))),
+          ...withoutNames(ownServers(program.env, input.origin), Object.keys(serversIn(input.projectServers))),
           // Without the sandbox commands can do all this by themselves.
           ...(input.sandbox && { puffin: puffinServer(events, addWorktree) }),
         },
@@ -159,7 +167,7 @@ export class ClaudeAgent implements AgentAdapter {
           PreToolUse: [{ hooks: [guard.beforeTool], onFailure: 'block' }],
           PreSkillShellCommand: [{ hooks: [guard.beforeSkillCommand], onFailure: 'block' }],
           // Between two steps is the moment that `claude` can take a message.
-          PostToolUse: [{ hooks: [afterCommand, () => Promise.resolve(pass(events, messages))] }],
+          PostToolUse: [{ hooks: [afterCommand, lookAtUse, () => Promise.resolve(pass(events, messages))] }],
           PostToolUseFailure: [{ hooks: [afterCommand] }],
         },
       },
@@ -185,7 +193,7 @@ export class ClaudeAgent implements AgentAdapter {
       // Before the agent gets to work, or a part of this turn would count as used before.
       const before = input.session === null ? NOTHING_USED : await usedBefore(turn, signal);
       signal.throwIfAborted();
-      const reader = new TurnReader(input.folder, events, before, (id) => this.modelNames.get(id) ?? id);
+      reader = new TurnReader(input.folder, events, before, (id) => this.modelNames.get(id) ?? id);
       const chosen = this.modelNames.get(input.modelId);
       if (chosen !== undefined) events.chosenModel(chosen);
       messages.add(input.prompt ?? CONTINUE);
@@ -197,6 +205,7 @@ export class ClaudeAgent implements AgentAdapter {
         if (message.type === 'stream_event') reader.stream(message);
         if (message.type === 'assistant') reader.assistant(message);
         if (message.type === 'user') reader.toolResults(message);
+        if ((message.type === 'assistant' || message.type === 'user') && !message.parent_tool_use_id && message.uuid) events.session(`${message.session_id}@${message.uuid}`);
         if (message.type !== 'result') continue;
 
         wasCut ||= signal.aborted; // Not when this report itself reaches the limit: then the work is done.
@@ -210,6 +219,7 @@ export class ClaudeAgent implements AgentAdapter {
       }
       if (wasCut || !isFinished) throw new ProblemError('agent-failed', 'Claude Code stopped in the middle of its work.', 'Choose Continue to go on.');
     } finally {
+      reader = undefined; // What still comes in is too late to count.
       clearTimeout(killTimer);
       signal.removeEventListener('abort', stop);
       messages.end();
@@ -257,7 +267,7 @@ class Mode {
 }
 
 /** A turn in one repository. */
-interface Work extends TurnInput, Pick<TurnRepository, 'folder' | 'repository' | 'hasCheckpoint' | 'sandbox' | 'allowRules'> {
+interface Work extends TurnInput, Pick<TurnRepository, 'folder' | 'origin' | 'repository' | 'hasCheckpoint' | 'sandbox' | 'allowRules'> {
   projectSettings: string[];
   projectServers: string[];
 }
@@ -285,7 +295,7 @@ async function placesFor(env: Record<string, string>, input: Work, extras: Extra
   return { ...places, closed: [...places.closed, ...scripts], hookScripts: scripts };
 }
 
-type OfTurn = Pick<Work, 'folder' | 'projectSettings' | 'hasCheckpoint' | 'sandbox' | 'modeId' | 'allowRules'> & { extras: Extras; places: Places };
+type OfTurn = Pick<Work, 'folder' | 'origin' | 'about' | 'notes' | 'projectSettings' | 'hasCheckpoint' | 'sandbox' | 'modeId' | 'allowRules'> & { extras: Extras; places: Places };
 
 function optionsFor({ path, env }: ClaudeProgram, dataFolder: string, process: (pid: number) => void, turn?: OfTurn): Options {
   // A yes for good is a rule like the ones in the settings.
@@ -293,7 +303,14 @@ function optionsFor({ path, env }: ClaudeProgram, dataFolder: string, process: (
   const hasSandbox = turn?.sandbox ?? false;
   const modeId = turn?.modeId ?? 'ask';
   const gitFolder = turn?.places.gitFolder ?? null;
-  const instructions = ownInstructions(env);
+  const instructions = [
+    ...(hasSandbox ? [RULES] : []),
+    ...(hasSandbox && turn?.places.hookScripts.length ? [HOOK_RULE(turn.places.hookScripts)] : []),
+    ...(turn?.about ? [`# Where you work\n\n${turn.about}`] : []),
+    ...(turn?.notes ? [`# What the user says about this project\n\n${turn.notes}`] : []),
+    ...[ownInstructions(env)].flatMap((text) => (text ? [`# The user's own instructions, for all projects\n\n${text}`] : [])),
+    ...(turn ? leftOutInstructions(turn.origin, turn.folder) : []),
+  ];
   // From here `claude` would read the project's settings and extensions. There are only our copies.
   const root = turn?.extras.root ?? join(dataFolder, 'no-settings');
   mkdirSync(root, { recursive: true });
@@ -306,7 +323,7 @@ function optionsFor({ path, env }: ClaudeProgram, dataFolder: string, process: (
     systemPrompt: {
       type: 'preset',
       preset: 'claude_code',
-      append: [...(hasSandbox ? [RULES] : []), ...(hasSandbox && turn?.places.hookScripts.length ? [HOOK_RULE(turn.places.hookScripts)] : []), ...(instructions ? [`# The user's own instructions, for all projects\n\n${instructions}`] : [])].join('\n\n'),
+      append: instructions.join('\n\n'),
     },
     permissionMode: claudeMode(modeId), // Whatever the settings say.
     allowDangerouslySkipPermissions: true, // Or the user could not go to Full access during a turn.
@@ -635,6 +652,8 @@ class TurnReader {
   private readonly helpers = new Map<string, string>();
   private readonly used = new Map<string, Omit<Usage, 'dollars'>>();
   private problem: ProblemError | null = null;
+  /** What this turn costs up to now, when `claude` said so. */
+  private dollars: number | null = null;
 
   constructor(
     private readonly folder: string,
@@ -680,18 +699,32 @@ class TurnReader {
     }
   }
 
+  /** During the turn, for the limit of the chat. */
+  live(models: Record<string, ModelUsage>, dollars: number) {
+    if (!this.before || !Object.keys(models).length) return;
+    const { used } = this.since(this.before, models, dollars);
+    this.dollars = used.dollars;
+    this.events.usage(used);
+  }
+
+  private since(before: Totals, models: Record<string, ModelUsage>, dollars: number) {
+    const now = totalsOf(models, dollars);
+    // It started to count again when it has less than before.
+    const from = now.inputTokens < before.inputTokens || now.outputTokens < before.outputTokens ? NOTHING_USED : before;
+    const used = {
+      inputTokens: now.inputTokens - from.inputTokens,
+      cachedTokens: now.cachedTokens - from.cachedTokens,
+      outputTokens: now.outputTokens - from.outputTokens,
+      dollars: Object.values(models).some((model) => model.costBasis === 'unknown') ? null : now.dollars - from.dollars,
+    };
+    return { now, from, used };
+  }
+
   result(result: SDKResultMessage, events: TurnEvents) {
     if (Object.keys(result.modelUsage).length && this.before) {
-      const now = totalsOf(result.modelUsage, result.total_cost_usd);
-      // It started to count again when it has less than before.
-      const { before } = this;
-      const from = now.inputTokens < before.inputTokens || now.outputTokens < before.outputTokens ? NOTHING_USED : before;
-      events.usage({
-        inputTokens: now.inputTokens - from.inputTokens,
-        cachedTokens: now.cachedTokens - from.cachedTokens,
-        outputTokens: now.outputTokens - from.outputTokens,
-        dollars: Object.values(result.modelUsage).some((model) => model.costBasis === 'unknown') ? null : now.dollars - from.dollars,
-      });
+      const { now, from, used } = this.since(this.before, result.modelUsage, result.total_cost_usd);
+      this.dollars = used.dollars;
+      events.usage(used);
       // Of a helper agent that only says something, `claude` does not pass on the message.
       for (const [id, { outputTokens }] of Object.entries(now.models)) if (this.helpers.size && outputTokens > (from.models[id]?.outputTokens ?? 0)) events.model(this.nameOf(id));
     }
@@ -721,7 +754,7 @@ class TurnReader {
         : { inputTokens: (usage.input_tokens ?? 0) + cached + (usage.cache_creation_input_tokens ?? 0), cachedTokens: cached }),
       outputTokens: usage.output_tokens,
     });
-    const total = { inputTokens: 0, cachedTokens: 0, outputTokens: 0, dollars: null };
+    const total = { inputTokens: 0, cachedTokens: 0, outputTokens: 0, dollars: this.dollars };
     for (const one of this.used.values()) {
       total.inputTokens += one.inputTokens;
       total.cachedTokens += one.cachedTokens;

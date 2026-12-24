@@ -5,6 +5,7 @@ import { expect, test, type Puffin } from './driver.ts';
 /** Two panes, with a tab of the right one held over the left one, and a preview. */
 async function holdTab(garden: Puffin, name: string) {
   const { page } = garden;
+  await garden.settled(); // A new pane grows, and its tab with it.
   const tab = (await garden.tab(name).boundingBox())!;
   const work = (await page.locator('#work').boundingBox())!;
   await page.mouse.move(tab.x + 20, tab.y + 10);
@@ -67,6 +68,7 @@ test('zoom, another tab and another window size during a drag: it lands where th
 test('a tab that closes while a divider is held does not come back as a broken one', async ({ garden }) => {
   await twoPanes(garden);
   const { page } = garden;
+  await garden.settled();
   const bar = (await page.getByRole('separator').boundingBox())!;
   await garden.tab('Alpha').click();
   await garden.newChat();

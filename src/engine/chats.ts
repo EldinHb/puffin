@@ -1,3 +1,4 @@
+import { join, relative } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import {
@@ -40,6 +41,8 @@ const END_AGAIN = 1000;
 const TEXT_INTERVAL = 40;
 /** How long a removed chat can be brought back, at least. */
 const KEEP_REMOVED = 24 * 60 * 60 * 1000;
+/** After how long without a message the copies of a chat make room. */
+const PARK_AFTER = 14 * 24 * 60 * 60 * 1000;
 
 type NewItem = Item extends infer One ? (One extends Item ? Omit<One, 'id' | 'chatId' | 'turnId' | 'number' | 'createdAt'> : never) : never;
 
@@ -90,16 +93,36 @@ export class Chats {
   async start(adapters: AgentAdapter[]) {
     await endProcesses(this.store, this.store.processes());
     await this.purge();
-    for (const turn of this.store.workingTurns()) this.endTurn(turn, { state: 'stopped', stoppedBy: 'engine' });
-    this.results?.start();
+    const brokenOff = this.store.workingTurns();
+    for (const turn of brokenOff) this.endTurn(turn, { state: 'stopped', stoppedBy: 'engine' });
+    if (this.results) {
+      await this.results.start().catch((error: unknown) => logFault('bringing results in order', error));
+      // What the agent did until then is in its copy. Large ones take a while, and nobody waits for it.
+      for (const turn of brokenOff) void this.showAfterCrash(this.results, turn);
+    }
     this.adapters = adapters;
     // Looking a real agent up takes a second or two, and the window need not wait for it.
     void this.findAgents();
   }
 
+  private async showAfterCrash(results: Results, turn: Turn) {
+    const { id, worksInFolder } = this.store.chat(turn.chatId)!;
+    if (worksInFolder) return;
+    this.changing.add(id);
+    await results
+      .show(turn, (item) => this.addItem(turn, item))
+      .catch((error: unknown) => logFault('looking what a turn changed', error))
+      .finally(() => this.changing.delete(id));
+  }
+
   /** Deletes chats that were removed long ago. A checkpoint that cannot be deleted now is tried again later. */
   async purge() {
-    this.store.purgeRemoved(Date.now() - KEEP_REMOVED);
+    const before = Date.now() - KEEP_REMOVED;
+    if (this.copies) {
+      for (const chat of this.store.removedChats(before)) await this.withCopies(chat, (copies) => copies.remove(chat));
+      if (!this.store.isOpen) return;
+    }
+    this.store.purgeRemoved(before);
     for (const { id, repository, commit } of this.store.oldCheckpoints()) {
       try {
         await deleteCheckpoint(repository, id, commit);
@@ -109,6 +132,23 @@ export class Chats {
       }
       if (!this.store.isOpen) return;
     }
+  }
+
+  /** Copies take room, so those of chats that lie still are made again when they are needed. */
+  async parkOld() {
+    const before = Date.now() - PARK_AFTER;
+    for (const chat of this.store.snapshot().chats) {
+      if (!this.store.isOpen) return;
+      if (chat.updatedAt < before && !this.running.has(chat.id)) await this.withCopies(chat, (copies) => copies.park(chat));
+    }
+  }
+
+  private async withCopies({ id, worksInFolder }: Chat, work: (copies: Copies) => Promise<void>) {
+    if (!this.copies || worksInFolder || this.changing.has(id)) return;
+    this.changing.add(id);
+    await work(this.copies)
+      .catch((error: unknown) => logFault('removing a copy', error)) // Its disk may be away.
+      .finally(() => this.changing.delete(id));
   }
 
   /** Looks the agents up again. The user may have installed one, signed in, or updated it. */
@@ -167,12 +207,14 @@ export class Chats {
     return this.isBusy() || [...this.running.values()].some((turn) => turn.waiting.size === 0);
   }
 
-  startChat({ projectId, agentId, modelId, effortId, modeId, limit, repositories, text, messageId }: Params<'startChat'>): string {
-    const known = messageId && this.store.received(messageId);
-    if (known) return known;
+  async startChat({ projectId, agentId, modelId, effortId, modeId, limit, repositories, text, messageId }: Params<'startChat'>): Promise<string> {
     const project = this.store.project(projectId);
     if (!project) throw new ProblemError('not-found', 'This project does not exist any more.');
     const list = repositories ?? project.repositories;
+    // Whether they can have a copy: git may have been set up, or its first commit made, since the last look.
+    for (const { repositoryId } of list) await findRepository(this.store, repository(this.store, repositoryId)).catch(() => null);
+    const known = messageId && this.store.received(messageId);
+    if (known) return known;
     this.checkList(list);
     const now = Date.now();
     const chat: Chat = {
@@ -265,6 +307,7 @@ export class Chats {
   restoreChat(chatId: string) {
     const chat = this.store.chat(chatId);
     if (!chat) throw new ProblemError('not-found', 'This chat was removed too long ago to bring it back.');
+    if (this.changing.has(chatId)) throw new ProblemError('too-late', 'This chat was removed too long ago to bring it back.');
     if (chat.removedAt !== null) this.store.restoreChat({ ...chat, removedAt: null });
   }
 
@@ -474,6 +517,7 @@ export class Chats {
       this.store.putChat({ ...chat, rewoundAt: null });
       this.results?.goOn(chat.id);
       this.store.putTurn(turn);
+      this.store.keepSession(turn.id, chat.id);
       this.store.setPrompt(chat.id, prompt);
       if (messages) this.deliver(turn, messages);
       if (messageId) this.store.setReceived(messageId, chat.id);
@@ -523,19 +567,28 @@ export class Chats {
     const all = this.repositoriesOf(chat);
     for (const { folder } of all) checkFolder(folder, 'choose Continue');
     const main = all[0]!;
-    const before = chat.worksInFolder ? await this.checkpoint(turn, main, running) : null;
+    const before = chat.worksInFolder ? await this.checkpoint(turn, main, () => this.checkpointOfFolder(turn, main), running) : null;
     const repositories: TurnRepository[] = [];
     for (const one of all) repositories.push(await this.prepare(turn, one, settings.get(one.id)!, before !== null, running));
+    if (!chat.worksInFolder) {
+      await this.checkpoint(turn, main, async () => {
+        const gaps = await this.copies!.begin(this.store.chat(turn.chatId)!, turn);
+        this.store.putTurn({ ...this.store.lastTurn(turn.chatId)!, checkpointId: turn.id, checkpointGaps: gaps });
+        return true;
+      }, running);
+    }
     signal.throwIfAborted();
     const { modelId, effortId, modeId, projectId } = this.store.chat(turn.chatId)!;
     const notes = this.store.project(projectId)?.notes ?? null;
     const session = this.store.session(turn.chatId);
     const innerProjects = this.store
       .repositories()
-      .filter(({ id, folder }) => all.some((one) => one.id !== id && isInside(one.folder, folder)))
-      .map((one) => ({ folder: one.folder, settings: settingsIfTrusted(this.store, one) }));
+      .flatMap((one) => {
+        const outer = repositories.find(({ id, origin }) => id !== one.id && isInside(origin, one.folder));
+        return outer ? [{ folder: join(outer.folder, relative(outer.origin, one.folder)), settings: settingsIfTrusted(this.store, one) }] : [];
+      });
     try {
-      await adapter.run({ prompt, repositories: repositories as [TurnRepository], about: null, notes, innerProjects, modelId, effortId, modeId, session, signal }, events);
+      await adapter.run({ prompt, repositories: repositories as [TurnRepository], about: aboutCopies(this.store.chat(turn.chatId)!, repositories), notes, innerProjects, modelId, effortId, modeId, session, isRewound: this.store.isEarlierSession(turn.chatId), signal }, events);
     } finally {
       // A program that the agent left behind could still change files.
       await running.processes?.end();
@@ -585,18 +638,33 @@ export class Chats {
       return worktree;
     };
     signal.throwIfAborted();
-    const copy = known ?? put(await this.copies!.create(chat, repository(this.store, id)));
-    if (copy.isReady) return copy;
+    const isHere = known !== null && this.copies!.isThere(known);
+    if (isHere && known.isReady) return known;
+    const ofWhich = chat.repositories.length > 1 ? ` of ${name}` : '';
+    let copy = known;
+    if (!isHere) {
+      const making = { kind: 'step' as const, action: 'other' as const, title: `Make a copy${ofWhich} to work in`, detail: null, note: null, helper: null, output: null };
+      const step = this.addItem(turn, { ...making, state: 'working' });
+      try {
+        copy = put(await this.copies!.create(chat, repository(this.store, id)));
+      } catch (error) {
+        this.store.putItem({ ...step, ...making, state: 'failed' });
+        throw error;
+      }
+      this.store.putItem({ ...step, ...making, detail: copy.folder, state: 'done' });
+    }
     signal.throwIfAborted();
     if (setup !== null) {
-      const title = chat.repositories.length > 1 ? `Set up the copy of ${name}` : 'Set up the copy';
+      const title = `Set up the copy${ofWhich}`;
       const doing = { kind: 'step' as const, action: 'command' as const, title, detail: setup, note: null, helper: null };
       const step = this.addItem(turn, { ...doing, output: null, state: 'working' });
-      const { hasWorked, output } = await this.copies!.run(copy, setup, signal);
+      const { hasWorked, output } = await this.copies!.run(copy!, setup, false, signal);
       this.store.putItem({ ...step, ...doing, output: visible(output), state: hasWorked ? 'done' : 'failed' });
       if (!hasWorked) throw new ProblemError('setup-failed', `The setup command of ${name} did not work, so the agent did not start with it.`, 'Look at what it printed, correct it, then choose Continue.');
     }
-    return put({ ...copy, isReady: true });
+    // The setup runs with only what the user committed. What the agent made comes after it.
+    if (known) await this.copies!.refill(this.store.chat(turn.chatId)!, id);
+    return put({ ...copy!, isReady: true });
   }
 
   /** The agent wants to work in another repository too. */
@@ -616,19 +684,23 @@ export class Chats {
     return this.prepare(turn, now, trustedSettings(this.store, now), true, running);
   }
 
+  private async checkpointOfFolder(turn: Turn, place: Repository) {
+    const repository = await findRepository(this.store, place);
+    if (!repository) return null;
+    const captured = await capture(repository);
+    const id = newId();
+    const commit = await saveCheckpoint(repository, id, captured);
+    this.store.write(() => {
+      this.store.addCheckpoint({ id, chatId: turn.chatId, commit, createdAt: Date.now() }, place.id, repository);
+      this.store.putTurn({ ...this.store.lastTurn(turn.chatId)!, checkpointId: id, checkpointGaps: captured.gaps.map((what) => ({ repositoryId: place.id, what })) });
+    });
+    return { repository, tree: captured.tree };
+  }
+
   /** Null when there is no git, or when the user wants to go on without one. */
-  private async checkpoint(turn: Turn, place: Repository, running: RunningTurn) {
+  private async checkpoint<T>(turn: Turn, place: Repository, save: () => Promise<T | null>, running: RunningTurn): Promise<T | null> {
     try {
-      const repository = await findRepository(this.store, place);
-      if (!repository) return null;
-      const captured = await capture(repository);
-      const id = newId();
-      const commit = await saveCheckpoint(repository, id, captured);
-      this.store.write(() => {
-        this.store.addCheckpoint({ id, chatId: turn.chatId, commit, createdAt: Date.now() }, place.id, repository);
-        this.store.putTurn({ ...this.store.lastTurn(turn.chatId)!, checkpointId: id, checkpointGaps: captured.gaps.map((what) => ({ repositoryId: place.id, what })) });
-      });
-      return { repository, tree: captured.tree };
+      return await save();
     } catch (error) {
       if (!(error instanceof GitError)) logFault('saving a checkpoint', error);
       const allowed = await this.waitForUser<boolean>(turn, running, {
@@ -953,6 +1025,22 @@ export class Chats {
     }
     return chosen;
   }
+}
+
+/** What the agent has to know about a copy. The window tells the user the same. */
+function aboutCopies(chat: Chat, repositories: TurnRepository[]): string | null {
+  if (chat.worksInFolder) return null;
+  const lines = repositories.flatMap(({ id, folder, origin }) => {
+    const { worktree } = chat.repositories.find((one) => one.repositoryId === id)!;
+    if (!worktree) return [];
+    const { branch, target, uncommitted, missing } = worktree;
+    return [
+      `- ${folder} is a copy (a git worktree) of ${origin}, on its own branch ${branch}${target ? `, made from ${target}` : ''}.`,
+      ...(uncommitted ? [`  The user had ${uncommitted === 1 ? 'one file' : `${uncommitted} files`} there with changes that are not committed. Your copy does not have those.`] : []),
+      ...(missing.length ? [`  These are there and not in your copy, because git ignores them: ${missing.join(', ')}. When you need one, make it again in your copy (such as with an install) or ask the user.`] : []),
+    ];
+  });
+  return ['You work in a copy of the user’s project, so you cannot disturb what they are doing. Read and change only the copy, also when the user names a path in their own folder.', ...lines, 'After your turn the user sees everything that you changed, and Puffin commits it to their branch when they accept it. So do not commit, merge, push or change branches unless the user asks for that.'].join('\n');
 }
 
 /** With what the turn that is going on used up to now. */

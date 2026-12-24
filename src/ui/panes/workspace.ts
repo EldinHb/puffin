@@ -107,9 +107,9 @@ let isBlank: (tab: Tab) => boolean = () => false;
 export const setBlankTest = (test: typeof isBlank) => (isBlank = test);
 
 /** Opens something in the focused pane, or shows the tab that already has it. Nothing is ever open twice. */
-export function openTab(kind: string, about: string | null): Tab {
+export function openTab(kind: string, about: string | null, isIt = (tab: Tab) => tab.about === about): Tab {
   const { layout, tabs } = workspace.get();
-  const open = findTab(kind, about);
+  const open = tabs.find((tab) => tab.kind === kind && isIt(tab));
   if (open) {
     const pane = paneOfTab(layout, open.id)!;
     const isHidden = layout.zoomId !== null && layout.zoomId !== pane.id;

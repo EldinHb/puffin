@@ -32,11 +32,13 @@ export class RealApp {
   /** Puffin's data. Beside the project, because the agent may not see it. */
   readonly data: string;
   readonly project: string;
+  /** What `start` opened. */
+  private folder: string;
   readonly remote: string;
 
   constructor(readonly home: string) {
     this.data = join(home, 'data');
-    this.project = join(home, 'project');
+    this.project = this.folder = join(home, 'project');
     this.remote = join(home, 'remote.git');
     mkdirSync(this.project);
     execFileSync('git', ['init', '-q', '--bare', this.remote]);
@@ -49,13 +51,18 @@ export class RealApp {
     this.git('commit', '-qm', 'start');
   }
 
-  git = (...args: string[]) => execFileSync('git', args, { cwd: this.project, encoding: 'utf8' });
+  /** Where the agent works: the copy of the chat, once it has one. */
+  get place(): string {
+    return this.chat?.chat.repositories[0]?.worktree?.folder ?? this.folder;
+  }
+
+  git = (...args: string[]) => execFileSync('git', args, { cwd: this.place, encoding: 'utf8' });
   write = (name: string, text: string) => {
-    mkdirSync(dirname(join(this.project, name)), { recursive: true });
-    writeFileSync(join(this.project, name), text);
+    mkdirSync(dirname(join(this.place, name)), { recursive: true });
+    writeFileSync(join(this.place, name), text);
   };
-  read = (name: string) => readFileSync(join(this.project, name), 'utf8');
-  has = (name: string) => existsSync(join(this.project, name));
+  read = (name: string) => readFileSync(join(this.place, name), 'utf8');
+  has = (name: string) => existsSync(join(this.place, name));
   /** The turns as the engine has them, to compare with what the window has. */
   stored() {
     const db = new DatabaseSync(join(this.data, 'puffin.db'), { readOnly: true });
@@ -141,14 +148,32 @@ export class RealApp {
     return reply.value;
   }
 
+  /** The agent gets a copy of what is committed, and the ignored files that the user listed. Here that is everything. */
   async start(text: string, folder = this.project) {
+    this.folder = folder;
+    const copies = this.isGit(folder) ? this.commitAll() : [];
     const { projectId } = await this.ask('addProject', { folder });
     const { id: repositoryId, brings } = this.repository(projectId);
     await this.ask('trustRepository', { repositoryId, brings });
-    await this.ask('updateRepository', { repositoryId, sandbox: this.sandbox });
+    await this.ask('updateRepository', { repositoryId, sandbox: this.sandbox, copies });
     const agent = { ...this.agent, modeId: this.modeId };
     ({ chatId: this.chatId } = await this.ask('startChat', { projectId, ...agent, text }));
     await expect.poll(() => this.state.chats.has(this.chatId)).toBe(true);
+  }
+
+  private isGit(folder: string) {
+    try {
+      return execFileSync('git', ['rev-parse', '--is-inside-work-tree'], { cwd: folder, stdio: 'pipe' }).length > 0;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Returns the files that git ignores. */
+  private commitAll(): string[] {
+    this.git('add', '.');
+    if (this.git('status', '--porcelain')) this.git('commit', '-qm', 'prepared');
+    return this.git('ls-files', '-z', '--others', '--ignored', '--exclude-standard').split('\0').filter(Boolean);
   }
 
   /** Where the agents of a project start. */
@@ -166,8 +191,9 @@ export class RealApp {
 
   text = () => this.chat.items.flatMap((item) => (item.kind === 'text' && item.from === 'agent' ? [item.text] : [])).join('\n');
 
+  /** Done is also when there is something to accept. */
   async until(status: string) {
-    await expect.poll(() => chatStatus(this.chat).text, { timeout: 20_000 }).toBe(status);
+    await expect.poll(() => chatStatus(this.chat).text.replace('Ready to accept', 'Done'), { timeout: 20_000 }).toBe(status);
   }
 
   /** Answers every approval until the turn ends. Returns what was asked. */
