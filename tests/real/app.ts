@@ -1,0 +1,200 @@
+import { _electron, expect, test as base, type ElectronApplication, type Page } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import type { ApprovalItem, Bridge, BridgeEvent, Method, Params, Reply, Turn } from '../../src/protocol/index.ts';
+import { chatStatus, emptyState, nextState, type ChatState, type ClientState } from '../../src/protocol/index.ts';
+import { scriptedModel, type Asked, type Call } from './scripted-model.ts';
+
+// The real app with the real `claude`, in throwaway repositories. The only remote is a bare
+// repository beside them. It talks to the engine through the preload and not through the page, so
+// that a new design does not break it.
+
+/** One app with one chat, in a home of its own. */
+export class RealApp {
+  state: ClientState = emptyState;
+  chatId = '';
+  /** The events in the order they arrived. */
+  readonly trace: string[] = [];
+  app: ElectronApplication | undefined;
+  private readonly closing: (() => void)[] = [];
+  private page!: Page;
+  /** Puffin's data. Beside the project, because the agent may not see it. */
+  readonly data: string;
+  readonly project: string;
+  readonly remote: string;
+
+  constructor(readonly home: string) {
+    this.data = join(home, 'data');
+    this.project = join(home, 'project');
+    this.remote = join(home, 'remote.git');
+    mkdirSync(this.project);
+    execFileSync('git', ['init', '-q', '--bare', this.remote]);
+    this.git('init', '-q', '-b', 'main');
+    this.git('config', 'user.name', 'Test');
+    this.git('config', 'user.email', 'test@localhost');
+    this.git('remote', 'add', 'origin', this.remote);
+    this.write('sum.js', 'exports.sum = (a, b) => a - b;\n');
+    this.git('add', '.');
+    this.git('commit', '-qm', 'start');
+  }
+
+  git = (...args: string[]) => execFileSync('git', args, { cwd: this.project, encoding: 'utf8' });
+  write = (name: string, text: string) => {
+    mkdirSync(dirname(join(this.project, name)), { recursive: true });
+    writeFileSync(join(this.project, name), text);
+  };
+  read = (name: string) => readFileSync(join(this.project, name), 'utf8');
+  has = (name: string) => existsSync(join(this.project, name));
+  /** The turns as the engine has them, to compare with what the window has. */
+  stored() {
+    const db = new DatabaseSync(join(this.data, 'puffin.db'), { readOnly: true });
+    const turns = db.prepare('select body from turn').all();
+    const changes = db.prepare('select seq, body from change order by seq desc limit 8').all();
+    db.close();
+    return JSON.stringify({ turns, changes }, null, 1);
+  }
+
+  log = () => readFileSync(join(this.data, 'engine.log'), 'utf8').slice(-3000);
+  enginePid = () => Number(readFileSync(join(this.data, 'engine.pid'), 'utf8'));
+
+  async open(more: Record<string, string> = {}) {
+    this.state = emptyState;
+    const env = { ...process.env, ...more, PUFFIN_HOME: this.data, PUFFIN_AGENT: 'claude', PUFFIN_HIDDEN: '1' };
+    this.app = await _electron.launch({ args: ['.'], env });
+    this.page = await this.app.firstWindow();
+    await this.page.waitForURL(/index\.html/); // Loading would drop our listener.
+    await this.page.exposeFunction('report', (event: BridgeEvent) => {
+      this.trace.push(event.type === 'change' ? `${event.seq} ${event.change.type}` : event.type);
+      this.state = nextState(this.state, event);
+    });
+    // Takes the place of the page's own listener.
+    await this.page.evaluate(() => {
+      const { puffin, report } = globalThis as unknown as { puffin: Bridge; report: (event: BridgeEvent) => void };
+      puffin.listen((event) => report(event));
+    });
+    await expect.poll(() => this.state.agents[0]?.models.length ?? 0, { timeout: 20_000 }).toBeGreaterThan(0);
+    expect(this.state.agents[0]!.problem).toBeNull();
+    if (this.chatId) await this.ask('loadChat', { chatId: this.chatId });
+  }
+
+  /**
+   * Starts again with a model that does what a script says, and with Claude settings of its own, so
+   * that nothing of the user is touched. Each message starts the script again.
+   */
+  async openScripted(script: Call[][] | ((asked: Asked) => Call[] | string), settings: object = {}) {
+    const own = join(this.home, 'own-settings');
+    const model = await scriptedModel(Array.isArray(script) ? ({ results }) => script.flat()[results] ? [script.flat()[results]!] : 'Ready.' : script);
+    this.closing.push(model.close);
+    mkdirSync(own, { recursive: true });
+    writeFileSync(join(own, 'settings.json'), JSON.stringify({ apiKeyHelper: 'echo key-from-the-helper', env: { ANTHROPIC_BASE_URL: model.address }, ...settings }));
+    await this.quit();
+    await this.open({ CLAUDE_CONFIG_DIR: own });
+    return model;
+  }
+
+  /** The app and the engine. */
+  async quit() {
+    const engine = this.enginePid();
+    await this.app!.close();
+    process.kill(engine, 'SIGTERM');
+    await expect.poll(() => isAlive(engine)).toBe(false);
+  }
+
+  /** What came out of the step with this in its detail. */
+  output(detail: string) {
+    const step = this.chat.items.find((item) => item.kind === 'step' && item.detail?.includes(detail));
+    return step?.kind === 'step' ? `${step.state}: ${step.output}` : undefined;
+  }
+
+  async ask<M extends Method>(method: M, params: Params<M>) {
+    const call = JSON.stringify([method, params]).slice(1, -1);
+    const reply = await this.page.evaluate<Reply<M>>(`puffin.request(${call})`);
+    if (!reply.ok) throw new Error(`${method}: ${reply.problem.message}`);
+    return reply.value;
+  }
+
+  async start(text: string, folder = this.project) {
+    const { projectId } = await this.ask('addProject', { folder });
+    const { brings } = this.state.projects.find((one) => one.id === projectId)!;
+    await this.ask('trustProject', { projectId, brings });
+    const agent = { agentId: 'claude', modelId: 'haiku', effortId: 'low' };
+    ({ chatId: this.chatId } = await this.ask('startChat', { projectId, ...agent, text }));
+    await expect.poll(() => this.state.chats.has(this.chatId)).toBe(true);
+  }
+
+  get chat(): ChatState {
+    return this.state.chats.get(this.chatId)!;
+  }
+
+  get turn(): Turn {
+    return this.chat.turns.at(-1)!;
+  }
+
+  text = () => this.chat.items.flatMap((item) => (item.kind === 'text' && item.from === 'agent' ? [item.text] : [])).join('\n');
+
+  async until(status: string) {
+    await expect.poll(() => chatStatus(this.chat).text, { timeout: 20_000 }).toBe(status);
+  }
+
+  /** Answers every approval until the turn ends. Returns what was asked. */
+  async answerAll(answer: boolean | ((item: ApprovalItem) => boolean)): Promise<ApprovalItem[]> {
+    const asked: ApprovalItem[] = [];
+    const next = () => this.chat.items.find((item) => item.kind === 'approval' && item.state === 'open') as ApprovalItem | undefined;
+    for (;;) {
+      await expect.poll(() => next() !== undefined || this.turn.state !== 'working', { timeout: 40_000 }).toBe(true);
+      const item = next();
+      if (!item) return asked;
+      asked.push(item);
+      const allowed = typeof answer === 'boolean' ? answer : answer(item);
+      await this.ask('answerApproval', { chatId: item.chatId, turnId: item.turnId, itemId: item.id, allowed });
+      await expect.poll(() => next()?.id).not.toBe(item.id);
+    }
+  }
+
+  /** The branches on the remote. */
+  pushed = () => execFileSync('git', ['for-each-ref', '--format=%(refname:short)'], { cwd: this.remote, encoding: 'utf8' });
+
+  /** Everything that happened, for a test that fails. */
+  story() {
+    return JSON.stringify({ turns: this.chat?.turns, items: this.chat?.items }, null, 1);
+  }
+
+  async close() {
+    for (const close of this.closing) close();
+    await this.app?.close().catch(() => {});
+    try {
+      process.kill(this.enginePid(), 'SIGTERM');
+    } catch {
+      // It stopped by itself.
+    }
+    rmSync(this.home, { recursive: true, force: true, maxRetries: 10 });
+  }
+}
+
+export function isAlive(pid: number) {
+  try {
+    return process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+}
+
+export const test = base.extend<{ real: RealApp }>({
+  // eslint-disable-next-line no-empty-pattern -- Playwright needs the braces.
+  real: async ({}, provide, info) => {
+    // Not in the temporary folder of the system: the sandbox lets commands write there.
+    const base = join(import.meta.dirname, '../../.test-work');
+    mkdirSync(base, { recursive: true });
+    const real = new RealApp(realpathSync.native(mkdtempSync(join(base, 'r-'))));
+    try {
+      await real.open();
+      await provide(real);
+      console.log(`${info.title}: $${JSON.stringify(real.chat?.turns.map((turn) => turn.usage?.dollars))}`);
+    } finally {
+      if (info.status !== info.expectedStatus) console.log(real.state.connection, real.trace.join(', '), real.story(), real.stored(), real.log());
+      await real.close();
+    }
+  },
+});

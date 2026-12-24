@@ -27,6 +27,8 @@ const KEPT = [
   // How it answers and writes.
   'language', 'outputStyle', 'attribution', 'includeCoAuthoredBy', 'includeGitInstructions', 'alwaysThinkingEnabled', 'effortLevel',
   'availableModels', 'modelOverrides', 'cleanupPeriodDays', 'respectGitignore', 'claudeMdExcludes', 'bashOutputMaxChars', 'autoCompactEnabled',
+  // Which skills there are.
+  'skillOverrides', 'disableBundledSkills',
 ];
 
 /** These can say yes to a tool, or change what it does after the user saw it. */
@@ -37,7 +39,7 @@ export const PUSH_KEYS = ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GI
 /** What the way to sign in is made of. */
 const SIGN_IN = /^(ANTHROPIC_|AWS_|GOOGLE_|GCLOUD_|CLOUDSDK_|CLOUD_ML_REGION$|VERTEX_|AZURE_|CLAUDE_CODE_(USE_|SKIP_\w+_AUTH$|OAUTH_|API_KEY_|CLIENT_)|DISABLE_PROMPT_CACHING|API_TIMEOUT_MS$)/;
 
-const settingsFolder = (env: Record<string, string>) => env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude');
+export const settingsFolder = (env: Record<string, string>) => env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude');
 
 /** The user's own settings, and then the project's as the user trusted them. A later one wins. */
 export function checkedSettings(env: Record<string, string>, projectSettings: string[]): CheckedSettings {

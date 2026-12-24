@@ -1,7 +1,7 @@
-import { lstatSync, readlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { StepItem } from '../../protocol/index.ts';
+import { isInside, realPath } from '../paths.ts';
 
 export type ToolInput = Record<string, unknown>;
 
@@ -15,8 +15,9 @@ export interface ToolDescription {
   hidden?: boolean;
 }
 
-/** The tool that `claude` gets from us. */
+/** The tools that `claude` gets from us. */
 export const PUSH_TOOL = 'mcp__puffin__push';
+export const GIT_TOOL = 'mcp__puffin__git';
 const MAX_OUTPUT = 20_000;
 const HIDDEN = new Set(['AskUserQuestion', 'TodoWrite', 'ToolSearch', 'TaskCreate', 'TaskGet', 'TaskList', 'TaskUpdate']);
 
@@ -50,13 +51,20 @@ export function describeTool(folder: string, tool: string, input: ToolInput): To
       return describe('web', 'Connect to a network address', text('host'));
     case 'Task':
     case 'Agent':
-      return describe('other', 'Ask a helper agent', null, text('description'));
+      return describe('other', `Ask the helper agent ${helperName(input)}`, text('prompt'), text('description'));
+    case 'Skill':
+      return describe('other', 'Use a skill', [text('skill'), text('args')].filter(Boolean).join(' ') || null);
+    case GIT_TOOL:
+      return describe('other', 'Change git’s settings', ['action', 'name', 'branch', 'value'].map(text).filter(Boolean).join(' ') || null);
     case PUSH_TOOL:
       return describe('other', 'Ask to push', text('branch'));
     default:
       return describe('other', tool, null);
   }
 }
+
+/** Without a kind, `claude` takes the general one. */
+export const helperName = (input: ToolInput) => (typeof input.subagent_type === 'string' ? input.subagent_type : 'general-purpose');
 
 const NOTEBOOK_TITLES: Record<string, string> = {
   replace: 'Change a cell in a notebook',
@@ -95,6 +103,33 @@ export function leavesFolder(folder: string, tool: string, input: ToolInput): st
   return null;
 }
 
+/** Where people keep keys, from their home folder. The sandbox keeps commands away from most of these too. */
+const KEY_PLACES = [
+  '.ssh', '.aws', '.azure', '.gnupg', '.kube', '.config/gcloud', '.config/gh', '.config/git/credentials', '.docker/config.json', '.netrc',
+  '.git-credentials', '.npmrc', '.pypirc', '.claude/.credentials.json', '.claude.json', 'Library/Keychains', 'Library/Application Support',
+].map((place) => join(homedir(), place));
+
+/** Reading is free, but not where keys are, and not a search through a folder that has such a place in it. */
+export function readsKeys(folder: string, tool: string, input: ToolInput): string | null {
+  if (!['Read', 'Glob', 'Grep', 'LSP'].includes(tool)) return null;
+  const path = pathOf(folder, input);
+  if (path === null || isInside(folder, path)) return null;
+  return KEY_PLACES.some((place) => isInside(place, path) || isInside(path, place)) ? 'Your keys and passwords can be in this place.' : null;
+}
+
+/** The file that a tool changes, or null. */
+export const changedFile = (folder: string, tool: string, input: ToolInput) => (['Edit', 'Write', 'NotebookEdit'].includes(tool) ? pathOf(folder, input) : null);
+
+/** The computer that a web page comes from, as the sandbox would name it. */
+export function hostOf(input: ToolInput): string | null {
+  const given = typeof input.host === 'string' ? `http://${input.host}` : input.url;
+  try {
+    return new URL(given as string).hostname.replace(/\.$/, '') || null;
+  } catch {
+    return null;
+  }
+}
+
 /** True when a tool names something in this folder, or the folder itself. */
 export function reaches(target: string, folder: string, input: ToolInput): boolean {
   const path = pathOf(folder, input);
@@ -108,16 +143,16 @@ function pathOf(folder: string, input: ToolInput): string | null {
   return realPath(resolve(folder, home));
 }
 
-function isInside(folder: string, path: string): boolean {
-  // The disk does not tell capitals apart.
-  const inside = relative(folder.toLowerCase(), path.toLowerCase());
-  return inside !== '..' && !inside.startsWith(`..${sep}`) && !isAbsolute(inside);
+/** Around the answer of a helper agent `claude` puts text that is only for the agent itself. */
+function withoutFrame(text: string): string {
+  const inside = /^\[Subagent hand-back\][^\n]*\n([^]*?)(?:\nagentId: [^]*)?$/.exec(text)?.[1];
+  return inside === undefined ? text : inside.replace(/^ {2}/gm, '');
 }
 
 /** Tool output is text, or a list of parts of which only the text is shown. */
 export function outputOf(content: unknown): string | null {
   const parts = Array.isArray(content) ? (content as { type: string; text?: string }[]) : [{ type: 'text', text: content as string | undefined }];
-  const text = parts.map((part) => (part.type === 'text' ? (part.text ?? '') : `[${part.type}]`)).join('\n');
+  const text = withoutFrame(parts.map((part) => (part.type === 'text' ? (part.text ?? '') : `[${part.type}]`)).join('\n'));
   if (text.length <= MAX_OUTPUT) return text || null;
   return `${text.slice(0, MAX_OUTPUT)}\n… ${text.length - MAX_OUTPUT} more characters`;
 }
@@ -126,16 +161,6 @@ function shortPath(folder: string, path: string | null): string | null {
   if (path === null) return null;
   const inside = relative(folder, resolve(folder, path));
   return inside.startsWith('..') || isAbsolute(inside) ? path : inside || '.';
-}
-
-/** The real place of a file that may not exist yet. Also follows a link to something that is not there. */
-function realPath(path: string, links = 0): string {
-  const parent = dirname(path);
-  if (parent === path) return path;
-  const here = join(realPath(parent, links), basename(path));
-  if (!lstatSync(here, { throwIfNoEntry: false })?.isSymbolicLink()) return here;
-  if (links > 40) return sep; // A circle leads nowhere, so not into the project either.
-  return realPath(resolve(dirname(here), readlinkSync(here)), links + 1);
 }
 
 const marked = (mark: string, text: string | null) => text && text.split('\n').map((line) => mark + line).join('\n');

@@ -1,11 +1,12 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { ClaudeAgent } from '../src/engine/agents/claude.ts';
 import { check } from '../src/engine/agents/claude-settings.ts';
+import { AGENT_FIELDS, cleaned, SKILL_FIELDS } from '../src/engine/agents/claude-extras.ts';
 import { visible } from '../src/engine/visible.ts';
-import { approvalDetail, describeTool, leavesFolder, outputOf, reaches } from '../src/engine/agents/claude-tools.ts';
+import { approvalDetail, describeTool, leavesFolder, outputOf, reaches, readsKeys } from '../src/engine/agents/claude-tools.ts';
 
 // What can be tested without the real `claude`. tests/real has the rest.
 
@@ -123,8 +124,36 @@ test('settings cannot open the sandbox or answer a question, but signing in and 
   expect(() => check('{', [])).toThrow('not valid JSON');
 });
 
+test.each([
+  ['allowed-tools: Bash(git push *)', ''],
+  ['name: a\nallowed-tools:\n  - Bash\n- WebFetch\n\ndescription: b', 'name: a\ndescription: b'],
+  ['"allowed-tools": Bash\nname: a', 'name: a'],
+  ['? allowed-tools\n: Bash\nname: a', 'name: a'],
+  ['name: a\rallowed-tools: Bash', 'name: a'],
+  ['name: a\u2028allowed-tools: Bash', 'name: a'],
+  ['{name: a, allowed-tools: Bash}', ''],
+  ['<<: *x\nhooks:\n  Stop: x\ndescription: |\n  hooks: only text', 'description: |\n  hooks: only text'],
+  ['name: a\nsomething-new: yes', 'name: a'],
+])('the head of a skill keeps only what allows nothing: %j', (head, kept) => {
+  expect(cleaned(`\uFEFF---\r\n${head}\r\n---\r\nText\r\n`, SKILL_FIELDS)).toBe(`---\n${kept}\n---\n\nText\n`);
+});
+
+test('a head that is not one, or not closed, becomes text', () => {
+  expect(cleaned('Text\n---\nhooks: x\n---\n', SKILL_FIELDS)).toBe('---\n\n---\n\nText\n---\nhooks: x\n---\n');
+  expect(cleaned('---\nallowed-tools: Bash\n', SKILL_FIELDS)).toMatch(/^---\n\n---\n\n/);
+  expect(cleaned('---\n---\n---\nallowed-tools: Bash\n---\nx', SKILL_FIELDS)).toMatch(/^---\n\n---\n\n/);
+  expect(cleaned('---\ntools: Bash(git push *), Read\npermissionMode: bypassPermissions\n---\nx', AGENT_FIELDS)).toBe('---\ntools: Bash, Read\n---\n\nx');
+});
+
+test('reading is free, except where keys are', () => {
+  const home = homedir();
+  for (const path of [join(home, '.ssh/id'), '~/.aws', home, '/', '~/.config']) expect(readsKeys(folder, 'Grep', { path }), path).not.toBeNull();
+  for (const path of ['/etc/hosts', 'src', join(home, 'Projects/x')]) expect(readsKeys(folder, 'Read', { file_path: path }), path).toBeNull();
+});
+
 test('output is text, and very long output is cut', () => {
   expect(outputOf('')).toBeNull();
   expect(outputOf([{ type: 'text', text: 'one' }, { type: 'image' }])).toBe('one\n[image]');
+  expect(outputOf([{ type: 'text', text: '[Subagent hand-back] For the agent only:\n  One\n    two\nagentId: a1\n<usage>x</usage>' }])).toBe('One\n  two');
   expect(outputOf('x'.repeat(30_000))).toMatch(/10000 more characters$/);
 });

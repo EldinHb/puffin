@@ -10,17 +10,23 @@ import {
   type SDKResultMessage,
   type SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk';
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { ProblemError, toProblem, type Agent, type Usage } from '../../protocol/index.ts';
+import { branchesOf, GIT_ACTIONS, gitFolderOf, settleBranches, worktreesIn } from '../git-tool.ts';
 import { sendsSomething } from '../guard.ts';
 import { spawnRecorded } from '../leftovers.ts';
 import { logFault } from '../log.ts';
-import type { AgentAdapter, TurnEvents, TurnInput } from './agent.ts';
+import { isInside } from '../paths.ts';
+import { destroys, destroysFiles, needsGitTool } from '../risks.ts';
+import { ADDRESS_REASON, type AgentAdapter, type TurnEvents, type TurnInput } from './agent.ts';
+import { gatherExtras, removeOldExtras, type Extras } from './claude-extras.ts';
 import { checkVersion, findClaude, isSignedIn, notSignedIn, type ClaudeProgram } from './claude-program.ts';
 import { checkedSettings, ownInstructions } from './claude-settings.ts';
-import { approvalDetail, describeTool, leavesFolder, outputOf, PUSH_TOOL, reaches, type ToolInput } from './claude-tools.ts';
+import {
+  approvalDetail, changedFile, describeTool, GIT_TOOL, helperName, hostOf, leavesFolder, outputOf, PUSH_TOOL, reaches, readsKeys, type ToolInput,
+} from './claude-tools.ts';
 
 // Claude Code through the Agent SDK, which runs the `claude` the user installed and signed in to.
 // Nothing outside this file knows the SDK. One turn is one process, which resumes the session.
@@ -30,20 +36,22 @@ const CONTINUE = 'Your last turn was broken off. Look at what is already done, a
 const REFUSED = 'The user did not allow this. Do not try to do it another way.';
 const NO_PUSH = `Commands cannot push here. Use the tool ${PUSH_TOOL}: Puffin shows the user what goes where, and pushes after their yes.`;
 const NO_POST = 'Commands cannot post here, such as a pull request or a comment. Puffin cannot do it yet either. Tell the user what to post, so that they can do it themselves.';
-const RULES = `You work inside Puffin. ${NO_PUSH} ${NO_POST} Commands always run in a sandbox: they can write in the project, and the user is asked for each network address.`;
+const RULES = `You work inside Puffin. ${NO_PUSH} ${NO_POST} Commands always run in a sandbox: they can write in the project, and the user is asked for each network address. They cannot change git’s settings: use the tool ${GIT_TOOL} for that, and to add a worktree.`;
 /** How long `claude` gets to stop, or to save its session and exit after the last answer. */
 const STOP_TIME = 3000;
 
 // Tools for work in the project. Left out are the ones that schedule work, message other sessions,
-// publish something, make their own worktrees, or use skills, which can allow tools by themselves. A tool that is new in `claude` is off until it is added.
+// publish something or make their own worktrees. A tool that is new in `claude` is off until it is added.
 const TOOLS = [
-  'AskUserQuestion', 'Bash', 'Edit', 'Glob', 'Grep', 'LSP', 'NotebookEdit', 'Read', 'Task',
+  'AskUserQuestion', 'Bash', 'Edit', 'Glob', 'Grep', 'LSP', 'NotebookEdit', 'Read', 'Skill', 'Task',
   'TaskCreate', 'TaskGet', 'TaskList', 'TaskUpdate', 'TodoWrite', 'ToolSearch', 'WebFetch', 'WebSearch', 'Write',
 ];
 
 export class ClaudeAgent implements AgentAdapter {
   /** Puffin's data folder, which no agent may see. */
-  constructor(private readonly dataFolder: string) {}
+  constructor(private readonly dataFolder: string) {
+    removeOldExtras();
+  }
 
   async describe(process: (pid: number) => void): Promise<Agent> {
     const agent: Agent = { id: 'claude', name: NAME, models: [], defaultModelId: null, problem: null };
@@ -69,23 +77,50 @@ export class ClaudeAgent implements AgentAdapter {
     const program = await findClaude();
     signal.throwIfAborted();
 
+    const extras = await gatherExtras(program, input.folder);
+    try {
+      signal.throwIfAborted();
+      await this.runWith(program, extras, await gitPlaces(input), input, events);
+    } finally {
+      extras.remove();
+    }
+  }
+
+  private async runWith(program: ClaudeProgram, extras: Extras, places: GitPlaces, input: TurnInput, events: TurnEvents) {
+    const { signal, repository } = input;
     const messages = new MessageQueue();
     messages.add(input.prompt ?? CONTINUE);
+    const options = optionsFor(program, this.dataFolder, (pid) => events.process(pid), { ...input, extras, places });
+    const guard = new Guard(input, this.dataFolder, places.worktrees, events);
+    const afterCommand: HookCallback = async (hook) => {
+      const command = 'tool_name' in hook && hook.tool_name === 'Bash' ? (hook.tool_input as ToolInput).command : undefined;
+      if (hook.hook_event_name !== 'PostToolUse' && hook.hook_event_name !== 'PostToolUseFailure') return {};
+      const notes = repository && places.branches && typeof command === 'string' ? await settleBranches(repository, places.branches, command).catch(() => []) : [];
+      return notes.length ? { hookSpecificOutput: { hookEventName: hook.hook_event_name, additionalContext: notes.join(' ') } } : {};
+    };
+    const addWorktree = async (path: string) => {
+      places.worktrees.push(path);
+      guard.agreed.add(path);
+      const { permissions } = options.settings as { permissions: object };
+      await turn.applyFlagSettings({ permissions: { ...permissions, additionalDirectories: places.worktrees } });
+    };
     const turn = query({
       prompt: messages.stream(),
       options: {
-        ...optionsFor(program, this.dataFolder, (pid) => events.process(pid), input.projectSettings),
+        ...options,
         cwd: input.folder,
         model: input.modelId,
         effort: (input.effortId as Options['effort']) ?? undefined,
         resume: input.session ?? undefined,
         includePartialMessages: true,
-        mcpServers: { puffin: pushServer(events) },
-        canUseTool: askUser(input.folder, events),
+        mcpServers: { puffin: puffinServer(events, addWorktree) },
+        canUseTool: guard.askUser,
         hooks: {
-          PreToolUse: [{ hooks: [guard(input.folder, this.dataFolder)], onFailure: 'block' }],
+          PreToolUse: [{ hooks: [guard.beforeTool], onFailure: 'block' }],
+          PreSkillShellCommand: [{ hooks: [guard.beforeSkillCommand], onFailure: 'block' }],
           // Between two steps is the moment that `claude` can take a message.
-          PostToolUse: [{ hooks: [() => Promise.resolve(pass(events, messages))] }],
+          PostToolUse: [{ hooks: [afterCommand, () => Promise.resolve(pass(events, messages))] }],
+          PostToolUseFailure: [{ hooks: [afterCommand] }],
         },
       },
     });
@@ -127,16 +162,49 @@ export class ClaudeAgent implements AgentAdapter {
   }
 }
 
-function optionsFor({ path, env }: ClaudeProgram, dataFolder: string, process: (pid: number) => void, projectSettings: string[] = []): Options {
-  const { permissions, sandbox, ...settings } = checkedSettings(env, projectSettings);
+/** What the agent has to know about git before it starts, and what changes during the turn. */
+interface GitPlaces {
+  /** The folder with the commits and settings. */
+  gitFolder: string | null;
+  /** Other worktrees inside the project. */
+  worktrees: string[];
+  branches: Awaited<ReturnType<typeof branchesOf>> | null;
+}
+
+async function gitPlaces({ repository, folder }: TurnInput): Promise<GitPlaces> {
+  if (!repository) return { gitFolder: null, worktrees: [], branches: null };
+  const [gitFolder, worktrees, branches] = await Promise.all([gitFolderOf(repository), worktreesIn(repository, folder), branchesOf(repository)]);
+  return { gitFolder, worktrees, branches };
+}
+
+/** Files of git that say where things are or start programs. The rest of its folder is for commands, or they could not commit. */
+function closedInGit(gitFolder: string): string[] {
+  const inside = (name: string) => (existsSync(join(gitFolder, name)) ? readdirSync(join(gitFolder, name), { withFileTypes: true }).filter((one) => one.isDirectory()).map((one) => join(name, one.name)) : []);
+  const folders = ['', ...inside('worktrees'), ...inside('modules')];
+  return folders.flatMap((folder) => ['hooks', 'config', 'config.worktree', 'commondir', 'gitdir'].map((name) => join(gitFolder, folder, name)));
+}
+
+/** Commands cannot write which branch follows which, and git stops halfway when it tries. The engine does it after them. */
+function withoutFollowing(env: Record<string, string>): Record<string, string> {
+  const count = Number(env.GIT_CONFIG_COUNT) || 0;
+  return { ...env, [`GIT_CONFIG_KEY_${count}`]: 'branch.autoSetupMerge', [`GIT_CONFIG_VALUE_${count}`]: 'false', GIT_CONFIG_COUNT: String(count + 1) };
+}
+
+type OfTurn = Pick<TurnInput, 'projectSettings' | 'hasCheckpoint'> & { extras: Extras; places: GitPlaces };
+
+function optionsFor({ path, env }: ClaudeProgram, dataFolder: string, process: (pid: number) => void, turn?: OfTurn): Options {
+  const { permissions, sandbox, ...settings } = checkedSettings(env, turn?.projectSettings ?? []);
+  const gitFolder = turn?.places.gitFolder ?? null;
   const instructions = ownInstructions(env);
-  // From here `claude` would read the project's settings and extensions. It is empty, so it only gets our copy.
-  const nothing = join(dataFolder, 'no-settings');
-  mkdirSync(nothing, { recursive: true });
+  // From here `claude` would read the project's settings and extensions. There are only our copies.
+  const root = turn?.extras.root ?? join(dataFolder, 'no-settings');
+  mkdirSync(root, { recursive: true });
   return {
     pathToClaudeCodeExecutable: path,
-    env,
+    env: withoutFollowing(env),
     tools: TOOLS,
+    plugins: turn?.extras.plugins.map((one) => ({ type: 'local' as const, path: one, skipMcpDiscovery: true })),
+    additionalDirectories: turn?.places.worktrees,
     systemPrompt: {
       type: 'preset',
       preset: 'claude_code',
@@ -147,23 +215,26 @@ function optionsFor({ path, env }: ClaudeProgram, dataFolder: string, process: (
     settingsDelivery: 'initialize',
     // These two are needed for the project's CLAUDE.md. That comes from the folder itself.
     settingSources: ['project', 'local'],
-    projectConfigRoot: nothing,
+    projectConfigRoot: root,
     settings: {
       ...settings,
-      permissions: { ...permissions, deny: [...permissions.deny, `Read(/${dataFolder}/**)`, `Edit(/${dataFolder}/**)`] },
+      permissions: { ...permissions, deny: [...permissions.deny, `Read(/${dataFolder}/**)`, `Edit(/${dataFolder}/**)`, `Edit(/${root}/**)`] },
     } as Options['settings'],
     // The boundary. Commands may write in the project; every network address is asked, and nothing leaves it.
     sandbox: {
       enabled: true,
       failIfUnavailable: true,
-      autoAllowBashIfSandboxed: false,
+      // Our hook runs first and asks what has to be asked. This also lets a skill run the commands in its text.
+      autoAllowBashIfSandboxed: turn?.hasCheckpoint ?? false,
       allowUnsandboxedCommands: false,
       excludedCommands: [],
       network: { ...sandbox.network, allowLocalBinding: true },
       filesystem: {
         denyRead: [...sandbox.filesystem.denyRead, dataFolder],
+        // Git's folder can be outside the project, for a part of a repository or a linked worktree.
+        allowWrite: gitFolder ? [gitFolder] : [],
         // What git and `claude` would run later, outside the sandbox.
-        denyWrite: [...sandbox.filesystem.denyWrite, dataFolder, '.git/hooks', '.git/config', '.claude'],
+        denyWrite: [...sandbox.filesystem.denyWrite, dataFolder, root, '.git/hooks', '.git/config', '.claude', ...(gitFolder ? closedInGit(gitFolder) : [])],
       },
       credentials: sandbox.credentials,
     },
@@ -191,82 +262,159 @@ async function modelsOf(program: ClaudeProgram, dataFolder: string, process: (pi
   }
 }
 
-/** The one way to push. The engine asks the user, and does it. */
-const pushServer = (events: TurnEvents) =>
+/** What commands cannot do. The engine does it, and asks the user. */
+const puffinServer = (events: TurnEvents, addWorktree: (path: string) => Promise<void>) =>
   createSdkMcpServer({
     name: 'puffin',
     alwaysLoad: true,
     tools: [
       tool(
         'push',
-        'Pushes one branch to its remote, after the user agreed. Commit first. Only sends commits: no tags, and no pull request.',
+        'Pushes one branch to its remote, after the user agreed. Commit first. Only sends commits, and the LFS files in them: no tags, and no pull request.',
         {
           branch: z.string().min(1).nullable().default(null).describe('The local branch. Leave out for the current one.'),
           remote: z.string().min(1).nullable().default(null).describe('The name of the remote. Leave out for the one that belongs to the branch.'),
           force: z.boolean().default(false).describe('Overwrites the branch on the remote. Only when the user asked for that.'),
         },
-        async (request) => {
-          try {
-            return { content: [{ type: 'text', text: await events.push(request) }] };
-          } catch (error) {
-            const { message, fix } = toProblem(error);
-            if (!(error instanceof ProblemError)) logFault('a push', error);
-            return { isError: true, content: [{ type: 'text', text: [message, fix].filter(Boolean).join(' ') }] };
-          }
+        (request) => answer('a push', () => events.push(request)),
+      ),
+      tool(
+        'git',
+        `Changes git's settings of this project, which commands cannot do. Actions:
+- follow: lets the branch (or the current one) follow the remote branch in value, such as origin/main. A branch made from a remote one follows it by itself.
+- rename-branch: gives the branch (or the current one) the new name.
+- add-remote, change-remote: the remote name gets the address in value. remove-remote: removes the remote name.
+- set: gives the setting name, such as user.email, the value.
+- add-worktree: a worktree inside the project for the branch, which is made when it does not exist. The folder in value can be left out.
+- remove-worktree: removes the worktree in the folder value.`,
+        {
+          action: z.enum(GIT_ACTIONS),
+          name: z.string().min(1).nullable().default(null),
+          branch: z.string().min(1).nullable().default(null),
+          value: z.string().min(1).nullable().default(null),
         },
+        (request) =>
+          answer('a change of git’s settings', async () => {
+            const { text, worktree } = await events.git(request);
+            if (worktree) await addWorktree(worktree);
+            return text;
+          }),
       ),
     ],
   });
 
-/** What never happens, whatever the user would say, with what the agent can do instead. */
-function refusal(folder: string, dataFolder: string, input: ToolInput): string | null {
-  if (reaches(dataFolder, folder, input)) return 'This is Puffin’s own data. It is not for agents.';
-  if (typeof input.command !== 'string') return null;
-  if (input.dangerouslyDisableSandbox === true) return 'Commands cannot leave the sandbox here. Try it without that option.';
-  const kind = sendsSomething(input.command)?.kind;
-  return kind === 'push' ? NO_PUSH : kind === 'post' ? NO_POST : null;
+async function answer(what: string, work: () => Promise<string>) {
+  try {
+    return { content: [{ type: 'text' as const, text: await work() }] };
+  } catch (error) {
+    const { message, fix } = toProblem(error);
+    if (!(error instanceof ProblemError)) logFault(what, error);
+    return { isError: true, content: [{ type: 'text' as const, text: [message, fix].filter(Boolean).join(' ') }] };
+  }
 }
 
-/** Why a tool has to be asked, whatever `claude` itself thinks of it. */
-function mustAsk(folder: string, name: string, input: ToolInput): string | null {
-  if (name === 'SandboxNetworkAccess') return 'This address could receive a push, a post or your files. A yes counts for every command until the turn ends.';
-  return typeof input.command === 'string' ? (sendsSomething(input.command)?.reason ?? null) : leavesFolder(folder, name, input);
-}
+/** These run without a question when there is a checkpoint, unless something in the call has to be asked. */
+const FREE = new Set(['Bash', 'Edit', 'Glob', 'Grep', 'LSP', 'NotebookEdit', 'Read', 'Skill', 'Task', 'Agent', 'WebSearch', 'Write']);
 
-const guard =
-  (folder: string, dataFolder: string): HookCallback =>
-  (hook) => {
-    if (hook.hook_event_name !== 'PreToolUse') return Promise.resolve({});
+/**
+ * Decides about every tool call, also those of helper agents and skills: it runs, the user is asked,
+ * or it is refused. The user's own rules that deny or ask still count for what runs here.
+ */
+class Guard {
+  /** Worktrees in which the user agreed to work without a checkpoint. */
+  readonly agreed = new Set<string>();
+  /** Why a call is asked and for which helper agent, by the id of the call. */
+  private readonly asked = new Map<string, { reason: string | null; helper: string | null }>();
+
+  constructor(
+    private readonly turn: Pick<TurnInput, 'folder' | 'repository' | 'hasCheckpoint'>,
+    private readonly dataFolder: string,
+    private readonly worktrees: string[],
+    private readonly events: TurnEvents,
+  ) {}
+
+  beforeTool: HookCallback = async (hook) => {
+    if (hook.hook_event_name !== 'PreToolUse') return {};
     const input = hook.tool_input as ToolInput;
-    const refused = refusal(folder, dataFolder, input);
-    const reason = refused ?? mustAsk(folder, hook.tool_name, input);
-    if (!reason) return Promise.resolve({});
-    return Promise.resolve({
-      hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: refused ? 'deny' : 'ask', permissionDecisionReason: reason },
+    const name = hook.tool_name;
+    const decide = (permissionDecision: 'allow' | 'ask' | 'deny', permissionDecisionReason?: string) => ({
+      hookSpecificOutput: { hookEventName: 'PreToolUse' as const, permissionDecision, permissionDecisionReason },
     });
+    const refused = this.refusal(input);
+    if (refused) return decide('deny', refused);
+    const reason = await this.mustAsk(name, input, hook.cwd);
+    this.asked.set(hook.tool_use_id, { reason, helper: hook.agent_id ? (hook.agent_type ?? 'helper agent') : null });
+    if (reason) return decide('ask', reason);
+    return name === PUSH_TOOL || name === GIT_TOOL || (this.turn.hasCheckpoint && FREE.has(name)) ? decide('allow') : {};
   };
+
+  /** A skill can have commands in its text, which run before the agent reads it. There is no moment to ask. */
+  beforeSkillCommand: HookCallback = async (hook) => {
+    if (hook.hook_event_name !== 'PreSkillShellCommand') return {};
+    const input = hook.tool_input as ToolInput;
+    const reason = this.refusal(input) ?? (await this.mustAsk('Bash', input, hook.cwd));
+    return reason ? { hookSpecificOutput: { hookEventName: 'PreSkillShellCommand', permissionDecision: 'deny', permissionDecisionReason: reason } } : {};
+  };
+
+  askUser: CanUseTool = async (name, given, { decisionReason, toolUseID }) => {
+    // A copy, so that what is shown is what runs.
+    const input = structuredClone(given);
+    const { folder } = this.turn;
+    const { events } = this;
+    try {
+      if (name === PUSH_TOOL || name === GIT_TOOL) return { behavior: 'allow', updatedInput: input }; // It asks by itself, with what it really does.
+      if (name === 'AskUserQuestion') return { behavior: 'allow', updatedInput: { ...input, answers: await answers(input, events) } };
+      const { title, note } = describeTool(folder, name, input);
+      const { reason, helper } = this.asked.get(toolUseID) ?? { reason: null, helper: null };
+      const isWeb = name === 'SandboxNetworkAccess' || name === 'WebFetch';
+      const address = isWeb ? (hostOf(input) ?? undefined) : undefined;
+      const why = address ? ADDRESS_REASON : (reason ?? decisionReason ?? null);
+      const allowed = await events.approve({ title, detail: approvalDetail(folder, input, note), note, reason: why, helper, address });
+      if (!allowed) return { behavior: 'deny', message: REFUSED };
+      const worktree = this.worktreeOf(name, input);
+      if (worktree) this.agreed.add(worktree);
+      return { behavior: 'allow', updatedInput: input };
+    } catch {
+      return { behavior: 'deny', message: 'The user stopped the turn.', interrupt: true };
+    }
+  };
+
+  /** What never happens, whatever the user would say, with what the agent can do instead. */
+  private refusal(input: ToolInput): string | null {
+    if (reaches(this.dataFolder, this.turn.folder, input)) return 'This is Puffin’s own data. It is not for agents.';
+    if (input.isolation !== undefined) return 'Helper agents work in the same folder here. Leave out isolation.';
+    if (typeof input.command !== 'string') return null;
+    if (input.dangerouslyDisableSandbox === true) return 'Commands cannot leave the sandbox here. Try it without that option.';
+    const kind = sendsSomething(input.command)?.kind;
+    return kind === 'push' ? NO_PUSH : kind === 'post' ? NO_POST : needsGitTool(input.command);
+  }
+
+  /** Why a call has to be asked, whatever `claude` itself thinks of it. */
+  private async mustAsk(name: string, input: ToolInput, cwd: string): Promise<string | null> {
+    const { folder, repository, hasCheckpoint } = this.turn;
+    if (name === 'WebFetch' || name === 'SandboxNetworkAccess') return ADDRESS_REASON;
+    const agreed = [...this.agreed];
+    if (typeof input.command === 'string') {
+      return sendsSomething(input.command)?.reason ?? (repository && hasCheckpoint ? await destroys(input.command, cwd, repository, agreed) : null);
+    }
+    const reason = leavesFolder(folder, name, input) ?? readsKeys(folder, name, input);
+    if (reason) return reason;
+    if (this.worktreeOf(name, input)) return 'This is another worktree, and checkpoints do not hold what is in it. A yes counts for all of it until the turn ends.';
+    const file = changedFile(folder, name, input);
+    return file && repository && hasCheckpoint ? destroysFiles(repository, [file], agreed) : null;
+  }
+
+  /** The other worktree in which this changes a file, when the user did not agree with that yet. */
+  private worktreeOf(name: string, input: ToolInput): string | undefined {
+    const file = changedFile(this.turn.folder, name, input);
+    return file === null ? undefined : this.worktrees.find((path) => isInside(path, file) && !this.agreed.has(path));
+  }
+}
 
 function pass(events: TurnEvents, messages: MessageQueue) {
   for (const text of events.takeMessages()) messages.add(text);
   return {};
 }
-
-const askUser =
-  (folder: string, events: TurnEvents): CanUseTool =>
-  async (name, given, { decisionReason }) => {
-    // A copy, so that what is shown is what runs.
-    const input = structuredClone(given);
-    try {
-      if (name === PUSH_TOOL) return { behavior: 'allow', updatedInput: input }; // It asks by itself, with what the push really does.
-      if (name === 'AskUserQuestion') return { behavior: 'allow', updatedInput: { ...input, answers: await answers(input, events) } };
-      const { title, note } = describeTool(folder, name, input);
-      const reason = mustAsk(folder, name, input) ?? decisionReason ?? null;
-      const allowed = await events.approve({ title, detail: approvalDetail(folder, input, note), note, reason });
-      return allowed ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: REFUSED };
-    } catch {
-      return { behavior: 'deny', message: 'The user stopped the turn.', interrupt: true };
-    }
-  };
 
 interface AskedQuestion {
   question: string;
@@ -287,12 +435,14 @@ async function answers(input: ToolInput, events: TurnEvents) {
   return given;
 }
 
-/** Turns what `claude` reports into text, steps, use and problems. Helper agents only show as one step. */
+/** Turns what `claude` reports into text, steps, use and problems. Of a helper agent it shows the steps, and its answer in the step that asked it. */
 class TurnReader {
   private messageId = '';
   /** Messages whose text came in pieces, so that it is not shown again as a whole. */
   private readonly streamed = new Set<string>();
-  private readonly steps = new Map<string, ReturnType<typeof describeTool>>();
+  private readonly steps = new Map<string, ReturnType<typeof describeTool> & { helper: string | null }>();
+  /** The kind of helper agent, by the id of the call that started it. */
+  private readonly helpers = new Map<string, string>();
   private readonly used = new Map<string, Omit<Usage, 'dollars'>>();
   private problem: ProblemError | null = null;
 
@@ -315,20 +465,22 @@ class TurnReader {
   }
 
   assistant({ message, error, parent_tool_use_id }: SDKAssistantMessage) {
-    if (parent_tool_use_id) return;
+    const helper = parent_tool_use_id === null ? null : (this.helpers.get(parent_tool_use_id) ?? 'helper agent');
     for (const block of message.content) {
+      if (helper !== null && block.type === 'text') continue;
       if (block.type === 'text' && error) this.problem = problemFor(error, block.text);
       else if (block.type === 'text' && !this.streamed.has(message.id)) this.events.text(message.id, block.text);
       if (block.type !== 'tool_use') continue;
       const step = describeTool(this.folder, block.name, block.input as ToolInput);
       if (step.hidden) continue;
-      this.steps.set(block.id, step);
+      if (block.name === 'Agent' || block.name === 'Task') this.helpers.set(block.id, helperName(block.input as ToolInput));
+      this.steps.set(block.id, { ...step, helper });
       this.show(block.id, 'working', null);
     }
   }
 
-  toolResults({ message, parent_tool_use_id }: Pick<SDKUserMessage, 'message' | 'parent_tool_use_id'>) {
-    if (parent_tool_use_id || typeof message.content === 'string') return;
+  toolResults({ message }: Pick<SDKUserMessage, 'message'>) {
+    if (typeof message.content === 'string') return;
     for (const block of message.content) {
       if (block.type === 'tool_result') this.show(block.tool_use_id, block.is_error ? 'failed' : 'done', outputOf(block.content));
     }
@@ -358,7 +510,7 @@ class TurnReader {
 
   private show(id: string, state: 'working' | 'done' | 'failed', output: string | null) {
     const step = this.steps.get(id);
-    if (step) this.events.step(id, { action: step.action, title: step.title, detail: step.detail, note: step.note, output, state });
+    if (step) this.events.step(id, { action: step.action, title: step.title, detail: step.detail, note: step.note, helper: step.helper, output, state });
   }
 
   /** Dollars follow at the end, when `claude` reports them. */

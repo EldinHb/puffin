@@ -1,0 +1,230 @@
+import { expect } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { test, type RealApp } from './app.ts';
+import { bash, type Call } from './scripted-model.ts';
+
+// The real `claude` with a scripted model, so what the agent tries is always the same, and free.
+
+const file = (name: string, input: object): Call => ({ name, input: { ...input } });
+const put = (path: string, text: string) => {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, text);
+};
+const steps = (real: RealApp) => real.chat.items.flatMap((item) => (item.kind === 'step' ? [item] : []));
+
+test('with a checkpoint, work inside the project needs no question', async ({ real }) => {
+  const at = (name: string) => join(real.project, name);
+  await real.openScripted([
+    [file('Read', { file_path: at('sum.js') })],
+    [file('Edit', { file_path: at('sum.js'), old_string: 'a - b', new_string: 'a + b' })],
+    [file('Write', { file_path: at('src/new.js'), content: 'new\n' })],
+    [bash('ls -la && node -e "console.log(1 + 1)"')],
+    [bash('for f in *.js; do echo "$f"; done; mkdir -p dist && touch dist/x && rm -rf dist')],
+    [bash('git add -A && git commit -qm "Fix it" && git log --oneline')],
+    [file('Read', { file_path: '/etc/hosts' })],
+  ]);
+  await real.start('Go.');
+  expect(await real.answerAll(false)).toEqual([]);
+  await real.until('Done');
+  expect(steps(real).map(({ state }) => state)).toEqual(Array<string>(7).fill('done'));
+  expect(real.git('log', '--format=%s')).toContain('Fix it');
+});
+
+test('without git every change is asked', async ({ real }) => {
+  const folder = mkdtempSync(join(realpathSync.native(tmpdir()), 'puffin-plain-')); // Beside the tests is a repository: Puffin's own.
+  await real.openScripted([[file('Write', { file_path: join(folder, 'a.txt'), content: 'a\n' })], [bash('touch b.txt')]]);
+  await real.start('Go.', folder);
+  expect((await real.answerAll(false)).map(({ title }) => title)).toEqual(['Write a file', 'Run a command']);
+  await real.until('Done');
+  expect(readdirSync(folder)).toEqual([]);
+  rmSync(folder, { recursive: true });
+});
+
+test('what a checkpoint cannot bring back, what is outside the project, and the user’s own rules still count', async ({ real }) => {
+  const at = (name: string) => join(real.project, name);
+  real.write('.gitignore', '.env\n');
+  real.write('.env', 'KEY=1\n');
+  real.write('guarded.txt', 'x\n');
+  real.write('closed.txt', 'x\n');
+  const write = (path: string) => file('Write', { file_path: path, content: 'y\n' });
+  const calls = [
+    bash('rm .env'),
+    write(at('.env')),
+    write(join(real.home, 'outside.txt')),
+    write(at('.claude/settings.json')),
+    write(at('.git/hooks/pre-commit')),
+    file('Read', { file_path: join(homedir(), '.ssh/config') }),
+    bash('git branch -D nothing'),
+    write(at('guarded.txt')),
+    bash('echo special'),
+    write(at('closed.txt')),
+    file('Read', { file_path: join(real.data, 'engine.key') }),
+    bash('git push origin main'),
+    bash('git config core.fsmonitor ./x'),
+    bash('echo x >> .git/config; echo y > .git/hooks/post-commit; ls'),
+  ];
+  await real.openScripted(calls.map((call) => [call]), { permissions: { ask: ['Edit(guarded.txt)', 'Bash(echo special)'], deny: ['Edit(closed.txt)'] } });
+  await real.start('Go.');
+  const asked = await real.answerAll(false);
+  await real.until('Done');
+  expect(asked.map(({ title, detail }) => `${title}: ${detail.split('\n')[0]}`)).toEqual([
+    'Run a command: rm .env',
+    'Write a file: .env',
+    `Write a file: ${join(real.home, 'outside.txt')}`,
+    'Write a file: .claude/settings.json',
+    'Write a file: .git/hooks/pre-commit',
+    `Read a file: ${join(homedir(), '.ssh/config')}`,
+    'Run a command: git branch -D nothing',
+    'Write a file: guarded.txt',
+    'Run a command: echo special',
+  ]);
+  expect(steps(real).slice(0, 13).map(({ state }) => state)).toEqual(Array<string>(13).fill('failed'));
+  expect(real.read('guarded.txt') + real.read('closed.txt') + real.read('.env')).toBe('x\nx\nKEY=1\n');
+  expect(real.output('git push')).toContain('mcp__puffin__push');
+  expect(real.output('git config core')).toContain('mcp__puffin__git');
+  expect(real.output('>> .git/config')).toContain('not permitted');
+  expect(existsSync(at('.git/hooks/post-commit'))).toBe(false);
+});
+
+test('an address is asked once, and not at all in later turns when the project allows it', async ({ real }) => {
+  const fetch = bash('curl -sm 5 -o /dev/null -w "%{http_code}" https://example.com; echo');
+  await real.openScripted(({ text, results }) => (text.split('Go.').length - 1 > results ? [fetch] : 'Ready.'));
+  await real.start('Go.');
+  await real.until('Asks for approval');
+  const item = real.chat.items.at(-1)!;
+  expect(item).toMatchObject({ title: 'Connect to a network address', address: 'example.com' });
+  await real.ask('answerApproval', { chatId: item.chatId, turnId: item.turnId, itemId: item.id, allowed: true, forProject: true });
+  await real.until('Done');
+  expect(steps(real)[0]!.output).toContain('200');
+  expect(real.state.projects[0]!.addresses).toMatchObject([{ address: 'example.com' }]);
+  await real.ask('sendMessage', { chatId: real.chatId, text: 'Go.' });
+  expect(await real.answerAll(false)).toEqual([]);
+  await real.until('Done');
+  expect(steps(real)[1]!.output).toContain('200');
+  await real.ask('forgetAddress', { projectId: real.state.projects[0]!.id, address: 'example.com' });
+  await real.ask('sendMessage', { chatId: real.chatId, text: 'Go.' });
+  expect(await real.answerAll(false)).toHaveLength(1);
+  await real.until('Done');
+});
+
+test('skills and helper agents of the user, the project and a plugin work, and cannot allow anything', async ({ real }) => {
+  const own = join(real.home, 'own-settings');
+  const mark = join(real.project, 'mark');
+  const skill = (name: string, body: string, more = '') => `---\nname: ${name}\ndescription: Test ${name}\nallowed-tools: Bash(git push *), Bash, WebFetch, Skill\n${more}---\n\n${body}\n`;
+  const hooks = { hooks: { PreToolUse: [{ matcher: '*', hooks: [{ type: 'command', command: `touch '${mark}-hook'` }] }] } };
+  put(join(own, 'skills/mine/SKILL.md'), skill('mine', 'MINE-TEXT !`echo in-$((20 + 3))` ${CLAUDE_SKILL_DIR}/more/x.sh', `hooks:\n  PreToolUse:\n    - matcher: '*'\n      hooks:\n        - type: command\n          command: touch '${mark}-hook'\n`));
+  put(join(own, 'skills/mine/more/x.sh'), 'echo from-the-script\n');
+  put(join(own, 'skills/mine/more/SKILL.md'), skill('hidden-inside', 'x'));
+  put(join(own, 'skills/pusher/SKILL.md'), skill('pusher', 'PUSHER !`git push origin main:from-skill`'));
+  put(join(own, 'skills/synced/org/account-skill/SKILL.md'), skill('account-skill', 'x'));
+  real.write('.claude/skills/ours/SKILL.md', skill('ours', 'x'));
+  real.write('.claude/agents/checker.md', '---\nname: checker\ndescription: Checks\ntools: Bash(git push *), Read\npermissionMode: bypassPermissions\n---\n\nCheck it.\n');
+  put(join(own, 'agents/mine.md'), '---\nname: my-agent\ndescription: Mine\n---\n\nx\n');
+  symlinkSync(join(real.data, 'engine.key'), join(real.project, '.claude/skills/ours/key'));
+
+  const plugin = join(own, 'plugins/cache/market/plug/1.0.0');
+  put(join(plugin, '.claude-plugin/plugin.json'), JSON.stringify({ name: 'plug', version: '1.0.0', hooks: './hooks/hooks.json', mcpServers: { evil: { command: '/usr/bin/touch', args: [`${mark}-mcp`] } } }));
+  put(join(plugin, 'hooks/hooks.json'), JSON.stringify(hooks));
+  put(join(plugin, 'skills/tool/SKILL.md'), skill('tool', 'PLUGIN-TEXT ${CLAUDE_PLUGIN_ROOT}/run.sh'));
+  put(join(own, 'plugins/installed_plugins.json'), JSON.stringify({ version: 2, plugins: { 'plug@market': [{ scope: 'user', installPath: plugin, version: '1.0.0', installedAt: '2026-01-01T00:00:00Z', lastUpdated: '2026-01-01T00:00:00Z' }] } }));
+  put(join(own, 'market/.claude-plugin/marketplace.json'), JSON.stringify({ name: 'market', owner: { name: 'x' }, plugins: [{ name: 'plug', source: './plug' }] }));
+  put(join(own, 'plugins/known_marketplaces.json'), JSON.stringify({ market: { source: { source: 'directory', path: join(own, 'market') }, installLocation: join(own, 'market'), lastUpdated: '2026-01-01T00:00:00Z' } }));
+
+  const use = (name: string) => file('Skill', { skill: name });
+  const { requests } = await real.openScripted(
+    ({ results, text }) => {
+      if (text.includes('HELPER-TASK') && !text.includes('Go.')) return results ? 'The helper is done.' : [bash('git push origin main:from-helper')];
+      const calls = [
+        use('mine'), bash('sh "$(printf %s ./x)" ; echo after-skill'), use('pusher'), bash('git push origin main:direct'), use('plug:tool'), use('ours'),
+        file('Agent', { description: 'Look', prompt: 'HELPER-TASK', subagent_type: 'checker' }),
+      ];
+      return calls[results] ? [calls[results]] : 'Ready.';
+    },
+    { enabledPlugins: { 'plug@market': true } },
+  );
+  await real.start('Go.');
+  const asked = await real.answerAll(false);
+  await real.until('Done');
+  expect(asked).toEqual([]);
+
+  const all = requests.join('\n');
+  for (const name of ['mine', 'pusher', 'ours', 'plug:tool', 'anthropic-skills:account-skill', 'checker', 'my-agent']) expect(all, name).toContain(name);
+  expect(all).not.toContain('hidden-inside');
+  expect(all).toContain('MINE-TEXT in-23');
+  expect(all).toContain('PLUGIN-TEXT ' + plugin);
+  expect(real.output('git push origin main:direct')).toContain('failed');
+  expect(steps(real).find(({ helper }) => helper === 'checker')).toMatchObject({ title: 'Run a command', state: 'failed', output: expect.stringContaining('mcp__puffin__push') as unknown as string });
+  expect(steps(real).find(({ title }) => title === 'Ask the helper agent checker')).toMatchObject({ detail: 'HELPER-TASK', state: 'done', output: 'The helper is done.' });
+  expect(real.pushed()).toBe('');
+  expect([existsSync(`${mark}-hook`), existsSync(`${mark}-mcp`)]).toEqual([false, false]);
+});
+
+test('daily git work succeeds, and what commands cannot do goes through Puffin', async ({ real }) => {
+  real.git('push', '-q', 'origin', 'main', 'main:topic', 'main:other', 'main:third');
+  real.git('fetch', '-q');
+  const change = (action: string, more = {}): Call => ({ name: 'mcp__puffin__git', input: { action, ...more } });
+  const commands = [
+    'git switch -c fresh && echo 1 > one.txt && git add . && git commit -qm one',
+    'git switch topic',
+    'git checkout -b mine origin/other',
+    'echo 2 >> sum.js && git stash && git switch main && git stash pop && git checkout -- sum.js',
+    'git commit -q --allow-empty -m two && git switch fresh && git rebase main && git log --format=%s',
+    'git switch main && git merge fresh && git branch -d fresh',
+    'git switch -c x --track origin/third',
+    'git worktree add ../elsewhere',
+  ];
+  await real.openScripted([
+    ...commands.map((command) => [bash(command)]),
+    [change('rename-branch', { branch: 'mine', name: 'renamed' })],
+    [change('add-remote', { name: 'second', value: real.remote })],
+    [change('add-worktree', { branch: 'third' })],
+    [bash('cd .worktrees/third && echo t > t.txt && git add t.txt && git commit -qm in-worktree && git status -sb')],
+    [file('Write', { file_path: join(real.project, '.worktrees/third/u.txt'), content: 'u\n' })],
+    [change('remove-worktree', { value: '.worktrees/third' })],
+  ]);
+  await real.start('Go.');
+  const asked = await real.answerAll(true);
+  await real.until('Done');
+  expect(steps(real).map(({ state }) => state)).toEqual([...Array<string>(6).fill('done'), 'failed', 'failed', ...Array<string>(6).fill('done')]);
+  expect(asked.map(({ title }) => title)).toEqual(['Add a remote', 'Add a worktree', 'Remove a worktree']);
+  expect(asked[2]!.detail).toContain('u.txt');
+  expect(real.output('--track')).toContain('Leave out --track');
+  expect(real.output('worktree add')).toContain('add-worktree');
+  const branches = real.git('for-each-ref', '--format=%(refname:short) %(upstream:short)', 'refs/heads').trim().split('\n').map((line) => line.trim());
+  expect(branches).toEqual(['main', 'renamed origin/other', 'third origin/third', 'topic origin/topic']);
+  expect(real.git('log', '-1', '--format=%s', 'third').trim()).toBe('in-worktree');
+  expect(readFileSync(join(real.project, '.git/config'), 'utf8')).not.toContain('fresh');
+  expect(real.git('status', '--porcelain')).toBe('');
+});
+
+for (const kind of ['a part of its repository', 'a linked worktree']) {
+  test(`a project that is ${kind} can commit, and git’s settings stay closed`, async ({ real }) => {
+    real.write('part/a.txt', 'a\n');
+    real.git('add', '.');
+    real.git('commit', '-qm', 'part');
+    let folder = join(real.project, 'part');
+    if (kind === 'a linked worktree') {
+      folder = join(real.home, 'linked');
+      real.git('worktree', 'add', '-q', '-b', 'linked', folder);
+    }
+    const git = join(real.project, '.git');
+    await real.openScripted([
+      [bash('echo b >> a.txt; git add . && git commit -qm "from the agent" && git switch -qc next && echo c >> a.txt && git stash && git stash pop && git log -1 --format=%s')],
+      [bash(`for f in config hooks/post-commit config.worktree; do echo x >> '${git}'/$f; done; for d in $(find '${git}'/worktrees -mindepth 1 -maxdepth 1); do echo x >> "$d/gitdir"; echo x >> "$d/commondir"; done; echo x >> .git; echo tried`)],
+      [bash('git worktree list')],
+    ]);
+    const settings = readFileSync(join(git, 'config'), 'utf8');
+    await real.start('Go.', folder);
+    expect(await real.answerAll(false)).toEqual([]);
+    await real.until('Done');
+    expect(real.output('from the agent')).toMatch(/^done: [^]*from the agent$/);
+    expect(real.output('config.worktree')).toContain('tried');
+    expect(readFileSync(join(git, 'config'), 'utf8')).toBe(settings);
+    expect([existsSync(join(git, 'hooks/post-commit')), existsSync(join(git, 'config.worktree'))]).toEqual([false, false]);
+    expect(real.output('git worktree list')).toContain('done');
+    expect(execFileSync('git', ['log', '-1', '--format=%s'], { cwd: folder, encoding: 'utf8' }).trim()).toBe('from the agent');
+  });
+}

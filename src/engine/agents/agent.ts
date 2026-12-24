@@ -1,3 +1,4 @@
+import type { GitRequest } from '../git-tool.ts';
 import type { PushRequest } from '../push.ts';
 import type { Agent, QuestionItem, ResultItem, StepItem, Usage } from '../../protocol/index.ts';
 
@@ -20,6 +21,10 @@ export interface TurnInput {
   /** Null to go on with the turn that was broken off. */
   prompt: string | null;
   folder: string;
+  /** The top of the git repository that the folder is in, or null. */
+  repository: string | null;
+  /** False when what the agent changes in this turn cannot be got back, so that it has to ask more. */
+  hasCheckpoint: boolean;
   modelId: string;
   effortId: string | null;
   /** What `session` was last told in this chat, so that the agent remembers what was said. */
@@ -53,6 +58,11 @@ export interface TurnEvents {
    * Throws a ProblemError when it is not possible.
    */
   push(request: PushRequest): Promise<string>;
+  /**
+   * Lets the engine change git's settings, which commands cannot. It asks the user where needed. A new
+   * worktree is a folder that the agent may work in from now on. Throws like `push`.
+   */
+  git(request: GitRequest): Promise<{ text: string; worktree: string | null }>;
   /** The process that does this turn. Call it before that process can do anything, so that it can always be ended. */
   process(pid: number): void;
   /** For the scripted agent. The engine itself finds out what a real one changed. */

@@ -16,6 +16,7 @@ import {
 import type { AgentAdapter, Answer, TurnEvents } from './agents/agent.ts';
 import type { ProjectSettings } from './folder.ts';
 import { capture, changedFiles, deleteCheckpoint, GitError, saveCheckpoint } from './git.ts';
+import { planGitChange, type GitRequest } from './git-tool.ts';
 import { endProcesses, ProcessTree } from './leftovers.ts';
 import { logFault } from './log.ts';
 import { allowAddress, findRepository, trustedSettings } from './projects.ts';
@@ -282,10 +283,11 @@ export class Chats {
     }
     const before = await this.checkpoint(turn, project, running);
     signal.throwIfAborted();
+    const repository = before?.repository ?? (await findRepository(this.store, project).catch(() => null));
     const { modelId, effortId } = this.store.chat(turn.chatId)!;
     const session = this.store.session(turn.chatId);
     try {
-      await adapter.run({ prompt, folder: project.folder, modelId, effortId, session, projectSettings: settings.texts, signal }, events);
+      await adapter.run({ prompt, folder: project.folder, repository, hasCheckpoint: before !== null, modelId, effortId, session, projectSettings: settings.texts, signal }, events);
     } finally {
       // A program that the agent left behind could still change files.
       await running.processes?.end();
@@ -385,6 +387,18 @@ export class Chats {
     return `Pushed ${plan.branch} (${plan.commit.slice(0, 10)}) to ${plan.remote}.`;
   }
 
+  private async changeGit(turn: Turn, project: Project, running: RunningTurn, request: GitRequest) {
+    const repository = await findRepository(this.store, project);
+    if (!repository) throw new ProblemError('no-git', 'This project is not in a git repository.');
+    const { question, run } = await planGitChange(repository, project.folder, request);
+    if (question) {
+      const { title, detail, reason } = question;
+      const allowed = await this.waitForUser<boolean>(turn, running, { kind: 'approval', title, detail: visible(detail), note: null, reason, ...OPEN });
+      if (!allowed) return { text: 'The user did not allow this. Do not try it another way.', worktree: null };
+    }
+    return run();
+  }
+
   private eventsFor(turn: Turn, project: Project, running: RunningTurn): TurnEvents & { flush(): void } {
     const { store } = this;
     const { signal } = running.stop;
@@ -453,6 +467,10 @@ export class Chats {
       push: (request) => {
         flush();
         return this.askToPush(turn, project, running, request);
+      },
+      git: (request) => {
+        flush();
+        return this.changeGit(turn, project, running, request);
       },
       session: (id) => {
         if (id !== null) begun(); // Without a session it could not begin.
