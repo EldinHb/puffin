@@ -20,7 +20,7 @@ import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { z } from 'zod';
 import { ProblemError, toProblem, type Agent, type AgentModel, type Usage } from '../../protocol/index.ts';
-import { branchesOf, GIT_ACTIONS, gitFolderOf, settleBranches, worktreesIn } from '../git-tool.ts';
+import { branchesOf, GIT_ACTIONS, gitFolderOf, settleBranches, ofOtherWorktrees, worktreesIn } from '../git-tool.ts';
 import { hasOwnFilters, settingsFilesOf, settingsOf } from '../git.ts';
 import { sendsSomething } from '../guard.ts';
 import { spawnRecorded } from '../leftovers.ts';
@@ -304,7 +304,7 @@ async function placesFor(env: Record<string, string>, input: Work, extras: Extra
   return { ...places, closed: [...places.closed, ...scripts], hookScripts: scripts };
 }
 
-async function gitPlaces({ repository, folder, innerProjects }: Work): Promise<Omit<Places, 'hookScripts'>> {
+async function gitPlaces({ repository, folder, origin, innerProjects }: Work): Promise<Omit<Places, 'hookScripts'>> {
   const inside = innerProjects.map((one) => one.folder);
   const closed = inside.map((inner) => join(inner, '.claude'));
   for (const inner of [folder, ...inside]) {
@@ -316,7 +316,7 @@ async function gitPlaces({ repository, folder, innerProjects }: Work): Promise<O
   const [gitFolder, worktrees, branches, files, settings] = await Promise.all([
     gitFolderOf(repository), worktreesIn(repository, folder), branchesOf(repository), settingsFilesOf(repository), settingsOf(repository),
   ]);
-  return { gitFolder, worktrees, branches, closed: [...closed, ...closedInGit(gitFolder), ...files], hasFilters: hasOwnFilters(settings) };
+  return { gitFolder, worktrees, branches, closed: [...closed, ...closedInGit(gitFolder), ...files, ...(folder === origin ? [] : await ofOtherWorktrees(repository, gitFolder))], hasFilters: hasOwnFilters(settings) };
 }
 
 /** The rest of git's folder is for commands, or they could not commit. */
