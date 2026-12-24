@@ -1,4 +1,5 @@
 import { _electron, expect, test as base, type ElectronApplication, type Locator, type Page } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -15,7 +16,7 @@ export class Puffin {
 
   async open() {
     await this.launch();
-    await expect(this.page.locator('.composer:visible, .settings:visible').first()).toBeVisible({ timeout: 15_000 });
+    await expect(this.page.locator('.composer:visible, .page:visible').first()).toBeVisible({ timeout: 15_000 });
     await this.size(1440, 900);
   }
 
@@ -95,6 +96,27 @@ export class Puffin {
   async repository(name = 'garden-planner') {
     mkdirSync(join(this.home, name), { recursive: true });
     return (await this.ask('openRepository', { folder: join(this.home, name) })).repositoryId;
+  }
+
+  /** Makes git repositories of these folders, each with a commit, as real ones have. Before Puffin sees them. */
+  makeGit(...names: string[]) {
+    for (const name of names) {
+      const folder = join(this.home, name);
+      mkdirSync(folder, { recursive: true });
+      const git = (...args: string[]) => execFileSync('git', ['-C', folder, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...args]);
+      git('init', '-q', '-b', 'main');
+      git('commit', '-q', '--allow-empty', '-m', 'First');
+    }
+  }
+
+  /** A project of two repositories, garden-planner and greenhouse-api, in a new chat. */
+  async chooseTwo() {
+    this.makeGit('garden-planner', 'greenhouse-api');
+    await this.chooseFolder();
+    const { projectId } = await this.ask('addProject', { folder: join(this.home, 'garden-planner') });
+    const [first, second] = [await this.repository(), await this.repository('greenhouse-api')];
+    await this.ask('trustRepository', { repositoryId: second, brings: [] });
+    await this.ask('updateProject', { projectId, repositories: [{ repositoryId: first, access: 'change' }, { repositoryId: second, access: 'change' }] });
   }
 
   /** With it, the fake agent pushes through Puffin. */

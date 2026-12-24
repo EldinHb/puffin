@@ -1,28 +1,9 @@
 import type { Locator } from '@playwright/test';
-import { execFileSync } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
-import { join } from 'node:path';
 import { weakText } from './contrast.ts';
 import { expect, test, type Puffin } from './driver.ts';
 
 const card = (view: Locator) => view.getByRole('region', { name: 'Result' });
 const line = (view: Locator, text: string) => view.locator('.ln', { hasText: text });
-
-/** A project of two repositories, garden-planner and greenhouse-api. */
-async function twoRepositories(garden: Puffin) {
-  for (const name of ['garden-planner', 'greenhouse-api']) {
-    const folder = join(garden.home, name);
-    mkdirSync(folder, { recursive: true });
-    const git = (...args: string[]) => execFileSync('git', ['-C', folder, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...args]);
-    git('init', '-q', '-b', 'main');
-    git('commit', '-q', '--allow-empty', '-m', 'First');
-  }
-  await garden.chooseFolder();
-  const { projectId } = await garden.ask('addProject', { folder: `${garden.home}/garden-planner` });
-  const [first, second] = [await garden.repository(), await garden.repository('greenhouse-api')];
-  await garden.ask('trustRepository', { repositoryId: second, brings: [] });
-  await garden.ask('updateProject', { projectId, repositories: [{ repositoryId: first, access: 'change' }, { repositoryId: second, access: 'change' }] });
-}
 
 test('a result says what changed and what is not covered, and Accept makes one line of it', async ({ garden }) => {
   const { view } = garden;
@@ -30,17 +11,18 @@ test('a result says what changed and what is not covered, and Accept makes one l
   await expect(card(view).getByRole('heading', { name: 'Ready to accept' })).toBeVisible();
   await expect(card(view).getByRole('button', { name: /warning\.ts/ })).toContainText('+2 −1');
   await expect(card(view).locator('.gaps li')).toHaveText([
+    'The agent worked without your 2 uncommitted changes.',
     'No tests ran, because this project has no test command.',
     'Accept leaves out changes inside submodules.',
-    'Accept does not run your pre-commit hook.',
-    'The agent worked in a copy, without your 2 uncommitted changes, .env and node_modules/.',
+    'Accept does not run your pre-commit hook. A test command can do that check.',
+    'The agent worked without .env and node_modules/, because git leaves them out of a copy.',
   ]);
   await expect(card(view).locator('h4', { hasText: 'garden-planner' })).toHaveCount(0); // One repository, so no names.
 
   await garden.say('And more');
   await expect(card(view)).toHaveCount(1);
   await expect(view.getByText('1 changed file, also in the newer result below.')).toBeVisible();
-  await expect(card(view)).not.toContainText('worked in a copy'); // Said once.
+  await expect(card(view).locator('.gaps li')).toHaveText(['The agent worked without your 2 uncommitted changes.']); // The rest was said.
   await expect(garden.page.getByRole('region', { name: 'Needs you' })).toContainText('Ready to accept');
 
   await card(view).getByRole('button', { name: 'Accept into main' }).click();
@@ -50,10 +32,13 @@ test('a result says what changed and what is not covered, and Accept makes one l
   await expect(garden.page.getByRole('region', { name: 'Needs you' })).toHaveCount(0);
 });
 
-test('the tests of the project are told: running, passed, and failed with what they said', async ({ garden }) => {
+test('the tests of the project are told: running, passed, and failed with what they said', async ({ puffin: garden }) => {
+  garden.makeGit('garden-planner');
+  await garden.chooseFolder();
   const { view } = garden;
   await garden.ask('updateRepository', { repositoryId: await garden.repository(), test: 'npm test' });
   await garden.say('A job');
+  await expect(card(view).getByText('Running the tests')).toHaveCount(1); // Said once, not twice.
   await card(view).getByRole('button', { name: 'Tests passed' }).click();
   await expect(card(view).getByRole('group', { name: 'What the tests said' })).toHaveText('$ npm test\n43 passed in 1.8 s');
   await expect(card(view).locator('.gaps')).not.toContainText('No tests ran');
@@ -63,6 +48,11 @@ test('the tests of the project are told: running, passed, and failed with what t
   await expect(card(view).getByRole('heading', { name: 'Tests failed' })).toBeVisible();
   await card(view).getByRole('button', { name: 'Tests failed' }).click();
   await expect(card(view)).toContainText('42 passed, 1 failed');
+  // Now it can matter what the copy lacks, and the way to change that is there.
+  await expect(card(view)).toContainText('The tests ran without .env and node_modules/');
+  await card(view).getByRole('button', { name: 'Project settings' }).click();
+  await expect(garden.view.getByRole('textbox', { name: 'Test command of garden-planner' })).toBeFocused();
+  await garden.tab('A job').click();
   await expect(card(view).getByRole('button', { name: 'Accept into main' })).toBeVisible();
 });
 
@@ -90,11 +80,35 @@ test('what was thrown away can come back until work goes on', async ({ garden })
   await expect(garden.view.getByRole('button', { name: 'Bring back' })).toHaveCount(0);
 });
 
+/** The card, Needs you, the sidebar and the tab have the same words, and nowhere a check. */
+async function saysEverywhere({ page, view }: Puffin, text: string) {
+  await expect(card(view).getByRole('heading', { name: text })).toBeVisible();
+  await expect(card(view).locator('h3 .good')).toHaveCount(0);
+  const needs = page.getByRole('region', { name: 'Needs you' });
+  await expect(needs).toContainText(text);
+  const shape = (icon: Locator) => icon.locator('path').getAttribute('d');
+  const mark = await shape(card(view).locator('h3 .bad'));
+  expect(await shape(needs.locator('.item .ic'))).toBe(mark);
+  const row = page.locator('.chatrow .item');
+  await expect(row).toHaveAccessibleDescription(text);
+  expect(await shape(row.locator('.ic'))).toBe(mark);
+  const own = page.getByRole('tab', { selected: true });
+  await expect(own).toHaveAccessibleDescription(text);
+  expect(await shape(own.locator('.problem'))).toBe(mark);
+}
+
 test('Accept that cannot be done names the file and the way on', async ({ garden }) => {
   await garden.say('A job that will clash');
-  const { view } = garden;
+  let { view } = garden;
   await card(view).getByRole('button', { name: 'Accept into main' }).click();
   await expect(card(view).getByRole('alert')).toContainText('Newer commits on main change the same lines: src/frost/warning.ts.');
+  await saysEverywhere(garden, 'Cannot be accepted yet');
+  // It is still so after a restart.
+  await garden.app.close();
+  await garden.open();
+  await saysEverywhere(garden, 'Cannot be accepted yet');
+  await expect(card(garden.view).getByRole('alert')).toContainText('Newer commits on main');
+  ({ view } = garden);
   await card(view).getByRole('button', { name: 'Let the agent solve it' }).click();
   await expect(view.locator('.bubble').last()).toContainText('Newer commits change the same lines as your work');
   await garden.finished();
@@ -113,12 +127,18 @@ test('Accept that cannot be done names the file and the way on', async ({ garden
 });
 
 test('several repositories: one card, by repository, with one Accept that may stop halfway', async ({ puffin: garden }) => {
-  await twoRepositories(garden);
+  await garden.chooseTwo();
   const { view } = garden;
   await garden.say('A job for both, that ends halfway');
   await expect(card(view)).toHaveCount(1);
   await expect(card(view).locator('.repository > h4')).toHaveText(['garden-planner', 'greenhouse-api']);
   await expect(card(view).getByRole('button', { name: /^Accept/ })).toHaveCount(1);
+  // What is the same for both is said once.
+  await expect(card(view).locator('.gaps li')).toHaveText([
+    'The agent worked without your uncommitted changes: 2 in garden-planner and 2 in greenhouse-api.',
+    'No tests ran in garden-planner and greenhouse-api, because there is no test command.',
+    'The agent worked without .env and node_modules/, because git leaves them out of a copy.',
+  ]);
   await card(view).getByRole('button', { name: 'Accept into main' }).click();
 
   await expect(card(view).getByRole('heading', { name: 'Accepted in part' })).toBeVisible();
@@ -126,7 +146,8 @@ test('several repositories: one card, by repository, with one Accept that may st
   await expect(card(view).locator('.repository').nth(1)).toContainText('Not accepted yet.');
   await expect(card(view).getByRole('alert')).toContainText('src/zones.ts changed since then');
   await expect(card(view).getByRole('button', { name: 'Throw away' })).toHaveCount(0);
-  await expect(garden.page.getByRole('region', { name: 'Needs you' })).toContainText('Accepted in part');
+  await expect(card(view).getByRole('alert')).toContainText('Only garden-planner has the work.');
+  await saysEverywhere(garden, 'Accepted in part');
   await card(view).getByRole('button', { name: 'Accept the rest' }).click();
   await expect(view.locator('.accepted .repository')).toHaveCount(2);
 
@@ -134,6 +155,17 @@ test('several repositories: one card, by repository, with one Accept that may st
   await expect(garden.view.locator('.changes h3')).toHaveText(['garden-planner', 'greenhouse-api']);
   await line(garden.view, 'A note').first().locator('.no').click();
   await expect(garden.box).toHaveValue(/ of greenhouse-api, line 1 “A note\.”: $/);
+});
+
+test('the missing test command is said once for a project, not in every chat', async ({ garden }) => {
+  await garden.say('A job');
+  await expect(card(garden.view)).toContainText('No tests ran');
+  await garden.newChat();
+  await garden.say('Another job, with newer commits');
+  await expect(card(garden.view).locator('.gaps li')).toHaveText(['The agent worked without your 2 uncommitted changes.']);
+  await expect(card(garden.view).getByRole('button', { name: 'Project settings' })).toHaveCount(0);
+  await card(garden.view).getByRole('button', { name: 'Accept into main' }).click();
+  await expect(garden.view.locator('.accepted')).toContainText('There were 3 newer commits on main that the agent and the tests did not see.');
 });
 
 test('changes open beside the chat at the file, and a line goes into the reply box, all by keyboard', async ({ garden }) => {
@@ -241,7 +273,7 @@ test('rewinding says what comes back and what does not, and can be undone', asyn
 test('all of it can be read: light, dark and Ledger, both sizes, in a narrow pane and at 200%', async ({ puffin: garden }) => {
   test.setTimeout(90_000);
   const { page } = garden;
-  await twoRepositories(garden);
+  await garden.chooseTwo();
   await garden.ask('updateRepository', { repositoryId: await garden.repository(), test: 'npm run fail' });
   await garden.say('A job for both, that will clash');
   await garden.say('And again for both');

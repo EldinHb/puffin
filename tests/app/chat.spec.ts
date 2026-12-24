@@ -31,7 +31,7 @@ test('first launch: a folder, an agent, a model and an effort, and the first ans
   await expect(view.getByRole('group', { name: 'Output' })).toHaveText('43 tests passed');
   await expect(view.locator('.fold-body')).toContainText(/tokens read, .* written, about \$0\.\d\d/);
   await expect(view.getByRole('region', { name: 'Changed files' })).toContainText('src/frost/warning.test.ts');
-  await expect(view.locator('.use')).toHaveText(/^about \$/);
+  await expect(view.locator('.use')).toHaveText(/^(\$0\.\d\d|under \$0\.01) of \$5$/);
 });
 
 test('an approval and a question are answered in place, and wait in the sidebar until then', async ({ garden }) => {

@@ -105,7 +105,7 @@ test('a turn names the model that worked when it was not the chosen one, and a s
   };
   await garden.send('Fix the warning');
   await garden.finished();
-  await expect(cost).toHaveText(/^about \$/);
+  await expect(cost).toHaveText(/^(under )?\$\S+ of \$5$/);
   await expect(view.getByText('Fake Large', { exact: false }).filter({ hasText: /used|with/i })).toHaveCount(0);
 
   await model('Fake Small');
