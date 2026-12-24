@@ -82,13 +82,15 @@ Agents get a few MCP tools from Puffin. A secret per run tells the engine who is
 
 | Mode | What Claude Code does with it |
 | --- | --- |
-| Ask | Asks before each edit, and before each command that it does not know as only reading |
-| Accept edits (the start) | Changes files in the project, also with simple commands such as `rm` and `mv`. Asks before other commands |
+| Ask | Asks before each edit, and before each command that it does not know as only reading, unless a rule allows it |
+| Accept edits (the start) | Changes files in the project, also with simple commands such as `rm`, `cp` and `touch`. Asks before other commands, unless a rule allows them or the sandbox is on. Puffin adds a question for what cannot be got back, see below |
 | Plan | Reads and makes a plan. An edit is refused, a command that could change something asks. The plan waits for the user, who chooses the mode to carry it out in |
 | Auto | A model judges each action, and asks or refuses when in doubt. Not every model has it |
 | Full access | Asks nothing |
 
 **Pushes and posts ask in every mode but Full access,** whatever the allow rules say: `git push`, `gh pr create`, a write with `gh api`, `glab`, publishing a package. After a yes the command runs as it is, with the user's own login and hooks. The same goes for a change of a script that a hook in the Claude settings starts.
+
+**What cannot be got back asks, but in Auto and Full access,** whatever the allow rules say: deleting or overwriting a file that git ignores, such as `.env`, a stash, a branch with its own commits, a file in another worktree. Without a checkpoint that is every file that is already there. Folders that a build makes again, such as `node_modules`, do not count. A change outside the project asks too, also in a folder that the user added in their own Claude settings, unless an allow rule covers it; reading there is free.
 
 **Reading commands is a help, not a boundary.** Puffin reads the command that the agent gives, not what a script or program inside it does. `sh release.sh` can push without this question. In Ask and Accept edits the command itself is asked; in Auto it is up to the model; with an allow rule nobody is asked.
 
@@ -116,7 +118,7 @@ Agents get a few MCP tools from Puffin. A secret per run tells the engine who is
 1. A command that runs can do all that the user can: write anywhere, read keys, reach any address. The question before it is the only stop.
 2. A push or post inside a script is not seen, and is then not stopped by a network question either.
 3. An agent can read Puffin's data folder with a command, and so its key. With that it could answer its own questions. The edit and read tools refuse that folder.
-4. Commands can change git's settings and hooks, and files that no checkpoint has, such as `.env`. In Accept edits, a simple `rm` of such a file does not ask.
+4. Commands can change git's settings and hooks. Of files that no checkpoint has, such as `.env`, Puffin sees only what the command itself names: a script that deletes them is not recognised, and Auto and Full access do not get this question.
 5. The user's MCP servers and plugin hooks run with their own logins. An MCP tool follows the mode, also when it posts something.
 6. The environment has everything the terminal has, such as `GH_TOKEN` and the SSH agent.
 

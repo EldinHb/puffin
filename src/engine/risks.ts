@@ -47,20 +47,32 @@ export async function destroys(source: string, folder: string, repository: strin
 /** True when this command changes, moves or deletes one of these files, or a folder around it. Only what can be read in it. */
 export function changesOneOf(files: string[], source: string, folder: string): boolean {
   if (!files.length) return false;
-  const targets: string[] = [];
-  const folders = [folder];
-  for (const found of readAll(source, 0)) {
-    if ('overwrites' in found) add(found.overwrites, folders, targets);
-    else if (found.program === 'cd' || found.program === 'pushd') enter(found.args, folders);
-    else ofCall(found, folders, '/dev/null', targets);
-    if (!('overwrites' in found) && found.program === 'tee') add(plain(found.args), folders, targets); // Also when it adds.
-  }
+  const { targets, folders } = changedBy(source, folder);
   try {
     for (const { files: named } of readScript(source).commands) add(named, folders, targets);
   } catch {
     // Not a command that can be read.
   }
   return targets.map((path) => realPath(path)).some((path) => files.some((file) => isInside(path, file)));
+}
+
+/** True when this command deletes or overwrites something that is in the project now. For when there is no checkpoint at all. */
+export function changesSomething(source: string, folder: string, project: string): boolean {
+  const { targets, isUnclear } = changedBy(source, folder);
+  return isUnclear || targets.map(whereItIs).some((path) => path !== null && isInside(project, path));
+}
+
+function changedBy(source: string, folder: string) {
+  const targets: string[] = [];
+  const folders = [folder];
+  let isUnclear = false;
+  for (const found of readAll(source, 0)) {
+    if ('overwrites' in found) isUnclear = !add(found.overwrites, folders, targets) || isUnclear;
+    else if (found.program === 'cd' || found.program === 'pushd') enter(found.args, folders);
+    else isUnclear = ofCall(found, folders, '/dev/null', targets) !== null || isUnclear;
+    if (!('overwrites' in found) && found.program === 'tee') add(plain(found.args), folders, targets); // Also when it adds.
+  }
+  return { targets, folders, isUnclear };
 }
 
 const UNKNOWN_FILES = 'It deletes or overwrites files that are only known when it runs.';
@@ -80,7 +92,9 @@ export async function destroysFiles(repository: string, paths: string[], worktre
     if (path === repository || parts.includes('.git') || existsSync(join(path, '.git'))) return 'It deletes or changes git’s own files, with the commits in them.';
   }
   const list = (...options: string[]) => git(repository, ['--literal-pathspecs', 'ls-files', '-z', ...options, '--', ...there]).then((text) => text.split('\0').filter(Boolean));
-  const [ignored, untracked, tracked] = await Promise.all([list('--others', '--ignored', '--exclude-standard', '--directory'), list('--others'), list('--stage')]);
+  const ignores = ['--others', '--ignored', '--exclude-standard'];
+  // Git itself fails on `--directory` for a path deep in an ignored folder. Without it the list is only longer.
+  const [ignored, untracked, tracked] = await Promise.all([list(...ignores, '--directory').catch(() => list(...ignores)), list('--others'), list('--stage')]);
   const lost = ignored.find((path) => !path.split('/').some((part) => MADE_AGAIN.has(part)));
   if (lost !== undefined) return `It deletes or overwrites a file that git ignores, so no checkpoint has it: ${lost}`;
   if (untracked.some((path) => path.endsWith('/')) || tracked.some((line) => line.startsWith('160000 '))) return 'It deletes a git repository inside the project, with the commits in it.';

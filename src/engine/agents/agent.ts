@@ -22,8 +22,8 @@ export const SENDS_REASON = 'After a yes it goes out under your name.';
 
 /** What the modes of an agent come down to, from careful to free. An adapter takes the ones it has. */
 export const MODES: AgentMode[] = [
-  { id: 'ask', name: 'Ask', kind: 'ask', description: 'Asks before each edit and command.' },
-  { id: 'edits', name: 'Accept edits', kind: 'edits', description: 'Changes files in the project without asking. Asks before commands.' },
+  { id: 'ask', name: 'Ask', kind: 'ask', description: 'Asks before edits and commands, unless a rule allows them.' },
+  { id: 'edits', name: 'Accept edits', kind: 'edits', description: 'Changes project files without asking if you can get them back. Outside the sandbox, most commands ask.' },
   { id: 'plan', name: 'Plan', kind: 'plan', description: 'Reads and makes a plan. Changes nothing until you agree.' },
   { id: 'auto', name: 'Auto', kind: 'auto', description: 'Judges by itself what is safe, and asks about the rest.' },
   { id: 'full', name: 'Full access', kind: 'full', description: 'Asks nothing, also not before a push. Use it only where nothing can be lost.' },

@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, expect, test } from 'vitest';
-import { changesOneOf, destroys, needsGitTool } from '../src/engine/risks.ts';
+import { changesOneOf, changesSomething, destroys, destroysFiles, needsGitTool } from '../src/engine/risks.ts';
 
 let folder: string;
 beforeAll(() => {
@@ -149,4 +149,16 @@ test('a command that changes, moves or deletes the script of a hook is found, an
   ]) expect(changes(command), command).toBe(true);
   for (const command of ['sh src/b.txt', 'cat src/b.txt', 'cp src/b.txt c.txt', 'echo x > src/c.txt', 'rm a.txt', 'npm test', 'rm "$X"']) expect(changes(command), command).toBe(false);
   expect(changesOneOf([], 'rm -rf .', folder)).toBe(false);
+});
+
+test('without any checkpoint, everything that deletes or overwrites a file counts', () => {
+  for (const command of ['rm a.txt', 'echo x > a.txt', 'cd src && rm b.txt', 'rm "$FILE"', 'cp new.txt a.txt']) expect(changesSomething(command, folder, folder), command).toBe(true);
+  for (const command of ['ls', 'npm test 2>/dev/null', 'touch b.txt', 'echo x > fresh.txt', 'mkdir -p lib']) expect(changesSomething(command, folder, folder), command).toBe(false);
+});
+
+test('a file deep in a folder that git ignores counts too', async () => {
+  for (const path of ['private/notes.txt', 'private']) expect(await destroysFiles(folder, [join(folder, path)])).toContain('git ignores');
+  mkdirSync(join(folder, 'private/deep/er'), { recursive: true });
+  writeFileSync(join(folder, 'private/deep/er/x.js'), 'x');
+  expect(await destroysFiles(folder, [join(folder, 'private/deep/er/x.js')])).toContain('git ignores');
 });

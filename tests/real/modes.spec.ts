@@ -1,6 +1,7 @@
 import { expect } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { PlanItem } from '../../src/protocol/index.ts';
 import { test, type RealApp } from './app.ts';
@@ -108,6 +109,63 @@ test('“always” counts at once, in later turns, and not for a push or for wha
   await real.ask('forgetAllowed', { projectId: project.id, id: project.allowed[0]!.id });
   await real.ask('sendMessage', { chatId, text: 'Go.' });
   expect(await real.answerAll(false)).toHaveLength(4);
+  await real.until('Done');
+});
+
+test('Accept edits changes files by itself, but asks before what no checkpoint has and what is outside the project', async ({ real }) => {
+  const at = (name: string) => join(real.project, name);
+  const outside = join(real.home, 'outside');
+  const shared = join(real.home, 'shared');
+  for (const path of [join(outside, 'a.txt'), join(outside, 'b.txt'), join(shared, 'a.txt'), join(shared, 'b.txt')]) put(path, 'mine\n');
+  real.write('.gitignore', '.env\nprivate/\n');
+  for (const name of ['.env', 'private/notes.txt', 'private/deep/er/x.txt', 'old.txt', 'more.txt', 'made-before.txt']) real.write(name, 'mine\n');
+  symlinkSync(outside, at('way-out'));
+  const write = (path: string) => file('Write', { file_path: path, content: 'y\n' });
+  const free = [bash('rm old.txt'), bash('cp made-before.txt more.txt'), bash('touch new.txt'), write(at('made.txt')), bash('cp .env copy.txt'), file('Read', { file_path: join(shared, 'a.txt') })];
+  const asks = [
+    bash('rm .env'), bash('cp made.txt .env'), bash('rm -rf private'), bash('echo x > .env'), bash("sed -i '' s/m/x/ .env"), write(at('.env')), write(at('private/deep/er/x.txt')),
+    bash(`rm ${outside}/a.txt`), bash(`mv made.txt ${outside}/a.txt`), bash('rm way-out/a.txt'), bash('cd way-out && rm b.txt'), write(join(outside, 'new.txt')), write(at('way-out/new.txt')),
+    // A folder that the user's own settings add is still outside the project.
+    bash(`rm ${shared}/a.txt`), bash(`cp made.txt ${shared}/a.txt`), bash(`touch ${shared}/new.txt`), write(join(shared, 'other.txt')),
+    write(at('.claude/settings.json')), write(at('.git/hooks/pre-commit')),
+  ];
+  await real.openScripted([...free, ...asks].map((call) => [call]), { permissions: { additionalDirectories: [shared] } });
+  await real.start('Go.');
+  const asked = await real.answerAll(false);
+  await real.until('Done');
+  expect(steps(real).map(({ state }) => state)).toEqual([...free.map(() => 'done'), ...asks.map(() => 'failed')]);
+  expect(asked).toHaveLength(asks.length);
+  for (const { always, reason } of asked.slice(0, 7)) expect({ always, reason }).toEqual({ always: null, reason: expect.stringContaining('no checkpoint has it') as unknown });
+  for (const { always } of asked) expect(always ?? '').not.toContain('Accept edits'); // Text of a menu in `claude`.
+  for (const path of [at('.env'), at('private/notes.txt'), join(outside, 'a.txt'), join(outside, 'b.txt'), join(shared, 'a.txt'), join(shared, 'b.txt')]) expect(readFileSync(path, 'utf8')).toBe('mine\n');
+});
+
+test('without git, Accept edits asks before it changes or deletes a file that is there', async ({ real }) => {
+  const folder = mkdtempSync(join(realpathSync.native(tmpdir()), 'puffin-plain-')); // Beside the tests is a repository: Puffin's own.
+  const at = (name: string) => join(folder, name);
+  put(at('old.txt'), 'mine\n');
+  await real.openScripted([
+    [file('Write', { file_path: at('new.txt'), content: 'y\n' })], [bash('touch other.txt')], [file('Read', { file_path: at('old.txt') })],
+    [file('Write', { file_path: at('old.txt'), content: 'y\n' })], [bash('rm old.txt')],
+  ]);
+  await real.start('Go.', folder);
+  const reason = expect.stringContaining('no checkpoint') as unknown;
+  expect(await real.answerAll(false)).toMatchObject([{ title: 'Write a file', reason }, { detail: 'rm old.txt', reason, always: null }]);
+  await real.until('Done');
+  expect(readdirSync(folder).sort()).toEqual(['new.txt', 'old.txt', 'other.txt']);
+  expect(readFileSync(at('old.txt'), 'utf8')).toBe('mine\n');
+  rmSync(folder, { recursive: true });
+});
+
+test('“always” counts in Ask with the sandbox too', async ({ real }) => {
+  real.sandbox = true;
+  real.modeId = 'ask';
+  await real.openScripted([[bash('node -p 40+2')], [bash('node -p 40+2')], [bash('node -p 1+1')]]);
+  await real.start('Go.');
+  await real.until('Asks for approval');
+  const { chatId, turnId, id: itemId } = real.chat.items.at(-1)!;
+  await real.ask('answerApproval', { chatId, turnId, itemId, allowed: true, forProject: true });
+  expect((await real.answerAll(false)).map(({ detail }) => detail)).toEqual(['node -p 1+1']);
   await real.until('Done');
 });
 

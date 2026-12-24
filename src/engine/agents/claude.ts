@@ -13,7 +13,8 @@ import {
   type SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk';
 import { existsSync, lstatSync, mkdirSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { z } from 'zod';
 import { ProblemError, toProblem, type Agent, type AgentModel, type Usage } from '../../protocol/index.ts';
 import { branchesOf, GIT_ACTIONS, gitFolderOf, settleBranches, worktreesIn } from '../git-tool.ts';
@@ -22,7 +23,7 @@ import { sendsSomething } from '../guard.ts';
 import { spawnRecorded } from '../leftovers.ts';
 import { logFault } from '../log.ts';
 import { isInside } from '../paths.ts';
-import { changesOneOf, destroys, destroysFiles, needsGitTool } from '../risks.ts';
+import { changesOneOf, changesSomething, destroys, destroysFiles, needsGitTool } from '../risks.ts';
 import { ADDRESS_REASON, MODES, SENDS_REASON, type AgentAdapter, type TurnEvents, type TurnInput } from './agent.ts';
 import { gatherExtras, removeOldExtras, type Extras } from './claude-extras.ts';
 import { checkVersion, findClaude, isSignedIn, notSignedIn, withoutPushKeys, type ClaudeProgram } from './claude-program.ts';
@@ -113,7 +114,7 @@ export class ClaudeAgent implements AgentAdapter {
     const messages = new MessageQueue();
     messages.add(input.prompt ?? CONTINUE);
     const options = optionsFor(program, this.dataFolder, (pid) => events.process(pid), { ...input, modeId: mode.id, extras, places });
-    const guard = new Guard(input, this.dataFolder, places, events, mode, {
+    const guard = new Guard({ ...input, modeId: mode.id }, this.dataFolder, places, events, mode, {
       hasToken: hasToken && input.sandbox,
       plans: join(settingsFolder(program.env), 'plans'),
       say: (text) => messages.add(text),
@@ -337,7 +338,7 @@ function optionsFor({ path, env }: ClaudeProgram, dataFolder: string, process: (
       hooks: turn ? hooksIn(turn.folder, merged(settings.hooks, turn.extras.hooks)) : settings.hooks,
       ...(!hasSandbox && sandbox && { sandbox }),
       ...(turn?.places.hasFilters && { includeGitInstructions: false }),
-      permissions: { ...permissions, allow: [...permissions.allow, ...(turn?.allowRules ?? [])], ...(hasSandbox && { additionalDirectories: [] }), deny: [...permissions.deny, `Read(/${dataFolder}/**)`, `Edit(/${dataFolder}/**)`, `Edit(/${root}/**)`] },
+      permissions: { ...permissions, allow: [...permissions.allow, ...(turn?.allowRules ?? []), ...(hasSandbox || !turn ? [] : readable(turn.folder, permissions.additionalDirectories))], additionalDirectories: [], deny: [...permissions.deny, `Read(/${dataFolder}/**)`, `Edit(/${dataFolder}/**)`, `Edit(/${root}/**)`] },
     } as Options['settings'],
     // When the user turned it on. Commands may write in the project; every network address is asked, and nothing leaves it.
     ...(hasSandbox && {
@@ -345,7 +346,7 @@ function optionsFor({ path, env }: ClaudeProgram, dataFolder: string, process: (
         enabled: true,
         failIfUnavailable: true,
         // Our hook runs first and asks what has to be asked. This also lets a skill run the commands in its text.
-        autoAllowBashIfSandboxed: (turn?.hasCheckpoint ?? false) && !ASKS_COMMANDS.has(modeId),
+        autoAllowBashIfSandboxed: turn !== undefined && startsFree(turn),
         allowUnsandboxedCommands: false,
         // `gh` and other programs in Go check certificates through a service of macOS, which is closed otherwise.
         enableWeakerNetworkIsolation: true,
@@ -364,6 +365,13 @@ function optionsFor({ path, env }: ClaudeProgram, dataFolder: string, process: (
     spawnClaudeCodeProcess: ({ command, args, cwd, env, signal }) => spawnRecorded(command, args, { cwd, env, signal }, process),
   };
 }
+
+/** Folders that the user added in their own settings. The agent may read there, but a change is outside the project, so it asks. */
+const readable = (folder: string, added: string[]) =>
+  added.map((path) => resolve(folder, path.replace(/^~(?=\/|$)/, homedir()))).filter((path) => !/[*?[\]()!\\]/.test(path)).map((path) => `Read(/${path}/**)`);
+
+/** Whether the sandbox lets commands run without a question, as this turn starts. */
+const startsFree = ({ hasCheckpoint, modeId }: Pick<TurnInput, 'hasCheckpoint' | 'modeId'>) => hasCheckpoint && !ASKS_COMMANDS.has(modeId ?? 'ask');
 
 /** In these modes every command asks, also in the sandbox. */
 const ASKS_COMMANDS = new Set(['ask', 'plan']);
@@ -454,6 +462,9 @@ interface Extra {
   say(text: string): void;
 }
 
+const NO_CHECKPOINT = 'There is no checkpoint, so you cannot get back what this changes.';
+const WORKTREE_REASON = 'This is another worktree, and checkpoints do not hold what is in it. A yes counts for all of it until the turn ends.';
+
 /**
  * Looks at every tool call, also those of helper agents and skills, before `claude` decides. Without
  * the sandbox `claude` decides by its mode and the rules in the settings, as in a terminal, and this
@@ -468,7 +479,7 @@ class Guard {
   private readonly asked = new Map<string, { reason: string | null; helper: string | null }>();
 
   constructor(
-    private readonly turn: Pick<TurnInput, 'folder' | 'repository' | 'hasCheckpoint' | 'sandbox'>,
+    private readonly turn: Pick<TurnInput, 'folder' | 'repository' | 'hasCheckpoint' | 'sandbox' | 'modeId'>,
     private readonly dataFolder: string,
     private readonly places: Places,
     private readonly events: TurnEvents,
@@ -487,16 +498,21 @@ class Guard {
     if (refused) return decide('deny', refused);
     this.asked.set(hook.tool_use_id, { reason: null, helper: hook.agent_id ? (hook.agent_type ?? 'helper agent') : null });
     if (this.mode.id === 'full' || name === 'ExitPlanMode' || name === 'AskUserQuestion') return {};
-    const reason = await this.mustAsk(name, input, hook.cwd);
+    const reason = await this.mustAsk(name, input, hook.cwd).catch((error: unknown) => {
+      logFault('checking what an agent wants to do', error);
+      return 'Puffin could not check what this changes.';
+    });
     this.asked.get(hook.tool_use_id)!.reason = reason;
     if (reason) return decide('ask', reason);
     if (name === PUSH_TOOL || name === GIT_TOOL) return decide('allow');
     if (!this.turn.sandbox) return {};
     // The user may have gone to a stricter mode since the sandbox was told to let commands run.
-    if (name === 'Bash' && ASKS_COMMANDS.has(this.mode.id)) return decide('ask');
+    if (name === 'Bash' && ASKS_COMMANDS.has(this.mode.id)) return startsFree(this.turn) ? decide('ask') : {};
     if (this.mode.id !== 'edits' || !FREE.has(name)) return {};
     if (this.turn.hasCheckpoint) return decide('allow');
-    return name === 'Bash' || changedFile(this.turn.folder, name, input) !== null ? decide('ask', 'There is no checkpoint, so you cannot get back what this changes.') : {};
+    if (name !== 'Bash' && changedFile(this.turn.folder, name, input) === null) return {};
+    this.asked.get(hook.tool_use_id)!.reason = NO_CHECKPOINT;
+    return decide('ask', NO_CHECKPOINT);
   };
 
   /** A skill can have commands in its text, which run before the agent reads it. There is no moment to ask. */
@@ -523,9 +539,9 @@ class Guard {
       const address = name === 'SandboxNetworkAccess' || (sandbox && name === 'WebFetch') ? (hostOf(input) ?? undefined) : undefined;
       const theirs = autoModeUnchecked ? 'Auto could not judge this one.' : /^This command requires approval\.?$/.test(decisionReason ?? '') ? null : (decisionReason ?? null);
       const why = address ? ADDRESS_REASON : (reason ?? (isPlanning && name === 'Bash' ? ONLY_PLANNING : theirs));
-      // Not when Puffin itself had a reason to ask: it would ask again all the same.
+      // Not when Puffin itself had a reason to ask: it would ask again all the same. In Auto the model judges.
       const kept: PermissionUpdate[] = [];
-      const offer = reason || address || isPlanning || (await this.losesWork(input)) ? null : ruleFrom(suggestions);
+      const offer = reason || address || isPlanning || this.mode.id === 'auto' ? null : ruleFrom(input, suggestions);
       const always = offer && { rule: offer.words, rules: offer.rules, onChosen: () => void kept.push({ ...offer.update, destination: 'session' }) };
       const allowed = await events.approve({ title, detail: approvalDetail(folder, input, note), note, reason: why, helper, address, always: always ?? undefined });
       if (!allowed) return { behavior: 'deny', message: REFUSED };
@@ -536,12 +552,6 @@ class Guard {
       return { behavior: 'deny', message: 'The user stopped the turn.', interrupt: true };
     }
   };
-
-  /** A command that deletes what no checkpoint has is worth a question each time. */
-  private async losesWork({ command }: ToolInput) {
-    const { folder, repository } = this.turn;
-    return typeof command === 'string' && repository !== null && (await destroys(command, folder, repository).catch(() => 'unknown')) !== null;
-  }
 
   private async showPlan(input: ToolInput, helper: string | null) {
     if (typeof input.plan !== 'string' || !input.plan.trim()) return { behavior: 'deny' as const, message: 'There is no plan in the plan file yet. Write it there first, then use ExitPlanMode again.' };
@@ -570,10 +580,10 @@ class Guard {
     if (file && hookScripts.some((path) => isInside(path, file))) return HOOK_REASON;
     const command = typeof input.command === 'string' ? input.command : null;
     if (!sandbox) {
-      if (command === null) return null;
-      const sending = sendsSomething(command);
+      const sending = command === null ? null : sendsSomething(command);
       if (sending && sending.kind !== 'unclear') return `${sending.reason} ${SENDS_REASON}`;
-      return changesOneOf(hookScripts, command, cwd) ? HOOK_REASON : null;
+      if (command !== null && changesOneOf(hookScripts, command, cwd)) return HOOK_REASON;
+      return this.mode.id === 'auto' ? null : this.losesWork(command, file, cwd);
     }
 
     if (name === 'WebFetch' || name === 'SandboxNetworkAccess') return ADDRESS_REASON;
@@ -582,23 +592,35 @@ class Guard {
     if (file && this.mode.id === 'plan' && isInside(this.extra.plans, file)) return null;
     const reason = leavesFolder(folder, name, input) ?? readsKeys(folder, name, input);
     if (reason) return reason;
-    if (this.worktreeOf(name, input)) return 'This is another worktree, and checkpoints do not hold what is in it. A yes counts for all of it until the turn ends.';
+    if (this.worktreeOf(name, input)) return WORKTREE_REASON;
     if (file && closed.some((path) => isInside(path, file))) return 'Git or another project reads its settings here, and those can run commands.';
     return file && repository && hasCheckpoint ? destroysFiles(repository, [file], agreed) : null;
   }
 
+  /** Without the sandbox: why the user cannot get back what this changes in the project. The rest, also outside it, is up to `claude`. */
+  private async losesWork(command: string | null, file: string | null, cwd: string): Promise<string | null> {
+    const { folder, repository, hasCheckpoint } = this.turn;
+    if (file !== null && !isInside(folder, file)) return null;
+    if (!repository || !hasCheckpoint) return (command !== null ? changesSomething(command, cwd, folder) : file !== null && existsSync(file)) ? NO_CHECKPOINT : null;
+    const agreed = [...this.agreed];
+    if (command !== null) return destroys(command, cwd, repository, agreed);
+    if (file === null) return null;
+    return this.places.worktrees.some((path) => isInside(path, file) && !this.agreed.has(path)) ? WORKTREE_REASON : destroysFiles(repository, [file], agreed);
+  }
+
   /** The other worktree in which this changes a file, when the user did not agree with that yet. */
   private worktreeOf(name: string, input: ToolInput): string | undefined {
-    if (!this.turn.sandbox) return undefined;
     const file = changedFile(this.turn.folder, name, input);
     return file === null ? undefined : this.places.worktrees.find((path) => isInside(path, file) && !this.agreed.has(path));
   }
 }
 
 /** The rule that `claude` offers for "always", as a terminal does. Null when it has none, or one that we cannot say exactly. */
-function ruleFrom(suggestions: PermissionUpdate[] = []) {
+function ruleFrom({ command }: ToolInput, suggestions: PermissionUpdate[] = []) {
   const update = suggestions.find((one) => one.type === 'addRules' && one.behavior === 'allow');
   if (update?.type !== 'addRules' || !update.rules.length) return null;
+  // For some commands `claude` puts the text of its own menu where the rule should be.
+  if (typeof command === 'string' && !update.rules.every(({ ruleContent }) => command.includes((ruleContent ?? '').replace(/ \*$/, '')))) return null;
   const words = update.rules.map(ruleInWords);
   if (!words.every((one) => one !== null)) return null;
   return { update, words: `${words.join(' and ')}, in this project`, rules: update.rules.map(ruleText) };
