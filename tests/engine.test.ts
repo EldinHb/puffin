@@ -203,7 +203,6 @@ test('stopping ends the turn and closes what was open', async () => {
   const client = await online();
   const chatId = await startChat(client, 'approval');
   await until(client, chatId, 'Asks for approval');
-  expect(await client.request('sendMessage', { chatId, text: 'More' })).toMatchObject({ problem: { code: 'busy' } });
   await client.ask('stopTurn', { chatId });
   await until(client, chatId, 'Stopped');
   expect(client.chat(chatId).turns[0]).toMatchObject({ stoppedBy: 'user', problem: null });
@@ -212,12 +211,80 @@ test('stopping ends the turn and closes what was open', async () => {
   await until(client, chatId, 'Has a question');
 });
 
+test('a message during a turn goes to the agent when it can take it', async () => {
+  engine.close();
+  engine = await start(3);
+  const client = await online();
+  const chatId = await startChat(client, 'Fix it');
+  await client.ask('sendMessage', { chatId, text: 'And the docs' });
+  expect(client.chat(chatId).chat.waiting).toMatchObject([{ text: 'And the docs' }]);
+  await until(client, chatId, 'Done');
+  const chat = client.chat(chatId);
+  expect(chat.chat.waiting).toEqual([]);
+  expect(chat.turns).toHaveLength(1);
+  const place = client.texts(chatId).indexOf('And the docs');
+  expect(client.texts(chatId)[place + 1]).toContain('You also wrote: “And the docs”');
+  expect(chat.turns[0]!.usage).toMatchObject({ cachedTokens: 10_000, dollars: expect.any(Number) as number });
+});
+
+test('a message the agent cannot take waits for the end of the turn, or can be taken back', async () => {
+  engine.close();
+  engine = await start(1);
+  const client = await online();
+  const chatId = await startChat(client, 'long');
+  await client.ask('sendMessage', { chatId, text: 'Never mind' });
+  await client.ask('sendMessage', { chatId, text: 'question' });
+  const messageId = client.chat(chatId).chat.waiting[0]!.id;
+  expect(await client.ask('takeBackMessage', { chatId, messageId })).toEqual({ text: 'Never mind' });
+  expect(await client.request('takeBackMessage', { chatId, messageId })).toMatchObject({ problem: { code: 'already-delivered' } });
+  await until(client, chatId, 'Has a question');
+  expect(client.chat(chatId).turns.map((turn) => turn.state)).toEqual(['done', 'working']);
+  expect(client.texts(chatId)).toEqual(['long', LONG_REPLY, 'question']);
+});
+
+test('after stop a message keeps waiting, also through a restart, until the user acts', async () => {
+  const client = await online();
+  const chatId = await startChat(client, 'approval');
+  await until(client, chatId, 'Asks for approval');
+  await client.ask('sendMessage', { chatId, text: 'First' });
+  await client.ask('stopTurn', { chatId });
+  await until(client, chatId, 'Stopped');
+  client.close();
+  engine.close();
+  engine = await start();
+  const back = await online();
+  expect(back.chat(chatId).chat.waiting).toMatchObject([{ text: 'First' }]);
+  expect(back.status(chatId)).toBe('Stopped');
+  await back.ask('sendWaiting', { chatId });
+  await until(back, chatId, 'Done');
+  expect(back.chat(chatId).chat.waiting).toEqual([]);
+  expect(back.texts(chatId)[0]).toBe('First');
+  expect(await back.request('sendWaiting', { chatId })).toMatchObject({ ok: false });
+});
+
+test('a removed chat stops, disappears everywhere, and can be brought back', async () => {
+  const client = await online();
+  const chatId = await startChat(client, 'question');
+  await until(client, chatId, 'Has a question');
+  await client.ask('removeChat', { chatId });
+  expect(client.state.chats.size).toBe(0);
+  expect(needsYou(client.state)).toEqual([]);
+  expect(await client.request('sendMessage', { chatId, text: 'Hi' })).toMatchObject({ problem: { code: 'not-found' } });
+  expect((await online()).state.chats.size).toBe(0);
+
+  await client.ask('restoreChat', { chatId });
+  await until(client, chatId, 'Stopped');
+  expect(client.chat(chatId).loaded).toBe(false);
+  await client.ask('loadChat', { chatId });
+  expect(client.texts(chatId)).toEqual(['question']);
+});
+
 test('after a crash the turn is stopped, its question expires and the chat can continue', async () => {
   engine.close();
   const store = new Store(folder);
-  store.putProject({ id: 'p', name: 'p', folder, createdAt: 1 });
-  store.putChat({ id: 'c', projectId: 'p', title: 'c', agentId: 'fake', modelId: 'fake-small', effortId: null, createdAt: 1, updatedAt: 1 });
-  store.putTurn({ id: 't', chatId: 'c', number: 1, state: 'working', stoppedBy: null, problem: null, startedAt: 1, endedAt: null, checkpointId: null });
+  store.putProject({ id: 'p', name: 'p', folder, createdAt: 1, noCheckpoints: null });
+  store.putChat({ id: 'c', projectId: 'p', title: 'c', agentId: 'fake', modelId: 'fake-small', effortId: null, createdAt: 1, updatedAt: 1, waiting: [], removedAt: null });
+  store.putTurn({ id: 't', chatId: 'c', number: 1, state: 'working', stoppedBy: null, problem: null, startedAt: 1, endedAt: null, checkpointId: null, usage: null });
   const item = { chatId: 'c', turnId: 't', createdAt: 1 };
   store.putItem({ ...item, id: 's', number: 1, kind: 'step', action: 'command', title: 'x', detail: null, output: null, state: 'working' });
   store.putItem({ ...item, id: 'a', number: 2, kind: 'approval', title: 'x', detail: 'x', reason: null, state: 'open', allowed: null });

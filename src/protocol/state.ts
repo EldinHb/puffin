@@ -94,6 +94,15 @@ function applyChange(state: ClientState, change: Change): ClientState {
       const known = state.chats.get(chat.id) ?? { chat, loaded: true, turns: [], items: [] };
       return { ...state, chats: new Map(state.chats).set(chat.id, { ...known, chat }) };
     }
+    case 'chat-removed': {
+      const chats = new Map(state.chats);
+      chats.delete(change.chatId);
+      return { ...state, chats };
+    }
+    case 'chat-restored': {
+      const { chat, turns } = change;
+      return { ...state, chats: new Map(state.chats).set(chat.id, { chat, loaded: false, turns, items: [] }) };
+    }
     case 'turn':
       return updateChat(state, change.turn.chatId, (chat) => ({ ...chat, turns: insert(chat.turns, change.turn) }));
     case 'item':

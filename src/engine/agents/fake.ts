@@ -26,18 +26,28 @@ export class FakeAgent implements AgentAdapter {
 
   async run({ prompt, modelId, effortId, signal }: TurnInput, events: TurnEvents) {
     let count = 0;
+    let words = 0;
+    const report = () => {
+      const inputTokens = 12_000 + words * 2;
+      // The small model has no known price, so that the window can show that too.
+      const dollars = modelId === 'fake-large' ? (inputTokens + words * 5) / 1_000_000 : null;
+      events.usage({ inputTokens, cachedTokens: 10_000, outputTokens: words, dollars });
+    };
     const say = async (text: string) => {
       const key = `text-${count++}`;
       for (const word of text.split(/(?<=\s)/)) {
         await sleep(this.pace, undefined, { signal });
         events.text(key, word);
+        words++;
       }
+      report();
     };
     const step = async (doing: Pick<Step, 'action' | 'title' | 'detail'>, output: string | null, ok = true) => {
       const key = `step-${count++}`;
       events.step(key, { ...doing, output: null, state: 'working' });
       await sleep(this.pace * 30, undefined, { signal });
       events.step(key, { ...doing, output, state: ok ? 'done' : 'failed' });
+      for (const message of events.takeMessages()) await say(`You also wrote: “${message}”. I take that along.`);
     };
 
     if (prompt === null) return say('I picked up where I was. Everything is finished now.');

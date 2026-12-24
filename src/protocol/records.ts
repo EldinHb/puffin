@@ -12,8 +12,14 @@ export const Project = z.object({
   name: z.string(),
   folder: z.string(),
   createdAt: time,
+  /** Why turns in this project have no checkpoint. Null when they do. */
+  noCheckpoints: Problem.nullable().default(null),
 });
 export type Project = z.infer<typeof Project>;
+
+/** A message the user sent while the agent was working, and that the agent does not have yet. */
+export const WaitingMessage = z.object({ id, text: z.string(), createdAt: time });
+export type WaitingMessage = z.infer<typeof WaitingMessage>;
 
 export const Chat = z.object({
   id,
@@ -27,8 +33,27 @@ export const Chat = z.object({
   createdAt: time,
   /** When the user last sent something. */
   updatedAt: time,
+  /**
+   * In the order they were sent. They become text items when the agent gets them: during the turn
+   * if it can, or else as a new turn after it. When a turn is stopped or fails they stay here
+   * until the user sends something, continues, or asks to send them.
+   */
+  waiting: z.array(WaitingMessage).default([]),
+  /** When the user removed it. Windows never see removed chats. */
+  removedAt: time.nullable().default(null),
 });
 export type Chat = z.infer<typeof Chat>;
+
+export const Usage = z.object({
+  /** All tokens the model read, including the cached ones. */
+  inputTokens: z.number(),
+  /** The part of the input that came from the cache, which costs much less. */
+  cachedTokens: z.number(),
+  outputTokens: z.number(),
+  /** An estimate, because a subscription is not billed per call. Null when no price is known. */
+  dollars: z.number().nullable(),
+});
+export type Usage = z.infer<typeof Usage>;
 
 /** One message of the user and everything the agent does with it. */
 export const Turn = z.object({
@@ -45,6 +70,8 @@ export const Turn = z.object({
   endedAt: time.nullable(),
   /** The code as it was before this turn. */
   checkpointId: id.nullable(),
+  /** Grows during the turn, if the agent reports it. Null until it does. */
+  usage: Usage.nullable().default(null),
 });
 export type Turn = z.infer<typeof Turn>;
 

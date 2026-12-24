@@ -42,6 +42,10 @@ const { chatId } = await request('startChat', { projectId, agentId, modelId, eff
 - **Requests** are listed in `src/protocol/messages.ts`. They throw a `ProblemError`; show `problem.message` and `problem.fix`. `toProblem(error)` handles any error. The changes a request makes are in the state before it returns.
 - **Status:** `chatStatus(chat)` gives text and icon name for every place that shows one. `needsYou(state)` is the Needs you list. Do not work these out again elsewhere.
 - **A new chat** is only a draft in the window until `startChat` sends its first message.
+- **A message while the agent works** goes to `chat.waiting`; show it as waiting. `takeBackMessage` returns its text, for the draft. When the agent gets it, it leaves the list and becomes an item. After a stopped or failed turn it stays, and `sendWaiting`, a new message or Continue sends it.
+- **Use:** `turn.usage` has tokens and dollars. Dollars are an estimate, or null when no price is known.
+- **Removing a chat:** `removeChat` at once, then offer Undo with `restoreChat`. That works for at least a day.
+- **No checkpoints:** `project.noCheckpoints` says why, for example because the folder has no git.
 - **Streaming:** text grows about 25 times a second. The text being written is the last item of a turn that is `working`.
 - **After a turn** that is `stopped` or `failed`, offer Continue (`continueChat`). `turn.problem` says why it failed.
 - **Folder dialog:** `window.puffin.chooseFolder()`, then `request('addProject', { folder })`.
@@ -59,4 +63,4 @@ A word in the message chooses what it does:
 | `long` | About eight seconds of Markdown: headings, code, a table, many paragraphs |
 | anything else | Text, four steps, an answer and a result with changed files |
 
-It has one model with efforts and one without. New behaviour goes in `src/engine/agents/fake.ts`.
+It takes a message you send during a turn after its next step. During `long` there are no steps, so the message waits for the end. It has one model with efforts and a price, and one without either. New behaviour goes in `src/engine/agents/fake.ts`.

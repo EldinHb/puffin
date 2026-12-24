@@ -7,7 +7,7 @@ export function addProject(store: Store, folder: string): string {
   const path = existingFolder(folder);
   const known = store.projectIn(path);
   if (known) return known.id;
-  const project = { id: newId(), name: basename(path) || path, folder: path, createdAt: Date.now() };
+  const project = { id: newId(), name: basename(path) || path, folder: path, createdAt: Date.now(), noCheckpoints: null };
   store.putProject(project);
   return project.id;
 }

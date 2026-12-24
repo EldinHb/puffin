@@ -1,4 +1,4 @@
-import type { Agent, QuestionItem, ResultItem, StepItem } from '../../protocol/index.ts';
+import type { Agent, QuestionItem, ResultItem, StepItem, Usage } from '../../protocol/index.ts';
 
 /** What the engine asks of an agent. There is one of these per kind of agent. */
 export interface AgentAdapter {
@@ -36,4 +36,11 @@ export interface TurnEvents {
   ask(question: Question): Promise<Answer>;
   /** The files this turn changed. */
   result(files: ResultItem['files']): void;
+  /** What the turn used up to now, not what was added. */
+  usage(usage: Usage): void;
+  /**
+   * What the user wrote since the turn began. Taking it means the agent has it now. An agent that
+   * cannot take messages during a turn never calls this; they are sent when the turn ends.
+   */
+  takeMessages(): string[];
 }

@@ -6,10 +6,14 @@ export const Problem = z.object({
     'invalid', // the request does not make sense
     'not-found',
     'busy', // the agent is still working in this chat
+    'already-delivered', // the agent has this message, so it cannot be taken back
     'nothing-to-continue',
     'already-answered',
     'folder-missing',
+    'no-git', // no checkpoints, because the folder is not in a git repository
     'agent-unavailable',
+    'agent-not-installed',
+    'agent-not-signed-in',
     'agent-failed',
     'engine-replaced', // an engine from another version is finishing its work
     'offline', // no connection to the engine

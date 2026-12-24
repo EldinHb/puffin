@@ -51,6 +51,19 @@ export async function startEngine({ folder, socketPath, build, agents, onReplace
         chats.sendMessage(chatId, text);
         return {};
       },
+      takeBackMessage: ({ chatId, messageId }) => ({ text: chats.takeBackMessage(chatId, messageId) }),
+      sendWaiting: ({ chatId }) => {
+        chats.sendWaiting(chatId);
+        return {};
+      },
+      removeChat: ({ chatId }) => {
+        chats.removeChat(chatId);
+        return {};
+      },
+      restoreChat: ({ chatId }) => {
+        chats.restoreChat(chatId);
+        return {};
+      },
       continueChat: ({ chatId }) => {
         chats.continueChat(chatId);
         return {};

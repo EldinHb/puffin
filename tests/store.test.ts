@@ -4,11 +4,11 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { Store } from '../src/engine/store.ts';
-import type { NumberedChange, Project, TextItem } from '../src/protocol/index.ts';
+import type { Chat, NumberedChange, Project, TextItem } from '../src/protocol/index.ts';
 
 let folder: string;
 let store: Store;
-const project = (id: string): Project => ({ id, name: id, folder: `/${id}`, createdAt: 1 });
+const project = (id: string): Project => ({ id, name: id, folder: `/${id}`, createdAt: 1, noCheckpoints: null });
 
 beforeEach(() => {
   folder = mkdtempSync(join(tmpdir(), 'puffin-'));
@@ -77,6 +77,16 @@ test('a client gets the changes it missed, or null when they are gone', () => {
   });
   expect(store.changesSince(1)).toBeNull();
   expect(store.changesSince(store.lastSeq() - 5)).toHaveLength(5);
+});
+
+test('chats that were removed long ago are deleted, others stay', () => {
+  const chat = (id: string, removedAt: number | null): Chat => ({
+    id, projectId: 'p', title: id, agentId: 'a', modelId: 'm', effortId: null, createdAt: 1, updatedAt: 1, waiting: [], removedAt,
+  });
+  for (const one of [chat('old', 5), chat('recent', 50), chat('kept', null)]) store.putChat(one);
+  store.purgeRemoved(10);
+  expect(['old', 'recent', 'kept'].map((id) => store.chat(id)?.id)).toEqual([undefined, 'recent', 'kept']);
+  expect(store.snapshot().chats.map((one) => one.id)).toEqual(['kept']);
 });
 
 test('data of a newer version is refused, not damaged', () => {

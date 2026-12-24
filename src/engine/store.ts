@@ -80,6 +80,16 @@ export class Store {
     this.put('chat', chat, { type: 'chat', chat });
   }
 
+  /** Stores the chat as removed. Windows drop it. */
+  removeChat(chat: Chat) {
+    this.put('chat', chat, { type: 'chat-removed', chatId: chat.id });
+  }
+
+  restoreChat(chat: Chat) {
+    const last = this.lastTurn(chat.id);
+    this.put('chat', chat, { type: 'chat-restored', chat, turns: last ? [last] : [] });
+  }
+
   putTurn(turn: Turn) {
     this.put('turn', turn, { type: 'turn', turn });
   }
@@ -119,6 +129,17 @@ export class Store {
     return this.read(Chat, 'from chat where id = ?', id)[0];
   }
 
+  /** Deletes chats that were removed before this time, with everything in them. */
+  purgeRemoved(before: number) {
+    this.write(() => {
+      const old = this.db.prepare(`select id from chat where body ->> 'removedAt' < ?`).all(before);
+      for (const { id } of old) {
+        for (const table of ['item', 'turn']) this.db.prepare(`delete from ${table} where chatId = ?`).run(id!);
+        this.db.prepare('delete from chat where id = ?').run(id!);
+      }
+    });
+  }
+
   item(id: string): Item | undefined {
     return this.read(Item, 'from item where id = ?', id)[0];
   }
@@ -151,7 +172,7 @@ export class Store {
   snapshot(): Omit<Snapshot, 'agents'> {
     return {
       projects: this.read(Project, 'from project order by rowid'),
-      chats: this.read(Chat, 'from chat order by rowid'),
+      chats: this.read(Chat, `from chat where body ->> 'removedAt' is null order by rowid`),
       turns: this.read(Turn, 'from turn where (chatId, number) in (select chatId, max(number) from turn group by chatId)'),
       items: this.read(Item, `from item where body ->> 'state' = 'open' order by number`),
     };

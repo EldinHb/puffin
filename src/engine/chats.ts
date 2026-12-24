@@ -8,12 +8,15 @@ import {
   type Item,
   type Params,
   type Turn,
+  type WaitingMessage,
 } from '../protocol/index.ts';
 import type { AgentAdapter, Answer, TurnEvents } from './agents/agent.ts';
 import { newId, type Store } from './store.ts';
 
 /** Streamed text is stored and sent this often, not for every word. */
 const TEXT_INTERVAL = 40;
+/** How long a removed chat can be brought back, at least. */
+const KEEP_REMOVED = 24 * 60 * 60 * 1000;
 
 type NewItem = Item extends infer One ? (One extends Item ? Omit<One, 'id' | 'chatId' | 'turnId' | 'number' | 'createdAt'> : never) : never;
 
@@ -34,6 +37,7 @@ export class Chats {
 
   /** Brings the records in order after a crash, and looks up the agents. */
   async start(adapters: AgentAdapter[]) {
+    this.store.purgeRemoved(Date.now() - KEEP_REMOVED);
     for (const turn of this.store.workingTurns()) this.endTurn(turn, { state: 'stopped', stoppedBy: 'engine' });
     for (const adapter of adapters) {
       const agent = await adapter.describe();
@@ -63,8 +67,10 @@ export class Chats {
       ...this.choice(agentId, modelId, effortId),
       createdAt: now,
       updatedAt: now,
+      waiting: [],
+      removedAt: null,
     };
-    this.startTurn(chat, text);
+    this.startTurn(chat, [newMessage(text)]);
     return chat.id;
   }
 
@@ -78,7 +84,36 @@ export class Chats {
   }
 
   sendMessage(chatId: string, text: string) {
-    this.startTurn({ ...this.chat(chatId), updatedAt: Date.now() }, text);
+    const chat = { ...this.chat(chatId), updatedAt: Date.now() };
+    const waiting = [...chat.waiting, newMessage(text)];
+    if (this.running.has(chatId)) this.store.putChat({ ...chat, waiting });
+    else this.startTurn(chat, waiting);
+  }
+
+  takeBackMessage(chatId: string, messageId: string): string {
+    const chat = this.chat(chatId);
+    const message = chat.waiting.find((one) => one.id === messageId);
+    if (!message) throw new ProblemError('already-delivered', 'The agent already has this message.');
+    this.store.putChat({ ...chat, waiting: chat.waiting.filter((one) => one !== message) });
+    return message.text;
+  }
+
+  sendWaiting(chatId: string) {
+    const chat = this.chat(chatId);
+    if (!chat.waiting.length) throw new ProblemError('already-delivered', 'No message is waiting.');
+    this.startTurn(chat, chat.waiting);
+  }
+
+  removeChat(chatId: string) {
+    const chat = this.chat(chatId);
+    this.stopTurn(chatId);
+    this.store.removeChat({ ...chat, removedAt: Date.now() });
+  }
+
+  restoreChat(chatId: string) {
+    const chat = this.store.chat(chatId);
+    if (!chat) throw new ProblemError('not-found', 'This chat was removed too long ago to bring it back.');
+    if (chat.removedAt !== null) this.store.restoreChat({ ...chat, removedAt: null });
   }
 
   continueChat(chatId: string) {
@@ -108,8 +143,8 @@ export class Chats {
     resolve(answer);
   }
 
-  /** Stores the chat with its new turn, and lets the agent begin. */
-  private startTurn(chat: Chat, prompt: string | null) {
+  /** Stores the chat with its new turn, and lets the agent begin. Null goes on with the last turn. */
+  private startTurn(chat: Chat, messages: WaitingMessage[] | null) {
     if (this.running.has(chat.id)) {
       throw new ProblemError('busy', 'The agent is still working.', 'Wait until it is done, or stop it first.');
     }
@@ -130,16 +165,18 @@ export class Chats {
       startedAt: Date.now(),
       endedAt: null,
       checkpointId: null,
+      usage: null,
     };
     this.store.write(() => {
       this.store.putChat(chat);
       this.store.putTurn(turn);
-      if (prompt !== null) this.addItem(turn, { kind: 'text', from: 'user', text: prompt });
+      if (messages) this.deliver(turn, messages);
     });
 
     const running: RunningTurn = { stop: new AbortController(), waiting: new Map() };
     this.running.set(chat.id, running);
     const { signal } = running.stop;
+    const prompt = messages && messages.map((message) => message.text).join('\n\n');
     const events = this.eventsFor(turn, running);
     const { modelId, effortId } = chat;
     void adapter
@@ -156,7 +193,29 @@ export class Chats {
         events.flush();
         this.running.delete(chat.id);
         this.endTurn(turn, signal.aborted ? { state: 'stopped', stoppedBy: 'user' } : end);
+        if (!signal.aborted && end.state === 'done') this.sendHeld(chat.id);
       });
+  }
+
+  /** After a finished turn, what the agent could not take during it becomes the next one. */
+  private sendHeld(chatId: string) {
+    const chat = this.store.chat(chatId);
+    if (!chat?.waiting.length) return;
+    try {
+      this.startTurn(chat, chat.waiting);
+    } catch (error) {
+      // The messages keep waiting, and the user can send them later.
+      if (!(error instanceof ProblemError)) throw error;
+    }
+  }
+
+  /** Turns waiting messages into items of the turn. From here on they cannot be taken back. */
+  private deliver(turn: Turn, messages: WaitingMessage[]) {
+    this.store.write(() => {
+      const chat = this.store.chat(turn.chatId)!;
+      this.store.putChat({ ...chat, waiting: chat.waiting.filter((one) => !messages.some(({ id }) => id === one.id)) });
+      for (const { text } of messages) this.addItem(turn, { kind: 'text', from: 'user', text });
+    });
   }
 
   private eventsFor(turn: Turn, { stop: { signal }, waiting }: RunningTurn): TurnEvents & { flush(): void } {
@@ -212,6 +271,17 @@ export class Chats {
         flush();
         this.addItem(turn, { kind: 'result', files });
       },
+      usage: (usage) => {
+        const now = store.lastTurn(turn.chatId);
+        if (now?.id === turn.id) store.putTurn({ ...now, usage });
+      },
+      takeMessages: () => {
+        const messages = signal.aborted ? [] : (store.chat(turn.chatId)?.waiting ?? []);
+        if (!messages.length) return [];
+        flush();
+        this.deliver(turn, messages);
+        return messages.map((message) => message.text);
+      },
     };
   }
 
@@ -222,7 +292,8 @@ export class Chats {
         if (waitsForUser(item)) this.store.putItem({ ...item, state: 'expired' });
         if (item.kind === 'step' && item.state === 'working') this.store.putItem({ ...item, state: 'stopped' });
       }
-      this.store.putTurn({ ...turn, endedAt: Date.now(), ...end });
+      const now = this.store.lastTurn(turn.chatId)!;
+      this.store.putTurn({ ...now, endedAt: Date.now(), ...end });
     });
   }
 
@@ -236,7 +307,7 @@ export class Chats {
 
   private chat(id: string): Chat {
     const chat = this.store.chat(id);
-    if (!chat) throw new ProblemError('not-found', 'This chat does not exist any more.');
+    if (!chat || chat.removedAt !== null) throw new ProblemError('not-found', 'This chat does not exist any more.');
     return chat;
   }
 
@@ -260,6 +331,8 @@ export class Chats {
     return { modelId, effortId: known ? effortId : model.defaultEffortId };
   }
 }
+
+const newMessage = (text: string): WaitingMessage => ({ id: newId(), text, createdAt: Date.now() });
 
 function titleFrom(text: string): string {
   const line = text.trim().split('\n')[0]!.trim();

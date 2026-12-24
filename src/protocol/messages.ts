@@ -3,7 +3,7 @@ import { Problem } from './problem.ts';
 import { Agent, Chat, Item, Project, Turn } from './records.ts';
 
 /** Raise this when messages change in a way an older client or engine cannot follow. */
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 
 // ---- What the window can ask for ----
 
@@ -31,10 +31,18 @@ export const requests = {
   },
   /** Makes the engine send a "chat" message with all turns and items of this chat. */
   loadChat: { params: z.object({ chatId: id }), result: nothing },
-  /** Refused with "busy" while the agent works. */
+  /** While the agent works, the message waits in `chat.waiting` until the agent can take it. */
   sendMessage: { params: z.object({ chatId: id, text }), result: nothing },
+  /** Takes a waiting message back and returns its text. Refused with "already-delivered" when it is too late. */
+  takeBackMessage: { params: z.object({ chatId: id, messageId: id }), result: z.object({ text: z.string() }) },
+  /** Sends what is still waiting after a turn was stopped or failed. */
+  sendWaiting: { params: z.object({ chatId: id }), result: nothing },
   /** Goes on after a turn that was stopped or failed. */
   continueChat: { params: z.object({ chatId: id }), result: nothing },
+  /** Stops the agent and takes the chat away. The user's files stay as they are. */
+  removeChat: { params: z.object({ chatId: id }), result: nothing },
+  /** Brings a removed chat back. Possible for at least a day. */
+  restoreChat: { params: z.object({ chatId: id }), result: nothing },
   stopTurn: { params: z.object({ chatId: id }), result: nothing },
   answerApproval: { params: z.object({ itemId: id, allowed: z.boolean() }), result: nothing },
   /** Choices are labels of options. Text is the user's own answer, beside or instead of a choice. */
@@ -88,6 +96,9 @@ export const Change = z.discriminatedUnion('type', [
   z.object({ type: z.literal('project'), project: Project }),
   z.object({ type: z.literal('agent'), agent: Agent }),
   z.object({ type: z.literal('chat'), chat: Chat }),
+  z.object({ type: z.literal('chat-removed'), chatId: id }),
+  /** With its last turn, as in the snapshot. */
+  z.object({ type: z.literal('chat-restored'), chat: Chat, turns: z.array(Turn) }),
   z.object({ type: z.literal('turn'), turn: Turn }),
   /** A new item, or a new version of one. Streamed text does not come this way. */
   z.object({ type: z.literal('item'), item: Item }),
