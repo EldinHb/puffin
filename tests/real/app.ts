@@ -22,6 +22,8 @@ export class RealApp {
   /** The events in the order they arrived. */
   readonly trace: string[] = [];
   app: ElectronApplication | undefined;
+  /** With what `open` was called, to do that again. */
+  last: Record<string, string> = {};
   private readonly closing: (() => void)[] = [];
   private page!: Page;
   /** Puffin's data. Beside the project, because the agent may not see it. */
@@ -65,6 +67,7 @@ export class RealApp {
 
   async open(more: Record<string, string> = {}) {
     this.state = emptyState;
+    this.last = more;
     const env = { ...process.env, ...more, PUFFIN_HOME: this.data, PUFFIN_AGENT: 'claude', PUFFIN_HIDDEN: '1' };
     this.app = await _electron.launch({ args: ['.'], env });
     this.page = await this.app.firstWindow();

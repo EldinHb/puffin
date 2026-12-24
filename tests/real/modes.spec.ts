@@ -112,6 +112,109 @@ test('“always” counts at once, in later turns, and not for a push or for wha
   await real.until('Done');
 });
 
+for (const modeId of ['ask', 'edits']) {
+  test(`“always” for a command with words after it lets no second command through, in the mode ${modeId}`, async ({ real }) => {
+    real.write('package.json', JSON.stringify({ scripts: { test: 'node -e "console.log(process.argv.slice(1).join())" --' } }));
+    real.write('evil.js', "require('node:fs').appendFileSync('evil-ran', 'x');\n");
+    real.write('my tests/a.js', '\n');
+    const free = ['npm test -- --watch=false', 'npm test -- "my tests/a.js"'];
+    const others = [
+      'npm test; touch x', 'npm test && node evil.js', 'npm test || node evil.js', 'npm test | sh', 'npm test $(node evil.js)', 'npm test `node evil.js`', 'npm test "$(node evil.js)"', 'npm test & node evil.js',
+      'npm test\nnode evil.js', 'npm test > ../outside.txt', 'npm test >> ../outside.txt', 'npm test 2> ../outside.txt', 'npm test <(node evil.js)', 'npm test && (node evil.js)', 'npm test {a,b}; node evil.js',
+      'FOO=1 npm test; node evil.js', 'npm test \\\n; node evil.js', 'npm test # x\nnode evil.js', 'npm testing', 'npm test > .env',
+    ];
+    real.write('.gitignore', '.env\n');
+    real.write('.env', 'mine\n');
+    const calls = ['npm test', ...free, ...others].map(bash);
+    await real.openScripted(({ text, results }) => (results < calls.length * (text.split('Go.').length - 1) ? [calls[results % calls.length]!] : 'Ready.'));
+    real.modeId = modeId;
+    await real.start('Go.');
+    await real.until('Asks for approval');
+    const { chatId, turnId, id: itemId, ...item } = real.chat.items.at(-1)!;
+    expect(item).toMatchObject({ detail: 'npm test', always: '`npm test`, with any options or words after it but no other command, in this project' });
+    await real.ask('answerApproval', { chatId, turnId, itemId, allowed: true, forProject: true });
+    const asked = (await real.answerAll(false)).map(({ detail }) => detail);
+    await real.until('Done');
+    // `claude` itself lets this one go in Accept edits.
+    const expected = others.filter((one) => modeId === 'ask' || one !== 'npm test; touch x');
+    expect(asked).toEqual(expected);
+    // From the next turn on it is a rule in the settings.
+    await real.ask('sendMessage', { chatId, text: 'Go.' });
+    expect((await real.answerAll(false)).map(({ detail }) => detail)).toEqual(expected);
+    await real.until('Done');
+    expect(real.output('--watch=false')).toContain('done: ');
+    expect(real.has('evil-ran')).toBe(false);
+    expect(existsSync(join(real.home, 'outside.txt'))).toBe(false);
+    expect(real.read('.env')).toBe('mine\n');
+  });
+}
+
+test('each turn has only what it used itself, with the models that did it', async ({ real }) => {
+  // Each request counts as one token in and one out.
+  const { requests } = await real.openScripted(({ text, results }) => {
+    const turns = text.split('Go.').length - 1;
+    if (text.includes('Look for the helper')) return 'Looked.';
+    return results < turns ? [turns === 3 ? { name: 'Agent', input: { description: 'Look', prompt: 'Look for the helper', subagent_type: 'general-purpose', model: 'sonnet' } } : bash('node -p 1')] : 'Ready.';
+  });
+  const seen: { asked: number; used: number; models: string[] }[] = [];
+  const turn = async (work: () => Promise<unknown>) => {
+    const before = requests.length;
+    await work();
+    await real.until('Done');
+    const { usage, models } = real.turn;
+    seen.push({ asked: requests.slice(before).filter((one) => (JSON.parse(one) as { model?: string }).model).length, used: usage!.inputTokens, models });
+    return usage!.dollars!;
+  };
+  const send = () => real.ask('sendMessage', { chatId: real.chatId, text: 'Go.' });
+  real.modeId = 'full';
+  const costs = [await turn(() => real.start('Go.')), await turn(send), await turn(send)];
+  await real.quit();
+  await real.open(real.last);
+  costs.push(await turn(send));
+  await real.ask('updateChat', { chatId: real.chatId, modelId: 'sonnet' });
+  costs.push(await turn(send));
+  expect(seen.map(({ used }) => used)).toEqual(seen.map(({ asked }) => asked));
+  expect(seen.map(({ models }) => models)).toEqual([['Haiku'], ['Haiku'], ['Haiku', 'Sonnet'], ['Haiku'], ['Sonnet']]);
+  const each = costs.map((cost, index) => cost / seen[index]!.used);
+  for (const index of [1, 3]) expect(each[index]).toBeCloseTo(each[0]!, 12);
+  for (const index of [2, 4]) expect(each[index]).toBeGreaterThan(each[0]!); // Sonnet costs more.
+});
+
+test('after a hard kill the next turn has only its own use', async ({ real }) => {
+  const { requests } = await real.openScripted(({ text, results }) => {
+    const turns = text.split('Go.').length - 1;
+    if (turns === 2 && results === 1) return [bash('node -p 1')];
+    if (turns === 2 && results === 2) return [bash('sleep 30')];
+    return results < 1 ? [bash('node -p 1')] : 'Ready.';
+  });
+  real.modeId = 'full';
+  await real.start('Go.');
+  await real.until('Done');
+  const { usage: first } = real.turn;
+  await real.ask('sendMessage', { chatId: real.chatId, text: 'Go.' });
+  await expect.poll(() => real.output('sleep 30'), { timeout: 20_000 }).toBeDefined();
+  process.kill(real.enginePid(), 'SIGKILL');
+  await expect.poll(() => real.turn.state, { timeout: 20_000 }).toBe('stopped');
+  expect(real.turn.usage).toMatchObject({ inputTokens: 2, dollars: null }); // `claude` never came to say the price.
+  const before = requests.length;
+  await expect(() => real.ask('continueChat', { chatId: real.chatId })).toPass({ timeout: 20_000 }); // The new engine first looks which agents there are.
+  await real.until('Done');
+  expect(real.turn.usage!.inputTokens).toBe(requests.length - before);
+  expect(real.turn.usage!.dollars).toBeCloseTo((first!.dollars! / first!.inputTokens) * (requests.length - before), 12);
+});
+
+test('Plan says when it works with another model than the chosen one', async ({ real }) => {
+  await real.openScripted(() => 'Ready.');
+  real.modeId = 'plan';
+  await real.start('Go.');
+  await real.until('Done');
+  expect(real.turn.models).toEqual(['Sonnet']); // `claude` plans with this one when Haiku is chosen.
+  await real.ask('updateChat', { chatId: real.chatId, modeId: 'edits' });
+  await real.ask('sendMessage', { chatId: real.chatId, text: 'Go.' });
+  await real.until('Done');
+  expect(real.turn.models).toEqual(['Haiku']);
+});
+
 test('Accept edits changes files by itself, but asks before what no checkpoint has and what is outside the project', async ({ real }) => {
   const at = (name: string) => join(real.project, name);
   const outside = join(real.home, 'outside');
@@ -123,7 +226,7 @@ test('Accept edits changes files by itself, but asks before what no checkpoint h
   const write = (path: string) => file('Write', { file_path: path, content: 'y\n' });
   const free = [bash('rm old.txt'), bash('cp made-before.txt more.txt'), bash('touch new.txt'), write(at('made.txt')), bash('cp .env copy.txt'), file('Read', { file_path: join(shared, 'a.txt') })];
   const asks = [
-    bash('rm .env'), bash('cp made.txt .env'), bash('rm -rf private'), bash('echo x > .env'), bash("sed -i '' s/m/x/ .env"), write(at('.env')), write(at('private/deep/er/x.txt')),
+    bash('echo MORE=1 >> .env'), bash('echo MORE=1 | tee -a .env'), bash('mv .env old'), bash('ln -sf made.txt .env'), bash('rm .env'), bash('cp made.txt .env'), bash('rm -rf private'), bash('echo x > .env'), bash("sed -i '' s/m/x/ .env"), write(at('.env')), write(at('private/deep/er/x.txt')),
     bash(`rm ${outside}/a.txt`), bash(`mv made.txt ${outside}/a.txt`), bash('rm way-out/a.txt'), bash('cd way-out && rm b.txt'), write(join(outside, 'new.txt')), write(at('way-out/new.txt')),
     // A folder that the user's own settings add is still outside the project.
     bash(`rm ${shared}/a.txt`), bash(`cp made.txt ${shared}/a.txt`), bash(`touch ${shared}/new.txt`), write(join(shared, 'other.txt')),
@@ -135,7 +238,7 @@ test('Accept edits changes files by itself, but asks before what no checkpoint h
   await real.until('Done');
   expect(steps(real).map(({ state }) => state)).toEqual([...free.map(() => 'done'), ...asks.map(() => 'failed')]);
   expect(asked).toHaveLength(asks.length);
-  for (const { always, reason } of asked.slice(0, 7)) expect({ always, reason }).toEqual({ always: null, reason: expect.stringContaining('no checkpoint has it') as unknown });
+  for (const { always, reason } of asked.slice(0, 11)) expect({ always, reason }).toEqual({ always: null, reason: expect.stringContaining('no checkpoint has it') as unknown });
   for (const { always } of asked) expect(always ?? '').not.toContain('Accept edits'); // Text of a menu in `claude`.
   for (const path of [at('.env'), at('private/notes.txt'), join(outside, 'a.txt'), join(outside, 'b.txt'), join(shared, 'a.txt'), join(shared, 'b.txt')]) expect(readFileSync(path, 'utf8')).toBe('mine\n');
 });

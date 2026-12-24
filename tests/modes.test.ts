@@ -137,13 +137,13 @@ test('“always” is kept for the project, also after a restart, and can be tak
   const chatId = await startChat(client, 'approval');
   const asked = () => client.chat(chatId).items.filter((item) => item.kind === 'approval');
   await until(client, chatId, 'Asks for approval');
-  expect(asked()[0]).toMatchObject({ always: '`npm install`, with anything after it, in this project', address: null });
+  expect(asked()[0]).toMatchObject({ always: '`npm install`, with any options or words after it but no other command, in this project', address: null });
   expect(await client.request('answerApproval', { ...naming(asked()[0]!), allowed: false, forProject: true })).toMatchObject({ problem: { code: 'invalid' } });
   await client.ask('answerApproval', { ...naming(asked()[0]!), allowed: true, forProject: true });
   await until(client, chatId, 'Done');
   expect(asked()[0]).toMatchObject({ forProject: true });
   const kept = client.state.projects[0]!.allowed;
-  expect(kept).toMatchObject([{ agentId: 'fake', rule: '`npm install`, with anything after it, in this project', rules: ['npm install *'] }]);
+  expect(kept).toMatchObject([{ agentId: 'fake', rule: '`npm install`, with any options or words after it but no other command, in this project', rules: ['npm install *'] }]);
 
   stop();
   await start();
