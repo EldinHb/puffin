@@ -44,6 +44,8 @@ export class FakeAgent implements AgentAdapter {
     /** Asks, unless the mode of this moment says yes by itself. */
     const approve = (ask: Parameters<TurnEvents['approve']>[0], sends = false) =>
       mode === 'full' || (mode === 'auto' && !sends) ? Promise.resolve(true) : events.approve(ask);
+    // As Claude Code does with its smallest one.
+    events.model(modelId === 'fake-large' || mode === 'plan' ? 'Fake Large' : 'Fake Small');
     let count = 0;
     let words = 0;
     const report = () => {
@@ -101,7 +103,7 @@ export class FakeAgent implements AgentAdapter {
       await say('I need one more package for this.');
       const command = asks('long') ? LONG_COMMAND : 'npm install date-fns';
       const rules = ['npm install *'];
-      const always = asks('long') ? undefined : { rule: '`npm install`, with anything after it, in this project', rules, onChosen: () => {} };
+      const always = asks('long') ? undefined : { rule: '`npm install`, with any options or words after it but no other command, in this project', rules, onChosen: () => {} };
       const isKnown = always && rules.every((rule) => allowRules.includes(rule));
       const allowed = isKnown || await approve({ title: 'Run a command', detail: command, reason: 'It downloads from the internet.', note: 'I need this to compare dates.', always });
       if (!allowed) return say('Then I leave it out. Nothing was installed.');

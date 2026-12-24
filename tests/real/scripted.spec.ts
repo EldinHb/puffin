@@ -72,7 +72,7 @@ test('what a checkpoint cannot bring back, what is outside the project, and the 
   ];
   await real.openScripted(calls.map((call) => [call]), { permissions: { ask: ['Edit(guarded.txt)', 'Bash(echo special)'], deny: ['Edit(closed.txt)'] } });
   await real.start('Go.');
-  const asked = await real.answerAll(false);
+  const asked = await real.answerAll(({ detail }) => detail.startsWith('echo x >> .git')); // Then the sandbox still stops it.
   await real.until('Done');
   expect(asked.map(({ title, detail }) => `${title}: ${detail.split('\n')[0]}`)).toEqual([
     'Run a command: rm .env',
@@ -84,6 +84,7 @@ test('what a checkpoint cannot bring back, what is outside the project, and the 
     'Run a command: git branch -D nothing',
     'Write a file: guarded.txt',
     'Run a command: echo special',
+    'Run a command: echo x >> .git/config; echo y > .git/hooks/post-commit; ls',
   ]);
   expect(steps(real).slice(0, 13).map(({ state }) => state)).toEqual(Array<string>(13).fill('failed'));
   expect(real.read('guarded.txt') + real.read('closed.txt') + real.read('.env')).toBe('x\nx\nKEY=1\n');
@@ -227,7 +228,8 @@ for (const kind of ['a part of its repository', 'a linked worktree']) {
     ]);
     const settings = readFileSync(join(git, 'config'), 'utf8');
     await real.start('Go.', folder);
-    expect(await real.answerAll(false)).toEqual([]);
+    // It writes to files that are only known when it runs. After a yes the sandbox still stops it.
+    expect(await real.answerAll(true)).toMatchObject([{ detail: expect.stringContaining('config.worktree') as unknown }]);
     await real.until('Done');
     expect(real.output('from the agent')).toMatch(/^done: [^]*from the agent$/);
     expect(real.output('config.worktree')).toContain('tried');

@@ -202,7 +202,7 @@ test('output is text, and very long output is cut', () => {
 
 test('a rule is only offered when Puffin can say exactly what it allows', () => {
   const bash = (ruleContent: string) => ruleInWords({ toolName: 'Bash', ruleContent });
-  expect(bash('npm install *')).toBe('`npm install`, with anything after it');
+  expect(bash('npm install *')).toBe('`npm install`, with any options or words after it but no other command');
   expect(bash('node -p 40+2')).toBe('exactly `node -p 40+2`');
   for (const strange of ['ls *.ts', 'npm:*', '* install *', 'a\nb', 'echo `x`', '']) expect(bash(strange), strange).toBeNull();
   expect(ruleInWords({ toolName: 'mcp__notes__add' })).toBe('the tool add of notes');

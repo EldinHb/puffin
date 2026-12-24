@@ -18,7 +18,7 @@ function seedLongChat(home: string) {
     for (let number = 1; number <= TURNS; number++) {
       const id = `turn-${number}`;
       store.putTurn({
-        id, chatId: 'long', number, state: 'done', stoppedBy: null, problem: null, startedAt: time, endedAt: time + 48_000, checkpointId: null, checkpointGaps: [],
+        id, chatId: 'long', number, state: 'done', stoppedBy: null, problem: null, startedAt: time, endedAt: time + 48_000, checkpointId: null, checkpointGaps: [], models: ['Fake Large'],
         usage: { inputTokens: 1000, cachedTokens: 0, outputTokens: 100, dollars: 0.01 },
       });
       const item = { chatId: 'long', turnId: id, createdAt: time };

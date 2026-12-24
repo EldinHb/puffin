@@ -204,7 +204,7 @@ test('an engine that stands still is noticed within seconds, and one that is bus
 const chat = (id: string, projectId = 'p'): Chat => ({ id, projectId, title: id, agentId: 'a', modelId: 'm', effortId: null, modeId: 'edits', createdAt: 1, updatedAt: 1, waiting: [], removedAt: null });
 const project: Project = { id: 'p', name: 'p', folder: '/p', createdAt: 1, trustedAt: 5, brings: [], noCheckpoints: null, addresses: [], allowed: [], sandbox: false };
 const turn = (chatId: string) => ({
-  id: `${chatId}-t`, chatId, number: 1, state: 'done' as const, stoppedBy: null, problem: null, startedAt: 1, endedAt: 2, checkpointId: null, checkpointGaps: [], usage: null,
+  id: `${chatId}-t`, chatId, number: 1, state: 'done' as const, stoppedBy: null, problem: null, startedAt: 1, endedAt: 2, checkpointId: null, checkpointGaps: [], models: [], usage: null,
 });
 
 function filled(data: string, chats: number) {

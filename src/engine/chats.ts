@@ -295,6 +295,7 @@ export class Chats {
       checkpointId: null,
       checkpointGaps: [],
       usage: null,
+      models: [],
     };
     this.store.write(() => {
       this.store.putChat(chat);
@@ -579,6 +580,10 @@ export class Chats {
       usage: (usage) => {
         const now = store.lastTurn(turn.chatId);
         if (now?.id === turn.id) store.putTurn({ ...now, usage });
+      },
+      model: (name) => {
+        const now = store.lastTurn(turn.chatId);
+        if (now?.id === turn.id && !now.models.includes(name)) store.putTurn({ ...now, models: [...now.models, name] });
       },
       takeMessages: () => {
         const messages = signal.aborted ? [] : (store.chat(turn.chatId)?.waiting ?? []);
