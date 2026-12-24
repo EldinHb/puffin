@@ -124,21 +124,19 @@ const delivering = new Set<string>();
 async function deliver({ id, chatId, text }: Sent) {
   if (delivering.has(id)) return;
   delivering.add(id);
-  try {
-    await request('sendMessage', { chatId, text, messageId: id });
-    takeFromOutbox(id);
-    setProblem(chatId, undefined);
-  } catch (error) {
-    const problem = toProblem(error);
-    // Without an answer nobody knows whether it arrived. It goes again when the engine is back.
-    if (problem.code !== 'offline') {
+  await attempt(chatId, async () => {
+    try {
+      await request('sendMessage', { chatId, text, messageId: id });
+      takeFromOutbox(id);
+    } catch (error) {
+      // Without an answer nobody knows whether it arrived. It goes again when the engine is back.
+      if (toProblem(error).code === 'offline') return;
       takeFromOutbox(id);
       addToDraft(chatId, text);
-      await attempt(chatId, () => Promise.reject(error as Error));
+      throw error;
     }
-  } finally {
-    delivering.delete(id);
-  }
+  });
+  delivering.delete(id);
 }
 
 let wasOnline = false;

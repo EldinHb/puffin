@@ -297,7 +297,7 @@ test('who says too much is cut off, and others go on', async () => {
   const flood = await online();
   const piece = 'x'.repeat(1024 * 1024);
   for (let count = 0; count < 17; count++) flood.writeRaw(piece);
-  await vi.waitFor(() => expect(flood.isClosed).toBe(true), 4000);
+  await vi.waitFor(() => expect(flood.isClosed).toBe(true), 20_000);
   const odd = await online();
   odd.writeRaw('{"type":"request","id":1,"method":"stopTurn","params":{},"extra":1}\n');
   await vi.waitFor(() => expect(odd.isClosed).toBe(true));

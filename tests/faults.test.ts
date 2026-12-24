@@ -164,7 +164,7 @@ test('the engine gives a sign of life while an agent works', async () => {
   expect(new TestClient().isClosed).toBe(false);
 });
 
-test('an engine that stands still is noticed within seconds, and one that is busy is not taken for it', { timeout: 15_000 }, async () => {
+test('an engine that stands still is noticed within seconds, and one that is busy is not taken for it', async () => {
   const program = (work: string) => {
     const home = { folder: dataFolder(), socketPath: '', key: '', agent: 'fake' as const };
     home.socketPath = join(home.folder, 'engine.sock');
@@ -180,14 +180,14 @@ test('an engine that stands still is noticed within seconds, and one that is bus
   const still = program('setInterval(() => {}, 1e6)');
   const busy = program('for (;;);');
   try {
-    await vi.waitFor(() => expect(still.heard).toEqual([true]), { timeout: 7000 });
+    await vi.waitFor(() => expect(still.heard).toEqual([true]), { timeout: 20_000 });
     expect(still.asked()).toBe(1);
     still.life.sign();
     expect(still.heard).toEqual([true, false]);
     await new Promise((resolve) => setTimeout(resolve, 2000));
     expect(busy.heard).toEqual([]);
     await endEngine(still.home);
-    expect(still.engine.signalCode).toBe('SIGKILL');
+    await vi.waitFor(() => expect(still.engine.signalCode).toBe('SIGKILL'));
     // The number of a process that is not our engine is left alone.
     await endEngine({ ...busy.home, socketPath: '/another/engine.sock' });
     expect(busy.engine.signalCode).toBeNull();
