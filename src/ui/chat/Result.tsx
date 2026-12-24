@@ -29,6 +29,7 @@ export function Result({ item }: { item: ResultItem }) {
     case 'partly-accepted':
       return <OpenResult item={item} />;
     case 'replaced':
+      if (item.repositories.some(({ accepted }) => accepted)) return <AcceptedInPart item={item} />;
       return <p className="dim">{count}, also in the newer result below.</p>;
     case 'accepted':
       return <Accepted item={item} count={count} />;
@@ -93,8 +94,8 @@ function OpenResult({ item }: { item: ResultItem }) {
           'The agent goes on with this'
         ) : (
           <>
-            <ResultIcon icon={icon} />
-            {text}
+            <ResultIcon icon={dealing?.name ? 'working' : icon} />
+            {dealing?.name ?? text}
           </>
         )}
       </h3>
@@ -260,21 +261,28 @@ const IntoBranch = ({ accepted: { branch, commit, newer } }: { accepted: NonNull
   </>
 );
 
+const WhereItWent = ({ accepted }: ChangedRepository) =>
+  accepted && (
+    <p>
+      <Icon name="check_circle" filled className="good" />
+      <span>
+        <IntoBranch accepted={accepted} />
+      </span>
+    </p>
+  );
+
+/** Work went on after an Accept in part. The newer result only has what was left. */
+const AcceptedInPart = ({ item }: { item: ResultItem }) => (
+  <div className="msg accepted">
+    <Repositories result={{ ...item, repositories: item.repositories.filter(({ accepted }) => accepted) }}>{WhereItWent}</Repositories>
+    <p className="dim">The rest is in the newer result below.</p>
+  </div>
+);
+
 function Accepted({ item, count }: { item: ResultItem; count: string }) {
   return (
     <Entering as="div" kind="rise" className="msg accepted" id={`${item.id}-answer`}>
-      <Repositories result={item}>
-        {({ accepted }) =>
-          accepted && (
-            <p>
-              <Icon name="check_circle" filled className="good" />
-              <span>
-                <IntoBranch accepted={accepted} />
-              </span>
-            </p>
-          )
-        }
-      </Repositories>
+      <Repositories result={item}>{WhereItWent}</Repositories>
       <button type="button" className="text" onClick={() => openChanges(item)}>
         {count}
       </button>

@@ -9,8 +9,17 @@ import { addToDraft, drafts, setDraft } from './drafts.ts';
 
 // What can be done with finished work: Accept, throwing away, bringing back, and rewinding.
 
+interface Dealing {
+  isBusy: boolean;
+  /** What to call it, once it takes long enough to read that. */
+  name: string | null;
+  problem: Problem | null;
+}
+
 /** What goes on with a result, or went wrong with it. Shown in its card, by the id of the item. */
-export const dealings = createStore<Record<string, { isBusy: boolean; problem: Problem | null } | undefined>>({});
+export const dealings = createStore<Record<string, Dealing | undefined>>({});
+
+const SOON = 300;
 
 /**
  * The result that a card or a tab is about. When the agent went on, that is the newer one, which holds
@@ -27,32 +36,37 @@ export function resultOf(chat: ChatState | undefined, itemId: string): ResultIte
 /** Whether something is wrong with the result of a chat, for the places that show it by an icon only. */
 export const hasResultProblem = (chat: ChatState | undefined) => chat !== undefined && chatStatus(chat).icon === 'problem';
 
-async function deal(result: ResultItem, done: string | null, work: () => Promise<unknown>) {
+async function deal(result: ResultItem, name: string, done: string | null, work: () => Promise<unknown>) {
   if (dealings.get()[result.id]?.isBusy) return;
-  const set = (isBusy: boolean, problem: Problem | null) => dealings.set((now) => ({ ...now, [result.id]: { isBusy, problem } }));
-  set(true, null);
+  const set = (dealing: Dealing) => dealings.set((now) => ({ ...now, [result.id]: dealing }));
+  set({ isBusy: true, name: null, problem: null });
+  const timer = setTimeout(() => set({ isBusy: true, name, problem: null }), SOON);
+  const end = (problem: Problem | null) => {
+    clearTimeout(timer);
+    set({ isBusy: false, name: null, problem });
+  };
   try {
     await work();
-    set(false, null);
+    end(null);
     if (done) say(done);
     // The button that had the focus is gone.
     if (activeTab().about === result.chatId) focusInside(activeTab().id);
   } catch (error) {
-    set(false, toProblem(error));
+    end(toProblem(error));
   }
 }
 
 const naming = ({ chatId, turnId, id }: ResultItem) => ({ chatId, turnId, itemId: id });
 
-export const accept = (result: ResultItem) => deal(result, 'Accepted', () => request('acceptResult', naming(result)));
+export const accept = (result: ResultItem) => deal(result, 'Accepting', 'Accepted', () => request('acceptResult', naming(result)));
 
 /** The agent takes the newer commits in and solves what clashes. A new result comes from that. */
-export const solve = (result: ResultItem) => deal(result, null, () => request('solveConflict', naming(result)));
+export const solve = (result: ResultItem) => deal(result, 'Getting the newer commits', null, () => request('solveConflict', naming(result)));
 
-export const bringBack = (result: ResultItem) => deal(result, 'The changes are back', () => request('bringBackResult', naming(result)));
+export const bringBack = (result: ResultItem) => deal(result, 'Bringing the changes back', 'The changes are back', () => request('bringBackResult', naming(result)));
 
 export const throwAway = (result: ResultItem) =>
-  deal(result, null, async () => {
+  deal(result, 'Throwing away', null, async () => {
     await request('throwAwayResult', naming(result));
     const bringItBack = async () => {
       try {

@@ -85,7 +85,7 @@ One task has one stage: **Plan, Build, Check, Finish**. Finish holds both work t
 - **The changes** open beside the chat at the file you chose, one tab per chat, which goes along with newer results. Long lines wrap, so no pane is too narrow. A line number puts that line in the reply box, for you to say something about.
 - **When Accept cannot be done**, the card says which file or repository is in the way and what to do. When newer commits change the same lines, its button lets the agent solve that. After an Accept in part it says for each repository whether it has the work.
 - **Good to know** says only what can matter now: your uncommitted changes that the agent did not have, what Accept leaves out, and, when tests failed or could not run, the files that git leaves out of a copy. That there is no test command is said once per project, with a way to its settings. What is the same for all repositories is said once.
-- **One place decides what a result is called:** ready to accept, running the tests, tests failed, cannot be accepted yet, accepted in part. The card, Needs you, the sidebar and the tab use the same words and icon, also after a restart.
+- **One place decides what a result is called:** ready to accept, running the tests, tests failed, cannot be accepted yet, accepted in part. The card, Needs you, the sidebar and the tab use the same words and icon, also after a restart. While Accept is busy, the card says so. When work goes on after an Accept in part, the older card keeps saying where its part went.
 - **Throwing away and rewinding** ask nothing first, because both can be undone until the next message. After a rewind, a line in the chat says what does not come back: what you accepted, and what commands did outside the project.
 - **Accept** puts work into main on this computer. **Push** is separate, in Git. A push by an agent asks first in every mode but Full access. Puffin reads the command, so it does not see a push inside a script.
 - **The spending limit** is $5 for a new chat, stands beside the cost, and can change at any time. At the limit the chat stops and one card asks: allow more, or stop there. For a model without a known price it says that a limit does not work.
@@ -112,7 +112,7 @@ Drag a tab to a pane edge to split it, to the middle or the tab row to join it, 
 
 When there is no room for all panes at a useful size, the ones you used longest ago make way until there is; a list beside the tabs still has them. Messages with Undo and the strip with keys are in the title bar, where they cover nothing.
 
-Shift + Tab in the reply box goes to the next mode. F6 moves between rail, sidebar, panes and Undo. Command Z takes back the last removal when you are not typing. Dividers also take focus and arrow keys. A mode avoids clashes with editors, terminals and window managers.
+Shift + Tab in the reply box goes to the next mode. F6 moves between rail, sidebar, panes and Undo. Command Z takes back the last removal when you are not typing. Dividers also take focus and arrow keys. A mode avoids clashes with editors, terminals and window managers. A mode that an agent only takes between two turns is grey while it works, with the reason, and Shift + Tab passes it.
 
 ## Look and motion
 

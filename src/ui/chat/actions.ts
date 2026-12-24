@@ -8,6 +8,7 @@ import { createStore } from '../lib/store.ts';
 import { activeTab, close, findTab, openTab, retarget, tabById, workspace, type Tab } from '../panes/workspace.ts';
 import { remember, say, side, showSnack } from '../shell/state.ts';
 import { modesFor, type ModeChoice } from './modes.ts';
+import { isWorking } from './turns.ts';
 import { carryOut, isStarting, putOnItsWay, sending, type Sending } from './sending.ts';
 import { addToDraft, choices, choose, drafts, forgetDraft, lastChoice, resolve, setDraft, type Choice } from './drafts.ts';
 
@@ -189,7 +190,8 @@ export function resumeSending() {
 /** The modes for the chat in this tab, which may not have started, and how to change it. Null when there are none. */
 export function modeOf(tab: Tab): { all: ModeChoice[]; nowId: string | null; hasSandbox: boolean; pick: (mode: ModeChoice) => void } | null {
   const state = engineState();
-  const chat = tab.about === null ? undefined : state.chats.get(tab.about)?.chat;
+  const talk = tab.about === null ? undefined : state.chats.get(tab.about);
+  const chat = talk?.chat;
   const start = resolve(state, choices.get()[tab.id] ?? lastChoice.get());
   const agent = chat ? state.agents.find(({ id }) => id === chat.agentId) : start.agent;
   const modelId = chat?.modelId ?? start.model?.id;
@@ -200,7 +202,7 @@ export function modeOf(tab: Tab): { all: ModeChoice[]; nowId: string | null; has
     say(`Mode: ${name}`);
   };
   const hasSandbox = repositoriesOf(state, chat ?? start).some(({ sandbox }) => sandbox);
-  return { all: modesFor(agent, modelId), hasSandbox, nowId: chat ? chat.modeId : start.modeId, pick: (mode) => void pick(mode) };
+  return { all: modesFor(agent, modelId, talk && isWorking(talk) ? talk.chat.modeId : null), hasSandbox, nowId: chat ? chat.modeId : start.modeId, pick: (mode) => void pick(mode) };
 }
 
 export async function takeBack(chatId: string, messageId: string) {

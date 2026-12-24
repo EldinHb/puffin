@@ -21,6 +21,14 @@ test('a mode the model does not have stays in the list, with the reason', () => 
   expect(modesFor(agent('edits'), 'all').every(({ cannot }) => cannot === null)).toBe(true);
 });
 
+test('a mode for between two turns waits for the end of a turn, unless the chat is in it', () => {
+  const one = { ...agent('edits'), modes: modes.map((mode) => ({ ...mode, onlyBetweenTurns: mode.id === 'auto' })) };
+  const cannot = (duringTurnIn: string | null) => modesFor(one, 'all', duringTurnIn).filter(({ cannot }) => cannot).map(({ id }) => id);
+  expect([null, 'edits', 'auto'].map(cannot)).toEqual([[], ['auto'], []]);
+  expect(nextMode(modesFor(one, 'all', 'plan'), 'plan')?.id).toBe('ask');
+  expect(modesAfterPlan(one, 'all').all.map(({ id }) => id)).toContain('auto');
+});
+
 test('a new chat starts in the chosen mode, or else the default, and the most careful one when the model does not have it', () => {
   expect(startingMode(agent('edits'), 'all', 'plan')).toBe('plan');
   expect(startingMode(agent('full'), 'all', null)).toBe('full');

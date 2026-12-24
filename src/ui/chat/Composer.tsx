@@ -394,6 +394,10 @@ function ChatChips({ tabId, chat: state }: { tabId: string; chat: ChatState }) {
 function ModeChip({ tabId }: { tabId: string }) {
   useEngine((state) => state.agents);
   useEngine((state) => state.chats.get(tabById(tabId)?.about ?? '')?.chat);
+  useEngine((state) => {
+    const chat = state.chats.get(tabById(tabId)?.about ?? '');
+    return chat !== undefined && isWorking(chat);
+  });
   useStart(tabId);
   const mode = modeOf(tabById(tabId)!);
   const now = mode?.all.find(({ id }) => id === mode.nowId);

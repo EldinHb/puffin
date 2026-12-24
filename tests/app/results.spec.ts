@@ -160,6 +160,26 @@ test('several repositories: one card, by repository, with one Accept that may st
   await expect(garden.box).toHaveValue(/ of greenhouse-api, line 1 “A note\.”: $/);
 });
 
+test('Accept shows that it is working, and what was accepted in part stays true when work goes on', async ({ puffin: garden }) => {
+  await garden.chooseTwo();
+  await garden.say('A job for both, halfway');
+  process.kill(garden.enginePid, 'SIGSTOP');
+  try {
+    await card(garden.view).getByRole('button', { name: 'Accept into main' }).click();
+    await expect(card(garden.view).getByRole('heading', { name: 'Accepting' })).toBeVisible();
+  } finally {
+    process.kill(garden.enginePid, 'SIGCONT');
+  }
+  await expect(card(garden.view).getByRole('heading', { name: 'Accepted in part' })).toBeVisible();
+
+  await garden.say('Something more for both');
+  const before = garden.view.locator('.accepted');
+  await expect(before).toContainText('Accepted into main');
+  await expect(before).toContainText('The rest is in the newer result below.');
+  await expect(before.locator('.repository')).toHaveCount(1);
+  await expect(garden.view.getByText('also in the newer result below')).toHaveCount(0);
+});
+
 test('the missing test command is said once for a project, not in every chat', async ({ garden }) => {
   await garden.say('A job');
   await expect(card(garden.view)).toContainText('No tests ran');
