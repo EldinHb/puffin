@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { ProblemError, type ChangedRepository, type FileDiff, type Item, type Params, type Problem, type ResultItem, type TestRun, type Turn, testsOf } from '../protocol/index.ts';
-import type { Accepted, Copies, Finished } from './copies.ts';
+import type { Accepted, Copies, Finished, TellSaved } from './copies.ts';
 import { logFault } from './log.ts';
 import type { Store } from './store.ts';
 import type { Saved } from './take.ts';
@@ -156,15 +156,15 @@ export class Results {
   /** A program can hold a file open that Accept replaced, and write in the old one after that. */
   private async saveLate(itemId: string) {
     if (!this.store.isOpen) return;
-    const found = await this.copies.lateSaves(itemId).catch((error: unknown) => {
-      logFault('looking for what was saved during an Accept', error);
-      return [];
-    });
-    const now = this.store.isOpen && found.length ? this.store.item(itemId) : undefined;
-    if (now?.kind !== 'result') return;
-    const savedIn = (id: string) => found.flatMap(({ repositoryId, saved }) => (repositoryId === id ? saved : []));
-    this.store.putItem({ ...now, repositories: now.repositories.map((one) => (one.accepted ? { ...one, accepted: { ...one.accepted, saved: withNew(one.accepted.saved, savedIn(one.repositoryId)) } } : one)) });
+    await this.copies.lateSaves(itemId, this.tellSaved).catch((error: unknown) => logFault('looking for what was saved during an Accept', error)); // The next start tries it again.
   }
+
+  /** Names it with the result. A chat that is gone has no place for it; then it is only in the list of what is kept. */
+  readonly tellSaved: TellSaved = (itemId, repositoryId, saved) => {
+    const now = this.store.item(itemId);
+    if (now?.kind !== 'result') return;
+    this.store.putItem({ ...now, repositories: now.repositories.map((one) => (one.accepted && one.repositoryId === repositoryId ? { ...one, accepted: { ...one.accepted, saved: withNew(one.accepted.saved, saved) } } : one)) });
+  };
 
   /** Stores how an Accept ended. */
   private settle(itemId: string, { accepted, problem }: { accepted: Accepted[]; problem: Problem | null }) {
@@ -201,8 +201,9 @@ export class Results {
   async bringBack(id: ResultId) {
     const result = this.find(id);
     if (!result.canBringBack) throw new ProblemError('too-late', 'Work went on after this was thrown away, so it cannot be brought back.');
-    await this.copies.bringBack(this.store.chat(id.chatId)!, result);
+    const saved = await this.copies.bringBack(this.store.chat(id.chatId)!, result);
     this.store.putItem({ ...result, state: 'open', problem: null, canBringBack: false });
+    return { saved };
   }
 
   async rewind(chatId: string, turn: Turn) {
@@ -226,7 +227,7 @@ export class Results {
     const chat = this.store.chat(chatId)!;
     if (chat.rewoundAt === null) throw new ProblemError('too-late', 'There is nothing to bring back any more.');
     this.endTests(chatId);
-    await this.copies.undoRewind(chat);
+    const saved = await this.copies.undoRewind(chat);
     const before = this.open(chatId);
     this.store.write(() => {
       this.store.putChat({ ...chat, rewoundAt: null });
@@ -234,6 +235,7 @@ export class Results {
       this.store.setSession(chatId, this.store.keptSession(chatId) ?? null, true);
       if (before && this.last(chatId)!.id !== before.id) this.store.putItem({ ...before, state: 'replaced', problem: null });
     });
+    return { saved };
   }
 
   private last(chatId: string): ResultItem | undefined {

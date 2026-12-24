@@ -1,11 +1,13 @@
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { closeSync, mkdirSync, mkdtempSync, openSync, realpathSync, rmSync, statfsSync, writeFileSync, writeSync } from 'node:fs';
+import { chmodSync, closeSync, lstatSync, mkdirSync, mkdtempSync, openSync, realpathSync, rmSync, statfsSync, writeFileSync, writeSync } from 'node:fs';
 import { platform, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeAll, describe, expect, test } from 'vitest';
-import { eventually, firstOf } from './engine-client.ts';
-import { accept, begin, changesNothing, git, home, inputs, project, result, settled, write } from './worktree-client.ts';
+import { eventually, firstOf, stop } from './engine-client.ts';
+import { keptPlaceOf, otherKeptPlaces } from '../src/engine/kept.ts';
+import { Worktrees } from '../src/engine/worktrees.ts';
+import { accept, begin, changesNothing, copiesRoot, git, home, inputs, project, result, setCopies, settled, startReal, write } from './worktree-client.ts';
 
 // On a disk of its own, because only the room that is left on it tells whether a copy shares anything.
 
@@ -63,6 +65,25 @@ describe.skipIf(platform() !== 'darwin')('a small disk', () => {
     expect(used[0], `${used.join(' and ')} MB for a copy of 200 MB`).toBeLessThan(8);
     expect(used[1], 'one file of 20 MB changed, and is in git now').toBeLessThan(50);
     expect(firstOf(begun.client).copies).toEqual(['.env', 'node_modules']);
+  });
+
+  test('what Accept replaces in a project on another disk is kept at the top of that disk, for this user only', async () => {
+    const other = mkdtempSync(join(before ?? '/tmp', 'puffin-data-')); // As if the data folder is on the usual disk.
+    stop();
+    setCopies((store) => new Worktrees(store, copiesRoot, join(other, 'kept')));
+    await startReal();
+    const begun = await begin('echo six >> a.txt');
+    expect(await accept(begun)).toMatchObject({ ok: true });
+    const { kept } = await begun.client.ask('listKept', {});
+    const place = join(room, `.puffin-kept-${process.getuid!()}`);
+    expect(kept).toMatchObject([{ kind: 'replaced', from: project, files: ['a.txt'], place: expect.stringContaining(`${place}/`) as unknown }]);
+    expect(lstatSync(place).mode & 0o777).toBe(0o700);
+    expect(otherKeptPlaces([project])).toContain(join(project, '.git/puffin-kept'));
+    // Someone else's folder is not used for it.
+    chmodSync(place, 0o755);
+    expect(keptPlaceOf(join(other, 'kept'), project)).toBeNull();
+    rmSync(place, { recursive: true });
+    rmSync(other, { recursive: true });
   });
 
   test('a disk that is full or nearly full is named, nothing changes, and with room again it works', async () => {

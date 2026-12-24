@@ -18,6 +18,7 @@ vi.setConfig({ testTimeout: 120_000 });
 export let home: string;
 export let project: string;
 export let copiesRoot: string;
+export let keptHome: string;
 export let inputs: TurnInput[];
 export let copiesOf: (store: Store) => Worktrees;
 
@@ -68,7 +69,8 @@ beforeEach(async () => {
   vi.stubEnv('XDG_CONFIG_HOME', '');
   writeFileSync(join(home, '.gitconfig'), '[user]\n\tname = Ada\n\temail = ada@example.com\n[init]\n\tdefaultBranch = main\n');
   copiesRoot = join(home, 'copies');
-  copiesOf = (store) => new Worktrees(store, copiesRoot);
+  keptHome = join(home, 'kept');
+  copiesOf = (store) => new Worktrees(store, copiesRoot, keptHome);
   project = join(home, 'garden');
   mkdirSync(project);
   git('init', '-q');

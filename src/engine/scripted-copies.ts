@@ -1,6 +1,6 @@
 import { basename, dirname } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { ProblemError, type ChangedFile, type Chat, type FileDiff, type Repository, type ResultItem, type Turn, type Worktree } from '../protocol/index.ts';
+import { ProblemError, type ChangedFile, type Chat, type FileDiff, type Kept, type Repository, type ResultItem, type Turn, type Worktree } from '../protocol/index.ts';
 import type { Accepted, Copies, Finished } from './copies.ts';
 
 /** What a chat changes, one more file after each turn. */
@@ -30,6 +30,17 @@ const plants = (change: string) => Array.from({ length: 20_000 }, (_, line) => `
 /** The commit message that it proposes. */
 const PROPOSED = 'Warn about frost on the day of the garden\n\nThe warning used the day in Greenwich, so gardens east of it got it too late.';
 
+const DAY = 24 * 60 * 60 * 1000;
+const keptOf = (one: Pick<Kept, 'id' | 'kind' | 'chatTitle' | 'from' | 'size'> & Partial<Kept>, days: number): Kept => {
+  const keptAt = Date.now() - days * DAY;
+  return { keptAt, until: keptAt + 14 * DAY, place: `/tmp/puffin-fake/kept/${one.id}/was`, files: [], fileCount: 0, leftOut: [], ...one };
+};
+const KEPT: Kept[] = [
+  keptOf({ id: 'one', kind: 'replaced', chatTitle: null, from: '/tmp/puffin-fake/garden', size: 24_576, files: ['src/frost/old-day.ts', 'src/frost/warning.ts'], fileCount: 2 }, 0),
+  keptOf({ id: 'two', kind: 'removed-chat', chatTitle: 'Water the tomatoes', from: '/tmp/puffin-fake/copies/two/garden', size: 48_000_000, leftOut: ['node_modules/'] }, 3),
+  keptOf({ id: 'three', kind: 'unused-copy', chatTitle: 'Sort the seeds', from: '/tmp/puffin-fake/copies/three/garden', size: 1_900_000_000 }, 12),
+];
+
 type Files = Record<string, ChangedFile[]>;
 
 interface Copy {
@@ -52,6 +63,8 @@ interface Copy {
  */
 export class ScriptedCopies implements Copies {
   private readonly copies = new Map<string, Copy>();
+
+  private keptNow = KEPT;
 
   constructor(private readonly pace = 15) {}
 
@@ -101,6 +114,20 @@ export class ScriptedCopies implements Copies {
     return Promise.resolve();
   }
 
+  kept() {
+    return Promise.resolve(this.keptNow);
+  }
+
+  deleteKept(ids: string[]) {
+    this.keptNow = this.keptNow.filter(({ id }) => !ids.includes(id));
+    return Promise.resolve();
+  }
+
+  /** Nearly nothing after a chat with "low room" in its first message, until something is deleted. */
+  room() {
+    return [...this.copies.values()].some(({ text }) => text.includes('low room')) && this.keptNow.length === KEPT.length ? 0.9e9 : 80e9;
+  }
+
   recover() {
     return Promise.resolve([]);
   }
@@ -147,6 +174,16 @@ export class ScriptedCopies implements Copies {
     if (isFirst && title.includes('unplugged')) {
       return Promise.reject(new ProblemError('folder-missing', `The repository is not at /Volumes/Garden/${basename(chat.repositories[0]!.worktree!.folder)} now, or another one is there. Nothing was changed.`, 'Put it back, then accept again.'));
     }
+    // In the words of worktrees.ts and take.ts.
+    if (isFirst && title.includes('detached')) {
+      return Promise.reject(new ProblemError('cannot-accept', 'Your folder is on no branch, so Puffin does not know where this belongs. Nothing was changed.', 'Go to a branch, for example with `git switch main`, then accept again.'));
+    }
+    if (isFirst && title.includes('full disk')) {
+      return Promise.reject(new ProblemError('cannot-accept', 'The disk is full. Nothing was changed.', 'Make some room, then accept again.'));
+    }
+    if (isFirst && title.includes('locked')) {
+      return Promise.reject(new ProblemError('cannot-accept', 'Puffin cannot replace src/frost/warning.ts in /tmp/puffin-fake/garden, because the file or its folder is locked or read-only. Nothing was changed.', 'Unlock it, then accept again.'));
+    }
     if (isFirst && title.includes('editing')) {
       return Promise.reject(new ProblemError('cannot-accept', 'You are changing src/frost/warning.ts yourself. Nothing was changed.', 'Commit or undo your change in that file, then accept again.'));
     }
@@ -159,7 +196,7 @@ export class ScriptedCopies implements Copies {
   }
 
   lateSaves() {
-    return Promise.resolve([]);
+    return Promise.resolve();
   }
 
   update(chat: Chat) {
@@ -177,7 +214,7 @@ export class ScriptedCopies implements Copies {
   bringBack(chat: Chat, result: ResultItem) {
     const copy = this.copy(chat.id);
     this.set(copy, copy.history.at(-1)?.turn ?? 1, Object.fromEntries(result.repositories.map(({ repositoryId, files }) => [repositoryId, files])));
-    return Promise.resolve();
+    return Promise.resolve([]);
   }
 
   rewind(chat: Chat, turn: Turn) {
@@ -190,7 +227,7 @@ export class ScriptedCopies implements Copies {
   undoRewind(chat: Chat) {
     const copy = this.copy(chat.id);
     copy.files = copy.before;
-    return Promise.resolve();
+    return Promise.resolve([]);
   }
 
   private set(copy: Copy, turn: number, files: Files) {

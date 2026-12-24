@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
+import { closeSync, existsSync, fsyncSync, openSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { Job } from './jobs.ts';
@@ -140,6 +140,8 @@ export class Store {
   onChange: (change: NumberedChange) => void = () => {};
 
   private readonly db: DatabaseSync;
+  /** Where the database writes everything first. */
+  private readonly log: string;
   /** The write that is going on has a job in it. */
   private hasJob = false;
   /** Changes of the write that is going on. */
@@ -148,6 +150,7 @@ export class Store {
   /** Throws "data-damaged" when it cannot be trusted any more. */
   constructor(folder: string, name = DATABASE) {
     const path = join(folder, name);
+    this.log = `${path}-wal`;
     if (name === DATABASE && !existsSync(path) && existsSync(join(folder, RESCUED))) renameSync(join(folder, RESCUED), path);
     this.db = new DatabaseSync(path);
     try {
@@ -189,8 +192,7 @@ export class Store {
     try {
       result = work();
       this.db.exec('commit');
-      // A checkpoint of the database flushes what was committed, and an ordinary commit does not.
-      if (this.hasJob) this.db.exec('pragma wal_checkpoint(passive)');
+      if (this.hasJob) this.flush();
     } catch (error) {
       if (this.db.isTransaction) this.db.exec('rollback'); // After some errors it is already undone.
       throw error;
@@ -200,6 +202,16 @@ export class Store {
     }
     for (const change of changes) this.onChange(change);
     return result;
+  }
+
+  /** A commit does not wait for the disk. Before files of the user move, what is going on has to be on it, also when someone else is reading. */
+  private flush() {
+    const file = openSync(this.log, 'r');
+    try {
+      fsyncSync(file);
+    } finally {
+      closeSync(file);
+    }
   }
 
   putProject(project: Project) {
@@ -503,7 +515,7 @@ export class Store {
     return Number(row!.next);
   }
 
-  snapshot(): Omit<Snapshot, 'agents'> {
+  snapshot(): Omit<Snapshot, 'agents' | 'lowRoom'> {
     return {
       projects: this.projects(),
       repositories: this.repositories(),

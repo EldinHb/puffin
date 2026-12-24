@@ -43,7 +43,7 @@ class FaultyStore extends Store {
 
 export const open = (home: string) => {
   const store = new FaultyStore(join(home, 'data'));
-  const copies = new Worktrees(store, join(home, 'copies'));
+  const copies = new Worktrees(store, join(home, 'copies'), join(home, 'data/kept'));
   return { store, copies, results: new Results(store, copies) };
 };
 export const resultIn = (store: Store) => store.lastItems('c').find((item): item is ResultItem => item.kind === 'result')!;
@@ -53,7 +53,7 @@ export const idOf = ({ chatId, turnId, id }: Item) => ({ chatId, turnId, itemId:
 async function makeHome(home: string) {
   mkdirSync(join(home, 'data'), { recursive: true, mode: 0o700 });
   const store = new Store(join(home, 'data'));
-  const copies = new Worktrees(store, join(home, 'copies'));
+  const copies = new Worktrees(store, join(home, 'copies'), join(home, 'data/kept'));
   const repositories: Chat['repositories'] = [];
   for (const name of NAMES) {
     const folder = join(home, name);
@@ -112,7 +112,7 @@ export const reset = (home: string, from = `${home}-as-it-was`) => {
     store.putChat({ ...chat, repositories: chat.repositories.map((one) => (one.worktree ? { ...one, worktree: { ...one.worktree, identity: identityOf(one.worktree.top) ?? '' } } : one)) });
   }
   for (const job of store.jobs()) {
-    if (job.kind === 'accept') store.putJob({ ...job, takes: job.takes.map((take) => ({ ...take, at: take.at && { ...take.at, identities: [take.repository, ...(take.at.folder ? [take.at.folder] : [])].map((one) => identityOf(one)!) } })) });
+    if (job.kind === 'accept') store.putJob({ ...job, takes: job.takes.map((take) => ({ ...take, at: take.at && { ...take.at, identities: (take.at.places ?? []).map((one) => identityOf(one)!) } })) });
     if (job.kind === 'remove') store.putJob({ ...job, identity: identityOf(job.top) ?? '' });
   }
   store.close();

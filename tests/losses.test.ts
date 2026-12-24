@@ -1,5 +1,5 @@
-import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
 import { forEach, withFaults } from './steps.ts';
@@ -253,4 +253,71 @@ test('what Accept replaced and undid is kept, with a list of where it was', asyn
   const place = join(folder, '.git/puffin-kept', name!);
   expect(JSON.parse(readFileSync(join(place, 'about.json'), 'utf8'))).toMatchObject({ from: folder, isKnown: true });
   expect(filesOf(join(place, 'was/old'))).toMatchObject({ 'changed.txt': '644 changed.txt\n', 'becomes-folder': '600 becomes-folder\n', 'deep/in/deleted.txt': '644 deep/in/deleted.txt\n' });
+});
+
+/** Fails to put anything in the kept folder from this moment on, as with a full disk. */
+const noArchive = async <T>(work: () => Promise<T>) => {
+  const place = join(folder, '.git/puffin-kept');
+  if (existsSync(place)) renameSync(place, `${place}-before`);
+  writeFileSync(place, '');
+  try {
+    return await work();
+  } finally {
+    rmSync(place);
+    if (existsSync(`${place}-before`)) renameSync(`${place}-before`, place);
+  }
+};
+/** Another one, that has nothing to do with it. */
+const unrelated = () => {
+  const from = git('rev-parse', 'refs/heads/main');
+  const tree = git('rev-parse', `${from}^{tree}`);
+  const list = git('ls-tree', tree).split('\n').filter((line) => !line.endsWith('\tother.txt'));
+  const blob = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: folder, input: 'other\n', encoding: 'utf8' }).trim();
+  const made = execFileSync('git', ['mktree'], { cwd: folder, input: [...list, `100644 blob ${blob}\tother.txt`].join('\n'), encoding: 'utf8' }).trim();
+  return { from, to: git('commit-tree', made, '-p', from, '-m', 'other') };
+};
+
+test('when the old files cannot be put away after an Accept, the next one does not undo it', async () => {
+  await noArchive(() => doTake(take()));
+  const done = all();
+  expect(git('rev-parse', 'HEAD')).toBe(commits.to);
+  expect(await stateOfTake(take())).toBe('done');
+  const next = unrelated();
+  await doTake(take(next));
+  expect(git('rev-parse', 'HEAD~1')).toBe(commits.to);
+  expect(all().files).toEqual({ ...done.files, 'other.txt': '644 other\n' });
+  expect(all().left).toEqual([]);
+  expect(kept()).toContain('becomes-link.txt\n');
+});
+
+test('what is saved in an old file that could not be put away is still named later', async () => {
+  await noArchive(() => doTake(take()));
+  await noArchive(() => expect(lateSaves(folder, 'main')).rejects.toThrow());
+  writeFileSync(join(folder, '.git/puffin-accept/old/changed.txt'), 'late\n');
+  const [found] = await lateSaves(folder, 'main');
+  expect([found?.path, readFileSync(found!.place, 'utf8')]).toEqual(['changed.txt', 'late\n']);
+  expect(all().left).toEqual([]);
+});
+
+test('an Accept that was undone and could not be put away is over too', async () => {
+  // Someone saves in the last file just after the others got their new version.
+  const failed = await noArchive(() => withFaults({ onStep: once(() => readFileSync(join(folder, 'changed.txt'), { encoding: 'utf8', flag: 'a+' }) === 'the work\n', () => write('changed.txt', 'mine\n')) }, () => doTake(take()).then(() => null, (error: unknown) => error)));
+  if (failed.result === null) return expect(git('rev-parse', 'HEAD')).toBe(commits.to); // It came after the last look: then it is their change.
+  expect(await stateOfTake(take())).toBe('before');
+  // Then the user brings the same work in by hand. That is theirs.
+  git('checkout', '-q', commits.to, '--', 'becomes-file', 'changed.txt');
+  const mine = all().files;
+  await doTake(take(unrelated()));
+  expect(all().files).toEqual({ ...mine, 'other.txt': '644 other\n' });
+});
+
+test('a file is away only for as long as it takes to give the new one its name', async () => {
+  const seen: string[] = [];
+  let isAway = false;
+  await withFaults({ onStep: (name) => {
+    const now = lstatSync(join(folder, 'changed.txt'), { throwIfNoEntry: false }) === undefined;
+    if (now) seen.push(name);
+    isAway ||= now;
+  } }, () => doTake(take()));
+  expect([isAway, seen]).toEqual([true, ['after rename', 'link']]);
 });

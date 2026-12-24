@@ -11,9 +11,11 @@ import {
   type Chat,
   type Item,
   type LimitItem,
+  type LowRoom,
   type Params,
   type ProjectRepository,
   type Repository,
+  type Result,
   type RepositoryItem,
   type Turn,
   type WaitingMessage,
@@ -44,6 +46,8 @@ const TEXT_INTERVAL = 40;
 /** In characters. */
 const LONGEST_MESSAGE = 5000;
 const KEEP_REMOVED = 24 * 60 * 60 * 1000;
+/** With less than this, in bytes, the user hears what Puffin keeps. */
+const LITTLE_ROOM = 5e9;
 /** After how long without a message the copies of a chat make room. */
 const PARK_AFTER = 14 * 24 * 60 * 60 * 1000;
 
@@ -83,6 +87,7 @@ interface RunningTurn {
 export class Chats {
   private adapters: AgentAdapter[] = [];
   private readonly agents = new Map<string, { adapter: AgentAdapter; agent: Agent }>();
+  lowRoom: LowRoom | null = null;
   private isFinding = false;
   /** By chat: an agent does one turn at a time. */
   private readonly running = new Map<string, RunningTurn>();
@@ -101,7 +106,6 @@ export class Chats {
   /** Brings the records in order after a crash, and looks up the agents. */
   async start(adapters: AgentAdapter[]) {
     await endProcesses(this.store, this.store.processes());
-    await this.purge();
     const brokenOff = this.store.workingTurns();
     for (const turn of brokenOff) this.endTurn(turn, { state: 'stopped', stoppedBy: 'engine' });
     if (this.results) {
@@ -109,6 +113,9 @@ export class Chats {
       // What the agent did until then is in its copy. Large ones take a while, and nobody waits for it.
       for (const turn of brokenOff) void this.showAfterCrash(this.results, turn);
     }
+    // After that: a file of the user can still lie away from its place until then.
+    await this.purge();
+    void this.checkRoom();
     this.adapters = adapters;
     // Looking a real agent up takes a second or two, and the window need not wait for it.
     void this.findAgents();
@@ -130,7 +137,7 @@ export class Chats {
     if (this.copies) {
       for (const chat of this.store.removedChats(before)) await this.withCopies(chat, (copies) => copies.remove(chat));
       if (!this.store.isOpen) return;
-      await this.copies.empty().catch((error: unknown) => logFault('emptying what was taken away', error));
+      await this.copies.empty(this.results!.tellSaved).catch((error: unknown) => logFault('emptying what was taken away', error));
       if (!this.store.isOpen) return;
     }
     this.store.purgeRemoved(before);
@@ -142,6 +149,33 @@ export class Chats {
         // The repository may be away, or busy.
       }
       if (!this.store.isOpen) return;
+    }
+  }
+
+  async listKept(): Promise<Result<'listKept'>> {
+    return this.copies ? { kept: await this.copies.kept(), free: this.copies.room() } : { kept: [], free: 0 };
+  }
+
+  async deleteKept(ids: string[]) {
+    try {
+      await this.copies?.deleteKept(ids);
+    } finally {
+      await this.checkRoom();
+    }
+  }
+
+  /** Tells the window when the disk is nearly full and something is kept. The user decides what goes. */
+  async checkRoom() {
+    if (!this.copies) return;
+    try {
+      const free = this.copies.room();
+      const kept = free < LITTLE_ROOM ? (await this.copies.kept()).reduce((sum, { size }) => sum + size, 0) : 0;
+      const now = kept > 0 ? { free, kept } : null;
+      if (!this.store.isOpen || (now === null) === (this.lowRoom === null)) return; // The numbers move all the time.
+      this.lowRoom = now;
+      this.store.announce({ type: 'low-room', lowRoom: now });
+    } catch (error) {
+      logFault('looking how full the disk is', error);
     }
   }
 

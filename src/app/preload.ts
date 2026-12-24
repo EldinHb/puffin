@@ -76,6 +76,7 @@ const bridge: Bridge = {
   restartEngine: () => ipcRenderer.invoke('restart-engine') as Promise<void>,
   startFresh: () => ipcRenderer.invoke('start-fresh') as Promise<FreshStartReply>,
   openLink: (address) => ipcRenderer.invoke('open-link', address) as Promise<void>,
+  showInFinder: (path) => ipcRenderer.invoke('show-in-finder', path) as Promise<void>,
   zoom: (factor) => webFrame.setZoomFactor(factor),
   notify: (notice) => ipcRenderer.send('notify', notice),
   onSystem: (onEvent) => {
