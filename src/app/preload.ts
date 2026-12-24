@@ -62,6 +62,7 @@ const bridge: Bridge = {
     });
   },
   chooseFolder: () => ipcRenderer.invoke('choose-folder') as Promise<string | null>,
+  openLink: (address) => ipcRenderer.invoke('open-link', address) as Promise<void>,
 };
 
 contextBridge.exposeInMainWorld('puffin', bridge);
