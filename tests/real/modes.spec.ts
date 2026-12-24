@@ -5,11 +5,11 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { PlanItem } from '../../src/protocol/index.ts';
 import { test, type RealApp } from './app.ts';
+import { FAKE_TOKEN } from './closed.ts';
 import { bash, type Call } from './scripted-model.ts';
 
 // The real `claude` without the sandbox, as in a terminal: what each mode lets through, that a push or
-// a post asks, and that the user's own setup counts. Nothing here reaches a real address, except two
-// commands of `gh` that only read, and of which only the exit code is looked at.
+// a post asks, and that the user's own setup counts. Nothing here reaches a real address: see closed.ts.
 
 const file = (name: string, input: object): Call => ({ name, input: { ...input } });
 /** What the agent did. Puffin itself makes the copy. */
@@ -18,16 +18,6 @@ const put = (path: string, text: string, mode = 0o644) => {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, text, { mode });
 };
-
-/** Stands in for `gh`: writes down how it was called. */
-function standIn(real: RealApp) {
-  const calls = join(real.home, 'gh-calls');
-  put(join(real.home, 'bin/gh'), `#!/bin/sh\necho "$@" >> '${calls}'\necho "token $GH_TOKEN agent $SSH_AUTH_SOCK"\n`, 0o755);
-  return {
-    env: { PATH: `${join(real.home, 'bin')}:${process.env.PATH}`, SHLVL: '1', GH_TOKEN: 'from-the-terminal', SSH_AUTH_SOCK: '/tmp/puffin-no-agent' },
-    calls: () => (existsSync(calls) ? readFileSync(calls, 'utf8') : ''),
-  };
-}
 
 const work = (real: RealApp): Call[][] => [
   [file('Read', { file_path: join(real.project, 'sum.js') })],
@@ -45,10 +35,9 @@ for (const { mode, asked } of [
   { mode: 'full', asked: [] },
 ]) {
   test(`in the mode ${mode ?? 'of a new chat'} it asks what that mode says`, async ({ real }) => {
-    const gh = standIn(real);
     real.modeId = mode;
     // `claude` knows that this one only reads. In the other modes the rule of the user below says it.
-    await real.openScripted(work(real), {}, gh.env);
+    await real.openScripted(work(real), {}, { GH_TOKEN: FAKE_TOKEN });
     real.write('.git/hooks/pre-push', `#!/bin/sh\necho ran > '${real.home}/pre-push'\n`);
     execFileSync('chmod', ['+x', join(real.project, '.git/hooks/pre-push')]);
     await real.start('Go.');
@@ -59,7 +48,7 @@ for (const { mode, asked } of [
     expect(real.chat.chat.modeId).toBe(mode ?? 'edits');
     for (const { detail, reason } of items) if (/push|create/.test(detail)) expect(reason).toContain('under your name');
     const isFull = mode === 'full';
-    expect(gh.calls().includes('pr create')).toBe(isFull);
+    expect(real.calls().includes('pr create')).toBe(isFull);
     expect(real.pushed()).toBe(isFull ? 'main\n' : '');
     expect(existsSync(join(real.home, 'pre-push'))).toBe(isFull); // The user's own hook runs.
     if (isFull) expect(real.output('gh pr create')).toContain('token from-the-terminal agent /tmp/puffin-no-agent');
@@ -68,19 +57,18 @@ for (const { mode, asked } of [
 }
 
 test('allow rules of the user and of a trusted project count, but not for a push or a post, and a deny rule always holds', async ({ real }) => {
-  const gh = standIn(real);
   real.write('.claude/settings.json', JSON.stringify({ permissions: { allow: ['Bash(touch made-by-project*)', 'Bash(git push *)'], defaultMode: 'bypassPermissions' } }));
   await real.openScripted(
     [[bash('node -p 40+2')], [bash('touch made-by-project.txt')], [bash('gh pr create --title x')], [bash('git push origin main')], [bash('gh release list')], [bash('node secret.js')]],
     { permissions: { allow: ['Bash(node *)', 'Bash(gh *)'], deny: ['Bash(node secret.js)'], defaultMode: 'bypassPermissions' } },
-    gh.env,
+    { GH_TOKEN: FAKE_TOKEN },
   );
   real.modeId = 'ask';
   await real.start('Go.');
   const asked = await real.answerAll(({ detail }) => detail.startsWith('gh'));
   await real.until('Done');
   expect(asked.map(({ detail }) => detail)).toEqual(['gh pr create --title x', 'git push origin main']);
-  expect(gh.calls()).toBe('pr create --title x\nrelease list\n'); // After a yes it runs.
+  expect(real.calls()).toBe('gh pr create --title x\ngh release list\n'); // After a yes it runs.
   expect(steps(real).map(({ state }) => state)).toEqual(['done', 'done', 'done', 'failed', 'done', 'failed']);
   expect(real.pushed()).toBe('');
 
@@ -388,7 +376,7 @@ test('MCP servers of the user, the project and a plugin work, and their tools fo
   expect(asked.map(({ title }) => title)).toEqual(['mine', 'ours', 'plugin_plug_inplug'].map((name) => `Use the tool note of ${name}`));
   expect(readFileSync(notes, 'utf8')).toBe('mine mine\nallowed allowed\nplugin plugin_plug_inplug\n');
   expect(readFileSync(join(real.home, 'plugin-hook'), 'utf8')).toBe(`${plugin} ${real.place}\n`);
-  expect(requests.join('')).not.toContain('mcp__puffin'); // Those tools are for the sandbox.
+  expect(requests.join('')).not.toMatch(/mcp__puffin__(push|git)\b/); // Those tools are for the sandbox.
 });
 
 test('a script that a hook starts is asked, also without the sandbox, by an edit and by a command', async ({ real }) => {
@@ -406,44 +394,19 @@ test('a script that a hook starts is asked, also without the sandbox, by an edit
   expect(real.has('scripts/other.sh')).toBe(true);
 });
 
-for (const sandbox of [false, true]) {
-  test(`gh works with the user’s own login, ${sandbox ? 'with' : 'without'} the sandbox`, async ({ real }) => {
-    test.skip(!canUseGh(), 'gh is not signed in on this computer.');
-    // Only whether it worked: nothing about the account is shown or stored.
-    await real.openScripted([[bash('gh auth status >/dev/null 2>&1; echo "status $?"; gh api user --jq .login >/dev/null 2>&1; echo "read $?"')]]);
-    real.sandbox = sandbox;
-    await real.start('Go.');
-    const asked = await real.answerAll(true);
-    await real.until('Done');
-    expect(real.output('gh auth status')).toContain('status 0\nread 0');
-    if (sandbox) expect(asked.map(({ address }) => address)).toContain('api.github.com');
-    else expect(asked.map(({ title }) => title)).toEqual(['Run a command']);
-  });
-}
-
 test('in the sandbox a post asks too, and gh with a token in the environment says what to do', async ({ real }) => {
-  const gh = standIn(real);
   real.sandbox = true;
-  await real.openScripted([[bash('gh pr create --title x')]], {}, { ...gh.env, GH_TOKEN: '' });
+  await real.openScripted([[bash('gh pr create --title x')]], {}, {});
   await real.start('Go.');
   expect(await real.answerAll(false)).toMatchObject([{ detail: 'gh pr create --title x' }]);
   await real.until('Done');
-  await real.openScripted([[bash('gh pr list')]], {}, gh.env);
+  await real.openScripted([[bash('gh pr list')]], {}, { GH_TOKEN: FAKE_TOKEN });
   await real.start('Go.');
   expect(await real.answerAll(false)).toEqual([]);
   await real.until('Done');
   expect(real.output('gh pr list')).toContain('turn the sandbox off for this project');
-  expect(gh.calls()).toBe('');
+  expect(real.calls()).toBe('');
 });
-
-function canUseGh() {
-  try {
-    execFileSync('gh', ['api', 'user', '--jq', '.id'], { stdio: 'ignore' });
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 test('Auto lets ordinary work go, and still asks before a push', async ({ real }) => {
   real.modeId = 'auto';

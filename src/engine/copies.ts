@@ -57,4 +57,6 @@ export interface Finished {
   repositories: Pick<ChangedRepository, 'repositoryId' | 'files' | 'gaps' | 'skippedHooks'>[];
   /** False when nothing changed since the last time. */
   isNew: boolean;
+  /** What changed in this turn in the copies that the chat may only read. It is not in the result. */
+  leftOut: { repositoryId: string; paths: string[] }[];
 }
