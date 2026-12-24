@@ -97,13 +97,15 @@ test('real codex: it asks the user with the tool, and takes a message during the
   expect(real.chat.turns).toHaveLength(1);
 });
 
+/** Of a file with only "x" and a line end: what a model cannot say without running the command. */
+const CKSUM = '2192966820';
 test('real codex: it knows what was said after a stop, and finishes after a hard kill', async ({ codex: real }) => {
   await real.start('Remember the word PLUM. Then write the numbers 1 to 400 as words, one per line. Use no tools.');
   await expect.poll(() => real.text().length, { timeout: 60_000 }).toBeGreaterThan(100);
   await real.ask('stopTurn', { chatId: real.chatId });
   await real.until('Stopped');
   await real.ask('updateChat', { chatId: real.chatId, modeId: 'full' });
-  await real.ask('sendMessage', { chatId: real.chatId, text: 'Forget the numbers, no more of them. First run exactly this command: sleep 6 && echo x >> late.txt\nOnly when it is done, say the word that you had to remember.' });
+  await real.ask('sendMessage', { chatId: real.chatId, text: 'Forget the numbers, no more of them. From now on you may use tools again. Run exactly this command and wait for it: sleep 6 && echo x >> late.txt && cksum late.txt\nThen say the first number that it prints, and the word that you had to remember.' });
   await expect.poll(() => real.output('sleep 6'), { timeout: 60_000 }).toBeDefined();
   process.kill(real.enginePid(), 'SIGKILL');
   await real.until('Stopped');
@@ -113,4 +115,5 @@ test('real codex: it knows what was said after a stop, and finishes after a hard
   await real.until('Done');
   expect(real.read('late.txt')).toBe('x\n');
   expect(real.text()).toContain('PLUM');
+  expect(real.text()).toContain(CKSUM);
 });
