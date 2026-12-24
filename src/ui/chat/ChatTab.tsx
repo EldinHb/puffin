@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { loadChat, useEngine } from '../client.ts';
 import { useStore } from '../lib/store.ts';
 import { cx } from '../lib/text.ts';
@@ -13,6 +13,7 @@ export function ChatTab({ tab }: { tab: Tab }) {
   const chat = useEngine((state) => (tab.about ? state.chats.get(tab.about) : undefined));
   const conversation = useRef<ConversationHandle>(null);
   const isNew = tab.about === null;
+  const [beganHere] = useState(isNew);
 
   const needsLoading = chat !== undefined && !chat.loaded;
   useEffect(() => {
@@ -24,7 +25,7 @@ export function ChatTab({ tab }: { tab: Tab }) {
       {isNew ? (
         <h1 key="top">What should we work on?</h1>
       ) : chat?.loaded ? (
-        <Conversation key={tab.about} chat={chat} ref={conversation} />
+        <Conversation key={tab.about} chat={chat} isAllNew={beganHere} ref={conversation} />
       ) : (
         <div key="top" className="scroll" />
       )}

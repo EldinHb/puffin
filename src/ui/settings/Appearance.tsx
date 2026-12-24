@@ -56,7 +56,7 @@ export function Appearance() {
               data-tip={one.name}
               onClick={() => setAppearance({ seed: one.seed })}
             >
-              {one.seed === seed && <Icon name="check" />}
+              <Icon name="check" />
             </button>
           ))}
         </div>

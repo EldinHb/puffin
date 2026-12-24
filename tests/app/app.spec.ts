@@ -1,119 +1,110 @@
-import { _electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { expect, test } from './driver.ts';
 
-// Drives the real app and the real engine with the fake agent. Every test has its own data folder.
+// The app, its engine and the line between them.
 
-let home: string;
-let app: ElectronApplication;
-let page: Page;
+test('quit during a turn, reopen, and the complete answer is there', async ({ garden }) => {
+  await garden.send('Give me a long reply');
+  await expect(garden.view).toContainText('Paragraph 1.');
+  const engine = garden.enginePid;
+  await garden.app.close();
 
-async function openApp() {
-  app = await _electron.launch({ args: ['.'], env: { ...process.env, PUFFIN_HOME: home, PUFFIN_HIDDEN: '1' } });
-  page = await app.firstWindow();
-  await expect(page.getByTestId('connection')).toHaveText('online');
-}
-
-const enginePid = () => Number(readFileSync(join(home, 'engine.pid'), 'utf8'));
-
-async function send(text: string) {
-  await page.getByLabel('Message').fill(text);
-  await page.getByRole('button', { name: 'Send' }).click();
-}
-
-const status = () => page.getByTestId('status');
-const chat = () => page.getByRole('region', { name: 'Chat' });
-
-test.beforeEach(async () => {
-  home = mkdtempSync(join(tmpdir(), 'puffin-app-'));
-  mkdirSync(join(home, 'garden-planner'));
-  await openApp();
-  // The system's folder dialog cannot be driven, so it is answered here.
-  await app.evaluate(({ dialog }, folder) => {
-    dialog.showOpenDialog = () => Promise.resolve({ canceled: false, filePaths: [folder] });
-  }, join(home, 'garden-planner'));
-  await page.getByRole('button', { name: 'Open folder' }).click();
-  await expect(page.getByRole('navigation')).toContainText('garden-planner');
-});
-
-test.afterEach(async () => {
-  await app.close();
-  try {
-    process.kill(enginePid(), 'SIGTERM');
-  } catch {
-    // It stopped by itself already.
-  }
-  rmSync(home, { recursive: true, force: true, maxRetries: 10 });
-});
-
-test('a message streams a reply, and an approval lets the agent go on', async () => {
-  await send('This needs approval');
-  await expect(status()).toHaveText('Asks for approval');
-  await expect(chat()).toContainText('npm install date-fns');
-  await page.getByRole('button', { name: 'Allow', exact: true }).click();
-  await expect(status()).toHaveText('Working');
-  await expect(status()).toHaveText('Done');
-  await expect(chat()).toContainText('Installed. You can use it now.');
-});
-
-test('quit during a turn, reopen, and the complete answer is there', async () => {
-  await send('Give me a long reply');
-  await expect(chat()).toContainText('Paragraph 1.');
-  const engine = enginePid();
-  await app.close();
-
-  await openApp();
-  expect(enginePid()).toBe(engine);
-  await page.getByRole('button', { name: 'Give me a long reply' }).click();
-  await expect(status()).toHaveText('Working');
-  await expect(chat()).toContainText('Paragraph 1.');
-  await expect(status()).toHaveText('Done', { timeout: 20_000 });
-  const text = await chat().innerText();
+  await garden.open();
+  expect(garden.enginePid).toBe(engine);
+  await expect(garden.view.getByRole('button', { name: 'Stop' })).toBeVisible();
+  await expect(garden.view).toContainText('Paragraph 1.');
+  await garden.finished();
+  const text = await garden.view.innerText();
   for (let number = 1; number <= 20; number++) expect(text.split(`Paragraph ${number}.`)).toHaveLength(2);
   expect(text).toContain('This is the end of the long reply.');
 });
 
-test('when the engine is killed, the app starts another one and the chat can continue', async () => {
-  await send('Give me a long reply');
-  await expect(chat()).toContainText('Paragraph 1.');
-  const engine = enginePid();
+test('when the engine is killed, the app starts another one and the chat can continue', async ({ garden }) => {
+  await garden.send('Give me a long reply');
+  await expect(garden.view).toContainText('Paragraph 1.');
+  await garden.box.fill('typed meanwhile');
+  const engine = garden.enginePid;
   process.kill(engine, 'SIGKILL');
-  await expect(status()).toHaveText('Stopped');
-  await expect(page.getByTestId('connection')).toHaveText('online');
-  await expect.poll(enginePid).not.toBe(engine);
-  await expect(chat()).toContainText('Paragraph 1.');
-  await page.getByRole('button', { name: 'Continue' }).click();
-  await expect(chat()).toContainText('Everything is finished now.');
+  await expect(garden.view).toContainText('Puffin’s engine stopped while the agent was working.');
+  await expect.poll(() => garden.enginePid).not.toBe(engine);
+  await expect(garden.view).toContainText('Paragraph 1.');
+  await expect(garden.box).toHaveValue('typed meanwhile');
+  await garden.view.getByRole('button', { name: 'Continue' }).click();
+  await expect(garden.view).toContainText('Everything is finished now.');
 });
 
-test('the window is sandboxed and never shown', async () => {
-  const reach = await page.evaluate(() => ({
-    node: typeof (globalThis as Record<string, unknown>).require + typeof (globalThis as Record<string, unknown>).process,
-    bridge: Object.keys((globalThis as unknown as { puffin: object }).puffin).sort(),
-  }));
-  expect(reach).toEqual({ node: 'undefinedundefined', bridge: ['chooseFolder', 'listen', 'request'] });
+test('a lost connection is said calmly, and what you do meanwhile is not lost', async ({ garden }) => {
+  await garden.say('Hello');
+  const { page } = garden;
+  const socket = join(garden.home, 'engine.sock');
+  process.kill(garden.enginePid, 'SIGKILL');
+  rmSync(socket, { force: true });
+  mkdirSync(socket); // Nothing can listen here now, so no new engine can start.
+  const notice = page.locator('.connection');
+  await expect(notice).toContainText(/Puffin keeps trying|Puffin restores it/, { timeout: 10_000 });
+  await garden.send('Are you there?');
+  await expect(garden.view.getByRole('alert')).toBeVisible();
+  await expect(garden.box).toHaveValue('Are you there?');
+  await expect(garden.view).toContainText('Hello');
+
+  rmSync(socket, { recursive: true, force: true });
+  await expect(notice).toHaveCount(0, { timeout: 20_000 });
+  await garden.box.press('Enter');
+  await expect(garden.view.locator('.bubble').last()).toHaveText('Are you there?');
+  garden.errors.length = 0;
+});
+
+test('an agent without a sign-in says what to do, and works as soon as you did it', async ({ garden }) => {
+  await garden.app.close();
+  process.kill(garden.enginePid, 'SIGTERM');
+  writeFileSync(join(garden.home, 'signed-out'), '');
+  await garden.open();
+  const notice = garden.view.getByRole('alert');
+  await expect(notice).toHaveText(/Nobody is signed in to the fake agent\. Sign in in a terminal\./);
+  rmSync(join(garden.home, 'signed-out'));
+  await expect(notice).toHaveCount(0, { timeout: 8000 });
+  await garden.say('Hello');
+});
+
+test('when the folder of a chat is gone, it says so and can go on once it is back', async ({ garden }) => {
+  await garden.say('Hello');
+  const folder = join(garden.home, 'garden-planner');
+  renameSync(folder, `${folder}-away`);
+  await garden.send('Again');
+  await expect(garden.view.getByRole('alert')).toContainText('garden-planner is gone. Put it back, then choose Continue.');
+  renameSync(`${folder}-away`, folder);
+  await garden.view.getByRole('button', { name: 'Continue' }).click();
+  await expect(garden.view).toContainText('Everything is finished now.');
+});
+
+test('the window is sandboxed, never shown, and never leaves its page', async ({ garden }) => {
+  const { app, page } = garden;
+  const reach = await page.evaluate(() => {
+    const all = globalThis as unknown as Record<string, unknown>;
+    return { node: typeof all.require + typeof all.process, bridge: Object.keys(all.puffin as object).sort() };
+  });
+  expect(reach).toEqual({ node: 'undefinedundefined', bridge: ['chooseFolder', 'listen', 'openLink', 'request'] });
   const window = await app.evaluate(({ app, BrowserWindow }) => ({
     visible: BrowserWindow.getAllWindows().map((one) => one.isVisible()),
     data: app.getPath('userData'),
   }));
-  expect(window).toEqual({ visible: [false], data: home });
+  expect(window).toEqual({ visible: [false], data: garden.home });
 
   const address = page.url();
   await page.evaluate(`location.href = 'https://example.com/'`);
   await page.evaluate(`window.open('https://example.com/') === null`);
   await page.evaluate('location.reload()');
-  await expect(page.getByTestId('connection')).toHaveText('online');
+  await expect(garden.box).toBeVisible();
   expect(page.url()).toBe(address);
   expect(app.windows()).toHaveLength(1);
-  await page.screenshot({ path: test.info().outputPath('page.png') });
 });
 
-test('the engine stops by itself after the app quits', async () => {
-  const engine = enginePid();
+test('the engine stops by itself after the app quits', async ({ garden }) => {
+  const engine = garden.enginePid;
   const isAlive = () => {
     try {
       return process.kill(engine, 0);
@@ -121,13 +112,13 @@ test('the engine stops by itself after the app quits', async () => {
       return false;
     }
   };
-  await app.close();
+  await garden.app.close();
   expect(isAlive()).toBe(true);
   await expect.poll(isAlive, { timeout: 15_000 }).toBe(false);
 });
 
-test('a second engine cannot take over the data of the first', async () => {
-  const folder = join(home, 'two');
+test('a second engine cannot take over the data of the first', async ({ puffin }) => {
+  const folder = join(puffin.home, 'two');
   mkdirSync(folder);
   const electron = createRequire(import.meta.url)('electron') as string;
   // Collecting garbage all the time: the lock was once lost that way.

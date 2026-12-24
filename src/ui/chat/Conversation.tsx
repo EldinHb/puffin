@@ -22,14 +22,17 @@ export interface ConversationHandle {
   toEnd(): void;
 }
 
-/** All that was said and done in a chat. Draw it only once the whole chat is here. */
-export function Conversation({ chat, ref }: { chat: ChatState; ref: Ref<ConversationHandle> }) {
+/**
+ * All that was said and done in a chat. Draw it only once the whole chat is here.
+ * `isAllNew`: the chat began in front of the user, so its first message enters too.
+ */
+export function Conversation({ chat, isAllNew, ref }: { chat: ChatState; isAllNew: boolean; ref: Ref<ConversationHandle> }) {
   const { scroller, content, toEnd, holdPlace } = useStickyScroll();
   useImperativeHandle(ref, () => ({ toEnd }));
   const views = turnsOf(chat);
   const [hidden, setHidden] = useState(() => {
     // What is here already does not enter; only what comes after this does.
-    markSeen(keysOf(views));
+    if (!isAllNew) markSeen(keysOf(views));
     return Math.max(0, views.length - TURNS_AT_ONCE);
   });
 

@@ -222,7 +222,7 @@ test('a question reaches the user and the answer reaches the agent', async ({ re
   expect(real.text()).toContain('Lemonade');
 });
 
-test('when nobody is signed in, it names the command to run', async () => {
+test('when nobody is signed in, it names the command to run', () => {
   // An empty settings folder: the user's own sign-in is not touched.
   const folder = mkdtempSync(join(tmpdir(), 'puffin-signed-out-'));
   const program = `

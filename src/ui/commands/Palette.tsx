@@ -129,6 +129,7 @@ export function Palette() {
   const go = (row: Row | undefined) => {
     if (!row) return;
     dialog.current!.close();
+    paletteOpen.set(false); // Now, and not when the dialog says so later: the next Command K can come first.
     row.found.run();
   };
   const onKeyDown = (event: KeyboardEvent) => {

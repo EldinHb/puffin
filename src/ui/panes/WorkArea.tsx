@@ -1,11 +1,11 @@
-import { memo, useLayoutEffect, useRef, type KeyboardEvent, type PointerEvent, type CSSProperties } from 'react';
+import { memo, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type CSSProperties } from 'react';
 import { flushSync } from 'react-dom';
 import { closeTab } from '../chat/actions.ts';
 import { commands, run } from '../commands/commands.ts';
 import { EDGE_KEYS } from '../commands/keys.ts';
 import { Icon } from '../components/Icon.tsx';
 import { focusTab } from '../lib/focus.ts';
-import { useEntrance } from '../lib/motion.ts';
+import { markSeen, useEntrance } from '../lib/motion.ts';
 import { useStore } from '../lib/store.ts';
 import { cx } from '../lib/text.ts';
 import { KINDS, useTitle } from '../tabs/kinds.tsx';
@@ -15,10 +15,13 @@ import { area, currentLayout, focus, moving, setLayout, tabById, workspace, type
 
 const STRIP = 42;
 
+const paneKey = (id: string) => `pane-${id}`;
 const placed = ({ x, y, w, h }: Rect): CSSProperties => ({ left: x, top: y, width: w, height: h });
 
 /** All panes and tabs. See styles/panes.css for why they lie beside each other instead of inside. */
 export function WorkArea() {
+  // What was open at the last quit is simply there again. Only panes that come after it enter.
+  useState(() => markSeen(panesOf(currentLayout().root).map(({ id }) => paneKey(id))));
   const { layout, tabs } = useStore(workspace);
   const size = useStore(area);
   const moved = useStore(moving);
@@ -65,6 +68,7 @@ export function WorkArea() {
                 key={tab.id}
                 id={`panel-${tab.id}`}
                 data-pane={pane.id}
+                data-focus={(pane.id === layout.focusId && pane.active === tab.id) || undefined}
                 role="tabpanel"
                 aria-labelledby={`tab-${tab.id}`}
                 className={cx('content', moved?.has(tab.id) && 'moved', pane.active !== tab.id && 'behind', placeClass(pane.id, zoomed))}
@@ -107,7 +111,7 @@ interface FrameProps {
 /** The surface of a pane and its row of tabs. */
 function PaneFrame({ pane, tabs, rect, isFocused, zoomed, paneCount }: FrameProps) {
   const element = useRef<HTMLElement>(null);
-  useEntrance(element, 'grow', `pane-${pane.id}`);
+  useEntrance(element, 'grow', paneKey(pane.id));
   return (
     <section
       ref={element}

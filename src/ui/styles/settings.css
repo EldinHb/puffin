@@ -20,7 +20,8 @@
 }
 .swatch[aria-pressed=true] { border-radius: var(--r-m); outline: 2px solid var(--on-surface); outline-offset: 2px; }
 .swatch:focus-visible { outline: 3px solid var(--primary); outline-offset: 4px; }
-.swatch .ic { filter: drop-shadow(0 0 2px #000); }
+.swatch .ic { filter: drop-shadow(0 0 2px #000); visibility: hidden; }
+.swatch[aria-pressed=true] .ic { visibility: visible; }
 
 .hue { display: flex; align-items: center; gap: 14px; width: 100%; max-width: 420px; }
 .hue span { white-space: nowrap; }

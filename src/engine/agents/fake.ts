@@ -1,6 +1,10 @@
+import { existsSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { ProblemError, type Agent } from '../../protocol/index.ts';
 import type { AgentAdapter, Step, TurnEvents, TurnInput } from './agent.ts';
+
+/** While a file with this name is in the data folder, where the engine runs, nobody is signed in. */
+const SIGNED_OUT = 'signed-out';
 
 /**
  * An agent that follows a script, for development and tests. It costs nothing and touches no files.
@@ -20,11 +24,17 @@ export class FakeAgent implements AgentAdapter {
         { id: 'fake-small', name: 'Fake Small', efforts: [], defaultEffortId: null },
       ],
       defaultModelId: 'fake-large',
-      problem: null,
+      problem: existsSync(SIGNED_OUT)
+        ? { code: 'agent-not-signed-in', message: 'Nobody is signed in to the fake agent.', fix: 'Sign in in a terminal. Puffin notices it by itself.' }
+        : null,
     });
   }
 
-  async run({ prompt, modelId, effortId, signal }: TurnInput, events: TurnEvents) {
+  async run({ prompt, folder, modelId, effortId, signal }: TurnInput, events: TurnEvents) {
+    if (!existsSync(folder)) {
+      throw new ProblemError('folder-missing', `The folder ${folder} is gone.`, 'Put it back, then choose Continue.');
+    }
+
     let count = 0;
     let words = 0;
     const report = () => {
