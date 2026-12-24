@@ -225,16 +225,18 @@ export function AskedRepository({ item, unanswered }: { item: RepositoryItem; un
 /** The chat stopped at its limit, and stays so until you decide. */
 export function Limit({ item }: { item: LimitItem }) {
   if (item.state === 'answered') {
+    const { raisedTo, limit } = item;
+    const said = raisedTo === null ? 'You stopped it here. The work so far is kept.' : raisedTo === 'none' ? 'You took the limit away.' : `You allowed ${money(raisedTo - limit)} more.`;
     return (
       <Entering as="div" kind="rise" className="msg" id={`${item.id}-answer`}>
         <p className="dim">
-          <Icon name={item.raisedTo === null ? 'pause_circle' : 'check'} /> {item.raisedTo === null ? 'You stopped it here. The work so far is kept.' : `You allowed ${money(item.raisedTo - item.limit)} more.`}
+          <Icon name={item.raisedTo === null ? 'pause_circle' : 'check'} /> {said}
         </p>
       </Entering>
     );
   }
   const more = raised(item);
-  const give = (limit: number | null) => void answer(item.chatId, () => request('answerLimit', { ...naming(item), limit }));
+  const give = (limit: number | 'none' | null) => void answer(item.chatId, () => request('answerLimit', { ...naming(item), limit }));
   return (
     <Entering as="section" kind="grow" className="card ask" id={item.id} label="Limit">
       <h3>
@@ -245,6 +247,9 @@ export function Limit({ item }: { item: LimitItem }) {
       <div className="row">
         <button type="button" className="filled" onClick={() => give(more)}>
           Allow {money(more - item.limit)} more
+        </button>
+        <button type="button" className="text" onClick={() => give('none')}>
+          Go on without a limit
         </button>
         <button type="button" className="text" onClick={() => give(null)}>
           Stop here

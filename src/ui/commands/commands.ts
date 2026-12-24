@@ -1,7 +1,7 @@
 import { toProblem } from '../../protocol/index.ts';
-import { engineState, request } from '../client.ts';
+import { engineState } from '../client.ts';
 import { openChanges } from '../changes/open.ts';
-import { attempt, closeTab, modeOf, newChat, openFolder, openNewChat, removeChat, stopTurn } from '../chat/actions.ts';
+import { closeTab, modeOf, newChat, openFolder, openNewChat, removeChat, setLimit, stopTurn } from '../chat/actions.ts';
 import { limitChoices, limitName, whyNoLimit } from '../chat/limit.ts';
 import { MODE_ICONS } from '../chat/modes.ts';
 import { addRepositoryIn, placeOfTab } from '../chat/repositories.ts';
@@ -93,7 +93,7 @@ function limitCommands(tab: Tab): Command[] {
   const model = chat ? state.agents.find(({ id }) => id === chat.chat.agentId)?.models.find(({ id }) => id === chat.chat.modelId) : start.model;
   const pick = async (limit: number | null) => {
     if (!chat) choose(tab.id, { stop: { at: limit } });
-    else await attempt(chat.chat.id, () => request('updateChat', { chatId: chat.chat.id, limit }));
+    else await setLimit(chat.chat.id, limit);
   };
   return limitChoices(chat ? chat.chat.limit : start.limit, (chat && totalUse(chat)?.dollars) ?? 0, whyNoLimit(model)).map(({ limit, isNow, cannot }) => ({
     id: `limit-${limit}`,

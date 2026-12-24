@@ -9,7 +9,7 @@ import { useStore } from '../lib/store.ts';
 import { placed, placeOf } from '../lib/places.ts';
 import { tabById } from '../panes/workspace.ts';
 import { openMenu, type MenuItem } from '../shell/state.ts';
-import { attempt, modeOf, openFolder, problems, sendDraft, setProblem, startChat, stopTurn, takeBack } from './actions.ts';
+import { attempt, modeOf, openFolder, problems, sendDraft, setLimit, setProblem, startChat, stopTurn, takeBack } from './actions.ts';
 import { choices, choose, drafts, lastChoice, newChatLimit, resolve, setDraft, type Start } from './drafts.ts';
 import { limitChoices, limitItems, limitName, money, whyNoLimit } from './limit.ts';
 import { splitModels } from './models.ts';
@@ -379,7 +379,7 @@ function ChatChips({ tabId, chat: state }: { tabId: string; chat: ChatState }) {
           aria-haspopup="menu"
           aria-label={[noLimit ? 'No spending limit' : limit === null ? 'Spending limit' : `Spending limit ${money(limit)}`, spent && `used ${spent}`].filter(Boolean).join(', ')}
           data-tip={[use && describeUse(use, use.isPartial), noLimit ?? (limit === null ? 'No spending limit.' : `Stops and asks at ${money(limit)}.`)].filter(Boolean).join(' ')}
-          onClick={(event) => openMenu(event.currentTarget, 'Limit', limitItems(limitChoices(limit, use?.dollars ?? 0, noLimit), noLimit, (limit) => void attempt(chat.id, () => request('updateChat', { chatId: chat.id, limit }))))}
+          onClick={(event) => openMenu(event.currentTarget, 'Limit', limitItems(limitChoices(limit, use?.dollars ?? 0, noLimit), noLimit, (limit) => void setLimit(chat.id, limit)))}
         >
           <span>
             {!spent ? (limit === null ? 'No limit' : limitName(limit)) : limit === null ? spent : spent.replace('about ', '')}

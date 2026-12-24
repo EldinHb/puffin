@@ -209,6 +209,14 @@ export async function takeBack(chatId: string, messageId: string) {
   await attempt(chatId, async () => addToDraft(chatId, (await request('takeBackMessage', { chatId, messageId })).text));
 }
 
+/** Another limit, at any time. When the chat waits at its limit, this is the answer, and the agent goes on. */
+export function setLimit(chatId: string, limit: number | null) {
+  const open = engineState().chats.get(chatId)?.items.find((item) => item.kind === 'limit' && item.state === 'open');
+  return attempt(chatId, () =>
+    open ? request('answerLimit', { chatId, turnId: open.turnId, itemId: open.id, limit: limit ?? 'none' }) : request('updateChat', { chatId, limit }),
+  );
+}
+
 /** The turns that the user stopped but that are still ending, by id. A command or git can take a moment to end. */
 export const stopping = createStore<Record<string, boolean>>({});
 

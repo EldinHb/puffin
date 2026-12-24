@@ -165,6 +165,49 @@ test('at its limit a chat stops and asks; you allow more, or stop there', async 
   await expect(garden.view.getByRole('button', { name: 'Spending limit: Stop at $5' })).toBeVisible();
 });
 
+test('no limit can be chosen at the limit, in the menu of the cost, and while the agent works', async ({ garden }) => {
+  const { view, page } = garden;
+  const card = view.getByRole('region', { name: 'Limit' });
+  const cost = view.locator('.use');
+  await garden.palette('limit: stop at $5');
+  await garden.send('An expensive one');
+  await card.getByRole('button', { name: 'Go on without a limit' }).press('Enter');
+  await expect(view.getByText('You took the limit away.')).toBeVisible();
+  await garden.wrote('Everything is finished now.');
+  await expect(cost).toHaveText(/^about \$/);
+
+  // While the agent works. What comes after it is not stopped either.
+  await cost.click();
+  await item(garden, '$10').click();
+  await expect(cost).toHaveText(/of \$10$/);
+  garden.holdAfter('Paragraph 1.');
+  await garden.send('Give me a long reply');
+  await garden.wrote('Paragraph 1.');
+  await expect(view.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
+  await cost.click();
+  await item(garden, 'No limit').click();
+  await expect(cost).toHaveText(/^about \$/);
+  garden.goOn();
+  await garden.wrote('This is the end of the long reply.');
+  await garden.finished();
+  await garden.send('An expensive one');
+  await expect(cost).toHaveText(/^about \$1[1-9]/);
+  await garden.finished();
+  await expect(card).toHaveCount(0);
+
+  // The menu is an answer too, when the chat waits at its limit.
+  await garden.newChat();
+  await garden.palette('limit: stop at $2');
+  await garden.send('An expensive one');
+  await expect(card).toBeVisible();
+  await cost.click();
+  await item(garden, 'No limit').click();
+  await expect(view.getByText('You took the limit away.')).toBeVisible();
+  await garden.wrote('Everything is finished now.');
+  await garden.finished();
+  await expect(page.getByRole('region', { name: 'Needs you' })).toHaveCount(0);
+});
+
 test('each agent has its own models, modes, warnings and limit', async ({ garden }) => {
   const { view, page } = garden;
   const choose = async (from: string, to: string) => {
