@@ -28,6 +28,8 @@ export interface ServerOptions {
   lastSeq: () => number;
   /** Null when they are not all there any more. */
   changesSince: (seq: number) => NumberedChange[] | null;
+  /** A window connected. */
+  onConnected: () => void;
   /** An app of another version wants this engine to make room. */
   onReplaced: () => void;
 }
@@ -55,6 +57,10 @@ export class EngineServer {
   close() {
     this.server.close();
     for (const socket of this.sockets) socket.destroy();
+  }
+
+  hasWindows(): boolean {
+    return this.followers.size > 0;
   }
 
   broadcast({ seq, change }: NumberedChange) {
@@ -104,6 +110,7 @@ export class EngineServer {
     send(socket, { type: 'welcome', seq, snapshot: changes ? null : this.options.snapshot() });
     for (const change of changes ?? []) send(socket, { type: 'change', ...change });
     this.followers.add(socket);
+    this.options.onConnected();
   }
 
   private answer(socket: Socket, message: unknown) {

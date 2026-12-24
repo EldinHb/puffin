@@ -11,13 +11,18 @@ const OFFLINE: Problem = {
 };
 
 const waiting = new Map<number, (reply: Reply<never>) => void>();
+/**
+ * Which connection this page follows. Events of an earlier one, also from before a reload, can still
+ * arrive. Taking them would make us skip changes of this one.
+ */
+let connection = 0;
 let lastRequest = 0;
 let online = false;
 /** The number of the last change this page has seen. */
 let seq: number | null = null;
 let listener: (event: BridgeEvent) => void = () => {};
 
-const send = (message: ClientMessage) => ipcRenderer.send('engine:send', message);
+const send = (message: ClientMessage) => ipcRenderer.send('engine:send', connection, message);
 
 function goOffline() {
   online = false;
@@ -25,7 +30,8 @@ function goOffline() {
   waiting.clear();
 }
 
-ipcRenderer.on('engine:event', (_, event: LinkEvent) => {
+ipcRenderer.on('engine:event', (_, from: number, event: LinkEvent) => {
+  if (from !== connection) return;
   switch (event.type) {
     case 'open':
       return send({ type: 'hello', protocol: PROTOCOL_VERSION, build: __BUILD__, since: seq });
@@ -50,8 +56,11 @@ ipcRenderer.on('engine:event', (_, event: LinkEvent) => {
 
 const bridge: Bridge = {
   listen(onEvent) {
+    goOffline();
     listener = onEvent;
-    ipcRenderer.send('engine:connect');
+    seq = null; // This listener knows nothing yet, so it needs a snapshot.
+    connection = Date.now() + Math.random(); // Also different from the ones before a reload.
+    ipcRenderer.send('engine:connect', connection);
   },
   request(method, params) {
     if (!online) return Promise.resolve({ ok: false, problem: OFFLINE });

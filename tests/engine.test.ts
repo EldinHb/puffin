@@ -1,10 +1,13 @@
+import { execFileSync, spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { connect, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import type { AgentAdapter, TurnInput } from '../src/engine/agents/agent.ts';
 import { FakeAgent, LONG_REPLY } from '../src/engine/agents/fake.ts';
 import { startEngine } from '../src/engine/engine.ts';
+import { identify } from '../src/engine/leftovers.ts';
 import { Store } from '../src/engine/store.ts';
 import {
   chatStatus,
@@ -13,6 +16,7 @@ import {
   nextState,
   PROTOCOL_VERSION,
   readLines,
+  type Agent,
   type ClientState,
   type EngineMessage,
   type Hello,
@@ -86,8 +90,13 @@ class TestClient {
   }
 }
 
-const start = (pace = 0) =>
-  startEngine({ folder, socketPath: join(folder, 'engine.sock'), build: 'test', agents: [new FakeAgent(pace)], onReplaced: replaced });
+const start = (pace = 0, agent: AgentAdapter = new FakeAgent(pace), idleTime?: number) =>
+  startEngine({ folder, socketPath: join(folder, 'engine.sock'), build: 'test', agents: [agent], idleTime, onDone: replaced });
+
+/** An agent of which a test writes the turn itself. */
+function agentThat(run: AgentAdapter['run'], describe = () => new FakeAgent().describe()): AgentAdapter {
+  return { run, describe };
+}
 
 async function online(client = new TestClient()) {
   await vi.waitFor(() => expect(client.state.connection).toBe('online'));
@@ -344,6 +353,109 @@ test('an engine of another version refuses, finishes its turns and makes room', 
   await until(client, working, 'Done');
   await vi.waitFor(() => expect(replaced).toHaveBeenCalledOnce());
 });
+
+test('a turn gets a checkpoint first, and its result shows only what the turn changed', async () => {
+  engine.close();
+  const project = join(folder, 'project');
+  mkdirSync(project);
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: project, encoding: 'utf8' });
+  git('init', '-q');
+  writeFileSync(join(project, 'mine.txt'), 'work of the user\n');
+  engine = await start(0, agentThat(({ folder, prompt }) => {
+    writeFileSync(join(folder, 'agent.txt'), 'one\ntwo\n');
+    return prompt === 'fail' ? Promise.reject(new Error('expected in this test')) : Promise.resolve();
+  }));
+  const client = await online();
+  const { projectId } = await client.ask('addProject', { folder: project });
+  const chat = { projectId, agentId: 'fake', modelId: 'fake-large', effortId: null };
+  const { chatId } = await client.ask('startChat', { ...chat, text: 'fail' });
+  await until(client, chatId, 'Failed');
+  expect(client.chat(chatId).items.at(-1)).toMatchObject({ kind: 'result', files: [{ path: 'agent.txt', added: 2, removed: 0 }] });
+  const id = client.chat(chatId).turns[0]!.checkpointId;
+  expect(git('ls-tree', '--name-only', `refs/puffin/checkpoints/${id}`)).toBe('mine.txt\n');
+  expect(client.state.projects[0]!.noCheckpoints).toBeNull();
+
+  // The same content again is no change, so there is no second result.
+  await client.ask('sendMessage', { chatId, text: 'again' });
+  await until(client, chatId, 'Done');
+  expect(client.chat(chatId).items.filter((item) => item.kind === 'result')).toHaveLength(1);
+});
+
+test('without git the turn works and the project says why there is no checkpoint', async () => {
+  const client = await online();
+  const chatId = await startChat(client, 'Hello');
+  await until(client, chatId, 'Done');
+  expect(client.state.projects[0]!.noCheckpoints).toMatchObject({ code: 'no-git' });
+  expect(client.chat(chatId).turns[0]!.checkpointId).toBeNull();
+});
+
+test('the agent gets its session back in the next turn, also after a restart', async () => {
+  engine.close();
+  const sessions: TurnInput['session'][] = [];
+  const agent = agentThat(({ session }, events) => {
+    sessions.push(session);
+    events.session('session-1');
+    return Promise.resolve();
+  });
+  engine = await start(0, agent);
+  let client = await online();
+  const chatId = await startChat(client, 'one');
+  await until(client, chatId, 'Done');
+  client.close();
+  engine.close();
+  engine = await start(0, agent);
+  client = await online();
+  await client.ask('sendMessage', { chatId, text: 'two' });
+  await vi.waitFor(() => expect(sessions).toEqual([null, 'session-1']));
+  await until(client, chatId, 'Done');
+});
+
+test('a process that outlived a crash is ended before anything else, and no other one', async () => {
+  engine.close();
+  const sleeper = () => spawn('sleep', ['30'], { detached: true, stdio: 'ignore' });
+  const [leftover, other] = [sleeper(), sleeper()];
+  try {
+    const store = new Store(folder);
+    store.addProcess(identify(leftover.pid!)!);
+    store.addProcess({ pid: other.pid!, started: 'another time' });
+    store.close();
+    engine = await start();
+    await vi.waitFor(() => expect(leftover.signalCode).toBe('SIGTERM'));
+    expect(other.signalCode).toBeNull();
+  } finally {
+    leftover.kill();
+    other.kill();
+  }
+});
+
+test('it stops when no window is open and nothing runs, not before', async () => {
+  engine.close();
+  engine = await start(0, new FakeAgent(), 300);
+  const client = await online();
+  const chatId = await startChat(client, 'question');
+  await until(client, chatId, 'Has a question');
+  await new Promise((resolve) => setTimeout(resolve, 800));
+  client.close();
+  await new Promise((resolve) => setTimeout(resolve, 800));
+  expect(replaced).not.toHaveBeenCalled(); // The question keeps it alive.
+  const back = await online();
+  await back.ask('stopTurn', { chatId });
+  await until(back, chatId, 'Stopped');
+  back.close();
+  await vi.waitFor(() => expect(replaced).toHaveBeenCalledOnce(), { timeout: 3000 });
+});
+
+test('an agent with a problem is noticed again when the problem is gone', async () => {
+  engine.close();
+  let problem: Agent['problem'] = { code: 'agent-not-installed', message: 'Not there.', fix: null };
+  const ready = await new FakeAgent().describe();
+  engine = await start(0, agentThat(() => Promise.resolve(), () => Promise.resolve({ ...ready, problem })));
+  const client = await online();
+  await vi.waitFor(() => expect(client.state.agents[0]?.problem).toMatchObject({ code: 'agent-not-installed' }));
+  await expect(startChat(client, 'Hello')).rejects.toThrow('Not there.');
+  problem = null;
+  await vi.waitFor(() => expect(client.state.agents[0]?.problem).toBeNull(), { timeout: 7000, interval: 100 });
+}, 10_000);
 
 test('only this user can open the socket', () => {
   expect(statSync(folder).mode & 0o077).toBe(0);

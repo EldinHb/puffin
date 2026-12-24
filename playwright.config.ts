@@ -5,7 +5,7 @@ export default defineConfig({
   testDir: 'tests/app',
   testMatch: '*.spec.ts',
   fullyParallel: true,
-  workers: 4,
+  workers: 6,
   timeout: 30_000,
   reporter: 'list',
 });
