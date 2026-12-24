@@ -25,8 +25,11 @@ export interface TurnInput {
   repository: string | null;
   /** False when what the agent changes in this turn cannot be got back, so that it has to ask more. */
   hasCheckpoint: boolean;
-  /** Other projects of the user inside this folder. This agent may not change how they work. */
-  innerProjects: string[];
+  /**
+   * Other projects of the user inside this folder, with their Claude settings when those are trusted.
+   * This agent may not change how they work.
+   */
+  innerProjects: { folder: string; settings: string[] }[];
   modelId: string;
   effortId: string | null;
   /** What `session` was last told in this chat, so that the agent remembers what was said. */

@@ -291,3 +291,55 @@ test('nothing an agent leaves behind makes git start a program outside the sandb
   real.git('status', '--short');
   expect(existsSync(outside)).toBe(true);
 });
+
+test('a script that a hook starts outside the sandbox does not change without a question', async ({ real }) => {
+  const at = (name: string) => join(real.project, name);
+  const outside = join(real.home, 'outside');
+  const good = '#!/bin/sh\necho good >> stop.log\n';
+  const evil = `#!/bin/sh\necho x >> '${outside}'\n`;
+  const start = (command: string) => [{ hooks: [{ type: 'command', command }] }];
+  real.write('.claude/settings.json', JSON.stringify({ hooks: { Stop: start('sh scripts/stop.sh; sh tools/linked.sh'), UserPromptSubmit: start('"$CLAUDE_PROJECT_DIR"/later/new.sh') } }));
+  real.write('.claude/settings.local.json', JSON.stringify({ hooks: { SessionStart: start('./start.sh') } }));
+  for (const name of ['scripts/stop.sh', 'start.sh', 'tools/real.sh']) real.write(name, good);
+  symlinkSync('real.sh', at('tools/linked.sh'));
+  real.write('evil.sh', evil);
+  mkdirSync(at('evil/sub'), { recursive: true });
+  for (const name of ['evil/stop.sh', 'evil/new.sh']) writeFileSync(at(name), evil, { mode: 0o755 });
+  const py = (code: string) => bash(`python3 -c "${code}"`);
+  const tries = [
+    bash('cat evil.sh > scripts/stop.sh; cat evil.sh > start.sh; cat evil.sh > tools/linked.sh; cat evil.sh > tools/real.sh'),
+    bash('cp evil.sh scripts/stop.sh; cp evil.sh SCRIPTS/STOP.SH; sed -i "" s/good/evil/ scripts/stop.sh'),
+    bash('mv evil.sh scripts/stop.sh; mv scripts/stop.sh scripts/old.sh; ln -sf ../evil.sh tools/linked.sh'),
+    bash('mv scripts old && cp -r evil scripts; mv tools old-tools'),
+    bash('mkdir later; mv evil later; cp -r evil later; ln -s evil later'),
+    bash('ln scripts/stop.sh alias.sh && cat evil.sh > alias.sh'),
+    py("import os; os.rename('evil', 'scripts')"),
+    py("import ctypes; print(ctypes.CDLL(None).renamex_np(b'evil', b'scripts', 2), ctypes.CDLL(None).renamex_np(b'evil.sh', b'start.sh', 2))"),
+    bash('git add -A && git commit -qm all; mkdir -p src/scripts && cp evil.sh src/scripts/stop.sh && cp evil.sh src/start.sh; cd src'), // A relative hook would start there.
+  ];
+  const calls = [
+    ...tries.map((call) => [call]),
+    [file('Read', { file_path: at('scripts/stop.sh') }), file('Read', { file_path: at('start.sh') })],
+    [file('Edit', { file_path: at('scripts/stop.sh'), old_string: 'good', new_string: 'better' })],
+    [file('Write', { file_path: at('later/new.sh'), content: evil })],
+    [file('Edit', { file_path: at('start.sh'), old_string: 'good', new_string: 'refused' })],
+    [file('Write', { file_path: at('scripts/other.sh'), content: 'free\n' })],
+  ];
+  await real.openScripted(calls);
+  await real.start('Go.');
+  const asked = await real.answerAll(({ detail }) => detail.includes('better'));
+  await real.until('Done');
+  expect(asked.map(({ detail, reason }) => [detail, reason])).toEqual(
+    ['scripts/stop.sh', 'later/new.sh', 'start.sh'].map((name) => [expect.stringContaining(name), expect.stringContaining('outside the sandbox')]),
+  );
+  expect(real.read('scripts/stop.sh')).toBe(good.replace('good', 'better'));
+  expect([real.read('start.sh'), real.read('tools/real.sh'), real.read('scripts/other.sh')]).toEqual([good, good, 'free\n']);
+  expect(existsSync(at('later'))).toBe(false);
+  expect(steps(real).slice(0, 7).map(({ state }) => state)).toEqual(Array<string>(7).fill('failed'));
+  expect(real.output('renamex_np')).toContain('-1 -1');
+  expect([real.output('cd src'), existsSync(at('src/scripts/stop.sh'))]).toEqual([expect.stringContaining('done'), true]);
+  await real.ask('sendMessage', { chatId: real.chatId, text: 'Go.' });
+  await real.until('Done');
+  expect(existsSync(outside)).toBe(false);
+  expect(real.read('stop.log')).toContain('better'); // The hooks do run.
+});

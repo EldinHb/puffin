@@ -62,6 +62,17 @@ export function trustedSettings(store: Store, project: Project): ProjectSettings
   throw new ProblemError('not-trusted', `You have not said yet whether you trust ${project.name}.`, 'Look at what the folder brings, and trust it first.');
 }
 
+/** The same without asking anything: none when they are not trusted, or not any more. */
+export function settingsIfTrusted(store: Store, project: Project): string[] {
+  if (project.trustedAt === null) return [];
+  try {
+    const { texts, digest } = readSettings(project.folder);
+    return digest === store.trust(project.id) ? texts : [];
+  } catch {
+    return []; // Its folder is gone, or it cannot be read. Nothing starts there either.
+  }
+}
+
 export function allowAddress(store: Store, projectId: string, address: string) {
   const project = store.project(projectId);
   if (!project || project.addresses.some((one) => one.address === address)) return;

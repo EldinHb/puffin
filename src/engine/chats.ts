@@ -20,7 +20,7 @@ import { planGitChange, type GitRequest } from './git-tool.ts';
 import { endProcesses, ProcessTree } from './leftovers.ts';
 import { logFault } from './log.ts';
 import { isInside } from './paths.ts';
-import { allowAddress, findRepository, trustedSettings } from './projects.ts';
+import { allowAddress, findRepository, settingsIfTrusted, trustedSettings } from './projects.ts';
 import { describePush, planPush, push, type PushRequest } from './push.ts';
 import { newId, type Store } from './store.ts';
 import { visible } from './visible.ts';
@@ -308,7 +308,10 @@ export class Chats {
     const repository = before?.repository ?? (await findRepository(this.store, project).catch(() => null));
     const { modelId, effortId } = this.store.chat(turn.chatId)!;
     const session = this.store.session(turn.chatId);
-    const innerProjects = this.store.projects().map((one) => one.folder).filter((folder) => folder !== project.folder && isInside(project.folder, folder));
+    const innerProjects = this.store
+      .projects()
+      .filter(({ folder }) => folder !== project.folder && isInside(project.folder, folder))
+      .map((one) => ({ folder: one.folder, settings: settingsIfTrusted(this.store, one) }));
     try {
       await adapter.run({ prompt, folder: project.folder, repository, hasCheckpoint: before !== null, innerProjects, modelId, effortId, session, projectSettings: settings.texts, signal }, events);
     } finally {

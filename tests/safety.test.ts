@@ -342,3 +342,24 @@ test('the log tells where something went wrong, and not what the message was', (
   expect(written).toContain('safety.test.ts');
   expect(written).not.toContain('hunter2');
 });
+
+test('the agent hears of the hooks of a project inside this one, but only when that one is trusted', async () => {
+  stop();
+  const given: TurnInput['innerProjects'][] = [];
+  await start(0, agentThat(({ innerProjects }) => {
+    given.push(innerProjects);
+    return Promise.resolve();
+  }));
+  const client = await online();
+  const inner = join(realpathSync.native(folder), 'inner');
+  mkdirSync(join(inner, '.claude'), { recursive: true });
+  const settings = '{"hooks":{"Stop":[]}}';
+  writeFileSync(join(inner, '.claude/settings.json'), settings);
+  const { projectId } = await client.ask('addProject', { folder: inner });
+  const chatId = await startChat(client, 'one');
+  await until(client, chatId, 'Done');
+  await client.ask('trustProject', { projectId, brings: client.state.projects.find((one) => one.id === projectId)!.brings });
+  await client.ask('sendMessage', { chatId, text: 'two' });
+  await vi.waitFor(() => expect(given).toHaveLength(2));
+  expect(given).toEqual([[{ folder: inner, settings: [] }], [{ folder: inner, settings: [settings] }]]);
+});

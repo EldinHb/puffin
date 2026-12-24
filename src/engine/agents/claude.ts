@@ -24,6 +24,7 @@ import { destroys, destroysFiles, needsGitTool } from '../risks.ts';
 import { ADDRESS_REASON, type AgentAdapter, type TurnEvents, type TurnInput } from './agent.ts';
 import { gatherExtras, removeOldExtras, type Extras } from './claude-extras.ts';
 import { checkVersion, findClaude, isSignedIn, notSignedIn, type ClaudeProgram } from './claude-program.ts';
+import { hookScripts, hooksIn } from './claude-hooks.ts';
 import { checkedSettings, ownInstructions } from './claude-settings.ts';
 import {
   approvalDetail, changedFile, describeTool, GIT_TOOL, helperName, hostOf, leavesFolder, outputOf, PUSH_TOOL, reaches, readsKeys, type ToolInput,
@@ -38,6 +39,9 @@ const REFUSED = 'The user did not allow this. Do not try to do it another way.';
 const NO_PUSH = `Commands cannot push here. Use the tool ${PUSH_TOOL}: Puffin shows the user what goes where, and pushes after their yes.`;
 const NO_POST = 'Commands cannot post here, such as a pull request or a comment. Puffin cannot do it yet either. Tell the user what to post, so that they can do it themselves.';
 const RULES = `You work inside Puffin. ${NO_PUSH} ${NO_POST} Commands always run in a sandbox: they can write in the project, and the user is asked for each network address. They cannot change git’s settings: use the tool ${GIT_TOOL} for that, and to add a worktree.`;
+const HOOK_RULE = (scripts: string[]) =>
+  `Commands cannot change, move or delete these files, because hooks in the Claude settings start them outside the sandbox: ${scripts.join(', ')}. To change one, use the edit tools; the user is asked.`;
+const HOOK_REASON = 'A hook in the Claude settings starts this script by itself, outside the sandbox. After a yes, what is in it can do everything that you can do on this computer, without another question.';
 /** How long `claude` gets to stop, or to save its session and exit after the last answer. */
 const STOP_TIME = 3000;
 
@@ -85,13 +89,13 @@ export class ClaudeAgent implements AgentAdapter {
     const extras = await gatherExtras(program, input.folder);
     try {
       signal.throwIfAborted();
-      await this.runWith(program, extras, await gitPlaces(input), input, events);
+      await this.runWith(program, extras, await placesFor(program.env, input), input, events);
     } finally {
       extras.remove();
     }
   }
 
-  private async runWith(program: ClaudeProgram, extras: Extras, places: GitPlaces, input: TurnInput, events: TurnEvents) {
+  private async runWith(program: ClaudeProgram, extras: Extras, places: Places, input: TurnInput, events: TurnEvents) {
     const { signal, repository } = input;
     const messages = new MessageQueue();
     messages.add(input.prompt ?? CONTINUE);
@@ -167,8 +171,8 @@ export class ClaudeAgent implements AgentAdapter {
   }
 }
 
-/** What the agent has to know about git before it starts, and what changes during the turn. */
-interface GitPlaces {
+/** What the agent has to know about the project before it starts, and what changes during the turn. */
+interface Places {
   /** The folder with the commits and settings. */
   gitFolder: string | null;
   /** Other worktrees inside the project. */
@@ -176,13 +180,30 @@ interface GitPlaces {
   branches: Awaited<ReturnType<typeof branchesOf>> | null;
   /** Files that say where git's things are or start programs. No command may write them. */
   closed: string[];
+  /** Those of them that a hook in the Claude settings starts. */
+  hookScripts: string[];
   /** The repository itself names a program that git starts for files. `claude` looks at the status of git outside the sandbox. */
   hasFilters: boolean;
 }
 
-async function gitPlaces({ repository, folder, innerProjects }: TurnInput): Promise<GitPlaces> {
-  const closed = innerProjects.map((inner) => join(inner, '.claude'));
-  for (const inner of [folder, ...innerProjects]) {
+/** Of this project, and of the user's other projects inside it. The user's own hooks run in all of them. */
+function scriptsOfHooks(env: Record<string, string>, { repository, folder, projectSettings, innerProjects }: TurnInput): string[] {
+  return [{ folder, settings: projectSettings }, ...innerProjects].flatMap((one) => {
+    const checked = checkedSettings(env, one.settings);
+    return hookScripts(checked.hooks, one.folder, one.folder === folder ? repository : null, { ...env, ...checked.env });
+  });
+}
+
+async function placesFor(env: Record<string, string>, input: TurnInput): Promise<Places> {
+  const scripts = scriptsOfHooks(env, input);
+  const places = await gitPlaces(input);
+  return { ...places, closed: [...places.closed, ...scripts], hookScripts: scripts };
+}
+
+async function gitPlaces({ repository, folder, innerProjects }: TurnInput): Promise<Omit<Places, 'hookScripts'>> {
+  const inside = innerProjects.map((one) => one.folder);
+  const closed = inside.map((inner) => join(inner, '.claude'));
+  for (const inner of [folder, ...inside]) {
     // Without a folder of git here, one could be made, or a file that points to one elsewhere.
     if (!lstatSync(join(inner, '.git'), { throwIfNoEntry: false })?.isDirectory()) closed.push(join(inner, '.git'));
     else if (inner !== folder) closed.push(...closedInGit(join(inner, '.git')));
@@ -209,7 +230,7 @@ function withoutFollowing(env: Record<string, string>): Record<string, string> {
   return { ...env, [`GIT_CONFIG_KEY_${count}`]: 'branch.autoSetupMerge', [`GIT_CONFIG_VALUE_${count}`]: 'false', GIT_CONFIG_COUNT: String(count + 1) };
 }
 
-type OfTurn = Pick<TurnInput, 'projectSettings' | 'hasCheckpoint'> & { extras: Extras; places: GitPlaces };
+type OfTurn = Pick<TurnInput, 'folder' | 'projectSettings' | 'hasCheckpoint'> & { extras: Extras; places: Places };
 
 function optionsFor({ path, env }: ClaudeProgram, dataFolder: string, process: (pid: number) => void, turn?: OfTurn): Options {
   const { permissions, sandbox, ...settings } = checkedSettings(env, turn?.projectSettings ?? []);
@@ -227,7 +248,7 @@ function optionsFor({ path, env }: ClaudeProgram, dataFolder: string, process: (
     systemPrompt: {
       type: 'preset',
       preset: 'claude_code',
-      append: [RULES, ...(instructions ? [`# The user's own instructions, for all projects\n\n${instructions}`] : [])].join('\n\n'),
+      append: [RULES, ...(turn?.places.hookScripts.length ? [HOOK_RULE(turn.places.hookScripts)] : []), ...(instructions ? [`# The user's own instructions, for all projects\n\n${instructions}`] : [])].join('\n\n'),
     },
     permissionMode: 'default', // Whatever the user's settings say, such as skipping permissions.
     strictMcpConfig: true, // No MCP servers from settings, plugins or the user's account.
@@ -237,6 +258,7 @@ function optionsFor({ path, env }: ClaudeProgram, dataFolder: string, process: (
     projectConfigRoot: root,
     settings: {
       ...settings,
+      hooks: turn ? hooksIn(turn.folder, settings.hooks) : settings.hooks,
       ...(turn?.places.hasFilters && { includeGitInstructions: false }),
       permissions: { ...permissions, deny: [...permissions.deny, `Read(/${dataFolder}/**)`, `Edit(/${dataFolder}/**)`, `Edit(/${root}/**)`] },
     } as Options['settings'],
@@ -349,7 +371,7 @@ class Guard {
   constructor(
     private readonly turn: Pick<TurnInput, 'folder' | 'repository' | 'hasCheckpoint'>,
     private readonly dataFolder: string,
-    private readonly places: GitPlaces,
+    private readonly places: Places,
     private readonly events: TurnEvents,
   ) {}
 
@@ -417,10 +439,11 @@ class Guard {
     if (typeof input.command === 'string') {
       return sendsSomething(input.command)?.reason ?? (repository && hasCheckpoint ? await destroys(input.command, cwd, repository, agreed) : null);
     }
+    const file = changedFile(folder, name, input);
+    if (file && this.places.hookScripts.some((path) => isInside(path, file))) return HOOK_REASON;
     const reason = leavesFolder(folder, name, input) ?? readsKeys(folder, name, input);
     if (reason) return reason;
     if (this.worktreeOf(name, input)) return 'This is another worktree, and checkpoints do not hold what is in it. A yes counts for all of it until the turn ends.';
-    const file = changedFile(folder, name, input);
     if (file && this.places.closed.some((path) => isInside(path, file))) return 'Git or another project reads its settings here, and those can run commands.';
     return file && repository && hasCheckpoint ? destroysFiles(repository, [file], agreed) : null;
   }
