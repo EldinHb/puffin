@@ -164,6 +164,13 @@ export class FakeAgent implements AgentAdapter {
       return say('The helper found it in src/garden.ts.');
     }
 
+    if (asks('approvals')) {
+      for (const detail of [LONG_COMMAND, 'npm run build', 'cat > notes.txt <<EOF\nThe day of the garden\nEOF']) {
+        if (!(await approve({ title: 'Run a command', detail, reason: null }))) await say('Then I go on without it.');
+      }
+      return say('That was all.');
+    }
+
     if (asks('approval')) {
       await say('I need one more package for this.');
       const command = asks('long') ? LONG_COMMAND : 'npm install date-fns';

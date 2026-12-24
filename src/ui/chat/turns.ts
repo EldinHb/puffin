@@ -1,4 +1,4 @@
-import { usedBy, type ChatState, type Item, type Turn, type Usage } from '../../protocol/index.ts';
+import { usedBy, type ApprovalItem, type ChatState, type Item, type ResultItem, type StepItem, type Turn, type Usage } from '../../protocol/index.ts';
 import { listed } from '../lib/text.ts';
 
 export interface TurnView {
@@ -27,6 +27,21 @@ export function turnsOf({ turns, items }: ChatState): TurnView[] {
     before.set(turn, view);
     return view;
   });
+}
+
+export type SaidItem = Exclude<Item, StepItem | ResultItem>;
+
+/** What stands in the conversation, in order. What the user allowed in a row is one list. */
+export function saidIn(items: Item[]): (SaidItem | ApprovalItem[])[] {
+  const all: (SaidItem | ApprovalItem[])[] = [];
+  for (const item of items) {
+    if (item.kind === 'step' || item.kind === 'result') continue;
+    const last = all.at(-1);
+    if (item.kind !== 'approval' || !item.allowed) all.push(item);
+    else if (Array.isArray(last)) last.push(item);
+    else all.push([item]);
+  }
+  return all;
 }
 
 /** Why something the agent asked never got an answer. */

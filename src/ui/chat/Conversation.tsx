@@ -5,13 +5,13 @@ import { request } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import { markSeen } from '../lib/motion.ts';
 import { attempt } from './actions.ts';
-import { Approval, AskedRepository, Limit, Plan, Question } from './Ask.tsx';
+import { Allowed, Approval, AskedRepository, Limit, Plan, Question } from './Ask.tsx';
 import { Entering } from './Entering.tsx';
 import { Markdown } from './markdown/Markdown.tsx';
 import { Notice } from './Notice.tsx';
 import { Result } from './Result.tsx';
 import { rewind, undoRewind } from './results.ts';
-import { isWorking, otherModels, turnsOf, whyUnanswered, type TurnView } from './turns.ts';
+import { isWorking, otherModels, saidIn, turnsOf, whyUnanswered, type TurnView } from './turns.ts';
 import { useStickyScroll } from './useStickyScroll.ts';
 import { Work } from './Work.tsx';
 
@@ -100,7 +100,13 @@ const TurnBlock = memo(function TurnBlock({ view: { turn, items }, isLast, canRe
   const writing = turn.state === 'working' ? items.at(-1)?.id : undefined;
   return (
     <div className="turn">
-      {items.map((item) => (item.kind === 'step' || item.kind === 'result' ? null : <Said key={item.id} item={item} isStreaming={item.id === writing} unanswered={whyUnanswered(turn)} canRewind={item === first} />))}
+      {saidIn(items).map((said) =>
+        Array.isArray(said) ? (
+          <Allowed key={said[0]!.id} items={said} />
+        ) : (
+          <Said key={said.id} item={said} isStreaming={said.id === writing} unanswered={whyUnanswered(turn)} canRewind={said === first} />
+        ),
+      )}
       <Entering as="div" kind="rise" className="msg" id={`${turn.id}-work`}>
         <Work turn={turn} steps={steps} others={otherModels(turn, items)} isWaiting={items.some(waitsForUser)} />
       </Entering>
