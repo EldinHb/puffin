@@ -30,7 +30,7 @@ export function wholeOf(place: string): Record<string, string> {
     refs: gitIn(place, 'for-each-ref', '--format=%(refname) %(objectname)').split('\n').filter((line) => !line.startsWith('refs/puffin/')).join('\n'),
     stash: gitIn(place, 'stash', 'list', '--format=%H %s'),
     worktrees: gitIn(place, 'worktree', 'list', '--porcelain'),
-    inGit: readdirSync(own).filter((name) => /HEAD|MERGE|REVERT|rebase|BISECT|sequencer|lock|puffin/.test(name) && name !== 'puffin-accept-done').join(),
+    inGit: readdirSync(own).filter((name) => /HEAD|MERGE|REVERT|rebase|BISECT|sequencer|lock|puffin/.test(name) && name !== 'puffin-kept').join(),
   };
 }
 

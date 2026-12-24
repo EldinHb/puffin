@@ -3,6 +3,7 @@ import { ProblemError, type ChangedRepository, type FileDiff, type Item, type Pa
 import type { Accepted, Copies, Finished } from './copies.ts';
 import { logFault } from './log.ts';
 import type { Store } from './store.ts';
+import type { Saved } from './take.ts';
 import { visible } from './visible.ts';
 
 /** How much of what the tests print is kept, in characters. */
@@ -162,7 +163,7 @@ export class Results {
     const now = this.store.isOpen && found.length ? this.store.item(itemId) : undefined;
     if (now?.kind !== 'result') return;
     const savedIn = (id: string) => found.flatMap(({ repositoryId, saved }) => (repositoryId === id ? saved : []));
-    this.store.putItem({ ...now, repositories: now.repositories.map((one) => (one.accepted ? { ...one, accepted: { ...one.accepted, saved: [...one.accepted.saved, ...savedIn(one.repositoryId)] } } : one)) });
+    this.store.putItem({ ...now, repositories: now.repositories.map((one) => (one.accepted ? { ...one, accepted: { ...one.accepted, saved: withNew(one.accepted.saved, savedIn(one.repositoryId)) } } : one)) });
   }
 
   /** Stores how an Accept ended. */
@@ -264,3 +265,6 @@ export function subjectFrom(text: string): string {
   const cut = line.slice(0, SUBJECT + 1);
   return (cut.includes(' ') ? cut.slice(0, cut.lastIndexOf(' ')) : cut.slice(0, SUBJECT)).replace(/[\s,;:–-]+$/, '');
 }
+
+/** An engine that died right after it said so finds the same again. */
+const withNew = (saved: Saved[], found: Saved[]) => [...saved, ...found.filter(({ place }) => !saved.some((one) => one.place === place))];

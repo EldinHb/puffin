@@ -18,5 +18,5 @@ export type Job =
   | { kind: 'put'; id: string; chatId: string; puts: Put[] }
   /** After an Accept: looking a moment later whether something was still saved in what it replaced. */
   | { kind: 'late'; id: string; itemId: string; places: { repositoryId: string; repository: string; branch: string }[] }
-  /** The copy of a chat that is gone. */
-  | { kind: 'remove'; id: string; top: string };
+  /** A copy that goes, or that is still being made. */
+  | { kind: 'remove'; id: string; top: string; identity: string };

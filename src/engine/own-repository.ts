@@ -246,14 +246,15 @@ async function cloneFolder(from: string, to: string, { skip = [], signal }: { sk
  * objects, and then deletes them where they were. So what is alone comes first, and the lists of what
  * is together are read until nothing was missing.
  */
-async function cloneObjects(from: string, to: string, signal?: AbortSignal) {
+async function cloneObjects(from: string, to: string, signal?: AbortSignal, depth = 0) {
   await cloneFolder(from, to, { skip: ['pack', 'info'], signal });
   for (let left = 5; !(await cloneFolder(join(from, 'pack'), join(to, 'pack'), { signal })) && left; left--);
-  // It can borrow from another repository, named by where that is from here.
+  // It can borrow from another repository, named by where that is from here. The copy gets those too, or they would go with their owner.
   const others = await readFile(join(from, 'info/alternates'), 'utf8').catch(() => '');
-  const lines = others.split('\n').filter((line) => line && !line.startsWith('#')).map((line) => (isAbsolute(line) || line.startsWith('"') ? line : join(from, line)));
-  await mkdir(join(to, 'info'), { recursive: true });
-  if (lines.length) await writeFile(join(to, 'info/alternates'), `${lines.join('\n')}\n`);
+  for (const line of others.split('\n').filter((one) => one && !one.startsWith('#'))) {
+    const other = resolve(from, line.startsWith('"') ? (JSON.parse(line) as string) : line);
+    if (depth < 5 && existsSync(other)) await cloneObjects(other, to, signal, depth + 1);
+  }
 }
 
 async function cloneHooks(from: string, to: string) {
@@ -289,22 +290,20 @@ async function writeSettings(repository: string, common: string, top: string) {
   await writeFile(file, `${begin}${first.join('')}${lines.join('')}${hooks}`);
 }
 
-/** Hooks in the project itself come from the copy, those in git's own folder were or are copied, and others stay where they are. */
+/** Hooks in the project itself come from the copy. The copy gets its own of all others, so that nobody changes those of the user in it. */
 async function hooksLine(repository: string, common: string, top: string, given: Setting | undefined): Promise<string> {
   if (!given) return '';
   const folder = realPath(resolve(repository, given.value.replace(/^~(?=\/)/, homedir())));
   const line = (value: string) => settingLine({ name: 'core.hooksPath', value, hasValue: true });
-  if (isInside(common, folder)) {
-    const own = join(top, '.git/hooks');
-    if (folder !== join(common, 'hooks')) {
-      await rm(own, { recursive: true, force: true });
-      await cloneHooks(folder, own);
-    }
-    return line(own);
-  }
   // From a linked worktree it can name the main one.
-  const around = [realPath(repository), dirname(common)].find((one) => isInside(one, folder));
-  return line(around === undefined ? folder : relative(around, folder) || '.');
+  const around = [realPath(repository), dirname(common)].find((one) => isInside(one, folder) && !isInside(common, folder));
+  if (around !== undefined) return line(relative(around, folder) || '.');
+  const own = join(top, '.git/hooks');
+  if (folder !== join(common, 'hooks')) {
+    await rm(own, { recursive: true, force: true });
+    if (lstatSync(folder, { throwIfNoEntry: false })?.isDirectory()) await cloneHooks(folder, own);
+  }
+  return line(own);
 }
 
 /** One that git does not have is not in the copy, so it gets the file as it is now. */

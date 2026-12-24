@@ -130,6 +130,8 @@ export class Chats {
     if (this.copies) {
       for (const chat of this.store.removedChats(before)) await this.withCopies(chat, (copies) => copies.remove(chat));
       if (!this.store.isOpen) return;
+      await this.copies.empty().catch((error: unknown) => logFault('emptying what was taken away', error));
+      if (!this.store.isOpen) return;
     }
     this.store.purgeRemoved(before);
     for (const { id, repository, commit } of this.store.oldCheckpoints()) {
