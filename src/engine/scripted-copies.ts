@@ -23,6 +23,10 @@ const DIFFS: Record<string, FileDiff> = {
   'src/frost/old-day.ts': { before: 'export const today = () =>\n  new Date().toISOString();\n', after: null, omitted: null },
 };
 
+/** Twenty thousand lines, of which one in five hundred changed. */
+const LARGE: ChangedFile = { path: 'src/plants.ts', added: 40, removed: 40, change: 'changed' };
+const plants = (change: string) => Array.from({ length: 20_000 }, (_, line) => `export const plant${line} = { row: ${line}, name: "${line % 500 === 250 ? change : 'Bean'}" };\n`).join('');
+
 type Files = Record<string, ChangedFile[]>;
 
 interface Copy {
@@ -99,7 +103,8 @@ export class ScriptedCopies implements Copies {
     const files = { ...copy.files };
     if (isNew && first) {
       const known = files[first] ?? [];
-      files[first] = [...known, WORK[known.length] ?? { path: `notes/${turn.number}.md`, added: 1, removed: 0, change: 'added' }];
+      const next = copy.text.includes('large') ? LARGE : WORK[known.length];
+      files[first] = [...known, next ?? { path: `notes/${turn.number}.md`, added: 1, removed: 0, change: 'added' }];
     }
     if (isNew && copy.text.includes('both')) for (const id of others) files[id] = OTHER_WORK;
     this.set(copy, turn.number, files);
@@ -109,6 +114,7 @@ export class ScriptedCopies implements Copies {
   }
 
   diff(_: Chat, __: ResultItem, ___: string, path: string): Promise<FileDiff> {
+    if (path === LARGE.path) return Promise.resolve({ before: plants('Leek'), after: plants('Beet'), omitted: null });
     return Promise.resolve(DIFFS[path] ?? { before: null, after: 'A note.\n', omitted: null });
   }
 
@@ -125,7 +131,7 @@ export class ScriptedCopies implements Copies {
     }
     const accepted: Accepted[] = result.repositories.map(({ repositoryId }) => ({ repositoryId, commit: 'c0ffee1c0ffee1c0ffee1c0ffee1c0ffee1c0ffe', branch: 'main', newer: title.includes('newer') ? 3 : 0 }));
     if (isFirst && title.includes('halfway') && accepted.length > 1) {
-      return Promise.resolve({ accepted: accepted.slice(0, 1), problem: { code: 'cannot-accept' as const, message: 'Puffin was cut off, and src/zones.ts changed since then. Only the first repository has the work.', fix: 'Commit or undo your change in that file, then accept the rest.' } });
+      return Promise.resolve({ accepted: accepted.slice(0, 1), problem: { code: 'cannot-accept' as const, message: `Puffin was cut off, and src/zones.ts changed since then. Only ${basename(chat.repositories[0]!.worktree!.folder)} has the work.`, fix: 'Commit or undo your change in that file, then accept the rest.' } });
     }
     this.set(copy, copy.history.at(-1)?.turn ?? 1, {});
     return Promise.resolve({ accepted, problem: null });

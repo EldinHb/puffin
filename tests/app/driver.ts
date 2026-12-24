@@ -1,8 +1,9 @@
 import { _electron, expect, test as base, type ElectronApplication, type Locator, type Page } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Bridge } from '../../src/protocol/index.ts';
+import type { Bridge, Method, Params, Result } from '../../src/protocol/index.ts';
 
 /** Drives the real app and the real engine with the fake agent, in a data folder of its own. */
 export class Puffin {
@@ -15,7 +16,7 @@ export class Puffin {
 
   async open() {
     await this.launch();
-    await expect(this.page.locator('.composer:visible, .settings:visible').first()).toBeVisible({ timeout: 15_000 });
+    await expect(this.page.locator('.composer:visible, .page:visible').first()).toBeVisible({ timeout: 15_000 });
     await this.size(1440, 900);
   }
 
@@ -84,15 +85,44 @@ export class Puffin {
     await expect(this.view.locator('.trust')).toHaveCount(0);
   }
 
+  /** Asks the engine directly, for what the window has no place for yet. */
+  async ask<M extends Method>(method: M, params: Params<M>): Promise<Result<M>> {
+    const reply = await this.page.evaluate(([method, params]) => (window as unknown as { puffin: Bridge }).puffin.request(method as Method, params as never), [method as string, params as unknown] as const);
+    if (!reply.ok) throw new Error(reply.problem.message);
+    return reply.value as Result<M>;
+  }
+
+  /** The id of the repository in this folder, which may be new. */
+  async repository(name = 'garden-planner') {
+    mkdirSync(join(this.home, name), { recursive: true });
+    return (await this.ask('openRepository', { folder: join(this.home, name) })).repositoryId;
+  }
+
+  /** Makes git repositories of these folders, each with a commit, as real ones have. Before Puffin sees them. */
+  makeGit(...names: string[]) {
+    for (const name of names) {
+      const folder = join(this.home, name);
+      mkdirSync(folder, { recursive: true });
+      const git = (...args: string[]) => execFileSync('git', ['-C', folder, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...args]);
+      git('init', '-q', '-b', 'main');
+      git('commit', '-q', '--allow-empty', '-m', 'First');
+    }
+  }
+
+  /** A project of two repositories, garden-planner and greenhouse-api, in a new chat. */
+  async chooseTwo() {
+    this.makeGit('garden-planner', 'greenhouse-api');
+    await this.chooseFolder();
+    const { projectId } = await this.ask('addProject', { folder: join(this.home, 'garden-planner') });
+    const [first, second] = [await this.repository(), await this.repository('greenhouse-api')];
+    await this.ask('trustRepository', { repositoryId: second, brings: [] });
+    await this.ask('updateProject', { projectId, repositories: [{ repositoryId: first, access: 'change' }, { repositoryId: second, access: 'change' }] });
+  }
+
   /** With it, the fake agent pushes through Puffin. */
   async turnOnSandbox(name = 'garden-planner') {
-    const reply = await this.page.evaluate(async (folder) => {
-      const { puffin } = window as unknown as { puffin: Bridge };
-      const added = await puffin.request('addProject', { folder });
-      const opened = added.ok ? await puffin.request('openRepository', { folder }) : added; // The same one.
-      return opened.ok ? puffin.request('updateRepository', { repositoryId: opened.value.repositoryId, sandbox: true }) : opened;
-    }, join(this.home, name));
-    expect(reply.ok).toBe(true);
+    await this.ask('addProject', { folder: join(this.home, name) });
+    await this.ask('updateRepository', { repositoryId: await this.repository(name), sandbox: true });
   }
 
   /** The tab in the focused pane, which is the one you work in. */

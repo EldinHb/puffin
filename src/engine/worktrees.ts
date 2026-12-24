@@ -365,7 +365,9 @@ export class Worktrees implements Copies {
           throw problem;
         }
         if (stuck) await leaveAsChanges(take).catch((second: unknown) => logFault('bringing a branch back', second));
-        return { accepted: await this.keepDone(job, done), problem: halfDone(problem, repositoryWith(this.store, take.repositoryId).folder, stuck) };
+        const accepted = await this.keepDone(job, done);
+        const names = accepted.map(({ repositoryId }) => repositoryWith(this.store, repositoryId).name);
+        return { accepted, problem: halfDone(problem, names, stuck ? repositoryWith(this.store, take.repositoryId).folder : null) };
       }
     }
     return { accepted: await this.keepDone(job, done), problem: null };
@@ -527,12 +529,13 @@ const folderAround = (folders: string[]) => folders.reduce((around, folder) => {
 const works = (work: Promise<unknown>) => work.then(() => true, () => false);
 const namesOf = (paths: string[]) => `${paths.slice(0, 5).join(', ')}${paths.length > 5 ? ` and ${paths.length - 5} more` : ''}`;
 
-function halfDone(error: unknown, folder: string, isStuck: boolean): Problem {
+function halfDone(error: unknown, accepted: string[], stuckIn: string | null): Problem {
   const names = error instanceof InTheWay ? namesOf(error.paths) : null;
   const why = names ? `${names} changed since then` : error instanceof ProblemError ? error.message.replace(' Nothing was changed.', '').replace(/\.$/, '') : 'something went wrong';
+  const has = accepted.length ? ` Only ${accepted.join(' and ')} ${accepted.length === 1 ? 'has' : 'have'} the work.` : '';
   return {
     code: 'cannot-accept',
-    message: isStuck ? `Accept was broken off, and could not be finished or undone, because ${why}. In ${folder} a part of this work is there as changes that are not committed.` : `Only a part of the repositories has this work: ${why}.`,
+    message: `Accept was broken off, because ${why}.${has}${stuckIn ? ` It could not be finished or undone in ${stuckIn}: a part of the work is there as changes that are not committed.` : ''}`,
     fix: names ? `Commit or undo your change in ${names}, then accept the rest.` : 'Accept the rest again.',
   };
 }

@@ -1,4 +1,5 @@
-import type { ChatState, Item, Turn, Usage } from '../../protocol/index.ts';
+import { usedBy, type ChatState, type Item, type Turn, type Usage } from '../../protocol/index.ts';
+import { listed } from '../lib/text.ts';
 
 export interface TurnView {
   turn: Turn;
@@ -30,6 +31,7 @@ export function turnsOf({ turns, items }: ChatState): TurnView[] {
 
 /** Why something the agent asked never got an answer. */
 export function whyUnanswered({ state, stoppedBy }: Turn): string {
+  if (state === 'stopped' && stoppedBy === 'limit') return 'Not answered, because the chat reached its limit';
   if (state === 'stopped') return stoppedBy === 'engine' ? 'Not answered, because the engine stopped' : 'Not answered, because you stopped the agent';
   if (state === 'failed') return 'Not answered, because the agent had a problem';
   return state === 'done' ? 'Not answered, because the agent went on without it' : 'Not answered';
@@ -45,7 +47,7 @@ export function otherModels({ models, chosenModel }: Turn, items: Item[]): strin
   if (!others.length) return null;
   const isPlanner = others.length === 1 && models[0] === others[0] && items.some(({ kind }) => kind === 'plan');
   const verb = isPlanner ? 'Planned with' : others.length < models.length ? 'Also used' : 'Used';
-  return `${verb} ${others.join(', ').replace(/, ([^,]*)$/, ' and $1')}`;
+  return `${verb} ${listed(others)}`;
 }
 
 export interface TotalUse extends Usage {
@@ -53,16 +55,8 @@ export interface TotalUse extends Usage {
   isPartial: boolean;
 }
 
-/** What the turns used together. Dollars are of the turns with a known price, and null when there are none. */
-export function totalUse(turns: Turn[]): TotalUse | null {
-  const used = turns.flatMap(({ usage }) => usage ?? []);
-  if (!used.length) return null;
-  const isPartial = turns.some(({ usage, state }) => usage?.dollars === null && state !== 'working');
-  const sum = used.reduce((sum, one) => ({
-    inputTokens: sum.inputTokens + one.inputTokens,
-    cachedTokens: sum.cachedTokens + one.cachedTokens,
-    outputTokens: sum.outputTokens + one.outputTokens,
-    dollars: sum.dollars === null ? one.dollars : sum.dollars + (one.dollars ?? 0),
-  }));
-  return { ...sum, isPartial };
+/** What the chat used, also in turns that were rewound. Dollars are of the turns with a known price, and null when there are none. */
+export function totalUse(chat: Pick<ChatState, 'chat' | 'turns'>): TotalUse | null {
+  const used = usedBy(chat);
+  return used && { ...used, isPartial: chat.turns.some(({ usage, state }) => usage?.dollars === null && state !== 'working') };
 }

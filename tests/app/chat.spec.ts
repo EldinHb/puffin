@@ -31,7 +31,7 @@ test('first launch: a folder, an agent, a model and an effort, and the first ans
   await expect(view.getByRole('group', { name: 'Output' })).toHaveText('43 tests passed');
   await expect(view.locator('.fold-body')).toContainText(/tokens read, .* written, about \$0\.\d\d/);
   await expect(view.getByRole('region', { name: 'Changed files' })).toContainText('src/frost/warning.test.ts');
-  await expect(view.locator('.use')).toHaveText(/^about \$/);
+  await expect(view.locator('.use')).toHaveText(/^(\$0\.\d\d|under \$0\.01) of \$5$/);
 });
 
 test('an approval and a question are answered in place, and wait in the sidebar until then', async ({ garden }) => {
@@ -190,6 +190,8 @@ test('code is coloured and can be copied', async ({ garden }) => {
   });
   const code = view.locator('.md').filter({ hasText: 'dayIn' }).first();
   await expect(code.locator('pre [class^="c-"]').first()).toBeAttached();
+  const [button, text] = [await code.getByRole('button', { name: /copy/i }).boundingBox(), await code.locator('pre').boundingBox()];
+  expect(button!.x).toBeGreaterThanOrEqual(text!.x + text!.width); // Code that scrolls does not go under it.
   await code.getByRole('button', { name: /copy/i }).click();
   await expect.poll(() => page.evaluate(() => (globalThis as unknown as { copied: string }).copied)).toContain('export function dayIn(timeZone: string, now: Date) {\n  return');
   expect(await page.evaluate(() => navigator.permissions.query({ name: 'clipboard-write' as PermissionName }).then(({ state }) => state))).toBe('granted');

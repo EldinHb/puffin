@@ -32,7 +32,7 @@
 .send:hover { border-radius: var(--r-m); }
 
 /* Hover and press are a veil in the colour of the text. */
-.filled::after, .tonal::after, .text::after, .chip::after, .icon::after, .item::after, .send::after, .option::after {
+.filled::after, .tonal::after, .text::after, .chip::after, .icon::after, .item::after, .send::after, .option::after, .rowbtn:is(button)::after {
   content: '';
   position: absolute;
   inset: 0;
@@ -42,7 +42,7 @@
   transition: opacity .15s;
   pointer-events: none;
 }
-:is(.filled, .tonal, .text, .chip, .icon, .item, .send, .option):hover:not(:disabled)::after { opacity: .08; }
+:is(.filled, .tonal, .text, .chip, .icon, .item, .send, .option, button.rowbtn):hover:not(:disabled)::after { opacity: .08; }
 :is(.filled, .tonal, .text, .chip, .icon, .send, .option):active:not(:disabled) { border-radius: var(--r-press); }
 :is(.filled, .tonal, .text, .chip, .icon, .item, .send, .option):active:not(:disabled)::after { opacity: .13; }
 :disabled { cursor: default; }
@@ -117,6 +117,9 @@ textarea { resize: none; field-sizing: content; }
 }
 .card > h3 { display: flex; align-items: center; gap: 8px; }
 .card > h3 .ic.good { color: var(--good); }
+.card > h3 .ic.bad { color: var(--error); }
+
+:is(.filled, .tonal, .text)[aria-disabled=true] { cursor: default; opacity: .6; }
 
 .empty {
   flex: 1;
@@ -204,7 +207,7 @@ textarea { resize: none; field-sizing: content; }
 /* There, but not to choose now. The line below it says why. */
 .menu button[aria-disabled] { color: var(--on-surface-variant); cursor: default; background: none; }
 .menu button[aria-disabled] > :is(.ic, span) > :not(small), .menu button[aria-disabled] > .ic { opacity: .6; }
-.menu button > span { flex: 1; }
+.menu button > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 
 .tip {
   position: fixed;

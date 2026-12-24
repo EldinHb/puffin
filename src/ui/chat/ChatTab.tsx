@@ -5,7 +5,7 @@ import { useStore } from '../lib/store.ts';
 import { cx } from '../lib/text.ts';
 import type { Tab } from '../panes/workspace.ts';
 import { memory } from '../shell/state.ts';
-import { attempt } from './actions.ts';
+import { attempt, warned, warningOf } from './actions.ts';
 import { Composer, ComposerNews, useStart } from './Composer.tsx';
 import { Conversation, type ConversationHandle } from './Conversation.tsx';
 
@@ -42,15 +42,18 @@ export function ChatTab({ tab }: { tab: Tab }) {
 
 /** One quiet line below a new chat. */
 function Hint({ tabId }: { tabId: string }) {
-  const { project, agent, modeId } = useStart(tabId);
+  const { project, agent, modeId, repositories: own } = useStart(tabId);
   const mode = agent?.modes.find(({ id }) => id === modeId);
   const isFirst = useEngine((state) => state.chats.size === 0);
   const usedPalette = useStore(memory, ({ usedPalette }) => usedPalette);
   const repositories = useEngine((state) => state.repositories);
-  const first = repositories.find(({ id }) => id === project?.repositories[0]!.repositoryId);
-  if (first?.trustedAt === null) return null; // The question about the folder is enough to read.
+  const isRead = useStore(warned, (all) => !agent?.warnings.length || all.includes(warningOf(agent)));
+  const first = repositories.find(({ id }) => id === own[0]?.repositoryId);
+  if (repositories.some(({ id, trustedAt }) => trustedAt === null && own.some(({ repositoryId }) => repositoryId === id))) return null; // The question about the folder is enough to read.
   const noCheckpoints = first?.noCheckpoints;
-  const hint = noCheckpoints
+  const hint = agent && !isRead
+    ? agent.warnings.join(' ')
+    : noCheckpoints
     ? [noCheckpoints.message, noCheckpoints.fix].filter(Boolean).join(' ')
     : !project
       ? 'Choose the folder you want to work in.'

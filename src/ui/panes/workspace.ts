@@ -106,8 +106,15 @@ export const findTab = (kind: string, about: string | null) =>
 let isBlank: (tab: Tab) => boolean = () => false;
 export const setBlankTest = (test: typeof isBlank) => (isBlank = test);
 
+interface Opening {
+  /** Which open tab already has it. */
+  isIt?: (tab: Tab) => boolean;
+  /** Next to the focused pane, for what belongs to something in it. */
+  isBeside?: boolean;
+}
+
 /** Opens something in the focused pane, or shows the tab that already has it. Nothing is ever open twice. */
-export function openTab(kind: string, about: string | null, isIt = (tab: Tab) => tab.about === about): Tab {
+export function openTab(kind: string, about: string | null, { isIt = (tab) => tab.about === about, isBeside = false }: Opening = {}): Tab {
   const { layout, tabs } = workspace.get();
   const open = tabs.find((tab) => tab.kind === kind && isIt(tab));
   if (open) {
@@ -117,11 +124,23 @@ export function openTab(kind: string, about: string | null, isIt = (tab: Tab) =>
     return open;
   }
   const tab = newTab(kind, about);
-  const pane = focusedPane(layout);
-  const blank = tabs.find((one) => pane.tabs.includes(one.id) && isBlank(one));
-  const next = moveTo(layout, pane.id, tab.id);
+  const from = focusedPane(layout);
+  const { layout: next, paneId } = isBeside ? putBeside(layout, tab.id) : { layout: moveTo(layout, from.id, tab.id), paneId: from.id };
+  const pane = panesOf(layout.root).find(({ id }) => id === paneId);
+  const blank = tabs.find((one) => pane?.tabs.includes(one.id) && isBlank(one));
   update({ layout: (blank && closeTab(next, blank.id)) ?? next, tabs: [...tabs.filter((one) => one !== blank), tab] }, true);
   return tab;
+}
+
+/** In the pane to the right, or in a new one there. Without room for it, in any other pane, or else in the same one. */
+function putBeside(zoomed: Layout, tabId: string): { layout: Layout; paneId: string | null } {
+  const layout = { ...zoomed, zoomId: null };
+  const { id } = focusedPane(layout);
+  const right = neighbour(layout, id, 'right', area.get());
+  const place = shownIn(layout, area.get()).panes.get(id);
+  if (!right && place && fits(place, 'right')) return { layout: splitAt(layout, id, 'right', tabId), paneId: null };
+  const paneId = right ?? panesOf(layout.root).find((pane) => pane.id !== id)?.id ?? id;
+  return { layout: moveTo(layout, paneId, tabId), paneId };
 }
 
 /** Closes a tab. The working area is never empty: after the last tab a new chat opens. */

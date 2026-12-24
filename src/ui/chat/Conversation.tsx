@@ -2,15 +2,15 @@ import { memo, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref 
 import type { ChatState, Item, Problem, StepItem, Turn } from '../../protocol/index.ts';
 import { waitsForUser } from '../../protocol/index.ts';
 import { request } from '../client.ts';
-import { Delta } from '../components/Delta.tsx';
 import { Icon } from '../components/Icon.tsx';
 import { markSeen } from '../lib/motion.ts';
-import { plural } from '../lib/text.ts';
 import { attempt } from './actions.ts';
-import { Approval, Plan, Question } from './Ask.tsx';
+import { Approval, AskedRepository, Limit, Plan, Question } from './Ask.tsx';
 import { Entering } from './Entering.tsx';
 import { Markdown } from './markdown/Markdown.tsx';
 import { Notice } from './Notice.tsx';
+import { Result } from './Result.tsx';
+import { rewind, undoRewind } from './results.ts';
 import { isWorking, otherModels, turnsOf, whyUnanswered, type TurnView } from './turns.ts';
 import { useStickyScroll } from './useStickyScroll.ts';
 import { Work } from './Work.tsx';
@@ -30,6 +30,7 @@ export function Conversation({ chat, isAllNew, ref }: { chat: ChatState; isAllNe
   const { scroller, content, toEnd, holdPlace, hasNew } = useStickyScroll(isWorking(chat));
   useImperativeHandle(ref, () => ({ toEnd }));
   const views = turnsOf(chat);
+  const canRewind = !isWorking(chat) && chat.chat.repositories.some(({ worktree }) => worktree);
   const [hidden, setHidden] = useState(() => {
     // What is here already does not enter; only what comes after this does.
     if (!isAllNew) markSeen(keysOf(views));
@@ -62,8 +63,9 @@ export function Conversation({ chat, isAllNew, ref }: { chat: ChatState; isAllNe
         <div className="col" ref={content}>
           <div ref={top} />
           {views.slice(hidden).map((view, index, shown) => (
-            <TurnBlock key={view.turn.id} view={view} isLast={index === shown.length - 1} />
+            <TurnBlock key={view.turn.id} view={view} isLast={index === shown.length - 1} canRewind={canRewind} />
           ))}
+          {chat.chat.rewoundAt !== null && <Rewound key={chat.chat.rewoundAt} chatId={chat.chat.id} at={chat.chat.rewoundAt} />}
         </div>
       </div>
       {hasNew && (
@@ -87,28 +89,37 @@ export function Conversation({ chat, isAllNew, ref }: { chat: ChatState; isAllNe
 }
 
 const keysOf = (views: TurnView[]) =>
-  views.flatMap(({ turn, items }) => [`${turn.id}-work`, `${turn.id}-end`, ...items.flatMap((item) => (waitsForUser(item) ? [item.id] : [item.id, `${item.id}-answer`]))]);
+  views.flatMap(({ turn, items }) => [`${turn.id}-work`, `${turn.id}-end`, ...items.flatMap((item) => (isOpen(item) ? [item.id] : [item.id, `${item.id}-answer`]))]);
 
-const TurnBlock = memo(function TurnBlock({ view: { turn, items }, isLast }: { view: TurnView; isLast: boolean }) {
+/** What the user decides about it is still to come, and enters then. */
+const isOpen = (item: Item) => waitsForUser(item) || (item.kind === 'limit' && item.state === 'open') || (item.kind === 'result' && (item.state === 'open' || item.state === 'partly-accepted'));
+
+const TurnBlock = memo(function TurnBlock({ view: { turn, items }, isLast, canRewind }: { view: TurnView; isLast: boolean; canRewind: boolean }) {
   const steps = items.filter((item): item is StepItem => item.kind === 'step');
+  const first = canRewind && items.find((item) => item.kind === 'text' && item.from === 'user');
   const writing = turn.state === 'working' ? items.at(-1)?.id : undefined;
   return (
     <div className="turn">
-      {items.map((item) => (item.kind === 'step' || item.kind === 'result' ? null : <Said key={item.id} item={item} isStreaming={item.id === writing} unanswered={whyUnanswered(turn)} />))}
+      {items.map((item) => (item.kind === 'step' || item.kind === 'result' ? null : <Said key={item.id} item={item} isStreaming={item.id === writing} unanswered={whyUnanswered(turn)} canRewind={item === first} />))}
       <Entering as="div" kind="rise" className="msg" id={`${turn.id}-work`}>
         <Work turn={turn} steps={steps} others={otherModels(turn, items)} isWaiting={items.some(waitsForUser)} />
       </Entering>
-      {items.map((item) => item.kind === 'result' && <Said key={item.id} item={item} isStreaming={false} unanswered="" />)}
-      {(turn.state === 'stopped' || turn.state === 'failed') && <Ending turn={turn} canContinue={isLast} />}
+      {items.map((item) => item.kind === 'result' && <Said key={item.id} item={item} isStreaming={false} unanswered="" canRewind={false} />)}
+      {(turn.state === 'failed' || (turn.state === 'stopped' && turn.stoppedBy !== 'limit')) && <Ending turn={turn} canContinue={isLast} />}
     </div>
   );
 });
 
-const Said = memo(function Said({ item, isStreaming, unanswered }: { item: Exclude<Item, StepItem>; isStreaming: boolean; unanswered: string }) {
+const Said = memo(function Said({ item, isStreaming, unanswered, canRewind }: { item: Exclude<Item, StepItem>; isStreaming: boolean; unanswered: string; canRewind: boolean }) {
   switch (item.kind) {
     case 'text':
       return (
         <Entering as="div" kind="rise" className={item.from === 'user' ? 'msg user' : 'msg'} id={item.id}>
+          {canRewind && (
+            <button type="button" className="icon" aria-label="Rewind to before this message" data-tip="Rewind chat and code to here" onClick={() => void rewind(item.chatId, item.turnId)}>
+              <Icon name="history" />
+            </button>
+          )}
           {item.from === 'user' ? <div className="bubble">{item.text}</div> : <Markdown text={item.text} isStreaming={isStreaming} />}
         </Entering>
       );
@@ -118,27 +129,12 @@ const Said = memo(function Said({ item, isStreaming, unanswered }: { item: Exclu
       return <Plan item={item} unanswered={unanswered} />;
     case 'question':
       return <Question item={item} unanswered={unanswered} />;
-    case 'result': {
-      const files = item.repositories.flatMap((one) => one.files);
-      return (
-        <Entering as="section" kind="grow" className="card" id={item.id} label="Changed files">
-          <h3>
-            <Icon name="check_circle" filled className="good" />
-            {plural(files.length, 'changed file')}
-          </h3>
-          <ul className="files">
-            {files.map((file) => (
-              <li key={file.path}>
-                <span className="path" data-tip={file.path}>
-                  {file.path}
-                </span>
-                <Delta added={file.added} removed={file.removed} />
-              </li>
-            ))}
-          </ul>
-        </Entering>
-      );
-    }
+    case 'repository':
+      return <AskedRepository item={item} unanswered={unanswered} />;
+    case 'limit':
+      return <Limit item={item} />;
+    case 'result':
+      return <Result item={item} />;
   }
 });
 
@@ -162,6 +158,20 @@ function Ending({ turn, canContinue }: { turn: Turn; canContinue: boolean }) {
           Continue
         </button>
       )}
+    </Entering>
+  );
+}
+
+/** Until the next message, a rewind can be undone. */
+function Rewound({ chatId, at }: { chatId: string; at: number }) {
+  return (
+    <Entering as="div" kind="rise" className="msg" id={`rewound-${at}`}>
+      <p className="dim">
+        <Icon name="history" /> Chat and code are back to before that message, and its text is in the reply box. What you accepted stays accepted, and so does what commands did outside the project.
+      </p>
+      <button type="button" className="tonal" onClick={() => void undoRewind(chatId)}>
+        Undo the rewind
+      </button>
     </Entering>
   );
 }

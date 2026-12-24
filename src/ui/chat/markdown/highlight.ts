@@ -125,3 +125,20 @@ function highlightDiff(code: string): CodePiece[] {
     return { text, kind };
   });
 }
+
+/** Longer texts stay plain, because colouring them would take too long. */
+const MOST_CHARACTERS = 200_000;
+
+/** The pieces of each line of a file. A comment or text over several lines keeps its colour. */
+export function highlightLines(code: string, path: string): CodePiece[][] {
+  const name = path.slice(path.lastIndexOf('/') + 1).toLowerCase();
+  const pieces: CodePiece[] = code.length > MOST_CHARACTERS ? [{ text: code, kind: null }] : highlight(code, name.slice(name.lastIndexOf('.') + 1));
+  const lines: CodePiece[][] = [[]];
+  for (const { text, kind } of pieces) {
+    text.split(/\r?\n/).forEach((part, index) => {
+      if (index) lines.push([]);
+      if (part) lines.at(-1)!.push({ text: part, kind });
+    });
+  }
+  return lines;
+}

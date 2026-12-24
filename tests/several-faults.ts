@@ -5,12 +5,13 @@ import { acceptIn, AFTER, BEFORE, forAll, homes, open, placesIn, reset, resultIn
 
 useHomes();
 
-test('a fault at any step leaves both as they were, or both done', { timeout: 240_000 }, async () => {
+/** A test for every step that leaves this rest: half of them for each file, because the files run side by side. */
+export const testFaults = (rest: 0 | 1) => test(`a fault at any ${rest ? 'odd' : 'even'} step leaves both as they were, or both done`, { timeout: 240_000 }, async () => {
   reset(homes[0]!);
   const count = await acceptIn(homes[0]!);
   expect(placesIn(homes[0]!)).toEqual([AFTER, AFTER]);
-  const ends = await forAll(count, async (home, index) => {
-    const at = index + 1;
+  const ends = await forAll(Math.floor((count + rest) / 2), async (home, index) => {
+    const at = 2 * (index + 1) - rest;
     reset(home);
     await acceptIn(home, at);
     const { store, results } = open(home);
