@@ -69,3 +69,9 @@ test('what is dangerous is only found by its own name, always last, and never by
   expect(found('mode').length).toBe(6);
   expect(found('acc')[0]).toBe('Accept edits');
 });
+
+test('a typo of something else never takes the place of what cannot be done now', () => {
+  const all = [{ id: 'in', title: 'Zoom in', cannot: 'This is as large as it goes.' }, { id: 'kept', title: 'Kept files', also: 'disk room bin' }];
+  expect(search('zoom in', all, []).map(({ found }) => found.id)).toEqual(['in']);
+  expect(search('room', all, []).map(({ found }) => found.id)).toEqual(['kept']);
+});

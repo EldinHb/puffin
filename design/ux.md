@@ -25,7 +25,7 @@ Open `prototype/index.html` and press send to play a small job. The dashed butto
 **Command K** (Control K outside macOS) opens one box for chats, files, categories, tasks and commands. Each row runs the same code as the button, key or sidebar item it stands for. It has no settings, and approving a plan or accepting work stays in the chat, next to the reason.
 
 - **Order:** start of the name, initials (`nc` is New chat), start of a word, inside a word, then a small typo (`temrinal`). A typo shows only the likeliest names, and none when something has the letters as typed. Empty, it shows recent items and four commands. The last row searches inside files.
-- **Shortcuts** stand beside the command, from the same list the pane keys use. A command that cannot work now is not shown.
+- **Shortcuts** stand beside the command, from the same list the pane keys use. A command that cannot work now is not shown. When you type its name, nothing that only looks like it takes its place, and the box says why it cannot.
 - **Plugins** can add commands. They are named on the permission screen and show where they come from.
 - **Motion:** it springs in but takes typing from the first key. The highlight glides; results change at once.
 - **Finding out it exists:** no button. An empty new chat says “Command K finds chats, files and commands.” until you have used it, and Settings lists it under Keyboard. First launch stays silent: there is nothing to find yet.
