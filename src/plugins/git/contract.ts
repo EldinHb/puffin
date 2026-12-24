@@ -13,6 +13,8 @@ export const manifest = Manifest.parse({
 const id = z.string().min(1);
 const nothing = z.object({});
 const one = { repositoryId: id };
+/** What the user saved in the same moment and could not go back in its place, and where Puffin has it. Say so when there is any. */
+const saved = z.object({ saved: z.array(z.object({ path: z.string(), place: z.string() })) });
 
 // ---- The user's own repository. Never the copy of a chat: the changes of an agent are in its chat. ----
 
@@ -33,7 +35,7 @@ export const GitState = z.object({
   branch: z.string().nullable(),
   head: z.string().nullable(),
   /** What is not finished. Only the terminal can finish it; `giveUp` goes back. */
-  busyWith: z.enum(['merge', 'rebase', 'cherry-pick', 'revert']).nullable(),
+  busyWith: z.enum(['merge', 'rebase', 'cherry-pick', 'revert', 'bisect']).nullable(),
   /** Where it pushes to and pulls from. Null when the branch is only here. `ahead` and `behind` are as of the last fetch. */
   upstream: z.object({ name: z.string(), ahead: z.number().int(), behind: z.number().int(), fetchedAt: z.number().nullable() }).nullable(),
   /** The commits that a push would send, newest first, at most 30. */
@@ -110,17 +112,18 @@ export const git = contract({
     /** What is staged, with the user's own name, signature and hooks. A hook that refuses is "command-failed" with what it said. */
     commit: { permission: null, params: z.strictObject({ ...one, message: z.string().trim().min(1, 'Say what this commit is.') }), result: z.object({ commit: z.string() }) },
     /** Back to the last commit. Puffin keeps what was there for 14 days, for `bringBack`. */
-    discard: { permission: null, params: z.strictObject({ ...one, paths: z.array(z.string().min(1)).min(1) }), result: z.object({ undo: z.string() }) },
-    bringBack: { permission: null, params: z.strictObject({ ...one, undo: z.string() }), result: nothing },
+    discard: { permission: null, params: z.strictObject({ ...one, paths: z.array(z.string().min(1)).min(1) }), result: z.object({ undo: z.string(), ...saved.shape }) },
+    bringBack: { permission: null, params: z.strictObject({ ...one, undo: z.string() }), result: saved },
     /** Newest first. `isHere` is false for one that is only on the remote. */
     branches: { permission: 'git:read', params: z.strictObject(one), result: z.object({ branches: z.array(z.object({ name: z.string(), isHere: z.boolean(), isMerged: z.boolean(), at: z.number() })) }) },
-    /** Refused when uncommitted changes are in the way; nothing is moved aside. */
-    switchTo: { permission: null, params: z.strictObject({ ...one, branch: z.string().min(1), isNew: z.boolean() }), result: nothing },
+    /** Refused when uncommitted changes are in the way; nothing is moved aside. A name as `branches` gives it: one that is only on the remote gets a branch here. */
+    switchTo: { permission: null, params: z.strictObject({ ...one, branch: z.string().min(1), isNew: z.boolean() }), result: saved },
     /** Only one whose commits are somewhere else too. */
     removeBranch: { permission: null, params: z.strictObject({ ...one, branch: z.string().min(1) }), result: nothing },
     fetch: { permission: null, params: z.strictObject(one), result: nothing },
-    /** Without `how` only when there is nothing to bring together; else it is refused with "diverged". */
-    pull: { permission: null, params: z.strictObject({ ...one, how: z.enum(['merge', 'rebase']).nullable() }), result: nothing },
+    /** Without `how` only when there is nothing to bring together; else it is refused with "diverged". When both changed the same lines it is refused with "conflict", and nothing changed. */
+    pull: { permission: null, params: z.strictObject({ ...one, how: z.enum(['merge', 'rebase']).nullable() }), result: saved },
+    /** Back to before what is not finished. Puffin keeps copies of the files that change. Not for a bisect. */
     giveUp: { permission: null, params: z.strictObject(one), result: nothing },
     /** Contacts nobody. Null when there is nothing to send. Never with force. */
     planPush: { permission: null, params: z.strictObject(one), result: PushPlan.nullable() },

@@ -185,14 +185,15 @@ export const fakeGit = (pace = 15) => ({
           const undo = String(++count);
           one.undo.set(undo, one.state.files.filter(({ path }) => paths.includes(path)));
           change(repositoryId, { files: one.state.files.filter(({ path }) => !paths.includes(path)) });
-          return { undo };
+          return { undo, saved: [] };
         },
         bringBack: ({ repositoryId, undo }) => {
           const one = of(repositoryId);
           const files = one.undo.get(undo);
           if (!files) throw new ProblemError('too-late', 'Puffin does not have this any more.');
           one.undo.delete(undo);
-          return change(repositoryId, { files: [...one.state.files, ...files] });
+          change(repositoryId, { files: [...one.state.files, ...files] });
+          return { saved: [] };
         },
         branches: ({ repositoryId }) => ({ branches: [...of(repositoryId).branches.map((name) => ({ name, isHere: true, isMerged: name === 'summer', at: Date.now() - HOUR })), { name: 'winter', isHere: false, isMerged: false, at: Date.now() - 48 * HOUR }] }),
         switchTo: ({ repositoryId, branch, isNew }) => {
@@ -200,7 +201,8 @@ export const fakeGit = (pace = 15) => ({
           if (isNew && one.branches.includes(branch)) throw new ProblemError('invalid', `${branch} is there already.`, 'Choose another name.');
           if (!isNew && one.state.files.some(({ path }) => path === 'src/plants.ts')) throw new ProblemError('command-failed', 'Your changes in src/plants.ts would be overwritten. Nothing was changed.', 'Commit or discard them first.');
           if (!one.branches.includes(branch)) one.branches.push(branch);
-          return change(repositoryId, { branch, upstream: isNew ? null : { name: `origin/${branch}`, ahead: 0, behind: 0, fetchedAt: Date.now() }, unpushed: [] });
+          change(repositoryId, { branch, upstream: isNew ? null : { name: `origin/${branch}`, ahead: 0, behind: 0, fetchedAt: Date.now() }, unpushed: [] });
+          return { saved: [] };
         },
         removeBranch: ({ repositoryId, branch }) => {
           const one = of(repositoryId);
@@ -220,7 +222,8 @@ export const fakeGit = (pace = 15) => ({
           if (!upstream) throw new ProblemError('invalid', 'This branch is only on your computer.');
           if (upstream.ahead && one.remote && !how) throw new ProblemError('diverged', `You have ${upstream.ahead} and ${upstream.name} has ${one.remote} new.`, 'Choose merge or rebase.');
           one.remote = 0;
-          return change(repositoryId, { upstream: { ...upstream, ahead: upstream.ahead + (how === 'merge' ? 1 : 0), behind: 0, fetchedAt: Date.now() } });
+          change(repositoryId, { upstream: { ...upstream, ahead: upstream.ahead + (how === 'merge' ? 1 : 0), behind: 0, fetchedAt: Date.now() } });
+          return { saved: [] };
         },
         giveUp: ({ repositoryId }) => change(repositoryId, { busyWith: null, files: of(repositoryId).state.files.filter((file) => file.change !== 'conflict') }),
         planPush: ({ repositoryId }) => {

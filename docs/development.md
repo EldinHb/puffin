@@ -57,6 +57,7 @@ The engine is a process of its own. After the app quits it finishes its turns, a
 | `worktrees.ts` | Makes a copy, keeps how it is, works out the result, plans an Accept, puts a copy back, recovers after a crash |
 | `own-repository.ts` | Makes the git repository of a copy, and carries commits, branches and large files between it and that of the user |
 | `take.ts` | Moves a branch of the user with its files. **The only code that writes in the user's folder.** `tests/take-*.test.ts` break it off, save files and make branches at every step; `tests/losses.test.ts` has each way in which it once lost work |
+| `moves.ts` | Discards, switches and pulls in the user's own repository, for the Git view. All of it goes through `take.ts`. `tests/take-more.test.ts` breaks it off at every step |
 | `kept.ts` | Moves away instead of deleting, proves that a folder is ours, and empties what is older than 14 days. **The only code that deletes what could be of the user** |
 | `clone.ts` | Copies that share their room on the disk |
 | `commits.ts` | Commits and merges without files |
@@ -169,7 +170,7 @@ const { chatId } = await request('startChat', { projectId, agentId, modelId, eff
 [tools.md](tools.md) has the design. `state.plugins` lists them; draw nothing of one that is not `isOn`. Before turning one off, say what is in `running`.
 
 - **Ask:** `request('callPlugin', { pluginId, name, params })` gives `{ value }`. Names and shapes are in `src/plugins/<id>/contract.ts`.
-- **Follow:** `request('watchPlugin', { watchId, pluginId, topic, params })` with an id of your own. The values come as events of type `plugin` with that id, the first one often before the reply. Stop with `unwatchPlugin`. After a lost connection, follow again with a new id; the first value is complete.
+- **Follow:** `request('watchPlugin', { watchId, pluginId, topic, params })` with an id of your own. The values come as events of type `plugin` with that id, the first one often before the reply. Stop with `unwatchPlugin`. After a lost connection, follow again with a new id; the first value is complete. When a topic cannot go on, an event `plugin-ended` with that id says why.
 - **`src/plugin-api/window.ts`** has the types for the window half and for the link that hides these three requests.
 - **Items** of the kinds `pull-request`, `review` and `watch` wait for the user after a turn, in Needs you too. They are answered with calls of the plugin `git`. The chat does not draw them yet.
 - **An item `round`** shows one round of a watch: what came in, changed, was pushed and answered. It waits for nobody, and grows until it is "done" or "stopped". The chat does not draw it yet.
@@ -190,9 +191,9 @@ With the fake agent these play in memory, and nothing is sent:
 | `watch` 41, 42, 43 | One that goes well until it is merged; one where the agent disagrees; one with a comment of a stranger |
 | A file `github-signed-out` in the data folder | Nobody is signed in to GitHub |
 
-The real agents have no plugins yet, and with them `newBranch` is refused. `agent.subscription` and `agentCommands` are real with them.
+With the real agents files, search, terminal and git are real, except all that needs GitHub: those calls fail with `github-unavailable`, and `newBranch` is refused. `agent.subscription` and `agentCommands` are real with them.
 
-**A new engine half** gets all of the engine through `Host` in `src/plugin-api/engine.ts`. What changes a repository of the user goes through `host.inTurn`, or an Accept could come in between. `tests/host.test.ts` has a plugin for tests with real repositories.
+**A new engine half** gets all of the engine through `Host` in `src/plugin-api/engine.ts`. What changes a repository of the user goes through `host.inTurn`, or an Accept could come in between. What replaces files there goes through `host.moves`, what takes one away through `host.takeAway`. `host.git` starts no program that a repository names; only what the user asks for in the Git view runs their own git, with hooks (`src/plugins/git/own.ts`). `tests/host.test.ts` has a plugin for tests with real repositories.
 
 ## Claude Code
 

@@ -1,0 +1,67 @@
+import { stat } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import type { Host } from '../../plugin-api/index.ts';
+import { statusOf, type Changed } from '../status.ts';
+import type { GitFile, GitState } from './contract.ts';
+
+export const MOST_COMMITS = 30;
+
+export type Git = (...args: string[]) => Promise<string>;
+/** Reads something, or null when git says no. Without the line end. */
+export const ask = (git: Git, ...args: string[]) => git(...args).then((text) => text.trim(), () => null);
+
+/** Where the branch that is open pulls from. */
+export async function upstreamOf(git: Git, branch: string): Promise<{ name: string; remote: string; ref: string; tracking: string; commit: string } | null> {
+  const about = (await ask(git, 'for-each-ref', '--format=%(upstream:short)%00%(upstream:remotename)%00%(upstream:remoteref)%00%(upstream)', `refs/heads/${branch}`))?.split('\0');
+  const [name, remote, ref, tracking] = about ?? [];
+  if (!name || !tracking) return null;
+  const commit = await ask(git, 'rev-parse', '--verify', '--quiet', `${tracking}^{commit}`);
+  return commit ? { name, remote: remote!, ref: ref!, tracking, commit } : null;
+}
+
+export async function commitsIn(git: Git, ...range: string[]) {
+  const text = await git('log', `--max-count=${MOST_COMMITS}`, '--no-show-signature', '--format=%H%x00%s%x00%an%x00%ct', ...range, '--');
+  return text.split('\n').filter(Boolean).map((line) => {
+    const [id, title, author, at] = line.split('\0');
+    return { id: id!, title: title!, author: author!, at: Number(at) * 1000 };
+  });
+}
+
+export function busyIn(own: string): GitState['busyWith'] {
+  const files = [['rebase-merge', 'rebase'], ['rebase-apply', 'rebase'], ['MERGE_HEAD', 'merge'], ['CHERRY_PICK_HEAD', 'cherry-pick'], ['REVERT_HEAD', 'revert'], ['BISECT_START', 'bisect']] as const;
+  return files.find(([name]) => existsSync(join(own, name)))?.[1] ?? null;
+}
+
+export async function stateOf(host: Host, top: string): Promise<GitState> {
+  const git: Git = (...args) => host.git(top, args);
+  const [branch, head, own, { changed }] = await Promise.all([ask(git, 'symbolic-ref', '--quiet', '--short', 'HEAD'), ask(git, 'rev-parse', '--verify', '--quiet', 'HEAD'), git('rev-parse', '--absolute-git-dir'), statusOf(host, top)]);
+  const from = branch ? await upstreamOf(git, branch) : null;
+  const [counts, unpushed] = head
+    ? await Promise.all([from && git('rev-list', '--left-right', '--count', `${from.commit}...${head}`), branch ? commitsIn(git, head, '--not', ...(from ? [from.commit] : ['--remotes'])) : []])
+    : [null, []];
+  const [behind, ahead] = (counts ?? '0\t0').trim().split('\t').map(Number);
+  const fetchedAt = await stat(join(own.trimEnd(), 'FETCH_HEAD')).then(({ mtimeMs }) => Math.round(mtimeMs), () => null);
+  return {
+    branch, head, busyWith: busyIn(own.trimEnd()),
+    upstream: from && { name: from.name, ahead: ahead!, behind: behind!, fetchedAt },
+    unpushed, files: filesFrom(changed),
+  };
+}
+
+/** Git names a file twice when it is staged as deleted and is there again. */
+function filesFrom(changed: Changed[]): GitFile[] {
+  const files = new Map<string, GitFile>();
+  for (const one of changed) {
+    const isAgain = files.has(one.path);
+    files.set(one.path, isAgain ? { path: one.path, from: null, change: 'changed', staged: 'part' } : { path: one.path, from: one.from, change: changeOf(one), staged: one.index === '.' || one.index === '?' || one.index === 'u' ? 'no' : one.file === '.' ? 'yes' : 'part' });
+  }
+  return [...files.values()].sort((a, b) => (a.path < b.path ? -1 : 1));
+}
+
+function changeOf({ index, file }: Changed): GitFile['change'] {
+  if (index === 'u') return 'conflict';
+  if (file === 'D' || index === 'D') return 'deleted';
+  if (index === 'R' || file === 'R') return 'renamed';
+  return index === '?' || index === 'A' || index === 'C' || file === 'A' ? 'added' : 'changed';
+}

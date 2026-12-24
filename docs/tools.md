@@ -1,12 +1,12 @@
 # Daily tools: the design of milestone 3
 
-Files, search, terminal, git, GitHub, use of the subscription, and prompts. **Built so far:** the records and requests, the routing in the engine, all that the engine offers a plugin (`Host`), the use of the subscription, the agents' own commands, and fakes that play the plugins (`npm run dev` with the fake agent). The real halves and the screens are not. What each call does exactly stands in the contracts: `src/plugins/<id>/contract.ts`.
+Files, search, terminal, git, GitHub, use of the subscription, and prompts. **Built so far:** the records and requests, the routing in the engine, all that the engine offers a plugin (`Host`), the use of the subscription, the agents' own commands, the real engine halves of files, search, terminal and git, and fakes that play all of them (`npm run dev` with the fake agent). GitHub and the screens are not. What each call does exactly stands in the contracts: `src/plugins/<id>/contract.ts`.
 
 ## 1. The plugin API
 
 A plugin is a **manifest**, a **contract**, a half in the engine and a half in the window.
 
-- **The contract** lists calls (ask, get an answer) and topics (follow, get values until you stop). Everything is plain JSON with a zod shape, checked both ways. The first value of a topic is complete, so a window that reconnects only follows again. The engine keeps nothing for who does not listen.
+- **The contract** lists calls (ask, get an answer) and topics (follow, get values until you stop). Everything is plain JSON with a zod shape, checked both ways. A topic that cannot go on ends with a reason (`plugin-ended`). The first value of a topic is complete, so a window that reconnects only follows again. The engine keeps nothing for who does not listen.
 - **Three requests** carry all of it: `callPlugin`, `watchPlugin`, `unwatchPlugin`. The protocol does not know any single plugin.
 - **`permission` per call.** An outside plugin gets a call only when it was granted that name. `null` means never: only the plugin's own window half, after something the user did. Terminal, push, commit, discard, and all that is posted are `null`.
 - **Off without a trace.** `setPlugin` stops its half, ends what follows it, and refuses its calls. The window draws rail, tabs, commands and settings from `snapshot.plugins`, so they go too. `plugin.running` says before what stops, such as “watching 2 pull requests”. What it stored stays for when it is on again.
@@ -49,13 +49,13 @@ Measured on this Mac, minified, all loaded at once.
 - **`git grep`, not ripgrep.** 314 against 270 ms over 17,313 files, 17 against 13 ms here. Not worth a program of its own. In a folder without git: `git grep --no-index`.
 - **`fs.watch`, not `@parcel/watcher`.** On macOS it saw 20 of 20 changes, half of them within 52 ms. Linux and Windows are not measured.
 
-node-pty needs care when packaging: its `spawn-helper` is not executable after an install, and 62 MB of files for other systems have to stay out.
+node-pty needs care when packaging: its `spawn-helper` is not executable after an install, which `postinstall` in `package.json` repairs, and 62 MB of files for other systems have to stay out.
 
 ## 4. Files, search, terminal
 
 - **Writing** needs the `version` that was read. When the file changed on the disk meanwhile, the engine refuses with `file-changed` and the user chooses. The file is replaced in one step, with its rights, line ends and encoding. An open file without edits follows the disk.
 - **Unsaved edits** are kept in the window's own data and are there after a restart, with the version they started from.
-- **Removed and discarded** files stay for 14 days in `puffin-kept`, as what Accept replaces does, with the same list of where they came from. One rule for everything that Puffin takes away.
+- **Removed and discarded** files stay for 14 days where what Accept replaces stays, in the same list (`listKept`). One rule for everything that Puffin takes away.
 - **A path** may not leave its place, also not through a link.
 - **The terminal** is the user's own shell with their environment. No agent and no other plugin sees it, and nothing in it asks. It goes on when its tab or the window closes, and ends with the engine. While a program runs in it the engine stays; a shell that only waits does not hold it.
 - **A flood of output** waits for the window: after 500,000 characters that were not drawn the program is held.
@@ -69,6 +69,9 @@ node-pty needs care when packaging: its `spawn-helper` is not executable after a
 - **Hooks and filters** are programs that a repository names. They run only when the user commits, pushes, pulls, switches or discards here, in a folder they trust, as in their terminal. All that Puffin does by itself, such as the state and a diff, goes through `git()` and `withOwnSettings` and starts none.
 - **Push** has two steps. `planPush` shows address, branch and commits, without contacting anyone; `push` takes the id of that plan and does exactly that, once. Any change in between makes the plan invalid. Never with force.
 - **Pull** goes forward only. When both sides have new commits it says `diverged`, and the user picks merge or rebase. During an unfinished merge or rebase there is `giveUp`, and the terminal for the rest.
+- **Discard, switch and pull** go through `src/engine/moves.ts`, on the code of Accept (`take.ts`). What goes away is moved aside, never deleted. It happens as a whole or not at all; after a crash the next engine finishes it, or it never began. A file in the way is a refusal that names it. Merge and rebase are made without touching a file, so a conflict changes nothing and is for the terminal. A discard can be brought back, with what was staged, as long as nothing new is in its place.
+- **Refused, for the terminal:** a discard, switch or pull of files that go through a filter that the repository itself names, such as git-crypt set up in `.git/config`. Those of the user's own settings and git LFS work. A rebase over a merge of one's own is refused too.
+- **Saved in the same moment** as a discard, switch or pull: that version is kept, and the answer names it (`saved`). What a program writes in an old file later than that is kept too, but nobody is told.
 - **Queue.** Whatever changes a repository waits its turn, together with Accept and the pushes of agents.
 
 ## 6. GitHub
