@@ -1,0 +1,174 @@
+import { cpSync, existsSync, realpathSync } from 'node:fs';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { tmpdir } from 'node:os';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
+import { ProblemError } from '../protocol/index.ts';
+import { git, GitError } from './git.ts';
+import { shellEnv } from './shell-env.ts';
+
+// The only place that pushes. The agent asks for it, the user sees exactly what goes where, and what
+// they saw is what is sent: a commit by its number, to an address and not to the name of a remote.
+
+export interface PushRequest {
+  /** Null for the current branch. */
+  branch: string | null;
+  /** Null for the remote that belongs to the branch. */
+  remote: string | null;
+  /** May overwrite commits on the remote. */
+  force: boolean;
+}
+
+export interface PushPlan {
+  repository: string;
+  remote: string;
+  /** Can hold a password. Show `address`. */
+  url: string;
+  address: string;
+  branch: string;
+  commit: string;
+  /** Where the branch on the remote was, as far as this computer knows. It has to be there still. */
+  base: string | null;
+  adds: Commits;
+  /** Commits that the remote loses. Only with force. */
+  removes: Commits;
+}
+
+interface Commits {
+  count: number;
+  /** The newest ones, each with a short number and a title. */
+  titles: string[];
+}
+
+const NONE: Commits = { count: 0, titles: [] };
+const refuse = (message: string, fix: string | null = null) => new ProblemError('invalid', message, fix);
+
+/** Works out what a push would do. Contacts nobody. Null when the remote already has it. */
+export async function planPush(repository: string, request: PushRequest): Promise<PushPlan | null> {
+  const ask = (...args: string[]) => git(repository, args).catch(() => '');
+  const branch = request.branch ?? (await ask('symbolic-ref', '--quiet', '--short', 'HEAD'));
+  if (!branch) throw refuse('No branch is checked out.', 'Name the branch to push.');
+  const commit = await ask('rev-parse', '--verify', '--quiet', '--end-of-options', `refs/heads/${branch}^{commit}`);
+  if (!commit) throw refuse(`There is no branch ${branch}.`);
+
+  const remotes = (await ask('remote')).split('\n').filter(Boolean);
+  const remote =
+    request.remote ??
+    ((await ask('config', '--get', `branch.${branch}.pushRemote`)) ||
+      (await ask('config', '--get', 'remote.pushDefault')) ||
+      (await ask('config', '--get', `branch.${branch}.remote`)) ||
+      (remotes.length === 1 ? remotes[0]! : 'origin'));
+  if (!remotes.includes(remote)) throw refuse(`There is no remote ${remote}.`);
+  const urls = (await git(repository, ['remote', 'get-url', '--push', '--all', remote])).split('\n').filter(Boolean);
+  if (urls.length !== 1) throw refuse(`The remote ${remote} has several addresses to push to. Puffin pushes to one.`);
+  const url = await finalUrl(repository, urls[0]!);
+
+  const base = (await ask('rev-parse', '--verify', '--quiet', '--end-of-options', `refs/remotes/${remote}/${branch}^{commit}`)) || null;
+  if (base === commit) return null;
+  const removes = base ? await commits(repository, base, `^${commit}`) : NONE;
+  if (removes.count && !request.force) {
+    throw refuse('The branch on the remote has commits that yours does not have.', 'Bring them in first, or ask for a push with force.');
+  }
+  const adds = await commits(repository, commit, ...(base ? [`^${base}`] : ['--not', `--remotes=${remote}`]));
+  return { repository, remote, url, address: withoutPassword(url), branch, commit, base, adds, removes };
+}
+
+export function describePush({ address, branch, commit, base, adds, removes }: PushPlan) {
+  const list = (title: string, { count, titles }: Commits) =>
+    count ? ['', `${title} (${count}):`, ...titles.map((one) => `  ${one}`), ...(count > titles.length ? [`  … and ${count - titles.length} older ones`] : [])] : [];
+  const detail = [
+    `To: ${address}`,
+    `Branch: ${branch}${base ? '' : ' (new on the remote, as far as this computer knows)'}`,
+    `Commit: ${commit}`,
+    ...list('Commits that are added', adds),
+    ...list('Commits that the remote LOSES', removes),
+    '',
+    'Only this branch is sent: no tags and no other branches.',
+  ].join('\n');
+  return removes.count
+    ? { title: 'Overwrite a branch on the remote', detail, reason: `This is a push with force. ${removes.count} commits disappear from the branch on the remote, also for others.` }
+    : { title: 'Push to a remote', detail, reason: 'It sends your commits to another place.' };
+}
+
+/** Does exactly what was shown, or nothing. */
+export async function push(plan: PushPlan, request: PushRequest, signal: AbortSignal) {
+  if (!isDeepStrictEqual(await planPush(plan.repository, request), plan)) {
+    throw refuse('The branch or the remote changed while the question was open. Nothing was pushed.', 'Ask again.');
+  }
+  await inCleanRepository(plan.repository, plan.url, async (folder, remote) => {
+    // The user's own settings may replace a part of the address. That was done before it was shown.
+    if ((await git(folder, ['remote', 'get-url', '--push', remote])) !== plan.url) throw refuse('Your git settings replace this address twice. Puffin cannot show where it would go.');
+    const branch = `refs/heads/${plan.branch}`;
+    const { SSH_AUTH_SOCK, HTTPS_PROXY, https_proxy, NO_PROXY, no_proxy } = await shellEnv();
+    const env = Object.fromEntries(Object.entries({ SSH_AUTH_SOCK, HTTPS_PROXY, https_proxy, NO_PROXY, no_proxy }).filter(([, value]) => value)) as Record<string, string>;
+    const options = [
+      '--porcelain', '--no-verify', '--no-follow-tags', '--no-signed', '--no-mirror', '--no-prune', '--recurse-submodules=no',
+      // Refused when the remote is not where we said it was, so nothing else can be added or lost.
+      `--force-with-lease=${branch}:${plan.base ?? ''}`,
+    ];
+    await git(folder, ['push', ...options, remote, `${plan.commit}:${branch}`], {
+      env: { ...env, GIT_ALLOW_PROTOCOL: 'file:https:ssh' },
+      settings: [['push.pushOption', '']],
+      timeout: 120_000,
+      signal,
+    }).catch((error: unknown) => {
+      throw new ProblemError('invalid', `The push did not work. ${error instanceof GitError ? error.reason : ''}`.trim());
+    });
+  });
+  // As git itself does after a push. When it cannot, only the next question shows too many commits.
+  await git(plan.repository, ['update-ref', '--no-deref', `refs/remotes/${plan.remote}/${plan.branch}`, plan.commit, plan.base ?? '']).catch(() => {});
+}
+
+async function commits(repository: string, ...range: string[]): Promise<Commits> {
+  const count = Number(await git(repository, ['rev-list', '--count', ...range]));
+  const lines = await git(repository, ['rev-list', '--max-count=30', '--no-commit-header', '--format=%h %s', ...range]);
+  return { count, titles: lines.split('\n').filter(Boolean) };
+}
+
+/**
+ * A new, empty repository that only borrows the commits. The project's own git settings and hooks
+ * could send a push elsewhere or start a program; here they do not count. The user's own do.
+ */
+async function inCleanRepository<T>(repository: string, url: string, work: (folder: string, remote: string) => Promise<T>): Promise<T> {
+  const folder = await mkdtemp(join(tmpdir(), 'puffin-push-'));
+  try {
+    const format = await git(repository, ['rev-parse', '--show-object-format']);
+    await git(folder, ['init', '--quiet', '--bare', '--template=', `--object-format=${format}`, folder]);
+    const path = async (name: string) => resolve(repository, await git(repository, ['rev-parse', '--git-path', name]));
+    await writeFile(join(folder, 'objects/info/alternates'), `${JSON.stringify(await path('objects'))}\n`);
+    const shallow = await path('shallow');
+    if (existsSync(shallow)) cpSync(shallow, join(folder, 'shallow'));
+    const remote = `puffin-${randomUUID()}`;
+    await git(folder, ['config', `remote.${remote}.url`, url]);
+    return await work(folder, remote);
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+}
+
+/** The address git would really use, after the user's own `insteadOf` settings. */
+async function finalUrl(repository: string, given: string): Promise<string> {
+  const isPlainPath = !/^[\w+.-]+:/.test(given) && !/^[^/]+:/.test(given);
+  const url = await inCleanRepository(repository, isPlainPath ? resolve(repository, given) : given, (folder, remote) =>
+    git(folder, ['remote', 'get-url', '--push', remote]),
+  );
+  if (/^(https|ssh):\/\//i.test(url) || (/^[^/:]+:/.test(url) && !/^[\w+.-]+::?\/\//.test(url) && !/^[\w+.-]+::/.test(url))) return url;
+  const path = /^file:\/\//i.test(url) ? fileURLToPath(url) : url;
+  if (!isAbsolute(path)) throw refuse('Puffin pushes to https and ssh addresses, and to folders on this computer.');
+  // The agent can write in the project and in temporary folders. A repository it made there could run its hooks outside the sandbox.
+  if (!existsSync(path)) throw refuse(`There is nothing at ${path}.`);
+  const real = realpathSync.native(path);
+  for (const place of [repository, realpathSync.native(tmpdir()), '/private/tmp', '/tmp']) {
+    const inside = relative(place, real);
+    if (!inside.startsWith(`..${sep}`) && inside !== '..' && !isAbsolute(inside)) {
+      throw refuse('Puffin does not push to a folder that the agent can write in.');
+    }
+  }
+  return url;
+}
+
+function withoutPassword(url: string): string {
+  return url.replace(/^(https?:\/\/)[^/@]*@/i, '$1•••@').replace(/^(ssh:\/\/[^/:@]*):[^/@]*@/i, '$1:•••@');
+}

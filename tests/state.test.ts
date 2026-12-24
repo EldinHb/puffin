@@ -88,7 +88,7 @@ test('a lost connection keeps what is on screen, and reconnecting goes on from t
 
 test('lines are put together from any pieces', () => {
   const lines: string[] = [];
-  const read = readLines((line) => lines.push(line));
+  const read = readLines((line) => lines.push(line), 1000, () => {});
   for (const piece of ['{"a"', ':1}\n{"b":2}\n', '\n{"c"', ':3}', '\n{"d"']) read(piece);
   expect(lines).toEqual(['{"a":1}', '{"b":2}', '{"c":3}']);
 });

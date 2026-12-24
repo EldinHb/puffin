@@ -1,5 +1,6 @@
 import { app, BrowserWindow, dialog, ipcMain, session, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { PRODUCT, type ClientMessage } from '../protocol/index.ts';
 import { EngineLink } from './engine-link.ts';
 import { findHome } from './home.ts';
@@ -11,6 +12,11 @@ app.setName(PRODUCT);
 // Test runs set this, so that they do not take the screen or the keyboard.
 const isHidden = process.env.PUFFIN_HIDDEN === '1';
 if (isHidden) app.dock?.hide();
+
+const devServer = app.isPackaged ? undefined : process.env.ELECTRON_RENDERER_URL;
+const isDevelopment = devServer !== undefined;
+/** The address of our page, exactly. */
+const page = devServer ? new URL(devServer).href : pathToFileURL(join(import.meta.dirname, '../renderer/index.html')).href;
 
 let window: BrowserWindow | null = null;
 let link: EngineLink | null = null;
@@ -31,10 +37,15 @@ function openWindow() {
       backgroundThrottling: !isHidden,
     },
   });
-  // The page never leaves itself and opens nothing. It may reload, as the development server does.
+  // The page never leaves itself and opens nothing. Only the development server may load it again.
   window.webContents.on('will-navigate', (event) => {
-    if (event.url !== event.initiator?.url) event.preventDefault();
+    if (!isDevelopment || event.url !== page || !event.isMainFrame) event.preventDefault();
   });
+  window.webContents.on('will-frame-navigate', (event) => {
+    if (!event.isMainFrame) event.preventDefault();
+  });
+  window.webContents.on('will-redirect', (event) => event.preventDefault());
+  window.webContents.on('will-attach-webview', (event) => event.preventDefault());
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.on('closed', () => {
     link?.close();
@@ -42,14 +53,12 @@ function openWindow() {
     window = null;
   });
 
-  const devServer = process.env.ELECTRON_RENDERER_URL;
-  if (devServer && !app.isPackaged) void window.loadURL(devServer);
-  else void window.loadFile(join(import.meta.dirname, '../renderer/index.html'));
+  void window.loadURL(page);
 }
 
-/** Only our own page may talk to us, not a frame inside it. */
+/** Only our own page may talk to us: not a frame inside it, and nothing else that got into the window. */
 function isOurPage(event: IpcMainEvent | IpcMainInvokeEvent) {
-  return window !== null && event.senderFrame === window.webContents.mainFrame;
+  return window !== null && event.senderFrame === window.webContents.mainFrame && event.senderFrame.url === page;
 }
 
 ipcMain.on('engine:connect', (event, connection: number) => {

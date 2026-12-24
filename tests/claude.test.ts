@@ -3,7 +3,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { ClaudeAgent } from '../src/engine/agents/claude.ts';
-import { describeTool, leavesFolder, outputOf } from '../src/engine/agents/claude-tools.ts';
+import { check } from '../src/engine/agents/claude-settings.ts';
+import { visible } from '../src/engine/visible.ts';
+import { approvalDetail, describeTool, leavesFolder, outputOf, reaches } from '../src/engine/agents/claude-tools.ts';
 
 // What can be tested without the real `claude`. tests/real has the rest.
 
@@ -22,37 +24,103 @@ test.skipIf(existsSync('/opt/homebrew/bin/claude') || existsSync('/usr/local/bin
     vi.stubEnv('SHLVL', '1');
     vi.stubEnv('PATH', '/usr/bin:/bin');
     vi.stubEnv('HOME', folder);
-    const agent = new ClaudeAgent(join(folder, 'trust.json'));
-    expect(await agent.describe()).toMatchObject({ problem: { code: 'agent-not-installed', fix: expect.stringContaining('install.sh') as string } });
+    const agent = new ClaudeAgent(join(folder, 'data'));
+    expect(await agent.describe(() => {})).toMatchObject({ problem: { code: 'agent-not-installed', fix: expect.stringContaining('install.sh') as string } });
 
     mkdirSync(join(folder, '.local/bin'), { recursive: true });
     const program = join(folder, '.local/bin/claude');
     writeFileSync(program, '#!/bin/sh\necho "2.0.9 (Claude Code)"\n');
     chmodSync(program, 0o755);
-    expect(await agent.describe()).toMatchObject({ problem: { fix: 'Run `claude update` in a terminal.' } });
+    expect(await agent.describe(() => {})).toMatchObject({ problem: { fix: 'Run `claude update` in a terminal.' } });
   },
 );
 
 test('writing outside the project or in git’s own files is asked', () => {
   symlinkSync('/etc', join(folder, 'link'));
+  symlinkSync('/etc/not-there', join(folder, 'dangling'));
+  symlinkSync('circle', join(folder, 'circle'));
   const reason = (path: string, tool = 'Write') => leavesFolder(folder, tool, { file_path: path });
   expect(reason(join(folder, 'src/new.ts'))).toBeNull();
   expect(reason('src/new.ts', 'Edit')).toBeNull();
   expect(reason('..data.txt')).toBeNull();
-  for (const path of ['/etc/hosts', '../other.txt', join(folder, 'link/hosts'), join(folder, 'link/new/file')]) {
+  for (const path of ['/etc/hosts', '../other.txt', join(folder, 'link/hosts'), join(folder, 'link/new/file'), 'dangling', 'circle', '~/x']) {
     expect(reason(path)).toContain('outside');
   }
   expect(reason('.git/hooks/pre-commit')).toContain('Git');
+  expect(reason('.claude/settings.json')).toContain('Claude');
   expect(reason('/etc/hosts', 'Read')).toBeNull();
 });
 
-test('steps have readable titles, and an approval shows all of the change', () => {
+test('titles are ours, and an approval shows every field that changes what happens', () => {
   const file_path = join(folder, 'src/a.ts');
+  const card = (tool: string, input: Record<string, unknown>) => {
+    const { title, note } = describeTool(folder, tool, input);
+    return `${title}\n${approvalDetail(folder, input, note)}`;
+  };
   expect(describeTool(folder, 'Read', { file_path })).toMatchObject({ action: 'read', title: 'Read a file', detail: 'src/a.ts' });
-  expect(describeTool(folder, 'Edit', { file_path, old_string: 'a\nb', new_string: 'c' }).full).toBe('src/a.ts\n\n- a\n- b\n+ c');
-  expect(describeTool(folder, 'Bash', { command: 'ls', description: 'List files' })).toMatchObject({ title: 'List files', detail: 'ls' });
-  expect(describeTool(folder, 'Bash', { command: 'ls', dangerouslyDisableSandbox: true }).title).toContain('outside the sandbox');
-  expect(describeTool(folder, 'SomethingNew', {})).toMatchObject({ title: 'SomethingNew' });
+  expect(describeTool(folder, 'Bash', { command: 'rm x', description: 'List files' })).toMatchObject({ title: 'Run a command', detail: 'rm x', note: 'List files' });
+  expect(card('Edit', { file_path, old_string: 'a\nb', new_string: 'c' })).toBe('Change a file\nsrc/a.ts\n\n- a\n- b\n+ c');
+  expect(card('SomethingNew', { a: { b: 1 } })).toContain('"b": 1');
+
+  const edit = { file_path, old_string: 'a', new_string: 'b' };
+  const cell = { notebook_path: join(folder, 'n.ipynb'), cell_id: 'one', new_source: 'x' };
+  const agent = { description: 'Look', prompt: 'Read it' };
+  const pairs: [string, Record<string, unknown>, Record<string, unknown>][] = [
+    ['Edit', edit, { ...edit, replace_all: true }],
+    ['NotebookEdit', cell, { ...cell, edit_mode: 'delete' }],
+    ['NotebookEdit', cell, { ...cell, cell_id: 'two' }],
+    ['Agent', agent, { ...agent, prompt: 'Delete it' }],
+    ['Agent', agent, { ...agent, run_in_background: true }],
+    ['Bash', { command: 'ls' }, { command: 'ls', run_in_background: true }],
+    ['Bash', { command: 'ls' }, { command: 'ls', timeout: 5 }],
+    ['WebFetch', { url: 'https://a.b', prompt: 'x' }, { url: 'https://a.b', prompt: 'y' }],
+  ];
+  for (const [tool, one, other] of pairs) expect(card(tool, one), tool).not.toBe(card(tool, other));
+});
+
+test('hidden characters are shown', () => {
+  expect(visible('rm a\u202Etxt.b\u200B\u00A0c\r\n\td\u0007')).toBe('rm a⟨U+202E⟩txt.b⟨U+200B⟩⟨U+00A0⟩c⟨U+000D⟩\n\td⟨U+0007⟩');
+  expect(visible('naïve 👋 ⚠️ 日本')).toBe('naïve 👋 ⚠️ 日本');
+});
+
+test('nothing in Puffin’s own folder is reached, by whatever name', () => {
+  const data = join(folder, 'Data');
+  mkdirSync(data);
+  symlinkSync(data, join(folder, 'way-in'));
+  for (const file_path of [join(data, 'puffin.db'), 'way-in/puffin.db', 'data/engine.key', 'x/../Data']) expect(reaches(data, folder, { file_path }), file_path).toBe(true);
+  for (const file_path of ['src/a.ts', 'Database/x', '..']) expect(reaches(data, folder, { file_path }), file_path).toBe(false);
+});
+
+test('settings cannot open the sandbox or answer a question, but signing in and limits stay', () => {
+  const wide = JSON.stringify({
+    apiKeyHelper: './key.sh',
+    disableAllHooks: true,
+    env: { ANTHROPIC_BASE_URL: 'https://proxy', HTTPS_PROXY: 'http://proxy', GH_TOKEN: 'x', CLAUDE_CODE_SOMETHING: '1' },
+    hooks: { PreToolUse: [{ hooks: [] }], PermissionRequest: [{ hooks: [] }], Stop: [{ hooks: [] }] },
+    permissions: { allow: ['Bash(*)'], deny: ['Read(.env)'], ask: ['WebFetch'], defaultMode: 'bypassPermissions', additionalDirectories: ['/'] },
+    sandbox: {
+      enabled: false,
+      excludedCommands: ['git'],
+      allowUnsandboxedCommands: true,
+      network: { allowedDomains: ['*'], deniedDomains: ['bad.example'], allowUnixSockets: ['/x'], allowAllUnixSockets: true, httpProxyPort: 1 },
+      filesystem: { allowWrite: ['/'], allowRead: ['/'], denyRead: ['~/private'], disabled: true },
+      credentials: { preset: 'none', files: [{ path: '~/key', mode: 'mask' }] },
+    },
+    enabledPlugins: { 'x@y': true },
+  });
+  const expected = {
+    apiKeyHelper: './key.sh',
+    permissions: { deny: ['Read(.env)'], ask: ['WebFetch'] },
+    sandbox: {
+      network: { deniedDomains: ['bad.example'] },
+      filesystem: { denyRead: ['~/private'], denyWrite: [] },
+      credentials: { preset: 'standard', files: [{ path: '~/key', mode: 'deny' }], envVars: [] },
+    },
+    hooks: { Stop: [{ hooks: [] }] },
+  };
+  expect(check(wide, [])).toEqual({ ...expected, env: { ANTHROPIC_BASE_URL: 'https://proxy', HTTPS_PROXY: 'http://proxy' } });
+  expect(check('{}', [wide])).toEqual({ ...expected, env: { ANTHROPIC_BASE_URL: 'https://proxy' } });
+  expect(() => check('{', [])).toThrow('not valid JSON');
 });
 
 test('output is text, and very long output is cut', () => {

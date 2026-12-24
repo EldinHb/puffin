@@ -2,6 +2,7 @@ import { _electron, expect, test, type ElectronApplication, type Page } from '@p
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createRequire } from 'node:module';
+import { createServer } from 'node:net';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -105,12 +106,31 @@ test('the window is sandboxed and never shown', async () => {
   expect(window).toEqual({ visible: [false], data: home });
 
   const address = page.url();
-  await page.evaluate(`location.href = 'https://example.com/'`);
-  await page.evaluate(`window.open('https://example.com/') === null`);
-  await page.evaluate('location.reload()');
-  await expect(page.getByTestId('connection')).toHaveText('online');
+  await page.evaluate('globalThis.stays = true');
+  for (const attempt of [
+    `location.href = 'https://example.com/'`,
+    `location.href = location.href.replace('index.html', 'other.html')`,
+    `location.reload()`,
+    `window.open('https://example.com/') === null`,
+    `document.body.append(Object.assign(document.createElement('iframe'), { src: 'https://example.com/' }))`,
+  ]) {
+    await page.evaluate(attempt);
+  }
+  await page.waitForTimeout(300);
   expect(page.url()).toBe(address);
+  expect(await page.evaluate('globalThis.stays')).toBe(true);
   expect(app.windows()).toHaveLength(1);
+  expect(page.frames().map((frame) => frame.url())).not.toContain('https://example.com/');
+
+  // Another address in the same window, even one that did not load anything, gets no answers.
+  await page.evaluate(`location.hash = 'elsewhere'`);
+  expect(await page.evaluate('puffin.chooseFolder()')).toBeNull();
+  await page.evaluate(`history.back()`);
+  await expect.poll(() => page.url()).toBe(address);
+  expect(await page.evaluate('puffin.chooseFolder()')).toBe(join(home, 'garden-planner'));
+
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.reload());
+  await expect(page.getByTestId('connection')).toHaveText('online');
   await page.screenshot({ path: test.info().outputPath('page.png') });
 });
 
@@ -143,4 +163,37 @@ test('a second engine cannot take over the data of the first', async () => {
   expect(first.exitCode).toBeNull();
   expect(readFileSync(join(folder, 'engine.pid'), 'utf8')).toBe(String(first.pid));
   first.kill();
+});
+
+test('messages that make no sense do not crash the app or the engine', async () => {
+  const engine = enginePid();
+  await page.evaluate(`puffin.request('stopTurn', { chatId: 10n }).catch(() => {})`);
+  await expect(page.getByTestId('connection')).toHaveText('online');
+  await page.evaluate(`puffin.request('stopTurn', 'x'.repeat(17 * 1024 * 1024)).then(() => {})`);
+  await expect(page.getByTestId('connection')).toHaveText('online');
+  await app.evaluate(({ BrowserWindow, ipcMain }) => {
+    const { webContents } = BrowserWindow.getAllWindows()[0]!;
+    ipcMain.emit('engine:send', { senderFrame: webContents.mainFrame, sender: webContents }, 'no connection', null);
+  });
+  expect(enginePid()).toBe(engine);
+  await send('Hello');
+  await expect(status()).toHaveText('Done');
+});
+
+test('something that is not an engine cannot take its place unnoticed or crash the app', async () => {
+  // An old socket that talks nonsense: the app goes on trying, and works when it is gone.
+  await app.close();
+  process.kill(enginePid(), 'SIGTERM');
+  await expect.poll(() => existsSync(join(home, 'engine.sock'))).toBe(false);
+  const fake = createServer((socket) => {
+    socket.on('error', () => {}).resume();
+    socket.write('nonsense\n{"type":"welcome"}\n');
+  });
+  await new Promise<void>((resolve) => fake.listen(join(home, 'engine.sock'), resolve));
+  app = await _electron.launch({ args: ['.'], env: { ...process.env, PUFFIN_HOME: home, PUFFIN_HIDDEN: '1' } });
+  page = await app.firstWindow();
+  await page.waitForTimeout(800);
+  await expect(page.getByTestId('connection')).not.toHaveText('online');
+  await new Promise((resolve) => fake.close(resolve));
+  await expect(page.getByTestId('connection')).toHaveText('online', { timeout: 15_000 });
 });

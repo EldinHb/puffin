@@ -6,11 +6,15 @@ import { Store } from './store.ts';
 
 /** How often it looks again for an agent that has a problem, in milliseconds. */
 const AGENT_CHECK = 5000;
+/** How often removed chats are looked through, in milliseconds. */
+const PURGE_CHECK = 60 * 60 * 1000;
 
 export interface EngineOptions {
   /** Holds the database. */
   folder: string;
   socketPath: string;
+  /** What a window has to say first. */
+  key: string;
   /** Tells engines of different versions apart. */
   build: string;
   agents: AgentAdapter[];
@@ -20,7 +24,7 @@ export interface EngineOptions {
   onDone: () => void;
 }
 
-export async function startEngine({ folder, socketPath, build, agents, idleTime = 10_000, onDone }: EngineOptions) {
+export async function startEngine({ folder, socketPath, key, build, agents, idleTime = 10_000, onDone }: EngineOptions) {
   const store = new Store(folder);
   const chats = new Chats(store);
   await chats.start(agents);
@@ -28,8 +32,10 @@ export async function startEngine({ folder, socketPath, build, agents, idleTime 
   let isReplaced = false;
   let idleSince = Date.now();
   let agentsCheckedAt = Date.now();
+  let purgedAt = Date.now();
   const server = new EngineServer({
     socketPath,
+    key,
     build,
     snapshot: () => ({ ...store.snapshot(), agents: chats.agentList() }),
     lastSeq: () => store.lastSeq(),
@@ -103,6 +109,10 @@ export async function startEngine({ folder, socketPath, build, agents, idleTime 
       clearInterval(clock);
       onDone();
       return;
+    }
+    if (now - purgedAt >= PURGE_CHECK) {
+      purgedAt = now;
+      void chats.purge();
     }
     if (server.hasWindows() && now - agentsCheckedAt >= AGENT_CHECK) {
       agentsCheckedAt = now;

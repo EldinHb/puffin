@@ -1,5 +1,7 @@
+import { timingSafeEqual } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { createServer, type Server, type Socket } from 'node:net';
+import { logFault } from './log.ts';
 import {
   Hello,
   ProblemError,
@@ -16,12 +18,21 @@ import {
   type Snapshot,
 } from '../protocol/index.ts';
 
+/** More than anyone writes in one message, in characters. */
+const LONGEST_REQUEST = 16 * 1024 * 1024;
+/** A window that lets this much wait does not read any more, in bytes. It can come back and catch up. */
+const MOST_WAITING = 32 * 1024 * 1024;
+const HELLO_TIME = 5000;
+const MOST_CONNECTIONS = 20;
+
 export type Handlers = {
   [M in Method]: (params: Params<M>, send: (message: EngineMessage) => void) => Result<M> | Promise<Result<M>>;
 };
 
 export interface ServerOptions {
   socketPath: string;
+  /** The first line of every connection. Only who can read the data folder knows it. */
+  key: string;
   build: string;
   handlers: Handlers;
   snapshot: () => Snapshot;
@@ -34,15 +45,18 @@ export interface ServerOptions {
   onReplaced: () => void;
 }
 
-/** Talks to the windows over a socket: hello first, then requests one way and changes the other. */
+/** Talks to the windows over a socket: the key and hello first, then requests one way and changes the other. */
 export class EngineServer {
   private readonly server: Server;
   private readonly sockets = new Set<Socket>();
+  /** The sockets that gave the key. */
+  private readonly known = new Set<Socket>();
   /** The sockets that said hello and follow the changes. */
   private readonly followers = new Set<Socket>();
 
   constructor(private readonly options: ServerOptions) {
     this.server = createServer((socket) => this.accept(socket));
+    this.server.maxConnections = MOST_CONNECTIONS;
   }
 
   listen(): Promise<void> {
@@ -70,15 +84,26 @@ export class EngineServer {
   private accept(socket: Socket) {
     this.sockets.add(socket);
     socket.setEncoding('utf8');
-    socket.on('data', readLines((line) => this.receive(socket, line)));
+    socket.on('data', readLines((line) => this.receive(socket, line), LONGEST_REQUEST, () => socket.destroy()));
+    const timer = setTimeout(() => {
+      if (!this.followers.has(socket)) socket.destroy();
+    }, HELLO_TIME);
     socket.on('error', () => {}); // A close always follows.
     socket.on('close', () => {
+      clearTimeout(timer);
+      this.known.delete(socket);
       this.sockets.delete(socket);
       this.followers.delete(socket);
     });
   }
 
   private receive(socket: Socket, line: string) {
+    if (socket.destroyed) return;
+    if (!this.known.has(socket)) {
+      if (isSame(line, this.options.key)) this.known.add(socket);
+      else socket.destroy();
+      return;
+    }
     let message: unknown;
     try {
       message = JSON.parse(line);
@@ -125,7 +150,7 @@ export class EngineServer {
       send(socket, { type: 'reply', id, reply: { ok: true, value } });
     } catch (error) {
       const problem = toProblem(error);
-      if (problem.code === 'internal') console.error(method, error);
+      if (problem.code === 'internal') logFault(method, error);
       send(socket, { type: 'reply', id, reply: { ok: false, problem } });
     }
   }
@@ -143,6 +168,12 @@ export class EngineServer {
   }
 }
 
+function isSame(given: string, key: string) {
+  const [a, b] = [Buffer.from(given), Buffer.from(key)];
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
 function send(socket: Socket, message: EngineMessage) {
+  if (socket.writableLength > MOST_WAITING) socket.destroy();
   if (socket.writable) socket.write(`${JSON.stringify(message)}\n`);
 }

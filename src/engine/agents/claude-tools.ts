@@ -1,5 +1,6 @@
-import { existsSync, realpathSync } from 'node:fs';
-import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
+import { lstatSync, readlinkSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { StepItem } from '../../protocol/index.ts';
 
 export type ToolInput = Record<string, unknown>;
@@ -8,68 +9,109 @@ export interface ToolDescription {
   action: StepItem['action'];
   title: string;
   detail: string | null;
-  /** All of it, for an approval. Left out when the detail says everything. */
-  full?: string;
+  /** What the agent itself says about it. */
+  note: string | null;
   /** Not a step for the user, such as the agent's own notes. */
   hidden?: boolean;
 }
 
+/** The tool that `claude` gets from us. */
+export const PUSH_TOOL = 'mcp__puffin__push';
 const MAX_OUTPUT = 20_000;
 const HIDDEN = new Set(['AskUserQuestion', 'TodoWrite', 'ToolSearch', 'TaskCreate', 'TaskGet', 'TaskList', 'TaskUpdate']);
 
-/** A tool call of Claude Code in words. */
+/** A tool call of Claude Code in words. The titles are ours: the agent does not write what the user decides on. */
 export function describeTool(folder: string, tool: string, input: ToolInput): ToolDescription {
   const text = (name: string) => (typeof input[name] === 'string' ? input[name] : null);
   const path = shortPath(folder, text('file_path') ?? text('notebook_path') ?? text('path'));
-  if (HIDDEN.has(tool)) return { action: 'other', title: tool, detail: null, hidden: true };
+  const describe = (action: StepItem['action'], title: string, detail: string | null, note: string | null = null) => ({ action, title, detail, note });
+  if (HIDDEN.has(tool)) return { ...describe('other', tool, null), hidden: true };
   switch (tool) {
     case 'Bash':
-      return {
-        action: 'command',
-        title: input.dangerouslyDisableSandbox === true ? 'Run a command outside the sandbox' : (text('description') ?? 'Run a command'),
-        detail: text('command'),
-      };
+      return describe('command', 'Run a command', text('command'), text('description'));
     case 'Read':
-      return { action: 'read', title: 'Read a file', detail: path };
+      return describe('read', 'Read a file', path);
     case 'Edit':
-      return { action: 'edit', title: 'Change a file', detail: path, full: `${path}\n\n${marked('- ', text('old_string'))}\n${marked('+ ', text('new_string'))}` };
+      return describe('edit', input.replace_all === true ? 'Change every match in a file' : 'Change a file', path);
     case 'Write':
-      return { action: 'edit', title: 'Write a file', detail: path, full: `${path}\n\n${marked('+ ', text('content'))}` };
+      return describe('edit', 'Write a file', path);
     case 'NotebookEdit':
-      return { action: 'edit', title: 'Change a notebook', detail: path, full: `${path}\n\n${marked('+ ', text('new_source'))}` };
+      return describe('edit', NOTEBOOK_TITLES[text('edit_mode') ?? 'replace'] ?? 'Change a notebook', path);
     case 'Glob':
-      return { action: 'search', title: 'Find files', detail: text('pattern') };
+      return describe('search', 'Find files', text('pattern'));
     case 'Grep':
     case 'LSP':
-      return { action: 'search', title: 'Search the code', detail: text('pattern') ?? path };
+      return describe('search', 'Search the code', text('pattern') ?? path);
     case 'WebSearch':
-      return { action: 'web', title: 'Search the web', detail: text('query') };
+      return describe('web', 'Search the web', text('query'));
     case 'WebFetch':
-      return { action: 'web', title: 'Read a web page', detail: text('url') };
+      return describe('web', 'Read a web page', text('url'));
     case 'SandboxNetworkAccess':
-      return { action: 'web', title: 'Connect to a network address', detail: text('host') };
+      return describe('web', 'Connect to a network address', text('host'));
     case 'Task':
     case 'Agent':
-      return { action: 'other', title: 'Ask a helper agent', detail: text('description') };
-    case 'Skill':
-      return { action: 'other', title: 'Use a skill', detail: text('skill') };
+      return describe('other', 'Ask a helper agent', null, text('description'));
+    case PUSH_TOOL:
+      return describe('other', 'Ask to push', text('branch'));
     default:
-      return { action: 'other', title: tool, detail: null };
+      return describe('other', tool, null);
   }
 }
 
+const NOTEBOOK_TITLES: Record<string, string> = {
+  replace: 'Change a cell in a notebook',
+  insert: 'Add a cell to a notebook',
+  delete: 'Delete a cell from a notebook',
+};
+
+/** Everything that decides what a tool does, for an approval. The agent's own description is not part of that. */
+export function approvalDetail(folder: string, input: ToolInput, note: string | null): string {
+  const text = (name: string | undefined) => (name !== undefined && typeof input[name] === 'string' ? input[name] : null);
+  const first = (...names: string[]) => names.find((name) => text(name));
+  const main = first('command', 'file_path', 'notebook_path', 'host', 'url', 'query');
+  const added = first('new_string', 'content', 'new_source');
+  const change = [marked('- ', text('old_string')), marked('+ ', text(added))].filter(Boolean).join('\n');
+  const parts = [main?.endsWith('_path') ? shortPath(folder, text(main)) : text(main), change];
+  // Every other field is shown by its name.
+  const shown = new Set([main, added, text('old_string') ? 'old_string' : undefined]);
+  const others = Object.entries(input)
+    .filter(([name, value]) => !shown.has(name) && value !== undefined && !(name === 'description' && value === note))
+    .map(([name, value]) => `${name}: ${typeof value === 'string' ? value : JSON.stringify(value, null, 2)}`);
+  return [...parts, others.join('\n')].filter(Boolean).join('\n\n') || 'It has no options.';
+}
+
 /**
- * Asks before a file outside the project is written, and before git's own files are, because hooks
- * and settings in there can run commands. A link inside the project may lead out of it.
+ * Asks before a file outside the project is written, and before files that can run commands are:
+ * git's own and Claude's settings. A link inside the project may lead out of it.
  */
 export function leavesFolder(folder: string, tool: string, input: ToolInput): string | null {
   if (!['Edit', 'Write', 'NotebookEdit'].includes(tool)) return null;
-  const named = input.file_path ?? input.notebook_path;
-  if (typeof named !== 'string') return null;
-  const inside = relative(folder, realPath(resolve(folder, named)));
-  if (inside === '..' || inside.startsWith(`..${sep}`) || isAbsolute(inside)) return 'The file is outside the project.';
-  if (inside.toLowerCase().split(sep).includes('.git')) return 'Git’s own files can run commands.';
+  const path = pathOf(folder, input);
+  if (path === null) return null;
+  if (!isInside(folder, path)) return 'The file is outside the project.';
+  const parts = relative(folder, path).toLowerCase().split(sep);
+  if (parts.includes('.git')) return 'Git’s own files can run commands.';
+  if (parts.includes('.claude')) return 'Claude’s own files can run commands.';
   return null;
+}
+
+/** True when a tool names something in this folder, or the folder itself. */
+export function reaches(target: string, folder: string, input: ToolInput): boolean {
+  const path = pathOf(folder, input);
+  return path !== null && isInside(target, path);
+}
+
+function pathOf(folder: string, input: ToolInput): string | null {
+  const named = input.file_path ?? input.notebook_path ?? input.path;
+  if (typeof named !== 'string') return null;
+  const home = /^~(?=\/|$)/.test(named) ? homedir() + named.slice(1) : named;
+  return realPath(resolve(folder, home));
+}
+
+function isInside(folder: string, path: string): boolean {
+  // The disk does not tell capitals apart.
+  const inside = relative(folder.toLowerCase(), path.toLowerCase());
+  return inside !== '..' && !inside.startsWith(`..${sep}`) && !isAbsolute(inside);
 }
 
 /** Tool output is text, or a list of parts of which only the text is shown. */
@@ -86,11 +128,14 @@ function shortPath(folder: string, path: string | null): string | null {
   return inside.startsWith('..') || isAbsolute(inside) ? path : inside || '.';
 }
 
-/** The real place of a file that may not exist yet. */
-function realPath(path: string): string {
-  if (existsSync(path)) return realpathSync.native(path);
+/** The real place of a file that may not exist yet. Also follows a link to something that is not there. */
+function realPath(path: string, links = 0): string {
   const parent = dirname(path);
-  return parent === path ? path : resolve(realPath(parent), relative(parent, path));
+  if (parent === path) return path;
+  const here = join(realPath(parent, links), basename(path));
+  if (!lstatSync(here, { throwIfNoEntry: false })?.isSymbolicLink()) return here;
+  if (links > 40) return sep; // A circle leads nowhere, so not into the project either.
+  return realPath(resolve(dirname(here), readlinkSync(here)), links + 1);
 }
 
-const marked = (mark: string, text: string | null) => (text ?? '').split('\n').map((line) => mark + line).join('\n');
+const marked = (mark: string, text: string | null) => text && text.split('\n').map((line) => mark + line).join('\n');

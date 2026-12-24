@@ -1,40 +1,158 @@
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
+import type { Readable, Writable } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { promisify } from 'node:util';
+import type { Store } from './store.ts';
+import { logFault } from './log.ts';
 
-// An agent's process goes on when the engine is killed, and finishes the command it was running.
-// The next engine ends it first, so that nothing runs twice when the user chooses Continue.
+// An agent starts programs, and those can outlive it, for example when the engine is killed. So the
+// engine writes down which processes belong to a turn while it runs. They are ended when the turn
+// ends, or else by the next engine, so that nothing runs twice when the user chooses Continue.
 
+/** What has to be the same before a process is ended: its number can belong to another one by now. */
 export interface AgentProcess {
   pid: number;
-  /** When it started, as the system tells it. A number can be used again by another process. */
+  /** Its process group. An agent and what it starts have groups of their own. */
+  group: number;
+  /** When it started, as the system tells it. */
   started: string;
+  /** Only the program: its arguments may hold a password. */
+  program: string;
 }
+
+const LOOK_EVERY = 500;
+const COLUMNS = ['-o', 'pid=,ppid=,pgid=,lstart=,comm='];
+const PS = { encoding: 'utf8', env: { LC_ALL: 'C', PATH: '/usr/bin:/bin' }, maxBuffer: 16 * 1024 * 1024 } as const;
+
+type Listed = AgentProcess & { parent: number };
+
+function readList(output: string): Listed[] {
+  return output.split('\n').flatMap((line) => {
+    const [, pid, parent, group, started, program] = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+\s+\S+\s+\S+\s+\S+\s+\S+)\s+(.*)$/.exec(line) ?? [];
+    return pid ? [{ pid: Number(pid), parent: Number(parent), group: Number(group), started: started!, program: program!.trim() }] : [];
+  });
+}
+
+const listAll = async () => readList((await promisify(execFile)('ps', ['-ax', ...COLUMNS], PS)).stdout);
 
 export function identify(pid: number): AgentProcess | null {
-  const started = startOf(pid);
-  return started ? { pid, started } : null;
-}
-
-export async function endLeftover({ pid, started }: AgentProcess) {
-  const isAlive = () => startOf(pid) === started;
-  if (!isAlive()) return;
-  signal(pid, 'SIGTERM');
-  for (let waited = 0; waited < 2000 && isAlive(); waited += 100) await sleep(100);
-  if (isAlive()) signal(-pid, 'SIGKILL'); // With everything in its process group.
-}
-
-function startOf(pid: number): string {
   try {
-    return execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8' }).trim();
+    const [found] = readList(execFileSync('ps', ['-p', String(pid), ...COLUMNS], PS));
+    return found ? withoutParent(found) : null;
   } catch {
-    return ''; // There is no such process.
+    return null; // There is no such process.
   }
 }
 
-function signal(pid: number, name: NodeJS.Signals) {
-  try {
-    process.kill(pid, name);
-  } catch {
-    // It ended just now.
+/**
+ * Starts a program in a process group of its own. It does nothing until `record` has written it
+ * down: it first waits for a line on an extra pipe, and leaves when the engine dies before that.
+ */
+export function spawnRecorded(command: string, args: string[], options: { cwd?: string; env?: NodeJS.ProcessEnv; signal?: AbortSignal }, record: (pid: number) => void) {
+  const child = spawn('/bin/sh', ['-c', 'read -r go <&3 && exec "$0" "$@" 3<&-', command, ...args], {
+    ...options,
+    detached: true,
+    // Nothing is kept of what it says on stderr: that can hold anything.
+    stdio: ['pipe', 'pipe', 'ignore', 'pipe'],
+  });
+  const gate = child.stdio[3] as Writable;
+  gate.on('error', () => {}); // It was stopped before it began.
+  if (child.pid) record(child.pid);
+  gate.end('go\n');
+  return child as typeof child & { stdin: Writable; stdout: Readable };
+}
+
+/** The processes of one turn, or of one question to an agent. */
+export class ProcessTree {
+  private readonly known = new Map<number, AgentProcess>();
+  private readonly timer: NodeJS.Timeout;
+  private looking: Promise<void> | null = null;
+
+  constructor(private readonly store: Store, pid: number) {
+    const leader = identify(pid);
+    if (leader) this.keep(leader);
+    this.timer = setInterval(() => void this.look(), LOOK_EVERY);
+  }
+
+  /** Ends all of them. What was started just now is looked up first. */
+  async end() {
+    clearInterval(this.timer);
+    await this.looking;
+    await this.look();
+    if (this.store.isOpen) await endProcesses(this.store, [...this.known.values()]);
+  }
+
+  private look(): Promise<void> {
+    return (this.looking ??= this.find()
+      .catch((error: unknown) => logFault('looking for processes', error))
+      .finally(() => (this.looking = null)));
+  }
+
+  /** Children of known ones, and everything in a group that a known one started. */
+  private async find() {
+    const all = await listAll();
+    if (!this.store.isOpen) return clearInterval(this.timer);
+    const isSame = (one: Listed) => this.known.get(one.pid)?.started === one.started;
+    const ours = new Set(all.filter(isSame).map(({ pid }) => pid));
+    const groups = new Set([...ours].filter((pid) => all.some((one) => one.pid === pid && one.group === pid)));
+    for (const one of all) if (ours.has(one.pid) && this.known.has(one.group)) groups.add(one.group);
+    for (let before = -1; before !== ours.size; ) {
+      before = ours.size;
+      for (const { pid, parent, group } of all) {
+        if (ours.has(parent) || groups.has(group)) ours.add(pid);
+        if (ours.has(pid) && pid === group) groups.add(group);
+      }
+    }
+    for (const one of all) if (ours.has(one.pid)) this.keep(withoutParent(one));
+  }
+
+  /** Again when it became another program. */
+  private keep(one: AgentProcess) {
+    const before = this.known.get(one.pid);
+    if (before?.started === one.started && before.program === one.program && before.group === one.group) return;
+    this.known.set(one.pid, one);
+    this.store.addProcess(one);
   }
 }
+
+/** Ends these processes with everything in their groups, and forgets each one only when it is gone. */
+export async function endProcesses(store: Store, records: AgentProcess[]) {
+  for (const { name, wait } of [{ name: 'SIGTERM', wait: 2000 }, { name: 'SIGKILL', wait: 2000 }] as const) {
+    let left = await stillThere(records);
+    if (left.length) {
+      signal(left, records, name);
+      for (let waited = 0; waited < wait && left.length; waited += 100) {
+        await sleep(100);
+        left = await stillThere(records);
+      }
+    }
+    if (!store.isOpen) return;
+    for (const one of records) if (!left.includes(one)) store.removeProcess(one);
+    if (!left.length) return;
+  }
+}
+
+async function stillThere(records: AgentProcess[]): Promise<AgentProcess[]> {
+  const all = await listAll();
+  return records.filter((record) =>
+    all.some(({ pid, group, started, program }) => pid === record.pid && group === record.group && started === record.started && program === record.program),
+  );
+}
+
+/**
+ * A group number is not used again while a process is in it. So when one of ours is still there, the
+ * whole group is ours, also when the one that started it is gone.
+ */
+function signal(left: AgentProcess[], records: AgentProcess[], name: NodeJS.Signals) {
+  const groups = new Set(left.map(({ group }) => group).filter((group) => records.some(({ pid }) => pid === group)));
+  const targets = [...[...groups].map((group) => -group), ...left.filter(({ group }) => !groups.has(group)).map(({ pid }) => pid)];
+  for (const target of targets) {
+    try {
+      process.kill(target, name);
+    } catch {
+      // It ended just now.
+    }
+  }
+}
+
+const withoutParent = ({ pid, group, started, program }: Listed): AgentProcess => ({ pid, group, started, program });

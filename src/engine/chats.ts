@@ -13,10 +13,14 @@ import {
   type WaitingMessage,
 } from '../protocol/index.ts';
 import type { AgentAdapter, Answer, TurnEvents } from './agents/agent.ts';
-import { changedFiles, deleteCheckpoint, saveCheckpoint, treeOf } from './git.ts';
-import { endLeftover, identify } from './leftovers.ts';
-import { findRepository, noteCheckpoints } from './projects.ts';
+import type { ProjectSettings } from './folder.ts';
+import { capture, changedFiles, deleteCheckpoint, GitError, saveCheckpoint } from './git.ts';
+import { endProcesses, ProcessTree } from './leftovers.ts';
+import { logFault } from './log.ts';
+import { findRepository, trustedSettings } from './projects.ts';
+import { describePush, planPush, push, type PushRequest } from './push.ts';
 import { newId, type Store } from './store.ts';
+import { visible } from './visible.ts';
 
 /** Streamed text is stored and sent this often, not for every word. */
 const TEXT_INTERVAL = 40;
@@ -32,8 +36,8 @@ interface RunningTurn {
   stop: AbortController;
   /** Hands the user's answer to the agent, per open item. */
   waiting: Map<string, (answer: boolean | Answer) => void>;
-  /** The agent's process, when it told. */
-  pid: number | null;
+  /** The agent's process and what it started, when it told. */
+  processes: ProcessTree | null;
 }
 
 /** Chats and their turns: starting, stopping, answering, and storing what agents do. */
@@ -48,17 +52,26 @@ export class Chats {
 
   /** Brings the records in order after a crash, and looks up the agents. */
   async start(adapters: AgentAdapter[]) {
-    for (const leftover of this.store.processes()) {
-      await endLeftover(leftover);
-      this.store.removeProcess(leftover.pid);
-    }
-    for (const { id, repository } of this.store.purgeRemoved(Date.now() - KEEP_REMOVED)) {
-      await deleteCheckpoint(repository, id).catch(() => {}); // The repository may be gone.
-    }
+    await endProcesses(this.store, this.store.processes());
+    await this.purge();
     for (const turn of this.store.workingTurns()) this.endTurn(turn, { state: 'stopped', stoppedBy: 'engine' });
     this.adapters = adapters;
     // Looking a real agent up takes a second or two, and the window need not wait for it.
     void this.findAgents();
+  }
+
+  /** Deletes chats that were removed long ago. A checkpoint that cannot be deleted now is tried again later. */
+  async purge() {
+    this.store.purgeRemoved(Date.now() - KEEP_REMOVED);
+    for (const { id, repository, commit } of this.store.oldCheckpoints()) {
+      try {
+        await deleteCheckpoint(repository, id, commit);
+        if (this.store.isOpen) this.store.removeCheckpoint(id);
+      } catch {
+        // The repository may be away, or busy.
+      }
+      if (!this.store.isOpen) return;
+    }
   }
 
   /** Looks the agents up again. The user may have installed one, signed in, or updated it. */
@@ -69,7 +82,10 @@ export class Chats {
       await Promise.all(this.adapters.map(async (adapter) => {
         const before = [...this.agents.values()].find((one) => one.adapter === adapter);
         if (before && !only(before.agent)) return;
-        const agent = await adapter.describe();
+        const processes: ProcessTree[] = [];
+        const agent = await adapter.describe((pid) => processes.push(new ProcessTree(this.store, pid)));
+        await Promise.all(processes.map((one) => one.end()));
+        if (!this.store.isOpen) return;
         if (isDeepStrictEqual(before?.agent, agent)) return;
         this.agents.set(agent.id, { adapter, agent });
         this.store.announce({ type: 'agent', agent });
@@ -160,8 +176,13 @@ export class Chats {
     this.startTurn(chat, null);
   }
 
+  /** From here on nothing can be answered any more, also when the agent takes a moment to stop. */
   stopTurn(chatId: string) {
-    this.running.get(chatId)?.stop.abort();
+    const running = this.running.get(chatId);
+    if (!running) return;
+    running.stop.abort();
+    running.waiting.clear();
+    this.expireQuestions(this.store.lastTurn(chatId)!);
   }
 
   answerApproval(ask: AskId, allowed: boolean) {
@@ -190,9 +211,9 @@ export class Chats {
     if (agent.problem && agent.problem.code !== 'agent-not-signed-in') throw new ProblemError(agent.problem.code, agent.problem.message, agent.problem.fix);
     const project = this.store.project(chat.projectId);
     if (!project) throw new ProblemError('not-found', 'The project of this chat does not exist any more.');
-    if (project.trustedAt === null) {
-      throw new ProblemError('not-trusted', `You have not said yet whether you trust ${project.name}.`, 'Look at what the folder brings, and trust it first.');
-    }
+    const settings = trustedSettings(this.store, project);
+    // What the agent never got, because the last turn broke off before it began, goes along.
+    const prompt = [this.store.prompt(chat.id), ...(messages ?? []).map((message) => message.text)].filter((text) => text !== null).join('\n\n') || null;
 
     const turn: Turn = {
       id: newId(),
@@ -210,74 +231,90 @@ export class Chats {
     this.store.write(() => {
       this.store.putChat(chat);
       this.store.putTurn(turn);
+      this.store.setPrompt(chat.id, prompt);
       if (messages) this.deliver(turn, messages);
     });
 
-    const running: RunningTurn = { stop: new AbortController(), waiting: new Map(), pid: null };
+    const running: RunningTurn = { stop: new AbortController(), waiting: new Map(), processes: null };
     this.running.set(chat.id, running);
     const { signal } = running.stop;
-    const prompt = messages && messages.map((message) => message.text).join('\n\n');
-    const events = this.eventsFor(turn, running);
-    const { modelId, effortId } = chat;
-    void this.withCheckpoint(turn, project, signal, events, () =>
-      adapter.run({ prompt, folder: project.folder, modelId, effortId, session: this.store.session(chat.id), signal }, events),
-    )
+    const events = this.eventsFor(turn, project, running);
+    void this.work(turn, project, settings, prompt, adapter, running, events)
       .then(
         () => ({ state: 'done' as const }),
         (error: unknown) => {
           const problem = toProblem(error);
-          if (problem.code === 'internal' && !signal.aborted) console.error(error);
+          if (problem.code === 'internal' && !signal.aborted) logFault('a turn', error);
           return { state: 'failed' as const, problem };
         },
       )
       .then((end) => {
+        if (!this.store.isOpen) return; // The next engine marks this turn as stopped.
         events.flush();
-        if (running.pid !== null) this.store.removeProcess(running.pid);
         this.running.delete(chat.id);
         this.endTurn(turn, signal.aborted ? { state: 'stopped', stoppedBy: 'user' } : end);
         if (!signal.aborted && end.state === 'done') this.sendHeld(chat.id);
-      });
+      })
+      .catch((error: unknown) => logFault('the end of a turn', error));
   }
 
-  /** Keeps the code as it was before the work, and shows what the work changed, however it ended. */
-  private async withCheckpoint(turn: Turn, project: Project, signal: AbortSignal, events: TurnEvents, work: () => Promise<void>) {
-    const before = await this.checkpoint(turn, project);
+  /** Keeps the code as it was, lets the agent work, and shows what the work changed, however it ended. */
+  private async work(
+    turn: Turn,
+    project: Project,
+    settings: ProjectSettings,
+    prompt: string | null,
+    adapter: AgentAdapter,
+    running: RunningTurn,
+    events: TurnEvents,
+  ) {
+    const { signal } = running.stop;
+    const before = await this.checkpoint(turn, project, running);
+    signal.throwIfAborted();
+    const { modelId, effortId } = this.store.chat(turn.chatId)!;
+    const session = this.store.session(turn.chatId);
     try {
-      signal.throwIfAborted();
-      await work();
+      await adapter.run({ prompt, folder: project.folder, modelId, effortId, session, projectSettings: settings.texts, signal }, events);
     } finally {
+      // A program that the agent left behind could still change files.
+      await running.processes?.end();
       if (before) {
-        const files = await treeOf(before.repository)
-          .then((after) => changedFiles(before.repository, project.folder, before.tree, after))
+        const files = await capture(before.repository)
+          .then((after) => changedFiles(before.repository, project.folder, before.tree, after.tree))
           .catch((error: unknown) => {
-            console.error('Could not see what the turn changed.', error);
+            logFault('looking what a turn changed', error);
             return [];
           });
-        if (files.length) events.result(files);
+        if (files.length && this.store.isOpen) events.result(files);
       }
     }
   }
 
-  /** Null when there is no git, or git cannot do it. The work goes on, and the window can say so. */
-  private async checkpoint(turn: Turn, project: Project) {
-    const repository = await findRepository(this.store, project);
-    if (!repository) return null;
+  /** Null when there is no git, or when the user wants to go on without one. */
+  private async checkpoint(turn: Turn, project: Project, running: RunningTurn) {
     try {
-      const tree = await treeOf(repository);
+      const repository = await findRepository(this.store, project);
+      if (!repository) return null;
+      const captured = await capture(repository);
       const id = newId();
-      const commit = await saveCheckpoint(repository, id, tree);
+      const commit = await saveCheckpoint(repository, id, captured);
       this.store.write(() => {
-        this.store.addCheckpoint({ id, chatId: turn.chatId, commit, createdAt: Date.now() }, repository);
-        this.store.putTurn({ ...this.store.lastTurn(turn.chatId)!, checkpointId: id });
+        this.store.addCheckpoint({ id, chatId: turn.chatId, commit, createdAt: Date.now() }, project.id, repository);
+        this.store.putTurn({ ...this.store.lastTurn(turn.chatId)!, checkpointId: id, checkpointGaps: captured.gaps });
       });
-      return { repository, tree };
+      return { repository, tree: captured.tree };
     } catch (error) {
-      console.error(error);
-      noteCheckpoints(this.store, project.id, {
-        code: 'no-git',
-        message: 'Git could not save a checkpoint of this project.',
-        fix: 'The reason is in engine.log in the data folder.',
+      if (!(error instanceof GitError)) logFault('saving a checkpoint', error);
+      const allowed = await this.waitForUser<boolean>(turn, running, {
+        kind: 'approval',
+        title: 'Go on without a checkpoint',
+        detail: `Puffin could not save the project as it is now. ${error instanceof GitError ? error.reason : 'The place of the fault is in engine.log.'}`,
+        note: null,
+        reason: 'Without a checkpoint you cannot get back what the agent changes in this turn.',
+        state: 'open',
+        allowed: null,
       });
+      if (!allowed) throw new ProblemError('invalid', 'The agent did not start, because there is no checkpoint.', 'Solve what is wrong with git, then choose Continue.');
       return null;
     }
   }
@@ -303,9 +340,45 @@ export class Chats {
     });
   }
 
-  private eventsFor(turn: Turn, running: RunningTurn): TurnEvents & { flush(): void } {
+  /** Adds something the user has to answer. Rejects when the turn is stopped. */
+  private waitForUser<T extends boolean | Answer>(turn: Turn, { stop: { signal }, waiting }: RunningTurn, item: NewItem) {
+    signal.throwIfAborted();
+    return new Promise<T>((resolve, reject) => {
+      const { id } = this.addItem(turn, item);
+      const abort = () => reject(new Error('The turn was stopped.'));
+      signal.addEventListener('abort', abort, { once: true });
+      waiting.set(id, (answer) => {
+        signal.removeEventListener('abort', abort);
+        waiting.delete(id);
+        resolve(answer as T);
+      });
+    });
+  }
+
+  private async askToPush(turn: Turn, project: Project, running: RunningTurn, request: PushRequest): Promise<string> {
+    const { signal } = running.stop;
+    const repository = await findRepository(this.store, project);
+    if (!repository) throw new ProblemError('no-git', 'This project is not in a git repository.');
+    const plan = await planPush(repository, request);
+    if (!plan) return 'The remote already has this branch as it is. There is nothing to push.';
+    const { title, detail, reason } = describePush(plan);
+    const allowed = await this.waitForUser<boolean>(turn, running, {
+      kind: 'approval',
+      title,
+      detail: visible(detail),
+      note: null,
+      reason,
+      state: 'open',
+      allowed: null,
+    });
+    if (!allowed) return 'The user did not allow this push. Do not try it another way.';
+    await push(plan, request, signal);
+    return `Pushed ${plan.branch} (${plan.commit.slice(0, 10)}) to ${plan.remote}.`;
+  }
+
+  private eventsFor(turn: Turn, project: Project, running: RunningTurn): TurnEvents & { flush(): void } {
     const { store } = this;
-    const { stop: { signal }, waiting } = running;
+    const { signal } = running.stop;
     const itemIds = new Map<string, string>();
     let buffer = { itemId: '', text: '' };
     let timer: NodeJS.Timeout | undefined;
@@ -317,24 +390,22 @@ export class Chats {
       buffer = { itemId: '', text: '' };
     };
 
-    const waitForUser = <T extends boolean | Answer>(item: NewItem) => {
-      signal.throwIfAborted();
+    /** Now that the agent does something, it has the prompt. */
+    let hasBegun = false;
+    const begun = () => {
+      if (!hasBegun) store.setPrompt(turn.chatId, null);
+      hasBegun = true;
+    };
+    const wait = <T extends boolean | Answer>(item: NewItem) => {
+      begun();
       flush();
-      return new Promise<T>((resolve, reject) => {
-        const { id } = this.addItem(turn, item);
-        const abort = () => reject(new Error('The turn was stopped.'));
-        signal.addEventListener('abort', abort, { once: true });
-        waiting.set(id, (answer) => {
-          signal.removeEventListener('abort', abort);
-          waiting.delete(id);
-          resolve(answer as T);
-        });
-      });
+      return this.waitForUser<T>(turn, running, item);
     };
 
     return {
       flush,
       text: (key, piece) => {
+        begun();
         const itemId = itemIds.get(key);
         if (!itemId) {
           flush();
@@ -345,20 +416,35 @@ export class Chats {
         buffer = { itemId, text: buffer.text + piece };
         timer ??= setTimeout(flush, TEXT_INTERVAL);
       },
-      step: (key, step) => {
+      step: (key, given) => {
+        begun();
         flush();
+        const step = { ...given, title: visible(given.title), detail: given.detail && visible(given.detail), note: given.note ? visible(given.note) : null };
         const before = store.item(itemIds.get(key) ?? '');
         if (before?.kind === 'step') store.putItem({ ...before, ...step });
-        else itemIds.set(key, this.addItem(turn, { kind: 'step', note: null, ...step }).id);
+        else itemIds.set(key, this.addItem(turn, { kind: 'step', ...step }).id);
       },
-      approve: (ask) => waitForUser<boolean>({ kind: 'approval', note: null, ...ask, state: 'open', allowed: null }),
-      ask: (question) => waitForUser<Answer>({ kind: 'question', ...question, state: 'open', answer: null }),
-      session: (id) => store.setSession(turn.chatId, id),
+      approve: ({ title, detail, reason, note }) =>
+        wait<boolean>({
+          kind: 'approval',
+          title: visible(title),
+          detail: visible(detail),
+          note: note ? visible(note) : null,
+          reason: reason && visible(reason),
+          state: 'open',
+          allowed: null,
+        }),
+      ask: (question) => wait<Answer>({ kind: 'question', ...question, state: 'open', answer: null }),
+      push: (request) => {
+        flush();
+        return this.askToPush(turn, project, running, request);
+      },
+      session: (id) => {
+        if (id !== null) begun(); // Without a session it could not begin.
+        store.setSession(turn.chatId, id);
+      },
       process: (pid) => {
-        const started = identify(pid);
-        if (!started) return;
-        running.pid = pid;
-        store.addProcess(started);
+        running.processes = new ProcessTree(store, pid);
       },
       result: (files) => {
         flush();
@@ -381,12 +467,18 @@ export class Chats {
   /** Closes a turn with everything in it that was still open. */
   private endTurn(turn: Turn, end: Partial<Turn> & Pick<Turn, 'state'>) {
     this.store.write(() => {
+      this.expireQuestions(turn);
       for (const item of this.store.itemsOfTurn(turn.id)) {
-        if (waitsForUser(item)) this.store.putItem({ ...item, state: 'expired' });
         if (item.kind === 'step' && item.state === 'working') this.store.putItem({ ...item, state: 'stopped' });
       }
       const now = this.store.lastTurn(turn.chatId)!;
       this.store.putTurn({ ...now, endedAt: Date.now(), ...end });
+    });
+  }
+
+  private expireQuestions(turn: Turn) {
+    this.store.write(() => {
+      for (const item of this.store.itemsOfTurn(turn.id)) if (waitsForUser(item)) this.store.putItem({ ...item, state: 'expired' });
     });
   }
 

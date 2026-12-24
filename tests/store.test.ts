@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -94,4 +94,49 @@ test('data of a newer version is refused, not damaged', () => {
   db.exec('pragma user_version = 99');
   db.close();
   expect(() => new Store(folder)).toThrow('newer version');
+});
+
+test('when a write cannot begin, the next one works as usual', () => {
+  const other = new DatabaseSync(join(folder, 'puffin.db'));
+  other.exec('begin immediate');
+  expect(() => store.putProject(project('one'))).toThrow('locked');
+  other.exec('rollback');
+  other.close();
+  const seen: NumberedChange[] = [];
+  store.onChange = (change) => seen.push(change);
+  store.putProject(project('two'));
+  expect(seen).toHaveLength(1);
+  expect(() =>
+    store.write(() => {
+      store.putProject(project('three'));
+      throw new Error('no');
+    }),
+  ).toThrow('no');
+  expect(store.project('three')).toBeUndefined();
+});
+
+test('nothing of a deleted chat is left in the files, and a window that was away gets a snapshot', () => {
+  const secret = 'the word PERSIMMON';
+  store.putChat({ id: 'c', projectId: 'p', title: secret, agentId: 'a', modelId: 'm', effortId: null, createdAt: 1, updatedAt: 1, waiting: [], removedAt: 5 });
+  store.putItem({ id: 'i', chatId: 'c', turnId: 't', number: 1, createdAt: 1, kind: 'text', from: 'user', text: secret });
+  store.setPrompt('c', secret);
+  store.purgeRemoved(10);
+  expect(store.changesSince(store.lastSeq() - 1)).toBeNull();
+  expect(store.changesSince(store.lastSeq())).toEqual([]);
+  store.close();
+  for (const file of readdirSync(folder)) expect(readFileSync(join(folder, file), 'latin1'), file).not.toContain('PERSIMMON');
+  store = new Store(folder);
+});
+
+test('settings that an earlier version stored in an approval are removed', () => {
+  const ask = { chatId: 'c', turnId: 't', number: 1, createdAt: 1, kind: 'approval' as const, note: null, reason: null, state: 'answered' as const, allowed: true };
+  store.putItem({ ...ask, id: 'old', title: 'Trust this project’s Claude settings', detail: 'KEY=secret' });
+  store.close();
+  // Back to the version before.
+  const db = new DatabaseSync(join(folder, 'puffin.db'));
+  db.exec('drop table trust; drop table prompt; alter table checkpoint drop column projectId; pragma user_version = 2');
+  db.close();
+  store = new Store(folder);
+  expect(store.item('old')).toMatchObject({ detail: 'Not kept.' });
+  expect(store.changesSince(0)).toBeNull();
 });
