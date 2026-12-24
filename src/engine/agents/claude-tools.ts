@@ -20,7 +20,7 @@ export const PUSH_TOOL = 'mcp__puffin__push';
 export const ADD_TOOL = 'mcp__puffin__add_repository';
 export const GIT_TOOL = 'mcp__puffin__git';
 /** The user sees it in the result. */
-export const MESSAGE_TOOL = 'mcp__puffin__commit_message';
+export const MESSAGE_TOOL = 'mcp__puffin__propose_commit_message';
 const MAX_OUTPUT = 20_000;
 const HIDDEN = new Set([MESSAGE_TOOL, 'AskUserQuestion', 'ExitPlanMode', 'TodoWrite', 'ToolSearch', 'TaskCreate', 'TaskGet', 'TaskList', 'TaskUpdate']);
 

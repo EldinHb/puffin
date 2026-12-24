@@ -267,7 +267,7 @@ for (const sandbox of [true, false]) {
 test('the agent proposes the commit message, and Accept uses it', async ({ real }) => {
   const { requests } = await real.openScripted([
     [file('Write', { file_path: join(real.place, 'new.js'), content: 'new\n' })],
-    [{ name: 'mcp__puffin__commit_message', input: { message: 'Add new.js\n\nIt was missing.' } }],
+    [{ name: 'mcp__puffin__propose_commit_message', input: { message: 'Add new.js\n\nIt was missing.' } }],
   ]);
   await real.start('Go.');
   expect(await real.answerAll(true)).toEqual([]);
