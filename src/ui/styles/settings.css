@@ -91,3 +91,7 @@
 .project li { display: flex; align-items: center; gap: 10px; min-height: 40px; }
 .project .path { flex: 1; min-width: 0; }
 .project li > :is(small, .text) { flex: none; }
+
+.setting { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.page .option { background: var(--card); }
+.page .option[aria-pressed=true] { background: var(--secondary-container); color: var(--on-secondary-container); }

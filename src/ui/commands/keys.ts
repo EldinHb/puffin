@@ -37,6 +37,7 @@ export const WINDOW_KEYS: KeyHelp[] = [
   { keys: 'F6', does: 'Next part of the window' },
   { keys: 'Enter', does: 'Send a message' },
   { keys: 'Shift + Enter', does: 'New line in a message' },
+  { keys: 'Shift + Tab', does: 'In a message: the next mode, but never full access' },
   { keys: 'F2', does: 'Rename a chat in the sidebar' },
   { keys: 'Delete', does: 'Close a tab, or remove a chat in the sidebar' },
 ];
@@ -151,6 +152,8 @@ function onKeyDown(event: KeyboardEvent) {
     event.preventDefault();
     nextPart(event);
   } else if (event.key === 'Tab' && !event.ctrlKey && !event.altKey && !event.metaKey && !event.defaultPrevented) {
+    // In a message, Shift and Tab is the next mode. Tab and F6 still leave it, both ways round.
+    if (event.shiftKey && (event.target as Element).matches('[data-mode-keys]')) return;
     moveThroughPanes(event);
   }
 }

@@ -1,12 +1,13 @@
 import { toProblem } from '../../protocol/index.ts';
 import { engineState } from '../client.ts';
-import { closeTab, newChat, openFolder, removeChat, stopTurn } from '../chat/actions.ts';
+import { closeTab, modeOf, newChat, openFolder, removeChat, stopTurn } from '../chat/actions.ts';
+import { MODE_ICONS } from '../chat/modes.ts';
 import { choose } from '../chat/drafts.ts';
 import { isWorking } from '../chat/turns.ts';
 import { focusInside, focusTab } from '../lib/focus.ts';
 import type { IconName } from '../icons/icons.ts';
 import { even, focusedPane, toggleZoom, turnTab } from '../panes/tree.ts';
-import { activeTab, canSplit, currentLayout, openTab, paneCount, setLayout, splitFocused } from '../panes/workspace.ts';
+import { activeTab, canSplit, currentLayout, openTab, paneCount, setLayout, splitFocused, type Tab } from '../panes/workspace.ts';
 import { remember, renaming, showSide, side, showSnack, toggleSide, undo, undos } from '../shell/state.ts';
 import { canZoom, zoom, zoomBy } from '../shell/zoom.ts';
 import { appearance, MODES, SEEDS, setAppearance, type Mode } from '../theme/theme.ts';
@@ -61,6 +62,19 @@ export function chatCommands(chatId: string): Command[] {
   ];
 }
 
+/** For the chat in view. */
+function modeCommands(tab: Tab): Command[] {
+  const mode = modeOf(tab);
+  return (mode?.all ?? []).map((one) => ({
+    id: `permission-${one.id}`,
+    cannot: one.id === mode!.nowId ? 'This is the mode now.' : (one.cannot ?? false),
+    name: `Mode: ${one.name}`,
+    also: 'permission access allow',
+    icon: MODE_ICONS[one.kind],
+    run: () => mode!.pick(one),
+  }));
+}
+
 async function openFolderInNewChat() {
   try {
     const projectId = await openFolder();
@@ -108,6 +122,7 @@ export function allCommands(): Command[] {
     { id: 'close', name: 'Close this tab', icon: 'close', key: 'X', run: () => closeTab(tab) },
     { id: 'side', name: side.get().isOpen ? 'Hide the sidebar' : 'Show the sidebar', also: 'toggle panel', icon: 'dock_to_right', key: 'S', run: toggleSide },
     ...(tab.kind === 'chat' && tab.about ? chatCommands(tab.about) : []),
+    ...modeCommands(tab),
     { id: 'zoom-in', cannot: !canZoom(1) && 'This is as large as it goes.', name: 'Zoom in', also: 'larger bigger text size', icon: 'search', run: () => zoomBy(1) },
     { id: 'zoom-out', cannot: !canZoom(-1) && 'This is as small as it goes.', name: 'Zoom out', also: 'smaller text size', icon: 'search', run: () => zoomBy(-1) },
     { id: 'actual-size', cannot: zoom.get() === 1 && 'This is the actual size.', name: 'Actual size', also: 'zoom reset 100%', icon: 'search', run: () => zoom.set(1) },

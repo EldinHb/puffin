@@ -5,22 +5,32 @@ import { focusInside } from '../lib/focus.ts';
 import { activeTab } from '../panes/workspace.ts';
 import { showSnack } from '../shell/state.ts';
 
-/** What you allowed per project, with a way to take it back. */
+/** Per project: whether commands run in a sandbox, and what you allowed there, with a way to take it back. */
 export function Projects() {
   const projects = useEngine((state) => state.projects);
   return (
     <>
       <h2>Projects</h2>
-      <p className="dim">Commands in a project can reach these network addresses without a question. After you take one back, Puffin asks again from the next turn on.</p>
+      <p className="dim">
+        Without the sandbox, a command can do what you can do in a terminal. With it, a command writes only in the project and in a temporary folder, and Puffin asks for each network address, except in
+        Full access. It does not keep a command from reading most of your files, and some tools do not work in it. A change counts from the next turn on.
+      </p>
       {projects.map((project) => (
-        <ProjectAddresses key={project.id} project={project} />
+        <ProjectSettings key={project.id} project={project} />
       ))}
       {!projects.length && <p>There are no projects yet.</p>}
     </>
   );
 }
 
-function ProjectAddresses({ project: { id, name, folder, addresses } }: { project: Project }) {
+function ProjectSettings({ project: { id, name, folder, addresses, sandbox } }: { project: Project }) {
+  const setSandbox = async () => {
+    try {
+      await request('updateProject', { projectId: id, sandbox: !sandbox });
+    } catch (error) {
+      showSnack(toProblem(error).message);
+    }
+  };
   const takeBack = async (address: string) => {
     try {
       await request('forgetAddress', { projectId: id, address });
@@ -32,6 +42,17 @@ function ProjectAddresses({ project: { id, name, folder, addresses } }: { projec
   return (
     <section className="project" aria-label={name}>
       <h3 data-tip={folder}>{name}</h3>
+      <div className="setting">
+        <span>Run commands in a sandbox</span>
+        <button type="button" role="switch" className="switch" aria-checked={sandbox} aria-label={`Run commands in a sandbox, in ${name}`} onClick={() => void setSandbox()}>
+          <i>{sandbox && <Icon name="check" />}</i>
+        </button>
+      </div>
+      {addresses.length > 0 && (
+        <p className="dim">
+          {sandbox ? 'Commands can reach these addresses without a question. After you take one back, Puffin asks again from the next turn on.' : 'You allowed these addresses. They only matter with the sandbox on.'}
+        </p>
+      )}
       {addresses.length > 0 ? (
         <ul>
           {addresses.map(({ address, allowedAt }) => (
@@ -48,7 +69,7 @@ function ProjectAddresses({ project: { id, name, folder, addresses } }: { projec
           ))}
         </ul>
       ) : (
-        <p className="dim">No addresses. Puffin asks for each one.</p>
+        sandbox && <p className="dim">No addresses. Puffin asks for each one.</p>
       )}
     </section>
   );

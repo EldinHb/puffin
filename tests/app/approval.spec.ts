@@ -148,7 +148,7 @@ test('a network address is allowed once or for the project, and the settings tak
   const project = view.getByRole('region', { name: 'garden-planner' });
   await expect(project).toContainText('registry.npmjs.org');
   await project.getByRole('button', { name: 'Take back registry.npmjs.org' }).press('Enter');
-  await expect(project).toContainText('No addresses. Puffin asks for each one.');
+  await expect(project).not.toContainText('registry.npmjs.org');
   expect(await page.evaluate(() => document.activeElement !== document.body)).toBe(true);
   await garden.tab('Use the network').click();
   await garden.send('The network, once more');

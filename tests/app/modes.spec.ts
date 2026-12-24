@@ -1,0 +1,158 @@
+import { execFileSync } from 'node:child_process';
+import { join } from 'node:path';
+import { weakText } from './contrast.ts';
+import { expect, type Puffin, test } from './driver.ts';
+
+const chip = ({ view }: Puffin) => view.getByRole('button', { name: /^Mode:/ });
+const pick = async (puffin: Puffin, name: string) => {
+  await chip(puffin).click();
+  await puffin.page.getByRole('menuitemradio', { name: new RegExp(`^${name}`) }).click();
+  await expect(chip(puffin)).toHaveAccessibleName(`Mode: ${name}`);
+};
+const plan = ({ view }: Puffin) => view.getByRole('region', { name: 'Plan' });
+
+test('the mode is chosen before the first message, explained in the menu, and changed while the agent works', async ({ puffin: garden }) => {
+  const { page, view } = garden;
+  execFileSync('git', ['init', '--quiet', join(garden.home, 'garden-planner')]);
+  await garden.chooseFolder();
+  await expect(chip(garden)).toHaveAccessibleName('Mode: Accept edits');
+  await expect(view).toContainText('Accept edits: Changes files in the project without asking.');
+  await expect(view).not.toContainText('without your yes');
+  await chip(garden).press('Enter');
+  const items = page.getByRole('menu', { name: 'Mode' }).getByRole('menuitemradio');
+  await expect(items).toHaveText([/^Ask.+edit and command/, /^Accept edits.+commands/, /^Plan.+until you agree/, /^Auto.+safe/, /^Full access.+push/]);
+  await expect(items.nth(1)).toHaveAttribute('aria-checked', 'true');
+  await page.keyboard.press('Escape');
+
+  await pick(garden, 'Ask');
+  await garden.send('Fix the warning');
+  await expect(view.getByRole('region', { name: 'Approval' })).toBeVisible();
+  await expect(chip(garden)).toHaveAccessibleName('Mode: Ask');
+  await pick(garden, 'Full access'); // At once, and without a dialog.
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
+  // The choice was for that chat only.
+  await garden.newChat();
+  await expect(chip(garden)).toHaveAccessibleName('Mode: Accept edits');
+});
+
+test('Shift and Tab goes round the modes but not to full access, and nobody is stuck in the box', async ({ garden }) => {
+  const { page } = garden;
+  const isInBox = () => garden.box.evaluate((box) => box === document.activeElement);
+  await garden.box.focus();
+  for (const name of ['Plan', 'Auto', 'Ask', 'Accept edits']) {
+    await page.keyboard.press('Shift+Tab');
+    await expect(chip(garden)).toHaveAccessibleName(`Mode: ${name}`);
+    expect(await isInBox()).toBe(true);
+  }
+  await page.keyboard.press('Tab');
+  expect(await isInBox()).toBe(false);
+  await garden.box.focus();
+  await page.keyboard.press('F6');
+  expect(await isInBox()).toBe(false);
+
+  await garden.say('Hello');
+  await garden.box.press('Shift+Tab');
+  await expect(chip(garden)).toHaveAccessibleName('Mode: Plan');
+  await garden.palette('mode full');
+  await expect(chip(garden)).toHaveAccessibleName('Mode: Full access');
+});
+
+test('a mode that the model does not have says why and cannot be chosen', async ({ garden }) => {
+  const { page, view } = garden;
+  await pick(garden, 'Auto');
+  await view.getByRole('button', { name: /^Model:/ }).click();
+  await page.getByRole('menuitemradio', { name: 'Fake Small' }).click();
+  await expect(chip(garden)).toHaveAccessibleName('Mode: Accept edits');
+  await chip(garden).click();
+  const auto = page.getByRole('menuitemradio', { name: /^Auto/ });
+  await expect(auto).toContainText('Fake Small cannot judge by itself what is safe.');
+  await expect(auto).toHaveAttribute('aria-disabled', 'true');
+  await auto.click({ force: true });
+  await expect(chip(garden)).toHaveAccessibleName('Mode: Accept edits');
+  await page.keyboard.press('Escape');
+});
+
+test('a plan waits, also over a restart, can be changed, and goes on in a chosen mode', async ({ garden }) => {
+  await pick(garden, 'Plan');
+  await garden.send('Fix the warning');
+  await expect(plan(garden)).toContainText('Use the time zone of the garden');
+  await expect(garden.page.getByRole('region', { name: 'Needs you' })).toContainText('A plan is ready');
+  await plan(garden).getByRole('textbox').fill('Leave the tests out');
+  await plan(garden).getByRole('button', { name: 'Change the plan' }).press('Enter');
+  await expect(garden.view.getByRole('button', { name: /^Go on in/ })).toHaveCount(1);
+  await expect(garden.view).toContainText('Leave the tests out');
+  await expect(chip(garden)).toHaveAccessibleName('Mode: Plan');
+
+  await garden.view.getByRole('button', { name: 'Another mode' }).press('Enter');
+  const menu = garden.page.getByRole('menu').getByRole('menuitemradio').or(garden.page.getByRole('menu').getByRole('menuitem'));
+  await expect(menu.filter({ hasText: /^Plan/ })).toHaveCount(0);
+  await menu.filter({ hasText: /^Auto/ }).click();
+  await garden.finished();
+  await expect(chip(garden)).toHaveAccessibleName('Mode: Auto');
+  await expect(garden.view).toContainText('It went on in Auto.');
+});
+
+test('settings: the mode of new chats, and a sandbox per project that is off at first', async ({ garden }) => {
+  const { page, view } = garden;
+  await garden.palette('settings new chats');
+  const option = view.getByRole('button', { name: /^Ask/ });
+  await option.press('Enter');
+  await expect(option).toHaveAttribute('aria-pressed', 'true');
+  await garden.newChat();
+  await expect(chip(garden)).toHaveAccessibleName('Mode: Ask');
+
+  await garden.palette('settings projects');
+  const sandbox = view.getByRole('switch', { name: 'Run commands in a sandbox, in garden-planner' });
+  await expect(sandbox).toHaveAttribute('aria-checked', 'false');
+  await expect(view).toContainText('Without the sandbox, a command can do what you can do in a terminal.');
+  await sandbox.press('Space');
+  await expect(sandbox).toHaveAttribute('aria-checked', 'true');
+  await page.reload();
+  await expect(sandbox).toHaveAttribute('aria-checked', 'true');
+});
+
+test('full access is seen at a glance: both themes, light and dark, both sizes, at 200%', async ({ garden }) => {
+  test.setTimeout(60_000);
+  const { page } = garden;
+  const look = async (where: string) => {
+    await page.waitForTimeout(300); // Colours glide.
+    expect.soft((await weakText(page)).weak, where).toEqual([]);
+    const seen = await chip(garden).evaluate((one) => {
+      const ground = getComputedStyle(one).backgroundColor;
+      const { left, right, width, height } = one.getBoundingClientRect();
+      const box = one.closest('.composer')!;
+      const edge = box.getBoundingClientRect();
+      return { hasOwnColour: ground !== 'rgba(0, 0, 0, 0)' && ground !== getComputedStyle(box).backgroundColor, isInside: left >= edge.left && right <= edge.right, isShown: width > 20 && height > 20 };
+    });
+    expect.soft(seen, where).toEqual({ hasOwnColour: true, isInside: true, isShown: true });
+  };
+  await pick(garden, 'Plan');
+  await garden.send('Fix the warning');
+  await expect(plan(garden)).toBeVisible();
+  await pick(garden, 'Full access');
+  await garden.paneKey('|');
+  await garden.palette('Appearance');
+  for (const theme of ['Puffin', 'Ledger']) {
+    await page.locator('.theme').filter({ hasText: theme }).click();
+    for (const scheme of ['Light', 'Dark']) {
+      await page.getByRole('group', { name: 'Mode' }).getByRole('button', { name: scheme }).click();
+      await garden.tab('Fix the warning').click();
+      for (const [width, height] of [[1440, 900], [1100, 700]] as const) {
+        await garden.size(width, height);
+        await look(`${theme}, ${scheme}, ${width}`);
+      }
+    }
+  }
+  await garden.palette('actual size');
+  for (let at = 0; at < 12; at++) await garden.palette('zoom in');
+  await look('at 200%');
+  await chip(garden).press('Enter'); // Playwright's mouse does not know about zoom.
+  const menu = page.getByRole('menu', { name: 'Mode' });
+  await expect(menu).toBeVisible();
+  const inside = await menu.evaluate((one) => {
+    const { left, right, top, bottom } = one.getBoundingClientRect();
+    return left >= 0 && top >= 0 && right <= innerWidth && bottom <= innerHeight;
+  });
+  expect(inside).toBe(true);
+});

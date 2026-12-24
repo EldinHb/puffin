@@ -34,7 +34,7 @@ export function ChatList() {
   );
 }
 
-const ASK_ICONS: Record<AskItem['kind'], IconName> = { question: 'help', approval: 'shield', plan: 'help' };
+const ASK_ICONS: Record<AskItem['kind'], IconName> = { question: 'help', approval: 'shield', plan: 'checklist' };
 
 /** Everything that waits for you. Answers are given in the chat; a row only takes you there. */
 function NeedsYou() {

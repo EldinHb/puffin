@@ -25,7 +25,7 @@ Brief -> Plan -> Build -> Check -> Accept.
 2. For bigger work it proposes a plan and a team; the user approves both.
 3. Agents build in separate git worktrees and message each other. The user can read along; only the lead talks to the user.
 4. A different agent reviews. The user gets the diff, test results and known gaps.
-5. Nothing is pushed, merged or posted without the user's yes.
+5. Nothing is merged without the user's yes. Pushes and posts ask first too, except in Full access.
 The kanban board is a view of these same tasks, not a second system.
 
 ## Version one

@@ -1,6 +1,7 @@
 import type { ClientState, Project, Agent, AgentModel } from '../../protocol/index.ts';
 import { isRecord } from '../lib/check.ts';
 import { savedStore } from '../lib/saved.ts';
+import { startingMode } from './modes.ts';
 
 // What the user typed but did not send, and what a new chat will start with. Kept over a restart.
 
@@ -26,14 +27,16 @@ export interface Choice {
   agentId: string | null;
   modelId: string | null;
   effortId: string | null;
+  /** Only for this one chat. Others start in the mode from the settings. */
+  modeId: string | null;
 }
 
-const NO_CHOICE: Choice = { projectId: null, agentId: null, modelId: null, effortId: null };
+const NO_CHOICE: Choice = { projectId: null, agentId: null, modelId: null, effortId: null, modeId: null };
 
 const readChoice = (saved: unknown): Choice | null => {
   if (!isRecord(saved)) return null;
   const read = (key: string) => (typeof saved[key] === 'string' ? saved[key] : null);
-  return { projectId: read('projectId'), agentId: read('agentId'), modelId: read('modelId'), effortId: read('effortId') };
+  return { projectId: read('projectId'), agentId: read('agentId'), modelId: read('modelId'), effortId: read('effortId'), modeId: read('modeId') };
 };
 
 /** What the last new chat was given. The next one starts with the same. */
@@ -48,7 +51,7 @@ export const choices = savedStore<Record<string, Choice>>('choices', {}, (saved)
 export function choose(tabId: string, change: Partial<Choice>) {
   const next = { ...(choices.get()[tabId] ?? lastChoice.get()), ...change };
   choices.set((now) => ({ ...now, [tabId]: next }));
-  lastChoice.set(next);
+  lastChoice.set({ ...next, modeId: null });
 }
 
 /** Forgets a tab that is gone. */
@@ -62,6 +65,8 @@ export interface Start {
   agent: Agent | null;
   model: AgentModel | null;
   effortId: string | null;
+  /** Null when the agent has no modes. */
+  modeId: string | null;
 }
 
 /** Turns a choice into what a chat can really start with. */
@@ -72,5 +77,11 @@ export function resolve({ projects, agents }: Pick<ClientState, 'projects' | 'ag
   const model =
     models.find((one) => one.id === choice.modelId) ?? models.find((one) => one.id === agent?.defaultModelId) ?? models[0] ?? null;
   const knowsEffort = model?.efforts.some((effort) => effort.id === choice.effortId);
-  return { project, agent, model, effortId: knowsEffort ? choice.effortId : (model?.defaultEffortId ?? null) };
+  return {
+    project,
+    agent,
+    model,
+    effortId: knowsEffort ? choice.effortId : (model?.defaultEffortId ?? null),
+    modeId: agent && model && startingMode(agent, model.id, choice.modeId),
+  };
 }

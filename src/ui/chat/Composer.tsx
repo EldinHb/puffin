@@ -4,13 +4,15 @@ import { request, useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import type { IconName } from '../icons/icons.ts';
 import { focusInside } from '../lib/focus.ts';
-import { dollars } from '../lib/text.ts';
+import { cx, dollars } from '../lib/text.ts';
 import { useStore } from '../lib/store.ts';
 import { placeOf } from '../lib/places.ts';
+import { tabById } from '../panes/workspace.ts';
 import { openMenu, type MenuItem } from '../shell/state.ts';
-import { attempt, openFolder, problems, sendDraft, setProblem, startChat, stopTurn, takeBack } from './actions.ts';
+import { attempt, modeOf, openFolder, problems, sendDraft, setProblem, startChat, stopTurn, takeBack } from './actions.ts';
 import { choices, choose, drafts, lastChoice, resolve, setDraft, type Start } from './drafts.ts';
 import { splitModels } from './models.ts';
+import { MODE_ICONS, modeItems, nextMode } from './modes.ts';
 import { Notice } from './Notice.tsx';
 import { sending } from './sending.ts';
 import { Trust } from './Trust.tsx';
@@ -23,6 +25,7 @@ export function Composer({ tabId, chat, onSend }: { tabId: string; chat: ChatSta
   const text = useStore(drafts, (all) => all[key] ?? '');
   const box = useRef<HTMLTextAreaElement>(null);
   const isBusy = chat !== undefined && isWorking(chat);
+  const hasModes = useEngine((state) => state.agents.some(({ modes }) => modes.length > 0));
 
   const submit = (event?: FormEvent) => {
     event?.preventDefault();
@@ -34,6 +37,13 @@ export function Composer({ tabId, chat, onSend }: { tabId: string; chat: ChatSta
     box.current?.focus();
   };
   const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key === 'Tab' && event.shiftKey) {
+      const mode = modeOf(tabById(tabId)!);
+      const next = mode && nextMode(mode.all, mode.nowId);
+      if (!next) return;
+      event.preventDefault();
+      mode.pick(next);
+    }
     if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
     event.preventDefault();
     submit();
@@ -50,6 +60,7 @@ export function Composer({ tabId, chat, onSend }: { tabId: string; chat: ChatSta
         ref={box}
         rows={1}
         data-first
+        data-mode-keys={hasModes || undefined}
         aria-label="Message"
         placeholder={!chat ? 'Say what you want to make or fix' : isBusy ? 'Add something while it works' : 'Reply'}
         value={text}
@@ -57,7 +68,9 @@ export function Composer({ tabId, chat, onSend }: { tabId: string; chat: ChatSta
         onKeyDown={onKeyDown}
       />
       <div className="row">
-        {chat ? <ChatChips chat={chat} /> : <StartChips tabId={tabId} />}
+        <div className="chips">
+          {chat ? <ChatChips tabId={tabId} chat={chat} /> : <StartChips tabId={tabId} />}
+        </div>
         <span className="grow" />
         {isBusy && (
           <button type="button" className="send" aria-label="Stop" data-tip="Stop the agent" onClick={() => void stopTurn(key)}>
@@ -200,7 +213,7 @@ function StartChips({ tabId }: { tabId: string }) {
                 text: name,
                 sub: problem?.message ?? null,
                 checked: id === agent.id,
-                run: () => choose(tabId, { agentId: id, modelId: null, effortId: null }),
+                run: () => choose(tabId, { agentId: id, modelId: null, effortId: null, modeId: null }),
               })),
             )
           }
@@ -224,6 +237,7 @@ function StartChips({ tabId }: { tabId: string }) {
           {effortName(agent, model.id, effortId)}
         </Chip>
       )}
+      <ModeChip tabId={tabId} />
     </>
   );
 }
@@ -253,7 +267,7 @@ const effortName = (agent: Agent, modelId: string, effortId: string | null) =>
 
 // ---- A running chat: its model, and what it used, both quiet ----
 
-function ChatChips({ chat: { chat, turns } }: { chat: ChatState }) {
+function ChatChips({ tabId, chat: { chat, turns } }: { tabId: string; chat: ChatState }) {
   const agent = useEngine((state) => state.agents.find((one) => one.id === chat.agentId));
   const model = agent?.models.find((one) => one.id === chat.modelId);
   const use = totalUse(turns);
@@ -275,6 +289,7 @@ function ChatChips({ chat: { chat, turns } }: { chat: ChatState }) {
 
   return (
     <>
+      <ModeChip tabId={tabId} />
       {agent && model && (
         <button
           type="button"
@@ -298,6 +313,29 @@ function ChatChips({ chat: { chat, turns } }: { chat: ChatState }) {
         </span>
       )}
     </>
+  );
+}
+
+/** Always there, because it says what the agent does without asking. */
+function ModeChip({ tabId }: { tabId: string }) {
+  useEngine((state) => state.agents);
+  useEngine((state) => state.chats.get(tabById(tabId)?.about ?? '')?.chat);
+  useStart(tabId);
+  const mode = modeOf(tabById(tabId)!);
+  const now = mode?.all.find(({ id }) => id === mode.nowId);
+  if (!mode || !now) return null;
+  return (
+    <button
+      type="button"
+      className={cx('chip mode', now.kind === 'full' ? 'full' : 'quiet')}
+      aria-haspopup="menu"
+      aria-label={`Mode: ${now.name}`}
+      data-tip={`${now.name}. ${now.description}`}
+      onClick={(event) => openMenu(event.currentTarget, 'Mode', modeItems(mode.all, mode.nowId, mode.pick))}
+    >
+      <Icon name={MODE_ICONS[now.kind]} />
+      <span>{now.name}</span>
+    </button>
   );
 }
 

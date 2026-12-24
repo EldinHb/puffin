@@ -12,6 +12,7 @@ export interface ChatStart {
   agentId: string;
   modelId: string;
   effortId: string | null;
+  modeId: string | null;
 }
 
 export interface Sending {
@@ -25,7 +26,7 @@ export interface Sending {
 }
 
 const isStart = (one: unknown): one is ChatStart =>
-  isRecord(one) && [one.projectId, one.agentId, one.modelId, one.effortId ?? ''].every((part) => typeof part === 'string');
+  isRecord(one) && [one.projectId, one.agentId, one.modelId, one.effortId ?? '', one.modeId ?? ''].every((part) => typeof part === 'string');
 
 const isSending = (one: unknown): one is Sending =>
   isRecord(one) && [one.id, one.key, one.text].every((part) => typeof part === 'string') && (one.start === null || isStart(one.start));
@@ -60,7 +61,10 @@ export async function carryOut({ id, key, text, start }: Sending): Promise<strin
   try {
     for (;;) {
       try {
-        if (start) return (await request('startChat', { ...start, text, messageId: id })).chatId;
+        if (start) {
+          const { modeId, ...rest } = start;
+          return (await request('startChat', { ...rest, ...(modeId && { modeId }), text, messageId: id })).chatId;
+        }
         await request('sendMessage', { chatId: key, text, messageId: id });
         return key;
       } catch (error) {

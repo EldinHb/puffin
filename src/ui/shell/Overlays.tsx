@@ -110,7 +110,9 @@ function Menu() {
             tabIndex={-1}
             role={isChoice ? 'menuitemradio' : 'menuitem'}
             aria-checked={item.checked}
+            aria-disabled={item.cannot ? true : undefined}
             onClick={() => {
+              if (item.cannot) return;
               closeMenu({ focusBack: true });
               item.run();
             }}
@@ -118,8 +120,9 @@ function Menu() {
             {item.icon ? <Icon name={item.icon} /> : item.checked ? <Icon name="check" /> : hasChecks && <span className="ic" />}
             <span>
               {item.text}
-              {item.sub && <small>{item.sub}</small>}
+              {(item.cannot ?? item.sub) && <small>{item.cannot ?? item.sub}</small>}
             </span>
+            {item.icon && item.checked && <Icon name="check" />}
           </button>
         );
       })}
@@ -220,7 +223,7 @@ function Tip() {
     if (!own || !target) return;
     const from = target.getBoundingClientRect();
     const isInRail = target.closest('#rail') !== null;
-    const isLow = from.bottom + 34 > innerHeight;
+    const isLow = from.bottom + own.offsetHeight + 10 > innerHeight;
     const left = isInRail ? from.right + 8 : from.left + from.width / 2 - own.offsetWidth / 2;
     const top = isInRail ? from.top + from.height / 2 - own.offsetHeight / 2 : isLow ? from.top - own.offsetHeight - 6 : from.bottom + 6;
     own.style.left = `${Math.max(8, Math.min(left, innerWidth - own.offsetWidth - 8))}px`;

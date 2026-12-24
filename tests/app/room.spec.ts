@@ -169,25 +169,31 @@ test('after scrolling up while text streams, a button goes to the newest', async
   await expect(garden.view.getByText('This is the end of the long reply.')).toBeInViewport();
 });
 
-test('model and effort can be chosen in a pane of any width, and their names are never cut off', async ({ garden }) => {
+test('mode, model and effort can be chosen in a pane of any width, and their names are never cut off', async ({ garden }) => {
   const { page } = garden;
-  const fits = async () => {
-    const wrong = await garden.view.locator('.composer').evaluate((box) => {
+  /** The names that are cut off, or parts that stick out. */
+  const cutOff = () =>
+    garden.view.locator('.composer').evaluate((box) => {
       const edge = box.getBoundingClientRect();
-      const parts = [...box.querySelectorAll<HTMLElement>('.row > *, .row .chip > span')].filter((one) => one.offsetWidth > 0 && !one.classList.contains('grow'));
+      const parts = [...box.querySelectorAll<HTMLElement>('.chips > *, .send, .chip > span')].filter((one) => one.offsetWidth > 0);
       return parts
         .filter((one) => one.scrollWidth > one.clientWidth + 1 || one.getBoundingClientRect().right > edge.right || one.getBoundingClientRect().left < edge.left)
-        .map((one) => one.textContent);
+        .map((one) => `${one.textContent}, in a pane of ${box.closest('.content')!.clientWidth}`);
     });
-    expect(wrong).toEqual([]);
-  };
+  const fits = () => expect.poll(cutOff).toEqual([]);
   const width = () => garden.view.evaluate((one) => one.clientWidth);
+  /** Panes glide to a new size. */
+  const settled = async () => {
+    let last = -1;
+    await expect.poll(async () => last === (last = await width()), { intervals: [100] }).toBe(true);
+  };
   /** From a wide pane to the smallest one there can be. */
   const sweep = async (check: () => Promise<void>) => {
     const seen: number[] = [];
     for (const size of [1200, 1000, 900, 850, 760, 720]) {
       await garden.size(size, 600);
       await expect.poll(() => page.evaluate(() => innerWidth)).toBe(size);
+      await settled();
       await check();
       seen.push(await width());
     }
@@ -211,17 +217,26 @@ test('model and effort can be chosen in a pane of any width, and their names are
     await real();
     await fits();
     await expect(model).toBeVisible();
+    await expect(garden.view.getByRole('button', { name: /^Mode:/ })).toBeVisible();
   };
   await sweep(check);
   await garden.size(1440, 900);
+  await expect.poll(() => page.evaluate(() => innerWidth)).toBe(1440);
   await garden.paneKey('|');
   await garden.tab('Hello').click();
   const narrow = await sweep(check);
   expect(Math.min(...narrow)).toBeLessThan(300);
 
-  // By keyboard, in the narrowest pane and while the agent works.
   await garden.size(850, 600);
   await expect.poll(width).toBeLessThan(300);
+  // The box of a new chat puts them below each other.
+  await garden.tab('New chat').click();
+  await settled();
+  expect(await width()).toBeLessThan(300);
+  await fits();
+  await garden.tab('Hello').click();
+
+  // By keyboard, in the narrowest pane and while the agent works.
   await garden.send('long');
   await garden.box.fill('more');
   await expect(garden.view.getByRole('button', { name: 'Stop' })).toBeVisible();
