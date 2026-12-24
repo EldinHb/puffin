@@ -70,7 +70,8 @@ export const renaming = createStore<string | null>(null);
 
 export type MenuItem =
   | { head: string }
-  | { text: string; sub?: string | null; icon?: IconName; checked?: boolean; run: () => void };
+  /** `cannot` says why it is there but cannot be chosen now. */
+  | { text: string; sub?: string | null; icon?: IconName; checked?: boolean; cannot?: string | null; run: () => void };
 
 interface Menu {
   anchor: HTMLElement;

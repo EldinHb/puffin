@@ -14,9 +14,13 @@
   border-radius: 0 0 var(--r-pane) var(--r-pane);
   container-type: size;
 }
-/* A tab behind another one keeps its place in the text, but costs no drawing. */
-.content.behind { visibility: hidden; content-visibility: hidden; }
-.content > .scroll { flex: 1; min-height: 0; }
+/* A tab behind another one keeps its place in the text, but costs no drawing. Not on .content itself: a
+   container that is not drawn makes Chromium (156, in Electron 45) crash as soon as something reads its
+   styles, such as a screen reader. */
+.content.behind { visibility: hidden; }
+.content.behind > .view { content-visibility: hidden; }
+.view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.view > .scroll { flex: 1; min-height: 0; }
 .zoomed { z-index: 3; }
 .away { opacity: 0; }
 
@@ -47,7 +51,10 @@
   transition: border-radius var(--fast) var(--spring), background-color .15s;
 }
 .tab > .ic { width: 16px; height: 16px; }
-.tab > .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tab > .name { display: flex; min-width: 0; }
+.name > span { overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+/* What is the same in another name gives way first, so that the part that differs is left. */
+.name > .alike { flex-shrink: 1000; min-width: 1em; }
 .tab:hover { background: var(--surface-container-high); }
 .tab[aria-selected=true] {
   background: var(--surface-container-highest);

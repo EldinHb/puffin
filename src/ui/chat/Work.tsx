@@ -4,7 +4,7 @@ import { Icon } from '../components/Icon.tsx';
 import { WorkingMark } from '../components/Mark.tsx';
 import type { IconName } from '../icons/icons.ts';
 import { enter } from '../lib/motion.ts';
-import { cx, dollars, duration, plainOutput, plural, shortNumber } from '../lib/text.ts';
+import { cx, dollars, dollarsAtLeast, duration, plainOutput, plural, shortNumber } from '../lib/text.ts';
 
 const STEP_ICONS: Record<StepItem['action'], IconName> = {
   read: 'folder',
@@ -15,8 +15,8 @@ const STEP_ICONS: Record<StepItem['action'], IconName> = {
   other: 'settings',
 };
 
-/** What the agent is doing now, or "Worked for 48 s". Opens to the steps. */
-export function Work({ turn, steps, isWaiting }: { turn: Turn; steps: StepItem[]; isWaiting: boolean }) {
+/** What the agent is doing now, or "Worked for 48 s". Opens to the steps. `others` names the models that were not chosen. */
+export function Work({ turn, steps, others, isWaiting }: { turn: Turn; steps: StepItem[]; others: string | null; isWaiting: boolean }) {
   const [isOpen, setOpen] = useState(false);
   const isWorking = turn.state === 'working';
   const current = steps.findLast((step) => step.state === 'working');
@@ -40,6 +40,7 @@ export function Work({ turn, steps, isWaiting }: { turn: Turn; steps: StepItem[]
         ) : (
           !isWorking && <span className="dim">{took}</span>
         )}
+        {!isWorking && others && <span className="dim">{others}</span>}
       </div>
       {isOpen && <Steps steps={steps} turn={turn} />}
     </div>
@@ -118,7 +119,8 @@ function StepBody({ detail, output }: { detail: string | null; output: string | 
 }
 
 /** "14.2k tokens read, 312 written, about $0.02" */
-export function describeUse({ inputTokens, outputTokens, dollars: amount }: Usage): string {
+export function describeUse({ inputTokens, outputTokens, dollars: amount }: Usage, isPartial = false): string {
   const tokens = `${shortNumber(inputTokens)} tokens read, ${shortNumber(outputTokens)} written`;
-  return amount === null ? `${tokens}. No price is known for this model.` : `${tokens}, ${dollars(amount)}`;
+  if (amount === null) return `${tokens}. The price is not known.`;
+  return isPartial ? `${tokens}, ${dollarsAtLeast(amount)}. The price of a part is not known.` : `${tokens}, ${dollars(amount)}`;
 }

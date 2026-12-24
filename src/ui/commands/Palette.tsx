@@ -24,6 +24,7 @@ interface Entry extends Findable {
   kind: string;
   /** The pane key that does the same. */
   key?: string | undefined;
+  isNow?: boolean | undefined;
   run: () => void;
 }
 
@@ -42,6 +43,8 @@ function entries({ chats, projects, repositories }: Pick<ClientState, 'chats' | 
       also: command.also ?? '',
       icon: command.icon,
       key: command.key,
+      onlyBy: command.onlyBy,
+      isNow: command.isNow,
       kind: 'Command',
       run: () => run(command),
     })),
@@ -89,7 +92,9 @@ function rowsFor(query: string, all: Entry[], recent: string[]): Row[] {
   if (query.trim()) return search(query, all, recent);
   const { kind, about } = activeTab();
   const pick = (ids: string[]) => ids.flatMap((id) => all.find((entry) => entry.id === id) ?? []);
-  const lately = pick(recent.filter((id) => id !== `${kind}:${about}`)).slice(0, 6);
+  const lately = pick(recent.filter((id) => id !== `${kind}:${about}`))
+    .filter(({ onlyBy }) => !onlyBy)
+    .slice(0, 6);
   const more = pick(SUGGESTED).filter((entry) => !lately.includes(entry));
   const list = (found: Entry[], head: string) => found.map((one, index) => ({ found: one, marks: [], head: index ? undefined : head }));
   return [...list(lately, 'Recent'), ...list(more, 'Commands')];
@@ -111,7 +116,8 @@ export function Palette() {
   const canUndo = useStore(undos);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the commands read what can be undone
   const rows = useMemo(() => rowsFor(query, entries({ chats, projects, repositories }), recent), [query, chats, projects, repositories, recent, canUndo]);
-  const chosen = Math.max(0, rows.findIndex(({ found }) => found.id === chosenId));
+  // Nothing is chosen by itself when the first row is one that a quick Enter must not run.
+  const chosen = Math.max(rows[0]?.found.onlyBy ? -1 : 0, rows.findIndex(({ found }) => found.id === chosenId));
 
   useLayoutEffect(() => {
     dialog.current!.showModal();
@@ -121,7 +127,7 @@ export function Palette() {
   const rowId = rows[chosen]?.found.id;
   useLayoutEffect(() => {
     const row = list.current!.querySelector<HTMLElement>('[aria-selected=true]');
-    if (!row) return;
+    if (!row) return setPlace({ top: 0, height: 0 });
     setPlace({ top: row.offsetTop, height: row.offsetHeight });
     const view = list.current!;
     if (chosen === 0) view.scrollTop = 0;
@@ -142,7 +148,7 @@ export function Palette() {
   const onKeyDown = (event: KeyboardEvent) => {
     const to = {
       ArrowDown: chosen + 1,
-      ArrowUp: chosen - 1,
+      ArrowUp: Math.max(chosen, 0) - 1,
       PageDown: Math.min(chosen + 8, rows.length - 1),
       PageUp: Math.max(chosen - 8, 0),
     }[event.key];
@@ -175,7 +181,7 @@ export function Palette() {
           aria-expanded="true"
           aria-controls="pal-list"
           aria-autocomplete="list"
-          aria-activedescendant={rows.length ? `pal-${chosen}` : undefined}
+          aria-activedescendant={chosen in rows ? `pal-${chosen}` : undefined}
           aria-label="Find a chat or command"
           placeholder="Find a chat or command"
           autoComplete="off"
@@ -238,6 +244,10 @@ function PaletteRow({ row, index, isChosen, onPoint, onGo }: RowProps) {
             <>
               <kbd>{nameOf(prefix.get())}</kbd>
               <kbd>{found.key}</kbd>
+            </>
+          ) : found.isNow ? (
+            <>
+              Now <Icon name="check" />
             </>
           ) : (
             found.kind

@@ -110,7 +110,7 @@ test('from first launch to an answer with only the keyboard, and the focus can a
   await page.keyboard.type('This needs approval');
   await page.keyboard.press('Enter');
   await expect(view.getByRole('region', { name: 'Approval' })).toBeVisible();
-  await goTo('Allow');
+  await goTo('Allow once');
   await page.keyboard.press('Enter');
   await expect(view).toContainText('Installed. You can use it now.');
   await puffin.finished();

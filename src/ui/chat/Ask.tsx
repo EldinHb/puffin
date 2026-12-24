@@ -3,11 +3,14 @@ import { PRODUCT, type ApprovalItem, type AskItem, type PlanItem, type QuestionI
 import { FixedIcon, Icon } from '../components/Icon.tsx';
 import { request, useEngine } from '../client.ts';
 import { focusInside } from '../lib/focus.ts';
+import { cx } from '../lib/text.ts';
 import { activeTab } from '../panes/workspace.ts';
+import { openMenu } from '../shell/state.ts';
 import { attempt } from './actions.ts';
 import { Entering } from './Entering.tsx';
 import { Exact, ReadAll } from './Exact.tsx';
 import { Markdown } from './markdown/Markdown.tsx';
+import { modeItems, modesAfterPlan } from './modes.ts';
 
 /** Answers, and puts the focus back in the message box, because the button that had it is gone. */
 async function answer(chatId: string, work: () => Promise<unknown>) {
@@ -48,28 +51,38 @@ export function Approval({ item, unanswered }: { item: ApprovalItem; unanswered:
           The agent says: “<Exact text={item.note} />”
         </p>
       )}
+      {item.always && (
+        <p className="why">
+          “Always allow” also lets the agent do this later without a question: <Rule text={item.always} />.
+        </p>
+      )}
       <div className="answers">
         <button type="button" onClick={() => void give(false)}>
           Don’t allow
         </button>
-        {item.address && (
+        {/* Second, so that a quick Tab and Enter is never a yes for good. */}
+        <button type="button" className="yes" onClick={() => void give(true)}>
+          {item.address || item.always ? 'Allow once' : 'Allow'}
+        </button>
+        {(item.address || item.always) && (
           <button type="button" onClick={() => void give(true, true)}>
-            Allow for this project
+            {item.address ? 'Allow for this project' : 'Always allow'}
           </button>
         )}
-        <button type="button" className="yes" onClick={() => void give(true)}>
-          {item.address ? 'Allow once' : 'Allow'}
-        </button>
       </div>
     </Entering>
   );
 }
 
+/** A rule in words. Code in it stands between backticks. */
+const Rule = ({ text }: { text: string }) =>
+  text.split('`').map((part, index) => (index % 2 ? <code key={index}><Exact text={part} /></code> : <Exact key={index} text={part} />));
+
 /** One quiet line. What takes more lines, such as a push, opens below it. */
-function AnsweredApproval({ item: { id, title, detail, allowed, forProject }, unanswered }: { item: ApprovalItem; unanswered: string }) {
+function AnsweredApproval({ item: { id, title, detail, always, allowed, forProject }, unanswered }: { item: ApprovalItem; unanswered: string }) {
   const [isOpen, setOpen] = useState(false);
   const isLong = detail.includes('\n');
-  const said = allowed === null ? unanswered : forProject ? 'You allowed this for the project' : allowed ? 'You allowed this' : 'You did not allow this';
+  const said = allowed === null ? unanswered : forProject ? (always ? 'You always allow this in the project' : 'You allowed this for the project') : allowed ? 'You allowed this' : 'You did not allow this';
   return (
     <Entering as="div" kind="rise" className="msg answered" id={`${id}-answer`}>
       <p className="dim">
@@ -98,45 +111,69 @@ function AnsweredApproval({ item: { id, title, detail, allowed, forProject }, un
   );
 }
 
-/** The agent waits with a plan. Each button is a mode to carry it out in. */
+/** A plan waits until you say in which mode to go on, or what should differ. Until then nothing changes. */
 export function Plan({ item, unanswered }: { item: PlanItem; unanswered: string }) {
   const [text, setText] = useState('');
+  const [isOpen, setOpen] = useState(false);
   const chat = useEngine((state) => state.chats.get(item.chatId)?.chat);
   const agent = useEngine((state) => state.agents.find(({ id }) => id === chat?.agentId));
-  const without = agent?.models.find(({ id }) => id === chat?.modelId)?.withoutModes ?? [];
-  const modes = agent?.modes.filter(({ id, kind }) => kind !== 'plan' && !without.some(({ modeId }) => modeId === id)) ?? [];
+  const { all, proposed } = agent && chat ? modesAfterPlan(agent, chat.modelId) : { all: [], proposed: undefined };
   const give = (modeId: string | null) => answer(item.chatId, () => request('answerPlan', { ...naming(item), modeId, text: text.trim() || null }));
-  const mode = agent?.modes.find(({ id }) => id === item.answer?.modeId);
-  const said = !item.answer ? unanswered : mode ? `You agreed: ${mode.name}` : `You wanted to change the plan${item.answer.text ? `: ${item.answer.text}` : ''}`;
+
+  const isWaiting = item.state === 'open';
+  // One that you wanted to change has a newer one below it.
+  const isOld = item.answer !== null && item.answer.modeId === null;
+  const agreed = agent?.modes.find(({ id }) => id === item.answer?.modeId);
+  const said = agreed ? `You agreed. It went on in ${agreed.name}` : isOld ? 'You asked for another plan' : unanswered;
   return (
-    <Entering as="section" kind="grow" className="card ask" id={item.id} label="Plan">
+    <Entering as="section" kind="grow" className={cx('card plan', isWaiting && 'ask')} id={item.id} label="Plan">
       <h3>
-        <Icon name="help" />
-        The plan
+        <Icon name="checklist" />
+        {isWaiting ? 'The plan is ready' : 'The plan'}
+        {item.helper && <small> by the helper agent {item.helper}</small>}
       </h3>
-      <Markdown text={item.text} isStreaming={false} />
-      {item.state !== 'open' ? (
-        <p className="dim">{said}</p>
-      ) : (
+      {isOld && (
+        <button type="button" className="fold" aria-expanded={isOpen} onClick={() => setOpen(!isOpen)}>
+          <Icon name="chevron_right" />
+          <span>What it was</span>
+        </button>
+      )}
+      {(!isOld || isOpen) && <Markdown text={item.text} isStreaming={false} />}
+      {!isWaiting && (
+        <p className="dim">
+          {said}
+          {item.answer?.text ? `: “${item.answer.text}”` : '.'}
+        </p>
+      )}
+      {isWaiting && (
         <>
-          <div className="row">
-            {modes.map(({ id, name, description }) => (
-              <button key={id} type="button" className="filled" title={description} onClick={() => void give(id)}>
-                {name}
-              </button>
-            ))}
-          </div>
           <form
             onSubmit={(event) => {
               event.preventDefault();
-              void give(null);
+              if (text.trim()) void give(null);
             }}
           >
-            <input className="input" aria-label="What should be different" placeholder="Or say what should be different" value={text} onChange={(event) => setText(event.target.value)} />
-            <button className="filled" disabled={!text.trim()}>
+            <input className="input" aria-label="What should be different" placeholder="Say what should be different" value={text} onChange={(event) => setText(event.target.value)} />
+            <button className="text" disabled={!text.trim()}>
               Change the plan
             </button>
           </form>
+          <div className="row">
+            {proposed && (
+              <button type="button" className="filled" onClick={() => void give(proposed.id)}>
+                Go on in {proposed.name}
+              </button>
+            )}
+            <button
+              type="button"
+              className="text"
+              aria-haspopup="menu"
+              onClick={(event) => openMenu(event.currentTarget, 'Go on in', modeItems(all, null, ({ id }) => void give(id)))}
+            >
+              Another mode
+              <Icon name="keyboard_arrow_down" />
+            </button>
+          </div>
         </>
       )}
     </Entering>

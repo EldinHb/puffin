@@ -58,7 +58,7 @@ const { chatId } = await request('startChat', { projectId, agentId, modelId, eff
 - **A new chat** is only a draft in the window until `startChat` sends its first message.
 - **A message while the agent works** goes to `chat.waiting`; show it as waiting. `takeBackMessage` returns its text, for the draft. When the agent gets it, it leaves the list and becomes an item. After a stopped or failed turn it stays, and `sendWaiting`, a new message or Continue sends it.
 - **Use:** `turn.usage` has tokens and dollars. Dollars are an estimate, or null when no price is known. It is what this turn itself used, also after a restart, so a chat used the sum of its turns. After a hard kill in the middle of a turn, `claude` never says the price of that turn: it keeps its tokens and has no dollars. Turns from before protocol version 7 can hold the running total of the whole chat instead, which cannot be told apart with certainty, so they stay as they are.
-- **Models:** `turn.models` names the models that worked in the turn, helper agents included. It can differ from the chosen one: with Haiku chosen, Claude Code itself plans with Sonnet. Show it when it is not just the chosen model. The fake agent does the same: Fake Small plans with Fake Large.
+- **Models:** `turn.models` names the models that worked in the turn, helper agents included. It can differ from the chosen one: with Haiku chosen, Claude Code itself plans with Sonnet. `turn.chosenModel` has the chosen one under the same name, also when “Default” was chosen. Show the others only. The fake agent does the same: Fake Small plans with Fake Large.
 - **Removing a chat:** `removeChat` at once, then offer Undo with `restoreChat`. That works for at least a day.
 - **No checkpoints:** `repository.noCheckpoints` says why, for example because the folder has no git.
 - **Streaming:** text grows about 25 times a second. The text being written is the last item of a turn that is `working`.
@@ -196,9 +196,12 @@ Rules that keep it calm:
 - **Entrances come from `lib/motion.ts`**, once per thing, and never from a CSS animation. Those start again whenever something is shown or moved. `tests/app/still.spec.ts` records all of it.
 - **Little room hides panes, it does not squeeze them.** `hiddenIn` in `tree.ts` says which make way. They stay in the page with the place they had, so nothing in them loads again.
 - **A fault stays where it is.** `components/Boundary.tsx` is around each tab, each row of tabs, the panes as a whole, the sidebar and what floats, each with a way to go on. `workspace.ts` refuses a layout that does not fit the open tabs.
+- **A lost page loads again** (`src/app/recover.ts`), with its layout and drafts. After the fourth time in a minute Puffin asks what to do.
+- **`content-visibility: hidden` never on a size container:** Chromium 156 then crashes when something reads the styles of the page. That is why `.content` holds a `.view`.
 - **A message is always somewhere you can see it:** in the box, on its way (`chat/sending.ts`), or in the chat. It keeps its `messageId` until the engine answers, so it can go again after a lost connection. When it is refused, the text goes back in the box, or in a new chat when its own is gone.
 - **Messages with Undo, the strip with pane keys and news about the engine share the title bar,** one at a time, because there they cover nothing.
 - **Approvals use no token of the theme** (`styles/approval.css`), and mark characters that would be invisible.
+- **Modes in the window** are in `chat/modes.ts`: icons, the mode a new chat starts with, and which one Shift + Tab or a ready plan proposes. Never full access by itself. A mode chosen in one new chat does not carry over to the next; the default is the engine's `defaultModeId`.
 - **Agent text** goes through `chat/markdown`. HTML in it stays text and pictures are not loaded. Links open with `window.puffin.openLink`, which only takes web and mail addresses.
 
 `npm run test:app` runs `speed.spec.ts` last and alone, because it measures time.

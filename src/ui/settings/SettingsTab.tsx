@@ -2,10 +2,11 @@ import type { ReactNode } from 'react';
 import type { Tab } from '../panes/workspace.ts';
 import { Appearance } from './Appearance.tsx';
 import { Keyboard } from './Keyboard.tsx';
+import { NewChats } from './NewChats.tsx';
 import type { SettingsPage } from './pages.ts';
 import { Projects } from './Projects.tsx';
 
-const PAGES: Record<SettingsPage, () => ReactNode> = { look: Appearance, projects: Projects, keys: Keyboard };
+const PAGES: Record<SettingsPage, () => ReactNode> = { look: Appearance, start: NewChats, projects: Projects, keys: Keyboard };
 
 export function SettingsTab({ tab }: { tab: Tab }) {
   const Page = PAGES[tab.about as SettingsPage];

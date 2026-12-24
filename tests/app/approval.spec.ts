@@ -148,11 +148,42 @@ test('a network address is allowed once or for the project, and the settings tak
   const project = view.getByRole('region', { name: 'garden-planner' });
   await expect(project).toContainText('registry.npmjs.org');
   await project.getByRole('button', { name: 'Take back registry.npmjs.org' }).press('Enter');
-  await expect(project).toContainText('No addresses. Puffin asks for each one.');
+  await expect(project).not.toContainText('registry.npmjs.org');
   expect(await page.evaluate(() => document.activeElement !== document.body)).toBe(true);
   await garden.tab('Use the network').click();
   await garden.send('The network, once more');
   await expect(card.getByRole('button', { name: 'Allow once' })).toBeVisible();
+});
+
+test('always allow says exactly what it allows, and the settings take it back', async ({ garden }) => {
+  const { view } = garden;
+  const card = view.getByRole('region', { name: 'Approval' });
+  await garden.send('Ask for approval, long');
+  await expect(card).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Always allow' })).toHaveCount(0); // Only where the engine offers it.
+  await card.getByRole('button', { name: 'Don’t allow' }).click();
+  await garden.finished();
+
+  await garden.send('Ask for approval');
+  await expect(card).toContainText('“Always allow” also lets the agent do this later without a question: npm install, with any options or words after it but no other command, in this project');
+  await expect(card.getByRole('button')).toHaveText(['Don’t allow', 'Allow once', 'Always allow']);
+  await card.getByRole('button', { name: 'Always allow' }).press('Enter');
+  await expect(view).toContainText('You always allow this in the project: Run a command · npm install date-fns');
+  await expect(view.getByText('Installed. You can use it now.')).toBeVisible();
+  await garden.finished();
+  await garden.send('Ask for approval again');
+  await expect(view.getByText('Installed. You can use it now.')).toHaveCount(2);
+  await expect(card).toHaveCount(0);
+
+  await garden.palette('settings projects');
+  const project = view.getByRole('region', { name: 'garden-planner' });
+  await garden.size(700, 600);
+  await expect.poll(() => project.locator('.rule').evaluate((rule) => rule.scrollWidth <= rule.clientWidth)).toBe(true); // Every word can be read.
+  await project.getByRole('button', { name: /^Take back npm install/ }).press('Enter');
+  await expect(project).not.toContainText('npm install');
+  await garden.tab('Ask for approval, long').click();
+  await garden.send('Ask for approval once more');
+  await expect(card.getByRole('button', { name: 'Always allow' })).toBeVisible();
 });
 
 test('a helper agent is named at its steps and at what it asks', async ({ garden }) => {

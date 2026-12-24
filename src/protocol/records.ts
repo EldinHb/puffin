@@ -213,6 +213,8 @@ export const Turn = z.object({
    * their own. Empty when the agent does not say.
    */
   models: z.array(z.string()).default([]),
+  /** The model that was chosen for this turn, by its name in `models`. Null when the agent does not say. */
+  chosenModel: z.string().nullable().default(null),
   /** When it was rewound. Windows never see rewound turns, nor what is in them. */
   removedAt: time.nullable().default(null),
 });

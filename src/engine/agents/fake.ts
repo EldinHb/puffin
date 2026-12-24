@@ -86,6 +86,7 @@ export class FakeAgent implements AgentAdapter {
     /** Asks, unless the mode of this moment says yes by itself. */
     const approve = (ask: Parameters<TurnEvents['approve']>[0], sends = false) =>
       mode === 'full' || (mode === 'auto' && !sends) ? Promise.resolve(true) : events.approve(ask);
+    events.chosenModel(modelId === 'fake-large' ? 'Fake Large' : 'Fake Small');
     // As Claude Code does with its smallest one.
     events.model(modelId === 'fake-large' || mode === 'plan' ? 'Fake Large' : 'Fake Small');
     let count = 0;

@@ -10,7 +10,7 @@
   padding: 24px var(--pad) 12vh;
 }
 .chat.new h1 { font-size: var(--t-hero); line-height: 1.15; letter-spacing: -.01em; text-align: center; }
-.chat.new > .dim { min-height: 1.5em; margin-top: -8px; text-align: center; }
+.chat.new > .dim { min-height: 1.5em; max-width: 620px; margin-top: -8px; text-align: center; text-wrap: balance; }
 .chat > .scroll { flex: 1; min-height: 0; }
 .chat > .scroll:focus-visible { outline-offset: -2px; border-radius: 0 0 var(--r-pane) var(--r-pane); }
 
@@ -49,30 +49,43 @@
   scrollbar-width: thin;
   scrollbar-color: var(--outline-variant) transparent;
 }
-.composer .row { flex-wrap: nowrap; gap: 6px; margin-left: -6px; }
+.composer .row { flex-wrap: nowrap; align-items: flex-end; gap: 6px; margin-left: -6px; }
+.composer .chips { display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 34px; }
+.new .composer .chips { flex: 1; flex-wrap: wrap; }
+.new .composer .grow { display: none; }
 .composer .chip { min-width: 0; overflow: hidden; }
 .composer .chip > span { overflow: hidden; text-overflow: ellipsis; }
+/* Full access can be seen at once in every pane, and is no more than that. */
+.composer .mode.full { background: var(--bad-container); color: var(--on-bad-container); }
 .chat:not(.new) .composer { display: flex; align-items: flex-end; gap: 8px; padding: 8px 8px 8px 18px; }
 .chat:not(.new) .composer textarea { margin: 0 0 5px; min-height: 24px; font-size: inherit; flex: 1; min-width: 0; }
-.chat:not(.new) .composer .row { margin: 0; flex: none; max-width: 60%; }
-/* With less room the model says less, and never half a word. The menu and the tip have all of it. */
+.chat:not(.new) .composer .row { margin: 0; flex: none; max-width: 66%; }
+/* With less room the text gets a line of its own, and then the rest says less, but never half a word.
+   The menu and the tip have all of it. */
 .composer .model .ic:first-child { display: none; }
-@container (max-width: 640px) { .composer .model .effort { display: none; } }
-@container (max-width: 480px) {
-  .new .composer .row { flex-wrap: wrap; }
-  .chat.new h1 { font-size: var(--t-title); }
+@container (max-width: 640px) {
+  .chat:not(.new) .composer { display: block; padding: 12px 8px 8px 16px; }
+  .chat:not(.new) .composer textarea { margin-bottom: 4px; }
+  .chat:not(.new) .composer .row { margin-left: -8px; max-width: none; }
 }
-@container (max-width: 520px) {
+@container (max-width: 520px) { .composer .model .effort { display: none; } }
+@container (max-width: 480px) { .chat.new h1 { font-size: var(--t-title); } }
+@container (max-width: 440px) {
   .composer .model { width: 28px; padding: 0; flex: none; justify-content: center; }
   .composer .model .ic:first-child { display: block; width: 18px; height: 18px; }
   .composer .model > :not(:first-child) { display: none; }
+}
+@container (max-width: 300px) {
+  .chat:not(.new) .composer .mode { width: 28px; padding: 0; flex: none; justify-content: center; }
+  .chat:not(.new) .composer .mode .ic { margin: 0; }
+  .chat:not(.new) .composer .mode > span { display: none; }
 }
 /* A low pane has room for the box, not for a question above it. */
 @container (max-height: 300px) {
   .chat.new { padding-block: 8px; gap: 12px; }
   .chat.new h1 { display: none; }
 }
-@container (max-width: 340px) { .chat:not(.new) .composer .use { display: none; } }
+@container (max-width: 380px) { .chat:not(.new) .composer .use { display: none; } }
 
 /* Messages that wait until the agent can take them. */
 .waiting { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }

@@ -92,6 +92,51 @@ test('many tabs in a narrow pane keep their names, and a list has them all', asy
   await expect(garden.tab('Apples')).toBeInViewport({ ratio: 0.9 });
 });
 
+test('tabs whose names start alike show where they differ, and a name that is cut off has a tip', async ({ garden }) => {
+  const { page } = garden;
+  for (const text of ['Topic about roses', 'Topic about beans', 'Topic about leeks']) {
+    await garden.say(text);
+    await garden.newChat();
+  }
+  await garden.paneKey('|');
+  await garden.size(1100, 700);
+  const row = page.locator('.pane:not(.focus)');
+  // The part that differs has all its room before the rest gets any.
+  for (const word of ['roses', 'beans', 'leeks']) {
+    const own = row.locator('.name > span:last-child', { hasText: word });
+    await expect(own).toHaveText(word);
+    expect(await own.evaluate((one) => one.scrollWidth <= one.clientWidth)).toBe(true);
+  }
+  const tip = page.locator('.tip');
+  const beans = row.getByRole('tab', { name: 'Topic about beans' });
+  // Tabs glide to a new size, and then another one can come under a pointer that stands still.
+  let last = '';
+  await expect.poll(async () => last === (last = JSON.stringify(await beans.boundingBox())), { intervals: [100] }).toBe(true);
+  await beans.hover();
+  await expect(tip).toHaveText('Topic about beans');
+  await page.mouse.move(600, 500);
+  await expect(tip).toHaveCount(0);
+  // By keyboard too.
+  await garden.tab('Topic about roses').click();
+  await garden.tab('Topic about roses').press('ArrowRight');
+  await expect(garden.tab('Topic about beans')).toBeFocused();
+  await expect(tip).toHaveText('Topic about beans');
+  // The row scrolls below the pointer: the tip is about what is there now.
+  await page.mouse.move(600, 500);
+  await garden.tab('Topic about beans').hover();
+  await page.getByRole('tablist').filter({ has: garden.tab('Topic about beans') }).evaluate(async (list) => {
+    list.dispatchEvent(new Event('scroll'));
+    await new Promise((done) => setTimeout(done, 100));
+    list.dispatchEvent(new Event('scroll'));
+  });
+  await expect(tip).toHaveText('Topic about beans');
+  // Where all of the name is there, a tip would only repeat it.
+  await page.mouse.move(600, 500);
+  await garden.tab('New chat').hover();
+  await page.waitForTimeout(700);
+  await expect(tip).toHaveCount(0);
+});
+
 test('the strip with keys and the message with Undo cover nothing you type in', async ({ garden }) => {
   const { page } = garden;
   await garden.say('Hello');
@@ -123,6 +168,19 @@ test('splitting past the limit says why', async ({ garden }) => {
   await expect(garden.page.locator('.pane')).toHaveCount(2);
 });
 
+test('a tip comes and stays while a chat streams in another pane', async ({ garden }) => {
+  const { page, view } = garden;
+  await garden.paneKey('|');
+  await garden.send('Give me a long reply');
+  await expect.poll(() => view.locator('.scroll').evaluate((one) => one.scrollTop)).toBeGreaterThan(0);
+  await page.locator('.pane:not(.focus)').getByRole('button', { name: 'Zoom this pane' }).hover();
+  const tip = page.locator('.tip');
+  await expect(tip).toBeVisible({ timeout: 2000 });
+  await page.waitForTimeout(500);
+  await expect(tip).toBeVisible();
+  await expect(view.getByRole('button', { name: 'Stop' })).toBeVisible(); // It did stream all that time.
+});
+
 test('after scrolling up while text streams, a button goes to the newest', async ({ garden }) => {
   const { page } = garden;
   await garden.send('Give me a long reply');
@@ -137,18 +195,18 @@ test('after scrolling up while text streams, a button goes to the newest', async
   await expect(garden.view.getByText('This is the end of the long reply.')).toBeInViewport();
 });
 
-test('model and effort can be chosen in a pane of any width, and their names are never cut off', async ({ garden }) => {
+test('mode, model and effort can be chosen in a pane of any width, and their names are never cut off', async ({ garden }) => {
   const { page } = garden;
-  const fits = async () => {
-    const wrong = await garden.view.locator('.composer').evaluate((box) => {
+  /** The names that are cut off, or parts that stick out. */
+  const cutOff = () =>
+    garden.view.locator('.composer').evaluate((box) => {
       const edge = box.getBoundingClientRect();
-      const parts = [...box.querySelectorAll<HTMLElement>('.row > *, .row .chip > span')].filter((one) => one.offsetWidth > 0 && !one.classList.contains('grow'));
+      const parts = [...box.querySelectorAll<HTMLElement>('.chips > *, .send, .chip > span')].filter((one) => one.offsetWidth > 0);
       return parts
         .filter((one) => one.scrollWidth > one.clientWidth + 1 || one.getBoundingClientRect().right > edge.right || one.getBoundingClientRect().left < edge.left)
-        .map((one) => one.textContent);
+        .map((one) => `${one.textContent}, in a pane of ${box.closest('.content')!.clientWidth}`);
     });
-    expect(wrong).toEqual([]);
-  };
+  const fits = () => expect.poll(cutOff).toEqual([]);
   const width = () => garden.view.evaluate((one) => one.clientWidth);
   /** The panes follow the window a moment later, and later still on a busy computer. */
   const isLaidOut = () =>
@@ -187,9 +245,11 @@ test('model and effort can be chosen in a pane of any width, and their names are
     await real();
     await fits();
     await expect(model).toBeVisible();
+    await expect(garden.view.getByRole('button', { name: /^Mode:/ })).toBeVisible();
   };
   await sweep(check);
   await garden.size(1440, 900);
+  await expect.poll(() => page.evaluate(() => innerWidth)).toBe(1440);
   await garden.paneKey('|');
   await expect(page.locator('.pane')).toHaveCount(2);
   await garden.tab('Hello').click();
@@ -197,9 +257,16 @@ test('model and effort can be chosen in a pane of any width, and their names are
   const narrow = await sweep(check);
   expect(Math.min(...narrow)).toBeLessThan(300);
 
-  // By keyboard, in the narrowest pane and while the agent works.
   await garden.size(850, 600);
   await expect.poll(width).toBeLessThan(300);
+  // The box of a new chat puts them below each other.
+  await garden.tab('New chat').click();
+  await expect.poll(isLaidOut).toBe(true);
+  expect(await width()).toBeLessThan(300);
+  await fits();
+  await garden.tab('Hello').click();
+
+  // By keyboard, in the narrowest pane and while the agent works.
   await garden.send('long');
   await garden.box.fill('more');
   await expect(garden.view.getByRole('button', { name: 'Stop' })).toBeVisible();

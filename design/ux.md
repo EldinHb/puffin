@@ -36,6 +36,27 @@ It sits **at the top of the Projects and chats sidebar, and is gone when it is e
 
 Not chosen: its own rail icon (usually empty), a bell or pop-ups (they interrupt), a home screen (the first screen is a chat box).
 
+## Modes
+
+Each chat has a mode: how much the agent asks. It stands in the reply box beside the model, always visible, and can change at any time, also while the agent works.
+
+| Mode | In short |
+| --- | --- |
+| Ask | Asks before edits and commands, unless they only read or a rule allows them |
+| Accept edits | Changes project files without asking if you can get them back. Outside the sandbox, most commands ask. New chats start here |
+| Plan | Reads and makes a plan, changes nothing until you agree |
+| Auto | Judges by itself what is safe, asks about the rest |
+| Full access | Asks nothing, also not before a push |
+
+- **Changing it:** the menu explains each mode in a line. Shift + Tab in the reply box goes to the next one, but never to Full access: you choose that by name, in the menu or the palette, without a dialog. Tab and F6 still leave the box.
+- **No slip gives Full access.** The palette finds it only by “full” or “mode”, always last and never chosen beforehand, also not when it was used lately. The mode of now is in the list, marked “Now”.
+- **The sandbox** has one quiet line in the mode menu and its tip when it is on for the project, and nothing when it is off.
+- **Full access** has a colour and an open lock of its own, in every pane and theme. In the narrowest pane the icon stays.
+- **A mode the model does not have** stays in the menu, with the reason.
+- **Always allow** stands on an approval where the agent offers it, with the exact rule in words. It counts for the project; Settings, Projects shows it and takes it back. A push never has it.
+- **A ready plan** waits in the chat and in Needs you. One button goes on in the mode you normally use, a menu has the others, and a field says what should be different. Full access is never the proposed one.
+- **Settings:** New chats has the mode that chats start in. Projects has a sandbox switch for each project, off at first, that says what it does and what it does not do.
+
 ## Tasks
 
 One task has one stage: **Plan, Build, Check, Finish**. Finish holds both work that is ready to accept and work you accepted, which leaves the board after a week. The chat and the board draw the same tasks. Cards cannot be dragged or added: new work starts in a chat, and a stage changes because work happened.
@@ -49,9 +70,10 @@ One task has one stage: **Plan, Build, Check, Finish**. Finish holds both work t
 | Reviewed and tested | **Yes**: accept it or throw it away |
 | Accepted, thrown away or stopped by you | No |
 
-- **Work is folded** into one line under each reply, “Worked for 48 s”, which opens to the steps.
+- **Work is folded** into one line under each reply, “Worked for 48 s”, which opens to the steps. When another model than the chosen one worked, it stands beside it: “Planned with Sonnet 5.6”.
+- **What a chat cost** stands in the reply box. When the price of a turn is not known, it says “at least”.
 - **Agents talk in their own tab.** The lead's chat shows only a status per task and a message count.
-- **Accept** puts work into main on this computer. **Push** is separate, in Git, and always asks.
+- **Accept** puts work into main on this computer. **Push** is separate, in Git. A push by an agent asks first in every mode but Full access. Puffin reads the command, so it does not see a push inside a script.
 - **Rewind** is on each of your messages. It takes chat and code back together.
 - **Approval windows** (push, install a plugin) use a fixed look that themes cannot reach.
 
@@ -74,7 +96,7 @@ Drag a tab to a pane edge to split it, to the middle or the tab row to join it, 
 
 When there is no room for all panes at a useful size, the ones you used longest ago make way until there is; a list beside the tabs still has them. Messages with Undo and the strip with keys are in the title bar, where they cover nothing.
 
-F6 moves between rail, sidebar, panes and Undo. Command Z takes back the last removal when you are not typing. Dividers also take focus and arrow keys. A mode avoids clashes with editors, terminals and window managers.
+Shift + Tab in the reply box goes to the next mode. F6 moves between rail, sidebar, panes and Undo. Command Z takes back the last removal when you are not typing. Dividers also take focus and arrow keys. A mode avoids clashes with editors, terminals and window managers.
 
 ## Look and motion
 

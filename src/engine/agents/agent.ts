@@ -140,6 +140,8 @@ export interface TurnEvents {
   usage(usage: Usage): void;
   /** The name of a model that works in this turn, also for a helper agent. Naming it again is fine. */
   model(name: string): void;
+  /** The name of the model that was chosen for this turn, as `model` would give it. */
+  chosenModel(name: string): void;
   /**
    * What the user wrote since the turn began. Taking it means the agent has it now. An agent that
    * cannot take messages during a turn never calls this; they are sent when the turn ends.

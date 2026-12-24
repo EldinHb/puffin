@@ -42,7 +42,8 @@ export function ChatTab({ tab }: { tab: Tab }) {
 
 /** One quiet line below a new chat. */
 function Hint({ tabId }: { tabId: string }) {
-  const { project } = useStart(tabId);
+  const { project, agent, modeId } = useStart(tabId);
+  const mode = agent?.modes.find(({ id }) => id === modeId);
   const isFirst = useEngine((state) => state.chats.size === 0);
   const usedPalette = useStore(memory, ({ usedPalette }) => usedPalette);
   const repositories = useEngine((state) => state.repositories);
@@ -52,9 +53,9 @@ function Hint({ tabId }: { tabId: string }) {
   const hint = noCheckpoints
     ? [noCheckpoints.message, noCheckpoints.fix].filter(Boolean).join(' ')
     : !project
-      ? 'Choose the folder you want to work in. Nothing is pushed or posted without your yes.'
-      : isFirst
-        ? 'One agent starts on it. Nothing is pushed or posted without your yes.'
+      ? 'Choose the folder you want to work in.'
+      : mode && (isFirst || mode.kind === 'full')
+        ? `${mode.name}: ${mode.description}`
         : usedPalette
           ? ''
           : 'Command K finds chats and commands.';

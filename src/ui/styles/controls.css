@@ -75,6 +75,32 @@ textarea { resize: none; field-sizing: content; }
 .seg button:last-child { border-radius: var(--r-s) var(--r-full) var(--r-full) var(--r-s); }
 .seg button[aria-pressed=true] { background: var(--primary); color: var(--on-primary); border-radius: var(--r-full); }
 
+.switch {
+  width: 44px;
+  height: 26px;
+  border-radius: var(--r-full);
+  background: var(--surface-container-highest);
+  box-shadow: inset 0 0 0 2px var(--outline);
+  position: relative;
+  flex: none;
+  transition: background-color .2s;
+}
+.switch i {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  width: 14px;
+  height: 14px;
+  border-radius: var(--r-full);
+  background: var(--outline);
+  transition: all var(--fast) var(--spring);
+  display: grid;
+  place-items: center;
+}
+.switch[aria-checked=true] { background: var(--primary); box-shadow: none; }
+.switch[aria-checked=true] i { left: 21px; top: 3px; width: 20px; height: 20px; background: var(--on-primary); color: var(--primary); }
+.switch .ic { width: 14px; height: 14px; }
+
 .delta { font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .delta b { font-weight: 600; }
 .plus { color: var(--good); }
@@ -152,11 +178,15 @@ textarea { resize: none; field-sizing: content; }
   max-width: 320px;
   max-height: calc(100vh - 16px);
   overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--outline-variant) transparent;
   background: var(--surface-container-high);
   border-radius: var(--r-l);
   padding: 6px;
   box-shadow: 0 4px 18px #0003;
 }
+/* A low window, also by zooming in: wider, so that the explanations take fewer lines. */
+@media (max-height: 420px) { .menu { max-width: min(490px, 100vw - 16px); } }
 .menu button {
   display: flex;
   align-items: center;
@@ -171,13 +201,17 @@ textarea { resize: none; field-sizing: content; }
 .menu small { display: block; }
 .menu-head { font-size: var(--t-small); color: var(--on-surface-variant); padding: 6px 12px 4px; }
 
+/* There, but not to choose now. The line below it says why. */
+.menu button[aria-disabled] { color: var(--on-surface-variant); cursor: default; background: none; }
+.menu button[aria-disabled] > :is(.ic, span) > :not(small), .menu button[aria-disabled] > .ic { opacity: .6; }
+.menu button > span { flex: 1; }
+
 .tip {
   position: fixed;
   z-index: 70;
   max-width: min(420px, calc(100vw - 16px));
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  width: max-content;
+  overflow-wrap: anywhere;
   background: var(--inverse-surface);
   color: var(--inverse-on-surface);
   font-size: 12px;

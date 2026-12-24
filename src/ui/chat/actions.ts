@@ -1,10 +1,11 @@
-import { ProblemError, toProblem, type Problem } from '../../protocol/index.ts';
+import { ProblemError, repositoriesOf, toProblem, type Problem } from '../../protocol/index.ts';
 import { engineState, request } from '../client.ts';
 import { drawNow, focusInside, panelElement } from '../lib/focus.ts';
 import { flash } from '../lib/motion.ts';
 import { createStore } from '../lib/store.ts';
 import { activeTab, close, findTab, openTab, retarget, tabById, type Tab } from '../panes/workspace.ts';
-import { remember, side, showSnack } from '../shell/state.ts';
+import { remember, say, side, showSnack } from '../shell/state.ts';
+import { modesFor, type ModeChoice } from './modes.ts';
 import { carryOut, isStarting, putOnItsWay, sending, type Sending } from './sending.ts';
 import { addToDraft, choices, choose, drafts, forgetDraft, lastChoice, resolve, setDraft, type Choice } from './drafts.ts';
 
@@ -104,7 +105,7 @@ export async function startChat(tabId: string) {
   const text = drafts.get()[tabId]?.trim();
   // A second Enter must not start another chat.
   if (!text || isStarting(tabId)) return;
-  const { project, agent, model, effortId } = resolve(engineState(), choices.get()[tabId] ?? lastChoice.get());
+  const { project, agent, model, effortId, modeId } = resolve(engineState(), choices.get()[tabId] ?? lastChoice.get());
   if (project && agent?.problem) {
     // The reason is on screen for as long as it is true. The message waits in the box.
     setProblem(tabId, undefined);
@@ -116,7 +117,7 @@ export async function startChat(tabId: string) {
     if (!project) throw new ProblemError('invalid', 'Choose a folder first.', 'The agent works in that folder.');
     if (!agent) throw new ProblemError('agent-unavailable', 'Puffin is still looking for agents.', 'Try again in a moment.');
     if (!model) throw new ProblemError('agent-unavailable', `${agent.name} has no models to choose from.`, 'Choose another agent, or start Puffin again.');
-    await deliver(putOnItsWay(tabId, text, { projectId: project.id, agentId: agent.id, modelId: model.id, effortId }));
+    await deliver(putOnItsWay(tabId, text, { projectId: project.id, agentId: agent.id, modelId: model.id, effortId, modeId }));
   });
 }
 
@@ -165,6 +166,24 @@ function began(tabId: string, chatId: string, text: string, isFirst: boolean) {
 /** Goes on with what was on its way when the app quit. */
 export function resumeSending() {
   for (const message of sending.get()) void attempt(message.key, () => deliver(message));
+}
+
+/** The modes for the chat in this tab, which may not have started, and how to change it. Null when there are none. */
+export function modeOf(tab: Tab): { all: ModeChoice[]; nowId: string | null; hasSandbox: boolean; pick: (mode: ModeChoice) => void } | null {
+  const state = engineState();
+  const chat = tab.about === null ? undefined : state.chats.get(tab.about)?.chat;
+  const start = resolve(state, choices.get()[tab.id] ?? lastChoice.get());
+  const agent = chat ? state.agents.find(({ id }) => id === chat.agentId) : start.agent;
+  const modelId = chat?.modelId ?? start.model?.id;
+  if (tab.kind !== 'chat' || !agent?.modes.length || !modelId) return null;
+  const pick = async ({ id: modeId, name }: ModeChoice) => {
+    if (!chat) choose(tab.id, { modeId });
+    else if (!(await attempt(chat.id, () => request('updateChat', { chatId: chat.id, modeId })))) return;
+    say(`Mode: ${name}`);
+  };
+  const place = chat ?? start.project;
+  const hasSandbox = place !== undefined && place !== null && repositoriesOf(state, place).some(({ sandbox }) => sandbox);
+  return { all: modesFor(agent, modelId), hasSandbox, nowId: chat ? chat.modeId : start.modeId, pick: (mode) => void pick(mode) };
 }
 
 export async function takeBack(chatId: string, messageId: string) {

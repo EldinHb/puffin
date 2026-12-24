@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { PRODUCT, toProblem, type ClientMessage } from '../protocol/index.ts';
 import { EngineLink } from './engine-link.ts';
+import { recoverPage } from './recover.ts';
 import { explained } from '../system/problems.ts';
 import { findHome, type Home } from './home.ts';
 
@@ -70,7 +71,9 @@ function openWindow() {
     window = null;
   });
 
-  void window.loadURL(page);
+  const load = () => void window?.loadURL(page);
+  recoverPage(window, load, () => app.quit());
+  load();
 }
 
 /** Only our own page may talk to us: not a frame inside it, and nothing else that got into the window. */
