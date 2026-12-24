@@ -23,13 +23,13 @@ import type { AgentAdapter, Always, Answer, PlanAnswer, TurnEvents, TurnInput, T
 import type { Copies } from './copies.ts';
 import { checkFolder, type ProjectSettings } from './folder.ts';
 import { newestSubjects } from './commits.ts';
-import { capture, changedFiles, deleteCheckpoint, GitError, saveCheckpoint } from './git.ts';
+import { capture, changedFiles, deleteCheckpoint, GitError, repositoryOf, saveCheckpoint } from './git.ts';
 import { planGitChange, type GitRequest } from './git-tool.ts';
 import { endProcesses, ProcessTree } from './leftovers.ts';
 import { logFault } from './log.ts';
 import { isInside, realPath } from './paths.ts';
 import { changedList, checkTogether } from './projects.ts';
-import { describePush, planPush, push, type PushRequest } from './push.ts';
+import { describePush, planPush, push, tellOwner, type PushRequest } from './push.ts';
 import { allowAddress, allowAlways, findRepository, openRepository, settingsIfTrusted, repository, trustedSettings, trustRepository } from './repositories.ts';
 import { Results } from './results.ts';
 import { newId, type Store } from './store.ts';
@@ -399,15 +399,13 @@ export class Chats {
     return this.change(chatId, (results) => results.undoRewind(chatId));
   }
 
-  /** Also while the agent works. */
-  async ownBranches(chatId: string) {
-    const chat = this.chat(chatId);
-    return this.copies && !chat.worksInFolder ? (await this.copies.ownBranches(chat)).map(({ repositoryId, name }) => ({ repositoryId, name })) : [];
-  }
-
   async keepBranches(chatId: string) {
+    const made = this.copies ? await this.copies.keepBranches(this.chat(chatId)) : [];
     const chat = this.chat(chatId);
-    return this.copies && !chat.worksInFolder ? this.copies.keepBranches(chat) : [];
+    const isMade = (id: string, name: string) => made.some((one) => one.repositoryId === id && one.name === name);
+    const repositories = chat.repositories.map((one) => (one.worktree ? { ...one, worktree: { ...one.worktree, kept: one.worktree.kept.filter(({ name }) => !isMade(one.repositoryId, name)) } } : one));
+    if (made.length) this.store.putChat({ ...chat, repositories });
+    return made;
   }
 
   /** Changes the copies of a chat while no agent works in it. */
@@ -682,9 +680,9 @@ export class Chats {
     const step = this.addItem(turn, { ...making, state: 'working' });
     if (known) put({ ...known, isReady: false }); // After a crash halfway it is made again.
     try {
-      copy = put(await this.copies!.create(chat, repository(this.store, id)));
+      copy = put(await this.copies!.create(chat, repository(this.store, id), signal));
     } catch (error) {
-      this.store.putItem({ ...step, ...making, state: 'failed' });
+      this.store.putItem({ ...step, ...making, state: signal.aborted ? 'stopped' : 'failed' });
       throw error;
     }
     this.store.putItem({ ...step, ...making, detail: copy.folder, state: 'done' });
@@ -819,14 +817,16 @@ export class Chats {
 
   private async askToPush(turn: Turn, running: RunningTurn, request: PushRequest, id?: string): Promise<string> {
     const { signal } = running.stop;
-    const { id: repositoryId, top: repository } = await this.placeOf(turn, id);
-    const plan = await planPush(repository, request);
+    const { id: repositoryId, top } = await this.placeOf(turn, id);
+    const plan = await planPush(top, request);
     if (!plan) return 'The remote already has this branch as it is. There is nothing to push.';
     const { title, detail, reason } = describePush(plan);
     const allowed =
       this.asksNothing(turn) || (await this.waitForUser<boolean>(turn, running, { kind: 'approval', title, detail: visible(detail), note: null, reason, ...OPEN, repositoryId }));
     if (!allowed) return 'The user did not allow this push. Do not try it another way.';
     await push(plan, request, signal);
+    const { folder } = repository(this.store, repositoryId);
+    if (!this.store.chat(turn.chatId)!.worksInFolder) await repositoryOf(folder).then((owner) => tellOwner(plan, owner)).catch((error: unknown) => logFault('telling the user’s repository about a push', error)); // A fetch does it too.
     return `Pushed ${plan.branch} (${plan.commit.slice(0, 10)}) to ${plan.remote}.`;
   }
 

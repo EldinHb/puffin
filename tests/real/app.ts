@@ -132,13 +132,15 @@ export class RealApp {
   }
 
   /** The same for Antigravity, in a home of its own with these settings. */
-  async openAntigravity(script: Call[][] | Parameters<typeof scriptedAntigravity>[0], { settings = {}, env = {} }: { settings?: object; env?: Record<string, string> } = {}) {
+  async openAntigravity(script: Call[][] | Parameters<typeof scriptedAntigravity>[0], { settings = {}, appSettings = {}, env = {} }: { settings?: object; /** Of all apps of Antigravity. */ appSettings?: object; env?: Record<string, string> } = {}) {
     const own = join(this.home, 'own-home');
     const answer = Array.isArray(script) ? ({ results }: Asked) => (script.flat()[results] ? [script.flat()[results]!] : 'Ready.') : script;
     const model = await scriptedAntigravity((asked) => JSON.parse(JSON.stringify(answer(asked)).replaceAll('@copy', () => this.place)) as Call[] | string);
     this.closing.push(model.close);
     mkdirSync(join(own, '.gemini/antigravity-cli'), { recursive: true });
     writeFileSync(join(own, '.gemini/antigravity-cli/settings.json'), JSON.stringify({ modelProvider: 'gemini', ...settings }));
+    mkdirSync(join(own, '.gemini/config'), { recursive: true });
+    writeFileSync(join(own, '.gemini/config/config.json'), JSON.stringify({ userSettings: appSettings }));
     if (this.app) await this.quit();
     await this.open({ ...env, HOME: own, GEMINI_API_KEY: FAKE_TOKEN, GOOGLE_GEMINI_BASE_URL: model.address });
     return model;

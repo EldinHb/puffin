@@ -232,20 +232,13 @@ export async function stopTurn(chatId: string) {
   set(false);
 }
 
-/** Null when the copies cannot be looked in. */
-const ownBranches = (chatId: string) => request('ownBranches', { chatId }).then(
-  ({ branches }) => branches,
-  () => null,
-);
-
-/** Removes a chat at once, unless something of it would be lost: then the user is asked first. */
+/** Removes a chat at once, unless only the chat shows some of its work: then the user is asked first. */
 export async function removeChat(chatId: string, leave = () => {}) {
   const chat = engineState().chats.get(chatId)?.chat;
   if (!chat) return;
-  const hasCopies = chat.repositories.some(({ worktree }) => worktree);
-  const branches = hasCopies ? await ownBranches(chatId) : [];
-  if (branches?.length === 0) await removeNow(chatId, leave);
-  else removal.set({ chatId, title: chat.title, branches, hasMore: chat.repositories.length > 1, leave });
+  const branches = chat.repositories.flatMap(({ repositoryId, worktree }) => (worktree?.kept ?? []).map(({ name }) => ({ repositoryId, name })));
+  if (branches.length) removal.set({ chatId, title: chat.title, branches, hasMore: chat.repositories.length > 1, leave });
+  else await removeNow(chatId, leave);
 }
 
 /** Returns why the branches could not be kept. Then the chat stays. */
@@ -253,7 +246,7 @@ export async function keepAndRemove(chatId: string, leave: () => void): Promise<
   try {
     const { kept } = await request('keepBranches', { chatId });
     removal.set(null);
-    await removeNow(chatId, leave, kept.length ? `Kept in your own ${new Set(kept.map((one) => one.repositoryId)).size === 1 ? 'repository' : 'repositories'}: ${listed(kept.map((one) => one.as))}.` : undefined);
+    await removeNow(chatId, leave, kept.length ? `Now in your own repository: ${listed(kept.map((one) => one.as))}.` : undefined);
     return null;
   } catch (error) {
     return toProblem(error);

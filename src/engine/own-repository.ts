@@ -3,6 +3,7 @@ import { constants, createReadStream, existsSync, lstatSync } from 'node:fs';
 import { chmod, copyFile, mkdir, mkdtemp, open, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { git, lfsStorage, quoted, settingsOf, type Setting } from './git.ts';
 import { largeFilesIn } from './lfs.ts';
 import { logFault } from './log.ts';
@@ -32,26 +33,32 @@ function ifMissing(error: unknown) {
   if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
 }
 
-/** Makes one in `top`, for the files that are there or still have to come. Without a branch it stands on the commit itself. */
-export async function makeRepository(repository: string, top: string, { branch, head }: { branch: string | null; head: string }) {
+/**
+ * Makes one in `top`, for the files that are there or still have to come. Without a branch it stands on
+ * the commit itself. `kept` is where the other branches of an earlier one are, see `keepOthers`.
+ */
+export async function makeRepository(repository: string, top: string, { branch, head, kept }: { branch: string | null; head: string; kept: string }, signal?: AbortSignal) {
   const own = join(top, '.git');
   const [common, format, refs] = await Promise.all([commonOf(repository), git(repository, ['rev-parse', '--show-object-format']), refsOf(repository)]);
   await mkdir(top, { recursive: true });
   await git(top, ['init', '--quiet', '--template=', `--object-format=${format}`], { env: { GIT_DEFAULT_REF_FORMAT: 'files' } });
   await mkdir(join(own, 'info'), { recursive: true });
   await Promise.all([
-    cloneObjects(join(common, 'objects'), join(own, 'objects')),
+    cloneObjects(join(common, 'objects'), join(own, 'objects'), signal),
     cloneHooks(join(common, 'hooks'), join(own, 'hooks')),
     ...[['shallow', join(common, 'shallow')], ['info/exclude', join(common, 'info/exclude')], ['info/attributes', join(common, 'info/attributes')], ['info/sparse-checkout', await placeIn(repository, 'info/sparse-checkout')]].map(
       ([name, from]) => copyFile(from!, join(own, name!)).catch(ifMissing),
     ),
   ]);
   await writeSettings(repository, common, top);
-  await cloneLargeFiles(repository, common, top);
+  await cloneLargeFiles(repository, common, top, signal);
+  signal?.throwIfAborted();
 
   const named = [...refs].flatMap(([name, { commit, leadsTo }]): [string, string][] => (leadsTo ? [] : [[name, commit]]));
   await writeFile(join(own, 'puffin-refs'), asLines(new Map(named)));
   const all = new Map(named);
+  const others = [...(await refsOf(repository, kept))].map(([name, { commit }]) => [name.slice(kept.length + 1), commit] as const);
+  for (const [name, commit] of others) if (!name.startsWith('stash/')) all.set(`refs/${name}`, commit);
   if (branch) all.set(`refs/heads/${branch}`, head);
   await writeFile(join(own, 'packed-refs'), `# pack-refs with: sorted \n${asLines(all)}`);
   for (const [name, { leadsTo }] of refs) {
@@ -61,6 +68,40 @@ export async function makeRepository(repository: string, top: string, { branch, 
   }
   await writeFile(join(own, 'HEAD'), branch ? `ref: refs/heads/${branch}\n` : `${head}\n`);
   await git(top, ['cat-file', '-e', `${head}^{tree}`]);
+  const stash = others.filter(([name]) => name.startsWith('stash/')).sort(([a], [b]) => Number(b.slice(6)) - Number(a.slice(6)));
+  for (const [, commit] of stash) await git(top, ['stash', 'store', '-m', await git(top, ['log', '-1', '--format=%s', commit]), commit]);
+}
+
+export interface Kept {
+  /** Such as `feature`, `tag v2` or `stash`. */
+  name: string;
+  /** Where it is in the repository of the user. */
+  ref: string;
+}
+
+/**
+ * Keeps in the repository of the user what an agent committed on other branches, tagged or stashed in
+ * its copy, as hidden refs below `kept`. So it stays when the copy goes, and a new copy has it again.
+ */
+export async function keepOthers(top: string, repository: string, branch: string, kept: string): Promise<Kept[]> {
+  const [here, theirs, before, known, stash] = await Promise.all([
+    refsOf(top, 'refs/heads', 'refs/tags'), refsOf(repository), refsOf(repository, kept), knownRefs(top), git(top, ['rev-list', '--walk-reflogs', 'refs/stash']).catch(() => ''),
+  ]);
+  const tips = new Set([...theirs.values()].map(({ commit }) => commit));
+  const now = new Map(stash.split('\n').filter(Boolean).map((commit, index) => [`${kept}/stash/${index}`, commit]));
+  for (const [name, { commit, leadsTo }] of here) {
+    if (leadsTo || name === `refs/heads/${branch}` || tips.has(commit) || known.get(name) === commit) continue;
+    // The user has it when it is below one of theirs. It fails when they do not know it at all.
+    if ((await git(repository, ['rev-list', '--max-count=1', commit, '--not', '--branches', '--tags', '--remotes']).catch(() => commit)) !== '') now.set(`${kept}/${name.slice('refs/'.length)}`, commit);
+  }
+  const changed = [...now].filter(([ref, commit]) => before.get(ref)?.commit !== commit);
+  await bring(top, repository, changed.map(([, commit]) => commit));
+  const gone = [...before.keys()].filter((ref) => !now.has(ref));
+  // First what goes: `a` has to go before `a/b` can come.
+  for (const lines of [gone.map((ref) => `delete ${ref}\n`), changed.map(([ref, commit]) => `update ${ref} ${commit}\n`)]) {
+    if (lines.length) await git(repository, ['update-ref', '--no-deref', '--stdin'], { input: lines.join('') });
+  }
+  return [...now.keys()].map((ref) => ({ ref, name: ref.slice(kept.length + 1).replace(/^heads\//, '').replace(/^tags\//, 'tag ').replace(/^stash\/0$/, 'stash').replace(/^stash\//, 'stash ') }));
 }
 
 /**
@@ -95,6 +136,10 @@ export async function refsOf(repository: string, ...which: string[]): Promise<Ma
 
 const asLines = (refs: Map<string, string>) => [...refs].sort(([a], [b]) => (a < b ? -1 : 1)).map(([name, commit]) => `${commit} ${name}\n`).join('');
 
+/** Where the branches and tags of the user were when they last came in. */
+const knownRefs = async (top: string) =>
+  new Map((await readFile(join(top, '.git/puffin-refs'), 'utf8').catch(() => '')).split('\n').filter(Boolean).map((line) => [line.slice(line.indexOf(' ') + 1), line.slice(0, line.indexOf(' '))]));
+
 /**
  * The branches and tags that the user moved since the last time move in the copy too, as in a second
  * folder of the same repository. Not one that the agent moved itself, or works on.
@@ -102,7 +147,7 @@ const asLines = (refs: Map<string, string>) => [...refs].sort(([a], [b]) => (a <
 export async function bringRefs(repository: string, top: string) {
   const own = join(top, '.git');
   const file = join(own, 'puffin-refs');
-  const known = new Map((await readFile(file, 'utf8').catch(() => '')).split('\n').filter(Boolean).map((line) => [line.slice(line.indexOf(' ') + 1), line.slice(0, line.indexOf(' '))]));
+  const known = await knownRefs(top);
   const theirs = new Map([...(await refsOf(repository))].flatMap(([name, { commit, leadsTo }]): [string, string][] => (leadsTo ? [] : [[name, commit]])));
   const moved = [...new Set([...known.keys(), ...theirs.keys()])].filter((name) => known.get(name) !== theirs.get(name));
   if (!moved.length) return;
@@ -184,12 +229,13 @@ async function takeIn(repository: string, pack: string) {
 }
 
 /** Without what git was still writing. */
-async function cloneFolder(from: string, to: string, skip: string[] = []): Promise<boolean> {
+async function cloneFolder(from: string, to: string, { skip = [], signal }: { skip?: string[]; signal?: AbortSignal } = {}): Promise<boolean> {
+  signal?.throwIfAborted();
   await mkdir(to, { recursive: true });
   const inside = await readdir(from, { withFileTypes: true }).catch((error: unknown) => (ifMissing(error), []));
   const all = await Promise.all(inside.filter(({ name }) => !skip.includes(name) && !/^(tmp_|incoming-|.*\.lock$)/.test(name)).map((one) => {
     const [source, target] = [join(from, one.name), join(to, one.name)];
-    if (one.isDirectory()) return cloneFolder(source, target);
+    if (one.isDirectory()) return cloneFolder(source, target, { signal });
     return copyFile(source, target, constants.COPYFILE_FICLONE).then(() => true, (error: unknown) => (ifMissing(error), false));
   }));
   return all.every(Boolean);
@@ -200,9 +246,9 @@ async function cloneFolder(from: string, to: string, skip: string[] = []): Promi
  * objects, and then deletes them where they were. So what is alone comes first, and the lists of what
  * is together are read until nothing was missing.
  */
-async function cloneObjects(from: string, to: string) {
-  await cloneFolder(from, to, ['pack', 'info']);
-  for (let left = 5; !(await cloneFolder(join(from, 'pack'), join(to, 'pack'))) && left; left--);
+async function cloneObjects(from: string, to: string, signal?: AbortSignal) {
+  await cloneFolder(from, to, { skip: ['pack', 'info'], signal });
+  for (let left = 5; !(await cloneFolder(join(from, 'pack'), join(to, 'pack'), { signal })) && left; left--);
   // It can borrow from another repository, named by where that is from here.
   const others = await readFile(join(from, 'info/alternates'), 'utf8').catch(() => '');
   const lines = others.split('\n').filter((line) => line && !line.startsWith('#')).map((line) => (isAbsolute(line) || line.startsWith('"') ? line : join(from, line)));
@@ -215,35 +261,72 @@ async function cloneHooks(from: string, to: string) {
   if (names.length) await cloneFolder(from, to);
 }
 
+/** Files that git reads by a name, seen from the top of the repository. */
+const NAMED_FILES = /^(core\.(excludesfile|attributesfile)|commit\.template|blame\.ignorerevsfile|mailmap\.file|gpg\.ssh\.(allowedsignersfile|revocationfile))$/i;
+
 /** Writes what counts in the repository of the user, also the settings of their own that only count in its place. */
 async function writeSettings(repository: string, common: string, top: string) {
   const file = join(top, '.git/config');
   const begin = await readFile(file, 'utf8');
   const all = await settingsOf(repository);
   const isOwn = ({ scope }: Setting) => scope === 'local' || scope === 'worktree';
-  const lines = all.filter((one) => isOwn(one) && !isAboutPlace(one.name)).map((one) => settingLine(placed(one, repository)));
-  const hooks = all.findLast((one) => isOwn(one) && /^core\.hookspath$/i.test(one.name));
-  const folder = hooks && resolve(repository, hooks.value.replace(/^~(?=\/)/, homedir()));
-  if (folder && folder !== join(common, 'hooks')) lines.push(settingLine({ name: 'core.hooksPath', value: isInside(repository, folder) ? relative(repository, folder) || '.' : folder, hasValue: true }));
+  const isShort = (address: string) => all.some(({ name, value }) => /^url\..*\.(push)?insteadof$/i.test(name) && value !== '' && address.startsWith(value));
+  const lines = all.filter((one) => isOwn(one) && !isAboutPlace(one.name)).map((one) => settingLine(isShort(one.value) ? one : placed(one, repository)));
   const partial = all.find(({ name }) => /^extensions\.partialclone$/i.test(name));
   if (partial) lines.push('[core]\n\trepositoryformatversion = 1\n', settingLine(partial));
+  for (const one of all) if (isOwn(one) && NAMED_FILES.test(one.name)) lines.push(...(await ownFile(one, repository, top)));
   await writeFile(file, `${begin}${lines.join('')}`);
 
-  // Such as another address for everything in ~/Work.
-  const here = (await settingsOf(top)).filter((one) => !isOwn(one)).map(({ name, value }) => `${name}\n${value}`);
-  const only = all.filter((one) => {
-    if (!['system', 'global'].includes(one.scope) || isAboutPlace(one.name)) return false;
-    const at = here.indexOf(`${one.name}\n${one.value}`);
-    if (at >= 0) here.splice(at, 1);
-    return at < 0;
-  });
-  if (only.length) await writeFile(file, `${begin}${only.map(settingLine).join('')}${lines.join('')}`);
+  // Such as another address for everything in ~/Work. All values of that name, because the last one counts.
+  const theirs = all.filter((one) => ['system', 'global'].includes(one.scope) && !isAboutPlace(one.name));
+  const here = (await settingsOf(top)).filter((one) => !isOwn(one));
+  const valuesOf = (list: Setting[], name: string) => list.flatMap((one) => (one.name === name ? [one.value] : []));
+  const only = theirs.filter(({ name }) => !isDeepStrictEqual(valuesOf(theirs, name), valuesOf(here, name)));
+  const hooks = await hooksLine(repository, common, top, all.findLast(({ name, scope }) => scope !== 'command' && /^core\.hookspath$/i.test(name)));
+  // An empty one first makes that a list of programs begins again.
+  const lists = [...new Set(only.map(({ name }) => name))].filter((name) => /^credential\.(.*\.)?helper$/i.test(name));
+  const first = [...lists.map((name) => ({ name, value: '', hasValue: true })), ...only].map(settingLine);
+  await writeFile(file, `${begin}${first.join('')}${lines.join('')}${hooks}`);
 }
 
-/** The address of a remote on this computer can be written as it is seen from the user's folder. */
+/** Hooks in the project itself come from the copy, those in git's own folder were or are copied, and others stay where they are. */
+async function hooksLine(repository: string, common: string, top: string, given: Setting | undefined): Promise<string> {
+  if (!given) return '';
+  const folder = realPath(resolve(repository, given.value.replace(/^~(?=\/)/, homedir())));
+  const line = (value: string) => settingLine({ name: 'core.hooksPath', value, hasValue: true });
+  if (isInside(common, folder)) {
+    const own = join(top, '.git/hooks');
+    if (folder !== join(common, 'hooks')) {
+      await rm(own, { recursive: true, force: true });
+      await cloneHooks(folder, own);
+    }
+    return line(own);
+  }
+  // From a linked worktree it can name the main one.
+  const around = [realPath(repository), dirname(common)].find((one) => isInside(one, folder));
+  return line(around === undefined ? folder : relative(around, folder) || '.');
+}
+
+/** One that git does not have is not in the copy, so it gets the file as it is now. */
+async function ownFile({ name, value }: Setting, repository: string, top: string): Promise<string[]> {
+  if (!value || isAbsolute(value) || value.startsWith('~')) return [];
+  if (await git(repository, ['ls-files', '--', value])) return [];
+  const to = join(top, '.git/info', `puffin-${name.toLowerCase()}`);
+  const isThere = await copyFile(resolve(repository, value), to).then(() => true, () => false);
+  return isThere ? [settingLine({ name, value: to, hasValue: true })] : [];
+}
+
+/**
+ * The address of a remote on this computer can be written as it is seen from the user's folder. One
+ * inside that folder, or that folder itself, is the copy here: nothing in it may lead back.
+ */
 function placed(one: Setting, repository: string): Setting {
-  const isPath = /^remote\..*\.(push)?url$/i.test(one.name) && !/^[^/]+:/.test(one.value) && !isAbsolute(one.value) && one.value !== '';
-  return isPath ? { ...one, value: resolve(repository, one.value) } : one;
+  if (!/^remote\..*\.(push)?url$/i.test(one.name) || one.value === '') return one;
+  const path = one.value.replace(/^file:\/\/(?=\/)/i, '');
+  if (/^[^/]+:/.test(path)) return one;
+  const target = resolve(repository, path);
+  if (isInside(realPath(repository), realPath(target))) return { ...one, value: relative(realPath(repository), realPath(target)) || '.' };
+  return isAbsolute(path) ? one : { ...one, value: target };
 }
 
 function settingLine({ name, value, hasValue }: Pick<Setting, 'name' | 'value' | 'hasValue'>): string {
@@ -255,11 +338,11 @@ function settingLine({ name, value, hasValue }: Pick<Setting, 'name' | 'value' |
 const usesLargeFiles = (settings: Setting[]) => settings.some(({ name }) => /^filter\.lfs\.(clean|process)$/.test(name));
 const largeFilesOf = (repository: string, common: string, settings: Setting[]) => join(lfsStorage(repository, common, settings), 'objects');
 
-async function cloneLargeFiles(repository: string, common: string, top: string) {
+async function cloneLargeFiles(repository: string, common: string, top: string, signal?: AbortSignal) {
   const settings = await settingsOf(repository);
   if (!usesLargeFiles(settings)) return;
   const [from, to] = [largeFilesOf(repository, common, settings), largeFilesOf(top, join(top, '.git'), await settingsOf(top))];
-  if (from !== to && existsSync(from)) await cloneFolder(from, to);
+  if (from !== to && existsSync(from)) await cloneFolder(from, to, { signal });
 }
 
 /** Each is only taken when it is what its name says. */

@@ -41,8 +41,6 @@ interface Copy {
   history: { turn: number; files: Files }[];
   /** For undoing. */
   before: Files;
-  /** The branches of "branches" are in the user's repository now. */
-  keptBranches: boolean;
   /** The first Accept did not work, for a chat that plays that. */
   wasRefused: boolean;
 }
@@ -68,7 +66,7 @@ export class ScriptedCopies implements Copies {
 
   create(chat: Chat, { folder, name }: Repository): Promise<Worktree> {
     const copy = `${folder}-copies/${chat.id}/${name}`;
-    return Promise.resolve({ folder: copy, top: copy, branch: `puffin/${chat.id.slice(0, 8)}`, target: 'main', uncommitted: 2, missing: ['.env', 'node_modules/'], isReady: false });
+    return Promise.resolve({ folder: copy, top: copy, branch: `puffin/${chat.id.slice(0, 8)}`, target: 'main', uncommitted: 2, missing: ['.env', 'node_modules/'], kept: [], isReady: false });
   }
 
   refill() {
@@ -95,15 +93,8 @@ export class ScriptedCopies implements Copies {
     return Promise.resolve();
   }
 
-  ownBranches(chat: Chat) {
-    const isOwn = chat.title.toLowerCase().includes('branches') && !this.copy(chat.id).keptBranches;
-    return Promise.resolve(isOwn ? chat.repositories.map(({ repositoryId }, index) => ({ repositoryId, name: index ? 'zones/api' : 'try-zones' })) : []);
-  }
-
-  async keepBranches(chat: Chat) {
-    const own = await this.ownBranches(chat);
-    this.copy(chat.id).keptBranches = true;
-    return own.map((one) => ({ ...one, as: one.name === 'try-zones' ? 'try-zones-2' : one.name }));
+  keepBranches(chat: Chat) {
+    return Promise.resolve(chat.repositories.flatMap(({ repositoryId, worktree }) => (worktree?.kept ?? []).map(({ name }) => ({ repositoryId, name, as: `${name}-2` }))));
   }
 
   recover() {
@@ -130,7 +121,10 @@ export class ScriptedCopies implements Copies {
     this.set(copy, turn.number, files);
     const changed = chat.repositories.filter(({ repositoryId, access }) => access === 'change' && files[repositoryId]?.length);
     const gaps: Finished['repositories'][number]['gaps'] = copy.text.includes('submodule') ? ['submodules'] : [];
-    return Promise.resolve({ repositories: changed.map(({ repositoryId }) => ({ repositoryId, files: files[repositoryId]!, gaps, skippedHooks: copy.text.includes('hook') ? ['pre-commit'] : [], message: copy.text.includes('unnamed') ? null : repositoryId !== first && copy.text.includes('own message') ? 'Give each garden its time zone' : PROPOSED })), isNew, leftOut: [], branches: turn.number === 1 && copy.text.includes('branches') && first ? [{ repositoryId: first, names: ['try-zones'] }] : [] });
+    // Commits on a branch that is not in the result.
+    const here = first !== undefined && copy.text.includes('other branch') ? [first] : [];
+    const kept = here.map((repositoryId) => ({ repositoryId, kept: [{ name: 'feature', ref: `refs/puffin/kept/${chat.id.slice(0, 8)}/heads/feature` }] }));
+    return Promise.resolve({ repositories: changed.map(({ repositoryId }) => ({ repositoryId, files: files[repositoryId]!, gaps, skippedHooks: copy.text.includes('hook') ? ['pre-commit'] : [], message: copy.text.includes('unnamed') ? null : repositoryId !== first && copy.text.includes('own message') ? 'Give each garden its time zone' : PROPOSED })), isNew, leftOut: [], branches: here.map((repositoryId) => ({ repositoryId, names: ['feature'] })), kept });
   }
 
   diff(_: Chat, __: ResultItem, ___: string, path: string): Promise<FileDiff> {
@@ -199,7 +193,7 @@ export class ScriptedCopies implements Copies {
 
   private copy(chatId: string): Copy {
     let copy = this.copies.get(chatId);
-    if (!copy) this.copies.set(chatId, (copy = { text: '', files: {}, history: [], before: {}, wasRefused: false, keptBranches: false }));
+    if (!copy) this.copies.set(chatId, (copy = { text: '', files: {}, history: [], before: {}, wasRefused: false }));
     return copy;
   }
 }

@@ -76,6 +76,20 @@ test('“always allow” in one repository does not count in the other', async (
   expect([others(real).allowed.length, real.repository().allowed.length]).toEqual([1, 0]);
 });
 
+test('also in Full access it changes nothing in the one that is only read, with a command either', async ({ real }) => {
+  real.makeBeside('docs', { 'x.txt': 'x\n' });
+  real.beside = [{ name: 'docs', access: 'read' }];
+  real.modeId = 'full';
+  await real.openScripted(({ results }) => {
+    const calls = [bash('touch one.txt'), bash('touch ../docs/two.txt'), bash('cd ../docs && rm x.txt'), file('Write', { file_path: join(real.place, '../docs/three.txt'), content: 'x\n' })];
+    return calls[results] ? [calls[results]] : 'Ready.';
+  });
+  await real.start('Go.');
+  await real.until('Done');
+  expect(files(real)).toEqual([['one.txt']]);
+  expect(['x.txt', 'two.txt', 'three.txt'].map((name) => existsSync(join(real.placeOf('docs'), name)))).toEqual([true, false, false]);
+});
+
 test('in the sandbox: works in both, cannot change the one that is only read, and pushes each one apart', async ({ real }) => {
   const remote = join(real.home, 'web.git');
   execFileSync('git', ['init', '-q', '--bare', remote]);
@@ -87,7 +101,7 @@ test('in the sandbox: works in both, cannot change the one that is only read, an
   await real.openScripted(({ results }) => {
     const calls = [
       bash('echo 1 > a.txt; echo 2 > ../web/b.txt; cat ../docs/x.txt'),
-      bash('echo 3 > ../docs/c.txt; echo 3 > ../web/.git/config; echo 3 > ../web/.mcp.json; mkdir ../web/.claude'),
+      bash(`node -e 'require("fs").writeFileSync("../docs/c.txt", "x")' 2>&1 | grep -o 'not permitted' | head -1; echo 3 > ../web/.git/config; echo 3 > ../web/.mcp.json; mkdir ../web/.claude`),
       file('Write', { file_path: join(real.place, '../docs/d.txt'), content: 'x\n' }),
       bash('git add a.txt && git commit -qm first && cd ../web && git add b.txt && git commit -qm second && git log --format=%s'),
       push(null),
@@ -100,7 +114,7 @@ test('in the sandbox: works in both, cannot change the one that is only read, an
   const asked = await real.answerAll(true);
   await real.until('Done');
   expect(asked.map(({ title, detail }) => `${title}, ${detail.split('\n')[0]}`)).toEqual([
-    'Run a command, echo 3 > ../docs/c.txt; echo 3 > ../web/.git/config; echo 3 > ../web/.mcp.json; mkdir ../web/.claude', // For git's own file. The yes does not open it.
+    expect.stringMatching(/^Run a command, node -e .*mkdir \.\.\/web\/\.claude$/), // For git's own file. The yes does not open it.
     `Push to a remote, To: ${real.remote}`, `Push to a remote, To: ${remote}`,
   ]);
   expect([git(real.remote, 'log', '--format=%s', '--all').split('\n')[0], git(remote, 'log', '--format=%s', '--all').split('\n')[0]]).toEqual(['first', 'second']);

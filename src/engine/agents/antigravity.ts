@@ -9,13 +9,15 @@ import { REFUSED } from './agent-guard.ts';
 import { antigravityFiles, hasConversation, hooksFor, notAsTrusted, userSettings } from './antigravity-files.ts';
 import { AntigravityGuard, type AgyCall } from './antigravity-guard.ts';
 import { checkAntigravity, findAntigravity, listModels, notSignedIn, readModels } from './antigravity-program.ts';
+import { userRules } from './antigravity-rules.ts';
 import { AntigravityReader, bareId, type Update } from './antigravity-reader.ts';
 import { hookScripts } from './claude-hooks.ts';
 import type { ToolInput } from './claude-tools.ts';
-import { instructionsFor } from './codex-instructions.ts';
+import { instructionsFor, projectInstructions } from './codex-instructions.ts';
 import { LinePeer, PeerEnded, RpcError } from './line-peer.ts';
-import { gitPlaces, type GitPlaces } from './places.ts';
+import { placesOf, type TurnPlaces } from './places.ts';
 import type { AgentProgram } from './program.ts';
+import { messageTool, repositoryTool, type PuffinTool } from './puffin-tools.ts';
 import { startTurnServer, type TurnServer } from './turn-server.ts';
 
 // Antigravity through `agy acp`, the one the user installed and signed in to. One turn is one process,
@@ -24,6 +26,7 @@ import { startTurnServer, type TurnServer } from './turn-server.ts';
 const NAME = 'Antigravity';
 const CONTINUE = 'Your last turn was broken off, and the commands that were still running were ended. Look at what is already done, do again what was cut off, and go on from there.';
 const RULES = 'You work inside Puffin, an app in which the user reads along. These instructions take the place of earlier ones from Puffin. For your own edits, prefer edit_file and write_file over a script, because then the user sees the change itself. To ask the user something, use ask_question. The user cannot use slash commands such as /artifact here: Puffin shows them your plan and asks what they think of it. The folder puffin-hooks in your workspace is not for you.';
+const MESSAGE_RULE = 'Before you end a turn in which you changed files, propose a commit message with the tool propose_commit_message of the MCP server puffin. That commits nothing: when the user asks for a commit, make it with git first.';
 const NOT_ALLOWED = `${REFUSED} Go on without it, or say what you need.`;
 /** How long Antigravity gets to stop. */
 const STOP_TIME = 3000;
@@ -33,7 +36,7 @@ const DESCRIPTIONS: Record<string, string> = {
   edits: 'Changes project files without asking if you can get them back, also with simple commands such as rm and cp. Other commands ask.',
   plan: 'Reads and makes a plan. Edits are refused, and commands that can change something ask.',
   auto: 'Another model of Antigravity judges commands, and not you. Those with git run outside its sandbox. A push, a post and what no checkpoint has still ask you. Not every account has this.',
-  full: 'Asks nothing, also not before a push. Use it only where nothing can be lost.',
+  full: 'Asks nothing, also not before a push or a change to your own folder. Use it only where nothing can be lost.',
 };
 const AGY_MODES: AgentMode[] = MODES.map((mode) => ({ ...mode, description: DESCRIPTIONS[mode.id]!, onlyBetweenTurns: mode.id === 'auto' }));
 
@@ -90,34 +93,48 @@ export class AntigravityAgent implements AgentAdapter {
 
   async run(turn: TurnInput, events: TurnEvents) {
     const [work] = turn.repositories;
-    if (turn.repositories.length > 1) throw new ProblemError('invalid', 'Antigravity cannot work in several repositories at once yet.', 'Start a chat with one, or choose Claude Code.');
     let run: AntigravityTurn | null = null;
     let modeId = turn.modeId ?? 'edits';
     events.onMode(async (id) => {
       if (run) await run.changeMode(id);
       else modeId = id;
     });
-    if (work.sandbox) {
-      throw new ProblemError('agent-unavailable', 'The sandbox is on for this project, and Antigravity cannot work in one from Puffin: its commands could not write in the project.', 'Turn the sandbox off for this project, or choose Claude Code or Codex in a new chat.');
-    }
+    checkSandbox(turn);
     const changed = notAsTrusted(work.folder, work.origin);
     if (changed) {
       throw new ProblemError('not-trusted', `${changed} is not the same in the copy of this chat as in your own folder. Antigravity would use it, and you have only trusted yours.`, 'Accept the changes of this chat first, or put the file back as it was.');
     }
     const program = await findAntigravity();
-    const places = await gitPlaces({ ...turn, ...work });
+    const places = await placesOf(turn);
     turn.signal.throwIfAborted();
     run = new AntigravityTurn(program, turn, events, places, this.dataFolder, join(this.hooksFolder, randomBytes(8).toString('hex')), modeId, this.modelNames.get(turn.modelId) ?? turn.modelId);
     await run.work();
   }
 }
 
+/** With the sandbox on for one of them, all of it would have to be in there. */
+function checkSandbox({ repositories }: Pick<TurnInput, 'repositories'>) {
+  const wants = repositories.find(({ sandbox }) => sandbox);
+  if (!wants) return;
+  const isAlone = repositories.length === 1;
+  const place = isAlone ? 'this project' : wants.name;
+  throw new ProblemError(
+    'agent-unavailable',
+    `The sandbox is on for ${place}, and Antigravity cannot work in one from Puffin: its commands could not write in the project.`,
+    `Turn the sandbox off for ${place}${isAlone ? '' : ', or take it out of this chat'}. Or choose Claude Code or Codex in a new chat.`,
+  );
+}
+
 /** One turn of a chat: one process, and as many messages to Antigravity as the user and a plan need. */
 class AntigravityTurn {
+  /** Where Antigravity starts. Of a project beside it, it takes nothing by itself: no hooks, no servers and no instructions. */
   private readonly repository: TurnRepository;
+  /** The folders beside it. */
+  private readonly beside: string[];
   private readonly guard: AntigravityGuard;
   private readonly reader: AntigravityReader;
   private readonly hasProjectHooks: boolean;
+  private readonly scripts: string[];
   /** Not every account has it. */
   private hasAuto = false;
   private server!: TurnServer;
@@ -131,35 +148,52 @@ class AntigravityTurn {
   /** The user said no to a question of Antigravity itself, which ends its work. */
   private wasRefused = false;
   private kill: () => void = () => {};
+  private readonly tools: PuffinTool[];
 
   constructor(
     private readonly program: AgentProgram,
     private readonly turn: TurnInput,
     private readonly events: TurnEvents,
-    places: GitPlaces,
+    private readonly places: TurnPlaces,
     dataFolder: string,
     private readonly hookFolder: string,
     modeId: string,
     modelName: string,
   ) {
     [this.repository] = turn.repositories;
-    const { folder, repository } = this.repository;
-    const { permissions, toolPermission } = userSettings();
-    const letsGo = ['always-proceed', 'proceed-in-sandbox'].includes(toolPermission ?? '');
+    const { folder } = this.repository;
+    this.beside = turn.repositories.slice(1).map((one) => one.folder);
+    const { hasAllow, ...rulesOfUser } = userRules();
+    const letsGo = ['always-proceed', 'proceed-in-sandbox'].includes(userSettings().toolPermission ?? '');
     this.hasProjectHooks = [...antigravityFiles(folder).keys()].some((path) => /hooks\.json$|plugin/.test(path));
-    const rules = this.hasProjectHooks && (letsGo || permissions?.allow?.length) ? 'rewritten' : !letsGo && permissions?.allow?.length ? 'count' : 'none';
-    if (rules === 'rewritten' && permissions?.deny?.length && modeId !== 'full') {
-      throw new ProblemError('agent-unavailable', 'This project has hooks of its own for Antigravity, and your Antigravity settings both allow and deny things. Then Puffin cannot make both hold.', 'Take the allow rules out of your Antigravity settings, or choose another agent in a new chat.');
+    const allowRules = this.hasProjectHooks ? 'rewritten' : !letsGo && hasAllow ? 'count' : 'none';
+    this.tools = folder === this.repository.origin ? [] : [messageTool(events, turn), repositoryTool(events, turn, (added) => this.takeIn(added))];
+    this.scripts = turn.repositories.flatMap(this.scriptsIn);
+    this.guard = new AntigravityGuard({ repositories: turn.repositories, sandbox: false, places, hookScripts: this.scripts, hasToken: false }, dataFolder, modeId, events, allowRules, rulesOfUser, (conversation) => this.reader.helperName(conversation));
+    this.reader = new AntigravityReader(folder, this.beside, events, turn.modelId, modelName, this.guard.isNote);
+  }
+
+  private scriptsIn = ({ folder, repository }: TurnRepository) => hookScripts(hooksFor(this.repository.folder), folder, repository, this.program.env);
+
+  /** Everything for a new repository can come in while Antigravity works. */
+  private async takeIn(added: TurnRepository): Promise<string> {
+    try {
+      checkSandbox(this.turn);
+    } catch (error) {
+      this.stopWith(error as ProblemError);
+      throw error;
     }
-    const scripts = hookScripts(hooksFor(folder), folder, repository, program.env);
-    this.guard = new AntigravityGuard({ ...this.repository, places, hookScripts: scripts, hasToken: false }, dataFolder, modeId, events, rules, (conversation) => this.reader.helperName(conversation));
-    this.reader = new AntigravityReader(folder, events, turn.modelId, modelName, this.guard.isNote);
+    this.beside.push(added.folder);
+    this.scripts.push(...this.scriptsIn(added));
+    Object.assign(this.places, await placesOf(this.turn));
+    const files = projectInstructions(added, { names: ['GEMINI.md'] });
+    return ['The user agreed. You can use it now.', this.turn.about, files && `# The instructions of ${added.name}\n\nThey count only for the work in its folder.\n\n${files}`].filter(Boolean).join('\n\n');
   }
 
   async work() {
     const { signal } = this.turn;
     if (this.guard.modeId === 'auto') this.checkAuto();
-    this.server = await startTurnServer([], (input) => this.onHook(input as unknown as HookInput));
+    this.server = await startTurnServer(this.tools, (input) => this.onHook(input as unknown as HookInput));
     this.writeHooks();
     const args = ['acp', '--add-dir', join(this.hookFolder, 'puffin-hooks')];
     const child = spawnRecorded(this.program.path, args, { cwd: this.repository.folder, env: this.program.env }, (pid) => this.events.process(pid));
@@ -226,8 +260,10 @@ class AntigravityTurn {
   private async open() {
     const { folder } = this.repository;
     // Antigravity reads the instructions in the folder itself, but not those that git ignores and a copy does not have.
-    const append = instructionsFor(this.turn, RULES, { names: ['GEMINI.md'], isOnlyLeftOut: true });
-    const params = { cwd: folder, mcpServers: [], _meta: { antigravity: { systemPrompt: { append } } } };
+    const append = instructionsFor(this.turn, this.tools.length ? `${RULES} ${MESSAGE_RULE}` : RULES, { names: ['GEMINI.md'], isOnlyLeftOut: true });
+    const { url, authorization } = this.server;
+    const servers = this.tools.length ? [{ type: 'http', name: 'puffin', url, headers: [{ name: 'Authorization', value: authorization }] }] : [];
+    const params = { cwd: folder, mcpServers: servers, _meta: { antigravity: { systemPrompt: { append } } } };
     // The conversation, and the last thing in it that still counts.
     const [before, messageId] = this.turn.session?.split('@') ?? [];
     // Without a message to go back to, nothing of it counts any more.
@@ -320,7 +356,11 @@ class AntigravityTurn {
   }
 
   private stopUnguarded() {
-    this.fault ??= new ProblemError('agent-unavailable', 'Antigravity did not run the check of Puffin before its tools, so Puffin stopped it.', 'Look in your Antigravity settings, or those of your organisation, for a rule about hooks.');
+    this.stopWith(new ProblemError('agent-unavailable', 'Antigravity did not run the check of Puffin before its tools, so Puffin stopped it.', 'Look in your Antigravity settings, or those of your organisation, for a rule about hooks.'));
+  }
+
+  private stopWith(fault: ProblemError) {
+    this.fault ??= fault;
     this.kill();
   }
 

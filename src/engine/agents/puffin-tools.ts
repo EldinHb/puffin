@@ -70,8 +70,11 @@ export const gitTools = (events: TurnEvents, addWorktree: (path: string) => Prom
   ),
 ];
 
+/** Said to a helper agent, whose question nobody could place. */
+export const ONLY_MAIN = 'Only the main agent can ask for a repository. Say in your answer which one you need.';
+
 /** For a chat with copies. `onAdded` is called when there is a new one, and the text tells the agent when it can use it. */
-export const repositoryTool = (events: TurnEvents, { repositories }: Pick<TurnInput, 'repositories'>, onAdded: (repository: TurnRepository) => string): PuffinTool =>
+export const repositoryTool = (events: TurnEvents, { repositories }: Pick<TurnInput, 'repositories'>, onAdded: (repository: TurnRepository) => string | Promise<string>): PuffinTool =>
   define(
     'add_repository',
     'Asks the user to add another git repository on this computer to your work, when you cannot do the task without it. You get a copy of it to work in. Use this instead of asking for a path in words, also when you only have to read it. Look for its folder beside the folder of the user, not beside your copy.',
@@ -92,10 +95,10 @@ export const repositoryTool = (events: TurnEvents, { repositories }: Pick<TurnIn
 export const messageTool = (events: TurnEvents, { repositories }: Pick<TurnInput, 'repositories'>): PuffinTool =>
   define(
     'propose_commit_message',
-    `Proposes a message for the commit that Puffin makes later, when the user accepts your work. It commits nothing: when the user asks you to commit, do that with git. Call it once, at the end of every turn in which you changed files${repositories.length > 1 ? ', for each repository that you changed' : ''}. It describes all of your work that the user did not accept yet, not only that of this turn. Follow the style of the newest commits, also in language.`,
+    `Proposes a message for the commit that Puffin makes later, when the user accepts your work. It commits nothing: when the user asks you to commit, do that with git. Call it once, at the end of every turn in which you changed files, and with several repositories for each that you changed. It describes all of your work that the user did not accept yet, not only that of this turn. Follow the style of the newest commits, also in language.`,
     {
       message: z.string().trim().min(1).describe('A first line of at most 72 characters that says what changes, and only when it needs a reason an empty line and a short text.'),
-      ...ofRepository(repositories),
+      ...REPOSITORY, // Always, because one can be added while the agent works.
     },
     ({ message, repository }) => {
       events.commitMessage(message, idOf(repositories, repository));

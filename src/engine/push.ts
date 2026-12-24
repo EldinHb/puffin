@@ -9,6 +9,7 @@ import { ProblemError } from '../protocol/index.ts';
 import { git, GitError } from './git.ts';
 import { runsOwnHook } from './folder.ts';
 import { checkUpload, inWords, largeFilesIn, uploadLargeFiles, type LargeFile } from './lfs.ts';
+import { bring, refsOf } from './own-repository.ts';
 import { isInside } from './paths.ts';
 import { shellEnv } from './shell-env.ts';
 
@@ -141,6 +142,19 @@ export async function push(plan: PushPlan, request: PushRequest, signal: AbortSi
   });
   // As git itself does after a push. When it cannot, only the next question shows too many commits.
   await git(plan.repository, ['update-ref', '--no-deref', `refs/remotes/${plan.remote}/${plan.branch}`, plan.commit, plan.base ?? '']).catch(() => {});
+}
+
+/**
+ * After a push from a copy: the user's own repository knows it too, as after a push of their own. Only
+ * when its remote of that name goes to the same address, and nobody moved what it knew meanwhile.
+ */
+export async function tellOwner({ repository, remote, url, branch, commit, base }: PushPlan, owner: string) {
+  const urls = (await git(owner, ['remote', 'get-url', '--push', '--all', remote])).split('\n').filter(Boolean);
+  if (urls.length !== 1 || (await finalUrl(owner, urls[0]!)) !== url) return;
+  const ref = `refs/remotes/${remote}/${branch}`;
+  if (((await refsOf(owner, ref)).get(ref)?.commit ?? null) !== base) return;
+  await bring(repository, owner, [commit]);
+  await git(owner, ['update-ref', '--no-deref', ref, commit, base ?? '']);
 }
 
 async function commits(repository: string, ...range: string[]): Promise<Commits> {

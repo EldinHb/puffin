@@ -27,8 +27,11 @@ const IN_PLACE: Record<string, RegExp> = { sed: /^-[a-zA-Z]*i|^--in-place/, gsed
 const OUTPUT: Record<string, RegExp> = { curl: /^(-[a-zA-Z#]*o|--output)$/, wget: /^(-[a-zA-Z]*O|--output-document)$/, sort: /^(-[a-zA-Z]*o|--output)$/ };
 const WRITERS = new Set([...COPIERS, ...Object.keys(IN_PLACE), ...Object.keys(OUTPUT), 'dd', 'find', 'patch']);
 
+/** They only make what is not there yet, which loses nothing. */
+const MAKERS = new Set(['touch', 'mkdir']);
+
 /** One program with its words, also from inside `sh -c`, `xargs` and the like. */
-interface Call {
+export interface Call {
   program: string;
   args: Word[];
   /** It gets more words when it runs, as with xargs. */
@@ -75,29 +78,37 @@ export function changesSomething(source: string, folder: string, project: string
 const GIT_READS = new Set('status log diff show rev-parse rev-list ls-files ls-tree cat-file blame grep describe shortlog merge-base for-each-ref show-ref whatchanged name-rev help version'.split(' '));
 
 /** True when this command changes something in a place, or something that git keeps for it, such as its stash. */
-export function worksIn(source: string, folder: string, place: string): boolean {
+export function worksIn(source: string, folder: string, given: string): boolean {
+  const place = realPath(given);
   const targets: string[] = [];
   const folders = [folder];
   for (const found of readAll(source, 0)) {
     if ('writes' in found) add(found.writes, folders, targets);
     else if (found.program === 'cd' || found.program === 'pushd') enter(found.args, folders);
+    else if (MAKERS.has(found.program)) add(plain(found.args), folders, targets);
     else if (found.program === 'git') {
       const { command, folder: other } = readGit(found.args);
       const here = other === null ? folders : folders.map((one) => resolve(one, other));
-      const named = found.args.some(({ text }) => /^--(git-dir|work-tree)/.test(text)) && found.args.some(({ text }) => text.includes(place));
+      const named = found.args.some(({ text }) => /^--(git-dir|work-tree)/.test(text)) && found.args.some(({ text }) => text.includes(place) || text.includes(given));
       if (command !== undefined && !GIT_READS.has(command) && (named || here.some((one) => one !== '' && isInside(place, realPath(one))))) return true;
     } else ofCall(found, folders, '/dev/null', targets);
   }
   return targets.some((path) => isInside(place, realPath(path)));
 }
 
-function changedBy(source: string, folder: string) {
+/** True when this command names something in the project, or the project itself, to change or make it. Only what can be read in it. */
+export function changesIn(source: string, folder: string, project: string): boolean {
+  return changedBy(source, folder, MAKERS).targets.map((path) => realPath(path)).some((path) => isInside(project, path) || isInside(path, project));
+}
+
+function changedBy(source: string, folder: string, makers = new Set<string>()) {
   const targets: string[] = [];
   const folders = [folder];
   let isUnclear = false;
   for (const found of readAll(source, 0)) {
     if ('writes' in found) isUnclear = !add(found.writes, folders, targets) || isUnclear;
     else if (found.program === 'cd' || found.program === 'pushd') enter(found.args, folders);
+    else if (makers.has(found.program)) add(plain(found.args), folders, targets);
     else isUnclear = ofCall(found, folders, '/dev/null', targets) !== null || (found.program === 'git' && discards(found.args, folders)) || isUnclear;
   }
   return { targets, folders, isUnclear };
@@ -138,6 +149,9 @@ function whereItIs(path: string): string | null {
     return null;
   }
 }
+
+/** Every program that a command starts, as far as that can be read in it. */
+export const callsIn = (source: string): Call[] => [...readAll(source, 0)].filter((found): found is Call => 'program' in found);
 
 function* readAll(source: string, depth: number): Generator<Call | Pick<Command, 'writes'>> {
   if (depth > 5) return; // The guard asks for these.

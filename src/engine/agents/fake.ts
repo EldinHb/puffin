@@ -45,7 +45,7 @@ const KINDS = {
     modes: [
       { id: 'read-only', name: 'Read only', kind: 'ask', description: 'Reads by itself, and asks before edits and commands.' },
       { id: 'workspace', name: 'Workspace', kind: 'edits', description: 'Changes project files and runs commands in its own sandbox.' },
-      { id: 'full', name: 'Full access', kind: 'full', description: 'Asks nothing, also not before a push. Use it only where nothing can be lost.' },
+      { id: 'full', name: 'Full access', kind: 'full', description: 'Asks nothing, also not before a push or a change to your own folder. Use it only where nothing can be lost.' },
     ],
     defaultModeId: 'workspace',
     warnings: [],

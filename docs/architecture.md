@@ -57,12 +57,15 @@ SQLite, from the module built into Node, behind one file so it can be swapped. T
 
 | | Claude Code | Codex | Antigravity |
 | --- | --- | --- | --- |
-| Other folders | `permissions.additionalDirectories` in the settings. As an option it also loads skills from there with their hooks, so that is not used | writable roots per turn | `--add-dir` |
-| Instructions of the others | Puffin adds the `CLAUDE.md` at their top. Deeper ones are not read | `AGENTS.md` only of the working folder: Puffin has to add the others | Not tested |
-| Rules in their settings | `claude` has one set for a session. Puffin judges allow rules per repository, and passes deny and ask rules on: for files with their place, for commands for the whole chat | Not tested | Not tested |
-| Sandbox | One for the whole process, so it is on for all when one of them wants it | The same | None |
+| Other folders | `permissions.additionalDirectories` in the settings. As an option it also loads skills from there with their hooks, so that is not used | It can read everywhere. In a sandbox our list of folders names the ones to write in | It can work everywhere, and our hook decides. `--add-dir` would also load hooks and servers from there, so that is not used |
+| Instructions of the others | Puffin adds the `CLAUDE.md` at their top. Deeper ones are not read | It reads only those of the working folder. Puffin adds the `AGENTS.md` at the top of the others | The same |
+| Rules in their settings | `claude` has one set for a session. Puffin judges allow rules per repository, and passes deny and ask rules on: for files with their place, for commands for the whole chat | None of a project count. “Always allow” is kept by Puffin, per repository | The same for the others. Settings of the first count, as with one repository |
+| Hooks, servers, skills of the others | Count, each for its own repository | Do not count | Do not count |
+| Only read | Edits and commands that change something there are refused, in every mode | The same | The same |
+| Sandbox | One for the whole process, so it is on for all when one of them wants it | The same | None. Puffin refuses the chat, names the repository, and says what to do |
+| One more during a turn | There after the question | Codex starts again with the same thread, in the same turn | There after the question |
 
-Codex and Antigravity do not do this yet: Puffin refuses such a chat with them and says what to choose instead.
+“Refused” is about what can be read in a command. What a program or a script does there is only held in by the sandbox; without it that stays in the copy and out of the result.
 
 One adapter per agent turns this into the same few events. **Dollars are estimates**, since a subscription is not billed per call. For Codex and Antigravity we multiply tokens by a price list, and show tokens where no price is known. A limit can be passed by about one model call.
 
@@ -168,8 +171,8 @@ Agents get a few MCP tools from Puffin. A secret per run tells the engine who is
 **With Antigravity it differs from Claude Code in this**
 1. The sandbox of a project cannot be used. Commands could then only write in the project with a rule in the user's own settings, and git does not work in a copy. So Puffin refuses to start Antigravity in a project with the sandbox on.
 2. Hooks, MCP servers, plugins and helper agents of a project (`.agents`, `.agent`) run once the folder is trusted: Antigravity has no way to leave them out. The trust question names them, comes back when they change, and a copy in which they differ from the user's folder is refused.
-3. Such a hook could rewrite a command after Puffin looked at it. So with hooks in the project Puffin looks at the command again when Antigravity asks. Auto cannot be used then, and neither can allow and deny rules of the user together, except in Full access.
-4. The allow rules of the user count in Ask and Accept edits, as in a terminal: a command that one covers runs without a question, unless it pushes, posts or loses work.
+3. Such a hook could rewrite a command after Puffin looked at it. So with hooks in the project Puffin looks at the command again when Antigravity asks. The allow rules of the user do not count then, so more is asked. Auto cannot be used then.
+4. The allow rules of the user count in Ask and Accept edits, as in a terminal: a command that one covers runs without a question, unless it pushes, posts or loses work. Deny rules hold in every mode, and ask rules in all but Auto, where the model judges, and Full access. Puffin judges those two itself. When it cannot tell whether a deny rule is about a command, and Antigravity's own judgement cannot be used, it asks.
 5. It reads with commands too. Puffin knows the ones that only read by a list. Another one asks, so Ask asks more than with Claude Code.
 6. At a limit or without a connection Antigravity tries again for about two and a half minutes before it says so.
 7. Each chat is also in the user's own list of conversations of Antigravity.

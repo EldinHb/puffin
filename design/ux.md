@@ -46,7 +46,7 @@ Each chat has a mode: how much the agent asks. It stands in the reply box beside
 | Accept edits | Changes project files without asking if you can get them back. Outside the sandbox, most commands ask. New chats start here |
 | Plan | Reads and makes a plan, changes nothing until you agree |
 | Auto | Judges by itself what is safe, asks about the rest |
-| Full access | Asks nothing, also not before a push |
+| Full access | Asks nothing, also not before a push or a change to your own folder |
 
 - **Changing it:** the menu explains each mode in a line. Shift + Tab in the reply box goes to the next one, but never to Full access: you choose that by name, in the menu or the palette, without a dialog. Tab and F6 still leave the box.
 - **No slip gives Full access.** The palette finds it only by “full” or “mode”, always last and never chosen beforehand, also not when it was used lately. The mode of now is in the list, marked “Now”.
@@ -88,7 +88,7 @@ One task has one stage: **Plan, Build, Check, Finish**. Finish holds both work t
 - **An answered approval** is one line, cut off at the end, that opens to all of it. Several that you allowed in a row are one line together. What you refused stays on its own.
 - **The commit message** is one line in the card: what the agent proposes, or else what you asked. It opens to all of it, to change it. It is there once for all repositories, and once for each when they differ. What you wrote stays through a restart and a refused Accept, until the agent proposes something new.
 - **After Accept**, one more sentence only when it matters: your folder is on another branch, so its files did not change; or you saved a file while Accept replaced it, with the place where your version is and a button to copy that path.
-- **Removing a chat** happens at once and can be undone. Only when the agent made commits on another branch that are nowhere else, a small question names them first: keep the branches and remove, remove, or cancel. Kept ones become branches in your own repository, under another name when yours is taken. No file changes.
+- **Removing a chat** happens at once and can be undone. Only when the agent has work on another branch, in a tag or in its stash, a small question names it first: make a branch of it and remove, remove, or cancel. Puffin keeps that work either way, but without the chat nothing shows it. The branches are in your own repository, under another name when yours is taken. No file changes.
 - **What Puffin says about a step** of its own, such as commits that stay in the copy, is plain text. Quotes are only for words of the agent, and the code font only for commands and files.
 - **Good to know** says only what can matter now: your uncommitted changes that the agent did not have, what Accept leaves out, and, when tests failed or could not run, the files that git leaves out of a copy. That there is no test command is said once per project, with a way to its settings. What is the same for all repositories is said once.
 - **One place decides what a result is called:** ready to accept, running the tests, tests failed, cannot be accepted yet, accepted in part. The card, Needs you, the sidebar and the tab use the same words and icon, also after a restart. While Accept is busy, the card says so. When work goes on after an Accept in part, the older card keeps saying where its part went.

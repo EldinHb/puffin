@@ -95,12 +95,11 @@ export interface OwnBranch {
   name: string;
 }
 
-/** A chat that the user wants to remove, and that has commits which are nowhere else. */
+/** A chat that the user wants to remove, and that has work which is in no branch of the user. */
 export interface Removal {
   chatId: string;
   title: string;
-  /** Null when Puffin could not find out. */
-  branches: OwnBranch[] | null;
+  branches: OwnBranch[];
   /** The chat has more than one repository, so a name of a branch says too little. */
   hasMore: boolean;
   /** Moves the focus, once the chat really goes. */
