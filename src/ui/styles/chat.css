@@ -10,7 +10,7 @@
   padding: 24px var(--pad) 12vh;
 }
 .chat.new h1 { font-size: var(--t-hero); line-height: 1.15; letter-spacing: -.01em; text-align: center; }
-.chat.new > .dim { min-height: 1.5em; margin-top: -8px; text-align: center; }
+.chat.new > .dim { min-height: 1.5em; max-width: 620px; margin-top: -8px; text-align: center; text-wrap: balance; }
 .chat > .scroll { flex: 1; min-height: 0; }
 .chat > .scroll:focus-visible { outline-offset: -2px; border-radius: 0 0 var(--r-pane) var(--r-pane); }
 

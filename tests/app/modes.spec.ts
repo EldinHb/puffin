@@ -16,11 +16,11 @@ test('the mode is chosen before the first message, explained in the menu, and ch
   execFileSync('git', ['init', '--quiet', join(garden.home, 'garden-planner')]);
   await garden.chooseFolder();
   await expect(chip(garden)).toHaveAccessibleName('Mode: Accept edits');
-  await expect(view).toContainText('Accept edits: Changes files in the project without asking.');
+  await expect(view).toContainText('Accept edits: Changes project files without asking if you can get them back.');
   await expect(view).not.toContainText('without your yes');
   await chip(garden).press('Enter');
   const items = page.getByRole('menu', { name: 'Mode' }).getByRole('menuitemradio');
-  await expect(items).toHaveText([/^Ask.+edit and command/, /^Accept edits.+commands/, /^Plan.+until you agree/, /^Auto.+safe/, /^Full access.+push/]);
+  await expect(items).toHaveText([/^Ask.+unless a rule allows them/, /^Accept edits.+if you can get them back/, /^Plan.+until you agree/, /^Auto.+safe/, /^Full access.+push/]);
   await expect(items.nth(1)).toHaveAttribute('aria-checked', 'true');
   await page.keyboard.press('Escape');
 
@@ -152,7 +152,7 @@ test('full access is seen at a glance: both themes, light and dark, both sizes, 
   await expect(menu).toBeVisible();
   const inside = await menu.evaluate((one) => {
     const { left, right, top, bottom } = one.getBoundingClientRect();
-    return left >= 0 && top >= 0 && right <= innerWidth && bottom <= innerHeight;
+    return left >= 0 && top >= 0 && right <= innerWidth && bottom <= innerHeight && one.scrollHeight <= one.clientHeight;
   });
-  expect(inside).toBe(true);
+  expect(inside).toBe(true); // All of it, without scrolling.
 });

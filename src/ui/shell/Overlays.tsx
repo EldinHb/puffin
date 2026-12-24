@@ -196,25 +196,43 @@ function Tip() {
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let found: HTMLElement | null = null;
     const hide = () => {
       clearTimeout(timer);
+      found = null;
       setTarget(null);
+    };
+    // Looks again when the time has come, because things can move and change meanwhile.
+    const showSoon = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (!found?.matches(':hover, :focus-visible') || (found.hasAttribute('data-tip-if-cut') && !isCut(found)) || menu.get() || isDragging()) return;
+        setTarget(found);
+      }, TIP_AFTER);
     };
     const show = (event: Event) => {
       hide();
-      const found = (event.target as Element).closest?.<HTMLElement>('[data-tip]');
-      const isByKeyboard = event.type === 'focusin';
-      if (!found || (found.hasAttribute('data-tip-if-cut') && !isCut(found)) || menu.get() || isDragging() || (isByKeyboard && !found.matches(':focus-visible'))) return;
-      timer = setTimeout(() => found.isConnected && setTarget(found), TIP_AFTER);
+      const next = (event.target as Element).closest?.<HTMLElement>('[data-tip]');
+      if (!next || (event.type === 'focusin' && !next.matches(':focus-visible'))) return;
+      found = next;
+      showSoon();
+    };
+    // Only what moves the target counts, not a chat that streams somewhere else. When it stands still again, the tip comes back.
+    const onScroll = (event: Event) => {
+      if (!found || !(event.target as Node).contains(found)) return;
+      setTarget(null);
+      showSoon();
     };
     const showOn = ['pointerover', 'focusin'];
-    const hideOn = ['pointerdown', 'focusout', 'scroll', 'keydown'];
+    const hideOn = ['pointerdown', 'focusout', 'keydown'];
     for (const name of showOn) document.addEventListener(name, show);
     for (const name of hideOn) document.addEventListener(name, hide, { capture: true });
+    document.addEventListener('scroll', onScroll, { capture: true });
     return () => {
       clearTimeout(timer);
       for (const name of showOn) document.removeEventListener(name, show);
       for (const name of hideOn) document.removeEventListener(name, hide, { capture: true });
+      document.removeEventListener('scroll', onScroll, { capture: true });
     };
   }, []);
 

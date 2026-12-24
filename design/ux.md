@@ -42,8 +42,8 @@ Each chat has a mode: how much the agent asks. It stands in the reply box beside
 
 | Mode | In short |
 | --- | --- |
-| Ask | Asks before each edit and command |
-| Accept edits | Changes files in the project without asking, asks before commands. New chats start here |
+| Ask | Asks before edits and commands, unless a rule allows them |
+| Accept edits | Changes project files without asking if you can get them back. Outside the sandbox, most commands ask. New chats start here |
 | Plan | Reads and makes a plan, changes nothing until you agree |
 | Auto | Judges by itself what is safe, asks about the rest |
 | Full access | Asks nothing, also not before a push |

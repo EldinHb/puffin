@@ -178,11 +178,15 @@ textarea { resize: none; field-sizing: content; }
   max-width: 320px;
   max-height: calc(100vh - 16px);
   overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--outline-variant) transparent;
   background: var(--surface-container-high);
   border-radius: var(--r-l);
   padding: 6px;
   box-shadow: 0 4px 18px #0003;
 }
+/* A low window, also by zooming in: wider, so that the explanations take fewer lines. */
+@media (max-height: 420px) { .menu { max-width: min(440px, 100vw - 16px); } }
 .menu button {
   display: flex;
   align-items: center;

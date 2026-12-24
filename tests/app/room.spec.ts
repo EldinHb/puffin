@@ -108,7 +108,11 @@ test('tabs whose names start alike show where they differ, and a name that is cu
     expect(await own.evaluate((one) => one.scrollWidth <= one.clientWidth)).toBe(true);
   }
   const tip = page.locator('.tip');
-  await row.getByRole('tab', { name: 'Topic about beans' }).hover();
+  const beans = row.getByRole('tab', { name: 'Topic about beans' });
+  // Tabs glide to a new size, and then another one can come under a pointer that stands still.
+  let last = '';
+  await expect.poll(async () => last === (last = JSON.stringify(await beans.boundingBox())), { intervals: [100] }).toBe(true);
+  await beans.hover();
   await expect(tip).toHaveText('Topic about beans');
   await page.mouse.move(600, 500);
   await expect(tip).toHaveCount(0);
@@ -116,6 +120,15 @@ test('tabs whose names start alike show where they differ, and a name that is cu
   await garden.tab('Topic about roses').click();
   await garden.tab('Topic about roses').press('ArrowRight');
   await expect(garden.tab('Topic about beans')).toBeFocused();
+  await expect(tip).toHaveText('Topic about beans');
+  // The row scrolls below the pointer: the tip is about what is there now.
+  await page.mouse.move(600, 500);
+  await garden.tab('Topic about beans').hover();
+  await page.getByRole('tablist').filter({ has: garden.tab('Topic about beans') }).evaluate(async (list) => {
+    list.dispatchEvent(new Event('scroll'));
+    await new Promise((done) => setTimeout(done, 100));
+    list.dispatchEvent(new Event('scroll'));
+  });
   await expect(tip).toHaveText('Topic about beans');
   // Where all of the name is there, a tip would only repeat it.
   await page.mouse.move(600, 500);
@@ -153,6 +166,19 @@ test('splitting past the limit says why', async ({ garden }) => {
   await garden.paneKey('|', '|');
   await expect(garden.page.locator('.snack.on')).toContainText('too small to split');
   await expect(garden.page.locator('.pane')).toHaveCount(2);
+});
+
+test('a tip comes and stays while a chat streams in another pane', async ({ garden }) => {
+  const { page, view } = garden;
+  await garden.paneKey('|');
+  await garden.send('Give me a long reply');
+  await expect.poll(() => view.locator('.scroll').evaluate((one) => one.scrollTop)).toBeGreaterThan(0);
+  await page.locator('.pane:not(.focus)').getByRole('button', { name: 'Zoom this pane' }).hover();
+  const tip = page.locator('.tip');
+  await expect(tip).toBeVisible({ timeout: 2000 });
+  await page.waitForTimeout(500);
+  await expect(tip).toBeVisible();
+  await expect(view.getByRole('button', { name: 'Stop' })).toBeVisible(); // It did stream all that time.
 });
 
 test('after scrolling up while text streams, a button goes to the newest', async ({ garden }) => {
