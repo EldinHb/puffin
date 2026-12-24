@@ -1,7 +1,7 @@
 import type { BridgeEvent } from './bridge.ts';
 import type { Change, Snapshot } from './messages.ts';
 import type { Problem } from './problem.ts';
-import type { Agent, AskItem, Chat, Item, LimitItem, Project, Repository, ResultItem, Turn, Usage } from './records.ts';
+import type { Agent, AskItem, Chat, Item, LimitItem, LowRoom, Project, Repository, ResultItem, Turn, Usage } from './records.ts';
 import { statusOf, testsOf, type Status } from './status.ts';
 
 /** A chat as the window knows it. */
@@ -24,6 +24,8 @@ export interface ClientState {
   repositories: Repository[];
   agents: Agent[];
   chats: ReadonlyMap<string, ChatState>;
+  /** The disk is nearly full, and what Puffin keeps takes a part of it. Say it, and offer the list of `listKept`. */
+  lowRoom: LowRoom | null;
 }
 
 export const emptyState: ClientState = {
@@ -33,6 +35,7 @@ export const emptyState: ClientState = {
   repositories: [],
   agents: [],
   chats: new Map(),
+  lowRoom: null,
 };
 
 /** The next state after an event. Everything that did not change keeps its identity, so React can skip it. */
@@ -118,7 +121,7 @@ function fromSnapshot(snapshot: Snapshot): ClientState {
       items: snapshot.items.filter((item) => item.chatId === chat.id),
     });
   }
-  return { ...emptyState, projects: snapshot.projects, repositories: snapshot.repositories, agents: snapshot.agents, chats };
+  return { ...emptyState, projects: snapshot.projects, repositories: snapshot.repositories, agents: snapshot.agents, chats, lowRoom: snapshot.lowRoom };
 }
 
 function applyChange(state: ClientState, change: Change): ClientState {
@@ -129,6 +132,8 @@ function applyChange(state: ClientState, change: Change): ClientState {
       return { ...state, repositories: replace(state.repositories, change.repository) };
     case 'agent':
       return { ...state, agents: replace(state.agents, change.agent) };
+    case 'low-room':
+      return { ...state, lowRoom: change.lowRoom };
     case 'chat': {
       const { chat } = change;
       // A chat that is new to us is complete from here on: all its changes will follow.
