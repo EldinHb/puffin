@@ -2,7 +2,6 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { platform, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Worktree } from '../protocol/index.ts';
-import { gitFolderOf } from './git-tool.ts';
 import { ProcessTree, spawnRecorded } from './leftovers.ts';
 import { realPath } from './paths.ts';
 import { shellEnv } from './shell-env.ts';
@@ -16,7 +15,7 @@ const KEPT = 100_000;
 /**
  * Runs a command that the user wrote, in a copy, with the environment of their terminal. What it
  * starts ends with it. In a sandbox, because the tests run code that the agent wrote, it writes only in
- * the copy, git's folder and a temporary one, and reaches only this computer.
+ * the copy and a temporary folder, and reaches only this computer.
  */
 export async function runCommand(store: Store, copy: Worktree, command: string, inSandbox: boolean, signal: AbortSignal): Promise<{ hasWorked: boolean; output: string }> {
   signal.throwIfAborted();
@@ -25,7 +24,7 @@ export async function runCommand(store: Store, copy: Worktree, command: string, 
   delete env.ELECTRON_RUN_AS_NODE;
   const room = await mkdtemp(join(realPath(tmpdir()), 'puffin-run-'));
   const args = ['-c', `exec 2>&1 </dev/null\n${command}`];
-  const [program, given] = inSandbox ? ['/usr/bin/sandbox-exec', ['-p', sandbox([copy.top, room, await gitFolderOf(copy.top)]), '/bin/sh', ...args]] : ['/bin/sh', args];
+  const [program, given] = inSandbox ? ['/usr/bin/sandbox-exec', ['-p', sandbox([copy.top, room]), '/bin/sh', ...args]] : ['/bin/sh', args];
   signal.throwIfAborted();
   let processes: ProcessTree | undefined;
   let output = '';
@@ -61,7 +60,6 @@ const sandbox = (folders: string[]) => `(version 1)
 (allow default)
 (deny file-write*)
 (allow file-write* ${folders.map((one) => `(subpath ${JSON.stringify(one)})`).join(' ')} (subpath "/dev"))
-${folders.slice(2).map((one) => `(deny file-write* (subpath ${JSON.stringify(join(one, 'hooks'))}) (literal ${JSON.stringify(join(one, 'config'))}))`).join('\n')}
 (deny network-outbound)
 (allow network-outbound (remote ip "localhost:*") (literal "/private/var/run/mDNSResponder"))
 `;

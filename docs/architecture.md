@@ -28,6 +28,7 @@ SQLite, from the module built into Node, behind one file so it can be swapped. T
 | Turn | chat, start, end, cost, the models that worked, checkpoint before it |
 | Item | turn, kind (text, step, plan, question, approval, repository, limit, result), content, needs user, answer |
 | Task | chat, title, role, stage, state, what it waits for |
+| Job | an Accept or a change of copies that the engine is doing, to finish it after a crash |
 | Agent run | task or chat, agent, model, effort, session id, state, tokens, cost |
 | Message | from, to, task, text, when delivered |
 | Checkpoint | chat, git commit, agent session, time |
@@ -78,12 +79,14 @@ Agents get a few MCP tools from Puffin. A secret per run tells the engine who is
 
 ## 5. Git
 
-- **Worktrees.** Every chat, and every team member, works in its own worktree outside the project folder, one for each repository. They lie beside each other as the repositories do, so that relative paths between them keep working where that is possible. A setup command prepares it; ignored files such as `.env` are copied only if the project lists them. The chat says once that uncommitted work is not included.
+- **Worktrees.** Every chat, and every team member, works in its own worktree outside the project folder, one for each repository. They lie beside each other as the repositories do, so that relative paths between them keep working where that is possible. A setup command prepares it; ignored files such as `.env` are copied only if the project lists them. The chat says once how much uncommitted work is not included, and names ignored files and submodules that the copy lacks. A folder without git, or without a commit, has no worktree: the chat works in the folder itself, and so do chats from before this.
+- **A copy can always be made again.** How it was before each turn, each result, and what was thrown away or rewound are hidden commits in the user's repository. So Puffin deletes copies that lie still for two weeks, unless they hold an ignored file that no build makes.
 - **The engine commits, agents do not.** One route for all is simpler. (Codex failed to commit in a linked worktree because its own sandbox closes the git folder that belongs to a worktree. Our list of folders names it, and then it works.)
 - **Bringing together.** Finished tasks merge into the chat's branch one at a time. A conflict goes to the agent whose task came second; then the tests run again.
-- **Accept** builds the merge without touching any file, then moves main forward. Proven: uncommitted work in other files stays as it was. If the user is editing the same file, git refuses, nothing changes, and the card names the file. With several repositories Accept is one step: all of them are checked first, and when one cannot take it none changes. Each gets its own commit. What was cut off halfway is finished or undone at the next start. When neither is possible, because a file changed in between, the result says “Accepted in part” and which ones have it, and Accept tries the rest again.
-- **Only read.** The agent gets a worktree of such a repository too. Its edits there are refused, and what a command changes all the same is put back after the turn.
-- **Checkpoints** are hidden commits made with a separate index. Proven: they include unstaged and new files, keep what was staged beside it, and leave the user's state alone. They do not hold changes inside submodules, and say so. Rewind first saves the present, then restores the worktree and forks the agent's session. It never touches the user's folder and does not undo an Accept.
+- **Accept** makes one commit of all the work, in the user's name and signed when they sign theirs. It builds the merge without touching any file, and then moves the branch, and the files in the folder where that branch is open. First every file is looked at: if the user is changing one of them, nothing changes and the card names it. Git's own lock keeps other commands out meanwhile. Each file is replaced in one step, so whatever cuts it off, it can be finished or undone. Proven by breaking it off at every step: uncommitted, staged, new and ignored files of the user stay the same byte for byte. Commit hooks do not run, and the result names them.
+- **With several repositories** Accept is one step: all of them are checked first, and when one cannot take it none changes. Each gets its own commit. What was cut off halfway is finished or undone at the next start. When neither is possible, because a file changed in between, the result says “Accepted in part” and which ones have it, and Accept tries the rest again.
+- **Only read.** The agent gets a worktree of such a repository too, so a command never touches the user's folder. What changes there all the same is left out of the result.
+- **Checkpoints** are hidden commits made with a separate index. Proven: they include unstaged and new files, keep what was staged beside it, and leave the user's state alone. They do not hold changes inside submodules, and say so. Accept leaves a changed submodule out, and the result says so. Rewind first saves the present, then restores the worktree and forks the agent's session. It never touches the user's folder and does not undo an Accept.
 
 ## 6. Safety
 
@@ -156,6 +159,7 @@ Agents get a few MCP tools from Puffin. A secret per run tells the engine who is
 2. Reading is hardly limited. The sandbox keeps commands from the usual places for keys, but not from other files, and a web page that is read can carry data in its address.
 3. Hooks and MCP servers run outside the sandbox.
 4. Servers on this computer can be reached without a question.
+5. The setup command runs outside the sandbox, before anything of the agent is in the copy: only what the user committed. A copy shares git's folder with the user's repository. Commands cannot reach what the user has staged or the branches that are open elsewhere, but they can move other branches and use the shared stash.
 
 **In both cases**
 1. Of a hook, only the script that it names is watched. Not covered: what that script itself loads or starts, code behind `npm run` or `make`, the configuration and plugins of a tool that a hook starts (such as ESLint), installed packages, and a script whose place is only known when the hook runs.

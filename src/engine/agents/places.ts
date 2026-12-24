@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { branchesOf, gitFolderOf, worktreesIn } from '../git-tool.ts';
+import { branchesOf, gitFolderOf, ofOtherWorktrees, worktreesIn } from '../git-tool.ts';
 import { hasOwnFilters, settingsFilesOf, settingsOf } from '../git.ts';
 import type { TurnInput } from './agent.ts';
 
@@ -19,10 +19,11 @@ export interface GitPlaces {
 
 interface Where extends Pick<TurnInput, 'innerProjects'> {
   folder: string;
+  origin: string;
   repository: string | null;
 }
 
-export async function gitPlaces({ repository, folder, innerProjects }: Where): Promise<GitPlaces> {
+export async function gitPlaces({ repository, folder, origin, innerProjects }: Where): Promise<GitPlaces> {
   const inside = innerProjects.map((one) => one.folder);
   const closed = inside.map((inner) => join(inner, '.claude'));
   for (const inner of [folder, ...inside]) {
@@ -34,7 +35,7 @@ export async function gitPlaces({ repository, folder, innerProjects }: Where): P
   const [gitFolder, worktrees, branches, files, settings] = await Promise.all([
     gitFolderOf(repository), worktreesIn(repository, folder), branchesOf(repository), settingsFilesOf(repository), settingsOf(repository),
   ]);
-  return { gitFolder, worktrees, branches, closed: [...closed, ...closedInGit(gitFolder), ...files], hasFilters: hasOwnFilters(settings) };
+  return { gitFolder, worktrees, branches, closed: [...closed, ...closedInGit(gitFolder), ...files, ...(folder === origin ? [] : await ofOtherWorktrees(repository, gitFolder))], hasFilters: hasOwnFilters(settings) };
 }
 
 /** The rest of git's folder is for commands, or they could not commit. */

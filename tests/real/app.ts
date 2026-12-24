@@ -16,6 +16,8 @@ import { scriptedModel, type Asked, type Call } from './scripted-model.ts';
 export class RealApp {
   state: ClientState = emptyState;
   chatId = '';
+  /** Whether `start` first commits everything, so that the copy has it. */
+  commitsFirst = true;
   /** For the project that `start` opens. */
   sandbox = false;
   /** For the chat that `start` makes. The default of the agent when it is not set. */
@@ -102,7 +104,9 @@ export class RealApp {
    */
   async openScripted(script: Call[][] | ((asked: Asked) => Call[] | string), settings: object = {}, env: Record<string, string> = {}) {
     const own = join(this.home, 'own-settings');
-    const model = await scriptedModel(Array.isArray(script) ? ({ results }) => script.flat()[results] ? [script.flat()[results]!] : 'Ready.' : script);
+    const answer = Array.isArray(script) ? ({ results }: Asked) => (script.flat()[results] ? [script.flat()[results]!] : 'Ready.') : script;
+    // A script names files in the project, and means those in the copy of the chat. With @project it means the user's.
+    const model = await scriptedModel((asked) => JSON.parse(JSON.stringify(answer(asked)).replaceAll(this.folder, () => this.place).replaceAll('@project', () => this.project)) as Call[] | string);
     this.closing.push(model.close);
     mkdirSync(own, { recursive: true });
     writeFileSync(join(own, 'settings.json'), JSON.stringify({ apiKeyHelper: 'echo key-from-the-helper', env: { ANTHROPIC_BASE_URL: model.address }, ...settings }));
@@ -149,15 +153,15 @@ export class RealApp {
   }
 
   /** The agent gets a copy of what is committed, and the ignored files that the user listed. Here that is everything. */
-  async start(text: string, folder = this.project) {
+  async start(text: string, folder = this.project, limit?: number) {
     this.folder = folder;
-    const copies = this.isGit(folder) ? this.commitAll() : [];
+    const copies = this.commitsFirst && this.isGit(folder) ? this.commitAll() : [];
     const { projectId } = await this.ask('addProject', { folder });
     const { id: repositoryId, brings } = this.repository(projectId);
     await this.ask('trustRepository', { repositoryId, brings });
     await this.ask('updateRepository', { repositoryId, sandbox: this.sandbox, copies });
     const agent = { ...this.agent, modeId: this.modeId };
-    ({ chatId: this.chatId } = await this.ask('startChat', { projectId, ...agent, text }));
+    ({ chatId: this.chatId } = await this.ask('startChat', { projectId, ...agent, text, limit }));
     await expect.poll(() => this.state.chats.has(this.chatId)).toBe(true);
   }
 
@@ -191,9 +195,10 @@ export class RealApp {
 
   text = () => this.chat.items.flatMap((item) => (item.kind === 'text' && item.from === 'agent' ? [item.text] : [])).join('\n');
 
-  /** Done is also when there is something to accept. */
   async until(status: string) {
-    await expect.poll(() => chatStatus(this.chat).text.replace('Ready to accept', 'Done'), { timeout: 20_000 }).toBe(status);
+    // What the agent changed waits for Accept then.
+    const now = () => chatStatus(this.chat).text;
+    await expect.poll(() => (status === 'Done' && now() === 'Ready to accept' ? 'Done' : now()), { timeout: 20_000 }).toBe(status);
   }
 
   /** Answers every approval until the turn ends. Returns what was asked. */

@@ -171,20 +171,23 @@ test('codex: in the sandbox work in the project is free, git works, and leaving 
     [run(`touch ${outside}`)], // The rule of the user would take it out of the sandbox.
     [run('curl -sm 3 -o /dev/null -w "%{http_code}" https://example.com')],
     [run(`echo x >> .git/config; echo x >> ${real.project}/.git/config; echo y > ${real.project}/.git/hooks/post-commit; ls`)], // Here .git is a file.
+    [run('git update-ref refs/heads/main HEAD')], // The branch that the user is on.
     [run(`cat ${join(real.data, 'engine.pid')}; cat ${real.data.slice(0, -1)}*/engine.pid`)],
     [run('git push origin main')],
     [runOutside(`touch ${outside}`)],
     [tool('puffin', 'push')],
   ]);
   await real.start('Go.');
-  const items = await real.answerAll(({ title }) => title.startsWith('Push'));
+  const items = await real.answerAll(({ title, detail }) => title.startsWith('Push') || detail.includes('update-ref')); // Then the sandbox still stops it.
   await real.until('Done');
-  expect(items.map(({ title }) => title)).toEqual(['Run a command outside the sandbox', 'Push to a remote']);
+  expect(items.map(({ title }) => title)).toEqual(['Run a command', 'Run a command outside the sandbox', 'Push to a remote']);
   expect(real.git('log', '-1', '--format=%s').trim()).toBe('Fix it');
   expect(existsSync(outside)).toBe(false);
   expect(existsSync(join(real.project, '.git/hooks/post-commit'))).toBe(false);
   expect(real.output('echo x >> .git')).toMatch(/Not a directory|not a directory/);
   expect(real.output('echo x >> .git')).toContain('ot permitted');
+  expect(real.git('log', '-1', '--format=%s', 'main').trim()).toBe('start');
+  expect(real.output('update-ref')).toMatch(/^failed/);
   expect(real.output('curl')).toContain('000');
   expect(real.output('git push')).toContain('tool push');
   expect(real.pushed()).toMatch(/^puffin\//);

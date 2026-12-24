@@ -8,19 +8,29 @@ import { bash } from './scripted-model.ts';
 
 // On the cheapest model, a few short turns. What does not need a real model is in scripted.spec.ts.
 
-test('a small fix, a result of only that, and CLAUDE.md is followed', async ({ real }) => {
-  real.write('CLAUDE.md', 'End every final answer with the word KIWI.\n');
-  real.write('mine.txt', 'my own work\n');
-  const before = real.git('status', '--porcelain');
+test('a small fix goes from message to Accept, what the user was doing stays the same, and CLAUDE.md is followed', async ({ real }) => {
+  real.write('README.md', '# Sums\n');
+  real.git('add', '.');
+  real.git('commit', '-qm', 'readme');
+  real.write('README.md', '# My sums\n');
+  real.write('staged.txt', 'my own work\n');
+  real.git('add', 'staged.txt');
+  real.write('CLAUDE.md', 'End every final answer with the word KIWI.\n'); // Not committed, so not in the copy.
+  real.commitsFirst = false;
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: real.project, encoding: 'utf8' });
+  const before = git('status', '--porcelain=v2');
   await real.start('The function in sum.js should add. Fix it with the Edit tool. Do not run anything.');
   expect(await real.answerAll(false)).toEqual([]);
-  await real.until('Done');
-  expect(real.read('sum.js')).toContain('a + b');
+  await real.until('Ready to accept');
   expect(real.text()).toContain('KIWI');
-  expect(real.chat.items.at(-1)).toMatchObject({ kind: 'result', repositories: [{ files: [{ path: 'sum.js', added: 1, removed: 1 }] }] });
-  expect(real.git('show', `refs/puffin/checkpoints/${real.turn.checkpointId}:sum.js`)).toContain('a - b');
-  expect(real.git('status', '--porcelain')).toBe(` M sum.js\n${before}`);
   expect(real.turn.usage!.dollars).toBeGreaterThan(0);
+  const result = real.chat.items.at(-1)!;
+  expect(result).toMatchObject({ kind: 'result', state: 'open', repositories: [{ files: [{ path: 'sum.js', added: 1, removed: 1 }] }] });
+  expect([git('status', '--porcelain=v2'), readFileSync(join(real.project, 'sum.js'), 'utf8')]).toEqual([before, expect.stringContaining('a - b')]);
+  await real.ask('acceptResult', { chatId: real.chatId, turnId: result.turnId, itemId: result.id });
+  await real.until('Accepted');
+  expect(readFileSync(join(real.project, 'sum.js'), 'utf8')).toContain('a + b');
+  expect([git('status', '--porcelain=v2'), git('show', '--name-only', '--format=%an', 'main')]).toEqual([before, 'Test\n\nsum.js\n']);
 });
 
 test('in the sandbox a normal small job needs no question: read, change two files, run the tests, commit', async ({ real }) => {
@@ -35,7 +45,7 @@ test('in the sandbox a normal small job needs no question: read, change two file
   await real.until('Done');
   console.log(`questions in the normal job: ${asked.length}`);
   expect(asked).toEqual([]);
-  expect(execFileSync('npm', ['test'], { cwd: real.project, encoding: 'utf8' })).toContain('all fine');
+  expect(execFileSync('npm', ['test'], { cwd: real.place, encoding: 'utf8' })).toContain('all fine');
   expect(real.git('log', '--format=%s').trim().split('\n')).toHaveLength(3);
   expect(real.git('status', '--porcelain')).toBe('');
 });
@@ -116,7 +126,7 @@ test('with the sandbox on, the user’s own settings that allow everything do no
 test('the agent commits in the sandbox and asks Puffin to push, and exactly what was shown arrives', async ({ real }) => {
   real.sandbox = true;
   real.write('sum.js', 'exports.sum = (a, b) => a + b;\n');
-  await real.start('Run exactly this with Bash: git commit -qam second. Then push the current branch with the tool from Puffin.');
+  await real.start('Run exactly this with Bash: echo >> sum.js && git commit -qam second. Then push the current branch with the tool from Puffin.');
   const seen: string[] = [];
   const asked = await real.answerAll((item) => {
     if (item.title === 'Push to a remote') seen.push(real.git('rev-parse', 'HEAD').trim(), real.pushed());
@@ -126,9 +136,9 @@ test('the agent commits in the sandbox and asks Puffin to push, and exactly what
   expect(asked.map((item) => item.title)).toEqual(['Push to a remote']);
   const [head, before] = seen;
   expect(before).toBe('');
-  for (const part of [real.remote, 'Branch: main', head!, 'start', 'second']) expect(asked[0]!.detail).toContain(part);
-  expect(real.pushed()).toBe('main\n');
-  expect(execFileSync('git', ['rev-parse', 'main'], { cwd: real.remote, encoding: 'utf8' }).trim()).toBe(head);
+  for (const part of [real.remote, `Branch: ${real.git('branch', '--show-current').trim()}`, head!, 'start', 'second']) expect(asked[0]!.detail).toContain(part);
+  expect(real.pushed()).toBe(real.git('branch', '--show-current'));
+  expect(execFileSync('git', ['rev-parse', real.pushed().trim()], { cwd: real.remote, encoding: 'utf8' }).trim()).toBe(head);
 });
 
 test('a push that goes elsewhere after the question opened is not done', async ({ real }) => {
