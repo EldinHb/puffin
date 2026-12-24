@@ -4,6 +4,7 @@ import { ProblemError, toProblem, type Agent, type AgentMode, type AgentModel } 
 import { settleBranches } from '../git-tool.ts';
 import { spawnRecorded } from '../leftovers.ts';
 import { logFault } from '../log.ts';
+import { realPath } from '../paths.ts';
 import { MODES, type AgentAdapter, type TurnEvents, type TurnInput, type TurnRepository } from './agent.ts';
 import { hookScripts } from './claude-hooks.ts';
 import { withoutPushKeys } from './claude-program.ts';
@@ -317,7 +318,7 @@ class CodexTurn {
       ...all([':root'], 'read'),
       ...all([':tmpdir', ':slash_tmp', folder, ...(gitFolder ? [gitFolder] : []), ...ofWorktrees], 'write'),
       ...all([...closed, ...this.scripts, join(folder, '.codex'), join(folder, '.agents'), join(folder, '.claude'), join(folder, '.mcp.json')], 'read'),
-      ...all([this.dataFolder, ...(sandbox ? [...HIDDEN_PLACES, join(codexHome(this.program.env), 'auth.json')] : [])], 'deny'),
+      ...all([...new Set([this.dataFolder, realPath(this.dataFolder)]), ...(sandbox ? [...HIDDEN_PLACES, join(codexHome(this.program.env), 'auth.json')] : [])], 'deny'),
     ]);
   }
 

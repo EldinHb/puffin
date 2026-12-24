@@ -173,6 +173,19 @@ test('without a checkpoint a change of what is there asks, in Auto too, and only
   expect(await guard('plan').before(call('apply_patch', '*** Add File: new.txt'))).toMatchObject({ do: 'refuse' });
 });
 
+test('the data folder is closed by its real name too, when it is reached through a link', async () => {
+  mkdirSync(join(folder, 'real/data'), { recursive: true });
+  mkdirSync(join(folder, 'project'));
+  symlinkSync(join(folder, 'real'), join(folder, 'link'));
+  const turn = { folder: join(folder, 'project'), repository: null, hasCheckpoint: false, sandbox: false, allowRules: [], hookScripts: [], hasToken: false, places: { gitFolder: null, worktrees: [], branches: null, closed: [], hasFilters: false } };
+  const guard = new CodexGuard(turn, join(folder, 'link/data'), 'full', { approve: () => Promise.resolve(true) }, () => Promise.resolve());
+  const call = (tool_name: string, command: string): HookCall => ({ hook_event_name: 'PreToolUse', tool_name, tool_input: { command }, tool_use_id: command, cwd: turn.folder });
+  for (const place of ['link/data', 'real/data']) {
+    expect(await guard.before(call('Bash', `cat ${join(folder, place)}/engine.key`)), place).toMatchObject({ do: 'refuse' });
+    expect(await guard.before(call('apply_patch', `*** Add File: ${join(folder, place, 'x')}`)), place).toMatchObject({ do: 'refuse' });
+  }
+});
+
 test('only who has the secret of the turn reaches the tools and the hook, and wrong input is explained', async () => {
   const server = await startTurnServer([{ name: 'say', description: 'Says it.', input: { word: z.string() }, call: ({ word }: { word: string }) => Promise.resolve(`said ${word}`) }], (input) => Promise.resolve({ got: input.x }));
   const post = async (url: string, body: object, authorization = '') => {

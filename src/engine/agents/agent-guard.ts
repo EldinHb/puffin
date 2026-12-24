@@ -63,12 +63,14 @@ export abstract class AgentGuard {
   /** Worktrees in which the user agreed to work without a checkpoint. */
   private readonly worktrees = new Set<string>();
   private readonly rules: string[];
+  /** Puffin's data folder where it really is, and as it was given. A command can name both. */
+  private readonly ownFolders: string[];
   /** Commands that the user agreed with in Auto, and that Codex still has to run outside its sandbox. */
   private readonly agreed = new Set<string>();
 
   constructor(
     protected readonly turn: GuardTurn,
-    protected readonly dataFolder: string,
+    dataFolder: string,
     modeId: string,
     private readonly events: Pick<TurnEvents, 'approve'>,
     /** Who answers when a command wants to leave the sandbox in Auto. */
@@ -76,6 +78,7 @@ export abstract class AgentGuard {
   ) {
     this.modeId = modeId;
     this.rules = [...turn.allowRules];
+    this.ownFolders = [...new Set([realPath(dataFolder), dataFolder])];
   }
 
   /** A worktree that Puffin made in this turn, after the user agreed. */
@@ -135,8 +138,8 @@ export abstract class AgentGuard {
   /** What never happens, whatever the user would say, with what the agent can do instead. */
   private refusal({ cwd }: Known, command: string): string | null {
     // The copies of the chats are beside it, with a longer name.
-    const namesData = command.split(this.dataFolder).slice(1).some((rest) => !/^[\w-]/.test(rest));
-    if (namesData && !isInside(this.dataFolder, cwd)) return OWN_DATA;
+    const namesData = this.ownFolders.some((own) => command.split(own).slice(1).some((rest) => !/^[\w-]/.test(rest)));
+    if (namesData && !this.ownFolders.some((own) => isInside(own, cwd))) return OWN_DATA;
     if (!this.turn.sandbox) return null;
     if (this.turn.hasToken && /(^|[\s;&|(/])gh\s/.test(command)) return NO_TOKEN;
     return sendsSomething(command)?.kind === 'push' ? NO_PUSH : needsGitTool(command);
@@ -149,7 +152,7 @@ export abstract class AgentGuard {
     return changesSomething(command, cwd, folder) ? NO_CHECKPOINT : null;
   }
 
-  protected isOwnData = (path: string) => isInside(this.dataFolder, path) && !isInside(this.turn.folder, path);
+  protected isOwnData = (path: string) => isInside(this.ownFolders[0]!, path) && !isInside(this.turn.folder, path);
 
   /** `detail` is what the user sees of the change. */
   protected async change(call: Known, files: PatchedFile[], detail: string): Promise<Decision> {
