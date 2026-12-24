@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { expect, test } from 'vitest';
 import { Store } from '../src/engine/store.ts';
@@ -228,3 +228,16 @@ test('the copy of a deleted chat goes, and one that lies still makes room and co
   expect(existsSync(two.top)).toBe(true);
 });
 
+test('when the place of the copies is behind a link, the agent gets the real one, as it names files by that', async () => {
+  const link = `${copiesRoot}-link`;
+  mkdirSync(copiesRoot);
+  symlinkSync(copiesRoot, link);
+  setCopies((store) => new Worktrees(store, link));
+  stop();
+  await startReal();
+  const begun = await begin('echo six >> a.txt');
+  const { folder: place, top } = copy(begun);
+  expect(place.startsWith(link)).toBe(true);
+  expect(inputs[0]!.repositories[0]).toMatchObject({ folder: realpathSync.native(place), repository: realpathSync.native(top) });
+  expect(await accept(begun)).toMatchObject({ ok: true });
+});
