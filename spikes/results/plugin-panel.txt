@@ -1,0 +1,36 @@
+versions                       {"electron":"45.8.2","chromium":"156.0.8078.159"}
+control: no protection, hits   control fetch nocors script ws beacon css frame prefetch popup img sse worker webrtc-udp form navigate
+policy header only, hits       webrtc-udp webrtc-udp navigate
+all layers, hits               none
+  beacon                       true
+  popup                        blocked
+  form                         submitted (see hits)
+  node require                 undefined
+  node process                 undefined
+  electron bridge              undefined
+  host page DOM                blocked: SecurityError
+  host bridge                  blocked: SecurityError
+  localStorage                 blocked: SecurityError
+  indexedDB                    blocked: SecurityError
+  cookies                      blocked: SecurityError
+  fetch                        blocked: TypeError
+  fetch no-cors                blocked: TypeError
+  read file://                 blocked: TypeError
+  other plugin's files         blocked: TypeError
+  websocket                    blocked: error
+  script                       blocked: error
+  stylesheet                   blocked: error
+  prefetch                     blocked: error
+  nested frame                 LOADED
+  worker + fetch               blocked: error
+  image                        blocked: error
+  bridge: own data             {"mine":1}
+  event source                 blocked: error
+  bridge: other plugin's data  {"mine":1}
+  bridge: run a command        "not granted"
+  bridge: __proto__            "not granted"
+  webrtc udp                   created
+processes                      {"host":96330,"panel":96331,"own":true,"panelStillThere":"puffin-panel://hostile/panel.html"}
+theme tokens reach the panel   [{"got":true,"ms":1.4},{"got":true,"ms":0.9},{"got":true,"ms":0.5}]
+panel in an endless loop       {"hostTicksIn500ms":50}
+panel process killed           {"hostAlive":true,"windowCrashed":false}

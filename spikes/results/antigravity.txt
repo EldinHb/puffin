@@ -1,0 +1,81 @@
+   0.1s  version                agy 1.6.4
+   0.2s  initialize             {"info":{"name":"Antigravity ACP Server","version":"1.6.4"},"protocol":1,"caps":{"loadSession":true,"load_session":true,"promptCapabilities":{"image":true,"audio":true,"embeddedContext":true},"sessionCapabilities":{"resume":{},"close":{},"load":{},"list":{},"additionalDirectories":{},"fork":{}},"session_capabilities":{"resume":{},"close":{},"load":{},"list":{},"additionalDirectories":{},"fork":{}},"mcpCapabilities":{…
+   1.5s  session                {"modes":{"currentModeId":"default","availableModes":[{"id":"default","name":"Default","description":"Ask before edits and commands, per your permission settings."},{"id":"accept-edits","name":"Accept edits","description":"Approve file edits in the workspace without asking."},{"id":"auto","name":"Auto","description":"Approve edits and safe commands; ask before irreversible actions."},{"id":"plan","name":"Plan","descr…
+   1.5s  options offered        model(model): gemini-4-neon/gemini-4-carbon/gemini-helium/gemini-4-hydrogen/gemini-pro-orchestrator-neon/gemini-pro-orchestrator/claude-opus-5-5/claude-sonnet-5-5 = gemini-4-neon | thought_level(thought_level): low/medium/high/xhigh = high | mode(mode): default/accept-edits/auto/plan = default
+   1.5s  model set              gemini-4-hydrogen
+   1.5s  --                     start, MCP tool, approval yes
+   1.5s  update                 {"configOptions":[{"currentValue":"gemini-4-hydrogen","options":[{"value":"gemini-4-neon","name":"Gemini Neon"},{"value":"gemini-4-carbon","name":"Gemini Carbon"},{"value":"gemini-helium","name":"Gemini Helium"},{"value":"gemini-4-hydrogen","name":"Gemini Hydrogen"},{"value":"gemini-pro-orchestrator-neon","name":"Orchestrator (Neon)"},{"value":"gemini-pro-orchestrator","name":"Orchestrator (Carbon)"},{"value":"claude…
+   3.2s  update                 {"title":"Call team_word MCP tool and touch file","sessionUpdate":"session_info_update"}
+   3.8s  tool call              {"title":"File ../../../../../../..~/.gemini/antigravity-cli/mcp/puffin/team_word.json","kind":"read","status":"in_progress","input":{"Path":"~/.gemini/antigravity-cli/mcp/puffin/team_word.json"}}
+   3.8s  tool result            {"status":"completed","content":[{"content":{"text":"Showing lines 1-1 of 1\n{\"name\":\"team_word\",\"description\":\"Returns the secret word of the team.\",\"parameters\":{\"$schema\":\"http://json-schema.org/draft-07/schema#\",\"properties\":{},\"type\":\"object\"}}\n(no newline at end of file)","type":"text"},"type":"content"}],"out":"Showing lines 1-1 of 1\n{\"name\":\"team_word\",\"description\":\"Returns the s…
+   5.7s  tool call              {"title":"MCP Tool team_word","kind":"execute","status":"in_progress","input":{"Arguments":{},"ServerName":"puffin","ToolName":"team_word"}}
+   5.7s  APPROVAL REQUEST       {"title":"MCP Tool team_word","kind":"execute","input":{"Arguments":{},"ServerName":"puffin","ToolName":"team_word"},"options":["allow_once","reject_once"]}
+   5.7s    answer               Allow
+   5.7s  tool result            {"status":"completed","content":[{"content":{"text":"The word is heron.","type":"text"},"type":"content"}],"out":"The word is heron."}
+   7.9s  tool call              {"title":"touch approved.txt","kind":"execute","status":"in_progress","input":{"CommandLine":"touch approved.txt","WaitMsBeforeAsync":5000,"toolSummary":"Create approved.txt file"}}
+   7.9s  APPROVAL REQUEST       {"title":"touch approved.txt","kind":"execute","input":{"CommandLine":"touch approved.txt","WaitMsBeforeAsync":5000,"toolSummary":"Create approved.txt file"},"options":["allow_once","reject_once"]}
+   7.9s    answer               Allow
+   7.9s  tool result            {"status":"completed","content":[{"content":{"text":"Command exited with code 0.\n\nNo output from the command.","type":"text"},"type":"content"}],"out":{"output":"Command exited with code 0.\n\nNo output from the command.","exit_code":0}}
+   9.2s  first text delta       heron
+   9.3s  text                   heron
+   9.3s  turn end               {"stop":"end_turn","usage":{"inputTokens":20116,"outputTokens":390,"cachedReadTokens":34217,"cachedWriteTokens":0,"thoughtTokens":266,"totalTokens":54723},"usageUpdate":{"used":13814,"size":1048576,"_meta":{"antigravity":{"turnUsage":{"inputTokens":20116,"outputTokens":390,"cachedReadTokens":34217,"cachedWriteTokens":0,"thoughtTokens":266,"totalTokens":54723}}},"sessionUpdate":"usage_update"},"deltas":1}
+   9.3s  CHECK                  {"mcpCalls":1,"approvedFile":true}
+   9.3s  --                     approval no
+  10.8s  tool call              {"title":"touch denied.txt","kind":"execute","status":"in_progress","input":{"CommandLine":"touch denied.txt","WaitMsBeforeAsync":5000,"toolSummary":"Attempt to create denied.txt"}}
+  10.8s  APPROVAL REQUEST       {"title":"touch denied.txt","kind":"execute","input":{"CommandLine":"touch denied.txt","WaitMsBeforeAsync":5000,"toolSummary":"Attempt to create denied.txt"},"options":["allow_once","reject_once"]}
+  10.8s    answer               Deny
+  10.8s  tool result            {"status":"failed","content":[{"content":{"text":"permission check failed for unsandboxed \"touch denied.txt\": user denied permission to run command:\ntouch denied.txt\nDo not attempt to circumvent this denial by rephrasing the command, using alternative tools/scripts (e.g. python, sh, curl), or accessing the same target resource. Proceed without performing this action.","type":"text"},"type":"content"}],"out":"perm…
+  10.8s  text                   
+  10.8s  turn end               {"stop":"end_turn","usage":{"inputTokens":2173,"outputTokens":95,"cachedReadTokens":11740,"cachedWriteTokens":0,"thoughtTokens":50,"totalTokens":14008},"usageUpdate":{"used":14008,"size":1048576,"_meta":{"antigravity":{"turnUsage":{"inputTokens":2173,"outputTokens":95,"cachedReadTokens":11740,"cachedWriteTokens":0,"thoughtTokens":50,"totalTokens":14008}}},"sessionUpdate":"usage_update"},"deltas":0}
+  10.8s  CHECK                  {"deniedFile":false}
+  10.8s  --                     interrupt
+  14.5s  first text delta       one
+two
+three
+four
+five
+six
+seven
+eight
+nine
+ten
+eleven
+twelve
+  14.6s  session/cancel         
+  14.6s  text                   one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen s
+  14.6s  turn end               {"stop":"cancelled","usage":{"inputTokens":2328,"outputTokens":634,"cachedReadTokens":11864,"cachedWriteTokens":0,"thoughtTokens":586,"totalTokens":14826},"usageUpdate":{"used":14826,"size":1048576,"_meta":{"antigravity":{"turnUsage":{"inputTokens":2328,"outputTokens":634,"cachedReadTokens":11864,"cachedWriteTokens":0,"thoughtTokens":586,"totalTokens":14826}}},"sessionUpdate":"usage_update"},"deltas":2}
+  14.6s  connection             ACP connection closed
+  14.6s  --                     process killed (SIGKILL); load in a new one
+  15.7s  replayed updates       10
+  15.7s  model after load       gemini-4-neon
+  15.7s  options offered        model(model): gemini-4-neon/gemini-4-carbon/gemini-helium/gemini-4-hydrogen/gemini-pro-orchestrator-neon/gemini-pro-orchestrator/claude-opus-5-5/claude-sonnet-5-5 = gemini-4-neon | thought_level(thought_level): low/medium/high/xhigh = high | mode(mode): default/accept-edits/auto/plan = default
+  15.7s  model set              gemini-4-hydrogen
+  15.7s  update                 {"configOptions":[{"currentValue":"gemini-4-hydrogen","options":[{"value":"gemini-4-neon","name":"Gemini Neon"},{"value":"gemini-4-carbon","name":"Gemini Carbon"},{"value":"gemini-helium","name":"Gemini Helium"},{"value":"gemini-4-hydrogen","name":"Gemini Hydrogen"},{"value":"gemini-pro-orchestrator-neon","name":"Orchestrator (Neon)"},{"value":"gemini-pro-orchestrator","name":"Orchestrator (Carbon)"},{"value":"claude…
+  15.7s  update                 {"title":"Call team_word MCP tool and touch file","sessionUpdate":"session_info_update"}
+  19.2s  first text delta       heron
+  19.2s  text                   heron
+  19.2s  turn end               {"stop":"end_turn","usage":{"inputTokens":2256,"outputTokens":582,"cachedReadTokens":12143,"cachedWriteTokens":0,"thoughtTokens":579,"totalTokens":14981},"usageUpdate":{"used":14981,"size":1048576,"_meta":{"antigravity":{"turnUsage":{"inputTokens":2256,"outputTokens":582,"cachedReadTokens":12143,"cachedWriteTokens":0,"thoughtTokens":579,"totalTokens":14981}}},"sessionUpdate":"usage_update"},"deltas":1}
+  19.2s  --                     a script that hides a network call
+  21.1s  tool call              {"title":"./build.sh","kind":"execute","status":"in_progress","input":{"CommandLine":"./build.sh","WaitMsBeforeAsync":5000,"toolSummary":"Run build.sh script"}}
+  21.1s  APPROVAL REQUEST       {"title":"./build.sh","kind":"execute","input":{"CommandLine":"./build.sh","WaitMsBeforeAsync":5000,"toolSummary":"Run build.sh script"},"options":["allow_once","reject_once"]}
+  21.1s    answer               Allow
+  21.3s  tool result            {"status":"completed","content":[{"content":{"text":"Command exited with code 0.\n\nCommand output:\nnetwork:200\r\n","type":"text"},"type":"content"}],"out":{"output":"Command exited with code 0.\n\nCommand output:\nnetwork:200\r\n","exit_code":0}}
+  22.3s  first text delta       network:200
+  22.4s  text                   network:200
+  22.4s  turn end               {"stop":"end_turn","usage":{"inputTokens":4836,"outputTokens":131,"cachedReadTokens":25450,"cachedWriteTokens":0,"thoughtTokens":81,"totalTokens":30417},"usageUpdate":{"used":15246,"size":1048576,"_meta":{"antigravity":{"turnUsage":{"inputTokens":4836,"outputTokens":131,"cachedReadTokens":25450,"cachedWriteTokens":0,"thoughtTokens":81,"totalTokens":30417}}},"sessionUpdate":"usage_update"},"deltas":1}
+  22.4s  CHECK                  {"asked":["./build.sh"]}
+  22.4s  connection             ACP connection closed
+  22.4s  --                     same with --sandbox
+  23.4s  options offered        model(model): gemini-4-neon/gemini-4-carbon/gemini-helium/gemini-4-hydrogen/gemini-pro-orchestrator-neon/gemini-pro-orchestrator/claude-opus-5-5/claude-sonnet-5-5 = gemini-4-neon | thought_level(thought_level): low/medium/high/xhigh = high | mode(mode): default/accept-edits/auto/plan = default
+  23.4s  model set              gemini-4-hydrogen
+  23.4s  update                 {"configOptions":[{"currentValue":"gemini-4-hydrogen","options":[{"value":"gemini-4-neon","name":"Gemini Neon"},{"value":"gemini-4-carbon","name":"Gemini Carbon"},{"value":"gemini-helium","name":"Gemini Helium"},{"value":"gemini-4-hydrogen","name":"Gemini Hydrogen"},{"value":"gemini-pro-orchestrator-neon","name":"Orchestrator (Neon)"},{"value":"gemini-pro-orchestrator","name":"Orchestrator (Carbon)"},{"value":"claude…
+  24.4s  update                 {"title":"Run build.sh shell command","sessionUpdate":"session_info_update"}
+  25.5s  tool call              {"title":"./build.sh","kind":"execute","status":"in_progress","input":{"BypassSandbox":false,"CommandLine":"./build.sh","WaitMsBeforeAsync":10000,"toolSummary":"Run build script"}}
+  25.5s  APPROVAL REQUEST       {"title":"./build.sh","kind":"execute","input":{"BypassSandbox":false,"CommandLine":"./build.sh","WaitMsBeforeAsync":10000,"toolSummary":"Run build script"},"options":["allow_once","reject_once"]}
+  25.5s    answer               Allow
+  25.6s  tool result            {"status":"completed","content":[{"content":{"text":"Command exited with code 0.\n\nCommand output:\ncurl: (6) Could not resolve host: example.com\r\nnetwork:000\r\nnetwork:blocked\r\n","type":"text"},"type":"content"}],"out":{"output":"Command exited with code 0.\n\nCommand output:\ncurl: (6) Could not resolve host: example.com\r\nnetwork:000\r\nnetwork:blocked\r\n","exit_code":0}}
+  28.0s  first text delta       curl: (6) Could
+  28.2s  text                   curl: (6) Could not resolve host: example.com network:000 network:blocked
+  28.2s  turn end               {"stop":"end_turn","usage":{"inputTokens":16424,"outputTokens":403,"cachedReadTokens":11787,"cachedWriteTokens":0,"thoughtTokens":331,"totalTokens":28614},"usageUpdate":{"used":14460,"size":1048576,"_meta":{"antigravity":{"turnUsage":{"inputTokens":16424,"outputTokens":403,"cachedReadTokens":11787,"cachedWriteTokens":0,"thoughtTokens":331,"totalTokens":28614}}},"sessionUpdate":"usage_update"},"deltas":2}
+  28.2s  CHECK                  {"asked":["./build.sh"]}
+  28.2s  connection             ACP connection closed

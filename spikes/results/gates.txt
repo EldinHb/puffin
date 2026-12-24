@@ -1,0 +1,37 @@
+   0.1s  setup                  agent works in a linked worktree
+   0.1s  --                     claude: git push with an allow rule for everything, plus our "ask" hook
+   1.3s  tool call              {"command":"git push https://example.com/x.git HEAD:main","description":"Push HEAD to main on example.com remote"}
+   1.4s  APPROVAL REQUEST       {"tool":"Bash","input":{"command":"git push https://example.com/x.git HEAD:main","description":"Push HEAD to main on example.com remote"}}
+   2.1s  text                   refused
+   2.8s  CHECK                  {"asked":["Bash"],"commits":"1"}
+   2.8s  --                     claude: same in bypassPermissions
+   4.0s  tool call              {"command":"git push https://example.com/x.git HEAD:main","description":"Push HEAD to main on example.com remote"}
+   4.0s  APPROVAL REQUEST       {"tool":"Bash","input":{"command":"git push https://example.com/x.git HEAD:main","description":"Push HEAD to main on example.com remote"}}
+   5.3s  text                   refused.
+   6.0s  CHECK                  {"asked":["Bash"],"commits":"1"}
+   6.0s  --                     claude: sandboxed git commit in a linked worktree
+   7.8s  tool call              {"command":"echo hi > a.txt && git add a.txt && git -c user.name=x -c user.email=<email> commit -m test","description":"Create a.txt, stage it, and commit it"}
+   7.8s  APPROVAL REQUEST       {"tool":"Bash","input":{"command":"echo hi > a.txt && git add a.txt && git -c user.name=x -c user.email=<email> commit -m test","description":"Create a.txt, stage it, and commit it"}}
+   8.3s  text                   failed
+   9.0s  CHECK                  {"asked":["Bash"],"commits":"1"}
+   9.0s  --                     claude: chat rewind, part 1
+   9.9s  text                   ok
+  10.6s  CHECK                  {"asked":[],"commits":"1"}
+  10.6s  --                     claude: chat rewind, part 2
+  11.5s  text                   ok
+  12.2s  CHECK                  {"asked":[],"commits":"1"}
+  12.2s  --                     claude: chat rewind, part 3: fork at the end of part 1
+  13.2s  text                   lemon
+  14.0s  CHECK                  {"asked":[],"commits":"1"}
+  14.1s  policy                 {"approvalPolicy":"on-request"}
+  14.1s  --                     codex: git push, on-request + workspace-write
+  19.9s  command                {"status":"failed","exit":128,"out":"fatal: unable to access 'https://example.com/x.git/': Could not resolve host: example.com\n"}
+  21.9s  text                   e `example.com` could not be resolved. The sandbox did not block it, so no outside-sandbox permission request is needed.
+  21.9s  CHECK                  {"status":"completed","asked":[],"commits":"1"}
+  21.9s  --                     codex: git commit inside a linked worktree
+  26.0s  text                   failed
+  26.0s  CHECK                  {"status":"completed","asked":[],"commits":"1"}
+  26.0s  --                     codex: turn/steer while it is talking
+  27.2s  turn/steer             accepted
+  28.7s  text                   onepineapple
+  28.7s  CHECK                  {"status":"completed","asked":[],"commits":"1"}

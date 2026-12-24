@@ -1,0 +1,18 @@
+   1.5s  model and effort       set to gemini-4-hydrogen, low
+   1.5s  usage during turn      {"sessionUpdate":"usage_update","used":0,"size":1048576}
+   3.0s  usage during turn      {"sessionUpdate":"usage_update","used":12903,"size":1048576,"_meta":{"antigravity":{"turnUsage":{"inputTokens":12883,"outputTokens":20,"cachedReadTokens":0,"cachedWriteTokens":0,"thoughtTokens":18,"totalTokens":12903}}}}
+   3.0s  text                   ok
+   3.0s  session/fork           {"newSession":true}
+   4.2s  usage during turn      {"sessionUpdate":"usage_update","used":13010,"size":1048576,"_meta":{"antigravity":{"turnUsage":{"inputTokens":2304,"outputTokens":22,"cachedReadTokens":10684,"cachedWriteTokens":0,"thoughtTokens":20,"totalTokens":13010}}}}
+   4.2s  text                   ok
+   4.2s  usage during turn      {"sessionUpdate":"usage_update","used":12903,"size":1048576}
+   6.1s  usage during turn      {"sessionUpdate":"usage_update","used":13003,"size":1048576,"_meta":{"antigravity":{"turnUsage":{"inputTokens":12986,"outputTokens":17,"cachedReadTokens":0,"cachedWriteTokens":0,"thoughtTokens":15,"totalTokens":13003}}}}
+   6.1s  text                   lemon
+   6.1s  --                     two commands in one turn: how often is use reported?
+   7.7s  usage during turn      {"sessionUpdate":"usage_update","used":13185,"size":1048576,"_meta":{"antigravity":{"turnUsage":{"inputTokens":2171,"outputTokens":75,"cachedReadTokens":10939,"cachedWriteTokens":0,"thoughtTokens":36,"totalTokens":13185}}}}
+   7.7s  asked and allowed      date
+   9.4s  usage during turn      {"sessionUpdate":"usage_update","used":13288,"size":1048576,"_meta":{"antigravity":{"turnUsage":{"inputTokens":4348,"outputTokens":125,"cachedReadTokens":22000,"cachedWriteTokens":0,"thoughtTokens":47,"totalTokens":26473}}}}
+   9.4s  asked and allowed      uname
+  10.7s  usage during turn      {"sessionUpdate":"usage_update","used":13331,"size":1048576,"_meta":{"antigravity":{"turnUsage":{"inputTokens":6481,"outputTokens":134,"cachedReadTokens":33189,"cachedWriteTokens":0,"thoughtTokens":54,"totalTokens":39804}}}}
+  10.7s  text                   done
+  10.7s  CHECK                  {"usageReportsInThatTurn":3}

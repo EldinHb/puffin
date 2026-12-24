@@ -1,0 +1,4 @@
+app has quit, engine answers: {"pid":97010,"node":"v24.24.0","sqlite":"3.54.1","check":"ok","n":134,"last":134}
+still working:               {"pid":97010,"node":"v24.24.0","sqlite":"3.54.1","check":"ok","n":606,"last":606}
+engine killed with SIGKILL while writing
+new engine, same database:   {"pid":97077,"node":"v24.24.0","sqlite":"3.54.1","check":"ok","n":609,"last":609}

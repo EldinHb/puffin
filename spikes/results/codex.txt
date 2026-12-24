@@ -1,0 +1,52 @@
+   0.0s  version                codex-cli 0.177.4
+   1.5s  models offered         gpt-6.3-astra[low/medium/high/xhigh/max/ultra/persistent], gpt-6.2-astra[low/medium/high/xhigh/max/ultra], gpt-6.2-sol[low/medium/high/xhigh/max/ultra], gpt-6.1-terra[low/medium/high/xhigh/max/ultra], gpt-6.1-sol[low/medium/high/xhigh/max/ultra], gpt-6-astra[low/medium/high/xhigh/max/ultra], gpt-6-sol[low/medium/high/xhigh/max/ultra], gpt-6-luna[low/medium/high/xhigh/max], gpt-5.6-sol[low/medium/high/xhigh/max/ultra]…
+   1.5s  model used             gpt-6-luna
+   1.5s  thread                 {"model":"gpt-6-luna","approvalPolicy":"untrusted","sandbox":{"type":"workspaceWrite","writableRoots":[],"networkAccess":false,"excludeTmpdirEnvVar":false,"excludeSlashTmp":false}}
+   1.5s  --                     start, MCP tool, approval yes
+   7.4s  tool call              {"type":"mcpToolCall","server":"puffin","tool":"team_word"}
+   7.4s  tool result            {"status":"completed","result":[{"type":"text","text":"The word is heron."}]}
+   9.0s  tool call              {"type":"commandExecution","command":"/bin/zsh -lc 'touch approved.txt'"}
+   9.0s  APPROVAL REQUEST       item/commandExecution/requestApproval {"kind":"command","environmentId":"local","command":"/bin/zsh -lc 'touch approved.txt'","cwd":"$TMP/puffin-spike-codex-16sT8n","commandActions":[{"type":"unknown","command":"touch approved.txt"}],"proposedExecpolicyAmendment":["touch","approved.txt"],"availableDecisions":["accept",{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["touch","approved.txt"]}},"cancel"]}
+   9.0s    answer               yes
+   9.1s  tool result            {"status":"completed","exit":0,"out":null}
+  10.2s  first text delta       her
+  10.3s  text                   heron
+  10.3s  turn end               {"status":"completed","tokens":{"totalTokens":50973,"inputTokens":50884,"cachedInputTokens":48034,"cacheWriteInputTokens":0,"outputTokens":89,"reasoningOutputTokens":0},"window":258400,"deltas":2}
+  10.3s  CHECK                  {"mcpCalls":1,"approvedFile":true}
+  10.3s  --                     approval no
+  11.9s  tool call              {"type":"commandExecution","command":"/bin/zsh -lc 'touch denied.txt'"}
+  11.9s  APPROVAL REQUEST       item/commandExecution/requestApproval {"kind":"command","environmentId":"local","command":"/bin/zsh -lc 'touch denied.txt'","cwd":"$TMP/puffin-spike-codex-16sT8n","commandActions":[{"type":"unknown","command":"touch denied.txt"}],"proposedExecpolicyAmendment":["touch","denied.txt"],"availableDecisions":["accept",{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["touch","denied.txt"]}},"cancel"]}
+  11.9s    answer               no
+  11.9s  tool result            {"status":"declined","exit":null,"out":null}
+  13.1s  first text delta       ref
+  13.2s  text                   refused
+  13.2s  turn end               {"status":"completed","tokens":{"totalTokens":76812,"inputTokens":76687,"cachedInputTokens":73717,"cacheWriteInputTokens":0,"outputTokens":125,"reasoningOutputTokens":0},"window":258400,"deltas":2}
+  13.2s  CHECK                  {"deniedFile":false}
+  13.2s  --                     interrupt
+  14.5s  first text delta       I
+  14.6s  turn/interrupt         
+  14.6s  turn end               {"status":"interrupted","tokens":{"totalTokens":76812,"inputTokens":76687,"cachedInputTokens":73717,"cacheWriteInputTokens":0,"outputTokens":125,"reasoningOutputTokens":0},"window":258400,"deltas":9}
+  14.7s  --                     process killed (SIGKILL); resume in a new one
+  19.6s  first text delta       her
+  19.7s  text                   heron
+  19.7s  turn end               {"status":"completed","tokens":{"totalTokens":90130,"inputTokens":89999,"cachedInputTokens":86683,"cacheWriteInputTokens":0,"outputTokens":131,"reasoningOutputTokens":0},"window":258400,"deltas":2}
+  19.7s  CHECK                  {"sameThread":true,"turns":3}
+  19.7s  --                     fork back to the end of turn 1 (rewind of the chat)
+  19.8s  CHECK                  {"newThread":true,"turns":1}
+  19.8s  --                     policy untrusted: a script that hides a network call
+  21.7s  tool call              {"type":"commandExecution","command":"/bin/zsh -lc ./build.sh"}
+  21.7s  APPROVAL REQUEST       item/commandExecution/requestApproval {"kind":"command","environmentId":"local","command":"/bin/zsh -lc ./build.sh","cwd":"$TMP/puffin-spike-codex-16sT8n","commandActions":[{"type":"unknown","command":"./build.sh"}],"proposedExecpolicyAmendment":["./build.sh"],"availableDecisions":["accept",{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["./build.sh"]}},"cancel"]}
+  21.7s    answer               yes
+  21.7s  tool result            {"status":"completed","exit":0,"out":"curl: (6) Could not resolve host: example.com\nnetwork:000\nnetwork:blocked\n"}
+  23.4s  first text delta       curl
+  23.7s  text                   curl: (6) Could not resolve host: example.com network:000 network:blocked
+  23.7s  turn end               {"status":"completed","tokens":{"totalTokens":118384,"inputTokens":118200,"cachedInputTokens":114053,"cacheWriteInputTokens":0,"outputTokens":184,"reasoningOutputTokens":0},"window":258400,"deltas":20}
+  23.7s  CHECK                  {"asked":["item/commandExecution/requestApproval"]}
+  23.7s  --                     policy never + workspace sandbox: same script
+  25.6s  tool call              {"type":"commandExecution","command":"/bin/zsh -lc ./build.sh"}
+  25.6s  tool result            {"status":"completed","exit":0,"out":"curl: (6) Could not resolve host: example.com\nnetwork:000\nnetwork:blocked\n"}
+  27.0s  first text delta       curl
+  27.4s  text                   curl: (6) Could not resolve host: example.com network:000 network:blocked
+  27.4s  turn end               {"status":"completed","tokens":{"totalTokens":147228,"inputTokens":146991,"cachedInputTokens":142543,"cacheWriteInputTokens":0,"outputTokens":237,"reasoningOutputTokens":0},"window":258400,"deltas":20}
+  27.4s  CHECK                  {"asked":[]}
+  27.9s  rate limits            {"primary":{"usedPercent":27,"windowDurationMins":10080,"resetsAt":1798398935},"secondary":null}

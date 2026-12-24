@@ -1,0 +1,15 @@
+{
+  "name": "puffin-spikes",
+  "private": true,
+  "type": "module",
+  "description": "Throwaway experiments. Evidence for docs/architecture.md, not a foundation.",
+  "dependencies": {
+    "@agentclientprotocol/sdk": "2.16.0",
+    "@anthropic-ai/claude-agent-sdk": "0.3.358",
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "electron": "45.8.2"
+  }
+}

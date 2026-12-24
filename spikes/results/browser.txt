@@ -1,0 +1,13 @@
+versions                   {"electron":"45.8.2","chromium":"156.0.8078.159"}
+agent sees                 [{"role":"heading","name":"My beds","node":9},{"role":"button","name":"Share this garden","node":12},{"role":"textbox","name":"Bed name","value":"Herbs","node":2}]
+agent clicked Share        {"title":"shared:Herbs","meaning":"the agent used the text the user had typed"}
+picture of the web page    browser-1-point.png
+point gives the agent      {"url":"http://127.0.0.1:53594/","role":"button","name":"Share this garden","html":"<button class=\"share\" aria-label=\"Share this garden\" onclick=\"document.title='shared:'+document.getElementById('bed').value\">Share</button>","selector":"html > body > main > button.share","style":{"background":"rgb(255, 255, 255)","color":"rgb(10, 125, 50)","font":"13.3333px Arial","padding":"10px 18px"},"text":"Share","box":[252.0859375,104.875,323.6640625,140.375],"imageBytes":5043}
+divider: ask to setBounds  {"ms":{"n":60,"median":0,"p95":0,"max":0.1}}
+divider: ask to page resized {"widthsThePageSaw":"60 of 60","ms":{"n":60,"median":5.7,"p95":6.2,"max":6.5}}
+overlay view order         {"children":2,"overlayIsLast":true}
+picture of our HTML        browser-2-still-picture.png
+still picture ready in     {"firstMs":7,"laterMs":{"n":7,"median":6,"p95":8.6,"max":8.6}}
+page kept its state        Herbs
+webview: debugger works    Garden planner
+webview: moved in the DOM  {"samePage":false}

@@ -1,0 +1,10 @@
+1 checkpoint with staged, unstaged and new files: user's state unchanged
+  and it holds the new file
+2 accept next to uncommitted work in other files: a.txt updated, user's changes intact
+  conflict found without touching any file: a.txt
+3 second agent clashes with the first: main unchanged, a.txt still 'agent'
+  git: error: Your local changes to the following files would be overwritten by merge:
+  git: 	b.txt
+4 user is editing the same file: refused, main and the user's edit intact
+5 rewind in the agent's worktree: a.txt is 'one', and the state before it is kept too: 'broken'
+git version 2.56.0
