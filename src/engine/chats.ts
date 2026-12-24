@@ -1,3 +1,4 @@
+import { statSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import {
   ProblemError,
@@ -15,9 +16,10 @@ import {
 import type { AgentAdapter, Answer, TurnEvents } from './agents/agent.ts';
 import type { ProjectSettings } from './folder.ts';
 import { capture, changedFiles, deleteCheckpoint, GitError, saveCheckpoint } from './git.ts';
+import { planGitChange, type GitRequest } from './git-tool.ts';
 import { endProcesses, ProcessTree } from './leftovers.ts';
 import { logFault } from './log.ts';
-import { findRepository, trustedSettings } from './projects.ts';
+import { allowAddress, findRepository, trustedSettings } from './projects.ts';
 import { describePush, planPush, push, type PushRequest } from './push.ts';
 import { newId, type Store } from './store.ts';
 import { visible } from './visible.ts';
@@ -36,6 +38,8 @@ interface RunningTurn {
   stop: AbortController;
   /** Hands the user's answer to the agent, per open item. */
   waiting: Map<string, (answer: boolean | Answer) => void>;
+  /** Network addresses that the user allowed for this turn. */
+  addresses: Set<string>;
   /** The agent's process and what it started, when it told. */
   processes: ProcessTree | null;
 }
@@ -185,9 +189,13 @@ export class Chats {
     this.expireQuestions(this.store.lastTurn(chatId)!);
   }
 
-  answerApproval(ask: AskId, allowed: boolean) {
+  answerApproval(ask: AskId, allowed: boolean, forProject: boolean) {
     const { item, resolve } = this.openItem(ask, 'approval');
-    this.store.putItem({ ...item, state: 'answered', allowed });
+    if (forProject && (!allowed || item.address === null)) throw new ProblemError('invalid', 'Only a yes to a network address can be kept for the project.');
+    this.store.write(() => {
+      this.store.putItem({ ...item, state: 'answered', allowed, forProject });
+      if (forProject) allowAddress(this.store, this.store.chat(item.chatId)!.projectId, item.address!);
+    });
     resolve(allowed);
   }
 
@@ -211,7 +219,8 @@ export class Chats {
     if (agent.problem && agent.problem.code !== 'agent-not-signed-in') throw new ProblemError(agent.problem.code, agent.problem.message, agent.problem.fix);
     const project = this.store.project(chat.projectId);
     if (!project) throw new ProblemError('not-found', 'The project of this chat does not exist any more.');
-    const settings = trustedSettings(this.store, project);
+    // Without its folder the turn starts and fails, so that the chat shows why and offers Continue.
+    const settings = isThere(project.folder) ? trustedSettings(this.store, project) : { texts: [], digest: '' };
     // What the agent never got, because the last turn broke off before it began, goes along.
     const prompt = [this.store.prompt(chat.id), ...(messages ?? []).map((message) => message.text)].filter((text) => text !== null).join('\n\n') || null;
 
@@ -235,7 +244,7 @@ export class Chats {
       if (messages) this.deliver(turn, messages);
     });
 
-    const running: RunningTurn = { stop: new AbortController(), waiting: new Map(), processes: null };
+    const running: RunningTurn = { stop: new AbortController(), waiting: new Map(), addresses: new Set(), processes: null };
     this.running.set(chat.id, running);
     const { signal } = running.stop;
     const events = this.eventsFor(turn, project, running);
@@ -269,12 +278,16 @@ export class Chats {
     events: TurnEvents,
   ) {
     const { signal } = running.stop;
+    if (!isThere(project.folder)) {
+      throw new ProblemError('folder-missing', `The folder of this project is not there: ${project.folder}.`, 'Put it back, then choose Continue.');
+    }
     const before = await this.checkpoint(turn, project, running);
     signal.throwIfAborted();
+    const repository = before?.repository ?? (await findRepository(this.store, project).catch(() => null));
     const { modelId, effortId } = this.store.chat(turn.chatId)!;
     const session = this.store.session(turn.chatId);
     try {
-      await adapter.run({ prompt, folder: project.folder, modelId, effortId, session, projectSettings: settings.texts, signal }, events);
+      await adapter.run({ prompt, folder: project.folder, repository, hasCheckpoint: before !== null, modelId, effortId, session, projectSettings: settings.texts, signal }, events);
     } finally {
       // A program that the agent left behind could still change files.
       await running.processes?.end();
@@ -311,8 +324,7 @@ export class Chats {
         detail: `Puffin could not save the project as it is now. ${error instanceof GitError ? error.reason : 'The place of the fault is in engine.log.'}`,
         note: null,
         reason: 'Without a checkpoint you cannot get back what the agent changes in this turn.',
-        state: 'open',
-        allowed: null,
+        ...OPEN,
       });
       if (!allowed) throw new ProblemError('invalid', 'The agent did not start, because there is no checkpoint.', 'Solve what is wrong with git, then choose Continue.');
       return null;
@@ -368,12 +380,23 @@ export class Chats {
       detail: visible(detail),
       note: null,
       reason,
-      state: 'open',
-      allowed: null,
+      ...OPEN,
     });
     if (!allowed) return 'The user did not allow this push. Do not try it another way.';
     await push(plan, request, signal);
     return `Pushed ${plan.branch} (${plan.commit.slice(0, 10)}) to ${plan.remote}.`;
+  }
+
+  private async changeGit(turn: Turn, project: Project, running: RunningTurn, request: GitRequest) {
+    const repository = await findRepository(this.store, project);
+    if (!repository) throw new ProblemError('no-git', 'This project is not in a git repository.');
+    const { question, run } = await planGitChange(repository, project.folder, request);
+    if (question) {
+      const { title, detail, reason } = question;
+      const allowed = await this.waitForUser<boolean>(turn, running, { kind: 'approval', title, detail: visible(detail), note: null, reason, ...OPEN });
+      if (!allowed) return { text: 'The user did not allow this. Do not try it another way.', worktree: null };
+    }
+    return run();
   }
 
   private eventsFor(turn: Turn, project: Project, running: RunningTurn): TurnEvents & { flush(): void } {
@@ -419,25 +442,35 @@ export class Chats {
       step: (key, given) => {
         begun();
         flush();
-        const step = { ...given, title: visible(given.title), detail: given.detail && visible(given.detail), note: given.note ? visible(given.note) : null };
+        const step = { ...given, title: visible(given.title), detail: given.detail && visible(given.detail), note: given.note ? visible(given.note) : null, helper: given.helper ? visible(given.helper) : null };
         const before = store.item(itemIds.get(key) ?? '');
         if (before?.kind === 'step') store.putItem({ ...before, ...step });
         else itemIds.set(key, this.addItem(turn, { kind: 'step', ...step }).id);
       },
-      approve: ({ title, detail, reason, note }) =>
-        wait<boolean>({
+      approve: async ({ title, detail, reason, note, helper, address }) => {
+        const isAllowed = () => running.addresses.has(address!) || store.project(project.id)?.addresses.some((one) => one.address === address);
+        if (address !== undefined && isAllowed()) return true;
+        const allowed = await wait<boolean>({
           kind: 'approval',
           title: visible(title),
           detail: visible(detail),
           note: note ? visible(note) : null,
           reason: reason && visible(reason),
-          state: 'open',
-          allowed: null,
-        }),
+          ...OPEN,
+          helper: helper ? visible(helper) : null,
+          address: address ?? null,
+        });
+        if (allowed && address !== undefined) running.addresses.add(address);
+        return allowed;
+      },
       ask: (question) => wait<Answer>({ kind: 'question', ...question, state: 'open', answer: null }),
       push: (request) => {
         flush();
         return this.askToPush(turn, project, running, request);
+      },
+      git: (request) => {
+        flush();
+        return this.changeGit(turn, project, running, request);
       },
       session: (id) => {
         if (id !== null) begun(); // Without a session it could not begin.
@@ -521,6 +554,11 @@ export class Chats {
     return { modelId, effortId: known ? effortId : model.defaultEffortId };
   }
 }
+
+const isThere = (folder: string) => statSync(folder, { throwIfNoEntry: false })?.isDirectory() ?? false;
+
+/** A question for the user that has no answer yet. */
+const OPEN = { state: 'open' as const, allowed: null, forProject: false, helper: null, address: null };
 
 const newMessage = (text: string): WaitingMessage => ({ id: newId(), text, createdAt: Date.now() });
 

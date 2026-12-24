@@ -1,11 +1,19 @@
+import type { ReactNode } from 'react';
 import type { Tab } from '../panes/workspace.ts';
 import { Appearance } from './Appearance.tsx';
 import { Keyboard } from './Keyboard.tsx';
+import type { SettingsPage } from './pages.ts';
+import { Projects } from './Projects.tsx';
+
+const PAGES: Record<SettingsPage, () => ReactNode> = { look: Appearance, projects: Projects, keys: Keyboard };
 
 export function SettingsTab({ tab }: { tab: Tab }) {
+  const Page = PAGES[tab.about as SettingsPage];
   return (
     <div className="scroll" tabIndex={0} role="region" aria-label="Settings">
-      <div className="col page">{tab.about === 'keys' ? <Keyboard /> : <Appearance />}</div>
+      <div className="col page">
+        <Page />
+      </div>
     </div>
   );
 }

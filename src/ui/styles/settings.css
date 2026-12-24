@@ -83,3 +83,8 @@
 .keys td { padding: 5px 0; }
 .keys td:last-child { text-align: right; }
 .keys kbd { background: var(--surface-container-high); padding: 3px 10px; border-radius: var(--r-s); }
+
+.project h3 { align-self: flex-start; }
+.project li { display: flex; align-items: center; gap: 10px; min-height: 40px; }
+.project .path { flex: 1; min-width: 0; }
+.project li > :is(small, .text) { flex: none; }

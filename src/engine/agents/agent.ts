@@ -1,3 +1,4 @@
+import type { GitRequest } from '../git-tool.ts';
 import type { PushRequest } from '../push.ts';
 import type { Agent, QuestionItem, ResultItem, StepItem, Usage } from '../../protocol/index.ts';
 
@@ -12,10 +13,18 @@ export interface AgentAdapter {
   run(turn: TurnInput, events: TurnEvents): Promise<void>;
 }
 
+/** What a yes to a network address means. */
+export const ADDRESS_REASON =
+  'This address could receive a push, a post or your files. Allow it once, and every command can use it until this turn ends. Allow it for this project, and every command in this project can use it without a question, until you take it back.';
+
 export interface TurnInput {
   /** Null to go on with the turn that was broken off. */
   prompt: string | null;
   folder: string;
+  /** The top of the git repository that the folder is in, or null. */
+  repository: string | null;
+  /** False when what the agent changes in this turn cannot be got back, so that it has to ask more. */
+  hasCheckpoint: boolean;
   modelId: string;
   effortId: string | null;
   /** What `session` was last told in this chat, so that the agent remembers what was said. */
@@ -25,7 +34,7 @@ export interface TurnInput {
   signal: AbortSignal;
 }
 
-export type Step = Pick<StepItem, 'action' | 'title' | 'detail' | 'output' | 'state'> & { note?: string | null };
+export type Step = Pick<StepItem, 'action' | 'title' | 'detail' | 'output' | 'state'> & { note?: string | null; helper?: string | null };
 export type Question = Pick<QuestionItem, 'question' | 'options' | 'multiple'>;
 export type Answer = NonNullable<QuestionItem['answer']>;
 
@@ -35,8 +44,11 @@ export interface TurnEvents {
   text(key: string, piece: string): void;
   /** Shows a step, or replaces it when the key was used before. */
   step(key: string, step: Step): void;
-  /** Waits for the user. Rejects when the turn is stopped. */
-  approve(ask: { title: string; detail: string; reason: string | null; note?: string | null }): Promise<boolean>;
+  /**
+   * Waits for the user. Rejects when the turn is stopped. With a network address there is no question
+   * when the user allowed it before, in this turn or for this project.
+   */
+  approve(ask: { title: string; detail: string; reason: string | null; note?: string | null; helper?: string | null; address?: string }): Promise<boolean>;
   /** Waits for the user. Rejects when the turn is stopped. */
   ask(question: Question): Promise<Answer>;
   /** The agent's name for this conversation. Null when its memory of it is gone. */
@@ -46,6 +58,11 @@ export interface TurnEvents {
    * Throws a ProblemError when it is not possible.
    */
   push(request: PushRequest): Promise<string>;
+  /**
+   * Lets the engine change git's settings, which commands cannot. It asks the user where needed. A new
+   * worktree is a folder that the agent may work in from now on. Throws like `push`.
+   */
+  git(request: GitRequest): Promise<{ text: string; worktree: string | null }>;
   /** The process that does this turn. Call it before that process can do anything, so that it can always be ended. */
   process(pid: number): void;
   /** For the scripted agent. The engine itself finds out what a real one changed. */

@@ -1,6 +1,6 @@
 import type { AgentAdapter } from './agents/agent.ts';
 import { Chats } from './chats.ts';
-import { addProject, refreshUntrusted, trustProject } from './projects.ts';
+import { addProject, forgetAddress, refreshUntrusted, trustProject } from './projects.ts';
 import { EngineServer } from './server.ts';
 import { Store } from './store.ts';
 
@@ -86,8 +86,12 @@ export async function startEngine({ folder, socketPath, key, build, agents, idle
         chats.stopTurn(chatId);
         return {};
       },
-      answerApproval: ({ allowed, ...ask }) => {
-        chats.answerApproval(ask, allowed);
+      forgetAddress: ({ projectId, address }) => {
+        forgetAddress(store, projectId, address);
+        return {};
+      },
+      answerApproval: ({ allowed, forProject, ...ask }) => {
+        chats.answerApproval(ask, allowed, forProject ?? false);
         return {};
       },
       answerQuestion: ({ choices, text, ...ask }) => {

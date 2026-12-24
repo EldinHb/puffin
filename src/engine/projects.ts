@@ -19,6 +19,7 @@ export async function addProject(store: Store, folder: string): Promise<string> 
     trustedAt: null,
     brings: await whatFolderBrings(path),
     noCheckpoints: null,
+    addresses: [],
   };
   const added = store.projectIn(path); // Someone may have opened it at the same moment.
   if (added) return added.id;
@@ -57,6 +58,18 @@ export function trustedSettings(store: Store, project: Project): ProjectSettings
     throw new ProblemError('not-trusted', `The Claude settings of ${project.name} changed.`, 'Look at what the folder brings, and trust it again.');
   }
   throw new ProblemError('not-trusted', `You have not said yet whether you trust ${project.name}.`, 'Look at what the folder brings, and trust it first.');
+}
+
+export function allowAddress(store: Store, projectId: string, address: string) {
+  const project = store.project(projectId);
+  if (!project || project.addresses.some((one) => one.address === address)) return;
+  store.putProject({ ...project, addresses: [...project.addresses, { address, allowedAt: Date.now() }] });
+}
+
+export function forgetAddress(store: Store, projectId: string, address: string) {
+  const project = store.project(projectId);
+  if (!project) throw new ProblemError('not-found', 'This project does not exist any more.');
+  store.putProject({ ...project, addresses: project.addresses.filter((one) => one.address !== address) });
 }
 
 /** What the folders bring may have changed while the engine was not running. */

@@ -11,6 +11,7 @@
   "scripts": {
     "postinstall": "install-electron",
     "dev": "PUFFIN_HOME=${PUFFIN_HOME:-.puffin-dev} electron-vite dev",
+    "start": "electron-vite build --logLevel warn && electron .",
     "build": "electron-vite build",
     "check": "tsc -p tsconfig.node.json && tsc -p tsconfig.ui.json && tsc -p tsconfig.tests.json && eslint .",
     "test": "vitest run",

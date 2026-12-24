@@ -4,7 +4,7 @@ import { Icon } from '../components/Icon.tsx';
 import { WorkingMark } from '../components/Mark.tsx';
 import type { IconName } from '../icons/icons.ts';
 import { enter } from '../lib/motion.ts';
-import { cx, dollars, duration, plural, shortNumber } from '../lib/text.ts';
+import { cx, dollars, duration, plainOutput, plural, shortNumber } from '../lib/text.ts';
 
 const STEP_ICONS: Record<StepItem['action'], IconName> = {
   read: 'folder',
@@ -29,7 +29,7 @@ export function Work({ turn, steps, isWaiting }: { turn: Turn; steps: StepItem[]
         {isWorking && !isWaiting && (
           <span className="busy">
             <WorkingMark />
-            <span>{current?.title ?? 'Working'}</span>
+            <span>{current ? [current.helper, current.title].filter(Boolean).join(': ') : 'Working'}</span>
           </span>
         )}
         {steps.length > 0 ? (
@@ -59,18 +59,7 @@ function Steps({ steps, turn: { usage, checkpointGaps } }: { steps: StepItem[]; 
     <div className="fold-body" ref={body}>
       <ol className="steps">
         {steps.map((step) => (
-          <li key={step.id} className={cx(step.state === 'failed' && 'failed')}>
-            <Icon name={step.state === 'failed' ? 'error' : STEP_ICONS[step.action]} />
-            <div>
-              <span>
-                {step.title}
-                {step.state === 'failed' && ' (failed)'}
-                {step.state === 'stopped' && ' (stopped)'}
-              </span>
-              {step.note && <p className="dim">“{step.note}”</p>}
-              {(step.detail || step.output) && <pre>{[step.detail, step.output].filter(Boolean).join('\n')}</pre>}
-            </div>
-          </li>
+          <Step key={step.id} step={step} />
         ))}
       </ol>
       {checkpointGaps.length > 0 && <p className="dim">The checkpoint before this work may miss {checkpointGaps.map((gap) => GAPS[gap]).join(', and ')}.</p>}
@@ -79,8 +68,57 @@ function Steps({ steps, turn: { usage, checkpointGaps } }: { steps: StepItem[]; 
   );
 }
 
+/** One line, because an agent takes many steps with a lot of output. Opens to all of it. */
+function Step({ step }: { step: StepItem }) {
+  const { action, title, detail, note, output, helper, state } = step;
+  const [isOpen, setOpen] = useState(false);
+  const about = note ? `“${note}”` : detail;
+  const line = (
+    <>
+      <b>
+        {helper && `${helper}: `}
+        {title}
+        {state === 'failed' && ' (failed)'}
+        {state === 'stopped' && ' (stopped)'}
+      </b>
+      {about && <span className={cx('dim', !note && 'path')}>{isOpen && !note ? '' : about}</span>}
+    </>
+  );
+  return (
+    <li className={cx(state === 'failed' && 'failed', helper !== null && 'helped')}>
+      <Icon name={state === 'failed' ? 'error' : STEP_ICONS[action]} />
+      <div>
+        {detail || output ? (
+          <button type="button" className="step" aria-expanded={isOpen} onClick={() => setOpen(!isOpen)}>
+            {line}
+            <Icon name="chevron_right" />
+          </button>
+        ) : (
+          <span className="step">{line}</span>
+        )}
+        {isOpen && <StepBody detail={detail} output={output && plainOutput(output)} />}
+      </div>
+    </li>
+  );
+}
+
+function StepBody({ detail, output }: { detail: string | null; output: string | null }) {
+  const body = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => enter(body.current!, 'open'), []);
+  return (
+    <div ref={body}>
+      {detail && <pre>{detail}</pre>}
+      {output && (
+        <pre className="output" tabIndex={0} role="group" aria-label="Output">
+          {output}
+        </pre>
+      )}
+    </div>
+  );
+}
+
 /** "14.2k tokens read, 312 written, about $0.02" */
 export function describeUse({ inputTokens, outputTokens, dollars: amount }: Usage): string {
   const tokens = `${shortNumber(inputTokens)} tokens read, ${shortNumber(outputTokens)} written`;
-  return amount === null ? `${tokens}. No price is known for this model.` : `${tokens}, about ${dollars(amount)}`;
+  return amount === null ? `${tokens}. No price is known for this model.` : `${tokens}, ${dollars(amount)}`;
 }

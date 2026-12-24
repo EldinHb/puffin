@@ -154,7 +154,7 @@ test('when a checkpoint fails, the user decides, and the message is not lost', a
 
 test('a push asked by the agent waits for the user, and only the shown one happens', async () => {
   // Not in the temporary folder: a remote in there is refused.
-  const place = join(import.meta.dirname, '../test-results');
+  const place = join(import.meta.dirname, '../.test-work');
   mkdirSync(place, { recursive: true });
   const remote = mkdtempSync(join(place, 'remote-'));
   try {

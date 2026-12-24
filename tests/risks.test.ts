@@ -1,0 +1,141 @@
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, expect, test } from 'vitest';
+import { destroys, needsGitTool } from '../src/engine/risks.ts';
+
+let folder: string;
+beforeAll(() => {
+  folder = mkdtempSync(join(realpathSync.native(tmpdir()), 'puffin-risks-'));
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: folder });
+  const write = (name: string, text = 'x\n') => {
+    mkdirSync(join(folder, name, '..'), { recursive: true });
+    writeFileSync(join(folder, name), text);
+  };
+  git('init', '-q');
+  write('.gitignore', '.env\n*.sqlite\nnode_modules\ndist\nprivate/\n');
+  for (const name of ['a.txt', 'src/b.txt', 'my file.txt']) write(name);
+  git('add', '.');
+  git('commit', '-qm', 'start');
+  for (const name of ['new.txt', '.env', 'data/shop.sqlite', 'data/plain.txt', 'node_modules/x/i.js', 'packages/a/dist/o.js', 'private/notes.txt']) write(name);
+  execFileSync('git', ['init', '-q', join(folder, 'nested')]);
+  write('nested/a.txt');
+  symlinkSync('data', join(folder, 'way-in'));
+});
+afterAll(() => rmSync(folder, { recursive: true }));
+
+test.each([
+  'rm .env',
+  'rm -rf data',
+  'cd data && rm -f shop.sqlite',
+  'rm data/*.sqlite',
+  "sh -c 'rm .env'",
+  'rm -rf private/notes.txt',
+  'echo KEY=1 > .env',
+  'cat a.txt >| .env',
+  'cp a.txt .env',
+  'mv a.txt .env',
+  'mv .env /tmp/x',
+  'cp a.txt x/../.env',
+  'echo x | tee .env',
+  "sed -i '' s/a/b/ .env",
+  'truncate -s 0 .env',
+  'rm "$FILE"',
+  'rm $(cat list)',
+  'cat list | xargs rm',
+  'rm way-in/shop.sqlite',
+  'find . -name "*.txt" -delete',
+  'find . -name "*.txt" -exec rm {} +',
+  'cd "$X" && rm a.txt',
+  'rm -rf .git',
+  'rm -rf nested',
+  'rm -rf .',
+  'git clean -fdx',
+  'git clean -ffd',
+  'git clean -f -X',
+  'git branch -D topic',
+  'git branch --delete --force topic',
+  'git branch -df topic',
+  'git -C src branch -f topic HEAD~1',
+  'git checkout -B topic',
+  'git switch --force-create topic',
+  'git stash drop',
+  'git stash clear',
+  'env X=1 git stash clear',
+  'git gc --prune=now',
+  'git prune',
+  'git repack -ad',
+  'git reflog expire --expire=now --all',
+  'git worktree prune',
+  'git update-ref -d refs/heads/topic',
+  'git for-each-ref --format="delete %(refname)" refs/puffin | git update-ref --stdin',
+  'git tag -d v1',
+  'git tag -f v1',
+  'git fetch . +main:topic',
+  'git submodule update --force',
+  'git rebase --update-refs main',
+])('asks before: %s', async (command) => {
+  expect(await destroys(command, folder, folder)).not.toBeNull();
+});
+
+test.each([
+  'npm test',
+  'rm a.txt new.txt "my file.txt"',
+  'rm -rf node_modules packages/a/dist',
+  'rm -rf src/*',
+  'rm nothing.txt',
+  'rm -f data/plain.txt',
+  'mv a.txt b.txt',
+  'cp .env .env.copy',
+  'echo x > a.txt 2>/dev/null',
+  'echo x >> .env',
+  'cat .env | tee copy.txt > /dev/null',
+  "sed -i '' 's/a/b/' a.txt",
+  "sed -n 's/a/b/p' .env",
+  'find . -name "*.txt" | head',
+  'git add -A && git commit -m "rm .env"',
+  'git status --short; git diff; git log --all',
+  'git switch -c topic',
+  'git checkout -b topic',
+  'git checkout -- a.txt',
+  'git reset --hard',
+  'git clean -fd',
+  'git clean -ndx',
+  'git branch -d topic',
+  'git branch --list',
+  'git stash && git stash pop',
+  'git stash push -m "drop it"',
+  'git rebase main',
+  'git fetch origin',
+  'git fetch https://example.com/x.git main',
+  'git worktree list',
+  'git tag v1',
+  'git tag --list "v*"',
+  'git update-ref --help',
+])('does not ask before: %s', async (command) => {
+  expect(await destroys(command, folder, folder)).toBeNull();
+});
+
+test.each([
+  ['git config user.name x', 'set'],
+  ['git config set user.name x', 'set'],
+  ['git config --unset user.name', 'set'],
+  ['git remote add up /x', 'add-remote'],
+  ['cd src && git remote set-url origin /x', 'change-remote'],
+  ['git branch -u origin/main', 'follow'],
+  ['git branch --set-upstream-to=origin/main', 'follow'],
+  ['git branch -m new', 'rename-branch'],
+  ['git worktree add ../x', 'add-worktree'],
+  ["sh -c 'git worktree remove x'", 'remove-worktree'],
+  ['git switch -c x --track origin/x', '--track'],
+  ['git checkout -t origin/x', '--track'],
+  ['git submodule update --init', 'terminal'],
+])('points to another way for: %s', (command, way) => {
+  expect(needsGitTool(command)).toContain(way);
+});
+
+test.each(['git config user.name', 'git config --list', 'git config --get-regexp "^user"', 'git remote -v', 'git branch -a', 'git branch topic', 'git switch topic', 'git switch -c x origin/x', 'git checkout -- -t', 'git worktree list', 'git submodule status', 'git commit -m "git config a b"'])(
+  'leaves alone: %s',
+  (command) => expect(needsGitTool(command)).toBeNull(),
+);

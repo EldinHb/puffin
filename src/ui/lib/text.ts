@@ -20,4 +20,12 @@ export function shortNumber(count: number): string {
   return short(count / 1_000_000, 'M');
 }
 
-export const dollars = (amount: number) => (amount > 0 && amount < 0.01 ? 'under $0.01' : `$${amount.toFixed(2)}`);
+export const dollars = (amount: number) => (amount > 0 && amount < 0.01 ? 'under $0.01' : `about $${amount.toFixed(2)}`);
+
+/** What a terminal would show: without the codes for colours, and of a line that was written over only the last. */
+export const plainOutput = (text: string) =>
+  text
+    // eslint-disable-next-line no-control-regex -- these codes begin with a control character
+    .replace(/\u001B(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001B]*(?:\u0007|\u001B\\)?)/g, '')
+    .replace(/\r+\n/g, '\n')
+    .replace(/^.*\r(?=.)/gm, '');

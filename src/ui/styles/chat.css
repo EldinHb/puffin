@@ -89,7 +89,7 @@
 /* What the agent is doing, or how long it worked. One height, so that nothing jumps when it ends. */
 .msg:has(> .work) { margin-top: -8px; }
 .msg:has(.work-line:empty) { display: none; } /* While it waits for you. */
-.work { display: flex; flex-direction: column; align-items: flex-start; }
+.work { width: 100%; display: flex; flex-direction: column; align-items: flex-start; }
 .work-line { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 10px; min-height: 27px; }
 .busy { display: flex; align-items: center; gap: 10px; font-weight: 520; }
 .fold {
@@ -112,6 +112,15 @@ button.fold:hover { background: var(--surface-container-high); }
 .steps .ic { width: 16px; height: 16px; margin-top: 1px; color: var(--on-surface-variant); }
 .steps li.failed > .ic { color: var(--error); }
 .steps div { min-width: 0; flex: 1; }
+.steps li > div > :is(.step, div) { width: 100%; }
+.step { display: flex; align-items: center; gap: 8px; text-align: left; border-radius: var(--r-s); }
+.step > b { flex: none; max-width: 100%; font-weight: 520; }
+.step > .dim { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.step[aria-expanded=true] > .dim { white-space: normal; }
+.steps .step > .ic { flex: none; margin: 0; transition: transform var(--fast) var(--spring); }
+.step[aria-expanded=true] > .ic { transform: rotate(90deg); }
+button.step:hover > b { text-decoration: underline; text-underline-offset: 3px; }
+.steps .helped { margin-left: 26px; }
 :is(.steps, .answered) pre {
   margin-top: 4px;
   padding: 8px 12px;
@@ -153,6 +162,7 @@ button.fold:hover { background: var(--surface-container-high); }
 .md { width: 100%; min-width: 0; display: flex; flex-direction: column; gap: 10px; overflow-wrap: break-word; }
 .md .block { display: flex; flex-direction: column; gap: 10px; }
 .md :is(p, li, blockquote) { max-width: 68ch; }
+.md p { white-space: pre-line; } /* Agents mean the line ends they write, as in a poem or an address. */
 .md h1 { font-size: var(--t-title); line-height: 1.25; margin-top: 6px; }
 .md h2 { font-size: calc((var(--t-title) + var(--t-head)) / 2); margin-top: 6px; }
 .md :is(h3, h4, h5, h6) { font: var(--w-display) var(--t-head) / 1.35 var(--font-display); margin-top: 4px; }

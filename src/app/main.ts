@@ -94,7 +94,7 @@ ipcMain.handle('open-link', async (event, address: unknown) => {
 // Without the standard menu, whose Reload and Close Window keys would throw work away by accident.
 function setMenu() {
   const roles = ['appMenu', 'editMenu', 'windowMenu'] as const;
-  const forDevelopment = app.isPackaged ? [] : [{ role: 'viewMenu' as const }];
+  const forDevelopment = isDevelopment ? [{ role: 'viewMenu' as const }] : [];
   Menu.setApplicationMenu(Menu.buildFromTemplate([...roles.map((role) => ({ role })), ...forDevelopment]));
 }
 

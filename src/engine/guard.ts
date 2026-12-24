@@ -22,7 +22,7 @@ const LOCAL_GIT = new Set(
   verify-commit version whatchanged worktree write-tree`.split(/\s+/),
 );
 const PUSHING_GIT = new Set(['push', 'send-pack', 'http-push']);
-const GIT_OPTIONS_WITH_VALUE = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--config-env', '--exec-path', '--super-prefix', '--attr-source']);
+export const GIT_OPTIONS_WITH_VALUE = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--config-env', '--exec-path', '--super-prefix', '--attr-source']);
 
 /** Parts of GitHub's command line that only read, or only change this computer. */
 const READING_GH = /^(pr|issue|repo|run|release|workflow|gist|label|cache|ruleset) (view|list|diff|status|checks|watch|download|clone|checkout)$/;
@@ -38,15 +38,15 @@ const SENDING_WEB =
   /^(--request|--data.*|--form.*|--json|--upload-file|--url-query|--variable|--post-.*|--method.*|--body-.*|--config|--execute|--quote)(=|$)|^-[a-zA-Z#]*[XdFTKQ]|^-e|^(post|put|patch|delete)$/i;
 const SENDING_CURL_SHORT = /^-[a-zA-Z#]*[XdFTKQ]/;
 
-const SHELLS = /^(ba|z|da|k|fi|a|mk)?sh$/;
+export const SHELLS = /^(ba|z|da|k|fi|a|mk)?sh$/;
 /** Programs that take a piece of code as a word. That is not read, only searched. */
 const INTERPRETERS = /^(python[\d.]*|node|deno|bun|perl|ruby|php|osascript|awk|gawk|tclsh|lua|swift|expect)$/;
 /** Programs that start the program in one of their words. */
-const RUNNERS = new Set([
+export const RUNNERS = new Set([
   'sudo', 'doas', 'env', 'command', 'exec', 'nohup', 'time', 'nice', 'xargs', 'find', 'timeout', 'gtimeout', 'stdbuf', 'parallel', 'watch',
   'script', 'caffeinate', 'arch', 'setsid', 'builtin', 'coproc', 'npx', 'bunx', 'sandbox-exec', 'open', 'trap',
 ]);
-const RESERVED = new Set(['if', 'then', 'elif', 'else', 'do', 'while', 'until', '!', '{', 'function']);
+export const RESERVED = new Set(['if', 'then', 'elif', 'else', 'do', 'while', 'until', '!', '{', 'function']);
 const NAMES_SENDER = /\b(git|gh|glab|hub|curl|wget|ssh|scp|rsync|sftp|npm|pnpm|yarn|docker|twine|cargo|sendmail)\b/i;
 
 const maybe = (reason: string): Sending => ({ kind: 'maybe', reason });
@@ -66,7 +66,9 @@ export function sendsSomething(source: string, depth = 0): Sending | null {
   const { commands, complete } = script;
   const found = commands.map((command) => ofCommand(command, depth)).filter((one) => one !== null);
   if (!complete && NAMES_SENDER.test(source.replace(/[\\'"\n]/g, ''))) found.push(maybe('Puffin cannot read this command with certainty.'));
-  return found.find(({ kind }) => kind !== 'maybe') ?? found[0] ?? null;
+  const first = found.find(({ kind }) => kind !== 'maybe') ?? found[0] ?? null;
+  // Many builds start a program by a variable. That only counts when a sending one is named somewhere.
+  return depth === 0 && first === UNKNOWN_PROGRAM && !/push/i.test(source) && !NAMES_SENDER.test(source.replace(/\\\n|[\\'"]/g, '')) ? null : first;
 }
 
 function ofCommand(command: Command, depth: number): Sending | null {
@@ -125,7 +127,7 @@ function ofShell(rest: Word[], { input }: Command, inside: (script: string) => S
 
 /** The options of all these programs are not worth knowing: any word that names a program that sends counts. */
 function ofRunner(program: string, rest: Word[], command: Command, depth: number): Sending | null {
-  const added: Word[] = program === 'xargs' || program === 'parallel' ? [{ text: '', known: false, splits: true }] : [];
+  const added: Word[] = program === 'xargs' || program === 'parallel' ? [{ text: '', known: false, splits: true, pattern: false }] : [];
   for (const [index, { text, known, splits }] of rest.entries()) {
     if (program === 'env' && (text.startsWith('-S') || text.startsWith('--split-string'))) return UNKNOWN_SCRIPT;
     if (!known) {

@@ -10,7 +10,7 @@ function seedLongChat(home: string) {
   const store = new Store(home);
   const time = Date.now() - 1_000_000;
   store.write(() => {
-    store.putProject({ id: 'garden', name: 'garden-planner', folder: join(home, 'garden-planner'), createdAt: time, noCheckpoints: null, trustedAt: time, brings: [] });
+    store.putProject({ id: 'garden', name: 'garden-planner', folder: join(home, 'garden-planner'), createdAt: time, noCheckpoints: null, trustedAt: time, brings: [], addresses: [] });
     store.putChat({
       id: 'long', projectId: 'garden', title: 'A year of work', agentId: 'fake', modelId: 'fake-large', effortId: 'medium',
       createdAt: time, updatedAt: time, waiting: [], removedAt: null,

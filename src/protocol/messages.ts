@@ -3,7 +3,7 @@ import { Problem } from './problem.ts';
 import { Agent, Brought, Chat, Item, Project, Turn } from './records.ts';
 
 /** Raise this when messages change in a way an older client or engine cannot follow. */
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
 
 // ---- What the window can ask for ----
 
@@ -51,7 +51,13 @@ export const requests = {
   restoreChat: { params: z.strictObject({ chatId: id }), result: nothing },
   stopTurn: { params: z.strictObject({ chatId: id }), result: nothing },
   /** An answer names the chat, turn and item it is for, as they are in the item. */
-  answerApproval: { params: z.strictObject({ ...ask, allowed: z.boolean() }), result: nothing },
+  answerApproval: {
+    /** `forProject` keeps a yes for later turns too. Only when the item has an address. */
+    params: z.strictObject({ ...ask, allowed: z.boolean(), forProject: z.boolean().optional() }),
+    result: nothing,
+  },
+  /** Takes back that an address was allowed for the project. It is asked again from the next turn on. */
+  forgetAddress: { params: z.strictObject({ projectId: id, address: z.string().min(1) }), result: nothing },
   /** Choices are labels of options. Text is the user's own answer, beside or instead of a choice. */
   answerQuestion: {
     params: z.strictObject({ ...ask, choices: z.array(z.string()), text: z.string().trim().min(1).nullable() }),

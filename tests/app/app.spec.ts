@@ -71,17 +71,15 @@ test('an agent without a sign-in says what to do, and works as soon as you did i
   await garden.say('Hello');
 });
 
-// Known fault: the engine asks to go on without a checkpoint before it notices that the folder is gone.
-// This turns red as soon as `Chats.startTurn` looks first. Then `.fail` goes, and the check in fake.ts too.
-test.fail('when the folder of a chat is gone, it says so and can go on once it is back', async ({ garden }) => {
+test('when the folder of a chat is gone, it says so and can go on once it is back', async ({ garden }) => {
   await garden.say('Hello');
   const folder = join(garden.home, 'garden-planner');
   renameSync(folder, `${folder}-away`);
   await garden.send('Again');
-  await expect(garden.view.getByRole('alert')).toContainText('garden-planner is gone. Put it back, then choose Continue.');
+  await expect(garden.view.getByRole('alert')).toContainText(/The folder of this project is not there: .*garden-planner\. Put it back, then choose Continue\./);
   renameSync(`${folder}-away`, folder);
   await garden.view.getByRole('button', { name: 'Continue' }).click();
-  await expect(garden.view).toContainText('Everything is finished now.');
+  await expect(garden.view).toContainText('You asked: “Again”.');
 });
 
 test('the window is sandboxed, never shown, and never leaves its page', async ({ garden }) => {

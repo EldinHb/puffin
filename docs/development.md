@@ -4,12 +4,15 @@ Needs Node 22.13 or later on macOS. `npm install`, then:
 
 | Command | Does |
 | --- | --- |
+| `npm start` | Builds and starts the app as a user has it: the real `claude`, and your own data folder |
 | `npm run dev` | Starts the app with the fake agent. Changes in `src/ui` show at once |
 | `npm run check` | Types and lint |
 | `npm test` | Logic, the store, and a real engine behind a real socket |
 | `npm run test:app` | Builds, then drives the real app. Windows stay hidden; `page.screenshot()` still works |
-| `npm run test:real` | The same with the real `claude` and your own sign-in, about 14 tiny turns on Haiku. Start it by hand |
+| `npm run test:real` | The same with the real `claude`: about 13 tiny turns on Haiku with your own sign-in, and more with a scripted model, which are free. Start it by hand |
 | `npm run build` | Builds into `out/` |
+
+These can run beside each other, also on a busy computer. Tests that need a folder outside the system's temporary one use `.test-work`. The test that uploads with the real `git-lfs` is skipped when that program is not on your `PATH`.
 
 ## Data and the engine
 
@@ -57,6 +60,9 @@ const { chatId } = await request('startChat', { projectId, agentId, modelId, eff
 - **Trust:** while `project.trustedAt` is null nothing runs in the folder, and starting or continuing a chat is refused with `not-trusted`. Ask one question that names what is in `project.brings`, then `request('trustProject', { projectId, brings })` with the same list. `folder-changed` means the list is new: show it and ask again. `trustedAt` can become null again, when the project's Claude settings changed. A message that is refused for this was not sent, so keep it in the draft.
 - **Answers** name `chatId`, `turnId` and `itemId`, taken from the item.
 - **Approvals:** always show all of `detail`. `note` is what the agent says about it; show it as the agent's words. Steps have a `note` too.
+- **Network addresses:** an approval with an `address` has three answers: no, yes for this turn, and yes for this project (`forProject: true`). Show all of `reason`, which says what each means. `project.addresses` lists the kept ones; show them with the project, each with a button that calls `forgetAddress`. The fake agent asks for one with the word `network`.
+- **Helper agents:** a step or approval with a `helper` comes from that helper agent. Show its name. The step “Ask the helper agent …” that started it has the task in `detail` and the answer in `output`. The fake agent shows one with the word `helper`.
+- **A folder that is gone** makes the turn fail with `folder-missing`. After Continue the agent gets the same message.
 - **Checkpoint gaps:** `turn.checkpointGaps` lists what a checkpoint may not hold.
 - **A failed checkpoint** is an approval, “Go on without a checkpoint”. After a no the turn fails, and Continue tries again with the same message.
 - **Hidden characters** in approvals and steps arrive as `⟨U+202E⟩`. Show them as they are; the window marks them.
@@ -77,17 +83,39 @@ const { chatId } = await request('startChat', { projectId, agentId, modelId, eff
 | Ways to sign in, and `env`. From a project only the variables for signing in | Allow rules, permission modes, extra folders |
 | Rules that deny or ask; closed domains, files and credentials | Everything that opens the sandbox: excluded commands, allowed domains, sockets, proxy ports, writable folders |
 | Hooks, except the ones on the right | `PreToolUse`, `PermissionRequest` and `PermissionDenied` hooks, because they can answer for you. **A hook of yours that blocks something does not work here; use a deny rule** |
-| Language, output style, attribution and the like | Plugins, skills, your own helper agents, MCP servers |
+| Language, output style, attribution, which skills are off | MCP servers; hooks, servers and programs of plugins |
 
 `CLAUDE.md` of the project, the folders above it and `CLAUDE.local.md` work as in a terminal, with imports. Your own `~/.claude/CLAUDE.md` is added too, but its imports are not followed. Your rules in `~/.claude/rules` are not read. A relative path in the settings of a parent folder counts from the project. Settings that your organisation manages are applied by `claude` itself, and Puffin does not check them.
 
 **Trust.** Before you trust a folder, Puffin runs only git commands that read git's own settings, with hooks and the file watcher off. It names settings files without reading them. Settings count from the project up to the top of its repository. A settings file that is a link, not an ordinary file, or larger than 256 KB is refused. When the content of the Claude settings changes, Puffin asks again. Git hooks and filters that change later are not asked again; the engine never runs the hooks.
 
-**The sandbox** is what stops an agent. Commands cannot leave it, whatever you or the settings say. They write only in the project and in the sandbox's temporary folder, but not in `.git/hooks`, `.git/config` and `.claude`. So `git commit` works, and `git config` or `git remote add` does not. They cannot see Puffin's data folder. Each network address is asked, once per turn.
+**The sandbox** is what stops an agent. Commands cannot leave it, whatever you or the settings say. They write only in the project, in git's folder and in the sandbox's temporary folder, but not in git's hooks and settings and not in `.claude`. They cannot see Puffin's data folder. When the sandbox cannot start, the agent does not start either.
+
+**What is asked.** In a turn with a checkpoint, reading, changes inside the project and commands run without a question. These do ask:
+
+- A push, and a command that may send something.
+- A network address, also for reading a web page. Your yes counts until the turn ends, or for this project until you take it back. `project.addresses` keeps those.
+- Writing outside the project, in `.git` or in `.claude`. Reading or searching where keys are, such as `~/.ssh`.
+- Destroying what no checkpoint has (`src/engine/risks.ts`): files that git ignores, forced changes of branches and tags, stashes, `git gc`, the reflog, repositories inside the project, `refs/puffin`. Folders that a build makes again, such as `node_modules` and `dist`, are not asked. The list is in that file.
+- What your own `ask` rules say. Your `deny` rules refuse.
+
+Without a checkpoint every change and command is asked. That is so in a folder without git, and after “Go on without a checkpoint”. A command inside a skill then does not run at all.
+
+**Skills, commands and helper agents** of yours, of a trusted project and of enabled plugins work under the names they have in a terminal. For each turn `src/engine/agents/claude-extras.ts` makes copies with only the harmless fields: `allowed-tools`, hooks, MCP servers and permission modes are left out. So a skill cannot answer a question, and every tool call in it is checked like any other. A command in the text of a skill runs before the agent reads it, when nobody can be asked; it is refused if it would have to be asked. From a plugin come only skills, commands and helper agents. Its hooks, MCP and language servers, `bin` folder and workflows stay out, because `claude` would start them outside the sandbox; a skill that needs one of those does not work completely. A changed skill of a project is not asked again. Texts larger than 256 KB, and texts of a project or plugin that link to outside it, are left out.
+
+**Git settings.** One file, `.git/config`, says which branch follows which and which programs git starts, so it is closed for commands. Git stops halfway when it cannot write there, so Puffin (`src/engine/git-tool.ts`) fills in what is missing:
+
+- A new branch that is made from a remote one follows it: Puffin sets that right after the command.
+- With the tool `git` the agent lets a branch follow another, renames a branch, and, after your yes, adds or changes a remote, sets one of a few harmless settings, or adds or removes a worktree.
+- A command that would fail halfway, such as `--track`, `git remote add` or `git worktree add`, is refused with the way that does work.
+- Submodules, sparse checkout and other settings are for you, in a terminal. The agent is told so.
+
+A project can be a part of its repository or a linked worktree. Worktrees that the agent adds are inside the project, in `.worktrees`, and `.git/info/exclude` hides them. Checkpoints do not hold what is in them; the question says so, and in a later turn the first change there with an edit tool asks once.
 
 **Pushing.** The agent asks with the tool `push`, and `src/engine/push.ts` does it. The approval shows the address, the branch, the commit and the commits that are added. After your yes the engine works it all out again, and does nothing when it differs. It then sends that commit number to that address, with a fixed list of options, from an empty repository that borrows the commits. So the project's hooks and git settings do not count, and yours do, such as your credential helper. The remote must still be where the approval said. Overwriting commits is a question of its own that lists what is lost. Limits:
 
-- `pre-push` hooks do not run. Files in LFS are not uploaded, because such a hook does that.
+- `pre-push` hooks do not run. The question says so when there is one that does more than upload large files.
+- Files in LFS are listed and uploaded first, with your `git-lfs`, to the same address. Without that program, when their content is not on this computer, or when the project keeps them at another address, the push is refused with the reason. Tested with git-lfs 3.8.1 and a remote on this computer.
 - One branch to one address; `https`, `ssh`, or a folder that the agent cannot write in. No tags.
 - Git settings of yours that only count in certain folders (`includeIf`) do not count.
 - It has not been tried with a remote over the network.
@@ -96,14 +124,16 @@ const { chatId } = await request('startChat', { projectId, agentId, modelId, eff
 
 **What still gets through:**
 
-- An address you allowed is open to every command until the turn ends. If you allow `github.com` for a `git fetch`, a script in the same turn could post there, if it finds a sign-in. The scanner does not see into scripts.
-- Commands can read most files. The sandbox keeps them from the usual places for keys. Reading a web page can carry data out in its address, and `claude` decides whether to ask for that.
+- An address you allowed is open to every command until the turn ends, and one you allowed for the project in every turn. Think twice before you allow a place like `github.com` for a project.
+- If you allow `github.com` for a `git fetch`, a script in the same turn could post there, if it finds a sign-in. The scanner does not see into scripts.
+- Commands can read most files. The sandbox keeps them from the usual places for keys. A web page from an address you allowed can carry data out, and so can a web search.
+- What a script does to files that git ignores is not seen: `sh clean.sh` or `npm run reset` can delete `.env` without a question. A `git reset` on another branch than the one at the start of the turn can lose commits from it; git's reflog still has them.
 - Servers on this computer can be reached without a question, because tests need that. A server that sends things on is a way out.
 - Hooks in your settings and in those of a trusted project run outside the sandbox without a question. So do the project's git filters, when Puffin makes a checkpoint.
 - Something you commit with an agent can run later, outside Puffin: a changed test, a build script.
 - A program that already runs as you can read the data folder, with the key in it.
 
-**Checkpoints** are commits under `refs/puffin/checkpoints/`. They hold all files that git does not ignore, also ones that git was told to assume unchanged. What was staged is the last parent of the commit. `turn.checkpointGaps` says when changes inside a submodule are not in it, when files kept changing while it was made, or when a merge conflict hid what was staged. `git log --all` shows checkpoints and your own `git push --mirror` would send them; Puffin never does. They go when a removed chat is deleted, and only if they are still what Puffin saved. The result of a turn is what changed between its start and its end, so what you or another chat change in the same folder meanwhile counts too. After a crash there is no result for that turn.
+**Checkpoints** are commits under `refs/puffin/checkpoints/`. They hold all files that git does not ignore, also ones that git was told to assume unchanged. What was staged is the last parent of the commit. `turn.checkpointGaps` says when changes inside a submodule are not in it, when files kept changing while it was made, or when a merge conflict hid what was staged. When files change while they are read, Puffin tries again for about two seconds before it says that. `git log --all` shows checkpoints and your own `git push --mirror` would send them; Puffin never does. They go when a removed chat is deleted, and only if they are still what Puffin saved. The result of a turn is what changed between its start and its end, so what you or another chat change in the same folder meanwhile counts too. After a crash there is no result for that turn.
 
 **Processes.** The engine writes down every process of a turn twice a second. When the turn ends they are ended, also ones left in the background; after a crash the next engine does that. A program that starts, detaches from the agent and loses its parent within half a second can be missed.
 
@@ -135,6 +165,8 @@ A word in the message chooses what it does:
 | --- | --- |
 | `approval` | Text, an approval, then a step or a refusal. With `long` too: a command that has to be scrolled, with a hidden character |
 | `push` | Asks the engine to push the current branch, so after your yes it **really pushes**. With `force` too: a push that may overwrite commits |
+| `network` | A question about a network address |
+| `helper` | A helper agent with two steps of its own. With `approval` too: the helper asks for one |
 | `question` | A question with two options |
 | `error` | A failed step, then a failed turn |
 | `long` | About eight seconds of Markdown: headings, code, a table, many paragraphs |
@@ -142,4 +174,4 @@ A word in the message chooses what it does:
 
 It takes a message you send during a turn after its next step. During `long` there are no steps, so the message waits for the end. It has one model with efforts and a price, and one without either. New behaviour goes in `src/engine/agents/fake.ts`.
 
-Two more things to try: a file named `signed-out` in the data folder makes it report that nobody is signed in, until you delete it. Its own message for a folder that is gone is not reached at the moment: the engine asks about the checkpoint first.
+One more thing to try: a file named `signed-out` in the data folder makes it report that nobody is signed in, until you delete it.

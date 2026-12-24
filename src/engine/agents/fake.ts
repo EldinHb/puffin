@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { ProblemError, type Agent } from '../../protocol/index.ts';
-import type { AgentAdapter, Step, TurnEvents, TurnInput } from './agent.ts';
+import { ADDRESS_REASON, type AgentAdapter, type Step, type TurnEvents, type TurnInput } from './agent.ts';
 
 /** While a file with this name is in the data folder, where the engine runs, nobody is signed in. */
 const SIGNED_OUT = 'signed-out';
@@ -30,11 +30,7 @@ export class FakeAgent implements AgentAdapter {
     });
   }
 
-  async run({ prompt, folder, modelId, effortId, signal }: TurnInput, events: TurnEvents) {
-    if (!existsSync(folder)) {
-      throw new ProblemError('folder-missing', `The folder ${folder} is gone.`, 'Put it back, then choose Continue.');
-    }
-
+  async run({ prompt, modelId, effortId, signal }: TurnInput, events: TurnEvents) {
     let count = 0;
     let words = 0;
     const report = () => {
@@ -52,7 +48,7 @@ export class FakeAgent implements AgentAdapter {
       }
       report();
     };
-    const step = async (doing: Pick<Step, 'action' | 'title' | 'detail'>, output: string | null, ok = true) => {
+    const step = async (doing: Pick<Step, 'action' | 'title' | 'detail' | 'note' | 'helper'>, output: string | null, ok = true) => {
       const key = `step-${count++}`;
       events.step(key, { ...doing, output: null, state: 'working' });
       await sleep(this.pace * 30, undefined, { signal });
@@ -62,6 +58,16 @@ export class FakeAgent implements AgentAdapter {
 
     if (prompt === null) return say('I picked up where I was. Everything is finished now.');
     const asks = (word: string) => prompt.toLowerCase().includes(word);
+
+    if (asks('helper')) {
+      const ask = { action: 'other' as const, title: 'Ask the helper agent Explore', detail: 'Find where the time zone is set.', note: 'Find the time zone', output: null };
+      events.step('helper', { ...ask, state: 'working' });
+      await step({ action: 'search', title: 'Search the code', detail: 'timeZone', helper: 'Explore' }, 'src/garden.ts');
+      await step({ action: 'read', title: 'Read a file', detail: 'src/garden.ts', helper: 'Explore' }, null);
+      if (asks('approval')) await events.approve({ title: 'Run a command', detail: 'rm .env', reason: 'It deletes a file that no checkpoint has.', helper: 'Explore' });
+      events.step('helper', { ...ask, output: 'It is set in src/garden.ts.', state: 'done' });
+      return say('The helper found it in src/garden.ts.');
+    }
 
     if (asks('approval')) {
       await say('I need one more package for this.');
@@ -74,6 +80,11 @@ export class FakeAgent implements AgentAdapter {
 
     if (asks('push')) {
       return say(await events.push({ branch: null, remote: null, force: asks('force') }));
+    }
+
+    if (asks('network')) {
+      const ask = { title: 'Connect to a network address', detail: 'registry.npmjs.org', address: 'registry.npmjs.org', reason: ADDRESS_REASON };
+      return say((await events.approve(ask)) ? 'I can reach it.' : 'Then I do it without.');
     }
 
     if (asks('question')) {

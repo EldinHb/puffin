@@ -27,7 +27,8 @@ test('first launch: a folder, an agent, a model and an effort, and the first ans
   const fold = view.getByRole('button', { name: /^Worked for/ });
   await expect(fold).toHaveAttribute('aria-expanded', 'false');
   await fold.click();
-  await expect(view.getByRole('list').filter({ hasText: 'npm test' })).toContainText('43 tests passed');
+  await view.getByRole('button', { name: 'Run the tests npm test' }).click();
+  await expect(view.getByRole('group', { name: 'Output' })).toHaveText('43 tests passed');
   await expect(view.locator('.fold-body')).toContainText(/tokens read, .* written, about \$0\.\d\d/);
   await expect(view.getByRole('region', { name: 'Changed files' })).toContainText('src/frost/warning.test.ts');
   await expect(view.locator('.use')).toHaveText(/^about \$/);

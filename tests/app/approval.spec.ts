@@ -71,10 +71,11 @@ function makeRepository(folder: string, { isAhead = false } = {}) {
 test('a push names the address, the branch and the commits', async ({ garden }) => {
   const { view } = garden;
   const commit = makeRepository(join(garden.home, 'garden-planner'));
+  writeFileSync(join(garden.home, 'garden-planner/.git/hooks/pre-push'), '#!/bin/sh\nnpm test\n', { mode: 0o755 });
   await garden.send('Now push it');
   const card = view.getByRole('region', { name: 'Approval' });
   await expect(card.getByRole('heading')).toHaveText('Push to a remote');
-  for (const part of ['To: https://•••@example.com/garden-planner.git', 'Branch: main', commit, 'Commits that are added (1):', 'Use the day of the garden']) {
+  for (const part of ['To: https://•••@example.com/garden-planner.git', 'Branch: main', commit, 'Commits that are added (1):', 'Use the day of the garden', 'The pre-push hook of this project does NOT run.']) {
     await expect(card.locator('pre')).toContainText(part);
   }
   await expect(card).not.toContainText('secret');
@@ -122,4 +123,49 @@ test('without a checkpoint the user decides whether the agent goes on', async ({
 test('the words of the agent are marked as such', async ({ garden }) => {
   await garden.send('Something with an approval');
   await expect(garden.view.getByRole('region', { name: 'Approval' })).toContainText('The agent says: “I need this to compare dates.”');
+});
+
+test('a network address is allowed once or for the project, and the settings take it back', async ({ garden }) => {
+  const { page, view } = garden;
+  const card = view.getByRole('region', { name: 'Approval' });
+  await garden.send('Use the network');
+  await expect(card).toContainText('every command in this project can use it without a question, until you take it back');
+  await card.getByRole('button', { name: 'Allow once' }).click();
+  await garden.finished();
+  await expect(view).toContainText('You allowed this: Connect to a network address · registry.npmjs.org');
+
+  await garden.send('The network again');
+  await card.getByRole('button', { name: 'Allow for this project' }).click();
+  await expect(view).toContainText('You allowed this for the project: Connect to a network address');
+  await expect(view.getByText('I can reach it.')).toHaveCount(2);
+  await garden.send('And the network again');
+  await expect(view.getByText('I can reach it.')).toHaveCount(3);
+  await expect(card).toHaveCount(0);
+
+  await garden.palette('Projects');
+  const project = view.getByRole('region', { name: 'garden-planner' });
+  await expect(project).toContainText('registry.npmjs.org');
+  await project.getByRole('button', { name: 'Take back registry.npmjs.org' }).press('Enter');
+  await expect(project).toContainText('No addresses. Puffin asks for each one.');
+  expect(await page.evaluate(() => document.activeElement !== document.body)).toBe(true);
+  await garden.tab('Use the network').click();
+  await garden.send('The network, once more');
+  await expect(card.getByRole('button', { name: 'Allow once' })).toBeVisible();
+});
+
+test('a helper agent is named at its steps and at what it asks', async ({ garden }) => {
+  const { view } = garden;
+  await garden.send('Ask a helper for approval');
+  await expect(view.getByRole('region', { name: 'Approval' })).toContainText('Puffin asks for your approval, for the helper agent Explore');
+  await view.getByRole('button', { name: 'Allow', exact: true }).click();
+  await garden.finished();
+  await view.getByRole('button', { name: /^Worked for/ }).click();
+  const steps = view.locator('.steps li');
+  await expect(steps).toHaveText([/^Ask the helper agent Explore“Find the time zone”/, /^Explore: Search the code/, /^Explore: Read a file/]);
+  const first = steps.first().getByRole('button');
+  await expect(view).not.toContainText('It is set in src/garden.ts.');
+  await first.press('Enter');
+  await expect(first).toHaveAttribute('aria-expanded', 'true');
+  await expect(steps.first()).toContainText('Find where the time zone is set.');
+  await expect(steps.first().getByRole('group', { name: 'Output' })).toHaveText('It is set in src/garden.ts.');
 });

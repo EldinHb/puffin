@@ -179,7 +179,7 @@ function StartChips({ tabId }: { tabId: string }) {
           label={`Model: ${model.name}`}
           onOpen={(anchor) => openMenu(anchor, 'Model', modelItems(agent, model.id, (modelId) => choose(tabId, { modelId })))}
         >
-          {model.name}
+          {shortName(model.name)}
         </Chip>
       )}
       {agent && model && model.efforts.length > 0 && (
@@ -204,6 +204,9 @@ function effortItems(agent: Agent, modelId: string, effortId: string | null, pic
   // Without a default of its own, the model can also be left to choose.
   return [...(model.defaultEffortId ? [] : [item(null, DEFAULT_EFFORT)]), ...model.efforts.map(({ id, name }) => item(id, name))];
 }
+
+/** "Default (recommended)" leaves no room for the folder. The menu has the whole name. */
+const shortName = (name: string) => name.replace(/ \(.*\)$/, '');
 
 const DEFAULT_EFFORT = 'Default effort';
 const effortName = (agent: Agent, modelId: string, effortId: string | null) =>
@@ -232,12 +235,12 @@ function ChatChips({ chat: { chat, turns } }: { chat: ChatState }) {
     <>
       {agent && model && (
         <Chip className="quiet model" label={`Model: ${model.name}`} onOpen={pickModel}>
-          {[model.name, chat.effortId && effortName(agent, model.id, chat.effortId)].filter(Boolean).join(', ')}
+          {[shortName(model.name), chat.effortId && effortName(agent, model.id, chat.effortId)].filter(Boolean).join(', ')}
         </Chip>
       )}
       {use && (
         <span className="dim use" data-tip={describeUse(use)}>
-          {use.dollars === null ? `${shortNumber(use.inputTokens + use.outputTokens)} tokens` : `about ${dollars(use.dollars)}`}
+          {use.dollars === null ? `${shortNumber(use.inputTokens + use.outputTokens)} tokens` : dollars(use.dollars)}
         </span>
       )}
     </>

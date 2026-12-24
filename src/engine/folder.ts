@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync, statSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { ProblemError, type Brought } from '../protocol/index.ts';
 import { git, repositoryOf } from './git.ts';
@@ -32,11 +32,28 @@ export async function whatFolderBrings(folder: string): Promise<Brought[]> {
   return [...settings, ...(await gitHooks(folder)), ...(await gitSettings(folder))].slice(0, MOST_NAMED);
 }
 
+/** Our own git calls have no hooks folder, so the real one has to be asked for by where it is set. */
+async function hooksFolder(folder: string, ...from: ('--local' | '--global')[]): Promise<string> {
+  for (const scope of from) {
+    const own = await git(folder, ['config', scope, '--includes', '--type=path', '--get', 'core.hooksPath']).catch(() => null);
+    if (own !== null) return resolve(await repositoryOf(folder), own);
+  }
+  return resolve(folder, await git(folder, ['rev-parse', '--git-common-dir']), 'hooks');
+}
+
+/** True when git would run a hook here that does more than what Puffin does itself. */
+export async function runsOwnHook(repository: string, name: string): Promise<boolean> {
+  const inSettings = await git(repository, ['config', '--includes', '--get-regexp', '^hook\\..*\\.event$', `^${name}$`]).catch(() => '');
+  if (inSettings) return true;
+  const hook = join(await hooksFolder(repository, '--local', '--global'), name);
+  if (!isProgram(hook)) return false;
+  const lines = readFileSync(hook, 'utf8').split('\n').filter((line) => line.trim() && !line.startsWith('#'));
+  return !lines.every((line) => /^(command -v git-lfs |git lfs )/.test(line)); // Only uploads large files, as Puffin does.
+}
+
 async function gitHooks(folder: string): Promise<Brought[]> {
   try {
-    // Our own git calls have no hooks folder, so the project's has to be asked for by name.
-    const own = await git(folder, ['config', '--local', '--includes', '--type=path', '--get', 'core.hooksPath']).catch(() => null);
-    const hooks = own === null ? resolve(folder, await git(folder, ['rev-parse', '--git-common-dir']), 'hooks') : resolve(await repositoryOf(folder), own);
+    const hooks = await hooksFolder(folder, '--local');
     const names = readdirSync(hooks).filter((name) => !name.endsWith('.sample')).sort();
     return names.flatMap((name) => (isProgram(join(hooks, name)) ? found('git-hook', join(hooks, name), name) : []));
   } catch {

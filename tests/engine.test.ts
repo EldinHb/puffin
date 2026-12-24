@@ -188,3 +188,15 @@ test('a connection that says nothing is closed after five seconds', async () => 
   await new Promise((resolve) => silent.once('close', resolve));
   expect(Date.now() - start).toBeGreaterThan(4000);
 }, 8000);
+
+test('the steps of a helper agent carry its name', async () => {
+  const client = await online();
+  const chatId = await startChat(client, 'helper');
+  await until(client, chatId, 'Done');
+  const steps = client.chat(chatId).items.flatMap((item) => (item.kind === 'step' ? [[item.title, item.helper, item.state]] : []));
+  expect(steps).toEqual([
+    ['Ask the helper agent Explore', null, 'done'],
+    ['Search the code', 'Explore', 'done'],
+    ['Read a file', 'Explore', 'done'],
+  ]);
+});
