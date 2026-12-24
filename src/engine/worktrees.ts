@@ -1,5 +1,5 @@
-import { constants, existsSync } from 'node:fs';
-import { cp, lstat, mkdir, readdir, readlink, rename, rm, symlink, unlink } from 'node:fs/promises';
+import { constants, existsSync, lstatSync } from 'node:fs';
+import { cp, lstat, mkdir, readdir, readlink, rmdir, symlink, unlink } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { ProblemError, type Chat, type ChatRepository, type FileDiff, type Item, type Problem, type Repository, type ResultItem, type Turn, type Worktree } from '../protocol/index.ts';
 import { branchOf, commitAsUser, commitAt, hiddenCommit, mergeCommits, parentsOf, treeOf } from './commits.ts';
@@ -7,6 +7,7 @@ import type { Accepted, Copies, Finished, Recovered } from './copies.ts';
 import { gitPlacesOf, runsOwnHook } from './folder.ts';
 import { capture, changedFiles, checkpointCommit, deleteCheckpoint, fillWorktree, git, GitError, keepCommit, putWorktree, repositoryOf, uncommittedIn, withEntriesOf, withoutSubmodules } from './git.ts';
 import type { Job, Put } from './jobs.ts';
+import { digestOf, emptyKept, identityOf, ifMissing, isProven, isWithin, moveAside } from './kept.ts';
 import { logFault } from './log.ts';
 import { bring, bringRefs, isSound, keepOthers, makeRepository, refsOf } from './own-repository.ts';
 import { isInside, realPath } from './paths.ts';
@@ -14,7 +15,7 @@ import { repository as repositoryWith } from './repositories.ts';
 import { MADE_AGAIN } from './risks.ts';
 import { runCommand } from './run-command.ts';
 import type { Store } from './store.ts';
-import { checkTake, doTake, InTheWay, lateSaves, leaveAsChanges, stateOfTake, TornError, undoing, type Saved } from './take.ts';
+import { checkTake, doTake, emptyKeptOf, InTheWay, lateSaves, leaveAsChanges, stateOfTake, TornError, undoing, type Saved } from './take.ts';
 
 /** A larger file is not shown line by line, in bytes. */
 const LARGEST_DIFF = 1024 * 1024;
@@ -50,9 +51,31 @@ export class Worktrees implements Copies {
     return repositories.every(({ noCheckpoints, noWorktrees }) => !noCheckpoints && !noWorktrees);
   }
 
-  /** Its repository may be broken: then it gets a new one, and the files stay. */
-  isThere({ top, folder }: Worktree) {
-    return existsSync(join(top, '.git')) || existsSync(folder);
+  /**
+   * Not when something else is at its place by now, such as a link to a folder of the user: then that is
+   * left alone, and the chat gets a copy elsewhere. Its repository may be broken: then it gets a new one.
+   */
+  isThere({ top, identity }: Pick<Worktree, 'top' | 'identity'>) {
+    return isProven(this.root, top, identity);
+  }
+
+  /** Where copies go that are not needed any more. No chat has this as its name. */
+  private get keptPlace() {
+    return join(this.root, '.kept');
+  }
+
+  /** The only way in which a copy goes. Returns false, and does nothing, when it is not certain that this is one. */
+  private async takeAway(copy: Pick<Worktree, 'top' | 'identity'>, what: string, more: { keptAt?: number } = {}): Promise<boolean> {
+    if (!this.isThere(copy)) return false;
+    await moveAside(this.keptPlace, copy.top, { what, ...more });
+    // The folders around it, as far as nothing else is in them.
+    for (let up = dirname(copy.top); up !== this.root && isInside(this.root, up); up = dirname(up)) if (!(await rmdir(up).then(() => true, () => false))) break;
+    return true;
+  }
+
+  async empty() {
+    await emptyKept(this.keptPlace);
+    for (const { folder } of this.store.repositories()) await repositoryOf(folder).then(emptyKeptOf).catch(() => {}); // It may be away, or have no git.
   }
 
   /** While a copy is being made again, the work is not in it yet. */
@@ -65,14 +88,19 @@ export class Worktrees implements Copies {
     const known = chat.repositories.find(({ repositoryId }) => repositoryId === given.id)?.worktree;
     const repository = await repositoryOf(folder);
     const short = shortOf(chat);
-    const top = known?.top ?? this.placeFor(chat, join(this.root, short), repository);
+    if (known) await this.takeAway(known, 'A copy that was not ready.');
+    const isFree = known && lstatSync(known.top, { throwIfNoEntry: false }) === undefined && (await isWithin(this.root, relative(this.root, known.top)));
+    const top = isFree ? known.top : await this.placeFor(chat, short, repository);
     const branch = known?.branch ?? ((await commitAt(repository, 'refs/heads/puffin')) ? `puffin-${short}` : `puffin/${short}`);
     const inside = relative(realPath(repository), realPath(folder));
     const head = await commitAt(repository, 'HEAD');
     if (!head) throw new ProblemError('no-commits', 'This repository has no commit yet, so there is nothing to copy.', 'Make a first commit, then choose Continue.');
-    // What an earlier try left there. It is in our own folder, for this chat only.
-    await Promise.all([top, brokenOff(top)].map((folder) => this.removeFolder(folder)));
     await mkdir(dirname(top), { recursive: true, mode: 0o700 });
+    await mkdir(top); // Fails when something is there.
+    const identity = identityOf(top)!;
+    // Should the engine die now, the next one takes it away.
+    const making = { kind: 'remove' as const, id: `making-${chat.id}-${given.id}`, top, identity };
+    this.store.putJob(making);
     try {
       const last = known && this.store.checkpointIn(given.id, chat.id);
       // The setup comes first, outside the sandbox, so what the agent committed may not be there yet.
@@ -83,17 +111,19 @@ export class Worktrees implements Copies {
       await mkdir(place, { recursive: true }); // The commit may not have this folder yet.
       await this.copyFiles(folder, place, copies, signal);
       signal.throwIfAborted();
-      if (known) return { ...known, isReady: false };
-      await this.keep(chat.id, given.id, `began-${chat.id}`, await hiddenCommit(repository, await treeOf(repository, head), [head]));
-      return { folder: place, top, branch, target: await branchOf(repository), ...(await this.leftOut(repository, folder, place)), kept: [], isReady: false };
-    } catch (error) {
-      if (signal.aborted) {
-        // Deleting many files takes a while, and nobody has to wait for that.
-        await rename(top, brokenOff(top)).catch(() => {});
-        void this.removeFolder(brokenOff(top)).catch((second: unknown) => logFault('removing a copy that was broken off', second));
-        throw error;
+      await turnTracked(top, [repository, realPath(repository), folder]);
+      if (known) {
+        this.store.removeJob(making.id);
+        return { ...known, top, folder: place, identity, isReady: false };
       }
-      await this.removeFolder(top).catch((second: unknown) => logFault('removing a copy that did not work', second));
+      await this.keep(chat.id, given.id, `began-${chat.id}`, await hiddenCommit(repository, await treeOf(repository, head), [head]));
+      const made = { folder: place, top, branch, target: await branchOf(repository), ...(await this.leftOut(repository, folder, place)), kept: [], identity, isReady: false };
+      this.store.removeJob(making.id);
+      return made;
+    } catch (error) {
+      // Nothing of anybody is in it, so it need not stay long.
+      await this.takeAway({ top, identity }, 'A copy that was never finished.', { keptAt: 0 }).then(() => this.store.removeJob(making.id)).catch((second: unknown) => logFault('removing a copy that did not work', second));
+      signal.throwIfAborted();
       if (error instanceof GitError) throw new ProblemError('internal', `Puffin could not make a copy of ${given.name}. ${error.reason}`, 'Solve that, then choose Continue.');
       throw error;
     }
@@ -103,22 +133,22 @@ export class Worktrees implements Copies {
    * The copies of a chat lie as the repositories do, seen from the nearest folder around all of them,
    * so that a path from one to another still works. Not for one from elsewhere that is added later.
    */
-  private placeFor(chat: Chat, home: string, repository: string): string {
+  private async placeFor(chat: Chat, short: string, repository: string): Promise<string> {
+    // Something that is not ours can be there, or a link.
+    let home = join(this.root, short);
+    for (let number = 2; lstatSync(home, { throwIfNoEntry: false })?.isDirectory() === false; number++) home = join(this.root, `${short}-${number}`);
     const all = chat.repositories.map(({ repositoryId, worktree }) => ({ worktree, top: gitPlacesOf(repositoryWith(this.store, repositoryId).folder)?.top ?? repository }));
     const known = all.find((one) => one.worktree);
     const inside = known && `${sep}${relative(home, known.worktree!.top)}`;
     const around = !inside ? folderAround(all.map(({ top }) => dirname(top))) : known.top.endsWith(inside) ? known.top.slice(0, -inside.length) || sep : null;
-    const name = around !== null && isInside(around, repository) ? relative(around, repository) : basename(repository);
+    const seen = around !== null && isInside(around, repository) ? relative(around, repository) : basename(repository);
+    const name = (await isWithin(home, seen)) ? seen : basename(repository); // The agent can have made a link there.
     const others = all.flatMap(({ worktree }) => (worktree ? [worktree.top] : []));
     for (let number = 1; ; number++) {
       const top = join(home, number === 1 ? name : `${name}-${number}`);
+      if (lstatSync(top, { throwIfNoEntry: false })) continue;
       if (!others.some((other) => isInside(other, top) || isInside(top, other))) return top;
     }
-  }
-
-  private async removeFolder(top: string) {
-    if (!isInside(this.root, top) || top === this.root) throw new Error('This is not a copy that Puffin made.');
-    await rm(top, { recursive: true, force: true, maxRetries: 3 });
   }
 
   /** The files that the user listed. On most Macs this takes no extra room until one of them changes. */
@@ -159,6 +189,7 @@ export class Worktrees implements Copies {
     if (!last) return;
     await bring(last.repository, worktree.top, [last.commit]);
     await putWorktree(worktree.top, { branch: worktree.branch, head: (await parentsOf(last.repository, last.commit))[0]!, tree: await treeOf(last.repository, last.commit) });
+    await turnTracked(worktree.top, [last.repository, realPath(last.repository)]);
   }
 
   run(copy: Worktree, command: string, inSandbox: boolean, signal: AbortSignal) {
@@ -226,15 +257,18 @@ export class Worktrees implements Copies {
   }
 
   /** When the repository of a copy is broken, it gets a new one around the same files. Returns that of the user. */
-  private async mend(chat: Chat, { repositoryId, worktree: { top, branch } }: Pick<Mine, 'repositoryId' | 'worktree'>) {
+  private async mend(chat: Chat, { repositoryId, worktree }: Pick<Mine, 'repositoryId' | 'worktree'>) {
+    const { top, branch } = worktree;
     const repository = await this.repositoryOf(repositoryId);
+    if (!this.isThere(worktree)) throw cannot(`Something else is at the place of this copy now: ${top}. Puffin leaves it alone.`, 'Send a message. Then Puffin makes a new copy with the work in it.');
     if (await isSound(top, branch)) return repository;
     const last = this.store.checkpointIn(repositoryId, chat.id);
-    if (!last || !isInside(this.root, top) || top === this.root) throw cannot('The copy of this chat has no repository any more.', 'Rewind the chat to an earlier message.');
+    if (!last) throw cannot('The copy of this chat has no repository any more.', 'Rewind the chat to an earlier message.');
     logFault('looking in a copy', new Error('Its repository is broken, so it gets a new one.'));
-    await rm(join(top, '.git'), { recursive: true, force: true, maxRetries: 3 });
+    if (lstatSync(join(top, '.git'), { throwIfNoEntry: false })) await moveAside(this.keptPlace, join(top, '.git'), { what: 'A broken repository of a copy.' });
     await makeRepository(repository, top, { branch, head: (await parentsOf(repository, last.commit))[0]!, kept: keptOf(chat) });
     await git(top, ['read-tree', 'HEAD']);
+    await turnTracked(top, [repository, realPath(repository)]);
     return repository;
   }
 
@@ -417,8 +451,8 @@ export class Worktrees implements Copies {
     if (conflicts.length) throw new ProblemError('conflict', `Newer commits on ${branch} change the same lines: ${namesOf(conflicts)}. Nothing was changed.`, 'Let the agent solve it, then accept the new result.');
     const to = tree === (await treeOf(repository, from)) ? from : await commitAsUser(repository, tree, from, message || chat.title);
     const take = { repositoryId, repository, branch, from, to, newer: Number(await git(repository, ['rev-list', '--count', `${base}..${from}`])) };
-    await checkTake(take);
-    return { take, put: await this.afterAccept(chat, repositoryId, commit, to) };
+    const at = await checkTake(take);
+    return { take: { ...take, at }, put: await this.afterAccept(chat, repositoryId, commit, to) };
   }
 
   /** When the agent itself made one commit for all of it. */
@@ -466,8 +500,14 @@ export class Worktrees implements Copies {
     // None then, also not of those that an earlier try left half done. Whatever happens to one, all get their turn.
     const done: typeof job.takes = [];
     let stuckIn: string | null = null;
+    let isAway = false;
     for (const take of job.takes.toReversed()) {
-      if ((await stateOfTake(take)) === 'before' || (await works(doTake(undoing(take), savedIn(take))))) continue;
+      const state = await stateOfTake(take).catch(() => null);
+      if (state === null) {
+        isAway = true; // The job stays, so that this is finished when it is back.
+        continue;
+      }
+      if (state === 'before' || (await works(doTake(undoing(take), savedIn(take))))) continue;
       if (await works(doTake(take, savedIn(take)))) done.unshift(take);
       else {
         const isLeft = await leaveAsChanges(take, savedIn(take)).catch((error: unknown) => (logFault('bringing a branch back', error), true));
@@ -476,7 +516,7 @@ export class Worktrees implements Copies {
     }
     const problem = failed.error instanceof TornError ? failed.error.problem : failed.error;
     if (!stuckIn && !done.length && !job.done?.length) {
-      this.store.removeJob(job.id);
+      if (!isAway) this.store.removeJob(job.id);
       throw withSaved(problem, [...saved.values()].flat());
     }
     const accepted = await this.keepDone(job, done, saved);
@@ -523,6 +563,7 @@ export class Worktrees implements Copies {
         await this.mend(chat, one);
         await bring(repository, top, [commit]);
         await putWorktree(top, put);
+        await turnTracked(top, [repository, realPath(repository)]);
       }
       await this.keep(job.chatId, repositoryId, `now-${job.chatId}`, commit);
     }
@@ -592,34 +633,40 @@ export class Worktrees implements Copies {
     for (const one of this.all(chat)) {
       const { repositoryId, worktree } = one;
       await this.keepLast(chat, one).catch((error: unknown) => logFault('keeping other branches of a copy', error));
-      await this.removeCopy({ kind: 'remove', id: `remove-${chat.id}-${repositoryId}`, top: worktree.top });
+      await this.removeCopy({ kind: 'remove', id: `remove-${chat.id}-${repositoryId}`, top: worktree.top, identity: worktree.identity });
     }
-    await rm(join(this.root, shortOf(chat)), { recursive: true, force: true, maxRetries: 3 });
   }
 
   private async removeCopy(job: Extract<Job, { kind: 'remove' }>) {
     this.store.putJob(job);
-    await this.removeFolder(job.top);
+    await this.takeAway(job, 'The copy of a chat that was removed.');
     this.store.removeJob(job.id);
   }
 
-  /** Only when nothing would get lost: git has everything but what a build or the setup makes again. */
+  /** Only when nothing would get lost: git has everything but what a build or the setup makes again, and the listed files are those of the user. */
   async park(chat: Chat) {
     for (const one of this.all(chat)) {
       const { repositoryId, worktree } = one;
-      if (!this.isThere(worktree)) continue;
-      const { copies } = repositoryWith(this.store, repositoryId);
+      if (!this.hasWork(worktree)) continue;
+      const { copies, folder } = repositoryWith(this.store, repositoryId);
       const found = await uncommittedIn(worktree.top);
-      const isMadeAgain = (path: string) => path.split('/').some((part) => MADE_AGAIN.has(part)) || copies.includes(relative(worktree.folder, join(worktree.top, path)).replace(/\/$/, ''));
-      if (!found?.ignored.every(isMadeAgain)) continue;
+      const isMadeAgain = (path: string) => path.split('/').some((part) => MADE_AGAIN.has(part));
+      const listed = (path: string) => copies.find((given) => isInside(join(worktree.folder, given), join(worktree.top, path)));
+      const others = (found?.ignored ?? []).filter((path) => !isMadeAgain(path));
+      if (!found || !others.every(listed)) continue;
+      const same = await Promise.all([...new Set(others.map((path) => listed(path)!))].map((path) => isSameTree(join(worktree.folder, path), join(folder, path))));
+      if (!same.every(Boolean)) continue;
       await this.keepLast(chat, one);
-      await this.keepNow(chat, one, `now-${chat.id}`);
-      await this.removeFolder(worktree.top);
+      const { gaps } = await this.keepNow(chat, one, `now-${chat.id}`);
+      // Of a repository inside it, git keeps only which commit it is at.
+      if (gaps.includes('submodules') || (await hasRepositoryInside(worktree.top))) continue;
+      await this.takeAway(worktree, 'A copy that nobody used for a while. The chat makes a new one with the same work in it.');
     }
   }
 
-  private async keepLast(chat: Chat, { repositoryId, worktree: { top, branch } }: Mine) {
-    if (await isSound(top, branch)) await keepOthers(top, await this.repositoryOf(repositoryId), branch, keptOf(chat));
+  private async keepLast(chat: Chat, { repositoryId, worktree }: Mine) {
+    const { top, branch } = worktree;
+    if (this.isThere(worktree) && (await isSound(top, branch))) await keepOthers(top, await this.repositoryOf(repositoryId), branch, keptOf(chat));
   }
 
   async recover(): Promise<Recovered[]> {
@@ -629,13 +676,23 @@ export class Worktrees implements Copies {
       try {
         if (job.kind === 'put') await this.putAll(job);
         if (job.kind === 'remove') await this.removeCopy(job);
-        if (job.kind === 'accept' && this.isWaiting(job)) found.push({ chatId: job.chatId, itemId: job.id, ...(await this.carryOut(job)) });
+        if (job.kind !== 'accept') continue;
+        if (this.isWaiting(job)) found.push({ chatId: job.chatId, itemId: job.id, ...(await this.carryOut(job)) });
+        else await this.undoLeft(job);
       } catch (error) {
         // It is as it was before, or a repository is away; then it is tried again at the next start.
         if (!(error instanceof ProblemError)) logFault('finishing what was broken off', error);
       }
     }
     return found;
+  }
+
+  /** The chat went on while a repository was away, in which this is still half done. */
+  private undoLeft(job: Extract<Job, { kind: 'accept' }>) {
+    return this.alone(async () => {
+      for (const take of job.takes) if ((await stateOfTake(take)) === 'begun') await doTake(undoing(take)).catch(() => leaveAsChanges(take));
+      if (this.store.item(job.id)?.kind !== 'result' || !['open', 'partly-accepted'].includes((this.store.item(job.id) as ResultItem).state)) this.store.removeJob(job.id);
+    });
   }
 
   /** Not when the user already knows that it is half done. */
@@ -648,8 +705,6 @@ export class Worktrees implements Copies {
 const shortOf = (chat: Chat) => chat.id.replaceAll('-', '').slice(0, 10);
 /** Where the repository of the user has the other branches of the copies of a chat. */
 const keptOf = (chat: Chat) => `refs/puffin/kept/${shortOf(chat)}`;
-/** A copy that was still being made when the user stopped. */
-const brokenOff = (top: string) => `${top}.broken-off`;
 const resultName = (turnId: string) => `result-${turnId}`;
 const wasLeftOut = (result: Item | undefined, repositoryId: string) => result?.kind === 'result' && result.repositories.some((one) => one.repositoryId === repositoryId && one.gaps.includes('submodules'));
 /** The deepest folder that has all of these in it. */
@@ -679,16 +734,42 @@ function withSaved(error: unknown, saved: Saved[]): ProblemError {
   return new ProblemError(code, `${message} What you saved at that moment is kept: ${saved.map(({ path, place }) => `${path} is in ${place}`).join(', ')}.`, fix);
 }
 
+/** Links that git has in the repository can name a file in the user's own folder. In the copy they lead to the one of the copy. */
+async function turnTracked(top: string, from: string[]) {
+  const links = (await git(top, ['ls-files', '--stage', '-z'])).split('\0').flatMap((line) => (line.startsWith('120000 ') ? [line.slice(line.indexOf('\t') + 1)] : []));
+  for (const path of links) if (await isWithin(top, path)) await turnLink(join(top, path), from, top);
+}
+
+/** Whether both have the same files with the same content. */
+async function isSameTree(one: string, other: string): Promise<boolean> {
+  const [here, there] = await Promise.all([one, other].map((path) => lstat(path).catch(ifMissing)));
+  if (!here || !there) return !here; // A copy without it lost nothing.
+  if (!here.isDirectory() || !there.isDirectory()) return (await digestOf(one)) === (await digestOf(here.isSymbolicLink() ? other : realPath(other)));
+  const names = await readdir(one);
+  return (await Promise.all(names.map((name) => isSameTree(join(one, name), join(other, name))))).every(Boolean);
+}
+
+/** One of its own below the top, but not in what a build makes again. */
+async function hasRepositoryInside(folder: string, isTop = true): Promise<boolean> {
+  const inside = await readdir(folder, { withFileTypes: true });
+  if (!isTop && inside.some(({ name }) => name === '.git')) return true;
+  for (const one of inside) if (one.isDirectory() && one.name !== '.git' && !MADE_AGAIN.has(one.name) && (await hasRepositoryInside(join(folder, one.name), false))) return true;
+  return false;
+}
+
 /** Links in a folder that was copied, to a place in the user's folder: they lead to the same place in the copy. */
 async function turnLinks(at: string, from: string[], to: string) {
   await Promise.all((await readdir(at, { withFileTypes: true })).map(async (one) => {
     const path = join(at, one.name);
     if (one.isDirectory()) return turnLinks(path, from, to);
-    if (!one.isSymbolicLink()) return;
-    const target = await readlink(path);
-    const home = isAbsolute(target) ? from.find((folder) => isInside(folder, target)) : undefined;
-    if (home === undefined) return;
-    await unlink(path);
-    await symlink(join(to, relative(home, target)), path);
+    if (one.isSymbolicLink()) await turnLink(path, from, to);
   }));
+}
+
+async function turnLink(path: string, from: string[], to: string) {
+  const target = await readlink(path).catch(() => null); // The agent can have something else there.
+  const home = target !== null && isAbsolute(target) ? from.find((folder) => isInside(folder, target)) : undefined;
+  if (home === undefined) return;
+  await unlink(path);
+  await symlink(join(to, relative(home, target!)), path);
 }

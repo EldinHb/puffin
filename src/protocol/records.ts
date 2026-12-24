@@ -145,6 +145,8 @@ export const Worktree = z.object({
    * keeps them in the user's repository, also after that, and `git branch feature <ref>` brings one back.
    */
   kept: z.array(z.object({ name: z.string(), ref: z.string() })).default([]),
+  /** By which the engine knows that the folder at `top` is still the one it made. Not for the window. */
+  identity: z.string().default(''),
   /** False until the setup command has worked. */
   isReady: z.boolean(),
 });

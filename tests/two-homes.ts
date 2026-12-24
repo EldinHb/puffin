@@ -1,10 +1,11 @@
 import { execFileSync } from 'node:child_process';
-import { constants, cpSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { constants, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, expect, vi } from 'vitest';
 import { step, withFaults } from './steps.ts';
 import type { Chat, Item, ResultItem, Turn } from '../src/protocol/index.ts';
+import type * as kept from '../src/engine/kept.ts';
 import { openRepository } from '../src/engine/repositories.ts';
 import { Results } from '../src/engine/results.ts';
 import { Store } from '../src/engine/store.ts';
@@ -12,6 +13,12 @@ import { Worktrees } from '../src/engine/worktrees.ts';
 
 // One Accept for two repositories that breaks off, at every step of it. Each home is a computer of
 // its own, so that a few can go side by side.
+
+// A home that is put back is a copy, and the folders in it have other numbers on the disk.
+vi.mock('../src/engine/kept.ts', async (original) => {
+  const identityOf = (folder: string) => (lstatSync(folder, { throwIfNoEntry: false })?.isDirectory() ? 'folder' : null);
+  return { ...(await original<typeof kept>()), identityOf, isProven: (_: string, folder: string) => identityOf(folder) !== null };
+});
 
 export const NAMES = ['api', 'web'];
 export const OLD = 'one\n';
@@ -22,28 +29,6 @@ export let homes: string[];
 export const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trimEnd();
 export function clone(from: string, to: string) {
   cpSync(from, to, { recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE, preserveTimestamps: true });
-  // Accept tells files apart by their number on the disk, and a copy has other numbers.
-  for (const name of NAMES) {
-    const [before, now] = [from, to].map((home) => join(home, name, '.git')) as [string, string];
-    for (const room of ['puffin-accept', 'puffin-accept-done']) {
-      const inode = (path: string) => statSync(path, { throwIfNoEntry: false })?.ino;
-      const mark = inode(join(before, room, 'lock'));
-      if (mark !== undefined && mark === inode(join(before, 'index.lock'))) {
-        rmSync(join(now, 'index.lock'));
-        linkSync(join(now, room, 'lock'), join(now, 'index.lock'));
-      }
-      const list = join(room, 'list');
-      if (!existsSync(join(before, list))) continue;
-      const listed = JSON.parse(readFileSync(join(before, list), 'utf8') || '[]') as { path: string; number: number; mark: { size: number; mtimeMs: number; ino: number } | null }[];
-      for (const { path, number, mark } of listed) {
-        const place = [join(room, 'old', String(number)), join('..', path)].find((one) => mark && lstatSync(join(before, one), { throwIfNoEntry: false })?.ino === mark.ino);
-        if (!mark || !place) continue;
-        const { ino, mtimeMs } = lstatSync(join(now, place));
-        Object.assign(mark, { ino, mtimeMs });
-      }
-      writeFileSync(join(now, list), JSON.stringify(listed));
-    }
-  }
 }
 
 /** The records can break off too. */

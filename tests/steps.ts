@@ -25,7 +25,7 @@ export function step(name: string) {
 }
 vi.mock('node:fs/promises', async (original) => {
   const real = await original<typeof fsPromises>();
-  const writing = ['chmod', 'copyFile', 'link', 'mkdir', 'open', 'rename', 'rm', 'rmdir', 'symlink', 'unlink'] as const;
+  const writing = ['chmod', 'copyFile', 'cp', 'link', 'mkdir', 'open', 'rename', 'rm', 'rmdir', 'symlink', 'unlink', 'utimes', 'writeFile'] as const;
   const counted = writing.map((name) => [
     name,
     (...args: unknown[]) => {
@@ -36,7 +36,9 @@ vi.mock('node:fs/promises', async (original) => {
           return Promise.reject(error as Error);
         }
       }
-      return (real[name] as (...given: unknown[]) => Promise<unknown>)(...args);
+      const done = (real[name] as (...given: unknown[]) => Promise<unknown>)(...args);
+      // What someone else does right after it, before we go on.
+      return done.then((value) => (run.getStore()?.isDown ? value : (run.getStore()?.onStep?.(`after ${name}`), value)));
     },
   ]);
   return { ...real, ...(Object.fromEntries(counted) as object) };

@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, vi } from 'vitest';
 import { planPush, push, tellOwner } from '../src/engine/push.ts';
@@ -83,7 +83,7 @@ test('what counts in the folder of the user counts in the copy, and nothing in i
   const ask = ['user.email', 'user.signingkey', 'core.sshcommand', 'core.hookspath', 'tag.gpgsign', 'remote.origin.url', 'remote.self.url', 'remote.file.url', 'remote.beside.url'];
   const begun = await begin(`${ask.map((name) => `git config ${name}`).join('; ')}; git remote get-url origin; git config --get-all credential.https://work.example.helper | tail -1; touch mine.txt`);
   expect(said(begun).trim().split('\n')).toEqual([
-    'ada@example.com', 'ABC', 'ssh -i ~/.ssh/work', join(home, 'work-hooks'), 'false', 'work/garden.git', '.', '.', join(home, 'remote.git'), 'ssh://git@work.example/garden.git', '!echo work',
+    'ada@example.com', 'ABC', 'ssh -i ~/.ssh/work', join(copy(begun).top, '.git/hooks'), 'false', 'work/garden.git', '.', '.', join(home, 'remote.git'), 'ssh://git@work.example/garden.git', '!echo work',
   ]);
   expect(results(begun)).toEqual([]); // The ignored file stays ignored.
 });
@@ -306,8 +306,8 @@ for (const dies of [false, true]) {
     execFileSync('/bin/sh', ['-c', '(exec 3>>a.txt; n=0; while ! grep -q six a.txt && [ $n -lt 600 ]; do n=$((n+1)); sleep 0.05; done; echo late >&3) >/dev/null 2>&1 &'], { cwd: project });
     expect(await accept(begun)).toMatchObject({ ok: true });
     if (dies) {
-      const aside = join(project, '.git/puffin-accept-done/old/0');
-      await eventually(() => expect(readFileSync(aside, 'utf8')).toMatch(/late$/m));
+      const kept = join(project, '.git/puffin-kept');
+      await eventually(() => expect(readdirSync(kept).map((name) => readFileSync(join(kept, name, 'was/old/a.txt'), 'utf8')).join('')).toMatch(/late$/m));
       begun = await restart(begun.chatId);
     }
     await eventually(() => expect(result(begun).repositories[0]!.accepted!.saved).toHaveLength(1));
