@@ -2,6 +2,7 @@ import { _electron, expect, test as base, type ElectronApplication, type Locator
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { Bridge } from '../../src/protocol/index.ts';
 
 /** Drives the real app and the real engine with the fake agent, in a data folder of its own. */
 export class Puffin {
@@ -50,6 +51,16 @@ export class Puffin {
     if (!isTrusted) return;
     await this.view.getByRole('button', { name: 'Trust this folder' }).click();
     await expect(this.view.locator('.trust')).toHaveCount(0);
+  }
+
+  /** With it, the fake agent pushes through Puffin. */
+  async turnOnSandbox(name = 'garden-planner') {
+    const reply = await this.page.evaluate(async (folder) => {
+      const { puffin } = window as unknown as { puffin: Bridge };
+      const added = await puffin.request('addProject', { folder });
+      return added.ok ? puffin.request('updateProject', { projectId: added.value.projectId, sandbox: true }) : added;
+    }, join(this.home, name));
+    expect(reply.ok).toBe(true);
   }
 
   /** The tab in the focused pane, which is the one you work in. */

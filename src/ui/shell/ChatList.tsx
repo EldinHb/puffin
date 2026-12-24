@@ -1,5 +1,5 @@
 import { memo, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { chatStatus, needsYou, toProblem, type AskItem, type Chat, type StatusIcon } from '../../protocol/index.ts';
+import { chatStatus, needsYou, toProblem, type AskItem, type Chat } from '../../protocol/index.ts';
 import { goToAsk, newChat, openChat, removeChat } from '../chat/actions.ts';
 import { request, useEngine } from '../client.ts';
 import { chatCommands, run } from '../commands/commands.ts';
@@ -34,7 +34,7 @@ export function ChatList() {
   );
 }
 
-const ASK_ICONS: Partial<Record<StatusIcon, IconName>> = { question: 'help', approval: 'shield' };
+const ASK_ICONS: Record<AskItem['kind'], IconName> = { question: 'help', approval: 'shield', plan: 'help' };
 
 /** Everything that waits for you. Answers are given in the chat; a row only takes you there. */
 function NeedsYou() {
@@ -46,7 +46,7 @@ function NeedsYou() {
       <h3>Needs you</h3>
       {waiting.map(({ chat, item }) => (
         <button key={item.id} type="button" className="item" onClick={() => goToAsk(chat.id, item.id)}>
-          <Icon name={ASK_ICONS[item.kind] ?? 'help'} />
+          <Icon name={ASK_ICONS[item.kind]} />
           <span className="t">
             <b>{nameOf(item)}</b>
             <small>{chat.title}</small>
@@ -57,7 +57,7 @@ function NeedsYou() {
   );
 }
 
-const nameOf = (item: AskItem) => (item.kind === 'question' ? item.question : `Approve: ${item.title}`);
+const nameOf = (item: AskItem) => (item.kind === 'question' ? item.question : item.kind === 'plan' ? 'A plan is ready' : `Approve: ${item.title}`);
 
 /** `place` tells it apart from another folder with the same name. */
 function ProjectChats({ id, name, place }: { id: string; name: string; place: string | null }) {

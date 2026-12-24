@@ -3,7 +3,7 @@ import { Problem } from './problem.ts';
 import { Agent, Brought, Chat, Item, Project, Turn } from './records.ts';
 
 /** Raise this when messages change in a way an older client or engine cannot follow. */
-export const PROTOCOL_VERSION = 6;
+export const PROTOCOL_VERSION = 7;
 
 // ---- What the window can ask for ----
 
@@ -27,16 +27,25 @@ export const requests = {
   trustProject: { params: z.strictObject({ projectId: id, brings: z.array(Brought) }), result: nothing },
   /** A chat exists from its first message on, so there are no empty chats. */
   startChat: {
-    params: z.strictObject({ projectId: id, agentId: id, modelId: id, effortId: id.nullable(), text, messageId }),
+    params: z.strictObject({ projectId: id, agentId: id, modelId: id, effortId: id.nullable(), /** Without it: the default of the agent. */ modeId: id.optional(), text, messageId }),
     result: z.object({ chatId: id }),
   },
-  /** A new title, or another model or effort from the next turn on. */
+  /** Switches the sandbox for the project, from the next turn on. */
+  updateProject: { params: z.strictObject({ projectId: id, sandbox: z.boolean() }), result: nothing },
+  /** The mode that new chats with this agent start in. It comes back as `agent.defaultModeId`. */
+  setDefaultMode: { params: z.strictObject({ agentId: id, modeId: id }), result: nothing },
+  /**
+   * A new title, or another model or effort from the next turn on. Another mode counts at once, also
+   * during a turn; a question that is already open stays. When the agent refuses the mode, nothing
+   * changes. A model that does not have the mode of the chat puts it back to where the agent starts.
+   */
   updateChat: {
     params: z.strictObject({
       chatId: id,
       title: z.string().trim().min(1, 'A chat needs a title.').optional(),
       modelId: id.optional(),
       effortId: id.nullable().optional(),
+      modeId: id.optional(),
     }),
     result: nothing,
   },
@@ -66,6 +75,14 @@ export const requests = {
   /** Choices are labels of options. Text is the user's own answer, beside or instead of a choice. */
   answerQuestion: {
     params: z.strictObject({ ...ask, choices: z.array(z.string()), text: z.string().trim().min(1).nullable() }),
+    result: nothing,
+  },
+  /**
+   * With a mode: carry the plan out in it, and `chat.modeId` becomes that mode. Offer every mode of
+   * the agent that does not plan and that the model has. Without one: plan on; `text` says what should differ.
+   */
+  answerPlan: {
+    params: z.strictObject({ ...ask, modeId: id.nullable(), text: z.string().trim().min(1).nullable() }),
     result: nothing,
   },
 } as const;

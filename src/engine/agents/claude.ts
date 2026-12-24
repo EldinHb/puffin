@@ -59,7 +59,7 @@ export class ClaudeAgent implements AgentAdapter {
   }
 
   async describe(process: (pid: number) => void): Promise<Agent> {
-    const agent: Agent = { id: 'claude', name: NAME, models: [], defaultModelId: null, problem: null };
+    const agent: Agent = { id: 'claude', name: NAME, models: [], defaultModelId: null, modes: [], defaultModeId: null, problem: null };
     try {
       const program = await findClaude();
       await checkVersion(program);
@@ -296,6 +296,7 @@ async function modelsOf(program: ClaudeProgram, dataFolder: string, process: (pi
       name: model.displayName,
       efforts: (model.supportedEffortLevels ?? []).map((id) => ({ id, name: id === 'xhigh' ? 'Extra high' : capital(id) })),
       defaultEffortId: null, // `claude` does not say; without a choice it uses its own.
+      withoutModes: [],
     }));
   } finally {
     clearTimeout(timer);

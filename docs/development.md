@@ -66,6 +66,10 @@ const { chatId } = await request('startChat', { projectId, agentId, modelId, eff
 - **Trust:** while `project.trustedAt` is null nothing runs in the folder, and starting or continuing a chat is refused with `not-trusted`. Ask one question that names what is in `project.brings`, then `request('trustProject', { projectId, brings })` with the same list. `folder-changed` means the list is new: show it and ask again. `trustedAt` can become null again, when the project's Claude settings changed. A message that is refused for this was not sent, so keep it in the draft.
 - **Answers** name `chatId`, `turnId` and `itemId`, taken from the item.
 - **Approvals:** always show all of `detail`. `note` is what the agent says about it; show it as the agent's words. Steps have a `note` too.
+- **Modes:** `agent.modes` has the names and descriptions, from careful to free; `kind` tells which icon or warning fits. `chat.modeId` is the mode now. Change it with `updateChat({ chatId, modeId })`, also during a turn; the agent can change it too. A question that is already open stays. `model.withoutModes` lists the modes a model does not have, each with the reason: show those, switched off. Pass `modeId` to `startChat`, or leave it out for `agent.defaultModeId`, which the user picks in Settings (`setDefaultMode`). Choosing a model without the chat's mode puts the mode back to the agent's first choice.
+- **Plan:** in a mode of kind `plan` the agent ends with a `plan` item. Show its Markdown, a button for each mode that is not of kind `plan` and that the model has, and a field for what should differ. `answerPlan` with a `modeId` starts the work; with `modeId: null` and `text` the agent changes the plan.
+- **Sandbox:** `project.sandbox` is off at first. `updateProject({ projectId, sandbox })` switches it from the next turn on. Questions about network addresses only come with it on.
+- **What a folder brings:** `project.brings` starts with its MCP servers (`mcp-server`) and allow rules (`allow-rule`). Name those first in the trust question.
 - **Network addresses:** an approval with an `address` has three answers: no, yes for this turn, and yes for this project (`forProject: true`). Show all of `reason`, which says what each means. `project.addresses` lists the kept ones; show them with the project, each with a button that calls `forgetAddress`. The fake agent asks for one with the word `network`.
 - **Helper agents:** a step or approval with a `helper` comes from that helper agent. Show its name. The step “Ask the helper agent …” that started it has the task in `detail` and the answer in `output`. The fake agent shows one with the word `helper`.
 - **A folder that is gone** makes the turn fail with `folder-missing`. After Continue the agent gets the same message.
@@ -187,14 +191,16 @@ A word in the message chooses what it does:
 | Word | Shows |
 | --- | --- |
 | `approval` | Text, an approval, then a step or a refusal. With `long` too: a command that has to be scrolled, with a hidden character |
-| `push` | Asks the engine to push the current branch, so after your yes it **really pushes**. With `force` too: a push that may overwrite commits |
+| `push` | A question about `git push`; nothing is really pushed. With the project's sandbox on: asks the engine to push the current branch, so after your yes it **really pushes**. With `force` too: a push that may overwrite commits |
 | `network` | A question about a network address |
 | `helper` | A helper agent with two steps of its own. With `approval` too: the helper asks for one |
 | `question` | A question with two options |
 | `error` | A failed step, then a failed turn |
 | `long` | About eight seconds of Markdown: headings, code, a table, many paragraphs |
+| anything, in the mode Plan | A plan that waits for you. After your yes the rest of this table |
+| anything, in the mode Ask | The same as below, with a question before the edit and one before the tests |
 | anything else | Text, four steps, an answer and a result with changed files |
 
-It takes a message you send during a turn after its next step. During `long` there are no steps, so the message waits for the end. It has one model with efforts and a price, others without either, and one that is older than another. New behaviour goes in `src/engine/agents/fake.ts`.
+It takes a message you send during a turn after its next step. During `long` there are no steps, so the message waits for the end. It has one model with efforts and a price, others without either, and one that is older than another. Fake Small has no Auto. In Auto and Full access the words above ask nothing, except `push` in Auto. New behaviour goes in `src/engine/agents/fake.ts`.
 
 One more thing to try: a file named `signed-out` in the data folder makes it report that nobody is signed in, until you delete it.

@@ -201,8 +201,8 @@ test('an engine that stands still is noticed within seconds, and one that is bus
 
 // ---- A damaged database ----
 
-const chat = (id: string, projectId = 'p'): Chat => ({ id, projectId, title: id, agentId: 'a', modelId: 'm', effortId: null, createdAt: 1, updatedAt: 1, waiting: [], removedAt: null });
-const project: Project = { id: 'p', name: 'p', folder: '/p', createdAt: 1, trustedAt: 5, brings: [], noCheckpoints: null, addresses: [] };
+const chat = (id: string, projectId = 'p'): Chat => ({ id, projectId, title: id, agentId: 'a', modelId: 'm', effortId: null, modeId: 'edits', createdAt: 1, updatedAt: 1, waiting: [], removedAt: null });
+const project: Project = { id: 'p', name: 'p', folder: '/p', createdAt: 1, trustedAt: 5, brings: [], noCheckpoints: null, addresses: [], sandbox: false };
 const turn = (chatId: string) => ({
   id: `${chatId}-t`, chatId, number: 1, state: 'done' as const, stoppedBy: null, problem: null, startedAt: 1, endedAt: 2, checkpointId: null, checkpointGaps: [], usage: null,
 });

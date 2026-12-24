@@ -13,7 +13,7 @@ import {
   type Turn,
   type WaitingMessage,
 } from '../protocol/index.ts';
-import type { AgentAdapter, Answer, TurnEvents } from './agents/agent.ts';
+import type { AgentAdapter, Answer, PlanAnswer, TurnEvents } from './agents/agent.ts';
 import { checkFolder, type ProjectSettings } from './folder.ts';
 import { capture, changedFiles, deleteCheckpoint, GitError, saveCheckpoint } from './git.ts';
 import { planGitChange, type GitRequest } from './git-tool.ts';
@@ -38,10 +38,14 @@ type NewItem = Item extends infer One ? (One extends Item ? Omit<One, 'id' | 'ch
 /** An answer has to name all three, so that it cannot land in another place. */
 type AskId = Pick<Params<'answerApproval'>, 'chatId' | 'turnId' | 'itemId'>;
 
+type AnyAnswer = boolean | Answer | PlanAnswer;
+
 interface RunningTurn {
   stop: AbortController;
   /** Hands the user's answer to the agent, per open item. */
-  waiting: Map<string, (answer: boolean | Answer) => void>;
+  waiting: Map<string, (answer: AnyAnswer) => void>;
+  /** Hands the agent another mode, when it can take one during a turn. */
+  setMode: ((modeId: string) => Promise<void>) | null;
   /** Network addresses that the user allowed for this turn. */
   addresses: Set<string>;
   /** The agent's process and what it started, when it told. */
@@ -98,7 +102,7 @@ export class Chats {
         if (!this.store.isOpen) return;
         if (isDeepStrictEqual(before?.agent, agent)) return;
         this.agents.set(agent.id, { adapter, agent });
-        this.store.announce({ type: 'agent', agent });
+        this.store.announce({ type: 'agent', agent: this.shown(agent) });
       }));
     } finally {
       this.isFinding = false;
@@ -106,7 +110,20 @@ export class Chats {
   }
 
   agentList(): Agent[] {
-    return [...this.agents.values()].map(({ agent }) => agent);
+    return [...this.agents.values()].map(({ agent }) => this.shown(agent));
+  }
+
+  /** With the mode for new chats that the user chose. */
+  private shown(agent: Agent): Agent {
+    const chosen = this.store.setting(defaultModeOf(agent.id));
+    return agent.modes.some(({ id }) => id === chosen) ? { ...agent, defaultModeId: chosen } : agent;
+  }
+
+  setDefaultMode(agentId: string, modeId: string) {
+    const { agent } = this.agent(agentId);
+    if (!agent.modes.some(({ id }) => id === modeId)) throw new ProblemError('invalid', `${agent.name} does not have this mode.`, 'Choose another mode.');
+    this.store.setSetting(defaultModeOf(agentId), modeId);
+    this.store.announce({ type: 'agent', agent: this.shown(agent) });
   }
 
   /** True when no turn is going on, also not one that waits for the user. */
@@ -119,7 +136,7 @@ export class Chats {
     return [...this.running.values()].some((turn) => turn.waiting.size === 0);
   }
 
-  startChat({ projectId, agentId, modelId, effortId, text, messageId }: Params<'startChat'>): string {
+  startChat({ projectId, agentId, modelId, effortId, modeId, text, messageId }: Params<'startChat'>): string {
     const known = messageId && this.store.received(messageId);
     if (known) return known;
     if (!this.store.project(projectId)) throw new ProblemError('not-found', 'This project does not exist any more.');
@@ -130,6 +147,7 @@ export class Chats {
       title: titleFrom(text),
       agentId,
       ...this.choice(agentId, modelId, effortId),
+      modeId: this.mode(agentId, modelId, modeId, this.shown(this.agent(agentId).agent).defaultModeId),
       createdAt: now,
       updatedAt: now,
       waiting: [],
@@ -139,13 +157,17 @@ export class Chats {
     return chat.id;
   }
 
-  updateChat({ chatId, title, modelId, effortId }: Params<'updateChat'>) {
+  async updateChat({ chatId, title, modelId, effortId, modeId }: Params<'updateChat'>) {
     const chat = this.chat(chatId);
-    const choice =
+    const choice: Partial<Chat> =
       modelId === undefined && effortId === undefined
         ? {}
         : this.choice(chat.agentId, modelId ?? chat.modelId, effortId === undefined ? chat.effortId : effortId);
-    this.store.putChat({ ...chat, ...choice, title: title ?? chat.title });
+    if (modelId !== undefined || modeId !== undefined) choice.modeId = this.mode(chat.agentId, modelId ?? chat.modelId, modeId, chat.modeId);
+    if (title !== undefined) choice.title = title;
+    // The agent first: when it refuses the mode, the chat must not say that it has it.
+    if (choice.modeId && choice.modeId !== chat.modeId) await this.running.get(chatId)?.setMode?.(choice.modeId);
+    this.store.putChat({ ...this.chat(chatId), ...choice });
   }
 
   sendMessage({ chatId, text, messageId }: Params<'sendMessage'>) {
@@ -224,6 +246,21 @@ export class Chats {
     resolve(answer);
   }
 
+  answerPlan(ask: AskId, answer: PlanAnswer) {
+    const { item, resolve } = this.openItem(ask, 'plan');
+    const chat = this.chat(item.chatId);
+    const { modes } = this.agent(chat.agentId).agent;
+    if (answer.modeId !== null) {
+      this.mode(chat.agentId, chat.modelId, answer.modeId, null);
+      if (modes.find(({ id }) => id === answer.modeId)?.kind === 'plan') throw new ProblemError('invalid', 'In this mode the agent only plans.', 'Choose another mode to carry the plan out.');
+    }
+    this.store.write(() => {
+      this.store.putItem({ ...item, state: 'answered', answer });
+      if (answer.modeId !== null) this.store.putChat({ ...chat, modeId: answer.modeId });
+    });
+    resolve(answer);
+  }
+
   /** Stores the chat with its new turn, and lets the agent begin. Null goes on with the last turn. */
   private startTurn(chat: Chat, messages: WaitingMessage[] | null, messageId?: string) {
     if (this.running.has(chat.id)) {
@@ -260,7 +297,7 @@ export class Chats {
       if (messageId) this.store.setReceived(messageId, chat.id);
     });
 
-    const running: RunningTurn = { stop: new AbortController(), waiting: new Map(), addresses: new Set(), processes: null, fault: null };
+    const running: RunningTurn = { stop: new AbortController(), waiting: new Map(), setMode: null, addresses: new Set(), processes: null, fault: null };
     this.running.set(chat.id, running);
     const { signal } = running.stop;
     const events = this.eventsFor(turn, project, running);
@@ -306,14 +343,14 @@ export class Chats {
     const before = await this.checkpoint(turn, project, running);
     signal.throwIfAborted();
     const repository = before?.repository ?? (await findRepository(this.store, project).catch(() => null));
-    const { modelId, effortId } = this.store.chat(turn.chatId)!;
+    const { modelId, effortId, modeId } = this.store.chat(turn.chatId)!;
     const session = this.store.session(turn.chatId);
     const innerProjects = this.store
       .projects()
       .filter(({ folder }) => folder !== project.folder && isInside(project.folder, folder))
       .map((one) => ({ folder: one.folder, settings: settingsIfTrusted(this.store, one) }));
     try {
-      await adapter.run({ prompt, folder: project.folder, repository, hasCheckpoint: before !== null, innerProjects, modelId, effortId, session, projectSettings: settings.texts, signal }, events);
+      await adapter.run({ prompt, folder: project.folder, repository, hasCheckpoint: before !== null, innerProjects, modelId, effortId, modeId, sandbox: project.sandbox, session, projectSettings: settings.texts, signal }, events);
     } finally {
       // A program that the agent left behind could still change files.
       await running.processes?.end();
@@ -379,7 +416,7 @@ export class Chats {
   }
 
   /** Adds something the user has to answer. Rejects when the turn is stopped. */
-  private waitForUser<T extends boolean | Answer>(turn: Turn, { stop: { signal }, waiting }: RunningTurn, item: NewItem) {
+  private waitForUser<T extends AnyAnswer>(turn: Turn, { stop: { signal }, waiting }: RunningTurn, item: NewItem) {
     signal.throwIfAborted();
     return new Promise<T>((resolve, reject) => {
       const { id } = this.addItem(turn, item);
@@ -457,7 +494,7 @@ export class Chats {
       if (!hasBegun) store.setPrompt(turn.chatId, null);
       hasBegun = true;
     };
-    const wait = <T extends boolean | Answer>(item: NewItem) => {
+    const wait = <T extends AnyAnswer>(item: NewItem) => {
       begun();
       flush();
       return this.waitForUser<T>(turn, running, item);
@@ -502,6 +539,14 @@ export class Chats {
         return allowed;
       },
       ask: (question) => wait<Answer>({ kind: 'question', ...question, state: 'open', answer: null }),
+      plan: ({ text, helper }) => wait<PlanAnswer>({ kind: 'plan', text, helper: helper ? visible(helper) : null, state: 'open', answer: null }),
+      mode: (modeId) => {
+        const chat = store.chat(turn.chatId)!;
+        if (chat.modeId !== modeId) store.putChat({ ...chat, modeId });
+      },
+      onMode: (change) => {
+        running.setMode = change;
+      },
       push: (request) => {
         flush();
         return this.askToPush(turn, project, running, request);
@@ -591,9 +636,29 @@ export class Chats {
     const known = model.efforts.some((effort) => effort.id === effortId);
     return { modelId, effortId: known ? effortId : model.defaultEffortId };
   }
+
+  /**
+   * Checks a mode for a model that is known to exist. Without a choice it stays as it was, unless the
+   * model does not have that; then it is where the agent starts, and never the user's own default,
+   * which could be a freer one.
+   */
+  private mode(agentId: string, modelId: string, chosen: string | undefined, before: string | null): string | null {
+    const { agent } = this.agent(agentId);
+    const without = agent.models.find((one) => one.id === modelId)?.withoutModes ?? [];
+    const missing = (id: string | null) => !agent.modes.some((one) => one.id === id) || without.some(({ modeId }) => modeId === id);
+    if (chosen === undefined) return missing(before) ? agent.defaultModeId : before;
+    if (missing(chosen)) {
+      const reason = without.find(({ modeId }) => modeId === chosen)?.reason ?? `${agent.name} does not have this mode.`;
+      throw new ProblemError('invalid', reason, 'Choose another mode.');
+    }
+    return chosen;
+  }
 }
 
 const failed = (error: unknown) => ({ state: 'failed' as const, problem: toProblem(explained(error)) });
+
+/** The name under which the user's choice is stored. */
+const defaultModeOf = (agentId: string) => `default-mode-${agentId}`;
 
 function canRead(folder: string) {
   try {

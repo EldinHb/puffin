@@ -22,6 +22,7 @@ export interface Work {
 export function statusOf({ turn, ask }: Work): Status {
   if (ask?.kind === 'approval') return { state: 'needs-you', text: 'Asks for approval', icon: 'approval' };
   if (ask?.kind === 'question') return { state: 'needs-you', text: 'Has a question', icon: 'question' };
+  if (ask?.kind === 'plan') return { state: 'needs-you', text: 'Has a plan', icon: 'question' };
   switch (turn?.state) {
     case undefined:
       return { state: 'new', text: 'New', icon: 'new' };
