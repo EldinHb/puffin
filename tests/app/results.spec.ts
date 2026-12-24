@@ -138,6 +138,25 @@ test('Accept while the repository is away says so everywhere, and works when it 
   await expect(garden.view.getByText('Accepted into main on this computer.')).toBeVisible();
 });
 
+for (const [what, reason, next] of [
+  ['a detached folder', 'Your folder is on no branch', 'git switch main'],
+  ['a full disk', 'The disk is full. Nothing was changed.', 'Make some room, then accept again.'],
+  ['a locked file', 'is locked or read-only. Nothing was changed.', 'Unlock it, then accept again.'],
+] as const) {
+  test(`Accept with ${what} says why not and what to do, and works after that`, async ({ garden }) => {
+    await garden.size(1100, 700);
+    await garden.say(`A job with ${what}`);
+    const { view } = garden;
+    await card(view).getByRole('button', { name: 'Accept into main' }).click();
+    await expect(card(view).getByRole('alert')).toContainText(reason);
+    await expect(card(view).getByRole('alert')).toContainText(next);
+    await saysEverywhere(garden, 'Cannot be accepted yet');
+    expect(await card(view).getByRole('alert').evaluate((one) => one.scrollWidth <= one.clientWidth)).toBe(true);
+    await card(view).getByRole('button', { name: 'Accept into main' }).click();
+    await expect(view.getByText('Accepted into main on this computer.')).toBeVisible();
+  });
+}
+
 test('several repositories: one card, by repository, with one Accept that may stop halfway', async ({ puffin: garden }) => {
   await garden.chooseTwo();
   const { view } = garden;
@@ -240,7 +259,7 @@ test('Accept says when your folder is on another branch, and where a file is tha
   const said = garden.view.locator('.msg.accepted');
   await expect(said).toContainText('Your folder is not on main, so the files there did not change. Switch to main to see the work.');
   await expect(said.getByRole('status')).toContainText('You saved src/frost/warning.ts while Accept replaced it. Your version is not in the project any more, but Puffin keeps it here for 14 days:');
-  await expect(said.getByRole('group', { name: 'Where your version of src/frost/warning.ts is' })).toContainText('/.git/puffin-kept/');
+  await expect(said.getByRole('group', { name: 'Where your version of src/frost/warning.ts is' })).toContainText('/tmp/puffin-fake/kept/now/was/old/src/frost/warning.ts');
   await expect(said.getByRole('button', { name: 'Copy path' })).toBeVisible();
 });
 
@@ -259,10 +278,13 @@ test('a chat with work on another branch asks before it goes, and can make a bra
   await page.keyboard.press('Delete');
   await expect(asked).toContainText('work on feature in garden-planner that is in no branch of yours');
   await expect(asked.getByRole('button', { name: 'Make a branch and remove' })).toBeFocused();
+  // Escape lets go of it at once: what the browser tells later would close a question that was asked in between.
+  await page.evaluate(() => window.addEventListener('close', () => (document.title = 'closed late'), true));
   await page.keyboard.press('Escape');
   await expect(asked).toHaveCount(0);
   await expect(row).toBeFocused();
   await expect(row).toHaveCount(1);
+  expect(await page.title()).not.toBe('closed late');
 
   await page.keyboard.press('Delete');
   await asked.getByRole('button', { name: 'Make a branch and remove' }).click();

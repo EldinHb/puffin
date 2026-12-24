@@ -1,5 +1,5 @@
-import { chatStatus, toProblem, type ChatState, type Chat, type Problem, type ResultItem } from '../../protocol/index.ts';
-import { engineState, request, subscribe } from '../client.ts';
+import { chatStatus, ProblemError, toProblem, type ChatState, type Chat, type Problem, type ResultItem } from '../../protocol/index.ts';
+import { engineState, request, showItem, subscribe } from '../client.ts';
 import { focusInside } from '../lib/focus.ts';
 import { createStore } from '../lib/store.ts';
 import { activeTab, findTab } from '../panes/workspace.ts';
@@ -7,6 +7,7 @@ import { forgetUndo, say, showSnack, type Undo } from '../shell/state.ts';
 import { attempt, setProblem } from './actions.ts';
 import { addToDraft, drafts, setDraft } from './drafts.ts';
 import { changedMessages, forgetMessages } from './messages.ts';
+import { tellReplaced } from './replaced.ts';
 
 // What can be done with finished work: Accept, throwing away, bringing back, and rewinding.
 
@@ -61,21 +62,30 @@ const naming = ({ chatId, turnId, id }: ResultItem) => ({ chatId, turnId, itemId
 
 export const accept = (result: ResultItem) =>
   deal(result, 'Accepting', 'Accepted', async () => {
-    await request('acceptResult', { ...naming(result), messages: changedMessages(result) });
+    await request('acceptResult', { ...naming(result), messages: changedMessages(result) }).catch((error: unknown) => {
+      // On a full disk the engine cannot write down that it did not work. It has to show all the same.
+      if (error instanceof ProblemError && error.problem.code === 'disk-full' && result.state === 'open') showItem({ ...result, problem: error.problem });
+      throw error;
+    });
     forgetMessages(result.chatId);
   });
 
 /** The agent takes the newer commits in and solves what clashes. A new result comes from that. */
 export const solve = (result: ResultItem) => deal(result, 'Getting the newer commits', null, () => request('solveConflict', naming(result)));
 
-export const bringBack = (result: ResultItem) => deal(result, 'Bringing the changes back', 'The changes are back', () => request('bringBackResult', naming(result)));
+export const bringBack = (result: ResultItem) => deal(result, 'Bringing the changes back', 'The changes are back', () => askBack(result));
+
+async function askBack(result: ResultItem) {
+  const { saved } = await request('bringBackResult', naming(result));
+  tellReplaced(result.chatId, saved);
+}
 
 export const throwAway = (result: ResultItem) =>
   deal(result, 'Throwing away', null, async () => {
     await request('throwAwayResult', naming(result));
     const bringItBack = async () => {
       try {
-        await request('bringBackResult', naming(result));
+        await askBack(result);
       } catch (error) {
         showSnack(toProblem(error).message);
       }
@@ -116,7 +126,8 @@ export async function rewind(chatId: string, turnId: string) {
 
 export async function undoRewind(chatId: string) {
   await attempt(chatId, async () => {
-    await request('undoRewind', { chatId });
+    const { saved } = await request('undoRewind', { chatId });
+    tellReplaced(chatId, saved);
     if (drafts.get()[chatId] === taken.get(chatId)) setDraft(chatId, '');
     setProblem(chatId, undefined);
     focusInside(findTab('chat', chatId)?.id ?? activeTab().id);

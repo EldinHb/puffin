@@ -11,7 +11,6 @@ import { placeOf } from '../lib/places.ts';
 import { useStore } from '../lib/store.ts';
 import { listed, plainOutput, plural } from '../lib/text.ts';
 import { openRepositorySettings } from '../settings/open.ts';
-import { useCopy } from '../shell/copy.ts';
 import { CommitMessage } from './CommitMessage.tsx';
 import { Entering } from './Entering.tsx';
 import { messageGroups } from './messages.ts';
@@ -19,6 +18,7 @@ import { notesOn, withoutTests } from './notes.ts';
 import { Notice } from './Notice.tsx';
 import { nameOf } from './repositories.ts';
 import { accept, bringBack, dealings, solve, targetOf, throwAway } from './results.ts';
+import { Saved } from './Saved.tsx';
 import { isWorking } from './turns.ts';
 
 const filesOf = ({ repositories }: ResultItem) => repositories.flatMap(({ files }) => files);
@@ -129,7 +129,7 @@ function OpenResult({ item }: { item: ResultItem }) {
         {(one) => (
           <>
             {isPart && <p className="dim">{one.accepted ? <IntoBranch accepted={one.accepted} /> : 'Not accepted yet.'}</p>}
-            {one.accepted && <Saved saved={one.accepted.saved} />}
+            {one.accepted && <SavedMeanwhile saved={one.accepted.saved} />}
             <Files files={one.files} onOpen={(path) => openChanges(item, one.repositoryId, path)} />
             {one.tests && one.tests.state !== 'running' && <Tests tests={one.tests} />}
             {!isPart && <Notes texts={notes?.own.get(one.repositoryId) ?? []} />}
@@ -292,33 +292,10 @@ const IntoBranch = ({ accepted: { branch, commit, newer, isElsewhere } }: { acce
   </>
 );
 
-function CopyPath({ path }: { path: string }) {
-  const [isCopied, copy] = useCopy(path);
-  return (
-    <button type="button" className="text" onClick={copy}>
-      {isCopied ? 'Copied' : 'Copy path'}
-    </button>
-  );
-}
-
 /** What the user saved at the very moment that Accept replaced the file. It can come a moment after the rest. */
-const Saved = ({ saved }: { saved: NonNullable<ChangedRepository['accepted']>['saved'] }) =>
-  saved.map(({ path, place }) => (
-    <div key={place} className="saved" role="status">
-      <p>
-        <Icon name="error" />
-        <span>
-          You saved <code>{path}</code> while Accept replaced it. Your version is not in the project any more, but Puffin keeps it here for 14 days:
-        </span>
-      </p>
-      <div className="row">
-        <code tabIndex={0} role="group" aria-label={`Where your version of ${path} is`}>
-          {place}
-        </code>
-        <CopyPath path={place} />
-      </div>
-    </div>
-  ));
+const SavedMeanwhile = ({ saved }: { saved: NonNullable<ChangedRepository['accepted']>['saved'] }) => (
+  <Saved files={saved} what={(path) => <>You saved {path} while Accept replaced it. Your version is not in the project any more,</>} />
+);
 
 const WhereItWent = ({ accepted }: ChangedRepository) =>
   accepted && (
@@ -329,7 +306,7 @@ const WhereItWent = ({ accepted }: ChangedRepository) =>
           <IntoBranch accepted={accepted} />
         </span>
       </p>
-      <Saved saved={accepted.saved} />
+      <SavedMeanwhile saved={accepted.saved} />
     </>
   );
 

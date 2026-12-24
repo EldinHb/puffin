@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { dollars, dollarsAtLeast, plainOutput, sharedStart } from '../../src/ui/lib/text.ts';
+import { day, dollars, dollarsAtLeast, plainOutput, sharedStart, size } from '../../src/ui/lib/text.ts';
 
 test('output loses the codes of a terminal and nothing else', () => {
   expect(plainOutput('\u001B[33mtrue\u001B[39m [33m] \u001B[1;32mok\u001B[0m')).toBe('true [33m] ok');
@@ -22,4 +22,14 @@ test('the start that two names share ends at a whole word, and leaves something 
 
 test('a sum that misses a price never says too much', () => {
   expect([0.0049, 0.019, 1.999].map(dollarsAtLeast)).toEqual(['at least $0.004', 'at least $0.01', 'at least $1.99']);
+});
+
+test('a size counts as the Finder does', () => {
+  expect([1, 900, 24_600, 999_600, 1_900_000_000, 80_000_000_000].map(size)).toEqual(['1 byte', '900 bytes', '25 kB', '1 MB', '1.9 GB', '80 GB']);
+});
+
+test('a day has its year only when that is another one', () => {
+  const year = new Date().getFullYear();
+  expect(day(new Date(year, 11, 24).getTime())).toBe('24 December');
+  expect(day(new Date(year + 1, 0, 8).getTime())).toBe(`8 January ${year + 1}`);
 });
