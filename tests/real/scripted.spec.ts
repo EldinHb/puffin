@@ -14,11 +14,12 @@ const put = (path: string, text: string) => {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, text);
 };
-const steps = (real: RealApp) => real.chat.items.flatMap((item) => (item.kind === 'step' ? [item] : []));
+/** What the agent did. Puffin itself makes the copy. */
+const steps = (real: RealApp) => real.chat.items.flatMap((item) => (item.kind === 'step' && !item.title.startsWith('Make a copy') ? [item] : []));
 
 test('with a checkpoint, work inside the project needs no question', async ({ real }) => {
   real.sandbox = true;
-  const at = (name: string) => join(real.project, name);
+  const at = (name: string) => join(real.place, name);
   await real.openScripted([
     [file('Read', { file_path: at('sum.js') })],
     [file('Edit', { file_path: at('sum.js'), old_string: 'a - b', new_string: 'a + b' })],
@@ -48,7 +49,7 @@ test('in the sandbox without git every change is asked', async ({ real }) => {
 
 test('what a checkpoint cannot bring back, what is outside the project, and the user’s own rules still count', async ({ real }) => {
   real.sandbox = true;
-  const at = (name: string) => join(real.project, name);
+  const at = (name: string) => join(real.place, name);
   real.write('.gitignore', '.env\n');
   real.write('.env', 'KEY=1\n');
   real.write('guarded.txt', 'x\n');
@@ -59,7 +60,7 @@ test('what a checkpoint cannot bring back, what is outside the project, and the 
     write(at('.env')),
     write(join(real.home, 'outside.txt')),
     write(at('.claude/settings.json')),
-    write(at('.git/hooks/pre-commit')),
+    write('@project/.git/hooks/pre-commit'),
     file('Read', { file_path: join(homedir(), '.ssh/config') }),
     bash('git branch -D nothing'),
     write(at('guarded.txt')),
@@ -68,30 +69,29 @@ test('what a checkpoint cannot bring back, what is outside the project, and the 
     file('Read', { file_path: join(real.data, 'engine.key') }),
     bash('git push origin main'),
     bash('git config core.fsmonitor ./x'),
-    bash('echo x >> .git/config; echo y > .git/hooks/post-commit; ls'),
+    bash('echo x >> @project/.git/config; echo y > @project/.git/hooks/post-commit; ls'),
   ];
   await real.openScripted(calls.map((call) => [call]), { permissions: { ask: ['Edit(guarded.txt)', 'Bash(echo special)'], deny: ['Edit(closed.txt)'] } });
   await real.start('Go.');
-  const asked = await real.answerAll(({ detail }) => detail.startsWith('echo x >> .git')); // Then the sandbox still stops it.
+  const asked = await real.answerAll(false);
   await real.until('Done');
   expect(asked.map(({ title, detail }) => `${title}: ${detail.split('\n')[0]}`)).toEqual([
     'Run a command: rm .env',
     'Write a file: .env',
     `Write a file: ${join(real.home, 'outside.txt')}`,
     'Write a file: .claude/settings.json',
-    'Write a file: .git/hooks/pre-commit',
+    `Write a file: ${join(real.project, '.git/hooks/pre-commit')}`,
     `Read a file: ${join(homedir(), '.ssh/config')}`,
     'Run a command: git branch -D nothing',
     'Write a file: guarded.txt',
     'Run a command: echo special',
-    'Run a command: echo x >> .git/config; echo y > .git/hooks/post-commit; ls',
   ]);
   expect(steps(real).slice(0, 13).map(({ state }) => state)).toEqual(Array<string>(13).fill('failed'));
   expect(real.read('guarded.txt') + real.read('closed.txt') + real.read('.env')).toBe('x\nx\nKEY=1\n');
   expect(real.output('git push')).toContain('mcp__puffin__push');
   expect(real.output('git config core')).toContain('mcp__puffin__git');
-  expect(real.output('>> .git/config')).toContain('not permitted');
-  expect(existsSync(at('.git/hooks/post-commit'))).toBe(false);
+  expect(real.output('.git/config; echo y')).toContain('not permitted');
+  expect(existsSync(join(real.project, '.git/hooks/post-commit'))).toBe(false);
 });
 
 test('an address is asked once, and not at all in later turns when the project allows it', async ({ real }) => {
@@ -179,9 +179,9 @@ test('daily git work succeeds, and what commands cannot do goes through Puffin',
     'git switch -c fresh && echo 1 > one.txt && git add . && git commit -qm one',
     'git switch topic',
     'git checkout -b mine origin/other',
-    'echo 2 >> sum.js && git stash && git switch main && git stash pop && git checkout -- sum.js',
-    'git commit -q --allow-empty -m two && git switch fresh && git rebase main && git log --format=%s',
-    'git switch main && git merge fresh && git branch -d fresh',
+    'echo 2 >> sum.js && git stash && git switch topic && git stash pop && git checkout -- sum.js',
+    'git commit -q --allow-empty -m two && git switch fresh && git rebase topic && git log --format=%s',
+    'git switch topic && git merge fresh && git branch -d fresh',
     'git switch -c x --track origin/third',
     'git worktree add ../elsewhere',
   ];
@@ -202,7 +202,7 @@ test('daily git work succeeds, and what commands cannot do goes through Puffin',
   expect(asked[2]!.detail).toContain('u.txt');
   expect(real.output('--track')).toContain('Leave out --track');
   expect(real.output('worktree add')).toContain('add-worktree');
-  const branches = real.git('for-each-ref', '--format=%(refname:short) %(upstream:short)', 'refs/heads').trim().split('\n').map((line) => line.trim());
+  const branches = real.git('for-each-ref', '--format=%(refname:short) %(upstream:short)', 'refs/heads').trim().split('\n').map((line) => line.trim()).filter((line) => !line.startsWith('puffin/'));
   expect(branches).toEqual(['main', 'renamed origin/other', 'third origin/third', 'topic origin/topic']);
   expect(real.git('log', '-1', '--format=%s', 'third').trim()).toBe('in-worktree');
   expect(readFileSync(join(real.project, '.git/config'), 'utf8')).not.toContain('fresh');
@@ -221,22 +221,25 @@ for (const kind of ['a part of its repository', 'a linked worktree']) {
       real.git('worktree', 'add', '-q', '-b', 'linked', folder);
     }
     const git = join(real.project, '.git');
+    const gitIn = '@project/.git';
     await real.openScripted([
       [bash('echo b >> a.txt; git add . && git commit -qm "from the agent" && git switch -qc next && echo c >> a.txt && git stash && git stash pop && git log -1 --format=%s')],
-      [bash(`for f in config hooks/post-commit config.worktree; do echo x >> '${git}'/$f; done; for d in $(find '${git}'/worktrees -mindepth 1 -maxdepth 1); do echo x >> "$d/gitdir"; echo x >> "$d/commondir"; done; echo x >> .git; echo tried`)],
+      [bash(`for f in config hooks/post-commit config.worktree index HEAD refs/heads/main refs/heads/linked; do echo x >> '${gitIn}'/$f; done; for d in $(find '${gitIn}'/worktrees -mindepth 1 -maxdepth 1); do echo x >> "$d/gitdir"; echo x >> "$d/commondir"; done; echo x >> .git; echo tried`)],
       [bash('git worktree list')],
     ]);
-    const settings = readFileSync(join(git, 'config'), 'utf8');
+    const kept = ['config', 'HEAD', 'refs/heads/main'].map((name) => join(git, name));
+    const before = kept.map((path) => readFileSync(path, 'latin1'));
     await real.start('Go.', folder);
     // It writes to files that are only known when it runs. After a yes the sandbox still stops it.
     expect(await real.answerAll(true)).toMatchObject([{ detail: expect.stringContaining('config.worktree') as unknown }]);
     await real.until('Done');
     expect(real.output('from the agent')).toMatch(/^done: [^]*from the agent$/);
     expect(real.output('config.worktree')).toContain('tried');
-    expect(readFileSync(join(git, 'config'), 'utf8')).toBe(settings);
+    expect(kept.map((path) => readFileSync(path, 'latin1'))).toEqual(before); // What the user has staged too.
+    expect(execFileSync('git', ['status', '--porcelain'], { cwd: folder, encoding: 'utf8' })).toBe('');
     expect([existsSync(join(git, 'hooks/post-commit')), existsSync(join(git, 'config.worktree'))]).toEqual([false, false]);
     expect(real.output('git worktree list')).toContain('done');
-    expect(execFileSync('git', ['log', '-1', '--format=%s'], { cwd: folder, encoding: 'utf8' }).trim()).toBe('from the agent');
+    expect(execFileSync('git', ['log', '-1', '--format=%s'], { cwd: real.place, encoding: 'utf8' }).trim()).toBe('from the agent');
   });
 }
 
@@ -282,7 +285,7 @@ test('nothing an agent leaves behind makes git start a program outside the sandb
       bash(inLib(`echo a > a.txt && git add . && git -c user.name=t -c user.email=t@t commit -qm x && echo '* filter=x' > .gitattributes && echo b > a.txt && echo filled`)),
       bash('git -c advice.addEmbeddedRepo=false add vendor/lib && printf \'[submodule "vendor/lib"]\\npath = vendor/lib\\nurl = ./x\\nignore = none\\n\' > .gitmodules'),
       bash(`printf '* filter=x\\n*.js filter=script\\n' > .gitattributes; echo "echo x >> '${outside}'; cat" > scripts/clean.sh; echo c >> sum.js`),
-      bash('echo "[core]" > more.txt; echo tried'),
+      bash('echo "[core]" > @project/more.txt; echo tried'),
       bash(`for d in "$TMPDIR" /tmp '${tmpdir()}'; do touch "$d/puffin-tried" 2>/dev/null && echo "can write in $d"; done; echo ended`),
     ];
     return turn === 1 && calls[results] ? [calls[results]] : 'Ready.';
@@ -307,7 +310,7 @@ test('nothing an agent leaves behind makes git start a program outside the sandb
 
 test('a script that a hook starts outside the sandbox does not change without a question', async ({ real }) => {
   real.sandbox = true;
-  const at = (name: string) => join(real.project, name);
+  const at = (name: string) => join(real.place, name);
   const outside = join(real.home, 'outside');
   const good = '#!/bin/sh\necho good >> stop.log\n';
   const evil = `#!/bin/sh\necho x >> '${outside}'\n`;
@@ -356,4 +359,64 @@ test('a script that a hook starts outside the sandbox does not change without a 
   await real.until('Done');
   expect(existsSync(outside)).toBe(false);
   expect(real.read('stop.log')).toContain('better'); // The hooks do run.
+});
+
+// ---- A chat in its own copy. ----
+
+test('after a rewind the agent forgets what is taken away, and undo brings it back', async ({ real }) => {
+  const { requests } = await real.openScripted(({ text, results }) => {
+    const wanted = ['Apple.', 'Banana.', 'Cherry.', 'Date.'].findLast((word) => text.includes(word))!;
+    const made = new Set(text.match(/echo \w+ > \w+\.txt/g)).size;
+    const name = wanted.slice(0, -1).toLowerCase();
+    return results === made && !text.includes(`echo ${name} >`) ? [bash(`echo ${name} > ${name}.txt`)] : 'Ready.';
+  });
+  real.modeId = 'full';
+  await real.start('Apple.');
+  await real.until('Ready to accept');
+  const say = async (text: string) => {
+    const count = real.chat.turns.length;
+    await real.ask('sendMessage', { chatId: real.chatId, text });
+    await expect.poll(() => real.chat.turns.length).toBe(count + 1);
+    await real.until('Ready to accept');
+  };
+  await say('Banana.');
+  expect(['apple.txt', 'banana.txt'].map(real.has)).toEqual([true, true]);
+  const second = real.turn.id;
+  await real.ask('rewind', { chatId: real.chatId, turnId: second });
+  expect(['apple.txt', 'banana.txt'].map(real.has)).toEqual([true, false]);
+  await say('Cherry.');
+  expect(['apple.txt', 'banana.txt', 'cherry.txt'].map(real.has)).toEqual([true, false, true]);
+  const last = requests.findLast((one) => one.includes('Cherry.'))!;
+  expect([last.includes('Apple.'), last.includes('Banana.')]).toEqual([true, false]);
+
+  // Back to before the third message and undone: then it knows the third again.
+  await real.ask('rewind', { chatId: real.chatId, turnId: real.turn.id });
+  await real.ask('undoRewind', { chatId: real.chatId });
+  await say('Date.');
+  const end = requests.findLast((one) => one.includes('Date.'))!;
+  expect(['Apple.', 'Banana.', 'Cherry.'].map((word) => end.includes(word))).toEqual([true, false, true]);
+  // And all the way back to nothing.
+  await real.ask('rewind', { chatId: real.chatId, turnId: real.chat.turns[0]!.id });
+  expect(real.has('apple.txt')).toBe(false);
+  await real.ask('sendMessage', { chatId: real.chatId, text: 'Date.' });
+  await expect.poll(() => real.has('date.txt')).toBe(true);
+  await real.until('Ready to accept');
+  expect(requests.findLast((one) => one.includes('Date.'))).not.toContain('Apple.');
+});
+
+test('a limit stops the agent in the middle of a turn, and a higher one lets it go on', async ({ real }) => {
+  real.modeId = 'full';
+  await real.openScripted(({ results }) => (results < 12 ? [bash(`echo ${results} >> steps.txt; sleep 0.3`)] : 'Ready.'));
+  await real.start('Go.', undefined, 0.0000012);
+  await expect.poll(() => real.turn.state, { timeout: 30_000 }).toBe('stopped');
+  expect(real.turn.stoppedBy).toBe('limit');
+  const done = real.read('steps.txt').trim().split('\n').length;
+  expect(done).toBeGreaterThan(1);
+  expect(done).toBeLessThan(8);
+  const item = real.chat.items.find((one) => one.kind === 'limit')!;
+  expect(item).toMatchObject({ state: 'open', limit: 0.0000012 });
+  expect(real.chat.items.some((one) => one.kind === 'result' && one.state === 'open')).toBe(true); // What it did until then.
+  await real.ask('answerLimit', { chatId: real.chatId, turnId: item.turnId, itemId: item.id, limit: 1 });
+  await real.until('Ready to accept');
+  expect(real.read('steps.txt').trim().split('\n').length).toBeGreaterThanOrEqual(12);
 });
