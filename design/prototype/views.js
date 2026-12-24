@@ -121,7 +121,7 @@ function composer(c, hero) {
 
 function chatView(id) {
   const c = S.chats[id];
-  if (!c.msgs.length) return `<div class="hero"><h1>${c.studio ? 'What should the plugin do?' : 'What should we work on?'}</h1>${composer(c, true)}<p class="dim">${c.studio ? 'You see it take shape next to the chat. It is not installed until you say so.' : S.first ? 'One agent starts on it. Nothing leaves this computer without your yes.' : ''}</p></div>`;
+  if (!c.msgs.length) return `<div class="hero"><h1>${c.studio ? 'What should the plugin do?' : 'What should we work on?'}</h1>${composer(c, true)}<p class="dim">${c.studio ? 'You see it take shape next to the chat. It is not installed until you say so.' : S.first ? 'One agent starts on it. Nothing is pushed or posted without your yes.' : ''}</p></div>`;
   return `<div class="scroll chat" data-stick="1"><div class="col">${c.msgs.map(m => message(c, m)).join('')}</div></div><div class="foot">${composer(c)}</div>`;
 }
 
