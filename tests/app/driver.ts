@@ -104,6 +104,7 @@ export class Puffin {
     await this.app.close().catch(() => {});
     try {
       process.kill(this.enginePid, 'SIGTERM');
+      process.kill(this.enginePid, 'SIGCONT'); // A test may have left it standing still.
     } catch {
       // It stopped by itself, or never started.
     }
