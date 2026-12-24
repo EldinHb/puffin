@@ -183,6 +183,7 @@ test('model and effort can be chosen in a pane of any width, and their names are
   await sweep(check);
   await garden.size(1440, 900);
   await garden.paneKey('|');
+  await expect(page.locator('.pane')).toHaveCount(2);
   await garden.tab('Hello').click();
   const narrow = await sweep(check);
   expect(Math.min(...narrow)).toBeLessThan(300);
