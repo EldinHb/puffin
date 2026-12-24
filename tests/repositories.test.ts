@@ -1,7 +1,8 @@
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { expect, test, vi } from 'vitest';
 import type { TurnInput } from '../src/engine/agents/agent.ts';
 import { rescue } from '../src/engine/rescue.ts';
@@ -236,6 +237,75 @@ for (const version of ['ab0115c', '63f1e2a']) {
     rmSync(data, { recursive: true });
   });
 }
+
+/** Every record as it is stored, without a store that changes it. */
+function rawRecords(path: string) {
+  const db = new DatabaseSync(path, { readOnly: true });
+  const list = (query: string) => db.prepare(query).all().map((row) => ({ ...row }));
+  const bodies = (table: string) => list(`select body from ${table} order by id`).map(({ body }) => JSON.parse(String(body)) as Record<string, unknown>);
+  const found = {
+    version: Number(db.prepare('pragma user_version').get()!.user_version),
+    ...Object.fromEntries(['project', 'chat', 'turn', 'item'].map((table) => [table, bodies(table)])) as Record<'project' | 'chat' | 'turn' | 'item', Record<string, unknown>[]>,
+    checkpoints: list('select id, chatId, repository, body from checkpoint order by id'),
+    sessions: list('select chatId, id from session order by chatId'),
+    received: list(`select name from sqlite_master where name = 'received'`).length ? list('select id, chatId from received order by id') : [],
+  };
+  db.close();
+  return found;
+}
+
+test('data of the version that people use now keeps every record, and a copy from before stays beside it', () => {
+  const data = mkdtempSync(join(tmpdir(), 'puffin-old-'));
+  const fixture = join(import.meta.dirname, 'fixtures/afc4978.db');
+  const path = join(data, 'puffin.db');
+  copyFileSync(fixture, path);
+  const old = rawRecords(fixture);
+  expect([old.chat.length, old.turn.length, old.checkpoints.length]).toEqual([6, 7, 7]);
+  new Store(data).close();
+  const now = rawRecords(path);
+  expect(now.version).toBeGreaterThan(old.version);
+  for (const table of ['chat', 'turn', 'item'] as const) {
+    expect(now[table]).toHaveLength(old[table].length);
+    for (const [index, record] of old[table].entries()) {
+      // Only a result is told in another way: per repository.
+      const { files, ...same } = record;
+      expect(now[table][index]).toMatchObject(files ? { ...same, state: 'shown', repositories: [{ files: (files as object[]).map((file) => ({ ...file })) }] } : record);
+    }
+  }
+  const { addresses, allowed, sandbox, trustedAt, folder: place } = old.project[0]!;
+  const store = new Store(data);
+  expect(store.repositories()).toMatchObject([{ folder: place, addresses, allowed, sandbox, trustedAt }]);
+  expect(store.snapshot().chats.every((chat) => chat.worksInFolder)).toBe(true);
+  store.close();
+  expect([now.checkpoints, now.sessions, now.received]).toEqual([old.checkpoints, old.sessions, old.received]);
+
+  // The older app starts with this file when it gets the old name again.
+  const copies = readdirSync(data).filter((name) => name.startsWith('puffin-before-'));
+  expect(copies).toEqual([expect.stringMatching(/^puffin-before-v\d+-[\d-]+\.db$/)]);
+  expect(rawRecords(join(data, copies[0]!))).toEqual(old);
+  // It holds chats that the user may have deleted since, so it does not stay for ever.
+  utimesSync(join(data, copies[0]!), 0, 0);
+  new Store(data).close();
+  expect(readdirSync(data).filter((name) => name.startsWith('puffin-before-'))).toEqual([]);
+  rmSync(data, { recursive: true });
+});
+
+test('nothing changes in the data when the copy from before cannot be made', () => {
+  const data = mkdtempSync(join(tmpdir(), 'puffin-old-'));
+  const path = join(data, 'puffin.db');
+  copyFileSync(join(import.meta.dirname, 'fixtures/afc4978.db'), path);
+  const old = rawRecords(path);
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- called with its own "this" below
+  const prepare = DatabaseSync.prototype.prepare;
+  vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (this: DatabaseSync, query: string) {
+    if (query.startsWith('vacuum')) throw Object.assign(new Error('full'), { code: 'ERR_SQLITE_ERROR', errcode: 13 });
+    return prepare.call(this, query);
+  });
+  expect(() => new Store(data)).toThrow('The disk is full.');
+  vi.restoreAllMocks();
+  expect(rawRecords(path)).toEqual(old);
+  rmSync(data, { recursive: true });
+});
 
 test('a folder that is opened twice is one repository', async () => {
   const client = await online();
