@@ -1,4 +1,5 @@
 import { ProblemError, type Chat, type ChatRepository, type Params, type Project, type ProjectRepository } from '../protocol/index.ts';
+import { gitPlacesOf } from './folder.ts';
 import { isInside } from './paths.ts';
 import { openRepository, repository } from './repositories.ts';
 import { newId, type Store } from './store.ts';
@@ -23,11 +24,16 @@ export function updateProject(store: Store, { projectId, repositories, ...given 
 export function checkTogether(store: Store, list: ProjectRepository[]) {
   const all = list.map(({ repositoryId }) => repository(store, repositoryId));
   if (all.length < 2) return;
+  const places = new Map(all.map(({ id, folder }) => [id, gitPlacesOf(folder)]));
   for (const [index, { id, folder, name, noWorktrees }] of all.entries()) {
     if (all.findIndex((one) => one.id === id) !== index) throw new ProblemError('invalid', `${name} is there twice.`);
     // Without a copy, Accept could not be one step for all.
     if (noWorktrees) throw new ProblemError(noWorktrees.code, `${name} cannot stand beside other repositories. ${noWorktrees.code === 'no-commits' ? 'It has no commit yet.' : 'It is not in a git repository.'}`, 'Make it a git repository with a first commit, or work in it alone.');
-    const inner = all.find((one) => one.id !== id && isInside(folder, one.folder));
+    const place = places.get(id);
+    const same = all.find((one) => one.id !== id && place && places.get(one.id)?.common === place.common);
+    // Both would change the same branch.
+    if (same) throw new ProblemError('invalid', `${name} and ${same.name} belong to the same git repository, so they cannot stand beside each other.`, 'Choose one folder of it. The folder at its top has everything.');
+    const inner = all.find((one) => one.id !== id && isInside(place?.top ?? folder, one.folder));
     if (inner) throw new ProblemError('invalid', `${inner.name} is inside ${name}, so they cannot stand beside each other.`, 'Choose only the outer one.');
   }
 }

@@ -28,24 +28,54 @@ interface Hook {
   shell?: unknown;
 }
 
+/** Which tool calls the hooks of a repository are for, when a chat has several. */
+export interface Only {
+  /** Those in one of these folders, or those outside all of them. What is no tool call is for every repository. */
+  inside: boolean;
+  folders: string[];
+}
+
+/**
+ * Reads what `claude` tells a hook and stops when it is about another repository: by the file, or else
+ * by where the command ran. The text is one line of JSON, in which a quote inside a value has a slash.
+ */
+function filtered({ inside, folders }: Only, script: string): string {
+  const quoted = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
+  const places = (key: string, ends: string[]) => folders.flatMap((folder) => ends.map((end) => `*${quoted(`"${key}":"${JSON.stringify(folder).slice(1, -1)}${end}`)}*`)).join('|');
+  const [yes, no] = inside ? ['true', 'exit 0'] : ['exit 0', 'true'];
+  const choose = (patterns: string) => `case $input in ${patterns}) ${yes} ;; *) ${no} ;; esac`;
+  return `input=$(cat)
+case $input in *'"tool_name":'*)
+  case $input in
+    *'"file_path":"'*|*'"notebook_path":"'*) ${choose(`${places('file_path', ['/'])}|${places('notebook_path', ['/'])}`)} ;;
+    *) ${choose(places('cwd', ['"', '/']))} ;;
+  esac ;;
+esac
+printf '%s' "$input" | {
+${script}
+}`;
+}
+
 /**
  * The same hooks, always run in the project. `claude` would run them in the folder where we keep the
  * copies of its settings, and name that as the project, so they would not find their scripts.
  */
-export function hooksIn(folder: string, hooks: Hooks): Hooks {
+export function hooksIn(folder: string, hooks: Hooks, only: Only | null = null): Hooks {
   const placed = (hook: Hook | null) => {
     if (hook?.type !== 'command' || typeof hook.command !== 'string') return hook;
     const { command, args } = hook;
     if (Array.isArray(args)) {
       const words = [command, ...args.map(String)].map((word) => word.replaceAll('${CLAUDE_PROJECT_DIR}', folder));
-      return { ...hook, command: '/bin/sh', args: ['-c', 'cd "$0" && export CLAUDE_PROJECT_DIR="$0" && exec "$@"', folder, ...words] };
+      const start = 'cd "$0" && export CLAUDE_PROJECT_DIR="$0" && exec "$@"';
+      return { ...hook, command: '/bin/sh', args: ['-c', only ? filtered(only, start) : start, folder, ...words] };
     }
     if (hook.shell === 'powershell') {
       const quoted = `'${folder.replaceAll("'", "''")}'`;
       return { ...hook, command: `Set-Location -LiteralPath ${quoted} -ErrorAction Stop; $env:CLAUDE_PROJECT_DIR = ${quoted}\n${command}` };
     }
     const quoted = `'${folder.replaceAll("'", "'\\''")}'`;
-    return { ...hook, command: `cd ${quoted} && export CLAUDE_PROJECT_DIR=${quoted} || exit 1\n${command}` };
+    const placed = `cd ${quoted} && export CLAUDE_PROJECT_DIR=${quoted} || exit 1\n${command}`;
+    return { ...hook, command: only ? filtered(only, placed) : placed };
   };
   const inEntry = (entry: unknown) => {
     const inner = (entry as { hooks?: unknown } | null)?.hooks;

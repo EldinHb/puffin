@@ -55,8 +55,22 @@ export function checkedSettings(env: Record<string, string>, projectSettings: st
   return check(readOwn(env, 'settings.json') || '{}', projectSettings);
 }
 
+/** Only what a project says. The user can still turn all hooks off. */
+export function projectSettings(env: Record<string, string>, texts: string[]): CheckedSettings {
+  return check(JSON.stringify({ disableAllHooks: hasNoHooks(env) }), texts);
+}
+
 /** The user's own instructions. `claude` only reads those itself together with the settings beside them. */
 export const ownInstructions = (env: Record<string, string>): string => readOwn(env, 'CLAUDE.md');
+
+/** The instructions of a repository beside the one where `claude` starts, which it does not read there. */
+export const besideInstructions = (origin: string, folder: string): string[] => [
+  ...settingsFolders(folder).flatMap((from) => ['CLAUDE.md', '.claude/CLAUDE.md', 'CLAUDE.local.md'].flatMap((name) => {
+    const text = readFile(join(from, name));
+    return text ? [`From ${join(from, name)}:\n\n${text}`] : [];
+  })),
+  ...leftOutInstructions(origin, folder),
+];
 
 /**
  * Instructions that `claude` would read in the user's folder and cannot find from a copy of it: files

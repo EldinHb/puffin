@@ -37,7 +37,7 @@ export interface Extras {
   remove(): void;
 }
 
-export async function gatherExtras(program: ClaudeProgram, folder: string, projectSettings: string[], servers: Record<string, unknown>, workFolder = folder): Promise<Extras> {
+export async function gatherExtras(program: ClaudeProgram, folder: string, projectSettings: string[], servers: Record<string, unknown>, workFolder = folder, beside: string[] = []): Promise<Extras> {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), PREFIX)));
   const remove = () => rmSync(root, { recursive: true, force: true, maxRetries: 3 });
   try {
@@ -52,6 +52,14 @@ export async function gatherExtras(program: ClaudeProgram, folder: string, proje
     for (const one of from) copy.texts('commands', join(one, 'commands'), top);
     for (const one of from) copy.texts('agents', join(one, 'agents'), top);
     copy.texts('agents', join(own, 'agents'), null);
+    // Those of the other repositories in the chat come last: a name that is taken stays what it is.
+    for (const other of beside) {
+      const [top] = settingsFolders(other);
+      for (const one of settingsFolders(other).reverse()) {
+        copy.skills(join(one, '.claude/skills'), top!);
+        for (const kind of ['commands', 'agents'] as const) copy.texts(kind, join(one, '.claude', kind), top!);
+      }
+    }
 
     if (Object.keys(servers).length) writeFileSync(join(root, '.mcp.json'), JSON.stringify({ mcpServers: servers }).replaceAll(/\$\{CLAUDE_PROJECT_DIR(:-[^}]*)?\}/g, () => inJson(workFolder)));
 

@@ -17,14 +17,15 @@ export interface ToolDescription {
 
 /** The tools that `claude` gets from us. */
 export const PUSH_TOOL = 'mcp__puffin__push';
+export const ADD_TOOL = 'mcp__puffin__add_repository';
 export const GIT_TOOL = 'mcp__puffin__git';
 const MAX_OUTPUT = 20_000;
 const HIDDEN = new Set(['AskUserQuestion', 'ExitPlanMode', 'TodoWrite', 'ToolSearch', 'TaskCreate', 'TaskGet', 'TaskList', 'TaskUpdate']);
 
 /** A tool call of Claude Code in words. The titles are ours: the agent does not write what the user decides on. */
-export function describeTool(folder: string, tool: string, input: ToolInput): ToolDescription {
+export function describeTool(folder: string, tool: string, input: ToolInput, beside: string[] = []): ToolDescription {
   const text = (name: string) => (typeof input[name] === 'string' ? input[name] : null);
-  const path = shortPath(folder, text('file_path') ?? text('notebook_path') ?? text('path'));
+  const path = shortPath(folder, text('file_path') ?? text('notebook_path') ?? text('path'), beside);
   const describe = (action: StepItem['action'], title: string, detail: string | null, note: string | null = null) => ({ action, title, detail, note });
   if (HIDDEN.has(tool)) return { ...describe('other', tool, null), hidden: true };
   switch (tool) {
@@ -56,6 +57,8 @@ export function describeTool(folder: string, tool: string, input: ToolInput): To
       return describe('other', 'Use a skill', [text('skill'), text('args')].filter(Boolean).join(' ') || null);
     case GIT_TOOL:
       return describe('other', 'Change git’s settings', ['action', 'name', 'branch', 'value'].map(text).filter(Boolean).join(' ') || null);
+    case ADD_TOOL:
+      return describe('other', 'Ask for another repository', text('folder'));
     case PUSH_TOOL:
       return describe('other', 'Ask to push', text('branch'));
     default: {
@@ -75,13 +78,13 @@ const NOTEBOOK_TITLES: Record<string, string> = {
 };
 
 /** Everything that decides what a tool does, for an approval. The agent's own description is not part of that. */
-export function approvalDetail(folder: string, input: ToolInput, note: string | null): string {
+export function approvalDetail(folder: string, input: ToolInput, note: string | null, beside: string[] = []): string {
   const text = (name: string | undefined) => (name !== undefined && typeof input[name] === 'string' ? input[name] : null);
   const first = (...names: string[]) => names.find((name) => text(name));
   const main = first('command', 'file_path', 'notebook_path', 'host', 'url', 'query');
   const added = first('new_string', 'content', 'new_source');
   const change = [marked('- ', text('old_string')), marked('+ ', text(added))].filter(Boolean).join('\n');
-  const parts = [main?.endsWith('_path') ? shortPath(folder, text(main)) : text(main), change];
+  const parts = [main?.endsWith('_path') ? shortPath(folder, text(main), beside) : text(main), change];
   // Every other field is shown by its name.
   const shown = new Set([main, added, text('old_string') ? 'old_string' : undefined]);
   const others = Object.entries(input)
@@ -161,9 +164,11 @@ export function outputOf(content: unknown): string | null {
   return `${text.slice(0, MAX_OUTPUT)}\n… ${left} more ${left === 1 ? 'character' : 'characters'}`;
 }
 
-function shortPath(folder: string, path: string | null): string | null {
+/** `beside` are the other repositories of the chat, whose copies lie beside this one. */
+function shortPath(folder: string, path: string | null, beside: string[]): string | null {
   if (path === null) return null;
   const inside = relative(folder, resolve(folder, path));
+  if (beside.some((one) => isInside(one, resolve(folder, path)))) return inside;
   return inside.startsWith('..') || isAbsolute(inside) ? path : inside || '.';
 }
 

@@ -28,7 +28,13 @@ export const read = (path: string, place = project) => readFileSync(join(place, 
 export const shellAgent = agentThat(async (input, events) => {
   inputs.push(input);
   events.session('talk');
-  const command = input.prompt ?? 'true';
+  let command = input.prompt ?? 'true';
+  // "@add /some/folder read: command" asks for a repository, and runs the command in its copy.
+  const [, asked, access, then] = /^@add (\S+) (change|read): (.*)$/s.exec(command) ?? [];
+  if (asked) {
+    const added = await events.repository({ folder: asked, access: access as 'change', note: 'I need it.' });
+    command = added ? `cd '${added.folder}' && ${then}` : 'echo no';
+  }
   const output = await new Promise<string>((done) => {
     execFile('/bin/sh', ['-c', command], { cwd: input.repositories[0].folder, signal: input.signal }, (_, stdout, stderr) => done(stdout + stderr));
   });

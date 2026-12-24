@@ -44,7 +44,7 @@ export interface TurnRepository {
    * git leaves out of a copy, such as personal instructions. The agent does not change anything here.
    */
   origin: string;
-  /** With "read" the agent may change nothing in it. The engine puts back what changed all the same. */
+  /** With "read" the agent may change nothing in it. The engine leaves out what changed all the same. */
   access: Access;
   /** False when what the agent changes in this turn cannot be got back, so that it has to ask more. */
   hasCheckpoint: boolean;
@@ -119,7 +119,8 @@ export interface TurnEvents {
   plan(plan: { text: string; helper?: string | null }): Promise<PlanAnswer>;
   /**
    * Asks the user to add a repository, for a tool that the agent has for it. Resolves when its copy is
-   * ready, so the agent can go on with it. Null when the user says no. Throws like `push`.
+   * ready, so the agent can go on with it. From then on it is in `repositories` of the turn too, and
+   * `about` tells of it. Null when the user says no. Throws like `push`.
    */
   repository(ask: { folder: string; access: Access; note: string; helper?: string | null }): Promise<TurnRepository | null>;
   /** The agent itself changed its mode. */
