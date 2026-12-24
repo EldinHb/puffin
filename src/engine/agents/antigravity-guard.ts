@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { isInside, realPath } from '../paths.ts';
 import { AgentGuard, ONLY_PLANNING, OWN_DATA, PASS, REFUSED, type Decision, type GuardTurn, type Known } from './agent-guard.ts';
 import type { TurnEvents } from './agent.ts';
-import { ADD_TOOL, approvalDetail, describeTool, readsKeys, type ToolInput } from './claude-tools.ts';
+import { ADD_TOOL, approvalDetail, describeTool, MESSAGE_TOOL, readsKeys, type ToolInput } from './claude-tools.ts';
 import { ruleAbout, type UserRules } from './antigravity-rules.ts';
 import type { PatchedFile } from './codex-commands.ts';
 import { ONLY_MAIN } from './puffin-tools.ts';
@@ -143,6 +143,7 @@ export class AntigravityGuard extends AgentGuard {
     }
     if (name === 'read_file') return this.read(known, call);
     if (translated(call).tool === ADD_TOOL) return call.helper ? { do: 'refuse', reason: ONLY_MAIN } : agreed(known); // It asks the user itself.
+    if (translated(call).tool === MESSAGE_TOOL) return agreed(known); // It changes nothing.
     if (this.modeId === 'full') return PASS;
     if (name === 'manage_task' && args.Action === 'send_input') return { do: 'refuse', reason: NO_INPUT };
     if (name === 'run_workflow') return (await this.askFor(call, known, WORKFLOW)) ? agreed(known) : { do: 'refuse', reason: REFUSED };

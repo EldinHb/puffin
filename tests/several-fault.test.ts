@@ -5,12 +5,14 @@ import { acceptIn, AFTER, BEFORE, forAll, homes, open, placesIn, reset, resultIn
 
 useHomes();
 
-test('a fault at any step leaves both as they were, or both done', { timeout: 1_200_000 }, async () => {
+// In parts, each with its own time: a busy computer makes all of it slow.
+const PARTS = 4;
+test.each(Array.from({ length: PARTS }, (_, part) => part))('a fault at any step leaves both as they were, or both done, part %i', { timeout: 480_000 }, async (part) => {
   reset(homes[0]!);
   const count = await acceptIn(homes[0]!);
   expect(placesIn(homes[0]!)).toEqual([AFTER, AFTER]);
-  const ends = await forAll(count, async (home, index) => {
-    const at = index + 1;
+  const ends = await forAll(Math.ceil((count - part) / PARTS), async (home, index) => {
+    const at = index * PARTS + part + 1;
     reset(home);
     await acceptIn(home, at);
     const { store, results } = open(home);

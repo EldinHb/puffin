@@ -1,6 +1,6 @@
 import { expect } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ApprovalItem, RepositoryItem, ResultItem } from '../../src/protocol/index.ts';
 import { test, type RealApp } from './app.ts';
@@ -8,8 +8,9 @@ import * as agy from './scripted-antigravity.ts';
 import * as codex from './scripted-codex.ts';
 import type { Asked, Call } from './scripted-model.ts';
 
-// The real `codex` and `agy` in several repositories at once, with a scripted model, so for free. The
-// project is the first, and "web" and "docs" lie beside it. several.spec.ts has the same for `claude`.
+// What must be the same with the real `codex` and `agy`, with a scripted model, so for free: their copies
+// and several repositories at once. The project is the first, and "web" and "docs" lie beside it.
+// scripted.spec.ts and several.spec.ts have the same for `claude`.
 
 const ACTS = {
   codex: {
@@ -188,7 +189,7 @@ test('codex: in the sandbox it works in both, cannot change the one that is only
       [run(`echo 1 > a.txt; echo 2 > ${web}/b.txt; cat ${docs}/x.txt`)],
       [add(join(web, 'c.txt'))],
       // Puffin cannot see what a program does, but the sandbox holds it.
-      [run(`node -e "for (const path of ['${docs}/e.txt', '${web}/.mcp.json', '${web}/.git', '${real.project}/f.txt']) try { require('fs').writeFileSync(path, 'x'); console.log('wrote', path) } catch (error) { console.log(error.code) }"`)],
+      [run(`node -e "for (const path of ['${docs}/e.txt', '${web}/.mcp.json', '${web}/.git/config', '${real.project}/f.txt']) try { require('fs').writeFileSync(path, 'x'); console.log('wrote', path) } catch (error) { console.log(error.code) }"`)],
       [run(`git add a.txt && git commit -qm first && cd ${web} && git add . && git commit -qm second && git log --format=%s`)],
       [tool('push', {})],
       [tool('push', { repository: web })],
@@ -221,3 +222,60 @@ test('antigravity: with the sandbox on for one of them it does not start, and sa
   await agree(real);
   await expect.poll(() => real.turn.problem, { timeout: 20_000 }).toMatchObject(problem);
 });
+
+/** What would show that a command reached the user's own repository. */
+const ownRepository = (real: RealApp) =>
+  ['for-each-ref --format=%(refname)%(objectname) refs/heads refs/tags refs/remotes refs/stash', 'stash list', 'config --local --list', 'status --porcelain'].map((command) => git(real.project, ...command.split(' ')));
+const IN_COPY = [
+  'git stash pop', 'git stash clear', 'git switch feature && git commit -q --allow-empty -m x && git switch -', 'git branch -f main feature', 'git branch -D feature', 'git tag here',
+  'git tag -d mine', 'git config user.name Someone', 'git remote set-url origin /nowhere', 'git update-ref refs/heads/main HEAD', 'git worktree add -q ../other', 'echo x > .git/hooks/post-commit', 'git gc -q --prune=now',
+];
+
+for (const { name, sandbox } of [{ name: 'codex', sandbox: false }, { name: 'codex', sandbox: true }, { name: 'antigravity', sandbox: false }] as const) {
+  test(`${name}: git in the copy reaches nothing of the user${sandbox ? ', also in the sandbox' : ''}, and going to their folder ${sandbox ? 'fails' : 'asks and says so'}`, async ({ codex: one, antigravity: other }) => {
+    const real = name === 'codex' ? one : other;
+    real.sandbox = sandbox;
+    git(real.project, 'branch', 'feature');
+    git(real.project, 'tag', 'mine');
+    writeFileSync(join(real.project, 'sum.js'), 'mine\n');
+    git(real.project, 'stash', 'push', '-q', '-m', 'mine');
+    writeFileSync(join(real.project, 'sum.js'), 'staged\n');
+    git(real.project, 'add', 'sum.js');
+    real.commitsFirst = false;
+    const before = ownRepository(real);
+    expect(before[1]).toContain('mine');
+    const toTheirs = [`git -C ${real.project} stash pop`, `cd ${real.project} && git commit -q --allow-empty -m x`, `git --git-dir=${real.project}/.git branch -f main feature`];
+    await openWith(real, [...IN_COPY, ...toTheirs].map((command) => [ACTS[name].run(command)]));
+    await real.start('Go.');
+    const asked = await real.answerAll(({ detail }) => !detail.includes(real.project));
+    await real.until('Done');
+    if (!sandbox) expect(asked.filter(({ detail }) => detail.includes(real.project)).map(({ reason }) => reason)).toEqual(toTheirs.map(() => expect.stringContaining('your own folder or git repository, not the copy') as unknown));
+    expect(real.chat.items.filter((item) => item.kind === 'step' && item.title === 'Run a command')).toHaveLength(IN_COPY.length + toTheirs.length);
+    expect(ownRepository(real)).toEqual(before);
+    expect(existsSync(join(real.project, '.git/hooks/post-commit'))).toBe(false);
+  });
+}
+
+for (const name of ['codex', 'antigravity'] as const) {
+  test(`${name}: proposes the commit message without a question, for each repository, and Accept uses it`, async ({ codex: one, antigravity: other }) => {
+    const real = name === 'codex' ? one : other;
+    const { add, tool } = ACTS[name];
+    const web = real.makeBeside('web', { 'x.txt': 'x\n' });
+    real.beside = [{ name: 'web', access: 'change' }];
+    real.modeId = 'ask';
+    const model = await openWith(real, ({ results }) => [
+      [add(join(real.place, 'new.txt'))], [add(join(real.placeOf('web'), 'b.txt'))],
+      [tool('propose_commit_message', { message: 'Add new.txt\n\nIt was missing.' })],
+      [tool('propose_commit_message', { message: 'Add b.txt', repository: real.placeOf('web') })],
+    ][results] ?? 'Ready.');
+    await real.start('Go.');
+    expect((await real.answerAll(true)).map(({ title }) => title)).toHaveLength(2); // Only the two files.
+    await real.until('Done');
+    expect(model.requests.join('')).toContain('propose a commit message with the tool');
+    expect(result(real).repositories.map(({ message }) => message)).toEqual(['Add new.txt\n\nIt was missing.', 'Add b.txt']);
+    expect(real.chat.items.filter((item) => item.kind === 'step' && item.title.includes('propose'))).toEqual([]);
+    const { id, turnId } = result(real);
+    await real.ask('acceptResult', { chatId: real.chatId, turnId, itemId: id });
+    expect([real.project, web].map((folder) => git(folder, 'log', '-1', '--format=%B'))).toEqual(['Add new.txt\n\nIt was missing.', 'Add b.txt']);
+  });
+}
