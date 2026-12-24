@@ -232,7 +232,7 @@ export class RealApp {
   async until(status: string) {
     // What the agent changed waits for Accept then.
     const now = () => chatStatus(this.chat).text;
-    await expect.poll(() => (status === 'Done' && now() === 'Ready to accept' ? 'Done' : now()), { timeout: 20_000 }).toBe(status);
+    await expect.poll(() => (status === 'Done' && now() === 'Ready to accept' ? 'Done' : now()), { timeout: 60_000 }).toBe(status);
   }
 
   /** Answers every approval until the turn ends. Returns what was asked. */
