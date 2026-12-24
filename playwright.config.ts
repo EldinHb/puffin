@@ -5,8 +5,9 @@ export default defineConfig({
   testDir: 'tests/app',
   projects: [
     { name: 'app', testMatch: '*.spec.ts', testIgnore: 'speed.spec.ts' },
-    // Measures time, so it runs alone, after the others.
-    { name: 'speed', testMatch: 'speed.spec.ts', workers: 1, dependencies: ['app'] },
+    // Measures time, so it runs alone, after the others. What is slow because something else on the
+    // computer took over is quick the next time; what is really slow is so three times.
+    { name: 'speed', testMatch: 'speed.spec.ts', workers: 1, retries: 2, dependencies: ['app'] },
   ],
   fullyParallel: true,
   workers: 6,
