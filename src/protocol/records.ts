@@ -346,8 +346,8 @@ export const LimitItem = z.object({
   limit: z.number(),
   used: z.number(),
   state: z.enum(['open', 'answered']),
-  /** The new limit. Null when the user stopped here. */
-  raisedTo: z.number().nullable(),
+  /** The new limit, or `none` to go on without one. Null when the user stopped here. */
+  raisedTo: z.union([z.number(), z.literal('none')]).nullable(),
 });
 export type LimitItem = z.infer<typeof LimitItem>;
 

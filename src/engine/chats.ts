@@ -267,7 +267,7 @@ export class Chats {
     this.store.write(() => {
       this.store.putChat(changed);
       const open = this.openLimit(chatId);
-      if (open && !isAtLimit(changed, turn)) this.store.putItem({ ...open, state: 'answered', raisedTo: changed.limit });
+      if (open && !isAtLimit(changed, turn)) this.store.putItem({ ...open, state: 'answered', raisedTo: changed.limit ?? 'none' });
     });
     if (isAtLimit(changed, turn)) this.stopAtLimit(chatId);
   }
@@ -337,12 +337,12 @@ export class Chats {
     this.stopTurn(chatId);
   }
 
-  answerLimit({ chatId, turnId, itemId }: AskId, limit: number | null) {
+  answerLimit({ chatId, turnId, itemId }: AskId, limit: number | 'none' | null) {
     const item = this.store.item(itemId);
     const chat = this.chat(chatId);
     if (item?.kind !== 'limit' || item.chatId !== chatId || item.turnId !== turnId) throw new ProblemError('not-found', 'This question does not exist any more.');
     if (item.state !== 'open') throw new ProblemError('already-answered', 'This was already answered.');
-    const raised = { ...chat, limit: limit ?? chat.limit };
+    const raised = { ...chat, limit: limit === 'none' ? null : (limit ?? chat.limit) };
     if (limit !== null && isAtLimit(raised, undefined)) throw new ProblemError('invalid', `This chat already used about $${chat.used!.dollars!.toFixed(2)}.`, 'Choose a higher limit.');
     this.store.write(() => {
       this.store.putItem({ ...item, state: 'answered', raisedTo: limit });

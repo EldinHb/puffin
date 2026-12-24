@@ -104,10 +104,10 @@ export const requests = {
     result: nothing,
   },
   /**
-   * `limit` is the new one, and more than was used: the agent goes on, or gets the message that
+   * `limit` is the new one, and more than was used, or `none` to go on without one: the agent goes on, or gets the message that
    * waits. Null stops here; the work so far is kept.
    */
-  answerLimit: { params: z.strictObject({ ...ask, limit }), result: nothing },
+  answerLimit: { params: z.strictObject({ ...ask, limit: z.union([limit, z.literal('none')]) }), result: nothing },
   /** One changed file of a result, whatever became of the result. */
   loadDiff: { params: z.strictObject({ ...ask, repositoryId: id, path: z.string().min(1) }), result: FileDiff },
   /**

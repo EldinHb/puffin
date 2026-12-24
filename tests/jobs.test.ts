@@ -181,6 +181,21 @@ test('at the limit the work stops, and goes on when the user allows more', async
   expect(again.chat(chatId).chat).toMatchObject({ limit: 10, waiting: [] });
 });
 
+test('at the limit the user can go on without one, and take it away while the agent works', async () => {
+  const { client, chatId } = await begin('An expensive job', { limit: 3 });
+  await until(client, chatId, 'Stopped at its limit');
+  const card = () => client.chat(chatId).items.find((item): item is LimitItem => item.kind === 'limit')!;
+  await client.ask('answerLimit', { ...naming(card()), limit: 'none' });
+  expect(card()).toMatchObject({ state: 'answered', raisedTo: 'none' });
+  await until(client, chatId, 'Ready to accept');
+  expect(client.chat(chatId).chat.limit).toBeNull();
+
+  const other = await begin('An expensive job', { limit: 5 });
+  await until(other.client, other.chatId, 'Working');
+  await other.client.ask('updateChat', { chatId: other.chatId, limit: null });
+  await until(other.client, other.chatId, 'Ready to accept');
+});
+
 test('another limit in the chat counts at once, and answers the open question', async () => {
   const { client, chatId } = await begin('An expensive job', { limit: 3 });
   await until(client, chatId, 'Stopped at its limit');
