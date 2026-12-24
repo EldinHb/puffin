@@ -9,7 +9,7 @@ Needs Node 22.13 or later on macOS. `npm install`, then:
 | `npm run check` | Types and lint |
 | `npm test` | Logic, the store, and a real engine behind a real socket |
 | `npm run test:app` | Builds, then drives the real app. Windows stay hidden; `page.screenshot()` still works |
-| `npm run test:real` | The same with the real agents: about 14 tiny turns of `claude` on Haiku 15 of `codex` on GPT-6-Luna and 13 of `agy` on Gemini 4 Hydrogen, with your own sign-in, and more with a scripted model, which are free. Without Codex or Antigravity its tests are skipped. Only the free ones: add `-- codex-scripted` or `-- antigravity-scripted`. Start it by hand |
+| `npm run test:real` | The same with the real agents: about 14 tiny turns of `claude` on Haiku 15 of `codex` on GPT-6-Luna and 13 of `agy` on Gemini 4 Hydrogen, with your own sign-in, and more with a scripted model, which are free. Without Codex or Antigravity its tests are skipped. Only the free ones: add `-- scripted several modes`. Start it by hand |
 | `npm run build` | Builds into `out/` |
 
 These can run beside each other, also on a busy computer. Tests that need a folder outside the system's temporary one use `.test-work`. The tests with the real `git-lfs` are skipped when that program is not on your `PATH`.
@@ -112,7 +112,7 @@ const { chatId } = await request('startChat', { projectId, agentId, modelId, eff
 - **No checkpoints:** `repository.noCheckpoints` says why, for example because the folder has no git.
 - **Streaming:** text grows about 25 times a second. The text being written is the last item of a turn that is `working`.
 - **After a turn** that is `stopped` or `failed`, offer Continue (`continueChat`). `turn.problem` says why it failed.
-- **Repositories:** a project has a list of them, `project.repositories`, and a chat has its own, `chat.repositories`. `repositoriesOf(state, projectOrChat)` gives the records. The first is where the agent starts, and the order is the one in which they are pushed. `access` is `change` or `read`. With one repository, show nothing of this. `openRepository({ folder })` makes a folder known, and `updateProject({ projectId, repositories })` or `updateChat({ chatId, repositories })` takes the whole new list. `startChat` takes `repositories` for another mix than the project has. A refusal names the one that cannot stand beside the others. `project.notes` is the text on how they fit together. Claude Code works in several. Codex takes one for now, and a turn with more fails with that message.
+- **Repositories:** a project has a list of them, `project.repositories`, and a chat has its own, `chat.repositories`. `repositoriesOf(state, projectOrChat)` gives the records. The first is where the agent starts, and the order is the one in which they are pushed. `access` is `change` or `read`. With one repository, show nothing of this. `openRepository({ folder })` makes a folder known, and `updateProject({ projectId, repositories })` or `updateChat({ chatId, repositories })` takes the whole new list. `startChat` takes `repositories` for another mix than the project has. A refusal names the one that cannot stand beside the others. `project.notes` is the text on how they fit together. All three agents work in several. Antigravity refuses a chat in which one of them has the sandbox on.
 - **The agent asks for a repository** with an item of kind `repository`. Show the folder, the agent's `note`, the `access` it wants, and when `trustedAt` is null also what the folder brings. `answerRepository` takes `{ access, forProject, trusts }`, where `trusts` is the `brings` on screen or null when it was trusted; `answer: null` is a no.
 - **Copies:** `chat.repositories[].worktree` has the branch, the target and how many of the user's changes are not in it (`uncommitted`), and what git leaves out of it, such as `.env` and `node_modules/` (`missing`); say both once, and offer `repository.copies` and `repository.setup` for the next chat. It is null until the first turn made it. When `chat.worksInFolder` is true the agent works in the user's folder: a chat from before, or a folder without git. Then a result has the state `shown`, without Accept, Throw away and Rewind.
 - **Result:** one item for all repositories, `result.repositories`, each with `files`, `tests` and what Accept leaves out (`gaps`). One that did not change is not there. `testsOf(result)` sums up the tests. Lines come from `loadDiff({ ...ids, repositoryId, path })`. An `open` one has `acceptResult` and `throwAwayResult`. When Accept was refused, `problem` says why and stays with the result until Accept works or a newer result comes; after `conflict`, offer `solveConflict`. `resultStatus(result)` has the title and icon for each of these. In the state `partly-accepted`, `problem` says why and `accepted` which ones have it; `acceptResult` tries the rest again. `canBringBack` tells whether `bringBackResult` is possible.
@@ -179,7 +179,7 @@ const { chatId } = await request('startChat', { projectId, agentId, modelId, eff
 | Language, output style, attribution, `env`, plugins | Only of the first |
 | The sandbox | On for all when one of them wants it. An address is kept for the repository in which the command runs |
 
-A repository that is only read starts no hooks and no servers. Edit tools refuse it. In the sandbox commands cannot write there either; without it a command can, but only in the copy, and it stays out of the result. The project's own text and all of this can change between two messages: the system prompt is made again for each request (`snapshot: false`).
+A repository that is only read starts no hooks and no servers. Edit tools refuse it, and so does a command in which Puffin can read that it changes something there (`changesIn` in `risks.ts`). In the sandbox a script cannot write there either; without it a script can, but only in the copy, and it stays out of the result. The project's own text and all of this can change between two messages: the system prompt is made again for each request (`snapshot: false`).
 
 The agent asks for another repository with the tool `add_repository`. After your yes, `claude` stops there and goes on in the same session, because it reads settings, sandbox and servers only when it starts. For you it stays one turn.
 
@@ -278,7 +278,7 @@ Rules that keep it calm:
 
 ## An adapter for another agent
 
-It implements `AgentAdapter` in `src/engine/agents/agent.ts`, and is added in `src/engine/main.ts`. `describe` says what the agent can do; the window shows only that. `run` gets `turn.repositories`, each with its folder, access, settings, rules and sandbox switch, and `turn.notes`. Rules and settings of one repository must not count in another. Work in `repositories[0].folder`; that is a copy, and `origin` is the folder of the user. Give the agent `turn.about` before the notes: it says where it works and what is missing there. The instructions that the agent finds in `origin` and not in the copy have to be added. After a rewind `turn.isRewound` is true: go on from `turn.session` in a fork, so tell `events.session` enough to come back to exactly the last message, and again whenever that changes. Also give the agent the instructions of the others when it does not read them itself. For another repository call `events.repository`, which resolves when its copy is ready; `repositoryTool` in `puffin-tools.ts` is a tool for it. From then on `turn.repositories` and `turn.about` have the new one, so read them again. `gitTools` takes the repositories as its third argument, and then the agent can say for which one a push is. Tell `events.usage` after each call of the model, because the limit is checked there: then `signal` aborts.
+It implements `AgentAdapter` in `src/engine/agents/agent.ts`, and is added in `src/engine/main.ts`. `describe` says what the agent can do; the window shows only that. `run` gets `turn.repositories`, each with its folder, access, settings, rules and sandbox switch, and `turn.notes`. Rules and settings of one repository must not count in another. Work in `repositories[0].folder`; that is a copy, and `origin` is the folder of the user. Give the agent `turn.about` before the notes: it says where it works and what is missing there. The instructions that the agent finds in `origin` and not in the copy have to be added. After a rewind `turn.isRewound` is true: go on from `turn.session` in a fork, so tell `events.session` enough to come back to exactly the last message, and again whenever that changes. Also give the agent the instructions of the others when it does not read them itself. For another repository call `events.repository`, which resolves when its copy is ready; `repositoryTool` in `puffin-tools.ts` is a tool for it. From then on `turn.repositories` and `turn.about` have the new one, so read them again. An agent that cannot take a new folder while it runs starts again within the turn: `inParts` in `parts.ts` goes on with the session and adds up the use. `gitTools` takes the repositories as its third argument, and then the agent can say for which one a push is. Tell `events.usage` after each call of the model, because the limit is checked there: then `signal` aborts.
 
 ### Codex
 
@@ -298,6 +298,7 @@ What to know before you change it:
 - With the policy `untrusted` a yes lets a command run outside the sandbox. So within a sandbox it is `on-request`.
 - The session is the thread and its last turn, `<thread>@<turn>`, so that a rewind can fork the thread there.
 - `developerInstructions` count only for a new thread. `additionalContext` counts for each turn.
+- Which folders it may write in is set when it starts. So after `add_repository` its turn is interrupted, the process ends, and a new one resumes the thread (`inParts`). Its other tool calls are refused in between.
 - A new version: read `codex app-server generate-ts --experimental --out <folder>`, run the tests, then change `TESTED`. A new model needs a line in the price list, or it has tokens and no dollars.
 
 ### Antigravity
@@ -307,16 +308,19 @@ What to know before you change it:
 | `antigravity.ts` | A turn: one `agy acp`, and as many messages as the user and a plan need |
 | `antigravity-guard.ts` | What asks, in each mode: from its tools to `agent-guard.ts`, and what our hook answers |
 | `antigravity-reader.ts` | From what it reports to text, steps, use and problems |
+| `antigravity-rules.ts` | The user's own rules from all three places where it keeps them, and which call a deny or ask rule is about |
 | `antigravity-files.ts` | Its files in a project, the settings of the user, and the folder with our hook |
 | `antigravity-program.ts` | Finding it, its version, its models and the price list |
 
 What to know before you change it:
 - When a hook fails, `agy` goes on as if there was none. So the command of our hook says no by itself, and a call before the first step proves that it is there.
 - Our hook has another name in each turn. A project can turn off a hook that has the same name.
-- The answer `ask` leaves the user's deny rules alone; `force_ask` overrules them. That is why it is only used when a hook of the project could rewrite the command.
+- The answer `ask` leaves the user's deny rules alone; `force_ask` overrules them, and it is needed when a hook of the project could rewrite the command. So `antigravity-rules.ts` judges deny rules itself, before anything else and again after a rewrite.
+- Rules can be in `antigravity-cli/settings.json`, in `config/config.json` (`userSettings.globalPermissionGrants`) and in `config/projects/*.json`.
 - A “no” to a question of `agy` itself ends its work, so Puffin sends a message after it to go on.
 - `session/new` leaves an empty conversation in the user's list. So the models come from `agy models`.
 - The session is the conversation and its last message, `<session>@<message>`.
+- The other repositories of a chat are not given as `--add-dir`, because their hooks, servers and skills would then count for the whole chat. It can work there without it.
 - A new version: run the tests, then change `TESTED`. A new model needs a line in the price list, or it has tokens and no dollars.
 
 ## The fake agent

@@ -18,13 +18,13 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { addUsage, ProblemError, toProblem, type Agent, type AgentModel, type Usage } from '../../protocol/index.ts';
+import { ProblemError, toProblem, type Agent, type AgentModel, type Usage } from '../../protocol/index.ts';
 import { settleBranches } from '../git-tool.ts';
 import { sendsSomething } from '../guard.ts';
 import { spawnRecorded } from '../leftovers.ts';
 import { logFault } from '../log.ts';
 import { isInside, realPath } from '../paths.ts';
-import { changesOneOf, changesSomething, destroys, destroysFiles, needsGitTool, worksIn } from '../risks.ts';
+import { changesIn, changesOneOf, changesSomething, destroys, destroysFiles, needsGitTool, worksIn } from '../risks.ts';
 import { ADDRESS_REASON, MODES, SENDS_REASON, THEIRS_REASON, type AgentAdapter, type TurnEvents, type TurnInput, type TurnRepository } from './agent.ts';
 import { gatherExtras, removeOldExtras, type Extras } from './claude-extras.ts';
 import { checkVersion, findClaude, isSignedIn, notSignedIn, withoutPushKeys, type ClaudeProgram } from './claude-program.ts';
@@ -34,8 +34,9 @@ import { besideInstructions, checkedSettings, leftOutInstructions, modesTurnedOf
 import {
   ADD_TOOL, approvalDetail, changedFile, describeTool, GIT_TOOL, helperName, hostOf, leavesFolder, MESSAGE_TOOL, outputOf, PUSH_TOOL, ruleInWords, ruleText, reaches, readsKeys, type ToolInput,
 } from './claude-tools.ts';
+import { inParts } from './parts.ts';
 import { gitPlaces, withoutFollowing, type GitPlaces } from './places.ts';
-import { answer, gitTools, messageTool, repositoryTool, type PuffinTool } from './puffin-tools.ts';
+import { ONLY_MAIN, answer, gitTools, messageTool, repositoryTool, type PuffinTool } from './puffin-tools.ts';
 
 // Claude Code through the Agent SDK, which runs the `claude` the user installed and signed in to.
 // Nothing outside this file knows the SDK. One turn is one process, which resumes the session.
@@ -106,20 +107,7 @@ export class ClaudeAgent implements AgentAdapter {
   async run(turn: TurnInput, events: TurnEvents) {
     const mode = new Mode(turn.modeId ?? 'edits');
     events.onMode((id) => mode.change(id));
-    let { session } = turn;
-    let used: Usage | null = null;
-    let before: Usage | null = null;
-    const told: TurnEvents = {
-      ...events,
-      session: (id) => events.session((session = id)),
-      usage: (usage) => events.usage((used = before ? addUsage(before, usage) : usage)),
-    };
-    // `claude` gets its settings, sandbox and servers when it starts. So when a repository is added
-    // it stops there, and goes on in the same session with everything of the new one.
-    for (let isFirst = true, added: string | null = null; isFirst || added; isFirst = false) {
-      before = used;
-      added = await this.runOnce(isFirst ? turn : { ...turn, prompt: added, session, isRewound: false }, mode, told);
-    }
+    await inParts(turn, events, (part, told) => this.runOnce(part, mode, told));
   }
 
   /** Returns what to go on with, when the user added a repository. */
@@ -597,7 +585,7 @@ class Guard {
     const decide = (permissionDecision: 'allow' | 'ask' | 'deny', permissionDecisionReason?: string) => ({
       hookSpecificOutput: { hookEventName: 'PreToolUse' as const, permissionDecision, permissionDecisionReason },
     });
-    const refused = name === ADD_TOOL && hook.agent_id ? 'Only the main agent can ask for a repository. Say in your answer which one you need.' : this.refusal(name, input);
+    const refused = name === ADD_TOOL && hook.agent_id ? ONLY_MAIN : this.refusal(name, input, hook.cwd);
     if (refused) return decide('deny', refused);
     this.asked.set(hook.tool_use_id, { reason: null, helper: hook.agent_id ? (hook.agent_type ?? 'helper agent') : null, cwd: hook.cwd });
     if (name === 'Bash') this.lastFolder = this.repositoryFor(name, input, hook.cwd).folder;
@@ -624,7 +612,7 @@ class Guard {
   beforeSkillCommand: HookCallback = async (hook) => {
     if (hook.hook_event_name !== 'PreSkillShellCommand') return {};
     const input = hook.tool_input as ToolInput;
-    const reason = this.refusal('Bash', input) ?? (this.mode.id === 'full' ? null : await this.mustAsk('Bash', input, hook.cwd));
+    const reason = this.refusal('Bash', input, hook.cwd) ?? (this.mode.id === 'full' ? null : await this.mustAsk('Bash', input, hook.cwd));
     return reason ? { hookSpecificOutput: { hookEventName: 'PreSkillShellCommand', permissionDecision: 'deny', permissionDecisionReason: reason } } : {};
   };
 
@@ -679,16 +667,18 @@ class Guard {
   }
 
   /** What never happens, whatever the user would say, with what the agent can do instead. */
-  private refusal(name: string, input: ToolInput): string | null {
+  private refusal(name: string, input: ToolInput, cwd: string): string | null {
     const file = changedFile(this.turn.folder, name, input);
-    const closed = file === null ? undefined : this.turn.repositories.find((one) => one.access === 'read' && isInside(one.repository ?? one.folder, file));
+    const command = typeof input.command === 'string' ? input.command : null;
+    const changes = (place: string) => (file !== null && isInside(place, file)) || (command !== null && changesIn(command, cwd, place));
+    const closed = this.turn.repositories.find((one) => one.access === 'read' && changes(one.repository ?? one.folder));
     if (closed) return `The user lets you only read ${closed.name}. Change nothing in it.`;
     if (reaches(this.dataFolder, this.turn.folder, input)) return 'This is Puffin’s own data. It is not for agents.';
     if (input.isolation !== undefined) return 'Helper agents work in the same folder here. Leave out isolation.';
-    if (!this.turn.sandbox || typeof input.command !== 'string') return null;
+    if (!this.turn.sandbox || command === null) return null;
     if (input.dangerouslyDisableSandbox === true) return 'Commands cannot leave the sandbox here. Try it without that option.';
-    if (this.extra.hasToken && /(^|[\s;&|(/])gh\s/.test(input.command)) return NO_TOKEN;
-    return sendsSomething(input.command)?.kind === 'push' ? NO_PUSH : needsGitTool(input.command);
+    if (this.extra.hasToken && /(^|[\s;&|(/])gh\s/.test(command)) return NO_TOKEN;
+    return sendsSomething(command)?.kind === 'push' ? NO_PUSH : needsGitTool(command);
   }
 
   /** Why a call has to be asked, whatever `claude` itself thinks of it. */
@@ -703,6 +693,7 @@ class Guard {
       const sending = command === null ? null : sendsSomething(command);
       if (sending && sending.kind !== 'unclear') return `${sending.reason} ${SENDS_REASON}`;
       if (command !== null && changesOneOf(hookScripts, command, cwd)) return HOOK_REASON;
+      if (this.isTheirs(command, file, cwd)) return THEIRS_REASON;
       return this.mode.id === 'auto' ? null : this.losesWork(command, file, cwd);
     }
 
@@ -717,10 +708,15 @@ class Guard {
     return file && hasCheckpoint ? firstOf(repositories, (repository) => destroysFiles(repository, [file], agreed)) : null;
   }
 
+  /** Whether this changes the folder of the user, and not the copy. Only an Accept does that without a question. */
+  private isTheirs(command: string | null, file: string | null, cwd: string): boolean {
+    if (file !== null && this.folders.some((one) => isInside(one, file))) return false;
+    return this.turn.repositories.some(({ folder, origin }) => folder !== origin && (file !== null ? isInside(realPath(origin), realPath(file)) : command !== null && worksIn(command, cwd, origin)));
+  }
+
   /** Without the sandbox: why the user cannot get back what this changes in the project. The rest, also outside it, is up to `claude`. */
   private async losesWork(command: string | null, file: string | null, cwd: string): Promise<string | null> {
     const { repositories, hasCheckpoint } = this.turn;
-    if (command !== null && repositories.some(({ folder, origin }) => folder !== origin && worksIn(command, cwd, origin))) return THEIRS_REASON;
     if (file !== null && !this.folders.some((one) => isInside(one, file))) return null;
     if (!hasCheckpoint || !repositories[0].repository) return (command !== null ? this.folders.some((one) => changesSomething(command, cwd, one)) : file !== null && existsSync(file)) ? NO_CHECKPOINT : null;
     const agreed = [...this.agreed];

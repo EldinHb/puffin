@@ -75,7 +75,7 @@ test('models, efforts and prices come from Codex, with the choice of the user fi
 });
 
 test('commands that only read, simple changes in the project, and the rest', () => {
-  const does = (command: string, rules?: string[]) => whatItDoes(command, folder, folder, rules);
+  const does = (command: string, rules?: string[]) => whatItDoes(command, folder, [folder], rules);
   for (const command of [
     'ls -la', 'cat a.txt | head -3', "sed -n '1,20p' a.txt", 'rg -n "x y" src', 'find . -name "*.ts" -type f', 'git status --short && git diff', 'git log --oneline | head', 'cat *.md', 'ls 2>/dev/null',
     'cd src && ls', 'git branch --show-current', 'git --no-pager diff HEAD~1', 'cat /etc/hosts',
@@ -96,7 +96,7 @@ test('a yes for good covers what it says and nothing more', () => {
   for (const command of ['bash x.sh', 'npx x', 'sudo ls', 'rm x', 'a && b', 'npm test > x', 'npm test "$X"', 'A=1 npm test', 'node -e "a; b"', '']) expect(words(command), command).toBeNull();
   expect(words('npm exec x')).toContain('exactly');
   const rules = [ruleFor('npm test')!.rule, ruleFor('node x.js')!.rule];
-  const does = (command: string) => whatItDoes(command, folder, folder, rules);
+  const does = (command: string) => whatItDoes(command, folder, [folder], rules);
   for (const command of ['npm test', 'npm test -- a', 'node x.js && ls', 'npm test | tail -3']) expect(does(command), command).toBe('reads');
   for (const command of ['npm testx', 'npm publish', 'node x.js y', 'npm test && node y.js', 'npm test > ../x']) expect(does(command), command).toBe('other');
 });
@@ -149,7 +149,7 @@ test('without a checkpoint a change of what is there asks, in Auto too, and only
   const asked: string[] = [];
   const guard = (modeId: string) =>
     new CodexGuard(
-      { folder, origin: folder, repository: null, hasCheckpoint: false, sandbox: false, allowRules: [], hookScripts: [join(folder, 'hook.sh')], hasToken: false, places: { gitFolder: null, worktrees: [], branches: null, closed: [], hasFilters: false } },
+      { repositories: [{ id: 'one', name: 'one', access: 'change' as const, folder, origin: folder, repository: null, hasCheckpoint: false, allowRules: [] }], sandbox: false, hookScripts: [join(folder, 'hook.sh')], hasToken: false, places: { worktrees: [], closed: [] } },
       join(folder, 'data'),
       modeId,
       { approve: ({ reason }) => (asked.push(reason ?? ''), Promise.resolve(false)) },
@@ -173,13 +173,42 @@ test('without a checkpoint a change of what is there asks, in Auto too, and only
   expect(await guard('plan').before(call('apply_patch', '*** Add File: new.txt'))).toMatchObject({ do: 'refuse' });
 });
 
+test('a change in the folder of the user itself asks in every mode but Full access, and in Auto the yes takes it out of the sandbox', async () => {
+  const copy = join(folder, 'copy');
+  const theirs = join(folder, 'theirs');
+  for (const place of [copy, theirs]) mkdirSync(place);
+  const asked: string[] = [];
+  const guard = (modeId: string, answer = false) =>
+    new CodexGuard(
+      { repositories: [{ id: 'one', name: 'one', access: 'change' as const, folder: copy, origin: theirs, repository: copy, hasCheckpoint: true, allowRules: [] }], sandbox: false, hookScripts: [], hasToken: false, places: { worktrees: [], closed: [] } },
+      join(folder, 'data'),
+      modeId,
+      { approve: ({ reason }) => (asked.push(reason ?? ''), Promise.resolve(answer)) },
+    );
+  const call = (tool_name: string, command: string): HookCall => ({ hook_event_name: 'PreToolUse', tool_name, tool_input: { command }, tool_use_id: command, cwd: copy });
+  const changes = [['Bash', `touch ${theirs}/x`], ['Bash', `git -C ${theirs} stash pop`], ['apply_patch', `*** Add File: ${theirs}/x`]] as const;
+  for (const modeId of ['ask', 'edits', 'auto']) for (const [tool, command] of changes) {
+    const one = guard(modeId);
+    if (modeId === 'auto') one.wall = 'auto';
+    expect(await one.before(call(tool, command)), `${modeId} ${command}`).toMatchObject({ do: 'refuse' });
+  }
+  expect(asked).toEqual(Array(9).fill(expect.stringContaining('your own folder')));
+  for (const [tool, command] of changes) expect(await guard('full').before(call(tool, command))).toEqual({ do: 'pass' });
+  const auto = guard('auto', true);
+  auto.wall = 'auto';
+  const [[, command]] = changes;
+  expect(await auto.before(call('Bash', command))).toMatchObject({ do: 'refuse', reason: expect.stringContaining('exactly the same command') as string });
+  expect(await auto.before(call('Bash', command))).toEqual({ do: 'pass' });
+  expect(asked).toHaveLength(10);
+});
+
 test('the data folder is closed by its real name too, when it is reached through a link', async () => {
   mkdirSync(join(folder, 'real/data'), { recursive: true });
   mkdirSync(join(folder, 'project'));
   symlinkSync(join(folder, 'real'), join(folder, 'link'));
-  const turn = { folder: join(folder, 'project'), origin: join(folder, 'project'), repository: null, hasCheckpoint: false, sandbox: false, allowRules: [], hookScripts: [], hasToken: false, places: { gitFolder: null, worktrees: [], branches: null, closed: [], hasFilters: false } };
+  const turn = { repositories: [{ id: 'one', name: 'one', access: 'change' as const, folder: join(folder, 'project'), origin: join(folder, 'project'), repository: null, hasCheckpoint: false, allowRules: [] }], sandbox: false, hookScripts: [], hasToken: false, places: { worktrees: [], closed: [] } };
   const guard = new CodexGuard(turn, join(folder, 'link/data'), 'full', { approve: () => Promise.resolve(true) }, () => Promise.resolve());
-  const call = (tool_name: string, command: string): HookCall => ({ hook_event_name: 'PreToolUse', tool_name, tool_input: { command }, tool_use_id: command, cwd: turn.folder });
+  const call = (tool_name: string, command: string): HookCall => ({ hook_event_name: 'PreToolUse', tool_name, tool_input: { command }, tool_use_id: command, cwd: join(folder, 'project') });
   for (const place of ['link/data', 'real/data']) {
     expect(await guard.before(call('Bash', `cat ${join(folder, place)}/engine.key`)), place).toMatchObject({ do: 'refuse' });
     expect(await guard.before(call('apply_patch', `*** Add File: ${join(folder, place, 'x')}`)), place).toMatchObject({ do: 'refuse' });

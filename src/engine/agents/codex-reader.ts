@@ -74,6 +74,8 @@ export class CodexReader {
 
   constructor(
     private readonly folder: string,
+    /** The other repositories. */
+    private readonly beside: string[],
     private readonly events: TurnEvents,
     private readonly modelId: string,
     private readonly nameOf: (model: string) => string,
@@ -95,7 +97,7 @@ export class CodexReader {
   /** Our hook hears first of a tool. */
   before({ tool_use_id: id, tool_name: tool, tool_input: input, agent_id: helper }: HookCall) {
     const command = typeof input.command === 'string' ? input.command : '';
-    if (tool === 'Bash') this.show(id, { ...describeTool(this.folder, 'Bash', { command: withoutPrefix(command) }), helper: helper ? this.helperName(helper) : null });
+    if (tool === 'Bash') this.show(id, { ...describeTool(this.folder, 'Bash', { command: withoutPrefix(command) }, this.beside), helper: helper ? this.helperName(helper) : null });
     const files = tool === 'apply_patch' ? filesInPatch(command) : null;
     if (files) this.show(id, { action: 'edit', ...describePatch(files), helper: helper ? this.helperName(helper) : null });
   }
@@ -157,14 +159,14 @@ export class CodexReader {
     const plain = (action: Step['action'], title: string, detail: string | null = null) => ({ action, title, detail });
     switch (item.type) {
       case 'commandExecution':
-        return describeTool(this.folder, 'Bash', { command: item.command });
+        return describeTool(this.folder, 'Bash', { command: item.command }, this.beside);
       case 'fileChange':
         return { action: 'edit', ...describePatch((item.changes ?? []).map(({ path, kind }) => ({ path, kind: kind.type as 'add' }))) };
       case 'mcpToolCall': {
         const name = `mcp__${item.server}__${item.tool}`;
         if (name === 'mcp__puffin__ask_user' || name === MESSAGE_TOOL) return null;
         const input = (item.arguments ?? {}) as ToolInput;
-        return { ...describeTool(this.folder, name, input), ...(name !== PUSH_TOOL && item.server !== 'puffin' && { detail: Object.keys(input).length ? JSON.stringify(input) : null }) };
+        return { ...describeTool(this.folder, name, input, this.beside), ...(name !== PUSH_TOOL && item.server !== 'puffin' && { detail: Object.keys(input).length ? JSON.stringify(input) : null }) };
       }
       case 'webSearch':
         return plain('web', 'Search the web', item.query || null);

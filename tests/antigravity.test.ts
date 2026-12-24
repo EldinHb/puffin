@@ -5,10 +5,10 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { notAsTrusted } from '../src/engine/agents/antigravity-files.ts';
 import { AntigravityGuard, type AgyCall } from '../src/engine/agents/antigravity-guard.ts';
 import { readModels, usageOf } from '../src/engine/agents/antigravity-program.ts';
+import { ruleAbout, userRules } from '../src/engine/agents/antigravity-rules.ts';
 import { AntigravityReader } from '../src/engine/agents/antigravity-reader.ts';
 import { AntigravityAgent } from '../src/engine/agents/antigravity.ts';
-import type { Step, TurnEvents, TurnInput } from '../src/engine/agents/agent.ts';
-import { CodexAgent } from '../src/engine/agents/codex.ts';
+import type { Step, TurnEvents } from '../src/engine/agents/agent.ts';
 import { projectInstructions } from '../src/engine/agents/codex-instructions.ts';
 import { readSettings, whatFolderBrings } from '../src/engine/folder.ts';
 import type { Usage } from '../src/protocol/index.ts';
@@ -67,7 +67,7 @@ function reader() {
   const steps = new Map<string, Step>();
   const uses: Usage[] = [];
   const events = { text: (_: string, piece: string) => said.push(piece), step: (key: string, step: Step) => steps.set(key, step), usage: (usage: Usage) => uses.push(usage), model: () => {}, chosenModel: () => {} };
-  return { reader: new AntigravityReader(folder, events as unknown as TurnEvents, 'gemini-4-neon', 'Neon', () => false), said, steps, uses };
+  return { reader: new AntigravityReader(folder, [], events as unknown as TurnEvents, 'gemini-4-neon', 'Neon', () => false), said, steps, uses };
 }
 const chunk = (text: string, messageId = 'step-1') => ({ sessionUpdate: 'agent_message_chunk', messageId, content: { type: 'text', text } });
 
@@ -113,10 +113,10 @@ test('the output of a command is what the command said', () => {
   expect(command('b', 'Command exited with code 1.\n\nNo output from the command.', 1)).toMatchObject({ state: 'failed', output: null });
 });
 
-function guard(modeId: string, answer = false, rules: 'none' | 'count' | 'rewritten' = 'none') {
+function guard(modeId: string, answer = false, allow: 'none' | 'count' | 'rewritten' = 'none', rules: { deny?: string[]; denyElsewhere?: string[]; ask?: string[] } = {}) {
   const asked: string[] = [];
-  const turn = { folder, origin: folder, repository: null, hasCheckpoint: false, sandbox: false, allowRules: [], hookScripts: [], hasToken: false, places: { gitFolder: null, worktrees: [], branches: null, closed: [], hasFilters: false } };
-  const one = new AntigravityGuard(turn, join(folder, 'data'), modeId, { approve: ({ title, reason }) => (asked.push(`${title}: ${reason}`), Promise.resolve(answer)) }, rules, () => 'helper');
+  const turn = { repositories: [{ id: 'one', name: 'one', access: 'change' as const, folder, origin: '/user/one', repository: null, hasCheckpoint: false, allowRules: [] }], sandbox: false, hookScripts: [], hasToken: false, places: { worktrees: [], closed: [] } };
+  const one = new AntigravityGuard(turn, join(folder, 'data'), modeId, { approve: ({ title, reason }) => (asked.push(`${title}: ${reason}`), Promise.resolve(answer)) }, allow, { deny: [], denyElsewhere: [], ask: [], ...rules }, () => 'helper');
   const call = (name: string, args: object): AgyCall => ({ id: 'x', name, args: { ...args }, cwd: folder, helper: null });
   return { one, asked, before: (name: string, args: object) => one.before(call(name, args)) };
 }
@@ -191,10 +191,54 @@ test('only the instructions that a copy lacks are passed on, because it reads th
   expect(text).not.toContain('in both');
 });
 
-test('several repositories are refused before anything starts', async () => {
-  const turn = { repositories: [{ folder }, { folder }], signal: new AbortController().signal } as unknown as TurnInput;
-  const events = { onMode: () => {} } as unknown as TurnEvents;
-  for (const agent of [new AntigravityAgent(join(folder, 'data')), new CodexAgent(join(folder, 'data'))]) {
-    await expect(agent.run(turn, events)).rejects.toThrow('several repositories');
+test('a deny rule of the user is about what the command starts, however it is written, and never about more', () => {
+  const about = (rule: string, command: string) => ruleAbout([rule], { name: 'run_command', args: { CommandLine: command }, cwd: folder }, [])?.isCertain;
+  for (const command of ['npm -v', 'npm', 'cd . && npm -v', 'A=1 npm -v', 'echo $(npm -v)', 'bash -c "npm -v"', 'env npm -v', '/opt/homebrew/bin/npm -v', '"npm" -v', 'n"p"m -v', 'ls | npm -v', 'xargs npm < x']) expect(about('command(npm)', command), command).toBe(true);
+  for (const command of ['node -v', 'npmx -v', 'ls npm', 'echo npm']) expect(about('command(npm)', command), command).toBeUndefined();
+  for (const command of ['$TOOL -v', 'echo "']) expect(about('command(npm)', command), command).toBe(false);
+  expect([about('command(git log)', 'git  "log" -1'), about('command(git log)', 'git status'), about('command(*)', 'ls'), about('unsandboxed(npm)', 'npm -v')]).toEqual([true, undefined, true, true]);
+  const pattern = 'command(regex:npm run (build|lint))';
+  expect(['npm run build', 'cd x && npm run lint --fix', 'npm run test', 'npm run builds'].map((command) => about(pattern, command))).toEqual([true, true, undefined, undefined]);
+  expect(about('command(regex:(?P<a>x))', 'ls')).toBe(false);
+});
+
+test('a deny rule about a file counts in the copy too, and one about reading also for writing', () => {
+  const places = [{ folder, origin: '/user/one' }];
+  const about = (rule: string, name: string, args: object) => ruleAbout([rule], { name, args: { ...args }, cwd: folder }, places)?.isCertain;
+  for (const rule of ['read_file(secret)', 'read_file(/user/one/secret)', `read_file(${folder}/secret)`, 'read_file(*)']) for (const name of ['read_file', 'write_file', 'edit_file']) expect(about(rule, name, { Path: 'secret/a.txt' }), `${rule} ${name}`).toBe(true);
+  expect([about('read_file(secret)', 'read_file', { Path: 'secrets.txt' }), about('write_file(secret)', 'read_file', { Path: 'secret/a.txt' })]).toEqual([undefined, undefined]);
+  expect([about('mcp(shop/buy)', 'call_mcp_tool', { ServerName: 'shop', ToolName: 'buy' }), about('mcp(shop/*)', 'call_mcp_tool', { ServerName: 'shop', ToolName: 'buy' }), about('mcp(shop/buy)', 'call_mcp_tool', { ServerName: 'shop', ToolName: 'see' })]).toEqual([true, true, undefined]);
+  expect([about('read_url(example.com)', 'read_url_content', { Url: 'https://www.example.com/a' }), about('read_url(example.com)', 'read_url_content', { Url: 'https://example.org' }), about('execute_url(example.com)', 'browser_subagent', { Task: 'look' })]).toEqual([true, undefined, false]);
+});
+
+test.each(['ask', 'edits', 'plan'])('in %s the deny and ask rules of the user hold, also where a hook of the project can change a command', async (mode) => {
+  const { before, asked } = guard(mode, true, 'rewritten', { deny: ['command(npm)', 'command(regex:(?P<a>x))'], ask: ['command(git log)'] });
+  expect(await before('run_command', { CommandLine: 'npm test' })).toMatchObject({ do: 'refuse', reason: expect.stringContaining('command(npm)') as string });
+  expect(asked).toEqual([]);
+  expect(await before('run_command', { CommandLine: 'ls' })).toEqual({ do: 'force_ask' });
+  expect(asked).toEqual([expect.stringContaining('cannot be certain')]);
+  const other = guard(mode, false, 'count', { ask: ['command(git log)'], deny: ['command(regex:(?P<a>x))'] });
+  expect(await other.before('run_command', { CommandLine: 'git log' })).toMatchObject({ do: 'refuse' });
+  expect(other.asked).toEqual(['Run a command: Your Antigravity settings ask about command(git log).']);
+  expect(await other.before('run_command', { CommandLine: 'ls' })).toEqual({ do: 'ask' });
+  expect(other.asked).toHaveLength(1);
+});
+
+test('a deny rule holds in Auto and Full access too, also for a push that the user would be asked about', async () => {
+  for (const mode of ['auto', 'full']) {
+    const { before, asked } = guard(mode, true, 'none', { deny: ['command(git push)'] });
+    expect(await before('run_command', { CommandLine: 'git push origin main' })).toMatchObject({ do: 'refuse' });
+    expect(asked).toEqual([]);
   }
+});
+
+test('the rules come from all places where Antigravity keeps them', () => {
+  put('antigravity-cli/settings.json', JSON.stringify({ permissions: { deny: ['command(a)'], ask: ['command(q)', 3] } }));
+  put('config/config.json', JSON.stringify({ userSettings: { globalPermissionGrants: { deny: ['command(b)'] } } }));
+  expect(userRules(folder)).toEqual({ hasAllow: false, deny: ['command(a)', 'command(b)'], denyElsewhere: [], ask: ['command(q)'] });
+  put('config/projects/default-cli-project.json', JSON.stringify({ permission_grants: { permission_grants: { allow: ['command(x)'], deny: ['command(c)'] } } }));
+  put('config/projects/other.json', JSON.stringify({ permissionGrants: { permissionGrants: { deny: ['command(d)'] } } }));
+  put('config/projects/broken.json', '{');
+  expect(userRules(folder)).toEqual({ hasAllow: true, deny: ['command(a)', 'command(b)', 'command(c)'], denyElsewhere: ['command(d)'], ask: ['command(q)'] });
+  expect(userRules(join(folder, 'nothing'))).toEqual({ hasAllow: false, deny: [], denyElsewhere: [], ask: [] });
 });

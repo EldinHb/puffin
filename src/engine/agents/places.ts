@@ -2,6 +2,7 @@ import { existsSync, lstatSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { branchesOf, gitFolderOf, worktreesIn } from '../git-tool.ts';
 import { hasOwnFilters, settingsFilesOf, settingsOf } from '../git.ts';
+import { isInside } from '../paths.ts';
 import type { TurnInput } from './agent.ts';
 
 /** Where git keeps its things around the folder of a turn, and what no command may write there. */
@@ -35,6 +36,25 @@ export async function gitPlaces({ repository, folder, innerProjects }: Where): P
     gitFolderOf(repository), worktreesIn(repository, folder), branchesOf(repository), settingsFilesOf(repository), settingsOf(repository),
   ]);
   return { gitFolder, worktrees, branches, closed: [...closed, ...closedInGit(gitFolder), ...files], hasFilters: hasOwnFilters(settings) };
+}
+
+/** The same for all repositories of a turn. */
+export interface TurnPlaces extends Pick<GitPlaces, 'worktrees' | 'closed'> {
+  /** The folders with commits and settings, of the repositories that the agent may change. */
+  gitFolders: string[];
+  /** By the top of each repository. */
+  branches: Map<string, NonNullable<GitPlaces['branches']>>;
+}
+
+/** What is only to read is closed as a whole. */
+export async function placesOf({ repositories, innerProjects }: Pick<TurnInput, 'repositories' | 'innerProjects'>): Promise<TurnPlaces> {
+  const all = await Promise.all(repositories.map(async (one) => ({ ...one, ...(await gitPlaces({ ...one, innerProjects: innerProjects.filter(({ folder }) => isInside(one.folder, folder)) })) })));
+  return {
+    worktrees: all.flatMap(({ worktrees }) => worktrees),
+    closed: all.flatMap(({ closed, access, repository, folder }) => [...closed, ...(access === 'read' ? [repository ?? folder] : [])]),
+    gitFolders: all.flatMap(({ gitFolder, access }) => (gitFolder && access === 'change' ? [gitFolder] : [])),
+    branches: new Map(all.flatMap(({ repository, branches }) => (repository && branches ? [[repository, branches]] : []))),
+  };
 }
 
 /** The rest of git's folder is for commands, or they could not commit. */

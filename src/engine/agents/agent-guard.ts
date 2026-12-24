@@ -3,11 +3,12 @@ import { resolve } from 'node:path';
 import { sendsSomething } from '../guard.ts';
 import { logFault } from '../log.ts';
 import { isInside, realPath } from '../paths.ts';
-import { changesOneOf, changesSomething, destroys, destroysFiles, needsGitTool, worksIn } from '../risks.ts';
+import { changesIn, changesOneOf, changesSomething, destroys, destroysFiles, needsGitTool, worksIn } from '../risks.ts';
 import { SENDS_REASON, THEIRS_REASON, type Always, type TurnEvents, type TurnRepository } from './agent.ts';
+import { placeOf } from './claude-rules.ts';
 import { approvalDetail, describeTool, type ToolInput } from './claude-tools.ts';
 import { closedPlace, ruleFor, whatItDoes, type PatchedFile } from './codex-commands.ts';
-import type { GitPlaces } from './places.ts';
+import type { TurnPlaces } from './places.ts';
 
 /**
  * What holds commands in while Codex runs them. "sandbox": the user turned it on. "auto": the one that
@@ -41,10 +42,20 @@ export interface Known {
   helper: string | null;
   /** The user said yes to exactly this call. */
   isAgreed: boolean;
+  /** The user saw a question about it. */
+  wasAsked?: boolean;
+  /** The repository in which it happens. */
+  at?: GuardRepository;
 }
 
-export interface GuardTurn extends Pick<TurnRepository, 'folder' | 'origin' | 'repository' | 'hasCheckpoint' | 'sandbox' | 'allowRules'> {
-  places: GitPlaces;
+export type GuardRepository = Pick<TurnRepository, 'id' | 'name' | 'folder' | 'origin' | 'repository' | 'access' | 'hasCheckpoint' | 'allowRules'>;
+
+export interface GuardTurn {
+  /** The agent starts in the first. One that is added later comes in here too. */
+  repositories: GuardRepository[];
+  /** For all of them. */
+  sandbox: boolean;
+  places: Pick<TurnPlaces, 'worktrees' | 'closed'>;
   /** Files that the user's own hooks start. */
   hookScripts: string[];
   /** The user signs in to GitHub with a variable that the sandbox does not get. */
@@ -62,7 +73,8 @@ export abstract class AgentGuard {
   protected readonly calls = new Map<string, Known>();
   /** Worktrees in which the user agreed to work without a checkpoint. */
   private readonly worktrees = new Set<string>();
-  private readonly rules: string[];
+  /** What the user allowed for good, by the id of the repository in which it counts. */
+  private readonly rules = new Map<string, string[]>();
   /** Puffin's data folder where it really is, and as it was given. A command can name both. */
   private readonly ownFolders: string[];
   /** Commands that the user agreed with in Auto, and that Codex still has to run outside its sandbox. */
@@ -77,9 +89,46 @@ export abstract class AgentGuard {
     private readonly setReviewer: (reviewer: 'user' | 'auto_review') => Promise<void> = () => Promise.resolve(),
   ) {
     this.modeId = modeId;
-    this.rules = [...turn.allowRules];
     this.ownFolders = [...new Set([realPath(dataFolder), dataFolder])];
   }
+
+  /** Where the agent starts. */
+  protected get folder() {
+    return this.turn.repositories[0]!.folder;
+  }
+
+  /** The folders beside it. */
+  protected get beside() {
+    return this.turn.repositories.slice(1).map(({ folder }) => folder);
+  }
+
+  private repositoryAt = (path: string) => this.turn.repositories.find(({ folder }) => isInside(folder, path));
+
+  /** The repository in which a command works, as far as that can be read in it. */
+  private whereIs({ command, cwd }: Known): GuardRepository {
+    const folder = command === null ? undefined : placeOf(command, cwd, [this.folder, ...this.beside])?.folder;
+    return this.repositoryAt(folder ?? realPath(cwd)) ?? this.turn.repositories[0]!;
+  }
+
+  private rulesOf({ id, allowRules }: GuardRepository): string[] {
+    if (!this.rules.has(id)) this.rules.set(id, [...allowRules]);
+    return this.rules.get(id)!;
+  }
+
+  /** The rules that count for a command: those of the one repository in which all of it happens. */
+  private rulesFor(command: string, cwd: string): string[] {
+    if (this.modeId === 'plan') return [];
+    if (!this.beside.length) return this.rulesOf(this.turn.repositories[0]!);
+    const place = placeOf(command, cwd, [this.folder, ...this.beside]);
+    return place ? this.rulesOf(this.repositoryAt(place.folder)!) : [];
+  }
+
+  /** Where the agent may change files. */
+  private get writable() {
+    return this.turn.repositories.filter(({ access }) => access === 'change');
+  }
+
+  private does = (command: string, cwd: string) => whatItDoes(command, cwd, this.writable.map(({ folder }) => folder), this.rulesFor(command, cwd));
 
   /** A worktree that Puffin made in this turn, after the user agreed. */
   addWorktree(path: string) {
@@ -90,6 +139,7 @@ export abstract class AgentGuard {
   /** Notes a tool call, and does what is needed before it. A fault does not let it go on. */
   protected async decide(id: string, known: Known, work: () => Promise<Decision>): Promise<Decision> {
     this.calls.set(id, known);
+    known.at ??= this.whereIs(known);
     try {
       return await work();
     } catch (error) {
@@ -118,16 +168,17 @@ export abstract class AgentGuard {
 
     const sending = this.turn.sandbox ? null : sendsSomething(command);
     const sends = sending !== null && sending.kind !== 'unclear';
-    const reason = sends ? `${sending.reason} ${SENDS_REASON}` : changesOneOf(this.turn.hookScripts, command, call.cwd) ? HOOK_REASON : await this.losesWork(call, command);
+    const isTheirs = !this.turn.sandbox && this.turn.repositories.some(({ folder, origin }) => folder !== origin && worksIn(command, call.cwd, origin));
+    const reason = sends ? `${sending.reason} ${SENDS_REASON}` : isTheirs ? THEIRS_REASON : changesOneOf(this.turn.hookScripts, command, call.cwd) ? HOOK_REASON : await this.losesWork(call, command);
     if (reason) {
       await this.ask(call, command, reason);
-      if (!sends || this.wall !== 'auto') return run;
-      // Codex keeps commands off the network here, and its reviewing model would judge what the user just decided.
+      if (!(sends || isTheirs) || this.wall !== 'auto') return run;
+      // Codex keeps commands in the copy and off the network here, and its reviewing model would judge what the user just decided.
       this.agreed.add(keyOf(call));
       await this.setReviewer('user');
       return { do: 'refuse', reason: AGAIN };
     }
-    const does = whatItDoes(command, call.cwd, this.turn.folder, this.modeId === 'plan' ? [] : this.rules);
+    const does = this.does(command, call.cwd);
     if (does === 'reads' || this.modeId === 'auto') return run;
     if (this.modeId === 'plan') await this.ask(call, command, ONLY_PLANNING);
     // Within the sandbox Codex does not ask, so it is done here.
@@ -140,6 +191,8 @@ export abstract class AgentGuard {
     // The copies of the chats are beside it, with a longer name.
     const namesData = this.ownFolders.some((own) => command.split(own).slice(1).some((rest) => !/^[\w-]/.test(rest)));
     if (namesData && !this.ownFolders.some((own) => isInside(own, cwd))) return OWN_DATA;
+    const closed = this.turn.repositories.find(({ access, folder, repository }) => access === 'read' && changesIn(command, cwd, repository ?? folder));
+    if (closed) return onlyRead(closed);
     if (!this.turn.sandbox) return null;
     if (this.turn.hasToken && /(^|[\s;&|(/])gh\s/.test(command)) return NO_TOKEN;
     return sendsSomething(command)?.kind === 'push' ? NO_PUSH : needsGitTool(command);
@@ -147,84 +200,102 @@ export abstract class AgentGuard {
 
   /** Why the user cannot get back what this command changes in the project. */
   private async losesWork({ cwd }: Known, command: string): Promise<string | null> {
-    const { folder, origin, repository, hasCheckpoint, sandbox } = this.turn;
-    if (!sandbox && folder !== origin && worksIn(command, cwd, origin)) return THEIRS_REASON;
-    if (repository && hasCheckpoint) return destroys(command, cwd, repository, [...this.worktrees]);
-    return changesSomething(command, cwd, folder) ? NO_CHECKPOINT : null;
+    for (const { folder, repository, hasCheckpoint } of this.writable) {
+      const reason = repository && hasCheckpoint ? await destroys(command, cwd, repository, [...this.worktrees]) : changesSomething(command, cwd, folder) ? NO_CHECKPOINT : null;
+      if (reason) return reason;
+    }
+    return null;
   }
 
-  protected isOwnData = (path: string) => isInside(this.ownFolders[0]!, path) && !isInside(this.turn.folder, path);
+  protected isOwnData = (path: string) => isInside(this.ownFolders[0]!, path) && !this.repositoryAt(path);
 
   /** `detail` is what the user sees of the change. */
   protected async change(call: Known, files: PatchedFile[], detail: string): Promise<Decision> {
     const paths = files.map(({ path }) => realPath(resolve(call.cwd, path)));
     if (paths.some(this.isOwnData)) return { do: 'refuse', reason: OWN_DATA };
+    const closed = this.turn.repositories.find(({ access, folder, repository }) => access === 'read' && paths.some((path) => isInside(repository ?? folder, path)));
+    if (closed) return { do: 'refuse', reason: onlyRead(closed) };
+    call.at = this.repositoryAt(paths[0]!) ?? this.turn.repositories[0]!;
     if (this.modeId === 'full') return PASS;
     if (this.modeId === 'plan') return { do: 'refuse', reason: 'You are planning: change no files. Give the plan, and the user decides.' };
     const reason = await this.whyAskChange(paths);
     if (!reason && this.modeId !== 'ask') return PASS;
-    if (!(await this.approve({ title: describePatch(files).title, detail, reason, helper: call.helper }))) return { do: 'refuse', reason: REFUSED };
+    call.wasAsked = true;
+    if (!(await this.approve({ title: describePatch(files).title, detail, reason, helper: call.helper }, call.at))) return { do: 'refuse', reason: REFUSED };
     call.isAgreed = true;
     for (const worktree of this.turn.places.worktrees) if (paths.some((path) => isInside(worktree, path))) this.worktrees.add(worktree);
     return PASS;
   }
 
   private async whyAskChange(paths: string[]): Promise<string | null> {
-    const { folder, repository, hasCheckpoint, places, hookScripts } = this.turn;
+    const { places, hookScripts } = this.turn;
     if (paths.some((path) => hookScripts.some((script) => isInside(path, script)))) return HOOK_REASON;
+    if (paths.some((path) => !this.repositoryAt(path) && this.turn.repositories.some(({ origin }) => isInside(realPath(origin), path)))) return THEIRS_REASON;
     for (const path of paths) {
       // In its sandbox for Auto, the reviewing model judges what is outside the project.
-      const reason = this.wall === 'auto' && !isInside(folder, path) ? null : closedPlace(folder, path);
+      const at = this.repositoryAt(path);
+      const reason = this.wall === 'auto' && !at ? null : closedPlace(at?.folder ?? this.folder, path);
       if (reason) return reason;
     }
-    const inside = paths.filter((path) => isInside(folder, path));
+    const inside = paths.filter((path) => this.repositoryAt(path));
     if (inside.some((path) => places.closed.some((closed) => isInside(closed, path)))) return 'Git or another project reads its settings here, and those can run commands.';
-    if (!repository || !hasCheckpoint) return inside.some((path) => existsSync(path)) ? NO_CHECKPOINT : null;
     if (inside.some((path) => places.worktrees.some((worktree) => isInside(worktree, path) && !this.worktrees.has(worktree)))) return WORKTREE_REASON;
-    return destroysFiles(repository, inside, [...this.worktrees]);
+    for (const { folder, repository, hasCheckpoint } of this.writable) {
+      const own = inside.filter((path) => isInside(folder, path));
+      const reason = repository && hasCheckpoint ? await destroysFiles(repository, own, [...this.worktrees]) : own.some((path) => existsSync(path)) ? NO_CHECKPOINT : null;
+      if (reason) return reason;
+    }
+    return null;
   }
 
   /** The agent asks before a command. True when it may run. */
   async onCommand(id: string, shown: string, note: string | null): Promise<boolean> {
-    const call = this.calls.get(id) ?? { command: null, cwd: this.turn.folder, helper: null, isAgreed: false };
+    const call = this.calls.get(id) ?? { command: null, cwd: this.folder, helper: null, isAgreed: false };
     const command = call.command ?? shown;
     if (this.wall === 'sandbox') {
       // Also in Full access: the user turned the sandbox on to hold everything in.
       const sending = sendsSomething(command);
-      return this.approve({ title: 'Run a command outside the sandbox', detail: command, note, reason: [sending && `${sending.reason} ${SENDS_REASON}`, LEAVES].filter(Boolean).join(' '), helper: call.helper });
+      return this.approve({ title: 'Run a command outside the sandbox', detail: command, note, reason: [sending && `${sending.reason} ${SENDS_REASON}`, LEAVES].filter(Boolean).join(' '), helper: call.helper }, call.at);
     }
     if (call.isAgreed || this.modeId === 'full') return true;
-    const rules = this.modeId === 'plan' ? [] : this.rules;
-    const does = call.command === null ? 'other' : whatItDoes(command, call.cwd, this.turn.folder, rules);
+    const does = call.command === null ? 'other' : this.does(command, call.cwd);
     if (does === 'reads' || (does === 'edits' && this.modeId === 'edits')) return true;
-    return this.approve({ title: 'Run a command', detail: command, note, reason: this.modeId === 'plan' ? ONLY_PLANNING : null, helper: call.helper, always: this.always(command) });
+    return this.approve({ title: 'Run a command', detail: command, note, reason: this.modeId === 'plan' ? ONLY_PLANNING : null, helper: call.helper, always: this.always(command, call.cwd) }, call.at);
   }
 
   /** The agent asks before a tool of the user's MCP servers. */
-  async onTool(server: string, tool: string, input: ToolInput, helper: string | null = null): Promise<boolean> {
+  async onTool(server: string, tool: string, input: ToolInput, helper: string | null = null, at = this.turn.repositories[0]!): Promise<boolean> {
     if (this.modeId === 'full') return true;
     const rule = `tool:${server}/${tool}`;
     const isPlanning = this.modeId === 'plan';
-    if (!isPlanning && this.rules.includes(rule)) return true;
-    const { title } = describeTool(this.turn.folder, `mcp__${server}__${tool}`, input);
-    const always: Always = { rule: `the tool ${tool} of ${server}, in this project`, rules: [rule], onChosen: () => void this.rules.push(rule) };
-    return this.approve({ title, detail: approvalDetail(this.turn.folder, input, null), reason: isPlanning ? ONLY_PLANNING : null, helper, ...(!isPlanning && { always }) });
+    const rules = this.rulesOf(at);
+    if (!isPlanning && rules.includes(rule)) return true;
+    const { title } = describeTool(this.folder, `mcp__${server}__${tool}`, input);
+    const always: Always = { rule: `the tool ${tool} of ${server}, in ${this.nameOfPlace(at)}`, rules: [rule], onChosen: () => void rules.push(rule) };
+    return this.approve({ title, detail: approvalDetail(this.folder, input, null, this.beside), reason: isPlanning ? ONLY_PLANNING : null, helper, ...(!isPlanning && { always }) }, at);
   }
 
-  private always(command: string): Always | undefined {
-    const found = this.modeId === 'plan' ? null : ruleFor(command);
-    return found ? { rule: found.words, rules: [found.rule], onChosen: () => void this.rules.push(found.rule) } : undefined;
+  private nameOfPlace = ({ name }: GuardRepository) => (this.beside.length ? name : 'this project');
+
+  /** With several repositories only when it is certain in which one it happens. */
+  private always(command: string, cwd: string): Always | undefined {
+    if (this.modeId === 'plan') return undefined;
+    const place = this.beside.length ? placeOf(command, cwd, [this.folder, ...this.beside]) : { folder: this.folder, rest: command };
+    const at = place && this.repositoryAt(place.folder)!;
+    const found = place && at ? ruleFor(place.rest, this.nameOfPlace(at)) : null;
+    return found && at ? { rule: found.words, rules: [found.rule], onChosen: () => void this.rulesOf(at).push(found.rule) } : undefined;
   }
 
   /** Asks about a command, and notes the yes. Throws at a no. */
   private async ask(call: Known, command: string, reason: string | null): Promise<void> {
-    const allowed = await this.approve({ title: 'Run a command', detail: command, reason, helper: call.helper, ...(reason === null && { always: this.always(command) }) });
+    call.wasAsked = true;
+    const allowed = await this.approve({ title: 'Run a command', detail: command, reason, helper: call.helper, ...(reason === null && { always: this.always(command, call.cwd) }) }, call.at);
     if (!allowed) throw new NotAllowed(REFUSED);
     call.isAgreed = true;
   }
 
-  protected approve(ask: Parameters<TurnEvents['approve']>[0]): Promise<boolean> {
-    return this.events.approve(ask).catch(() => {
+  protected approve(ask: Parameters<TurnEvents['approve']>[0], at = this.turn.repositories[0]!): Promise<boolean> {
+    return this.events.approve({ ...ask, repositoryId: at.id }).catch(() => {
       throw new NotAllowed(STOPPED);
     });
   }
@@ -232,6 +303,8 @@ export abstract class AgentGuard {
 
 /** The message is for the agent. */
 class NotAllowed extends Error {}
+
+const onlyRead = ({ name }: GuardRepository) => `The user lets you only read ${name}. Change nothing in it.`;
 
 const keyOf = ({ command, cwd }: Known) => JSON.stringify([command, cwd]);
 

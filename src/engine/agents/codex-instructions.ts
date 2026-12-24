@@ -14,7 +14,7 @@ interface Options {
   /** Other names that the user set, for when a folder has no AGENTS.md. */
   names?: string[];
   most?: number;
-  /** Only the files that a copy does not have, for an agent that reads the others itself. */
+  /** Only the files that a copy does not have, for an agent that reads the others itself in the folder where it starts. */
   isOnlyLeftOut?: boolean;
 }
 
@@ -54,6 +54,7 @@ function read(top: string, path: string): string | null {
 
 /** Everything that the agent has to know beside the user's message. */
 export function instructionsFor({ about, notes, repositories }: Pick<TurnInput, 'about' | 'notes' | 'repositories'>, rules: string, options?: Options): string {
-  const files = repositories.map((one) => projectInstructions(one, options)).filter(Boolean);
-  return [rules, about, notes && `# How the repositories fit together, in the user's words\n\n${notes}`, files.length ? `# The instructions of the project\n\n${files.join('\n\n')}` : null].filter(Boolean).join('\n\n');
+  const files = repositories.map((one, index) => projectInstructions(one, { ...options, isOnlyLeftOut: options?.isOnlyLeftOut && index === 0 })).filter(Boolean);
+  const title = repositories.length > 1 ? '# The instructions of the projects\n\nThose of a project count only for the work in its folder.' : '# The instructions of the project';
+  return [rules, about, notes && `# How the repositories fit together, in the user's words\n\n${notes}`, files.length ? `${title}\n\n${files.join('\n\n')}` : null].filter(Boolean).join('\n\n');
 }
