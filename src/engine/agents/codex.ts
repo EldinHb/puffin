@@ -1,0 +1,446 @@
+import { existsSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { ProblemError, toProblem, type Agent, type AgentMode, type AgentModel } from '../../protocol/index.ts';
+import { settleBranches } from '../git-tool.ts';
+import { spawnRecorded } from '../leftovers.ts';
+import { logFault } from '../log.ts';
+import { MODES, type AgentAdapter, type TurnEvents, type TurnInput, type TurnRepository } from './agent.ts';
+import { hookScripts } from './claude-hooks.ts';
+import { withoutPushKeys } from './claude-program.ts';
+import { KEY_PLACES, type ToolInput } from './claude-tools.ts';
+import { CodexGuard, type HookCall, type Wall } from './codex-guard.ts';
+import { instructionsFor } from './codex-instructions.ts';
+import { checkCodex, codexHome, findCodex, hasPrice, notSignedIn } from './codex-program.ts';
+import { CodexReader, type CodexEnd, type Note } from './codex-reader.ts';
+import { LinePeer, PeerEnded, RpcError } from './line-peer.ts';
+import { gitPlaces, withoutFollowing, type GitPlaces } from './places.ts';
+import type { AgentProgram } from './program.ts';
+import { askTool, gitTools } from './puffin-tools.ts';
+import { startTurnServer, type TurnServer } from './turn-server.ts';
+
+// Codex through `codex app-server`, the one the user installed and signed in to. One turn is one
+// process, which resumes the thread. Codex runs a hook of ours before each tool; see codex-guard.ts.
+
+const NAME = 'Codex';
+const CONTINUE = 'Your last turn was broken off. Look at what is already done, and go on from there.';
+const RULES = 'You work inside Puffin, an app in which the user reads along. To ask the user something, use the tool ask_user of the MCP server puffin.';
+const SANDBOX_RULES =
+  'Commands run in a sandbox: they can write in the project and have no network. To push, use the tool push of the MCP server puffin. Commands cannot change git’s settings: use the tool git of that server, also to add a worktree. For another command that needs the network or a place outside the project, set sandbox_permissions to require_escalated, and the user is asked.';
+/** How long Codex gets to stop. */
+const STOP_TIME = 3000;
+
+const DESCRIPTIONS: Record<string, string> = {
+  ask: 'Asks before edits and commands, unless they only read or a rule allows them. The allow rules in your own Codex settings count too.',
+  edits: 'Changes project files without asking if you can get them back, also with simple commands such as `rm` and `cp`. Outside the sandbox, other commands ask.',
+  plan: 'Reads and makes a plan. Edits are refused, and commands that can change something ask.',
+  auto: 'Commands work in the project, without network. When one needs more, another model of Codex judges it, and not you. A push, a post and what no checkpoint has still ask you.',
+  full: 'Asks nothing, also not before a push. Only with the sandbox on, leaving it still asks. Use it only where nothing can be lost.',
+};
+const CODEX_MODES: AgentMode[] = MODES.map((mode) => ({ ...mode, description: DESCRIPTIONS[mode.id]! }));
+
+/** Gives our hook what Codex says about a tool, and Codex what it answers. When that fails, the tool does not run. */
+const HOOK_COMMAND = '/usr/bin/curl -sS --fail --noproxy "*" --data-binary @- "$PUFFIN_HOOK"';
+/** It can wait for the user this long, in seconds: a week. */
+const LONG_WAIT = 604_800;
+const HOOKS = {
+  PreToolUse: [{ hooks: [{ type: 'command', command: HOOK_COMMAND, timeout: LONG_WAIT, onFailure: 'block' }] }],
+  PostToolUse: [{ hooks: [{ type: 'command', command: HOOK_COMMAND, timeout: LONG_WAIT }] }],
+};
+/** The same as flags, so that Codex can say which fingerprint they have before a thread starts. */
+const HOOK_FLAGS = Object.entries(HOOKS).flatMap(([event, entries]) => {
+  const fields = Object.entries(entries[0]!.hooks[0]!).map(([name, value]) => `${name}=${JSON.stringify(value)}`);
+  return ['-c', `hooks.${event}=[{hooks=[{${fields.join(',')}}]}]`];
+});
+/** Where the sandbox keeps commands away. Some of the places for keys are needed by ordinary tools. */
+const HIDDEN_PLACES = KEY_PLACES.filter((path) => !/(\.npmrc|\.pypirc|\.claude\.json|Application Support)$/.test(path));
+
+interface HookInfo {
+  key: string;
+  eventName: string;
+  source: string;
+  command?: string;
+  currentHash: string;
+  trustStatus: string;
+  enabled: boolean;
+}
+
+interface CodexModel {
+  model: string;
+  displayName: string;
+  hidden: boolean;
+  isDefault: boolean;
+  defaultReasoningEffort: string;
+  supportedReasoningEfforts: { reasoningEffort: string }[];
+}
+
+interface UserConfig {
+  model?: string | null;
+  model_reasoning_effort?: string | null;
+  project_doc_fallback_filenames?: string[] | null;
+  project_doc_max_bytes?: number | null;
+}
+
+export class CodexAgent implements AgentAdapter {
+  private modelNames = new Map<string, string>();
+
+  /** Puffin's data folder, which no agent may see. */
+  constructor(private readonly dataFolder: string) {}
+
+  async describe(process: (pid: number) => void): Promise<Agent> {
+    const agent: Agent = { id: 'codex', name: NAME, models: [], defaultModelId: null, modes: CODEX_MODES, defaultModeId: 'edits', problem: null, warnings: [], takesMessages: true };
+    try {
+      const program = await findCodex();
+      agent.warnings = await checkCodex(program);
+      const { models, config, isSignedIn } = await this.lookUp(program, process);
+      agent.models = models;
+      this.modelNames = new Map(models.map(({ id, name }) => [id, name]));
+      agent.defaultModelId = models.find(({ id }) => id === config.model)?.id ?? models[0]?.id ?? null;
+      if (!isSignedIn) throw notSignedIn();
+    } catch (error) {
+      if (!(error instanceof ProblemError)) logFault('asking Codex what it has', error);
+      agent.problem = error instanceof ProblemError ? toProblem(error) : { code: 'agent-unavailable', message: 'Codex did not answer.', fix: 'Run `codex doctor` in a terminal to see what is wrong.' };
+    }
+    return agent;
+  }
+
+  /** Costs nothing, because no message is sent. */
+  private async lookUp(program: AgentProgram, process: (pid: number) => void) {
+    const child = spawnRecorded(program.path, ['app-server'], { cwd: this.dataFolder, env: program.env }, process);
+    const peer = new LinePeer(child, () => {}, () => Promise.resolve(undefined));
+    const timer = setTimeout(() => child.kill('SIGKILL'), 20_000);
+    try {
+      await greet(peer);
+      const [{ data }, { config }, { account, requiresOpenaiAuth }] = await Promise.all([
+        peer.call<{ data: CodexModel[] }>('model/list', { limit: 100 }),
+        peer.call<{ config: UserConfig }>('config/read', { includeLayers: false }),
+        peer.call<{ account: object | null; requiresOpenaiAuth: boolean }>('account/read', { refreshToken: false }),
+      ]);
+      const models = data
+        .filter(({ hidden }) => !hidden)
+        .sort((one, other) => Number(other.isDefault) - Number(one.isDefault))
+        .map((model): AgentModel => {
+          const efforts = model.supportedReasoningEfforts.map(({ reasoningEffort: id }) => ({ id, name: id === 'xhigh' ? 'Extra high' : id.charAt(0).toUpperCase() + id.slice(1) }));
+          const chosen = [model.model === config.model ? config.model_reasoning_effort : null, model.defaultReasoningEffort].find((id) => efforts.some((one) => one.id === id));
+          return { id: model.model, name: model.displayName, efforts, defaultEffortId: chosen ?? null, hasPrice: hasPrice(model.model), withoutModes: [] };
+        });
+      return { models, config, isSignedIn: account !== null || !requiresOpenaiAuth };
+    } finally {
+      clearTimeout(timer);
+      peer.end();
+      await Promise.race([peer.closed, new Promise((resolve) => setTimeout(resolve, STOP_TIME).unref())]);
+      child.kill('SIGKILL');
+    }
+  }
+
+  async run(turn: TurnInput, events: TurnEvents) {
+    const [work] = turn.repositories; // The engine gives it one.
+    let run: CodexTurn | null = null;
+    let modeId = turn.modeId ?? 'edits';
+    events.onMode(async (id) => {
+      if (run) await run.changeMode(id);
+      else modeId = id;
+    });
+    const found = await findCodex();
+    const program = work.sandbox ? { ...found, env: withoutPushKeys(found.env) } : found;
+    const places = await gitPlaces({ ...turn, ...work });
+    turn.signal.throwIfAborted();
+    run = new CodexTurn(program, turn, events, places, this.dataFolder, modeId, Boolean(found.env.GH_TOKEN || found.env.GITHUB_TOKEN), (id) => this.modelNames.get(id) ?? id);
+    await run.work();
+  }
+}
+
+const greet = async (peer: LinePeer) => {
+  await peer.call('initialize', { clientInfo: { name: 'puffin', title: 'Puffin', version: '0.1.0' }, capabilities: { experimentalApi: true, requestAttestation: false } });
+  peer.tell('initialized');
+};
+
+/** One turn of a chat: one process, and as many turns of Codex as the messages and a plan need. */
+class CodexTurn {
+  private readonly repository: TurnRepository;
+  private readonly scripts: string[] = [];
+  private readonly guard: CodexGuard;
+  private readonly reader: CodexReader;
+  private server!: TurnServer;
+  private peer!: LinePeer;
+  private threadId = '';
+  /** The turn of Codex that runs now. */
+  private turnId: string | null = null;
+  private ended: (end: CodexEnd) => void = () => {};
+  /** Messages that came too late for a turn of Codex, for the next one. */
+  private left: string[] = [];
+
+  constructor(
+    private readonly program: AgentProgram,
+    private readonly turn: TurnInput,
+    private readonly events: TurnEvents,
+    private readonly places: GitPlaces,
+    private readonly dataFolder: string,
+    modeId: string,
+    hasToken: boolean,
+    nameOf: (model: string) => string,
+  ) {
+    [this.repository] = turn.repositories;
+    this.reader = new CodexReader(this.repository.folder, events, turn.modelId, nameOf);
+    const given = { ...this.repository, places, hookScripts: this.scripts, hasToken: hasToken && this.repository.sandbox };
+    this.guard = new CodexGuard(given, dataFolder, modeId, events, (reviewer) => this.setReviewer(reviewer), (id) => this.reader.helperName(id));
+  }
+
+  async work() {
+    const { signal } = this.turn;
+    const { folder, sandbox } = this.repository;
+    const tools = [askTool(this.events), ...(sandbox ? gitTools(this.events, (path) => Promise.resolve(this.guard.addWorktree(path))) : [])];
+    this.server = await startTurnServer(tools, (input) => this.onHook(input as unknown as HookCall));
+    const own = sandbox || this.guard.modeId === 'auto' ? withoutFollowing(this.program.env) : this.program.env;
+    const child = spawnRecorded(this.program.path, ['app-server', ...HOOK_FLAGS], { cwd: folder, env: { ...own, PUFFIN_HOOK: this.server.hookUrl } }, (pid) => this.events.process(pid));
+    this.peer = new LinePeer(child, (method, params) => this.onNote(method, params), (method, params) => this.onRequest(method, params));
+    let killTimer: NodeJS.Timeout | undefined;
+    const closeSoon = (time = STOP_TIME) => (killTimer ??= setTimeout(() => child.kill('SIGKILL'), time));
+    const stop = () => {
+      if (this.turnId) this.peer.call('turn/interrupt', { threadId: this.threadId, turnId: this.turnId }).catch(() => {});
+      closeSoon(this.turnId ? STOP_TIME : 0);
+    };
+    signal.addEventListener('abort', stop, { once: true });
+    if (signal.aborted) stop();
+    try {
+      await greet(this.peer);
+      const { config } = await this.peer.call<{ config: UserConfig }>('config/read', { includeLayers: false });
+      await this.open();
+      const rules = [RULES, ...(sandbox ? [SANDBOX_RULES] : [])].join(' ');
+      await this.talk(instructionsFor(this.turn, rules, { names: config.project_doc_fallback_filenames ?? [], most: config.project_doc_max_bytes ?? undefined }));
+      // Then it writes the last of its memory, and exits.
+      this.peer.end();
+      closeSoon();
+      await this.peer.closed;
+    } catch (error) {
+      if (error instanceof ProblemError) throw error;
+      if (error instanceof RpcError) throw new ProblemError('agent-failed', `Codex stopped: ${error.message}`, 'Choose Continue to try again.');
+      if (signal.aborted || error instanceof PeerEnded) throw new ProblemError('agent-failed', 'Codex stopped in the middle of its work.', 'Choose Continue to go on.');
+      throw error;
+    } finally {
+      clearTimeout(killTimer);
+      signal.removeEventListener('abort', stop);
+      child.kill('SIGKILL');
+      this.server.close();
+    }
+  }
+
+  /** The user chose another mode during the turn. */
+  async changeMode(id: string) {
+    const { wall } = this.guard;
+    if (id === 'auto' && wall === null) throw new ProblemError('agent-failed', 'Codex can only go to Auto between two turns.', 'Wait until it is done, or stop it, and choose Auto then.');
+    if (wall === 'auto') {
+      await this.setReviewer(id === 'auto' ? 'auto_review' : 'user').catch(() => {
+        throw new ProblemError('agent-failed', 'Codex did not go to the other mode.', 'Stop the turn and try again.');
+      });
+    }
+    this.guard.modeId = id;
+  }
+
+  private async setReviewer(approvalsReviewer: 'user' | 'auto_review') {
+    if (this.turnId) await this.peer.call('turn/settings/update', { threadId: this.threadId, turnId: this.turnId, approvalsReviewer });
+  }
+
+  /** Starts the thread or goes on with it, and makes sure that our hook is in it. */
+  private async open() {
+    const { folder, origin, repository, sandbox } = this.repository;
+    // Asked by the flags, so that the user's MCP servers do not start for it.
+    const flags = await this.hooks({ cwds: [folder] });
+    const state = Object.fromEntries(flags.filter(isOurs).map(({ key, currentHash }) => [key, { trusted_hash: currentHash }]));
+    const { approvalPolicy, approvalsReviewer } = this.policy();
+    const params = {
+      cwd: folder,
+      model: this.turn.modelId,
+      approvalPolicy,
+      approvalsReviewer,
+      ...(this.guard.wall ? { permissions: PROFILE } : { sandbox: 'danger-full-access' }),
+      config: {
+        // Then the project's own settings, rules, hooks and servers for Codex do not count, and Codex
+        // does not write in the user's settings that they trust this folder.
+        projects: Object.fromEntries([folder, origin, ...(repository ? [repository] : [])].map((one) => [one, { trust_level: 'untrusted' }])),
+        // Without a terminal, a command that runs cannot get more input, which no hook would see.
+        features: { hooks: true, unified_exec_tty: false },
+        hooks: { ...HOOKS, state },
+        shell_environment_policy: { set: { PUFFIN_HOOK: '' } },
+        permissions: { [PROFILE]: { filesystem: this.files() } },
+        mcp_servers: { puffin: { url: this.server.url, http_headers: { Authorization: this.server.authorization }, tool_timeout_sec: LONG_WAIT, default_tools_approval_mode: 'approve' } },
+      },
+    };
+    const { session } = this.turn;
+    const started = await (session === null ? this.peer.call<Started>('thread/start', params) : this.peer.call<Started>('thread/resume', { ...params, threadId: session, excludeTurns: true })).catch((error: unknown) => {
+      if (session === null || !(error instanceof RpcError) || !/no rollout found|not found/i.test(error.message)) throw error;
+      this.events.session(null);
+      throw new ProblemError('agent-failed', 'Codex no longer has the memory of this chat.', 'Choose Continue to go on without it.');
+    });
+    this.threadId = started.thread.id;
+    this.reader.threadId = started.thread.id;
+    const hooks = await this.hooks({ threadId: this.threadId });
+    const isReady = (event: string) => hooks.some((hook) => isOurs(hook) && hook.eventName === event && hook.enabled && hook.trustStatus === 'trusted');
+    if (!isReady('preToolUse') || !isReady('postToolUse')) {
+      throw new ProblemError('agent-unavailable', 'Codex does not run the check of Puffin before its tools, so it did not start.', 'Look in your Codex settings, or those of your organisation, for a rule about hooks.');
+    }
+    if (sandbox && started.activePermissionProfile?.id !== PROFILE) throw new ProblemError('agent-unavailable', 'Codex could not use the sandbox, so it did not start.', 'Turn the sandbox off for this project, or see what `codex sandbox` says in a terminal.');
+    const own = hooks.filter((hook) => !isOurs(hook) && hook.enabled && hook.trustStatus !== 'untrusted').map(({ command }) => ({ type: 'command', command }));
+    this.scripts.push(...hookScripts({ all: [{ hooks: own }] }, folder, repository, this.program.env));
+  }
+
+  private hooks = async (where: object) => (await this.peer.call<{ data: { hooks: HookInfo[] }[] }>('hooks/list', where)).data.flatMap(({ hooks }) => hooks);
+
+  /** How Codex asks in the mode of this moment. The guard has to know what holds commands in. */
+  private policy() {
+    const { sandbox } = this.repository;
+    const wall: Wall = sandbox ? 'sandbox' : this.guard.modeId === 'auto' ? 'auto' : null;
+    this.guard.wall = wall;
+    return {
+      // “untrusted” asks before every command that no rule of the user allows. Within a sandbox only leaving it asks.
+      approvalPolicy: wall ? 'on-request' : 'untrusted',
+      approvalsReviewer: this.guard.modeId === 'auto' && !sandbox ? 'auto_review' : 'user',
+    };
+  }
+
+  /** What commands may do with files inside the sandbox. Without our own list, Codex keeps git closed, so that nothing can be committed. */
+  private files(): Record<string, 'read' | 'write' | 'deny'> {
+    const { folder, sandbox } = this.repository;
+    const { gitFolder, closed } = this.places;
+    // Codex closes the folder that belongs to a worktree by itself, unless it is named.
+    const ofWorktrees = gitFolder && existsSync(join(gitFolder, 'worktrees')) ? readdirSync(join(gitFolder, 'worktrees')).map((name) => join(gitFolder, 'worktrees', name)) : [];
+    const all = (paths: string[], access: 'read' | 'write' | 'deny') => paths.map((path) => [path, access] as const);
+    return Object.fromEntries([
+      ...all([':root'], 'read'),
+      ...all([':tmpdir', ':slash_tmp', folder, ...(gitFolder ? [gitFolder] : []), ...ofWorktrees], 'write'),
+      ...all([...closed, ...this.scripts, join(folder, '.codex'), join(folder, '.agents'), join(folder, '.claude'), join(folder, '.mcp.json')], 'read'),
+      ...all([this.dataFolder, ...(sandbox ? [...HIDDEN_PLACES, join(codexHome(this.program.env), 'auth.json')] : [])], 'deny'),
+    ]);
+  }
+
+  private async talk(instructions: string) {
+    const { signal } = this.turn;
+    let text = this.turn.prompt ?? CONTINUE;
+    for (;;) {
+      this.reader.result(await this.say(text, instructions), signal.aborted);
+      const plan = this.reader.takePlan();
+      const next: string[] = [];
+      if (plan !== null && !signal.aborted) {
+        const answer = await this.events.plan({ text: plan });
+        if (answer.modeId === null) next.push(answer.text ?? 'I do not agree with the plan yet. Change it.');
+        else {
+          this.guard.modeId = answer.modeId;
+          this.events.mode(answer.modeId);
+          next.push(['I agree with the plan. Carry it out.', answer.text].filter(Boolean).join('\n\n'));
+        }
+      }
+      if (!signal.aborted) next.push(...this.left.splice(0), ...this.events.takeMessages());
+      if (!next.length) return;
+      text = next.join('\n\n');
+    }
+  }
+
+  /** One turn of Codex. Resolves when it ended. */
+  private async say(text: string, instructions: string): Promise<CodexEnd> {
+    const { modelId, effortId } = this.turn;
+    const { approvalPolicy, approvalsReviewer } = this.policy();
+    const settings = { model: modelId, reasoning_effort: effortId, developer_instructions: null };
+    const end = new Promise<CodexEnd>((resolve) => (this.ended = resolve));
+    const { turn } = await this.peer.call<{ turn: { id: string } }>('turn/start', {
+      threadId: this.threadId,
+      input: [asInput(text)],
+      ...(effortId && { effort: effortId }),
+      approvalPolicy,
+      approvalsReviewer,
+      ...(this.guard.wall ? { permissions: PROFILE } : { sandboxPolicy: { type: 'dangerFullAccess' } }),
+      collaborationMode: { mode: this.guard.modeId === 'plan' ? 'plan' : 'default', settings },
+      additionalContext: { puffin: { value: instructions, kind: 'application' } },
+    });
+    this.turnId = turn.id;
+    this.events.session(this.threadId);
+    if (this.turn.signal.aborted) await this.peer.call('turn/interrupt', { threadId: this.threadId, turnId: turn.id }).catch(() => {});
+    try {
+      return await Promise.race([end, this.peer.closed.then(() => Promise.reject(new PeerEnded()))]);
+    } finally {
+      this.turnId = null;
+    }
+  }
+
+  private onNote(method: string, note: Note) {
+    if (method === 'turn/completed' && note.threadId === this.threadId) return this.ended(note.turn!);
+    this.reader.note(method, note);
+    if (method === 'item/completed' && note.item?.type === 'commandExecution') this.guard.after(note.item.id, note.item.exitCode === 0).catch((error: unknown) => logFault('giving Codex its reviewer back', error));
+  }
+
+  private async onHook(call: HookCall): Promise<object> {
+    const hookEventName = call.hook_event_name;
+    if (hookEventName === 'PreToolUse') {
+      this.reader.before(call);
+      const decision = await this.guard.before(call);
+      if (decision.do === 'pass') return {};
+      if (decision.do === 'run') return { hookSpecificOutput: { hookEventName, permissionDecision: 'allow', updatedInput: { command: decision.command } } };
+      this.reader.refused(call.tool_use_id, decision.reason);
+      return { hookSpecificOutput: { hookEventName, permissionDecision: 'deny', permissionDecisionReason: decision.reason } };
+    }
+    this.reader.after(call);
+    // Between two steps is the moment that the agent can take a message.
+    await this.giveMessages();
+    const { repository } = this.repository;
+    const { branches } = this.places;
+    const { command } = call.tool_input;
+    const notes = this.guard.wall && repository && branches && call.tool_name === 'Bash' && typeof command === 'string' ? await settleBranches(repository, branches, command).catch(() => []) : [];
+    return notes.length ? { hookSpecificOutput: { hookEventName, additionalContext: notes.join(' ') } } : {};
+  }
+
+  private async giveMessages() {
+    const messages = this.turnId ? this.events.takeMessages() : [];
+    if (!messages.length) return;
+    await this.peer.call('turn/steer', { threadId: this.threadId, expectedTurnId: this.turnId, input: messages.map(asInput) }).catch(() => this.left.push(...messages));
+  }
+
+  private async onRequest(method: string, params: Record<string, unknown>): Promise<unknown> {
+    const id = String(params.itemId);
+    const decide = async (question: Promise<boolean>) => ({ decision: await question.then((allowed) => (allowed ? 'accept' : 'decline'), () => 'cancel') });
+    switch (method) {
+      case 'item/commandExecution/requestApproval':
+        return decide(this.guard.onCommand(id, String(params.command), typeof params.reason === 'string' ? params.reason : null));
+      case 'item/fileChange/requestApproval':
+        return decide(this.guard.onPatch(id, this.reader.detailOf(id)));
+      case 'mcpServer/elicitation/request': {
+        const about = params._meta as { codex_approval_kind?: string; tool_name?: string; tool_params?: ToolInput } | null;
+        if (about?.codex_approval_kind !== 'mcp_tool_call' || !about.tool_name) return { action: 'decline', content: null, _meta: null };
+        const { decision } = await decide(this.guard.onTool(String(params.serverName), about.tool_name, about.tool_params ?? {}));
+        return { action: decision, content: decision === 'accept' ? {} : null, _meta: null };
+      }
+      case 'item/tool/requestUserInput':
+        return { answers: await this.answers(params.questions as AskedQuestion[]) };
+      default:
+        return undefined;
+    }
+  }
+
+  private async answers(questions: AskedQuestion[]) {
+    const given: Record<string, { answers: string[] }> = {};
+    try {
+      for (const { id, question, options, isSecret } of questions) {
+        // Puffin would keep the answer.
+        const { choices, text } = isSecret ? { choices: ['Puffin does not take secrets. Ask the user to set it up in a terminal.'], text: null } : await this.events.ask({ question, options: options ?? [], multiple: false });
+        given[id] = { answers: [...choices, ...(text ? [text] : [])] };
+      }
+    } catch {
+      // The user stopped the turn.
+    }
+    return given;
+  }
+}
+
+/** Our name for the files that commands may write. */
+const PROFILE = 'puffin';
+const isOurs = ({ source, command }: HookInfo) => source === 'sessionFlags' && command === HOOK_COMMAND;
+const asInput = (text: string) => ({ type: 'text', text, text_elements: [] });
+
+interface Started {
+  thread: { id: string };
+  activePermissionProfile?: { id: string } | null;
+}
+
+interface AskedQuestion {
+  id: string;
+  question: string;
+  isSecret: boolean;
+  options: { label: string; description: string }[] | null;
+}

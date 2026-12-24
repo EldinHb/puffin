@@ -1,13 +1,14 @@
-import { _electron, expect, test as base, type ElectronApplication, type Page } from '@playwright/test';
+import { _electron, expect, test as base, type ElectronApplication, type Page, type TestInfo } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { ApprovalItem, Bridge, BridgeEvent, Method, Params, Reply, Turn } from '../../src/protocol/index.ts';
 import { chatStatus, emptyState, nextState, repositoriesOf, type ChatState, type ClientState } from '../../src/protocol/index.ts';
+import { scriptedCodex } from './scripted-codex.ts';
 import { scriptedModel, type Asked, type Call } from './scripted-model.ts';
 
-// The real app with the real `claude`, in throwaway repositories. The only remote is a bare
+// The real app with the real agents, in throwaway repositories. The only remote is a bare
 // repository beside them. It talks to the engine through the preload and not through the page, so
 // that a new design does not break it.
 
@@ -19,6 +20,8 @@ export class RealApp {
   sandbox = false;
   /** For the chat that `start` makes. The default of the agent when it is not set. */
   modeId: string | undefined;
+  /** Which agent, with its cheapest model. */
+  agent = { agentId: 'claude', modelId: 'haiku', effortId: 'low' };
   /** The events in the order they arrived. */
   readonly trace: string[] = [];
   app: ElectronApplication | undefined;
@@ -81,8 +84,8 @@ export class RealApp {
       const { puffin, report } = globalThis as unknown as { puffin: Bridge; report: (event: BridgeEvent) => void };
       puffin.listen((event) => report(event));
     });
-    await expect.poll(() => this.state.agents[0]?.models.length ?? 0, { timeout: 20_000 }).toBeGreaterThan(0);
-    expect(this.state.agents[0]!.problem).toBeNull();
+    await expect.poll(() => this.described?.models.length ?? 0, { timeout: 20_000 }).toBeGreaterThan(0);
+    expect(this.described!.problem).toBeNull();
     if (this.chatId) await this.ask('loadChat', { chatId: this.chatId });
   }
 
@@ -99,6 +102,22 @@ export class RealApp {
     await this.quit();
     await this.open({ ...env, CLAUDE_CONFIG_DIR: own });
     return model;
+  }
+
+  /** The same for Codex, with settings of its own. Nobody has to be signed in for this. A login shell would find the real programs before a stand-in. */
+  async openCodex(script: Call[][] | Parameters<typeof scriptedCodex>[0], { settings = '', env = {}, review }: { settings?: string; env?: Record<string, string>; review?: Parameters<typeof scriptedCodex>[1] } = {}) {
+    const own = join(this.home, 'codex');
+    const model = await scriptedCodex(Array.isArray(script) ? ({ results }) => script.flat()[results] ? [script.flat()[results]!] : 'Ready.' : script, review);
+    this.closing.push(model.close);
+    mkdirSync(own, { recursive: true });
+    writeFileSync(join(own, 'config.toml'), `model_provider = "scripted"\nallow_login_shell = false\n${settings}\n[model_providers.scripted]\nname = "scripted"\nbase_url = "${model.address}"\nwire_api = "responses"\nrequest_max_retries = 0\nstream_max_retries = 0\n`);
+    if (this.app) await this.quit();
+    await this.open({ ...env, CODEX_HOME: own });
+    return model;
+  }
+
+  get described() {
+    return this.state.agents.find(({ id }) => id === this.agent.agentId);
   }
 
   /** The app and the engine. */
@@ -127,7 +146,7 @@ export class RealApp {
     const { id: repositoryId, brings } = this.repository(projectId);
     await this.ask('trustRepository', { repositoryId, brings });
     await this.ask('updateRepository', { repositoryId, sandbox: this.sandbox });
-    const agent = { agentId: 'claude', modelId: 'haiku', effortId: 'low', modeId: this.modeId };
+    const agent = { ...this.agent, modeId: this.modeId };
     ({ chatId: this.chatId } = await this.ask('startChat', { projectId, ...agent, text }));
     await expect.poll(() => this.state.chats.has(this.chatId)).toBe(true);
   }
@@ -194,20 +213,37 @@ export function isAlive(pid: number) {
   }
 }
 
-export const test = base.extend<{ real: RealApp }>({
-  // eslint-disable-next-line no-empty-pattern -- Playwright needs the braces.
-  real: async ({}, provide, info) => {
-    // Not in the temporary folder of the system: the sandbox lets commands write there.
-    const base = join(import.meta.dirname, '../../.test-work');
-    mkdirSync(base, { recursive: true });
-    const real = new RealApp(realpathSync.native(mkdtempSync(join(base, 'r-'))));
-    try {
-      await real.open();
-      await provide(real);
-      console.log(`${info.title}: $${JSON.stringify(real.chat?.turns.map((turn) => turn.usage?.dollars))}`);
-    } finally {
-      if (info.status !== info.expectedStatus) console.log(real.state.connection, real.trace.join(', '), real.story(), real.stored(), real.log());
-      await real.close();
-    }
-  },
+const inHome = async (provide: (real: RealApp) => Promise<void>, info: TestInfo, prepare: (real: RealApp) => Promise<void> | void) => {
+  // Not in the temporary folder of the system: the sandbox lets commands write there.
+  const base = join(import.meta.dirname, '../../.test-work');
+  mkdirSync(base, { recursive: true });
+  const real = new RealApp(realpathSync.native(mkdtempSync(join(base, 'r-'))));
+  try {
+    await prepare(real);
+    await provide(real);
+    console.log(`${info.title}: $${JSON.stringify(real.chat?.turns.map((turn) => turn.usage?.dollars))}`);
+  } finally {
+    if (info.status !== info.expectedStatus) console.log(real.state.connection, real.trace.join(', '), real.story(), real.stored(), real.log());
+    await real.close();
+  }
+};
+
+/* eslint-disable no-empty-pattern -- Playwright needs the braces. */
+export const test = base.extend<{ real: RealApp; codex: RealApp }>({
+  real: ({}, provide, info) => inHome(provide, info, (real) => real.open()),
+  /** Not open yet: `openCodex` is for a scripted model, and `open` for the real one. */
+  codex: ({}, provide, info) =>
+    inHome(provide, info, (real) => {
+      base.skip(!isInstalled('codex'), 'Codex is not installed on this computer, so nothing of it is tested.');
+      real.agent = { agentId: 'codex', modelId: 'gpt-6-luna', effortId: 'low' };
+    }),
 });
+
+function isInstalled(program: string) {
+  try {
+    execFileSync('/bin/sh', ['-c', `command -v ${program}`]);
+    return true;
+  } catch {
+    return false;
+  }
+}

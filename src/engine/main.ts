@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { connectionKey, openDataFolder } from '../system/data-folder.ts';
 import { ClaudeAgent } from './agents/claude.ts';
+import { CodexAgent } from './agents/codex.ts';
 import { FakeAgent } from './agents/fake.ts';
 import { startEngine } from './engine.ts';
 import { exitCodeFor } from '../system/problems.ts';
@@ -70,7 +71,7 @@ const engine = await startEngine({
   socketPath,
   key: connectionKey(folder),
   build: __BUILD__,
-  agents: copies ? (['fake', 'codex', 'antigravity'] as const).map((id) => new FakeAgent(undefined, id, copies)) : [new ClaudeAgent(folder)],
+  agents: copies ? (['fake', 'codex', 'antigravity'] as const).map((id) => new FakeAgent(undefined, id, copies)) : [new ClaudeAgent(folder), new CodexAgent(folder)],
   copies,
   onDamaged: stop,
   onDone: stop,

@@ -33,7 +33,7 @@ import { checkedSettings, modesTurnedOff, ownInstructions, ownServers, serversIn
 import {
   approvalDetail, changedFile, describeTool, GIT_TOOL, helperName, hostOf, leavesFolder, outputOf, PUSH_TOOL, ruleInWords, ruleText, reaches, readsKeys, type ToolInput,
 } from './claude-tools.ts';
-import { gitPlaces, type GitPlaces } from './places.ts';
+import { gitPlaces, withoutFollowing, type GitPlaces } from './places.ts';
 import { answer, gitTools } from './puffin-tools.ts';
 
 // Claude Code through the Agent SDK, which runs the `claude` the user installed and signed in to.
@@ -283,12 +283,6 @@ async function placesFor(env: Record<string, string>, input: Work, extras: Extra
   const scripts = scriptsOfHooks(env, extras, input);
   const places = await gitPlaces(input);
   return { ...places, closed: [...places.closed, ...scripts], hookScripts: scripts };
-}
-
-/** Commands cannot write which branch follows which, and git stops halfway when it tries. The engine does it after them. */
-function withoutFollowing(env: Record<string, string>): Record<string, string> {
-  const count = Number(env.GIT_CONFIG_COUNT) || 0;
-  return { ...env, [`GIT_CONFIG_KEY_${count}`]: 'branch.autoSetupMerge', [`GIT_CONFIG_VALUE_${count}`]: 'false', GIT_CONFIG_COUNT: String(count + 1) };
 }
 
 type OfTurn = Pick<Work, 'folder' | 'projectSettings' | 'hasCheckpoint' | 'sandbox' | 'modeId' | 'allowRules'> & { extras: Extras; places: Places };

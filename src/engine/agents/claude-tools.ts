@@ -107,7 +107,7 @@ export function leavesFolder(folder: string, tool: string, input: ToolInput): st
 }
 
 /** Where people keep keys, from their home folder. The sandbox keeps commands away from most of these too. */
-const KEY_PLACES = [
+export const KEY_PLACES = [
   '.ssh', '.aws', '.azure', '.gnupg', '.kube', '.config/gcloud', '.config/gh', '.config/git/credentials', '.docker/config.json', '.netrc',
   '.git-credentials', '.npmrc', '.pypirc', '.claude/.credentials.json', '.claude.json', 'Library/Keychains', 'Library/Application Support',
 ].map((place) => join(homedir(), place));

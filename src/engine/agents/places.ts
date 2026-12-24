@@ -45,3 +45,9 @@ function closedInGit(gitFolder: string): string[] {
   const folders = ['', ...inside('worktrees'), ...modules('modules')];
   return folders.flatMap((folder) => ['hooks', 'config', 'config.worktree', 'commondir', 'gitdir'].map((name) => join(gitFolder, folder, name)));
 }
+
+/** Commands cannot write which branch follows which, and git stops halfway when it tries. The engine does it after them. */
+export function withoutFollowing(env: Record<string, string>): Record<string, string> {
+  const count = Number(env.GIT_CONFIG_COUNT) || 0;
+  return { ...env, [`GIT_CONFIG_KEY_${count}`]: 'branch.autoSetupMerge', [`GIT_CONFIG_VALUE_${count}`]: 'false', GIT_CONFIG_COUNT: String(count + 1) };
+}

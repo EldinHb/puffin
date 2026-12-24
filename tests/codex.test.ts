@@ -1,0 +1,185 @@
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { z } from 'zod';
+import { CodexAgent } from '../src/engine/agents/codex.ts';
+import { filesInPatch, isPatchCommand, ruleFor, whatItDoes } from '../src/engine/agents/codex-commands.ts';
+import { CodexGuard, type HookCall } from '../src/engine/agents/codex-guard.ts';
+import { instructionsFor, projectInstructions } from '../src/engine/agents/codex-instructions.ts';
+import { dollarsFor } from '../src/engine/agents/codex-program.ts';
+import { startTurnServer } from '../src/engine/agents/turn-server.ts';
+import { whatFolderBrings } from '../src/engine/folder.ts';
+
+// What can be tested without the real `codex`. tests/real has the rest.
+
+let folder: string;
+beforeEach(() => {
+  folder = realpathSync.native(mkdtempSync(join(tmpdir(), 'puffin-codex-')));
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  rmSync(folder, { recursive: true });
+});
+
+const put = (path: string, text: string, mode = 0o644) => {
+  mkdirSync(join(folder, path, '..'), { recursive: true });
+  writeFileSync(join(folder, path), text, { mode });
+};
+
+test.skipIf(existsSync('/opt/homebrew/bin/codex') || existsSync('/usr/local/bin/codex'))('a missing Codex gives a problem that names the command to run', async () => {
+  vi.stubEnv('SHLVL', '1');
+  vi.stubEnv('PATH', '/usr/bin:/bin');
+  vi.stubEnv('HOME', folder);
+  expect(await new CodexAgent(folder).describe(() => {})).toMatchObject({ problem: { code: 'agent-not-installed', fix: expect.stringContaining('npm install') as string } });
+});
+
+/** Answers as `codex app-server` does. */
+const standIn = (version: string, account: object | null) => `#!${process.execPath}
+if (process.argv[2] === '--version') { console.log('codex-cli ${version}'); process.exit(); }
+const answers = {
+  initialize: {},
+  'model/list': { data: [
+    { model: 'small', displayName: 'Small', hidden: false, isDefault: false, defaultReasoningEffort: 'low', supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'xhigh' }] },
+    { model: 'gpt-6-luna', displayName: 'Luna', hidden: false, isDefault: true, defaultReasoningEffort: 'low', supportedReasoningEfforts: [] },
+    { model: 'secret', displayName: 'Secret', hidden: true, isDefault: false, defaultReasoningEffort: 'low', supportedReasoningEfforts: [] },
+  ] },
+  'config/read': { config: { model: 'small', model_reasoning_effort: 'xhigh' } },
+  'account/read': { account: ${JSON.stringify(account)}, requiresOpenaiAuth: true },
+};
+require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
+  const { id, method } = JSON.parse(line);
+  if (id !== undefined) console.log(JSON.stringify({ id, result: answers[method] }));
+}).on('close', () => process.exit());
+`;
+
+test('models, efforts and prices come from Codex, with the choice of the user first, and an old or signed-out one is said', async () => {
+  vi.stubEnv('SHLVL', '1');
+  vi.stubEnv('PATH', `${folder}:/usr/bin:/bin`);
+  const describe = async (version: string, account: object | null) => {
+    put('codex', standIn(version, account), 0o755);
+    return new CodexAgent(folder).describe(() => {});
+  };
+  expect(await describe('0.177.4', { type: 'chatgpt' })).toMatchObject({
+    problem: null,
+    warnings: [],
+    defaultModelId: 'small',
+    models: [
+      { id: 'gpt-6-luna', hasPrice: true, efforts: [], defaultEffortId: null },
+      { id: 'small', hasPrice: false, efforts: [{ id: 'low', name: 'Low' }, { id: 'xhigh', name: 'Extra high' }], defaultEffortId: 'xhigh' },
+    ],
+  });
+  expect(await describe('0.180.0', { type: 'chatgpt' })).toMatchObject({ problem: null, warnings: [expect.stringContaining('0.180.0')] });
+  expect(await describe('0.177.4', null)).toMatchObject({ problem: { code: 'agent-not-signed-in', fix: expect.stringContaining('codex login') as string } });
+  expect(await describe('0.150.0', null)).toMatchObject({ problem: { code: 'agent-unavailable', fix: 'Run `codex update` in a terminal.' } });
+});
+
+test('commands that only read, simple changes in the project, and the rest', () => {
+  const does = (command: string, rules?: string[]) => whatItDoes(command, folder, folder, rules);
+  for (const command of [
+    'ls -la', 'cat a.txt | head -3', "sed -n '1,20p' a.txt", 'rg -n "x y" src', 'find . -name "*.ts" -type f', 'git status --short && git diff', 'git log --oneline | head', 'cat *.md', 'ls 2>/dev/null',
+    'cd src && ls', 'git branch --show-current', 'git --no-pager diff HEAD~1', 'cat /etc/hosts',
+  ]) expect(does(command), command).toBe('reads');
+  for (const command of ['touch a.txt', 'mkdir -p src/x', 'rm -rf src', 'mv a.txt b.txt', 'echo x > a.txt', "cat > a.txt <<'E'\nx\nE", "sed -i '' 's/a/b/g' a.txt", 'cd src && touch a']) expect(does(command), command).toBe('edits');
+  for (const command of [
+    'npm test', 'node -p 1', 'cat "$X"', 'ls $(node x.js)', 'find . -delete', 'find . -exec rm {} +', 'rg --pre ./x a', 'sort -o a.txt b.txt', 'git push', 'git diff --output=x', 'git -c a=b status', 'git branch x', 'git stash',
+    'touch ../x', 'echo x > ../x', 'cd .. && touch x', 'touch ~/x', 'rm .git/index', 'echo x > .codex/config.toml', 'mkdir -p .agents/skills', `sed -i '' 's/a/b/;w /etc/x' a.txt`, "sed 's/a/b/e' a.txt", 'PATH=. ls', 'cat "a', '',
+    `cat ${homedir()}/.ssh/id_rsa`, 'cat < ~/.aws/credentials', 'grep -r x ~', 'cat $HOME/.netrc',
+  ]) expect(does(command), command).toBe('other');
+});
+
+test('a yes for good covers what it says and nothing more', () => {
+  const words = (command: string) => ruleFor(command)?.words ?? null;
+  expect(words('npm test')).toBe('`npm test`, with any options or words after it but no other command, in this project');
+  expect(words('npm run build --silent')).toContain('`npm run build`,');
+  expect(words('node x.js')).toBe('exactly `node x.js`, in this project');
+  for (const command of ['bash x.sh', 'npx x', 'sudo ls', 'rm x', 'a && b', 'npm test > x', 'npm test "$X"', 'A=1 npm test', 'node -e "a; b"', '']) expect(words(command), command).toBeNull();
+  expect(words('npm exec x')).toContain('exactly');
+  const rules = [ruleFor('npm test')!.rule, ruleFor('node x.js')!.rule];
+  const does = (command: string) => whatItDoes(command, folder, folder, rules);
+  for (const command of ['npm test', 'npm test -- a', 'node x.js && ls', 'npm test | tail -3']) expect(does(command), command).toBe('reads');
+  for (const command of ['npm testx', 'npm publish', 'node x.js y', 'npm test && node y.js', 'npm test > ../x']) expect(does(command), command).toBe('other');
+});
+
+test('the files in a patch', () => {
+  const patch = '*** Begin Patch\n*** Add File: a.txt\n+x\n*** Update File: b.txt\n*** Move to: ../c.txt\n@@\n*** Delete File: d e.txt\n*** End Patch';
+  expect(filesInPatch(patch)?.map(({ path, kind }) => `${kind} ${path}`)).toEqual(['add a.txt', 'update b.txt', 'add ../c.txt', 'delete d e.txt']);
+  expect(filesInPatch('nothing')).toBeNull();
+  expect(isPatchCommand(`apply_patch <<'E'\n${patch}\nE`)).toBe(true);
+  expect(isPatchCommand('grep apply_patch x')).toBe(false);
+});
+
+test('a long call costs more, and an unknown model has no price', () => {
+  const tokens = { inputTokens: 1000, cachedInputTokens: 400, cacheWriteInputTokens: 100, outputTokens: 10 };
+  expect(dollarsFor('gpt-5.6-sol', tokens)).toBeCloseTo((500 * 5 + 400 * 0.5 + 100 * 6.25 + 10 * 30) / 1e6, 12);
+  expect(dollarsFor('gpt-5.6-sol', { ...tokens, inputTokens: 300_000 })).toBeCloseTo((2 * (299_500 * 5 + 400 * 0.5 + 100 * 6.25) + 1.5 * 10 * 30) / 1e6, 12);
+  expect(dollarsFor('toString', tokens)).toBeNull();
+});
+
+test('AGENTS.md is passed on as Codex reads it, also the personal one that a copy lacks, but not a file from outside', () => {
+  put('user/AGENTS.md', 'at the top');
+  put('user/pkg/AGENTS.override.md', 'personal');
+  put('copy/AGENTS.md', 'at the top');
+  put('copy/pkg/AGENTS.md', 'of the part');
+  const copy = { folder: join(folder, 'copy/pkg'), repository: join(folder, 'copy'), origin: join(folder, 'user/pkg') };
+  const text = projectInstructions(copy);
+  expect(text).toContain('at the top');
+  expect(text).toContain('personal');
+  expect(text).not.toContain('of the part');
+  expect(projectInstructions(copy, { most: 6 })).toContain('at the');
+  expect(projectInstructions(copy, { most: 6 })).not.toContain('personal');
+  put('secret', 'KEY');
+  symlinkSync(join(folder, 'secret'), join(folder, 'copy/GUIDE.md'));
+  rmSync(join(folder, 'copy/AGENTS.md'));
+  expect(projectInstructions({ ...copy, origin: join(folder, 'copy/pkg') }, { names: ['GUIDE.md'] })).not.toContain('KEY');
+  const all = instructionsFor({ about: 'ABOUT', notes: 'NOTES', repositories: [{ ...copy, id: 'r', name: 'r', access: 'change', hasCheckpoint: true, sandbox: false, settings: [], servers: [], allowRules: [] }] }, 'RULES');
+  expect(all.indexOf('RULES') < all.indexOf('ABOUT') && all.indexOf('ABOUT') < all.indexOf('NOTES') && all.indexOf('NOTES') < all.indexOf('personal')).toBe(true);
+});
+
+test('the trust question says that settings for Codex in the project are not used', async () => {
+  put('.git/HEAD', 'ref: refs/heads/main\n');
+  put('.codex/config.toml', 'x = 1\n');
+  expect(await whatFolderBrings(folder)).toMatchObject([{ kind: 'ignored-setting', name: '.codex/config.toml' }]);
+});
+
+test('without a checkpoint a change of what is there asks, in Auto too, and only Full access lets it go', async () => {
+  put('there.txt', 'x');
+  const asked: string[] = [];
+  const guard = (modeId: string) =>
+    new CodexGuard(
+      { folder, repository: null, hasCheckpoint: false, sandbox: false, allowRules: [], hookScripts: [join(folder, 'hook.sh')], hasToken: false, places: { gitFolder: null, worktrees: [], branches: null, closed: [], hasFilters: false } },
+      join(folder, 'data'),
+      modeId,
+      { approve: ({ reason }) => (asked.push(reason ?? ''), Promise.resolve(false)) },
+      () => Promise.resolve(),
+    );
+  const call = (tool_name: string, command: string): HookCall => ({ hook_event_name: 'PreToolUse', tool_name, tool_input: { command }, tool_use_id: command, cwd: folder });
+  for (const modeId of ['ask', 'edits', 'auto']) {
+    expect(await guard(modeId).before(call('Bash', 'rm there.txt'))).toMatchObject({ do: 'refuse' });
+    expect(await guard(modeId).before(call('apply_patch', '*** Update File: there.txt'))).toMatchObject({ do: 'refuse' });
+    expect(await guard(modeId).before(call('Bash', 'echo x > hook.sh'))).toMatchObject({ do: 'refuse' });
+  }
+  expect(asked).toHaveLength(9);
+  expect(asked.filter((reason) => reason.includes('no checkpoint'))).toHaveLength(6);
+  expect(await guard('full').before(call('Bash', 'rm there.txt'))).toEqual({ do: 'pass' });
+  expect(await guard('full').before(call('apply_patch', `*** Add File: ${join(folder, 'data/x')}`))).toEqual({ do: 'pass' }); // The data folder is inside the project here.
+  expect(await guard('edits').before(call('apply_patch', '*** Add File: new.txt'))).toEqual({ do: 'pass' });
+  expect(await guard('plan').before(call('apply_patch', '*** Add File: new.txt'))).toMatchObject({ do: 'refuse' });
+});
+
+test('only who has the secret of the turn reaches the tools and the hook, and wrong input is explained', async () => {
+  const server = await startTurnServer([{ name: 'say', description: 'Says it.', input: { word: z.string() }, call: ({ word }: { word: string }) => Promise.resolve(`said ${word}`) }], (input) => Promise.resolve({ got: input.x }));
+  const post = async (url: string, body: object, authorization = '') => {
+    const response = await fetch(url, { method: 'POST', body: JSON.stringify(body), headers: { authorization } });
+    return response.ok && response.status !== 202 ? ((await response.json()) as object) : response.status;
+  };
+  const call = (given: object) => post(server.url, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'say', arguments: given } }, server.authorization);
+  expect(await post(server.url, { id: 1, method: 'tools/list' })).toBe(403);
+  expect(await post(new URL('/hook/x', server.url).href, {})).toBe(403);
+  expect(await post(server.hookUrl, { x: 1 })).toEqual({ got: 1 });
+  expect(await post(server.url, { method: 'notifications/initialized' }, server.authorization)).toBe(202);
+  expect(await post(server.url, { id: 1, method: 'tools/list' }, server.authorization)).toMatchObject({ result: { tools: [{ name: 'say', inputSchema: { required: ['word'] } }] } });
+  expect(await call({ word: 'hi' })).toMatchObject({ result: { content: [{ text: 'said hi' }] } });
+  expect(await call({})).toMatchObject({ result: { isError: true } });
+  server.close();
+});
