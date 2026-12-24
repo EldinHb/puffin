@@ -22,7 +22,7 @@ const go = (plan: PushPlan, request = plain) => push(plan, request, new AbortCon
 const plan = async (request = plain) => (await planPush(project, request))!;
 
 beforeEach(() => {
-  const place = join(import.meta.dirname, '../test-results');
+  const place = join(import.meta.dirname, '../.test-work');
   mkdirSync(place, { recursive: true });
   base = realpathSync.native(mkdtempSync(join(place, 'push-')));
   project = join(base, 'project');

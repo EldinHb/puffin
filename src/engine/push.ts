@@ -2,11 +2,12 @@ import { cpSync, existsSync, realpathSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
-import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { ProblemError } from '../protocol/index.ts';
 import { git, GitError } from './git.ts';
+import { isInside } from './paths.ts';
 import { shellEnv } from './shell-env.ts';
 
 // The only place that pushes. The agent asks for it, the user sees exactly what goes where, and what
@@ -161,14 +162,11 @@ async function finalUrl(repository: string, given: string): Promise<string> {
   if (!existsSync(path)) throw refuse(`There is nothing at ${path}.`);
   const real = realpathSync.native(path);
   for (const place of [repository, realpathSync.native(tmpdir()), '/private/tmp', '/tmp']) {
-    const inside = relative(place, real);
-    if (!inside.startsWith(`..${sep}`) && inside !== '..' && !isAbsolute(inside)) {
-      throw refuse('Puffin does not push to a folder that the agent can write in.');
-    }
+    if (isInside(place, real)) throw refuse('Puffin does not push to a folder that the agent can write in.');
   }
   return url;
 }
 
-function withoutPassword(url: string): string {
+export function withoutPassword(url: string): string {
   return url.replace(/^(https?:\/\/)[^/@]*@/i, '$1•••@').replace(/^(ssh:\/\/[^/:@]*):[^/@]*@/i, '$1:•••@');
 }

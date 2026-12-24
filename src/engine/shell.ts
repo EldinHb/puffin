@@ -8,6 +8,8 @@ export interface Word {
   known: boolean;
   /** True when it can turn out to be several words. */
   splits: boolean;
+  /** True when only wildcards make it unknown. They are in the text. */
+  pattern: boolean;
 }
 
 export interface Command {
@@ -16,6 +18,8 @@ export interface Command {
   input: { kind: 'pipe' | 'file' } | { kind: 'text'; text: Word } | null;
   /** The files it writes to or reads from. */
   files: Word[];
+  /** Those of them whose old content goes away. */
+  overwrites: Word[];
 }
 
 export interface Script {
@@ -86,7 +90,7 @@ class Reader {
   }
 
   private begin(input: Command['input']): Command {
-    const command: Command = { words: [], input, files: [] };
+    const command: Command = { words: [], input, files: [], overwrites: [] };
     this.commands.push(command);
     return command;
   }
@@ -111,6 +115,7 @@ class Reader {
     else {
       command.files.push(word);
       if (kind.startsWith('<')) command.input = { kind: 'file' };
+      if (kind === '>' || kind === '>|') command.overwrites.push(word);
     }
   }
 
@@ -134,7 +139,7 @@ class Reader {
       }
       const text = lines.join('\n');
       const known = literal || !/[$`]/.test(text);
-      command.input = { kind: 'text', text: { text, known, splits: false } };
+      command.input = { kind: 'text', text: { text, known, splits: false, pattern: false } };
       if (known) continue;
       const inside = new Reader(`"${text.replace(/"/g, '\\"')}"`).read(); // Substitutions in it do run.
       this.commands.push(...inside.commands.slice(1));
@@ -143,9 +148,12 @@ class Reader {
   }
 
   private word(): Word {
-    const word: Word = { text: '', known: true, splits: false };
-    const unknown = (quoted: boolean) => {
+    const word: Word = { text: '', known: true, splits: false, pattern: false };
+    let onlyWildcards = true;
+    const unknown = (quoted: boolean, wildcard = false) => {
       word.known = false;
+      onlyWildcards &&= wildcard;
+      word.pattern = onlyWildcards;
       if (!quoted) word.splits = true;
     };
     let start = true;
@@ -171,7 +179,8 @@ class Reader {
       else if (character === '$' || character === '`') this.expansion(word, unknown, false);
       else {
         // Patterns and lists such as {a,b} become other words. A bare {} or [ does not.
-        if ('*?'.includes(character) || (character === '[' && !start) || (character === '{' && /^\{[^{}\s]*(,|\.\.)/.test(this.rest(200)))) unknown(false);
+        if ('*?'.includes(character) || (character === '[' && !start)) unknown(false, true);
+        if (character === '{' && /^\{[^{}\s]*(,|\.\.)/.test(this.rest(200))) unknown(false, true);
         if (character === '~' && start) unknown(true);
         word.text += character;
         this.at++;
@@ -248,7 +257,7 @@ class Reader {
 
   /** The inside of ${...}, which can hold substitutions of its own. */
   private braces() {
-    const ignored: Word = { text: '', known: true, splits: false };
+    const ignored: Word = { text: '', known: true, splits: false, pattern: false };
     for (;;) {
       const character = this.source[this.at];
       if (character === undefined) {
