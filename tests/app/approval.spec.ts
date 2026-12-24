@@ -220,7 +220,7 @@ test('always allow says exactly what it allows, and the settings take it back', 
   const project = view.getByRole('region', { name: 'garden-planner' });
   await garden.size(700, 600);
   await expect.poll(() => project.locator('.rule').evaluate((rule) => rule.scrollWidth <= rule.clientWidth)).toBe(true); // Every word can be read.
-  await project.getByRole('button', { name: /^Take back npm install/ }).press('Enter');
+  await project.getByRole('button', { name: /^Take back any single npm install/ }).press('Enter');
   await expect(project).not.toContainText('npm install');
   await garden.tab('Ask for approval, long').click();
   await garden.send('Ask for approval once more');
