@@ -72,13 +72,15 @@ export class GitError extends Error {
 }
 
 /** Commands that no hook goes with, so that there is nothing to turn off. */
-const RUNS_NO_HOOK = new Set(['rev-parse', 'config', 'init', 'check-ref-format', 'ls-files', 'diff-tree', 'cat-file', 'merge-base', 'rev-list', 'write-tree', 'commit-tree']);
+const RUNS_NO_HOOK = new Set(['rev-parse', 'config', 'init', 'check-ref-format', 'ls-files', 'diff-tree', 'cat-file', 'merge-base', 'rev-list', 'commit-tree']);
 
 interface GitOptions {
   env?: Record<string, string>;
   input?: string;
   /** More settings for this one command. */
   settings?: [string, string][];
+  /** What turns off the hooks in the settings, when that is known already. */
+  hooksOff?: [string, string][];
   timeout?: number;
   signal?: AbortSignal;
   /** The folder is itself a bare repository, one that Puffin made. */
@@ -94,7 +96,7 @@ interface GitOptions {
  */
 export async function git(folder: string, args: string[], options: GitOptions = {}): Promise<string> {
   const reads = RUNS_NO_HOOK.has(args[0]!);
-  const settings = [...QUIET, ...(reads ? [] : await hooksInSettings(folder, options)), ...(options.settings ?? [])];
+  const settings = [...QUIET, ...(reads ? [] : (options.hooksOff ?? (await hooksInSettings(folder, options)))), ...(options.settings ?? [])];
   return run(folder, args, settings, options);
 }
 
@@ -238,10 +240,10 @@ export const hasOwnFilters = (settings: Setting[]) =>
  * do count. Without `filters` no filter of the repository runs, not even that of LFS.
  */
 export async function withOwnSettings<T>(worktree: string, { filters, isReadOnly = false }: { filters: boolean; isReadOnly?: boolean }, work: (run: InCopy, index: string) => Promise<T>): Promise<T> {
-  const [own, common, format, settings] = await Promise.all([
-    git(worktree, ['rev-parse', '--absolute-git-dir']),
+  const [[format, own], common, settings] = await Promise.all([
+    // The folder comes last: its name can have more than one line.
+    git(worktree, ['rev-parse', '--show-object-format', '--absolute-git-dir']).then((text) => [text.slice(0, text.indexOf('\n')), text.slice(text.indexOf('\n') + 1)] as const),
     git(worktree, ['rev-parse', '--git-common-dir']).then((path) => resolve(worktree, path)),
-    git(worktree, ['rev-parse', '--show-object-format']),
     settingsOf(worktree),
   ]);
   const scratch = await mkdtemp(join(tmpdir(), 'puffin-index-'));
@@ -266,7 +268,9 @@ export async function withOwnSettings<T>(worktree: string, { filters, isReadOnly
       GIT_INDEX_FILE: index,
       ...(isReadOnly ? { GIT_ALTERNATE_OBJECT_DIRECTORIES: JSON.stringify(objects) } : { GIT_OBJECT_DIRECTORY: objects }),
     };
-    return await work((args, input, more) => git(worktree, args, { ...more, env: { ...env, ...more?.env }, input }), index);
+    // Only the user's own settings can have hooks here, and those stay the same for this short time.
+    const hooksOff = await hooksInSettings(worktree, { env });
+    return await work((args, input, more) => git(worktree, args, { ...more, env: { ...env, ...more?.env }, input, hooksOff }), index);
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
