@@ -412,11 +412,11 @@ export class Store {
   }
 
   /** The commit of a checkpoint in one repository. Without an id it is the last one that the chat made there. */
-  checkpointIn(repositoryId: string, chatId: string, id?: string): { id: string; commit: string; repository: string } | null {
+  checkpointIn(repositoryId: string, chatId: string, id?: string): { id: string; commit: string; repository: string; createdAt: number } | null {
     const row = this.db
-      .prepare(`select id, repository, body ->> 'commit' as "commit" from checkpoint where repositoryId = ? and chatId = ? and (id = ? or ? is null) order by rowid desc limit 1`)
+      .prepare(`select id, repository, body ->> 'commit' as "commit", body ->> 'createdAt' as createdAt from checkpoint where repositoryId = ? and chatId = ? and (id = ? or ? is null) order by rowid desc limit 1`)
       .get(repositoryId, chatId, id ?? null, id ?? null);
-    return row ? { id: String(row.id), repository: String(row.repository), commit: String(row.commit) } : null;
+    return row ? { id: String(row.id), repository: String(row.repository), commit: String(row.commit), createdAt: Number(row.createdAt) } : null;
   }
 
   /** Chats that were removed before this time. */

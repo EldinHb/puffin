@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
-import { accessSync, closeSync, constants, fstatSync, lstatSync, opendirSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs';
+import { accessSync, closeSync, constants, existsSync, fstatSync, lstatSync, opendirSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { ProblemError, type Brought } from '../protocol/index.ts';
 import { allowRules, notFromProject, serversIn } from './agents/claude-settings.ts';
 import { git, repositoryOf } from './git.ts';
+import { realPath } from './paths.ts';
 
 // Looks at what a folder brings along, before the user trusts it. Nothing in the folder is run for
 // this. Of settings it only takes names, never a value.
@@ -48,6 +49,18 @@ export function settingsFolders(folder: string): string[] {
     folders.unshift(above);
   }
   return folders;
+}
+
+/** The top of the repository that a folder is in, and the folder where git keeps its things, which linked worktrees share. Null without git. */
+export function gitPlacesOf(folder: string): { top: string; common: string } | null {
+  const top = settingsFolders(folder)[0]!;
+  const own = join(top, '.git');
+  const stat = statSync(own, { throwIfNoEntry: false });
+  if (!stat) return null;
+  if (stat.isDirectory()) return { top, common: realPath(own) };
+  const read = (path: string) => (existsSync(path) ? readFileSync(path, 'utf8').trim() : null);
+  const linked = resolve(top, /^gitdir: (.+)$/m.exec(read(own) ?? '')?.[1] ?? '.git');
+  return { top, common: realPath(resolve(linked, read(join(linked, 'commondir')) ?? '.')) };
 }
 
 export async function whatFolderBrings(folder: string): Promise<Brought[]> {

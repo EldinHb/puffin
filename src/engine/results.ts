@@ -1,10 +1,14 @@
-import { ProblemError, type ChangedRepository, type FileDiff, type Params, type Problem, type ResultItem, type TestRun, type Turn, testsOf } from '../protocol/index.ts';
+import { ProblemError, type ChangedRepository, type FileDiff, type Item, type Params, type Problem, type ResultItem, type TestRun, type Turn, testsOf } from '../protocol/index.ts';
 import type { Accepted, Copies } from './copies.ts';
 import { logFault } from './log.ts';
 import type { Store } from './store.ts';
+import { visible } from './visible.ts';
 
 /** How much of what the tests print is kept, in characters. */
 const KEPT_OUTPUT = 20_000;
+const MOST_NAMED = 10;
+
+type Added = { [K in 'result' | 'step']: Omit<Extract<Item, { kind: K }>, 'id' | 'chatId' | 'turnId' | 'number' | 'createdAt'> }['result' | 'step'];
 
 type ResultId = Pick<Params<'acceptResult'>, 'chatId' | 'turnId' | 'itemId'>;
 
@@ -29,14 +33,21 @@ export class Results {
   }
 
   /** Shows what is in the copies after a turn. A turn that changed nothing leaves the result before it open. */
-  async show(turn: Turn, add: (item: Omit<ResultItem, 'id' | 'chatId' | 'turnId' | 'number' | 'createdAt'>) => void) {
+  async show(turn: Turn, add: (item: Added) => void) {
     const made = await this.copies.finish(this.store.chat(turn.chatId)!, turn);
     if (!this.store.isOpen) return;
-    const before = this.open(turn.chatId);
-    if (before && made.repositories.length && !made.isNew) return;
+    for (const { repositoryId, paths } of made.leftOut) {
+      const title = `Leave out what changed in ${this.store.repository(repositoryId)!.name}`;
+      const detail = `This chat may only read it, so this is not in the result: ${paths.slice(0, MOST_NAMED).join(', ')}${paths.length > MOST_NAMED ? ` and ${paths.length - MOST_NAMED} more` : ''}`;
+      add({ kind: 'step', action: 'other', title, detail: visible(detail), note: null, helper: null, output: null, state: 'done' });
+    }
+    const last = this.last(turn.chatId);
+    const before = last?.state === 'open' || last?.state === 'partly-accepted' ? last : undefined;
+    if (before?.state === 'open' && made.repositories.length && !made.isNew) return;
     const repositories = made.repositories.map((one) => ({ ...one, tests: null, accepted: null }));
     this.store.write(() => {
       if (before) this.store.putItem({ ...before, state: 'replaced' });
+      if (before?.state === 'partly-accepted') this.store.removeJob(before.id); // The new one has the rest.
       if (repositories.length) add({ kind: 'result', repositories, state: 'open', problem: null, canBringBack: false });
     });
   }
