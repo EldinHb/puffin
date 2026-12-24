@@ -37,6 +37,15 @@ export function Conversation({ chat, isAllNew, ref }: { chat: ChatState; isAllNe
     return Math.max(0, views.length - TURNS_AT_ONCE);
   });
 
+  // What a rewind did, and how to undo it, stands at the end.
+  const { rewoundAt } = chat.chat;
+  const lastRewind = useRef(rewoundAt);
+  useLayoutEffect(() => {
+    if (rewoundAt !== null && rewoundAt !== lastRewind.current) toEnd();
+    lastRewind.current = rewoundAt;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the rest only reads refs
+  }, [rewoundAt]);
+
   // Adds earlier turns without moving what is on screen.
   const top = useRef<HTMLDivElement>(null);
   const restorePlace = useRef<(() => void) | null>(null);
@@ -65,7 +74,7 @@ export function Conversation({ chat, isAllNew, ref }: { chat: ChatState; isAllNe
           {views.slice(hidden).map((view, index, shown) => (
             <TurnBlock key={view.turn.id} view={view} isLast={index === shown.length - 1} canRewind={canRewind} />
           ))}
-          {chat.chat.rewoundAt !== null && <Rewound key={chat.chat.rewoundAt} chatId={chat.chat.id} at={chat.chat.rewoundAt} />}
+          {rewoundAt !== null && <Rewound key={rewoundAt} chatId={chat.chat.id} at={rewoundAt} />}
         </div>
       </div>
       {hasNew && (

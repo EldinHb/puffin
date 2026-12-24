@@ -129,6 +129,15 @@ test('Accept that cannot be done names the file and the way on', async ({ garden
   await expect(garden.view.getByText('Accepted into main')).toBeVisible();
 });
 
+test('Accept while the repository is away says so everywhere, and works when it is back', async ({ garden }) => {
+  await garden.say('A job on a disk that is unplugged');
+  await card(garden.view).getByRole('button', { name: 'Accept into main' }).click();
+  await expect(card(garden.view).getByRole('alert')).toContainText('Nothing was changed. Put it back, then accept again.');
+  await saysEverywhere(garden, 'Cannot be accepted yet');
+  await card(garden.view).getByRole('button', { name: 'Accept into main' }).click();
+  await expect(garden.view.getByText('Accepted into main on this computer.')).toBeVisible();
+});
+
 test('several repositories: one card, by repository, with one Accept that may stop halfway', async ({ puffin: garden }) => {
   await garden.chooseTwo();
   const { view } = garden;
@@ -230,8 +239,8 @@ test('Accept says when your folder is on another branch, and where a file is tha
   await card(garden.view).getByRole('button', { name: 'Accept into main' }).click();
   const said = garden.view.locator('.msg.accepted');
   await expect(said).toContainText('Your folder is not on main, so the files there did not change. Switch to main to see the work.');
-  await expect(said.getByRole('status')).toContainText('You saved src/frost/warning.ts while Accept replaced it.');
-  await expect(said.getByRole('group', { name: 'Where your version of src/frost/warning.ts is' })).toContainText('/.git/puffin-saved/');
+  await expect(said.getByRole('status')).toContainText('You saved src/frost/warning.ts while Accept replaced it. Your version is not in the project any more, but Puffin keeps it here for 14 days:');
+  await expect(said.getByRole('group', { name: 'Where your version of src/frost/warning.ts is' })).toContainText('/.git/puffin-kept/');
   await expect(said.getByRole('button', { name: 'Copy path' })).toBeVisible();
 });
 
@@ -366,14 +375,17 @@ test('a file of 20,000 lines opens quickly and scrolls without waiting', async (
 });
 
 test('rewinding says what comes back and what does not, and can be undone', async ({ garden }) => {
+  await garden.size(1100, 700);
   await garden.say('A job');
   await garden.say('More of it');
   const { view } = garden;
   await expect(card(view).locator('.files li')).toHaveCount(2);
   await view.getByRole('button', { name: 'Rewind to before this message' }).last().focus();
+  await view.getByRole('region', { name: 'Chat' }).evaluate((one) => one.scrollTo(0, 0));
   await garden.page.keyboard.press('Enter');
   await expect(garden.box).toHaveValue('More of it');
   await expect(garden.box).toBeFocused();
+  await expect(view.getByRole('button', { name: 'Undo the rewind' })).toBeInViewport({ ratio: 1 }); // Also from further up in the chat.
   await expect(view.getByText(/Chat and code are back to before that message.*What you accepted stays accepted/)).toBeVisible();
   await expect(card(view).locator('.files li')).toHaveCount(1);
   await view.getByRole('button', { name: 'Undo the rewind' }).click();

@@ -308,7 +308,7 @@ const Saved = ({ saved }: { saved: NonNullable<ChangedRepository['accepted']>['s
       <p>
         <Icon name="error" />
         <span>
-          You saved <code>{path}</code> while Accept replaced it. Your version is not in the project any more, but it is kept here:
+          You saved <code>{path}</code> while Accept replaced it. Your version is not in the project any more, but Puffin keeps it here for 14 days:
         </span>
       </p>
       <div className="row">
