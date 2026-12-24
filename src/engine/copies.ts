@@ -14,6 +14,8 @@ export interface Copies {
    */
   create(chat: Chat, repository: Repository): Promise<Worktree>;
   refill(chat: Chat, repositoryId: string): Promise<void>;
+  /** Call it after the first setup of a copy: what that changed does not count as work of the agent. Returns those files. */
+  afterSetup(chat: Chat, repositoryId: string): Promise<string[]>;
   /** Whether the copy that the chat had is still there. */
   isThere(copy: Worktree): boolean;
   /** Runs a setup or test command in a copy. Rejects when `signal` aborts. In a sandbox it writes only in the copy, and reaches only this computer. */
@@ -24,9 +26,10 @@ export interface Copies {
   finish(chat: Chat, turn: Turn): Promise<Finished>;
   /** The file as it was in the repository and as it is in this result. */
   diff(chat: Chat, result: ResultItem, repositoryId: string, path: string): Promise<FileDiff>;
-  /** Throws when one of them cannot take it. With a problem it was done in part, and could not be undone. */
-  /** With `newBranch` it makes that one, and the branch and files of the user stay as they are. */
+  /** With the `message` of each as its commit message. Throws when one of them cannot take it. With a problem it was done in part, and could not be undone. `newBranch` makes that one, and the branch and files of the user stay as they are. */
   accept(chat: Chat, result: ResultItem, newBranch?: string): Promise<{ accepted: Accepted[]; problem: Problem | null }>;
+  /** Call it a moment after an Accept, and after a crash: what someone still saved in a file while it was replaced. */
+  lateSaves(itemId: string): Promise<Pick<Accepted, 'repositoryId' | 'saved'>[]>;
   /** Brings newer commits into the copies. Returns the files that clash, as the agent finds them. */
   update(chat: Chat): Promise<string[]>;
   throwAway(chat: Chat, result: ResultItem): Promise<void>;
@@ -54,10 +57,12 @@ export interface Accepted extends NonNullable<ChangedRepository['accepted']> {
 }
 
 export interface Finished {
-  /** Only those that differ from the user's. */
-  repositories: Pick<ChangedRepository, 'repositoryId' | 'files' | 'gaps' | 'skippedHooks'>[];
+  /** Only those that differ from the user's. `message` is that of the agent's own commit, when it made one for all of it. */
+  repositories: (Pick<ChangedRepository, 'repositoryId' | 'files' | 'gaps' | 'skippedHooks'> & { message: string | null })[];
   /** False when nothing changed since the last time. */
   isNew: boolean;
   /** What changed in this turn in the copies that the chat may only read. It is not in the result. */
   leftOut: { repositoryId: string; paths: string[] }[];
+  /** Branches in the copies that got commits in this turn, which are not in the result. The user's own did not change. */
+  branches: { repositoryId: string; names: string[] }[];
 }

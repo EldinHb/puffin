@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import { realPath } from '../src/engine/paths.ts';
-import { changesIn, changesOneOf, changesSomething, destroys, destroysFiles, needsGitTool } from '../src/engine/risks.ts';
+import { changesIn, changesOneOf, changesSomething, destroys, destroysFiles, needsGitTool, worksIn } from '../src/engine/risks.ts';
 
 let folder: string;
 beforeAll(() => {
@@ -252,4 +252,12 @@ test('a command that changes or makes something in a project that is only read i
   const other = join(folder, 'src');
   for (const command of ['touch src/x.txt', 'mkdir -p src/lib', 'rm src/b.txt', 'echo x > src/x.txt', 'cd src && touch x.txt', 'cp a.txt src/', 'rm -rf .']) expect(changesIn(command, folder, other), command).toBe(true);
   for (const command of ['cat src/b.txt', 'cp src/b.txt b.txt', 'touch x.txt', 'cd src && ls', 'grep -r x src > found.txt']) expect(changesIn(command, folder, other), command).toBe(false);
+});
+
+test('a command that goes from a copy to the folder of the user is told from one that stays in the copy', () => {
+  const theirs = join(folder, 'garden');
+  const copy = join(folder, 'copies/x');
+  for (const place of [theirs, copy]) mkdirSync(place, { recursive: true });
+  for (const command of [`git -C ${theirs} stash pop`, `cd ${theirs} && git commit -qam x`, 'git -C ../../garden branch -f main', `git --git-dir=${theirs}/.git update-ref refs/heads/main HEAD`, `echo x > ${theirs}/a.txt`, `sh -c "cd ${theirs}; git reset --hard"`]) expect(worksIn(command, copy, theirs), command).toBe(true);
+  for (const command of ['git stash pop', 'git switch feature && git commit -qam x', `git -C ${theirs} log`, `cat ${theirs}/a.txt`, 'echo x > a.txt', `diff ${theirs}/a.txt a.txt`]) expect(worksIn(command, copy, theirs), command).toBe(false);
 });

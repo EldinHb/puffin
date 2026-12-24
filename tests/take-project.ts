@@ -35,7 +35,7 @@ export function filesOf(place: string, path = ''): Record<string, string> {
 export const all = (place = folder) => ({
   files: filesOf(place),
   status: gitIn(place)('status', '--porcelain=v2', '--branch', '--ignored'),
-  left: readdirSync(join(place, '.git')).filter((name) => /lock|puffin/.test(name)),
+  left: readdirSync(join(place, '.git')).filter((name) => /lock|puffin/.test(name) && name !== 'puffin-accept-done'), // That one stays for a moment.
 });
 
 /** A repository with work that changes all kinds of files, and a user who is in the middle of something else. */

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { constants, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { constants, cpSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, expect, vi } from 'vitest';
@@ -21,14 +21,28 @@ export let homes: string[];
 
 export const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trimEnd();
 export function clone(from: string, to: string) {
-  cpSync(from, to, { recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE });
-  // Git's lock and our mark on it are one file with two names, and a copy makes two of it.
+  cpSync(from, to, { recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE, preserveTimestamps: true });
+  // Accept tells files apart by their number on the disk, and a copy has other numbers.
   for (const name of NAMES) {
-    const [lock, mark] = ['index.lock', 'puffin-accept/lock'].map((one) => join(name, '.git', one)) as [string, string];
-    const [one, other] = [lock, mark].map((path) => statSync(join(from, path), { throwIfNoEntry: false })?.ino);
-    if (one === undefined || one !== other) continue;
-    rmSync(join(to, lock));
-    linkSync(join(to, mark), join(to, lock));
+    const [before, now] = [from, to].map((home) => join(home, name, '.git')) as [string, string];
+    for (const room of ['puffin-accept', 'puffin-accept-done']) {
+      const inode = (path: string) => statSync(path, { throwIfNoEntry: false })?.ino;
+      const mark = inode(join(before, room, 'lock'));
+      if (mark !== undefined && mark === inode(join(before, 'index.lock'))) {
+        rmSync(join(now, 'index.lock'));
+        linkSync(join(now, room, 'lock'), join(now, 'index.lock'));
+      }
+      const list = join(room, 'list');
+      if (!existsSync(join(before, list))) continue;
+      const listed = JSON.parse(readFileSync(join(before, list), 'utf8') || '[]') as { path: string; number: number; mark: { size: number; mtimeMs: number; ino: number } | null }[];
+      for (const { path, number, mark } of listed) {
+        const place = [join(room, 'old', String(number)), join('..', path)].find((one) => mark && lstatSync(join(before, one), { throwIfNoEntry: false })?.ino === mark.ino);
+        if (!mark || !place) continue;
+        const { ino, mtimeMs } = lstatSync(join(now, place));
+        Object.assign(mark, { ino, mtimeMs });
+      }
+      writeFileSync(join(now, list), JSON.stringify(listed));
+    }
   }
 }
 
@@ -89,7 +103,7 @@ async function makeHome(home: string) {
     writeFileSync(join(worktree!.folder, 'new.txt'), 'new\n');
     rmSync(join(worktree!.folder, 'gone.txt'));
   }
-  await new Results(store, copies).show(turn, (item) => store.putItem({ id: 'r', chatId: 'c', turnId: 't', number: 1, createdAt: 1, ...item }));
+  await new Results(store, copies).show(turn, new Map(), (item) => store.putItem({ id: 'r', chatId: 'c', turnId: 't', number: 1, createdAt: 1, ...item }));
   store.close();
   clone(home, `${home}-as-it-was`);
 }

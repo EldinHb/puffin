@@ -406,8 +406,14 @@ export const ChangedRepository = z.object({
       isNewBranch: z.boolean().optional(),
       /** How many newer commits the branch had, that the agent and the tests did not see. */
       newer: z.number().int().default(0),
+      /** The user's folder was not on this branch, for example on no branch at all. So only the branch has the work, and the files there did not change. */
+      isElsewhere: z.boolean().default(false),
+      /** Versions of files that the user saved at the very moment that Puffin replaced them, and where they are now. Say so, or they are lost. */
+      saved: z.array(z.object({ path: z.string(), place: z.string() })).default([]),
     })
     .nullable(),
+  /** The commit message that the agent proposes, or else one made from the first message. The user can change it: give it to acceptResult. */
+  message: z.string().default(''),
   /** Git hooks of the user or the project that do not run at Accept, such as "pre-commit". Say so with it. */
   skippedHooks: z.array(z.string()).default([]),
 });

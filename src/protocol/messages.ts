@@ -115,9 +115,18 @@ export const requests = {
    * Brings an open result into all its repositories, on this computer only, with a commit in each.
    * When one of them cannot take it, none changes and the message names that one. Files the user is
    * changing stay as they are; if one of them is in the result, it is refused with "cannot-accept".
-   * "conflict" means that newer commits clash with it.
+   * "conflict" means that newer commits clash with it. `messages` has the commit messages that the
+   * user changed; a repository without one gets the `message` of the result.
    */
-  acceptResult: { params: z.strictObject({ ...ask, /** Makes this branch for it, in all its repositories, and leaves the user's own branches and files as they are. */ newBranch: z.string().trim().min(1).max(200).optional() }), result: nothing },
+  acceptResult: {
+    params: z.strictObject({
+      ...ask,
+      messages: z.array(z.strictObject({ repositoryId: id, message: z.string().trim().min(1, 'A commit needs a message.').max(20_000) })).default([]),
+      /** Makes this branch for it, in all its repositories, and leaves the user's own branches and files as they are. */
+      newBranch: z.string().trim().min(1).max(200).optional(),
+    }),
+    result: nothing,
+  },
   /** After "conflict": brings the newer commits into the chat's copies and lets the agent solve it. A new result follows. */
   solveConflict: { params: z.strictObject(ask), result: nothing },
   /** Puts all copies of the chat back to where the result began. */

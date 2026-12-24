@@ -101,7 +101,7 @@ test('in the sandbox: works in both, cannot change the one that is only read, an
   await real.openScripted(({ results }) => {
     const calls = [
       bash('echo 1 > a.txt; echo 2 > ../web/b.txt; cat ../docs/x.txt'),
-      bash(`node -e 'require("fs").writeFileSync("../docs/c.txt", "x")' 2>&1 | grep -o 'not permitted' | head -1; echo 3 > ../web/.git; echo 3 > ../web/.mcp.json; mkdir ../web/.claude`),
+      bash(`node -e 'require("fs").writeFileSync("../docs/c.txt", "x")' 2>&1 | grep -o 'not permitted' | head -1; echo 3 > ../web/.git/config; echo 3 > ../web/.mcp.json; mkdir ../web/.claude`),
       file('Write', { file_path: join(real.place, '../docs/d.txt'), content: 'x\n' }),
       bash('git add a.txt && git commit -qm first && cd ../web && git add b.txt && git commit -qm second && git log --format=%s'),
       push(null),

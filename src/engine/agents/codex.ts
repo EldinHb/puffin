@@ -18,7 +18,7 @@ import { LinePeer, PeerEnded, RpcError } from './line-peer.ts';
 import { inParts } from './parts.ts';
 import { placesOf, withoutFollowing, type TurnPlaces } from './places.ts';
 import type { AgentProgram } from './program.ts';
-import { askTool, gitTools, ONLY_MAIN, repositoryTool } from './puffin-tools.ts';
+import { askTool, gitTools, messageTool, ONLY_MAIN, repositoryTool } from './puffin-tools.ts';
 import { startTurnServer, type TurnServer } from './turn-server.ts';
 
 // Codex through `codex app-server`, the one the user installed and signed in to. One turn is one
@@ -28,6 +28,7 @@ const NAME = 'Codex';
 // Codex itself tells the model that they may still run.
 const CONTINUE = 'Your last turn was broken off, and the commands that were still running were ended. Look at what is already done, do again what was cut off, and go on from there.';
 const RULES = 'You work inside Puffin, an app in which the user reads along. For your own edits, prefer the tool apply_patch over a script, because then the user sees the change itself. Other commands are fine, also when they write files. To ask the user something, use the tool ask_user of the MCP server puffin.';
+const MESSAGE_RULE = 'Before you end a turn in which you changed files, propose a commit message with the tool propose_commit_message of that server. That commits nothing: when the user asks for a commit, make it with git first.';
 const SANDBOX_RULES =
   'Commands run in a sandbox: they can write in the project and have no network. To push, use the tool push of the MCP server puffin. Commands cannot change git’s settings: use the tool git of that server, also to add a worktree. For another command that needs the network or a place outside the project, set sandbox_permissions to require_escalated, and the user is asked.';
 const RESTARTS = 'Puffin starts you again with the new repository. Do nothing more until then.';
@@ -207,6 +208,10 @@ class CodexTurn {
     return this.guard.modeId;
   }
 
+  private get hasCopy() {
+    return this.folder !== this.turn.repositories[0].origin;
+  }
+
   /** Returns what to go on with, when the user added a repository. */
   async work(): Promise<string | null> {
     const { signal, repositories } = this.turn;
@@ -214,9 +219,9 @@ class CodexTurn {
     const tools = [
       askTool(this.events),
       ...(sandbox ? gitTools(this.events, (path) => Promise.resolve(this.guard.addWorktree(path)), [...repositories]) : []),
-      ...(folder === repositories[0].origin
+      ...(!this.hasCopy
         ? []
-        : [repositoryTool(this.events, this.turn, ({ name, folder: copy, access }) => {
+        : [messageTool(this.events, this.turn), repositoryTool(this.events, this.turn, ({ name, folder: copy, access }) => {
             this.added = `The user added the repository ${name}, and Puffin started you again with it. The user did not stop you. Your copy of it is ${copy}${access === 'read' ? ', only to read' : ''}. Go on with what you were doing.`;
             return `The user agreed. Your copy is ${copy}.`;
           })]),
@@ -237,7 +242,7 @@ class CodexTurn {
       await greet(this.peer);
       const { config } = await this.peer.call<{ config: UserConfig }>('config/read', { includeLayers: false });
       await this.open();
-      const rules = [RULES, ...(sandbox ? [SANDBOX_RULES] : [])].join(' ');
+      const rules = [RULES, ...(this.hasCopy ? [MESSAGE_RULE] : []), ...(sandbox ? [SANDBOX_RULES] : [])].join(' ');
       await this.talk(instructionsFor(this.turn, rules, { names: config.project_doc_fallback_filenames ?? [], most: config.project_doc_max_bytes ?? undefined }));
       // Then it writes the last of its memory, and exits.
       this.peer.end();

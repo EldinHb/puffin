@@ -1,6 +1,6 @@
 import { ProblemError, type Usage } from '../../protocol/index.ts';
 import type { Step, TurnEvents } from './agent.ts';
-import { describeTool, outputOf, PUSH_TOOL, type ToolInput } from './claude-tools.ts';
+import { describeTool, MESSAGE_TOOL, outputOf, PUSH_TOOL, type ToolInput } from './claude-tools.ts';
 import { filesInPatch } from './codex-commands.ts';
 import { describePatch, withoutPrefix } from './agent-guard.ts';
 import type { HookCall } from './codex-guard.ts';
@@ -164,7 +164,7 @@ export class CodexReader {
         return { action: 'edit', ...describePatch((item.changes ?? []).map(({ path, kind }) => ({ path, kind: kind.type as 'add' }))) };
       case 'mcpToolCall': {
         const name = `mcp__${item.server}__${item.tool}`;
-        if (name === 'mcp__puffin__ask_user') return null;
+        if (name === 'mcp__puffin__ask_user' || name === MESSAGE_TOOL) return null;
         const input = (item.arguments ?? {}) as ToolInput;
         return { ...describeTool(this.folder, name, input, this.beside), ...(name !== PUSH_TOOL && item.server !== 'puffin' && { detail: Object.keys(input).length ? JSON.stringify(input) : null }) };
       }

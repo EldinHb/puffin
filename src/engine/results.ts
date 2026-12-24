@@ -1,5 +1,5 @@
 import { ProblemError, type ChangedRepository, type FileDiff, type Item, type Params, type Problem, type ResultItem, type TestRun, type Turn, testsOf } from '../protocol/index.ts';
-import type { Accepted, Copies } from './copies.ts';
+import type { Accepted, Copies, Finished } from './copies.ts';
 import { logFault } from './log.ts';
 import type { Store } from './store.ts';
 import { visible } from './visible.ts';
@@ -7,6 +7,10 @@ import { visible } from './visible.ts';
 /** How much of what the tests print is kept, in characters. */
 const KEPT_OUTPUT = 20_000;
 const MOST_NAMED = 10;
+/** How long after an Accept a program may still write in a file that was replaced, in milliseconds. */
+const LATE = 2000;
+/** As long as the first line of a commit message should be. */
+const SUBJECT = 72;
 
 type Added = { [K in 'result' | 'step']: Omit<Extract<Item, { kind: K }>, 'id' | 'chatId' | 'turnId' | 'number' | 'createdAt'> }['result' | 'step'];
 
@@ -30,10 +34,11 @@ export class Results {
   async start() {
     for (const item of this.store.snapshot().items) if (item.kind === 'result') this.endTests(item.chatId);
     for (const { itemId, ...outcome } of await this.copies.recover()) this.settle(itemId, outcome);
+    for (const job of this.store.jobs()) if (job.kind === 'late') await this.saveLate(job.itemId);
   }
 
   /** Shows what is in the copies after a turn. A turn that changed nothing leaves the result before it open. */
-  async show(turn: Turn, add: (item: Added) => void) {
+  async show(turn: Turn, proposed: Map<string, string>, add: (item: Added) => void) {
     const made = await this.copies.finish(this.store.chat(turn.chatId)!, turn);
     if (!this.store.isOpen) return;
     for (const { repositoryId, paths } of made.leftOut) {
@@ -41,15 +46,31 @@ export class Results {
       const detail = `This chat may only read it, so this is not in the result: ${paths.slice(0, MOST_NAMED).join(', ')}${paths.length > MOST_NAMED ? ` and ${paths.length - MOST_NAMED} more` : ''}`;
       add({ kind: 'step', action: 'other', title, detail: visible(detail), note: null, helper: null, output: null, state: 'done' });
     }
+    for (const { repositoryId, names } of made.branches) {
+      const title = `Keep commits on ${names.join(', ')} in the copy`;
+      const detail = `The agent made them in its copy of ${this.store.repository(repositoryId)!.name}. Your own ${names.length === 1 ? 'branch did' : 'branches did'} not change, and Accept does not bring them. Ask the agent to push or merge them when you want them.`;
+      add({ kind: 'step', action: 'other', title: visible(title), detail, note: null, helper: null, output: null, state: 'done' });
+    }
     const last = this.last(turn.chatId);
     const before = last?.state === 'open' || last?.state === 'partly-accepted' ? last : undefined;
-    if (before?.state === 'open' && made.repositories.length && !made.isNew) return;
-    const repositories = made.repositories.map((one) => ({ ...one, tests: null, accepted: null }));
+    const messageOf = ({ repositoryId, message }: Finished['repositories'][number]) =>
+      proposed.get(repositoryId) ?? message ?? (before?.repositories.find((one) => one.repositoryId === repositoryId && !one.accepted)?.message || this.subjectFor(turn));
+    const repositories = made.repositories.map((one) => ({ ...one, message: messageOf(one), tests: null, accepted: null }));
+    if (before?.state === 'open' && repositories.length && !made.isNew) {
+      if (proposed.size) this.store.putItem({ ...before, repositories: before.repositories.map((one) => ({ ...one, message: proposed.get(one.repositoryId) ?? one.message })) });
+      return;
+    }
     this.store.write(() => {
       if (before) this.store.putItem({ ...before, state: 'replaced', problem: null });
       if (before?.state === 'partly-accepted') this.store.removeJob(before.id); // The new one has the rest.
       if (repositories.length) add({ kind: 'result', repositories, state: 'open', problem: null, canBringBack: false });
     });
+  }
+
+  /** For when the agent proposes no commit message: what the user asked. */
+  private subjectFor(turn: Turn): string {
+    const asked = this.store.itemsOfTurn(turn.id).find((item) => item.kind === 'text' && item.from === 'user');
+    return subjectFrom(asked?.kind === 'text' ? asked.text : this.store.chat(turn.chatId)!.title);
   }
 
   /** Runs the tests of the repositories in the open result, unless they already ran. */
@@ -111,9 +132,11 @@ export class Results {
     return this.copies.diff(this.store.chat(id.chatId)!, result, repositoryId, path);
   }
 
-  async accept(id: ResultId, newBranch?: string) {
+  async accept({ messages = [], newBranch, ...id }: Params<'acceptResult'>) {
     const before = this.find(id);
-    const result = before.state === 'partly-accepted' ? before : this.findOpen(id);
+    const known = before.state === 'partly-accepted' ? before : this.findOpen(id);
+    const result = { ...known, repositories: known.repositories.map((one) => (one.accepted ? one : { ...one, message: messages.find(({ repositoryId }) => repositoryId === one.repositoryId)?.message ?? one.message })) };
+    if (messages.length) this.store.putItem(result); // What the user wrote stays, also when it cannot be accepted now.
     const { accepted, problem } = await this.copies.accept(this.store.chat(id.chatId)!, result, newBranch).catch((error: unknown) => {
       const { problem } = error instanceof ProblemError ? error : { problem: null };
       if (result.state === 'open' && (problem?.code === 'conflict' || problem?.code === 'cannot-accept')) this.store.putItem({ ...this.find(id), problem });
@@ -121,6 +144,20 @@ export class Results {
     });
     this.endTests(id.chatId);
     this.settle(result.id, { accepted, problem });
+    setTimeout(() => void this.saveLate(result.id), LATE).unref();
+  }
+
+  /** A program can hold a file open that Accept replaced, and write in the old one after that. */
+  private async saveLate(itemId: string) {
+    if (!this.store.isOpen) return;
+    const found = await this.copies.lateSaves(itemId).catch((error: unknown) => {
+      logFault('looking for what was saved during an Accept', error);
+      return [];
+    });
+    const now = this.store.isOpen && found.length ? this.store.item(itemId) : undefined;
+    if (now?.kind !== 'result') return;
+    const savedIn = (id: string) => found.flatMap(({ repositoryId, saved }) => (repositoryId === id ? saved : []));
+    this.store.putItem({ ...now, repositories: now.repositories.map((one) => (one.accepted ? { ...one, accepted: { ...one.accepted, saved: [...one.accepted.saved, ...savedIn(one.repositoryId)] } } : one)) });
   }
 
   /** Stores how an Accept ended. */
@@ -129,7 +166,9 @@ export class Results {
     if (now?.kind !== 'result') return;
     const repositories = now.repositories.map((one) => {
       const done = accepted.find(({ repositoryId }) => repositoryId === one.repositoryId);
-      return done ? { ...one, accepted: { commit: done.commit, branch: done.branch, newer: done.newer, isNewBranch: done.isNewBranch } } : one;
+      if (!done) return one;
+      const { commit, branch, newer, isElsewhere, saved, isNewBranch } = done;
+      return { ...one, accepted: { commit, branch, newer, isElsewhere, saved, isNewBranch } };
     });
     this.store.write(() => {
       this.store.putItem({ ...now, repositories, problem, state: problem ? 'partly-accepted' : 'accepted' });
@@ -211,4 +250,12 @@ export class Results {
     if (this.open(id.chatId)?.id !== result.id) throw new ProblemError('already-answered', 'This result is not open any more.');
     return result;
   }
+}
+
+/** The first line of what the user asked, cut off between two words when it is long. */
+export function subjectFrom(text: string): string {
+  const line = text.trim().split('\n')[0]!.replace(/\s+/g, ' ').trim();
+  if (line.length <= SUBJECT) return line;
+  const cut = line.slice(0, SUBJECT + 1);
+  return (cut.includes(' ') ? cut.slice(0, cut.lastIndexOf(' ')) : cut.slice(0, SUBJECT)).replace(/[\s,;:–-]+$/, '');
 }

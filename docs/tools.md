@@ -60,6 +60,7 @@ node-pty needs care when packaging: its `spawn-helper` is not executable after a
 
 ## 5. Git
 
+- **Whose repository.** Every copy has a git repository of its own, so this view and the agents never touch the same one. Only Accept brings commits over.
 - **State** comes from `git status --porcelain=v2`, again at every change, also one from a terminal.
 - **A tick is the index of git itself**, so Puffin and the terminal never disagree. Puffin ticks whole files; a file that was staged in part in a terminal shows a third state.
 - **Commit** is a real `git commit`: the user's name, signature and hooks. What a hook says is shown.
@@ -73,7 +74,7 @@ All of it goes through the user's `gh`, with their login. Puffin never reads the
 
 **From an issue.** Paste a link or choose one. `startChat` takes it as `source`: the engine reads the text and gives it to the agent as what others wrote. The chat shows it apart from the user's words.
 
-**A pull request after Accept.** Accept now moves the user's `main`. After a pull request is merged as one commit, their `main` and that of GitHub would differ for good. So Accept can also put the work on a **new branch** (`acceptResult` with `newBranch`) and leave the user's branch and files as they are. Then the agent drafts title and text per repository, the user changes them, and Puffin pushes and opens them one by one. When all are open, each gets a line with links to the others. After a break only the missing ones are opened: Puffin first looks whether GitHub has one for that branch.
+**A pull request after Accept.** Accept now moves the user's `main`. After a pull request is merged as one commit, their `main` and that of GitHub would differ for good. So Accept can also put the work on a **new branch** (`acceptResult` with `newBranch`) and leave the user's branch and files as they are. Then the agent drafts title and text per repository, with the commit message that it proposed as the start, the user changes them, and Puffin pushes and opens them one by one. When all are open, each gets a line with links to the others. After a break only the missing ones are opened: Puffin first looks whether GitHub has one for that branch.
 
 **A review.** A new chat, with a copy of the pull request, only to read. It is code of a stranger: setup commands, hooks and settings of the folder that differ from the user's own do not run without a question. The agent proposes comments; the user ticks and changes them; they are posted as one review in one call.
 
