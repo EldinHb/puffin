@@ -232,14 +232,18 @@ export async function stopTurn(chatId: string) {
   set(false);
 }
 
+/** Null when the copies cannot be looked in. */
+const ownBranches = (chatId: string) => request('ownBranches', { chatId }).then(
+  ({ branches }) => branches,
+  () => null,
+);
+
 /** Removes a chat at once, unless something of it would be lost: then the user is asked first. */
 export async function removeChat(chatId: string, leave = () => {}) {
   const chat = engineState().chats.get(chatId)?.chat;
   if (!chat) return;
-  const branches = await request('ownBranches', { chatId }).then(
-    (found) => found.branches,
-    () => null,
-  );
+  const hasCopies = chat.repositories.some(({ worktree }) => worktree);
+  const branches = hasCopies ? await ownBranches(chatId) : [];
   if (branches?.length === 0) await removeNow(chatId, leave);
   else removal.set({ chatId, title: chat.title, branches, hasMore: chat.repositories.length > 1, leave });
 }
