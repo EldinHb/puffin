@@ -48,8 +48,6 @@ The engine is a process of its own. After the app quits it finishes its turns, a
 
 ## Copies and Accept
 
-This works for a project with one repository. For several, the protocol and the fake agent are there, but the real engine does not do it yet.
-
 `Copies` in `src/engine/copies.ts` says what happens to the files of a chat; `src/engine/results.ts` keeps the records. `Worktrees` does it with git, `ScriptedCopies` plays it for the fake agent.
 
 | File | Does |
@@ -60,7 +58,7 @@ This works for a project with one repository. For several, the protocol and the 
 | `jobs.ts` | What the engine is doing, stored before it begins |
 | `run-command.ts` | Setup and tests, at most half an hour each |
 
-A copy is `<copies>/<10 letters>/<name of the repository>`, on a branch `puffin/<the same letters>`. In the hidden commits (`refs/puffin/checkpoints/`) the first parent is the commit that the copy was at.
+A copy is `<copies>/<10 letters>/<name of the repository>`, on a branch `puffin/<the same letters>`. With several repositories they lie as the user's folders do, from the folder that holds them all, so `../web` keeps working. In the hidden commits (`refs/puffin/checkpoints/`) the first parent is the commit that the copy was at.
 
 | In a real project | What the user sees |
 | --- | --- |
@@ -75,6 +73,8 @@ A copy is `<copies>/<10 letters>/<name of the repository>`, on a branch `puffin/
 | A project in a part of its repository | The agent works in that part. Files outside it are in the result with `../` |
 | The branch moved on | Accept merges beside the newer commits and says how many there were. When both changed the same lines, nothing changes and the agent can solve it |
 | The user is changing a file of the work, or is in a merge or rebase | Nothing changes, and the message names the file or what to finish |
+
+**With several repositories** Accept is one job. All plans are made first, and when one cannot, nothing changes and the message names it. After a crash or a fault it is finished; when that is not possible, what was done is undone; when that is not possible either, the result is “Accepted in part”, and Accept does the rest. `tests/several-crash.test.ts` and `tests/several-fault.test.ts` break it off at every step in two repositories. What changed in a repository that is only read is left out of the result, and a step says so. Two folders of one git repository, or one inside the other, cannot stand beside each other; neither can a folder without a commit.
 
 The agent cannot go to the branch that the user is on, because git allows a branch in one worktree only. The stash of git is one for all worktrees.
 
@@ -103,7 +103,7 @@ const { chatId } = await request('startChat', { projectId, agentId, modelId, eff
 - **No checkpoints:** `repository.noCheckpoints` says why, for example because the folder has no git.
 - **Streaming:** text grows about 25 times a second. The text being written is the last item of a turn that is `working`.
 - **After a turn** that is `stopped` or `failed`, offer Continue (`continueChat`). `turn.problem` says why it failed.
-- **Repositories:** a project has a list of them, `project.repositories`, and a chat has its own, `chat.repositories`. `repositoriesOf(state, projectOrChat)` gives the records. The first is where the agent starts, and the order is the one in which they are pushed. `access` is `change` or `read`. With one repository, show nothing of this. `openRepository({ folder })` makes a folder known, and `updateProject({ projectId, repositories })` or `updateChat({ chatId, repositories })` takes the whole new list. `startChat` takes `repositories` for another mix than the project has. A refusal names the one that cannot stand beside the others. `project.notes` is the text on how they fit together. Real agents take one repository until the copies are built; more is refused with a message.
+- **Repositories:** a project has a list of them, `project.repositories`, and a chat has its own, `chat.repositories`. `repositoriesOf(state, projectOrChat)` gives the records. The first is where the agent starts, and the order is the one in which they are pushed. `access` is `change` or `read`. With one repository, show nothing of this. `openRepository({ folder })` makes a folder known, and `updateProject({ projectId, repositories })` or `updateChat({ chatId, repositories })` takes the whole new list. `startChat` takes `repositories` for another mix than the project has. A refusal names the one that cannot stand beside the others. `project.notes` is the text on how they fit together. Claude Code works in several. Codex takes one for now, and a turn with more fails with that message.
 - **The agent asks for a repository** with an item of kind `repository`. Show the folder, the agent's `note`, the `access` it wants, and when `trustedAt` is null also what the folder brings. `answerRepository` takes `{ access, forProject, trusts }`, where `trusts` is the `brings` on screen or null when it was trusted; `answer: null` is a no.
 - **Copies:** `chat.repositories[].worktree` has the branch, the target and how many of the user's changes are not in it (`uncommitted`), and what git leaves out of it, such as `.env` and `node_modules/` (`missing`); say both once, and offer `repository.copies` and `repository.setup` for the next chat. It is null until the first turn made it. When `chat.worksInFolder` is true the agent works in the user's folder: a chat from before, or a folder without git. Then a result has the state `shown`, without Accept, Throw away and Rewind.
 - **Result:** one item for all repositories, `result.repositories`, each with `files`, `tests` and what Accept leaves out (`gaps`). One that did not change is not there. `testsOf(result)` sums up the tests. Lines come from `loadDiff({ ...ids, repositoryId, path })`. An `open` one has `acceptResult` and `throwAwayResult`. After `conflict`, offer `solveConflict`. In the state `partly-accepted`, `problem` says why and `accepted` which ones have it; `acceptResult` tries the rest again. `canBringBack` tells whether `bringBackResult` is possible.
@@ -155,11 +155,30 @@ const { chatId } = await request('startChat', { projectId, agentId, modelId, eff
 
 **Hooks** always run in the project folder, with `CLAUDE_PROJECT_DIR` set to it. In a terminal they run where the agent is at that moment. `src/engine/agents/claude-hooks.ts` reads their commands and finds the files in the project that they start: scripts, links and what they point to, and scripts that are not there yet. Those are looked up at the start of each turn. A git command that has to replace such a script, such as switching to a branch with another version, is stopped there by the sandbox; do that yourself.
 
+**Several repositories.** `claude` starts in the first one and has one set of settings, so Puffin keeps them apart (`Guard`, `claude-rules.ts`, `claude-hooks.ts`):
+
+| Of each repository | How it counts |
+| --- | --- |
+| Allow rules, and “always allow” | Puffin judges them itself, only for that repository. A command counts when it is certain that all of it runs there, as with `cd ../web && npm test`. Else it is asked |
+| Deny and ask rules | For files only in that repository. For commands, web pages and MCP tools in the whole chat, because the strictest wins |
+| Hooks | Only after tool calls in that repository, and in its folder. Hooks without a tool, such as at the start, run for each |
+| `CLAUDE.md` and `CLAUDE.local.md` | Of the others Puffin adds the ones at their top. Deeper ones are not read by themselves |
+| Skills, commands, helper agents | All of them; with the same name the first repository wins |
+| MCP servers | All of them, each started in its own folder; one whose name is taken gets the name of its repository behind it |
+| Language, output style, attribution, `env`, plugins | Only of the first |
+| The sandbox | On for all when one of them wants it. An address is kept for the repository in which the command runs |
+
+A repository that is only read starts no hooks and no servers. Edit tools refuse it. In the sandbox commands cannot write there either; without it a command can, but only in the copy, and it stays out of the result. The project's own text and all of this can change between two messages: the system prompt is made again for each request (`snapshot: false`).
+
+The agent asks for another repository with the tool `add_repository`. After your yes, `claude` stops there and goes on in the same session, because it reads settings, sandbox and servers only when it starts. For you it stays one turn.
+
+Other folders are given in the settings (`permissions.additionalDirectories`) and not as an option of the SDK: with the option, `claude` would also load skills from there as they are, with hooks that run outside the sandbox.
+
 **Trust.** Before you trust a folder, Puffin runs only git commands that read git's own settings, with hooks and the file watcher off. It names settings files without reading them. Settings count from the project up to the top of its repository. A settings file that is a link, not an ordinary file, or larger than 256 KB is refused. When the content of the Claude settings or of `.mcp.json` changes, Puffin asks again. A folder with allow rules that you trusted before those counted is asked once more. Git hooks and filters that change later are not asked again; the engine runs neither. Something in `repository.brings` with the kind `ignored-setting` is a Claude setting that Puffin does not use.
 
 **The engine's own git** (`src/engine/git.ts`) never starts a program that a repository names, because an agent can make a repository inside the project. Files are read and written with settings that Puffin wrote (`withOwnSettings`), and git does not look inside nested repositories; Puffin compares those itself. The only filter is LFS, with a fixed command. This has a price: files of another filter, such as git-crypt, are in a checkpoint as they are on disk. When Puffin cannot tell safely whether a submodule changed, the checkpoint says that it is not covered. A new worktree has LFS files as pointers when their content is not on this computer.
 
-**The sandbox** is a switch per project, off at first. Without it a command can do what you can do in your terminal. With it, commands cannot leave the sandbox, whatever you or the settings say. They write only in the copy, in git's folder and in the sandbox's temporary folder, but not in what the user has staged or a branch that is open elsewhere, but not in git's hooks and settings, `.claude` and `.mcp.json`, nor in the scripts that hooks start. They cannot see Puffin's data folder. When the sandbox cannot start, the agent does not start either.
+**The sandbox** is a switch per project, off at first. Without it a command can do what you can do in your terminal. With it, commands cannot leave the sandbox, whatever you or the settings say. They write only in the copy, in git's folder and in the sandbox's temporary folder. They cannot write in what the user has staged, a branch that is open elsewhere, git's hooks and settings, `.claude`, `.mcp.json`, or the scripts that hooks start. They cannot see Puffin's data folder. When the sandbox cannot start, the agent does not start either.
 
 `gh`, and other programs written in Go, ask macOS whether a certificate is good. The sandbox closes that by default, and then `gh` says that your token is invalid, which is not so. Puffin opens it (`enableWeakerNetworkIsolation`), so `gh` works after you allow its address. A token in `GH_TOKEN` stays out of the sandbox; Puffin then says to sign in with `gh auth login` or to turn the sandbox off.
 
@@ -248,7 +267,7 @@ Rules that keep it calm:
 
 ## An adapter for another agent
 
-It implements `AgentAdapter` in `src/engine/agents/agent.ts`, and is added in `src/engine/main.ts`. `describe` says what the agent can do; the window shows only that. `run` gets `turn.repositories`, each with its folder, access, settings, rules and sandbox switch, and `turn.notes`. Rules and settings of one repository must not count in another. Work in `repositories[0].folder`; that is a copy, and `origin` is the folder of the user. Give the agent `turn.about` before the notes: it says where it works and what is missing there. The instructions that the agent finds in `origin` and not in the copy have to be added. After a rewind `turn.isRewound` is true: go on from `turn.session` in a fork, so tell `events.session` enough to come back to exactly the last message, and again whenever that changes. Also give the agent the instructions of the others when it does not read them itself. For another repository call `events.repository`, which resolves when its copy is ready. Tell `events.usage` after each call of the model, because the limit is checked there: then `signal` aborts.
+It implements `AgentAdapter` in `src/engine/agents/agent.ts`, and is added in `src/engine/main.ts`. `describe` says what the agent can do; the window shows only that. `run` gets `turn.repositories`, each with its folder, access, settings, rules and sandbox switch, and `turn.notes`. Rules and settings of one repository must not count in another. Work in `repositories[0].folder`; that is a copy, and `origin` is the folder of the user. Give the agent `turn.about` before the notes: it says where it works and what is missing there. The instructions that the agent finds in `origin` and not in the copy have to be added. After a rewind `turn.isRewound` is true: go on from `turn.session` in a fork, so tell `events.session` enough to come back to exactly the last message, and again whenever that changes. Also give the agent the instructions of the others when it does not read them itself. For another repository call `events.repository`, which resolves when its copy is ready; `repositoryTool` in `puffin-tools.ts` is a tool for it. From then on `turn.repositories` and `turn.about` have the new one, so read them again. `gitTools` takes the repositories as its third argument, and then the agent can say for which one a push is. Tell `events.usage` after each call of the model, because the limit is checked there: then `signal` aborts.
 
 ### Codex
 

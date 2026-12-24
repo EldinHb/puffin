@@ -1,0 +1,27 @@
+import { expect, test } from 'vitest';
+import { acceptIn, AFTER, BEFORE, forAll, homes, open, placesIn, reset, resultIn, useHomes } from './two-homes.ts';
+
+// One Accept for two repositories, with a fault at every step of it.
+
+useHomes();
+
+test('a fault at any step leaves both as they were, or both done', { timeout: 240_000 }, async () => {
+  reset(homes[0]!);
+  const count = await acceptIn(homes[0]!);
+  expect(placesIn(homes[0]!)).toEqual([AFTER, AFTER]);
+  const ends = await forAll(count, async (home, index) => {
+    const at = index + 1;
+    reset(home);
+    await acceptIn(home, at);
+    const { store, results } = open(home);
+    await results.start();
+    const [first, second] = placesIn(home);
+    expect(second, `step ${at}`).toEqual(first);
+    expect([BEFORE, AFTER]).toContainEqual(first);
+    const { state } = resultIn(store);
+    expect(state, `step ${at}`).toBe(first!.count === 2 ? 'accepted' : 'open');
+    store.close();
+    return state;
+  });
+  expect(new Set(ends)).toEqual(new Set(['open', 'accepted']));
+});

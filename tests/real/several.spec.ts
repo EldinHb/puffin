@@ -138,17 +138,22 @@ test('a repository that the agent asks for is there at once, and one Accept take
   expect([git(web, 'show', 'main:b.txt'), git(real.project, 'show', 'main:a.txt')]).toEqual(['x', '1']);
 });
 
-test('what the user changes between two messages counts for the next one', async ({ real }) => {
+test('what the user changes between two messages counts for the next one, and else the start stays the same for the cache', async ({ real }) => {
   const model = await real.openScripted(() => 'Ready.');
+  const send = async (text: string, number: number) => {
+    await real.ask('sendMessage', { chatId: real.chatId, text });
+    await expect.poll(() => real.chat.turns.length).toBe(number);
+    await real.until('Done');
+  };
   await real.start('First.');
   await real.until('Done');
-  await real.ask('updateProject', { projectId: real.state.projects[0]!.id, notes: 'words-two' });
-  await real.ask('sendMessage', { chatId: real.chatId, text: 'Second.' });
-  await expect.poll(() => real.chat.turns.length).toBe(2);
-  await real.until('Done');
-  const has = (text: string) => model.requests.map((one) => one.includes(text));
-  expect(has('words-two').at(0)).toBe(false);
-  expect(has('words-two').at(-1)).toBe(true);
+  await send('Second.', 2);
+  await real.ask('updateProject', { projectId: real.state.projects[0]!.id, notes: 'words-of-user' });
+  await send('Third.', 3);
+  const starts = model.requests.map((one) => JSON.parse(one) as { tools?: unknown[]; system: unknown }).filter(({ tools }) => tools?.length).map(({ system, tools }) => JSON.stringify([system, tools]));
+  expect(starts).toHaveLength(3);
+  expect(starts[1]).toBe(starts[0]);
+  expect(starts.map((one) => one.includes('words-of-user'))).toEqual([false, false, true]);
 });
 
 test('a skill on a branch that comes in as a worktree starts nothing outside the sandbox', async ({ real }) => {
