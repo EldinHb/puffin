@@ -67,7 +67,7 @@ test('a fault in the layout itself: the user goes on without a restart', async (
 
 test('an agent that cannot be used keeps saying why, also after Enter, and the message stays', async ({ garden }) => {
   await garden.app.close();
-  process.kill(garden.enginePid, 'SIGTERM');
+  garden.endEngine();
   writeFileSync(join(garden.home, 'signed-out'), '');
   await garden.open();
   await garden.send('Hello');

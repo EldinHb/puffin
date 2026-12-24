@@ -1,10 +1,21 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { ProblemError, type Agent } from '../../protocol/index.ts';
 import { ADDRESS_REASON, MODES, SENDS_REASON, type AgentAdapter, type Step, type TurnEvents, type TurnInput } from './agent.ts';
 
 /** While a file with this name is in the data folder, where the engine runs, nobody is signed in. */
 const SIGNED_OUT = 'signed-out';
+
+/** While a file with this name is there too, the agent stops writing once it wrote the words in it. For tests that need a turn to last. */
+const HOLD = 'hold';
+const isHeld = (written: string) => {
+  try {
+    const words = readFileSync(HOLD, 'utf8');
+    return words !== '' && written.trimEnd().endsWith(words);
+  } catch {
+    return false;
+  }
+};
 
 /**
  * An agent that follows a script, for development and tests. It costs nothing and touches no files.
@@ -57,9 +68,12 @@ export class FakeAgent implements AgentAdapter {
     };
     const say = async (text: string) => {
       const key = `text-${count++}`;
+      let written = '';
       for (const word of text.split(/(?<=\s)/)) {
-        await sleep(this.pace, undefined, { signal });
+        do await sleep(this.pace, undefined, { signal });
+        while (isHeld(written));
         events.text(key, word);
+        written += word;
         words++;
       }
       report();

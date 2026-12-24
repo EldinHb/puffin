@@ -65,6 +65,7 @@ test('an approval and a question are answered in place, and wait in the sidebar 
 
 test('stop, continue, and go on after a failure', async ({ garden }) => {
   const { view } = garden;
+  garden.holdAfter('Paragraph 1.');
   await garden.send('Give me a long reply');
   await expect(view).toContainText('Paragraph 1.');
   await view.getByRole('button', { name: 'Stop' }).click();
@@ -82,6 +83,7 @@ test('stop, continue, and go on after a failure', async ({ garden }) => {
 test('a message while the agent works: it waits, can be taken back, is taken along, or goes next', async ({ garden }) => {
   const { view } = garden;
   const waiting = view.getByRole('list', { name: 'Messages that wait' });
+  garden.holdAfter('Paragraph 1.');
   await garden.send('Give me a long reply');
   await expect(view).toContainText('Paragraph 1.');
   await garden.send('Also the porch');

@@ -1,5 +1,5 @@
 import { _electron, expect, test as base, type ElectronApplication, type Locator, type Page } from '@playwright/test';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Bridge } from '../../src/protocol/index.ts';
@@ -27,8 +27,39 @@ export class Puffin {
     this.page.on('console', (message) => message.type() === 'error' && this.errors.push(message.text()));
   }
 
-  size(width: number, height: number) {
-    return this.app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0]!.setContentSize(w, h), [width, height] as const);
+  /** Returns when the page has the new size and has been laid out in it. */
+  async size(width: number, height: number) {
+    await this.app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0]!.setContentSize(w, h), [width, height] as const);
+    await expect
+      .poll(async () => {
+        const [w, h, zoom] = await this.app.evaluate(({ BrowserWindow }) => {
+          const window = BrowserWindow.getAllWindows()[0]!;
+          return [...window.getContentSize(), window.webContents.getZoomFactor()] as [number, number, number];
+        });
+        const has = await this.page.evaluate(() => ({ w: innerWidth, h: innerHeight }));
+        return Math.abs(has.w * zoom - w) <= zoom && Math.abs(has.h * zoom - h) <= zoom;
+      })
+      .toBe(true);
+    await this.page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  }
+
+  /** Until nothing glides or enters any more. What turns for as long as the agent works does not count. */
+  async settled() {
+    const isStill = () =>
+      this.page.evaluate(() => {
+        const moves = document.getAnimations().some(({ playState, effect }) => playState === 'running' && effect?.getComputedTiming().endTime !== Infinity);
+        return !moves && !document.querySelector('#work > .spring');
+      });
+    await expect.poll(isStill).toBe(true);
+  }
+
+  /** The fake agent stops writing after these words, until they change or `goOn`. */
+  holdAfter(words: string) {
+    writeFileSync(join(this.home, 'hold'), words);
+  }
+
+  goOn() {
+    rmSync(join(this.home, 'hold'));
   }
 
   get enginePid() {
@@ -113,6 +144,10 @@ export class Puffin {
 
   async close() {
     await this.app.close().catch(() => {});
+    this.endEngine();
+  }
+
+  endEngine() {
     try {
       process.kill(this.enginePid, 'SIGTERM');
       process.kill(this.enginePid, 'SIGCONT'); // A test may have left it standing still.

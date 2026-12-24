@@ -218,4 +218,4 @@ A word in the message chooses what it does:
 
 It takes a message you send during a turn after its next step. During `long` there are no steps, so the message waits for the end. It has one model with efforts and a price, others without either, and one that is older than another. Fake Small has no Auto. In Auto and Full access the words above ask nothing, except `push` in Auto. New behaviour goes in `src/engine/agents/fake.ts`.
 
-One more thing to try: a file named `signed-out` in the data folder makes it report that nobody is signed in, until you delete it.
+One more thing to try: a file named `signed-out` in the data folder makes it report that nobody is signed in, until you delete it. A file named `hold` there makes it stop writing after the words in the file, until you change or delete it.

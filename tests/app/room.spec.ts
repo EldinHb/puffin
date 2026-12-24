@@ -19,7 +19,7 @@ async function manyPanes(garden: Puffin) {
   await garden.paneKey('-');
   await garden.box.fill('fourth');
   await expect.poll(() => garden.page.locator('.pane').count()).toBe(4);
-  await garden.page.waitForTimeout(700);
+  await garden.settled();
 }
 
 test('a small window shows fewer panes of a useful size, and all of them again when there is room', async ({ garden }) => {
@@ -152,7 +152,7 @@ test('the strip with keys and the message with Undo cover nothing you type in', 
   await garden.paneKey('x');
   const snack = page.locator('.snack.on');
   await expect(snack).toContainText('Undo');
-  await page.waitForTimeout(600);
+  await garden.settled();
   const work = (await page.locator('#work').boundingBox())!;
   const place = (await snack.boundingBox())!;
   expect(place.y).toBeGreaterThanOrEqual(0);
@@ -169,11 +169,12 @@ test('splitting past the limit says why', async ({ garden }) => {
 test('a tip comes and stays while a chat streams in another pane', async ({ garden }) => {
   const { page, view } = garden;
   await garden.paneKey('|');
+  garden.holdAfter('Paragraph 19.'); // It has to stream until the end of the test.
   await garden.send('Give me a long reply');
   await expect.poll(() => view.locator('.scroll').evaluate((one) => one.scrollTop)).toBeGreaterThan(0);
   await page.locator('.pane:not(.focus)').getByRole('button', { name: 'Zoom this pane' }).hover();
   const tip = page.locator('.tip');
-  await expect(tip).toBeVisible({ timeout: 2000 });
+  await expect(tip).toBeVisible();
   await page.waitForTimeout(500);
   await expect(tip).toBeVisible();
   await expect(view.getByRole('button', { name: 'Stop' })).toBeVisible(); // It did stream all that time.
@@ -263,6 +264,7 @@ test('mode, model and effort can be chosen in a pane of any width, and their nam
   await garden.tab('Hello').click();
 
   // By keyboard, in the narrowest pane and while the agent works.
+  garden.holdAfter('Paragraph 1.');
   await garden.send('long');
   await garden.box.fill('more');
   await expect(garden.view.getByRole('button', { name: 'Stop' })).toBeVisible();

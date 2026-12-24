@@ -110,8 +110,11 @@ export function agentThat(run: AgentAdapter['run'], describe = () => new FakeAge
   return { run, describe };
 }
 
+/** For what has to happen but is not measured: only the time limit of the test itself ends the wait, with the reason. */
+export const eventually = (check: () => void) => vi.waitFor(check, { timeout: 25_000, interval: 5 });
+
 export async function online(client = new TestClient()) {
-  await vi.waitFor(() => expect(client.state.connection).toBe('online'));
+  await eventually(() => expect(client.state.connection).toBe('online'));
   return client;
 }
 
@@ -131,7 +134,7 @@ export async function startChat(client: TestClient, text: string) {
 }
 
 export const until = (client: TestClient, chatId: string, status: string) =>
-  vi.waitFor(() => expect(client.status(chatId)).toBe(status), { timeout: 4000, interval: 5 });
+  eventually(() => expect(client.status(chatId)).toBe(status));
 
 beforeEach(async () => {
   folder = mkdtempSync(join(tmpdir(), 'puffin-'));

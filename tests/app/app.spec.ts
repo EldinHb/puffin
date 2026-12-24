@@ -9,15 +9,18 @@ import { expect, test } from './driver.ts';
 // The app, its engine and the line between them.
 
 test('quit during a turn, reopen, and the complete answer is there', async ({ garden }) => {
+  garden.holdAfter('Paragraph 1.');
   await garden.send('Give me a long reply');
   await expect(garden.view).toContainText('Paragraph 1.');
   const engine = garden.enginePid;
   await garden.app.close();
+  garden.holdAfter('Paragraph 9.'); // It writes on while there is no window.
 
   await garden.open();
   expect(garden.enginePid).toBe(engine);
+  await expect(garden.view).toContainText('Paragraph 9.');
   await expect(garden.view.getByRole('button', { name: 'Stop' })).toBeVisible();
-  await expect(garden.view).toContainText('Paragraph 1.');
+  garden.goOn();
   await garden.finished();
   const text = await garden.view.innerText();
   for (let number = 1; number <= 20; number++) expect(text.split(`Paragraph ${number}.`)).toHaveLength(2);
@@ -25,6 +28,7 @@ test('quit during a turn, reopen, and the complete answer is there', async ({ ga
 });
 
 test('when the engine is killed, the app starts another one and the chat can continue', async ({ garden }) => {
+  garden.holdAfter('Paragraph 1.');
   await garden.send('Give me a long reply');
   await expect(garden.view).toContainText('Paragraph 1.');
   await garden.box.fill('typed meanwhile');
@@ -61,7 +65,7 @@ test('a lost connection is said calmly, and what you do meanwhile is not lost', 
 
 test('an agent without a sign-in says what to do, and works as soon as you did it', async ({ garden }) => {
   await garden.app.close();
-  process.kill(garden.enginePid, 'SIGTERM');
+  garden.endEngine();
   writeFileSync(join(garden.home, 'signed-out'), '');
   await garden.open();
   const notice = garden.view.getByRole('alert');
@@ -132,8 +136,11 @@ test('the window is sandboxed, never shown, and never leaves its page', async ({
   garden.errors.length = 0; // The page says that the frame was refused.
 });
 
-test('the engine stops by itself after the app quits', async ({ garden }) => {
+test('the engine lets the agent finish after the app quits, and then stops by itself', async ({ garden }) => {
   const engine = garden.enginePid;
+  garden.holdAfter('Paragraph 1.');
+  await garden.send('Give me a long reply');
+  await expect(garden.view).toContainText('Paragraph 1.');
   const isAlive = () => {
     try {
       return process.kill(engine, 0);
@@ -143,7 +150,8 @@ test('the engine stops by itself after the app quits', async ({ garden }) => {
   };
   await garden.app.close();
   expect(isAlive()).toBe(true);
-  await expect.poll(isAlive, { timeout: 15_000 }).toBe(false);
+  garden.goOn();
+  await expect.poll(isAlive, { timeout: 25_000 }).toBe(false);
 });
 
 test('a second engine cannot take over the data of the first', async ({ puffin }) => {
@@ -185,7 +193,7 @@ test('messages that make no sense do not crash the app or the engine', async ({ 
 test('something that is not an engine cannot take its place unnoticed or crash the app', async ({ garden }) => {
   // An old socket that talks nonsense: the app goes on trying, and works when it is gone.
   await garden.app.close();
-  process.kill(garden.enginePid, 'SIGTERM');
+  garden.endEngine();
   const socket = join(garden.home, 'engine.sock');
   await expect.poll(() => existsSync(socket)).toBe(false);
   const fake = createServer((client) => {
