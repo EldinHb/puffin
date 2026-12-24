@@ -34,6 +34,18 @@ export type Brought = z.infer<typeof Brought>;
 export const AllowedAddress = z.object({ address: z.string(), allowedAt: time });
 export type AllowedAddress = z.infer<typeof AllowedAddress>;
 
+/** What an agent may do in this project without a question, because the user said "always" to an approval. */
+export const AllowedAction = z.object({
+  id,
+  agentId: id,
+  /** In words, as the approval said it. */
+  rule: z.string(),
+  /** As the agent itself writes them. */
+  rules: z.array(z.string()),
+  allowedAt: time,
+});
+export type AllowedAction = z.infer<typeof AllowedAction>;
+
 export const Project = z.object({
   id,
   name: z.string(),
@@ -47,6 +59,8 @@ export const Project = z.object({
   noCheckpoints: Problem.nullable().default(null),
   /** Show these with the project, each with a way to take it back (forgetAddress). */
   addresses: z.array(AllowedAddress).default([]),
+  /** Show these too, each with a way to take it back (forgetAllowed). */
+  allowed: z.array(AllowedAction).default([]),
   /**
    * Whether commands of agents run in a sandbox, from the next turn on. Without it they can do what
    * they can do in the user's own terminal. Only with it is there a question for each network address.
@@ -185,6 +199,11 @@ export const ApprovalItem = z.object({
    * this project (`forProject`). `reason` says what each yes means. Null for every other approval.
    */
   address: z.string().nullable().default(null),
+  /**
+   * What a yes for the project would allow from now on, in words. Then there is a third answer too: the
+   * same `forProject`. Show this text with it. Null when there is no such answer, as for a push.
+   */
+  always: z.string().nullable().default(null),
   state: askState,
   allowed: z.boolean().nullable(),
   /** True when the yes was for the project, and not only for this turn. */

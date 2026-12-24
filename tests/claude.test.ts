@@ -6,7 +6,7 @@ import { ClaudeAgent } from '../src/engine/agents/claude.ts';
 import { check, notFromProject, ownServers } from '../src/engine/agents/claude-settings.ts';
 import { AGENT_FIELDS, cleaned, SKILL_FIELDS } from '../src/engine/agents/claude-extras.ts';
 import { visible } from '../src/engine/visible.ts';
-import { approvalDetail, describeTool, leavesFolder, outputOf, reaches, readsKeys } from '../src/engine/agents/claude-tools.ts';
+import { approvalDetail, describeTool, leavesFolder, outputOf, reaches, readsKeys, ruleInWords, ruleText } from '../src/engine/agents/claude-tools.ts';
 
 // What can be tested without the real `claude`. tests/real has the rest.
 
@@ -198,4 +198,15 @@ test('output is text, and very long output is cut', () => {
   expect(outputOf([{ type: 'text', text: '[Subagent hand-back] For the agent only:\n  One\n    two\nagentId: a1\n<usage>x</usage>' }])).toBe('One\n  two');
   expect(outputOf('x'.repeat(30_000))).toMatch(/10000 more characters$/);
   expect(outputOf('x'.repeat(20_001))).toMatch(/… 1 more character$/);
+});
+
+test('a rule is only offered when Puffin can say exactly what it allows', () => {
+  const bash = (ruleContent: string) => ruleInWords({ toolName: 'Bash', ruleContent });
+  expect(bash('npm install *')).toBe('`npm install`, with anything after it');
+  expect(bash('node -p 40+2')).toBe('exactly `node -p 40+2`');
+  for (const strange of ['ls *.ts', 'npm:*', '* install *', 'a\nb', 'echo `x`', '']) expect(bash(strange), strange).toBeNull();
+  expect(ruleInWords({ toolName: 'mcp__notes__add' })).toBe('the tool add of notes');
+  expect(ruleInWords({ toolName: 'WebFetch', ruleContent: 'domain:example.com' })).toBe('web pages of example.com');
+  expect(ruleInWords({ toolName: 'Read', ruleContent: '//etc/**' })).toBeNull();
+  expect(ruleText({ toolName: 'Bash', ruleContent: 'python3 -c "print(1)"' })).toBe('Bash(python3 -c "print\\(1\\)")');
 });

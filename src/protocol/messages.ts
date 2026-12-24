@@ -37,7 +37,7 @@ export const requests = {
   /**
    * A new title, or another model or effort from the next turn on. Another mode counts at once, also
    * during a turn; a question that is already open stays. When the agent refuses the mode, nothing
-   * changes. A model that does not have the mode of the chat puts it back to where the agent starts.
+   * changes. A model that does not have the mode of the chat puts it on the most careful one it has.
    */
   updateChat: {
     params: z.strictObject({
@@ -66,12 +66,14 @@ export const requests = {
   stopTurn: { params: z.strictObject({ chatId: id }), result: nothing },
   /** An answer names the chat, turn and item it is for, as they are in the item. */
   answerApproval: {
-    /** `forProject` keeps a yes for later turns too. Only when the item has an address. */
+    /** `forProject` keeps a yes for later turns too. Only when the item has an `address` or `always`. */
     params: z.strictObject({ ...ask, allowed: z.boolean(), forProject: z.boolean().optional() }),
     result: nothing,
   },
   /** Takes back that an address was allowed for the project. It is asked again from the next turn on. */
   forgetAddress: { params: z.strictObject({ projectId: id, address: z.string().min(1) }), result: nothing },
+  /** Takes back an “always” of the user (`project.allowed`). It is asked again from the next turn on. */
+  forgetAllowed: { params: z.strictObject({ projectId: id, id }), result: nothing },
   /** Choices are labels of options. Text is the user's own answer, beside or instead of a choice. */
   answerQuestion: {
     params: z.strictObject({ ...ask, choices: z.array(z.string()), text: z.string().trim().min(1).nullable() }),

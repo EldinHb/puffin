@@ -25,11 +25,11 @@ test('a chat starts in “Accept edits”, or in the mode that the user chose fo
   await vi.waitFor(() => expect(client.state.agents).toHaveLength(1));
   expect(modeOf(client, await chat(client, 'Hello'))).toBe('auto');
   expect(modeOf(client, await chat(client, 'Hello', 'ask'))).toBe('ask');
-  // This model has no Auto. It then starts where the agent does.
-  expect(modeOf(client, await chat(client, 'Hello', undefined, 'fake-small'))).toBe('edits');
+  // This model has no Auto. It then starts in the most careful one.
+  expect(modeOf(client, await chat(client, 'Hello', undefined, 'fake-small'))).toBe('ask');
 });
 
-test('a mode that the model does not have is refused with the reason, and another model puts the mode back, never to a freer one', async () => {
+test('a mode that the model does not have is refused with the reason, and another model puts the mode on the most careful one', async () => {
   const client = await online();
   await client.ask('setDefaultMode', { agentId: 'fake', modeId: 'full' });
   const chatId = await chat(client, 'Hello', 'auto');
@@ -38,9 +38,9 @@ test('a mode that the model does not have is refused with the reason, and anothe
     ok: false, problem: { message: 'Fake Small cannot judge by itself what is safe.' },
   });
   await client.ask('updateChat', { chatId, modelId: 'fake-small' });
-  expect(client.chat(chatId).chat).toMatchObject({ modelId: 'fake-small', modeId: 'edits' });
+  expect(client.chat(chatId).chat).toMatchObject({ modelId: 'fake-small', modeId: 'ask' });
   expect(await client.request('updateChat', { chatId, modeId: 'auto', title: 'New' })).toMatchObject({ ok: false });
-  expect(client.chat(chatId).chat).toMatchObject({ modeId: 'edits', title: 'Hello' });
+  expect(client.chat(chatId).chat).toMatchObject({ modeId: 'ask', title: 'Hello' });
 });
 
 test('another mode counts during the turn, and a question that is open stays', async () => {
@@ -130,4 +130,40 @@ test('chats and projects of before this version keep loading, with “Accept edi
   const again = await online();
   expect(modeOf(again, chatId)).toBe('edits');
   expect(again.state.projects[0]).toMatchObject({ sandbox: false, folder: project.folder });
+});
+
+test('“always” is kept for the project, also after a restart, and can be taken back', async () => {
+  let client = await online();
+  const chatId = await startChat(client, 'approval');
+  const asked = () => client.chat(chatId).items.filter((item) => item.kind === 'approval');
+  await until(client, chatId, 'Asks for approval');
+  expect(asked()[0]).toMatchObject({ always: '`npm install`, with anything after it, in this project', address: null });
+  expect(await client.request('answerApproval', { ...naming(asked()[0]!), allowed: false, forProject: true })).toMatchObject({ problem: { code: 'invalid' } });
+  await client.ask('answerApproval', { ...naming(asked()[0]!), allowed: true, forProject: true });
+  await until(client, chatId, 'Done');
+  expect(asked()[0]).toMatchObject({ forProject: true });
+  const kept = client.state.projects[0]!.allowed;
+  expect(kept).toMatchObject([{ agentId: 'fake', rule: '`npm install`, with anything after it, in this project', rules: ['npm install *'] }]);
+
+  stop();
+  await start();
+  client = await online();
+  await vi.waitFor(() => expect(client.state.agents).toHaveLength(1));
+  await client.ask('loadChat', { chatId });
+  await client.ask('sendMessage', { chatId, text: 'approval' });
+  await until(client, chatId, 'Done');
+  expect(asked()).toHaveLength(1);
+  await client.ask('forgetAllowed', { projectId: client.state.projects[0]!.id, id: kept[0]!.id });
+  expect(client.state.projects[0]!.allowed).toEqual([]);
+  await client.ask('sendMessage', { chatId, text: 'approval' });
+  await until(client, chatId, 'Asks for approval');
+});
+
+test('an approval without “always” cannot be kept', async () => {
+  const client = await online();
+  const chatId = await startChat(client, 'helper with approval');
+  await until(client, chatId, 'Asks for approval');
+  const item = last(client, chatId);
+  expect(item).toMatchObject({ detail: 'rm .env', always: null });
+  expect(await client.request('answerApproval', { ...naming(item), allowed: true, forProject: true })).toMatchObject({ problem: { code: 'invalid' } });
 });

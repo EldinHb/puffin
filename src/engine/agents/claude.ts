@@ -6,6 +6,7 @@ import {
   type HookCallback,
   type Options,
   type PermissionMode,
+  type PermissionUpdate,
   type SDKAssistantMessage,
   type SDKPartialAssistantMessage,
   type SDKResultMessage,
@@ -28,7 +29,7 @@ import { checkVersion, findClaude, isSignedIn, notSignedIn, withoutPushKeys, typ
 import { hookScripts, hooksIn } from './claude-hooks.ts';
 import { checkedSettings, modesTurnedOff, ownInstructions, ownServers, serversIn, settingsFolder } from './claude-settings.ts';
 import {
-  approvalDetail, changedFile, describeTool, GIT_TOOL, helperName, hostOf, leavesFolder, outputOf, PUSH_TOOL, reaches, readsKeys, type ToolInput,
+  approvalDetail, changedFile, describeTool, GIT_TOOL, helperName, hostOf, leavesFolder, outputOf, PUSH_TOOL, ruleInWords, ruleText, reaches, readsKeys, type ToolInput,
 } from './claude-tools.ts';
 
 // Claude Code through the Agent SDK, which runs the `claude` the user installed and signed in to.
@@ -299,9 +300,10 @@ function withoutFollowing(env: Record<string, string>): Record<string, string> {
   return { ...env, [`GIT_CONFIG_KEY_${count}`]: 'branch.autoSetupMerge', [`GIT_CONFIG_VALUE_${count}`]: 'false', GIT_CONFIG_COUNT: String(count + 1) };
 }
 
-type OfTurn = Pick<TurnInput, 'folder' | 'projectSettings' | 'hasCheckpoint' | 'sandbox' | 'modeId'> & { extras: Extras; places: Places };
+type OfTurn = Pick<TurnInput, 'folder' | 'projectSettings' | 'hasCheckpoint' | 'sandbox' | 'modeId' | 'allowRules'> & { extras: Extras; places: Places };
 
 function optionsFor({ path, env }: ClaudeProgram, dataFolder: string, process: (pid: number) => void, turn?: OfTurn): Options {
+  // A yes for good is a rule like the ones in the settings.
   const { permissions, sandbox, limits, ...settings } = checkedSettings(env, turn?.projectSettings ?? []);
   const hasSandbox = turn?.sandbox ?? false;
   const modeId = turn?.modeId ?? 'ask';
@@ -335,7 +337,7 @@ function optionsFor({ path, env }: ClaudeProgram, dataFolder: string, process: (
       hooks: turn ? hooksIn(turn.folder, merged(settings.hooks, turn.extras.hooks)) : settings.hooks,
       ...(!hasSandbox && sandbox && { sandbox }),
       ...(turn?.places.hasFilters && { includeGitInstructions: false }),
-      permissions: { ...permissions, ...(hasSandbox && { additionalDirectories: [] }), deny: [...permissions.deny, `Read(/${dataFolder}/**)`, `Edit(/${dataFolder}/**)`, `Edit(/${root}/**)`] },
+      permissions: { ...permissions, allow: [...permissions.allow, ...(turn?.allowRules ?? [])], ...(hasSandbox && { additionalDirectories: [] }), deny: [...permissions.deny, `Read(/${dataFolder}/**)`, `Edit(/${dataFolder}/**)`, `Edit(/${root}/**)`] },
     } as Options['settings'],
     // When the user turned it on. Commands may write in the project; every network address is asked, and nothing leaves it.
     ...(hasSandbox && {
@@ -505,7 +507,7 @@ class Guard {
     return reason ? { hookSpecificOutput: { hookEventName: 'PreSkillShellCommand', permissionDecision: 'deny', permissionDecisionReason: reason } } : {};
   };
 
-  askUser: CanUseTool = async (name, given, { decisionReason, toolUseID, autoModeUnchecked }) => {
+  askUser: CanUseTool = async (name, given, { decisionReason, suggestions, toolUseID, autoModeUnchecked }) => {
     // A copy, so that what is shown is what runs.
     const input = structuredClone(given);
     const { folder, sandbox } = this.turn;
@@ -521,15 +523,25 @@ class Guard {
       const address = name === 'SandboxNetworkAccess' || (sandbox && name === 'WebFetch') ? (hostOf(input) ?? undefined) : undefined;
       const theirs = autoModeUnchecked ? 'Auto could not judge this one.' : /^This command requires approval\.?$/.test(decisionReason ?? '') ? null : (decisionReason ?? null);
       const why = address ? ADDRESS_REASON : (reason ?? (isPlanning && name === 'Bash' ? ONLY_PLANNING : theirs));
-      const allowed = await events.approve({ title, detail: approvalDetail(folder, input, note), note, reason: why, helper, address });
+      // Not when Puffin itself had a reason to ask: it would ask again all the same.
+      const kept: PermissionUpdate[] = [];
+      const offer = reason || address || isPlanning || (await this.losesWork(input)) ? null : ruleFrom(suggestions);
+      const always = offer && { rule: offer.words, rules: offer.rules, onChosen: () => void kept.push({ ...offer.update, destination: 'session' }) };
+      const allowed = await events.approve({ title, detail: approvalDetail(folder, input, note), note, reason: why, helper, address, always: always ?? undefined });
       if (!allowed) return { behavior: 'deny', message: REFUSED };
       const worktree = this.worktreeOf(name, input);
       if (worktree) this.agreed.add(worktree);
-      return { behavior: 'allow', updatedInput: input };
+      return { behavior: 'allow', updatedInput: input, updatedPermissions: kept };
     } catch {
       return { behavior: 'deny', message: 'The user stopped the turn.', interrupt: true };
     }
   };
+
+  /** A command that deletes what no checkpoint has is worth a question each time. */
+  private async losesWork({ command }: ToolInput) {
+    const { folder, repository } = this.turn;
+    return typeof command === 'string' && repository !== null && (await destroys(command, folder, repository).catch(() => 'unknown')) !== null;
+  }
 
   private async showPlan(input: ToolInput, helper: string | null) {
     if (typeof input.plan !== 'string' || !input.plan.trim()) return { behavior: 'deny' as const, message: 'There is no plan in the plan file yet. Write it there first, then use ExitPlanMode again.' };
@@ -581,6 +593,15 @@ class Guard {
     const file = changedFile(this.turn.folder, name, input);
     return file === null ? undefined : this.places.worktrees.find((path) => isInside(path, file) && !this.agreed.has(path));
   }
+}
+
+/** The rule that `claude` offers for "always", as a terminal does. Null when it has none, or one that we cannot say exactly. */
+function ruleFrom(suggestions: PermissionUpdate[] = []) {
+  const update = suggestions.find((one) => one.type === 'addRules' && one.behavior === 'allow');
+  if (update?.type !== 'addRules' || !update.rules.length) return null;
+  const words = update.rules.map(ruleInWords);
+  if (!words.every((one) => one !== null)) return null;
+  return { update, words: `${words.join(' and ')}, in this project`, rules: update.rules.map(ruleText) };
 }
 
 function pass(events: TurnEvents, messages: MessageQueue) {

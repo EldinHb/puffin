@@ -87,6 +87,30 @@ test('allow rules of the user and of a trusted project count, but not for a push
   await real.until('Done');
 });
 
+test('“always” counts at once, in later turns, and not for a push or for what no checkpoint has', async ({ real }) => {
+  real.write('.gitignore', '.env\n');
+  real.write('.env', 'x\n');
+  const calls = [bash('node -p "Math.max(1, 2)"'), bash('node -p "Math.max(1, 2)"'), bash('git push origin main'), bash('rm .env')];
+  await real.openScripted(({ text, results }) => (results < calls.length * (text.split('Go.').length - 1) ? [calls[results % calls.length]!] : 'Ready.'));
+  real.modeId = 'ask';
+  await real.start('Go.');
+  await real.until('Asks for approval');
+  const { chatId, turnId, id: itemId, ...item } = real.chat.items.at(-1)!;
+  expect(item).toMatchObject({ always: 'exactly `node -p "Math.max(1, 2)"`, in this project' });
+  await real.ask('answerApproval', { chatId, turnId, itemId, allowed: true, forProject: true });
+  const rest = [{ detail: 'git push origin main', always: null }, { detail: 'rm .env', always: null }];
+  expect(await real.answerAll(false)).toMatchObject(rest);
+  await real.until('Done');
+  await real.ask('sendMessage', { chatId, text: 'Go.' });
+  expect(await real.answerAll(false)).toMatchObject(rest);
+  await real.until('Done');
+  const project = real.state.projects[0]!;
+  await real.ask('forgetAllowed', { projectId: project.id, id: project.allowed[0]!.id });
+  await real.ask('sendMessage', { chatId, text: 'Go.' });
+  expect(await real.answerAll(false)).toHaveLength(4);
+  await real.until('Done');
+});
+
 test('another mode counts in the middle of a turn', async ({ real }) => {
   await real.openScripted([[bash('touch one')], [bash('touch two')], [bash('touch three')], [bash('sleep 2; touch four')], [bash('touch five')]]);
   real.modeId = 'ask';
@@ -141,6 +165,9 @@ for (const sandbox of [false, true]) {
     await real.ask('answerPlan', { ...(await plan(1)), modeId: null, text: 'Also think of zero' });
     const second = await plan(2);
     expect(real.read('sum.js')).toContain('a - b');
+    // Another mode does not answer the plan.
+    await real.ask('updateChat', { chatId: real.chatId, modeId: 'ask' });
+    expect(real.chat.items.at(-1)).toMatchObject({ kind: 'plan', state: 'open' });
     await real.ask('answerPlan', { ...second, modeId: 'edits', text: 'And be quick' });
     await real.until('Done');
     expect(real.read('sum.js')).toContain('a + b');

@@ -92,7 +92,7 @@ Agents get a few MCP tools from Puffin. A secret per run tells the engine who is
 
 **Reading commands is a help, not a boundary.** Puffin reads the command that the agent gives, not what a script or program inside it does. `sh release.sh` can push without this question. In Ask and Accept edits the command itself is asked; in Auto it is up to the model; with an allow rule nobody is asked.
 
-**Rules.** The user's allow, ask and deny rules count as in a terminal, and those of a project once it is trusted. A deny rule holds in every mode, also in Full access.
+**Rules.** The user's allow, ask and deny rules count as in a terminal, and those of a project once it is trusted. A deny rule holds in every mode, also in Full access. An approval can offer “always”: the exact rule in words, kept by the engine for that project. The window shows it, and the user can take it back.
 
 **The sandbox is a choice per project, off at first.** With it on:
 - Commands write only in the project and the sandbox's temporary folder, cannot see Puffin's data, and ask for each network address. That question says that the address could receive a push, a post or files. Settings cannot open it.
