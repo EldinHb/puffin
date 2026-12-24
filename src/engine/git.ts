@@ -403,7 +403,7 @@ async function shareFiles(repository: string, worktree: string, paths: string[],
   const folders = new Map<string, string[]>();
   for (const path of paths) folders.set(dirname(path), [...(folders.get(dirname(path)) ?? []), join(repository, path)]);
   await Promise.all([...folders.keys()].map((folder) => mkdir(join(worktree, folder), { recursive: true })));
-  await cloneFiles([...folders].map(([folder, from]) => ({ from, to: join(worktree, folder) })), signal);
+  await cloneFiles(worktree, [...folders].map(([folder, from]) => ({ from, to: join(worktree, folder) })), signal);
 }
 
 /** Writes the files of a new copy, which has none yet, with those that the user has too shared on the disk. */

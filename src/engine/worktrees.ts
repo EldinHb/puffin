@@ -161,7 +161,7 @@ export class Worktrees implements Copies {
       if (!isInside(realPath(folder), real)) continue; // It leads out of the project. It is reported as missing too.
       await mkdir(dirname(to), { recursive: true });
       if (lstatSync(real).isFile()) {
-        if (basename(real) === basename(to)) await cloneFiles([{ from: [real], to: dirname(to) }], signal);
+        if (basename(real) === basename(to)) await cloneFiles(to, [{ from: [real], to: dirname(to) }], signal);
         else await copyFile(real, to);
         continue;
       }

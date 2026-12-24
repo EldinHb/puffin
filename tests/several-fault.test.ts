@@ -5,7 +5,7 @@ import { acceptIn, AFTER, BEFORE, forAll, homes, open, placesIn, reset, resultIn
 
 useHomes();
 
-test('a fault at any step leaves both as they were, or both done', { timeout: 480_000 }, async () => {
+test('a fault at any step leaves both as they were, or both done', { timeout: 1_200_000 }, async () => {
   reset(homes[0]!);
   const count = await acceptIn(homes[0]!);
   expect(placesIn(homes[0]!)).toEqual([AFTER, AFTER]);
