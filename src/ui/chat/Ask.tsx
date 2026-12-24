@@ -224,9 +224,12 @@ export function AskedRepository({ item, unanswered }: { item: RepositoryItem; un
 
 /** The chat stopped at its limit, and stays so until you decide. */
 export function Limit({ item }: { item: LimitItem }) {
+  const hasLimit = useEngine((state) => state.chats.get(item.chatId)?.chat.limit != null);
   if (item.state === 'answered') {
     const { raisedTo, limit } = item;
-    const said = raisedTo === null ? 'You stopped it here. The work so far is kept.' : raisedTo === 'none' ? 'You took the limit away.' : `You allowed ${money(raisedTo - limit)} more.`;
+    // The $5 that every chat once had went away by itself.
+    const stopped = hasLimit ? 'You stopped it here. The work so far is kept.' : 'It stopped here. This chat has no limit any more.';
+    const said = raisedTo === null ? stopped : raisedTo === 'none' ? 'You took the limit away.' : `You allowed ${money(raisedTo - limit)} more.`;
     return (
       <Entering as="div" kind="rise" className="msg" id={`${item.id}-answer`}>
         <p className="dim">

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { repositoriesOf, type Agent, type AgentModel, type ChatState, type ProjectRepository, type WaitingMessage } from '../../protocol/index.ts';
-import { request, useEngine } from '../client.ts';
+import { engineState, request, useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import type { IconName } from '../icons/icons.ts';
 import { focusInside } from '../lib/focus.ts';
@@ -228,18 +228,7 @@ function StartChips({ tabId }: { tabId: string }) {
       {agent && (
         <Chip
           label={`Agent: ${agent.name}`}
-          onOpen={(anchor) =>
-            openMenu(
-              anchor,
-              'Agent',
-              agents.map(({ id, name, problem }) => ({
-                text: name,
-                sub: problem?.message ?? null,
-                checked: id === agent.id,
-                run: () => choose(tabId, { agentId: id, modelId: null, effortId: null, modeId: null }),
-              })),
-            )
-          }
+          onOpen={(anchor) => openMenu(anchor, 'Agent', agentItems(agent.id, (agentId) => choose(tabId, { agentId, modelId: null, effortId: null, modeId: null })))}
         >
           {agent.name}
         </Chip>
@@ -300,6 +289,10 @@ function RepositoriesChip({ tabId, list, isQuiet = false }: { tabId: string; lis
     </button>
   );
 }
+
+/** Just after a start some agents answer later. The engine gives them in one order, so they come at the end. */
+const agentItems = (agentId: string, pick: (agentId: string) => void) => (): MenuItem[] =>
+  engineState().agents.map(({ id, name, problem }) => ({ id, text: name, sub: problem?.message ?? null, checked: id === agentId, run: () => pick(id) }));
 
 /** The current models, and the chosen one. The older ones are behind one more step. */
 function modelItems(anchor: HTMLElement, agent: Agent, modelId: string, pick: (modelId: string) => void): MenuItem[] {

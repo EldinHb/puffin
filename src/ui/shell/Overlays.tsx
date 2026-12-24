@@ -56,7 +56,9 @@ function All() {
 
 function Menu() {
   const element = useRef<HTMLDivElement>(null);
-  const [{ anchor, label, items }] = useState(() => menu.get()!);
+  const [{ anchor, label, items: given }] = useState(() => menu.get()!);
+  useEngine(({ agents }) => agents);
+  const items = typeof given === 'function' ? given() : given;
 
   useLayoutEffect(() => {
     const own = element.current!;
@@ -77,6 +79,13 @@ function Menu() {
       anchor.setAttribute('aria-expanded', 'false');
     };
   }, [anchor]);
+
+  // One that grew stays in the window.
+  useLayoutEffect(() => {
+    const own = element.current!;
+    const over = own.offsetTop + own.offsetHeight - (innerHeight - 8);
+    if (over > 0) own.style.top = `${Math.max(8, own.offsetTop - over)}px`;
+  }, [items.length]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     const buttons = [...event.currentTarget.querySelectorAll('button')];
@@ -105,7 +114,7 @@ function Menu() {
         const isChoice = item.checked !== undefined;
         return (
           <button
-            key={index}
+            key={item.id ?? index}
             type="button"
             tabIndex={-1}
             role={isChoice ? 'menuitemradio' : 'menuitem'}

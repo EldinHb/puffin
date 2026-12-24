@@ -1,5 +1,5 @@
 import type { Locator } from '@playwright/test';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { weakText } from './contrast.ts';
 import { expect, test, type Puffin } from './driver.ts';
@@ -179,6 +179,7 @@ test('at its limit a chat stops and asks; you allow more, or stop there', async 
   await expect(page.getByRole('menu').locator('button', { hasText: '$5' })).toContainText('This chat already used more.');
   await item(garden, 'No limit').click();
   await expect(view.locator('.use')).toHaveText(/^about \$1\d/);
+  await expect(view.getByText('It stopped here. This chat has no limit any more.')).toBeVisible();
 
   // The next chat starts with the limit from the settings.
   await garden.newChat();
@@ -226,6 +227,26 @@ test('no limit can be chosen at the limit, in the menu of the cost, and while th
   await garden.wrote('Everything is finished now.');
   await garden.finished();
   await expect(page.getByRole('region', { name: 'Needs you' })).toHaveCount(0);
+});
+
+test('an agent that answers late joins the open menu, and nothing in it moves', async ({ garden }) => {
+  await garden.app.close();
+  garden.endEngine();
+  writeFileSync(join(garden.home, 'late'), '');
+  await garden.open();
+  await garden.newChat();
+  await garden.view.getByRole('button', { name: 'Agent: Fake agent' }).press('Enter');
+  const choices = garden.page.getByRole('menu', { name: 'Agent' }).getByRole('menuitemradio');
+  await expect(choices).toHaveText(['Fake agent']);
+  await garden.settled();
+  const before = await choices.first().boundingBox();
+  rmSync(join(garden.home, 'late'));
+  await expect(choices).toHaveText(['Fake agent', 'Fake Codex', 'Fake Antigravity']);
+  await expect(choices.first()).toBeFocused();
+  expect(await choices.first().boundingBox()).toEqual(before);
+  await garden.page.keyboard.press('ArrowDown');
+  await garden.page.keyboard.press('Enter');
+  await expect(garden.view.getByRole('button', { name: 'Agent: Fake Codex' })).toBeVisible();
 });
 
 test('each agent has its own models, modes, warnings and limit', async ({ garden }) => {

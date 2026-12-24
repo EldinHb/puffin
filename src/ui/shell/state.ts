@@ -71,17 +71,18 @@ export const renaming = createStore<string | null>(null);
 export type MenuItem =
   | { head: string }
   /** `cannot` says why it is there but cannot be chosen now. */
-  | { text: string; sub?: string | null; icon?: IconName; checked?: boolean; cannot?: string | null; run: () => void };
+  | { text: string; sub?: string | null; icon?: IconName; checked?: boolean; cannot?: string | null; /** For a list that can grow while it is open. */ id?: string; run: () => void };
 
 interface Menu {
   anchor: HTMLElement;
   label: string;
-  items: MenuItem[];
+  /** A function is asked again when the engine finds another agent. */
+  items: MenuItem[] | (() => MenuItem[]);
 }
 
 export const menu = createStore<Menu | null>(null);
 
-export const openMenu = (anchor: HTMLElement, label: string, items: MenuItem[]) => menu.set({ anchor, label, items });
+export const openMenu = (anchor: HTMLElement, label: string, items: Menu['items']) => menu.set({ anchor, label, items });
 
 export function closeMenu({ focusBack = false } = {}) {
   const open = menu.get();

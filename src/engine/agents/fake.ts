@@ -7,6 +7,8 @@ import { ADDRESS_REASON, MODES, SENDS_REASON, type AgentAdapter, type Step, type
 
 /** While a file with this name is in the data folder, where the engine runs, nobody is signed in. */
 const SIGNED_OUT = 'signed-out';
+/** While a file with this name is there, Fake Codex does not answer, as an agent that takes long to start. */
+const LATE = 'late';
 
 /** While a file with this name is there too, the agent stops writing once it wrote the words in it. For tests that need a turn to last. */
 const HOLD = 'hold';
@@ -71,16 +73,17 @@ export class FakeAgent implements AgentAdapter {
     private readonly copies?: ScriptedCopies,
   ) {}
 
-  describe(): Promise<Agent> {
+  async describe(): Promise<Agent> {
     const { models } = KINDS[this.id];
-    return Promise.resolve({
+    while (this.id === 'codex' && existsSync(LATE)) await sleep(50);
+    return {
       id: this.id,
       ...KINDS[this.id],
       defaultModelId: models[0]!.id,
       problem: existsSync(SIGNED_OUT)
         ? { code: 'agent-not-signed-in', message: 'Nobody is signed in to the fake agent.', fix: 'Sign in in a terminal. Puffin notices it by itself.' }
         : null,
-    });
+    };
   }
 
   async run({ prompt, repositories, modelId, effortId, modeId, signal }: TurnInput, events: TurnEvents) {
