@@ -528,7 +528,33 @@ export const WatchItem = z.object({
 });
 export type WatchItem = z.infer<typeof WatchItem>;
 
-export const Item = z.discriminatedUnion('kind', [TextItem, StepItem, QuestionItem, ApprovalItem, PlanItem, RepositoryItem, LimitItem, ResultItem, PullRequestItem, ReviewItem, WatchItem]);
+/**
+ * What Puffin did in one round of watching a pull request, so that the user need not look on GitHub. It
+ * is there from the start of the round and grows with it. What the agent did is in the turn itself.
+ */
+export const RoundItem = z.object({
+  ...itemBase,
+  kind: z.literal('round'),
+  source: Source,
+  /** Counts from 1. */
+  round: z.number().int(),
+  /** What came in, as others wrote it. */
+  comments: z.array(z.object({ id, author: z.string(), text: z.string(), url: z.string() })),
+  /** What the agent changed for it. */
+  files: z.array(ChangedFile),
+  tests: TestRun.nullable(),
+  /** Null when nothing was, or not yet. */
+  pushed: z.object({ commit: z.string(), branch: z.string(), at: time }).nullable(),
+  /** One for each comment that gets one, in full with the line at its end. `url` is null until it is on GitHub. */
+  answers: z.array(z.object({ commentId: id, text: z.string(), url: z.string().nullable(), isResolved: z.boolean() })),
+  /** Who was asked to look again. */
+  askedAgain: z.array(z.string()),
+  /** "stopped": a "watch" item says why. What was sent until then is in here. */
+  state: z.enum(['working', 'sending', 'done', 'stopped']),
+});
+export type RoundItem = z.infer<typeof RoundItem>;
+
+export const Item = z.discriminatedUnion('kind', [TextItem, StepItem, QuestionItem, ApprovalItem, PlanItem, RepositoryItem, LimitItem, ResultItem, PullRequestItem, ReviewItem, WatchItem, RoundItem]);
 export type Item = z.infer<typeof Item>;
 /** What an agent waits for during its turn. */
 export type AskItem = QuestionItem | ApprovalItem | PlanItem | RepositoryItem;

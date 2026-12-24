@@ -1,6 +1,6 @@
 # Daily tools: the design of milestone 3
 
-Files, search, terminal, git, GitHub, use of the subscription, and prompts. **Built so far:** the records and requests, the routing in the engine, and fakes that play all of it (`npm run dev` with the fake agent). The real halves and the screens are not. What each call does exactly stands in the contracts: `src/plugins/<id>/contract.ts`.
+Files, search, terminal, git, GitHub, use of the subscription, and prompts. **Built so far:** the records and requests, the routing in the engine, all that the engine offers a plugin (`Host`), the use of the subscription, the agents' own commands, and fakes that play the plugins (`npm run dev` with the fake agent). The real halves and the screens are not. What each call does exactly stands in the contracts: `src/plugins/<id>/contract.ts`.
 
 ## 1. The plugin API
 
@@ -13,7 +13,7 @@ A plugin is a **manifest**, a **contract**, a half in the engine and a half in t
 - **In the window** a tab knows what it is about (one text, saved with the layout), whether it is in view, and what it kept, such as a draft. Closing a tab with a draft can be undone, as with chats. Tabs draw with our components and tokens only.
 - **Needs you** is not in the API. The three items for GitHub are records of Puffin itself, so the notification of the system works for them too.
 - **After a lost connection a topic starts over**, also that of a terminal. Going on from a number would need a history per window; the whole screen of 5,000 lines takes 31 ms and a lost connection is rare.
-- **`Host`** is all that an engine half gets: the folder of a place, one queue per repository, the environment of the user's shell, a store of its own, and chats.
+- **`Host`** is all that an engine half gets: the folder of a place, one queue per repository, the environment of the user's shell, a store of its own, and chats. The queue (`src/engine/queue.ts`) is the one of Accept and of agents' pushes too, and counts all worktrees of a repository as one.
 
 **For milestone 6.** An outside plugin has the same manifest, calls and topics, over a message port and from its own process. It differs in how it draws (in its frame) and in what it may be granted. Not decided here: how a user reviews permissions, network, and versions. Nothing above has to change for those.
 
@@ -29,7 +29,7 @@ Every call about files has a `Place`: `own` (the user's folder) or `copy` (that 
 - A file in a copy says why it cannot be changed, and offers “Say something about this line”, as Changes does.
 - **A chat without a copy** has no `copy` place: before its first turn, and always when it works in the folder itself (`chat.worksInFolder`). Its files then are those of **your folder**, and are called that.
 - **Only the place is kept**, never the path. The path of a copy can change when it is made again, so `folderOf` is asked each time, and a topic follows the record of the chat.
-- A copy that was put away is made again when it is opened. Now only the next message does that, so this is work for B1. When its work was accepted or the chat is gone, the tab says so and offers the same file in your folder.
+- A copy that was put away is made again when it is opened, with its setup command, so that can take a while. A message meanwhile waits for the same copy. A copy that somebody looked at stays for two weeks more, as long as the engine runs. When its work was accepted or the chat is gone, the tab says so and offers the same file in your folder.
 - With several repositories, each is a folder at the top of the list.
 - The Git view only shows the user's own repositories. What an agent changed is in its chat.
 
@@ -55,7 +55,7 @@ node-pty needs care when packaging: its `spawn-helper` is not executable after a
 
 - **Writing** needs the `version` that was read. When the file changed on the disk meanwhile, the engine refuses with `file-changed` and the user chooses. The file is replaced in one step, with its rights, line ends and encoding. An open file without edits follows the disk.
 - **Unsaved edits** are kept in the window's own data and are there after a restart, with the version they started from.
-- **Removed and discarded** files stay with Puffin for a day, for Undo.
+- **Removed and discarded** files stay for 14 days in `puffin-kept`, as what Accept replaces does, with the same list of where they came from. One rule for everything that Puffin takes away.
 - **A path** may not leave its place, also not through a link.
 - **The terminal** is the user's own shell with their environment. No agent and no other plugin sees it, and nothing in it asks. It goes on when its tab or the window closes, and ends with the engine. While a program runs in it the engine stays; a shell that only waits does not hold it.
 - **A flood of output** waits for the window: after 500,000 characters that were not drawn the program is held.
@@ -77,11 +77,18 @@ All of it goes through the user's `gh`, with their login. Puffin never reads the
 
 **From an issue.** Paste a link or choose one. `startChat` takes it as `source`: the engine reads the text and gives it to the agent as what others wrote. The chat shows it apart from the user's words.
 
-**A pull request after Accept.** Accept now moves the user's `main`. After a pull request is merged as one commit, their `main` and that of GitHub would differ for good. So Accept can also put the work on a **new branch** (`acceptResult` with `newBranch`) and leave the user's branch and files as they are. The name is that of the user: when a repository has that branch already, Accept refuses and changes nothing, and does not choose another name. The result counts as accepted, so the same work cannot also go on the user's `main` by a second Accept. Address and base come from the user's own repository, not from the copy, where a remote can point elsewhere. Then the agent drafts title and text per repository, with the commit message that it proposed as the start, the user changes them, and Puffin pushes and opens them one by one. When all are open, each gets a line with links to the others. After a break only the missing ones are opened: Puffin first looks whether GitHub has one for that branch.
+**A pull request after Accept.** Accept now moves the user's `main`. After a pull request is merged as one commit, their `main` and that of GitHub would differ for good. So Accept can also put the work on a **new branch** (`acceptResult` with `newBranch`) and leave the user's branch and files as they are. The name is that of the user: when a repository has that branch already, Accept refuses and changes nothing, and does not choose another name. The result counts as accepted, so the same work cannot also go on the user's `main` by a second Accept. Address and base come from the user's own repository, not from the copy, where a remote can point elsewhere. Then the agent drafts title and text per repository, with the line that an agent wrote it at the end, with the commit message that it proposed as the start, the user changes them, and Puffin pushes and opens them one by one. When all are open, each gets a line with links to the others. After a break only the missing ones are opened: Puffin first looks whether GitHub has one for that branch.
 
 **A review.** A new chat, with a copy of the pull request, only to read. It is code of a stranger: setup commands, hooks and settings of the folder that differ from the user's own do not run without a question. The agent proposes comments; the user ticks and changes them; they are posted as one review in one call.
 
 **On the screen.** A draft or review is a short card in the chat, which opens a tab beside it, as a result does with Changes. Before anything is posted, the tab says with which account and to which repository.
+
+**What GitHub answers**, seen on 24 December 2026 on `cli/cli` with `gh` 2.103.2, only reading. The shape is in `tests/fixtures/github`, without names or texts.
+- One question for several pull requests costs 1 point of 5,000 an hour. All of one, with threads and reviews, costs a few.
+- When one of them is gone, `gh` ends with 1 and an error, but the answer for the others is there. So the output counts, not only how it ended.
+- `updatedAt` was never older than the newest comment or review in it, in 40 of 40. None of those comments was edited, so for edits the full look stays needed.
+- A hidden mark (`<!-- … -->`) is in the text of a comment that GitHub gives back.
+- Looking for the pull request of a branch also finds those of forks with the same branch name. Only one from the same repository counts.
 
 ## 7. Watching a pull request
 
@@ -109,7 +116,7 @@ The database holds each comment by GitHub's own id, with what was decided and a 
 - **What stays possible:** GitHub has no key that refuses a second answer. If it shows an answer much later than it took it, a double one could follow. We rather stop and ask than send again.
 
 ### Whose comments count
-- **By themselves:** people who can write in the repository, asked of GitHub for each person. When that cannot be read, they do not count.
+- **By themselves:** people who can write in the repository, asked of GitHub for each person. GitHub only tells that to who can write there too. So in a repository of others nobody counts by themselves, and the user chooses who does. The `authorAssociation` beside a comment is of no use: it calls members of an organisation “contributor” when they keep that to themselves.
 - **Not by themselves:** everyone else, and every bot. They show up with a choice, and the user can say that this person counts for this pull request.
 - **Never a reason to start:** the user's own comments. A thread that the user answered is left alone.
 - **A comment that was edited** counts as new, and only when the editor counts too.
@@ -122,6 +129,11 @@ It stops with a card in its chat, which is also in Needs you, and pushes and ans
 - the number of rounds (5) or the spending limit is reached;
 - the same thread was opened again twice;
 - the work or an answer holds something sensitive: a key, a change of a workflow, hook or setting.
+
+### What the user sees of it
+- **Before switching on** (`means` and `notWith` in the topic `watches`): that Puffin will push and answer under their name without asking, that the agent works in the sandbox for it and what does not work there, and why Antigravity is not offered.
+- **Each round is in the chat** (item `round`): what came in, what changed, the tests, what was pushed, each answer in full with its link, and who was asked again. It grows during the round, so after a break it says how far that came.
+- **Each answer ends with a line that an agent wrote it.** The user can change that line or switch it off.
 
 It ends by itself when the pull request is merged or closed. “Stop watching” works at once; what is being sent is finished first.
 
@@ -142,8 +154,8 @@ It works while the engine runs, and a watch keeps the engine running. What came 
 
 ## 8. Subscription and prompts
 
-- **Subscription.** `agent.subscription` has each limit with its percentage and when it starts again. Claude Code and Codex report it. In Claude Code's SDK the full call is marked experimental, so without it Puffin shows what comes along with turns. Antigravity reports nothing that we found; then nothing is shown. The Agent menu says it in words beside the bar, such as “62% used, starts again at 18:00”.
-- **Prompts** are records with a name and a text, for all projects or one. Choosing one in the palette puts it in the reply box, after what is there already, and does not send it. `agentCommands` lists what the agent has itself, for the same palette, with the name of the agent beside it. Claude Code and Codex can say it; for Antigravity it is not looked at yet.
+- **Subscription.** `agent.subscription` has each limit with its percentage and when it starts again. Claude Code and Codex report it. It is asked with the models, and follows while an agent works. In Claude Code's SDK the call is marked experimental; when it goes, nothing is shown. Antigravity reports nothing that we found; then nothing is shown. The Agent menu says it in words beside the bar, such as “62% used, starts again at 18:00”.
+- **Prompts** are records with a name and a text, for all projects or one. Choosing one in the palette puts it in the reply box, after what is there already, and does not send it. `agentCommands` lists what the agent has itself, for the same palette, with the name of the agent beside it. Claude Code and Codex say it without a turn, with the skills of a project that the user trusts. Antigravity would need a session for it, and each of those stays in the user's own list, so it is not asked.
 
 ## 9. Order
 

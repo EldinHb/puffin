@@ -46,7 +46,7 @@ export const files = contract({
     makeFolder: { permission: 'files:write', params: z.strictObject(at), result: z.object({}) },
     /** Never over something that is there. */
     move: { permission: 'files:write', params: z.strictObject({ ...at, to: path.min(1) }), result: z.object({}) },
-    /** Puffin keeps it for a day. `undo` is for `bringBack`. */
+    /** Puffin keeps it for 14 days. `undo` is for `bringBack`. */
     remove: { permission: 'files:write', params: z.strictObject(at), result: z.object({ undo: z.string() }) },
     bringBack: { permission: null, params: z.strictObject({ undo: z.string() }), result: z.object({}) },
   },

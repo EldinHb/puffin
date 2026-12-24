@@ -190,6 +190,12 @@ test('a watch works on comments without a question and ends when the pull reques
   expect([...new Set(states.map(({ watches }) => watches[0]?.state))]).toEqual([undefined, 'watching', 'working', 'sending', 'ended']);
   expect(client.chat(chatId).turns).toMatchObject([{}, { startedBy: 'watch', state: 'done' }]);
   expect(client.chat(chatId).items.some(({ kind }) => kind === 'approval' || kind === 'watch')).toBe(false);
+  // All of it can be seen in the chat, without looking on GitHub.
+  expect(client.chat(chatId).items.filter(({ kind }) => kind === 'round')).toMatchObject([{
+    round: 1, state: 'done', comments: [{ author: 'noor' }], files: [{ path: 'src/frost/warning.ts' }], tests: { state: 'passed' }, pushed: { branch: 'work-41' },
+    answers: [{ commentId: 'c1', text: expect.stringMatching(/\n\nWritten by an agent$/) as string, url: expect.stringContaining('#answer') as string, isResolved: true }], askedAgain: ['noor'],
+  }]);
+  expect(states[0]).toMatchObject({ notWith: [{ agentId: 'antigravity' }], means: [expect.any(String), expect.stringContaining('sandbox'), expect.any(String)] });
 });
 
 test.each([[42, 'disagrees'], [43, 'stranger']])('pull request %i stops because of “%s”, waits in Needs you over a restart, and goes on when the user says so', async (number, why) => {

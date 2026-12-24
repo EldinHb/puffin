@@ -1,9 +1,9 @@
 import { existsSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
-import type { EngineHalf, HostSoFar } from '../../plugin-api/index.ts';
+import type { EngineHalf, Host } from '../../plugin-api/index.ts';
 import { ProblemError, type Problem, type PullRequestItem, type ReviewItem, type Source, type WatchItem } from '../../protocol/index.ts';
 import { Followers } from '../followers.ts';
-import { git as contract, manifest, type GitFile, type GitState, type PullRequest, type Watch } from './contract.ts';
+import { git as contract, manifest, type GitFile, type GitState, type PullRequest, type Watch, SIGNATURE } from './contract.ts';
 
 /** While a file with this name is in the data folder, where the engine runs, nobody is signed in to GitHub. */
 const SIGNED_OUT = 'github-signed-out';
@@ -20,6 +20,12 @@ const ISSUES = [
 ];
 
 /** What each pull request plays when it is watched. */
+const MEANS = [
+  'Puffin looks at this pull request while its engine runs. For comments of people who can write in the repository, the agent changes the code, and Puffin pushes and answers under your name without asking you.',
+  'The agent works in the sandbox for this, also when it is off for the project: it reaches no network and no login. Commands that need those do not work there.',
+  'It never merges, and stops with a reason when it is not sure.',
+];
+const NOT_WITH = [{ agentId: 'antigravity', reason: 'Antigravity cannot work in the sandbox from Puffin, and watching needs it: comments of others could otherwise make it send something.' }];
 const PULLS: { number: number; title: string; isMine: boolean; says: { id: string; author: string; text: string; path: string | null }[]; stops: Pick<WatchItem, 'why' | 'text' | 'note'> | null }[] = [
   { number: 41, title: 'Use the time zone of the garden', isMine: true, stops: null, says: [{ id: 'c1', author: 'noor', text: 'Please add a test with a garden in Tokyo.', path: 'src/frost/warning.ts' }] },
   {
@@ -37,7 +43,7 @@ const PULLS: { number: number; title: string; isMine: boolean; says: { id: strin
 export const fakeGit = (pace = 15) => ({
   manifest,
   contract,
-  start(host: HostSoFar): EngineHalf<typeof contract> {
+  start(host: Host): EngineHalf<typeof contract> {
     const stopping = new AbortController();
     const wait = (steps: number) => sleep(pace * steps, undefined, { signal: stopping.signal });
     /** For work that goes on after its call. It ends without a word when the plugin stops. */
@@ -97,7 +103,7 @@ export const fakeGit = (pace = 15) => ({
     }));
 
     const watchOf = (url: string) => host.store.get(`watch:${url}`) as Watch | undefined;
-    const watches = new Followers(() => ({ watches: host.store.list('watch:').map(({ value }) => value as Watch) }));
+    const watches = new Followers(() => ({ watches: host.store.list('watch:').map(({ value }) => value as Watch), means: MEANS, notWith: NOT_WITH }));
     const setWatch = (watch: Watch, next: Partial<Watch>): Watch => {
       const now = { ...(watchOf(watch.source.url) ?? watch), ...next };
       host.store.write({ [`watch:${watch.source.url}`]: now });
@@ -112,14 +118,24 @@ export const fakeGit = (pace = 15) => ({
       const now = setWatch(watch, { state: 'working', rounds: watch.rounds + 1 });
       const words = [...says.map(({ author, text }) => `${author}: ${text}`), ...(extra ? [`You: ${extra}`] : [])].join('\n\n');
       host.chats.goOn(watch.chatId, { text: words, source: watch.source });
+      const comments = says.map(({ id, author, text }) => ({ id, author, text, url: `${watch.source.url}#${id}` }));
+      const itemId = host.chats.addItem(watch.chatId, { kind: 'round', source: watch.source, round: now.rounds, comments, files: [], tests: null, pushed: null, answers: [], askedAgain: [], state: 'working' });
       const turn = await host.chats.afterTurn(watch.chatId);
-      if (isOver()) return;
+      if (isOver()) return host.chats.changeItem(itemId, { state: 'stopped' });
       if (turn.state !== 'done') {
+        host.chats.changeItem(itemId, { state: 'stopped' });
         host.chats.addItem(watch.chatId, { kind: 'watch', source: watch.source, why: 'tests-fail', text: 'The agent stopped before the work was finished. Nothing was pushed or answered.', note: null, comments: [], state: 'open' });
         return void setWatch(now, { state: 'needs-you' });
       }
       setWatch(now, { state: 'sending' });
-      await wait(60);
+      const answers = says.map(({ id }) => ({ commentId: id, text: ['Done, with a test for it.', watch.signature].filter(Boolean).join('\n\n'), url: null as string | null, isResolved: false }));
+      host.chats.changeItem(itemId, { state: 'sending', files: [{ path: 'src/frost/warning.ts', added: 4, removed: 1, change: 'changed' }], tests: { command: 'npm test', state: 'passed', output: '12 passed' }, answers });
+      await wait(30);
+      host.chats.changeItem(itemId, { pushed: { commit: 'c0ffee1c0ffee1c0ffee1c0ffee1c0ffee1c0ffe', branch: `work-${watch.source.number}`, at: Date.now() } });
+      await wait(30);
+      // As the real one: what is being sent is finished, also when the user stops it now.
+      const askedAgain = [...new Set(says.map(({ author }) => author))];
+      host.chats.changeItem(itemId, { state: 'done', askedAgain, answers: answers.map((one) => ({ ...one, url: `${watch.source.url}#answer-${one.commentId}`, isResolved: true })) });
       if (isOver()) return;
       setWatch(now, { state: 'watching', lookedAt: Date.now() });
       await wait(200);
@@ -239,7 +255,7 @@ export const fakeGit = (pace = 15) => ({
             await wait(60);
             const drafts = result.repositories.flatMap(({ repositoryId, accepted }, index) => (accepted?.isNewBranch ? [{
               repositoryId, repository: index ? 'garden/greenhouse-api' : 'garden/greenhouse', branch: accepted.branch, base: 'main',
-              title: 'Use the time zone of the garden', text: 'The frost warning used the date of the server.\n\n- It uses the day in the garden now.\n- A test with a garden in Tokyo.\n\nWritten by an agent (Fake agent).', opened: null,
+              title: 'Use the time zone of the garden', text: 'The frost warning used the date of the server.\n\n- It uses the day in the garden now.\n- A test with a garden in Tokyo.\n\n' + SIGNATURE, opened: null,
             }] : []));
             host.chats.addItem(chatId, { kind: 'pull-request', drafts, problem: null, state: 'open' });
           });

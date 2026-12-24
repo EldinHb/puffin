@@ -70,10 +70,13 @@ export const Watch = z.object({
   lookedAt: z.number().nullable(),
   /** Not asked of the user again for this pull request: they count too. */
   alsoFrom: z.array(z.string()),
-  /** Under each answer. Null for none. */
+  /** The last line of each answer. Null when the user switched it off. */
   signature: z.string().nullable(),
 });
 export type Watch = z.infer<typeof Watch>;
+
+/** Says that an agent wrote it. The user can change this line or switch it off, for each watch and each pull request. */
+export const SIGNATURE = '🤖 Written by an AI agent, through Puffin.';
 
 export const PullRequest = z.object({
   source: Source,
@@ -106,7 +109,7 @@ export const git = contract({
     stage: { permission: 'git:write', params: z.strictObject({ ...one, paths: z.array(z.string().min(1)).min(1), isStaged: z.boolean() }), result: nothing },
     /** What is staged, with the user's own name, signature and hooks. A hook that refuses is "command-failed" with what it said. */
     commit: { permission: null, params: z.strictObject({ ...one, message: z.string().trim().min(1, 'Say what this commit is.') }), result: z.object({ commit: z.string() }) },
-    /** Back to the last commit. Puffin keeps what was there for a day, for `bringBack`. */
+    /** Back to the last commit. Puffin keeps what was there for 14 days, for `bringBack`. */
     discard: { permission: null, params: z.strictObject({ ...one, paths: z.array(z.string().min(1)).min(1) }), result: z.object({ undo: z.string() }) },
     bringBack: { permission: null, params: z.strictObject({ ...one, undo: z.string() }), result: nothing },
     /** Newest first. `isHere` is false for one that is only on the remote. */
@@ -157,6 +160,16 @@ export const git = contract({
     issues: { permission: 'github:read', params: z.strictObject({ ...one, text: z.string() }), value: z.object({ issues: z.array(Issue), problem: Problem.nullable() }) },
     pulls: { permission: 'github:read', params: z.strictObject(one), value: z.object({ pulls: z.array(PullRequest), problem: Problem.nullable() }) },
     /** Of all repositories. */
-    watches: { permission: 'github:read', params: z.strictObject({}), value: z.object({ watches: z.array(Watch) }) },
+    watches: {
+      permission: 'github:read',
+      params: z.strictObject({}),
+      value: z.object({
+        watches: z.array(Watch),
+        /** Say these before the user switches one on: what Puffin then does by itself, and that it needs the sandbox. */
+        means: z.array(z.string()),
+        /** The agents that cannot do it, and why. */
+        notWith: z.array(z.object({ agentId: id, reason: z.string() })),
+      }),
+    },
   },
 });
