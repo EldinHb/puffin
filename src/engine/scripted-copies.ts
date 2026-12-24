@@ -66,7 +66,7 @@ export class ScriptedCopies implements Copies {
 
   create(chat: Chat, { folder, name }: Repository): Promise<Worktree> {
     const copy = `${folder}-copies/${chat.id}/${name}`;
-    return Promise.resolve({ folder: copy, top: copy, branch: `puffin/${chat.id.slice(0, 8)}`, target: 'main', uncommitted: 2, missing: ['.env', 'node_modules/'], isReady: false });
+    return Promise.resolve({ folder: copy, top: copy, branch: `puffin/${chat.id.slice(0, 8)}`, target: 'main', uncommitted: 2, missing: ['.env', 'node_modules/'], kept: [], isReady: false });
   }
 
   refill() {
@@ -117,7 +117,10 @@ export class ScriptedCopies implements Copies {
     this.set(copy, turn.number, files);
     const changed = chat.repositories.filter(({ repositoryId }) => files[repositoryId]?.length);
     const gaps: Finished['repositories'][number]['gaps'] = copy.text.includes('submodule') ? ['submodules'] : [];
-    return Promise.resolve({ repositories: changed.map(({ repositoryId }) => ({ repositoryId, files: files[repositoryId]!, gaps, skippedHooks: copy.text.includes('hook') ? ['pre-commit'] : [], message: copy.text.includes('unnamed') ? null : PROPOSED })), isNew, leftOut: [], branches: [] });
+    // Commits on a branch that is not in the result.
+    const here = first !== undefined && copy.text.includes('other branch') ? [first] : [];
+    const kept = here.map((repositoryId) => ({ repositoryId, kept: [{ name: 'feature', ref: `refs/puffin/kept/${chat.id.slice(0, 8)}/heads/feature` }] }));
+    return Promise.resolve({ repositories: changed.map(({ repositoryId }) => ({ repositoryId, files: files[repositoryId]!, gaps, skippedHooks: copy.text.includes('hook') ? ['pre-commit'] : [], message: copy.text.includes('unnamed') ? null : PROPOSED })), isNew, leftOut: [], branches: here.map((repositoryId) => ({ repositoryId, names: ['feature'] })), kept });
   }
 
   diff(_: Chat, __: ResultItem, ___: string, path: string): Promise<FileDiff> {

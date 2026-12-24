@@ -93,7 +93,7 @@ async function makeHome(home: string) {
   const turn: Turn = { id: 't', chatId: 'c', number: 1, state: 'done', stoppedBy: null, problem: null, startedAt: 1, endedAt: 2, checkpointId: 't', checkpointGaps: [], usage: null, removedAt: null, models: [], chosenModel: null };
   store.putTurn(turn);
   for (const { repositoryId } of repositories) {
-    const worktree = { ...(await copies.create(chat, store.repository(repositoryId)!)), isReady: true };
+    const worktree = { ...(await copies.create(chat, store.repository(repositoryId)!, new AbortController().signal)), isReady: true };
     chat = { ...chat, repositories: chat.repositories.map((one) => (one.repositoryId === repositoryId ? { ...one, worktree } : one)) };
     store.putChat(chat);
   }

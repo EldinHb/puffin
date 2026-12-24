@@ -1,9 +1,12 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test } from 'vitest';
-import { naming, eventually } from './engine-client.ts';
-import { accept, begin, changesNothing, copy, filesIn, git, gitIn, home, inputs, project, read, restart, result, wholeOf, write, type Begun } from './worktree-client.ts';
+import { expect, test, vi } from 'vitest';
+import { planPush, push, tellOwner } from '../src/engine/push.ts';
+import { Store } from '../src/engine/store.ts';
+import { eventually, folder, naming, online, openTrusted, stop } from './engine-client.ts';
+import { accept, begin, changesNothing, copiesRoot, copy, filesIn, git, gitIn, home, inputs, project, read, restart, result, results, settled, startReal, write, type Begun } from './worktree-client.ts';
+import { GIT_COMMANDS, wholeOf } from './whole-of.ts';
 
 // Each copy has a repository of its own. Whatever an agent does with git there, that of the user stays
 // as it is. `begin` and `say` compare all of it, before and after.
@@ -30,13 +33,8 @@ function fillRepository() {
 
 test('no git command in a copy reaches the branches, tags, stash, settings, hooks or staged files of the user', async () => {
   fillRepository();
-  const begun = await begin(quietly('git stash pop', 'git stash list', 'git stash drop', 'git stash clear', 'git switch feature', 'echo x > x.txt', 'git add .', 'git commit -m x', 'git switch -'));
-  await begun.say(quietly(
-    'git branch -f main HEAD~0', 'git switch main', 'git commit --allow-empty -m empty', 'git reset --hard HEAD~1', 'git branch -m feature other', 'git branch -D other', 'git tag -d v1', 'git tag -f v2 HEAD',
-    'git update-ref refs/heads/main HEAD', 'git update-ref -d refs/remotes/origin/main', 'git symbolic-ref HEAD refs/heads/main', 'git pack-refs --all', 'git remote remove origin', 'git config user.name Eve',
-    'git config --worktree core.bare true', 'echo "touch /tmp/x" > .git/hooks/pre-commit', 'rm .git/hooks/post-commit', 'git worktree add ../beside', 'git worktree prune', 'git add -A', 'git rm --cached b.txt',
-    'git reflog expire --expire=now --all', 'git gc --prune=now', 'git replace HEAD HEAD~1', 'git notes add -m note', 'git bisect start', 'git fetch origin', 'git checkout -f main', 'git clean -fdx',
-  ));
+  const begun = await begin(quietly(...GIT_COMMANDS.slice(0, 9)));
+  await begun.say(quietly(...GIT_COMMANDS.slice(9)));
   expect(git('stash', 'list')).toMatch(/mine$/);
   // And the engine still knows what is in it.
   await begun.say('git checkout -qf main; echo done > done.txt');
@@ -74,13 +72,113 @@ test('what the user does to their branches comes in when a turn begins, but not 
   expect(said(begun).split('\n').filter(Boolean)).toEqual(['later', 'own', 'new', 'dir/inside', 'feature', 'main', copy(begun).branch, 'later']);
 });
 
-test('commits on another branch are said once, and make that the copy is not cleared away', async () => {
+test('what counts in the folder of the user counts in the copy, and nothing in it leads back to that folder', async () => {
+  // The general settings come last here, so they win for the name but not for what only the others have.
+  writeFileSync(join(home, '.gitconfig'), `[includeIf "gitdir:${project}/"]\n\tpath = work.config\n[includeIf "hasconfig:remote.*.url:work/**"]\n\tpath = remote.config\n[user]\n\tname = Ada\n\temail = ada@example.com\n[init]\n\tdefaultBranch = main\n[url "ssh://git@work.example/"]\n\tinsteadOf = work/\n`);
+  writeFileSync(join(home, 'work.config'), `[user]\n\temail = not@this.example\n\tsigningKey = ABC\n[core]\n\tsshCommand = ssh -i ~/.ssh/work\n\thooksPath = ${join(home, 'work-hooks')}\n[credential "https://work.example"]\n\thelper =\n\thelper = "!echo work"\n`);
+  writeFileSync(join(home, 'remote.config'), '[tag]\n\tgpgSign = false\n');
+  for (const [name, url] of Object.entries({ origin: 'work/garden.git', self: project, file: `file://${project}`, beside: '../remote.git' })) git('remote', 'add', name, url);
+  write('.git/info/mine', 'mine.txt\n');
+  git('config', 'core.excludesFile', '.git/info/mine');
+  const ask = ['user.email', 'user.signingkey', 'core.sshcommand', 'core.hookspath', 'tag.gpgsign', 'remote.origin.url', 'remote.self.url', 'remote.file.url', 'remote.beside.url'];
+  const begun = await begin(`${ask.map((name) => `git config ${name}`).join('; ')}; git remote get-url origin; git config --get-all credential.https://work.example.helper | tail -1; touch mine.txt`);
+  expect(said(begun).trim().split('\n')).toEqual([
+    'ada@example.com', 'ABC', 'ssh -i ~/.ssh/work', join(home, 'work-hooks'), 'false', 'work/garden.git', '.', '.', join(home, 'remote.git'), 'ssh://git@work.example/garden.git', '!echo work',
+  ]);
+  expect(results(begun)).toEqual([]); // The ignored file stays ignored.
+});
+
+test('hooks in git’s own folder are copied, also under another name, and the copy runs its own', async () => {
+  git('config', 'core.hooksPath', '.git/team');
+  write('.git/team/post-commit', '#!/bin/sh\necho ran > ran.txt\n');
+  chmodSync(join(project, '.git/team/post-commit'), 0o755);
+  const begun = await begin('git commit -q --allow-empty -m x; cat ran.txt; git config core.hooksPath');
+  expect(said(begun)).toBe(`ran\n${join(copy(begun).top, '.git/hooks')}\n`);
+});
+
+test('to solve a conflict the copy has the newest commits of the user, on their branch and below the work', async () => {
+  const begun = await begin('echo mine > a.txt');
+  write('a.txt', 'theirs\n');
+  git('commit', '-qam', 'theirs');
+  expect(await accept(begun)).toMatchObject({ ok: false });
+  await begun.client.ask('solveConflict', naming(result(begun)));
+  await settled(begun.client, begun.chatId, 2);
+  const { top } = copy(begun);
+  expect([gitIn(top, 'rev-parse', 'main'), gitIn(top, 'rev-parse', 'HEAD')]).toEqual([git('rev-parse', 'main'), git('rev-parse', 'main')]);
+});
+
+test('after a push with the tool the user’s repository knows where the remote is, and nothing else of it changes', async () => {
+  fillRepository();
+  const begun = await begin('echo x > x.txt; git add x.txt; git commit -qm x');
+  const { top, branch } = copy(begun);
+  // Puffin pushes to no temporary folder, and this test lives in one.
+  mkdirSync(join(home, 'tmp'));
+  vi.stubEnv('TMPDIR', join(home, 'tmp'));
+  const request = { branch: null, remote: null, force: false };
+  const before = wholeOf(project);
+  const plan = (await planPush(top, request))!;
+  await push(plan, request, new AbortController().signal);
+  await tellOwner(plan, project);
+  const line = `refs/remotes/origin/${branch} ${gitIn(top, 'rev-parse', 'HEAD')}`;
+  expect(git('for-each-ref', '--format=%(refname) %(objectname)')).toContain(line);
+  expect({ ...wholeOf(project), refs: '' }).toEqual({ ...before, refs: '' });
+  expect(wholeOf(project).refs!.split('\n').filter((one) => one !== line)).toEqual(before.refs!.split('\n'));
+  git('update-ref', `refs/remotes/origin/${branch}`, 'main');
+  await expect(tellOwner(plan, project)).resolves.toBeUndefined(); // Someone moved it meanwhile.
+  git('remote', 'set-url', 'origin', join(home, 'other.git'));
+  gitIn(home, 'init', '-q', '--bare', 'other.git');
+  git('update-ref', '-d', `refs/remotes/origin/${branch}`);
+  await tellOwner(plan, project);
+  expect(git('for-each-ref', `refs/remotes/origin/${branch}`)).toBe('');
+});
+
+test('what the agent has on other branches, in tags and in its stash is kept: in a new copy, and after the chat is gone', async () => {
   git('branch', 'feature');
-  const begun = await begin(quietly('git switch feature', 'echo x > x.txt', 'git add .', 'git commit -m x', 'git switch -', 'git branch same main'));
+  const begun = await begin(quietly('git switch feature', 'echo x > x.txt', 'git add .', 'git commit -m x', 'git tag -a -m two v2', 'rm a.txt', 'git stash', 'rm b.txt', 'git stash', 'git switch -', 'git branch same main'));
   const lines = () => steps(begun).filter(({ title }) => title.startsWith('Keep commits'));
   expect(lines()).toMatchObject([{ title: 'Keep commits on feature in the copy', detail: expect.stringContaining('Your own branch did not change') as unknown }]);
+  const { kept, top } = copy(begun);
+  expect(kept.map(({ name }) => name).sort()).toEqual(['feature', 'stash', 'stash 1', 'tag v2']);
+  const look = () => [gitIn(top, 'log', '-1', '--format=%s', 'feature'), gitIn(top, 'cat-file', '-t', 'v2'), gitIn(top, 'stash', 'list', '--format=%H')];
+  const before = look();
+  rmSync(top, { recursive: true });
   await begun.say('echo y > y.txt');
+  expect(look()).toEqual(before);
   expect(lines()).toHaveLength(1);
+  await begun.say('git branch -qD feature; git tag -d v2 >/dev/null');
+  expect(copy(begun).kept.map(({ name }) => name).sort()).toEqual(['stash', 'stash 1']);
+  await begun.say('git switch -qc idea; git commit -q --allow-empty -m idea; git switch -q -');
+
+  const { ref } = copy(begun).kept.find(({ name }) => name === 'idea')!;
+  await begun.client.ask('removeChat', { chatId: begun.chatId });
+  stop();
+  const store = new Store(folder);
+  store.removeChat({ ...store.chat(begun.chatId)!, removedAt: 1 });
+  store.close();
+  await startReal();
+  expect(existsSync(top)).toBe(false);
+  git('branch', 'mine-now', ref);
+  expect(git('log', '-1', '--format=%s', 'mine-now')).toBe('idea');
+});
+
+test('a stop while the copy is made ends it at once, leaves nothing, and the next message makes it', async () => {
+  for (let index = 0; index < 2000; index++) write(`many/${index % 60}/${index}.txt`, `${index}\n`);
+  git('add', '.');
+  git('commit', '-qm', 'many');
+  const client = await online();
+  const projectId = await openTrusted(client, project);
+  const { chatId } = await client.ask('startChat', { projectId, agentId: 'fake', modelId: 'fake-large', effortId: 'high', text: 'true' });
+  const top = join(copiesRoot, chatId.replaceAll('-', '').slice(0, 10), 'garden');
+  while (!existsSync(join(top, 'many'))) await new Promise((done) => setTimeout(done, 2));
+  await client.ask('stopTurn', { chatId });
+  await settled(client, chatId, 1);
+  expect(client.chat(chatId).turns[0]).toMatchObject({ state: 'stopped', stoppedBy: 'user' });
+  expect(client.chat(chatId).items.filter(({ kind }) => kind === 'step')).toMatchObject([{ title: 'Make a copy to work in', state: 'stopped' }]);
+  expect(existsSync(top)).toBe(false);
+  await client.ask('sendMessage', { chatId, text: 'ls many/*/* | wc -l' });
+  await settled(client, chatId, 2);
+  expect(Number(client.texts(chatId).at(-1))).toBe(2000);
+  await eventually(() => expect(existsSync(`${top}.broken-off`)).toBe(false));
 });
 
 test('an agent that breaks its repository, or lets it lead to that of the user, gets a new one, and its work is kept', async () => {

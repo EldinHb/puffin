@@ -143,7 +143,12 @@ async function run(folder: string, args: string[], settings: [string, string][],
       (error, stdout, stderr) => {
         // Only the line end that git adds: a name may itself end in a space or a line end.
         if (!error) done(!isWhole && stdout.endsWith('\n') ? stdout.slice(0, -1) : stdout);
-        else fail(new GitError(args[0]!, typeof error.code === 'number' ? error.code : null, `${stderr}\n${args[0] === 'push' ? stdout : ''}`, stdout));
+        else {
+          const end = () => fail(new GitError(args[0]!, typeof error.code === 'number' ? error.code : null, `${stderr}\n${args[0] === 'push' ? stdout : ''}`, stdout));
+          // After a stop it can still be writing for a moment.
+          if (signal?.aborted && child.pid !== undefined && child.exitCode === null && child.signalCode === null) child.once('exit', end);
+          else end();
+        }
       },
     );
     child.stdin!.on('error', () => {}); // Git may stop before it read everything; its exit code tells.
@@ -360,17 +365,17 @@ export async function putWorktree(top: string, { branch, head, tree }: { branch:
 }
 
 /** Writes the files of a new worktree, which has none yet. */
-export async function fillWorktree(worktree: string) {
+export async function fillWorktree(worktree: string, signal?: AbortSignal) {
   const commit = await git(worktree, ['rev-parse', '--verify', 'HEAD^{commit}']);
   const own = await git(worktree, ['rev-parse', '--absolute-git-dir']);
   await withOwnSettings(worktree, { filters: true }, async (run, index) => {
-    await run(['read-tree', '--reset', '-u', commit]);
+    await run(['read-tree', '--reset', '-u', commit], undefined, { signal });
     await copyFile(index, join(own, 'index'), constants.COPYFILE_EXCL);
   });
 }
 
 /** Git in a repository, with settings that Puffin wrote and a copy of the index. */
-export type InCopy = (args: string[], input?: string, more?: Pick<GitOptions, 'env' | 'settings' | 'timeout'>) => Promise<string>;
+export type InCopy = (args: string[], input?: string, more?: Pick<GitOptions, 'env' | 'settings' | 'timeout' | 'signal'>) => Promise<string>;
 
 /**
  * Git looks again at a file that is as new as the index, because it may have changed just after it was

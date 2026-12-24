@@ -184,6 +184,7 @@ test('a change in the folder of the user itself asks in every mode but Full acce
       join(folder, 'data'),
       modeId,
       { approve: ({ reason }) => (asked.push(reason ?? ''), Promise.resolve(answer)) },
+      () => Promise.resolve(),
     );
   const call = (tool_name: string, command: string): HookCall => ({ hook_event_name: 'PreToolUse', tool_name, tool_input: { command }, tool_use_id: command, cwd: copy });
   const changes = [['Bash', `touch ${theirs}/x`], ['Bash', `git -C ${theirs} stash pop`], ['apply_patch', `*** Add File: ${theirs}/x`]] as const;
