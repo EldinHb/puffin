@@ -87,12 +87,18 @@ test('Accept that is not possible changes nothing, and the agent can solve what 
   await until(editing.client, editing.chatId, 'Ready to accept');
   const result = naming(last(editing.client, editing.chatId));
   expect(await editing.client.request('acceptResult', result)).toMatchObject({ problem: { code: 'cannot-accept', message: expect.stringContaining('src/frost/warning.ts') as unknown } });
-  expect(editing.client.status(editing.chatId)).toBe('Ready to accept');
+  expect(editing.client.status(editing.chatId)).toBe('Cannot be accepted yet');
+  // A window that comes later sees it too.
+  expect((await online()).status(editing.chatId)).toBe('Cannot be accepted yet');
   await editing.client.ask('acceptResult', result);
+  expect(last(editing.client, editing.chatId)).toMatchObject({ state: 'accepted', problem: null });
 
   const { client, chatId } = await begin('A job that will clash');
   await until(client, chatId, 'Ready to accept');
   expect(await client.request('acceptResult', naming(last(client, chatId)))).toMatchObject({ problem: { code: 'conflict' } });
+  await client.ask('throwAwayResult', naming(last(client, chatId)));
+  await client.ask('bringBackResult', naming(last(client, chatId)));
+  expect(client.status(chatId)).toBe('Ready to accept');
   await client.ask('solveConflict', naming(last(client, chatId)));
   expect(client.status(chatId)).toBe('Working');
   await eventually(() => expect(states(client, chatId)).toEqual(['replaced', 'open']));
