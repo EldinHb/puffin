@@ -6,6 +6,7 @@ import './styles/controls.css';
 import './styles/shell.css';
 import './styles/panes.css';
 import './styles/chat.css';
+import './styles/changes.css';
 import './styles/approval.css';
 import './styles/settings.css';
 import './styles/palette.css';

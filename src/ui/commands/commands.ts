@@ -1,5 +1,6 @@
 import { toProblem } from '../../protocol/index.ts';
 import { engineState } from '../client.ts';
+import { openChanges } from '../changes/open.ts';
 import { closeTab, modeOf, newChat, openFolder, openNewChat, removeChat, stopTurn } from '../chat/actions.ts';
 import { MODE_ICONS } from '../chat/modes.ts';
 import { choose } from '../chat/drafts.ts';
@@ -66,6 +67,13 @@ export function chatCommands(chatId: string): Command[] {
   ];
 }
 
+/** For the chat in view. Accepting and throwing away stay in the chat, next to the reason. */
+function changesCommand({ kind, about }: Tab): Command[] {
+  const result = kind === 'chat' && about ? engineState().chats.get(about)?.items.findLast((item) => item.kind === 'result') : undefined;
+  if (!result || result.state === 'shown' || result.state === 'thrown-away') return [];
+  return [{ id: 'changes', name: 'Show the changes', also: 'diff files review', icon: 'difference', leaves: true, run: () => openChanges(result) }];
+}
+
 /** For the chat in view. */
 function modeCommands(tab: Tab): Command[] {
   const mode = modeOf(tab);
@@ -128,6 +136,7 @@ export function allCommands(): Command[] {
     { id: 'close', name: 'Close this tab', icon: 'close', key: 'X', run: () => closeTab(tab) },
     { id: 'side', name: side.get().isOpen ? 'Hide the sidebar' : 'Show the sidebar', also: 'toggle panel', icon: 'dock_to_right', key: 'S', run: toggleSide },
     ...(tab.kind === 'chat' && tab.about ? chatCommands(tab.about) : []),
+    ...changesCommand(tab),
     ...modeCommands(tab),
     { id: 'zoom-in', cannot: !canZoom(1) && 'This is as large as it goes.', name: 'Zoom in', also: 'larger bigger text size', icon: 'search', run: () => zoomBy(1) },
     { id: 'zoom-out', cannot: !canZoom(-1) && 'This is as small as it goes.', name: 'Zoom out', also: 'smaller text size', icon: 'search', run: () => zoomBy(-1) },

@@ -1,6 +1,9 @@
 import type { ComponentType } from 'react';
 import type { ClientState } from '../../protocol/index.ts';
+import { ChangesTab } from '../changes/ChangesTab.tsx';
+import { partsOf } from '../changes/open.ts';
 import { ChatTab } from '../chat/ChatTab.tsx';
+import { resultOf } from '../chat/results.ts';
 import { engineState, useEngine } from '../client.ts';
 import type { IconName } from '../icons/icons.ts';
 import type { Tab } from '../panes/workspace.ts';
@@ -23,6 +26,17 @@ export const KINDS: Record<string, TabKind> = {
     title: (about, state) => (about && state.chats.get(about)?.chat.title) || 'New chat',
     exists: (about, state) => about === null || state.chats.has(about),
     View: ChatTab,
+  },
+  changes: {
+    icon: 'difference',
+    title: (about, state) => `Changes: ${state.chats.get(partsOf(about)[0])?.chat.title ?? ''}`,
+    // Also gone once they are thrown away. Bringing them back does not open the tab again.
+    exists: (about, state) => {
+      const [chatId, itemId] = partsOf(about);
+      const result = resultOf(state.chats.get(chatId), itemId);
+      return state.chats.get(chatId)?.loaded === false || (result !== undefined && result.state !== 'thrown-away');
+    },
+    View: ChangesTab,
   },
   settings: {
     icon: 'settings',

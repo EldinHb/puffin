@@ -1,0 +1,40 @@
+/* The changes of a result, by file. Long lines wrap, so that all of it can be read in any pane. */
+.changes { flex: 1; min-height: 0; position: relative; padding-bottom: 24px; }
+.changes:focus-visible { outline-offset: -2px; border-radius: 0 0 var(--r-pane) var(--r-pane); }
+.lede { padding: 8px 18px 10px; font-weight: 560; display: flex; gap: 2px 10px; flex-wrap: wrap; align-items: baseline; }
+.changes h3 { display: flex; align-items: center; gap: 8px; padding: 6px 18px 10px; }
+.changes h3 .ic { width: 18px; height: 18px; }
+.changes .notice { padding: 8px 18px; }
+.changes .failed { padding-bottom: 8px; }
+.changes .failed .tonal { margin-left: 42px; }
+
+.dfile { margin-bottom: 14px; }
+.dfile > .dim { padding: 8px 18px 4px 20px; }
+.dfile h4 { position: sticky; top: 0; z-index: 1; margin: 0 8px; border-radius: var(--r-m); background: var(--surface-container-high); font-weight: 560; }
+.dfile h4 button { width: 100%; min-height: 32px; display: flex; align-items: center; gap: 8px; padding: 5px 12px 5px 6px; border-radius: inherit; text-align: left; }
+.dfile h4 button:hover { background: var(--surface-container-highest); }
+.dfile h4 .ic { width: 18px; height: 18px; flex: none; color: var(--on-surface-variant); transition: transform var(--fast) var(--spring); }
+.dfile h4 [aria-expanded=true] > .ic { transform: rotate(90deg); }
+.dfile h4 .path { flex: 1; font-weight: 560; }
+.dfile h4 small { font-weight: 480; }
+
+.lines { font: var(--t-code)/1.6 var(--font-code); padding: 6px 0; box-sizing: content-box; }
+.ln { display: flex; padding-right: 12px; }
+.ln code { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; font: inherit; }
+.no { width: 46px; flex: none; padding-right: 8px; text-align: right; font: inherit; color: var(--on-surface-variant); user-select: none; border-radius: 0 var(--r-full) var(--r-full) 0; }
+.sg { width: 20px; flex: none; text-align: center; user-select: none; font-weight: 700; }
+.ln:hover .no, .no:focus-visible { background: var(--primary); color: var(--on-primary); }
+.no:focus-visible { outline-offset: 1px; position: relative; }
+.ln.added { background: var(--good-container); color: var(--on-good-container); }
+.ln.removed { background: var(--bad-container); color: var(--on-bad-container); }
+.ln:is(.added, .removed) :is([class^=c-]) { color: inherit; }
+.ln:is(.added, .removed):not(:hover) .no:not(:focus-visible) { color: inherit; }
+.ln mark { background: var(--tertiary-container); color: var(--on-tertiary-container); border-radius: 3px; padding: 0 3px; }
+.same-lines { display: block; padding: 2px 12px 2px 8px; margin: 1px 0 1px 58px; color: var(--on-surface-variant); font: var(--t-small) var(--font); border-radius: var(--r-full); }
+.same-lines:hover { background: var(--surface-container-high); }
+@container (max-width: 440px) {
+  .no { width: 36px; padding-right: 5px; }
+  .sg { width: 14px; }
+  .ln { padding-right: 6px; }
+  .same-lines { margin-left: 42px; }
+}

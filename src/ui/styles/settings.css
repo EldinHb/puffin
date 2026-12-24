@@ -73,9 +73,9 @@
 
 .demo { max-width: 480px; }
 .demo .row .dim { margin-left: 4px; }
-.lines { font: var(--t-code) / 1.6 var(--font-code); border-radius: var(--r-m); overflow: hidden; }
-.lines > div { display: flex; padding-right: 16px; white-space: pre; }
-.lines .sign { width: 20px; flex: none; text-align: center; font-weight: 700; }
+.demo .lines { font: var(--t-code) / 1.6 var(--font-code); border-radius: var(--r-m); overflow: hidden; }
+.demo .lines > div { display: flex; padding-right: 16px; white-space: pre; }
+.demo .lines .sign { width: 20px; flex: none; text-align: center; font-weight: 700; }
 
 .keys { border-collapse: collapse; width: 100%; max-width: 480px; }
 .keys th { text-align: left; padding: 16px 0 6px; font-weight: 640; }

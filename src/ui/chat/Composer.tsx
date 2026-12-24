@@ -272,10 +272,11 @@ const effortName = (agent: Agent, modelId: string, effortId: string | null) =>
 
 // ---- A running chat: its model, and what it used, both quiet ----
 
-function ChatChips({ tabId, chat: { chat, turns } }: { tabId: string; chat: ChatState }) {
+function ChatChips({ tabId, chat: state }: { tabId: string; chat: ChatState }) {
+  const { chat } = state;
   const agent = useEngine((state) => state.agents.find((one) => one.id === chat.agentId));
   const model = agent?.models.find((one) => one.id === chat.modelId);
-  const use = totalUse(turns);
+  const use = totalUse(state);
   const name = model && shortName(model.name);
   const effort = agent && chat.effortId && effortName(agent, chat.modelId, chat.effortId);
   const label = [model?.name, effort].filter(Boolean).join(', ');

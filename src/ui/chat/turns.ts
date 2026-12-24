@@ -1,4 +1,4 @@
-import type { ChatState, Item, Turn, Usage } from '../../protocol/index.ts';
+import { usedBy, type ChatState, type Item, type Turn, type Usage } from '../../protocol/index.ts';
 
 export interface TurnView {
   turn: Turn;
@@ -53,16 +53,8 @@ export interface TotalUse extends Usage {
   isPartial: boolean;
 }
 
-/** What the turns used together. Dollars are of the turns with a known price, and null when there are none. */
-export function totalUse(turns: Turn[]): TotalUse | null {
-  const used = turns.flatMap(({ usage }) => usage ?? []);
-  if (!used.length) return null;
-  const isPartial = turns.some(({ usage, state }) => usage?.dollars === null && state !== 'working');
-  const sum = used.reduce((sum, one) => ({
-    inputTokens: sum.inputTokens + one.inputTokens,
-    cachedTokens: sum.cachedTokens + one.cachedTokens,
-    outputTokens: sum.outputTokens + one.outputTokens,
-    dollars: sum.dollars === null ? one.dollars : sum.dollars + (one.dollars ?? 0),
-  }));
-  return { ...sum, isPartial };
+/** What the chat used, also in turns that were rewound. Dollars are of the turns with a known price, and null when there are none. */
+export function totalUse(chat: Pick<ChatState, 'chat' | 'turns'>): TotalUse | null {
+  const used = usedBy(chat);
+  return used && { ...used, isPartial: chat.turns.some(({ usage, state }) => usage?.dollars === null && state !== 'working') };
 }

@@ -50,7 +50,7 @@ export function openChat(chatId: string) {
 /** A chat that can still become any chat. One whose first message is on its way cannot. */
 const isNew = (tab: Tab) => tab.kind === 'chat' && tab.about === null && !isStarting(tab.id);
 
-export const openNewChat = () => openTab('chat', null, isNew);
+export const openNewChat = () => openTab('chat', null, { isIt: isNew });
 
 /** Opens an empty chat, or goes to the one that is open. It starts in the project of the chat in view. */
 export function newChat() {

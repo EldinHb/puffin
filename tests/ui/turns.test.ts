@@ -1,22 +1,25 @@
 import { expect, test } from 'vitest';
-import type { Item, Turn, Usage } from '../../src/protocol/index.ts';
+import type { Chat, Item, Turn, Usage } from '../../src/protocol/index.ts';
 import { otherModels, totalUse } from '../../src/ui/chat/turns.ts';
 
 const turns = (...all: (Partial<Usage> | null)[]) =>
-  all.map((usage) => ({ usage: usage && { inputTokens: 0, cachedTokens: 0, outputTokens: 0, dollars: null, ...usage } }) as Turn);
+  all.map((use) => ({ usage: use && usage(use) }) as Turn);
 
-test('the use of a chat is the sum of its turns, each counted once', () => {
-  expect(totalUse(turns())).toBeNull();
-  expect(totalUse(turns(null))).toBeNull();
-  const sum = totalUse(turns({ inputTokens: 10, outputTokens: 1, dollars: 0.02 }, null, { inputTokens: 5, cachedTokens: 3, dollars: 0.03 }, { inputTokens: 1 }));
-  expect(sum).toMatchObject({ inputTokens: 16, cachedTokens: 3, outputTokens: 1 });
-  expect(sum!.dollars).toBeCloseTo(0.05);
-  expect(totalUse(turns({ inputTokens: 1 }))!.dollars).toBeNull();
+const usage = (use: Partial<Usage>): Usage => ({ inputTokens: 0, cachedTokens: 0, outputTokens: 0, dollars: null, ...use });
+const chat = (used: Partial<Usage> | null, ...all: Turn[]) => ({ chat: { used: used && usage(used) } as Chat, turns: all });
+
+test('the use of a chat is what the engine counted, with the turn that is going on', () => {
+  const [turn] = turns({ inputTokens: 5, dollars: 0.03 }) as [Turn];
+  expect(totalUse(chat(null))).toBeNull();
+  expect(totalUse(chat({ inputTokens: 10, dollars: 0.02 }, { ...turn, state: 'done' }))).toMatchObject({ inputTokens: 10, dollars: 0.02 });
+  const sum = totalUse(chat({ inputTokens: 10, dollars: 0.02 }, { ...turn, state: 'working' }))!;
+  expect(sum.inputTokens).toBe(15);
+  expect(sum.dollars).toBeCloseTo(0.05);
 });
 
 test('a sum says that it is not complete when a finished turn has tokens but no price', () => {
   const [known, unknown] = turns({ inputTokens: 1, dollars: 0.02 }, { inputTokens: 1 }) as [Turn, Turn];
-  const isPartial = (...all: Turn[]) => totalUse(all)!.isPartial;
+  const isPartial = (...all: Turn[]) => totalUse(chat({ dollars: 0.02 }, ...all))!.isPartial;
   expect(isPartial(known, known)).toBe(false);
   expect(isPartial(known, unknown)).toBe(true);
   expect(isPartial(unknown, known)).toBe(true);
