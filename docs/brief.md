@@ -25,7 +25,21 @@ Brief -> Plan -> Build -> Check -> Accept.
 2. For bigger work it proposes a plan and a team; the user approves both.
 3. Agents build in separate git worktrees and message each other. The user can read along; only the lead talks to the user.
 4. A different agent reviews. The user gets the diff, test results and known gaps.
-5. Nothing is merged without the user's yes. Pushes and posts ask first too, except in Full access.
+5. A push, merge or post waits for the user's yes, unless they chose Full access for that chat.
+
+## Projects with several repositories (decided by the user)
+- A project is one or more repositories, anywhere on the computer. With one, nothing extra shows.
+- Usually the set is the same. A chat can add another repository, for itself or for the whole project; the agent can ask for one.
+- The user can mark a repository as only read.
+- Trust, settings and rules stay per repository.
+- One result, grouped per repository. Accept is one step: all of them or none, with a commit in each. Push is separate per repository.
+
+## Permissions (decided after the user's first try)
+- Puffin works like Claude Code in the user's terminal, with their own logins, rules and tools.
+- Each chat has a mode: Ask, Accept edits, Plan, Auto or Full access.
+- The sandbox is a choice per project, off by default.
+
+## Board
 The kanban board is a view of these same tasks, not a second system.
 
 ## Version one
