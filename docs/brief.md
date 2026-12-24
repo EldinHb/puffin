@@ -1,6 +1,6 @@
 # Product brief
 
-Working name: Puffin (the user's suggestion, not final: `~/Projects/puffin` is another product with that name). Keep the name in one place so it can change.
+Name: Puffin. The earlier product with that name is now `~/Projects/puffin-old`; it is unrelated. Keep the name in one constant.
 
 A chat-first IDE where the user works with coding agents. Built from scratch; it shares no code with Aura, the user's earlier app.
 
