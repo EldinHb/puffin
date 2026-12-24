@@ -10,16 +10,16 @@ function seedLongChat(home: string) {
   const store = new Store(home);
   const time = Date.now() - 1_000_000;
   store.write(() => {
-    store.putProject({ id: 'garden', name: 'garden-planner', folder: join(home, 'garden-planner'), createdAt: time, noCheckpoints: null, trustedAt: time, brings: [], addresses: [] });
+    store.putProject({ id: 'garden', name: 'garden-planner', folder: join(home, 'garden-planner'), createdAt: time, noCheckpoints: null, trustedAt: time, brings: [], addresses: [], noWorktrees: null, setup: null, test: null, copies: [] });
     store.putChat({
       id: 'long', projectId: 'garden', title: 'A year of work', agentId: 'fake', modelId: 'fake-large', effortId: 'medium',
-      createdAt: time, updatedAt: time, waiting: [], removedAt: null,
+      createdAt: time, updatedAt: time, waiting: [], worktree: null, limit: null, used: null, rewoundAt: null, removedAt: null,
     });
     for (let number = 1; number <= TURNS; number++) {
       const id = `turn-${number}`;
       store.putTurn({
         id, chatId: 'long', number, state: 'done', stoppedBy: null, problem: null, startedAt: time, endedAt: time + 48_000, checkpointId: null, checkpointGaps: [],
-        usage: { inputTokens: 1000, cachedTokens: 0, outputTokens: 100, dollars: 0.01 },
+        usage: { inputTokens: 1000, cachedTokens: 0, outputTokens: 100, dollars: 0.01 }, removedAt: null,
       });
       const item = { chatId: 'long', turnId: id, createdAt: time };
       store.putItem({ ...item, id: `ask-${number}`, number: number * 2, kind: 'text', from: 'user', text: `Question ${number}.` });

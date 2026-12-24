@@ -1,5 +1,5 @@
 import { memo, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { chatStatus, needsYou, toProblem, type AskItem, type Chat, type StatusIcon } from '../../protocol/index.ts';
+import { chatStatus, needsYou, toProblem, type Chat, type NeedsYouItem, type StatusIcon } from '../../protocol/index.ts';
 import { goToAsk, newChat, openChat, removeChat } from '../chat/actions.ts';
 import { request, useEngine } from '../client.ts';
 import { chatCommands, run } from '../commands/commands.ts';
@@ -34,7 +34,7 @@ export function ChatList() {
   );
 }
 
-const ASK_ICONS: Partial<Record<StatusIcon, IconName>> = { question: 'help', approval: 'shield' };
+const ASK_ICONS: Partial<Record<StatusIcon, IconName>> = { question: 'help', approval: 'shield', limit: 'pause_circle', result: 'check_circle' };
 
 /** Everything that waits for you. Answers are given in the chat; a row only takes you there. */
 function NeedsYou() {
@@ -57,7 +57,11 @@ function NeedsYou() {
   );
 }
 
-const nameOf = (item: AskItem) => (item.kind === 'question' ? item.question : `Approve: ${item.title}`);
+function nameOf(item: NeedsYouItem): string {
+  if (item.kind === 'limit') return 'Stopped at its limit';
+  if (item.kind === 'result') return item.tests?.state === 'failed' ? 'Tests failed' : 'Ready to accept';
+  return item.kind === 'question' ? item.question : `Approve: ${item.title}`;
+}
 
 /** `place` tells it apart from another folder with the same name. */
 function ProjectChats({ id, name, place }: { id: string; name: string; place: string | null }) {

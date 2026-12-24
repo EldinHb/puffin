@@ -3,7 +3,7 @@ import { splitModels } from '../../src/ui/chat/models.ts';
 import { placeOf } from '../../src/ui/lib/places.ts';
 
 const split = (names: string[]) => {
-  const { current, older } = splitModels(names.map((name) => ({ id: name, name, efforts: [], defaultEffortId: null })));
+  const { current, older } = splitModels(names.map((name) => ({ id: name, name, efforts: [], defaultEffortId: null, hasPrice: true })));
   return { current: current.map(({ name }) => name), older: older.map(({ name }) => name) };
 };
 

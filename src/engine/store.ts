@@ -62,7 +62,19 @@ const MIGRATIONS = [
   `,
   // The messages that a window gave a number of its own, so that sending one again does nothing.
   'create table received (id text primary key, chatId text not null) strict;',
+  // For what a window gets before it opens a chat.
+  `
+  create index resultOfChat on item (chatId, number) where body ->> 'kind' = 'result';
+  create index removedTurn on turn (chatId, number) where body ->> 'removedAt' is not null;
+  `,
 ];
+
+/** Rewound turns stay stored for undoRewind, but nothing reads them otherwise. */
+const NOT_REMOVED = `body ->> 'removedAt' is null`;
+const NOT_REWOUND = `turnId not in (select id from turn where body ->> 'removedAt' is not null)`;
+/** What waits for the user, and the last result of each chat. */
+const LAST_ITEMS = `${NOT_REWOUND} and (body ->> 'state' = 'open' or (chatId, number) in
+  (select chatId, max(number) from item where body ->> 'kind' = 'result' and ${NOT_REWOUND} group by chatId))`;
 
 type StoredKind = 'project' | 'chat' | 'turn' | 'item';
 
@@ -143,8 +155,24 @@ export class Store {
   }
 
   restoreChat(chat: Chat) {
-    const last = this.lastTurn(chat.id);
-    this.put('chat', chat, { type: 'chat-restored', chat, turns: last ? [last] : [] });
+    this.put('chat', chat, { type: 'chat-restored', chat, turns: this.lastTurns(chat.id), items: this.lastItems(chat.id) });
+  }
+
+  /** Takes the turns from this number on away, with everything in them. */
+  removeTurns(chatId: string, from: number, removedAt: number) {
+    this.write(() => {
+      this.db.prepare(`update turn set body = json_set(body, '$.removedAt', ?) where chatId = ? and number >= ? and ${NOT_REMOVED}`).run(removedAt, chatId, from);
+      this.announce({ type: 'turns-removed', chatId, from, turns: this.lastTurns(chatId), items: this.lastItems(chatId) });
+    });
+  }
+
+  /** Brings back what was removed at this moment. */
+  restoreTurns(chatId: string, removedAt: number) {
+    this.write(() => {
+      const turns = this.read(Turn, `from turn where chatId = ? and body ->> 'removedAt' = ? order by number`, chatId, removedAt).map((turn) => ({ ...turn, removedAt: null }));
+      this.db.prepare(`update turn set body = json_set(body, '$.removedAt', null) where chatId = ? and body ->> 'removedAt' = ?`).run(chatId, removedAt);
+      this.announce({ type: 'turns-restored', chatId, turns, items: turns.flatMap((turn) => this.itemsOfTurn(turn.id)) });
+    });
   }
 
   putTurn(turn: Turn) {
@@ -300,11 +328,26 @@ export class Store {
   }
 
   turns(chatId: string): Turn[] {
-    return this.read(Turn, 'from turn where chatId = ? order by number', chatId);
+    return this.read(Turn, `from turn where chatId = ? and ${NOT_REMOVED} order by number`, chatId);
   }
 
   lastTurn(chatId: string): Turn | undefined {
-    return this.read(Turn, 'from turn where chatId = ? order by number desc limit 1', chatId)[0];
+    return this.lastTurns(chatId)[0];
+  }
+
+  /** One at most. */
+  private lastTurns(chatId: string): Turn[] {
+    return this.read(Turn, `from turn where chatId = ? and ${NOT_REMOVED} order by number desc limit 1`, chatId);
+  }
+
+  /** Of the open chat only: what waits for the user, and the last result. */
+  lastItems(chatId: string): Item[] {
+    return this.read(Item, `from item where chatId = ? and ${LAST_ITEMS} order by number`, chatId);
+  }
+
+  /** Numbers of rewound turns are not used again. */
+  nextTurnNumber(chatId: string): number {
+    return Number(this.db.prepare('select coalesce(max(number), 0) + 1 as next from turn where chatId = ?').get(chatId)!.next);
   }
 
   workingTurns(): Turn[] {
@@ -312,7 +355,7 @@ export class Store {
   }
 
   items(chatId: string): Item[] {
-    return this.read(Item, 'from item where chatId = ? order by number', chatId);
+    return this.read(Item, `from item where chatId = ? and ${NOT_REWOUND} order by number`, chatId);
   }
 
   itemsOfTurn(turnId: string): Item[] {
@@ -328,8 +371,8 @@ export class Store {
     return {
       projects: this.read(Project, 'from project order by rowid'),
       chats: this.read(Chat, `from chat where body ->> 'removedAt' is null order by rowid`),
-      turns: this.read(Turn, 'from turn where (chatId, number) in (select chatId, max(number) from turn group by chatId)'),
-      items: this.read(Item, `from item where body ->> 'state' = 'open' order by number`),
+      turns: this.read(Turn, `from turn where (chatId, number) in (select chatId, max(number) from turn where ${NOT_REMOVED} group by chatId)`),
+      items: this.read(Item, `from item where ${LAST_ITEMS} order by number`),
     };
   }
 
@@ -356,7 +399,7 @@ export class Store {
     });
   }
 
-  private read<T>(schema: { parse(value: unknown): T }, query: string, ...values: string[]): T[] {
+  private read<T>(schema: { parse(value: unknown): T }, query: string, ...values: (string | number)[]): T[] {
     const rows = this.db.prepare(`select body ${query}`).all(...values);
     return rows.map((row) => schema.parse(JSON.parse(String(row.body))));
   }

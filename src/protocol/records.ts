@@ -15,6 +15,8 @@ const time = z.number(); // milliseconds since 1970
 export const Brought = z.object({
   kind: z.enum([
     'claude-settings', // a settings file for Claude Code, which can hold hooks
+    'codex-settings',
+    'antigravity-settings',
     'git-hook',
     'git-filter',
     'git-fsmonitor',
@@ -43,14 +45,49 @@ export const Project = z.object({
   brings: z.array(Brought).default([]),
   /** Why turns in this project have no checkpoint. Null when they do. */
   noCheckpoints: Problem.nullable().default(null),
+  /** Why chats in this project work in the folder itself, without Accept. Null when each gets its own copy. */
+  noWorktrees: Problem.nullable().default(null),
   /** Show these with the project, each with a way to take it back (forgetAddress). */
   addresses: z.array(AllowedAddress).default([]),
+  /** Run once in each new copy, such as `npm ci`. The user writes it, so it is not asked. */
+  setup: z.string().nullable().default(null),
+  /** Run after each turn that changed something. The result shows how it went. */
+  test: z.string().nullable().default(null),
+  /** Files that git ignores and that each new copy needs, such as `.env`. Paths from the project folder. */
+  copies: z.array(z.string()).default([]),
 });
 export type Project = z.infer<typeof Project>;
 
 /** A message the user sent while the agent was working, and that the agent does not have yet. */
 export const WaitingMessage = z.object({ id, text: z.string(), createdAt: time });
 export type WaitingMessage = z.infer<typeof WaitingMessage>;
+
+export const Usage = z.object({
+  /** All tokens the model read, including the cached ones. */
+  inputTokens: z.number(),
+  /** The part of the input that came from the cache, which costs much less. */
+  cachedTokens: z.number(),
+  outputTokens: z.number(),
+  /** An estimate, because a subscription is not billed per call. Null when no price is known. */
+  dollars: z.number().nullable(),
+});
+export type Usage = z.infer<typeof Usage>;
+
+/** The chat's own copy of the project, on a branch of its own. Agents never touch the user's folder. */
+export const Worktree = z.object({
+  folder: z.string(),
+  branch: z.string(),
+  /** The branch that Accept brings the work into. Null when the project was on no branch. */
+  target: z.string().nullable(),
+  /** How many files of the user had changes that were not committed, so that the agent does not have them. Say this once. */
+  uncommitted: z.number().int(),
+  /** False until the project's setup command has worked. */
+  isReady: z.boolean(),
+});
+export type Worktree = z.infer<typeof Worktree>;
+
+/** What the user decided for a new chat, in dollars. */
+export const DEFAULT_LIMIT = 5;
 
 export const Chat = z.object({
   id,
@@ -70,31 +107,32 @@ export const Chat = z.object({
    * until the user sends something, continues, or asks to send them.
    */
   waiting: z.array(WaitingMessage).default([]),
+  /**
+   * Null when it works in the project's folder itself: a chat from before there were copies, or a
+   * project with `noWorktrees`. Such a chat has no Accept, Throw away or Rewind. Also null until the
+   * first turn has made the copy.
+   */
+  worktree: Worktree.nullable().default(null),
+  /** Where the agent stops and the user is asked, in dollars. Null is no limit. Only counts for models with a price. */
+  limit: z.number().positive().nullable().default(null),
+  /** What all turns used together, also those that were rewound. Null when nothing was reported yet. */
+  used: Usage.nullable().default(null),
+  /** When the user rewound it. Until the next message, undoRewind brings back what was taken away. */
+  rewoundAt: time.nullable().default(null),
   /** When the user removed it. Windows never see removed chats. */
   removedAt: time.nullable().default(null),
 });
 export type Chat = z.infer<typeof Chat>;
 
-export const Usage = z.object({
-  /** All tokens the model read, including the cached ones. */
-  inputTokens: z.number(),
-  /** The part of the input that came from the cache, which costs much less. */
-  cachedTokens: z.number(),
-  outputTokens: z.number(),
-  /** An estimate, because a subscription is not billed per call. Null when no price is known. */
-  dollars: z.number().nullable(),
-});
-export type Usage = z.infer<typeof Usage>;
-
 /** One message of the user and everything the agent does with it. */
 export const Turn = z.object({
   id,
   chatId: id,
-  /** 1, 2, 3 within the chat. */
+  /** Rises within the chat. A number is missing where turns were rewound. */
   number: z.number().int(),
   state: z.enum(['working', 'done', 'stopped', 'failed']),
-  /** Who stopped it. "engine" means Puffin's engine itself went down during the turn. */
-  stoppedBy: z.enum(['user', 'engine']).nullable(),
+  /** Who stopped it. "engine" means Puffin's engine itself went down during the turn, "limit" that the chat's limit was reached. */
+  stoppedBy: z.enum(['user', 'engine', 'limit']).nullable(),
   /** Why it failed. */
   problem: Problem.nullable(),
   startedAt: time,
@@ -108,6 +146,8 @@ export const Turn = z.object({
   checkpointGaps: z.array(z.enum(['submodules', 'changing-files', 'staged'])).default([]),
   /** Grows during the turn, if the agent reports it. Null until it does. */
   usage: Usage.nullable().default(null),
+  /** When it was rewound. Windows never see rewound turns, nor what is in them. */
+  removedAt: time.nullable().default(null),
 });
 export type Turn = z.infer<typeof Turn>;
 
@@ -183,16 +223,72 @@ export const ApprovalItem = z.object({
 });
 export type ApprovalItem = z.infer<typeof ApprovalItem>;
 
-/** What a turn changed. Comes last, and only when files changed. */
+/** The chat reached its limit. It stays open after the turn, until the user allows more or stops here. */
+export const LimitItem = z.object({
+  ...itemBase,
+  kind: z.literal('limit'),
+  /** In dollars, both. What was used can be a little more. */
+  limit: z.number(),
+  used: z.number(),
+  state: z.enum(['open', 'answered']),
+  /** The new limit. Null when the user stopped here. */
+  raisedTo: z.number().nullable(),
+});
+export type LimitItem = z.infer<typeof LimitItem>;
+
+export const ChangedFile = z.object({
+  path: z.string(),
+  added: z.number().int(),
+  removed: z.number().int(),
+  change: z.enum(['added', 'changed', 'deleted']).default('changed'),
+});
+export type ChangedFile = z.infer<typeof ChangedFile>;
+
+/** The project's test command in the chat's copy, after the turn. */
+export const TestRun = z.object({
+  command: z.string(),
+  /** "stopped" when work went on before it ended, or the engine stopped. */
+  state: z.enum(['running', 'passed', 'failed', 'stopped']),
+  /** The last part of what it printed. */
+  output: z.string(),
+});
+export type TestRun = z.infer<typeof TestRun>;
+
+/** What changed. Comes last in a turn, and only when files changed. */
 export const ResultItem = z.object({
   ...itemBase,
   kind: z.literal('result'),
-  files: z.array(z.object({ path: z.string(), added: z.number().int(), removed: z.number().int() })),
+  /** In a chat with its own copy: everything that Accept would bring into the project. Otherwise what this turn changed. */
+  files: z.array(ChangedFile),
+  /**
+   * "shown": only tells what changed, because the chat works in the project's folder itself.
+   * "open": the user can accept it or throw it away. "replaced": a later result holds everything.
+   */
+  state: z.enum(['shown', 'open', 'replaced', 'accepted', 'thrown-away']).default('shown'),
+  /** Null when the project has no test command, or when the turn did not finish. */
+  tests: TestRun.nullable().default(null),
+  /** Work in the copy that Accept does not bring along. The same words as `turn.checkpointGaps`. */
+  gaps: z.array(z.enum(['submodules', 'changing-files'])).default([]),
+  /** The commit that Accept made, and the branch it is on. */
+  accepted: z.object({ commit: z.string(), branch: z.string() }).nullable().default(null),
+  /** It was thrown away and no message was sent since, so bringBackResult still works. */
+  canBringBack: z.boolean().default(false),
 });
 export type ResultItem = z.infer<typeof ResultItem>;
 
-export const Item = z.discriminatedUnion('kind', [TextItem, StepItem, QuestionItem, ApprovalItem, ResultItem]);
+/** One changed file of a result, as whole texts. */
+export const FileDiff = z.object({
+  /** Null when the file was not there before, or when `omitted` says why it is not here. */
+  before: z.string().nullable(),
+  /** Null when the file is deleted, or omitted. */
+  after: z.string().nullable(),
+  omitted: z.enum(['binary', 'too-large']).nullable(),
+});
+export type FileDiff = z.infer<typeof FileDiff>;
+
+export const Item = z.discriminatedUnion('kind', [TextItem, StepItem, QuestionItem, ApprovalItem, LimitItem, ResultItem]);
 export type Item = z.infer<typeof Item>;
+/** What an agent waits for during its turn. */
 export type AskItem = QuestionItem | ApprovalItem;
 
 export const Checkpoint = z.object({
@@ -211,14 +307,20 @@ export const AgentModel = Choice.extend({
   efforts: z.array(Choice),
   /** Null when there is no choice, or when the agent does not say. Then no effort is a choice too: its own default. */
   defaultEffortId: id.nullable(),
+  /** False when Puffin cannot estimate dollars for it. Then a chat's limit does not work, so say that. */
+  hasPrice: z.boolean().default(true),
 });
 export type AgentModel = z.infer<typeof AgentModel>;
 
-/** An agent on this computer. Not stored: the engine looks it up each time it starts. */
+/** An agent on this computer. The id is "claude", "codex" or "antigravity". Not stored: the engine looks it up each time it starts. */
 export const Agent = Choice.extend({
   models: z.array(AgentModel),
   defaultModelId: id.nullable(),
   /** Why it cannot be used now, such as not installed. Null when it is ready. */
   problem: Problem.nullable(),
+  /** What the user should know although it works, such as a version that was not tested. Whole sentences. */
+  warnings: z.array(z.string()).default([]),
+  /** Whether a message reaches it while it works. If not, the message waits for the end of the turn. */
+  takesMessages: z.boolean().default(true),
 });
 export type Agent = z.infer<typeof Agent>;

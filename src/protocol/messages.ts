@@ -1,15 +1,18 @@
 import { z } from 'zod';
 import { Problem } from './problem.ts';
-import { Agent, Brought, Chat, Item, Project, Turn } from './records.ts';
+import { Agent, Brought, Chat, FileDiff, Item, Project, Turn } from './records.ts';
 
 /** Raise this when messages change in a way an older client or engine cannot follow. */
-export const PROTOCOL_VERSION = 6;
+export const PROTOCOL_VERSION = 7;
 
 // ---- What the window can ask for ----
 
 const id = z.string().min(1);
 const text = z.string().trim().min(1, 'Write a message first.');
 const nothing = z.object({});
+/** In dollars. */
+const limit = z.number().positive('A limit is more than nothing.').max(10_000).nullable();
+const command = z.string().trim().min(1).max(10_000).nullable();
 /**
  * Made by the window, a new one for each message the user sends. The engine carries out the same one
  * only once, so after a lost connection the window can safely send it again.
@@ -25,18 +28,24 @@ export const requests = {
    * folder brings something else by now, it is refused with "folder-changed" and the project is updated.
    */
   trustProject: { params: z.strictObject({ projectId: id, brings: z.array(Brought) }), result: nothing },
+  /** What is left out stays as it is. New copies use it; one that is there already is not set up again. */
+  updateProject: {
+    params: z.strictObject({ projectId: id, setup: command.optional(), test: command.optional(), copies: z.array(z.string().trim().min(1)).max(100).optional() }),
+    result: nothing,
+  },
   /** A chat exists from its first message on, so there are no empty chats. */
   startChat: {
-    params: z.strictObject({ projectId: id, agentId: id, modelId: id, effortId: id.nullable(), text, messageId }),
+    params: z.strictObject({ projectId: id, agentId: id, modelId: id, effortId: id.nullable(), limit: limit.default(null), text, messageId }),
     result: z.object({ chatId: id }),
   },
-  /** A new title, or another model or effort from the next turn on. */
+  /** A new title, another model or effort from the next turn on, or another limit, which counts at once. */
   updateChat: {
     params: z.strictObject({
       chatId: id,
       title: z.string().trim().min(1, 'A chat needs a title.').optional(),
       modelId: id.optional(),
       effortId: id.nullable().optional(),
+      limit: limit.optional(),
     }),
     result: nothing,
   },
@@ -61,6 +70,32 @@ export const requests = {
     params: z.strictObject({ ...ask, allowed: z.boolean(), forProject: z.boolean().optional() }),
     result: nothing,
   },
+  /**
+   * `limit` is the new one, and more than was used: the agent goes on, or gets the message that
+   * waits. Null stops here; the work so far is kept.
+   */
+  answerLimit: { params: z.strictObject({ ...ask, limit }), result: nothing },
+  /** One changed file of a result, whatever became of the result. */
+  loadDiff: { params: z.strictObject({ ...ask, path: z.string().min(1) }), result: FileDiff },
+  /**
+   * Brings an open result into the project, on this computer only. Files the user is changing stay
+   * as they are; if one of them is in the result, nothing happens and it is refused with
+   * "cannot-accept". "conflict" means that newer commits clash with it.
+   */
+  acceptResult: { params: z.strictObject(ask), result: z.object({ commit: z.string() }) },
+  /** After "conflict": brings the newer commits into the chat's copy and lets the agent solve it. A new result follows. */
+  solveConflict: { params: z.strictObject(ask), result: nothing },
+  /** Puts the chat's copy back to where the result began. */
+  throwAwayResult: { params: z.strictObject(ask), result: nothing },
+  /** Undoes throwAwayResult, as long as the result says `canBringBack`. */
+  bringBackResult: { params: z.strictObject(ask), result: nothing },
+  /**
+   * Takes this turn and all after it away, with what they changed in the chat's copy. The agent
+   * forgets them too. What was accepted stays in the project. Returns what the user wrote, for the draft.
+   */
+  rewind: { params: z.strictObject({ chatId: id, turnId: id }), result: z.object({ text: z.string() }) },
+  /** Possible while `chat.rewoundAt` is set. */
+  undoRewind: { params: z.strictObject({ chatId: id }), result: nothing },
   /** Takes back that an address was allowed for the project. It is asked again from the next turn on. */
   forgetAddress: { params: z.strictObject({ projectId: id, address: z.string().min(1) }), result: nothing },
   /** Choices are labels of options. Text is the user's own answer, beside or instead of a choice. */
@@ -108,7 +143,7 @@ export const Snapshot = z.object({
   chats: z.array(Chat),
   /** The last turn of each chat. */
   turns: z.array(Turn),
-  /** The items that wait for the user, of every chat. */
+  /** Of each chat what waits for the user, and its last result. */
   items: z.array(Item),
 });
 export type Snapshot = z.infer<typeof Snapshot>;
@@ -118,8 +153,11 @@ export const Change = z.discriminatedUnion('type', [
   z.object({ type: z.literal('agent'), agent: Agent }),
   z.object({ type: z.literal('chat'), chat: Chat }),
   z.object({ type: z.literal('chat-removed'), chatId: id }),
-  /** With its last turn, as in the snapshot. */
-  z.object({ type: z.literal('chat-restored'), chat: Chat, turns: z.array(Turn) }),
+  /** With its last turn and items, as in the snapshot. */
+  z.object({ type: z.literal('chat-restored'), chat: Chat, turns: z.array(Turn), items: z.array(Item).default([]) }),
+  /** The turns from this number on are gone. With what is the last turn and result now. */
+  z.object({ type: z.literal('turns-removed'), chatId: id, from: z.number(), turns: z.array(Turn), items: z.array(Item) }),
+  z.object({ type: z.literal('turns-restored'), chatId: id, turns: z.array(Turn), items: z.array(Item) }),
   z.object({ type: z.literal('turn'), turn: Turn }),
   /** A new item, or a new version of one. Streamed text does not come this way. */
   z.object({ type: z.literal('item'), item: Item }),

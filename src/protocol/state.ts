@@ -1,13 +1,13 @@
 import type { BridgeEvent } from './bridge.ts';
 import type { Change, Snapshot } from './messages.ts';
 import type { Problem } from './problem.ts';
-import type { Agent, AskItem, Chat, Item, Project, Turn } from './records.ts';
+import type { Agent, AskItem, Chat, Item, LimitItem, Project, ResultItem, Turn } from './records.ts';
 import { statusOf, type Status } from './status.ts';
 
 /** A chat as the window knows it. */
 export interface ChatState {
   chat: Chat;
-  /** Until this is true, turns and items hold only the last turn and what waits for the user. */
+  /** Until this is true, turns and items hold only the last turn, what waits for the user, and the last result. */
   loaded: boolean;
   /** In order, as are the items. */
   turns: Turn[];
@@ -57,16 +57,29 @@ export function nextState(state: ClientState, event: BridgeEvent): ClientState {
 
 /** The status of a chat, for every place that shows it. */
 export function chatStatus(chat: ChatState): Status {
-  return statusOf({ turn: chat.turns.at(-1), ask: chat.items.find(waitsForUser) });
+  return statusOf({ turn: chat.turns.at(-1), need: needsOf(chat)[0], result: chat.items.findLast((item) => item.kind === 'result') });
 }
 
+export type NeedsYouItem = AskItem | LimitItem | ResultItem;
+
 /** Everything that waits for the user, oldest first. */
-export function needsYou(state: ClientState): { chat: Chat; item: AskItem }[] {
+export function needsYou(state: ClientState): { chat: Chat; item: NeedsYouItem }[] {
   return [...state.chats.values()]
-    .flatMap(({ chat, items }) => items.filter(waitsForUser).map((item) => ({ chat, item })))
+    .flatMap((chat) => needsOf(chat).map((item) => ({ chat: chat.chat, item })))
     .sort((a, b) => a.item.createdAt - b.item.createdAt);
 }
 
+/** A result only asks for attention when the work is over: not while the agent or the tests run, and not after a stop. */
+function needsOf({ turns, items }: ChatState): NeedsYouItem[] {
+  const isOver = turns.at(-1)?.state === 'done';
+  return items.filter((item): item is NeedsYouItem => {
+    if (item.kind === 'limit') return item.state === 'open';
+    if (item.kind === 'result') return item.state === 'open' && isOver && item.tests?.state !== 'running';
+    return waitsForUser(item);
+  });
+}
+
+/** Whether the agent waits for an answer to this during its turn. */
 export function waitsForUser(item: Item): item is AskItem {
   return (item.kind === 'question' || item.kind === 'approval') && item.state === 'open';
 }
@@ -102,9 +115,20 @@ function applyChange(state: ClientState, change: Change): ClientState {
       return { ...state, chats };
     }
     case 'chat-restored': {
-      const { chat, turns } = change;
-      return { ...state, chats: new Map(state.chats).set(chat.id, { chat, loaded: false, turns, items: [] }) };
+      const { chat, turns, items } = change;
+      return { ...state, chats: new Map(state.chats).set(chat.id, { chat, loaded: false, turns, items }) };
     }
+    case 'turns-removed':
+      return updateChat(state, change.chatId, (chat) => {
+        const gone = new Set(chat.turns.filter((turn) => turn.number >= change.from).map((turn) => turn.id));
+        return {
+          ...chat,
+          turns: change.turns.reduce(insert, chat.turns.filter((turn) => !gone.has(turn.id))),
+          items: change.items.reduce(insert, chat.items.filter((item) => !gone.has(item.turnId))),
+        };
+      });
+    case 'turns-restored':
+      return updateChat(state, change.chatId, (chat) => ({ ...chat, turns: change.turns.reduce(insert, chat.turns), items: change.items.reduce(insert, chat.items) }));
     case 'turn':
       return updateChat(state, change.turn.chatId, (chat) => ({ ...chat, turns: insert(chat.turns, change.turn) }));
     case 'item':

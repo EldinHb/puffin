@@ -1,8 +1,8 @@
 import { realpathSync } from 'node:fs';
-import { basename, isAbsolute } from 'node:path';
+import { basename, isAbsolute, normalize } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { ProblemError, toProblem, type Brought, type Project } from '../protocol/index.ts';
-import { GitError, repositoryOf } from './git.ts';
+import { ProblemError, toProblem, type Brought, type Params, type Project } from '../protocol/index.ts';
+import { GitError, hasCommits, repositoryOf } from './git.ts';
 import { checkFolder, readSettings, whatFolderBrings, type ProjectSettings } from './folder.ts';
 import { logFault } from './log.ts';
 import { newId, type Store } from './store.ts';
@@ -20,7 +20,11 @@ export async function addProject(store: Store, folder: string): Promise<string> 
     trustedAt: null,
     brings: await whatFolderBrings(path),
     noCheckpoints: null,
+    noWorktrees: null,
     addresses: [],
+    setup: null,
+    test: null,
+    copies: [],
   };
   const added = store.projectIn(path); // Someone may have opened it at the same moment.
   if (added) return added.id;
@@ -73,6 +77,16 @@ export function settingsIfTrusted(store: Store, project: Project): string[] {
   }
 }
 
+export function updateProject(store: Store, { projectId, copies, ...given }: Params<'updateProject'>) {
+  const project = store.project(projectId);
+  if (!project) throw new ProblemError('not-found', 'This project does not exist any more.');
+  const paths = copies?.map((path) => normalize(path));
+  for (const path of paths ?? []) {
+    if (isAbsolute(path) || path === '.' || /^(\.\.|\.git)(\/|$)/i.test(path)) throw new ProblemError('invalid', `“${path}” is not a file inside the project.`, 'Give the path from the project folder, such as .env.');
+  }
+  store.putProject({ ...project, ...given, copies: paths ? [...new Set(paths)] : project.copies });
+}
+
 export function allowAddress(store: Store, projectId: string, address: string) {
   const project = store.project(projectId);
   if (!project || project.addresses.some((one) => one.address === address)) return;
@@ -106,19 +120,27 @@ export async function refreshUntrusted(store: Store) {
 export async function findRepository(store: Store, project: Project): Promise<string | null> {
   try {
     const repository = await repositoryOf(project.folder);
-    noteCheckpoints(store, project.id, null);
+    note(store, project.id, null, (await hasCommits(repository)) ? null : NO_COMMITS);
     return repository;
   } catch (error) {
     const problem = toProblem(explained(error));
     if (problem.code !== 'no-git') throw error;
-    noteCheckpoints(store, project.id, problem);
+    note(store, project.id, problem, problem);
     return null;
   }
 }
 
-function noteCheckpoints(store: Store, projectId: string, noCheckpoints: Project['noCheckpoints']) {
+const NO_COMMITS = {
+  code: 'no-commits' as const,
+  message: 'This repository has no commit yet, so there is nothing to copy. Agents work in the folder itself.',
+  fix: 'Make a first commit. New chats then get a copy of their own.',
+};
+
+function note(store: Store, projectId: string, noCheckpoints: Project['noCheckpoints'], noWorktrees: Project['noWorktrees']) {
   const project = store.isOpen ? store.project(projectId) : undefined;
-  if (project && project.noCheckpoints?.message !== noCheckpoints?.message) store.putProject({ ...project, noCheckpoints });
+  if (project && (project.noCheckpoints?.message !== noCheckpoints?.message || project.noWorktrees?.message !== noWorktrees?.message)) {
+    store.putProject({ ...project, noCheckpoints, noWorktrees });
+  }
 }
 
 function existingFolder(folder: string): string {

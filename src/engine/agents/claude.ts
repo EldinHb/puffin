@@ -59,7 +59,7 @@ export class ClaudeAgent implements AgentAdapter {
   }
 
   async describe(process: (pid: number) => void): Promise<Agent> {
-    const agent: Agent = { id: 'claude', name: NAME, models: [], defaultModelId: null, problem: null };
+    const agent: Agent = { id: 'claude', name: NAME, models: [], defaultModelId: null, problem: null, warnings: [], takesMessages: true };
     try {
       const program = await findClaude();
       await checkVersion(program);
@@ -145,6 +145,7 @@ export class ClaudeAgent implements AgentAdapter {
 
     const reader = new TurnReader(input.folder, events);
     let isFinished = false;
+    let wasCut = false;
     try {
       for await (const message of turn) {
         if (message.type === 'system' && message.subtype === 'init') events.session(message.session_id);
@@ -153,6 +154,7 @@ export class ClaudeAgent implements AgentAdapter {
         if (message.type === 'user') reader.toolResults(message);
         if (message.type !== 'result') continue;
 
+        wasCut ||= signal.aborted; // Not when this report itself reaches the limit: then the work is done.
         reader.result(message, events);
         // A message that arrived too late for this answer starts another one by itself.
         if (!signal.aborted && message.queued_turn_count) continue;
@@ -161,7 +163,7 @@ export class ClaudeAgent implements AgentAdapter {
         messages.end(); // Then `claude` exits, and this loop ends.
         closeSoon();
       }
-      if (!signal.aborted && !isFinished) throw new ProblemError('agent-failed', 'Claude Code stopped in the middle of its work.', 'Choose Continue to go on.');
+      if (wasCut || !isFinished) throw new ProblemError('agent-failed', 'Claude Code stopped in the middle of its work.', 'Choose Continue to go on.');
     } finally {
       clearTimeout(killTimer);
       signal.removeEventListener('abort', stop);
@@ -294,6 +296,7 @@ async function modelsOf(program: ClaudeProgram, dataFolder: string, process: (pi
     return models.map((model) => ({
       id: model.value,
       name: model.displayName,
+      hasPrice: true,
       efforts: (model.supportedEffortLevels ?? []).map((id) => ({ id, name: id === 'xhigh' ? 'Extra high' : capital(id) })),
       defaultEffortId: null, // `claude` does not say; without a choice it uses its own.
     }));

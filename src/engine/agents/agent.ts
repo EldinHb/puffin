@@ -8,7 +8,8 @@ export interface AgentAdapter {
   describe(process: (pid: number) => void): Promise<Agent>;
   /**
    * Does one turn. Resolves when the agent is finished and throws when it fails; a ProblemError
-   * reaches the user as it is. After `signal` aborts it must end soon, in either way.
+   * reaches the user as it is. After `signal` aborts it must end soon: it throws when that cut the
+   * work off, and resolves when the work was finished anyway.
    */
   run(turn: TurnInput, events: TurnEvents): Promise<void>;
 }
@@ -20,6 +21,7 @@ export const ADDRESS_REASON =
 export interface TurnInput {
   /** Null to go on with the turn that was broken off. */
   prompt: string | null;
+  /** Where the agent works: the chat's own copy, or the project's folder. */
   folder: string;
   /** The top of the git repository that the folder is in, or null. */
   repository: string | null;
@@ -70,9 +72,12 @@ export interface TurnEvents {
   git(request: GitRequest): Promise<{ text: string; worktree: string | null }>;
   /** The process that does this turn. Call it before that process can do anything, so that it can always be ended. */
   process(pid: number): void;
-  /** For the scripted agent. The engine itself finds out what a real one changed. */
+  /** For the scripted agent in a chat without a copy. The engine itself finds out what a real one changed. */
   result(files: ResultItem['files']): void;
-  /** What the turn used up to now, not what was added. */
+  /**
+   * What the turn used up to now, not what was added. Tell it after each call of the model when you
+   * can: when the chat reaches its limit, the engine aborts `signal` from inside this call.
+   */
   usage(usage: Usage): void;
   /**
    * What the user wrote since the turn began. Taking it means the agent has it now. An agent that

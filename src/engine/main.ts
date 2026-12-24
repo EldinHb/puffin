@@ -7,6 +7,7 @@ import { FakeAgent } from './agents/fake.ts';
 import { startEngine } from './engine.ts';
 import { exitCodeFor } from '../system/problems.ts';
 import { logFault } from './log.ts';
+import { ScriptedCopies } from './scripted-copies.ts';
 import { rescue } from './rescue.ts';
 
 // The engine's own process. The app starts it with: engine.js <data folder> <socket> <claude|fake>
@@ -61,6 +62,7 @@ if (task === 'start-fresh') {
   }
 }
 
+const copies = agent === 'fake' ? new ScriptedCopies() : undefined;
 rmSync(join(folder, 'trusted-settings.json'), { force: true }); // Of an earlier version.
 
 const engine = await startEngine({
@@ -68,7 +70,8 @@ const engine = await startEngine({
   socketPath,
   key: connectionKey(folder),
   build: __BUILD__,
-  agents: agent === 'fake' ? [new FakeAgent()] : [new ClaudeAgent(folder)],
+  agents: copies ? (['fake', 'codex', 'antigravity'] as const).map((id) => new FakeAgent(undefined, id, copies)) : [new ClaudeAgent(folder)],
+  copies,
   onDamaged: stop,
   onDone: stop,
 }).catch(cannotStart);

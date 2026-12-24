@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, vi } from 'vitest';
 import type { AgentAdapter } from '../src/engine/agents/agent.ts';
 import { FakeAgent } from '../src/engine/agents/fake.ts';
 import { startEngine } from '../src/engine/engine.ts';
+import { ScriptedCopies } from '../src/engine/scripted-copies.ts';
 import {
   chatStatus,
   emptyState,
@@ -99,8 +100,10 @@ export class TestClient {
   }
 }
 
-export async function start(pace = 0, agent: AgentAdapter = new FakeAgent(pace), idleTime?: number) {
-  engine = await startEngine({ folder, socketPath: join(folder, 'engine.sock'), key: KEY, build: 'test', agents: [agent], idleTime, onDone: replaced });
+export async function start(pace = 0, agent?: AgentAdapter, idleTime?: number) {
+  const copies = new ScriptedCopies(pace);
+  const agents = agent ? [agent] : (['fake', 'codex', 'antigravity'] as const).map((id) => new FakeAgent(pace, id, copies));
+  engine = await startEngine({ folder, socketPath: join(folder, 'engine.sock'), key: KEY, build: 'test', agents, copies, idleTime, onDone: replaced });
 }
 
 export const stop = () => engine.close();

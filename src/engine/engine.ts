@@ -1,6 +1,7 @@
 import type { AgentAdapter } from './agents/agent.ts';
 import { Chats } from './chats.ts';
-import { addProject, forgetAddress, refreshUntrusted, trustProject } from './projects.ts';
+import type { Copies } from './copies.ts';
+import { addProject, forgetAddress, refreshUntrusted, trustProject, updateProject } from './projects.ts';
 import { EngineServer } from './server.ts';
 import { Store } from './store.ts';
 
@@ -18,6 +19,7 @@ export interface EngineOptions {
   /** Tells engines of different versions apart. */
   build: string;
   agents: AgentAdapter[];
+  copies?: Copies;
   /** How long it stays when no window is open and nothing runs, in milliseconds. */
   idleTime?: number;
   /** The database turned out to be damaged. The next engine tells the user. */
@@ -26,9 +28,9 @@ export interface EngineOptions {
   onDone: () => void;
 }
 
-export async function startEngine({ folder, socketPath, key, build, agents, idleTime = 10_000, onDamaged = () => {}, onDone }: EngineOptions) {
+export async function startEngine({ folder, socketPath, key, build, agents, copies, idleTime = 10_000, onDamaged = () => {}, onDone }: EngineOptions) {
   const store = new Store(folder);
-  const chats = new Chats(store);
+  const chats = new Chats(store, copies);
   await chats.start(agents);
 
   let isReplaced = false;
@@ -53,6 +55,10 @@ export async function startEngine({ folder, socketPath, key, build, agents, idle
       addProject: async ({ folder }) => ({ projectId: await addProject(store, folder) }),
       trustProject: async ({ projectId, brings }) => {
         await trustProject(store, projectId, brings);
+        return {};
+      },
+      updateProject: (params) => {
+        updateProject(store, params);
         return {};
       },
       startChat: (params) => ({ chatId: chats.startChat(params) }),
@@ -95,6 +101,29 @@ export async function startEngine({ folder, socketPath, key, build, agents, idle
       },
       answerApproval: ({ allowed, forProject, ...ask }) => {
         chats.answerApproval(ask, allowed, forProject ?? false);
+        return {};
+      },
+      answerLimit: ({ limit, ...ask }) => {
+        chats.answerLimit(ask, limit);
+        return {};
+      },
+      loadDiff: (params) => chats.loadDiff(params),
+      acceptResult: (result) => chats.acceptResult(result),
+      solveConflict: async (result) => {
+        await chats.solveConflict(result);
+        return {};
+      },
+      throwAwayResult: async (result) => {
+        await chats.throwAwayResult(result);
+        return {};
+      },
+      bringBackResult: async (result) => {
+        await chats.bringBackResult(result);
+        return {};
+      },
+      rewind: async (params) => ({ text: await chats.rewind(params) }),
+      undoRewind: async ({ chatId }) => {
+        await chats.undoRewind(chatId);
         return {};
       },
       answerQuestion: ({ choices, text, ...ask }) => {
