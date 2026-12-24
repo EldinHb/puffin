@@ -22,8 +22,9 @@ import { startTurnServer, type TurnServer } from './turn-server.ts';
 // process, which resumes the thread. Codex runs a hook of ours before each tool; see codex-guard.ts.
 
 const NAME = 'Codex';
-const CONTINUE = 'Your last turn was broken off. Look at what is already done, and go on from there.';
-const RULES = 'You work inside Puffin, an app in which the user reads along. To ask the user something, use the tool ask_user of the MCP server puffin.';
+// Codex itself tells the model that they may still run.
+const CONTINUE = 'Your last turn was broken off, and the commands that were still running were ended. Look at what is already done, do again what was cut off, and go on from there.';
+const RULES = 'You work inside Puffin, an app in which the user reads along. For your own edits, prefer the tool apply_patch over a script, because then the user sees the change itself. Other commands are fine, also when they write files. To ask the user something, use the tool ask_user of the MCP server puffin.';
 const SANDBOX_RULES =
   'Commands run in a sandbox: they can write in the project and have no network. To push, use the tool push of the MCP server puffin. Commands cannot change git’s settings: use the tool git of that server, also to add a worktree. For another command that needs the network or a place outside the project, set sandbox_permissions to require_escalated, and the user is asked.';
 /** How long Codex gets to stop. */
