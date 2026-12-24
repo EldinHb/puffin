@@ -8,7 +8,7 @@ import { resolve } from 'node:path';
 // another build knows by this that the engine has to be replaced.
 function engineBuild() {
   const hash = createHash('sha256');
-  for (const file of globSync('src/{engine,protocol}/**/*.ts').sort()) hash.update(file).update(readFileSync(file));
+  for (const file of globSync('src/{engine,protocol,system}/**/*.ts').sort()) hash.update(file).update(readFileSync(file));
   return hash.digest('hex').slice(0, 12);
 }
 

@@ -14,7 +14,7 @@ Decided 24 December 2026. "Proven" means a script in `spikes/` showed it. The re
 
 Proven: the engine keeps working after the app quits, and its database is intact after a hard kill during writes. It stops itself when no window is open and nothing runs or is scheduled.
 
-**Protocol.** JSON messages over a local socket only this user can open, described once as zod schemas. The first message carries the version. A client gets a snapshot, then numbered changes; after a lost connection it asks for everything since the last number. A remote client can later use the same messages over an encrypted connection with a login, so no message assumes the same computer. When a new app meets an old engine, the old one finishes its turns, then restarts.
+**Protocol.** JSON messages over a local socket only this user can open, described once as zod schemas. A connection starts with a secret from the data folder; the first message carries the version. A client gets a snapshot, then numbered changes; after a lost connection it asks for everything since the last number. A remote client can later use the same messages over an encrypted connection with a login, so no message assumes the same computer. When a new app meets an old engine, the old one finishes its turns, then restarts.
 
 ## 2. Data
 
@@ -68,24 +68,35 @@ Agents get a few MCP tools from Puffin. A secret per run tells the engine who is
 - **The engine commits, agents do not.** Codex failed to commit in a linked worktree, and one route for all is simpler.
 - **Bringing together.** Finished tasks merge into the chat's branch one at a time. A conflict goes to the agent whose task came second; then the tests run again.
 - **Accept** builds the merge without touching any file, then moves main forward. Proven: uncommitted work in other files stays as it was. If the user is editing the same file, git refuses, nothing changes, and the card names the file.
-- **Checkpoints** are hidden commits made with a separate index. Proven: they include staged, unstaged and new files and leave the user's state alone. Rewind first saves the present, then restores the worktree and forks the agent's session. It never touches the user's folder and does not undo an Accept.
+- **Checkpoints** are hidden commits made with a separate index. Proven: they include unstaged and new files, keep what was staged beside it, and leave the user's state alone. They do not hold changes inside submodules, and say so. Rewind first saves the present, then restores the worktree and forks the agent's session. It never touches the user's folder and does not undo an Accept.
 
 ## 6. Safety
 
-**Always asks:** push, merge or post to a remote; install a plugin or widen its permissions; leave the sandbox; reach a new network address; write outside the worktree; raise a limit. Only the engine pushes, after an approval window. GitHub tokens and the SSH agent are removed from the agents' environment.
+**Trust comes first.** A folder can bring settings, hooks and filters that run commands. Until the user trusts it, Puffin starts no agent in it, runs only git commands that read git's own settings, and does not read the content of settings files. When the project's Claude settings change later, the same question comes back.
+
+**The sandbox is the boundary.** Commands of an agent always run in it. They write in the project and in the sandbox's temporary folder, cannot see Puffin's data folder, and the user is asked for each network address. That question says that the address could receive a push, a post or files.
+
+**Only the engine pushes.** The agent has a tool to ask for it. The engine works out the address, branch and commits, shows exactly those, checks again right after the yes, and sends that one commit to that one address from an empty repository in which the project's git settings and hooks do not count. Overwriting commits on the remote is a separate question that lists what is lost. Pull requests and other posts are refused for now.
+
+**Reading commands** is only for early and clear messages: a direct `git push` is refused with a pointer to the tool, and what may send something is asked. It is not a boundary.
+
+**Always asks:** a push; a new network address; writing outside the project, in `.git` or in `.claude` with the agent's edit tools; working without a checkpoint when git fails. Later also: installing a plugin or widening its permissions, and raising a limit.
 
 | | How it is enforced | What is left |
 | --- | --- | --- |
-| Claude Code | Our hook runs before every tool and turns push into a question. Proven to beat an allow rule and "bypass permissions". Its sandbox asks per network address (proven) | An approved address is open to any script |
+| Claude Code | It gets a checked copy of the settings, in which nothing can open the sandbox or answer a question. Leaving the sandbox is off. Our hook runs before every tool. Tested with the real agent and settings that allow everything | An approved address is open to every command until the turn ends |
 | Codex | Sandbox without network (proven). By its documentation, leaving it needs approval | That approval did not come up in our test |
 | Antigravity | Asks before commands; its sandbox blocked the network (proven) | By its documentation, the user's own allow rules skip our question. We show those rules and warn |
 
 **Gaps**
-1. An approval shows a command, not what a script inside it does. Only the sandbox limits that.
-2. We did not test limits on reading. Assume an agent can read files such as `~/.ssh`.
-3. MCP servers the user added run outside the sandbox with their own logins and could post something. Puffin starts Claude Code without them (proven); the same for the other two is still to be tested. Turning one on is a choice per project.
-4. Nothing is checked in the user's own Terminal pane.
-5. Sandboxes on Windows and Linux differ and were not tested.
+1. An approval shows a command, not what a script inside it does. The sandbox limits that.
+2. Reading is hardly limited. Claude Code's sandbox keeps commands from the usual places for keys, but not from other files, and a web page that is read can carry data in its address.
+3. Hooks in Claude settings, of the user and of a trusted project, run outside the sandbox and are not asked. The same goes for the project's git filters, which the engine needs for large files.
+4. Servers on this computer can be reached without a question.
+5. An organisation's managed Claude settings are applied by `claude` itself, and Puffin does not check them.
+6. MCP servers the user added run outside the sandbox with their own logins and could post something. Puffin starts Claude Code without them; the same for the other two is still to be tested. Turning one on is a choice per project.
+7. Nothing is checked in the user's own Terminal pane, and a program that already runs as the user can read Puffin's data folder and its key.
+8. Sandboxes on Windows and Linux differ and were not tested.
 
 ## 7. Plugins
 
@@ -164,7 +175,7 @@ Each milestone is an app the user can use. Protocol changes come first; after th
 
 - **Rewind** covers the chat's worktree, not commands that changed something elsewhere.
 - **The spending limit** is an estimate (section 3).
-- **"Nothing is posted without a yes"** holds for what goes through Puffin; gaps 1 and 3 remain.
+- **"Nothing is posted without a yes"** holds for what goes through Puffin; the gaps in section 6 remain.
 
 ## 12. Rejected
 

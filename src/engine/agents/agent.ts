@@ -1,9 +1,10 @@
+import type { PushRequest } from '../push.ts';
 import type { Agent, QuestionItem, ResultItem, StepItem, Usage } from '../../protocol/index.ts';
 
 /** What the engine asks of an agent. There is one of these per kind of agent. */
 export interface AgentAdapter {
   /** What is on this computer: the models, or the problem that makes it unusable. */
-  describe(): Promise<Agent>;
+  describe(process: (pid: number) => void): Promise<Agent>;
   /**
    * Does one turn. Resolves when the agent is finished and throws when it fails; a ProblemError
    * reaches the user as it is. After `signal` aborts it must end soon, in either way.
@@ -19,6 +20,8 @@ export interface TurnInput {
   effortId: string | null;
   /** What `session` was last told in this chat, so that the agent remembers what was said. */
   session: string | null;
+  /** The Claude settings of the project, exactly as the user trusted them. A later one wins. */
+  projectSettings: string[];
   signal: AbortSignal;
 }
 
@@ -38,7 +41,12 @@ export interface TurnEvents {
   ask(question: Question): Promise<Answer>;
   /** The agent's name for this conversation. Null when its memory of it is gone. */
   session(id: string | null): void;
-  /** The process that does this turn, so that it can be ended if the engine crashes. */
+  /**
+   * Asks the engine to push, which asks the user. Resolves to what the agent should know about it.
+   * Throws a ProblemError when it is not possible.
+   */
+  push(request: PushRequest): Promise<string>;
+  /** The process that does this turn. Call it before that process can do anything, so that it can always be ended. */
   process(pid: number): void;
   /** For the scripted agent. The engine itself finds out what a real one changed. */
   result(files: ResultItem['files']): void;

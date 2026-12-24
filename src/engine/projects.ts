@@ -2,8 +2,9 @@ import { realpathSync, statSync } from 'node:fs';
 import { basename, isAbsolute } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { ProblemError, toProblem, type Brought, type Project } from '../protocol/index.ts';
-import { repositoryOf } from './git.ts';
-import { whatFolderBrings } from './folder.ts';
+import { GitError, repositoryOf } from './git.ts';
+import { readSettings, whatFolderBrings, type ProjectSettings } from './folder.ts';
+import { logFault } from './log.ts';
 import { newId, type Store } from './store.ts';
 
 export async function addProject(store: Store, folder: string): Promise<string> {
@@ -22,21 +23,40 @@ export async function addProject(store: Store, folder: string): Promise<string> 
   const added = store.projectIn(path); // Someone may have opened it at the same moment.
   if (added) return added.id;
   store.putProject(project);
-  void findRepository(store, project);
+  findRepository(store, project).catch((error: unknown) => {
+    if (!(error instanceof GitError)) logFault('looking for a repository', error);
+  });
   return project.id;
 }
 
 /** Only for what the user saw: when the folder brings something else by now, they look again. */
 export async function trustProject(store: Store, projectId: string, seen: Brought[]) {
   const folder = store.project(projectId)?.folder;
-  const brings = folder === undefined ? [] : await whatFolderBrings(folder);
-  const project = store.project(projectId);
-  if (!project) throw new ProblemError('not-found', 'This project does not exist any more.');
+  if (folder === undefined) throw new ProblemError('not-found', 'This project does not exist any more.');
+  // First the content and then the look at the files: a change in between shows up in the look.
+  const settings = readSettings(folder);
+  const brings = await whatFolderBrings(folder);
+  const project = store.project(projectId)!;
   if (!isDeepStrictEqual(brings, seen)) {
     store.putProject({ ...project, brings });
     throw new ProblemError('folder-changed', 'The folder changed while you were looking.', 'Look at what it brings now, and decide again.');
   }
-  store.putProject({ ...project, brings, trustedAt: Date.now() });
+  store.write(() => {
+    store.setTrust(projectId, settings.digest);
+    store.putProject({ ...project, brings, trustedAt: Date.now() });
+  });
+}
+
+/** The project's Claude settings, as the user trusted them. When they changed, the user is asked again. */
+export function trustedSettings(store: Store, project: Project): ProjectSettings {
+  if (project.trustedAt !== null) {
+    const settings = readSettings(project.folder);
+    if (settings.digest === store.trust(project.id)) return settings;
+    store.putProject({ ...project, trustedAt: null });
+    void refreshUntrusted(store).catch((error: unknown) => logFault('looking at a folder', error));
+    throw new ProblemError('not-trusted', `The Claude settings of ${project.name} changed.`, 'Look at what the folder brings, and trust it again.');
+  }
+  throw new ProblemError('not-trusted', `You have not said yet whether you trust ${project.name}.`, 'Look at what the folder brings, and trust it first.');
 }
 
 /** What the folders bring may have changed while the engine was not running. */
@@ -44,23 +64,26 @@ export async function refreshUntrusted(store: Store) {
   for (const project of store.projects()) {
     if (project.trustedAt !== null) continue;
     const brings = await whatFolderBrings(project.folder);
-    if (!isDeepStrictEqual(brings, project.brings)) store.putProject({ ...project, brings });
+    const now = store.isOpen ? store.project(project.id) : undefined;
+    if (now?.trustedAt === null && !isDeepStrictEqual(brings, now.brings)) store.putProject({ ...now, brings });
   }
 }
 
-/** The repository of a project, or null. Lets the window know when that changed. */
+/** The repository of a project, or null when there is none. Lets the window know when that changed. */
 export async function findRepository(store: Store, project: Project): Promise<string | null> {
   try {
     const repository = await repositoryOf(project.folder);
     noteCheckpoints(store, project.id, null);
     return repository;
   } catch (error) {
-    noteCheckpoints(store, project.id, toProblem(error));
+    const problem = toProblem(error);
+    if (problem.code !== 'no-git') throw error;
+    noteCheckpoints(store, project.id, problem);
     return null;
   }
 }
 
-export function noteCheckpoints(store: Store, projectId: string, noCheckpoints: Project['noCheckpoints']) {
+function noteCheckpoints(store: Store, projectId: string, noCheckpoints: Project['noCheckpoints']) {
   const project = store.isOpen ? store.project(projectId) : undefined;
   if (project && project.noCheckpoints?.message !== noCheckpoints?.message) store.putProject({ ...project, noCheckpoints });
 }

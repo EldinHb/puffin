@@ -13,12 +13,17 @@ export class Puffin {
   constructor(readonly home: string) {}
 
   async open() {
+    await this.launch();
+    await expect(this.page.locator('.composer:visible, .settings:visible').first()).toBeVisible({ timeout: 15_000 });
+    await this.size(1440, 900);
+  }
+
+  /** Only starts the app. Without an engine there is nothing to see but why. */
+  async launch() {
     this.app = await _electron.launch({ args: ['.'], env: { ...process.env, PUFFIN_HOME: this.home, PUFFIN_HIDDEN: '1' } });
     this.page = await this.app.firstWindow();
     this.page.on('pageerror', (error) => this.errors.push(error.message));
     this.page.on('console', (message) => message.type() === 'error' && this.errors.push(message.text()));
-    await expect(this.page.locator('.composer:visible, .settings:visible').first()).toBeVisible({ timeout: 15_000 });
-    await this.size(1440, 900);
   }
 
   size(width: number, height: number) {

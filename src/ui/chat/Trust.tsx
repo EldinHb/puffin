@@ -30,7 +30,7 @@ export function Trust({ project, onChooseOther, onDone }: { project: Project; on
   return (
     <Entering as="section" kind="grow" className="approval trust" id={`trust-${id}`} label="Do you trust this folder?">
       <p className="by">
-        <FixedIcon name="shield" /> {PRODUCT} asks this once per folder
+        <FixedIcon name="shield" /> {PRODUCT} asks this once, and again when the Claude settings of the folder change
       </p>
       <h3>Do you trust this folder?</h3>
       <p>

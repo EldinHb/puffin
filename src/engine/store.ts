@@ -38,6 +38,22 @@ const MIGRATIONS = [
   create index checkpointOfChat on checkpoint (chatId);
   create table process (pid integer primary key, started text not null) strict;
   `,
+  // What identifies a process grew. Trust is remembered with what exactly was trusted. A prompt is
+  // kept until the agent has it. Settings files were once shown in full and stored; those go.
+  `
+  drop table process;
+  create table process (
+    pid integer not null, "group" integer not null, started text not null, program text not null,
+    primary key (pid, started)
+  ) strict;
+  create table trust (projectId text primary key, digest text not null) strict;
+  create table prompt (chatId text primary key, text text not null) strict;
+  alter table checkpoint add column projectId text;
+  update checkpoint set projectId = (select chat.body ->> 'projectId' from chat where chat.id = checkpoint.chatId);
+  update item set body = json_set(body, '$.detail', 'Not kept.')
+    where body ->> 'kind' = 'approval' and body ->> 'title' = 'Trust this project’s Claude settings';
+  delete from change;
+  `,
 ];
 
 type StoredKind = 'project' | 'chat' | 'turn' | 'item';
@@ -53,7 +69,7 @@ export class Store {
 
   constructor(folder: string) {
     this.db = new DatabaseSync(join(folder, 'puffin.db'));
-    this.db.exec('pragma journal_mode = wal; pragma synchronous = normal;');
+    this.db.exec('pragma journal_mode = wal; pragma synchronous = normal; pragma secure_delete = on;');
     this.migrate();
   }
 
@@ -69,15 +85,15 @@ export class Store {
   /** Everything written inside `work` is stored together, or not at all. */
   write<T>(work: () => T): T {
     if (this.pending) return work();
+    this.db.exec('begin immediate'); // Can fail, and then nothing has begun.
     const changes: NumberedChange[] = [];
     this.pending = changes;
-    this.db.exec('begin immediate');
     let result: T;
     try {
       result = work();
       this.db.exec('commit');
     } catch (error) {
-      this.db.exec('rollback');
+      if (this.db.isTransaction) this.db.exec('rollback'); // After some errors it is already undone.
       throw error;
     } finally {
       this.pending = null;
@@ -147,17 +163,59 @@ export class Store {
     return this.read(Chat, 'from chat where id = ?', id)[0];
   }
 
-  /** Deletes chats that were removed before this time, with everything in them. Returns their checkpoints. */
-  purgeRemoved(before: number): { id: string; repository: string }[] {
-    return this.write(() => {
-      const old = this.db.prepare(`select id from chat where body ->> 'removedAt' < ?`).all(before);
-      const checkpoints = old.flatMap(({ id }) => this.db.prepare('select id, repository from checkpoint where chatId = ?').all(id!));
+  /**
+   * Deletes chats that were removed before this time, with everything in them. The history of changes
+   * holds their text too, so it goes as a whole; a window that was away gets a snapshot. Their
+   * checkpoints stay listed until they are deleted from the repository.
+   */
+  purgeRemoved(before: number) {
+    const old = this.db.prepare(`select id from chat where body ->> 'removedAt' < ?`).all(before);
+    if (!old.length) return;
+    this.write(() => {
       for (const { id } of old) {
-        for (const table of ['item', 'turn', 'session', 'checkpoint']) this.db.prepare(`delete from ${table} where chatId = ?`).run(id!);
+        for (const table of ['item', 'turn', 'session', 'prompt']) this.db.prepare(`delete from ${table} where chatId = ?`).run(id!);
         this.db.prepare('delete from chat where id = ?').run(id!);
       }
-      return checkpoints.map(({ id, repository }) => ({ id: String(id), repository: String(repository) }));
+      this.db.exec('delete from change');
     });
+    this.db.exec('pragma wal_checkpoint(truncate)');
+  }
+
+  /** Checkpoints of deleted chats, but only in folders that the user trusts. */
+  oldCheckpoints(): { id: string; repository: string; commit: string }[] {
+    return this.db
+      .prepare(
+        `select checkpoint.id, repository, checkpoint.body ->> 'commit' as "commit" from checkpoint
+        join project on project.id = checkpoint.projectId and project.body ->> 'trustedAt' is not null
+        where chatId not in (select id from chat)`,
+      )
+      .all()
+      .map(({ id, repository, commit }) => ({ id: String(id), repository: String(repository), commit: String(commit) }));
+  }
+
+  removeCheckpoint(id: string) {
+    this.db.prepare('delete from checkpoint where id = ?').run(id);
+  }
+
+  /** What the settings in the folder were when the user trusted it. */
+  trust(projectId: string): string | null {
+    const row = this.db.prepare('select digest from trust where projectId = ?').get(projectId);
+    return row ? String(row.digest) : null;
+  }
+
+  setTrust(projectId: string, digest: string) {
+    this.db.prepare('insert or replace into trust (projectId, digest) values (?, ?)').run(projectId, digest);
+  }
+
+  /** What was sent and the agent does not have yet, because the turn broke off before it began. */
+  prompt(chatId: string): string | null {
+    const row = this.db.prepare('select text from prompt where chatId = ?').get(chatId);
+    return row ? String(row.text) : null;
+  }
+
+  setPrompt(chatId: string, text: string | null) {
+    if (text === null) this.db.prepare('delete from prompt where chatId = ?').run(chatId);
+    else this.db.prepare('insert or replace into prompt (chatId, text) values (?, ?)').run(chatId, text);
   }
 
   session(chatId: string): string | null {
@@ -170,22 +228,25 @@ export class Store {
     else this.db.prepare('insert or replace into session (chatId, id) values (?, ?)').run(chatId, id);
   }
 
-  addCheckpoint(checkpoint: Checkpoint, repository: string) {
+  addCheckpoint(checkpoint: Checkpoint, projectId: string, repository: string) {
     this.db
-      .prepare('insert into checkpoint (id, chatId, repository, body) values (?, ?, ?, ?)')
-      .run(checkpoint.id, checkpoint.chatId, repository, JSON.stringify(checkpoint));
+      .prepare('insert into checkpoint (id, chatId, projectId, repository, body) values (?, ?, ?, ?, ?)')
+      .run(checkpoint.id, checkpoint.chatId, projectId, repository, JSON.stringify(checkpoint));
   }
 
   processes(): AgentProcess[] {
-    return this.db.prepare('select pid, started from process').all().map(({ pid, started }) => ({ pid: Number(pid), started: String(started) }));
+    return this.db
+      .prepare('select * from process')
+      .all()
+      .map(({ pid, group, started, program }) => ({ pid: Number(pid), group: Number(group), started: String(started), program: String(program) }));
   }
 
-  addProcess({ pid, started }: AgentProcess) {
-    this.db.prepare('insert or replace into process (pid, started) values (?, ?)').run(pid, started);
+  addProcess({ pid, group, started, program }: AgentProcess) {
+    this.db.prepare('insert or replace into process (pid, "group", started, program) values (?, ?, ?, ?)').run(pid, group, started, program);
   }
 
-  removeProcess(pid: number) {
-    this.db.prepare('delete from process where pid = ?').run(pid);
+  removeProcess({ pid, started }: AgentProcess) {
+    this.db.prepare('delete from process where pid = ? and started = ?').run(pid, started);
   }
 
   item(id: string): Item | undefined {

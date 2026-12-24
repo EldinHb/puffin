@@ -1,3 +1,6 @@
+import { execFileSync } from 'node:child_process';
+import { chmodSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { weakText } from './contrast.ts';
 import { expect, test } from './driver.ts';
 
@@ -41,22 +44,82 @@ test('a long command is complete, says that there is more, and hides no characte
   const card = view.getByRole('region', { name: 'Approval' });
   const more = card.getByText('There is more below. Scroll to read all of it.');
   await expect(more).toBeVisible();
-  await expect(card.locator('pre')).toContainText('open reportU+202Efdp.sh');
-  await expect(card.locator('mark')).toHaveText('U+202E');
+  await expect(card.locator('pre')).toContainText('open report⟨U+202E⟩fdp.sh');
+  await expect(card.locator('mark')).toHaveText('⟨U+202E⟩');
   await card.getByRole('group', { name: 'What will happen' }).focus();
   await page.keyboard.press('End');
   await expect(more).toHaveCount(0);
   await expect(card.locator('mark')).toBeInViewport();
 });
 
-test('a push names the address, the branch and the commits, and the words of the agent are marked as such', async ({ garden }) => {
+/** A repository with two commits. Its remote has the first, and maybe one that is not here. */
+function makeRepository(folder: string, { isAhead = false } = {}) {
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd: folder, encoding: 'utf8' }).trim();
+  const commit = (title: string) => git('commit', '-q', '--allow-empty', '-m', title);
+  git('init', '-q', '-b', 'main');
+  git('remote', 'add', 'origin', 'https://secret@example.com/garden-planner.git');
+  commit('Plan the garden');
+  const first = git('rev-parse', 'HEAD');
+  if (isAhead) commit('Somebody else’s work');
+  git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  git('reset', '-q', '--hard', first);
+  commit('Use the day of the garden');
+  return git('rev-parse', 'HEAD');
+}
+
+test('a push names the address, the branch and the commits', async ({ garden }) => {
   const { view } = garden;
+  const commit = makeRepository(join(garden.home, 'garden-planner'));
   await garden.send('Now push it');
   const card = view.getByRole('region', { name: 'Approval' });
-  await expect(card.getByRole('heading')).toHaveText('Push 2 commits');
-  for (const part of ['https://example.com/garden-planner.git', 'Branch: main', '9fa0b1c']) await expect(card.locator('pre')).toContainText(part);
+  await expect(card.getByRole('heading')).toHaveText('Push to a remote');
+  for (const part of ['To: https://•••@example.com/garden-planner.git', 'Branch: main', commit, 'Commits that are added (1):', 'Use the day of the garden']) {
+    await expect(card.locator('pre')).toContainText(part);
+  }
+  await expect(card).not.toContainText('secret');
   await card.getByRole('button', { name: 'Don’t allow' }).click();
-  await expect(view).toContainText('Then I leave the commits here.');
+  await expect(view).toContainText('You did not allow this: Push to a remote');
+  await expect(view).not.toContainText(commit);
+  await view.getByRole('button', { name: 'What it was' }).click();
+  await expect(view.locator('.answered pre')).toContainText(commit);
+  await expect(view).toContainText('The user did not allow this push.');
+});
+
+test('a push with force names what the remote loses', async ({ garden }) => {
+  makeRepository(join(garden.home, 'garden-planner'), { isAhead: true });
+  await garden.send('Push with force');
+  const card = garden.view.getByRole('region', { name: 'Approval' });
+  await expect(card.getByRole('heading')).toHaveText('Overwrite a branch on the remote');
+  await expect(card.locator('pre')).toContainText('Somebody else’s work');
+  await expect(card).toContainText('This is a push with force.');
+});
+
+test('without a checkpoint the user decides whether the agent goes on', async ({ garden }) => {
+  const { view } = garden;
+  const folder = join(garden.home, 'garden-planner');
+  makeRepository(folder);
+  writeFileSync(join(folder, 'new.txt'), 'x');
+  const objects = join(folder, '.git/objects');
+  chmodSync(objects, 0o500);
+  try {
+    await garden.send('Hello');
+    const card = view.getByRole('region', { name: 'Approval' });
+    await expect(card.getByRole('heading')).toHaveText('Go on without a checkpoint');
+    await expect(card.locator('pre')).toContainText('Puffin could not save the project as it is now.');
+    await expect(card).toContainText('you cannot get back what the agent changes');
+    await card.getByRole('button', { name: 'Don’t allow' }).click();
+    await expect(view.getByRole('alert')).toContainText('The agent did not start, because there is no checkpoint.');
+    await view.getByRole('button', { name: 'Continue' }).click();
+    await card.getByRole('button', { name: 'Allow', exact: true }).click();
+    await garden.finished();
+    await expect(view).toContainText('You asked: “Hello”.');
+  } finally {
+    chmodSync(objects, 0o700);
+  }
+});
+
+test('the words of the agent are marked as such', async ({ garden }) => {
   await garden.send('Something with an approval');
-  await expect(card).toContainText('The agent says: “I need this to compare dates.”');
+  await expect(garden.view.getByRole('region', { name: 'Approval' })).toContainText('The agent says: “I need this to compare dates.”');
 });

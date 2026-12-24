@@ -1,5 +1,7 @@
 import {
+  createSdkMcpServer,
   query,
+  tool,
   type CanUseTool,
   type HookCallback,
   type Options,
@@ -8,15 +10,17 @@ import {
   type SDKResultMessage,
   type SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk';
-import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { z } from 'zod';
 import { ProblemError, toProblem, type Agent, type Usage } from '../../protocol/index.ts';
-import { isPlainPush, sendsSomething } from '../guard.ts';
+import { sendsSomething } from '../guard.ts';
+import { spawnRecorded } from '../leftovers.ts';
+import { logFault } from '../log.ts';
 import type { AgentAdapter, TurnEvents, TurnInput } from './agent.ts';
 import { checkVersion, findClaude, isSignedIn, notSignedIn, type ClaudeProgram } from './claude-program.ts';
-import { describeTool, leavesFolder, outputOf, type ToolInput } from './claude-tools.ts';
+import { checkedSettings, ownInstructions } from './claude-settings.ts';
+import { approvalDetail, describeTool, leavesFolder, outputOf, PUSH_TOOL, reaches, type ToolInput } from './claude-tools.ts';
 
 // Claude Code through the Agent SDK, which runs the `claude` the user installed and signed in to.
 // Nothing outside this file knows the SDK. One turn is one process, which resumes the session.
@@ -24,31 +28,34 @@ import { describeTool, leavesFolder, outputOf, type ToolInput } from './claude-t
 const NAME = 'Claude Code';
 const CONTINUE = 'Your last turn was broken off. Look at what is already done, and go on from there.';
 const REFUSED = 'The user did not allow this. Do not try to do it another way.';
+const NO_PUSH = `Commands cannot push here. Use the tool ${PUSH_TOOL}: Puffin shows the user what goes where, and pushes after their yes.`;
+const NO_POST = 'Commands cannot post here, such as a pull request or a comment. Puffin cannot do it yet either. Tell the user what to post, so that they can do it themselves.';
+const RULES = `You work inside Puffin. ${NO_PUSH} ${NO_POST} Commands always run in a sandbox: they can write in the project, and the user is asked for each network address.`;
 /** How long `claude` gets to stop, or to save its session and exit after the last answer. */
 const STOP_TIME = 3000;
 
 // Tools for work in the project. Left out are the ones that schedule work, message other sessions,
-// publish something, or make their own worktrees. A tool that is new in `claude` is off until it is added.
+// publish something, make their own worktrees, or use skills, which can allow tools by themselves. A tool that is new in `claude` is off until it is added.
 const TOOLS = [
-  'AskUserQuestion', 'Bash', 'Edit', 'Glob', 'Grep', 'LSP', 'NotebookEdit', 'Read', 'Skill', 'Task',
+  'AskUserQuestion', 'Bash', 'Edit', 'Glob', 'Grep', 'LSP', 'NotebookEdit', 'Read', 'Task',
   'TaskCreate', 'TaskGet', 'TaskList', 'TaskUpdate', 'TodoWrite', 'ToolSearch', 'WebFetch', 'WebSearch', 'Write',
 ];
 
 export class ClaudeAgent implements AgentAdapter {
-  /** The file remembers which project settings the user trusts. */
-  constructor(private readonly trustFile: string) {}
+  /** Puffin's data folder, which no agent may see. */
+  constructor(private readonly dataFolder: string) {}
 
-  async describe(): Promise<Agent> {
+  async describe(process: (pid: number) => void): Promise<Agent> {
     const agent: Agent = { id: 'claude', name: NAME, models: [], defaultModelId: null, problem: null };
     try {
       const program = await findClaude();
       await checkVersion(program);
       const signedIn = await isSignedIn(program);
-      agent.models = await modelsOf(program);
+      agent.models = await modelsOf(program, this.dataFolder, process);
       agent.defaultModelId = agent.models[0]?.id ?? null;
       if (!signedIn) throw notSignedIn();
     } catch (error) {
-      if (!(error instanceof ProblemError)) console.error(error);
+      if (!(error instanceof ProblemError)) logFault('asking Claude Code what it has', error);
       agent.problem =
         error instanceof ProblemError
           ? toProblem(error)
@@ -60,7 +67,6 @@ export class ClaudeAgent implements AgentAdapter {
   async run(input: TurnInput, events: TurnEvents) {
     const { signal } = input;
     const program = await findClaude();
-    const settingSources = await this.settingSources(input.folder, events);
     signal.throwIfAborted();
 
     const messages = new MessageQueue();
@@ -68,16 +74,16 @@ export class ClaudeAgent implements AgentAdapter {
     const turn = query({
       prompt: messages.stream(),
       options: {
-        ...optionsFor(program, events),
+        ...optionsFor(program, this.dataFolder, (pid) => events.process(pid), input.projectSettings),
         cwd: input.folder,
         model: input.modelId,
         effort: (input.effortId as Options['effort']) ?? undefined,
         resume: input.session ?? undefined,
-        settingSources,
         includePartialMessages: true,
+        mcpServers: { puffin: pushServer(events) },
         canUseTool: askUser(input.folder, events),
         hooks: {
-          PreToolUse: [{ hooks: [guard(input.folder)], onFailure: 'block' }],
+          PreToolUse: [{ hooks: [guard(input.folder, this.dataFolder)], onFailure: 'block' }],
           // Between two steps is the moment that `claude` can take a message.
           PostToolUse: [{ hooks: [() => Promise.resolve(pass(events, messages))] }],
         },
@@ -119,62 +125,56 @@ export class ClaudeAgent implements AgentAdapter {
       turn.close();
     }
   }
-
-  /**
-   * The user's settings and the project's, as in a terminal. A project's settings can run commands
-   * and allow tools. In a terminal `claude` asks whether to trust a folder; through the SDK it does
-   * not, so we ask, and again when those settings change.
-   */
-  private async settingSources(folder: string, events: TurnEvents): Promise<Options['settingSources']> {
-    const files = ['.claude/settings.json', '.claude/settings.local.json'].filter((file) => existsSync(join(folder, file)));
-    if (!files.length) return ['user', 'project', 'local'];
-    const detail = files.map((file) => `${file}\n${readFileSync(join(folder, file), 'utf8')}`).join('\n\n');
-    const key = createHash('sha256').update(`${folder}\0${detail}`).digest('hex');
-    const trusted = existsSync(this.trustFile) ? (JSON.parse(readFileSync(this.trustFile, 'utf8')) as string[]) : [];
-    if (!trusted.includes(key)) {
-      const allowed = await events.approve({
-        title: 'Trust this project’s Claude settings',
-        detail,
-        reason: 'They can run commands and allow tools without asking. Without them, the project’s CLAUDE.md is not used either.',
-      });
-      if (!allowed) return ['user'];
-      writeFileSync(this.trustFile, JSON.stringify([...trusted, key]));
-    }
-    return ['user', 'project', 'local'];
-  }
 }
 
-function optionsFor({ path, env }: ClaudeProgram, events?: TurnEvents): Options {
+function optionsFor({ path, env }: ClaudeProgram, dataFolder: string, process: (pid: number) => void, projectSettings: string[] = []): Options {
+  const { permissions, sandbox, ...settings } = checkedSettings(env, projectSettings);
+  const instructions = ownInstructions(env);
+  // From here `claude` would read the project's settings and extensions. It is empty, so it only gets our copy.
+  const nothing = join(dataFolder, 'no-settings');
+  mkdirSync(nothing, { recursive: true });
   return {
     pathToClaudeCodeExecutable: path,
     env,
     tools: TOOLS,
-    systemPrompt: { type: 'preset', preset: 'claude_code' },
+    systemPrompt: {
+      type: 'preset',
+      preset: 'claude_code',
+      append: [RULES, ...(instructions ? [`# The user's own instructions, for all projects\n\n${instructions}`] : [])].join('\n\n'),
+    },
     permissionMode: 'default', // Whatever the user's settings say, such as skipping permissions.
     strictMcpConfig: true, // No MCP servers from settings, plugins or the user's account.
     settingsDelivery: 'initialize',
-    // Commands may write in the project. A new network address and leaving the sandbox are asked.
+    // These two are needed for the project's CLAUDE.md. That comes from the folder itself.
+    settingSources: ['project', 'local'],
+    projectConfigRoot: nothing,
+    settings: {
+      ...settings,
+      permissions: { ...permissions, deny: [...permissions.deny, `Read(/${dataFolder}/**)`, `Edit(/${dataFolder}/**)`] },
+    } as Options['settings'],
+    // The boundary. Commands may write in the project; every network address is asked, and nothing leaves it.
     sandbox: {
       enabled: true,
       failIfUnavailable: true,
       autoAllowBashIfSandboxed: false,
-      allowUnsandboxedCommands: true,
-      network: { allowLocalBinding: true },
+      allowUnsandboxedCommands: false,
+      excludedCommands: [],
+      network: { ...sandbox.network, allowLocalBinding: true },
+      filesystem: {
+        denyRead: [...sandbox.filesystem.denyRead, dataFolder],
+        // What git and `claude` would run later, outside the sandbox.
+        denyWrite: [...sandbox.filesystem.denyWrite, dataFolder, '.git/hooks', '.git/config', '.claude'],
+      },
+      credentials: sandbox.credentials,
     },
-    stderr: (text) => console.error(`claude: ${text}`),
-    spawnClaudeCodeProcess: ({ command, args, cwd, env, signal }) => {
-      // In a process group of its own, so that all of it can be ended after a crash of the engine.
-      const child = spawn(command, args, { cwd, env, signal, detached: true, stdio: ['pipe', 'pipe', 'inherit'] });
-      if (child.pid) events?.process(child.pid);
-      return child;
-    },
+    spawnClaudeCodeProcess: ({ command, args, cwd, env, signal }) => spawnRecorded(command, args, { cwd, env, signal }, process),
   };
 }
 
 /** What `claude` offers this user. Starting it for this costs nothing, because no message is sent. */
-async function modelsOf(program: ClaudeProgram): Promise<Agent['models']> {
+async function modelsOf(program: ClaudeProgram, dataFolder: string, process: (pid: number) => void): Promise<Agent['models']> {
   const messages = new MessageQueue();
-  const session = query({ prompt: messages.stream(), options: { ...optionsFor(program), settingSources: ['user'], persistSession: false } });
+  const session = query({ prompt: messages.stream(), options: { ...optionsFor(program, dataFolder, process), cwd: dataFolder, persistSession: false } });
   const timer = setTimeout(() => session.close(), 20_000);
   try {
     const models = await session.supportedModels();
@@ -191,30 +191,58 @@ async function modelsOf(program: ClaudeProgram): Promise<Agent['models']> {
   }
 }
 
-/** A push cannot work inside the sandbox, so one yes covers both, and the approval says so. */
-const leavesSandbox = (input: ToolInput) =>
-  input.dangerouslyDisableSandbox === true || (typeof input.command === 'string' && isPlainPush(input.command));
+/** The one way to push. The engine asks the user, and does it. */
+const pushServer = (events: TurnEvents) =>
+  createSdkMcpServer({
+    name: 'puffin',
+    alwaysLoad: true,
+    tools: [
+      tool(
+        'push',
+        'Pushes one branch to its remote, after the user agreed. Commit first. Only sends commits: no tags, and no pull request.',
+        {
+          branch: z.string().min(1).nullable().default(null).describe('The local branch. Leave out for the current one.'),
+          remote: z.string().min(1).nullable().default(null).describe('The name of the remote. Leave out for the one that belongs to the branch.'),
+          force: z.boolean().default(false).describe('Overwrites the branch on the remote. Only when the user asked for that.'),
+        },
+        async (request) => {
+          try {
+            return { content: [{ type: 'text', text: await events.push(request) }] };
+          } catch (error) {
+            const { message, fix } = toProblem(error);
+            if (!(error instanceof ProblemError)) logFault('a push', error);
+            return { isError: true, content: [{ type: 'text', text: [message, fix].filter(Boolean).join(' ') }] };
+          }
+        },
+      ),
+    ],
+  });
 
-/** Why a tool has to be asked, whatever the user's allow rules say. */
-function mustAsk(folder: string, tool: string, input: ToolInput): string | null {
-  if (typeof input.command === 'string') {
-    const reasons = [
-      sendsSomething(input.command),
-      leavesSandbox(input) ? 'It runs outside the sandbox, with full access to your files and the network.' : null,
-    ];
-    return reasons.filter(Boolean).join(' ') || null;
-  }
-  return leavesFolder(folder, tool, input);
+/** What never happens, whatever the user would say, with what the agent can do instead. */
+function refusal(folder: string, dataFolder: string, input: ToolInput): string | null {
+  if (reaches(dataFolder, folder, input)) return 'This is Puffin’s own data. It is not for agents.';
+  if (typeof input.command !== 'string') return null;
+  if (input.dangerouslyDisableSandbox === true) return 'Commands cannot leave the sandbox here. Try it without that option.';
+  const kind = sendsSomething(input.command)?.kind;
+  return kind === 'push' ? NO_PUSH : kind === 'post' ? NO_POST : null;
+}
+
+/** Why a tool has to be asked, whatever `claude` itself thinks of it. */
+function mustAsk(folder: string, name: string, input: ToolInput): string | null {
+  if (name === 'SandboxNetworkAccess') return 'This address could receive a push, a post or your files. A yes counts for every command until the turn ends.';
+  return typeof input.command === 'string' ? (sendsSomething(input.command)?.reason ?? null) : leavesFolder(folder, name, input);
 }
 
 const guard =
-  (folder: string): HookCallback =>
+  (folder: string, dataFolder: string): HookCallback =>
   (hook) => {
     if (hook.hook_event_name !== 'PreToolUse') return Promise.resolve({});
-    const reason = mustAsk(folder, hook.tool_name, hook.tool_input as ToolInput);
+    const input = hook.tool_input as ToolInput;
+    const refused = refusal(folder, dataFolder, input);
+    const reason = refused ?? mustAsk(folder, hook.tool_name, input);
     if (!reason) return Promise.resolve({});
     return Promise.resolve({
-      hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: reason },
+      hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: refused ? 'deny' : 'ask', permissionDecisionReason: reason },
     });
   };
 
@@ -225,17 +253,16 @@ function pass(events: TurnEvents, messages: MessageQueue) {
 
 const askUser =
   (folder: string, events: TurnEvents): CanUseTool =>
-  async (tool, input, { decisionReason }) => {
+  async (name, given, { decisionReason }) => {
+    // A copy, so that what is shown is what runs.
+    const input = structuredClone(given);
     try {
-      if (tool === 'AskUserQuestion') return { behavior: 'allow', updatedInput: { ...input, answers: await answers(input, events) } };
-      const { title, detail, full } = describeTool(folder, tool, input);
-      const allowed = await events.approve({
-        title,
-        detail: full ?? detail ?? JSON.stringify(input, null, 2),
-        reason: mustAsk(folder, tool, input) ?? decisionReason ?? null,
-      });
-      if (!allowed) return { behavior: 'deny', message: REFUSED };
-      return { behavior: 'allow', updatedInput: leavesSandbox(input) ? { ...input, dangerouslyDisableSandbox: true } : input };
+      if (name === PUSH_TOOL) return { behavior: 'allow', updatedInput: input }; // It asks by itself, with what the push really does.
+      if (name === 'AskUserQuestion') return { behavior: 'allow', updatedInput: { ...input, answers: await answers(input, events) } };
+      const { title, note } = describeTool(folder, name, input);
+      const reason = mustAsk(folder, name, input) ?? decisionReason ?? null;
+      const allowed = await events.approve({ title, detail: approvalDetail(folder, input, note), note, reason });
+      return allowed ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: REFUSED };
     } catch {
       return { behavior: 'deny', message: 'The user stopped the turn.', interrupt: true };
     }
@@ -331,7 +358,7 @@ class TurnReader {
 
   private show(id: string, state: 'working' | 'done' | 'failed', output: string | null) {
     const step = this.steps.get(id);
-    if (step) this.events.step(id, { action: step.action, title: step.title, detail: step.detail, output, state });
+    if (step) this.events.step(id, { action: step.action, title: step.title, detail: step.detail, note: step.note, output, state });
   }
 
   /** Dollars follow at the end, when `claude` reports them. */

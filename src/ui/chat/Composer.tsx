@@ -7,7 +7,7 @@ import { focusInside } from '../lib/focus.ts';
 import { cx, dollars, shortNumber } from '../lib/text.ts';
 import { useStore } from '../lib/store.ts';
 import { openMenu, type MenuItem } from '../shell/state.ts';
-import { attempt, openFolder, problems, sendDraft, startChat, stopTurn, takeBack } from './actions.ts';
+import { attempt, openFolder, problems, sendDraft, setProblem, startChat, stopTurn, takeBack } from './actions.ts';
 import { choices, choose, drafts, lastChoice, resolve, setDraft, type Start } from './drafts.ts';
 import { Notice } from './Notice.tsx';
 import { Trust } from './Trust.tsx';
@@ -79,9 +79,15 @@ export function ComposerNews({ tabId, chat }: { tabId: string; chat: ChatState |
   const chatProject = useEngine((state) => state.projects.find((one) => one.id === chat?.chat.projectId));
   const project = chat ? chatProject : start.project;
   const shown = problem ?? (chat ? agent?.problem : start.agent?.problem);
+  const onTrusted = () => {
+    setProblem(chat?.chat.id ?? tabId, undefined);
+    focusInside(tabId);
+  };
   return (
     <>
-      {project?.trustedAt === null && <Trust key={project.id} project={project} onChooseOther={chat ? undefined : () => void chooseFolder(tabId)} onDone={() => focusInside(tabId)} />}
+      {project?.trustedAt === null && (
+        <Trust key={project.id} project={project} onChooseOther={chat ? undefined : () => void chooseFolder(tabId)} onDone={onTrusted} />
+      )}
       {shown && <Notice problem={shown} />}
       {chat && chat.chat.waiting.length > 0 && <Waiting chat={chat} />}
     </>

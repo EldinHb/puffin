@@ -4,6 +4,8 @@ import { homedir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { promisify } from 'node:util';
 import { ProblemError } from '../../protocol/index.ts';
+import { shellEnv } from '../shell-env.ts';
+import { PUSH_KEYS } from './claude-settings.ts';
 
 const run = promisify(execFile);
 /** Older versions cannot take their settings the way the SDK sends them. */
@@ -15,11 +17,8 @@ export interface ClaudeProgram {
   env: Record<string, string>;
 }
 
-let shellEnv: Promise<NodeJS.ProcessEnv> | undefined;
-
 export async function findClaude(): Promise<ClaudeProgram> {
-  shellEnv ??= readShellEnv();
-  const env = agentEnv(await shellEnv);
+  const env = agentEnv(await shellEnv());
   const folders = [...(env.PATH ?? '').split(delimiter), join(homedir(), '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin'];
   const path = folders.filter(Boolean).map((folder) => join(folder, 'claude')).find(isProgram);
   if (!path) {
@@ -64,26 +63,10 @@ function isProgram(path: string) {
   }
 }
 
-/** An app that was opened from the Dock does not have what the user's shell sets up, such as PATH. */
-async function readShellEnv(): Promise<NodeJS.ProcessEnv> {
-  if (process.env.SHLVL) return process.env; // Started from a terminal.
-  const mark = '__PUFFIN_ENV__';
-  try {
-    const shell = process.env.SHELL ?? '/bin/zsh';
-    const { stdout } = await run(shell, ['-ilc', `printf ${mark}; /usr/bin/env -0`], { timeout: 10_000 });
-    const pairs = stdout.slice(stdout.indexOf(mark) + mark.length).split('\0').filter(Boolean);
-    return Object.fromEntries(pairs.map((pair) => [pair.slice(0, pair.indexOf('=')), pair.slice(pair.indexOf('=') + 1)]));
-  } catch (error) {
-    console.error('Could not read the environment of the shell.', error);
-    return process.env;
-  }
-}
-
-/** Keys an agent could push with. */
-const PUSH_KEYS = ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN', 'SSH_AUTH_SOCK', 'SSH_AGENT_PID'];
 /** Set when Puffin was started from inside a Claude Code session; they would tie ours to that one. */
 const OUTER_SESSION = /^(CLAUDECODE|CLAUDE_PID|CLAUDE_EFFORT|CLAUDE_CODE_(ENTRYPOINT|EXECPATH|SESSION_.*|CHILD_.*|MESSAGING_.*|SSE_PORT|STARTER_.*))$/;
 
+/** All that a program in the user's terminal gets, because sign-in and projects need it, but not what could push. */
 function agentEnv(env: NodeJS.ProcessEnv): Record<string, string> {
   const entries = Object.entries(env).filter(
     (entry): entry is [string, string] => entry[1] !== undefined && !PUSH_KEYS.includes(entry[0]) && !OUTER_SESSION.test(entry[0]),

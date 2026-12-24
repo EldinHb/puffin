@@ -112,7 +112,7 @@ button.fold:hover { background: var(--surface-container-high); }
 .steps .ic { width: 16px; height: 16px; margin-top: 1px; color: var(--on-surface-variant); }
 .steps li.failed > .ic { color: var(--error); }
 .steps div { min-width: 0; flex: 1; }
-.steps pre {
+:is(.steps, .answered) pre {
   margin-top: 4px;
   padding: 8px 12px;
   background: var(--surface-container-high);
@@ -121,7 +121,9 @@ button.fold:hover { background: var(--surface-container-high); }
   overflow-wrap: anywhere;
   color: var(--on-surface-variant);
 }
-.steps pre { max-height: 320px; overflow: auto; scrollbar-width: thin; }
+:is(.steps, .answered) pre { max-height: 320px; overflow: auto; scrollbar-width: thin; }
+.answered .fold { align-self: flex-start; }
+.answered mark { background: var(--tertiary-container); color: var(--on-tertiary-container); border-radius: 3px; padding: 0 3px; }
 
 .ask { background: var(--tertiary-container); color: var(--on-tertiary-container); }
 .ask .text { color: inherit; }

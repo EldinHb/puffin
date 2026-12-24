@@ -73,9 +73,7 @@ export class FakeAgent implements AgentAdapter {
     }
 
     if (asks('push')) {
-      const detail = 'git push origin main\n\nTo: https://example.com/garden-planner.git\nBranch: main\nCommits:\n  3f2c1aa Use the day of the garden\n  9fa0b1c Test for gardens in the east';
-      const allowed = await events.approve({ title: 'Push 2 commits', detail, reason: 'Others can see these commits after this.' });
-      return say(allowed ? 'Pushed. That is, it would be with a real agent.' : 'Then I leave the commits here.');
+      return say(await events.push({ branch: null, remote: null, force: asks('force') }));
     }
 
     if (asks('question')) {

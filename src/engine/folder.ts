@@ -1,6 +1,7 @@
-import { lstatSync, readdirSync, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
-import type { Brought } from '../protocol/index.ts';
+import { ProblemError, type Brought } from '../protocol/index.ts';
 import { git, repositoryOf } from './git.ts';
 
 // Looks at what a folder brings along, before the user trusts it. Nothing in the folder is run for
@@ -9,19 +10,23 @@ import { git, repositoryOf } from './git.ts';
 const CLAUDE_SETTINGS = ['.claude/settings.json', '.claude/settings.local.json'];
 /** More than this is not worth naming one by one. */
 const MOST_NAMED = 50;
+const MAX_SETTINGS = 256 * 1024;
 
 const RUNS_PROGRAM = /^(core\.(sshcommand|gitproxy|editor|pager|askpass|alternaterefscommand)|sequence\.editor|credential\.(.*\.)?helper|diff\.(external|.*\.(command|textconv))|merge\..*\.driver|gpg\.(.*\.)?program|remote\..*\.(uploadpack|receivepack|vcs)|hook\..*\.command|alias\..*|pager\..*|(diff|merge)tool\..*\.cmd|submodule\..*\.update|include\.path|includeif\..*\.path)$/i;
 
 /** The folders whose Claude settings count: the project, and those above it in the same repository. */
-export async function settingsFolders(folder: string): Promise<string[]> {
-  const top = await repositoryOf(folder).catch(() => folder);
+export function settingsFolders(folder: string): string[] {
   const folders = [folder];
-  while (folders[0] !== top && dirname(folders[0]!) !== folders[0]) folders.unshift(dirname(folders[0]!));
-  return folders[0] === top ? folders : [folder];
+  while (!lstatSync(join(folders[0]!, '.git'), { throwIfNoEntry: false })) {
+    const above = dirname(folders[0]!);
+    if (above === folders[0]) return [folder]; // Not in a repository.
+    folders.unshift(above);
+  }
+  return folders;
 }
 
 export async function whatFolderBrings(folder: string): Promise<Brought[]> {
-  const settings = (await settingsFolders(folder)).flatMap((from) =>
+  const settings = settingsFolders(folder).flatMap((from) =>
     CLAUDE_SETTINGS.flatMap((name) => found('claude-settings', join(from, name), relative(folder, join(from, name)))),
   );
   return [...settings, ...(await gitHooks(folder)), ...(await gitSettings(folder))].slice(0, MOST_NAMED);
@@ -29,7 +34,9 @@ export async function whatFolderBrings(folder: string): Promise<Brought[]> {
 
 async function gitHooks(folder: string): Promise<Brought[]> {
   try {
-    const hooks = resolve(folder, await git(folder, ['rev-parse', '--git-path', 'hooks']));
+    // Our own git calls have no hooks folder, so the project's has to be asked for by name.
+    const own = await git(folder, ['config', '--local', '--includes', '--type=path', '--get', 'core.hooksPath']).catch(() => null);
+    const hooks = own === null ? resolve(folder, await git(folder, ['rev-parse', '--git-common-dir']), 'hooks') : resolve(await repositoryOf(folder), own);
     const names = readdirSync(hooks).filter((name) => !name.endsWith('.sample')).sort();
     return names.flatMap((name) => (isProgram(join(hooks, name)) ? found('git-hook', join(hooks, name), name) : []));
   } catch {
@@ -59,8 +66,8 @@ async function gitSettings(folder: string): Promise<Brought[]> {
 
 function found(kind: Brought['kind'], path: string, name: string): Brought[] {
   try {
-    const { ino, size, mtimeMs, mode } = lstatSync(path);
-    return [{ kind, name, version: [ino, size, mtimeMs, mode].join('-') }];
+    const { ino, size, ctimeMs, mode } = lstatSync(path);
+    return [{ kind, name, version: [ino, size, ctimeMs, mode].join('-') }];
   } catch {
     return [];
   }
@@ -69,4 +76,50 @@ function found(kind: Brought['kind'], path: string, name: string): Brought[] {
 function isProgram(path: string) {
   const stat = statSync(path, { throwIfNoEntry: false });
   return stat !== undefined && stat.isFile() && (stat.mode & 0o111) !== 0;
+}
+
+export interface ProjectSettings {
+  /** In the order in which they count: a later one wins. */
+  texts: string[];
+  /** Tells whether they are still what the user trusted. */
+  digest: string;
+}
+
+/** Reads the Claude settings of a folder. What is read here is exactly what the agent gets. */
+export function readSettings(folder: string): ProjectSettings {
+  const files = settingsFolders(folder).flatMap((from) =>
+    CLAUDE_SETTINGS.flatMap((name) => {
+      const text = readPlainFile(from, name);
+      return text === null ? [] : [{ path: join(from, name), text }];
+    }),
+  );
+  return { texts: files.map(({ text }) => text), digest: createHash('sha256').update(JSON.stringify(files)).digest('hex') };
+}
+
+/** Refuses links, because they could show a file from outside the project, and anything that is not a small file. */
+function readPlainFile(from: string, name: string): string | null {
+  const path = join(from, name);
+  const refuse = (what: string) =>
+    new ProblemError('invalid', `${path} is ${what}, so Puffin does not read it.`, 'Replace it with an ordinary file, or remove it.');
+  if (lstatSync(dirname(path), { throwIfNoEntry: false })?.isSymbolicLink()) throw refuse('in a folder that is a link');
+  let file: number;
+  try {
+    file = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === 'ENOENT' || code === 'ENOTDIR') return null;
+    throw refuse(code === 'ELOOP' ? 'a link' : 'not readable');
+  }
+  try {
+    const stat = fstatSync(file);
+    if (!stat.isFile()) throw refuse('not an ordinary file');
+    if (stat.size > MAX_SETTINGS) throw refuse('too large');
+    const bytes = Buffer.alloc(MAX_SETTINGS + 1);
+    let length = 0;
+    for (let read = 1; read > 0 && length <= MAX_SETTINGS; length += read) read = readSync(file, bytes, length, bytes.length - length, null);
+    if (length > MAX_SETTINGS) throw refuse('too large');
+    return bytes.toString('utf8', 0, length);
+  } finally {
+    closeSync(file);
+  }
 }

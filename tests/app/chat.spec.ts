@@ -50,7 +50,7 @@ test('an approval and a question are answered in place, and wait in the sidebar 
   await expect(needs).toHaveCount(0);
   await expect(garden.box).toBeFocused();
   await garden.finished();
-  await expect(view).toContainText('You allowed this: npm install date-fns');
+  await expect(view).toContainText('You allowed this: Run a command · npm install date-fns');
   await expect(view).toContainText('Installed. You can use it now.');
 
   await garden.send('Now a question');

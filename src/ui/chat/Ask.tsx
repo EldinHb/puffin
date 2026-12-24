@@ -16,16 +16,7 @@ async function answer(chatId: string, work: () => Promise<unknown>) {
 const naming = ({ chatId, turnId, id }: AskItem) => ({ chatId, turnId, itemId: id });
 
 export function Approval({ item }: { item: ApprovalItem }) {
-  if (item.state !== 'open') {
-    const said = item.allowed === null ? 'Nobody answered this in time:' : item.allowed ? 'You allowed this:' : 'You did not allow this:';
-    return (
-      <Entering as="div" kind="rise" className="msg" id={`${item.id}-answer`}>
-        <p className="dim">
-          <Icon name={item.allowed ? 'check' : 'close'} /> {said} <code><Exact text={item.detail} /></code>
-        </p>
-      </Entering>
-    );
-  }
+  if (item.state !== 'open') return <AnsweredApproval item={item} />;
   const give = (allowed: boolean) => answer(item.chatId, () => request('answerApproval', { ...naming(item), allowed }));
   return (
     <Entering as="section" kind="grow" className="approval" id={item.id} label="Approval">
@@ -58,6 +49,39 @@ export function Approval({ item }: { item: ApprovalItem }) {
           Allow
         </button>
       </div>
+    </Entering>
+  );
+}
+
+/** One quiet line. What takes more lines, such as a push, opens below it. */
+function AnsweredApproval({ item: { id, title, detail, allowed } }: { item: ApprovalItem }) {
+  const [isOpen, setOpen] = useState(false);
+  const isLong = detail.includes('\n');
+  const said = allowed === null ? 'Nobody answered this in time' : allowed ? 'You allowed this' : 'You did not allow this';
+  return (
+    <Entering as="div" kind="rise" className="msg answered" id={`${id}-answer`}>
+      <p className="dim">
+        <Icon name={allowed ? 'check' : 'close'} /> {said}: <Exact text={title} />
+        {!isLong && (
+          <>
+            {' · '}
+            <code>
+              <Exact text={detail} />
+            </code>
+          </>
+        )}
+      </p>
+      {isLong && (
+        <button type="button" className="fold" aria-expanded={isOpen} onClick={() => setOpen(!isOpen)}>
+          <Icon name="chevron_right" />
+          <span>What it was</span>
+        </button>
+      )}
+      {isOpen && (
+        <pre>
+          <Exact text={detail} />
+        </pre>
+      )}
     </Entering>
   );
 }

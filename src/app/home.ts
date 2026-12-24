@@ -1,6 +1,6 @@
 import { app } from 'electron';
-import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { connectionKey, openDataFolder } from '../system/data-folder.ts';
 
 // macOS allows 103 bytes for the path of a socket.
 const LONGEST_SOCKET_PATH = 103;
@@ -9,6 +9,8 @@ export interface Home {
   /** Everything Puffin stores is in here: database, socket, log and the window's own storage. */
   folder: string;
   socketPath: string;
+  /** What the engine wants to hear first. The page never gets it. */
+  key: string;
   /** Development and test runs get the fake agent, unless PUFFIN_AGENT says claude. */
   agent: 'claude' | 'fake';
 }
@@ -24,6 +26,6 @@ export function findHome(): Home {
   if (Buffer.byteLength(socketPath) > LONGEST_SOCKET_PATH) {
     throw new Error(`The data folder needs a shorter path, for the engine's socket: ${folder}`);
   }
-  mkdirSync(folder, { recursive: true, mode: 0o700 });
-  return { folder, socketPath, agent: trial && process.env.PUFFIN_AGENT !== 'claude' ? 'fake' : 'claude' };
+  openDataFolder(folder);
+  return { folder, socketPath, key: connectionKey(folder), agent: trial && process.env.PUFFIN_AGENT !== 'claude' ? 'fake' : 'claude' };
 }

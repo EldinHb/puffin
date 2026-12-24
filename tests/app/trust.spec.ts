@@ -66,3 +66,21 @@ test('a chat from before the question keeps what you type until the folder is tr
   await garden.box.press('Enter');
   await expect(garden.view.locator('.bubble').last()).toHaveText('Go on');
 });
+
+test('when the Claude settings of a folder change, it asks again and says why', async ({ garden }) => {
+  const { view } = garden;
+  await garden.say('Hello');
+  mkdirSync(join(garden.home, 'garden-planner/.claude'));
+  writeFileSync(join(garden.home, 'garden-planner/.claude/settings.json'), '{}');
+  await garden.send('Go on');
+  const card = view.getByRole('region', { name: 'Do you trust this folder?' });
+  await expect(card).toContainText('.claude/settings.json');
+  await expect(view.getByRole('alert')).toContainText('The Claude settings of garden-planner changed.');
+  await expect(garden.box).toHaveValue('Go on');
+  await expect(card.getByRole('button', { name: 'Trust this folder' })).toBeFocused();
+  await garden.page.keyboard.press('Enter');
+  await expect(card).toHaveCount(0);
+  await expect(view.getByRole('alert')).toHaveCount(0);
+  await garden.box.press('Enter');
+  await expect(view.locator('.bubble').last()).toHaveText('Go on');
+});

@@ -8,12 +8,14 @@ Needs Node 22.13 or later on macOS. `npm install`, then:
 | `npm run check` | Types and lint |
 | `npm test` | Logic, the store, and a real engine behind a real socket |
 | `npm run test:app` | Builds, then drives the real app. Windows stay hidden; `page.screenshot()` still works |
-| `npm run test:real` | The same with the real `claude` and your own sign-in, about 13 tiny turns on Haiku. Start it by hand |
+| `npm run test:real` | The same with the real `claude` and your own sign-in, about 14 tiny turns on Haiku. Start it by hand |
 | `npm run build` | Builds into `out/` |
 
 ## Data and the engine
 
-`PUFFIN_HOME` is the folder for everything a run stores: database, socket, `engine.log`, `engine.pid`, window storage. Setting it also chooses the fake agent; add `PUFFIN_AGENT=claude` for the real one. `npm run dev` uses `.puffin-dev`; each app test makes its own folder. Without it, the app uses `~/Library/Application Support/puffin-ide`. Keep the path under about 90 characters, because macOS limits the socket's path. `PUFFIN_HIDDEN=1` keeps windows off the screen.
+`PUFFIN_HOME` is the folder for everything a run stores: database, socket, `engine.key`, `engine.log`, `engine.pid`, window storage. Setting it also chooses the fake agent; add `PUFFIN_AGENT=claude` for the real one. `npm run dev` uses `.puffin-dev`; each app test makes its own folder. Without it, the app uses `~/Library/Application Support/puffin-ide`. Keep the path under about 90 characters, because macOS limits the socket's path. `PUFFIN_HIDDEN=1` keeps windows off the screen. The folder must be yours, and not a link or writable by others.
+
+`engine.key` is a random secret that every connection has to start with. `engine.log` tells where a fault happened, never its message, because that can hold a password. The page only reloads by itself in development; the built app refuses every navigation.
 
 The engine is a process of its own. After the app quits it finishes its turns, and stops by itself ten seconds after nothing runs any more. A turn that waits for your answer keeps it alive. To stop it at once: `kill $(cat .puffin-dev/engine.pid)`. Delete `.puffin-dev` after that to start empty. After a change in `src/engine` or `src/protocol`, restart `npm run dev`: the old engine finishes its turns and a new one takes over.
 
@@ -22,8 +24,9 @@ The engine is a process of its own. After the app quits it finishes its turns, a
 | Folder | Holds | May import |
 | --- | --- | --- |
 | `src/protocol` | Records, messages, the window's state, the status function | zod |
-| `src/engine` | Store, chats, socket, agents | protocol, Node |
-| `src/app` | Electron main, preload, link to the engine | protocol, Node, Electron |
+| `src/system` | The data folder and its key | Node |
+| `src/engine` | Store, chats, git, socket, agents | protocol, system, Node, zod |
+| `src/app` | Electron main, preload, link to the engine | protocol, system, Node, Electron |
 | `src/ui` | The page | protocol, React |
 
 `tests/imports.test.ts` guards the last column. A new folder or package needs a line there. The product name is `PRODUCT` in `src/protocol/product.ts`.
@@ -51,10 +54,12 @@ const { chatId } = await request('startChat', { projectId, agentId, modelId, eff
 - **Streaming:** text grows about 25 times a second. The text being written is the last item of a turn that is `working`.
 - **After a turn** that is `stopped` or `failed`, offer Continue (`continueChat`). `turn.problem` says why it failed.
 - **Folder dialog:** `window.puffin.chooseFolder()`, then `request('addProject', { folder })`.
-- **Trust:** while `project.trustedAt` is null nothing runs in the folder, and starting or continuing a chat is refused with `not-trusted`. Ask one question that names what is in `project.brings`, then `request('trustProject', { projectId, brings })` with the same list. `folder-changed` means the list is new: show it and ask again.
+- **Trust:** while `project.trustedAt` is null nothing runs in the folder, and starting or continuing a chat is refused with `not-trusted`. Ask one question that names what is in `project.brings`, then `request('trustProject', { projectId, brings })` with the same list. `folder-changed` means the list is new: show it and ask again. `trustedAt` can become null again, when the project's Claude settings changed. A message that is refused for this was not sent, so keep it in the draft.
 - **Answers** name `chatId`, `turnId` and `itemId`, taken from the item.
 - **Approvals:** always show all of `detail`. `note` is what the agent says about it; show it as the agent's words. Steps have a `note` too.
 - **Checkpoint gaps:** `turn.checkpointGaps` lists what a checkpoint may not hold.
+- **A failed checkpoint** is an approval, “Go on without a checkpoint”. After a no the turn fails, and Continue tries again with the same message.
+- **Hidden characters** in approvals and steps arrive as `⟨U+202E⟩`. Show them as they are; the window marks them.
 - **The connection** restores itself. Requests made without one fail with code `offline`.
 
 ## Claude Code
@@ -63,29 +68,44 @@ const { chatId } = await request('startChat', { projectId, agentId, modelId, eff
 
 **Sign-in** happens in `claude` itself. Puffin only asks it whether somebody is signed in, and passes the environment of your shell on, as a terminal does. While something is wrong it looks again every five seconds.
 
-**Your Claude settings are used**, as in a terminal: your `CLAUDE.md`, allow rules, hooks, skills, plugins and any sign-in set up there. Leaving them out would limit the ways to sign in and give a different agent than you know. Four things differ:
+**The environment** of the agent is that of your terminal, because signing in and projects need it. So it can hold secrets that you export there. Taken out are GitHub tokens and the SSH agent. Puffin's own git commands get only a few variables, such as `PATH` and `HOME`.
 
-- The permission mode is always the normal one, also when your settings skip permissions.
-- MCP servers are off, including those of plugins and of your account.
-- Tools that schedule work, publish, or message other sessions are off. So is background work, because a turn is one process.
-- When a project has its own `.claude/settings.json`, Puffin asks once whether to trust it, and again when it changes. `claude` skips that question when a program runs it, and those settings can run commands. Without trust the project's `CLAUDE.md` is not read either. Skills and helper agents in a project's `.claude` folder are not part of that question.
+**Settings.** `claude` does not read settings files itself. Puffin gives it a copy with only what `src/engine/agents/claude-settings.ts` lists: yours first, then the project's, exactly as they were when you trusted them.
 
-**What always asks**, whatever the allow rules say: commands that push, merge, post or publish (`src/engine/guard.ts`), leaving the sandbox, a new network address, writing outside the project, and writing in `.git`. GitHub tokens and the SSH agent are taken out of the agent's environment.
+| Used | Not used |
+| --- | --- |
+| Ways to sign in, and `env`. From a project only the variables for signing in | Allow rules, permission modes, extra folders |
+| Rules that deny or ask; closed domains, files and credentials | Everything that opens the sandbox: excluded commands, allowed domains, sockets, proxy ports, writable folders |
+| Hooks, except the ones on the right | `PreToolUse`, `PermissionRequest` and `PermissionDenied` hooks, because they can answer for you. **A hook of yours that blocks something does not work here; use a deny rule** |
+| Language, output style, attribution and the like | Plugins, skills, your own helper agents, MCP servers |
 
-A push cannot work inside the sandbox. So your yes to a plain `git push` also lets that one command out, and the approval says so. For anything longer, such as `npm test && git push`, the agent has to ask for that separately.
+`CLAUDE.md` of the project, the folders above it and `CLAUDE.local.md` work as in a terminal, with imports. Your own `~/.claude/CLAUDE.md` is added too, but its imports are not followed. Your rules in `~/.claude/rules` are not read. A relative path in the settings of a parent folder counts from the project. Settings that your organisation manages are applied by `claude` itself, and Puffin does not check them.
+
+**Trust.** Before you trust a folder, Puffin runs only git commands that read git's own settings, with hooks and the file watcher off. It names settings files without reading them. Settings count from the project up to the top of its repository. A settings file that is a link, not an ordinary file, or larger than 256 KB is refused. When the content of the Claude settings changes, Puffin asks again. Git hooks and filters that change later are not asked again; the engine never runs the hooks.
+
+**The sandbox** is what stops an agent. Commands cannot leave it, whatever you or the settings say. They write only in the project and in the sandbox's temporary folder, but not in `.git/hooks`, `.git/config` and `.claude`. So `git commit` works, and `git config` or `git remote add` does not. They cannot see Puffin's data folder. Each network address is asked, once per turn.
+
+**Pushing.** The agent asks with the tool `push`, and `src/engine/push.ts` does it. The approval shows the address, the branch, the commit and the commits that are added. After your yes the engine works it all out again, and does nothing when it differs. It then sends that commit number to that address, with a fixed list of options, from an empty repository that borrows the commits. So the project's hooks and git settings do not count, and yours do, such as your credential helper. The remote must still be where the approval said. Overwriting commits is a question of its own that lists what is lost. Limits:
+
+- `pre-push` hooks do not run. Files in LFS are not uploaded, because such a hook does that.
+- One branch to one address; `https`, `ssh`, or a folder that the agent cannot write in. No tags.
+- Git settings of yours that only count in certain folders (`includeIf`) do not count.
+- It has not been tried with a remote over the network.
+
+**Reading commands** (`src/engine/guard.ts`, `src/engine/shell.ts`) gives early messages and is not the boundary. A certain push is refused with a pointer to the tool. `gh` and `glab` commands that post are refused: you do that yourself for now. What may send something is asked. When Puffin cannot read a word with certainty and the program can send, it asks; so it sometimes asks too much.
 
 **What still gets through:**
 
-- The guard reads the command, not a script it starts. `./deploy.sh`, `npm run release`, `make publish` or a git hook can push. The sandbox then asks for the network address, but shows only the address, not that it is a push.
-- An address you allowed is open to every program for the rest of that turn.
-- A command you allow outside the sandbox can do anything you can.
-- Reading is hardly limited. By default the sandbox keeps commands away from SSH and Azure credentials, but not from most other files. We did not test whether `gh` and git can still use a sign-in from the keychain.
-- Fetching a web page can carry data in its address.
-- Hooks in your own settings and plugins run outside the sandbox and are not asked.
+- An address you allowed is open to every command until the turn ends. If you allow `github.com` for a `git fetch`, a script in the same turn could post there, if it finds a sign-in. The scanner does not see into scripts.
+- Commands can read most files. The sandbox keeps them from the usual places for keys. Reading a web page can carry data out in its address, and `claude` decides whether to ask for that.
+- Servers on this computer can be reached without a question, because tests need that. A server that sends things on is a way out.
+- Hooks in your settings and in those of a trusted project run outside the sandbox without a question. So do the project's git filters, when Puffin makes a checkpoint.
+- Something you commit with an agent can run later, outside Puffin: a changed test, a build script.
+- A program that already runs as you can read the data folder, with the key in it.
 
-It also asks too much at times, for example about a commit message that contains “git push”.
+**Checkpoints** are commits under `refs/puffin/checkpoints/`. They hold all files that git does not ignore, also ones that git was told to assume unchanged. What was staged is the last parent of the commit. `turn.checkpointGaps` says when changes inside a submodule are not in it, when files kept changing while it was made, or when a merge conflict hid what was staged. `git log --all` shows checkpoints and your own `git push --mirror` would send them; Puffin never does. They go when a removed chat is deleted, and only if they are still what Puffin saved. The result of a turn is what changed between its start and its end, so what you or another chat change in the same folder meanwhile counts too. After a crash there is no result for that turn.
 
-**Checkpoints** are commits under `refs/puffin/checkpoints/`. They hold all files that git does not ignore. `git log --all` shows them and `git push --mirror` would send them. They go when a removed chat is deleted. The result of a turn is what changed between its start and its end, so what you or another chat change in the same folder meanwhile counts too. After a crash there is no result for that turn.
+**Processes.** The engine writes down every process of a turn twice a second. When the turn ends they are ended, also ones left in the background; after a crash the next engine does that. A program that starts, detaches from the agent and loses its parent within half a second can be missed.
 
 ## The window
 
@@ -102,7 +122,7 @@ Rules that keep it calm:
 
 - **A tab never moves in the page.** Panes and what is in them are separate elements in one flat layer, and get another place instead. Moving an element would lose its scroll place and start its animations again.
 - **Entrances come from `lib/motion.ts`**, once per thing, and never from a CSS animation. Those start again whenever something is shown or moved. `tests/app/still.spec.ts` records all of it.
-- **Approvals use no token of the theme** (`styles/approval.css`), and show characters that would be invisible.
+- **Approvals use no token of the theme** (`styles/approval.css`), and mark characters that would be invisible.
 - **Agent text** goes through `chat/markdown`. HTML in it stays text and pictures are not loaded. Links open with `window.puffin.openLink`, which only takes web and mail addresses.
 
 `npm run test:app` runs `speed.spec.ts` last and alone, because it measures time.
@@ -114,7 +134,7 @@ A word in the message chooses what it does:
 | Word | Shows |
 | --- | --- |
 | `approval` | Text, an approval, then a step or a refusal. With `long` too: a command that has to be scrolled, with a hidden character |
-| `push` | An approval to push, with the address, branch and commits. Nothing is pushed |
+| `push` | Asks the engine to push the current branch, so after your yes it **really pushes**. With `force` too: a push that may overwrite commits |
 | `question` | A question with two options |
 | `error` | A failed step, then a failed turn |
 | `long` | About eight seconds of Markdown: headings, code, a table, many paragraphs |
@@ -122,4 +142,4 @@ A word in the message chooses what it does:
 
 It takes a message you send during a turn after its next step. During `long` there are no steps, so the message waits for the end. It has one model with efforts and a price, and one without either. New behaviour goes in `src/engine/agents/fake.ts`.
 
-Two more things to try: a file named `signed-out` in the data folder makes it report that nobody is signed in, until you delete it. When the folder of a project is gone, its turn fails and says so.
+Two more things to try: a file named `signed-out` in the data folder makes it report that nobody is signed in, until you delete it. Its own message for a folder that is gone is not reached at the moment: the engine asks about the checkpoint first.

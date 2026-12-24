@@ -1,0 +1,144 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { connect, type Socket } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, expect, vi } from 'vitest';
+import type { AgentAdapter } from '../src/engine/agents/agent.ts';
+import { FakeAgent } from '../src/engine/agents/fake.ts';
+import { startEngine } from '../src/engine/engine.ts';
+import {
+  chatStatus,
+  emptyState,
+  nextState,
+  PROTOCOL_VERSION,
+  readLines,
+  type ClientState,
+  type EngineMessage,
+  type Hello,
+  type Item,
+  type Method,
+  type Params,
+  type Reply,
+} from '../src/protocol/index.ts';
+
+// A real engine for each test, and a client that does what the preload and the window do.
+
+/** The data folder of this test. */
+export let folder: string;
+let engine: Awaited<ReturnType<typeof startEngine>>;
+export let replaced: ReturnType<typeof vi.fn<() => void>>;
+const clients: TestClient[] = [];
+export const KEY = 'k'.repeat(64);
+
+/** Does what the preload and the window do, without a window. */
+export class TestClient {
+  state: ClientState = emptyState;
+  seq: number | null = null;
+  readonly messages: EngineMessage[] = [];
+  isClosed = false;
+  private readonly socket: Socket;
+  private readonly replies = new Map<number, (reply: Reply<never>) => void>();
+
+  constructor(hello: Partial<Hello> = {}, from?: TestClient, key = KEY) {
+    if (from) this.state = from.state;
+    this.seq = from?.seq ?? null;
+    this.socket = connect(join(folder, 'engine.sock'));
+    this.socket.setEncoding('utf8');
+    this.socket.on('data', readLines((line) => this.receive(JSON.parse(line) as EngineMessage), 1e9, () => {}));
+    this.socket.on('error', () => {});
+    this.socket.on('close', () => (this.isClosed = true));
+    this.socket.write(`${key}\n`);
+    this.write({ type: 'hello', protocol: PROTOCOL_VERSION, build: 'test', since: this.seq, ...hello });
+    clients.push(this);
+  }
+
+  write(message: unknown) {
+    this.socket.write(`${JSON.stringify(message)}\n`);
+  }
+
+  writeRaw(text: string) {
+    this.socket.write(text);
+  }
+
+  close() {
+    this.socket.destroy();
+  }
+
+  request<M extends Method>(method: M, params: Params<M>): Promise<Reply<M>> {
+    return new Promise((resolve) => {
+      const id = this.replies.size;
+      this.replies.set(id, resolve);
+      this.write({ type: 'request', id, method, params });
+    });
+  }
+
+  async ask<M extends Method>(method: M, params: Params<M>) {
+    const reply = await this.request(method, params);
+    if (!reply.ok) throw new Error(reply.problem.message);
+    return reply.value;
+  }
+
+  chat(id: string) {
+    return this.state.chats.get(id)!;
+  }
+
+  status(id: string) {
+    return chatStatus(this.chat(id)).text;
+  }
+
+  texts(id: string) {
+    return this.chat(id).items.flatMap((item) => (item.kind === 'text' ? [item.text] : []));
+  }
+
+  private receive(message: EngineMessage) {
+    this.messages.push(message);
+    if (message.type === 'reply') return this.replies.get(message.id)!(message.reply as Reply<never>);
+    if (message.type === 'change' || (message.type === 'welcome' && message.snapshot)) this.seq = message.seq;
+    this.state = nextState(this.state, message);
+  }
+}
+
+export async function start(pace = 0, agent: AgentAdapter = new FakeAgent(pace), idleTime?: number) {
+  engine = await startEngine({ folder, socketPath: join(folder, 'engine.sock'), key: KEY, build: 'test', agents: [agent], idleTime, onDone: replaced });
+}
+
+export const stop = () => engine.close();
+
+/** An agent of which a test writes the turn itself. */
+export function agentThat(run: AgentAdapter['run'], describe = () => new FakeAgent().describe()): AgentAdapter {
+  return { run, describe };
+}
+
+export async function online(client = new TestClient()) {
+  await vi.waitFor(() => expect(client.state.connection).toBe('online'));
+  return client;
+}
+
+export async function openTrusted(client: TestClient, folder: string) {
+  const { projectId } = await client.ask('addProject', { folder });
+  const { brings, trustedAt } = client.state.projects.find((one) => one.id === projectId)!;
+  if (trustedAt === null) await client.ask('trustProject', { projectId, brings });
+  return projectId;
+}
+
+export const naming = ({ chatId, turnId, id }: Item) => ({ chatId, turnId, itemId: id });
+
+export async function startChat(client: TestClient, text: string) {
+  const projectId = await openTrusted(client, folder);
+  const { chatId } = await client.ask('startChat', { projectId, agentId: 'fake', modelId: 'fake-large', effortId: 'high', text });
+  return chatId;
+}
+
+export const until = (client: TestClient, chatId: string, status: string) =>
+  vi.waitFor(() => expect(client.status(chatId)).toBe(status), { timeout: 4000, interval: 5 });
+
+beforeEach(async () => {
+  folder = mkdtempSync(join(tmpdir(), 'puffin-'));
+  replaced = vi.fn();
+  await start();
+});
+afterEach(() => {
+  for (const client of clients.splice(0)) client.close();
+  engine.close();
+  rmSync(folder, { recursive: true });
+});

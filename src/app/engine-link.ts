@@ -4,7 +4,7 @@ import { closeSync, openSync } from 'node:fs';
 import { connect, type Socket } from 'node:net';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { ProblemError, readLines, toProblem, type ClientMessage, type EngineMessage, type Problem } from '../protocol/index.ts';
+import { EngineMessage, ProblemError, readLines, toProblem, type ClientMessage, type Problem } from '../protocol/index.ts';
 import type { Home } from './home.ts';
 
 /** What the preload receives. "open" means: say hello now. */
@@ -12,6 +12,8 @@ export type LinkEvent = EngineMessage | { type: 'open' } | { type: 'offline'; pr
 
 const START_TIME = 10_000;
 const RETRY_AFTER = 500;
+/** In characters. A snapshot or a whole chat is one message. */
+const LONGEST_MESSAGE = 256 * 1024 * 1024;
 
 /** Keeps one window connected to the engine, starts the engine when there is none, and passes messages on. */
 export class EngineLink {
@@ -28,7 +30,11 @@ export class EngineLink {
   }
 
   send(message: ClientMessage) {
-    this.socket?.write(`${JSON.stringify(message)}\n`);
+    try {
+      this.socket?.write(`${JSON.stringify(message)}\n`);
+    } catch {
+      this.socket?.destroy(); // Not something that fits in JSON. The page hears that it is offline.
+    }
   }
 
   close() {
@@ -47,7 +53,6 @@ export class EngineLink {
         }
         await this.follow(socket);
       } catch (error) {
-        console.error(error);
         problem = toProblem(error);
       }
       this.tell({ type: 'offline', problem });
@@ -60,18 +65,33 @@ export class EngineLink {
     return new Promise((resolve) => {
       this.socket = socket;
       socket.setEncoding('utf8');
-      socket.on('data', readLines((line) => this.tell(JSON.parse(line) as EngineMessage)));
+      const giveUp = () => socket.destroy(); // Then it connects again and gets a snapshot.
+      socket.on('data', readLines((line) => {
+        const message = read(line);
+        if (message) this.tell(message);
+        else giveUp();
+      }, LONGEST_MESSAGE, giveUp));
       socket.on('error', () => {}); // A close always follows.
       socket.on('close', () => {
         this.socket = null;
         resolve();
       });
+      socket.write(`${this.home.key}\n`);
       this.tell({ type: 'open' });
     });
   }
 
   private tell(event: LinkEvent) {
     if (!this.stopped.signal.aborted && !this.window.isDestroyed()) this.window.send('engine:event', this.connection, event);
+  }
+}
+
+/** Null when it is not a message of the engine. */
+function read(line: string): EngineMessage | null {
+  try {
+    return EngineMessage.safeParse(JSON.parse(line)).data ?? null;
+  } catch {
+    return null;
   }
 }
 
