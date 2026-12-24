@@ -1,8 +1,9 @@
-import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { describePush, planPush, push, type PushPlan, type PushRequest } from '../src/engine/push.ts';
 
 // Only to bare repositories beside the project. Not in the system's temporary folder: that is refused.
@@ -83,6 +84,10 @@ test('commits of others are only overwritten after a question that says so', asy
   const force = { ...plain, force: true };
   const shown = await plan(force);
   expect(describePush(shown)).toMatchObject({ title: 'Overwrite a branch on the remote', detail: expect.stringMatching(/LOSES \(1\):\n.*theirs/) as string });
+  expect(describePush(shown).reason).toContain('1 commit disappears from');
+  const more = { ...shown, removes: { count: 32, titles: Array<string>(31).fill('x') } };
+  expect(describePush(more).reason).toContain('32 commits disappear from');
+  expect(describePush(more).detail).toContain('… and 1 older one\n');
   expect(refs()).toEqual([`refs/heads/main ${lost}`]);
 
   // Someone else pushed meanwhile, which this computer does not know.
@@ -127,4 +132,99 @@ test('strange addresses and names are refused, and a password is not shown', asy
   git('remote', 'set-url', '--add', '--push', 'origin', remote);
   git('remote', 'set-url', '--add', '--push', 'origin', join(base, 'b.git'));
   await expect(planPush(project, plain)).rejects.toThrow('several addresses');
+});
+
+test('the question says when a pre-push hook will not run', async () => {
+  const hook = join(project, '.git/hooks/pre-push');
+  expect(describePush(await plan()).detail).not.toContain('hook');
+  writeFileSync(hook, '#!/bin/sh\ncommand -v git-lfs >/dev/null 2>&1 || { exit 2; }\ngit lfs pre-push "$@"\n', { mode: 0o755 });
+  expect(describePush(await plan()).detail).not.toContain('hook'); // Puffin does what this one does.
+  writeFileSync(hook, '#!/bin/sh\nnpm test\n');
+  expect(describePush(await plan()).detail).toContain('pre-push hook of this project does NOT run');
+  rmSync(hook);
+  mkdirSync(join(project, '.husky'));
+  writeFileSync(join(project, '.husky/pre-push'), 'npm test\n', { mode: 0o755 });
+  git('config', 'core.hooksPath', '.husky');
+  expect(describePush(await plan()).detail).toContain('does NOT run');
+});
+
+/** Commits a pointer, with its content where git-lfs keeps it. */
+function largeFile(name: string, content: string, isThere = true) {
+  const oid = createHash('sha256').update(content).digest('hex');
+  writeFileSync(join(project, name), `version https://git-lfs.github.com/spec/v1\noid sha256:${oid}\nsize ${content.length}\n`);
+  git('add', name);
+  commit(`add ${name}`);
+  const at = join(project, '.git/lfs/objects', oid.slice(0, 2), oid.slice(2, 4));
+  if (isThere) {
+    mkdirSync(at, { recursive: true });
+    writeFileSync(join(at, oid), content);
+  }
+  return oid;
+}
+
+describe('large files', () => {
+  const path = process.env.PATH;
+  const isInstalled = spawnSync('git', ['lfs', 'version']).status === 0;
+  afterEach(() => (process.env.PATH = path));
+
+  /** Takes the place of git-lfs: writes down what it is asked, or fails. */
+  function standIn(exit = 0) {
+    const bin = join(base, 'bin');
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, 'git-lfs'), `#!/bin/sh\n[ "$1" = version ] && exit 0\necho "$@" >> '${base}/asked'\ngit --git-dir='${remote}' for-each-ref >> '${base}/asked'\nexit ${exit}\n`, { mode: 0o755 });
+    process.env.PATH = `${bin}:${path}`;
+  }
+
+  test('are shown and uploaded before the commits, once', async () => {
+    standIn();
+    const one = largeFile('big.bin', 'x'.repeat(1500));
+    const two = largeFile('other.bin', 'y');
+    largeFile('copy.bin', 'y');
+    const shown = await plan();
+    expect(describePush(shown).detail).toContain('Large files (LFS) that go along (2, together 1.5 KB):\n  big.bin (1.5 KB)\n');
+    expect(describePush(shown).detail).toContain('(1 byte)');
+    await go(shown);
+    expect(readFileSync(join(base, 'asked'), 'utf8')).toMatch(new RegExp(`^push --object-id puffin-[\\w-]+ ${one} ${two}\n$`));
+    expect(refs()).toHaveLength(1);
+    commit('nothing large');
+    expect((await plan()).largeFiles).toEqual([]);
+  });
+
+  test('that cannot be uploaded stop the push', async () => {
+    standIn(1);
+    largeFile('big.bin', 'x');
+    await expect(go(await plan())).rejects.toThrow('could not be uploaded, so nothing was pushed');
+    expect(refs()).toEqual([]);
+  });
+
+  test('are a clear refusal when git-lfs, the file or the same address is missing', async () => {
+    const without = join(base, 'only-git');
+    mkdirSync(without);
+    for (const name of ['git', 'sh']) symlinkSync(execFileSync('/usr/bin/which', [name], { encoding: 'utf8' }).trim(), join(without, name));
+    largeFile('big.bin', 'x');
+    process.env.PATH = without;
+    await expect(planPush(project, plain)).rejects.toMatchObject({ message: expect.stringMatching(/a large file in LFS, such as big.bin.*git-lfs.*not installed/) as string });
+    process.env.PATH = path;
+    standIn();
+    git('config', 'lfs.url', 'https://elsewhere.invalid/lfs');
+    await expect(planPush(project, plain)).rejects.toThrow('another address');
+    git('config', 'lfs.url', `${remote}/info/lfs`);
+    await plan();
+    git('config', '--unset', 'lfs.url');
+    writeFileSync(join(project, '.lfsconfig'), '[lfs]\nurl = https://elsewhere.invalid/lfs\n');
+    await expect(planPush(project, plain)).rejects.toThrow('another address');
+    rmSync(join(project, '.lfsconfig'));
+    largeFile('gone.bin', 'z', false);
+    await expect(planPush(project, plain)).rejects.toThrow('2 large files in LFS, such as big.bin. The content of gone.bin is not on this computer');
+  });
+
+  test.skipIf(!isInstalled)('arrive with the real git-lfs', async () => {
+    const oid = largeFile('big.bin', 'real content');
+    await go(await plan());
+    expect(readFileSync(join(remote, 'lfs/objects', oid.slice(0, 2), oid.slice(2, 4), oid), 'utf8')).toBe('real content');
+    const copy = join(base, 'copy');
+    execFileSync('git', ['-c', 'filter.lfs.smudge=git-lfs smudge -- %f', '-c', 'filter.lfs.required=true', 'clone', '-q', '-b', 'main', remote, copy]);
+    run(copy, 'lfs', 'fetch');
+    run(copy, 'lfs', 'fsck');
+  });
 });

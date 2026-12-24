@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { ProblemError } from '../protocol/index.ts';
 import { git, GitError } from './git.ts';
+import { runsOwnHook } from './folder.ts';
+import { checkUpload, inWords, largeFilesIn, uploadLargeFiles, type LargeFile } from './lfs.ts';
 import { isInside } from './paths.ts';
 import { shellEnv } from './shell-env.ts';
 
@@ -35,6 +37,10 @@ export interface PushPlan {
   adds: Commits;
   /** Commits that the remote loses. Only with force. */
   removes: Commits;
+  /** Go along to the same address, before the commits. */
+  largeFiles: LargeFile[];
+  /** The project checks a push with a hook, which does not run here. */
+  skipsHook: boolean;
 }
 
 interface Commits {
@@ -43,6 +49,9 @@ interface Commits {
   titles: string[];
 }
 
+const MOST_SHOWN = 30;
+/** The last line of a list that is cut off. */
+const rest = (count: number, which: string) => (count > 0 ? [`  … and ${count} ${which} ${count === 1 ? 'one' : 'ones'}`] : []);
 const NONE: Commits = { count: 0, titles: [] };
 const refuse = (message: string, fix: string | null = null) => new ProblemError('invalid', message, fix);
 
@@ -72,24 +81,33 @@ export async function planPush(repository: string, request: PushRequest): Promis
   if (removes.count && !request.force) {
     throw refuse('The branch on the remote has commits that yours does not have.', 'Bring them in first, or ask for a push with force.');
   }
-  const adds = await commits(repository, commit, ...(base ? [`^${base}`] : ['--not', `--remotes=${remote}`]));
-  return { repository, remote, url, address: withoutPassword(url), branch, commit, base, adds, removes };
+  const range = [commit, ...(base ? [`^${base}`] : ['--not', `--remotes=${remote}`])];
+  const adds = await commits(repository, ...range);
+  const largeFiles = await largeFilesIn(repository, range);
+  if (largeFiles.length) await checkUpload(repository, commit, url, largeFiles);
+  const skipsHook = await runsOwnHook(repository, 'pre-push');
+  return { repository, remote, url, address: withoutPassword(url), branch, commit, base, adds, removes, largeFiles, skipsHook };
 }
 
-export function describePush({ address, branch, commit, base, adds, removes }: PushPlan) {
+export function describePush({ address, branch, commit, base, adds, removes, largeFiles, skipsHook }: PushPlan) {
   const list = (title: string, { count, titles }: Commits) =>
-    count ? ['', `${title} (${count}):`, ...titles.map((one) => `  ${one}`), ...(count > titles.length ? [`  … and ${count - titles.length} older ones`] : [])] : [];
+    count ? ['', `${title} (${count}):`, ...titles.map((one) => `  ${one}`), ...rest(count - titles.length, 'older')] : [];
+  const bytes = largeFiles.reduce((sum, { size }) => sum + size, 0);
   const detail = [
     `To: ${address}`,
     `Branch: ${branch}${base ? '' : ' (new on the remote, as far as this computer knows)'}`,
     `Commit: ${commit}`,
     ...list('Commits that are added', adds),
     ...list('Commits that the remote LOSES', removes),
+    ...(largeFiles.length
+      ? ['', `Large files (LFS) that go along (${largeFiles.length}, together ${inWords(bytes)}):`, ...largeFiles.slice(0, MOST_SHOWN).map(({ path, size }) => `  ${path} (${inWords(size)})`), ...rest(largeFiles.length - MOST_SHOWN, 'other')]
+      : []),
     '',
     'Only this branch is sent: no tags and no other branches.',
+    ...(skipsHook ? ['The pre-push hook of this project does NOT run. What it checks is not checked now.'] : []),
   ].join('\n');
   return removes.count
-    ? { title: 'Overwrite a branch on the remote', detail, reason: `This is a push with force. ${removes.count} commits disappear from the branch on the remote, also for others.` }
+    ? { title: 'Overwrite a branch on the remote', detail, reason: `This is a push with force. ${removes.count === 1 ? '1 commit disappears' : `${removes.count} commits disappear`} from the branch on the remote, also for others.` }
     : { title: 'Push to a remote', detail, reason: 'It sends your commits to another place.' };
 }
 
@@ -104,6 +122,8 @@ export async function push(plan: PushPlan, request: PushRequest, signal: AbortSi
     const branch = `refs/heads/${plan.branch}`;
     const { SSH_AUTH_SOCK, HTTPS_PROXY, https_proxy, NO_PROXY, no_proxy } = await shellEnv();
     const env = Object.fromEntries(Object.entries({ SSH_AUTH_SOCK, HTTPS_PROXY, https_proxy, NO_PROXY, no_proxy }).filter(([, value]) => value)) as Record<string, string>;
+    // First, so that the remote never has a commit without its files.
+    if (plan.largeFiles.length) await uploadLargeFiles(plan.repository, folder, remote, plan.largeFiles, env, signal);
     const options = [
       '--porcelain', '--no-verify', '--no-follow-tags', '--no-signed', '--no-mirror', '--no-prune', '--recurse-submodules=no',
       // Refused when the remote is not where we said it was, so nothing else can be added or lost.
@@ -124,7 +144,7 @@ export async function push(plan: PushPlan, request: PushRequest, signal: AbortSi
 
 async function commits(repository: string, ...range: string[]): Promise<Commits> {
   const count = Number(await git(repository, ['rev-list', '--count', ...range]));
-  const lines = await git(repository, ['rev-list', '--max-count=30', '--no-commit-header', '--format=%h %s', ...range]);
+  const lines = await git(repository, ['rev-list', `--max-count=${MOST_SHOWN}`, '--no-commit-header', '--format=%h %s', ...range]);
   return { count, titles: lines.split('\n').filter(Boolean) };
 }
 

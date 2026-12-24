@@ -156,4 +156,5 @@ test('output is text, and very long output is cut', () => {
   expect(outputOf([{ type: 'text', text: 'one' }, { type: 'image' }])).toBe('one\n[image]');
   expect(outputOf([{ type: 'text', text: '[Subagent hand-back] For the agent only:\n  One\n    two\nagentId: a1\n<usage>x</usage>' }])).toBe('One\n  two');
   expect(outputOf('x'.repeat(30_000))).toMatch(/10000 more characters$/);
+  expect(outputOf('x'.repeat(20_001))).toMatch(/… 1 more character$/);
 });

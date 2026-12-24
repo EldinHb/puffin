@@ -154,7 +154,8 @@ export function outputOf(content: unknown): string | null {
   const parts = Array.isArray(content) ? (content as { type: string; text?: string }[]) : [{ type: 'text', text: content as string | undefined }];
   const text = withoutFrame(parts.map((part) => (part.type === 'text' ? (part.text ?? '') : `[${part.type}]`)).join('\n'));
   if (text.length <= MAX_OUTPUT) return text || null;
-  return `${text.slice(0, MAX_OUTPUT)}\n… ${text.length - MAX_OUTPUT} more characters`;
+  const left = text.length - MAX_OUTPUT;
+  return `${text.slice(0, MAX_OUTPUT)}\n… ${left} more ${left === 1 ? 'character' : 'characters'}`;
 }
 
 function shortPath(folder: string, path: string | null): string | null {
