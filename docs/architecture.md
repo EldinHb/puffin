@@ -101,7 +101,7 @@ Agents get a few MCP tools from Puffin. A secret per run tells the engine who is
 **Gaps**
 1. An approval shows a command, not what a script inside it does. The sandbox limits that, but not what a script does to ignored files in the project.
 2. Reading is hardly limited. Claude Code's sandbox keeps commands from the usual places for keys, but not from other files, and a web page that is read can carry data in its address.
-3. Hooks in Claude settings, of the user and of a trusted project, run outside the sandbox and are not asked. A script that such a hook starts can be changed by the agent.
+3. Hooks in Claude settings, of the user and of a trusted project, run outside the sandbox and are not asked. Commands cannot change a script in the project that such a hook names, and an edit of it is asked, with the reason. Not covered: what that script itself loads or starts, code behind `npm run` or `make`, the configuration and plugins of a tool that a hook starts (such as ESLint), installed packages, and a script whose place is only known when the hook runs. An agent can change those without a question.
 4. Servers on this computer can be reached without a question.
 5. An organisation's managed Claude settings are applied by `claude` itself, and Puffin does not check them.
 6. MCP servers the user added run outside the sandbox with their own logins and could post something. Puffin starts Claude Code without them; the same for the other two is still to be tested. Turning one on is a choice per project.
