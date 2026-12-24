@@ -118,7 +118,7 @@ export async function push(plan: PushPlan, request: PushRequest, signal: AbortSi
   }
   await inCleanRepository(plan.repository, plan.url, async (folder, remote) => {
     // The user's own settings may replace a part of the address. That was done before it was shown.
-    if ((await git(folder, ['remote', 'get-url', '--push', remote])) !== plan.url) throw refuse('Your git settings replace this address twice. Puffin cannot show where it would go.');
+    if ((await git(folder, ['remote', 'get-url', '--push', remote], { isOurs: true })) !== plan.url) throw refuse('Your git settings replace this address twice. Puffin cannot show where it would go.');
     const branch = `refs/heads/${plan.branch}`;
     const { SSH_AUTH_SOCK, HTTPS_PROXY, https_proxy, NO_PROXY, no_proxy } = await shellEnv();
     const env = Object.fromEntries(Object.entries({ SSH_AUTH_SOCK, HTTPS_PROXY, https_proxy, NO_PROXY, no_proxy }).filter(([, value]) => value)) as Record<string, string>;
@@ -133,6 +133,7 @@ export async function push(plan: PushPlan, request: PushRequest, signal: AbortSi
       env: { ...env, GIT_ALLOW_PROTOCOL: 'file:https:ssh' },
       settings: [['push.pushOption', '']],
       timeout: 120_000,
+      isOurs: true,
       signal,
     }).catch((error: unknown) => {
       throw new ProblemError('invalid', `The push did not work. ${error instanceof GitError ? error.reason : ''}`.trim());
@@ -162,7 +163,7 @@ async function inCleanRepository<T>(repository: string, url: string, work: (fold
     const shallow = await path('shallow');
     if (existsSync(shallow)) cpSync(shallow, join(folder, 'shallow'));
     const remote = `puffin-${randomUUID()}`;
-    await git(folder, ['config', `remote.${remote}.url`, url]);
+    await git(folder, ['config', `remote.${remote}.url`, url], { isOurs: true });
     return await work(folder, remote);
   } finally {
     await rm(folder, { recursive: true, force: true });
@@ -173,7 +174,7 @@ async function inCleanRepository<T>(repository: string, url: string, work: (fold
 async function finalUrl(repository: string, given: string): Promise<string> {
   const isPlainPath = !/^[\w+.-]+:/.test(given) && !/^[^/]+:/.test(given);
   const url = await inCleanRepository(repository, isPlainPath ? resolve(repository, given) : given, (folder, remote) =>
-    git(folder, ['remote', 'get-url', '--push', remote]),
+    git(folder, ['remote', 'get-url', '--push', remote], { isOurs: true }),
   );
   if (/^(https|ssh):\/\//i.test(url) || (/^[^/:]+:/.test(url) && !/^[\w+.-]+::?\/\//.test(url) && !/^[\w+.-]+::/.test(url))) return url;
   const path = /^file:\/\//i.test(url) ? fileURLToPath(url) : url;

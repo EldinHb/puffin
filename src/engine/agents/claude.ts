@@ -10,11 +10,12 @@ import {
   type SDKResultMessage,
   type SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk';
-import { existsSync, mkdirSync, readdirSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { ProblemError, toProblem, type Agent, type Usage } from '../../protocol/index.ts';
 import { branchesOf, GIT_ACTIONS, gitFolderOf, settleBranches, worktreesIn } from '../git-tool.ts';
+import { hasOwnFilters, settingsFilesOf, settingsOf } from '../git.ts';
 import { sendsSomething } from '../guard.ts';
 import { spawnRecorded } from '../leftovers.ts';
 import { logFault } from '../log.ts';
@@ -59,7 +60,11 @@ export class ClaudeAgent implements AgentAdapter {
       const program = await findClaude();
       await checkVersion(program);
       const signedIn = await isSignedIn(program);
-      agent.models = await modelsOf(program, this.dataFolder, process);
+      // Without a sign-in it may not give its models, and that is not what is wrong.
+      agent.models = await modelsOf(program, this.dataFolder, process).catch((error: unknown) => {
+        if (signedIn) throw error;
+        return [];
+      });
       agent.defaultModelId = agent.models[0]?.id ?? null;
       if (!signedIn) throw notSignedIn();
     } catch (error) {
@@ -91,7 +96,7 @@ export class ClaudeAgent implements AgentAdapter {
     const messages = new MessageQueue();
     messages.add(input.prompt ?? CONTINUE);
     const options = optionsFor(program, this.dataFolder, (pid) => events.process(pid), { ...input, extras, places });
-    const guard = new Guard(input, this.dataFolder, places.worktrees, events);
+    const guard = new Guard(input, this.dataFolder, places, events);
     const afterCommand: HookCallback = async (hook) => {
       const command = 'tool_name' in hook && hook.tool_name === 'Bash' ? (hook.tool_input as ToolInput).command : undefined;
       if (hook.hook_event_name !== 'PostToolUse' && hook.hook_event_name !== 'PostToolUseFailure') return {};
@@ -169,18 +174,32 @@ interface GitPlaces {
   /** Other worktrees inside the project. */
   worktrees: string[];
   branches: Awaited<ReturnType<typeof branchesOf>> | null;
+  /** Files that say where git's things are or start programs. No command may write them. */
+  closed: string[];
+  /** The repository itself names a program that git starts for files. `claude` looks at the status of git outside the sandbox. */
+  hasFilters: boolean;
 }
 
-async function gitPlaces({ repository, folder }: TurnInput): Promise<GitPlaces> {
-  if (!repository) return { gitFolder: null, worktrees: [], branches: null };
-  const [gitFolder, worktrees, branches] = await Promise.all([gitFolderOf(repository), worktreesIn(repository, folder), branchesOf(repository)]);
-  return { gitFolder, worktrees, branches };
+async function gitPlaces({ repository, folder, innerProjects }: TurnInput): Promise<GitPlaces> {
+  const closed = innerProjects.map((inner) => join(inner, '.claude'));
+  for (const inner of [folder, ...innerProjects]) {
+    // Without a folder of git here, one could be made, or a file that points to one elsewhere.
+    if (!lstatSync(join(inner, '.git'), { throwIfNoEntry: false })?.isDirectory()) closed.push(join(inner, '.git'));
+    else if (inner !== folder) closed.push(...closedInGit(join(inner, '.git')));
+  }
+  if (!repository) return { gitFolder: null, worktrees: [], branches: null, closed, hasFilters: false };
+  const [gitFolder, worktrees, branches, files, settings] = await Promise.all([
+    gitFolderOf(repository), worktreesIn(repository, folder), branchesOf(repository), settingsFilesOf(repository), settingsOf(repository),
+  ]);
+  return { gitFolder, worktrees, branches, closed: [...closed, ...closedInGit(gitFolder), ...files], hasFilters: hasOwnFilters(settings) };
 }
 
-/** Files of git that say where things are or start programs. The rest of its folder is for commands, or they could not commit. */
+/** The rest of git's folder is for commands, or they could not commit. */
 function closedInGit(gitFolder: string): string[] {
   const inside = (name: string) => (existsSync(join(gitFolder, name)) ? readdirSync(join(gitFolder, name), { withFileTypes: true }).filter((one) => one.isDirectory()).map((one) => join(name, one.name)) : []);
-  const folders = ['', ...inside('worktrees'), ...inside('modules')];
+  // A submodule can have a name with slashes, and submodules of its own.
+  const modules = (name: string, depth = 0): string[] => (depth > 8 ? [] : inside(name).flatMap((one) => (existsSync(join(gitFolder, one, 'HEAD')) ? [one, ...modules(join(one, 'modules'), depth + 1)] : modules(one, depth + 1))));
+  const folders = ['', ...inside('worktrees'), ...modules('modules')];
   return folders.flatMap((folder) => ['hooks', 'config', 'config.worktree', 'commondir', 'gitdir'].map((name) => join(gitFolder, folder, name)));
 }
 
@@ -218,6 +237,7 @@ function optionsFor({ path, env }: ClaudeProgram, dataFolder: string, process: (
     projectConfigRoot: root,
     settings: {
       ...settings,
+      ...(turn?.places.hasFilters && { includeGitInstructions: false }),
       permissions: { ...permissions, deny: [...permissions.deny, `Read(/${dataFolder}/**)`, `Edit(/${dataFolder}/**)`, `Edit(/${root}/**)`] },
     } as Options['settings'],
     // The boundary. Commands may write in the project; every network address is asked, and nothing leaves it.
@@ -234,7 +254,7 @@ function optionsFor({ path, env }: ClaudeProgram, dataFolder: string, process: (
         // Git's folder can be outside the project, for a part of a repository or a linked worktree.
         allowWrite: gitFolder ? [gitFolder] : [],
         // What git and `claude` would run later, outside the sandbox.
-        denyWrite: [...sandbox.filesystem.denyWrite, dataFolder, root, '.git/hooks', '.git/config', '.claude', ...(gitFolder ? closedInGit(gitFolder) : [])],
+        denyWrite: [...sandbox.filesystem.denyWrite, dataFolder, root, '.git/hooks', '.git/config', '.claude', ...(turn?.places.closed ?? [])],
       },
       credentials: sandbox.credentials,
     },
@@ -329,7 +349,7 @@ class Guard {
   constructor(
     private readonly turn: Pick<TurnInput, 'folder' | 'repository' | 'hasCheckpoint'>,
     private readonly dataFolder: string,
-    private readonly worktrees: string[],
+    private readonly places: GitPlaces,
     private readonly events: TurnEvents,
   ) {}
 
@@ -401,13 +421,14 @@ class Guard {
     if (reason) return reason;
     if (this.worktreeOf(name, input)) return 'This is another worktree, and checkpoints do not hold what is in it. A yes counts for all of it until the turn ends.';
     const file = changedFile(folder, name, input);
+    if (file && this.places.closed.some((path) => isInside(path, file))) return 'Git or another project reads its settings here, and those can run commands.';
     return file && repository && hasCheckpoint ? destroysFiles(repository, [file], agreed) : null;
   }
 
   /** The other worktree in which this changes a file, when the user did not agree with that yet. */
   private worktreeOf(name: string, input: ToolInput): string | undefined {
     const file = changedFile(this.turn.folder, name, input);
-    return file === null ? undefined : this.worktrees.find((path) => isInside(path, file) && !this.agreed.has(path));
+    return file === null ? undefined : this.places.worktrees.find((path) => isInside(path, file) && !this.agreed.has(path));
   }
 }
 

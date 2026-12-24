@@ -19,6 +19,7 @@ import { capture, changedFiles, deleteCheckpoint, GitError, saveCheckpoint } fro
 import { planGitChange, type GitRequest } from './git-tool.ts';
 import { endProcesses, ProcessTree } from './leftovers.ts';
 import { logFault } from './log.ts';
+import { isInside } from './paths.ts';
 import { allowAddress, findRepository, trustedSettings } from './projects.ts';
 import { describePush, planPush, push, type PushRequest } from './push.ts';
 import { newId, type Store } from './store.ts';
@@ -286,8 +287,9 @@ export class Chats {
     const repository = before?.repository ?? (await findRepository(this.store, project).catch(() => null));
     const { modelId, effortId } = this.store.chat(turn.chatId)!;
     const session = this.store.session(turn.chatId);
+    const innerProjects = this.store.projects().map((one) => one.folder).filter((folder) => folder !== project.folder && isInside(project.folder, folder));
     try {
-      await adapter.run({ prompt, folder: project.folder, repository, hasCheckpoint: before !== null, modelId, effortId, session, projectSettings: settings.texts, signal }, events);
+      await adapter.run({ prompt, folder: project.folder, repository, hasCheckpoint: before !== null, innerProjects, modelId, effortId, session, projectSettings: settings.texts, signal }, events);
     } finally {
       // A program that the agent left behind could still change files.
       await running.processes?.end();

@@ -1,7 +1,7 @@
 import { appendFileSync, existsSync, mkdirSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { ProblemError } from '../protocol/index.ts';
-import { git, GitError } from './git.ts';
+import { fillWorktree, git, GitError, uncommittedIn } from './git.ts';
 import { isInside, realPath } from './paths.ts';
 import { withoutPassword } from './push.ts';
 
@@ -124,7 +124,8 @@ async function addWorktree(repository: string, folder: string, branch: string, g
     },
     run: async () => {
       mkdirSync(dirname(path), { recursive: true });
-      await attempt(repository, ['worktree', 'add', '--quiet', ...(isNew && !isRemote ? ['-b', branch, '--', path] : ['--', path, branch])]);
+      await attempt(repository, ['worktree', 'add', '--quiet', '--no-checkout', ...(isNew && !isRemote ? ['-b', branch, '--', path] : ['--', path, branch])]);
+      await fillWorktree(path);
       await hide(repository, path);
       return { text: `The worktree is in ${name}, on the branch ${branch}.`, worktree: path };
     },
@@ -134,11 +135,12 @@ async function addWorktree(repository: string, folder: string, branch: string, g
 async function removeWorktree(repository: string, folder: string, given: string): Promise<GitChange> {
   const path = realPath(resolve(folder, given));
   if (!(await worktreesIn(repository, folder)).includes(path)) throw refuse(`There is no worktree of this project in ${given}.`);
-  const changes = (await git(path, ['status', '--porcelain', '--ignored', '-z'])).split('\0').filter(Boolean).map((line) => line.slice(3));
+  const found = await uncommittedIn(path);
+  const changes = found ? [...found.changed, ...found.ignored] : [];
   return {
     question: {
       title: 'Remove a worktree',
-      detail: [`Folder: ${relative(folder, path)}`, ...(changes.length ? ['', 'Files that are not committed and get lost:', ...changes.slice(0, 30).map((one) => `  ${one}`), ...(changes.length > 30 ? [`  … and ${changes.length - 30} more`] : [])] : ['Everything in it is committed.'])].join('\n'),
+      detail: [`Folder: ${relative(folder, path)}`, ...(changes.length ? ['', 'Files that are not committed and get lost:', ...changes.slice(0, 30).map((one) => `  ${one}`), ...(changes.length > 30 ? [`  … and ${changes.length - 30} more`] : [])] : [found ? 'Everything in it is committed.' : 'Puffin could not look which files in it are not committed.'])].join('\n'),
       reason: 'The branch and its commits stay. No checkpoint has the files that are not committed.',
     },
     run: async () => {
@@ -152,7 +154,10 @@ async function removeWorktree(repository: string, folder: string, given: string)
 async function hide(repository: string, path: string) {
   const inside = `/${relative(repository, path).split(sep).join('/')}/`;
   if (await git(repository, ['check-ignore', '--quiet', '--', path]).then(() => true, () => false)) return;
-  const exclude = resolve(repository, await git(repository, ['rev-parse', '--git-path', 'info/exclude']));
+  const common = await gitFolderOf(repository);
+  const exclude = join(common, 'info/exclude');
+  // A link there could lead to any file of the user.
+  if (realPath(exclude) !== exclude) throw refuse('The worktree is there, but git’s list of ignored files is a link, so Puffin did not add it to that.');
   mkdirSync(dirname(exclude), { recursive: true });
   appendFileSync(exclude, `\n${inside.replace(/[\\*?[\] ]/g, '\\$&')}\n`);
 }
