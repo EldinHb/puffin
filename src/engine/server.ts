@@ -17,7 +17,7 @@ import {
 } from '../protocol/index.ts';
 
 export type Handlers = {
-  [M in Method]: (params: Params<M>, send: (message: EngineMessage) => void) => Result<M>;
+  [M in Method]: (params: Params<M>, send: (message: EngineMessage) => void) => Result<M> | Promise<Result<M>>;
 };
 
 export interface ServerOptions {
@@ -86,7 +86,7 @@ export class EngineServer {
       socket.destroy();
       return;
     }
-    if (this.followers.has(socket)) this.answer(socket, message);
+    if (this.followers.has(socket)) void this.answer(socket, message);
     else this.welcome(socket, message);
   }
 
@@ -113,7 +113,7 @@ export class EngineServer {
     this.options.onConnected();
   }
 
-  private answer(socket: Socket, message: unknown) {
+  private async answer(socket: Socket, message: unknown) {
     const request = Request.safeParse(message);
     if (!request.success) {
       socket.destroy();
@@ -121,7 +121,7 @@ export class EngineServer {
     }
     const { id, method, params } = request.data;
     try {
-      const value = this.handle(socket, method, params);
+      const value = await this.handle(socket, method, params);
       send(socket, { type: 'reply', id, reply: { ok: true, value } });
     } catch (error) {
       const problem = toProblem(error);

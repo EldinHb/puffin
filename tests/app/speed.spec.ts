@@ -10,7 +10,7 @@ function seedLongChat(home: string) {
   const store = new Store(home);
   const time = Date.now() - 1_000_000;
   store.write(() => {
-    store.putProject({ id: 'garden', name: 'garden-planner', folder: join(home, 'garden-planner'), createdAt: time, noCheckpoints: null });
+    store.putProject({ id: 'garden', name: 'garden-planner', folder: join(home, 'garden-planner'), createdAt: time, noCheckpoints: null, trustedAt: time, brings: [] });
     store.putChat({
       id: 'long', projectId: 'garden', title: 'A year of work', agentId: 'fake', modelId: 'fake-large', effortId: 'medium',
       createdAt: time, updatedAt: time, waiting: [], removedAt: null,
@@ -18,7 +18,7 @@ function seedLongChat(home: string) {
     for (let number = 1; number <= TURNS; number++) {
       const id = `turn-${number}`;
       store.putTurn({
-        id, chatId: 'long', number, state: 'done', stoppedBy: null, problem: null, startedAt: time, endedAt: time + 48_000, checkpointId: null,
+        id, chatId: 'long', number, state: 'done', stoppedBy: null, problem: null, startedAt: time, endedAt: time + 48_000, checkpointId: null, checkpointGaps: [],
         usage: { inputTokens: 1000, cachedTokens: 0, outputTokens: 100, dollars: 0.01 },
       });
       const item = { chatId: 'long', turnId: id, createdAt: time };

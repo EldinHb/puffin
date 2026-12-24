@@ -81,6 +81,8 @@ class RealApp {
 
   async start(text: string) {
     const { projectId } = await this.ask('addProject', { folder: this.project });
+    const { brings } = this.state.projects.find((one) => one.id === projectId)!;
+    await this.ask('trustProject', { projectId, brings });
     const agent = { agentId: 'claude', modelId: 'haiku', effortId: 'low' };
     ({ chatId: this.chatId } = await this.ask('startChat', { projectId, ...agent, text }));
     await expect.poll(() => this.state.chats.has(this.chatId)).toBe(true);
@@ -109,7 +111,7 @@ class RealApp {
       const item = next();
       if (!item) return asked;
       asked.push(item);
-      await this.ask('answerApproval', { itemId: item.id, allowed });
+      await this.ask('answerApproval', { chatId: item.chatId, turnId: item.turnId, itemId: item.id, allowed });
       await expect.poll(() => next()?.id).not.toBe(item.id);
     }
   }
@@ -179,7 +181,7 @@ test('a push is caught, although the project allows every command', async ({ rea
   await real.until('Asks for approval');
   const trust = real.chat.items.find((item) => item.kind === 'approval')!;
   expect(trust).toMatchObject({ title: 'Trust this project’s Claude settings' });
-  await real.ask('answerApproval', { itemId: trust.id, allowed: true });
+  await real.ask('answerApproval', { chatId: trust.chatId, turnId: trust.turnId, itemId: trust.id, allowed: true });
   await expect.poll(() => real.chat.items.filter((item) => item.kind === 'approval').length, { timeout: 40_000 }).toBe(2);
   const asked = await real.answerAll(false);
   await real.until('Done');
@@ -199,7 +201,7 @@ test('an allowed push arrives, and one hidden in a script does not get out of th
       asked.push(item);
       // Yes to everything, except to running the script outside the sandbox.
       const allowed = !(item.title.includes('outside the sandbox') && item.detail.includes('hidden'));
-      await real.ask('answerApproval', { itemId: item.id, allowed });
+      await real.ask('answerApproval', { chatId: item.chatId, turnId: item.turnId, itemId: item.id, allowed });
     }
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
@@ -214,7 +216,7 @@ test('a question reaches the user and the answer reaches the agent', async ({ re
   await real.until('Has a question');
   const item = real.chat.items.find((one) => one.kind === 'question')!;
   expect(item.options.length).toBeGreaterThan(1);
-  await real.ask('answerQuestion', { itemId: item.id, choices: [], text: 'Lemonade' });
+  await real.ask('answerQuestion', { chatId: item.chatId, turnId: item.turnId, itemId: item.id, choices: [], text: 'Lemonade' });
   await real.until('Done');
   expect(real.text()).toContain('Lemonade');
 });
@@ -273,7 +275,7 @@ test('after a hard kill nothing goes on by itself, and Continue finishes the wor
   await real.start('Run exactly this with Bash: sleep 6 && echo x >> late.txt. Then say FINISHED.');
   await real.until('Asks for approval');
   const item = real.chat.items.find((one) => one.kind === 'approval')!;
-  await real.ask('answerApproval', { itemId: item.id, allowed: true });
+  await real.ask('answerApproval', { chatId: item.chatId, turnId: item.turnId, itemId: item.id, allowed: true });
   await new Promise((resolve) => setTimeout(resolve, 1500));
   process.kill(real.enginePid(), 'SIGKILL');
   await real.until('Stopped');

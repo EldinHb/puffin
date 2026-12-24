@@ -1,17 +1,19 @@
 import { useState, type FormEvent } from 'react';
-import { PRODUCT, type ApprovalItem, type QuestionItem } from '../../protocol/index.ts';
+import { PRODUCT, type ApprovalItem, type AskItem, type QuestionItem } from '../../protocol/index.ts';
 import { FixedIcon, Icon } from '../components/Icon.tsx';
 import { request } from '../client.ts';
 import { focusInside } from '../lib/focus.ts';
 import { activeTab } from '../panes/workspace.ts';
 import { attempt } from './actions.ts';
 import { Entering } from './Entering.tsx';
-import { Exact, ExactBlock } from './Exact.tsx';
+import { Exact, ReadAll } from './Exact.tsx';
 
 /** Answers, and puts the focus back in the message box, because the button that had it is gone. */
 async function answer(chatId: string, work: () => Promise<unknown>) {
   if ((await attempt(chatId, work)) && activeTab().about === chatId) focusInside(activeTab().id);
 }
+
+const naming = ({ chatId, turnId, id }: AskItem) => ({ chatId, turnId, itemId: id });
 
 export function Approval({ item }: { item: ApprovalItem }) {
   if (item.state !== 'open') {
@@ -24,15 +26,30 @@ export function Approval({ item }: { item: ApprovalItem }) {
       </Entering>
     );
   }
-  const give = (allowed: boolean) => answer(item.chatId, () => request('answerApproval', { itemId: item.id, allowed }));
+  const give = (allowed: boolean) => answer(item.chatId, () => request('answerApproval', { ...naming(item), allowed }));
   return (
     <Entering as="section" kind="grow" className="approval" id={item.id} label="Approval">
       <p className="by">
         <FixedIcon name="shield" /> {PRODUCT} asks for your approval
       </p>
-      <h3>{item.title}</h3>
-      <ExactBlock label="What will run" text={item.detail} />
-      {item.reason && <p className="why">{item.reason}</p>}
+      <h3>
+        <Exact text={item.title} />
+      </h3>
+      <ReadAll label="What will happen">
+        <pre>
+          <Exact text={item.detail} />
+        </pre>
+      </ReadAll>
+      {item.reason && (
+        <p className="why">
+          <Exact text={item.reason} />
+        </p>
+      )}
+      {item.note && (
+        <p className="why">
+          The agent says: “<Exact text={item.note} />”
+        </p>
+      )}
       <div className="answers">
         <button type="button" onClick={() => void give(false)}>
           Don’t allow
@@ -61,7 +78,7 @@ export function Question({ item }: { item: QuestionItem }) {
   }
 
   const give = (choices: string[]) =>
-    answer(item.chatId, () => request('answerQuestion', { itemId: item.id, choices, text: text.trim() || null }));
+    answer(item.chatId, () => request('answerQuestion', { ...naming(item), choices, text: text.trim() || null }));
   const choose = (label: string) => {
     if (!item.multiple) void give([label]);
     else setChosen((now) => (now.includes(label) ? now.filter((one) => one !== label) : [...now, label]));

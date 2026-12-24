@@ -3,12 +3,14 @@ import type { Agent, ChatState } from '../../protocol/index.ts';
 import { request, useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import type { IconName } from '../icons/icons.ts';
+import { focusInside } from '../lib/focus.ts';
 import { cx, dollars, shortNumber } from '../lib/text.ts';
 import { useStore } from '../lib/store.ts';
 import { openMenu, type MenuItem } from '../shell/state.ts';
 import { attempt, openFolder, problems, sendDraft, startChat, stopTurn, takeBack } from './actions.ts';
 import { choices, choose, drafts, lastChoice, resolve, setDraft, type Start } from './drafts.ts';
 import { Notice } from './Notice.tsx';
+import { Trust } from './Trust.tsx';
 import { isWorking, totalUse } from './turns.ts';
 import { describeUse } from './Work.tsx';
 
@@ -74,9 +76,12 @@ export function ComposerNews({ tabId, chat }: { tabId: string; chat: ChatState |
   const problem = useStore(problems, (all) => all[chat?.chat.id ?? tabId]);
   const agent = useEngine((state) => state.agents.find((one) => one.id === chat?.chat.agentId));
   const start = useStart(tabId);
+  const chatProject = useEngine((state) => state.projects.find((one) => one.id === chat?.chat.projectId));
+  const project = chat ? chatProject : start.project;
   const shown = problem ?? (chat ? agent?.problem : start.agent?.problem);
   return (
     <>
+      {project?.trustedAt === null && <Trust key={project.id} project={project} onChooseOther={chat ? undefined : () => void chooseFolder(tabId)} onDone={() => focusInside(tabId)} />}
       {shown && <Notice problem={shown} />}
       {chat && chat.chat.waiting.length > 0 && <Waiting chat={chat} />}
     </>
@@ -119,21 +124,22 @@ export function useStart(tabId: string): Start {
   return resolve({ projects, agents }, own ?? last);
 }
 
+const chooseFolder = (tabId: string) =>
+  attempt(tabId, async () => {
+    const projectId = await openFolder();
+    if (projectId) choose(tabId, { projectId });
+  });
+
 function StartChips({ tabId }: { tabId: string }) {
   const projects = useEngine((state) => state.projects);
   const agents = useEngine((state) => state.agents);
   const { project, agent, model, effortId } = useStart(tabId);
 
-  const chooseFolder = () =>
-    void attempt(tabId, async () => {
-      const projectId = await openFolder();
-      if (projectId) choose(tabId, { projectId });
-    });
   const pickProject = (anchor: HTMLElement) => {
-    if (!projects.length) return chooseFolder();
+    if (!projects.length) return void chooseFolder(tabId);
     openMenu(anchor, 'Project', [
       ...projects.map(({ id, name, folder }) => ({ text: name, sub: folder, checked: id === project?.id, run: () => choose(tabId, { projectId: id }) })),
-      { text: 'Open another folder', icon: 'folder_open', run: chooseFolder },
+      { text: 'Open another folder', icon: 'folder_open', run: () => void chooseFolder(tabId) },
     ]);
   };
 

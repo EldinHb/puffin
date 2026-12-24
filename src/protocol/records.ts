@@ -7,11 +7,34 @@ import { Problem } from './problem.ts';
 const id = z.string().min(1);
 const time = z.number(); // milliseconds since 1970
 
+/**
+ * Something in a project's folder that can run commands on this computer once the folder is trusted.
+ * Names come from the folder, so show them as plain text.
+ */
+export const Brought = z.object({
+  kind: z.enum([
+    'claude-settings', // a settings file for Claude Code, which can hold hooks
+    'git-hook',
+    'git-filter',
+    'git-fsmonitor',
+    'git-program', // another git setting that names a program
+  ]),
+  /** A file, or the name of a git setting. */
+  name: z.string(),
+  /** Changes when it changes. Only for sending back in trustProject. */
+  version: z.string(),
+});
+export type Brought = z.infer<typeof Brought>;
+
 export const Project = z.object({
   id,
   name: z.string(),
   folder: z.string(),
   createdAt: time,
+  /** Null until the user trusts the folder. Until then nothing runs in it, and chats cannot start. */
+  trustedAt: time.nullable().default(null),
+  /** What to name when asking for trust. Empty when the folder brings nothing special. */
+  brings: z.array(Brought).default([]),
   /** Why turns in this project have no checkpoint. Null when they do. */
   noCheckpoints: Problem.nullable().default(null),
 });
@@ -70,6 +93,11 @@ export const Turn = z.object({
   endedAt: time.nullable(),
   /** The code as it was before this turn. */
   checkpointId: id.nullable(),
+  /**
+   * What the checkpoint may not hold: changes inside submodules, files that kept changing while it
+   * was made, or which part was staged, because of a merge conflict.
+   */
+  checkpointGaps: z.array(z.enum(['submodules', 'changing-files', 'staged'])).default([]),
   /** Grows during the turn, if the agent reports it. Null until it does. */
   usage: Usage.nullable().default(null),
 });
@@ -103,6 +131,8 @@ export const StepItem = z.object({
   title: z.string(),
   /** The command, file or search it is about. */
   detail: z.string().nullable(),
+  /** What the agent itself says about it. Not checked, so show it as the agent's words. */
+  note: z.string().nullable().default(null),
   output: z.string().nullable(),
   state: z.enum(['working', 'done', 'failed', 'stopped']),
 });
@@ -124,8 +154,10 @@ export const ApprovalItem = z.object({
   ...itemBase,
   kind: z.literal('approval'),
   title: z.string(),
-  /** Exactly what will happen, such as the full command. */
+  /** Exactly what will happen, with everything that changes it. Always show all of it. */
   detail: z.string(),
+  /** What the agent itself says about it. Not checked, so show it as the agent's words. */
+  note: z.string().nullable().default(null),
   reason: z.string().nullable(),
   state: askState,
   allowed: z.boolean().nullable(),

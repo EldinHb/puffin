@@ -98,6 +98,9 @@ test('from first launch to an answer with only the keyboard, and the focus can a
   await goTo('Choose a folder');
   await page.keyboard.press('Enter');
   await expect(view.getByRole('button', { name: 'Project: garden-planner' })).toBeVisible();
+  await goTo('Trust this folder');
+  await page.keyboard.press('Enter');
+  await expect(puffin.box).toBeFocused();
   await goTo('Effort: Medium');
   await page.keyboard.press('Enter');
   await page.keyboard.press('ArrowUp');

@@ -51,6 +51,10 @@ const { chatId } = await request('startChat', { projectId, agentId, modelId, eff
 - **Streaming:** text grows about 25 times a second. The text being written is the last item of a turn that is `working`.
 - **After a turn** that is `stopped` or `failed`, offer Continue (`continueChat`). `turn.problem` says why it failed.
 - **Folder dialog:** `window.puffin.chooseFolder()`, then `request('addProject', { folder })`.
+- **Trust:** while `project.trustedAt` is null nothing runs in the folder, and starting or continuing a chat is refused with `not-trusted`. Ask one question that names what is in `project.brings`, then `request('trustProject', { projectId, brings })` with the same list. `folder-changed` means the list is new: show it and ask again.
+- **Answers** name `chatId`, `turnId` and `itemId`, taken from the item.
+- **Approvals:** always show all of `detail`. `note` is what the agent says about it; show it as the agent's words. Steps have a `note` too.
+- **Checkpoint gaps:** `turn.checkpointGaps` lists what a checkpoint may not hold.
 - **The connection** restores itself. Requests made without one fail with code `offline`.
 
 ## Claude Code
@@ -110,6 +114,7 @@ A word in the message chooses what it does:
 | Word | Shows |
 | --- | --- |
 | `approval` | Text, an approval, then a step or a refusal. With `long` too: a command that has to be scrolled, with a hidden character |
+| `push` | An approval to push, with the address, branch and commits. Nothing is pushed |
 | `question` | A question with two options |
 | `error` | A failed step, then a failed turn |
 | `long` | About eight seconds of Markdown: headings, code, a table, many paragraphs |

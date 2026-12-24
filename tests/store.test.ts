@@ -8,7 +8,7 @@ import type { Chat, NumberedChange, Project, TextItem } from '../src/protocol/in
 
 let folder: string;
 let store: Store;
-const project = (id: string): Project => ({ id, name: id, folder: `/${id}`, createdAt: 1, noCheckpoints: null });
+const project = (id: string): Project => ({ id, name: id, folder: `/${id}`, createdAt: 1, noCheckpoints: null, trustedAt: null, brings: [] });
 
 beforeEach(() => {
   folder = mkdtempSync(join(tmpdir(), 'puffin-'));

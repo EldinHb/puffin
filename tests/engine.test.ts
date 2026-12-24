@@ -20,6 +20,7 @@ import {
   type ClientState,
   type EngineMessage,
   type Hello,
+  type Item,
   type Method,
   type Params,
   type Reply,
@@ -103,8 +104,17 @@ async function online(client = new TestClient()) {
   return client;
 }
 
-async function startChat(client: TestClient, text: string) {
+async function openTrusted(client: TestClient, folder: string) {
   const { projectId } = await client.ask('addProject', { folder });
+  const { brings, trustedAt } = client.state.projects.find((one) => one.id === projectId)!;
+  if (trustedAt === null) await client.ask('trustProject', { projectId, brings });
+  return projectId;
+}
+
+const naming = ({ chatId, turnId, id }: Item) => ({ chatId, turnId, itemId: id });
+
+async function startChat(client: TestClient, text: string) {
+  const projectId = await openTrusted(client, folder);
   const { chatId } = await client.ask('startChat', { projectId, agentId: 'fake', modelId: 'fake-large', effortId: 'high', text });
   return chatId;
 }
@@ -176,19 +186,60 @@ test.each([
   const chatId = await startChat(client, 'needs approval');
   await until(client, chatId, 'Asks for approval');
   const [{ item }] = needsYou(client.state) as [ReturnType<typeof needsYou>[number]];
-  await client.ask('answerApproval', { itemId: item.id, allowed });
+  await client.ask('answerApproval', { ...naming(item), allowed });
   await until(client, chatId, 'Done');
   expect(client.texts(chatId).at(-1)).toBe(ending);
   expect(client.chat(chatId).items.find((one) => one.id === item.id)).toMatchObject({ state: 'answered', allowed });
-  expect(await client.request('answerApproval', { itemId: item.id, allowed })).toMatchObject({ problem: { code: 'already-answered' } });
+  expect(await client.request('answerApproval', { ...naming(item), allowed })).toMatchObject({ problem: { code: 'already-answered' } });
+});
+
+test('an answer counts only for the chat, turn and item it names, and unknown fields are refused', async () => {
+  const client = await online();
+  const [first, second] = [await startChat(client, 'approval one'), await startChat(client, 'approval two')];
+  await until(client, first, 'Asks for approval');
+  await until(client, second, 'Asks for approval');
+  const [one, two] = needsYou(client.state).map(({ item }) => naming(item)) as [ReturnType<typeof naming>, ReturnType<typeof naming>];
+  for (const wrong of [{ ...one, chatId: two.chatId }, { ...one, turnId: two.turnId }]) {
+    expect(await client.request('answerApproval', { ...wrong, allowed: true })).toMatchObject({ problem: { code: 'not-found' } });
+  }
+  expect(await client.request('answerApproval', { ...one, allowed: true, always: true } as never)).toMatchObject({ problem: { code: 'invalid' } });
+  expect(needsYou(client.state)).toHaveLength(2);
+});
+
+test('nothing runs in a folder before it is trusted, and trust is only for what was shown', async () => {
+  const project = join(folder, 'project');
+  mkdirSync(join(project, '.claude'), { recursive: true });
+  execFileSync('git', ['init', '-q'], { cwd: project });
+  writeFileSync(join(project, '.git/hooks/pre-commit'), '#!/bin/sh\n', { mode: 0o755 });
+  execFileSync('git', ['config', 'core.fsmonitor', './watch.sh'], { cwd: project });
+  execFileSync('git', ['config', 'filter.x.clean', './clean.sh'], { cwd: project });
+  const client = await online();
+  const { projectId } = await client.ask('addProject', { folder: project });
+  const shown = () => client.state.projects.find((one) => one.id === projectId)!;
+  expect(shown().trustedAt).toBeNull();
+  expect(shown().brings.map(({ kind, name }) => `${kind} ${name}`)).toEqual([
+    'git-hook pre-commit',
+    'git-fsmonitor core.fsmonitor',
+    'git-filter filter.x.clean',
+  ]);
+  const chat = { projectId, agentId: 'fake', modelId: 'fake-large', effortId: null, text: 'Hi' };
+  expect(await client.request('startChat', chat)).toMatchObject({ problem: { code: 'not-trusted' } });
+  expect(client.state.chats.size).toBe(0);
+
+  const { brings } = shown();
+  writeFileSync(join(project, '.claude/settings.json'), '{}');
+  expect(await client.request('trustProject', { projectId, brings })).toMatchObject({ problem: { code: 'folder-changed' } });
+  expect(shown()).toMatchObject({ trustedAt: null, brings: [{ kind: 'claude-settings', name: '.claude/settings.json' }, {}, {}, {}] });
+  await client.ask('trustProject', { projectId, brings: shown().brings });
+  expect((await client.request('startChat', chat)).ok).toBe(true);
 });
 
 test('a question takes only answers that fit', async () => {
   const client = await online();
   const chatId = await startChat(client, 'question');
   await until(client, chatId, 'Has a question');
-  const itemId = needsYou(client.state)[0]!.item.id;
-  const answer = (choices: string[], text: string | null = null) => client.request('answerQuestion', { itemId, choices, text });
+  const ask = naming(needsYou(client.state)[0]!.item);
+  const answer = (choices: string[], text: string | null = null) => client.request('answerQuestion', { ...ask, choices, text });
   for (const wrong of [answer([]), answer(['Never']), answer(['Tonight', 'The whole week'])]) {
     expect(await wrong).toMatchObject({ ok: false, problem: { code: 'invalid' } });
   }
@@ -291,12 +342,12 @@ test('a removed chat stops, disappears everywhere, and can be brought back', asy
 test('after a crash the turn is stopped, its question expires and the chat can continue', async () => {
   engine.close();
   const store = new Store(folder);
-  store.putProject({ id: 'p', name: 'p', folder, createdAt: 1, noCheckpoints: null });
+  store.putProject({ id: 'p', name: 'p', folder, createdAt: 1, noCheckpoints: null, trustedAt: 1, brings: [] });
   store.putChat({ id: 'c', projectId: 'p', title: 'c', agentId: 'fake', modelId: 'fake-small', effortId: null, createdAt: 1, updatedAt: 1, waiting: [], removedAt: null });
-  store.putTurn({ id: 't', chatId: 'c', number: 1, state: 'working', stoppedBy: null, problem: null, startedAt: 1, endedAt: null, checkpointId: null, usage: null });
+  store.putTurn({ id: 't', chatId: 'c', number: 1, state: 'working', stoppedBy: null, problem: null, startedAt: 1, endedAt: null, checkpointId: null, checkpointGaps: [], usage: null });
   const item = { chatId: 'c', turnId: 't', createdAt: 1 };
-  store.putItem({ ...item, id: 's', number: 1, kind: 'step', action: 'command', title: 'x', detail: null, output: null, state: 'working' });
-  store.putItem({ ...item, id: 'a', number: 2, kind: 'approval', title: 'x', detail: 'x', reason: null, state: 'open', allowed: null });
+  store.putItem({ ...item, id: 's', number: 1, kind: 'step', action: 'command', title: 'x', detail: null, note: null, output: null, state: 'working' });
+  store.putItem({ ...item, id: 'a', number: 2, kind: 'approval', title: 'x', detail: 'x', note: null, reason: null, state: 'open', allowed: null });
   store.close();
 
   engine = await start();
@@ -329,6 +380,7 @@ test('requests that make no sense are refused with a reason', async () => {
   for (const wrong of [file, join(folder, 'missing'), '.']) {
     expect(await client.request('addProject', { folder: wrong })).toMatchObject({ problem: { code: 'folder-missing' } });
   }
+  await openTrusted(client, join(folder, 'project'));
   const chat = { projectId, agentId: 'fake', modelId: 'fake-large', effortId: null };
   expect(await client.request('startChat', { ...chat, text: '  ' })).toMatchObject({ problem: { message: 'Write a message first.' } });
   expect(await client.request('startChat', { ...chat, agentId: 'x', text: 'Hi' })).toMatchObject({ problem: { code: 'agent-unavailable' } });
@@ -366,7 +418,7 @@ test('a turn gets a checkpoint first, and its result shows only what the turn ch
     return prompt === 'fail' ? Promise.reject(new Error('expected in this test')) : Promise.resolve();
   }));
   const client = await online();
-  const { projectId } = await client.ask('addProject', { folder: project });
+  const projectId = await openTrusted(client, project);
   const chat = { projectId, agentId: 'fake', modelId: 'fake-large', effortId: null };
   const { chatId } = await client.ask('startChat', { ...chat, text: 'fail' });
   await until(client, chatId, 'Failed');

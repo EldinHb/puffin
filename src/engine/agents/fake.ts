@@ -66,10 +66,16 @@ export class FakeAgent implements AgentAdapter {
     if (asks('approval')) {
       await say('I need one more package for this.');
       const command = asks('long') ? LONG_COMMAND : 'npm install date-fns';
-      const allowed = await events.approve({ title: 'Run a command', detail: command, reason: 'It downloads from the internet.' });
+      const allowed = await events.approve({ title: 'Run a command', detail: command, reason: 'It downloads from the internet.', note: 'I need this to compare dates.' });
       if (!allowed) return say('Then I leave it out. Nothing was installed.');
       await step({ action: 'command', title: 'Run a command', detail: command }, 'added 1 package in 2s');
       return say('Installed. You can use it now.');
+    }
+
+    if (asks('push')) {
+      const detail = 'git push origin main\n\nTo: https://example.com/garden-planner.git\nBranch: main\nCommits:\n  3f2c1aa Use the day of the garden\n  9fa0b1c Test for gardens in the east';
+      const allowed = await events.approve({ title: 'Push 2 commits', detail, reason: 'Others can see these commits after this.' });
+      return say(allowed ? 'Pushed. That is, it would be with a real agent.' : 'Then I leave the commits here.');
     }
 
     if (asks('question')) {

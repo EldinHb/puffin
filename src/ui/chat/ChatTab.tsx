@@ -45,6 +45,7 @@ function Hint({ tabId }: { tabId: string }) {
   const { project } = useStart(tabId);
   const isFirst = useEngine((state) => state.chats.size === 0);
   const usedPalette = useStore(memory, ({ usedPalette }) => usedPalette);
+  if (project?.trustedAt === null) return null; // The question about the folder is enough to read.
   const noCheckpoints = project?.noCheckpoints;
   const hint = noCheckpoints
     ? [noCheckpoints.message, noCheckpoints.fix].filter(Boolean).join(' ')

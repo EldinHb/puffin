@@ -3,7 +3,7 @@ import { engineState, request } from '../client.ts';
 import { drawNow, focusInside, panelElement } from '../lib/focus.ts';
 import { flash } from '../lib/motion.ts';
 import { createStore } from '../lib/store.ts';
-import { activeTab, close, findTab, openTab, retarget, type Tab } from '../panes/workspace.ts';
+import { activeTab, close, findTab, openTab, retarget, tabById, type Tab } from '../panes/workspace.ts';
 import { remember, side, showSnack } from '../shell/state.ts';
 import { addToDraft, choices, choose, drafts, forgetDraft, lastChoice, resolve, setDraft } from './drafts.ts';
 
@@ -13,6 +13,16 @@ export const problems = createStore<Record<string, Problem | undefined>>({});
 export const setProblem = (key: string, problem: Problem | undefined) =>
   problems.set((now) => (now[key] === problem ? now : { ...now, [key]: problem }));
 
+/** Takes the user to the question whether to trust the folder of this chat. False when it is not there. */
+function focusTrust(key: string): boolean {
+  const tab = tabById(key) ?? findTab('chat', key);
+  const card = tab && panelElement(tab.id)?.querySelector('.trust');
+  if (!card) return false;
+  flash(card);
+  card.querySelector<HTMLElement>('button')?.focus();
+  return true;
+}
+
 /** Does something with the engine for one chat, and shows at its message box what went wrong. */
 export async function attempt(key: string, work: () => Promise<unknown>): Promise<boolean> {
   setProblem(key, undefined);
@@ -20,7 +30,10 @@ export async function attempt(key: string, work: () => Promise<unknown>): Promis
     await work();
     return true;
   } catch (error) {
-    setProblem(key, toProblem(error));
+    const problem = toProblem(error);
+    // The question about the folder is on screen already, at the same message box.
+    if (problem.code === 'not-trusted' && focusTrust(key)) return false;
+    setProblem(key, problem);
     return false;
   }
 }

@@ -43,8 +43,20 @@ test('a long command is complete, says that there is more, and hides no characte
   await expect(more).toBeVisible();
   await expect(card.locator('pre')).toContainText('open reportU+202Efdp.sh');
   await expect(card.locator('mark')).toHaveText('U+202E');
-  await card.locator('pre').focus();
+  await card.getByRole('group', { name: 'What will happen' }).focus();
   await page.keyboard.press('End');
   await expect(more).toHaveCount(0);
   await expect(card.locator('mark')).toBeInViewport();
+});
+
+test('a push names the address, the branch and the commits, and the words of the agent are marked as such', async ({ garden }) => {
+  const { view } = garden;
+  await garden.send('Now push it');
+  const card = view.getByRole('region', { name: 'Approval' });
+  await expect(card.getByRole('heading')).toHaveText('Push 2 commits');
+  for (const part of ['https://example.com/garden-planner.git', 'Branch: main', '9fa0b1c']) await expect(card.locator('pre')).toContainText(part);
+  await card.getByRole('button', { name: 'Don’t allow' }).click();
+  await expect(view).toContainText('Then I leave the commits here.');
+  await garden.send('Something with an approval');
+  await expect(card).toContainText('The agent says: “I need this to compare dates.”');
 });

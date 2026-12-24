@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { exactPieces } from './exact.ts';
 
 /** Text in which nothing can hide. */
@@ -19,9 +19,9 @@ export function Exact({ text }: { text: string }) {
   );
 }
 
-/** A command or the like, complete. A long one scrolls, and says so until its end was in view. */
-export function ExactBlock({ label, text }: { label: string; text: string }) {
-  const box = useRef<HTMLPreElement>(null);
+/** Something that has to be complete. When it is long it scrolls, and says so until its end is in view. */
+export function ReadAll({ label, children }: { label: string; children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
   const [hasMore, setHasMore] = useState(false);
 
   useLayoutEffect(() => {
@@ -31,17 +31,18 @@ export function ExactBlock({ label, text }: { label: string; text: string }) {
     view.addEventListener('scroll', look, { passive: true });
     const sizes = new ResizeObserver(look);
     sizes.observe(view);
+    sizes.observe(view.firstElementChild!);
     return () => {
       view.removeEventListener('scroll', look);
       sizes.disconnect();
     };
-  }, [text]);
+  }, []);
 
   return (
-    <div className="exact">
-      <pre ref={box} tabIndex={0} role="group" aria-label={label}>
-        <Exact text={text} />
-      </pre>
+    <div className="read-all">
+      <div ref={box} tabIndex={0} role="group" aria-label={label}>
+        {children}
+      </div>
       {hasMore && <p className="more">There is more below. Scroll to read all of it.</p>}
     </div>
   );

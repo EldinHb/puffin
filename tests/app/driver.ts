@@ -38,10 +38,13 @@ export class Puffin {
     }, folder);
   }
 
-  async chooseFolder(name = 'garden-planner') {
+  async chooseFolder(name = 'garden-planner', { isTrusted = true } = {}) {
     await this.answerFolderDialog(name);
     await this.page.getByRole('button', { name: 'Choose a folder' }).click();
     await expect(this.page.getByRole('button', { name: `Project: ${name}` })).toBeVisible();
+    if (!isTrusted) return;
+    await this.view.getByRole('button', { name: 'Trust this folder' }).click();
+    await expect(this.view.locator('.trust')).toHaveCount(0);
   }
 
   /** The tab in the focused pane, which is the one you work in. */

@@ -41,12 +41,18 @@ export function Work({ turn, steps, isWaiting }: { turn: Turn; steps: StepItem[]
           !isWorking && <span className="dim">{took}</span>
         )}
       </div>
-      {isOpen && <Steps steps={steps} usage={turn.usage} />}
+      {isOpen && <Steps steps={steps} turn={turn} />}
     </div>
   );
 }
 
-function Steps({ steps, usage }: { steps: StepItem[]; usage: Usage | null }) {
+const GAPS: Record<Turn['checkpointGaps'][number], string> = {
+  submodules: 'changes inside submodules',
+  'changing-files': 'files that kept changing while it was made',
+  staged: 'which changes were staged, because of a merge conflict',
+};
+
+function Steps({ steps, turn: { usage, checkpointGaps } }: { steps: StepItem[]; turn: Turn }) {
   const body = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => enter(body.current!, 'open'), []);
   return (
@@ -61,11 +67,13 @@ function Steps({ steps, usage }: { steps: StepItem[]; usage: Usage | null }) {
                 {step.state === 'failed' && ' (failed)'}
                 {step.state === 'stopped' && ' (stopped)'}
               </span>
+              {step.note && <p className="dim">“{step.note}”</p>}
               {(step.detail || step.output) && <pre>{[step.detail, step.output].filter(Boolean).join('\n')}</pre>}
             </div>
           </li>
         ))}
       </ol>
+      {checkpointGaps.length > 0 && <p className="dim">The checkpoint before this work may miss {checkpointGaps.map((gap) => GAPS[gap]).join(', and ')}.</p>}
       {usage && <p className="dim">{describeUse(usage)}</p>}
     </div>
   );

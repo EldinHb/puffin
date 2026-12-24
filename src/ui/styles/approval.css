@@ -25,23 +25,20 @@
 .approval .by { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--soft); }
 .approval .by .ic { width: 17px; height: 17px; }
 .approval h3 { font: 650 17px/1.35 system-ui, sans-serif; margin: 8px 0 4px; }
-.approval dl { margin: 12px 0 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 16px; }
-.approval dt { color: var(--soft); }
-.approval dd { margin: 0; overflow-wrap: anywhere; }
 .approval :is(pre, code) { font: 13px/1.55 ui-monospace, Menlo, monospace; }
-.approval ul { margin-top: 10px; }
-.approval li { display: flex; gap: 8px; padding: 2px 0; }
-.approval li .ic { width: 17px; height: 17px; margin-top: 2px; }
-.exact { margin-top: 10px; }
-.approval pre {
+.approval li { display: flex; flex-wrap: wrap; gap: 0 10px; padding: 2px 0; }
+.approval li code { font-weight: 600; }
+.approval li span { color: var(--soft); }
+.read-all { margin-top: 10px; }
+.read-all > div {
   max-height: 232px;
   overflow: auto;
   padding: 10px 12px;
   border-radius: 8px;
   background: var(--well);
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.approval pre { white-space: pre-wrap; }
 .approval mark { background: var(--look); color: var(--paper); border-radius: 3px; padding: 0 3px; font-size: 11px; font-weight: 700; }
 .approval .more { margin-top: 6px; color: var(--look); font-size: 13px; font-weight: 600; }
 .approval .why { margin-top: 10px; color: var(--soft); }
@@ -57,3 +54,4 @@
 .approval button.yes { background: var(--go); color: var(--go-ink); box-shadow: none; }
 .approval button:hover { filter: brightness(1.12); }
 .approval :focus-visible { outline: 3px solid var(--go); outline-offset: 2px; }
+.foot > .trust { margin-block: 14px 8px; }
