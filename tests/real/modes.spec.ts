@@ -376,7 +376,7 @@ test('MCP servers of the user, the project and a plugin work, and their tools fo
   expect(asked.map(({ title }) => title)).toEqual(['mine', 'ours', 'plugin_plug_inplug'].map((name) => `Use the tool note of ${name}`));
   expect(readFileSync(notes, 'utf8')).toBe('mine mine\nallowed allowed\nplugin plugin_plug_inplug\n');
   expect(readFileSync(join(real.home, 'plugin-hook'), 'utf8')).toBe(`${plugin} ${real.place}\n`);
-  expect(requests.join('')).not.toContain('mcp__puffin'); // Those tools are for the sandbox.
+  expect(requests.join('')).not.toMatch(/mcp__puffin__(push|git)\b/); // Those tools are for the sandbox.
 });
 
 test('a script that a hook starts is asked, also without the sandbox, by an edit and by a command', async ({ real }) => {

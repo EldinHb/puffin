@@ -529,7 +529,7 @@ const namesOf = (paths: string[]) => `${paths.slice(0, 5).join(', ')}${paths.len
 
 function halfDone(error: unknown, folder: string, isStuck: boolean): Problem {
   const names = error instanceof InTheWay ? namesOf(error.paths) : null;
-  const why = names ? `${names} changed since then` : error instanceof ProblemError ? error.message.replace(' Nothing was changed.', '') : 'something went wrong';
+  const why = names ? `${names} changed since then` : error instanceof ProblemError ? error.message.replace(' Nothing was changed.', '').replace(/\.$/, '') : 'something went wrong';
   return {
     code: 'cannot-accept',
     message: isStuck ? `Accept was broken off, and could not be finished or undone, because ${why}. In ${folder} a part of this work is there as changes that are not committed.` : `Only a part of the repositories has this work: ${why}.`,
