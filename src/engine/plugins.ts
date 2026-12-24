@@ -144,7 +144,9 @@ export class Plugins {
       git: (folder, args, { looksAtFiles, isUtf8, ...options } = {}) => (looksAtFiles ? lookAtFiles(folder, args, options) : git(folder, args, { ...options, isWhole: true, ...(isUtf8 && { env: { LC_ALL: process.platform === 'darwin' ? 'en_US.UTF-8' : 'C.UTF-8' } }) })),
       takeAway: (folder, path) => takeAway(folder, path, one.manifest.name, this.kept),
       env: shellEnv,
-      changed: () => this.tell(one),
+      changed: () => {
+        if (this.halves.has(one.manifest.id)) this.tell(one); // Something of it can end after it was turned off.
+      },
       store: {
         get: (key) => json(store.setting(own(key))),
         list: (prefix) => store.settings(own(prefix)).map(({ name, value }) => ({ key: name.slice(own('').length), value: json(value) })),

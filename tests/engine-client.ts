@@ -79,9 +79,12 @@ export class TestClient {
     return (await this.ask('callPlugin', { pluginId: manifest.id, name, params })).value as CallResult<C, K>;
   }
 
+  lastWatch = '';
+
   /** The values that came, in order; more are added. */
   async watch<C extends Contract, K extends keyof C['topics'] & string>({ manifest }: { manifest: Manifest; contract: C }, topic: K, params: TopicParams<C, K>, watchId = `${topic}-${this.replies.size}`) {
     const values: TopicValue<C, K>[] = [];
+    this.lastWatch = watchId;
     this.watched.set(watchId, (value) => values.push(value as TopicValue<C, K>));
     await this.ask('watchPlugin', { watchId, pluginId: manifest.id, topic, params });
     return values;
