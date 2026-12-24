@@ -42,7 +42,9 @@ test('an approval and a question are answered in place, and wait in the sidebar 
   await expect(page.getByRole('button', { name: 'Projects and chats, 1 waiting for you' })).toBeVisible();
   await garden.newChat();
   await needs.getByRole('button').click();
-  await expect(card.getByRole('button', { name: 'Allow', exact: true })).toBeFocused();
+  // An Enter too many must not say yes.
+  await expect(card.getByRole('button', { name: 'Don’t allow' })).toBeFocused();
+  await page.keyboard.press('Tab');
   await page.keyboard.press('Enter');
   await expect(needs).toHaveCount(0);
   await expect(garden.box).toBeFocused();

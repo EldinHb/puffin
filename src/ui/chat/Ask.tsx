@@ -1,11 +1,12 @@
 import { useState, type FormEvent } from 'react';
-import type { ApprovalItem, QuestionItem } from '../../protocol/index.ts';
-import { Icon } from '../components/Icon.tsx';
+import { PRODUCT, type ApprovalItem, type QuestionItem } from '../../protocol/index.ts';
+import { FixedIcon, Icon } from '../components/Icon.tsx';
 import { request } from '../client.ts';
 import { focusInside } from '../lib/focus.ts';
 import { activeTab } from '../panes/workspace.ts';
 import { attempt } from './actions.ts';
 import { Entering } from './Entering.tsx';
+import { Exact, ExactBlock } from './Exact.tsx';
 
 /** Answers, and puts the focus back in the message box, because the button that had it is gone. */
 async function answer(chatId: string, work: () => Promise<unknown>) {
@@ -18,26 +19,26 @@ export function Approval({ item }: { item: ApprovalItem }) {
     return (
       <Entering as="div" kind="rise" className="msg" id={`${item.id}-answer`}>
         <p className="dim">
-          <Icon name={item.allowed ? 'check' : 'close'} /> {said} <code>{item.detail}</code>
+          <Icon name={item.allowed ? 'check' : 'close'} /> {said} <code><Exact text={item.detail} /></code>
         </p>
       </Entering>
     );
   }
   const give = (allowed: boolean) => answer(item.chatId, () => request('answerApproval', { itemId: item.id, allowed }));
   return (
-    <Entering as="section" kind="grow" className="card ask" id={item.id} label="Approval">
-      <h3>
-        <Icon name="shield" />
-        {item.title}
-      </h3>
-      <pre>{item.detail}</pre>
-      {item.reason && <p>{item.reason}</p>}
-      <div className="row">
-        <button type="button" className="filled" onClick={() => void give(true)}>
-          Allow
-        </button>
-        <button type="button" className="text" onClick={() => void give(false)}>
+    <Entering as="section" kind="grow" className="approval" id={item.id} label="Approval">
+      <p className="by">
+        <FixedIcon name="shield" /> {PRODUCT} asks for your approval
+      </p>
+      <h3>{item.title}</h3>
+      <ExactBlock label="What will run" text={item.detail} />
+      {item.reason && <p className="why">{item.reason}</p>}
+      <div className="answers">
+        <button type="button" onClick={() => void give(false)}>
           Don’t allow
+        </button>
+        <button type="button" className="yes" onClick={() => void give(true)}>
+          Allow
         </button>
       </div>
     </Entering>

@@ -70,7 +70,7 @@ export function Appearance() {
           <input type="file" accept="image/*" onChange={(event) => void takeFromPicture(event)} />
         </label>
       </Field>
-      <Field label="Theme" hint="A theme can change shape, type, spacing, motion and icons too.">
+      <Field label="Theme" hint="A theme can change shape, type, spacing, motion and icons too. Approvals always look the same.">
         <div className="themes" role="group" aria-label="Theme">
           {(Object.keys(THEMES) as ThemeId[]).map((id) => (
             <ThemeChoice key={id} id={id} isChosen={id === theme} />

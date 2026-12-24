@@ -30,7 +30,7 @@ The engine is a process of its own. After the app quits it finishes its turns, a
 
 ## Using the engine from the UI
 
-`src/ui/client.ts` is all you need. `App.tsx` is a bare example of every part; replace it.
+`src/ui/client.ts` is all you need.
 
 ```tsx
 const chat = useEngine((state) => state.chats.get(chatId));   // draws again only when this chat changes
@@ -83,6 +83,26 @@ It also asks too much at times, for example about a commit message that contains
 
 **Checkpoints** are commits under `refs/puffin/checkpoints/`. They hold all files that git does not ignore. `git log --all` shows them and `git push --mirror` would send them. They go when a removed chat is deleted. The result of a turn is what changed between its start and its end, so what you or another chat change in the same folder meanwhile counts too. After a crash there is no result for that turn.
 
+## The window
+
+| Folder in `src/ui` | Holds |
+| --- | --- |
+| `panes` | `tree.ts` is the layout, as plain functions. `workspace.ts` says what is open. `WorkArea.tsx` draws it |
+| `tabs` | The types of tabs. A new type is one entry in `kinds.tsx` |
+| `commands` | `commands.ts` is the one list that the palette, pane keys, menus and buttons read |
+| `chat`, `settings`, `shell` | What is in a tab, and what is around the panes |
+| `theme` | `tokens.ts` lists every token and theme; `colour.ts` makes all colours from one |
+| `lib` | Small stores, saved state, focus and motion |
+
+Rules that keep it calm:
+
+- **A tab never moves in the page.** Panes and what is in them are separate elements in one flat layer, and get another place instead. Moving an element would lose its scroll place and start its animations again.
+- **Entrances come from `lib/motion.ts`**, once per thing, and never from a CSS animation. Those start again whenever something is shown or moved. `tests/app/still.spec.ts` records all of it.
+- **Approvals use no token of the theme** (`styles/approval.css`), and show characters that would be invisible.
+- **Agent text** goes through `chat/markdown`. HTML in it stays text and pictures are not loaded. Links open with `window.puffin.openLink`, which only takes web and mail addresses.
+
+`npm run test:app` runs `speed.spec.ts` last and alone, because it measures time.
+
 ## The fake agent
 
 A word in the message chooses what it does:
@@ -96,3 +116,5 @@ A word in the message chooses what it does:
 | anything else | Text, four steps, an answer and a result with changed files |
 
 It takes a message you send during a turn after its next step. During `long` there are no steps, so the message waits for the end. It has one model with efforts and a price, and one without either. New behaviour goes in `src/engine/agents/fake.ts`.
+
+Two more things to try: a file named `signed-out` in the data folder makes it report that nobody is signed in, until you delete it. When the folder of a project is gone, its turn fails and says so.

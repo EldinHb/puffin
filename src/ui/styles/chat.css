@@ -88,6 +88,7 @@
 
 /* What the agent is doing, or how long it worked. One height, so that nothing jumps when it ends. */
 .msg:has(> .work) { margin-top: -8px; }
+.msg:has(.work-line:empty) { display: none; } /* While it waits for you. */
 .work { display: flex; flex-direction: column; align-items: flex-start; }
 .work-line { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 10px; min-height: 27px; }
 .busy { display: flex; align-items: center; gap: 10px; font-weight: 520; }
@@ -111,7 +112,7 @@ button.fold:hover { background: var(--surface-container-high); }
 .steps .ic { width: 16px; height: 16px; margin-top: 1px; color: var(--on-surface-variant); }
 .steps li.failed > .ic { color: var(--error); }
 .steps div { min-width: 0; flex: 1; }
-.steps pre, .ask pre {
+.steps pre {
   margin-top: 4px;
   padding: 8px 12px;
   background: var(--surface-container-high);
@@ -124,8 +125,7 @@ button.fold:hover { background: var(--surface-container-high); }
 
 .ask { background: var(--tertiary-container); color: var(--on-tertiary-container); }
 .ask .text { color: inherit; }
-.ask :is(pre, .input, .option) { background: color-mix(in srgb, var(--on-tertiary-container) 10%, var(--tertiary-container)); color: inherit; }
-.ask pre { margin: 0; }
+.ask :is(.input, .option) { background: color-mix(in srgb, var(--on-tertiary-container) 10%, var(--tertiary-container)); color: inherit; }
 .ask ::placeholder { color: inherit; opacity: .85; }
 .ask form { display: flex; gap: 8px; }
 .options { display: flex; flex-direction: column; gap: 4px; }
