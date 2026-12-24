@@ -25,6 +25,7 @@ export interface Work {
 export function statusOf({ turn, need, result }: Work): Status {
   if (need?.kind === 'approval') return { state: 'needs-you', text: 'Asks for approval', icon: 'approval' };
   if (need?.kind === 'question') return { state: 'needs-you', text: 'Has a question', icon: 'question' };
+  if (need?.kind === 'plan') return { state: 'needs-you', text: 'Has a plan', icon: 'question' };
   if (need?.kind === 'limit') return { state: 'needs-you', text: 'Stopped at its limit', icon: 'limit' };
   if (turn?.state === 'working') return { state: 'working', text: 'Working', icon: 'working' };
   if (result?.tests?.state === 'running') return { state: 'working', text: 'Running the tests', icon: 'working' };

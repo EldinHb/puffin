@@ -15,6 +15,10 @@ import { scriptedModel, type Asked, type Call } from './scripted-model.ts';
 export class RealApp {
   state: ClientState = emptyState;
   chatId = '';
+  /** For the project that `start` opens. */
+  sandbox = false;
+  /** For the chat that `start` makes. The default of the agent when it is not set. */
+  modeId: string | undefined;
   /** The events in the order they arrived. */
   readonly trace: string[] = [];
   app: ElectronApplication | undefined;
@@ -83,14 +87,14 @@ export class RealApp {
    * Starts again with a model that does what a script says, and with Claude settings of its own, so
    * that nothing of the user is touched. Each message starts the script again.
    */
-  async openScripted(script: Call[][] | ((asked: Asked) => Call[] | string), settings: object = {}) {
+  async openScripted(script: Call[][] | ((asked: Asked) => Call[] | string), settings: object = {}, env: Record<string, string> = {}) {
     const own = join(this.home, 'own-settings');
     const model = await scriptedModel(Array.isArray(script) ? ({ results }) => script.flat()[results] ? [script.flat()[results]!] : 'Ready.' : script);
     this.closing.push(model.close);
     mkdirSync(own, { recursive: true });
     writeFileSync(join(own, 'settings.json'), JSON.stringify({ apiKeyHelper: 'echo key-from-the-helper', env: { ANTHROPIC_BASE_URL: model.address }, ...settings }));
     await this.quit();
-    await this.open({ CLAUDE_CONFIG_DIR: own });
+    await this.open({ ...env, CLAUDE_CONFIG_DIR: own });
     return model;
   }
 
@@ -119,7 +123,8 @@ export class RealApp {
     const { projectId } = await this.ask('addProject', { folder });
     const { brings } = this.state.projects.find((one) => one.id === projectId)!;
     await this.ask('trustProject', { projectId, brings });
-    const agent = { agentId: 'claude', modelId: 'haiku', effortId: 'low' };
+    await this.ask('updateProject', { projectId, sandbox: this.sandbox });
+    const agent = { agentId: 'claude', modelId: 'haiku', effortId: 'low', modeId: this.modeId };
     ({ chatId: this.chatId } = await this.ask('startChat', { projectId, ...agent, text }));
     await expect.poll(() => this.state.chats.has(this.chatId)).toBe(true);
   }

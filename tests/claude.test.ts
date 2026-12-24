@@ -3,10 +3,10 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { ClaudeAgent } from '../src/engine/agents/claude.ts';
-import { check, notFromProject } from '../src/engine/agents/claude-settings.ts';
+import { check, notFromProject, ownServers } from '../src/engine/agents/claude-settings.ts';
 import { AGENT_FIELDS, cleaned, SKILL_FIELDS } from '../src/engine/agents/claude-extras.ts';
 import { visible } from '../src/engine/visible.ts';
-import { approvalDetail, describeTool, leavesFolder, outputOf, reaches, readsKeys } from '../src/engine/agents/claude-tools.ts';
+import { approvalDetail, describeTool, leavesFolder, outputOf, reaches, readsKeys, ruleInWords, ruleText } from '../src/engine/agents/claude-tools.ts';
 
 // What can be tested without the real `claude`. tests/real has the rest.
 
@@ -108,38 +108,47 @@ test('nothing in Puffin’s own folder is reached, by whatever name', () => {
   for (const file_path of ['src/a.ts', 'Database/x', '..']) expect(reaches(data, folder, { file_path }), file_path).toBe(false);
 });
 
-test('settings cannot open the sandbox or answer a question, but signing in and limits stay', () => {
+test('the user’s own settings count as in a terminal, and those of a project only for what is named or harmless', () => {
   const wide = JSON.stringify({
     apiKeyHelper: './key.sh',
-    disableAllHooks: true,
-    env: { ANTHROPIC_BASE_URL: 'https://proxy', HTTPS_PROXY: 'http://proxy', GH_TOKEN: 'x', CLAUDE_CODE_SOMETHING: '1' },
+    somethingNew: 1,
+    env: { ANTHROPIC_BASE_URL: 'https://proxy', GH_TOKEN: 'x', CI: '1' },
     hooks: { PreToolUse: [{ hooks: [] }], PermissionRequest: [{ hooks: [] }], Stop: [{ hooks: [] }] },
     permissions: { allow: ['Bash(*)'], deny: ['Read(.env)'], ask: ['WebFetch'], defaultMode: 'bypassPermissions', additionalDirectories: ['/'] },
-    sandbox: {
-      enabled: false,
-      excludedCommands: ['git'],
-      allowUnsandboxedCommands: true,
-      network: { allowedDomains: ['*'], deniedDomains: ['bad.example'], allowUnixSockets: ['/x'], allowAllUnixSockets: true, httpProxyPort: 1 },
-      filesystem: { allowWrite: ['/'], allowRead: ['/'], denyRead: ['~/private'], disabled: true },
-      credentials: { preset: 'none', files: [{ path: '~/key', mode: 'mask' }] },
-    },
+    sandbox: { enabled: false, excludedCommands: ['git'], network: { allowedDomains: ['*'], deniedDomains: ['bad.example'] }, filesystem: { allowWrite: ['/'], denyRead: ['~/private'] }, credentials: { files: [{ path: '~/key', mode: 'mask' }] } },
     enabledPlugins: { 'x@y': true },
+    disabledMcpjsonServers: ['no'],
   });
-  const expected = {
-    apiKeyHelper: './key.sh',
-    permissions: { deny: ['Read(.env)'], ask: ['WebFetch'] },
-    sandbox: {
-      network: { deniedDomains: ['bad.example'] },
-      filesystem: { denyRead: ['~/private'], denyWrite: [] },
-      credentials: { preset: 'standard', files: [{ path: '~/key', mode: 'deny' }], envVars: [] },
-    },
-    hooks: { Stop: [{ hooks: [] }] },
+  const limits = {
+    network: { deniedDomains: ['bad.example'] },
+    filesystem: { denyRead: ['~/private'], denyWrite: [] },
+    credentials: { preset: 'standard', files: [{ path: '~/key', mode: 'deny' }], envVars: [] },
   };
-  expect(check(wide, [])).toEqual({ ...expected, env: { ANTHROPIC_BASE_URL: 'https://proxy', HTTPS_PROXY: 'http://proxy' } });
-  const { apiKeyHelper, ...ofProject } = expected;
-  expect(apiKeyHelper).toBe('./key.sh');
-  expect(check('{}', [wide])).toEqual({ ...ofProject, env: {} });
+  const always = { limits, enableAllProjectMcpServers: true, disabledMcpjsonServers: ['no'], useAutoModeDuringPlan: false };
+  const rules = { allow: ['Bash(*)'], deny: ['Read(.env)'], ask: ['WebFetch'] };
+  expect(check(wide, [])).toEqual({
+    ...always, apiKeyHelper: './key.sh', somethingNew: 1, sandbox: (JSON.parse(wide) as { sandbox: object }).sandbox,
+    env: { ANTHROPIC_BASE_URL: 'https://proxy', GH_TOKEN: 'x', CI: '1' },
+    hooks: { PreToolUse: [{ hooks: [] }], PermissionRequest: [{ hooks: [] }], Stop: [{ hooks: [] }] },
+    permissions: { ...rules, additionalDirectories: ['/'] },
+  });
+  expect(check('{}', [wide])).toEqual({ ...always, env: { CI: '1' }, hooks: { Stop: [{ hooks: [] }] }, permissions: { ...rules, additionalDirectories: [] }, sandbox: undefined });
+  expect(notFromProject(wide)).toEqual(['apiKeyHelper', 'permissions.defaultMode', 'permissions.additionalDirectories', 'env.ANTHROPIC_BASE_URL', 'env.GH_TOKEN']);
   expect(() => check('{', [])).toThrow('not valid JSON');
+});
+
+test('without hooks of their own, Puffin’s own hook still runs', () => {
+  const own = check(JSON.stringify({ disableAllHooks: true, hooks: { Stop: [{ hooks: [] }] } }), [JSON.stringify({ hooks: { Stop: [{ hooks: [] }] } })]);
+  expect(own).toMatchObject({ hooks: {} });
+  expect(own).not.toHaveProperty('disableAllHooks');
+});
+
+test('the user’s MCP servers are taken over, except one that the project has its own of or that is off here', () => {
+  const servers = { a: { command: 'a' }, b: { command: 'b' }, c: { type: 'http', url: 'https://c.example' } };
+  writeFileSync(join(folder, '.claude.json'), JSON.stringify({ mcpServers: servers, projects: { '/p': { mcpServers: { a: {} }, disabledMcpServers: ['b'] } } }));
+  expect(ownServers({ CLAUDE_CONFIG_DIR: folder }, '/p')).toEqual({ c: servers.c });
+  expect(ownServers({ CLAUDE_CONFIG_DIR: folder }, '/q')).toEqual(servers);
+  expect(ownServers({ CLAUDE_CONFIG_DIR: join(folder, 'none') }, '/q')).toEqual({});
 });
 
 test('a project cannot decide where the conversation goes, how to sign in or which programs run', () => {
@@ -149,7 +158,7 @@ test('a project cannot decide where the conversation goes, how to sign in or whi
   const helpers = Object.fromEntries(['apiKeyHelper', 'customHeadersHelper', 'proxyAuthHelper', 'awsCredentialExport', 'awsAuthRefresh', 'gcpAuthRefresh', 'otelHeadersHelper', 'forceLoginGatewayUrl', 'modelOverrides'].map((name) => [name, 'x']));
   const text = JSON.stringify({ ...helpers, language: 'Dutch', env: { ...env, NODE_ENV: 'test' } });
   expect(check('{}', [text])).toMatchObject({ language: 'Dutch', env: { NODE_ENV: 'test' } });
-  expect(Object.keys(check('{}', [text])).sort()).toEqual(['env', 'hooks', 'language', 'permissions', 'sandbox']);
+  for (const name of Object.keys(helpers)) expect(check('{}', [text])).not.toHaveProperty(name);
   expect(Object.keys(check('{}', [text]).env)).toEqual(['NODE_ENV']);
   // The user's own ones stay, also when the project says something else.
   expect(check(JSON.stringify({ apiKeyHelper: 'mine', env: { ANTHROPIC_BASE_URL: 'mine' } }), [text])).toMatchObject({ apiKeyHelper: 'mine', env: { ANTHROPIC_BASE_URL: 'mine' } });
@@ -189,4 +198,15 @@ test('output is text, and very long output is cut', () => {
   expect(outputOf([{ type: 'text', text: '[Subagent hand-back] For the agent only:\n  One\n    two\nagentId: a1\n<usage>x</usage>' }])).toBe('One\n  two');
   expect(outputOf('x'.repeat(30_000))).toMatch(/10000 more characters$/);
   expect(outputOf('x'.repeat(20_001))).toMatch(/… 1 more character$/);
+});
+
+test('a rule is only offered when Puffin can say exactly what it allows', () => {
+  const bash = (ruleContent: string) => ruleInWords({ toolName: 'Bash', ruleContent });
+  expect(bash('npm install *')).toBe('`npm install`, with anything after it');
+  expect(bash('node -p 40+2')).toBe('exactly `node -p 40+2`');
+  for (const strange of ['ls *.ts', 'npm:*', '* install *', 'a\nb', 'echo `x`', '']) expect(bash(strange), strange).toBeNull();
+  expect(ruleInWords({ toolName: 'mcp__notes__add' })).toBe('the tool add of notes');
+  expect(ruleInWords({ toolName: 'WebFetch', ruleContent: 'domain:example.com' })).toBe('web pages of example.com');
+  expect(ruleInWords({ toolName: 'Read', ruleContent: '//etc/**' })).toBeNull();
+  expect(ruleText({ toolName: 'Bash', ruleContent: 'python3 -c "print(1)"' })).toBe('Bash(python3 -c "print\\(1\\)")');
 });

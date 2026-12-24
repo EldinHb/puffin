@@ -14,6 +14,8 @@ const time = z.number(); // milliseconds since 1970
  */
 export const Brought = z.object({
   kind: z.enum([
+    'mcp-server', // starts with the agent, and gives it tools; named with the program or address behind it
+    'allow-rule', // lets the agent do something without a question
     'claude-settings', // a settings file for Claude Code, which can hold hooks
     'codex-settings',
     'antigravity-settings',
@@ -34,6 +36,18 @@ export type Brought = z.infer<typeof Brought>;
 export const AllowedAddress = z.object({ address: z.string(), allowedAt: time });
 export type AllowedAddress = z.infer<typeof AllowedAddress>;
 
+/** What an agent may do in this project without a question, because the user said "always" to an approval. */
+export const AllowedAction = z.object({
+  id,
+  agentId: id,
+  /** In words, as the approval said it. */
+  rule: z.string(),
+  /** As the agent itself writes them. */
+  rules: z.array(z.string()),
+  allowedAt: time,
+});
+export type AllowedAction = z.infer<typeof AllowedAction>;
+
 export const Project = z.object({
   id,
   name: z.string(),
@@ -49,6 +63,13 @@ export const Project = z.object({
   noWorktrees: Problem.nullable().default(null),
   /** Show these with the project, each with a way to take it back (forgetAddress). */
   addresses: z.array(AllowedAddress).default([]),
+  /** Show these too, each with a way to take it back (forgetAllowed). */
+  allowed: z.array(AllowedAction).default([]),
+  /**
+   * Whether commands of agents run in a sandbox, from the next turn on. Without it they can do what
+   * they can do in the user's own terminal. Only with it is there a question for each network address.
+   */
+  sandbox: z.boolean().default(false),
   /** Run once in each new copy, such as `npm ci`. The user writes it, so it is not asked. */
   setup: z.string().nullable().default(null),
   /** Run after each turn that changed something. The result shows how it went. */
@@ -98,6 +119,8 @@ export const Chat = z.object({
   modelId: id,
   /** Null when the model has no choice of effort, or when the agent uses its own default. */
   effortId: id.nullable(),
+  /** How much the agent asks: one of its modes. Null when the agent has none. Can change during a turn, also by the agent itself. */
+  modeId: id.nullable().default('edits'),
   createdAt: time,
   /** When the user last sent something. */
   updatedAt: time,
@@ -216,12 +239,31 @@ export const ApprovalItem = z.object({
    * this project (`forProject`). `reason` says what each yes means. Null for every other approval.
    */
   address: z.string().nullable().default(null),
+  /**
+   * What a yes for the project would allow from now on, in words. Then there is a third answer too: the
+   * same `forProject`. Show this text with it. Null when there is no such answer, as for a push.
+   */
+  always: z.string().nullable().default(null),
   state: askState,
   allowed: z.boolean().nullable(),
   /** True when the yes was for the project, and not only for this turn. */
   forProject: z.boolean().default(false),
 });
 export type ApprovalItem = z.infer<typeof ApprovalItem>;
+
+/** The agent made a plan and waits, while it changes nothing. The user chooses how to go on, or says what should differ. */
+export const PlanItem = z.object({
+  ...itemBase,
+  kind: z.literal('plan'),
+  /** Markdown. */
+  text: z.string(),
+  /** The name of the helper agent that made it. Null for the agent of the chat itself. */
+  helper: z.string().nullable().default(null),
+  state: askState,
+  /** With a mode, the agent carries the plan out in that mode. Without one it plans on, with the text in mind. */
+  answer: z.object({ modeId: id.nullable(), text: z.string().nullable() }).nullable(),
+});
+export type PlanItem = z.infer<typeof PlanItem>;
 
 /** The chat reached its limit. It stays open after the turn, until the user allows more or stops here. */
 export const LimitItem = z.object({
@@ -286,10 +328,10 @@ export const FileDiff = z.object({
 });
 export type FileDiff = z.infer<typeof FileDiff>;
 
-export const Item = z.discriminatedUnion('kind', [TextItem, StepItem, QuestionItem, ApprovalItem, LimitItem, ResultItem]);
+export const Item = z.discriminatedUnion('kind', [TextItem, StepItem, QuestionItem, ApprovalItem, PlanItem, LimitItem, ResultItem]);
 export type Item = z.infer<typeof Item>;
 /** What an agent waits for during its turn. */
-export type AskItem = QuestionItem | ApprovalItem;
+export type AskItem = QuestionItem | ApprovalItem | PlanItem;
 
 export const Checkpoint = z.object({
   id,
@@ -309,13 +351,31 @@ export const AgentModel = Choice.extend({
   defaultEffortId: id.nullable(),
   /** False when Puffin cannot estimate dollars for it. Then a chat's limit does not work, so say that. */
   hasPrice: z.boolean().default(true),
+  /** Modes of the agent that do not go with this model, each with the reason in words. Show them, but do not offer them. */
+  withoutModes: z.array(z.object({ modeId: id, reason: z.string() })).default([]),
 });
 export type AgentModel = z.infer<typeof AgentModel>;
+
+/** How much an agent asks. Each agent has modes of its own; take the names and texts from here. */
+export const AgentMode = Choice.extend({
+  description: z.string(),
+  /**
+   * What it comes down to, for an icon or a warning. "ask": edits and commands ask. "edits": edits in
+   * the project go through. "plan": changes nothing. "auto": the agent judges by itself what to ask.
+   * "full": nothing is asked.
+   */
+  kind: z.enum(['ask', 'edits', 'plan', 'auto', 'full']),
+});
+export type AgentMode = z.infer<typeof AgentMode>;
 
 /** An agent on this computer. The id is "claude", "codex" or "antigravity". Not stored: the engine looks it up each time it starts. */
 export const Agent = Choice.extend({
   models: z.array(AgentModel),
   defaultModelId: id.nullable(),
+  /** From careful to free. Empty when the agent has none; then `chat.modeId` is null. */
+  modes: z.array(AgentMode).default([]),
+  /** For new chats. The user can choose another with setDefaultMode. */
+  defaultModeId: id.nullable().default(null),
   /** Why it cannot be used now, such as not installed. Null when it is ready. */
   problem: Problem.nullable(),
   /** What the user should know although it works, such as a version that was not tested. Whole sentences. */

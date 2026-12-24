@@ -81,7 +81,7 @@ function needsOf({ turns, items }: ChatState): NeedsYouItem[] {
 
 /** Whether the agent waits for an answer to this during its turn. */
 export function waitsForUser(item: Item): item is AskItem {
-  return (item.kind === 'question' || item.kind === 'approval') && item.state === 'open';
+  return (item.kind === 'question' || item.kind === 'approval' || item.kind === 'plan') && item.state === 'open';
 }
 
 function fromSnapshot(snapshot: Snapshot): ClientState {

@@ -15,7 +15,7 @@ import {
 } from '../src/protocol/index.ts';
 
 const chat = (id: string): Chat => ({
-  id, projectId: 'p', title: id, agentId: 'fake', modelId: 'm', effortId: null, createdAt: 1, updatedAt: 1, waiting: [], worktree: null, limit: null, used: null, rewoundAt: null, removedAt: null,
+  id, projectId: 'p', title: id, agentId: 'fake', modelId: 'm', effortId: null, modeId: 'edits', createdAt: 1, updatedAt: 1, waiting: [], worktree: null, limit: null, used: null, rewoundAt: null, removedAt: null,
 });
 const turn = (state: Turn['state'], number = 1): Turn => ({
   id: `turn-${number}`, chatId: 'a', number, state, stoppedBy: null, problem: null, startedAt: 1, endedAt: null, checkpointId: null, checkpointGaps: [], usage: null, removedAt: null,
@@ -25,7 +25,7 @@ const text = (id: string, number: number, words = ''): TextItem => ({
 });
 const approval = (state: ApprovalItem['state'], number = 5): ApprovalItem => ({
   id: 'ask', chatId: 'a', turnId: 'turn-1', number, createdAt: number,
-  kind: 'approval', title: 'Run', detail: 'ls', note: null, reason: null, helper: null, address: null, forProject: false, state, allowed: null,
+  kind: 'approval', title: 'Run', detail: 'ls', note: null, reason: null, helper: null, address: null, always: null, forProject: false, state, allowed: null,
 });
 const snapshot = (extra: Partial<Snapshot> = {}): Snapshot => ({
   projects: [], agents: [], chats: [chat('a'), chat('b')], turns: [], items: [], ...extra,

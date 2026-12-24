@@ -15,7 +15,7 @@ import {
   type Usage,
   type WaitingMessage,
 } from '../protocol/index.ts';
-import type { AgentAdapter, Answer, TurnEvents } from './agents/agent.ts';
+import type { AgentAdapter, Always, Answer, PlanAnswer, TurnEvents } from './agents/agent.ts';
 import type { Copies } from './copies.ts';
 import { checkFolder, type ProjectSettings } from './folder.ts';
 import { capture, changedFiles, deleteCheckpoint, GitError, saveCheckpoint } from './git.ts';
@@ -23,7 +23,7 @@ import { planGitChange, type GitRequest } from './git-tool.ts';
 import { endProcesses, ProcessTree } from './leftovers.ts';
 import { logFault } from './log.ts';
 import { isInside } from './paths.ts';
-import { allowAddress, findRepository, settingsIfTrusted, trustedSettings } from './projects.ts';
+import { allowAddress, allowAlways, findRepository, settingsIfTrusted, trustedSettings } from './projects.ts';
 import { describePush, planPush, push, type PushRequest } from './push.ts';
 import { Results } from './results.ts';
 import { newId, type Store } from './store.ts';
@@ -42,12 +42,18 @@ type NewItem = Item extends infer One ? (One extends Item ? Omit<One, 'id' | 'ch
 /** An answer has to name all three, so that it cannot land in another place. */
 type AskId = Pick<Params<'answerApproval'>, 'chatId' | 'turnId' | 'itemId'>;
 
+type AnyAnswer = boolean | Answer | PlanAnswer;
+
 interface RunningTurn {
   stop: AbortController;
   /** Hands the user's answer to the agent, per open item. */
-  waiting: Map<string, (answer: boolean | Answer) => void>;
+  waiting: Map<string, (answer: AnyAnswer) => void>;
+  /** Hands the agent another mode, when it can take one during a turn. */
+  setMode: ((modeId: string) => Promise<void>) | null;
   /** Network addresses that the user allowed for this turn. */
   addresses: Set<string>;
+  /** What the agent offered to allow for good, by open item. */
+  always: Map<string, Always>;
   /** The agent's process and what it started, when it told. */
   processes: ProcessTree | null;
   /** The chat used up what the user allowed. */
@@ -114,7 +120,7 @@ export class Chats {
         if (!this.store.isOpen) return;
         if (isDeepStrictEqual(before?.agent, agent)) return;
         this.agents.set(agent.id, { adapter, agent });
-        this.store.announce({ type: 'agent', agent });
+        this.store.announce({ type: 'agent', agent: this.shown(agent) });
       }));
     } finally {
       this.isFinding = false;
@@ -122,7 +128,20 @@ export class Chats {
   }
 
   agentList(): Agent[] {
-    return [...this.agents.values()].map(({ agent }) => agent);
+    return [...this.agents.values()].map(({ agent }) => this.shown(agent));
+  }
+
+  /** With the mode for new chats that the user chose. */
+  private shown(agent: Agent): Agent {
+    const chosen = this.store.setting(defaultModeOf(agent.id));
+    return agent.modes.some(({ id }) => id === chosen) ? { ...agent, defaultModeId: chosen } : agent;
+  }
+
+  setDefaultMode(agentId: string, modeId: string) {
+    const { agent } = this.agent(agentId);
+    if (!agent.modes.some(({ id }) => id === modeId)) throw new ProblemError('invalid', `${agent.name} does not have this mode.`, 'Choose another mode.');
+    this.store.setSetting(defaultModeOf(agentId), modeId);
+    this.store.announce({ type: 'agent', agent: this.shown(agent) });
   }
 
   /** True when nothing is going on, also not a turn that waits for the user. */
@@ -139,7 +158,7 @@ export class Chats {
     return this.isBusy() || [...this.running.values()].some((turn) => turn.waiting.size === 0);
   }
 
-  startChat({ projectId, agentId, modelId, effortId, limit, text, messageId }: Params<'startChat'>): string {
+  startChat({ projectId, agentId, modelId, effortId, modeId, limit, text, messageId }: Params<'startChat'>): string {
     const known = messageId && this.store.received(messageId);
     if (known) return known;
     if (!this.store.project(projectId)) throw new ProblemError('not-found', 'This project does not exist any more.');
@@ -150,6 +169,7 @@ export class Chats {
       title: titleFrom(text),
       agentId,
       ...this.choice(agentId, modelId, effortId),
+      modeId: this.mode(agentId, modelId, modeId, this.shown(this.agent(agentId).agent).defaultModeId),
       createdAt: now,
       updatedAt: now,
       waiting: [],
@@ -163,17 +183,22 @@ export class Chats {
     return chat.id;
   }
 
-  updateChat({ chatId, title, modelId, effortId, limit = this.chat(chatId).limit }: Params<'updateChat'>) {
+  async updateChat({ chatId, title, modelId, effortId, modeId, limit }: Params<'updateChat'>) {
     const chat = this.chat(chatId);
-    const choice =
+    const choice: Partial<Chat> =
       modelId === undefined && effortId === undefined
         ? {}
         : this.choice(chat.agentId, modelId ?? chat.modelId, effortId === undefined ? chat.effortId : effortId);
-    const changed = { ...chat, ...choice, title: title ?? chat.title, limit };
+    if (modelId !== undefined || modeId !== undefined) choice.modeId = this.mode(chat.agentId, modelId ?? chat.modelId, modeId, chat.modeId);
+    if (title !== undefined) choice.title = title;
+    // The agent first: when it refuses the mode, the chat must not say that it has it.
+    if (choice.modeId && choice.modeId !== chat.modeId) await this.running.get(chatId)?.setMode?.(choice.modeId);
+    if (limit !== undefined) choice.limit = limit;
+    const changed = { ...this.chat(chatId), ...choice };
     this.store.write(() => {
       this.store.putChat(changed);
       const open = this.openLimit(chatId);
-      if (open && !isAtLimit(changed)) this.store.putItem({ ...open, state: 'answered', raisedTo: limit });
+      if (open && !isAtLimit(changed)) this.store.putItem({ ...open, state: 'answered', raisedTo: changed.limit });
     });
     if (isAtLimit(changed)) this.stopAtLimit(chatId);
   }
@@ -323,11 +348,16 @@ export class Chats {
 
   answerApproval(ask: AskId, allowed: boolean, forProject: boolean) {
     const { item, resolve } = this.openItem(ask, 'approval');
-    if (forProject && (!allowed || item.address === null)) throw new ProblemError('invalid', 'Only a yes to a network address can be kept for the project.');
+    const always = this.running.get(item.chatId)?.always.get(item.id);
+    if (forProject && (!allowed || (item.address === null && !always))) throw new ProblemError('invalid', 'This answer cannot be kept for the project.');
     this.store.write(() => {
       this.store.putItem({ ...item, state: 'answered', allowed, forProject });
-      if (forProject) allowAddress(this.store, this.store.chat(item.chatId)!.projectId, item.address!);
+      if (!forProject) return;
+      const { projectId, agentId } = this.store.chat(item.chatId)!;
+      if (item.address !== null) allowAddress(this.store, projectId, item.address);
+      else if (always) allowAlways(this.store, projectId, agentId, { ...always, rule: visible(always.rule) });
     });
+    if (forProject) always?.onChosen();
     resolve(allowed);
   }
 
@@ -341,6 +371,21 @@ export class Chats {
     resolve(answer);
   }
 
+  answerPlan(ask: AskId, answer: PlanAnswer) {
+    const { item, resolve } = this.openItem(ask, 'plan');
+    const chat = this.chat(item.chatId);
+    const { modes } = this.agent(chat.agentId).agent;
+    if (answer.modeId !== null) {
+      this.mode(chat.agentId, chat.modelId, answer.modeId, null);
+      if (modes.find(({ id }) => id === answer.modeId)?.kind === 'plan') throw new ProblemError('invalid', 'In this mode the agent only plans.', 'Choose another mode to carry the plan out.');
+    }
+    this.store.write(() => {
+      this.store.putItem({ ...item, state: 'answered', answer });
+      if (answer.modeId !== null) this.store.putChat({ ...chat, modeId: answer.modeId });
+    });
+    resolve(answer);
+  }
+
   /** Stores the chat with its new turn, and lets the agent begin. Null goes on with the last turn. */
   private startTurn(chat: Chat, messages: WaitingMessage[] | null, messageId?: string) {
     this.checkIsFree(chat.id);
@@ -349,7 +394,7 @@ export class Chats {
     if (agent.problem && agent.problem.code !== 'agent-not-signed-in') throw new ProblemError(agent.problem.code, agent.problem.message, agent.problem.fix);
     const project = this.projectOf(chat);
     // When its folder cannot be read, the turn starts and fails, so that the chat shows why and offers Continue.
-    const settings = canRead(project.folder) ? trustedSettings(this.store, project) : { texts: [], digest: '' };
+    const settings = canRead(project.folder) ? trustedSettings(this.store, project) : { texts: [], servers: [], digest: '' };
     // What the agent never got, because the last turn broke off before it began, goes along.
     const unsent = chat.rewoundAt === null ? this.store.prompt(chat.id) : null;
     const prompt = [unsent, ...(messages ?? []).map((message) => message.text)].filter((text) => text !== null).join('\n\n') || null;
@@ -386,7 +431,7 @@ export class Chats {
       if (messageId) this.store.setReceived(messageId, chat.id);
     });
 
-    const running: RunningTurn = { stop: new AbortController(), waiting: new Map(), addresses: new Set(), processes: null, isAtLimit: false, fault: null };
+    const running: RunningTurn = { stop: new AbortController(), waiting: new Map(), setMode: null, addresses: new Set(), always: new Map(), processes: null, isAtLimit: false, fault: null };
     this.running.set(chat.id, running);
     const { signal } = running.stop;
     const events = this.eventsFor(turn, project, running);
@@ -439,14 +484,15 @@ export class Chats {
     const before = copy ? null : await this.checkpoint(turn, project, running);
     signal.throwIfAborted();
     const repository = before?.repository ?? (copy ? null : await findRepository(this.store, project).catch(() => null));
-    const { modelId, effortId } = this.store.chat(turn.chatId)!;
+    const { agentId, modelId, effortId, modeId } = this.store.chat(turn.chatId)!;
+    const allowRules = this.store.project(project.id)!.allowed.filter((one) => one.agentId === agentId).flatMap((one) => one.rules);
     const session = this.store.session(turn.chatId);
     const innerProjects = this.store
       .projects()
       .filter(({ folder }) => folder !== project.folder && isInside(project.folder, folder))
       .map((one) => ({ folder: one.folder, settings: settingsIfTrusted(this.store, one) }));
     try {
-      await adapter.run({ prompt, folder: copy?.folder ?? project.folder, repository, hasCheckpoint: copy !== null || before !== null, innerProjects, modelId, effortId, session, projectSettings: settings.texts, signal }, events);
+      await adapter.run({ prompt, folder: copy?.folder ?? project.folder, repository, hasCheckpoint: copy !== null || before !== null, innerProjects, modelId, effortId, modeId, sandbox: project.sandbox, session, projectSettings: settings.texts, projectServers: settings.servers, allowRules, signal }, events);
     } finally {
       // A program that the agent left behind could still change files.
       await running.processes?.end();
@@ -536,10 +582,11 @@ export class Chats {
   }
 
   /** Adds something the user has to answer. Rejects when the turn is stopped. */
-  private waitForUser<T extends boolean | Answer>(turn: Turn, { stop: { signal }, waiting }: RunningTurn, item: NewItem) {
+  private waitForUser<T extends AnyAnswer>(turn: Turn, { stop: { signal }, waiting, always: offers }: RunningTurn, item: NewItem, always?: Always) {
     signal.throwIfAborted();
     return new Promise<T>((resolve, reject) => {
       const { id } = this.addItem(turn, item);
+      if (always) offers.set(id, always);
       const abort = () => reject(new Error('The turn was stopped.'));
       signal.addEventListener('abort', abort, { once: true });
       waiting.set(id, (answer) => {
@@ -550,6 +597,12 @@ export class Chats {
     });
   }
 
+  /** The user gave the agent full access in this chat. */
+  private asksNothing({ chatId }: Turn): boolean {
+    const chat = this.store.chat(chatId);
+    return this.agents.get(chat?.agentId ?? '')?.agent.modes.find(({ id }) => id === chat?.modeId)?.kind === 'full';
+  }
+
   private async askToPush(turn: Turn, project: Project, running: RunningTurn, request: PushRequest): Promise<string> {
     const { signal } = running.stop;
     const repository = await findRepository(this.store, project);
@@ -557,14 +610,8 @@ export class Chats {
     const plan = await planPush(repository, request);
     if (!plan) return 'The remote already has this branch as it is. There is nothing to push.';
     const { title, detail, reason } = describePush(plan);
-    const allowed = await this.waitForUser<boolean>(turn, running, {
-      kind: 'approval',
-      title,
-      detail: visible(detail),
-      note: null,
-      reason,
-      ...OPEN,
-    });
+    const allowed =
+      this.asksNothing(turn) || (await this.waitForUser<boolean>(turn, running, { kind: 'approval', title, detail: visible(detail), note: null, reason, ...OPEN }));
     if (!allowed) return 'The user did not allow this push. Do not try it another way.';
     await push(plan, request, signal);
     return `Pushed ${plan.branch} (${plan.commit.slice(0, 10)}) to ${plan.remote}.`;
@@ -574,7 +621,7 @@ export class Chats {
     const repository = await findRepository(this.store, project);
     if (!repository) throw new ProblemError('no-git', 'This project is not in a git repository.');
     const { question, run } = await planGitChange(repository, project.folder, request);
-    if (question) {
+    if (question && !this.asksNothing(turn)) {
       const { title, detail, reason } = question;
       const allowed = await this.waitForUser<boolean>(turn, running, { kind: 'approval', title, detail: visible(detail), note: null, reason, ...OPEN });
       if (!allowed) return { text: 'The user did not allow this. Do not try it another way.', worktree: null };
@@ -614,10 +661,10 @@ export class Chats {
       if (!hasBegun) store.setPrompt(turn.chatId, null);
       hasBegun = true;
     };
-    const wait = <T extends boolean | Answer>(item: NewItem) => {
+    const wait = <T extends AnyAnswer>(item: NewItem, always?: Always) => {
       begun();
       flush();
-      return this.waitForUser<T>(turn, running, item);
+      return this.waitForUser<T>(turn, running, item, always);
     };
 
     return {
@@ -642,7 +689,7 @@ export class Chats {
         if (before?.kind === 'step') store.putItem({ ...before, ...step });
         else itemIds.set(key, this.addItem(turn, { kind: 'step', ...step }).id);
       },
-      approve: async ({ title, detail, reason, note, helper, address }) => {
+      approve: async ({ title, detail, reason, note, helper, address, always }) => {
         const isAllowed = () => running.addresses.has(address!) || store.project(project.id)?.addresses.some((one) => one.address === address);
         if (address !== undefined && isAllowed()) return true;
         const allowed = await wait<boolean>({
@@ -654,11 +701,20 @@ export class Chats {
           ...OPEN,
           helper: helper ? visible(helper) : null,
           address: address ?? null,
-        });
+          always: always ? visible(always.rule) : null,
+        }, always);
         if (allowed && address !== undefined) running.addresses.add(address);
         return allowed;
       },
       ask: (question) => wait<Answer>({ kind: 'question', ...question, state: 'open', answer: null }),
+      plan: ({ text, helper }) => wait<PlanAnswer>({ kind: 'plan', text, helper: helper ? visible(helper) : null, state: 'open', answer: null }),
+      mode: (modeId) => {
+        const chat = store.chat(turn.chatId)!;
+        if (chat.modeId !== modeId) store.putChat({ ...chat, modeId });
+      },
+      onMode: (change) => {
+        running.setMode = change;
+      },
       push: (request) => {
         flush();
         return this.askToPush(turn, project, running, request);
@@ -770,6 +826,22 @@ export class Chats {
     const known = model.efforts.some((effort) => effort.id === effortId);
     return { modelId, effortId: known ? effortId : model.defaultEffortId };
   }
+
+  /**
+   * Checks a mode for a model that is known to exist. Without a choice it stays as it was, unless the
+   * model does not have that; then it is the most careful one, because the user did not choose it.
+   */
+  private mode(agentId: string, modelId: string, chosen: string | undefined, before: string | null): string | null {
+    const { agent } = this.agent(agentId);
+    const without = agent.models.find((one) => one.id === modelId)?.withoutModes ?? [];
+    const missing = (id: string | null) => !agent.modes.some((one) => one.id === id) || without.some(({ modeId }) => modeId === id);
+    if (chosen === undefined) return missing(before) ? (agent.modes.find(({ id }) => !missing(id))?.id ?? null) : before;
+    if (missing(chosen)) {
+      const reason = without.find(({ modeId }) => modeId === chosen)?.reason ?? `${agent.name} does not have this mode.`;
+      throw new ProblemError('invalid', reason, 'Choose another mode.');
+    }
+    return chosen;
+  }
 }
 
 const isAtLimit = ({ limit, used }: Chat) => limit !== null && (used?.dollars ?? 0) >= limit;
@@ -788,6 +860,9 @@ function addUsage(before: Usage, report: Usage, last?: Usage | null): Usage {
 
 const failed = (error: unknown) => ({ state: 'failed' as const, problem: toProblem(explained(error)) });
 
+/** The name under which the user's choice is stored. */
+const defaultModeOf = (agentId: string) => `default-mode-${agentId}`;
+
 function canRead(folder: string) {
   try {
     checkFolder(folder);
@@ -798,7 +873,7 @@ function canRead(folder: string) {
 }
 
 /** A question for the user that has no answer yet. */
-const OPEN = { state: 'open' as const, allowed: null, forProject: false, helper: null, address: null };
+const OPEN = { state: 'open' as const, allowed: null, forProject: false, helper: null, address: null, always: null };
 
 const newMessage = (text: string, id: string = newId()): WaitingMessage => ({ id, text, createdAt: Date.now() });
 

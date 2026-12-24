@@ -10,9 +10,9 @@ function seedLongChat(home: string) {
   const store = new Store(home);
   const time = Date.now() - 1_000_000;
   store.write(() => {
-    store.putProject({ id: 'garden', name: 'garden-planner', folder: join(home, 'garden-planner'), createdAt: time, noCheckpoints: null, trustedAt: time, brings: [], addresses: [], noWorktrees: null, setup: null, test: null, copies: [] });
+    store.putProject({ id: 'garden', name: 'garden-planner', folder: join(home, 'garden-planner'), createdAt: time, noCheckpoints: null, trustedAt: time, brings: [], addresses: [], allowed: [], sandbox: false, noWorktrees: null, setup: null, test: null, copies: [] });
     store.putChat({
-      id: 'long', projectId: 'garden', title: 'A year of work', agentId: 'fake', modelId: 'fake-large', effortId: 'medium',
+      id: 'long', projectId: 'garden', title: 'A year of work', agentId: 'fake', modelId: 'fake-large', effortId: 'medium', modeId: 'edits',
       createdAt: time, updatedAt: time, waiting: [], worktree: null, limit: null, used: null, rewoundAt: null, removedAt: null,
     });
     for (let number = 1; number <= TURNS; number++) {

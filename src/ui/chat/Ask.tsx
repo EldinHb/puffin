@@ -1,12 +1,13 @@
 import { useState, type FormEvent } from 'react';
-import { PRODUCT, type ApprovalItem, type AskItem, type QuestionItem } from '../../protocol/index.ts';
+import { PRODUCT, type ApprovalItem, type AskItem, type PlanItem, type QuestionItem } from '../../protocol/index.ts';
 import { FixedIcon, Icon } from '../components/Icon.tsx';
-import { request } from '../client.ts';
+import { request, useEngine } from '../client.ts';
 import { focusInside } from '../lib/focus.ts';
 import { activeTab } from '../panes/workspace.ts';
 import { attempt } from './actions.ts';
 import { Entering } from './Entering.tsx';
 import { Exact, ReadAll } from './Exact.tsx';
+import { Markdown } from './markdown/Markdown.tsx';
 
 /** Answers, and puts the focus back in the message box, because the button that had it is gone. */
 async function answer(chatId: string, work: () => Promise<unknown>) {
@@ -92,6 +93,51 @@ function AnsweredApproval({ item: { id, title, detail, allowed, forProject }, un
         <pre>
           <Exact text={detail} />
         </pre>
+      )}
+    </Entering>
+  );
+}
+
+/** The agent waits with a plan. Each button is a mode to carry it out in. */
+export function Plan({ item, unanswered }: { item: PlanItem; unanswered: string }) {
+  const [text, setText] = useState('');
+  const chat = useEngine((state) => state.chats.get(item.chatId)?.chat);
+  const agent = useEngine((state) => state.agents.find(({ id }) => id === chat?.agentId));
+  const without = agent?.models.find(({ id }) => id === chat?.modelId)?.withoutModes ?? [];
+  const modes = agent?.modes.filter(({ id, kind }) => kind !== 'plan' && !without.some(({ modeId }) => modeId === id)) ?? [];
+  const give = (modeId: string | null) => answer(item.chatId, () => request('answerPlan', { ...naming(item), modeId, text: text.trim() || null }));
+  const mode = agent?.modes.find(({ id }) => id === item.answer?.modeId);
+  const said = !item.answer ? unanswered : mode ? `You agreed: ${mode.name}` : `You wanted to change the plan${item.answer.text ? `: ${item.answer.text}` : ''}`;
+  return (
+    <Entering as="section" kind="grow" className="card ask" id={item.id} label="Plan">
+      <h3>
+        <Icon name="help" />
+        The plan
+      </h3>
+      <Markdown text={item.text} isStreaming={false} />
+      {item.state !== 'open' ? (
+        <p className="dim">{said}</p>
+      ) : (
+        <>
+          <div className="row">
+            {modes.map(({ id, name, description }) => (
+              <button key={id} type="button" className="filled" title={description} onClick={() => void give(id)}>
+                {name}
+              </button>
+            ))}
+          </div>
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              void give(null);
+            }}
+          >
+            <input className="input" aria-label="What should be different" placeholder="Or say what should be different" value={text} onChange={(event) => setText(event.target.value)} />
+            <button className="filled" disabled={!text.trim()}>
+              Change the plan
+            </button>
+          </form>
+        </>
       )}
     </Entering>
   );

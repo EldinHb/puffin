@@ -6,6 +6,8 @@ import { Entering } from './Entering.tsx';
 import { Exact, ReadAll } from './Exact.tsx';
 
 const KINDS: Record<Brought['kind'], string> = {
+  'mcp-server': 'Starts with the agent, and gives it tools',
+  'allow-rule': 'Lets the agent do this without a question',
   'claude-settings': 'Settings for Claude Code, which can start commands',
   'codex-settings': 'Settings for Codex, which can start commands',
   'antigravity-settings': 'Settings for Antigravity, which can start commands',

@@ -1,6 +1,6 @@
 import type { GitRequest } from '../git-tool.ts';
 import type { PushRequest } from '../push.ts';
-import type { Agent, QuestionItem, ResultItem, StepItem, Usage } from '../../protocol/index.ts';
+import type { Agent, AgentMode, PlanItem, QuestionItem, ResultItem, StepItem, Usage } from '../../protocol/index.ts';
 
 /** What the engine asks of an agent. There is one of these per kind of agent. */
 export interface AgentAdapter {
@@ -18,6 +18,18 @@ export interface AgentAdapter {
 export const ADDRESS_REASON =
   'This address could receive a push, a post or your files. A yes covers every port of it. Allow it once, and every command can use it until this turn ends. Allow it for this project, and every command in this project can use it without a question, until you take it back.';
 
+/** Said with every question about a push or a post. */
+export const SENDS_REASON = 'After a yes it goes out under your name.';
+
+/** What the modes of an agent come down to, from careful to free. An adapter takes the ones it has. */
+export const MODES: AgentMode[] = [
+  { id: 'ask', name: 'Ask', kind: 'ask', description: 'Asks before edits and commands, unless a rule allows them.' },
+  { id: 'edits', name: 'Accept edits', kind: 'edits', description: 'Changes project files without asking if you can get them back. Outside the sandbox, most commands ask.' },
+  { id: 'plan', name: 'Plan', kind: 'plan', description: 'Reads and makes a plan. Changes nothing until you agree.' },
+  { id: 'auto', name: 'Auto', kind: 'auto', description: 'Judges by itself what is safe, and asks about the rest.' },
+  { id: 'full', name: 'Full access', kind: 'full', description: 'Asks nothing, also not before a push. Use it only where nothing can be lost.' },
+];
+
 export interface TurnInput {
   /** Null to go on with the turn that was broken off. */
   prompt: string | null;
@@ -34,15 +46,34 @@ export interface TurnInput {
   innerProjects: { folder: string; settings: string[] }[];
   modelId: string;
   effortId: string | null;
+  /** The mode to begin in, of the ones the agent named. `events.onMode` tells of another one. */
+  modeId: string | null;
+  /** Commands have to run in a sandbox. When that is not possible, the turn must fail. */
+  sandbox: boolean;
   /** What `session` was last told in this chat, so that the agent remembers what was said. */
   session: string | null;
   /** The Claude settings of the project, exactly as the user trusted them. A later one wins. */
   projectSettings: string[];
+  /** The files with MCP servers of the project, trusted in the same way. */
+  projectServers: string[];
+  /** What the user allowed this agent for good in this project. */
+  allowRules: string[];
   signal: AbortSignal;
+}
+
+/** What the user can allow for good with an approval. */
+export interface Always {
+  /** In words, for the user. */
+  rule: string;
+  /** For the agent. They come back in `allowRules` of later turns. */
+  rules: string[];
+  /** Called before `approve` resolves, when the user chose this. For the rest of this turn it is up to the agent. */
+  onChosen(): void;
 }
 
 export type Step = Pick<StepItem, 'action' | 'title' | 'detail' | 'output' | 'state'> & { note?: string | null; helper?: string | null };
 export type Question = Pick<QuestionItem, 'question' | 'options' | 'multiple'>;
+export type PlanAnswer = NonNullable<PlanItem['answer']>;
 export type Answer = NonNullable<QuestionItem['answer']>;
 
 /** What an agent tells the engine during a turn. Keys are the agent's own, and only need to be unique in the turn. */
@@ -55,9 +86,18 @@ export interface TurnEvents {
    * Waits for the user. Rejects when the turn is stopped. With a network address there is no question
    * when the user allowed it before, in this turn or for this project.
    */
-  approve(ask: { title: string; detail: string; reason: string | null; note?: string | null; helper?: string | null; address?: string }): Promise<boolean>;
+  approve(ask: { title: string; detail: string; reason: string | null; note?: string | null; helper?: string | null; address?: string; always?: Always }): Promise<boolean>;
   /** Waits for the user. Rejects when the turn is stopped. */
   ask(question: Question): Promise<Answer>;
+  /** Shows a finished plan and waits. With a mode in the answer, the agent goes on in that mode. */
+  plan(plan: { text: string; helper?: string | null }): Promise<PlanAnswer>;
+  /** The agent itself changed its mode. */
+  mode(modeId: string): void;
+  /**
+   * How the user changes the mode during the turn. Call it before anything else in `run`. `change`
+   * throws a ProblemError when the agent refuses. Without this, a change counts from the next turn on.
+   */
+  onMode(change: (modeId: string) => Promise<void>): void;
   /** The agent's name for this conversation. Null when its memory of it is gone. */
   session(id: string | null): void;
   /**

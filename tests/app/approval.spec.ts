@@ -72,6 +72,7 @@ test('a push names the address, the branch and the commits', async ({ garden }) 
   const { view } = garden;
   const commit = makeRepository(join(garden.home, 'garden-planner'));
   writeFileSync(join(garden.home, 'garden-planner/.git/hooks/pre-push'), '#!/bin/sh\nnpm test\n', { mode: 0o755 });
+  await garden.turnOnSandbox();
   await garden.send('Now push it');
   const card = view.getByRole('region', { name: 'Approval' });
   await expect(card.getByRole('heading')).toHaveText('Push to a remote');
@@ -89,6 +90,7 @@ test('a push names the address, the branch and the commits', async ({ garden }) 
 
 test('a push with force names what the remote loses', async ({ garden }) => {
   makeRepository(join(garden.home, 'garden-planner'), { isAhead: true });
+  await garden.turnOnSandbox();
   await garden.send('Push with force');
   const card = garden.view.getByRole('region', { name: 'Approval' });
   await expect(card.getByRole('heading')).toHaveText('Overwrite a branch on the remote');

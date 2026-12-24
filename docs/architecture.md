@@ -74,39 +74,65 @@ Agents get a few MCP tools from Puffin. A secret per run tells the engine who is
 
 ## 6. Safety
 
-**Trust comes first.** A folder can bring settings, hooks and filters that run commands. Until the user trusts it, Puffin starts no agent in it, runs only git commands that read git's own settings, and does not read the content of settings files. When the project's Claude settings change later, the same question comes back.
+**Puffin works like the agent does in the user's terminal,** with their logins, tools and rules. An agent that cannot use `gh` is of no use. So most of what follows helps the user to decide; it does not lock the agent up. Whoever wants a real boundary turns the sandbox on.
 
-**The sandbox is the boundary.** Commands of an agent always run in it. They write in the project and in the sandbox's temporary folder, cannot see Puffin's data folder, and the user is asked for each network address. That question says that the address could receive a push, a post or files.
+**Trust comes first.** A folder can bring settings, hooks, filters, MCP servers and allow rules. Until the user trusts it, Puffin starts no agent in it, runs only git commands that read git's own settings, and takes from its settings only names to show. The question names the MCP servers and allow rules first. When the project's Claude settings or MCP servers change later, the same question comes back.
 
-**No git call of the engine runs a program that a repository names.** An agent can make a repository inside the project, with settings of its own. So the engine runs git with hooks, the file watcher and every filter but LFS off, reads files through a settings file it wrote itself, and never lets git look inside a nested repository. What it cannot know safely, it reports as not covered.
+**A mode per chat** says how much the agent asks. The user can change it at any time, also during a turn, and choose the one for new chats. A project cannot set it.
+
+| Mode | What Claude Code does with it |
+| --- | --- |
+| Ask | Asks before each edit, and before each command that it does not know as only reading, unless a rule allows it |
+| Accept edits (the start) | Changes files in the project, also with simple commands such as `rm`, `cp` and `touch`. Asks before other commands, unless a rule allows them or the sandbox is on. Puffin adds a question for what cannot be got back, see below |
+| Plan | Reads and makes a plan. An edit is refused, a command that could change something asks. The plan waits for the user, who chooses the mode to carry it out in |
+| Auto | A model judges each action, and asks or refuses when in doubt. Not every model has it |
+| Full access | Asks nothing |
+
+**Pushes and posts ask in every mode but Full access,** whatever the allow rules say: `git push`, `gh pr create`, a write with `gh api`, `glab`, publishing a package. After a yes the command runs as it is, with the user's own login and hooks. The same goes for a change of a script that a hook in the Claude settings starts.
+
+**What cannot be got back asks, but in Auto and Full access,** whatever the allow rules say: deleting or overwriting a file that git ignores, such as `.env`, a stash, a branch with its own commits, a file in another worktree. Without a checkpoint that is every file that is already there. Folders that a build makes again, such as `node_modules`, do not count. A change outside the project asks too, also in a folder that the user added in their own Claude settings, unless an allow rule covers it; reading there is free.
+
+**Reading commands is a help, not a boundary.** Puffin reads the command that the agent gives, not what a script or program inside it does. `sh release.sh` can push without this question. In Ask and Accept edits the command itself is asked; in Auto it is up to the model; with an allow rule nobody is asked.
+
+**Rules.** The user's allow, ask and deny rules count as in a terminal, and those of a project once it is trusted. A deny rule holds in every mode, also in Full access. An approval can offer “always”: the exact rule in words, kept by the engine for that project. The window shows it, and the user can take it back.
+
+**The sandbox is a choice per project, off at first.** With it on:
+- Commands write only in the project and the sandbox's temporary folder, cannot see Puffin's data, and ask for each network address. That question says that the address could receive a push, a post or files. Settings cannot open it.
+- In Accept edits with a checkpoint, commands run without a question, except the ones that destroy what no checkpoint has. Without a checkpoint every change asks.
+- **The engine pushes,** because commands have no way to the SSH agent. The agent has a tool to ask for it. The engine works out the address, branch, commits and large files (LFS), shows exactly those, checks again right after the yes, and sends that one commit to that one address from an empty repository in which the project's git settings and hooks do not count. A second tool changes git's settings, which commands cannot.
+- `gh` works after a yes to its address. For that, the sandbox opens the macOS service that checks certificates; `claude` warns that data could leave through it.
+
+**No git call of the engine runs a program that a repository names,** in any mode. It runs git with hooks, the file watcher and every filter but LFS off, reads files through a settings file it wrote itself, and never lets git look inside a nested repository. What it cannot know safely, it reports as not covered.
 
 **The project does not decide where the conversation goes.** Addresses, keys, proxies, certificates, sign-in helpers and variables that load programs count only from the user. From a project's Claude settings only a short list of harmless ones is used; the trust question names the others and says that they are not used.
 
-**Only the engine pushes.** The agent has a tool to ask for it. The engine works out the address, branch, commits and large files (LFS), shows exactly those, checks again right after the yes, and sends that one commit to that one address from an empty repository in which the project's git settings and hooks do not count. Large files are uploaded first, to the same address. Overwriting commits on the remote is a separate question that lists what is lost. A `pre-push` hook does not run, and the question says so. Pull requests and other posts are refused for now.
-
-**Reading commands** is only for early and clear messages: a direct `git push` is refused with a pointer to the tool, what may send something is asked, and so is what destroys work that no checkpoint has. It is not a boundary.
-
-**Few questions, so that they are read.** In a trusted project, and in a turn with a checkpoint, the agent reads, changes files in the project and runs commands without asking. Without a checkpoint every change and command asks.
-
-**Always asks:** a push; a network address that is not allowed yet; writing outside the project, in `.git` or in `.claude` with the agent's edit tools; reading where keys are; changing git's settings, for which the agent has a small tool; destroying what no checkpoint has, such as ignored files, other branches and stashes; working without a checkpoint when git fails. Later also: installing a plugin or widening its permissions, and raising a limit. A network address can be allowed for a project. The engine keeps that, the window shows it, and the user can take it back.
-
-**Skills, commands and helper agents** of the user, a trusted project and enabled plugins are used, as copies without what answers a question or starts a program. Their tool calls are checked like all others.
+**Skills, commands, helper agents, MCP servers and hooks** of the user and of the plugins they turned on work. Of a trusted project, hooks that could answer a question do not count, and neither does what a skill allows itself.
 
 | | How it is enforced | What is left |
 | --- | --- | --- |
-| Claude Code | It gets a checked copy of the settings, in which nothing can open the sandbox or answer a question. Leaving the sandbox is off. Our hook runs before every tool. Tested with the real agent and settings that allow everything | An approved address is open to every command and on every port, until the turn ends or for the whole project |
+| Claude Code | Its own modes and rules. Our hook runs before every tool, and its question beats an allow rule. It gets a checked copy of the settings. Tested with the real agent in every mode | What a script does; everything, in Full access |
 | Codex | Sandbox without network (proven). By its documentation, leaving it needs approval | That approval did not come up in our test |
 | Antigravity | Asks before commands; its sandbox blocked the network (proven) | By its documentation, the user's own allow rules skip our question. We show those rules and warn |
 
-**Gaps**
+**Weaker than with the sandbox always on.** This was the price of working like a terminal:
+1. A command that runs can do all that the user can: write anywhere, read keys, reach any address. The question before it is the only stop.
+2. A push or post inside a script is not seen, and is then not stopped by a network question either.
+3. An agent can read Puffin's data folder with a command, and so its key. With that it could answer its own questions. The edit and read tools refuse that folder.
+4. Commands can change git's settings and hooks. Of files that no checkpoint has, such as `.env`, Puffin sees only what the command itself names: a script that deletes them is not recognised, and Auto and Full access do not get this question.
+5. The user's MCP servers and plugin hooks run with their own logins. An MCP tool follows the mode, also when it posts something.
+6. The environment has everything the terminal has, such as `GH_TOKEN` and the SSH agent.
+
+**Gaps that stay with the sandbox on**
 1. An approval shows a command, not what a script inside it does. The sandbox limits that, but not what a script does to ignored files in the project.
-2. Reading is hardly limited. Claude Code's sandbox keeps commands from the usual places for keys, but not from other files, and a web page that is read can carry data in its address.
-3. Hooks in Claude settings, of the user and of a trusted project, run outside the sandbox and are not asked. Commands cannot change a script in the project that such a hook names, and an edit of it is asked, with the reason. Not covered: what that script itself loads or starts, code behind `npm run` or `make`, the configuration and plugins of a tool that a hook starts (such as ESLint), installed packages, and a script whose place is only known when the hook runs. An agent can change those without a question.
+2. Reading is hardly limited. The sandbox keeps commands from the usual places for keys, but not from other files, and a web page that is read can carry data in its address.
+3. Hooks and MCP servers run outside the sandbox.
 4. Servers on this computer can be reached without a question.
-5. An organisation's managed Claude settings are applied by `claude` itself, and Puffin does not check them.
-6. MCP servers the user added run outside the sandbox with their own logins and could post something. Puffin starts Claude Code without them; the same for the other two is still to be tested. Turning one on is a choice per project.
-7. Nothing is checked in the user's own Terminal pane, and a program that already runs as the user can read Puffin's data folder and its key.
-8. Sandboxes on Windows and Linux differ and were not tested.
+
+**In both cases**
+1. Of a hook, only the script that it names is watched. Not covered: what that script itself loads or starts, code behind `npm run` or `make`, the configuration and plugins of a tool that a hook starts (such as ESLint), installed packages, and a script whose place is only known when the hook runs.
+2. An organisation's managed Claude settings are applied by `claude` itself, and Puffin does not check them.
+3. Nothing is checked in the user's own Terminal pane, and a program that already runs as the user can read Puffin's data folder and its key.
+4. Sandboxes on Windows and Linux differ and were not tested.
 
 ## 7. Plugins
 

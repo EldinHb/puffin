@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { ProblemError, type Agent } from '../../protocol/index.ts';
 import type { ScriptedCopies } from '../scripted-copies.ts';
-import { ADDRESS_REASON, type AgentAdapter, type Step, type TurnEvents, type TurnInput } from './agent.ts';
+import { ADDRESS_REASON, MODES, SENDS_REASON, type AgentAdapter, type Step, type TurnEvents, type TurnInput } from './agent.ts';
 
 /** While a file with this name is in the data folder, where the engine runs, nobody is signed in. */
 const SIGNED_OUT = 'signed-out';
@@ -14,27 +14,38 @@ const KINDS = {
   fake: {
     name: 'Fake agent',
     models: [
-      { id: 'fake-large', name: 'Fake Large', efforts, defaultEffortId: 'medium', hasPrice: true },
-      { id: 'fake-small', name: 'Fake Small', efforts: [], defaultEffortId: null, hasPrice: false },
-      { id: 'fake-mini-2', name: 'Fake Mini 2', efforts: [], defaultEffortId: null, hasPrice: false },
-      { id: 'fake-mini-1', name: 'Fake Mini 1', efforts: [], defaultEffortId: null, hasPrice: false },
+      { id: 'fake-large', name: 'Fake Large', efforts, defaultEffortId: 'medium', hasPrice: true, withoutModes: [] },
+      { id: 'fake-small', name: 'Fake Small', efforts: [], defaultEffortId: null, hasPrice: false, withoutModes: [{ modeId: 'auto', reason: 'Fake Small cannot judge by itself what is safe.' }] },
+      { id: 'fake-mini-2', name: 'Fake Mini 2', efforts: [], defaultEffortId: null, hasPrice: false, withoutModes: [] },
+      { id: 'fake-mini-1', name: 'Fake Mini 1', efforts: [], defaultEffortId: null, hasPrice: false, withoutModes: [] },
     ],
+    modes: MODES,
+    defaultModeId: 'edits',
     warnings: [],
     takesMessages: true,
   },
   codex: {
     name: 'Fake Codex',
-    models: [{ id: 'fake-codex', name: 'Fake Codex Model', efforts, defaultEffortId: 'medium', hasPrice: false }],
+    models: [{ id: 'fake-codex', name: 'Fake Codex Model', efforts, defaultEffortId: 'medium', hasPrice: false, withoutModes: [] }],
+    // Other names for some of it, and no plan or auto.
+    modes: [
+      { id: 'read-only', name: 'Read only', kind: 'ask', description: 'Reads by itself, and asks before edits and commands.' },
+      { id: 'workspace', name: 'Workspace', kind: 'edits', description: 'Changes project files and runs commands in its own sandbox.' },
+      { id: 'full', name: 'Full access', kind: 'full', description: 'Asks nothing, also not before a push. Use it only where nothing can be lost.' },
+    ],
+    defaultModeId: 'workspace',
     warnings: [],
     takesMessages: true,
   },
   antigravity: {
     name: 'Fake Antigravity',
-    models: [{ id: 'fake-gemini', name: 'Fake Gemini', efforts: [], defaultEffortId: null, hasPrice: true }],
+    models: [{ id: 'fake-gemini', name: 'Fake Gemini', efforts: [], defaultEffortId: null, hasPrice: true, withoutModes: [] }],
+    modes: MODES,
+    defaultModeId: 'edits',
     warnings: ['Puffin was not tested with this version.', 'Your own settings allow “npm *” without a question.'],
     takesMessages: false,
   },
-} satisfies Record<string, Pick<Agent, 'name' | 'models' | 'warnings' | 'takesMessages'>>;
+} satisfies Record<string, Pick<Agent, 'name' | 'models' | 'modes' | 'defaultModeId' | 'warnings' | 'takesMessages'>>;
 
 /**
  * An agent that follows a script, for development and tests. It costs nothing and touches no files.
@@ -60,11 +71,19 @@ export class FakeAgent implements AgentAdapter {
     });
   }
 
-  async run({ prompt, folder, modelId, effortId, signal }: TurnInput, events: TurnEvents) {
+  async run({ prompt, folder, modelId, effortId, modeId, sandbox, allowRules, signal }: TurnInput, events: TurnEvents) {
     const { models, takesMessages } = KINDS[this.id];
     const hasPrice = models.find((model) => model.id === modelId)?.hasPrice;
     let spent = 0;
     this.copies?.heard(folder, prompt ?? '');
+    let mode = modeId;
+    events.onMode((next) => {
+      mode = next;
+      return Promise.resolve();
+    });
+    /** Asks, unless the mode of this moment says yes by itself. */
+    const approve = (ask: Parameters<TurnEvents['approve']>[0], sends = false) =>
+      mode === 'full' || (mode === 'auto' && !sends) ? Promise.resolve(true) : events.approve(ask);
     let count = 0;
     let words = 0;
     const report = () => {
@@ -92,12 +111,27 @@ export class FakeAgent implements AgentAdapter {
     if (prompt === null) return say('I picked up where I was. Everything is finished now.');
     const asks = (word: string) => prompt.toLowerCase().includes(word);
 
+    if (mode === 'plan') {
+      await say('I look around first, and change nothing.');
+      await step({ action: 'read', title: 'Read a file', detail: 'src/frost/warning.ts' }, null);
+      for (let wish = ''; ;) {
+        const answer = await events.plan({ text: PLAN + (wish && `\n\nChanged as you asked: ${wish}`) });
+        if (answer.modeId !== null) {
+          mode = answer.modeId;
+          await say(answer.text ? `I start, and keep this in mind: ${answer.text}` : 'I start with the plan.');
+          break;
+        }
+        wish = answer.text ?? 'nothing yet';
+        await say('I change the plan.');
+      }
+    }
+
     if (asks('helper')) {
       const ask = { action: 'other' as const, title: 'Ask the helper agent Explore', detail: 'Find where the time zone is set.', note: 'Find the time zone', output: null };
       events.step('helper', { ...ask, state: 'working' });
       await step({ action: 'search', title: 'Search the code', detail: 'timeZone', helper: 'Explore' }, 'src/garden.ts');
       await step({ action: 'read', title: 'Read a file', detail: 'src/garden.ts', helper: 'Explore' }, null);
-      if (asks('approval')) await events.approve({ title: 'Run a command', detail: 'rm .env', reason: 'It deletes a file that no checkpoint has.', helper: 'Explore' });
+      if (asks('approval')) await approve({ title: 'Run a command', detail: 'rm .env', reason: 'It deletes a file that no checkpoint has.', helper: 'Explore' });
       events.step('helper', { ...ask, output: 'It is set in src/garden.ts.', state: 'done' });
       return say('The helper found it in src/garden.ts.');
     }
@@ -105,19 +139,28 @@ export class FakeAgent implements AgentAdapter {
     if (asks('approval')) {
       await say('I need one more package for this.');
       const command = asks('long') ? LONG_COMMAND : 'npm install date-fns';
-      const allowed = await events.approve({ title: 'Run a command', detail: command, reason: 'It downloads from the internet.', note: 'I need this to compare dates.' });
+      const rules = ['npm install *'];
+      const always = asks('long') ? undefined : { rule: '`npm install`, with anything after it, in this project', rules, onChosen: () => {} };
+      const isKnown = always && rules.every((rule) => allowRules.includes(rule));
+      const allowed = isKnown || await approve({ title: 'Run a command', detail: command, reason: 'It downloads from the internet.', note: 'I need this to compare dates.', always });
       if (!allowed) return say('Then I leave it out. Nothing was installed.');
       await step({ action: 'command', title: 'Run a command', detail: command }, 'added 1 package in 2s');
       return say('Installed. You can use it now.');
     }
 
+    if (asks('push') && !sandbox) {
+      const detail = `git push${asks('force') ? ' --force' : ''} origin main`;
+      if (!(await approve({ title: 'Run a command', detail, reason: SENDS_REASON }, true))) return say('Then I do not push.');
+      await step({ action: 'command', title: 'Run a command', detail }, 'To example.com:garden.git\n   1a2b3c4..5d6e7f8  main -> main');
+      return say('Pushed.');
+    }
     if (asks('push')) {
       return say(await events.push({ branch: null, remote: null, force: asks('force') }));
     }
 
     if (asks('network')) {
       const ask = { title: 'Connect to a network address', detail: 'registry.npmjs.org', address: 'registry.npmjs.org', reason: ADDRESS_REASON };
-      return say((await events.approve(ask)) ? 'I can reach it.' : 'Then I do it without.');
+      return say((await approve(ask)) ? 'I can reach it.' : 'Then I do it without.');
     }
 
     if (asks('question')) {
@@ -152,7 +195,11 @@ export class FakeAgent implements AgentAdapter {
     await say('I will look at the code first.');
     await step({ action: 'search', title: 'Search', detail: 'frostWarning' }, 'src/frost/warning.ts\nsrc/frost/FrostBanner.tsx');
     await step({ action: 'read', title: 'Read a file', detail: 'src/frost/warning.ts' }, null);
+    if (mode === 'ask' && !(await approve({ title: 'Change a file', detail: 'src/frost/warning.ts\n\n- const zone = server.zone;\n+ const zone = garden.zone;', reason: null }))) {
+      return say('Then I leave the file as it is.');
+    }
     await step({ action: 'edit', title: 'Change a file', detail: 'src/frost/warning.ts' }, null);
+    if (mode === 'ask' && !(await approve({ title: 'Run a command', detail: 'npm test', reason: null }))) return say('Fixed, but not tested.');
     await step({ action: 'command', title: 'Run the tests', detail: 'npm test' }, '43 tests passed');
     await say(
       `Fixed. The warning used the date of the server; it now uses the time zone of the garden.\n\nYou asked: “${prompt}”. This was ${modelId}${effortId ? `, effort ${effortId}` : ''}.`,
@@ -163,6 +210,12 @@ export class FakeAgent implements AgentAdapter {
     ]);
   }
 }
+
+const PLAN = `## Use the time zone of the garden
+
+1. Change \`dayIn\` in \`src/frost/warning.ts\`, so that it takes the zone of the garden.
+2. Add a test with a garden in Tokyo.
+3. Run all tests.`;
 
 /** About eight seconds at the normal pace. The last line shows that nothing is missing. */
 export const LONG_REPLY = [

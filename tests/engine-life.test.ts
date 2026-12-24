@@ -78,13 +78,13 @@ test('a removed chat stops, disappears everywhere, and can be brought back', asy
 test('after a crash the turn is stopped, its question expires and the chat can continue', async () => {
   stop();
   const store = new Store(folder);
-  store.putProject({ id: 'p', name: 'p', folder, createdAt: 1, noCheckpoints: null, trustedAt: 1, brings: [], addresses: [], noWorktrees: null, setup: null, test: null, copies: [] });
+  store.putProject({ id: 'p', name: 'p', folder, createdAt: 1, noCheckpoints: null, trustedAt: 1, brings: [], addresses: [], allowed: [], sandbox: false, noWorktrees: null, setup: null, test: null, copies: [] });
   store.setTrust('p', readSettings(folder).digest);
-  store.putChat({ id: 'c', projectId: 'p', title: 'c', agentId: 'fake', modelId: 'fake-small', effortId: null, createdAt: 1, updatedAt: 1, waiting: [], worktree: null, limit: null, used: null, rewoundAt: null, removedAt: null });
+  store.putChat({ id: 'c', projectId: 'p', title: 'c', agentId: 'fake', modelId: 'fake-small', effortId: null, modeId: 'edits', createdAt: 1, updatedAt: 1, waiting: [], worktree: null, limit: null, used: null, rewoundAt: null, removedAt: null });
   store.putTurn({ id: 't', chatId: 'c', number: 1, state: 'working', stoppedBy: null, problem: null, startedAt: 1, endedAt: null, checkpointId: null, checkpointGaps: [], usage: null, removedAt: null });
   const item = { chatId: 'c', turnId: 't', createdAt: 1 };
   store.putItem({ ...item, id: 's', number: 1, kind: 'step', action: 'command', title: 'x', detail: null, note: null, helper: null, output: null, state: 'working' });
-  store.putItem({ ...item, id: 'a', number: 2, kind: 'approval', title: 'x', detail: 'x', note: null, reason: null, helper: null, address: null, state: 'open', allowed: null, forProject: false });
+  store.putItem({ ...item, id: 'a', number: 2, kind: 'approval', title: 'x', detail: 'x', note: null, reason: null, helper: null, address: null, always: null, state: 'open', allowed: null, forProject: false });
   store.close();
 
   await start();

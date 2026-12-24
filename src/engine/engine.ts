@@ -1,7 +1,7 @@
 import type { AgentAdapter } from './agents/agent.ts';
 import { Chats } from './chats.ts';
 import type { Copies } from './copies.ts';
-import { addProject, forgetAddress, refreshUntrusted, trustProject, updateProject } from './projects.ts';
+import { addProject, forgetAddress, forgetAllowed, refreshUntrusted, trustProject, updateProject } from './projects.ts';
 import { EngineServer } from './server.ts';
 import { Store } from './store.ts';
 
@@ -62,8 +62,12 @@ export async function startEngine({ folder, socketPath, key, build, agents, copi
         return {};
       },
       startChat: (params) => ({ chatId: chats.startChat(params) }),
-      updateChat: (params) => {
-        chats.updateChat(params);
+      updateChat: async (params) => {
+        await chats.updateChat(params);
+        return {};
+      },
+      setDefaultMode: ({ agentId, modeId }) => {
+        chats.setDefaultMode(agentId, modeId);
         return {};
       },
       loadChat: ({ chatId }, send) => {
@@ -99,6 +103,10 @@ export async function startEngine({ folder, socketPath, key, build, agents, copi
         forgetAddress(store, projectId, address);
         return {};
       },
+      forgetAllowed: ({ projectId, id }) => {
+        forgetAllowed(store, projectId, id);
+        return {};
+      },
       answerApproval: ({ allowed, forProject, ...ask }) => {
         chats.answerApproval(ask, allowed, forProject ?? false);
         return {};
@@ -128,6 +136,10 @@ export async function startEngine({ folder, socketPath, key, build, agents, copi
       },
       answerQuestion: ({ choices, text, ...ask }) => {
         chats.answerQuestion(ask, { choices, text });
+        return {};
+      },
+      answerPlan: ({ modeId, text, ...ask }) => {
+        chats.answerPlan(ask, { modeId, text });
         return {};
       },
     },

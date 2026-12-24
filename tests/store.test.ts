@@ -8,7 +8,7 @@ import type { Chat, NumberedChange, Project, TextItem } from '../src/protocol/in
 
 let folder: string;
 let store: Store;
-const project = (id: string): Project => ({ id, name: id, folder: `/${id}`, createdAt: 1, noCheckpoints: null, trustedAt: null, brings: [], addresses: [], noWorktrees: null, setup: null, test: null, copies: [] });
+const project = (id: string): Project => ({ id, name: id, folder: `/${id}`, createdAt: 1, noCheckpoints: null, trustedAt: null, brings: [], addresses: [], allowed: [], sandbox: false, noWorktrees: null, setup: null, test: null, copies: [] });
 
 beforeEach(() => {
   folder = mkdtempSync(join(tmpdir(), 'puffin-'));
@@ -71,7 +71,7 @@ test('a client gets the changes it missed, or null when they are gone', () => {
   expect(store.changesSince(3)).toEqual([]);
   expect(store.changesSince(4)).toBeNull();
 
-  const agent = { id: 'a', name: 'a', models: [], defaultModelId: null, problem: null, warnings: [], takesMessages: true };
+  const agent = { id: 'a', name: 'a', models: [], defaultModelId: null, modes: [], defaultModeId: null, problem: null, warnings: [], takesMessages: true };
   store.write(() => {
     for (let count = 0; count < 11_000; count++) store.announce({ type: 'agent', agent });
   });
@@ -81,7 +81,7 @@ test('a client gets the changes it missed, or null when they are gone', () => {
 
 test('chats that were removed long ago are deleted, others stay', () => {
   const chat = (id: string, removedAt: number | null): Chat => ({
-    id, projectId: 'p', title: id, agentId: 'a', modelId: 'm', effortId: null, createdAt: 1, updatedAt: 1, waiting: [], worktree: null, limit: null, used: null, rewoundAt: null, removedAt,
+    id, projectId: 'p', title: id, agentId: 'a', modelId: 'm', effortId: null, modeId: 'edits', createdAt: 1, updatedAt: 1, waiting: [], worktree: null, limit: null, used: null, rewoundAt: null, removedAt,
   });
   for (const one of [chat('old', 5), chat('recent', 50), chat('kept', null)]) store.putChat(one);
   store.purgeRemoved(10);
@@ -117,7 +117,7 @@ test('when a write cannot begin, the next one works as usual', () => {
 
 test('nothing of a deleted chat is left in the files, and a window that was away gets a snapshot', () => {
   const secret = 'the word PERSIMMON';
-  store.putChat({ id: 'c', projectId: 'p', title: secret, agentId: 'a', modelId: 'm', effortId: null, createdAt: 1, updatedAt: 1, waiting: [], worktree: null, limit: null, used: null, rewoundAt: null, removedAt: 5 });
+  store.putChat({ id: 'c', projectId: 'p', title: secret, agentId: 'a', modelId: 'm', effortId: null, modeId: 'edits', createdAt: 1, updatedAt: 1, waiting: [], worktree: null, limit: null, used: null, rewoundAt: null, removedAt: 5 });
   store.putItem({ id: 'i', chatId: 'c', turnId: 't', number: 1, createdAt: 1, kind: 'text', from: 'user', text: secret });
   store.setPrompt('c', secret);
   store.purgeRemoved(10);
@@ -129,12 +129,12 @@ test('nothing of a deleted chat is left in the files, and a window that was away
 });
 
 test('settings that an earlier version stored in an approval are removed', () => {
-  const ask = { chatId: 'c', turnId: 't', number: 1, createdAt: 1, kind: 'approval' as const, note: null, reason: null, helper: null, address: null, forProject: false, state: 'answered' as const, allowed: true };
+  const ask = { chatId: 'c', turnId: 't', number: 1, createdAt: 1, kind: 'approval' as const, note: null, reason: null, helper: null, address: null, always: null, forProject: false, state: 'answered' as const, allowed: true };
   store.putItem({ ...ask, id: 'old', title: 'Trust this project’s Claude settings', detail: 'KEY=secret' });
   store.close();
   // Back to the version before.
   const db = new DatabaseSync(join(folder, 'puffin.db'));
-  db.exec('drop table trust; drop table prompt; drop table received; alter table checkpoint drop column projectId; pragma user_version = 2');
+  db.exec('drop table trust; drop table prompt; drop table received; drop table setting; alter table checkpoint drop column projectId; pragma user_version = 2');
   db.close();
   store = new Store(folder);
   expect(store.item('old')).toMatchObject({ detail: 'Not kept.' });

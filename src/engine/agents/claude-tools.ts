@@ -19,7 +19,7 @@ export interface ToolDescription {
 export const PUSH_TOOL = 'mcp__puffin__push';
 export const GIT_TOOL = 'mcp__puffin__git';
 const MAX_OUTPUT = 20_000;
-const HIDDEN = new Set(['AskUserQuestion', 'TodoWrite', 'ToolSearch', 'TaskCreate', 'TaskGet', 'TaskList', 'TaskUpdate']);
+const HIDDEN = new Set(['AskUserQuestion', 'ExitPlanMode', 'TodoWrite', 'ToolSearch', 'TaskCreate', 'TaskGet', 'TaskList', 'TaskUpdate']);
 
 /** A tool call of Claude Code in words. The titles are ours: the agent does not write what the user decides on. */
 export function describeTool(folder: string, tool: string, input: ToolInput): ToolDescription {
@@ -58,8 +58,10 @@ export function describeTool(folder: string, tool: string, input: ToolInput): To
       return describe('other', 'Change git’s settings', ['action', 'name', 'branch', 'value'].map(text).filter(Boolean).join(' ') || null);
     case PUSH_TOOL:
       return describe('other', 'Ask to push', text('branch'));
-    default:
-      return describe('other', tool, null);
+    default: {
+      const [, server, name] = /^mcp__(.+?)__(.+)$/.exec(tool) ?? [];
+      return describe('other', server ? `Use the tool ${name} of ${server}` : tool, null);
+    }
   }
 }
 
@@ -100,6 +102,7 @@ export function leavesFolder(folder: string, tool: string, input: ToolInput): st
   const parts = relative(folder, path).toLowerCase().split(sep);
   if (parts.includes('.git')) return 'Git’s own files can run commands.';
   if (parts.includes('.claude')) return 'Claude’s own files can run commands.';
+  if (parts.at(-1) === '.mcp.json') return 'This file names programs that start with the agent.';
   return null;
 }
 
@@ -165,3 +168,24 @@ function shortPath(folder: string, path: string | null): string | null {
 }
 
 const marked = (mark: string, text: string | null) => text && text.split('\n').map((line) => mark + line).join('\n');
+
+export interface Rule {
+  toolName: string;
+  ruleContent?: string;
+}
+
+/** What a rule allows, in words. Null when we are not sure to say it exactly. */
+export function ruleInWords({ toolName, ruleContent }: Rule): string | null {
+  if (toolName.startsWith('mcp__')) return ruleContent === undefined ? describeTool('/', toolName, {}).title.replace(/^Use t/, 't') : null;
+  if (toolName === 'WebFetch') {
+    const host = /^domain:([\w.-]+)$/.exec(ruleContent ?? '')?.[1];
+    return host ? `web pages of ${host}` : null;
+  }
+  if (toolName !== 'Bash' || !ruleContent || /[`\n]/.test(ruleContent)) return null;
+  const start = ruleContent.replace(/ \*$/, '');
+  if (/\*|:$/.test(start)) return null; // A star further on counts too, and that is hard to say.
+  return start === ruleContent ? `exactly \`${start}\`` : `\`${start}\`, with anything after it`;
+}
+
+/** As in the settings of `claude`. */
+export const ruleText = ({ toolName, ruleContent }: Rule) => (ruleContent === undefined ? toolName : `${toolName}(${ruleContent.replace(/[\\()]/g, '\\$&')})`);

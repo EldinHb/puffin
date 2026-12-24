@@ -28,23 +28,30 @@ export const requests = {
    * folder brings something else by now, it is refused with "folder-changed" and the project is updated.
    */
   trustProject: { params: z.strictObject({ projectId: id, brings: z.array(Brought) }), result: nothing },
-  /** What is left out stays as it is. New copies use it; one that is there already is not set up again. */
+  /** What is left out stays as it is. The sandbox counts from the next turn on; the rest for new copies. */
   updateProject: {
-    params: z.strictObject({ projectId: id, setup: command.optional(), test: command.optional(), copies: z.array(z.string().trim().min(1)).max(100).optional() }),
+    params: z.strictObject({ projectId: id, sandbox: z.boolean().optional(), setup: command.optional(), test: command.optional(), copies: z.array(z.string().trim().min(1)).max(100).optional() }),
     result: nothing,
   },
   /** A chat exists from its first message on, so there are no empty chats. */
   startChat: {
-    params: z.strictObject({ projectId: id, agentId: id, modelId: id, effortId: id.nullable(), limit: limit.default(null), text, messageId }),
+    params: z.strictObject({ projectId: id, agentId: id, modelId: id, effortId: id.nullable(), /** Without it: the default of the agent. */ modeId: id.optional(), limit: limit.default(null), text, messageId }),
     result: z.object({ chatId: id }),
   },
-  /** A new title, another model or effort from the next turn on, or another limit, which counts at once. */
+  /** The mode that new chats with this agent start in. It comes back as `agent.defaultModeId`. */
+  setDefaultMode: { params: z.strictObject({ agentId: id, modeId: id }), result: nothing },
+  /**
+   * A new title, or another model or effort from the next turn on. Another mode counts at once, also
+   * during a turn; a question that is already open stays. When the agent refuses the mode, nothing
+   * changes. Another limit counts at once too. A model that does not have the mode of the chat puts it on the most careful one it has.
+   */
   updateChat: {
     params: z.strictObject({
       chatId: id,
       title: z.string().trim().min(1, 'A chat needs a title.').optional(),
       modelId: id.optional(),
       effortId: id.nullable().optional(),
+      modeId: id.optional(),
       limit: limit.optional(),
     }),
     result: nothing,
@@ -66,7 +73,7 @@ export const requests = {
   stopTurn: { params: z.strictObject({ chatId: id }), result: nothing },
   /** An answer names the chat, turn and item it is for, as they are in the item. */
   answerApproval: {
-    /** `forProject` keeps a yes for later turns too. Only when the item has an address. */
+    /** `forProject` keeps a yes for later turns too. Only when the item has an `address` or `always`. */
     params: z.strictObject({ ...ask, allowed: z.boolean(), forProject: z.boolean().optional() }),
     result: nothing,
   },
@@ -98,9 +105,19 @@ export const requests = {
   undoRewind: { params: z.strictObject({ chatId: id }), result: nothing },
   /** Takes back that an address was allowed for the project. It is asked again from the next turn on. */
   forgetAddress: { params: z.strictObject({ projectId: id, address: z.string().min(1) }), result: nothing },
+  /** Takes back an “always” of the user (`project.allowed`). It is asked again from the next turn on. */
+  forgetAllowed: { params: z.strictObject({ projectId: id, id }), result: nothing },
   /** Choices are labels of options. Text is the user's own answer, beside or instead of a choice. */
   answerQuestion: {
     params: z.strictObject({ ...ask, choices: z.array(z.string()), text: z.string().trim().min(1).nullable() }),
+    result: nothing,
+  },
+  /**
+   * With a mode: carry the plan out in it, and `chat.modeId` becomes that mode. Offer every mode of
+   * the agent that does not plan and that the model has. Without one: plan on; `text` says what should differ.
+   */
+  answerPlan: {
+    params: z.strictObject({ ...ask, modeId: id.nullable(), text: z.string().trim().min(1).nullable() }),
     result: nothing,
   },
 } as const;
