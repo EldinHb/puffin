@@ -31,7 +31,7 @@ export const MODES: AgentMode[] = [
   { id: 'edits', name: 'Accept edits', kind: 'edits', description: 'Changes project files without asking if you can get them back. Outside the sandbox, most commands ask.' },
   { id: 'plan', name: 'Plan', kind: 'plan', description: 'Reads and makes a plan. Changes nothing until you agree.' },
   { id: 'auto', name: 'Auto', kind: 'auto', description: 'Judges by itself what is safe, and asks about the rest.' },
-  { id: 'full', name: 'Full access', kind: 'full', description: 'Asks nothing, also not before a push. Use it only where nothing can be lost.' },
+  { id: 'full', name: 'Full access', kind: 'full', description: 'Asks nothing, also not before a push or a change to your own folder. Use it only where nothing can be lost.' },
 ];
 
 /** One repository of the chat, as the agent gets it. Its settings and rules count only for work in its folder. */

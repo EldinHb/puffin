@@ -40,7 +40,7 @@ const DESCRIPTIONS: Record<string, string> = {
   edits: 'Changes project files without asking if you can get them back, also with simple commands such as rm and cp. Outside the sandbox, other commands ask.',
   plan: 'Reads and makes a plan. Edits are refused, and commands that can change something ask.',
   auto: 'Commands work in the project, without network. When one needs more, another model of Codex judges it, and not you. A push, a post and what no checkpoint has still ask you.',
-  full: 'Asks nothing, also not before a push. Only with the sandbox on, leaving it still asks. Use it only where nothing can be lost.',
+  full: 'Asks nothing, also not before a push or a change to your own folder. Only with the sandbox on, leaving it still asks. Use it only where nothing can be lost.',
 };
 const CODEX_MODES: AgentMode[] = MODES.map((mode) => ({ ...mode, description: DESCRIPTIONS[mode.id]!, onlyBetweenTurns: mode.id === 'auto' }));
 
@@ -204,12 +204,12 @@ class CodexTurn {
     this.guard = new CodexGuard(given, dataFolder, modeId, events, (reviewer) => this.setReviewer(reviewer), (id) => this.reader.helperName(id));
   }
 
-  get modeId() {
-    return this.guard.modeId;
-  }
-
   private get hasCopy() {
     return this.folder !== this.turn.repositories[0].origin;
+  }
+
+  get modeId() {
+    return this.guard.modeId;
   }
 
   /** Returns what to go on with, when the user added a repository. */

@@ -10,9 +10,10 @@ export interface Copies {
   areFor(chat: Chat, repositories: Repository[]): boolean;
   /**
    * Makes the copy of one repository, beside the ones that are there. When the chat had one that is
-   * gone, it comes back in the same place, and `refill` brings the work back after its setup.
+   * gone, it comes back in the same place, and `refill` brings the work back after its setup. Rejects
+   * soon when `signal` aborts, and leaves nothing.
    */
-  create(chat: Chat, repository: Repository): Promise<Worktree>;
+  create(chat: Chat, repository: Repository, signal: AbortSignal): Promise<Worktree>;
   refill(chat: Chat, repositoryId: string): Promise<void>;
   /** Call it after the first setup of a copy: what that changed does not count as work of the agent. Returns those files. */
   afterSetup(chat: Chat, repositoryId: string): Promise<string[]>;
@@ -65,4 +66,6 @@ export interface Finished {
   leftOut: { repositoryId: string; paths: string[] }[];
   /** Branches in the copies that got commits in this turn, which are not in the result. The user's own did not change. */
   branches: { repositoryId: string; names: string[] }[];
+  /** The new `worktree.kept` of each copy. */
+  kept: { repositoryId: string; kept: Worktree['kept'] }[];
 }

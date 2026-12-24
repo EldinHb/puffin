@@ -151,6 +151,12 @@ export const Worktree = z.object({
    * `repository.setup`: those count for the next chat.
    */
   missing: z.array(z.string()).default([]),
+  /**
+   * Commits that the agent made in the copy and that are neither in the result nor in a branch of the
+   * user: by `name`, such as `feature`, `tag v2` or `stash`. Say it before the chat is removed. Puffin
+   * keeps them in the user's repository, also after that, and `git branch feature <ref>` brings one back.
+   */
+  kept: z.array(z.object({ name: z.string(), ref: z.string() })).default([]),
   /** False until the setup command has worked. */
   isReady: z.boolean(),
 });

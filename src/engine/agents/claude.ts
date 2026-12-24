@@ -693,6 +693,7 @@ class Guard {
       const sending = command === null ? null : sendsSomething(command);
       if (sending && sending.kind !== 'unclear') return `${sending.reason} ${SENDS_REASON}`;
       if (command !== null && changesOneOf(hookScripts, command, cwd)) return HOOK_REASON;
+      if (this.isTheirs(command, file, cwd)) return THEIRS_REASON;
       return this.mode.id === 'auto' ? null : this.losesWork(command, file, cwd);
     }
 
@@ -707,10 +708,15 @@ class Guard {
     return file && hasCheckpoint ? firstOf(repositories, (repository) => destroysFiles(repository, [file], agreed)) : null;
   }
 
+  /** Whether this changes the folder of the user, and not the copy. Only an Accept does that without a question. */
+  private isTheirs(command: string | null, file: string | null, cwd: string): boolean {
+    if (file !== null && this.folders.some((one) => isInside(one, file))) return false;
+    return this.turn.repositories.some(({ folder, origin }) => folder !== origin && (file !== null ? isInside(realPath(origin), realPath(file)) : command !== null && worksIn(command, cwd, origin)));
+  }
+
   /** Without the sandbox: why the user cannot get back what this changes in the project. The rest, also outside it, is up to `claude`. */
   private async losesWork(command: string | null, file: string | null, cwd: string): Promise<string | null> {
     const { repositories, hasCheckpoint } = this.turn;
-    if (command !== null && repositories.some(({ folder, origin }) => folder !== origin && worksIn(command, cwd, origin))) return THEIRS_REASON;
     if (file !== null && !this.folders.some((one) => isInside(one, file))) return null;
     if (!hasCheckpoint || !repositories[0].repository) return (command !== null ? this.folders.some((one) => changesSomething(command, cwd, one)) : file !== null && existsSync(file)) ? NO_CHECKPOINT : null;
     const agreed = [...this.agreed];

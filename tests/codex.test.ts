@@ -173,6 +173,36 @@ test('without a checkpoint a change of what is there asks, in Auto too, and only
   expect(await guard('plan').before(call('apply_patch', '*** Add File: new.txt'))).toMatchObject({ do: 'refuse' });
 });
 
+test('a change in the folder of the user itself asks in every mode but Full access, and in Auto the yes takes it out of the sandbox', async () => {
+  const copy = join(folder, 'copy');
+  const theirs = join(folder, 'theirs');
+  for (const place of [copy, theirs]) mkdirSync(place);
+  const asked: string[] = [];
+  const guard = (modeId: string, answer = false) =>
+    new CodexGuard(
+      { repositories: [{ id: 'one', name: 'one', access: 'change' as const, folder: copy, origin: theirs, repository: copy, hasCheckpoint: true, allowRules: [] }], sandbox: false, hookScripts: [], hasToken: false, places: { worktrees: [], closed: [] } },
+      join(folder, 'data'),
+      modeId,
+      { approve: ({ reason }) => (asked.push(reason ?? ''), Promise.resolve(answer)) },
+      () => Promise.resolve(),
+    );
+  const call = (tool_name: string, command: string): HookCall => ({ hook_event_name: 'PreToolUse', tool_name, tool_input: { command }, tool_use_id: command, cwd: copy });
+  const changes = [['Bash', `touch ${theirs}/x`], ['Bash', `git -C ${theirs} stash pop`], ['apply_patch', `*** Add File: ${theirs}/x`]] as const;
+  for (const modeId of ['ask', 'edits', 'auto']) for (const [tool, command] of changes) {
+    const one = guard(modeId);
+    if (modeId === 'auto') one.wall = 'auto';
+    expect(await one.before(call(tool, command)), `${modeId} ${command}`).toMatchObject({ do: 'refuse' });
+  }
+  expect(asked).toEqual(Array(9).fill(expect.stringContaining('your own folder')));
+  for (const [tool, command] of changes) expect(await guard('full').before(call(tool, command))).toEqual({ do: 'pass' });
+  const auto = guard('auto', true);
+  auto.wall = 'auto';
+  const [[, command]] = changes;
+  expect(await auto.before(call('Bash', command))).toMatchObject({ do: 'refuse', reason: expect.stringContaining('exactly the same command') as string });
+  expect(await auto.before(call('Bash', command))).toEqual({ do: 'pass' });
+  expect(asked).toHaveLength(10);
+});
+
 test('the data folder is closed by its real name too, when it is reached through a link', async () => {
   mkdirSync(join(folder, 'real/data'), { recursive: true });
   mkdirSync(join(folder, 'project'));

@@ -74,29 +74,31 @@ export function changesSomething(source: string, folder: string, project: string
   return isUnclear || targets.map(whereItIs).some((path) => path !== null && isInside(project, path));
 }
 
-/** True when this command names something in the project, or the project itself, to change or make it. Only what can be read in it. */
-export function changesIn(source: string, folder: string, project: string): boolean {
-  return changedBy(source, folder, MAKERS).targets.map((path) => realPath(path)).some((path) => isInside(project, path) || isInside(path, project));
-}
-
 /** Of git: what changes nothing, whatever the options. */
 const GIT_READS = new Set('status log diff show rev-parse rev-list ls-files ls-tree cat-file blame grep describe shortlog merge-base for-each-ref show-ref whatchanged name-rev help version'.split(' '));
 
 /** True when this command changes something in a place, or something that git keeps for it, such as its stash. */
-export function worksIn(source: string, folder: string, place: string): boolean {
+export function worksIn(source: string, folder: string, given: string): boolean {
+  const place = realPath(given);
   const targets: string[] = [];
   const folders = [folder];
   for (const found of readAll(source, 0)) {
     if ('writes' in found) add(found.writes, folders, targets);
     else if (found.program === 'cd' || found.program === 'pushd') enter(found.args, folders);
+    else if (MAKERS.has(found.program)) add(plain(found.args), folders, targets);
     else if (found.program === 'git') {
       const { command, folder: other } = readGit(found.args);
       const here = other === null ? folders : folders.map((one) => resolve(one, other));
-      const named = found.args.some(({ text }) => /^--(git-dir|work-tree)/.test(text)) && found.args.some(({ text }) => text.includes(place));
+      const named = found.args.some(({ text }) => /^--(git-dir|work-tree)/.test(text)) && found.args.some(({ text }) => text.includes(place) || text.includes(given));
       if (command !== undefined && !GIT_READS.has(command) && (named || here.some((one) => one !== '' && isInside(place, realPath(one))))) return true;
     } else ofCall(found, folders, '/dev/null', targets);
   }
   return targets.some((path) => isInside(place, realPath(path)));
+}
+
+/** True when this command names something in the project, or the project itself, to change or make it. Only what can be read in it. */
+export function changesIn(source: string, folder: string, project: string): boolean {
+  return changedBy(source, folder, MAKERS).targets.map((path) => realPath(path)).some((path) => isInside(project, path) || isInside(path, project));
 }
 
 function changedBy(source: string, folder: string, makers = new Set<string>()) {
