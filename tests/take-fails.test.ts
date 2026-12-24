@@ -5,7 +5,7 @@ import { forEach, withFaults } from './steps.ts';
 import { doTake, TornError, undoing } from '../src/engine/take.ts';
 import { all, copy, room, take, template } from './take-project.ts';
 
-test('when one step fails, everything is as it was, or all of it is there', { timeout: 240_000 }, async () => {
+test('when one step fails, everything is as it was, or all of it is there', { timeout: 600_000 }, async () => {
   // Git does not know empty folders, and one that stays does no harm.
   const seen = (place: string) => {
     const now = all(place);

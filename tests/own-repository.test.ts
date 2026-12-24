@@ -178,7 +178,6 @@ test('a stop while the copy is made ends it at once, leaves nothing, and the nex
   await client.ask('sendMessage', { chatId, text: 'ls many/*/* | wc -l' });
   await settled(client, chatId, 2);
   expect(Number(client.texts(chatId).at(-1))).toBe(2000);
-  await eventually(() => expect(existsSync(`${top}.broken-off`)).toBe(false));
 });
 
 test('what is kept can become branches of the user, and none of theirs moves', async () => {

@@ -152,6 +152,23 @@ test('codex: in Auto another model judges what leaves the project, and a push st
   expect(real.output(`touch ${denied}`)).toContain('did not allow this');
 });
 
+test('codex: a yes in Auto runs nothing by itself, so a push that the agent splits off asks again and goes out once', async ({ codex: real }) => {
+  real.modeId = 'auto';
+  const both = 'git commit -q --allow-empty -m "Once" && git push origin HEAD';
+  await real.openCodex([[run(both)], [run('git commit -q --allow-empty -m "Once"')], [run('git push origin HEAD')], [runOutside('git push origin HEAD')]]);
+  await real.start('Go.');
+  const seen: string[] = [];
+  const items = await real.answerAll(() => {
+    seen.push(`${real.pushed()}${real.git('log', '--format=%s').split('\n').filter((line) => line === 'Once').length}`);
+    return true;
+  });
+  await real.until('Done');
+  expect(items.map(({ detail }) => detail)).toEqual([both, 'git push origin HEAD']);
+  expect(seen).toEqual(['0', '1']); // Nothing was pushed before the second question, and the first command did not commit.
+  expect(real.git('log', '--format=%s').split('\n').filter((line) => line === 'Once')).toHaveLength(1);
+  expect(real.pushed()).toMatch(/^puffin\/\S+\n$/);
+});
+
 test('codex: in the sandbox work in the project is free, git works, and leaving it asks', async ({ codex: real }) => {
   real.sandbox = true;
   const outside = join(real.home, 'outside.txt');
