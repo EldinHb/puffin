@@ -108,7 +108,7 @@ export class ScriptedCopies implements Copies {
     }
     if (isNew && copy.text.includes('both')) for (const id of others) files[id] = OTHER_WORK;
     this.set(copy, turn.number, files);
-    const changed = chat.repositories.filter(({ repositoryId }) => files[repositoryId]?.length);
+    const changed = chat.repositories.filter(({ repositoryId, access }) => access === 'change' && files[repositoryId]?.length);
     const gaps: Finished['repositories'][number]['gaps'] = copy.text.includes('submodule') ? ['submodules'] : [];
     return Promise.resolve({ repositories: changed.map(({ repositoryId }) => ({ repositoryId, files: files[repositoryId]!, gaps, skippedHooks: copy.text.includes('hook') ? ['pre-commit'] : [] })), isNew, leftOut: [] });
   }

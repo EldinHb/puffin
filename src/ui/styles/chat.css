@@ -73,7 +73,14 @@
   .chat:not(.new) .composer textarea { margin-bottom: 4px; }
   .chat:not(.new) .composer .row { margin-left: -8px; max-width: none; }
 }
-@container (max-width: 600px) { .chat:not(.new) .composer .unit { display: none; } }
+.composer .unit-short { display: none; }
+@container (max-width: 600px) {
+  .chat:not(.new) .composer .unit { display: none; }
+  .chat:not(.new) .composer .unit-short { display: inline; }
+  .composer.stacked .model .effort { display: none; }
+}
+@container (max-width: 480px) { .composer.stacked .of { display: none; } }
+@container (max-width: 420px) { .chat:not(.new) .composer.stacked .use { display: none; } }
 @container (max-width: 520px) { .composer .model .effort { display: none; } }
 @container (max-width: 480px) { .chat.new h1 { font-size: var(--t-title); } }
 @container (max-width: 440px) {

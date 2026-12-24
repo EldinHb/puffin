@@ -9,11 +9,12 @@ import { Words } from '../components/Words.tsx';
 import { useSaidOnce } from '../lib/once.ts';
 import { placeOf } from '../lib/places.ts';
 import { useStore } from '../lib/store.ts';
-import { plainOutput, plural } from '../lib/text.ts';
+import { listed, plainOutput, plural } from '../lib/text.ts';
 import { openRepositorySettings } from '../settings/open.ts';
 import { Entering } from './Entering.tsx';
 import { notesOn, withoutTests } from './notes.ts';
 import { Notice } from './Notice.tsx';
+import { nameOf } from './repositories.ts';
 import { accept, bringBack, dealings, solve, targetOf, throwAway } from './results.ts';
 import { isWorking } from './turns.ts';
 
@@ -30,7 +31,7 @@ export function Result({ item }: { item: ResultItem }) {
       return <OpenResult item={item} />;
     case 'replaced':
       if (item.repositories.some(({ accepted }) => accepted)) return <AcceptedInPart item={item} />;
-      return <p className="dim">{count}, also in the newer result below.</p>;
+      return <Replaced item={item} count={count} />;
     case 'accepted':
       return <Accepted item={item} count={count} />;
     case 'thrown-away':
@@ -67,6 +68,26 @@ function Shown({ item, count }: { item: ResultItem; count: string }) {
         </p>
       )}
     </Entering>
+  );
+}
+
+/** The newer result holds everything, but not what lies in a repository that the agent may only read since. */
+function Replaced({ item, count }: { item: ResultItem; count: string }) {
+  const left = useEngine((state) => {
+    const chat = state.chats.get(item.chatId);
+    const newest = chat?.items.findLast((one) => one.kind === 'result' && one.state !== 'replaced');
+    if (!chat || newest?.kind !== 'result') return '';
+    const isLeft = ({ repositoryId, files }: ResultItem['repositories'][number]) =>
+      files.length > 0 &&
+      !newest.repositories.some((one) => one.repositoryId === repositoryId) &&
+      chat.chat.repositories.some((one) => one.repositoryId === repositoryId && one.access === 'read');
+    return listed(item.repositories.filter(isLeft).map(({ repositoryId }) => nameOf(repositoryId)));
+  });
+  if (!left) return <p className="dim">{count}, also in the newer result below.</p>;
+  return (
+    <p className="dim">
+      {count}. What changed in {left} is not in the newer result, because the agent may only read there now.
+    </p>
   );
 }
 

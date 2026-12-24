@@ -34,6 +34,7 @@ test('a second repository from the folder choice of a new chat: only for this ch
   await item(puffin, 'greenhouse-api').click();
   await item(puffin, 'Only read').click();
   await puffin.say('A job for both');
+  await expect(several(view)).toHaveAttribute('data-tip', 'This chat works in garden-planner and greenhouse-api (only read)');
   await several(view).click();
   await expect(page.getByRole('menu')).toContainText('Only read');
   await expect(page.getByRole('menu')).toContainText('from the next message on');
@@ -63,6 +64,25 @@ test('a running chat gets another repository from its own menu, by keyboard', as
   await expect(view.locator('.trust')).toHaveCount(0);
   await puffin.say('Both now');
   await expect(view.getByRole('region', { name: 'Result' }).locator('.repository > h4')).toHaveText(['garden-planner', 'greenhouse-api']);
+});
+
+test('a repository that the agent may only read from now on leaves the result, and the chat says so', async ({ puffin }) => {
+  await puffin.chooseTwo();
+  await puffin.say('A job for both');
+  const { view, page } = puffin;
+  const result = view.getByRole('region', { name: 'Result' });
+  await expect(result.locator('.repository > h4')).toHaveText(['garden-planner', 'greenhouse-api']);
+  await several(view).click();
+  await item(puffin, 'greenhouse-api').click();
+  // The choices stand below each other, also the one without a check.
+  const starts = await page.getByRole('menu').locator('button > span:not(.ic)').evaluateAll((all) => all.map((one) => Math.round(one.getBoundingClientRect().left)));
+  expect(starts).toHaveLength(2);
+  expect(starts[0]).toBe(starts[1]);
+  await expect(item(puffin, 'Only read')).toContainText('What it changed there leaves the result with the next message');
+  await item(puffin, 'Only read').click();
+  await puffin.say('One more thing');
+  await expect(view.getByText('What changed in greenhouse-api is not in the newer result, because the agent may only read there now.')).toBeVisible();
+  await expect(result.locator('.repository > h4')).toHaveText(['garden-planner']);
 });
 
 test('the agent asks for a repository: one yes gives it and trusts its folder', async ({ puffin }) => {
@@ -277,6 +297,13 @@ test('all of it can be read, and nothing is cut off: light, dark and Ledger, bot
     await look(`${mode}, large`);
     await puffin.size(1100, 700);
     await look(`${mode}, small`);
+  }
+  // A number alone does not say of what.
+  const chip = puffin.view.locator('.repositories');
+  for (const width of [1440, 1100, 900, 820, 720]) {
+    await puffin.size(width, 700);
+    expect(await chip.innerText(), `at ${width}`).toMatch(/^2\s+(repositories|repos)$/);
+    await look(`at ${width}`);
   }
   await puffin.palette('Ledger');
   await look('Ledger');

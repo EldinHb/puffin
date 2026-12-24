@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { repositoriesOf, type Agent, type AgentModel, type ChatState, type WaitingMessage } from '../../protocol/index.ts';
+import { repositoriesOf, type Agent, type AgentModel, type ChatState, type ProjectRepository, type WaitingMessage } from '../../protocol/index.ts';
 import { request, useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import type { IconName } from '../icons/icons.ts';
@@ -15,7 +15,7 @@ import { limitChoices, limitItems, limitName, money, whyNoLimit } from './limit.
 import { splitModels } from './models.ts';
 import { MODE_ICONS, modeItems, nextMode } from './modes.ts';
 import { Notice } from './Notice.tsx';
-import { addItem, openRepositories, placeOfTab } from './repositories.ts';
+import { addItem, nameOf, openRepositories, placeOfTab } from './repositories.ts';
 import { sending } from './sending.ts';
 import { Trust } from './Trust.tsx';
 import { isWorking, totalUse } from './turns.ts';
@@ -223,7 +223,7 @@ function StartChips({ tabId }: { tabId: string }) {
       <Chip icon="folder" className="folder" label={project ? `Project: ${name}` : undefined} onOpen={pickProject}>
         {name ?? 'Choose a folder'}
       </Chip>
-      <RepositoriesChip tabId={tabId} count={own.length} />
+      <RepositoriesChip tabId={tabId} list={own} />
       {!agents.length && <span className="dim">Looking for agents…</span>}
       {agent && (
         <Chip
@@ -275,16 +275,17 @@ function StartChips({ tabId }: { tabId: string }) {
 }
 
 /** Only there when a chat has more than one. */
-function RepositoriesChip({ tabId, count, isQuiet = false }: { tabId: string; count: number; isQuiet?: boolean }) {
+function RepositoriesChip({ tabId, list, isQuiet = false }: { tabId: string; list: ProjectRepository[]; isQuiet?: boolean }) {
   const place = () => placeOfTab(tabById(tabId)!);
-  if (count < 2) return null;
+  if (list.length < 2) return null;
+  const names = listed(list.map(({ repositoryId, access }) => `${nameOf(repositoryId)}${access === 'read' ? ' (only read)' : ''}`));
   return (
     <button
       type="button"
       className={cx('chip repositories', isQuiet && 'quiet')}
       aria-haspopup="menu"
-      aria-label={`${count} repositories`}
-      data-tip="The repositories of this chat"
+      aria-label={`${list.length} repositories: ${names}`}
+      data-tip={`This chat works in ${names}`}
       onClick={(event) => {
         const now = place();
         if (now) openRepositories(event.currentTarget, now);
@@ -292,8 +293,9 @@ function RepositoriesChip({ tabId, count, isQuiet = false }: { tabId: string; co
     >
       <Icon name="folder" />
       <span>
-        {count}
+        {list.length}
         <span className="unit"> repositories</span>
+        <span className="unit-short"> repos</span>
       </span>
     </button>
   );
@@ -371,7 +373,7 @@ function ChatChips({ tabId, chat: state }: { tabId: string; chat: ChatState }) {
           <Icon name="keyboard_arrow_down" />
         </button>
       )}
-      <RepositoriesChip tabId={tabId} count={chat.repositories.length} isQuiet />
+      <RepositoriesChip tabId={tabId} list={chat.repositories} isQuiet />
       {(spent || limit !== null || noLimit) && (spent || chat.limit !== null) && (
         <button
           type="button"

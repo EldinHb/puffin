@@ -109,11 +109,13 @@ export function openRepositories(anchor: HTMLElement, place: Place) {
   const all = engineState().repositories;
   const change = (next: ProjectRepository[]) => void attempt(place.key, () => place.set(next));
   const openOne = ({ repositoryId, access }: ProjectRepository) => {
+    const result = engineState().chats.get(place.key)?.items.findLast((item) => item.kind === 'result');
+    const hasWork = result?.kind === 'result' && result.state === 'open' && result.repositories.some((one) => one.repositoryId === repositoryId && one.files.length > 0);
     const choice = (to: Access, text: string, sub: string): MenuItem => ({ text, sub, checked: access === to, run: () => change(withAccess(list, repositoryId, to)) });
     openMenu(anchor, nameOf(repositoryId), [
       { head: nameOf(repositoryId) },
       choice('change', 'Change', 'The agent may change files in it'),
-      choice('read', 'Only read', 'Nothing in it changes'),
+      choice('read', 'Only read', hasWork ? 'What it changed there leaves the result with the next message' : 'Nothing in it changes'),
       // A chat that runs has a copy of it already.
       ...(isRunning ? [] : [{ text: 'Leave it out', icon: 'close', run: () => change(list.filter((one) => one.repositoryId !== repositoryId)) } satisfies MenuItem]),
     ]);

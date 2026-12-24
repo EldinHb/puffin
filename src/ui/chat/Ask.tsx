@@ -55,7 +55,7 @@ export function Approval({ item, unanswered }: { item: ApprovalItem; unanswered:
       )}
       {item.always && (
         <p className="why">
-          “Always allow” also lets the agent do this later without a question: <Rule text={item.always} />.
+          “Always allow” covers <Rule text={item.always} />.
         </p>
       )}
       <div className="answers">
