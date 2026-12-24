@@ -8,7 +8,8 @@ import { MODES, type AgentAdapter, type TurnEvents, type TurnInput, type TurnRep
 import { hookScripts } from './claude-hooks.ts';
 import { withoutPushKeys } from './claude-program.ts';
 import { KEY_PLACES, type ToolInput } from './claude-tools.ts';
-import { CodexGuard, type HookCall, type Wall } from './codex-guard.ts';
+import type { Wall } from './agent-guard.ts';
+import { CodexGuard, type HookCall } from './codex-guard.ts';
 import { instructionsFor } from './codex-instructions.ts';
 import { checkCodex, codexHome, findCodex, hasPrice, notSignedIn } from './codex-program.ts';
 import { CodexReader, type CodexEnd, type Note } from './codex-reader.ts';

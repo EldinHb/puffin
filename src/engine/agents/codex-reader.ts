@@ -2,7 +2,8 @@ import { ProblemError, type Usage } from '../../protocol/index.ts';
 import type { Step, TurnEvents } from './agent.ts';
 import { describeTool, outputOf, PUSH_TOOL, type ToolInput } from './claude-tools.ts';
 import { filesInPatch } from './codex-commands.ts';
-import { describePatch, withoutPrefix, type HookCall } from './codex-guard.ts';
+import { describePatch, withoutPrefix } from './agent-guard.ts';
+import type { HookCall } from './codex-guard.ts';
 import { dollarsFor, notSignedIn, type Tokens } from './codex-program.ts';
 
 /** A part of the work, as far as we use it. Each kind has some of these. */
