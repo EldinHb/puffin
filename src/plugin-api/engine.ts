@@ -67,6 +67,8 @@ export interface Host {
 export interface GitOptions {
   /** For a command that reads the files, such as `status`. Then the folder has to be the top of the repository, and branches have no name. */
   looksAtFiles?: boolean;
+  /** For a command that has to know where a letter ends, or its capital. */
+  isUtf8?: boolean;
   input?: string;
   signal?: AbortSignal;
   /** Each piece of what it prints, as it comes. */

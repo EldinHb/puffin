@@ -13,6 +13,7 @@ import { ScriptedCopies } from './scripted-copies.ts';
 import { rescue } from './rescue.ts';
 import { fakePlugins } from '../plugins/fakes.ts';
 import { filesPlugin } from '../plugins/files/engine.ts';
+import { searchPlugin } from '../plugins/search/engine.ts';
 import { Worktrees } from './worktrees.ts';
 
 // The engine's own process. The app starts it with: engine.js <data folder> <socket> <claude|fake>
@@ -76,7 +77,7 @@ const engine = await startEngine({
   key: connectionKey(folder),
   build: __BUILD__,
   agents: scripted ? (['fake', 'codex', 'antigravity'] as const).map((id) => new FakeAgent(undefined, id, scripted)) : [new ClaudeAgent(folder), new CodexAgent(folder), new AntigravityAgent(folder)],
-  plugins: scripted ? fakePlugins() : [filesPlugin],
+  plugins: scripted ? fakePlugins() : [filesPlugin, searchPlugin],
   copies: scripted ?? ((store, queue) => new Worktrees(store, copiesFolder(folder), queue)),
   onDamaged: stop,
   onDone: stop,

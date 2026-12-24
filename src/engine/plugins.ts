@@ -141,7 +141,7 @@ export class Plugins {
     return {
       folderOf: (place) => this.chats.folderOf(place),
       inTurn: (repositoryId, work) => this.queue.run([repository(store, repositoryId).folder], work),
-      git: (folder, args, { looksAtFiles, ...options } = {}) => (looksAtFiles ? lookAtFiles(folder, args, options) : git(folder, args, { ...options, isWhole: true })),
+      git: (folder, args, { looksAtFiles, isUtf8, ...options } = {}) => (looksAtFiles ? lookAtFiles(folder, args, options) : git(folder, args, { ...options, isWhole: true, ...(isUtf8 && { env: { LC_ALL: process.platform === 'darwin' ? 'en_US.UTF-8' : 'C.UTF-8' } }) })),
       takeAway: (folder, path) => takeAway(folder, path, one.manifest.name, this.kept),
       env: shellEnv,
       changed: () => this.tell(one),
