@@ -1,4 +1,4 @@
-import { isRecord, isTextList } from '../lib/saved.ts';
+import { isRecord, isTextList } from '../lib/check.ts';
 
 // The pane layout: a tree of splits and panes, and every pane holds its own tabs. These functions
 // never change a layout; they return the next one.

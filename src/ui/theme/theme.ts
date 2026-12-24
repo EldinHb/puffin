@@ -1,4 +1,5 @@
-import { isRecord, savedStore } from '../lib/saved.ts';
+import { isRecord } from '../lib/check.ts';
+import { savedStore } from '../lib/saved.ts';
 import { coloursFrom } from './colour.ts';
 import { THEMES, type Theme, type ThemeId } from './tokens.ts';
 

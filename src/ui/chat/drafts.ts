@@ -1,5 +1,6 @@
 import type { ClientState, Project, Agent, AgentModel } from '../../protocol/index.ts';
-import { isRecord, savedStore } from '../lib/saved.ts';
+import { isRecord } from '../lib/check.ts';
+import { savedStore } from '../lib/saved.ts';
 
 // What the user typed but did not send, and what a new chat will start with. Kept over a restart.
 

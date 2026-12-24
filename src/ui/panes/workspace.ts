@@ -1,5 +1,6 @@
+import { isRecord } from '../lib/check.ts';
+import { savedStore } from '../lib/saved.ts';
 import { createStore } from '../lib/store.ts';
-import { isRecord, savedStore } from '../lib/saved.ts';
 import {
   closeTab,
   fits,

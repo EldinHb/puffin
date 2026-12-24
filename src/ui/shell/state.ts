@@ -1,6 +1,7 @@
 import type { IconName } from '../icons/icons.ts';
+import { isRecord, isTextList } from '../lib/check.ts';
+import { savedStore } from '../lib/saved.ts';
 import { createStore } from '../lib/store.ts';
-import { isRecord, isTextList, savedStore } from '../lib/saved.ts';
 
 // Small pieces of state that belong to the window as a whole.
 

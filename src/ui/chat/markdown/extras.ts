@@ -108,6 +108,11 @@ function cellsOf(line: Line): Line[] {
       });
     }
   }
+  for (const cell of cells) {
+    const [first, last] = [cell[0], cell.at(-1)];
+    if (first?.type === 'text') first.value = first.value!.trimStart();
+    if (last?.type === 'text') last.value = last.value!.trimEnd();
+  }
   // The bars at the outside do not make cells.
   if (cells.length > 1 && !cells[0]!.length) cells.shift();
   if (cells.length > 1 && !cells.at(-1)!.length) cells.pop();

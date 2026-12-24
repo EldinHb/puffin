@@ -35,9 +35,3 @@ function load<T>(name: string, read: (saved: unknown) => T | null): T | null {
 addEventListener('pagehide', () => {
   for (const save of [...unsaved.values()]) save();
 });
-
-export const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
-export const isTextList = (value: unknown): value is string[] =>
-  Array.isArray(value) && value.every((one) => typeof one === 'string');
