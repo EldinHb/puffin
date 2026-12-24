@@ -147,5 +147,5 @@ export function useHomes(prepare = async () => {}) {
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
     rmSync(room, { recursive: true, force: true, maxRetries: 5 });
-  });
+  }, 240_000);
 }
