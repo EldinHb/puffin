@@ -2,6 +2,7 @@ import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { connectionKey, copiesFolder, openDataFolder } from '../system/data-folder.ts';
+import { AntigravityAgent } from './agents/antigravity.ts';
 import { ClaudeAgent } from './agents/claude.ts';
 import { CodexAgent } from './agents/codex.ts';
 import { FakeAgent } from './agents/fake.ts';
@@ -72,7 +73,7 @@ const engine = await startEngine({
   socketPath,
   key: connectionKey(folder),
   build: __BUILD__,
-  agents: scripted ? (['fake', 'codex', 'antigravity'] as const).map((id) => new FakeAgent(undefined, id, scripted)) : [new ClaudeAgent(folder), new CodexAgent(folder)],
+  agents: scripted ? (['fake', 'codex', 'antigravity'] as const).map((id) => new FakeAgent(undefined, id, scripted)) : [new ClaudeAgent(folder), new CodexAgent(folder), new AntigravityAgent(folder)],
   copies: scripted ?? ((store) => new Worktrees(store, copiesFolder(folder))),
   onDamaged: stop,
   onDone: stop,

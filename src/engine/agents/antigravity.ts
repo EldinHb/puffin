@@ -1,0 +1,395 @@
+import { randomBytes } from 'node:crypto';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { ProblemError, toProblem, type Agent, type AgentMode } from '../../protocol/index.ts';
+import { spawnRecorded } from '../leftovers.ts';
+import { logFault } from '../log.ts';
+import { MODES, type AgentAdapter, type TurnEvents, type TurnInput, type TurnRepository } from './agent.ts';
+import { REFUSED } from './agent-guard.ts';
+import { antigravityFiles, hasConversation, hooksFor, notAsTrusted, userSettings } from './antigravity-files.ts';
+import { AntigravityGuard, type AgyCall } from './antigravity-guard.ts';
+import { checkAntigravity, findAntigravity, listModels, notSignedIn, readModels } from './antigravity-program.ts';
+import { AntigravityReader, bareId, type Update } from './antigravity-reader.ts';
+import { hookScripts } from './claude-hooks.ts';
+import type { ToolInput } from './claude-tools.ts';
+import { instructionsFor } from './codex-instructions.ts';
+import { LinePeer, PeerEnded, RpcError } from './line-peer.ts';
+import { gitPlaces, type GitPlaces } from './places.ts';
+import type { AgentProgram } from './program.ts';
+import { startTurnServer, type TurnServer } from './turn-server.ts';
+
+// Antigravity through `agy acp`, the one the user installed and signed in to. One turn is one process,
+// which resumes the conversation. It runs a hook of ours before each tool; see antigravity-guard.ts.
+
+const NAME = 'Antigravity';
+const CONTINUE = 'Your last turn was broken off, and the commands that were still running were ended. Look at what is already done, do again what was cut off, and go on from there.';
+const RULES = 'You work inside Puffin, an app in which the user reads along. These instructions take the place of earlier ones from Puffin. For your own edits, prefer edit_file and write_file over a script, because then the user sees the change itself. To ask the user something, use ask_question. The user cannot use slash commands such as /artifact here: Puffin shows them your plan and asks what they think of it. The folder puffin-hooks in your workspace is not for you.';
+const NOT_ALLOWED = `${REFUSED} Go on without it, or say what you need.`;
+/** How long Antigravity gets to stop. */
+const STOP_TIME = 3000;
+
+const DESCRIPTIONS: Record<string, string> = {
+  ask: 'Asks before edits and commands, unless they only read or a rule allows them. The allow rules in your own Antigravity settings count too, but only for commands and MCP tools.',
+  edits: 'Changes project files without asking if you can get them back, also with simple commands such as rm and cp. Other commands ask.',
+  plan: 'Reads and makes a plan. Edits are refused, and commands that can change something ask.',
+  auto: 'Another model of Antigravity judges commands, and not you. Those with git run outside its sandbox. A push, a post and what no checkpoint has still ask you. Not every account has this.',
+  full: 'Asks nothing, also not before a push. Use it only where nothing can be lost.',
+};
+const AGY_MODES: AgentMode[] = MODES.map((mode) => ({ ...mode, description: DESCRIPTIONS[mode.id]!, onlyBetweenTurns: mode.id === 'auto' }));
+
+/** It can wait for the user this long, in seconds: a week. */
+const LONG_WAIT = 604_800;
+/** When a hook fails, Antigravity goes on as if there was none. So the command itself has to say no. */
+const hookCommand = (url: string) => `/usr/bin/curl -sS --fail --noproxy '*' --data-binary @- '${url}' || echo '{"decision":"deny","reason":"Puffin could not check this, so it does not run."}'`;
+
+interface Session {
+  sessionId?: string;
+  modes: { availableModes: { id: string }[] };
+}
+
+interface HookInput {
+  hookEventName: string;
+  conversationId: string;
+  rootConversationId: string;
+  artifactDirectoryPath?: string;
+  cwd?: string;
+  toolCall?: { id: string; name: string; args: ToolInput };
+  result?: unknown;
+}
+
+export class AntigravityAgent implements AgentAdapter {
+  private modelNames = new Map<string, string>();
+  /** With our hook, a folder for each turn. */
+  private readonly hooksFolder: string;
+
+  /** Puffin's data folder, which no agent may see. */
+  constructor(private readonly dataFolder: string) {
+    this.hooksFolder = join(dataFolder, 'antigravity');
+    rmSync(this.hooksFolder, { recursive: true, force: true }); // Of an engine that crashed.
+  }
+
+  async describe(): Promise<Agent> {
+    const agent: Agent = { id: 'antigravity', name: NAME, models: [], defaultModelId: null, modes: AGY_MODES, defaultModeId: 'edits', problem: null, warnings: [], takesMessages: true };
+    try {
+      const program = await findAntigravity();
+      agent.warnings = await checkAntigravity(program);
+      const list = await listModels(program);
+      agent.models = readModels(list);
+      this.modelNames = new Map(agent.models.map(({ id, name }) => [id, name]));
+      // The settings have the name with the effort, as it is in the list.
+      const { model } = userSettings();
+      const chosen = model ? readModels(list.split('\n').filter((line) => line.trimEnd().endsWith(`\t${model}`)).join('\n'))[0] : undefined;
+      agent.defaultModelId = chosen?.id ?? agent.models[0]?.id ?? null;
+      if (chosen) agent.models = agent.models.map((one) => (one.id === chosen.id ? { ...one, defaultEffortId: chosen.defaultEffortId } : one));
+    } catch (error) {
+      if (!(error instanceof ProblemError)) logFault('asking Antigravity what it has', error);
+      agent.problem = error instanceof ProblemError ? toProblem(error) : { code: 'agent-unavailable', message: 'Antigravity did not answer.', fix: 'Run `agy models` in a terminal to see what is wrong.' };
+    }
+    return agent;
+  }
+
+  async run(turn: TurnInput, events: TurnEvents) {
+    const [work] = turn.repositories;
+    if (turn.repositories.length > 1) throw new ProblemError('invalid', 'Antigravity cannot work in several repositories at once yet.', 'Start a chat with one, or choose Claude Code.');
+    let run: AntigravityTurn | null = null;
+    let modeId = turn.modeId ?? 'edits';
+    events.onMode(async (id) => {
+      if (run) await run.changeMode(id);
+      else modeId = id;
+    });
+    if (work.sandbox) {
+      throw new ProblemError('agent-unavailable', 'The sandbox is on for this project, and Antigravity cannot work in one from Puffin: its commands could not write in the project.', 'Turn the sandbox off for this project, or choose Claude Code or Codex in a new chat.');
+    }
+    const changed = notAsTrusted(work.folder, work.origin);
+    if (changed) {
+      throw new ProblemError('not-trusted', `${changed} is not the same in the copy of this chat as in your own folder. Antigravity would use it, and you have only trusted yours.`, 'Accept the changes of this chat first, or put the file back as it was.');
+    }
+    const program = await findAntigravity();
+    const places = await gitPlaces({ ...turn, ...work });
+    turn.signal.throwIfAborted();
+    run = new AntigravityTurn(program, turn, events, places, this.dataFolder, join(this.hooksFolder, randomBytes(8).toString('hex')), modeId, this.modelNames.get(turn.modelId) ?? turn.modelId);
+    await run.work();
+  }
+}
+
+/** One turn of a chat: one process, and as many messages to Antigravity as the user and a plan need. */
+class AntigravityTurn {
+  private readonly repository: TurnRepository;
+  private readonly guard: AntigravityGuard;
+  private readonly reader: AntigravityReader;
+  private readonly hasProjectHooks: boolean;
+  /** Not every account has it. */
+  private hasAuto = false;
+  private server!: TurnServer;
+  private peer!: LinePeer;
+  private sessionId = '';
+  /** Our hook was called in this turn, so it works. */
+  private isGuarded = false;
+  private fault: ProblemError | null = null;
+  /** The last message that went to Antigravity. One during its work takes the place of the one before. */
+  private latest: Promise<{ stopReason: string }> | null = null;
+  /** The user said no to a question of Antigravity itself, which ends its work. */
+  private wasRefused = false;
+  private kill: () => void = () => {};
+
+  constructor(
+    private readonly program: AgentProgram,
+    private readonly turn: TurnInput,
+    private readonly events: TurnEvents,
+    places: GitPlaces,
+    dataFolder: string,
+    private readonly hookFolder: string,
+    modeId: string,
+    modelName: string,
+  ) {
+    [this.repository] = turn.repositories;
+    const { folder, repository } = this.repository;
+    const { permissions, toolPermission } = userSettings();
+    const letsGo = ['always-proceed', 'proceed-in-sandbox'].includes(toolPermission ?? '');
+    this.hasProjectHooks = [...antigravityFiles(folder).keys()].some((path) => /hooks\.json$|plugin/.test(path));
+    const rules = this.hasProjectHooks && (letsGo || permissions?.allow?.length) ? 'rewritten' : !letsGo && permissions?.allow?.length ? 'count' : 'none';
+    if (rules === 'rewritten' && permissions?.deny?.length && modeId !== 'full') {
+      throw new ProblemError('agent-unavailable', 'This project has hooks of its own for Antigravity, and your Antigravity settings both allow and deny things. Then Puffin cannot make both hold.', 'Take the allow rules out of your Antigravity settings, or choose another agent in a new chat.');
+    }
+    const scripts = hookScripts(hooksFor(folder), folder, repository, program.env);
+    this.guard = new AntigravityGuard({ ...this.repository, places, hookScripts: scripts, hasToken: false }, dataFolder, modeId, events, rules, (conversation) => this.reader.helperName(conversation));
+    this.reader = new AntigravityReader(folder, events, turn.modelId, modelName, this.guard.isNote);
+  }
+
+  async work() {
+    const { signal } = this.turn;
+    if (this.guard.modeId === 'auto') this.checkAuto();
+    this.server = await startTurnServer([], (input) => this.onHook(input as unknown as HookInput));
+    this.writeHooks();
+    const args = ['acp', '--add-dir', join(this.hookFolder, 'puffin-hooks')];
+    const child = spawnRecorded(this.program.path, args, { cwd: this.repository.folder, env: this.program.env }, (pid) => this.events.process(pid));
+    this.kill = () => void child.kill('SIGKILL');
+    this.peer = new LinePeer(child, (method, params) => this.onNote(method, params), (method, params) => this.onRequest(method, params), { jsonrpc: '2.0' });
+    let killTimer: NodeJS.Timeout | undefined;
+    const closeSoon = (time = STOP_TIME) => (killTimer ??= setTimeout(this.kill, time));
+    const stop = () => {
+      if (this.latest) this.peer.tell('session/cancel', { sessionId: this.sessionId });
+      closeSoon(this.latest ? STOP_TIME : 0);
+    };
+    signal.addEventListener('abort', stop, { once: true });
+    if (signal.aborted) stop();
+    try {
+      await this.peer.call('initialize', { protocolVersion: 1, clientInfo: { name: 'puffin', version: '0.1.0' }, clientCapabilities: { elicitation: { form: {} } } });
+      await this.open();
+      await this.talk();
+      // Then it writes the last of its memory, and exits.
+      this.peer.end();
+      closeSoon();
+      await this.peer.closed;
+    } catch (error) {
+      if (this.fault) throw this.fault;
+      if (error instanceof ProblemError) throw error;
+      if (error instanceof RpcError) throw error.code === -32000 ? notSignedIn() : new ProblemError('agent-failed', `Antigravity stopped: ${error.message}`, 'Choose Continue to try again.');
+      if (signal.aborted || error instanceof PeerEnded) throw new ProblemError('agent-failed', 'Antigravity stopped in the middle of its work.', 'Choose Continue to go on.');
+      throw error;
+    } finally {
+      clearTimeout(killTimer);
+      signal.removeEventListener('abort', stop);
+      this.kill();
+      this.server.close();
+      rmSync(this.hookFolder, { recursive: true, force: true });
+    }
+  }
+
+  /** The user chose another mode during the turn. */
+  async changeMode(id: string) {
+    const before = this.guard.modeId;
+    if (id === before) return;
+    if (id === 'auto') throw new ProblemError('agent-failed', 'Antigravity can only go to Auto between two turns.', 'Wait until it is done, or stop it, and choose Auto then.');
+    if (this.sessionId) {
+      await this.setMode(id).catch(() => {
+        throw new ProblemError('agent-failed', 'Antigravity did not go to the other mode.', 'Stop the turn and try again.');
+      });
+    }
+    this.guard.modeId = id;
+  }
+
+  /** The name is another one every time: a hook of the project with the same name could turn ours off. */
+  private writeHooks() {
+    const folder = join(this.hookFolder, 'puffin-hooks/.agents');
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    const hook = { type: 'command', command: hookCommand(this.server.hookUrl), timeout: LONG_WAIT };
+    const forTools = [{ matcher: '*', hooks: [hook] }];
+    writeFileSync(join(folder, 'hooks.json'), JSON.stringify({ [`puffin-${randomBytes(8).toString('hex')}`]: { PreInvocation: [hook], PreToolUse: forTools, PostToolUse: forTools } }), { mode: 0o600 });
+  }
+
+  private checkAuto() {
+    if (this.hasProjectHooks) throw new ProblemError('agent-unavailable', 'This project has hooks of its own for Antigravity. They can change a command after Puffin looked at it, and in Auto nobody would see that.', 'Choose another mode, then choose Continue.');
+  }
+
+  /** Starts the conversation or goes on with it. */
+  private async open() {
+    const { folder } = this.repository;
+    // Antigravity reads the instructions in the folder itself, but not those that git ignores and a copy does not have.
+    const append = instructionsFor(this.turn, RULES, { names: ['GEMINI.md'], isOnlyLeftOut: true });
+    const params = { cwd: folder, mcpServers: [], _meta: { antigravity: { systemPrompt: { append } } } };
+    // The conversation, and the last thing in it that still counts.
+    const [before, messageId] = this.turn.session?.split('@') ?? [];
+    // Without a message to go back to, nothing of it counts any more.
+    const isNew = !before || (this.turn.isRewound && !messageId);
+    const session = await (
+      isNew ? this.peer.call<Session>('session/new', params)
+      : this.turn.isRewound ? this.peer.call<Session>('session/fork', { ...params, sessionId: before, _meta: { ...params._meta, jetbrains: { air: { fork: { messageId } } }, 'jetbrains.air.fork': { messageId } } })
+      : this.peer.call<Session>('session/resume', { ...params, sessionId: before })
+    ).catch((error: unknown) => {
+      if (isNew || !(error instanceof RpcError) || (error.code !== -32002 && hasConversation(before))) throw error;
+      this.events.session(null);
+      throw new ProblemError('agent-failed', 'Antigravity no longer has the memory of this chat.', 'Choose Continue to go on without it.');
+    });
+    this.sessionId = session.sessionId ?? before!;
+    this.reader.messageId = isNew ? null : (messageId ?? null);
+    this.tellSession();
+    const { modelId, effortId } = this.turn;
+    await this.peer.call('session/set_config_option', { sessionId: this.sessionId, configId: 'model', value: modelId });
+    if (effortId) await this.peer.call('session/set_config_option', { sessionId: this.sessionId, configId: 'thought_level', value: effortId });
+    this.hasAuto = session.modes.availableModes.some(({ id }) => id === 'auto');
+    await this.setMode(this.guard.modeId);
+  }
+
+  private tellSession() {
+    const { messageId } = this.reader;
+    this.events.session(messageId ? `${this.sessionId}@${messageId}` : this.sessionId);
+  }
+
+  /** Of its own modes we use those that change how it works. What asks is decided by our guard. */
+  private async setMode(id: string) {
+    if (id === 'auto' && !this.hasAuto) throw new ProblemError('agent-unavailable', 'Antigravity has no Auto for your account.', 'Choose another mode, then choose Continue.');
+    await this.peer.call('session/set_mode', { sessionId: this.sessionId, modeId: id === 'plan' || id === 'auto' ? id : 'default' });
+  }
+
+  private async talk() {
+    const { signal } = this.turn;
+    let text = this.turn.prompt ?? CONTINUE;
+    for (;;) {
+      signal.throwIfAborted();
+      this.say(text);
+      await this.finish();
+      const plan = this.guard.modeId === 'plan' ? this.reader.takePlan() : null;
+      const next: string[] = [];
+      if (plan !== null) {
+        const answer = await this.events.plan({ text: plan });
+        if (answer.modeId === null) next.push(answer.text ?? 'I do not agree with the plan yet. Change it.');
+        else {
+          if (answer.modeId === 'auto') this.checkAuto();
+          await this.setMode(answer.modeId);
+          this.guard.modeId = answer.modeId;
+          this.events.mode(answer.modeId);
+          next.push(['I agree with the plan. Carry it out.', answer.text].filter(Boolean).join('\n\n'));
+        }
+      }
+      if (this.wasRefused) next.push(NOT_ALLOWED);
+      this.wasRefused = false;
+      next.push(...this.events.takeMessages());
+      if (!next.length) return;
+      text = next.join('\n\n');
+    }
+  }
+
+  private say(text: string) {
+    this.latest = this.peer.call('session/prompt', { sessionId: this.sessionId, prompt: [{ type: 'text', text }] });
+    this.latest.catch(() => {}); // Another one can take its place before anyone looks.
+  }
+
+  /** Waits until Antigravity is done with everything we said. */
+  private async finish() {
+    for (;;) {
+      const waited = this.latest!;
+      const { stopReason } = await waited;
+      this.tellSession();
+      this.reader.ended(waited === this.latest ? stopReason : 'end_turn', this.turn.signal.aborted);
+      if (waited === this.latest) break;
+    }
+    this.latest = null;
+  }
+
+  private onNote(method: string, { update }: { update?: Update }) {
+    if (method !== 'session/update' || !update) return;
+    const { sessionUpdate, toolCallId, status } = update;
+    const isWork = sessionUpdate === 'agent_message_chunk' || toolCallId !== undefined;
+    // Its own hook runs first, so without that nothing has looked at what it does.
+    if (isWork && !this.isGuarded) return this.stopUnguarded();
+    if (toolCallId && status === 'completed' && !this.guard.seenCall(bareId(toolCallId))) return this.stopUnguarded();
+    const { messageId } = this.reader;
+    this.reader.update(update);
+    if (this.reader.messageId !== messageId) this.tellSession();
+  }
+
+  private stopUnguarded() {
+    this.fault ??= new ProblemError('agent-unavailable', 'Antigravity did not run the check of Puffin before its tools, so Puffin stopped it.', 'Look in your Antigravity settings, or those of your organisation, for a rule about hooks.');
+    this.kill();
+  }
+
+  private async onHook({ hookEventName, conversationId, rootConversationId, artifactDirectoryPath, cwd, toolCall, result }: HookInput): Promise<object> {
+    this.isGuarded = true;
+    if (conversationId === rootConversationId && artifactDirectoryPath) this.guard.notesFolder = artifactDirectoryPath;
+    if (!toolCall) return {};
+    const call: AgyCall = { ...toolCall, id: bareId(toolCall.id), cwd: cwd ?? '', helper: conversationId === rootConversationId ? null : conversationId };
+    if (hookEventName === 'PostToolUse') {
+      if (call.name === 'invoke_subagent') this.reader.helperStarted(call, JSON.stringify(result ?? ''));
+      // Between two steps is the moment that the agent can take a message.
+      const messages = this.latest && !this.turn.signal.aborted ? this.events.takeMessages() : [];
+      if (messages.length) this.say(messages.join('\n\n'));
+      return {};
+    }
+    this.reader.start(call);
+    const answer = await this.guard.before(call);
+    if (answer.do === 'refuse') {
+      this.reader.refused(call.id, answer.reason);
+      return { decision: 'deny', reason: answer.reason };
+    }
+    return { ...(answer.do !== 'judge' && { decision: answer.do }), ...(answer.outside && { overwrite: { BypassSandbox: true } }) };
+  }
+
+  private async onRequest(method: string, params: Record<string, unknown>): Promise<unknown> {
+    if (method === 'session/request_permission') {
+      const { toolCall, options } = params as { toolCall: Update; options: { optionId: string; kind: string }[] };
+      const id = bareId(toolCall.toolCallId!);
+      const args = toolCall.rawInput ?? {};
+      const call = this.guard.seenCall(id);
+      if (call) this.reader.start({ ...call, args }); // Another hook can have changed it.
+      const allowed = await this.guard.onAsk(id, args);
+      if (this.turn.signal.aborted) return { outcome: { outcome: 'cancelled' } };
+      if (!allowed) this.wasRefused = true;
+      return { outcome: { outcome: 'selected', optionId: options.find(({ kind }) => kind === (allowed ? 'allow_once' : 'reject_once'))!.optionId } };
+    }
+    if (method === 'elicitation/create') return this.answer(params);
+    return undefined;
+  }
+
+  /** The form has a field for each question, and one after it for the user's own words. */
+  private async answer({ toolCallId, requestedSchema }: Elicitation) {
+    const fields = Object.entries(requestedSchema?.properties ?? {});
+    // An MCP server can ask in this way too, also for a secret. That is not a question of the agent.
+    if (!toolCallId || !fields.some(([name]) => /^q\d+$/.test(name))) return { action: 'decline' };
+    const content: Record<string, unknown> = {};
+    try {
+      for (const [name, { title, description, type, oneOf, items }] of fields) {
+        if (!/^q\d+$/.test(name)) continue;
+        const given = oneOf ?? items?.oneOf ?? items?.anyOf ?? [];
+        const { choices, text } = await this.events.ask({ question: title ?? description ?? '', options: given.map((one) => ({ label: one.title, description: null })), multiple: type === 'array' });
+        const chosen = given.filter((one) => choices.includes(one.title)).map((one) => one.const);
+        if (type === 'array') content[name] = chosen;
+        else if (chosen.length) content[name] = chosen[0];
+        if (text) content[`${name}_other`] = text;
+      }
+      return { action: 'accept', content };
+    } catch {
+      return { action: 'cancel' }; // The user stopped the turn.
+    }
+  }
+}
+
+interface Choice {
+  const: string;
+  title: string;
+}
+
+interface Elicitation {
+  toolCallId?: string;
+  requestedSchema?: { properties?: Record<string, { type: string; title?: string; description?: string; oneOf?: Choice[]; items?: { oneOf?: Choice[]; anyOf?: Choice[] } }> };
+}

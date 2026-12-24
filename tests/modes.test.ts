@@ -181,4 +181,11 @@ test('a mode that an agent only takes between two turns is told beforehand, and 
   await until(client, chatId, 'Stopped');
   await client.ask('updateChat', { chatId, modeId: 'auto' });
   expect(modeOf(client, chatId)).toBe('auto');
+
+  // The answer to a plan can choose it.
+  const { chatId: planned } = await client.ask('startChat', { projectId, agentId: 'antigravity', modelId: 'fake-gemini', effortId: null, modeId: 'plan', text: 'Hello' });
+  await until(client, planned, 'Has a plan');
+  await client.ask('answerPlan', { ...naming(last(client, planned)), modeId: 'auto', text: null });
+  await until(client, planned, 'Done');
+  expect(modeOf(client, planned)).toBe('auto');
 });

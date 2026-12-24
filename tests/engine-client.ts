@@ -103,9 +103,9 @@ export class TestClient {
   }
 }
 
-export async function start(pace = 0, agent?: AgentAdapter, idleTime?: number, real?: (store: Store) => Copies) {
+export async function start(pace = 0, agent?: AgentAdapter | AgentAdapter[], idleTime?: number, real?: (store: Store) => Copies) {
   const copies = new ScriptedCopies(pace);
-  const agents = agent ? [agent] : (['fake', 'codex', 'antigravity'] as const).map((id) => new FakeAgent(pace, id, copies));
+  const agents = agent ? [agent].flat() : (['fake', 'codex', 'antigravity'] as const).map((id) => new FakeAgent(pace, id, copies));
   engine = await startEngine({ folder, socketPath: join(folder, 'engine.sock'), key: KEY, build: 'test', agents, copies: real ?? copies, idleTime, onDone: replaced });
 }
 

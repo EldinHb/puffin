@@ -141,3 +141,18 @@ test('settings that an earlier version stored in an approval are removed', () =>
   expect(store.item('old')).toMatchObject({ detail: 'Not kept.' });
   expect(store.changesSince(0)).toBeNull();
 });
+
+test('chats lose the limit that all new ones had, and no question about it stays open', () => {
+  const chats = [['default', 5], ['chosen', 8], ['near', 5.5], ['none', null]] as const;
+  for (const [id, limit] of chats) {
+    store.putChat(aChat(id, 'p', { limit }));
+    store.putItem({ id: `of-${id}`, chatId: id, turnId: 't', number: 1, createdAt: 1, kind: 'limit', limit: limit ?? 1, used: 9, state: 'open', raisedTo: null });
+  }
+  store.close();
+  const db = new DatabaseSync(join(folder, 'puffin.db'));
+  db.exec('pragma user_version = 8');
+  db.close();
+  store = new Store(folder);
+  expect(chats.map(([id]) => [store.chat(id)!.limit, store.item(`of-${id}`)])).toMatchObject([[null, { state: 'answered', raisedTo: null }], [8, { state: 'open' }], [5.5, { state: 'open' }], [null, { state: 'open' }]]);
+  expect(store.changesSince(0)).toBeNull();
+});

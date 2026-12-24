@@ -1,0 +1,163 @@
+import { resolve } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+import { isInside, realPath } from '../paths.ts';
+import { AgentGuard, ONLY_PLANNING, OWN_DATA, PASS, REFUSED, type Decision, type GuardTurn, type Known } from './agent-guard.ts';
+import type { TurnEvents } from './agent.ts';
+import { approvalDetail, describeTool, readsKeys, type ToolInput } from './claude-tools.ts';
+import type { PatchedFile } from './codex-commands.ts';
+
+/** What Antigravity tells our hook, as far as we use it. */
+export interface AgyCall {
+  id: string;
+  name: string;
+  args: ToolInput;
+  cwd: string;
+  /** The conversation of a helper agent, or null. */
+  helper: string | null;
+}
+
+/**
+ * What our hook answers. "ask" leaves it to the user's own rules, and else Antigravity asks us;
+ * "force_ask" always asks us; "judge" leaves it to the model that judges in Auto.
+ */
+export type AgyAnswer = { do: 'ask' | 'force_ask' | 'judge'; outside?: boolean } | { do: 'refuse'; reason: string };
+
+const NO_INPUT = 'Puffin cannot check what goes into a command that runs. Stop it, and start it again with everything it needs.';
+const WORKFLOW = 'This script can do everything that you can do on this computer, without another question.';
+/** They change nothing outside the conversation. */
+const HARMLESS = new Set(['ask_question', 'define_subagent', 'invoke_subagent', 'list_resources', 'manage_subagents', 'manage_task', 'read_resource', 'schedule', 'search_web', 'send_message', 'swarm', 'update_steps']);
+
+const text = (input: ToolInput, name: string) => (typeof input[name] === 'string' ? input[name] : '');
+
+/** The names of Antigravity's tools in those that we have words for. */
+export function translated({ name, args }: Pick<AgyCall, 'name' | 'args'>): { tool: string; input: ToolInput } {
+  const path = text(args, 'Path');
+  switch (name) {
+    case 'run_command':
+      return { tool: 'Bash', input: { command: text(args, 'CommandLine'), description: text(args, 'toolSummary') } };
+    case 'read_file':
+      return { tool: 'Read', input: { file_path: path } };
+    case 'write_file':
+      return { tool: 'Write', input: { file_path: path, content: text(args, 'Content') } };
+    case 'edit_file': {
+      const edits = Array.isArray(args.Edits) ? (args.Edits as ToolInput[]) : [args];
+      return { tool: 'Edit', input: { file_path: path, old_string: edits.map((edit) => text(edit, 'Target')).join('\n…\n'), new_string: edits.map((edit) => text(edit, 'Replacement')).join('\n…\n') } };
+    }
+    case 'search_web':
+      return { tool: 'WebSearch', input: { query: text(args, 'query') } };
+    case 'invoke_subagent':
+      return { tool: 'Agent', input: { subagent_type: text(args, 'Role') || text(args, 'TypeName'), prompt: text(args, 'Prompt') } };
+    case 'call_mcp_tool':
+      return { tool: `mcp__${text(args, 'ServerName')}__${text(args, 'ToolName')}`, input: (args.Arguments ?? {}) as ToolInput };
+    case 'run_workflow':
+      return { tool: 'Run a workflow', input: args };
+    default:
+      return { tool: `Use the tool ${name}`, input: args };
+  }
+}
+
+/** The check of Antigravity. Its own question can be skipped by a rule of the user, and a "no" to it ends the turn. So we ask in the hook where we can. */
+export class AntigravityGuard extends AgentGuard {
+  private readonly seen = new Map<string, AgyCall>();
+  /** Files with a plan or notes, which Antigravity keeps beside the conversation. */
+  notesFolder: string | null = null;
+
+  constructor(
+    turn: GuardTurn,
+    dataFolder: string,
+    modeId: string,
+    events: Pick<TurnEvents, 'approve'>,
+    /**
+     * Whether the user's own allow rules can answer before us. "rewritten": they could, but a hook of the
+     * project can change a command after ours has seen it, so that everything has to come past us again.
+     */
+    private readonly rulesOfUser: 'none' | 'count' | 'rewritten',
+    private readonly nameOf: (conversation: string) => string,
+  ) {
+    super(turn, dataFolder, modeId, events);
+  }
+
+  seenCall = (id: string) => this.seen.get(id);
+
+  isNote = ({ name, args }: Pick<AgyCall, 'name' | 'args'>) =>
+    this.notesFolder !== null && ['write_file', 'edit_file', 'read_file'].includes(name) && isInside(realPath(this.notesFolder), realPath(resolve(this.turn.folder, text(args, 'Path'))));
+
+  async before(call: AgyCall): Promise<AgyAnswer> {
+    this.seen.set(call.id, call);
+    const command = call.name === 'run_command' ? text(call.args, 'CommandLine') : null;
+    const known: Known = { command, cwd: call.cwd || this.turn.folder, helper: call.helper && this.nameOf(call.helper), isAgreed: false };
+    const decision = await this.decide(call.id, known, async () => {
+      const first = await this.check(known, call);
+      // A rule of the user can still answer it, so then Antigravity asks. A "no" to that ends its turn.
+      const isLater = known.isAgreed || ['full', 'auto'].includes(this.modeId) || (this.rulesOfUser === 'count' && this.modeId !== 'plan');
+      return first.do === 'refuse' || isLater || (await this.agree(call.id, known)) ? first : { do: 'refuse', reason: REFUSED };
+    });
+    if (decision.do === 'refuse') return decision;
+    if (this.modeId !== 'auto') return { do: this.rulesOfUser === 'rewritten' && this.modeId !== 'full' ? 'force_ask' : 'ask' };
+    // A command is only agreed here when the user said yes. Its sandbox has no network, and git does not work in it.
+    const isAgreed = command !== null && known.isAgreed;
+    return { do: isAgreed ? 'force_ask' : 'judge', outside: isAgreed || (command !== null && /\bgit\b/.test(command)) };
+  }
+
+  /** Antigravity asks. True when it may go on. */
+  async onAsk(id: string, args: ToolInput): Promise<boolean> {
+    const call = this.seen.get(id);
+    if (!call) return false;
+    // Another hook made something else of it.
+    if (!isDeepStrictEqual(withoutOurs(args), withoutOurs(call.args)) && (await this.before({ ...call, args })).do === 'refuse') return false;
+    const known = this.calls.get(id)!;
+    if (known.isAgreed) return true;
+    // In Auto the model that judges leaves this to the user.
+    return (this.modeId === 'auto' ? this.askFor(this.seen.get(id)!, known, null) : this.agree(id, known)).catch(() => false);
+  }
+
+  private async check(known: Known, call: AgyCall): Promise<Decision> {
+    const { name, args } = call;
+    if (known.command !== null) return this.command(known, known.command);
+    if (this.isNote(call)) return agreed(known);
+    if (name === 'write_file' || name === 'edit_file') {
+      const file: PatchedFile = { path: text(args, 'Path'), kind: name === 'edit_file' || args.Overwrite === true || args.Append === true ? 'update' : 'add' };
+      const decision = await this.change(known, [file], approvalDetail(this.turn.folder, translated(call).input, null));
+      return decision.do === 'pass' ? agreed(known) : decision;
+    }
+    if (name === 'read_file') return this.read(known, call);
+    if (this.modeId === 'full') return PASS;
+    if (name === 'manage_task' && args.Action === 'send_input') return { do: 'refuse', reason: NO_INPUT };
+    if (name === 'run_workflow') return (await this.askFor(call, known, WORKFLOW)) ? agreed(known) : { do: 'refuse', reason: REFUSED };
+    return HARMLESS.has(name) ? agreed(known) : PASS;
+  }
+
+  private async read(known: Known, call: AgyCall): Promise<Decision> {
+    const path = realPath(resolve(known.cwd, text(call.args, 'Path')));
+    if (this.isOwnData(path)) return { do: 'refuse', reason: OWN_DATA };
+    const reason = this.modeId === 'full' ? null : readsKeys(this.turn.folder, 'Read', { path });
+    if (reason && !(await this.askFor(call, known, reason))) return { do: 'refuse', reason: REFUSED };
+    return agreed(known);
+  }
+
+  /** What only the mode decides. */
+  private async agree(id: string, known: Known): Promise<boolean> {
+    const call = this.seen.get(id)!;
+    const { name, args } = call;
+    if (known.command !== null) known.isAgreed = await this.onCommand(id, known.command, null);
+    else if (name === 'call_mcp_tool') known.isAgreed = await this.onTool(text(args, 'ServerName'), text(args, 'ToolName'), translated(call).input, known.helper);
+    else if (this.modeId === 'full') known.isAgreed = true;
+    else await this.askFor(call, known, this.modeId === 'plan' ? ONLY_PLANNING : null);
+    return known.isAgreed;
+  }
+
+  private async askFor(call: AgyCall, known: Known, reason: string | null): Promise<boolean> {
+    const { tool, input } = translated(call);
+    const allowed = await this.approve({ title: describeTool(this.turn.folder, tool, input).title, detail: approvalDetail(this.turn.folder, input, null), reason, helper: known.helper });
+    known.isAgreed = allowed;
+    return allowed;
+  }
+}
+
+function agreed(known: Known): Decision {
+  known.isAgreed = true;
+  return PASS;
+}
+
+/** Without what we set ourselves, and what only says something about a command. */
+const withoutOurs = (args: ToolInput) => ({ ...args, BypassSandbox: null, toolSummary: null });

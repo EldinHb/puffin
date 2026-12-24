@@ -26,7 +26,7 @@ import { capture, changedFiles, deleteCheckpoint, GitError, saveCheckpoint } fro
 import { planGitChange, type GitRequest } from './git-tool.ts';
 import { endProcesses, ProcessTree } from './leftovers.ts';
 import { logFault } from './log.ts';
-import { isInside } from './paths.ts';
+import { isInside, realPath } from './paths.ts';
 import { changedList, checkTogether } from './projects.ts';
 import { describePush, planPush, push, type PushRequest } from './push.ts';
 import { allowAddress, allowAlways, findRepository, openRepository, settingsIfTrusted, repository, trustedSettings, trustRepository } from './repositories.ts';
@@ -632,9 +632,10 @@ export class Chats {
     return {
       id,
       name,
-      folder: copy?.folder ?? folder,
+      // Agents name files by their real place, also when the user's home is behind a link.
+      folder: realPath(copy?.folder ?? folder),
       origin: folder,
-      repository: copy?.top ?? top,
+      repository: copy ? realPath(copy.top) : top,
       access: repositories.find((one) => one.repositoryId === id)!.access,
       hasCheckpoint: copy !== null || hasCheckpoint,
       sandbox,

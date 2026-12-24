@@ -5,7 +5,8 @@ import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { ApprovalItem, Bridge, BridgeEvent, Method, Params, Reply, Turn } from '../../src/protocol/index.ts';
 import { chatStatus, emptyState, nextState, repositoriesOf, type ChatState, type ClientState } from '../../src/protocol/index.ts';
-import { callsIn, closedEnv } from './closed.ts';
+import { callsIn, closedEnv, FAKE_TOKEN } from './closed.ts';
+import { scriptedAntigravity } from './scripted-antigravity.ts';
 import { scriptedCodex } from './scripted-codex.ts';
 import { scriptedModel, type Asked, type Call } from './scripted-model.ts';
 
@@ -130,6 +131,19 @@ export class RealApp {
     return model;
   }
 
+  /** The same for Antigravity, in a home of its own with these settings. */
+  async openAntigravity(script: Call[][] | Parameters<typeof scriptedAntigravity>[0], { settings = {}, env = {} }: { settings?: object; env?: Record<string, string> } = {}) {
+    const own = join(this.home, 'own-home');
+    const answer = Array.isArray(script) ? ({ results }: Asked) => (script.flat()[results] ? [script.flat()[results]!] : 'Ready.') : script;
+    const model = await scriptedAntigravity((asked) => JSON.parse(JSON.stringify(answer(asked)).replaceAll('@copy', () => this.place)) as Call[] | string);
+    this.closing.push(model.close);
+    mkdirSync(join(own, '.gemini/antigravity-cli'), { recursive: true });
+    writeFileSync(join(own, '.gemini/antigravity-cli/settings.json'), JSON.stringify({ modelProvider: 'gemini', ...settings }));
+    if (this.app) await this.quit();
+    await this.open({ ...env, HOME: own, GEMINI_API_KEY: FAKE_TOKEN, GOOGLE_GEMINI_BASE_URL: model.address });
+    return model;
+  }
+
   get described() {
     return this.state.agents.find(({ id }) => id === this.agent.agentId);
   }
@@ -232,7 +246,7 @@ export class RealApp {
   async until(status: string) {
     // What the agent changed waits for Accept then.
     const now = () => chatStatus(this.chat).text;
-    await expect.poll(() => (status === 'Done' && now() === 'Ready to accept' ? 'Done' : now()), { timeout: 20_000 }).toBe(status);
+    await expect.poll(() => (status === 'Done' && now() === 'Ready to accept' ? 'Done' : now()), { timeout: 60_000 }).toBe(status);
   }
 
   /** Answers every approval until the turn ends. Returns what was asked. */
@@ -297,13 +311,19 @@ const inHome = async (provide: (real: RealApp) => Promise<void>, info: TestInfo,
 };
 
 /* eslint-disable no-empty-pattern -- Playwright needs the braces. */
-export const test = base.extend<{ real: RealApp; codex: RealApp }>({
+export const test = base.extend<{ real: RealApp; codex: RealApp; antigravity: RealApp }>({
   real: ({}, provide, info) => inHome(provide, info, (real) => real.open()),
   /** Not open yet: `openCodex` is for a scripted model, and `open` for the real one. */
   codex: ({}, provide, info) =>
     inHome(provide, info, (real) => {
       base.skip(!isInstalled('codex'), 'Codex is not installed on this computer, so nothing of it is tested.');
       real.agent = { agentId: 'codex', modelId: 'gpt-6-luna', effortId: 'low' };
+    }),
+  /** Not open yet either. */
+  antigravity: ({}, provide, info) =>
+    inHome(provide, info, (real) => {
+      base.skip(!isInstalled('agy'), 'Antigravity is not installed on this computer, so nothing of it is tested.');
+      real.agent = { agentId: 'antigravity', modelId: 'gemini-4-hydrogen', effortId: 'low' };
     }),
 });
 

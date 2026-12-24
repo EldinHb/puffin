@@ -4,11 +4,13 @@ import { ProblemError, toProblem, type Agent, type AgentMode, type AgentModel } 
 import { settleBranches } from '../git-tool.ts';
 import { spawnRecorded } from '../leftovers.ts';
 import { logFault } from '../log.ts';
+import { realPath } from '../paths.ts';
 import { MODES, type AgentAdapter, type TurnEvents, type TurnInput, type TurnRepository } from './agent.ts';
 import { hookScripts } from './claude-hooks.ts';
 import { withoutPushKeys } from './claude-program.ts';
 import { KEY_PLACES, type ToolInput } from './claude-tools.ts';
-import { CodexGuard, type HookCall, type Wall } from './codex-guard.ts';
+import type { Wall } from './agent-guard.ts';
+import { CodexGuard, type HookCall } from './codex-guard.ts';
 import { instructionsFor } from './codex-instructions.ts';
 import { checkCodex, codexHome, findCodex, hasPrice, notSignedIn } from './codex-program.ts';
 import { CodexReader, type CodexEnd, type Note } from './codex-reader.ts';
@@ -37,7 +39,7 @@ const DESCRIPTIONS: Record<string, string> = {
   auto: 'Commands work in the project, without network. When one needs more, another model of Codex judges it, and not you. A push, a post and what no checkpoint has still ask you.',
   full: 'Asks nothing, also not before a push. Only with the sandbox on, leaving it still asks. Use it only where nothing can be lost.',
 };
-const CODEX_MODES: AgentMode[] = MODES.map((mode) => ({ ...mode, description: DESCRIPTIONS[mode.id]! }));
+const CODEX_MODES: AgentMode[] = MODES.map((mode) => ({ ...mode, description: DESCRIPTIONS[mode.id]!, onlyBetweenTurns: mode.id === 'auto' }));
 
 /** Gives our hook what Codex says about a tool, and Codex what it answers. When that fails, the tool does not run. */
 const HOOK_COMMAND = '/usr/bin/curl -sS --fail --noproxy "*" --data-binary @- "$PUFFIN_HOOK"';
@@ -316,7 +318,7 @@ class CodexTurn {
       ...all([':root'], 'read'),
       ...all([':tmpdir', ':slash_tmp', folder, ...(gitFolder ? [gitFolder] : []), ...ofWorktrees], 'write'),
       ...all([...closed, ...this.scripts, join(folder, '.codex'), join(folder, '.agents'), join(folder, '.claude'), join(folder, '.mcp.json')], 'read'),
-      ...all([this.dataFolder, ...(sandbox ? [...HIDDEN_PLACES, join(codexHome(this.program.env), 'auth.json')] : [])], 'deny'),
+      ...all([...new Set([this.dataFolder, realPath(this.dataFolder)]), ...(sandbox ? [...HIDDEN_PLACES, join(codexHome(this.program.env), 'auth.json')] : [])], 'deny'),
     ]);
   }
 

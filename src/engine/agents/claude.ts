@@ -70,8 +70,11 @@ export class ClaudeAgent implements AgentAdapter {
   /** What `claude` calls its models, by the name that the model has for itself and by the one to choose it with. */
   private modelNames = new Map<string, string>();
 
-  /** Puffin's data folder, which no agent may see. */
-  constructor(private readonly dataFolder: string) {
+  /** Puffin's data folder, which no agent may see, where it really is. */
+  private readonly dataFolder: string;
+
+  constructor(dataFolder: string) {
+    this.dataFolder = realPath(dataFolder);
     removeOldExtras();
   }
 

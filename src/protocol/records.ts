@@ -18,12 +18,12 @@ export const Brought = z.object({
     'allow-rule', // lets the agent do something without a question
     'claude-settings', // a settings file for Claude Code, which can hold hooks
     'codex-settings',
-    'antigravity-settings',
+    'antigravity-settings', // a file from which Antigravity starts hooks, MCP servers, plugins or agents by itself
     'git-hook',
     'git-filter',
     'git-fsmonitor',
     'git-program', // another git setting that names a program
-    'ignored-setting', // in the Claude settings of the folder, but only the user may set it, so Puffin does not use it
+    'ignored-setting', // in the settings of the folder for an agent, but only the user may set it, so Puffin never uses it
   ]),
   /** A file, or the name of a git setting. */
   name: z.string(),

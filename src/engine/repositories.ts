@@ -70,7 +70,7 @@ export function trustedSettings(store: Store, repository: Repository): ProjectSe
     if (settings.digest === store.trust(repository.id)) return settings;
     store.putRepository({ ...repository, trustedAt: null });
     void refreshUntrusted(store).catch((error: unknown) => logFault('looking at a folder', error));
-    throw new ProblemError('not-trusted', `The Claude settings or MCP servers of ${repository.name} changed, or Puffin uses more of them now.`, 'Look at what the folder brings, and trust it again.');
+    throw new ProblemError('not-trusted', `The settings for agents or the MCP servers of ${repository.name} changed, or Puffin uses more of them now.`, 'Look at what the folder brings, and trust it again.');
   }
   throw new ProblemError('not-trusted', `You have not said yet whether you trust ${repository.name}.`, 'Look at what the folder brings, and trust it first.');
 }

@@ -96,7 +96,7 @@ export function closedPlace(project: string, path: string): string | null {
   const reason = leavesFolder(project, 'Write', { file_path: path });
   if (reason) return reason;
   const parts = relative(project, resolve(project, path)).toLowerCase().split(sep);
-  return parts.includes('.codex') || parts.includes('.agents') ? 'Files for agents can run commands, or tell an agent what to do.' : null;
+  return ['.codex', '.agents', '.agent', '.gemini'].some((name) => parts.includes(name)) ? 'Files for agents can run commands, or tell an agent what to do.' : null;
 }
 
 function read(source: string): { commands: Command[]; complete: boolean } {
