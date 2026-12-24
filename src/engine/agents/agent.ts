@@ -12,6 +12,10 @@ export interface AgentAdapter {
   run(turn: TurnInput, events: TurnEvents): Promise<void>;
 }
 
+/** What a yes to a network address means. */
+export const ADDRESS_REASON =
+  'This address could receive a push, a post or your files. Allow it once, and every command can use it until this turn ends. Allow it for this project, and every command in this project can use it without a question, until you take it back.';
+
 export interface TurnInput {
   /** Null to go on with the turn that was broken off. */
   prompt: string | null;
@@ -25,7 +29,7 @@ export interface TurnInput {
   signal: AbortSignal;
 }
 
-export type Step = Pick<StepItem, 'action' | 'title' | 'detail' | 'output' | 'state'> & { note?: string | null };
+export type Step = Pick<StepItem, 'action' | 'title' | 'detail' | 'output' | 'state'> & { note?: string | null; helper?: string | null };
 export type Question = Pick<QuestionItem, 'question' | 'options' | 'multiple'>;
 export type Answer = NonNullable<QuestionItem['answer']>;
 
@@ -35,8 +39,11 @@ export interface TurnEvents {
   text(key: string, piece: string): void;
   /** Shows a step, or replaces it when the key was used before. */
   step(key: string, step: Step): void;
-  /** Waits for the user. Rejects when the turn is stopped. */
-  approve(ask: { title: string; detail: string; reason: string | null; note?: string | null }): Promise<boolean>;
+  /**
+   * Waits for the user. Rejects when the turn is stopped. With a network address there is no question
+   * when the user allowed it before, in this turn or for this project.
+   */
+  approve(ask: { title: string; detail: string; reason: string | null; note?: string | null; helper?: string | null; address?: string }): Promise<boolean>;
   /** Waits for the user. Rejects when the turn is stopped. */
   ask(question: Question): Promise<Answer>;
   /** The agent's name for this conversation. Null when its memory of it is gone. */

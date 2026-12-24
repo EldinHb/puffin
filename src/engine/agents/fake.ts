@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { ProblemError, type Agent } from '../../protocol/index.ts';
-import type { AgentAdapter, Step, TurnEvents, TurnInput } from './agent.ts';
+import { ADDRESS_REASON, type AgentAdapter, type Step, type TurnEvents, type TurnInput } from './agent.ts';
 
 /**
  * An agent that follows a script, for development and tests. It costs nothing and touches no files.
@@ -60,6 +60,11 @@ export class FakeAgent implements AgentAdapter {
       if (!allowed) return say('Then I leave it out. Nothing was installed.');
       await step({ action: 'command', title: 'Run a command', detail: command }, 'added 1 package in 2s');
       return say('Installed. You can use it now.');
+    }
+
+    if (asks('network')) {
+      const ask = { title: 'Connect to a network address', detail: 'registry.npmjs.org', address: 'registry.npmjs.org', reason: ADDRESS_REASON };
+      return say((await events.approve(ask)) ? 'I can reach it.' : 'Then I do it without.');
     }
 
     if (asks('question')) {

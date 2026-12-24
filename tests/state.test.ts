@@ -25,7 +25,7 @@ const text = (id: string, number: number, words = ''): TextItem => ({
 });
 const approval = (state: ApprovalItem['state'], number = 5): ApprovalItem => ({
   id: 'ask', chatId: 'a', turnId: 'turn-1', number, createdAt: number,
-  kind: 'approval', title: 'Run', detail: 'ls', note: null, reason: null, state, allowed: null,
+  kind: 'approval', title: 'Run', detail: 'ls', note: null, reason: null, helper: null, address: null, forProject: false, state, allowed: null,
 });
 const snapshot = (extra: Partial<Snapshot> = {}): Snapshot => ({
   projects: [], agents: [], chats: [chat('a'), chat('b')], turns: [], items: [], ...extra,

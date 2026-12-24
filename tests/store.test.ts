@@ -8,7 +8,7 @@ import type { Chat, NumberedChange, Project, TextItem } from '../src/protocol/in
 
 let folder: string;
 let store: Store;
-const project = (id: string): Project => ({ id, name: id, folder: `/${id}`, createdAt: 1, noCheckpoints: null, trustedAt: null, brings: [] });
+const project = (id: string): Project => ({ id, name: id, folder: `/${id}`, createdAt: 1, noCheckpoints: null, trustedAt: null, brings: [], addresses: [] });
 
 beforeEach(() => {
   folder = mkdtempSync(join(tmpdir(), 'puffin-'));
@@ -129,7 +129,7 @@ test('nothing of a deleted chat is left in the files, and a window that was away
 });
 
 test('settings that an earlier version stored in an approval are removed', () => {
-  const ask = { chatId: 'c', turnId: 't', number: 1, createdAt: 1, kind: 'approval' as const, note: null, reason: null, state: 'answered' as const, allowed: true };
+  const ask = { chatId: 'c', turnId: 't', number: 1, createdAt: 1, kind: 'approval' as const, note: null, reason: null, helper: null, address: null, forProject: false, state: 'answered' as const, allowed: true };
   store.putItem({ ...ask, id: 'old', title: 'Trust this project’s Claude settings', detail: 'KEY=secret' });
   store.close();
   // Back to the version before.

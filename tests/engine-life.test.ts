@@ -7,7 +7,7 @@ import { FakeAgent } from '../src/engine/agents/fake.ts';
 import { readSettings } from '../src/engine/folder.ts';
 import { Store } from '../src/engine/store.ts';
 import { needsYou, type Agent } from '../src/protocol/index.ts';
-import { agentThat, folder, online, openTrusted, replaced, start, startChat, stop, TestClient, until } from './engine-client.ts';
+import { agentThat, folder, naming, online, openTrusted, replaced, start, startChat, stop, TestClient, until } from './engine-client.ts';
 
 test('nothing runs in a folder before it is trusted, and trust is only for what was shown', async () => {
   const project = join(folder, 'project');
@@ -77,13 +77,13 @@ test('a removed chat stops, disappears everywhere, and can be brought back', asy
 test('after a crash the turn is stopped, its question expires and the chat can continue', async () => {
   stop();
   const store = new Store(folder);
-  store.putProject({ id: 'p', name: 'p', folder, createdAt: 1, noCheckpoints: null, trustedAt: 1, brings: [] });
+  store.putProject({ id: 'p', name: 'p', folder, createdAt: 1, noCheckpoints: null, trustedAt: 1, brings: [], addresses: [] });
   store.setTrust('p', readSettings(folder).digest);
   store.putChat({ id: 'c', projectId: 'p', title: 'c', agentId: 'fake', modelId: 'fake-small', effortId: null, createdAt: 1, updatedAt: 1, waiting: [], removedAt: null });
   store.putTurn({ id: 't', chatId: 'c', number: 1, state: 'working', stoppedBy: null, problem: null, startedAt: 1, endedAt: null, checkpointId: null, checkpointGaps: [], usage: null });
   const item = { chatId: 'c', turnId: 't', createdAt: 1 };
-  store.putItem({ ...item, id: 's', number: 1, kind: 'step', action: 'command', title: 'x', detail: null, note: null, output: null, state: 'working' });
-  store.putItem({ ...item, id: 'a', number: 2, kind: 'approval', title: 'x', detail: 'x', note: null, reason: null, state: 'open', allowed: null });
+  store.putItem({ ...item, id: 's', number: 1, kind: 'step', action: 'command', title: 'x', detail: null, note: null, helper: null, output: null, state: 'working' });
+  store.putItem({ ...item, id: 'a', number: 2, kind: 'approval', title: 'x', detail: 'x', note: null, reason: null, helper: null, address: null, state: 'open', allowed: null, forProject: false });
   store.close();
 
   await start();
@@ -195,3 +195,37 @@ test('an agent with a problem is noticed again when the problem is gone', async 
   problem = null;
   await vi.waitFor(() => expect(client.state.agents[0]?.problem).toBeNull(), { timeout: 7000, interval: 100 });
 }, 10_000);
+
+test('an address is asked once per turn, or not at all when the project allows it, until that is taken back', async () => {
+  stop();
+  await start(0, agentThat(async (_, events) => {
+    const ask = { title: 'Connect', detail: 'a.example', reason: null, address: 'a.example' };
+    events.text('a', `${await events.approve(ask)} ${await events.approve(ask)}`);
+  }));
+  const client = await online();
+  const chatId = await startChat(client, 'one');
+  const answer = async (allowed: boolean, forProject?: boolean) => {
+    await until(client, chatId, 'Asks for approval');
+    const item = client.chat(chatId).items.at(-1)!;
+    expect(item).toMatchObject({ address: 'a.example' });
+    const reply = await client.request('answerApproval', { ...naming(item), allowed, forProject });
+    if (reply.ok) await until(client, chatId, 'Done');
+    return reply;
+  };
+  await answer(true);
+  expect(client.state.projects[0]!.addresses).toEqual([]);
+  await client.ask('sendMessage', { chatId, text: 'two' });
+  expect(await answer(false, true)).toMatchObject({ problem: { code: 'invalid' } });
+  await answer(true, true);
+  expect(client.state.projects[0]!.addresses).toMatchObject([{ address: 'a.example' }]);
+  const approvals = () => client.chat(chatId).items.filter((item) => item.kind === 'approval').length;
+  expect(approvals()).toBe(2);
+  await client.ask('sendMessage', { chatId, text: 'three' });
+  await until(client, chatId, 'Done');
+  expect(approvals()).toBe(2);
+  await client.ask('forgetAddress', { projectId: client.state.projects[0]!.id, address: 'a.example' });
+  expect(client.state.projects[0]!.addresses).toEqual([]);
+  await client.ask('sendMessage', { chatId, text: 'four' });
+  await answer(true);
+  expect(approvals()).toBe(3);
+});

@@ -17,7 +17,7 @@ import type { ProjectSettings } from './folder.ts';
 import { capture, changedFiles, deleteCheckpoint, GitError, saveCheckpoint } from './git.ts';
 import { endProcesses, ProcessTree } from './leftovers.ts';
 import { logFault } from './log.ts';
-import { findRepository, trustedSettings } from './projects.ts';
+import { allowAddress, findRepository, trustedSettings } from './projects.ts';
 import { describePush, planPush, push, type PushRequest } from './push.ts';
 import { newId, type Store } from './store.ts';
 import { visible } from './visible.ts';
@@ -36,6 +36,8 @@ interface RunningTurn {
   stop: AbortController;
   /** Hands the user's answer to the agent, per open item. */
   waiting: Map<string, (answer: boolean | Answer) => void>;
+  /** Network addresses that the user allowed for this turn. */
+  addresses: Set<string>;
   /** The agent's process and what it started, when it told. */
   processes: ProcessTree | null;
 }
@@ -185,9 +187,13 @@ export class Chats {
     this.expireQuestions(this.store.lastTurn(chatId)!);
   }
 
-  answerApproval(ask: AskId, allowed: boolean) {
+  answerApproval(ask: AskId, allowed: boolean, forProject: boolean) {
     const { item, resolve } = this.openItem(ask, 'approval');
-    this.store.putItem({ ...item, state: 'answered', allowed });
+    if (forProject && (!allowed || item.address === null)) throw new ProblemError('invalid', 'Only a yes to a network address can be kept for the project.');
+    this.store.write(() => {
+      this.store.putItem({ ...item, state: 'answered', allowed, forProject });
+      if (forProject) allowAddress(this.store, this.store.chat(item.chatId)!.projectId, item.address!);
+    });
     resolve(allowed);
   }
 
@@ -235,7 +241,7 @@ export class Chats {
       if (messages) this.deliver(turn, messages);
     });
 
-    const running: RunningTurn = { stop: new AbortController(), waiting: new Map(), processes: null };
+    const running: RunningTurn = { stop: new AbortController(), waiting: new Map(), addresses: new Set(), processes: null };
     this.running.set(chat.id, running);
     const { signal } = running.stop;
     const events = this.eventsFor(turn, project, running);
@@ -311,8 +317,7 @@ export class Chats {
         detail: `Puffin could not save the project as it is now. ${error instanceof GitError ? error.reason : 'The place of the fault is in engine.log.'}`,
         note: null,
         reason: 'Without a checkpoint you cannot get back what the agent changes in this turn.',
-        state: 'open',
-        allowed: null,
+        ...OPEN,
       });
       if (!allowed) throw new ProblemError('invalid', 'The agent did not start, because there is no checkpoint.', 'Solve what is wrong with git, then choose Continue.');
       return null;
@@ -368,8 +373,7 @@ export class Chats {
       detail: visible(detail),
       note: null,
       reason,
-      state: 'open',
-      allowed: null,
+      ...OPEN,
     });
     if (!allowed) return 'The user did not allow this push. Do not try it another way.';
     await push(plan, request, signal);
@@ -419,21 +423,27 @@ export class Chats {
       step: (key, given) => {
         begun();
         flush();
-        const step = { ...given, title: visible(given.title), detail: given.detail && visible(given.detail), note: given.note ? visible(given.note) : null };
+        const step = { ...given, title: visible(given.title), detail: given.detail && visible(given.detail), note: given.note ? visible(given.note) : null, helper: given.helper ? visible(given.helper) : null };
         const before = store.item(itemIds.get(key) ?? '');
         if (before?.kind === 'step') store.putItem({ ...before, ...step });
         else itemIds.set(key, this.addItem(turn, { kind: 'step', ...step }).id);
       },
-      approve: ({ title, detail, reason, note }) =>
-        wait<boolean>({
+      approve: async ({ title, detail, reason, note, helper, address }) => {
+        const isAllowed = () => running.addresses.has(address!) || store.project(project.id)?.addresses.some((one) => one.address === address);
+        if (address !== undefined && isAllowed()) return true;
+        const allowed = await wait<boolean>({
           kind: 'approval',
           title: visible(title),
           detail: visible(detail),
           note: note ? visible(note) : null,
           reason: reason && visible(reason),
-          state: 'open',
-          allowed: null,
-        }),
+          ...OPEN,
+          helper: helper ? visible(helper) : null,
+          address: address ?? null,
+        });
+        if (allowed && address !== undefined) running.addresses.add(address);
+        return allowed;
+      },
       ask: (question) => wait<Answer>({ kind: 'question', ...question, state: 'open', answer: null }),
       push: (request) => {
         flush();
@@ -521,6 +531,9 @@ export class Chats {
     return { modelId, effortId: known ? effortId : model.defaultEffortId };
   }
 }
+
+/** A question for the user that has no answer yet. */
+const OPEN = { state: 'open' as const, allowed: null, forProject: false, helper: null, address: null };
 
 const newMessage = (text: string): WaitingMessage => ({ id: newId(), text, createdAt: Date.now() });
 

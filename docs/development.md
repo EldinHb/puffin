@@ -57,6 +57,8 @@ const { chatId } = await request('startChat', { projectId, agentId, modelId, eff
 - **Trust:** while `project.trustedAt` is null nothing runs in the folder, and starting or continuing a chat is refused with `not-trusted`. Ask one question that names what is in `project.brings`, then `request('trustProject', { projectId, brings })` with the same list. `folder-changed` means the list is new: show it and ask again. `trustedAt` can become null again, when the project's Claude settings changed. A message that is refused for this was not sent, so keep it in the draft.
 - **Answers** name `chatId`, `turnId` and `itemId`, taken from the item.
 - **Approvals:** always show all of `detail`. `note` is what the agent says about it; show it as the agent's words. Steps have a `note` too.
+- **Network addresses:** an approval with an `address` has three answers: no, yes for this turn, and yes for this project (`forProject: true`). Show all of `reason`, which says what each means. `project.addresses` lists the kept ones; show them with the project, each with a button that calls `forgetAddress`. The fake agent asks for one with the word `network`.
+- **Helper agents:** a step or approval with a `helper` comes from that helper agent. Show its name.
 - **Checkpoint gaps:** `turn.checkpointGaps` lists what a checkpoint may not hold.
 - **A failed checkpoint** is an approval, “Go on without a checkpoint”. After a no the turn fails, and Continue tries again with the same message.
 - **Hidden characters** in approvals and steps arrive as `⟨U+202E⟩`. Show them as they are.
@@ -114,6 +116,7 @@ A word in the message chooses what it does:
 | Word | Shows |
 | --- | --- |
 | `approval` | Text, an approval, then a step or a refusal |
+| `network` | A question about a network address |
 | `question` | A question with two options |
 | `error` | A failed step, then a failed turn |
 | `long` | About eight seconds of Markdown: headings, code, a table, many paragraphs |

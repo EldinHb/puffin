@@ -26,6 +26,10 @@ export const Brought = z.object({
 });
 export type Brought = z.infer<typeof Brought>;
 
+/** A network address that agents in this project may reach without a question. */
+export const AllowedAddress = z.object({ address: z.string(), allowedAt: time });
+export type AllowedAddress = z.infer<typeof AllowedAddress>;
+
 export const Project = z.object({
   id,
   name: z.string(),
@@ -37,6 +41,8 @@ export const Project = z.object({
   brings: z.array(Brought).default([]),
   /** Why turns in this project have no checkpoint. Null when they do. */
   noCheckpoints: Problem.nullable().default(null),
+  /** Show these with the project, each with a way to take it back (forgetAddress). */
+  addresses: z.array(AllowedAddress).default([]),
 });
 export type Project = z.infer<typeof Project>;
 
@@ -134,6 +140,8 @@ export const StepItem = z.object({
   /** What the agent itself says about it. Not checked, so show it as the agent's words. */
   note: z.string().nullable().default(null),
   output: z.string().nullable(),
+  /** The name of the helper agent that does this step. Null for the agent of the chat itself. */
+  helper: z.string().nullable().default(null),
   state: z.enum(['working', 'done', 'failed', 'stopped']),
 });
 export type StepItem = z.infer<typeof StepItem>;
@@ -159,8 +167,17 @@ export const ApprovalItem = z.object({
   /** What the agent itself says about it. Not checked, so show it as the agent's words. */
   note: z.string().nullable().default(null),
   reason: z.string().nullable(),
+  /** The name of the helper agent that wants this. Null for the agent of the chat itself. */
+  helper: z.string().nullable().default(null),
+  /**
+   * The network address this is about. Then there is a third answer beside yes and no: allow it for
+   * this project (`forProject`). `reason` says what each yes means. Null for every other approval.
+   */
+  address: z.string().nullable().default(null),
   state: askState,
   allowed: z.boolean().nullable(),
+  /** True when the yes was for the project, and not only for this turn. */
+  forProject: z.boolean().default(false),
 });
 export type ApprovalItem = z.infer<typeof ApprovalItem>;
 
