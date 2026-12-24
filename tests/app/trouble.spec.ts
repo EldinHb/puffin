@@ -120,6 +120,29 @@ test('when the engine does not respond, a message stays visible and the window s
   await expect(garden.view.locator('.waiting')).toHaveCount(0);
 });
 
+test('a new chat opens while the first message of another one is still on its way', async ({ garden }) => {
+  const engine = garden.enginePid;
+  process.kill(engine, 'SIGSTOP');
+  try {
+    await garden.send('First');
+    await expect(garden.view).toContainText('Sending');
+    await garden.paneKey('c');
+    await expect(garden.page.getByRole('tab')).toHaveCount(2);
+    await expect(garden.box).toHaveValue('');
+    await garden.box.fill('Second');
+    await garden.paneKey('c'); // This one is new, so there is no third.
+    await expect(garden.page.getByRole('tab')).toHaveCount(2);
+    await expect(garden.box).toHaveValue('Second');
+  } finally {
+    process.kill(engine, 'SIGCONT');
+  }
+  await expect(garden.tab('First')).toBeVisible();
+  await expect(garden.box).toHaveValue('Second');
+  await garden.tab('First').click();
+  await garden.finished();
+  await expect(garden.view.locator('.bubble')).toHaveText('First');
+});
+
 test('a message that a dying engine never read arrives by itself, once, also when the app quit meanwhile', async ({ garden }) => {
   await garden.say('Hello');
   process.kill(garden.enginePid, 'SIGSTOP');

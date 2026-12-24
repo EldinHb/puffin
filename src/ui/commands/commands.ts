@@ -1,13 +1,13 @@
 import { toProblem } from '../../protocol/index.ts';
 import { engineState } from '../client.ts';
-import { closeTab, modeOf, newChat, openFolder, removeChat, stopTurn } from '../chat/actions.ts';
+import { closeTab, modeOf, newChat, openFolder, openNewChat, removeChat, stopTurn } from '../chat/actions.ts';
 import { MODE_ICONS } from '../chat/modes.ts';
 import { choose } from '../chat/drafts.ts';
 import { isWorking } from '../chat/turns.ts';
 import { focusInside, focusTab } from '../lib/focus.ts';
 import type { IconName } from '../icons/icons.ts';
 import { even, focusedPane, toggleZoom, turnTab } from '../panes/tree.ts';
-import { activeTab, canSplit, currentLayout, openTab, paneCount, setLayout, splitFocused, type Tab } from '../panes/workspace.ts';
+import { activeTab, canSplit, currentLayout, paneCount, setLayout, splitFocused, type Tab } from '../panes/workspace.ts';
 import { remember, renaming, showSide, side, showSnack, toggleSide, undo, undos } from '../shell/state.ts';
 import { canZoom, zoom, zoomBy } from '../shell/zoom.ts';
 import { appearance, MODES, SEEDS, setAppearance, type Mode } from '../theme/theme.ts';
@@ -85,7 +85,7 @@ async function openFolderInNewChat() {
   try {
     const projectId = await openFolder();
     if (!projectId) return;
-    const tab = openTab('chat', null);
+    const tab = openNewChat();
     choose(tab.id, { projectId });
     focusInside(tab.id);
   } catch (error) {

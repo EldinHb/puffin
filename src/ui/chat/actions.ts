@@ -3,7 +3,7 @@ import { engineState, request } from '../client.ts';
 import { drawNow, focusInside, panelElement } from '../lib/focus.ts';
 import { flash } from '../lib/motion.ts';
 import { createStore } from '../lib/store.ts';
-import { activeTab, close, findTab, openTab, retarget, tabById, type Tab } from '../panes/workspace.ts';
+import { activeTab, close, findTab, openTab, retarget, tabById, workspace, type Tab } from '../panes/workspace.ts';
 import { remember, say, side, showSnack } from '../shell/state.ts';
 import { modesFor, type ModeChoice } from './modes.ts';
 import { carryOut, isStarting, putOnItsWay, sending, type Sending } from './sending.ts';
@@ -47,12 +47,17 @@ export function openChat(chatId: string) {
   return tab;
 }
 
+/** A chat that can still become any chat. One whose first message is on its way cannot. */
+const isNew = (tab: Tab) => tab.kind === 'chat' && tab.about === null && !isStarting(tab.id);
+
+export const openNewChat = () => openTab('chat', null, isNew);
+
 /** Opens an empty chat, or goes to the one that is open. It starts in the project of the chat in view. */
 export function newChat() {
   const from = activeTab();
   const projectId = from.kind === 'chat' && from.about ? engineState().chats.get(from.about)?.chat.projectId : undefined;
-  const wasOpen = findTab('chat', null);
-  const tab = openTab('chat', null);
+  const wasOpen = workspace.get().tabs.some(isNew);
+  const tab = openNewChat();
   if (projectId && !wasOpen) choose(tab.id, { projectId });
   focusInside(tab.id);
 }
@@ -75,7 +80,7 @@ export function closeTab(tab: Tab) {
 }
 
 function putInNewChat(text: string, choice: Choice | null | undefined) {
-  const tab = openTab('chat', null);
+  const tab = openNewChat();
   addToDraft(tab.id, text);
   if (choice) choose(tab.id, choice);
   return tab;
