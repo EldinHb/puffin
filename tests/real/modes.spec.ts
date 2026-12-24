@@ -209,10 +209,16 @@ test('Plan says when it works with another model than the chosen one', async ({ 
   await real.start('Go.');
   await real.until('Done');
   expect(real.turn.models).toEqual(['Sonnet']); // `claude` plans with this one when Haiku is chosen.
+  expect(real.turn.chosenModel).toBe('Haiku');
   await real.ask('updateChat', { chatId: real.chatId, modeId: 'edits' });
   await real.ask('sendMessage', { chatId: real.chatId, text: 'Go.' });
   await real.until('Done');
-  expect(real.turn.models).toEqual(['Haiku']);
+  expect(real.turn).toMatchObject({ models: ['Haiku'], chosenModel: 'Haiku' });
+  // “Default” stands for one with a name, and that is not another model.
+  await real.ask('updateChat', { chatId: real.chatId, modelId: 'default' });
+  await real.ask('sendMessage', { chatId: real.chatId, text: 'Go.' });
+  await real.until('Done');
+  expect(real.turn.models).toEqual([real.turn.chosenModel]);
 });
 
 test('Accept edits changes files by itself, but asks before what no checkpoint has and what is outside the project', async ({ real }) => {

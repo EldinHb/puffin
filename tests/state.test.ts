@@ -18,7 +18,7 @@ const chat = (id: string): Chat => ({
   id, projectId: 'p', title: id, agentId: 'fake', modelId: 'm', effortId: null, modeId: 'edits', createdAt: 1, updatedAt: 1, waiting: [], removedAt: null,
 });
 const turn = (state: Turn['state'], number = 1): Turn => ({
-  id: `turn-${number}`, chatId: 'a', number, state, stoppedBy: null, problem: null, startedAt: 1, endedAt: null, checkpointId: null, checkpointGaps: [], models: [], usage: null,
+  id: `turn-${number}`, chatId: 'a', number, state, stoppedBy: null, problem: null, startedAt: 1, endedAt: null, checkpointId: null, checkpointGaps: [], models: [], chosenModel: null, usage: null,
 });
 const text = (id: string, number: number, words = ''): TextItem => ({
   id, chatId: 'a', turnId: 'turn-1', number, createdAt: number, kind: 'text', from: 'agent', text: words,

@@ -66,7 +66,7 @@ const claudeMode = (id: string): PermissionMode => CLAUDE_MODES[id] ?? 'default'
 const modeNamed = (name: PermissionMode | undefined) => Object.keys(CLAUDE_MODES).find((id) => CLAUDE_MODES[id] === name);
 
 export class ClaudeAgent implements AgentAdapter {
-  /** What `claude` calls its models, by the name that the model has for itself. */
+  /** What `claude` calls its models, by the name that the model has for itself and by the one to choose it with. */
   private modelNames = new Map<string, string>();
 
   /** Puffin's data folder, which no agent may see. */
@@ -183,6 +183,8 @@ export class ClaudeAgent implements AgentAdapter {
       const before = input.session === null ? NOTHING_USED : await usedBefore(turn, signal);
       signal.throwIfAborted();
       const reader = new TurnReader(input.folder, events, before, (id) => this.modelNames.get(id) ?? id);
+      const chosen = this.modelNames.get(input.modelId);
+      if (chosen !== undefined) events.chosenModel(chosen);
       messages.add(input.prompt ?? CONTINUE);
       for await (const message of turn) {
         if (message.type === 'system' && message.subtype === 'init') events.session(message.session_id);
@@ -404,7 +406,9 @@ async function modelsOf(program: ClaudeProgram, dataFolder: string, process: (pi
       withoutModes: [...off, ...(model.supportsAutoMode ? [] : withoutAuto)],
     }));
     // “Default” comes first, and is the same model as one with a name.
-    return { models, names: new Map(found.map((model) => [model.resolvedModel ?? model.value, model.displayName])) };
+    const names = new Map(found.map((model) => [model.resolvedModel ?? model.value, model.displayName]));
+    for (const { value, resolvedModel } of found) names.set(value, names.get(resolvedModel ?? value)!);
+    return { models, names };
   } finally {
     clearTimeout(timer);
     messages.end();
