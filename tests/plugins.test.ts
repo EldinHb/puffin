@@ -182,7 +182,9 @@ test('a watch works on comments without a question and ends when the pull reques
   const { client, watch } = await atWork();
   const states = await client.watch(git, 'watches', {});
   const { chatId } = await watch(41);
-  expect(client.chat(chatId)).toMatchObject({ turns: [{ state: 'done' }], items: [{ text: 'Watch pull request 41' }] });
+  // Its first round may have begun by now, so only what comes first is certain.
+  expect(client.chat(chatId).turns[0]).toMatchObject({ state: 'done' });
+  expect(client.chat(chatId).items[0]).toMatchObject({ text: 'Watch pull request 41' });
   expect(await watch(41)).toEqual({ chatId });
   await eventually(() => expect(states.at(-1)!.watches).toMatchObject([{ state: 'ended', rounds: 1 }]));
   expect([...new Set(states.map(({ watches }) => watches[0]?.state))]).toEqual([undefined, 'watching', 'working', 'sending', 'ended']);
