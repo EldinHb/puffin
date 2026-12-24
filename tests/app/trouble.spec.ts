@@ -82,7 +82,7 @@ test('an agent that cannot be used keeps saying why, also after Enter, and the m
 
 test('what was not answered says why: you stopped it, or the engine did', async ({ garden }) => {
   await garden.send('I need an approval');
-  await expect(garden.view.getByRole('button', { name: 'Allow', exact: true })).toBeVisible();
+  await expect(garden.view.getByRole('button', { name: 'Allow once' })).toBeVisible();
   await garden.view.getByRole('button', { name: 'Stop' }).click();
   await expect(garden.view.locator('.answered')).toContainText('Not answered, because you stopped the agent');
   await garden.send('Ask me a question');
@@ -90,7 +90,7 @@ test('what was not answered says why: you stopped it, or the engine did', async 
   await garden.view.getByRole('button', { name: 'Stop' }).click();
   await expect(garden.view).toContainText('Which days should the warning cover? Not answered, because you stopped the agent.');
   await garden.send('Another approval');
-  await expect(garden.view.getByRole('button', { name: 'Allow', exact: true })).toBeVisible();
+  await expect(garden.view.getByRole('button', { name: 'Allow once' })).toBeVisible();
   process.kill(garden.enginePid, 'SIGKILL');
   await expect(garden.view.locator('.answered').last()).toContainText('Not answered, because the engine stopped', { timeout: 15_000 });
   await expect(garden.view).not.toContainText('in time');

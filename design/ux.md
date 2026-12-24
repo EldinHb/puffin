@@ -51,6 +51,7 @@ Each chat has a mode: how much the agent asks. It stands in the reply box beside
 - **Changing it:** the menu explains each mode in a line. Shift + Tab in the reply box goes to the next one, but never to Full access: you choose that by name, in the menu or the palette, without a dialog. Tab and F6 still leave the box.
 - **Full access** has a colour and an open lock of its own, in every pane and theme. In the narrowest pane the icon stays.
 - **A mode the model does not have** stays in the menu, with the reason.
+- **Always allow** stands on an approval where the agent offers it, with the exact rule in words. It counts for the project; Settings, Projects shows it and takes it back. A push never has it.
 - **A ready plan** waits in the chat and in Needs you. One button goes on in the mode you normally use, a menu has the others, and a field says what should be different. Full access is never the proposed one.
 - **Settings:** New chats has the mode that chats start in. Projects has a sandbox switch for each project, off at first, that says what it does and what it does not do.
 

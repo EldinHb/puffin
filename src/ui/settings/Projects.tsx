@@ -1,6 +1,9 @@
 import { toProblem, type Project } from '../../protocol/index.ts';
 import { request, useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
+import type { IconName } from '../icons/icons.ts';
+import { Words } from '../components/Words.tsx';
+import { cx } from '../lib/text.ts';
 import { focusInside } from '../lib/focus.ts';
 import { activeTab } from '../panes/workspace.ts';
 import { showSnack } from '../shell/state.ts';
@@ -23,7 +26,7 @@ export function Projects() {
   );
 }
 
-function ProjectSettings({ project: { id, name, folder, addresses, sandbox } }: { project: Project }) {
+function ProjectSettings({ project: { id, name, folder, addresses, allowed, sandbox } }: { project: Project }) {
   const setSandbox = async () => {
     try {
       await request('updateProject', { projectId: id, sandbox: !sandbox });
@@ -31,9 +34,9 @@ function ProjectSettings({ project: { id, name, folder, addresses, sandbox } }: 
       showSnack(toProblem(error).message);
     }
   };
-  const takeBack = async (address: string) => {
+  const takeBack = async (work: Promise<unknown>) => {
     try {
-      await request('forgetAddress', { projectId: id, address });
+      await work;
       focusInside(activeTab().id); // The button that had the focus is gone.
     } catch (error) {
       showSnack(toProblem(error).message);
@@ -48,6 +51,16 @@ function ProjectSettings({ project: { id, name, folder, addresses, sandbox } }: 
           <i>{sandbox && <Icon name="check" />}</i>
         </button>
       </div>
+      {allowed.length > 0 && (
+        <>
+          <p className="dim">The agent can do these without a question. After you take one back, it asks again from the next turn on.</p>
+          <ul>
+            {allowed.map((one) => (
+              <Kept key={one.id} icon="check" name={one.rule} allowedAt={one.allowedAt} onTakeBack={() => void takeBack(request('forgetAllowed', { projectId: id, id: one.id }))} />
+            ))}
+          </ul>
+        </>
+      )}
       {addresses.length > 0 && (
         <p className="dim">
           {sandbox ? 'Commands can reach these addresses without a question. After you take one back, Puffin asks again from the next turn on.' : 'You allowed these addresses. They only matter with the sandbox on.'}
@@ -56,21 +69,28 @@ function ProjectSettings({ project: { id, name, folder, addresses, sandbox } }: 
       {addresses.length > 0 ? (
         <ul>
           {addresses.map(({ address, allowedAt }) => (
-            <li key={address}>
-              <Icon name="web" />
-              <span className="path" data-tip={address}>
-                {address}
-              </span>
-              <small className="dim">since {new Date(allowedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}</small>
-              <button type="button" className="text" aria-label={`Take back ${address}`} onClick={() => void takeBack(address)}>
-                Take back
-              </button>
-            </li>
+            <Kept key={address} icon="web" name={address} allowedAt={allowedAt} onTakeBack={() => void takeBack(request('forgetAddress', { projectId: id, address }))} />
           ))}
         </ul>
       ) : (
         sandbox && <p className="dim">No addresses. Puffin asks for each one.</p>
       )}
     </section>
+  );
+}
+
+function Kept({ icon, name, allowedAt, onTakeBack }: { icon: IconName; name: string; allowedAt: number; onTakeBack: () => void }) {
+  const plain = name.replaceAll('`', '');
+  return (
+    <li>
+      <Icon name={icon} />
+      <span className={cx('path', name.includes('`') && 'rule')} data-tip={plain}>
+        <Words text={name} />
+      </span>
+      <small className="dim">since {new Date(allowedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}</small>
+      <button type="button" className="text" aria-label={`Take back ${plain}`} onClick={onTakeBack}>
+        Take back
+      </button>
+    </li>
   );
 }

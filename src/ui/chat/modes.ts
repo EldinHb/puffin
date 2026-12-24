@@ -22,12 +22,11 @@ export function modesFor(agent: Agent, modelId: string): ModeChoice[] {
   return agent.modes.map((mode) => ({ ...mode, cannot: without.find(({ modeId }) => modeId === mode.id)?.reason ?? null }));
 }
 
-/** The mode a new chat gets: the chosen one, or else the user's own default, or the freest one below that. */
+/** The mode a new chat gets: the chosen one, or the user's own default. When the model does not have it, the most careful one. */
 export function startingMode(agent: Agent, modelId: string, chosenId: string | null): string | null {
   const all = modesFor(agent, modelId);
-  const can = (id: string | null) => all.find((mode) => mode.id === id && !mode.cannot)?.id;
-  const below = all.slice(0, all.findIndex(({ id }) => id === agent.defaultModeId)).filter(({ kind, cannot }) => kind !== 'plan' && !cannot);
-  return can(chosenId) ?? can(agent.defaultModeId) ?? below.at(-1)?.id ?? all.find(({ cannot }) => !cannot)?.id ?? null;
+  const can = all.filter(({ cannot }) => !cannot);
+  return (can.find(({ id }) => id === (chosenId ?? agent.defaultModeId)) ?? can[0])?.id ?? null;
 }
 
 /** For the key that goes round the modes. It never lands on full access: that is chosen by name. */

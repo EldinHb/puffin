@@ -21,11 +21,11 @@ test('a mode the model does not have stays in the list, with the reason', () => 
   expect(modesFor(agent('edits'), 'all').every(({ cannot }) => cannot === null)).toBe(true);
 });
 
-test('a new chat starts in the chosen mode, else the default, else a more careful one', () => {
+test('a new chat starts in the chosen mode, or else the default, and the most careful one when the model does not have it', () => {
   expect(startingMode(agent('edits'), 'all', 'plan')).toBe('plan');
   expect(startingMode(agent('full'), 'all', null)).toBe('full');
-  expect(startingMode(agent('auto'), 'few', null)).toBe('edits');
-  expect(startingMode(agent('ask'), 'few', 'auto')).toBe('ask');
+  expect(startingMode(agent('auto'), 'few', null)).toBe('ask');
+  expect(startingMode(agent('full'), 'few', 'auto')).toBe('ask');
 });
 
 test('going round never lands on full access or on what the model lacks, and leads out of full access', () => {

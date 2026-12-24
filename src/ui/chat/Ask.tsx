@@ -51,28 +51,38 @@ export function Approval({ item, unanswered }: { item: ApprovalItem; unanswered:
           The agent says: “<Exact text={item.note} />”
         </p>
       )}
+      {item.always && (
+        <p className="why">
+          “Always allow” also lets the agent do this later without a question: <Rule text={item.always} />.
+        </p>
+      )}
       <div className="answers">
         <button type="button" onClick={() => void give(false)}>
           Don’t allow
         </button>
-        {item.address && (
+        {/* Second, so that a quick Tab and Enter is never a yes for good. */}
+        <button type="button" className="yes" onClick={() => void give(true)}>
+          {item.address || item.always ? 'Allow once' : 'Allow'}
+        </button>
+        {(item.address || item.always) && (
           <button type="button" onClick={() => void give(true, true)}>
-            Allow for this project
+            {item.address ? 'Allow for this project' : 'Always allow'}
           </button>
         )}
-        <button type="button" className="yes" onClick={() => void give(true)}>
-          {item.address ? 'Allow once' : 'Allow'}
-        </button>
       </div>
     </Entering>
   );
 }
 
+/** A rule in words. Code in it stands between backticks. */
+const Rule = ({ text }: { text: string }) =>
+  text.split('`').map((part, index) => (index % 2 ? <code key={index}><Exact text={part} /></code> : <Exact key={index} text={part} />));
+
 /** One quiet line. What takes more lines, such as a push, opens below it. */
-function AnsweredApproval({ item: { id, title, detail, allowed, forProject }, unanswered }: { item: ApprovalItem; unanswered: string }) {
+function AnsweredApproval({ item: { id, title, detail, always, allowed, forProject }, unanswered }: { item: ApprovalItem; unanswered: string }) {
   const [isOpen, setOpen] = useState(false);
   const isLong = detail.includes('\n');
-  const said = allowed === null ? unanswered : forProject ? 'You allowed this for the project' : allowed ? 'You allowed this' : 'You did not allow this';
+  const said = allowed === null ? unanswered : forProject ? (always ? 'You always allow this in the project' : 'You allowed this for the project') : allowed ? 'You allowed this' : 'You did not allow this';
   return (
     <Entering as="div" kind="rise" className="msg answered" id={`${id}-answer`}>
       <p className="dim">

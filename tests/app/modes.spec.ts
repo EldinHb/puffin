@@ -63,13 +63,13 @@ test('a mode that the model does not have says why and cannot be chosen', async 
   await pick(garden, 'Auto');
   await view.getByRole('button', { name: /^Model:/ }).click();
   await page.getByRole('menuitemradio', { name: 'Fake Small' }).click();
-  await expect(chip(garden)).toHaveAccessibleName('Mode: Accept edits');
+  await expect(chip(garden)).toHaveAccessibleName('Mode: Ask');
   await chip(garden).click();
   const auto = page.getByRole('menuitemradio', { name: /^Auto/ });
   await expect(auto).toContainText('Fake Small cannot judge by itself what is safe.');
   await expect(auto).toHaveAttribute('aria-disabled', 'true');
   await auto.click({ force: true });
-  await expect(chip(garden)).toHaveAccessibleName('Mode: Accept edits');
+  await expect(chip(garden)).toHaveAccessibleName('Mode: Ask');
   await page.keyboard.press('Escape');
 });
 
