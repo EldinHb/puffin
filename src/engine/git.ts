@@ -88,8 +88,8 @@ export async function git(folder: string, args: string[], options: GitOptions = 
 }
 
 /** Newer git can also have hooks in its settings, which `core.hooksPath` does not turn off. */
-async function hooksInSettings(folder: string, { env, isOurs }: GitOptions): Promise<[string, string][]> {
-  const names = await run(folder, ['config', '--name-only', '-z', '--get-regexp', '^hook\\.'], QUIET, { env, isOurs }).catch(() => '');
+async function hooksInSettings(folder: string, { env, isOurs, settings = [] }: GitOptions): Promise<[string, string][]> {
+  const names = await run(folder, ['config', '--name-only', '-z', '--get-regexp', '^hook\\.'], [...QUIET, ...settings], { env, isOurs }).catch(() => '');
   const hooks = names.split('\0').filter(Boolean).map((name) => name.slice(0, name.lastIndexOf('.')));
   return [...new Set(hooks)].map((hook) => [`${hook}.enabled`, 'false']);
 }

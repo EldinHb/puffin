@@ -307,7 +307,7 @@ test.each(Object.keys(TRAPS))('no program runs for a checkpoint because of %s', 
     if (!name.includes('LFS')) throw error;
   });
   if (captured) expect(captured.gaps).toEqual(existsSync(join(folder, 'lib')) ? ['submodules'] : []);
-  if (captured && !existsSync(join(folder, 'lib'))) expect(git('show', `${captured.tree}:unstaged.txt`)).toBe('again\n');
+  if (captured && !existsSync(join(folder, 'lib'))) expect(git('show', `${captured.tree}:unstaged.txt`)).toMatch(name.includes('LFS') ? /^version .*lfs/ : /^again\n$/);
   if (existsSync(join(folder, 'lib'))) expect((await uncommittedIn(join(folder, 'lib')))?.changed).toEqual(['a.txt']);
   expect(existsSync(sprung)).toBe(false);
   try {

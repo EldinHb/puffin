@@ -21,6 +21,12 @@ const AT_ONCE = 500;
 /** Large files take long. Stopping the turn stops it too. */
 const UPLOAD_TIME = 2 * 3600_000;
 
+/**
+ * Instead of `isOurs`, which sets GIT_DIR. For a remote on this computer git-lfs starts a second
+ * program that would take our folder for the remote, and upload nothing without a word.
+ */
+const BARE_IS_FINE: [string, string][] = [['safe.bareRepository', 'all']];
+
 const refuse = (message: string, fix: string | null = null) => new ProblemError('invalid', message, fix);
 
 /** The large files in these commits, each content once. */
@@ -77,7 +83,7 @@ export async function uploadLargeFiles(repository: string, folder: string, remot
   await git(folder, ['config', 'lfs.allowincompletepush', 'false'], { isOurs: true });
   for (let start = 0; start < files.length; start += AT_ONCE) {
     const oids = files.slice(start, start + AT_ONCE).map(({ oid }) => oid);
-    await git(folder, ['lfs', 'push', '--object-id', remote, ...oids], { env, timeout: UPLOAD_TIME, signal, isOurs: true }).catch((error: unknown) => {
+    await git(folder, ['lfs', 'push', '--object-id', remote, ...oids], { env, timeout: UPLOAD_TIME, signal, settings: BARE_IS_FINE }).catch((error: unknown) => {
       throw refuse(`The large files could not be uploaded, so nothing was pushed. ${error instanceof GitError ? error.reason : ''}`.trim());
     });
   }
