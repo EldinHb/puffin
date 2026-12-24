@@ -3,12 +3,13 @@ import { flushSync } from 'react-dom';
 import { closeTab } from '../chat/actions.ts';
 import { commands, run } from '../commands/commands.ts';
 import { EDGE_KEYS } from '../commands/keys.ts';
+import { useEngine } from '../client.ts';
 import { Boundary, Broken } from '../components/Boundary.tsx';
 import { Icon } from '../components/Icon.tsx';
 import { focusInside, focusTab } from '../lib/focus.ts';
 import { markSeen, useEntrance } from '../lib/motion.ts';
 import { useStore } from '../lib/store.ts';
-import { cx } from '../lib/text.ts';
+import { cx, sharedStart } from '../lib/text.ts';
 import { openMenu, type MenuItem } from '../shell/state.ts';
 import { KINDS, titleOf, useTitle } from '../tabs/kinds.tsx';
 import { drag, startDrag } from './drag.ts';
@@ -109,7 +110,9 @@ function Panes() {
                 inert={pane.active !== tab.id || isAway(pane.id)}
                 style={placed({ ...rect, y: rect.y + STRIP, h: Math.max(0, rect.h - STRIP) })}
               >
-                <TabView tab={tab} />
+                <div className="view">
+                  <TabView tab={tab} />
+                </div>
               </section>
             );
           })}
@@ -237,7 +240,7 @@ function TabRow({ tabs, active, withoutRoom }: { tabs: Tab[]; active: string; wi
     <>
       <div ref={row} className="tabs" role="tablist" aria-label="Tabs">
         {tabs.map((tab) => (
-          <TabHandle key={tab.id} tab={tab} isActive={tab.id === active} />
+          <TabHandle key={tab.id} tab={tab} row={tabs} isActive={tab.id === active} />
         ))}
       </div>
       {(isFull || withoutRoom.length > 0) && (
@@ -256,8 +259,9 @@ function TabRow({ tabs, active, withoutRoom }: { tabs: Tab[]; active: string; wi
   );
 }
 
-function TabHandle({ tab, isActive }: { tab: Tab; isActive: boolean }) {
+function TabHandle({ tab, row, isActive }: { tab: Tab; row: Tab[]; isActive: boolean }) {
   const title = useTitle(tab);
+  const alike = useEngine(() => sharedStart(title, row.filter((one) => one !== tab).map(titleOf)));
 
   const closeThis = () => {
     closeTab(tab);
@@ -283,12 +287,17 @@ function TabHandle({ tab, isActive }: { tab: Tab; isActive: boolean }) {
       tabIndex={isActive ? 0 : -1}
       aria-selected={isActive}
       aria-controls={`panel-${tab.id}`}
+      data-tip={title}
+      data-tip-if-cut
       onPointerDown={onPointerDown}
       onKeyDown={onKeyDown}
       onAuxClick={(event) => event.button === 1 && closeThis()}
     >
       <Icon name={KINDS[tab.kind]!.icon} filled={isActive} />
-      <span className="name">{title}</span>
+      <span className="name">
+        {alike > 0 && <span className="alike">{title.slice(0, alike)}</span>}
+        <span>{title.slice(alike)}</span>
+      </span>
       <span className="x" aria-hidden="true" onClick={closeThis}>
         <Icon name="close" />
       </span>

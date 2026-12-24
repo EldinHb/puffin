@@ -173,6 +173,8 @@ Rules that keep it calm:
 - **Entrances come from `lib/motion.ts`**, once per thing, and never from a CSS animation. Those start again whenever something is shown or moved. `tests/app/still.spec.ts` records all of it.
 - **Little room hides panes, it does not squeeze them.** `hiddenIn` in `tree.ts` says which make way. They stay in the page with the place they had, so nothing in them loads again.
 - **A fault stays where it is.** `components/Boundary.tsx` is around each tab, each row of tabs, the panes as a whole, the sidebar and what floats, each with a way to go on. `workspace.ts` refuses a layout that does not fit the open tabs.
+- **A lost page loads again** (`src/app/recover.ts`), with its layout and drafts. After the fourth time in a minute Puffin asks what to do.
+- **`content-visibility: hidden` never on a size container:** Chromium 156 then crashes when something reads the styles of the page. That is why `.content` holds a `.view`.
 - **A message is always somewhere you can see it:** in the box, on its way (`chat/sending.ts`), or in the chat. It keeps its `messageId` until the engine answers, so it can go again after a lost connection. When it is refused, the text goes back in the box, or in a new chat when its own is gone.
 - **Messages with Undo, the strip with pane keys and news about the engine share the title bar,** one at a time, because there they cover nothing.
 - **Approvals use no token of the theme** (`styles/approval.css`), and mark characters that would be invisible.

@@ -92,6 +92,38 @@ test('many tabs in a narrow pane keep their names, and a list has them all', asy
   await expect(garden.tab('Apples')).toBeInViewport({ ratio: 0.9 });
 });
 
+test('tabs whose names start alike show where they differ, and a name that is cut off has a tip', async ({ garden }) => {
+  const { page } = garden;
+  for (const text of ['Topic about roses', 'Topic about beans', 'Topic about leeks']) {
+    await garden.say(text);
+    await garden.newChat();
+  }
+  await garden.paneKey('|');
+  await garden.size(1100, 700);
+  const row = page.locator('.pane:not(.focus)');
+  // The part that differs has all its room before the rest gets any.
+  for (const word of ['roses', 'beans', 'leeks']) {
+    const own = row.locator('.name > span:last-child', { hasText: word });
+    await expect(own).toHaveText(word);
+    expect(await own.evaluate((one) => one.scrollWidth <= one.clientWidth)).toBe(true);
+  }
+  const tip = page.locator('.tip');
+  await row.getByRole('tab', { name: 'Topic about beans' }).hover();
+  await expect(tip).toHaveText('Topic about beans');
+  await page.mouse.move(600, 500);
+  await expect(tip).toHaveCount(0);
+  // By keyboard too.
+  await garden.tab('Topic about roses').click();
+  await garden.tab('Topic about roses').press('ArrowRight');
+  await expect(garden.tab('Topic about beans')).toBeFocused();
+  await expect(tip).toHaveText('Topic about beans');
+  // Where all of the name is there, a tip would only repeat it.
+  await page.mouse.move(600, 500);
+  await garden.tab('New chat').hover();
+  await page.waitForTimeout(700);
+  await expect(tip).toHaveCount(0);
+});
+
 test('the strip with keys and the message with Undo cover nothing you type in', async ({ garden }) => {
   const { page } = garden;
   await garden.say('Hello');

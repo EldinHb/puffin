@@ -201,7 +201,7 @@ function Tip() {
       hide();
       const found = (event.target as Element).closest?.<HTMLElement>('[data-tip]');
       const isByKeyboard = event.type === 'focusin';
-      if (!found || menu.get() || isDragging() || (isByKeyboard && !found.matches(':focus-visible'))) return;
+      if (!found || (found.hasAttribute('data-tip-if-cut') && !isCut(found)) || menu.get() || isDragging() || (isByKeyboard && !found.matches(':focus-visible'))) return;
       timer = setTimeout(() => found.isConnected && setTarget(found), TIP_AFTER);
     };
     const showOn = ['pointerover', 'focusin'];
@@ -235,6 +235,9 @@ function Tip() {
     </div>
   );
 }
+
+/** Whether some text in it does not fit. */
+const isCut = (element: HTMLElement) => [...element.querySelectorAll('span')].some((one) => one.scrollWidth > one.clientWidth);
 
 const TELL_AFTER = 800;
 

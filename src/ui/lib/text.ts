@@ -3,6 +3,20 @@ export const cx = (...names: (string | false | null | undefined)[]) => names.fil
 
 export const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
+/**
+ * How many letters at the start of a name are the same in one of the others, up to a whole word. Zero
+ * when that is too little to matter, or when nothing would be left.
+ */
+export function sharedStart(name: string, others: string[]): number {
+  let most = 0;
+  for (const other of others) {
+    let at = 0;
+    while (at < name.length && name[at] === other[at]) at++;
+    if (at < name.length) most = Math.max(most, name.lastIndexOf(' ', at - 1) + 1);
+  }
+  return most >= 4 ? most : 0;
+}
+
 /** "48 s", "2 min" or "1 h 5 min". */
 export function duration(milliseconds: number): string {
   const seconds = Math.max(1, Math.round(milliseconds / 1000));
