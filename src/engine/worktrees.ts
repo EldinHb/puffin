@@ -12,6 +12,7 @@ import { digestOf, emptyKept, identityOf, ifMissing, isProven, isWithin, moveAsi
 import { logFault } from './log.ts';
 import { bring, bringRefs, isSound, keepOthers, makeRepository, refsOf } from './own-repository.ts';
 import { isInside, realPath } from './paths.ts';
+import { Queue } from './queue.ts';
 import { repository as repositoryWith } from './repositories.ts';
 import { MADE_AGAIN } from './risks.ts';
 import { runCommand } from './run-command.ts';
@@ -39,13 +40,11 @@ const cannot = (message: string, fix: string | null = null) => new ProblemError(
 export class Worktrees implements Copies {
   /** Where the branches in each copy were when the turn began, by the top of the copy. */
   private readonly began = new Map<string, Set<string>>();
-  /** What changes the user's folders goes one by one. */
-  private last: Promise<unknown> = Promise.resolve();
-
   constructor(
     private readonly store: Store,
     /** Holds a folder for each chat. Outside Puffin's data folder, which no agent may see. */
     private readonly root: string,
+    private readonly queue = new Queue(),
   ) {}
 
   areFor(_: Chat, repositories: Repository[]) {
@@ -487,14 +486,8 @@ export class Worktrees implements Copies {
     return conflicts.length ? put : { ...put, tree };
   }
 
-  private alone<T>(work: () => Promise<T>): Promise<T> {
-    const next = this.last.then(work, work);
-    this.last = next.catch(() => {});
-    return next;
-  }
-
   private carryOut(job: Extract<Job, { kind: 'accept' }>) {
-    return this.alone(() => this.takeAll(job));
+    return this.queue.run(job.takes.map(({ repository }) => repository), () => this.takeAll(job));
   }
 
   /** Does all takes, or none. Then the copies follow. */
@@ -550,10 +543,10 @@ export class Worktrees implements Copies {
     return done;
   }
 
-  lateSaves(itemId: string) {
-    return this.alone(async () => {
-      const job = this.store.jobs().find((one) => one.kind === 'late' && one.itemId === itemId);
-      if (job?.kind !== 'late') return [];
+  async lateSaves(itemId: string) {
+    const job = this.store.jobs().find((one) => one.kind === 'late' && one.itemId === itemId);
+    if (job?.kind !== 'late') return [];
+    return this.queue.run(job.places.map(({ repository }) => repository), async () => {
       const found = [];
       for (const { repositoryId, repository, branch } of job.places) found.push({ repositoryId, saved: await lateSaves(repository, branch) });
       this.store.removeJob(job.id);
@@ -711,7 +704,7 @@ export class Worktrees implements Copies {
 
   /** The chat went on while a repository was away, in which this is still half done. */
   private undoLeft(job: Extract<Job, { kind: 'accept' }>) {
-    return this.alone(async () => {
+    return this.queue.run(job.takes.map(({ repository }) => repository), async () => {
       for (const take of job.takes) if ((await stateOfTake(take)) === 'begun') await doTake(undoing(take)).catch(() => leaveAsChanges(take));
       if (this.store.item(job.id)?.kind !== 'result' || !['open', 'partly-accepted'].includes((this.store.item(job.id) as ResultItem).state)) this.store.removeJob(job.id);
     });

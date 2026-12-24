@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
+import type { EnginePlugin } from '../plugin-api/index.ts';
 import { ProblemError } from '../protocol/index.ts';
 import type { AgentAdapter } from './agents/agent.ts';
 import { Chats } from './chats.ts';
 import type { Copies } from './copies.ts';
 import { addProject, updateProject } from './projects.ts';
 import { forgetAddress, forgetAllowed, openRepository, refreshUntrusted, trustRepository, updateRepository } from './repositories.ts';
-import { Plugins, type BuiltIn } from './plugins.ts';
+import { Plugins } from './plugins.ts';
+import { Queue } from './queue.ts';
 import { EngineServer } from './server.ts';
 import { Store } from './store.ts';
 
@@ -23,8 +25,8 @@ export interface EngineOptions {
   /** Tells engines of different versions apart. */
   build: string;
   agents: AgentAdapter[];
-  plugins?: BuiltIn[];
-  copies?: Copies | ((store: Store) => Copies);
+  plugins?: EnginePlugin[];
+  copies?: Copies | ((store: Store, queue: Queue) => Copies);
   /** How long it stays when no window is open and nothing runs, in milliseconds. */
   idleTime?: number;
   /** The database turned out to be damaged. The next engine tells the user. */
@@ -35,9 +37,10 @@ export interface EngineOptions {
 
 export async function startEngine({ folder, socketPath, key, build, agents, plugins: builtIn = [], copies, idleTime = 10_000, onDamaged = () => {}, onDone }: EngineOptions) {
   const store = new Store(folder);
-  const chats = new Chats(store, typeof copies === 'function' ? copies(store) : copies);
+  const queue = new Queue();
+  const chats = new Chats(store, typeof copies === 'function' ? copies(store, queue) : copies, queue);
   await chats.start(agents);
-  const plugins = new Plugins(store, chats, builtIn);
+  const plugins = new Plugins(store, chats, queue, builtIn);
   plugins.start();
 
   let isReplaced = false;

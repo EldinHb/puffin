@@ -1,4 +1,5 @@
 import type { CallParams, CallResult, Contract, TopicParams, TopicValue } from '../src/plugin-api/index.ts';
+import type { EnginePlugin } from '../src/plugin-api/index.ts';
 import { fakePlugins } from '../src/plugins/fakes.ts';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { connect, type Socket } from 'node:net';
@@ -10,6 +11,7 @@ import { FakeAgent } from '../src/engine/agents/fake.ts';
 import { startEngine } from '../src/engine/engine.ts';
 import type { Copies } from '../src/engine/copies.ts';
 import { ScriptedCopies } from '../src/engine/scripted-copies.ts';
+import type { Queue } from '../src/engine/queue.ts';
 import type { Store } from '../src/engine/store.ts';
 import {
   chatStatus,
@@ -121,10 +123,10 @@ export class TestClient {
   }
 }
 
-export async function start(pace = 0, agent?: AgentAdapter | AgentAdapter[], idleTime?: number, real?: (store: Store) => Copies) {
+export async function start(pace = 0, agent?: AgentAdapter | AgentAdapter[], idleTime?: number, real?: (store: Store, queue: Queue) => Copies, plugins: EnginePlugin[] = agent ? [] : fakePlugins(pace)) {
   const copies = new ScriptedCopies(pace);
   const agents = agent ? [agent].flat() : (['fake', 'codex', 'antigravity'] as const).map((id) => new FakeAgent(pace, id, copies));
-  engine = await startEngine({ folder, socketPath: join(folder, 'engine.sock'), key: KEY, build: 'test', agents, plugins: agent ? [] : fakePlugins(pace), copies: real ?? copies, idleTime, onDone: replaced });
+  engine = await startEngine({ folder, socketPath: join(folder, 'engine.sock'), key: KEY, build: 'test', agents, plugins, copies: real ?? copies, idleTime, onDone: replaced });
 }
 
 export const stop = () => engine.close();

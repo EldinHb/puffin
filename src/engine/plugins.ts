@@ -1,15 +1,12 @@
 import { randomUUID as newId } from 'node:crypto';
-import type { Contract, EngineHalf, HostSoFar, TopicValue } from '../plugin-api/index.ts';
+import type { Contract, EngineHalf, EnginePlugin, Host, TopicValue } from '../plugin-api/index.ts';
 import { ProblemError, type Change, type Item, type Plugin, type Turn } from '../protocol/index.ts';
 import { logFault } from './log.ts';
 import type { Chats } from './chats.ts';
+import type { Queue } from './queue.ts';
+import { repository } from './repositories.ts';
+import { shellEnv } from './shell-env.ts';
 import type { Store } from './store.ts';
-
-export interface BuiltIn<C extends Contract = Contract> {
-  manifest: Plugin['manifest'];
-  contract: C;
-  start(host: HostSoFar): EngineHalf<C>;
-}
 
 /** What one connection follows, by the id that the window gave it. Each ends once. */
 export type Watches = Map<string, () => void>;
@@ -29,7 +26,8 @@ export class Plugins {
   constructor(
     private readonly store: Store,
     private readonly chats: Chats,
-    private readonly plugins: BuiltIn[],
+    private readonly queue: Queue,
+    private readonly plugins: EnginePlugin[],
   ) {}
 
   start() {
@@ -107,7 +105,7 @@ export class Plugins {
     await Promise.all([...this.halves.keys()].map((id) => this.turnOff(id)));
   }
 
-  private turnOn(one: BuiltIn) {
+  private turnOn(one: EnginePlugin) {
     const { id } = one.manifest;
     this.followed.set(id, new Set());
     this.halves.set(id, one.start(this.hostOf(one)));
@@ -125,10 +123,13 @@ export class Plugins {
     }
   }
 
-  private hostOf(one: BuiltIn): HostSoFar {
+  private hostOf(one: EnginePlugin): Host {
     const { store } = this;
     const own = (key: string) => `plugin:${one.manifest.id}:${key}`;
     return {
+      folderOf: (place) => this.chats.folderOf(place),
+      inTurn: (repositoryId, work) => this.queue.run([repository(store, repositoryId).folder], work),
+      env: shellEnv,
       changed: () => this.tell(one),
       store: {
         get: (key) => json(store.setting(own(key))),
@@ -168,7 +169,7 @@ export class Plugins {
   }
 
   /** Only when something is different, because it is asked after each call. */
-  private tell(one: BuiltIn) {
+  private tell(one: EnginePlugin) {
     const plugin = this.shown(one);
     const now = JSON.stringify([plugin.isOn, plugin.running]);
     if (this.told.get(plugin.id) === now) return;
@@ -176,12 +177,12 @@ export class Plugins {
     this.store.announce({ type: 'plugin', plugin });
   }
 
-  private shown({ manifest }: BuiltIn): Plugin {
+  private shown({ manifest }: EnginePlugin): Plugin {
     const half = this.halves.get(manifest.id);
     return { id: manifest.id, manifest, isOn: !!half, running: half?.running?.() ?? [] };
   }
 
-  private find(id: string): BuiltIn {
+  private find(id: string): EnginePlugin {
     const one = this.plugins.find(({ manifest }) => manifest.id === id);
     if (!one) throw new ProblemError('not-found', `There is no plugin “${id}”.`);
     return one;

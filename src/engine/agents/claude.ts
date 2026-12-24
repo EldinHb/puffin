@@ -37,6 +37,7 @@ import {
 import { inParts } from './parts.ts';
 import { gitPlaces, withoutFollowing, type GitPlaces } from './places.ts';
 import { ONLY_MAIN, answer, gitTools, messageTool, repositoryTool, type PuffinTool } from './puffin-tools.ts';
+import { claudeSubscription, type Subscription } from './subscription.ts';
 
 // Claude Code through the Agent SDK, which runs the `claude` the user installed and signed in to.
 // Nothing outside this file knows the SDK. One turn is one process, which resumes the session.
@@ -92,6 +93,7 @@ export class ClaudeAgent implements AgentAdapter {
       });
       agent.models = found?.models ?? [];
       if (found) this.modelNames = found.names;
+      agent.subscription = found?.subscription;
       agent.defaultModelId = agent.models[0]?.id ?? null;
       if (!signedIn) throw notSignedIn();
     } catch (error) {
@@ -102,6 +104,17 @@ export class ClaudeAgent implements AgentAdapter {
           : { code: 'agent-unavailable', message: 'Claude Code did not answer.', fix: 'Run `claude` in a terminal to see what is wrong.' };
     }
     return agent;
+  }
+
+  async commands(folder: string, settings: string[], process: (pid: number) => void) {
+    const program = await findClaude();
+    const extras = await gatherExtras(program, folder, settings, {});
+    try {
+      const found = await askClaude(program, this.dataFolder, process, (session) => session.supportedCommands(), extras);
+      return found.map(({ name, description }) => ({ name, description, text: `/${name}` }));
+    } finally {
+      extras.remove();
+    }
   }
 
   async run(turn: TurnInput, events: TurnEvents) {
@@ -166,7 +179,11 @@ export class ClaudeAgent implements AgentAdapter {
     const [session, lastMessage] = input.session?.split('@') ?? [];
     let reader: TurnReader | undefined;
     const lookAtUse: HookCallback = () => {
-      void turn.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }).then(({ session: now }) => reader?.live(now.model_usage, now.total_cost_usd)).catch(() => {}); // Then the price comes at the end.
+      void turn.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }).then((now) => {
+        reader?.live(now.session.model_usage, now.session.total_cost_usd);
+        const subscription = claudeSubscription(now);
+        if (subscription) events.subscription(subscription);
+      }).catch(() => {}); // Then the price comes at the end.
       return Promise.resolve({});
     };
     const turn = query({
@@ -357,7 +374,7 @@ async function placesFor(env: Record<string, string>, input: Work, extras: Extra
 
 type OfTurn = Pick<Work, 'repositories' | 'folder' | 'origin' | 'about' | 'notes' | 'hasCheckpoint' | 'sandbox' | 'modeId'> & { extras: Extras; places: Places };
 
-function optionsFor({ path, env }: ClaudeProgram, dataFolder: string, process: (pid: number) => void, turn?: OfTurn): Options {
+function optionsFor({ path, env }: ClaudeProgram, dataFolder: string, process: (pid: number) => void, turn?: OfTurn, extras = turn?.extras): Options {
   const [main, ...others] = turn?.repositories ?? [];
   const { permissions, sandbox, limits, ...settings } = checkedSettings(env, main?.settings ?? []);
   const beside = others.map((one) => ({ ...one, ...projectSettings(env, one.settings) }));
@@ -376,13 +393,13 @@ function optionsFor({ path, env }: ClaudeProgram, dataFolder: string, process: (
     ...new Set([...(turn ? leftOutInstructions(turn.origin, turn.folder) : []), ...others.flatMap(({ origin, folder }) => besideInstructions(origin, folder))]),
   ];
   // From here `claude` would read the project's settings and extensions. There are only our copies.
-  const root = turn?.extras.root ?? join(dataFolder, 'no-settings');
+  const root = extras?.root ?? join(dataFolder, 'no-settings');
   mkdirSync(root, { recursive: true });
   return {
     pathToClaudeCodeExecutable: path,
     env: hasSandbox ? withoutFollowing(env) : env,
     tools: TOOLS,
-    plugins: turn?.extras.plugins.map((one) => ({ type: 'local' as const, path: one })),
+    plugins: extras?.plugins.map((one) => ({ type: 'local' as const, path: one })),
     systemPrompt: {
       type: 'preset',
       preset: 'claude_code',
@@ -458,13 +475,10 @@ const startsFree = ({ hasCheckpoint, modeId }: Pick<Work, 'hasCheckpoint' | 'mod
 /** In these modes every command asks, also in the sandbox. */
 const ASKS_COMMANDS = new Set(['ask', 'plan']);
 
-/** What `claude` offers this user. Starting it for this costs nothing, because no message is sent. */
-async function modelsOf(program: ClaudeProgram, dataFolder: string, process: (pid: number) => void): Promise<{ models: AgentModel[]; names: Map<string, string> }> {
-  const messages = new MessageQueue();
-  const session = query({ prompt: messages.stream(), options: { ...optionsFor(program, dataFolder, process), cwd: dataFolder, persistSession: false } });
-  const timer = setTimeout(() => session.close(), 20_000);
-  try {
-    const found = await session.supportedModels();
+/** What `claude` offers this user. */
+const modelsOf = (program: ClaudeProgram, dataFolder: string, process: (pid: number) => void) =>
+  askClaude(program, dataFolder, process, async (session): Promise<{ models: AgentModel[]; names: Map<string, string>; subscription: Subscription | undefined }> => {
+    const [found, subscription] = await Promise.all([session.supportedModels(), subscriptionOf(session)]);
     const off = modesTurnedOff(program.env).map((modeId) => ({ modeId, reason: 'You turned this off in your Claude settings.' }));
     const withoutAuto: AgentModel['withoutModes'] = off.some(({ modeId }) => modeId === 'auto') ? [] : [{ modeId: 'auto', reason: 'Claude Code does not offer Auto for this model.' }];
     const models = found.map((model) => ({
@@ -478,7 +492,25 @@ async function modelsOf(program: ClaudeProgram, dataFolder: string, process: (pi
     // “Default” comes first, and is the same model as one with a name.
     const names = new Map(found.map((model) => [model.resolvedModel ?? model.value, model.displayName]));
     for (const { value, resolvedModel } of found) names.set(value, names.get(resolvedModel ?? value)!);
-    return { models, names };
+    return { models, names, subscription };
+  });
+
+/** The name of this call may change. Then nothing is shown, and nobody waits long for it. */
+async function subscriptionOf(session: Query): Promise<Subscription | undefined> {
+  try {
+    return await Promise.race([session.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }).then(claudeSubscription), sleep(USED_TIME, undefined, { ref: false })]);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Starting `claude` for a question costs nothing, because no message is sent. */
+async function askClaude<T>(program: ClaudeProgram, dataFolder: string, process: (pid: number) => void, question: (session: Query) => Promise<T>, extras?: Extras): Promise<T> {
+  const messages = new MessageQueue();
+  const session = query({ prompt: messages.stream(), options: { ...optionsFor(program, dataFolder, process, undefined, extras), cwd: dataFolder, persistSession: false } });
+  const timer = setTimeout(() => session.close(), 20_000);
+  try {
+    return await question(session);
   } finally {
     clearTimeout(timer);
     messages.end();

@@ -1,5 +1,6 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { ProblemError, toProblem, type Agent, type AgentMode, type AgentModel } from '../../protocol/index.ts';
 import { settleBranches } from '../git-tool.ts';
 import { spawnRecorded } from '../leftovers.ts';
@@ -19,6 +20,7 @@ import { inParts } from './parts.ts';
 import { placesOf, withoutFollowing, type TurnPlaces } from './places.ts';
 import type { AgentProgram } from './program.ts';
 import { askTool, gitTools, messageTool, ONLY_MAIN, repositoryTool } from './puffin-tools.ts';
+import { codexSubscription, type CodexUse, type Subscription } from './subscription.ts';
 import { startTurnServer, type TurnServer } from './turn-server.ts';
 
 // Codex through `codex app-server`, the one the user installed and signed in to. One turn is one
@@ -99,7 +101,8 @@ export class CodexAgent implements AgentAdapter {
     try {
       const program = await findCodex();
       agent.warnings = await checkCodex(program);
-      const { models, config, isSignedIn } = await this.lookUp(program, process);
+      const { models, config, isSignedIn, subscription } = await this.lookUp(program, process);
+      agent.subscription = subscription;
       agent.models = models;
       this.modelNames = new Map(models.map(({ id, name }) => [id, name]));
       agent.defaultModelId = models.find(({ id }) => id === config.model)?.id ?? models[0]?.id ?? null;
@@ -111,17 +114,18 @@ export class CodexAgent implements AgentAdapter {
     return agent;
   }
 
-  /** Costs nothing, because no message is sent. */
-  private async lookUp(program: AgentProgram, process: (pid: number) => void) {
-    const child = spawnRecorded(program.path, ['app-server'], { cwd: this.dataFolder, env: program.env }, process);
-    const peer = new LinePeer(child, () => {}, () => Promise.resolve(undefined));
-    const timer = setTimeout(() => child.kill('SIGKILL'), 20_000);
-    try {
-      await greet(peer);
-      const [{ data }, { config }, { account, requiresOpenaiAuth }] = await Promise.all([
+  async commands(folder: string, _: string[], process: (pid: number) => void) {
+    const { data } = await this.ask(await findCodex(), process, (peer) => peer.call<{ data: { skills: CodexSkill[] }[] }>('skills/list', { cwds: [folder] }));
+    return data.flatMap(({ skills }) => skills).filter(({ enabled }) => enabled).map(({ name, description, shortDescription, interface: shown }) => ({ name, description: shown?.shortDescription ?? shortDescription ?? description, text: `$${name}` }));
+  }
+
+  private lookUp(program: AgentProgram, process: (pid: number) => void) {
+    return this.ask(program, process, async (peer) => {
+      const [{ data }, { config }, { account, requiresOpenaiAuth }, subscription] = await Promise.all([
         peer.call<{ data: CodexModel[] }>('model/list', { limit: 100 }),
         peer.call<{ config: UserConfig }>('config/read', { includeLayers: false }),
         peer.call<{ account: object | null; requiresOpenaiAuth: boolean }>('account/read', { refreshToken: false }),
+        subscriptionOf(peer),
       ]);
       const models = data
         .filter(({ hidden }) => !hidden)
@@ -131,7 +135,18 @@ export class CodexAgent implements AgentAdapter {
           const chosen = [model.model === config.model ? config.model_reasoning_effort : null, model.defaultReasoningEffort].find((id) => efforts.some((one) => one.id === id));
           return { id: model.model, name: model.displayName, efforts, defaultEffortId: chosen ?? null, hasPrice: hasPrice(model.model), withoutModes: [] };
         });
-      return { models, config, isSignedIn: account !== null || !requiresOpenaiAuth };
+      return { models, config, isSignedIn: account !== null || !requiresOpenaiAuth, subscription };
+    });
+  }
+
+  /** Costs nothing, because no message is sent. */
+  private async ask<T>(program: AgentProgram, process: (pid: number) => void, question: (peer: LinePeer) => Promise<T>): Promise<T> {
+    const child = spawnRecorded(program.path, ['app-server'], { cwd: this.dataFolder, env: program.env }, process);
+    const peer = new LinePeer(child, () => {}, () => Promise.resolve(undefined));
+    const timer = setTimeout(() => child.kill('SIGKILL'), 20_000);
+    try {
+      await greet(peer);
+      return await question(peer);
     } finally {
       clearTimeout(timer);
       peer.end();
@@ -167,6 +182,21 @@ const greet = async (peer: LinePeer) => {
   await peer.call('initialize', { clientInfo: { name: 'puffin', title: 'Puffin', version: '0.1.0' }, capabilities: { experimentalApi: true, requestAttestation: false } });
   peer.tell('initialized');
 };
+
+interface CodexSkill {
+  name: string;
+  description: string;
+  shortDescription?: string;
+  interface?: { shortDescription?: string | null } | null;
+  enabled: boolean;
+}
+
+/** Undefined for an API key, and when Codex could not ask. Nothing else depends on it, so nobody waits long. */
+const subscriptionOf = (peer: LinePeer): Promise<Subscription | undefined> =>
+  Promise.race([
+    peer.call<CodexUse>('account/rateLimits/read', {}).then(codexSubscription).catch(() => undefined),
+    sleep(5000, undefined, { ref: false }),
+  ]);
 
 /** One turn of a chat: one process, and as many turns of Codex as the messages and a plan need. */
 class CodexTurn {
@@ -413,6 +443,8 @@ class CodexTurn {
   private onNote(method: string, note: Note) {
     if (method === 'turn/completed' && note.threadId === this.threadId) return this.ended(note.turn!);
     this.reader.note(method, note);
+    // It only says what is different, so all of it is asked.
+    if (method === 'account/rateLimits/updated') void subscriptionOf(this.peer).then((now) => now && !this.turn.signal.aborted && this.events.subscription(now));
     // The answer of our tool is in its memory now.
     if (this.added !== null && this.turnId && method === 'item/completed' && note.item?.type === 'mcpToolCall') this.peer.call('turn/interrupt', { threadId: this.threadId, turnId: this.turnId }).catch(() => {});
     if (method === 'item/completed' && note.item?.type === 'commandExecution') this.guard.after(note.item.id, note.item.exitCode === 0).catch((error: unknown) => logFault('giving Codex its reviewer back', error));

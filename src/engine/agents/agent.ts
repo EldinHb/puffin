@@ -12,8 +12,8 @@ export interface AgentAdapter {
    * work off, and resolves when the work was finished anyway.
    */
   run(turn: TurnInput, events: TurnEvents): Promise<void>;
-  /** What it can do by name in this folder, such as skills. `text` starts it when the user sends that. */
-  commands?(folder: string): Promise<{ name: string; description: string; text: string }[]>;
+  /** What it can do by name in this folder of the user, such as skills. `text` starts it when the user sends that. Costs nothing. `settings` as in TurnRepository. */
+  commands?(folder: string, settings: string[], process: (pid: number) => void): Promise<{ name: string; description: string; text: string }[]>;
 }
 
 /** What a yes to a network address means. */
@@ -162,6 +162,8 @@ export interface TurnEvents {
    * engine aborts `signal` from inside this call.
    */
   usage(usage: Usage): void;
+  /** What the user has used of their subscription by now, when the agent says so. */
+  subscription(now: NonNullable<Agent['subscription']>): void;
   /** The name of a model that works in this turn, also for a helper agent. Naming it again is fine. */
   model(name: string): void;
   /** The name of the model that was chosen for this turn, as `model` would give it. */

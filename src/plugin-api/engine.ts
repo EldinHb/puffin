@@ -22,7 +22,8 @@ export interface EngineHalf<C extends Contract> {
 /** All of the engine that a plugin can reach. */
 export interface Host {
   /**
-   * The folder of a place that the user trusts, made again when the copy was put away. Refused for any
+   * The folder of a place that the user trusts, made again when the copy was put away, which
+   * can take as long as its setup command. Refused for any
    * other, and for the copy of a chat that has none. Ask it each time: the path of a copy can change.
    */
   folderOf(place: Place): Promise<{ folder: string; /** False in a copy: only the agent of the chat changes files there. */ canWrite: boolean }>;
@@ -55,9 +56,6 @@ export interface Host {
     item(itemId: string): Item | undefined;
   };
 }
-
-/** What the engine gives so far. The rest comes with the first plugin that needs it. */
-export type HostSoFar = Pick<Host, 'store' | 'chats' | 'changed'>;
 
 type Unplaced<T> = T extends Item ? Omit<T, 'id' | 'chatId' | 'turnId' | 'number' | 'createdAt'> : never;
 export type NewItem = Unplaced<Item>;

@@ -1,4 +1,4 @@
-import type { EngineHalf, HostSoFar } from '../../plugin-api/index.ts';
+import type { EngineHalf, Host } from '../../plugin-api/index.ts';
 import { ProblemError } from '../../protocol/index.ts';
 import { Followers } from '../followers.ts';
 import { manifest, terminal as contract, type Terminal } from './contract.ts';
@@ -25,7 +25,7 @@ interface Running {
 export const fakeTerminal = () => ({
   manifest,
   contract,
-  start(host: HostSoFar): EngineHalf<typeof contract> {
+  start(host: Host): EngineHalf<typeof contract> {
     const open = new Map<string, Running>();
     let count = 0;
     const all = new Followers(() => ({ terminals: [...open.values()].map(({ about }) => about) }));

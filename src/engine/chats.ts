@@ -12,10 +12,12 @@ import {
   type Item,
   type LimitItem,
   type Params,
+  type Place,
   type ProjectRepository,
   type Repository,
   type Source,
   type RepositoryItem,
+  type StepItem,
   type Turn,
   type WaitingMessage,
   type Worktree,
@@ -32,6 +34,7 @@ import { isInside, realPath } from './paths.ts';
 import { changedList, checkTogether } from './projects.ts';
 import { describePush, planPush, push, tellOwner, type PushRequest } from './push.ts';
 import { allowAddress, allowAlways, findRepository, openRepository, settingsIfTrusted, repository, trustedSettings, trustRepository } from './repositories.ts';
+import { Queue } from './queue.ts';
 import { Results } from './results.ts';
 import { newId, type Store } from './store.ts';
 import { visible } from './visible.ts';
@@ -80,6 +83,12 @@ interface RunningTurn {
   fault: unknown;
 }
 
+type NewStep = Omit<StepItem, 'id' | 'chatId' | 'turnId' | 'number' | 'createdAt'>;
+/** Shows a step of the engine itself. Returns what changes it. */
+type ShowStep = (step: NewStep) => (next: NewStep) => void;
+
+const stillChanging = () => new ProblemError('busy', 'Puffin is still changing the files of this chat.', 'Try again in a moment.');
+
 /** Chats and their turns: starting, stopping, answering, and storing what agents do. */
 export class Chats {
   private adapters: AgentAdapter[] = [];
@@ -89,12 +98,17 @@ export class Chats {
   private readonly running = new Map<string, RunningTurn>();
   /** Chats of which the engine itself is changing the copies, such as for Accept. */
   private readonly changing = new Set<string>();
+  /** By chat: a copy that is made again because the user looks at it. */
+  private readonly returning = new Map<string, Promise<unknown>>();
+  /** When the user last looked at the copies of a chat, by chat. */
+  private readonly lookedAt = new Map<string, number>();
   private readonly results: Results | null;
 
   constructor(
     private readonly store: Store,
     /** Without it, every chat works in the folder itself, and has one repository. */
     private readonly copies: Copies | null = null,
+    private readonly queue = new Queue(),
   ) {
     this.results = copies && new Results(store, copies);
   }
@@ -151,12 +165,12 @@ export class Chats {
     const before = Date.now() - PARK_AFTER;
     for (const chat of this.store.snapshot().chats) {
       if (!this.store.isOpen) return;
-      if (chat.updatedAt < before && !this.running.has(chat.id)) await this.withCopies(chat, (copies) => copies.park(chat));
+      if (Math.max(chat.updatedAt, this.lookedAt.get(chat.id) ?? 0) < before && !this.running.has(chat.id)) await this.withCopies(chat, (copies) => copies.park(chat));
     }
   }
 
   private async withCopies({ id, worksInFolder }: Chat, work: (copies: Copies) => Promise<void>) {
-    if (!this.copies || worksInFolder || this.changing.has(id)) return;
+    if (!this.copies || worksInFolder || this.changing.has(id) || this.returning.has(id)) return;
     this.changing.add(id);
     await work(this.copies)
       .catch((error: unknown) => logFault('removing a copy', error)) // Its disk may be away.
@@ -195,7 +209,12 @@ export class Chats {
     if (!project) throw new ProblemError('not-found', 'This project does not exist any more.');
     const one = repository(this.store, project.repositories[0]!.repositoryId);
     if (one.trustedAt === null) return []; // Its own skills could be anything.
-    return (await this.agent(agentId).adapter.commands?.(one.folder)) ?? [];
+    const processes: ProcessTree[] = [];
+    try {
+      return (await this.agent(agentId).adapter.commands?.(one.folder, settingsIfTrusted(this.store, one), (pid) => processes.push(new ProcessTree(this.store, pid)))) ?? [];
+    } finally {
+      await Promise.all(processes.map((each) => each.end()));
+    }
   }
 
   agentList(): Agent[] {
@@ -221,7 +240,7 @@ export class Chats {
   }
 
   private isBusy(): boolean {
-    return this.changing.size > 0 || (this.results?.isTesting ?? false);
+    return this.changing.size > 0 || this.returning.size > 0 || (this.results?.isTesting ?? false);
   }
 
   /** True when something goes on that does not wait for the user. */
@@ -454,6 +473,7 @@ export class Chats {
     const chat = this.chat(chatId);
     if (!this.results || chat.worksInFolder) throw new ProblemError('invalid', 'This chat works in the folder itself, so this is not possible.');
     this.checkIsFree(chatId);
+    if (this.returning.has(chatId)) throw stillChanging();
     this.changing.add(chatId);
     try {
       return await work(this.results);
@@ -464,7 +484,7 @@ export class Chats {
 
   private checkIsFree(chatId: string) {
     if (this.running.has(chatId)) throw new ProblemError('busy', 'The agent is still working.', 'Wait until it is done, or stop it first.');
-    if (this.changing.has(chatId)) throw new ProblemError('busy', 'Puffin is still changing the files of this chat.', 'Try again in a moment.');
+    if (this.changing.has(chatId)) throw stillChanging();
   }
 
   private repositoriesOf(chat: Chat): Repository[] {
@@ -666,7 +686,7 @@ export class Chats {
   /** One repository as the agent gets it, with its copy made and set up. */
   private async prepare(turn: Turn, given: Repository, settings: ProjectSettings, hasCheckpoint: boolean, running: RunningTurn): Promise<TurnRepository> {
     const { worksInFolder } = this.store.chat(turn.chatId)!;
-    const copy = worksInFolder ? null : await this.copyOf(turn, given, running);
+    const copy = worksInFolder ? null : await this.copyOf(turn.chatId, given, running.stop.signal, (step) => this.showStep(turn, step));
     // A copy is the top of a repository of its own.
     if (copy) running.subjects.set(given.id, await newestSubjects(copy.top));
     const top = copy ? null : await findRepository(this.store, given).catch(() => null);
@@ -689,11 +709,16 @@ export class Chats {
   }
 
   /** The chat's own copy of a repository, made in the first turn with it. */
-  private async copyOf(turn: Turn, { id, name, setup }: Repository, { stop: { signal } }: RunningTurn): Promise<Worktree> {
-    const chat = this.store.chat(turn.chatId)!;
+  private async copyOf(chatId: string, { id, name, setup }: Repository, signal: AbortSignal, show: ShowStep): Promise<Worktree> {
+    await this.returning.get(chatId)?.catch(() => {}); // The one that did it said why not. It is tried again here.
+    return this.makeCopy(chatId, { id, name, setup }, signal, show);
+  }
+
+  private async makeCopy(chatId: string, { id, name, setup }: Pick<Repository, 'id' | 'name' | 'setup'>, signal: AbortSignal, show: ShowStep): Promise<Worktree> {
+    const chat = this.store.chat(chatId)!;
     const known = chat.repositories.find((one) => one.repositoryId === id)!.worktree;
     const put = (worktree: Worktree) => {
-      const now = this.store.chat(turn.chatId)!;
+      const now = this.store.chat(chatId)!;
       this.store.putChat({ ...now, repositories: now.repositories.map((one) => (one.repositoryId === id ? { ...one, worktree } : one)) });
       return worktree;
     };
@@ -703,29 +728,64 @@ export class Chats {
     const ofWhich = chat.repositories.length > 1 ? ` of ${name}` : '';
     let copy: Worktree;
     const making = { kind: 'step' as const, action: 'other' as const, title: `Make a copy${ofWhich} to work in`, detail: null, note: null, helper: null, output: null };
-    const step = this.addItem(turn, { ...making, state: 'working' });
+    const showCopy = show({ ...making, state: 'working' });
     if (known) put({ ...known, isReady: false }); // After a crash halfway it is made again.
     try {
       copy = put(await this.copies!.create(chat, repository(this.store, id), signal));
     } catch (error) {
-      this.store.putItem({ ...step, ...making, state: signal.aborted ? 'stopped' : 'failed' });
+      showCopy({ ...making, state: signal.aborted ? 'stopped' : 'failed' });
       throw error;
     }
-    this.store.putItem({ ...step, ...making, detail: copy.folder, state: 'done' });
+    showCopy({ ...making, detail: copy.folder, state: 'done' });
     signal.throwIfAborted();
     if (setup !== null) {
       const title = `Set up the copy${ofWhich}`;
       const doing = { kind: 'step' as const, action: 'command' as const, title, detail: setup, note: null, helper: null };
-      const step = this.addItem(turn, { ...doing, output: null, state: 'working' });
+      const showSetup = show({ ...doing, output: null, state: 'working' });
       const { hasWorked, output } = await this.copies!.run(copy, setup, false, signal);
-      const changed = hasWorked && !known ? await this.copies!.afterSetup(this.store.chat(turn.chatId)!, id) : [];
+      const changed = hasWorked && !known ? await this.copies!.afterSetup(this.store.chat(chatId)!, id) : [];
       const about = changed.length ? visible(`This changed ${changed.slice(0, 5).join(', ')}${changed.length > 5 ? ` and ${changed.length - 5} more` : ''}. That stays in the copy: it is not in the result, unless the agent changes it further.`) : undefined;
-      this.store.putItem({ ...step, ...doing, ...(about && { about }), output: visible(output), state: hasWorked ? 'done' : 'failed' });
+      showSetup({ ...doing, ...(about && { about }), output: visible(output), state: hasWorked ? 'done' : 'failed' });
       if (!hasWorked) throw new ProblemError('setup-failed', `The setup command of ${name} did not work, so the agent did not start with it.`, 'Look at what it printed, correct it, then choose Continue.');
     }
     // The setup runs with only what the user committed. What the agent made comes after it.
-    if (known) await this.copies!.refill(this.store.chat(turn.chatId)!, id);
+    if (known) await this.copies!.refill(this.store.chat(chatId)!, id);
     return put({ ...copy, isReady: true });
+  }
+
+  /** Adds a step to the turn, and returns what changes it. */
+  private showStep(turn: Turn, step: NewStep) {
+    const item = this.addItem(turn, step) as StepItem;
+    return (next: NewStep) => this.store.putItem({ ...item, ...next });
+  }
+
+  /**
+   * The folder of a place, for what the user looks at. A copy that was put away comes back, which can
+   * take as long as its setup command. The agent of a chat may go on meanwhile: it waits for the same copy.
+   */
+  async folderOf(place: Place): Promise<{ folder: string; canWrite: boolean }> {
+    const known = repository(this.store, place.repositoryId);
+    if (known.trustedAt === null) throw new ProblemError('not-trusted', `You have not said yet whether you trust ${known.name}.`, 'Look at what the folder brings, and trust it first.');
+    if (place.kind === 'own') {
+      checkFolder(known.folder, 'try again');
+      return { folder: realPath(known.folder), canWrite: true };
+    }
+    const chat = this.chat(place.chatId);
+    const one = chat.repositories.find(({ repositoryId }) => repositoryId === place.repositoryId);
+    if (!one || !this.copies) throw new ProblemError('not-found', `This chat does not work in ${known.name}.`);
+    if (chat.worksInFolder) throw new ProblemError('invalid', 'This chat has no copy: it works in your own folder.', 'Look there.');
+    this.lookedAt.set(chat.id, Date.now());
+    if (one.worktree?.isReady && this.copies.isThere(one.worktree)) return { folder: realPath(one.worktree.folder), canWrite: false };
+    const returning = this.returning.get(chat.id);
+    if (returning) {
+      await returning;
+      return this.folderOf(place);
+    }
+    if (this.running.has(chat.id) || this.changing.has(chat.id)) throw new ProblemError('busy', 'The copy of this chat is being made.', 'Try again in a moment.');
+    if (!one.worktree) throw new ProblemError('not-found', 'This chat has no copy yet. It gets one when its agent begins.');
+    const again = this.makeCopy(chat.id, known, new AbortController().signal, () => () => {}).finally(() => this.returning.delete(chat.id));
+    this.returning.set(chat.id, again);
+    return { folder: realPath((await again).folder), canWrite: false };
   }
 
   /** The agent wants to work in another repository too. */
@@ -850,9 +910,9 @@ export class Chats {
     const allowed =
       this.asksNothing(turn) || (await this.waitForUser<boolean>(turn, running, { kind: 'approval', title, detail: visible(detail), note: null, reason, ...OPEN, repositoryId }));
     if (!allowed) return 'The user did not allow this push. Do not try it another way.';
-    await push(plan, request, signal);
+    await this.queue.run([top], () => push(plan, request, signal));
     const { folder } = repository(this.store, repositoryId);
-    if (!this.store.chat(turn.chatId)!.worksInFolder) await repositoryOf(folder).then((owner) => tellOwner(plan, owner)).catch((error: unknown) => logFault('telling the user’s repository about a push', error)); // A fetch does it too.
+    if (!this.store.chat(turn.chatId)!.worksInFolder) await this.queue.run([folder], async () => tellOwner(plan, await repositoryOf(folder))).catch((error: unknown) => logFault('telling the user’s repository about a push', error)); // A fetch does it too.
     return `Pushed ${plan.branch} (${plan.commit.slice(0, 10)}) to ${plan.remote}.`;
   }
 
@@ -864,7 +924,7 @@ export class Chats {
       const allowed = await this.waitForUser<boolean>(turn, running, { kind: 'approval', title, detail: visible(detail), note: null, reason, ...OPEN, repositoryId });
       if (!allowed) return { text: 'The user did not allow this. Do not try it another way.', worktree: null };
     }
-    return run();
+    return this.queue.run([top], run);
   }
 
   private eventsFor(turn: Turn, running: RunningTurn): TurnEvents & { flush(): void } {
@@ -998,6 +1058,13 @@ export class Chats {
       chosenModel: (name) => {
         const now = store.lastTurn(turn.chatId);
         if (now?.id === turn.id) store.putTurn({ ...now, chosenModel: name });
+      },
+      subscription: (subscription) => {
+        const one = this.agents.get(store.chat(turn.chatId)!.agentId);
+        if (!one || !store.isOpen) return;
+        const isNews = !isDeepStrictEqual(one.agent.subscription?.windows, subscription.windows);
+        one.agent = { ...one.agent, subscription };
+        if (isNews) store.announce({ type: 'agent', agent: this.shown(one.agent) });
       },
       takeMessages: () => {
         const messages = signal.aborted ? [] : (store.chat(turn.chatId)?.waiting ?? []);

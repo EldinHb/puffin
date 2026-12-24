@@ -167,6 +167,8 @@ const { chatId } = await request('startChat', { projectId, agentId, modelId, eff
 - **Follow:** `request('watchPlugin', { watchId, pluginId, topic, params })` with an id of your own. The values come as events of type `plugin` with that id, the first one often before the reply. Stop with `unwatchPlugin`. After a lost connection, follow again with a new id; the first value is complete.
 - **`src/plugin-api/window.ts`** has the types for the window half and for the link that hides these three requests.
 - **Items** of the kinds `pull-request`, `review` and `watch` wait for the user after a turn, in Needs you too. They are answered with calls of the plugin `git`. The chat does not draw them yet.
+- **An item `round`** shows one round of a watch: what came in, changed, was pushed and answered. It waits for nobody, and grows until it is "done" or "stopped". The chat does not draw it yet.
+- **Before switching a watch on**, show `means` and `notWith` of the topic `watches`.
 - **A turn with `startedBy: 'watch'`** begins with what others wrote on GitHub, and not with a message of the user. A text item with a `source` is about that issue or pull request.
 
 With the fake agent these play in memory, and nothing is sent:
@@ -183,7 +185,9 @@ With the fake agent these play in memory, and nothing is sent:
 | `watch` 41, 42, 43 | One that goes well until it is merged; one where the agent disagrees; one with a comment of a stranger |
 | A file `github-signed-out` in the data folder | Nobody is signed in to GitHub |
 
-The real agents have no plugins yet, and with them `newBranch` is refused.
+The real agents have no plugins yet, and with them `newBranch` is refused. `agent.subscription` and `agentCommands` are real with them.
+
+**A new engine half** gets all of the engine through `Host` in `src/plugin-api/engine.ts`. What changes a repository of the user goes through `host.inTurn`, or an Accept could come in between. `tests/host.test.ts` has a plugin for tests with real repositories.
 
 ## Claude Code
 
