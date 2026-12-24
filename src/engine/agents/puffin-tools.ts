@@ -88,6 +88,21 @@ export const repositoryTool = (events: TurnEvents, { repositories }: Pick<TurnIn
     },
   );
 
+/** For a chat with copies. */
+export const messageTool = (events: TurnEvents, { repositories }: Pick<TurnInput, 'repositories'>): PuffinTool =>
+  define(
+    'commit_message',
+    `Proposes the message of the commit that Puffin makes when the user accepts your work. Call it once, at the end of every turn in which you changed files${repositories.length > 1 ? ', for each repository that you changed' : ''}. It describes all of your work that the user did not accept yet, not only that of this turn. Follow the style of the newest commits, also in language.`,
+    {
+      message: z.string().trim().min(1).describe('A first line of at most 72 characters that says what changes, and only when it needs a reason an empty line and a short text.'),
+      ...ofRepository(repositories),
+    },
+    ({ message, repository }) => {
+      events.commitMessage(message, idOf(repositories, repository));
+      return Promise.resolve('The user sees it with your work, and can change it. Do not repeat it in your answer.');
+    },
+  );
+
 /** For agents without a tool of their own for it. */
 export const askTool = (events: TurnEvents): PuffinTool =>
   define(

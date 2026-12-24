@@ -14,8 +14,8 @@ const put = (path: string, text: string) => {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, text);
 };
-/** What the agent did. Puffin itself makes the copy. */
-const steps = (real: RealApp) => real.chat.items.flatMap((item) => (item.kind === 'step' && !item.title.startsWith('Make a copy') ? [item] : []));
+/** What the agent did. Puffin itself makes the copy, and tells which commits stay in it. */
+const steps = (real: RealApp) => real.chat.items.flatMap((item) => (item.kind === 'step' && !/^(Make a copy|Keep commits)/.test(item.title) ? [item] : []));
 
 test('with a checkpoint, work inside the project needs no question', async ({ real }) => {
   real.sandbox = true;
@@ -242,6 +242,43 @@ for (const kind of ['a part of its repository', 'a linked worktree']) {
     expect(execFileSync('git', ['log', '-1', '--format=%s'], { cwd: real.place, encoding: 'utf8' }).trim()).toBe('from the agent');
   });
 }
+
+for (const sandbox of [true, false]) {
+  test(`with the sandbox ${sandbox ? 'on' : 'off'}, git in the copy leaves the stash and branches of the user alone, and going to their folder ${sandbox ? 'fails' : 'asks and says so'}`, async ({ real }) => {
+    real.sandbox = sandbox;
+    real.git('branch', 'feature');
+    real.write('sum.js', 'mine\n');
+    real.git('stash', 'push', '-q', '-m', 'mine');
+    const own = () => ['for-each-ref --format=%(refname)%(objectname) refs/heads refs/tags refs/remotes', 'stash list', 'config --local --list', 'status --porcelain'].map((command) => execFileSync('git', command.split(' '), { cwd: real.project, encoding: 'utf8' }));
+    const before = own();
+    const inCopy = ['git stash pop', 'git switch feature && git commit -q --allow-empty -m x && git switch -', 'git branch -f main feature', 'git tag here'];
+    const toTheirs = ['git -C @project stash pop', 'cd @project && git commit -q --allow-empty -m x'];
+    await real.openScripted([...inCopy, ...toTheirs].map((command) => [bash(command)]), { permissions: { allow: ['Bash(git *)'] } });
+    await real.start('Go.');
+    const asked = await real.answerAll(({ detail }) => !detail.includes(real.project));
+    await real.until('Done');
+    const states = steps(real).filter(({ title }) => title === 'Run a command').map(({ state }) => state);
+    expect(states).toEqual(['failed', 'done', 'done', 'done', 'failed', 'failed']); // The copy has no stash to pop.
+    if (!sandbox) expect(asked.filter(({ detail }) => detail.includes(real.project)).map(({ reason }) => reason)).toEqual(Array(2).fill(expect.stringContaining('your own folder or git repository, not the copy')));
+    expect(own()).toEqual(before);
+  });
+}
+
+test('the agent proposes the commit message, and Accept uses it', async ({ real }) => {
+  const { requests } = await real.openScripted([
+    [file('Write', { file_path: join(real.place, 'new.js'), content: 'new\n' })],
+    [{ name: 'mcp__puffin__commit_message', input: { message: 'Add new.js\n\nIt was missing.' } }],
+  ]);
+  await real.start('Go.');
+  expect(await real.answerAll(true)).toEqual([]);
+  await real.until('Done');
+  expect(requests.join('')).toContain('Its newest commits are called');
+  const result = real.chat.items.find((item) => item.kind === 'result')!;
+  expect(result).toMatchObject({ repositories: [{ message: 'Add new.js\n\nIt was missing.' }] });
+  expect(steps(real)).toHaveLength(1); // The user sees the message in the result only.
+  await real.ask('acceptResult', { chatId: real.chatId, turnId: result.turnId, itemId: result.id });
+  expect(execFileSync('git', ['log', '-1', '--format=%B'], { cwd: real.project, encoding: 'utf8' }).trim()).toBe('Add new.js\n\nIt was missing.');
+});
 
 test('the settings of a project cannot send the conversation elsewhere', async ({ real }) => {
   real.sandbox = true;

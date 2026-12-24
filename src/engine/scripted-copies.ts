@@ -27,6 +27,9 @@ const DIFFS: Record<string, FileDiff> = {
 const LARGE: ChangedFile = { path: 'src/plants.ts', added: 40, removed: 40, change: 'changed' };
 const plants = (change: string) => Array.from({ length: 20_000 }, (_, line) => `export const plant${line} = { row: ${line}, name: "${line % 500 === 250 ? change : 'Bean'}" };\n`).join('');
 
+/** The commit message that it proposes. */
+const PROPOSED = 'Warn about frost on the day of the garden\n\nThe warning used the day in Greenwich, so gardens east of it got it too late.';
+
 type Files = Record<string, ChangedFile[]>;
 
 interface Copy {
@@ -70,6 +73,10 @@ export class ScriptedCopies implements Copies {
     return Promise.resolve();
   }
 
+  afterSetup() {
+    return Promise.resolve([]);
+  }
+
   isThere() {
     return true;
   }
@@ -110,7 +117,7 @@ export class ScriptedCopies implements Copies {
     this.set(copy, turn.number, files);
     const changed = chat.repositories.filter(({ repositoryId }) => files[repositoryId]?.length);
     const gaps: Finished['repositories'][number]['gaps'] = copy.text.includes('submodule') ? ['submodules'] : [];
-    return Promise.resolve({ repositories: changed.map(({ repositoryId }) => ({ repositoryId, files: files[repositoryId]!, gaps, skippedHooks: copy.text.includes('hook') ? ['pre-commit'] : [] })), isNew, leftOut: [] });
+    return Promise.resolve({ repositories: changed.map(({ repositoryId }) => ({ repositoryId, files: files[repositoryId]!, gaps, skippedHooks: copy.text.includes('hook') ? ['pre-commit'] : [], message: copy.text.includes('unnamed') ? null : PROPOSED })), isNew, leftOut: [], branches: [] });
   }
 
   diff(_: Chat, __: ResultItem, ___: string, path: string): Promise<FileDiff> {
@@ -129,12 +136,16 @@ export class ScriptedCopies implements Copies {
     if (isFirst && title.includes('editing')) {
       return Promise.reject(new ProblemError('cannot-accept', 'You are changing src/frost/warning.ts yourself. Nothing was changed.', 'Commit or undo your change in that file, then accept again.'));
     }
-    const accepted: Accepted[] = result.repositories.map(({ repositoryId }) => ({ repositoryId, commit: 'c0ffee1c0ffee1c0ffee1c0ffee1c0ffee1c0ffe', branch: 'main', newer: title.includes('newer') ? 3 : 0 }));
+    const accepted: Accepted[] = result.repositories.map(({ repositoryId }) => ({ repositoryId, commit: 'c0ffee1c0ffee1c0ffee1c0ffee1c0ffee1c0ffe', branch: 'main', newer: title.includes('newer') ? 3 : 0, isElsewhere: title.includes('elsewhere'), saved: title.includes('saving') ? [{ path: 'src/frost/warning.ts', place: `${chat.repositories[0]!.worktree!.folder}/.git/puffin-saved/2026-07-30T10-00-00.000Z/src/frost/warning.ts` }] : [] }));
     if (isFirst && title.includes('halfway') && accepted.length > 1) {
       return Promise.resolve({ accepted: accepted.slice(0, 1), problem: { code: 'cannot-accept' as const, message: `Puffin was cut off, and src/zones.ts changed since then. Only ${basename(chat.repositories[0]!.worktree!.folder)} has the work.`, fix: 'Commit or undo your change in that file, then accept the rest.' } });
     }
     this.set(copy, copy.history.at(-1)?.turn ?? 1, {});
     return Promise.resolve({ accepted, problem: null });
+  }
+
+  lateSaves() {
+    return Promise.resolve([]);
   }
 
   update(chat: Chat) {

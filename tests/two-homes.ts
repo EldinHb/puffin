@@ -103,7 +103,7 @@ async function makeHome(home: string) {
     writeFileSync(join(worktree!.folder, 'new.txt'), 'new\n');
     rmSync(join(worktree!.folder, 'gone.txt'));
   }
-  await new Results(store, copies).show(turn, (item) => store.putItem({ id: 'r', chatId: 'c', turnId: 't', number: 1, createdAt: 1, ...item }));
+  await new Results(store, copies).show(turn, new Map(), (item) => store.putItem({ id: 'r', chatId: 'c', turnId: 't', number: 1, createdAt: 1, ...item }));
   store.close();
   clone(home, `${home}-as-it-was`);
 }

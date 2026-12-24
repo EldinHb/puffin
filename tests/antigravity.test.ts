@@ -115,7 +115,7 @@ test('the output of a command is what the command said', () => {
 
 function guard(modeId: string, answer = false, rules: 'none' | 'count' | 'rewritten' = 'none') {
   const asked: string[] = [];
-  const turn = { folder, repository: null, hasCheckpoint: false, sandbox: false, allowRules: [], hookScripts: [], hasToken: false, places: { gitFolder: null, worktrees: [], branches: null, closed: [], hasFilters: false } };
+  const turn = { folder, origin: folder, repository: null, hasCheckpoint: false, sandbox: false, allowRules: [], hookScripts: [], hasToken: false, places: { gitFolder: null, worktrees: [], branches: null, closed: [], hasFilters: false } };
   const one = new AntigravityGuard(turn, join(folder, 'data'), modeId, { approve: ({ title, reason }) => (asked.push(`${title}: ${reason}`), Promise.resolve(answer)) }, rules, () => 'helper');
   const call = (name: string, args: object): AgyCall => ({ id: 'x', name, args: { ...args }, cwd: folder, helper: null });
   return { one, asked, before: (name: string, args: object) => one.before(call(name, args)) };

@@ -24,18 +24,18 @@ import { sendsSomething } from '../guard.ts';
 import { spawnRecorded } from '../leftovers.ts';
 import { logFault } from '../log.ts';
 import { isInside, realPath } from '../paths.ts';
-import { changesOneOf, changesSomething, destroys, destroysFiles, needsGitTool } from '../risks.ts';
-import { ADDRESS_REASON, MODES, SENDS_REASON, type AgentAdapter, type TurnEvents, type TurnInput, type TurnRepository } from './agent.ts';
+import { changesOneOf, changesSomething, destroys, destroysFiles, needsGitTool, worksIn } from '../risks.ts';
+import { ADDRESS_REASON, MODES, SENDS_REASON, THEIRS_REASON, type AgentAdapter, type TurnEvents, type TurnInput, type TurnRepository } from './agent.ts';
 import { gatherExtras, removeOldExtras, type Extras } from './claude-extras.ts';
 import { checkVersion, findClaude, isSignedIn, notSignedIn, withoutPushKeys, type ClaudeProgram } from './claude-program.ts';
 import { hookScripts, hooksIn } from './claude-hooks.ts';
 import { isAllowed, placedRules, placeOf } from './claude-rules.ts';
 import { besideInstructions, checkedSettings, leftOutInstructions, modesTurnedOff, ownInstructions, ownServers, projectSettings, serversIn, settingsFolder } from './claude-settings.ts';
 import {
-  ADD_TOOL, approvalDetail, changedFile, describeTool, GIT_TOOL, helperName, hostOf, leavesFolder, outputOf, PUSH_TOOL, ruleInWords, ruleText, reaches, readsKeys, type ToolInput,
+  ADD_TOOL, approvalDetail, changedFile, describeTool, GIT_TOOL, helperName, hostOf, leavesFolder, MESSAGE_TOOL, outputOf, PUSH_TOOL, ruleInWords, ruleText, reaches, readsKeys, type ToolInput,
 } from './claude-tools.ts';
 import { gitPlaces, withoutFollowing, type GitPlaces } from './places.ts';
-import { answer, gitTools, repositoryTool, type PuffinTool } from './puffin-tools.ts';
+import { answer, gitTools, messageTool, repositoryTool, type PuffinTool } from './puffin-tools.ts';
 
 // Claude Code through the Agent SDK, which runs the `claude` the user installed and signed in to.
 // Nothing outside this file knows the SDK. One turn is one process, which resumes the session.
@@ -169,7 +169,7 @@ export class ClaudeAgent implements AgentAdapter {
       ...(input.sandbox ? gitTools(events, addWorktree, input.repositories) : []),
       ...(input.folder === input.origin
         ? []
-        : [repositoryTool(events, input, ({ name, folder, access }) => {
+        : [messageTool(events, input), repositoryTool(events, input, ({ name, folder, access }) => {
             added = `The user added the repository ${name}. Your copy of it is ${folder}${access === 'read' ? ', only to read' : ''}. Go on with what you were doing.`;
             return `The user agreed. Your copy is ${folder}.`;
           })]),
@@ -382,7 +382,7 @@ function optionsFor({ path, env }: ClaudeProgram, dataFolder: string, process: (
   const instructions = [
     ...(hasSandbox ? [RULES] : []),
     ...(hasSandbox && turn?.places.hookScripts.length ? [HOOK_RULE(turn.places.hookScripts)] : []),
-    ...(turn?.about ? [`# Where you work\n\n${turn.about}`] : []),
+    ...(turn?.about ? [`# Where you work\n\n${turn.about}\n\nBefore you end a turn in which you changed files, propose the commit message with the tool ${MESSAGE_TOOL}.`] : []),
     ...(turn?.notes ? [`# What the user says about this project\n\n${turn.notes}`] : []),
     ...[ownInstructions(env)].flatMap((text) => (text ? [`# The user's own instructions, for all projects\n\n${text}`] : [])),
     ...new Set([...(turn ? leftOutInstructions(turn.origin, turn.folder) : []), ...others.flatMap(({ origin, folder }) => besideInstructions(origin, folder))]),
@@ -720,6 +720,7 @@ class Guard {
   /** Without the sandbox: why the user cannot get back what this changes in the project. The rest, also outside it, is up to `claude`. */
   private async losesWork(command: string | null, file: string | null, cwd: string): Promise<string | null> {
     const { repositories, hasCheckpoint } = this.turn;
+    if (command !== null && repositories.some(({ folder, origin }) => folder !== origin && worksIn(command, cwd, origin))) return THEIRS_REASON;
     if (file !== null && !this.folders.some((one) => isInside(one, file))) return null;
     if (!hasCheckpoint || !repositories[0].repository) return (command !== null ? this.folders.some((one) => changesSomething(command, cwd, one)) : file !== null && existsSync(file)) ? NO_CHECKPOINT : null;
     const agreed = [...this.agreed];
@@ -735,8 +736,8 @@ class Guard {
   }
 }
 
-/** These ask the user by themselves, with what they really do. */
-const OURS = new Set([PUSH_TOOL, GIT_TOOL, ADD_TOOL]);
+/** These ask the user by themselves, with what they really do. The last one changes nothing. */
+const OURS = new Set([PUSH_TOOL, GIT_TOOL, ADD_TOOL, MESSAGE_TOOL]);
 
 /** The first reason that one of the repositories gives. */
 async function firstOf(repositories: TurnRepository[], reasonFor: (repository: string) => Promise<string | null>): Promise<string | null> {

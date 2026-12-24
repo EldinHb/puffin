@@ -44,6 +44,8 @@ const REASONS: [RegExp, string][] = [
   [/filter .* failed|external filter/i, 'A git filter of this project failed.'],
   [/does not have a commit checked out/i, 'A folder in this project is a git repository of its own, without commits.'],
   [/No space left/i, 'The disk is full.'],
+  // Git does not say why. Most often it is this.
+  [/unable to (write|create|append)|write error|failed to write/i, 'Git could not write a file. The disk may be full.'],
   [/Permission denied|unable to (read|open|index)/i, 'Git could not read one of the files.'],
   [/is already (used by|checked out)/i, 'This branch is open in another worktree.'],
   [/dubious ownership/i, 'The repository belongs to another user.'],
@@ -72,11 +74,11 @@ export class GitError extends Error {
 }
 
 /** Commands that no hook goes with, so that there is nothing to turn off. */
-const RUNS_NO_HOOK = new Set(['rev-parse', 'config', 'init', 'check-ref-format', 'ls-files', 'diff-tree', 'cat-file', 'merge-base', 'rev-list', 'commit-tree']);
+const RUNS_NO_HOOK = new Set(['rev-parse', 'config', 'init', 'check-ref-format', 'ls-files', 'diff-tree', 'cat-file', 'merge-base', 'rev-list', 'commit-tree', 'for-each-ref', 'pack-objects', 'unpack-objects', 'index-pack']);
 
 interface GitOptions {
   env?: Record<string, string>;
-  input?: string;
+  input?: string | Buffer;
   /** More settings for this one command. */
   settings?: [string, string][];
   /** What turns off the hooks in the settings, when that is known already. */
@@ -197,11 +199,13 @@ const ABOUT_FILES = new Set(
 const LFS_FILTER = '[filter "lfs"]\n\tclean = git-lfs clean -- %f\n\tsmudge = git-lfs smudge -- %f\n\tprocess = git-lfs filter-process\n\trequired = true\n';
 const LFS_WORDS = /^(git-lfs|git lfs) (clean|smudge|filter-process)( --skip)?( -- %f)?$/;
 
-interface Setting {
+export interface Setting {
   /** "system", "global", "local", "worktree" or "command". */
   scope: string;
   name: string;
   value: string;
+  /** False for one that is only named, which means yes. */
+  hasValue: boolean;
 }
 
 const isOfRepository = ({ scope }: Pick<Setting, 'scope'>) => scope === 'local' || scope === 'worktree';
@@ -210,7 +214,7 @@ export async function settingsOf(repository: string): Promise<Setting[]> {
   const parts = (await git(repository, ['config', '--includes', '--show-scope', '-z', '--list'])).split('\0');
   return parts.flatMap((scope, index) => {
     const [name, ...value] = (parts[index + 1] ?? '').split('\n');
-    return index % 2 === 0 && name ? [{ scope, name, value: value.join('\n') }] : [];
+    return index % 2 === 0 && name ? [{ scope, name, value: value.join('\n'), hasValue: value.length > 0 }] : [];
   });
 }
 
@@ -259,6 +263,7 @@ export async function withOwnSettings<T>(worktree: string, { filters, isReadOnly
     await Promise.all([
       copyIndex(join(own, 'index'), index),
       ...shared.map((name) => copyFile(join(own, name), join(scratch, name))),
+      copyFile(join(common, 'shallow'), join(scratch, 'shallow')).catch(ifMissing), // Or its oldest commits seem to be broken.
       ...[join(common, 'info/exclude'), join(common, 'info/attributes'), join(own, 'info/sparse-checkout')].map((from) => copyFile(from, join(scratch, 'info', relative(dirname(from), from))).catch(ifMissing)),
     ]);
     const objects = join(common, 'objects');
@@ -384,7 +389,7 @@ function ifMissing(error: unknown) {
   if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
 }
 
-const quoted = (value: string) => `"${value.replace(/[\\"]/g, '\\$&').replace(/\n/g, '\\n')}"`;
+export const quoted = (value: string) => `"${value.replace(/[\\"]/g, '\\$&').replace(/\n/g, '\\n')}"`;
 
 /**
  * Files can change while they are read. Two times the same means that this is one moment. When they
@@ -494,15 +499,20 @@ async function submodulesChanged(repository: string, inCopy: InCopy, depth = 0):
  * Keeps a capture as a hidden commit, which no branch or tag shows. What was staged hangs under it as
  * a commit of its own, its last parent. Returns the commit.
  */
-export async function saveCheckpoint(repository: string, id: string, { tree, staged }: Capture): Promise<string> {
+export async function saveCheckpoint(repository: string, id: string, captured: Capture): Promise<string> {
+  const commit = await checkpointCommit(repository, captured);
+  await keepCommit(repository, id, commit);
+  return commit;
+}
+
+/** The commit alone, which nothing keeps yet. */
+export async function checkpointCommit(repository: string, { tree, staged }: Capture): Promise<string> {
   const head = await git(repository, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']).catch(() => '');
   const parents = head ? ['-p', head] : [];
   if (staged) {
     parents.push('-p', await git(repository, ['commit-tree', staged, ...parents, '-m', 'Puffin checkpoint: what was staged']));
   }
-  const commit = await git(repository, ['commit-tree', tree, ...parents, '-m', 'Puffin checkpoint']);
-  await keepCommit(repository, id, commit);
-  return commit;
+  return git(repository, ['commit-tree', tree, ...parents, '-m', 'Puffin checkpoint']);
 }
 
 /** Keeps a commit under a name that no branch or tag shows. */
@@ -514,6 +524,36 @@ export async function keepCommit(repository: string, id: string, commit: string)
 /** Only when it still is the commit that we saved. A ref that points to a branch does not touch that branch. */
 export async function deleteCheckpoint(repository: string, id: string, commit: string) {
   await git(repository, ['update-ref', '--no-deref', '-d', `${REFS}/${id}`, commit]);
+}
+
+interface Entry {
+  mode: string;
+  oid: string;
+}
+
+async function entriesOf(repository: string, tree: string): Promise<Map<string, Entry>> {
+  const lines = (await git(repository, ['ls-tree', '-r', '-z', '--full-tree', tree])).split('\0').filter(Boolean);
+  return new Map(lines.map((line) => {
+    const [mode, , oid] = line.slice(0, line.indexOf('\t')).split(' ') as [string, string, string];
+    return [line.slice(line.indexOf('\t') + 1), { mode, oid }];
+  }));
+}
+
+/** A tree where the files that became something else between `before` and `from`, and are still that, are as in `instead`. */
+export async function withEntriesOf(repository: string, tree: string, { from, before, instead }: { from: string; before: string; instead: string }): Promise<string> {
+  if (from === before) return tree;
+  const [now, changed, old, base] = await Promise.all([tree, from, before, instead].map((one) => entriesOf(repository, one))) as [Map<string, Entry>, Map<string, Entry>, Map<string, Entry>, Map<string, Entry>];
+  const same = (one?: Entry, other?: Entry) => one?.oid === other?.oid && one?.mode === other?.mode;
+  const paths = [...new Set([...changed.keys(), ...old.keys()])].filter((path) => !same(changed.get(path), old.get(path)) && same(now.get(path), changed.get(path)) && !same(now.get(path), base.get(path)));
+  if (!paths.length) return tree;
+  const none = '0'.repeat(tree.length);
+  const lines = paths.map((path) => `${base.get(path)?.mode ?? '0'} ${base.get(path)?.oid ?? none}\t${path}\0`);
+  return withOwnSettings(repository, { filters: false }, async (run) => {
+    await run(['read-tree', '--reset', tree]);
+    // First what goes, because a file can have the name of a folder.
+    await run(['update-index', '-z', '--index-info'], [...lines.filter((line) => line.startsWith('0 ')), ...lines.filter((line) => !line.startsWith('0 '))].join(''));
+    return run(['write-tree', '--missing-ok']);
+  });
 }
 
 /** What changed between two trees, with paths as seen from the folder. */

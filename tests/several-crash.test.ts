@@ -114,7 +114,7 @@ for (const [what, change] of Object.entries(EDITS)) {
         expect(resultIn(store).state, `step ${at}`).toBe('accepted');
         expect(NAMES.map((name) => git(join(home, name), 'show', 'main:a.txt')), `step ${at}`).toEqual([NEW.trimEnd(), NEW.trimEnd()]);
       }
-      expect(store.jobs(), `step ${at}`).toEqual([]);
+      expect(store.jobs().filter(({ kind }) => kind !== 'late'), `step ${at}`).toEqual([]); // It still looks what was saved at the last moment.
       store.close();
       return state;
     });

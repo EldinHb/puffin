@@ -36,7 +36,7 @@ const HARMLESS = new Set(
 const refuse = (message: string, fix: string | null = null) => new ProblemError('invalid', message, fix);
 
 /** Checks the request and says what it would do. Changes nothing yet. */
-export async function planGitChange(repository: string, folder: string, { action, name, branch, value }: GitRequest): Promise<GitChange> {
+export async function planGitChange(repository: string, folder: string, { action, name, branch, value }: GitRequest, isCopy = false): Promise<GitChange> {
   const need = (given: string | null, what: string) => {
     // eslint-disable-next-line no-control-regex -- These could write a second setting.
     if (!given || given.startsWith('-') || /[\x00-\x1f\x7f]/.test(given)) throw refuse(`“${action}” needs ${what}.`);
@@ -97,7 +97,7 @@ export async function planGitChange(repository: string, folder: string, { action
       const setting = need(name, 'the name of a setting');
       if (!HARMLESS.has(setting.toLowerCase())) throw refuse(`Puffin does not change ${setting}.`, 'Ask the user to do it in a terminal.');
       const to = need(value, 'a value');
-      return change({ title: 'Change a git setting', detail: `${setting} = ${to}`, reason: 'It counts for this project, also outside Puffin.' }, `${setting} is now ${to}.`, ['config', '--local', setting, to]);
+      return change({ title: 'Change a git setting', detail: `${setting} = ${to}`, reason: isCopy ? 'It counts only in the copy of this chat.' : 'It counts for this project, also outside Puffin.' }, `${setting} is now ${to}.`, ['config', '--local', setting, to]);
     }
     case 'add-worktree':
       return addWorktree(repository, folder, need(branch, 'a branch'), value === null ? null : need(value, 'a folder'));
@@ -169,21 +169,6 @@ export async function worktreesIn(repository: string, folder: string): Promise<s
     .split('\0')
     .flatMap((line) => (line.startsWith('worktree ') ? [realPath(line.slice('worktree '.length))] : []))
     .filter((path) => path !== repository && path !== folder && isInside(folder, path) && existsSync(path));
-}
-
-/** What git keeps about the other worktrees, such as the folder of the user: what is staged, and which commit their branch is at. */
-export async function ofOtherWorktrees(repository: string, gitFolder: string): Promise<string[]> {
-  const list = (await git(repository, ['worktree', 'list', '--porcelain', '-z'])).split('\0\0').map((one) => one.split('\0'));
-  const found = await Promise.all(
-    list.map(async (lines) => {
-      const place = lines[0]!.slice('worktree '.length);
-      if (isInside(repository, realPath(place)) || !existsSync(place)) return [];
-      const own = await git(place, ['rev-parse', '--absolute-git-dir']).catch(() => gitFolder);
-      const branch = lines.find((line) => line.startsWith('branch '))?.slice('branch '.length);
-      return [...['index', 'HEAD'].map((name) => join(own, name)), ...(branch ? [join(gitFolder, branch)] : [])].flatMap((path) => [path, `${path}.lock`]);
-    }),
-  );
-  return found.flat();
 }
 
 /** Where git keeps its things: elsewhere when the project is a part of a repository, or a linked worktree. */

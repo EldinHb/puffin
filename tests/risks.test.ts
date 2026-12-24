@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import { realPath } from '../src/engine/paths.ts';
-import { changesOneOf, changesSomething, destroys, destroysFiles, needsGitTool } from '../src/engine/risks.ts';
+import { changesOneOf, changesSomething, destroys, destroysFiles, needsGitTool, worksIn } from '../src/engine/risks.ts';
 
 let folder: string;
 beforeAll(() => {
@@ -246,4 +246,12 @@ test('a file deep in a folder that git ignores counts too', async () => {
 test('below a file there is nothing to lose, as with `.git` in a linked worktree', async () => {
   expect(await destroys('echo x > a.txt/hooks/x', folder, folder)).toBeNull();
   expect(realPath(join(folder, 'a.txt/hooks/x'))).toBe(join(folder, 'a.txt/hooks/x'));
+});
+
+test('a command that goes from a copy to the folder of the user is told from one that stays in the copy', () => {
+  const theirs = join(folder, 'garden');
+  const copy = join(folder, 'copies/x');
+  for (const place of [theirs, copy]) mkdirSync(place, { recursive: true });
+  for (const command of [`git -C ${theirs} stash pop`, `cd ${theirs} && git commit -qam x`, 'git -C ../../garden branch -f main', `git --git-dir=${theirs}/.git update-ref refs/heads/main HEAD`, `echo x > ${theirs}/a.txt`, `sh -c "cd ${theirs}; git reset --hard"`]) expect(worksIn(command, copy, theirs), command).toBe(true);
+  for (const command of ['git stash pop', 'git switch feature && git commit -qam x', `git -C ${theirs} log`, `cat ${theirs}/a.txt`, 'echo x > a.txt', `diff ${theirs}/a.txt a.txt`]) expect(worksIn(command, copy, theirs), command).toBe(false);
 });
