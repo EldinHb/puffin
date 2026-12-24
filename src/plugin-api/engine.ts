@@ -21,7 +21,10 @@ export interface EngineHalf<C extends Contract> {
 
 /** All of the engine that a plugin can reach. */
 export interface Host {
-  /** The folder of a place that the user trusts, made again when the copy was put away. Refused for any other. */
+  /**
+   * The folder of a place that the user trusts, made again when the copy was put away. Refused for any
+   * other, and for the copy of a chat that has none. Ask it each time: the path of a copy can change.
+   */
   folderOf(place: Place): Promise<{ folder: string; /** False in a copy: only the agent of the chat changes files there. */ canWrite: boolean }>;
   /** Runs one thing after another that changes a repository, also with Accept and pushes of agents. */
   inTurn<T>(repositoryId: string, work: () => Promise<T>): Promise<T>;

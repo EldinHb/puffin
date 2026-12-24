@@ -5,6 +5,7 @@ const id = z.string().min(1);
 /**
  * Which files something is about: the user's own folder, or the copy of it in which the agent of one
  * chat works. Everything that shows files or runs in a folder has one, and says it on the screen.
+ * A chat that works in the folder itself, or has no copy yet, has no "copy".
  */
 export const Place = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('own'), repositoryId: id }),

@@ -27,7 +27,9 @@ Every call about files has a `Place`: `own` (the user's folder) or `copy` (that 
 - A header above the list and in each tab says **Your folder** or **Copy of “title of the chat”**, with an icon and its own surface, not by colour alone.
 - **A copy is only for reading** in the editor. The engine takes the work of a chat from what its agent did; a second writer there makes it unclear who changed what. To change something, the user asks the agent, or opens the same file in their folder.
 - A file in a copy says why it cannot be changed, and offers “Say something about this line”, as Changes does.
-- A copy that was put away is made again when it is opened. When its work was accepted or the chat is gone, the tab says so and offers the same file in your folder.
+- **A chat without a copy** has no `copy` place: before its first turn, and always when it works in the folder itself (`chat.worksInFolder`). Its files then are those of **your folder**, and are called that.
+- **Only the place is kept**, never the path. The path of a copy can change when it is made again, so `folderOf` is asked each time, and a topic follows the record of the chat.
+- A copy that was put away is made again when it is opened. Now only the next message does that, so this is work for B1. When its work was accepted or the chat is gone, the tab says so and offers the same file in your folder.
 - With several repositories, each is a folder at the top of the list.
 - The Git view only shows the user's own repositories. What an agent changed is in its chat.
 
@@ -64,6 +66,7 @@ node-pty needs care when packaging: its `spawn-helper` is not executable after a
 - **State** comes from `git status --porcelain=v2`, again at every change, also one from a terminal.
 - **A tick is the index of git itself**, so Puffin and the terminal never disagree. Puffin ticks whole files; a file that was staged in part in a terminal shows a third state.
 - **Commit** is a real `git commit`: the user's name, signature and hooks. What a hook says is shown.
+- **Hooks and filters** are programs that a repository names. They run only when the user commits, pushes, pulls, switches or discards here, in a folder they trust, as in their terminal. All that Puffin does by itself, such as the state and a diff, goes through `git()` and `withOwnSettings` and starts none.
 - **Push** has two steps. `planPush` shows address, branch and commits, without contacting anyone; `push` takes the id of that plan and does exactly that, once. Any change in between makes the plan invalid. Never with force.
 - **Pull** goes forward only. When both sides have new commits it says `diverged`, and the user picks merge or rebase. During an unfinished merge or rebase there is `giveUp`, and the terminal for the rest.
 - **Queue.** Whatever changes a repository waits its turn, together with Accept and the pushes of agents.
@@ -74,7 +77,7 @@ All of it goes through the user's `gh`, with their login. Puffin never reads the
 
 **From an issue.** Paste a link or choose one. `startChat` takes it as `source`: the engine reads the text and gives it to the agent as what others wrote. The chat shows it apart from the user's words.
 
-**A pull request after Accept.** Accept now moves the user's `main`. After a pull request is merged as one commit, their `main` and that of GitHub would differ for good. So Accept can also put the work on a **new branch** (`acceptResult` with `newBranch`) and leave the user's branch and files as they are. Then the agent drafts title and text per repository, with the commit message that it proposed as the start, the user changes them, and Puffin pushes and opens them one by one. When all are open, each gets a line with links to the others. After a break only the missing ones are opened: Puffin first looks whether GitHub has one for that branch.
+**A pull request after Accept.** Accept now moves the user's `main`. After a pull request is merged as one commit, their `main` and that of GitHub would differ for good. So Accept can also put the work on a **new branch** (`acceptResult` with `newBranch`) and leave the user's branch and files as they are. The name is that of the user: when a repository has that branch already, Accept refuses and changes nothing, and does not choose another name. The result counts as accepted, so the same work cannot also go on the user's `main` by a second Accept. Address and base come from the user's own repository, not from the copy, where a remote can point elsewhere. Then the agent drafts title and text per repository, with the commit message that it proposed as the start, the user changes them, and Puffin pushes and opens them one by one. When all are open, each gets a line with links to the others. After a break only the missing ones are opened: Puffin first looks whether GitHub has one for that branch.
 
 **A review.** A new chat, with a copy of the pull request, only to read. It is code of a stranger: setup commands, hooks and settings of the folder that differ from the user's own do not run without a question. The agent proposes comments; the user ticks and changes them; they are posted as one review in one call.
 
