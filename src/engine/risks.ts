@@ -69,7 +69,7 @@ function changedBy(source: string, folder: string) {
   for (const found of readAll(source, 0)) {
     if ('overwrites' in found) isUnclear = !add(found.overwrites, folders, targets) || isUnclear;
     else if (found.program === 'cd' || found.program === 'pushd') enter(found.args, folders);
-    else isUnclear = ofCall(found, folders, '/dev/null', targets) !== null || isUnclear;
+    else isUnclear = ofCall(found, folders, '/dev/null', targets) !== null || (found.program === 'git' && discards(found.args, folders)) || isUnclear;
     if (!('overwrites' in found) && found.program === 'tee') add(plain(found.args), folders, targets); // Also when it adds.
   }
   return { targets, folders, isUnclear };
@@ -197,7 +197,10 @@ function readGit(given: Word[]) {
   let index = 0;
   let folder: string | null = null;
   while (given[index]?.text.startsWith('-')) {
-    if (given[index]!.text === '-C' && given[index + 1]?.known) folder = resolve(folder ?? '/', given[index + 1]!.text);
+    if (given[index]!.text === '-C' && given[index + 1]?.known) {
+      const next = given[index + 1]!.text;
+      folder = folder === null || isAbsolute(next) ? next : join(folder, next);
+    }
     index += GIT_OPTIONS_WITH_VALUE.has(given[index]!.text) ? 2 : 1;
   }
   const args = given.slice(index + 1);
@@ -264,6 +267,51 @@ export function needsGitTool(source: string): string | null {
 
 const NO_TRACK = 'Leave out --track, which fails here halfway. Make the branch from the remote one, as in `git switch -c topic origin/topic`: Puffin then lets it follow by itself.';
 
+/**
+ * Git commands that throw away or replace work in the folder that is not committed. A checkpoint has
+ * that work, so this only counts without one.
+ */
+function discards(given: Word[], folders: string[]): boolean {
+  const { command, args, texts, has, folder } = readGit(given);
+  const here = folder === null ? folders : folders.map((one) => resolve(one, folder));
+  const [action] = texts;
+  const names = plain(args);
+  switch (command) {
+    case 'reset':
+      return has('', '--hard', '--merge') || args.some(({ known }) => !known);
+    case 'restore':
+      return !has('S', '--staged') || has('W', '--worktree');
+    case 'checkout': {
+      if (has('fp', '--force', '--patch', '--ours', '--theirs', '--pathspec-from-file') || texts.includes('--') || args.some(({ known }) => !known)) return true;
+      if (has('bB', '--orphan')) return false;
+      // One name is a branch or a file. Git takes the branch when it is both, but asking is safe.
+      return names.length > 1 || names.some(({ text }) => /[*?[:]/.test(text) || here.some((one) => existsSync(resolve(one, text))));
+    }
+    case 'switch':
+      return has('f', '--force', '--discard-changes');
+    case 'stash':
+      return action === undefined || action.startsWith('-') || action === 'push' || action === 'save';
+    case 'read-tree':
+      return has('u', '--reset');
+    case 'checkout-index':
+      return has('f', '--force');
+    case 'apply':
+      return !has('', '--check', '--stat', '--numstat', '--summary', '--cached') || has('', '--apply', '--index');
+    case 'clean':
+      return !has('n', '--dry-run');
+    case 'merge':
+    case 'rebase':
+    case 'cherry-pick':
+    case 'revert':
+    case 'am':
+      return has('', '--abort', '--skip');
+    case 'merge-file':
+      return !has('p', '--stdout');
+    default:
+      return false;
+  }
+}
+
 /** Git commands after which something is gone that no checkpoint has. */
 function ofGit(given: Word[], folders: string[], targets: string[]): string | null {
   const { command, args, texts, has, folder } = readGit(given);
@@ -303,6 +351,7 @@ function ofGit(given: Word[], folders: string[], targets: string[]): string | nu
     case 'reflog':
       return action === 'expire' || action === 'delete' || isUnclear ? 'It deletes git’s list of old commits, with which lost work can be found again.' : null;
     case 'worktree':
+      if (action === 'remove') return 'It deletes another worktree, with what is only there.';
       return action === 'prune' || isUnclear ? 'It removes what git knows about other worktrees.' : null;
     case 'submodule':
       return action === 'update' && has('f', '--force') ? 'It deletes changes inside a submodule, which no checkpoint has.' : null;

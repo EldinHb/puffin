@@ -46,9 +46,14 @@ test('streaming sends pieces, not the whole text again', async () => {
   const client = await online();
   const chatId = await startChat(client, 'long');
   await until(client, chatId, 'Done');
-  const bytes = JSON.stringify(client.messages).length;
-  expect(client.messages.filter((message) => message.type === 'change' && message.change.type === 'text').length).toBeGreaterThan(1);
-  expect(bytes).toBeLessThan(LONG_REPLY.length * 4);
+  const pieces = client.messages.flatMap((message) => {
+    if (message.type !== 'change') return [];
+    if (message.change.type === 'text') return [message.change.text];
+    const item = message.change.type === 'item' ? message.change.item : null;
+    return item?.kind === 'text' && item.from === 'agent' ? [item.text] : [];
+  });
+  expect(pieces.length).toBeGreaterThan(2);
+  expect(pieces.join('')).toBe(LONG_REPLY); // Each character went over the line once, however busy the computer is.
 });
 
 test.each([
