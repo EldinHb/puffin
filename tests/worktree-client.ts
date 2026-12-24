@@ -138,7 +138,7 @@ export const results = ({ client, chatId }: Begun) => client.chat(chatId).items.
 export const result = (begun: Begun) => results(begun).at(-1)!;
 export const filesIn = (begun: Begun) => result(begun).repositories[0]?.files.map(({ path, change }) => `${change} ${path}`);
 export const copy = ({ client, chatId }: Begun): Worktree => client.chat(chatId).chat.repositories[0]!.worktree!;
-export const accept = (begun: Begun) => begun.client.request('acceptResult', naming(result(begun)));
+export const accept = (begun: Begun, more: { newBranch?: string } = {}) => begun.client.request('acceptResult', { ...naming(result(begun)), ...more });
 export const problemOf = (begun: Begun) => begun.client.chat(begun.chatId).turns.at(-1)!.problem;
 
 /** For the next engine. */

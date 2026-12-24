@@ -441,6 +441,8 @@ export const ChangedRepository = z.object({
     .object({
       commit: z.string(),
       branch: z.string(),
+      /** Accept made this branch, and left the one of the user as it was. A pull request can come from it. */
+      isNewBranch: z.boolean().optional(),
       /** How many newer commits the branch had, that the agent and the tests did not see. */
       newer: z.number().int().default(0),
       /** The user's folder was not on this branch, for example on no branch at all. So only the branch has the work, and the files there did not change. */

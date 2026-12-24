@@ -178,7 +178,7 @@ export class Results {
     return this.copies.diff(this.store.chat(id.chatId)!, result, repositoryId, path);
   }
 
-  async accept({ messages = [], ...id }: Params<'acceptResult'>) {
+  async accept({ messages = [], newBranch, ...id }: Params<'acceptResult'>) {
     const before = this.find(id);
     const known = before.state === 'partly-accepted' ? before : this.findOpen(id);
     const result = { ...known, repositories: known.repositories.map((one) => (one.accepted ? one : { ...one, message: messages.find(({ repositoryId }) => repositoryId === one.repositoryId)?.message ?? one.message })) };
@@ -186,7 +186,7 @@ export class Results {
     const clash = this.clashIn(known.repositories.filter(({ accepted }) => !accepted));
     if (clash) throw new ProblemError(clash.code, clash.message, clash.fix);
     if (messages.length) this.store.putItem(result); // What the user wrote stays, also when it cannot be accepted now.
-    const { accepted, problem } = await this.copies.accept(this.store.chat(id.chatId)!, result).catch((error: unknown) => {
+    const { accepted, problem } = await this.copies.accept(this.store.chat(id.chatId)!, result, newBranch).catch((error: unknown) => {
       const problem = toProblem(error);
       try {
         if (result.state === 'open' && LASTING.has(problem.code)) this.store.putItem({ ...this.find(id), problem });
@@ -220,8 +220,8 @@ export class Results {
     const repositories = now.repositories.map((one) => {
       const done = accepted.find(({ repositoryId }) => repositoryId === one.repositoryId);
       if (!done) return one;
-      const { commit, branch, newer, isElsewhere, saved } = done;
-      return { ...one, accepted: { commit, branch, newer, isElsewhere, saved } };
+      const { commit, branch, newer, isElsewhere, saved, isNewBranch } = done;
+      return { ...one, accepted: { commit, branch, newer, isElsewhere, saved, isNewBranch } };
     });
     this.store.write(() => {
       this.store.putItem({ ...now, repositories, problem, state: problem ? 'partly-accepted' : 'accepted' });

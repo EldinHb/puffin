@@ -44,6 +44,20 @@ for (const [how, rewrite] of Object.entries({
   });
 }
 
+test('a new branch does not get back what the user took out either', async () => {
+  write('secret.txt', 'key\n');
+  git('add', '.');
+  git('commit', '-qm', 'with a secret');
+  const begun = await begin('echo w > w.txt');
+  git('rm', '-q', 'secret.txt');
+  git('commit', '-q', '--amend', '--allow-empty', '--no-edit');
+  expect(await accept(begun, { newBranch: 'theirs' })).toMatchObject({ ok: false, problem: { code: 'outdated', message: REWRITTEN } });
+  expect(git('branch', '--list', 'theirs')).toBe('');
+  await begun.client.ask('solveConflict', naming(result(begun)));
+  expect(await accept(begun, { newBranch: 'theirs' })).toMatchObject({ ok: true });
+  expect(git('ls-tree', '--name-only', 'theirs').split('\n')).toEqual(['.gitignore', 'a.txt', 'b.txt', 'w.txt']);
+});
+
 test('when the agent changed what the user took out, that clashes, and the agent solves it', async () => {
   write('secret.txt', 'key\n');
   git('add', '.');

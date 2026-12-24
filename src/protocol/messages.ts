@@ -123,7 +123,12 @@ export const requests = {
    * user changed; a repository without one gets the `message` of the result.
    */
   acceptResult: {
-    params: z.strictObject({ ...ask, messages: z.array(z.strictObject({ repositoryId: id, message: z.string().trim().min(1, 'A commit needs a message.').max(20_000) })).default([]) }),
+    params: z.strictObject({
+      ...ask,
+      messages: z.array(z.strictObject({ repositoryId: id, message: z.string().trim().min(1, 'A commit needs a message.').max(20_000) })).default([]),
+      /** Makes this branch for it, in all its repositories, and leaves the user's own branches and files as they are. Refused when one of them has it already. */
+      newBranch: z.string().trim().min(1).max(200).optional(),
+    }),
     result: nothing,
   },
   /**
