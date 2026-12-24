@@ -165,7 +165,7 @@ export class FakeAgent implements AgentAdapter {
     }
 
     if (asks('approvals')) {
-      for (const detail of [LONG_COMMAND, 'npm run build', 'cat > notes.txt <<EOF\nThe day of the garden\nEOF']) {
+      for (const detail of [LONG_COMMAND, 'cd /Users/someone/Projects/garden-planner/packages/website && npm run build', 'cat > notes.txt <<EOF\nThe day of the garden\nEOF']) {
         if (!(await approve({ title: 'Run a command', detail, reason: null }))) await say('Then I go on without it.');
       }
       return say('That was all.');

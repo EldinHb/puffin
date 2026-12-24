@@ -80,6 +80,9 @@ export function Approval({ item, unanswered }: { item: ApprovalItem; unanswered:
 const Rule = ({ text }: { text: string }) =>
   text.split('`').map((part, index) => (index % 2 ? <code key={index}><Exact text={part} /></code> : <Exact key={index} text={part} />));
 
+/** The first line. Agents often go to a folder first, and its long path would fill the line. */
+const GIST = /^(cd (?:"[^"\n]*"|'[^'\n]*'|[^\s;&|]+) && )?(.*)([^]*)$/;
+
 /** One quiet line at every width, that opens to all of it. */
 function AnsweredApproval({ item, unanswered }: { item: ApprovalItem; unanswered: string }) {
   return (
@@ -93,7 +96,7 @@ function AnsweredApproval({ item, unanswered }: { item: ApprovalItem; unanswered
 function AnsweredLine({ item: { title, detail, always, allowed, forProject }, unanswered }: { item: ApprovalItem; unanswered?: string }) {
   const [isOpen, setOpen] = useState(false);
   const said = allowed === null ? unanswered : forProject ? (always ? 'You always allow this in the project' : 'You allowed this for the project') : allowed ? 'You allowed this' : 'You did not allow this';
-  const [first, ...more] = detail.trim().split('\n');
+  const [, folder, first, more] = GIST.exec(detail.trim())!;
   return (
     <>
       <button type="button" className="fold line" aria-expanded={isOpen} onClick={() => setOpen(!isOpen)}>
@@ -105,8 +108,9 @@ function AnsweredLine({ item: { title, detail, always, allowed, forProject }, un
             <>
               {' · '}
               <code>
+                {folder && '… '}
                 <Exact text={first!} />
-                {more.length > 0 && ' …'}
+                {more && ' …'}
               </code>
             </>
           )}

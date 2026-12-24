@@ -120,7 +120,9 @@ test('answered approvals take one line at every width; several in a row are one,
   await garden.send('Three approvals again');
   for (const name of ['Allow', 'Don’t allow', 'Allow']) await answer(name);
   await garden.finished();
-  await expect(lines).toHaveText([/3 commands/, /You allowed this/, /You did not allow this: Run a command · npm run build/, /You allowed this/]);
+  await expect(lines).toHaveText([/3 commands/, /You allowed this/, /You did not allow this: Run a command · … npm run build/, /You allowed this/]);
+  await view.getByRole('button', { name: /^You did not allow this/ }).click();
+  await expect(lines.getByRole('group', { name: 'What it was' }).last()).toHaveText('cd /Users/someone/Projects/garden-planner/packages/website && npm run build');
   await garden.size(700, 700);
   await garden.paneKey('|');
   await garden.settled();

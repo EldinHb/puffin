@@ -232,6 +232,7 @@ test('mode, model and effort can be chosen in a pane of any width, and their nam
     await expect(garden.view.getByRole('button', { name: 'Effort: Medium' })).toBeVisible();
   });
   await garden.say('Hello');
+  await garden.palette('limit: stop at $25');
   // A name as long as the real ones get, and a cost to match.
   const real = () =>
     garden.view.evaluate((view) => {
