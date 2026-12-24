@@ -60,7 +60,9 @@ SQLite, from the module built into Node, behind one file so it can be swapped. T
 | Other folders | `permissions.additionalDirectories` in the settings. As an option it also loads skills from there with their hooks, so that is not used | writable roots per turn | `--add-dir` |
 | Instructions of the others | Puffin adds the `CLAUDE.md` at their top. Deeper ones are not read | `AGENTS.md` only of the working folder: Puffin has to add the others | Not tested |
 | Rules in their settings | `claude` has one set for a session. Puffin judges allow rules per repository, and passes deny and ask rules on: for files with their place, for commands for the whole chat | Not tested | Not tested |
-| Sandbox | One for the whole process, so it is on for all when one of them wants it | The same | The same |
+| Sandbox | One for the whole process, so it is on for all when one of them wants it | The same | None |
+
+Codex and Antigravity do not do this yet: Puffin refuses such a chat with them and says what to choose instead.
 
 One adapter per agent turns this into the same few events. **Dollars are estimates**, since a subscription is not billed per call. For Codex and Antigravity we multiply tokens by a price list, and show tokens where no price is known. A limit can be passed by about one model call.
 
