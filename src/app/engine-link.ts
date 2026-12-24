@@ -1,17 +1,22 @@
 import type { WebContents } from 'electron';
 import { spawn, type ChildProcess } from 'node:child_process';
+import { once } from 'node:events';
 import { closeSync, openSync } from 'node:fs';
 import { connect, type Socket } from 'node:net';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { EngineMessage, ProblemError, readLines, toProblem, type ClientMessage, type Problem } from '../protocol/index.ts';
+import { EngineMessage, FreshStart, ProblemError, readLines, toProblem, type FreshStartReply, type ClientMessage, type Problem } from '../protocol/index.ts';
+import { startProblem } from '../system/problems.ts';
+import { endEngine, watch } from './engine-process.ts';
 import type { Home } from './home.ts';
 
 /** What the preload receives. "open" means: say hello now. */
-export type LinkEvent = EngineMessage | { type: 'open' } | { type: 'offline'; problem: Problem | null };
+export type LinkEvent = EngineMessage | { type: 'open' } | { type: 'offline' | 'stuck'; problem: Problem | null };
 
 const START_TIME = 10_000;
 const RETRY_AFTER = 500;
+/** When the engine said why it cannot start, trying again helps only after the user did something. */
+const RETRY_KNOWN_AFTER = 3000;
 /** In characters. A snapshot or a whole chat is one message. */
 const LONGEST_MESSAGE = 256 * 1024 * 1024;
 
@@ -19,6 +24,9 @@ const LONGEST_MESSAGE = 256 * 1024 * 1024;
 export class EngineLink {
   private readonly stopped = new AbortController();
   private socket: Socket | null = null;
+  private isStuck = false;
+  /** Ends the wait for the user, when the database is damaged. */
+  private readonly madeFresh = new EventTarget();
 
   constructor(
     private readonly window: WebContents,
@@ -35,6 +43,24 @@ export class EngineLink {
     } catch {
       this.socket?.destroy(); // Not something that fits in JSON. The page hears that it is offline.
     }
+  }
+
+  /** Only one that hangs. What it was doing is stopped, and can be continued. */
+  async restartEngine() {
+    if (!this.isStuck) return;
+    await endEngine(this.home);
+    this.socket?.destroy();
+  }
+
+  async startFresh(): Promise<FreshStartReply> {
+    const engine = startEngine(this.home, 'start-fresh');
+    let printed = '';
+    engine.stdout!.setEncoding('utf8').on('data', (text: string) => (printed += text));
+    const [exitCode] = (await once(engine, 'close')) as [number | null];
+    const value = exitCode === 0 ? FreshStart.safeParse(json(printed)).data : undefined;
+    if (!value) return { ok: false, problem: startProblem(exitCode, this.home.folder) ?? didNotStart(this.home) };
+    this.madeFresh.dispatchEvent(new Event('done'));
+    return { ok: true, value };
   }
 
   close() {
@@ -56,8 +82,18 @@ export class EngineLink {
         problem = toProblem(error);
       }
       this.tell({ type: 'offline', problem });
-      await sleep(RETRY_AFTER);
+      if (problem?.code === 'data-damaged') await this.userChose();
+      else await sleep(problem && problem.code !== 'offline' ? RETRY_KNOWN_AFTER : RETRY_AFTER);
     }
+  }
+
+  /** Until there is a fresh database, or this window is gone. */
+  private userChose() {
+    return new Promise<void>((resolve) => {
+      this.madeFresh.addEventListener('done', () => resolve(), { once: true });
+      this.stopped.signal.addEventListener('abort', () => resolve(), { once: true });
+      if (this.stopped.signal.aborted) resolve();
+    });
   }
 
   /** Passes messages on until the connection ends. */
@@ -65,14 +101,21 @@ export class EngineLink {
     return new Promise((resolve) => {
       this.socket = socket;
       socket.setEncoding('utf8');
+      const life = watch(this.home, () => socket.write('{"type":"ping"}\n'), (isStuck) => {
+        this.isStuck = isStuck;
+        this.tell({ type: 'stuck', problem: isStuck ? HANGS : null });
+      });
       const giveUp = () => socket.destroy(); // Then it connects again and gets a snapshot.
+      socket.on('data', life.sign);
       socket.on('data', readLines((line) => {
         const message = read(line);
-        if (message) this.tell(message);
-        else giveUp();
+        if (!message) giveUp();
+        else if (message.type !== 'pong') this.tell(message);
       }, LONGEST_MESSAGE, giveUp));
       socket.on('error', () => {}); // A close always follows.
       socket.on('close', () => {
+        life.stop();
+        this.isStuck = false;
         this.socket = null;
         resolve();
       });
@@ -86,10 +129,18 @@ export class EngineLink {
   }
 }
 
+const HANGS: Problem = {
+  code: 'engine-hangs',
+  message: 'The engine does not answer.',
+  fix: 'Wait a moment, or restart it. Agents that are working then stop, and you can continue them.',
+};
+
 /** Null when it is not a message of the engine. */
-function read(line: string): EngineMessage | null {
+const read = (line: string): EngineMessage | null => EngineMessage.safeParse(json(line)).data ?? null;
+
+function json(text: string): unknown {
   try {
-    return EngineMessage.safeParse(JSON.parse(line)).data ?? null;
+    return JSON.parse(text);
   } catch {
     return null;
   }
@@ -111,12 +162,15 @@ async function connectOrStart(home: Home): Promise<Socket> {
     const socket = await tryConnect(home.socketPath);
     if (socket) return socket;
   }
-  throw new ProblemError(
-    'offline',
-    'The engine did not start.',
-    `Puffin keeps trying. The reason is at the end of ${join(home.folder, 'engine.log')}.`,
-  );
+  const { code, message, fix } = startProblem(engine.exitCode, home.folder) ?? didNotStart(home);
+  throw new ProblemError(code, message, fix);
 }
+
+const didNotStart = (home: Home): Problem => ({
+  code: 'offline',
+  message: 'The engine did not start.',
+  fix: `Puffin keeps trying. The reason is at the end of ${join(home.folder, 'engine.log')}.`,
+});
 
 function tryConnect(path: string): Promise<Socket | null> {
   return new Promise((resolve) => {
@@ -127,13 +181,13 @@ function tryConnect(path: string): Promise<Socket | null> {
 }
 
 /** The engine is a process of its own, so that agents go on when the app quits. */
-function startEngine({ folder, socketPath, agent }: Home) {
+function startEngine({ folder, socketPath, agent }: Home, task?: 'start-fresh') {
   const log = openSync(join(folder, 'engine.log'), 'a', 0o600);
   const script = join(import.meta.dirname, 'engine.js');
-  const engine = spawn(process.execPath, [script, folder, socketPath, agent], {
+  const engine = spawn(process.execPath, [script, folder, socketPath, agent, ...(task ? [task] : [])], {
     cwd: folder,
     detached: true,
-    stdio: ['ignore', log, log],
+    stdio: ['ignore', task ? 'pipe' : log, log],
     env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
   });
   closeSync(log);

@@ -22,12 +22,18 @@ These can run beside each other, also on a busy computer. Tests that need a fold
 
 The engine is a process of its own. After the app quits it finishes its turns, and stops by itself ten seconds after nothing runs any more. A turn that waits for your answer keeps it alive. To stop it at once: `kill $(cat .puffin-dev/engine.pid)`. Delete `.puffin-dev` after that to start empty. After a change in `src/engine` or `src/protocol`, restart `npm run dev`: the old engine finishes its turns and a new one takes over.
 
+**When something is wrong around it.** A data folder that cannot be used gives a system dialog, and the app ends. When the engine cannot start, its exit code says why (`src/system/problems.ts`): a damaged database, one of a newer version, a full disk, no permission. Errors of files go through `explained` there, so that a person reads which file or folder it is and what to do.
+
+**A damaged database** is found at the start with SQLite's quick check, which took 0.4 seconds for 400 MB. Nothing happens until the user chooses to start fresh. Then `src/engine/rescue.ts` reads a copy, puts what it can read in a new database, and renames the old file to `puffin-damaged-<time>.db`. Puffin never deletes that file. When the first page is damaged nothing can be read, and Puffin says that no chats were saved. Damage inside the text of one message is not found at the start, only when that chat is opened.
+
+**An engine that hangs.** The app asks it for a sign of life every second. After about four seconds without one it tells the window, or after about ten when the engine still uses the processor, because then it may only be busy. Nothing restarts by itself.
+
 ## Where things live
 
 | Folder | Holds | May import |
 | --- | --- | --- |
 | `src/protocol` | Records, messages, the window's state, the status function | zod |
-| `src/system` | The data folder and its key | Node |
+| `src/system` | The data folder and its key, and errors of the system in words | protocol, Node |
 | `src/engine` | Store, chats, git, socket, agents | protocol, system, Node, zod |
 | `src/app` | Electron main, preload, link to the engine | protocol, system, Node, Electron |
 | `src/ui` | The page | protocol, React |
@@ -67,6 +73,9 @@ const { chatId } = await request('startChat', { projectId, agentId, modelId, eff
 - **A failed checkpoint** is an approval, “Go on without a checkpoint”. After a no the turn fails, and Continue tries again with the same message.
 - **Hidden characters** in approvals and steps arrive as `⟨U+202E⟩`. Show them as they are; the window marks them.
 - **The connection** restores itself. Requests made without one fail with code `offline`.
+- **An engine that hangs:** `state.problem.code` is `engine-hangs` while `connection` stays as it was. Offer `window.puffin.restartEngine()`. The problem goes when the engine answers again.
+- **A damaged database:** `state.problem.code` is `data-damaged`, and the app waits. Offer `window.puffin.startFresh()`, and show what it returns: how many chats were saved, whether that was all, and where the damaged file is.
+- **Never lost, never twice:** give `startChat` and `sendMessage` a `messageId`, a new one for each message. After `offline` nobody knows whether it arrived, so send it again with the same id. The engine carries out one id once, also after a restart. `chat/outbox.ts` does this for messages.
 
 ## Claude Code
 

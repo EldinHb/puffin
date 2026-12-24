@@ -93,6 +93,7 @@ export class TestClient {
   private receive(message: EngineMessage) {
     this.messages.push(message);
     if (message.type === 'reply') return this.replies.get(message.id)!(message.reply as Reply<never>);
+    if (message.type === 'pong') return;
     if (message.type === 'change' || (message.type === 'welcome' && message.snapshot)) this.seq = message.seq;
     this.state = nextState(this.state, message);
   }

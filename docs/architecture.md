@@ -33,6 +33,8 @@ SQLite, from the module built into Node, behind one file so it can be swapped. T
 
 **One status.** A task has a stage (Plan, Build, Check, Finish) and a state (waiting, working, needs you, stopped, accepted, dropped). One function turns them into the text and icon that chat, board and Needs you all show. Needs you is not stored: it is every open item that needs the user.
 
+**When the engine hangs** the app notices by itself, and the user chooses whether to restart it. A message has a number, so sending it again after a lost connection never does it twice.
+
 **After a crash** runs become "Stopped", open approvals expire, and the chat offers **Continue**, which resumes the agent's own session. Nothing continues by itself, because a half-finished command could run twice.
 
 ## 3. Agents

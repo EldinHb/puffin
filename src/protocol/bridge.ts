@@ -1,8 +1,26 @@
+import { z } from 'zod';
 import type { EngineMessage, Method, Params, Reply } from './messages.ts';
 import type { Problem } from './problem.ts';
 
-/** What the window hears: the engine's messages, and that the connection is gone. It is restored by itself. */
-export type BridgeEvent = Exclude<EngineMessage, { type: 'reply' }> | { type: 'offline'; problem: Problem | null };
+/** What the window hears besides the engine's messages. */
+export type BridgeEvent =
+  | Exclude<EngineMessage, { type: 'reply' | 'pong' }>
+  /** The connection is gone. It is restored by itself, except when the problem is "data-damaged". */
+  | { type: 'offline'; problem: Problem | null }
+  /** The engine gives no sign of life ("engine-hangs"), or null when it does again. The connection stays. */
+  | { type: 'stuck'; problem: Problem | null };
+
+/** What came out of starting with a new database. */
+export const FreshStart = z.object({
+  /** How many chats could be saved. */
+  chats: z.number(),
+  /** False when something could not be read. */
+  isComplete: z.boolean(),
+  /** Where the damaged file is now. */
+  keptAs: z.string(),
+});
+export type FreshStart = z.infer<typeof FreshStart>;
+export type FreshStartReply = { ok: true; value: FreshStart } | { ok: false; problem: Problem };
 
 /** All the window can reach outside its own page. The preload puts it on `window.puffin`. */
 export interface Bridge {
@@ -14,4 +32,8 @@ export interface Bridge {
   chooseFolder(): Promise<string | null>;
   /** Opens an http, https or mailto address in the user's browser or mail program. Call it only after a click. */
   openLink(address: string): Promise<void>;
+  /** Ends an engine that hangs and starts a new one. Does nothing while the engine answers. */
+  restartEngine(): Promise<void>;
+  /** With the problem "data-damaged": keeps the damaged file under another name and saves the chats that can be read. */
+  startFresh(): Promise<FreshStartReply>;
 }

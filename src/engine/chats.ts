@@ -1,4 +1,4 @@
-import { statSync } from 'node:fs';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import {
   ProblemError,
@@ -14,7 +14,7 @@ import {
   type WaitingMessage,
 } from '../protocol/index.ts';
 import type { AgentAdapter, Answer, TurnEvents } from './agents/agent.ts';
-import type { ProjectSettings } from './folder.ts';
+import { checkFolder, type ProjectSettings } from './folder.ts';
 import { capture, changedFiles, deleteCheckpoint, GitError, saveCheckpoint } from './git.ts';
 import { planGitChange, type GitRequest } from './git-tool.ts';
 import { endProcesses, ProcessTree } from './leftovers.ts';
@@ -24,7 +24,10 @@ import { allowAddress, findRepository, trustedSettings } from './projects.ts';
 import { describePush, planPush, push, type PushRequest } from './push.ts';
 import { newId, type Store } from './store.ts';
 import { visible } from './visible.ts';
+import { explained } from '../system/problems.ts';
 
+/** How soon the end of a turn is stored again when that failed, in milliseconds. */
+const END_AGAIN = 1000;
 /** Streamed text is stored and sent this often, not for every word. */
 const TEXT_INTERVAL = 40;
 /** How long a removed chat can be brought back, at least. */
@@ -43,6 +46,8 @@ interface RunningTurn {
   addresses: Set<string>;
   /** The agent's process and what it started, when it told. */
   processes: ProcessTree | null;
+  /** What broke off the turn from our side, such as a full disk. */
+  fault: unknown;
 }
 
 /** Chats and their turns: starting, stopping, answering, and storing what agents do. */
@@ -114,7 +119,9 @@ export class Chats {
     return [...this.running.values()].some((turn) => turn.waiting.size === 0);
   }
 
-  startChat({ projectId, agentId, modelId, effortId, text }: Params<'startChat'>): string {
+  startChat({ projectId, agentId, modelId, effortId, text, messageId }: Params<'startChat'>): string {
+    const known = messageId && this.store.received(messageId);
+    if (known) return known;
     if (!this.store.project(projectId)) throw new ProblemError('not-found', 'This project does not exist any more.');
     const now = Date.now();
     const chat: Chat = {
@@ -128,7 +135,7 @@ export class Chats {
       waiting: [],
       removedAt: null,
     };
-    this.startTurn(chat, [newMessage(text)]);
+    this.startTurn(chat, [newMessage(text)], messageId);
     return chat.id;
   }
 
@@ -141,11 +148,18 @@ export class Chats {
     this.store.putChat({ ...chat, ...choice, title: title ?? chat.title });
   }
 
-  sendMessage(chatId: string, text: string) {
+  sendMessage({ chatId, text, messageId }: Params<'sendMessage'>) {
+    if (messageId && this.store.received(messageId)) return;
     const chat = { ...this.chat(chatId), updatedAt: Date.now() };
-    const waiting = [...chat.waiting, newMessage(text)];
-    if (this.running.has(chatId)) this.store.putChat({ ...chat, waiting });
-    else this.startTurn(chat, waiting);
+    const waiting = [...chat.waiting, newMessage(text, messageId)];
+    if (!this.running.has(chatId)) {
+      this.startTurn(chat, waiting, messageId);
+      return;
+    }
+    this.store.write(() => {
+      this.store.putChat({ ...chat, waiting });
+      if (messageId) this.store.setReceived(messageId, chatId);
+    });
   }
 
   takeBackMessage(chatId: string, messageId: string): string {
@@ -211,7 +225,7 @@ export class Chats {
   }
 
   /** Stores the chat with its new turn, and lets the agent begin. Null goes on with the last turn. */
-  private startTurn(chat: Chat, messages: WaitingMessage[] | null) {
+  private startTurn(chat: Chat, messages: WaitingMessage[] | null, messageId?: string) {
     if (this.running.has(chat.id)) {
       throw new ProblemError('busy', 'The agent is still working.', 'Wait until it is done, or stop it first.');
     }
@@ -220,8 +234,8 @@ export class Chats {
     if (agent.problem && agent.problem.code !== 'agent-not-signed-in') throw new ProblemError(agent.problem.code, agent.problem.message, agent.problem.fix);
     const project = this.store.project(chat.projectId);
     if (!project) throw new ProblemError('not-found', 'The project of this chat does not exist any more.');
-    // Without its folder the turn starts and fails, so that the chat shows why and offers Continue.
-    const settings = isThere(project.folder) ? trustedSettings(this.store, project) : { texts: [], digest: '' };
+    // When its folder cannot be read, the turn starts and fails, so that the chat shows why and offers Continue.
+    const settings = canRead(project.folder) ? trustedSettings(this.store, project) : { texts: [], digest: '' };
     // What the agent never got, because the last turn broke off before it began, goes along.
     const prompt = [this.store.prompt(chat.id), ...(messages ?? []).map((message) => message.text)].filter((text) => text !== null).join('\n\n') || null;
 
@@ -243,9 +257,10 @@ export class Chats {
       this.store.putTurn(turn);
       this.store.setPrompt(chat.id, prompt);
       if (messages) this.deliver(turn, messages);
+      if (messageId) this.store.setReceived(messageId, chat.id);
     });
 
-    const running: RunningTurn = { stop: new AbortController(), waiting: new Map(), addresses: new Set(), processes: null };
+    const running: RunningTurn = { stop: new AbortController(), waiting: new Map(), addresses: new Set(), processes: null, fault: null };
     this.running.set(chat.id, running);
     const { signal } = running.stop;
     const events = this.eventsFor(turn, project, running);
@@ -253,16 +268,24 @@ export class Chats {
       .then(
         () => ({ state: 'done' as const }),
         (error: unknown) => {
-          const problem = toProblem(error);
-          if (problem.code === 'internal' && !signal.aborted) logFault('a turn', error);
-          return { state: 'failed' as const, problem };
+          if (!(error instanceof ProblemError) && !signal.aborted) logFault('a turn', error);
+          return failed(error);
         },
       )
-      .then((end) => {
-        if (!this.store.isOpen) return; // The next engine marks this turn as stopped.
-        events.flush();
+      .then(async (end) => {
+        // When it cannot be stored now, because the disk is full, it is tried until it can.
+        for (;;) {
+          if (!this.store.isOpen) return; // The next engine marks this turn as stopped.
+          try {
+            events.flush();
+            this.endTurn(turn, running.fault ? failed(running.fault) : signal.aborted ? { state: 'stopped', stoppedBy: 'user' } : end);
+            break;
+          } catch (error) {
+            running.fault ??= error;
+            await sleep(END_AGAIN);
+          }
+        }
         this.running.delete(chat.id);
-        this.endTurn(turn, signal.aborted ? { state: 'stopped', stoppedBy: 'user' } : end);
         if (!signal.aborted && end.state === 'done') this.sendHeld(chat.id);
       })
       .catch((error: unknown) => logFault('the end of a turn', error));
@@ -279,9 +302,7 @@ export class Chats {
     events: TurnEvents,
   ) {
     const { signal } = running.stop;
-    if (!isThere(project.folder)) {
-      throw new ProblemError('folder-missing', `The folder of this project is not there: ${project.folder}.`, 'Put it back, then choose Continue.');
-    }
+    checkFolder(project.folder, 'choose Continue');
     const before = await this.checkpoint(turn, project, running);
     signal.throwIfAborted();
     const repository = before?.repository ?? (await findRepository(this.store, project).catch(() => null));
@@ -411,8 +432,20 @@ export class Chats {
     const flush = () => {
       clearTimeout(timer);
       timer = undefined;
-      if (buffer.text) store.appendText(turn.chatId, buffer.itemId, buffer.text);
+      if (buffer.text) store.appendText(turn.chatId, buffer.itemId, buffer.text); // When this fails, the text stays here.
       buffer = { itemId: '', text: '' };
+    };
+
+    /** Nobody waits for this one, so a full disk ends the turn here. The end of the turn says why. */
+    const flushLater = () => {
+      if (!store.isOpen) return; // The engine is stopping.
+      try {
+        flush();
+      } catch (error) {
+        logFault('storing text', error);
+        running.fault = error;
+        running.stop.abort();
+      }
     };
 
     /** Now that the agent does something, it has the prompt. */
@@ -439,7 +472,7 @@ export class Chats {
         }
         if (buffer.itemId !== itemId) flush();
         buffer = { itemId, text: buffer.text + piece };
-        timer ??= setTimeout(flush, TEXT_INTERVAL);
+        timer ??= setTimeout(flushLater, TEXT_INTERVAL);
       },
       step: (key, given) => {
         begun();
@@ -557,12 +590,21 @@ export class Chats {
   }
 }
 
-const isThere = (folder: string) => statSync(folder, { throwIfNoEntry: false })?.isDirectory() ?? false;
+const failed = (error: unknown) => ({ state: 'failed' as const, problem: toProblem(explained(error)) });
+
+function canRead(folder: string) {
+  try {
+    checkFolder(folder);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /** A question for the user that has no answer yet. */
 const OPEN = { state: 'open' as const, allowed: null, forProject: false, helper: null, address: null };
 
-const newMessage = (text: string): WaitingMessage => ({ id: newId(), text, createdAt: Date.now() });
+const newMessage = (text: string, id: string = newId()): WaitingMessage => ({ id, text, createdAt: Date.now() });
 
 function titleFrom(text: string): string {
   const line = text.trim().split('\n')[0]!.trim();

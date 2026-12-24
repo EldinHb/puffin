@@ -1,11 +1,23 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, session, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { PRODUCT, type ClientMessage } from '../protocol/index.ts';
+import { PRODUCT, toProblem, type ClientMessage } from '../protocol/index.ts';
 import { EngineLink } from './engine-link.ts';
-import { findHome } from './home.ts';
+import { explained } from '../system/problems.ts';
+import { findHome, type Home } from './home.ts';
 
-const home = findHome();
+/** Without a data folder there is nothing to open a window for. */
+function homeOrQuit(): Home {
+  try {
+    return findHome();
+  } catch (error) {
+    const { message, fix } = toProblem(explained(error));
+    dialog.showErrorBox(`${PRODUCT} cannot start`, [message, fix].filter(Boolean).join('\n\n'));
+    process.exit(1);
+  }
+}
+
+const home = homeOrQuit();
 app.setPath('userData', home.folder);
 app.setName(PRODUCT);
 
@@ -75,6 +87,10 @@ ipcMain.on('engine:connect', (event, connection: number) => {
 ipcMain.on('engine:send', (event, connection: number, message: ClientMessage) => {
   if (isOurPage(event) && link?.connection === connection) link.send(message);
 });
+
+ipcMain.handle('restart-engine', (event) => (isOurPage(event) ? link?.restartEngine() : undefined));
+
+ipcMain.handle('start-fresh', (event) => (isOurPage(event) ? link?.startFresh() : undefined));
 
 ipcMain.handle('choose-folder', async (event) => {
   if (!isOurPage(event) || !window) return null;

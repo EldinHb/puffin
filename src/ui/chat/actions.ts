@@ -1,11 +1,12 @@
 import { ProblemError, toProblem, type Problem } from '../../protocol/index.ts';
-import { engineState, request } from '../client.ts';
+import { engineState, request, subscribe } from '../client.ts';
 import { drawNow, focusInside, panelElement } from '../lib/focus.ts';
 import { flash } from '../lib/motion.ts';
 import { createStore } from '../lib/store.ts';
 import { activeTab, close, findTab, openTab, retarget, tabById, type Tab } from '../panes/workspace.ts';
 import { remember, side, showSnack } from '../shell/state.ts';
 import { addToDraft, choices, choose, drafts, forgetDraft, lastChoice, resolve, setDraft } from './drafts.ts';
+import { outbox, putInOutbox, takeFromOutbox, type Sent } from './outbox.ts';
 
 /** What went wrong with the last thing the user asked for, by draft key. Shown at the message box. */
 export const problems = createStore<Record<string, Problem | undefined>>({});
@@ -81,6 +82,8 @@ export async function openFolder(): Promise<string | null> {
 
 /** Tabs that are starting a chat right now. A second Enter must not start another. */
 const starting = new Set<string>();
+/** The number of a first message that got no answer. Sending the same again uses it again, so there is one chat. */
+const unanswered = new Map<string, { text: string; messageId: string }>();
 
 export async function startChat(tabId: string) {
   const text = drafts.get()[tabId]?.trim();
@@ -91,7 +94,11 @@ export async function startChat(tabId: string) {
     if (!project) throw new ProblemError('invalid', 'Choose a folder first.', 'The agent works in that folder.');
     if (!agent || !model) throw new ProblemError('agent-unavailable', 'Puffin is still looking for agents.', 'Try again in a moment.');
     const isFirst = engineState().chats.size === 0;
-    const { chatId } = await request('startChat', { projectId: project.id, agentId: agent.id, modelId: model.id, effortId, text });
+    const before = unanswered.get(tabId);
+    const messageId = before?.text === text ? before.messageId : crypto.randomUUID();
+    unanswered.set(tabId, { text, messageId });
+    const { chatId } = await request('startChat', { projectId: project.id, agentId: agent.id, modelId: model.id, effortId, text, messageId });
+    unanswered.delete(tabId);
     retarget(tabId, chatId);
     remember(`chat:${chatId}`);
     forgetDraft(tabId);
@@ -100,14 +107,53 @@ export async function startChat(tabId: string) {
   starting.delete(tabId);
 }
 
-/** Sends the draft. The box is emptied at once, and gets its text back when sending fails. */
+/** Sends the draft. The box is emptied at once, and gets its text back when the engine refuses it. */
 export async function sendDraft(chatId: string) {
   const text = drafts.get()[chatId]?.trim();
   if (!text) return;
+  if (engineState().connection !== 'online') {
+    setProblem(chatId, engineState().problem ?? { code: 'offline', message: 'There is no connection to the engine.', fix: 'Try again in a moment.' });
+    return;
+  }
   setDraft(chatId, '');
-  const isSent = await attempt(chatId, () => request('sendMessage', { chatId, text }));
-  if (!isSent) addToDraft(chatId, text);
+  await deliver(putInOutbox(chatId, text));
 }
+
+const delivering = new Set<string>();
+
+async function deliver({ id, chatId, text }: Sent) {
+  if (delivering.has(id)) return;
+  delivering.add(id);
+  try {
+    await request('sendMessage', { chatId, text, messageId: id });
+    takeFromOutbox(id);
+    setProblem(chatId, undefined);
+  } catch (error) {
+    const problem = toProblem(error);
+    // Without an answer nobody knows whether it arrived. It goes again when the engine is back.
+    if (problem.code !== 'offline') {
+      takeFromOutbox(id);
+      addToDraft(chatId, text);
+      await attempt(chatId, () => Promise.reject(error as Error));
+    }
+  } finally {
+    delivering.delete(id);
+  }
+}
+
+let wasOnline = false;
+const deliverWhenOnline = () => {
+  const isOnline = engineState().connection === 'online';
+  if (isOnline && !wasOnline) void deliverAll();
+  wasOnline = isOnline;
+};
+/** One after the other, in the order in which they were written. */
+async function deliverAll() {
+  await Promise.resolve(); // What asked before the connection was lost hears so first.
+  for (const sent of outbox.get()) await deliver(sent);
+}
+subscribe(deliverWhenOnline);
+deliverWhenOnline();
 
 export async function takeBack(chatId: string, messageId: string) {
   await attempt(chatId, async () => addToDraft(chatId, (await request('takeBackMessage', { chatId, messageId })).text));

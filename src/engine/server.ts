@@ -1,9 +1,11 @@
 import { timingSafeEqual } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { createServer, type Server, type Socket } from 'node:net';
+import { explained } from '../system/problems.ts';
 import { logFault } from './log.ts';
 import {
   Hello,
+  Ping,
   ProblemError,
   PROTOCOL_VERSION,
   readLines,
@@ -43,6 +45,7 @@ export interface ServerOptions {
   onConnected: () => void;
   /** An app of another version wants this engine to make room. */
   onReplaced: () => void;
+  onDamaged: () => void;
 }
 
 /** Talks to the windows over a socket: the key and hello first, then requests one way and changes the other. */
@@ -111,7 +114,8 @@ export class EngineServer {
       socket.destroy();
       return;
     }
-    if (this.followers.has(socket)) void this.answer(socket, message);
+    if (Ping.safeParse(message).success) send(socket, { type: 'pong' });
+    else if (this.followers.has(socket)) void this.answer(socket, message);
     else this.welcome(socket, message);
   }
 
@@ -149,9 +153,10 @@ export class EngineServer {
       const value = await this.handle(socket, method, params);
       send(socket, { type: 'reply', id, reply: { ok: true, value } });
     } catch (error) {
-      const problem = toProblem(error);
-      if (problem.code === 'internal') logFault(method, error);
+      const problem = toProblem(explained(error));
+      if (!(error instanceof ProblemError)) logFault(method, error);
       send(socket, { type: 'reply', id, reply: { ok: false, problem } });
+      if (problem.code === 'data-damaged') this.options.onDamaged();
     }
   }
 

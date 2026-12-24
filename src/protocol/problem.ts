@@ -10,6 +10,8 @@ export const Problem = z.object({
     'nothing-to-continue',
     'already-answered',
     'folder-missing',
+    'no-access', // the system does not let Puffin read or write there
+    'disk-full',
     'not-trusted', // the user has to trust the project's folder first
     'folder-changed', // what the folder brings along changed while the user was deciding
     'no-git', // no checkpoints, because the folder is not in a git repository
@@ -19,6 +21,9 @@ export const Problem = z.object({
     'agent-failed',
     'engine-replaced', // an engine from another version is finishing its work
     'offline', // no connection to the engine
+    'engine-hangs', // the engine is there and does not answer; offer to restart it
+    'data-damaged', // the database cannot be read; offer to start fresh
+    'data-newer', // a newer version of Puffin wrote the database
     'internal',
   ]),
   message: z.string(),

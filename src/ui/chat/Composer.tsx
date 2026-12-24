@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type FormEvent, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import type { Agent, ChatState } from '../../protocol/index.ts';
 import { request, useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
@@ -10,6 +10,7 @@ import { openMenu, type MenuItem } from '../shell/state.ts';
 import { attempt, openFolder, problems, sendDraft, setProblem, startChat, stopTurn, takeBack } from './actions.ts';
 import { choices, choose, drafts, lastChoice, resolve, setDraft, type Start } from './drafts.ts';
 import { Notice } from './Notice.tsx';
+import { outbox } from './outbox.ts';
 import { Trust } from './Trust.tsx';
 import { isWorking, totalUse } from './turns.ts';
 import { describeUse } from './Work.tsx';
@@ -90,6 +91,7 @@ export function ComposerNews({ tabId, chat }: { tabId: string; chat: ChatState |
       )}
       {shown && <Notice problem={shown} />}
       {chat && chat.chat.waiting.length > 0 && <Waiting chat={chat} />}
+      {chat && <Sending chat={chat} />}
     </>
   );
 }
@@ -116,6 +118,28 @@ function Waiting({ chat: state }: { chat: ChatState }) {
           </button>
         </li>
       )}
+    </ul>
+  );
+}
+
+/** What the engine has not answered yet. That normally takes a few milliseconds, which is not worth a word. */
+function Sending({ chat: { chat } }: { chat: ChatState }) {
+  const all = useStore(outbox);
+  const [late, setLate] = useState<string[]>([]);
+  useEffect(() => {
+    const timer = setTimeout(() => setLate(all.map((one) => one.id)), 500);
+    return () => clearTimeout(timer);
+  }, [all]);
+  const shown = all.filter((one) => one.chatId === chat.id && late.includes(one.id) && !chat.waiting.some(({ id }) => id === one.id));
+  if (!shown.length) return null;
+  return (
+    <ul className="waiting" aria-label="Messages on their way">
+      {shown.map(({ id, text }) => (
+        <li key={id}>
+          <span data-tip={text}>{text}</span>
+          <small className="dim">Sending</small>
+        </li>
+      ))}
     </ul>
   );
 }

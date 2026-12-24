@@ -1,8 +1,14 @@
 import { randomUUID } from 'node:crypto';
+import { existsSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { AgentProcess } from './leftovers.ts';
-import { Change, Chat, Item, Project, Turn, type Checkpoint, type NumberedChange, type Snapshot } from '../protocol/index.ts';
+import { Change, Chat, Item, Project, Turn, type Checkpoint, type NumberedChange, type Snapshot, ProblemError } from '../protocol/index.ts';
+import { damaged, explained } from '../system/problems.ts';
+
+export const DATABASE = 'puffin.db';
+/** What is saved from a damaged database, until it takes its place. */
+export const RESCUED = 'puffin-rescued.db';
 
 /** How many changes are kept for a window that lost its connection. Past that it gets a snapshot. */
 const KEPT_CHANGES = 10_000;
@@ -54,6 +60,8 @@ const MIGRATIONS = [
     where body ->> 'kind' = 'approval' and body ->> 'title' = 'Trust this project’s Claude settings';
   delete from change;
   `,
+  // The messages that a window gave a number of its own, so that sending one again does nothing.
+  'create table received (id text primary key, chatId text not null) strict;',
 ];
 
 type StoredKind = 'project' | 'chat' | 'turn' | 'item';
@@ -67,10 +75,29 @@ export class Store {
   /** Changes of the write that is going on. */
   private pending: NumberedChange[] | null = null;
 
-  constructor(folder: string) {
-    this.db = new DatabaseSync(join(folder, 'puffin.db'));
-    this.db.exec('pragma journal_mode = wal; pragma synchronous = normal; pragma secure_delete = on;');
-    this.migrate();
+  /** Throws "data-damaged" when it cannot be trusted any more. */
+  constructor(folder: string, name = DATABASE) {
+    const path = join(folder, name);
+    if (name === DATABASE && !existsSync(path) && existsSync(join(folder, RESCUED))) renameSync(join(folder, RESCUED), path);
+    this.db = new DatabaseSync(path);
+    try {
+      this.db.exec('pragma journal_mode = wal; pragma synchronous = normal; pragma secure_delete = on;');
+      this.migrate();
+      if (this.db.prepare('pragma quick_check(1)').get()?.quick_check !== 'ok') throw damaged();
+      this.checkRecords();
+    } catch (error) {
+      this.db.close();
+      throw explained(error);
+    }
+  }
+
+  /** What the engine cannot start without. */
+  private checkRecords() {
+    try {
+      this.snapshot();
+    } catch (error) {
+      throw error instanceof Error && 'errcode' in error ? error : damaged(); // Or not what the schemas say.
+    }
   }
 
   /** False once the engine is stopping. Work that was still going on then has nowhere to write. */
@@ -173,7 +200,7 @@ export class Store {
     if (!old.length) return;
     this.write(() => {
       for (const { id } of old) {
-        for (const table of ['item', 'turn', 'session', 'prompt']) this.db.prepare(`delete from ${table} where chatId = ?`).run(id!);
+        for (const table of ['item', 'turn', 'session', 'prompt', 'received']) this.db.prepare(`delete from ${table} where chatId = ?`).run(id!);
         this.db.prepare('delete from chat where id = ?').run(id!);
       }
       this.db.exec('delete from change');
@@ -216,6 +243,25 @@ export class Store {
   setPrompt(chatId: string, text: string | null) {
     if (text === null) this.db.prepare('delete from prompt where chatId = ?').run(chatId);
     else this.db.prepare('insert or replace into prompt (chatId, text) values (?, ?)').run(chatId, text);
+  }
+
+  /** The chat of a message that arrived before, or null when this is the first time. */
+  received(id: string): string | null {
+    const row = this.db.prepare('select chatId from received where id = ?').get(id);
+    return row ? String(row.chatId) : null;
+  }
+
+  setReceived(id: string, chatId: string) {
+    this.db.prepare('insert into received (id, chatId) values (?, ?)').run(id, chatId);
+  }
+
+  /**
+   * Forgets the changes, and goes on with numbers that no window has seen: one that followed the
+   * database before this one has to get a snapshot.
+   */
+  startNewHistory() {
+    this.db.exec(`insert into change (body) values (''); delete from change;`); // The row with the last number is there now.
+    this.db.prepare(`update sqlite_sequence set seq = ? where name = 'change'`).run(Date.now());
   }
 
   session(chatId: string): string | null {
@@ -318,7 +364,7 @@ export class Store {
   private migrate() {
     const version = Number(this.db.prepare('pragma user_version').get()!.user_version);
     if (version > MIGRATIONS.length) {
-      throw new Error(`This data was made by a newer version of the app (data version ${version}).`);
+      throw new ProblemError('data-newer', `This data was made by a newer version of the app (data version ${version}).`);
     }
     for (const [index, step] of MIGRATIONS.entries()) {
       if (index >= version) this.db.exec(`begin; ${step}; pragma user_version = ${index + 1}; commit;`);
