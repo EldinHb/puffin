@@ -9,7 +9,7 @@ Needs Node 22.13 or later on macOS. `npm install`, then:
 | `npm run check` | Types and lint |
 | `npm test` | Logic, the store, and a real engine behind a real socket |
 | `npm run test:app` | Builds, then drives the real app. Windows stay hidden; `page.screenshot()` still works |
-| `npm run test:real` | The same with the real agents: about 14 tiny turns of `claude` on Haiku and 15 of `codex` on GPT-6-Luna with your own sign-in, and more with a scripted model, which are free. Without Codex its tests are skipped. Only the free ones of Codex: add `-- codex-scripted`. Start it by hand |
+| `npm run test:real` | The same with the real agents: about 14 tiny turns of `claude` on Haiku 15 of `codex` on GPT-6-Luna and 13 of `agy` on Gemini 4 Hydrogen, with your own sign-in, and more with a scripted model, which are free. Without Codex or Antigravity its tests are skipped. Only the free ones: add `-- codex-scripted` or `-- antigravity-scripted`. Start it by hand |
 | `npm run build` | Builds into `out/` |
 
 These can run beside each other, also on a busy computer. Tests that need a folder outside the system's temporary one use `.test-work`. The tests with the real `git-lfs` are skipped when that program is not on your `PATH`.
@@ -255,7 +255,7 @@ It implements `AgentAdapter` in `src/engine/agents/agent.ts`, and is added in `s
 | File in `src/engine/agents` | What it does |
 | --- | --- |
 | `codex.ts` | A turn: one `codex app-server`, and as many turns of Codex as messages and a plan need |
-| `codex-guard.ts` | What asks, in each mode |
+| `codex-guard.ts` | What asks, in each mode. The part that Antigravity shares is in `agent-guard.ts` |
 | `codex-commands.ts` | Which commands only read or make a simple change, rules for good, and the files in a patch |
 | `codex-reader.ts` | From what Codex reports to text, steps, use and problems |
 | `codex-instructions.ts` | `AGENTS.md`, and what else the agent has to know |
@@ -269,6 +269,25 @@ What to know before you change it:
 - The session is the thread and its last turn, `<thread>@<turn>`, so that a rewind can fork the thread there.
 - `developerInstructions` count only for a new thread. `additionalContext` counts for each turn.
 - A new version: read `codex app-server generate-ts --experimental --out <folder>`, run the tests, then change `TESTED`. A new model needs a line in the price list, or it has tokens and no dollars.
+
+### Antigravity
+
+| File in `src/engine/agents` | What it does |
+| --- | --- |
+| `antigravity.ts` | A turn: one `agy acp`, and as many messages as the user and a plan need |
+| `antigravity-guard.ts` | What asks, in each mode: from its tools to `agent-guard.ts`, and what our hook answers |
+| `antigravity-reader.ts` | From what it reports to text, steps, use and problems |
+| `antigravity-files.ts` | Its files in a project, the settings of the user, and the folder with our hook |
+| `antigravity-program.ts` | Finding it, its version, its models and the price list |
+
+What to know before you change it:
+- When a hook fails, `agy` goes on as if there was none. So the command of our hook says no by itself, and a call before the first step proves that it is there.
+- Our hook has another name in each turn. A project can turn off a hook that has the same name.
+- The answer `ask` leaves the user's deny rules alone; `force_ask` overrules them. That is why it is only used when a hook of the project could rewrite the command.
+- A “no” to a question of `agy` itself ends its work, so Puffin sends a message after it to go on.
+- `session/new` leaves an empty conversation in the user's list. So the models come from `agy models`.
+- The session is the conversation and its last message, `<session>@<message>`.
+- A new version: run the tests, then change `TESTED`. A new model needs a line in the price list, or it has tokens and no dollars.
 
 ## The fake agent
 
@@ -293,6 +312,6 @@ A word in the message chooses what it does:
 | anything, in the mode Ask | The same as below, with a question before the edit and one before the tests |
 | anything else | Text, four steps, an answer and a result with changed files |
 
-It takes a message you send during a turn after its next step. During `long` there are no steps, so the message waits for the end. There are three: Fake agent, Fake Codex with modes of its own and no known price, and Fake Antigravity, which takes no messages during a turn and has warnings. A chat with several repositories always works in copies. The fake agent has one model with efforts and a price, others without either, and one that is older than another. Fake Small has no Auto. In Auto and Full access the words above ask nothing, except `push` in Auto. New behaviour goes in `src/engine/agents/fake.ts`.
+It takes a message you send during a turn after its next step. During `long` there are no steps, so the message waits for the end. There are three: Fake agent, Fake Codex with modes of its own and no known price, and Fake Antigravity, which takes no messages during a turn, has warnings, and goes to Auto only between two turns. A chat with several repositories always works in copies. The fake agent has one model with efforts and a price, others without either, and one that is older than another. Fake Small has no Auto. In Auto and Full access the words above ask nothing, except `push` in Auto. New behaviour goes in `src/engine/agents/fake.ts`.
 
 One more thing to try: a file named `signed-out` in the data folder makes it report that nobody is signed in, until you delete it. A file named `hold` there makes it stop writing after the words in the file, until you change or delete it.

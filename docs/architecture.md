@@ -47,11 +47,11 @@ SQLite, from the module built into Node, behind one file so it can be swapped. T
 | --- | --- | --- | --- |
 | Driven through | Agent SDK, running the installed `claude` | app-server | ACP |
 | Streamed text, tool calls, approval yes and no, stop, Puffin's tools over MCP | Proven | Proven | Proven |
-| Resume | Proven after a normal close | Proven after a stop and a hard kill | Proven after a kill |
-| Model and effort | Accepted | Proven: from Codex, with the user's own choice first | Accepted |
-| Message while it works | Proven: it is taken after the next tool call | Proven | Not advertised; waits for the turn to end |
-| Rewind the chat | Proven: fork at a message | Proven: fork at a turn | Proven: fork before each turn, keep the copy |
-| Use | Tokens, estimated dollars | Tokens, dollars from our price list | Tokens, after each step |
+| Resume | Proven after a normal close | Proven after a stop and a hard kill | Proven after a stop and a hard kill |
+| Model and effort | Accepted | Proven: from Codex, with the user's own choice first | Proven: from `agy models`, with the user's own choice first |
+| Message while it works | Proven: it is taken after the next tool call | Proven | Proven: it is taken after the next tool call |
+| Rewind the chat | Proven: fork at a message | Proven: fork at a turn | Proven: fork at a message |
+| Use | Tokens, estimated dollars | Tokens, dollars from our price list | Tokens after each step, dollars from our price list where it has the model |
 
 **Several repositories.** The agent works in the first one, and gets the others beside it.
 
@@ -64,7 +64,7 @@ SQLite, from the module built into Node, behind one file so it can be swapped. T
 
 One adapter per agent turns this into the same few events. **Dollars are estimates**, since a subscription is not billed per call. For Codex and Antigravity we multiply tokens by a price list, and show tokens where no price is known. A limit can be passed by about one model call.
 
-These tools change fast; `agy` updated itself during the tests. Each adapter names the versions it was tested with, warns on others, and is tested against a recorded conversation.
+These tools change fast; `agy` updated itself during the experiments, so Puffin starts it with updating turned off. Each adapter names the versions it was tested with, warns on others, and is tested against a recorded conversation.
 
 ## 4. Teams
 
@@ -92,7 +92,7 @@ Agents get a few MCP tools from Puffin. A secret per run tells the engine who is
 
 **Puffin works like the agent does in the user's terminal,** with their logins, tools and rules. An agent that cannot use `gh` is of no use. So most of what follows helps the user to decide; it does not lock the agent up. Whoever wants a real boundary turns the sandbox on.
 
-**Trust comes first.** A folder can bring settings, hooks, filters, MCP servers and allow rules. Until the user trusts it, Puffin starts no agent in it, runs only git commands that read git's own settings, and takes from its settings only names to show. The question names the MCP servers and allow rules first. When the project's Claude settings or MCP servers change later, the same question comes back.
+**Trust comes first.** A folder can bring settings, hooks, filters, MCP servers and allow rules. Until the user trusts it, Puffin starts no agent in it, runs only git commands that read git's own settings, and takes from its settings only names to show. The question names the MCP servers and allow rules first. When the project's Claude or Antigravity settings or MCP servers change later, the same question comes back.
 
 **A mode per chat** says how much the agent asks. The user can change it at any time, also during a turn, and choose the one for new chats. A project cannot set it.
 
@@ -111,6 +111,14 @@ Agents get a few MCP tools from Puffin. A secret per run tells the engine who is
 | Plan | Codex's own plan mode. An edit is refused, a command that could change something asks, also when a rule allows it. The plan waits for the user |
 | Auto | Commands run in Codex's own sandbox: they write in the project and its git folder, and have no network. When one has to leave it, another model of Codex says yes or no, and not the user. Can only be chosen between two turns; leaving it works at once |
 | Full access | Asks nothing. With the sandbox on, a command that wants to leave it still asks |
+
+| Mode | What Antigravity does with it |
+| --- | --- |
+| Ask | Asks before each edit, and before each command, unless Puffin knows that it only reads or a rule of the user allows it |
+| Accept edits (the start) | Changes files in the project, also with simple commands such as `rm`, `cp` and `touch`. Asks before other commands, unless a rule of the user allows them |
+| Plan | Antigravity's own plan mode. An edit is refused, a command that could change something asks. The plan waits for the user |
+| Auto | Another model of Antigravity judges commands, and not the user. Commands with git, and a push that the user agreed to, run outside Antigravity's sandbox. Not every account has it. Can only be chosen between two turns; leaving it works at once |
+| Full access | Asks nothing |
 
 **Pushes and posts ask in every mode but Full access,** whatever the allow rules say: `git push`, `gh pr create`, a write with `gh api`, `glab`, publishing a package. After a yes the command runs as it is, with the user's own login and hooks. The same goes for a change of a script that a hook in the Claude settings starts.
 
@@ -137,7 +145,7 @@ Agents get a few MCP tools from Puffin. A secret per run tells the engine who is
 | --- | --- | --- |
 | Claude Code | Its own modes and rules. Our hook runs before every tool, and its question beats an allow rule. It gets a checked copy of the settings. Tested with the real agent in every mode | What a script does; everything, in Full access |
 | Codex | A hook of ours runs before every tool, also of helper agents, and its question beats an allow rule. When the hook cannot answer, the tool does not run, and without the hook Puffin does not start Codex. Codex asks the rest, and Puffin answers by the mode. Tested with the real agent in every mode | What a script does; everything, in Full access. In Auto, what the reviewing model allows |
-| Antigravity | Asks before commands; its sandbox blocked the network (proven) | By its documentation, the user's own allow rules skip our question. We show those rules and warn |
+| Antigravity | A hook of ours runs before every tool, and its question beats an allow rule of the user. When the hook cannot answer, the tool does not run. It is called once before the first step; when that does not happen, Puffin stops the turn. Tested with the real agent in every mode | What a script does; everything, in Full access. In Auto, what the judging model allows. What hooks and MCP servers of a trusted project do by themselves |
 
 **Weaker than with the sandbox always on.** This was the price of working like a terminal:
 1. A command that runs can do all that the user can: write anywhere, read keys, reach any address. The question before it is the only stop.
@@ -153,6 +161,15 @@ Agents get a few MCP tools from Puffin. A secret per run tells the engine who is
 3. Codex reads with commands. Puffin knows the ones that only read by a list. Another one asks, so Ask asks more than with Claude Code.
 4. A question of Codex's own that it does not wait for shows as text. A secret that it asks for is refused, because Puffin would keep the answer.
 5. In Auto, tokens of the reviewing model may not be in the count.
+
+**With Antigravity it differs from Claude Code in this**
+1. The sandbox of a project cannot be used. Commands could then only write in the project with a rule in the user's own settings, and git does not work in a copy. So Puffin refuses to start Antigravity in a project with the sandbox on.
+2. Hooks, MCP servers, plugins and helper agents of a project (`.agents`, `.agent`) run once the folder is trusted: Antigravity has no way to leave them out. The trust question names them, comes back when they change, and a copy in which they differ from the user's folder is refused.
+3. Such a hook could rewrite a command after Puffin looked at it. So with hooks in the project Puffin looks at the command again when Antigravity asks. Auto cannot be used then, and neither can allow and deny rules of the user together, except in Full access.
+4. The allow rules of the user count in Ask and Accept edits, as in a terminal: a command that one covers runs without a question, unless it pushes, posts or loses work.
+5. It reads with commands too. Puffin knows the ones that only read by a list. Another one asks, so Ask asks more than with Claude Code.
+6. At a limit or without a connection Antigravity tries again for about two and a half minutes before it says so.
+7. Each chat is also in the user's own list of conversations of Antigravity.
 
 **Gaps that stay with the sandbox on**
 1. An approval shows a command, not what a script inside it does. The sandbox limits that, but not what a script does to ignored files in the project.
