@@ -360,3 +360,21 @@ test('codex: a small job goes from message to Accept, and what the user was doin
   expect([mine(), readFileSync(join(real.project, 'sum.js'), 'utf8')]).toEqual([before, expect.stringContaining('a + b')]);
   expect(git('show', '--name-only', '--format=', 'main').trim()).toBe('sum.js');
 });
+
+test('codex: a plan can go on in Auto, and then its own model judges and not the user', async ({ codex: real }) => {
+  real.modeId = 'plan';
+  const outside = join(real.home, 'outside.txt');
+  const judged: string[] = [];
+  await real.openCodex(({ text, results }) => (text.includes('I agree with the plan') ? ([[fix], [run('node -p 40+2')], [runOutside(`touch ${outside}`)]][results] ?? 'Carried out.') : '<proposed_plan>\nThe plan\n</proposed_plan>'), { review: (request) => (judged.push(request), 'allow') });
+  await real.start('Go.');
+  const plan = () => real.chat.items.find((item): item is PlanItem => item.kind === 'plan');
+  await expect.poll(() => plan()?.text, { timeout: 20_000 }).toContain('The plan');
+  const { chatId, turnId, id: itemId } = plan()!;
+  await real.ask('answerPlan', { chatId, turnId, itemId, modeId: 'auto', text: null });
+  expect(await real.answerAll(false)).toEqual([]);
+  await real.until('Done');
+  expect(real.chat.chat.modeId).toBe('auto');
+  expect(real.read('sum.js')).toContain('a + b');
+  expect(judged).toHaveLength(1);
+  expect(existsSync(outside)).toBe(true);
+});

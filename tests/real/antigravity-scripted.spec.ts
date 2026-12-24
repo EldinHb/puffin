@@ -313,3 +313,19 @@ test('antigravity: a small job goes from message to Accept, and what the user wa
   expect([mine(), readFileSync(join(real.project, 'sum.js'), 'utf8')]).toEqual([before, expect.stringContaining('a + b')]);
   expect(git('show', '--name-only', '--format=', 'main').trim()).toBe('sum.js');
 });
+
+test('antigravity: a plan cannot go on in Auto when the account has none, and says so', async ({ antigravity: real }) => {
+  real.modeId = 'plan';
+  const model = await real.openAntigravity(({ results }) => {
+    if (results) return 'Ready.';
+    const folder = /\/[^\s"`\\]*\/brain\/[0-9a-f-]{36}/.exec(model.requests.at(-1)!)?.[0];
+    return [write(`${folder}/plan.md`, 'The plan', { ArtifactMetadata: { Summary: 's', UserFacing: true, RequestFeedback: true } })];
+  });
+  await real.start('Go.');
+  const plan = () => real.chat.items.find((item): item is PlanItem => item.kind === 'plan');
+  await expect.poll(() => plan()?.text, { timeout: 20_000 }).toBe('The plan');
+  const { chatId, turnId, id: itemId } = plan()!;
+  await real.ask('answerPlan', { chatId, turnId, itemId, modeId: 'auto', text: null });
+  await expect.poll(() => real.turn.problem?.message, { timeout: 20_000 }).toBe('Antigravity has no Auto for your account.');
+  expect(real.read('sum.js')).toContain('a - b');
+});

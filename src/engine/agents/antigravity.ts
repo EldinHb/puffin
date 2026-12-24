@@ -118,6 +118,8 @@ class AntigravityTurn {
   private readonly guard: AntigravityGuard;
   private readonly reader: AntigravityReader;
   private readonly hasProjectHooks: boolean;
+  /** Not every account has it. */
+  private hasAuto = false;
   private server!: TurnServer;
   private peer!: LinePeer;
   private sessionId = '';
@@ -245,9 +247,7 @@ class AntigravityTurn {
     const { modelId, effortId } = this.turn;
     await this.peer.call('session/set_config_option', { sessionId: this.sessionId, configId: 'model', value: modelId });
     if (effortId) await this.peer.call('session/set_config_option', { sessionId: this.sessionId, configId: 'thought_level', value: effortId });
-    if (this.guard.modeId === 'auto' && !session.modes.availableModes.some(({ id }) => id === 'auto')) {
-      throw new ProblemError('agent-unavailable', 'Antigravity has no Auto for your account.', 'Choose another mode, then choose Continue.');
-    }
+    this.hasAuto = session.modes.availableModes.some(({ id }) => id === 'auto');
     await this.setMode(this.guard.modeId);
   }
 
@@ -258,6 +258,7 @@ class AntigravityTurn {
 
   /** Of its own modes we use those that change how it works. What asks is decided by our guard. */
   private async setMode(id: string) {
+    if (id === 'auto' && !this.hasAuto) throw new ProblemError('agent-unavailable', 'Antigravity has no Auto for your account.', 'Choose another mode, then choose Continue.');
     await this.peer.call('session/set_mode', { sessionId: this.sessionId, modeId: id === 'plan' || id === 'auto' ? id : 'default' });
   }
 

@@ -44,15 +44,16 @@ test('real antigravity: in Ask an edit asks, and a no leaves the file', async ({
   expect(real.read('sum.js')).toContain('a - b');
 });
 
-test('real antigravity: a plan waits, and is then carried out', async ({ antigravity: real }) => {
+test('real antigravity: a plan waits, and is then carried out in Auto, which it only takes there or between two turns', async ({ antigravity: real }) => {
   real.modeId = 'plan';
   await real.start('The function in sum.js should add. Make a very short plan for that one change. Ask me nothing.');
   const plan = () => real.chat.items.find((item): item is PlanItem => item.kind === 'plan');
   await expect.poll(() => plan() !== undefined, { timeout: 60_000 }).toBe(true);
   expect(real.read('sum.js')).toContain('a - b');
   const { chatId, turnId, id: itemId } = plan()!;
-  await real.ask('answerPlan', { chatId, turnId, itemId, modeId: 'edits', text: null });
-  await real.answerAll(false);
+  await real.ask('answerPlan', { chatId, turnId, itemId, modeId: 'auto', text: null });
+  expect(await real.answerAll(false)).toEqual([]);
+  expect(real.chat.chat.modeId).toBe('auto');
   await real.until('Done');
   expect(real.read('sum.js')).toContain('a + b');
 });
