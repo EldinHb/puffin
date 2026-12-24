@@ -1,0 +1,141 @@
+import { rmSync } from 'node:fs';
+import { createServer, type Server, type Socket } from 'node:net';
+import {
+  Hello,
+  ProblemError,
+  PROTOCOL_VERSION,
+  readLines,
+  Request,
+  requests,
+  toProblem,
+  type EngineMessage,
+  type Method,
+  type NumberedChange,
+  type Params,
+  type Result,
+  type Snapshot,
+} from '../protocol/index.ts';
+
+export type Handlers = {
+  [M in Method]: (params: Params<M>, send: (message: EngineMessage) => void) => Result<M>;
+};
+
+export interface ServerOptions {
+  socketPath: string;
+  build: string;
+  handlers: Handlers;
+  snapshot: () => Snapshot;
+  lastSeq: () => number;
+  /** Null when they are not all there any more. */
+  changesSince: (seq: number) => NumberedChange[] | null;
+  /** An app of another version wants this engine to make room. */
+  onReplaced: () => void;
+}
+
+/** Talks to the windows over a socket: hello first, then requests one way and changes the other. */
+export class EngineServer {
+  private readonly server: Server;
+  private readonly sockets = new Set<Socket>();
+  /** The sockets that said hello and follow the changes. */
+  private readonly followers = new Set<Socket>();
+
+  constructor(private readonly options: ServerOptions) {
+    this.server = createServer((socket) => this.accept(socket));
+  }
+
+  listen(): Promise<void> {
+    // What is left of an engine that crashed. No engine is alive here: main.ts holds the lock.
+    rmSync(this.options.socketPath, { force: true });
+    return new Promise((resolve, reject) => {
+      this.server.once('error', reject);
+      this.server.listen(this.options.socketPath, resolve);
+    });
+  }
+
+  close() {
+    this.server.close();
+    for (const socket of this.sockets) socket.destroy();
+  }
+
+  broadcast({ seq, change }: NumberedChange) {
+    for (const socket of this.followers) send(socket, { type: 'change', seq, change });
+  }
+
+  private accept(socket: Socket) {
+    this.sockets.add(socket);
+    socket.setEncoding('utf8');
+    socket.on('data', readLines((line) => this.receive(socket, line)));
+    socket.on('error', () => {}); // A close always follows.
+    socket.on('close', () => {
+      this.sockets.delete(socket);
+      this.followers.delete(socket);
+    });
+  }
+
+  private receive(socket: Socket, line: string) {
+    let message: unknown;
+    try {
+      message = JSON.parse(line);
+    } catch {
+      socket.destroy();
+      return;
+    }
+    if (this.followers.has(socket)) this.answer(socket, message);
+    else this.welcome(socket, message);
+  }
+
+  private welcome(socket: Socket, message: unknown) {
+    const hello = Hello.safeParse(message);
+    if (!hello.success) {
+      socket.destroy();
+      return;
+    }
+    const { protocol, build, since } = hello.data;
+    if (protocol !== PROTOCOL_VERSION || build !== this.options.build) {
+      const problem = toProblem(
+        new ProblemError('engine-replaced', 'An earlier version is finishing its work.', 'Puffin goes on by itself after that.'),
+      );
+      socket.end(`${JSON.stringify({ type: 'refused', problem } satisfies EngineMessage)}\n`);
+      this.options.onReplaced();
+      return;
+    }
+    const seq = this.options.lastSeq();
+    const changes = since === null ? null : this.options.changesSince(since);
+    send(socket, { type: 'welcome', seq, snapshot: changes ? null : this.options.snapshot() });
+    for (const change of changes ?? []) send(socket, { type: 'change', ...change });
+    this.followers.add(socket);
+  }
+
+  private answer(socket: Socket, message: unknown) {
+    const request = Request.safeParse(message);
+    if (!request.success) {
+      socket.destroy();
+      return;
+    }
+    const { id, method, params } = request.data;
+    try {
+      const value = this.handle(socket, method, params);
+      send(socket, { type: 'reply', id, reply: { ok: true, value } });
+    } catch (error) {
+      const problem = toProblem(error);
+      if (problem.code === 'internal') console.error(method, error);
+      send(socket, { type: 'reply', id, reply: { ok: false, problem } });
+    }
+  }
+
+  private handle(socket: Socket, name: string, params: unknown): unknown {
+    if (!Object.hasOwn(requests, name)) throw new ProblemError('invalid', `The engine does not know “${name}”.`);
+    const method = name as Method;
+    const checked = requests[method].params.safeParse(params);
+    if (!checked.success) throw new ProblemError('invalid', checked.error.issues[0]!.message);
+    const handler = this.options.handlers[method] as (
+      params: unknown,
+      send: (message: EngineMessage) => void,
+    ) => unknown;
+    return handler(checked.data, (reply) => send(socket, reply));
+  }
+}
+
+function send(socket: Socket, message: EngineMessage) {
+  if (socket.writable) socket.write(`${JSON.stringify(message)}\n`);
+}

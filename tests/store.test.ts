@@ -1,0 +1,87 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { afterEach, beforeEach, expect, test } from 'vitest';
+import { Store } from '../src/engine/store.ts';
+import type { NumberedChange, Project, TextItem } from '../src/protocol/index.ts';
+
+let folder: string;
+let store: Store;
+const project = (id: string): Project => ({ id, name: id, folder: `/${id}`, createdAt: 1 });
+
+beforeEach(() => {
+  folder = mkdtempSync(join(tmpdir(), 'puffin-'));
+  store = new Store(folder);
+});
+afterEach(() => {
+  store.close();
+  rmSync(folder, { recursive: true });
+});
+
+function reopen() {
+  store.close();
+  store = new Store(folder);
+}
+
+test('records and the numbering of changes survive a restart', () => {
+  store.putProject(project('one'));
+  store.putProject({ ...project('one'), name: 'New name' });
+  reopen();
+  expect(store.snapshot().projects).toEqual([{ ...project('one'), name: 'New name' }]);
+  expect(store.lastSeq()).toBe(2);
+  store.putProject(project('two'));
+  expect(store.lastSeq()).toBe(3);
+});
+
+test('streamed text is added to the stored item', () => {
+  const item: TextItem = {
+    id: 'i', chatId: 'c', turnId: 't', number: 1, createdAt: 1, kind: 'text', from: 'agent', text: 'Say “',
+  };
+  store.putItem(item);
+  store.appendText('c', 'i', 'hé\n"');
+  store.appendText('c', 'i', '👋');
+  reopen();
+  expect(store.item('i')).toEqual({ ...item, text: 'Say “hé\n"👋' });
+});
+
+test('changes are announced after the whole write is stored, and not when it fails', () => {
+  const seen: NumberedChange[] = [];
+  store.onChange = (change) => seen.push(change);
+  store.write(() => {
+    store.putProject(project('one'));
+    store.putProject(project('two'));
+    expect(seen).toEqual([]);
+  });
+  expect(seen.map((change) => change.seq)).toEqual([1, 2]);
+
+  expect(() =>
+    store.write(() => {
+      store.putProject(project('three'));
+      throw new Error('no');
+    }),
+  ).toThrow('no');
+  expect(seen).toHaveLength(2);
+  expect(store.project('three')).toBeUndefined();
+});
+
+test('a client gets the changes it missed, or null when they are gone', () => {
+  for (const id of ['one', 'two', 'three']) store.putProject(project(id));
+  expect(store.changesSince(1)!.map((change) => change.seq)).toEqual([2, 3]);
+  expect(store.changesSince(3)).toEqual([]);
+  expect(store.changesSince(4)).toBeNull();
+
+  const agent = { id: 'a', name: 'a', models: [], defaultModelId: null, problem: null };
+  store.write(() => {
+    for (let count = 0; count < 11_000; count++) store.announce({ type: 'agent', agent });
+  });
+  expect(store.changesSince(1)).toBeNull();
+  expect(store.changesSince(store.lastSeq() - 5)).toHaveLength(5);
+});
+
+test('data of a newer version is refused, not damaged', () => {
+  const db = new DatabaseSync(join(folder, 'puffin.db'));
+  db.exec('pragma user_version = 99');
+  db.close();
+  expect(() => new Store(folder)).toThrow('newer version');
+});
