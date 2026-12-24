@@ -109,9 +109,7 @@ test('tabs whose names start alike show where they differ, and a name that is cu
   }
   const tip = page.locator('.tip');
   const beans = row.getByRole('tab', { name: 'Topic about beans' });
-  // Tabs glide to a new size, and then another one can come under a pointer that stands still.
-  let last = '';
-  await expect.poll(async () => last === (last = JSON.stringify(await beans.boundingBox())), { intervals: [100] }).toBe(true);
+  await garden.settled(); // While tabs glide, another one can come under a pointer that stands still.
   await beans.hover();
   await expect(tip).toHaveText('Topic about beans');
   await page.mouse.move(600, 500);
@@ -208,18 +206,19 @@ test('mode, model and effort can be chosen in a pane of any width, and their nam
     });
   const fits = () => expect.poll(cutOff).toEqual([]);
   const width = () => garden.view.evaluate((one) => one.clientWidth);
-  /** Panes glide to a new size. */
-  const settled = async () => {
-    let last = -1;
-    await expect.poll(async () => last === (last = await width()), { intervals: [100] }).toBe(true);
-  };
+  /** The panes follow the window a moment later, and later still on a busy computer. */
+  const isLaidOut = () =>
+    page.evaluate(() => {
+      const right = (one: Element) => one.getBoundingClientRect().right;
+      const panes = [...document.querySelectorAll('.pane:not(.away)')].map(right);
+      return Math.abs(Math.max(...panes) - right(document.querySelector('#work')!)) < 1;
+    });
   /** From a wide pane to the smallest one there can be. */
   const sweep = async (check: () => Promise<void>) => {
     const seen: number[] = [];
     for (const size of [1200, 1000, 900, 850, 760, 720]) {
       await garden.size(size, 600);
-      await expect.poll(() => page.evaluate(() => innerWidth)).toBe(size);
-      await settled();
+      await expect.poll(isLaidOut).toBe(true);
       await check();
       seen.push(await width());
     }
@@ -247,9 +246,10 @@ test('mode, model and effort can be chosen in a pane of any width, and their nam
   };
   await sweep(check);
   await garden.size(1440, 900);
-  await expect.poll(() => page.evaluate(() => innerWidth)).toBe(1440);
   await garden.paneKey('|');
+  await expect(page.locator('.pane')).toHaveCount(2);
   await garden.tab('Hello').click();
+  // Below 850 there is room for one pane only, so the narrowest is not the last.
   const narrow = await sweep(check);
   expect(Math.min(...narrow)).toBeLessThan(300);
 
@@ -257,7 +257,7 @@ test('mode, model and effort can be chosen in a pane of any width, and their nam
   await expect.poll(width).toBeLessThan(300);
   // The box of a new chat puts them below each other.
   await garden.tab('New chat').click();
-  await settled();
+  await garden.settled();
   expect(await width()).toBeLessThan(300);
   await fits();
   await garden.tab('Hello').click();
