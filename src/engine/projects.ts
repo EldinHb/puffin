@@ -2,6 +2,7 @@ import { realpathSync } from 'node:fs';
 import { basename, isAbsolute } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { ProblemError, toProblem, type Brought, type Project } from '../protocol/index.ts';
+import type { Always } from './agents/agent.ts';
 import { GitError, repositoryOf } from './git.ts';
 import { checkFolder, readSettings, whatFolderBrings, type ProjectSettings } from './folder.ts';
 import { logFault } from './log.ts';
@@ -21,6 +22,7 @@ export async function addProject(store: Store, folder: string): Promise<string> 
     brings: await whatFolderBrings(path),
     noCheckpoints: null,
     addresses: [],
+    allowed: [],
     sandbox: false,
   };
   const added = store.projectIn(path); // Someone may have opened it at the same moment.
@@ -78,6 +80,18 @@ export function allowAddress(store: Store, projectId: string, address: string) {
   const project = store.project(projectId);
   if (!project || project.addresses.some((one) => one.address === address)) return;
   store.putProject({ ...project, addresses: [...project.addresses, { address, allowedAt: Date.now() }] });
+}
+
+export function allowAlways(store: Store, projectId: string, agentId: string, { rule, rules }: Pick<Always, 'rule' | 'rules'>) {
+  const project = store.project(projectId);
+  if (!project || project.allowed.some((one) => one.agentId === agentId && isDeepStrictEqual(one.rules, rules))) return;
+  store.putProject({ ...project, allowed: [...project.allowed, { id: newId(), agentId, rule, rules, allowedAt: Date.now() }] });
+}
+
+export function forgetAllowed(store: Store, projectId: string, id: string) {
+  const project = store.project(projectId);
+  if (!project) throw new ProblemError('not-found', 'This project does not exist any more.');
+  store.putProject({ ...project, allowed: project.allowed.filter((one) => one.id !== id) });
 }
 
 export function forgetAddress(store: Store, projectId: string, address: string) {

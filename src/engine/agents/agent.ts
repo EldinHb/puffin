@@ -54,7 +54,19 @@ export interface TurnInput {
   projectSettings: string[];
   /** The files with MCP servers of the project, trusted in the same way. */
   projectServers: string[];
+  /** What the user allowed this agent for good in this project. */
+  allowRules: string[];
   signal: AbortSignal;
+}
+
+/** What the user can allow for good with an approval. */
+export interface Always {
+  /** In words, for the user. */
+  rule: string;
+  /** For the agent. They come back in `allowRules` of later turns. */
+  rules: string[];
+  /** Called before `approve` resolves, when the user chose this. For the rest of this turn it is up to the agent. */
+  onChosen(): void;
 }
 
 export type Step = Pick<StepItem, 'action' | 'title' | 'detail' | 'output' | 'state'> & { note?: string | null; helper?: string | null };
@@ -72,7 +84,7 @@ export interface TurnEvents {
    * Waits for the user. Rejects when the turn is stopped. With a network address there is no question
    * when the user allowed it before, in this turn or for this project.
    */
-  approve(ask: { title: string; detail: string; reason: string | null; note?: string | null; helper?: string | null; address?: string }): Promise<boolean>;
+  approve(ask: { title: string; detail: string; reason: string | null; note?: string | null; helper?: string | null; address?: string; always?: Always }): Promise<boolean>;
   /** Waits for the user. Rejects when the turn is stopped. */
   ask(question: Question): Promise<Answer>;
   /** Shows a finished plan and waits. With a mode in the answer, the agent goes on in that mode. */

@@ -35,7 +35,7 @@ export class FakeAgent implements AgentAdapter {
     });
   }
 
-  async run({ prompt, modelId, effortId, modeId, sandbox, signal }: TurnInput, events: TurnEvents) {
+  async run({ prompt, modelId, effortId, modeId, sandbox, allowRules, signal }: TurnInput, events: TurnEvents) {
     let mode = modeId;
     events.onMode((next) => {
       mode = next;
@@ -100,7 +100,10 @@ export class FakeAgent implements AgentAdapter {
     if (asks('approval')) {
       await say('I need one more package for this.');
       const command = asks('long') ? LONG_COMMAND : 'npm install date-fns';
-      const allowed = await approve({ title: 'Run a command', detail: command, reason: 'It downloads from the internet.', note: 'I need this to compare dates.' });
+      const rules = ['npm install *'];
+      const always = asks('long') ? undefined : { rule: '`npm install`, with anything after it, in this project', rules, onChosen: () => {} };
+      const isKnown = always && rules.every((rule) => allowRules.includes(rule));
+      const allowed = isKnown || await approve({ title: 'Run a command', detail: command, reason: 'It downloads from the internet.', note: 'I need this to compare dates.', always });
       if (!allowed) return say('Then I leave it out. Nothing was installed.');
       await step({ action: 'command', title: 'Run a command', detail: command }, 'added 1 package in 2s');
       return say('Installed. You can use it now.');
