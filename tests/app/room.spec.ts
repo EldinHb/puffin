@@ -150,12 +150,20 @@ test('model and effort can be chosen in a pane of any width, and their names are
     expect(wrong).toEqual([]);
   };
   const width = () => garden.view.evaluate((one) => one.clientWidth);
+  /** The panes follow the window a moment later, and later still on a busy computer. */
+  const isLaidOut = () =>
+    page.evaluate(() => {
+      const right = (one: Element) => one.getBoundingClientRect().right;
+      const panes = [...document.querySelectorAll('.pane:not(.away)')].map(right);
+      return Math.abs(Math.max(...panes) - right(document.querySelector('#work')!)) < 1;
+    });
   /** From a wide pane to the smallest one there can be. */
   const sweep = async (check: () => Promise<void>) => {
     const seen: number[] = [];
     for (const size of [1200, 1000, 900, 850, 760, 720]) {
       await garden.size(size, 600);
       await expect.poll(() => page.evaluate(() => innerWidth)).toBe(size);
+      await expect.poll(isLaidOut).toBe(true);
       await check();
       seen.push(await width());
     }
@@ -185,8 +193,9 @@ test('model and effort can be chosen in a pane of any width, and their names are
   await garden.paneKey('|');
   await expect(page.locator('.pane')).toHaveCount(2);
   await garden.tab('Hello').click();
-  await sweep(check);
-  await expect.poll(width).toBeLessThan(300);
+  // Below 850 there is room for one pane only, so the narrowest is not the last.
+  const narrow = await sweep(check);
+  expect(Math.min(...narrow)).toBeLessThan(300);
 
   // By keyboard, in the narrowest pane and while the agent works.
   await garden.size(850, 600);
