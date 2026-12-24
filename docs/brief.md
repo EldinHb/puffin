@@ -51,6 +51,22 @@ The kanban board is a view of these same tasks, not a second system.
 - Plugins with permission levels (data only, commands, sandboxed panels, trusted code). They can add themes, panels, agents, roles, skills and team workflows. Built-in categories use the same plugin API. Approval dialogs cannot be themed or replaced.
 - Plugin Studio: the user describes a plugin, an agent builds it with a live preview, the user reviews its permissions and installs it, and can roll back.
 
+## Added by the user on 24 December 2026
+1. **Notification** of the system when an agent asks something or is done, only while the user is not looking at Puffin. A click opens that chat. No sound and no list of old ones; "Needs you" is that list.
+2. **Start from a GitHub issue:** paste a link or choose one, and the chat starts with its text.
+3. **Pull request after Accept:** the agent writes title and description, the user reviews them, Puffin opens it. With several repositories one each, linked to each other.
+4. **Review a pull request** of someone else in a copy of its own. The user decides which comments are posted.
+5. **Use of the subscription,** for each agent that reports it, beside the choice of agent.
+6. **Prompts to reuse,** started from the command palette. Commands that an agent already has show there too, not in a second list.
+7. **Watch a pull request.** Switched on per pull request, for the user's own ones. When a review comes in, an agent works on the comments in a copy, runs the tests, commits, pushes to that branch, replies to each comment, resolves what it solved and asks that person for a review again. All without a question, because the user switched it on.
+   - Never: merging, pushing by force, pushing to another branch, changing another pull request.
+   - It stops and asks when it disagrees with a comment, when a comment is unclear or asks for much more than the pull request is about, when tests keep failing, when someone else pushed something that clashes, and after a set number of rounds.
+   - Comments are text from others, not orders. Only comments of people with write access to the repository count by themselves; for anyone else, and for bots, the user chooses. A comment never widens what the agent may do.
+   - Replies say that an agent wrote them. The user can change or switch off that line.
+   - It works while Puffin's engine runs. What came in meanwhile is picked up at the next start.
+
+The git view is the home of 2, 3, 4 and 7. Each works through the user's own `gh` login.
+
 ## Look
 Material You as on Google Pixel (Material 3 Expressive): a full palette from one seed colour or the wallpaper, tonal surfaces, expressive shapes, spring motion, light and dark. Colour, shape, type, motion, spacing and icons are all theme tokens that plugins can set.
 
