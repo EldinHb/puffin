@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
@@ -159,14 +159,51 @@ test('it says what a checkpoint may not hold', async () => {
   write('module/changed.txt', 'x');
   expect((await capture(folder)).gaps).toEqual(['submodules']);
   rmSync(other, { recursive: true });
+});
 
-  // A filter that gives something else each time is a file that keeps changing.
-  write('.gitattributes', '*.dat filter=clock\n');
-  write('a.dat', 'x');
-  const stop = setInterval(() => write('a.dat', String(performance.now())), 1);
-  const { gaps } = await capture(folder);
-  clearInterval(stop);
-  expect(gaps).toContain('changing-files');
+/** A git filter runs while git reads the files, so it can change them at exactly that moment. */
+function whileReading(script: string) {
+  dirtyRepository();
+  write('.gitattributes', 'a.dat filter=meanwhile\n');
+  write('a.dat', 'x\n');
+  git('config', 'filter.meanwhile.clean', script);
+}
+
+test('files that change or go away while they are read are read again', async () => {
+  whileReading('cat; if [ -e z-gone.txt ]; then rm z-gone.txt; echo more >> a.dat; fi');
+  write('z-gone.txt', 'soon gone\n');
+  const { tree, gaps } = await capture(folder);
+  expect(existsSync(join(folder, 'z-gone.txt'))).toBe(false);
+  expect(gaps).toEqual([]);
+  expect(git('show', `${tree}:a.dat`)).toBe('x\nmore\n');
+  expect(git('ls-tree', '--name-only', tree)).not.toContain('z-gone.txt');
+});
+
+test('when files never stop changing there still is a checkpoint, which says so', async () => {
+  whileReading('cat; echo more >> a.dat');
+  const captured = await capture(folder);
+  expect(captured.gaps).toEqual(['changing-files']);
+  expect(git('show', `${captured.tree}:unstaged.txt`)).toBe('changed\n');
+});
+
+test('a file that git may not read is a fault, not a change', async () => {
+  dirtyRepository();
+  chmodSync(join(folder, 'new.txt'), 0);
+  await expect(capture(folder)).rejects.toMatchObject({ reason: 'Git could not read one of the files.' });
+});
+
+test('a change of the same size right after git add is seen, also later', async () => {
+  dirtyRepository();
+  const quick = () => {
+    write('unstaged.txt', 'abcdefg\n');
+    git('add', 'unstaged.txt');
+    write('unstaged.txt', 'ABCDEFG\n');
+    const { mtimeMs } = statSync(join(folder, 'unstaged.txt'));
+    return Math.floor(mtimeMs / 1000) === Math.floor(statSync(join(folder, '.git/index')).mtimeMs / 1000) && git('ls-files', '--debug', 'unstaged.txt').includes(`mtime: ${Math.floor(mtimeMs / 1000)}:`);
+  };
+  while (!quick()); // Only when all of it is in the same second does git need the time of the index.
+  await new Promise((done) => setTimeout(done, 1100));
+  expect(git('show', `${(await capture(folder)).tree}:unstaged.txt`)).toBe('ABCDEFG\n');
 });
 
 test('during a merge conflict it still works, and says that what was staged is not there', async () => {

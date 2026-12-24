@@ -1,13 +1,18 @@
 import { execFile } from 'node:child_process';
 import { constants } from 'node:fs';
-import { access, copyFile, mkdtemp, rm } from 'node:fs/promises';
+import { access, copyFile, mkdtemp, rm, stat, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { ProblemError, type ResultItem, type Turn } from '../protocol/index.ts';
 import { shellEnv } from './shell-env.ts';
 
 const REFS = 'refs/puffin/checkpoints';
-const TRIES = 3;
+/** How long to wait between two looks at files that change, in milliseconds. A build or a formatter is often done by then. */
+const PAUSES = [0, 50, 100, 200, 400, 800];
+
+/** What git says when a file changed or went away while git read it. */
+const CHANGED_MEANWHILE = /short read while indexing|file changed before we could read it|No such file or directory|Stale (NFS )?file handle|unable to (stat|index file)/i;
 
 /** Settings that make git start programs of the repository, or do more than was asked. */
 const QUIET: [string, string][] = [
@@ -45,12 +50,16 @@ const REASONS: [RegExp, string][] = [
 export class GitError extends Error {
   readonly reason: string;
   readonly exitCode: number | null;
+  /** Only because a file changed meanwhile, so trying again makes sense. */
+  readonly isPassing: boolean;
 
   constructor(command: string, exitCode: number | null, stderr: string) {
     super(`git ${command} failed`);
     this.name = 'GitError';
     this.exitCode = exitCode;
-    this.reason = REASONS.find(([pattern]) => pattern.test(stderr))?.[1] ?? `“git ${command}” failed.`;
+    const known = REASONS.find(([pattern]) => pattern.test(stderr.replace(/unable to index file/gi, '')));
+    this.isPassing = !known && CHANGED_MEANWHILE.test(stderr);
+    this.reason = known?.[1] ?? (this.isPassing ? 'Files kept changing while git read them.' : `“git ${command}” failed.`);
   }
 }
 
@@ -150,9 +159,7 @@ export async function capture(repository: string): Promise<Capture> {
     const env = { GIT_INDEX_FILE: index };
     const inCopy = (args: string[], input?: string) => git(repository, args, { env, input });
     const current = resolve(repository, await git(repository, ['rev-parse', '--git-path', 'index']));
-    await copyFile(current, index).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== 'ENOENT') throw error; // A new repository has no index yet.
-    });
+    await copyIndex(current, index);
 
     const gaps: Capture['gaps'] = [];
     const conflicts = await inCopy(['ls-files', '--unmerged', '-z']);
@@ -160,18 +167,8 @@ export async function capture(repository: string): Promise<Capture> {
     if (conflicts) gaps.push('staged');
     await seeAllFiles(repository, inCopy);
 
-    // Files can change while they are read. Two times the same means that this is one moment.
-    let tree = '';
-    for (let left = TRIES; ; left--) {
-      await inCopy(['add', '--all', '--sparse', '--', ':/']);
-      const next = await inCopy(['write-tree']);
-      if (next === tree) break;
-      tree = next;
-      if (left === 0) {
-        gaps.push('changing-files');
-        break;
-      }
-    }
+    const { tree, isOneMoment } = await readFiles(inCopy);
+    if (!isOneMoment) gaps.push('changing-files');
     if (await submodulesChanged(repository, inCopy)) gaps.push('submodules');
     return { tree, staged, gaps };
   } finally {
@@ -180,6 +177,42 @@ export async function capture(repository: string): Promise<Capture> {
 }
 
 type InCopy = (args: string[], input?: string) => Promise<string>;
+
+/**
+ * Git looks again at a file that is as new as the index, because it may have changed just after it was
+ * added. A copy is newer, so it gets the time of the original; otherwise git would miss that change.
+ */
+async function copyIndex(from: string, to: string) {
+  try {
+    const { mtimeMs } = await stat(from);
+    await copyFile(from, to);
+    await utimes(to, Math.floor(mtimeMs / 1000), Math.floor(mtimeMs / 1000));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; // A new repository has no index yet.
+  }
+}
+
+/**
+ * Files can change while they are read. Two times the same means that this is one moment. When they
+ * never stop changing, the tree has each file as it was at some moment, without those git could not read.
+ */
+async function readFiles(inCopy: InCopy): Promise<{ tree: string; isOneMoment: boolean }> {
+  const add = (...options: string[]) => inCopy(['add', '--all', '--sparse', ...options, '--', ':/']);
+  const unlessPassing = (error: unknown) => {
+    if (!(error instanceof GitError) || !error.isPassing) throw error;
+    return false;
+  };
+  let last = '';
+  for (const pause of PAUSES) {
+    if (pause) await sleep(pause);
+    if ((await add().catch(unlessPassing)) === false) continue;
+    const tree = await inCopy(['write-tree']);
+    if (tree === last) return { tree, isOneMoment: true };
+    last = tree;
+  }
+  await add('--ignore-errors').catch(unlessPassing);
+  return { tree: await inCopy(['write-tree']), isOneMoment: false };
+}
 
 /** Git can be told to act as if a file did not change. For a checkpoint it has to look. */
 async function seeAllFiles(repository: string, inCopy: InCopy) {
