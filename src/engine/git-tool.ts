@@ -171,6 +171,21 @@ export async function worktreesIn(repository: string, folder: string): Promise<s
     .filter((path) => path !== repository && path !== folder && isInside(folder, path) && existsSync(path));
 }
 
+/** What git keeps about the other worktrees, such as the folder of the user: what is staged, and which commit their branch is at. */
+export async function ofOtherWorktrees(repository: string, gitFolder: string): Promise<string[]> {
+  const list = (await git(repository, ['worktree', 'list', '--porcelain', '-z'])).split('\0\0').map((one) => one.split('\0'));
+  const found = await Promise.all(
+    list.map(async (lines) => {
+      const place = lines[0]!.slice('worktree '.length);
+      if (isInside(repository, realPath(place)) || !existsSync(place)) return [];
+      const own = await git(place, ['rev-parse', '--absolute-git-dir']).catch(() => gitFolder);
+      const branch = lines.find((line) => line.startsWith('branch '))?.slice('branch '.length);
+      return [...['index', 'HEAD'].map((name) => join(own, name)), ...(branch ? [join(gitFolder, branch)] : [])].flatMap((path) => [path, `${path}.lock`]);
+    }),
+  );
+  return found.flat();
+}
+
 /** Where git keeps its things: elsewhere when the project is a part of a repository, or a linked worktree. */
 export const gitFolderOf = async (repository: string) => realPath(resolve(repository, await git(repository, ['rev-parse', '--git-common-dir'])));
 

@@ -12,7 +12,8 @@ import { bash, type Call } from './scripted-model.ts';
 // commands of `gh` that only read, and of which only the exit code is looked at.
 
 const file = (name: string, input: object): Call => ({ name, input: { ...input } });
-const steps = (real: RealApp) => real.chat.items.flatMap((item) => (item.kind === 'step' ? [item] : []));
+/** What the agent did. Puffin itself makes the copy. */
+const steps = (real: RealApp) => real.chat.items.flatMap((item) => (item.kind === 'step' && !item.title.startsWith('Make a copy') ? [item] : []));
 const put = (path: string, text: string, mode = 0o644) => {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, text, { mode });
@@ -195,7 +196,7 @@ test('after a hard kill the next turn has only its own use', async ({ real }) =>
   await expect.poll(() => real.output('sleep 30'), { timeout: 20_000 }).toBeDefined();
   process.kill(real.enginePid(), 'SIGKILL');
   await expect.poll(() => real.turn.state, { timeout: 20_000 }).toBe('stopped');
-  expect(real.turn.usage).toMatchObject({ inputTokens: 2, dollars: null }); // `claude` never came to say the price.
+  expect(real.turn.usage).toMatchObject({ inputTokens: 2, dollars: expect.any(Number) as unknown as number }); // It is asked after each step, for the limit.
   const before = requests.length;
   await expect(() => real.ask('continueChat', { chatId: real.chatId })).toPass({ timeout: 20_000 }); // The new engine first looks which agents there are.
   await real.until('Done');
@@ -222,7 +223,7 @@ test('Plan says when it works with another model than the chosen one', async ({ 
 });
 
 test('Accept edits changes files by itself, but asks before what no checkpoint has and what is outside the project', async ({ real }) => {
-  const at = (name: string) => join(real.project, name);
+  const at = (name: string) => join(real.place, name);
   const outside = join(real.home, 'outside');
   const shared = join(real.home, 'shared');
   for (const path of [join(outside, 'a.txt'), join(outside, 'b.txt'), join(shared, 'a.txt'), join(shared, 'b.txt')]) put(path, 'mine\n');
@@ -236,7 +237,7 @@ test('Accept edits changes files by itself, but asks before what no checkpoint h
     bash(`rm ${outside}/a.txt`), bash(`mv made.txt ${outside}/a.txt`), bash('rm way-out/a.txt'), bash('cd way-out && rm b.txt'), write(join(outside, 'new.txt')), write(at('way-out/new.txt')),
     // A folder that the user's own settings add is still outside the project.
     bash(`rm ${shared}/a.txt`), bash(`cp made.txt ${shared}/a.txt`), bash(`touch ${shared}/new.txt`), write(join(shared, 'other.txt')),
-    write(at('.claude/settings.json')), write(at('.git/hooks/pre-commit')),
+    write(at('.claude/settings.json')), write('@project/.git/hooks/pre-commit'),
   ];
   await real.openScripted([...free, ...asks].map((call) => [call]), { permissions: { additionalDirectories: [shared] } });
   await real.start('Go.');
@@ -250,14 +251,19 @@ test('Accept edits changes files by itself, but asks before what no checkpoint h
 });
 
 test('without a checkpoint, no allow rule lets git throw uncommitted work away', async ({ real }) => {
-  real.write('sum.js', 'mine\n');
   const objects = join(real.project, '.git/objects');
-  chmodSync(objects, 0o500); // Then no checkpoint can be saved.
   const asks = ['git reset --hard', 'git checkout -- .', 'git restore .', 'git stash', 'git switch --discard-changes main'];
-  await real.openScripted(['git status --short', ...asks].map((command) => [bash(command)]), { permissions: { allow: ['Bash(git *)'] } });
-  await real.start('Go.');
-  const asked = await real.answerAll(({ title }) => title === 'Go on without a checkpoint');
+  const commands = ['git status --short', ...asks];
+  await real.openScripted(({ text, results }) => (text.includes('Go.') && commands[results] ? [bash(commands[results])] : 'Ready.'), { permissions: { allow: ['Bash(git *)'] } });
+  await real.start('First.');
   await real.until('Done');
+  real.write('sum.js', 'mine\n');
+  chmodSync(objects, 0o500); // Then no checkpoint can be saved.
+  await real.ask('sendMessage', { chatId: real.chatId, text: 'Go.' });
+  const asked = await real.answerAll(({ title }) => title === 'Go on without a checkpoint');
+  // It cannot look at the result either, and says so.
+  await real.until('Failed');
+  expect(real.turn.problem).toMatchObject({ message: expect.stringContaining('Puffin could not look at what changed'), fix: expect.stringContaining('Nothing is lost') });
   chmodSync(objects, 0o700);
   expect(asked.slice(1)).toMatchObject(asks.map((detail) => ({ detail, reason: expect.stringContaining('no checkpoint'), always: null })));
   expect(steps(real).map(({ state }) => state)).toEqual(['done', ...asks.map(() => 'failed')]);
@@ -381,7 +387,7 @@ test('MCP servers of the user, the project and a plugin work, and their tools fo
   await real.until('Done');
   expect(asked.map(({ title }) => title)).toEqual(['mine', 'ours', 'plugin_plug_inplug'].map((name) => `Use the tool note of ${name}`));
   expect(readFileSync(notes, 'utf8')).toBe('mine mine\nallowed allowed\nplugin plugin_plug_inplug\n');
-  expect(readFileSync(join(real.home, 'plugin-hook'), 'utf8')).toBe(`${plugin} ${real.project}\n`);
+  expect(readFileSync(join(real.home, 'plugin-hook'), 'utf8')).toBe(`${plugin} ${real.place}\n`);
   expect(requests.join('')).not.toContain('mcp__puffin'); // Those tools are for the sandbox.
 });
 

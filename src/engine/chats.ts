@@ -567,11 +567,12 @@ export class Chats {
     const repositories: TurnRepository[] = [];
     for (const one of all) repositories.push(await this.prepare(turn, one, settings.get(one.id)!, before !== null, running));
     if (!chat.worksInFolder) {
-      await this.checkpoint(turn, main, async () => {
+      const isKept = await this.checkpoint(turn, main, async () => {
         const gaps = await this.copies!.begin(this.store.chat(turn.chatId)!, turn);
         this.store.putTurn({ ...this.store.lastTurn(turn.chatId)!, checkpointId: turn.id, checkpointGaps: gaps });
         return true;
       }, running);
+      if (!isKept) for (const one of repositories) one.hasCheckpoint = false; // Then the agent asks more.
     }
     signal.throwIfAborted();
     const { modelId, effortId, modeId, projectId } = this.store.chat(turn.chatId)!;
@@ -588,7 +589,13 @@ export class Chats {
     } finally {
       // A program that the agent left behind could still change files.
       await running.processes?.end();
-      if (!chat.worksInFolder && this.store.isOpen) await this.results!.show(turn, (item) => this.addItem(turn, item));
+      if (!chat.worksInFolder && this.store.isOpen) {
+        await this.results!.show(turn, (item) => this.addItem(turn, item)).catch((error: unknown) => {
+          logFault('looking what a turn changed', error);
+          if (!(error instanceof GitError)) throw error;
+          throw new ProblemError('internal', `The work is done, but Puffin could not look at what changed. ${error.reason}`, 'Solve that, then send a message. Nothing is lost: the work is in the copy of this chat.');
+        });
+      }
       if (before) {
         const files = await capture(before.repository)
           .then((after) => changedFiles(before.repository, main.folder, before.tree, after.tree))
