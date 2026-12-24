@@ -46,11 +46,11 @@ SQLite, from the module built into Node, behind one file so it can be swapped. T
 | --- | --- | --- | --- |
 | Driven through | Agent SDK, running the installed `claude` | app-server | ACP |
 | Streamed text, tool calls, approval yes and no, stop, Puffin's tools over MCP | Proven | Proven | Proven |
-| Resume | Proven after a normal close | Proven after a kill | Proven after a kill |
-| Model and effort | Accepted | Accepted | Accepted |
+| Resume | Proven after a normal close | Proven after a stop and a hard kill | Proven after a kill |
+| Model and effort | Accepted | Proven: from Codex, with the user's own choice first | Accepted |
 | Message while it works | Proven: it is taken after the next tool call | Proven | Not advertised; waits for the turn to end |
 | Rewind the chat | Proven: fork at a message | Proven: fork at a turn | Proven: fork before each turn, keep the copy |
-| Use | Tokens, estimated dollars | Tokens, share of quota | Tokens, after each step |
+| Use | Tokens, estimated dollars | Tokens, dollars from our price list | Tokens, after each step |
 
 **Several repositories.** The agent works in the first one, and gets the others beside it.
 
@@ -79,7 +79,7 @@ Agents get a few MCP tools from Puffin. A secret per run tells the engine who is
 ## 5. Git
 
 - **Worktrees.** Every chat, and every team member, works in its own worktree outside the project folder, one for each repository. They lie beside each other as the repositories do, so that relative paths between them keep working where that is possible. A setup command prepares it; ignored files such as `.env` are copied only if the project lists them. The chat says once that uncommitted work is not included.
-- **The engine commits, agents do not.** Codex failed to commit in a linked worktree, and one route for all is simpler.
+- **The engine commits, agents do not.** One route for all is simpler. (Codex failed to commit in a linked worktree because its own sandbox closes the git folder that belongs to a worktree. Our list of folders names it, and then it works.)
 - **Bringing together.** Finished tasks merge into the chat's branch one at a time. A conflict goes to the agent whose task came second; then the tests run again.
 - **Accept** builds the merge without touching any file, then moves main forward. Proven: uncommitted work in other files stays as it was. If the user is editing the same file, git refuses, nothing changes, and the card names the file. With several repositories Accept is one step: all of them are checked first, and when one cannot take it none changes. Each gets its own commit. What was cut off halfway is finished or undone at the next start. When neither is possible, because a file changed in between, the result says “Accepted in part” and which ones have it, and Accept tries the rest again.
 - **Only read.** The agent gets a worktree of such a repository too. Its edits there are refused, and what a command changes all the same is put back after the turn.
@@ -101,9 +101,17 @@ Agents get a few MCP tools from Puffin. A secret per run tells the engine who is
 | Auto | A model judges each action, and asks or refuses when in doubt. Not every model has it |
 | Full access | Asks nothing |
 
+| Mode | What Codex does with it |
+| --- | --- |
+| Ask | Asks before each edit, and before each command, unless Puffin knows that it only reads or a rule allows it |
+| Accept edits (the start) | Changes files in the project, also with `rm`, `cp`, `mv`, `mkdir`, `touch` and a simple `sed -i`. Asks before other commands, unless a rule allows them or the sandbox is on |
+| Plan | Codex's own plan mode. An edit is refused, a command that could change something asks, also when a rule allows it. The plan waits for the user |
+| Auto | Commands run in Codex's own sandbox: they write in the project and its git folder, and have no network. When one has to leave it, another model of Codex says yes or no, and not the user. Can only be chosen between two turns; leaving it works at once |
+| Full access | Asks nothing. With the sandbox on, a command that wants to leave it still asks |
+
 **Pushes and posts ask in every mode but Full access,** whatever the allow rules say: `git push`, `gh pr create`, a write with `gh api`, `glab`, publishing a package. After a yes the command runs as it is, with the user's own login and hooks. The same goes for a change of a script that a hook in the Claude settings starts.
 
-**What cannot be got back asks, but in Auto and Full access,** whatever the allow rules say: deleting or overwriting a file that git ignores, such as `.env`, a stash, a branch with its own commits, a file in another worktree. Without a checkpoint that is every file that is already there. Folders that a build makes again, such as `node_modules`, do not count. A change outside the project asks too, also in a folder that the user added in their own Claude settings, unless an allow rule covers it; reading there is free.
+**What cannot be got back asks, but in Full access, and with Claude Code in Auto,** whatever the allow rules say: deleting or overwriting a file that git ignores, such as `.env`, a stash, a branch with its own commits, a file in another worktree. Without a checkpoint that is every file that is already there. Folders that a build makes again, such as `node_modules`, do not count. A change outside the project asks too, also in a folder that the user added in their own Claude settings, unless an allow rule covers it; reading there is free.
 
 **Reading commands is a help, not a boundary.** Puffin reads the command that the agent gives, not what a script or program inside it does. `sh release.sh` can push without this question. In Ask and Accept edits the command itself is asked; in Auto it is up to the model; with an allow rule nobody is asked.
 
@@ -113,7 +121,8 @@ Agents get a few MCP tools from Puffin. A secret per run tells the engine who is
 - Commands write only in the project and the sandbox's temporary folder, cannot see Puffin's data, and ask for each network address. That question says that the address could receive a push, a post or files. Settings cannot open it.
 - In Accept edits with a checkpoint, commands run without a question, except the ones that change or destroy what no checkpoint has. Without a checkpoint every change asks.
 - **The engine pushes,** because commands have no way to the SSH agent. The agent has a tool to ask for it. The engine works out the address, branch, commits and large files (LFS), shows exactly those, checks again right after the yes, and sends that one commit to that one address from an empty repository in which the project's git settings and hooks do not count. A second tool changes git's settings, which commands cannot.
-- `gh` works after a yes to its address. For that, the sandbox opens the macOS service that checks certificates; `claude` warns that data could leave through it.
+- With Codex there is no question for each address: its sandbox has no network at all, and a command that needs it asks to run outside the sandbox. The question says that it can then do everything. An allow rule of the user would do that without a question, so inside the sandbox Puffin makes sure that none fits.
+- With Claude Code, `gh` works after a yes to its address. For that, the sandbox opens the macOS service that checks certificates; `claude` warns that data could leave through it.
 
 **No git call of the engine runs a program that a repository names,** in any mode. It runs git with hooks, the file watcher and every filter but LFS off, reads files through a settings file it wrote itself, and never lets git look inside a nested repository. What it cannot know safely, it reports as not covered.
 
@@ -124,7 +133,7 @@ Agents get a few MCP tools from Puffin. A secret per run tells the engine who is
 | | How it is enforced | What is left |
 | --- | --- | --- |
 | Claude Code | Its own modes and rules. Our hook runs before every tool, and its question beats an allow rule. It gets a checked copy of the settings. Tested with the real agent in every mode | What a script does; everything, in Full access |
-| Codex | Sandbox without network (proven). By its documentation, leaving it needs approval | That approval did not come up in our test |
+| Codex | A hook of ours runs before every tool, also of helper agents, and its question beats an allow rule. When the hook cannot answer, the tool does not run, and without the hook Puffin does not start Codex. Codex asks the rest, and Puffin answers by the mode. Tested with the real agent in every mode | What a script does; everything, in Full access. In Auto, what the reviewing model allows |
 | Antigravity | Asks before commands; its sandbox blocked the network (proven) | By its documentation, the user's own allow rules skip our question. We show those rules and warn |
 
 **Weaker than with the sandbox always on.** This was the price of working like a terminal:
@@ -134,6 +143,13 @@ Agents get a few MCP tools from Puffin. A secret per run tells the engine who is
 4. Commands can change git's settings and hooks. Of files that no checkpoint has, such as `.env`, Puffin sees only what the command itself names: a script or a piece of code that changes or deletes them is not recognised, and Auto and Full access do not get this question.
 5. The user's MCP servers and plugin hooks run with their own logins. An MCP tool follows the mode, also when it posts something.
 6. The environment has everything the terminal has, such as `GH_TOKEN` and the SSH agent.
+
+**With Codex it differs from Claude Code in this**
+1. Settings, rules, hooks and MCP servers for Codex in a project never count, also not after trust, because Codex can only take all of them or none. The trust question names them. `AGENTS.md` does count: Puffin reads it and passes it on. Skills in `.agents/skills` of the project count too.
+2. The allow rules of the user count in Ask and Accept edits, as in a terminal: a command that one covers runs without a question, unless it pushes, posts or loses work.
+3. Codex reads with commands. Puffin knows the ones that only read by a list. Another one asks, so Ask asks more than with Claude Code.
+4. A question of Codex's own that it does not wait for shows as text. A secret that it asks for is refused, because Puffin would keep the answer.
+5. In Auto, tokens of the reviewing model may not be in the count.
 
 **Gaps that stay with the sandbox on**
 1. An approval shows a command, not what a script inside it does. The sandbox limits that, but not what a script does to ignored files in the project.
