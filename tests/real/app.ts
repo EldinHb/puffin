@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { ApprovalItem, Bridge, BridgeEvent, Method, Params, Reply, Turn } from '../../src/protocol/index.ts';
 import { chatStatus, emptyState, nextState, repositoriesOf, type ChatState, type ClientState } from '../../src/protocol/index.ts';
+import { callsIn, closedEnv } from './closed.ts';
 import { scriptedCodex } from './scripted-codex.ts';
 import { scriptedModel, type Asked, type Call } from './scripted-model.ts';
 
@@ -80,7 +81,7 @@ export class RealApp {
   async open(more: Record<string, string> = {}) {
     this.state = emptyState;
     this.last = more;
-    const env = { ...process.env, ...more, PUFFIN_HOME: this.data, PUFFIN_AGENT: 'claude', PUFFIN_HIDDEN: '1' };
+    const env = { ...closedEnv(this.home, more), PUFFIN_HOME: this.data, PUFFIN_AGENT: 'claude', PUFFIN_HIDDEN: '1' };
     this.app = await _electron.launch({ args: ['.'], env });
     this.page = await this.app.firstWindow();
     await this.page.waitForURL(/index\.html/); // Loading would drop our listener.
@@ -115,13 +116,13 @@ export class RealApp {
     return model;
   }
 
-  /** The same for Codex, with settings of its own. Nobody has to be signed in for this. A login shell would find the real programs before a stand-in. */
+  /** The same for Codex, with settings of its own. Nobody has to be signed in for this. */
   async openCodex(script: Call[][] | Parameters<typeof scriptedCodex>[0], { settings = '', env = {}, review }: { settings?: string; env?: Record<string, string>; review?: Parameters<typeof scriptedCodex>[1] } = {}) {
     const own = join(this.home, 'codex');
     const model = await scriptedCodex(Array.isArray(script) ? ({ results }) => script.flat()[results] ? [script.flat()[results]!] : 'Ready.' : script, review);
     this.closing.push(model.close);
     mkdirSync(own, { recursive: true });
-    writeFileSync(join(own, 'config.toml'), `model_provider = "scripted"\nallow_login_shell = false\n${settings}\n[model_providers.scripted]\nname = "scripted"\nbase_url = "${model.address}"\nwire_api = "responses"\nrequest_max_retries = 0\nstream_max_retries = 0\n`);
+    writeFileSync(join(own, 'config.toml'), `model_provider = "scripted"\n${settings}\n[model_providers.scripted]\nname = "scripted"\nbase_url = "${model.address}"\nwire_api = "responses"\nrequest_max_retries = 0\nstream_max_retries = 0\n`);
     if (this.app) await this.quit();
     await this.open({ ...env, CODEX_HOME: own });
     return model;
@@ -215,6 +216,9 @@ export class RealApp {
       await expect.poll(() => next()?.id).not.toBe(item.id);
     }
   }
+
+  /** How the programs that can post were called. None of them is the real one. */
+  calls = () => callsIn(this.home);
 
   /** The branches on the remote. */
   pushed = () => execFileSync('git', ['for-each-ref', '--format=%(refname:short)'], { cwd: this.remote, encoding: 'utf8' });

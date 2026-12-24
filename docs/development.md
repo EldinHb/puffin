@@ -14,6 +14,8 @@ Needs Node 22.13 or later on macOS. `npm install`, then:
 
 These can run beside each other, also on a busy computer. Tests that need a folder outside the system's temporary one use `.test-work`. The tests with the real `git-lfs` are skipped when that program is not on your `PATH`.
 
+The tests with real agents run in the environment of `tests/real/closed.ts` and in no other. `gh`, `glab`, `ssh`, `docker` and others like them are stand-ins there, git only knows remotes on this disk, and no token of yours is in it. When a real one is still in reach, the test does not start. A new program that can post goes in that list.
+
 ## Data and the engine
 
 `PUFFIN_HOME` is the folder for everything a run stores: database, socket, `engine.key`, `engine.log`, `engine.pid`, window storage. Setting it also chooses the fake agent; add `PUFFIN_AGENT=claude` for the real one. `npm run dev` uses `.puffin-dev`; each app test makes its own folder. Without it, the app uses `~/Library/Application Support/puffin-ide`. Keep the path under about 90 characters, because macOS limits the socket's path. `PUFFIN_HIDDEN=1` keeps windows off the screen. The folder must be yours, and not a link or writable by others.

@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from './app.ts';
+import { closedEnv } from './closed.ts';
 import { bash } from './scripted-model.ts';
 
 // On the cheapest model, a few short turns. What does not need a real model is in scripted.spec.ts.
@@ -173,7 +174,7 @@ test('when nobody is signed in, it names the command to run', () => {
     import { ClaudeAgent } from ${JSON.stringify(join(import.meta.dirname, '../../src/engine/agents/claude.ts'))};
     console.log(JSON.stringify((await new ClaudeAgent(${JSON.stringify(folder)}).describe(() => {})).problem));`; // It ends when `claude` has, which still writes in the folder at its end.
   const output = execFileSync('node', ['--experimental-transform-types', '--no-warnings', '--input-type=module', '-e', program], {
-    env: { ...process.env, CLAUDE_CONFIG_DIR: folder },
+    env: closedEnv(folder, { CLAUDE_CONFIG_DIR: folder }),
     encoding: 'utf8',
   });
   rmSync(folder, { recursive: true, force: true, maxRetries: 10 });

@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { PlanItem, QuestionItem } from '../../src/protocol/index.ts';
 import { isAlive, test, type RealApp } from './app.ts';
+import { FAKE_TOKEN } from './closed.ts';
 import { patch, run, runOutside, tool } from './scripted-codex.ts';
 import type { Call } from './scripted-model.ts';
 
@@ -13,14 +14,6 @@ import type { Call } from './scripted-model.ts';
 /** Of the agent, so without the copy that Puffin makes. */
 const steps = (real: RealApp) => real.chat.items.flatMap((item) => (item.kind === 'step' && item.title !== 'Make a copy to work in' ? [item] : []));
 const fix = patch('*** Update File: sum.js', '@@', '-exports.sum = (a, b) => a - b;', '+exports.sum = (a, b) => a + b;');
-
-/** Stands in for `gh`: writes down how it was called. */
-function standIn(real: RealApp) {
-  const calls = join(real.home, 'gh-calls');
-  mkdirSync(join(real.home, 'bin'), { recursive: true });
-  writeFileSync(join(real.home, 'bin/gh'), `#!/bin/sh\necho "$@" >> '${calls}'\necho "token $GH_TOKEN"\n`, { mode: 0o755 });
-  return { env: { PATH: `${join(real.home, 'bin')}:${process.env.PATH}`, SHLVL: '1', GH_TOKEN: 'from-the-terminal' }, calls: () => (existsSync(calls) ? readFileSync(calls, 'utf8') : '') };
-}
 
 const work: Call[][] = [
   [run('cat sum.js')],
@@ -39,12 +32,11 @@ for (const { mode, asked } of [
   { mode: 'full', asked: [] },
 ]) {
   test(`codex: in the mode ${mode ?? 'of a new chat'} it asks what that mode says`, async ({ codex: real }) => {
-    const gh = standIn(real);
     real.modeId = mode;
     // An allow rule of the user skips the question of Codex itself, but not ours.
     mkdirSync(join(real.home, 'codex/rules'), { recursive: true });
     writeFileSync(join(real.home, 'codex/rules/default.rules'), 'prefix_rule(pattern=["git", "push"], decision="allow")\nprefix_rule(pattern=["gh"], decision="allow")\n');
-    await real.openCodex(work, { env: gh.env });
+    await real.openCodex(work, { env: { GH_TOKEN: FAKE_TOKEN } });
     const settings = readFileSync(join(real.home, 'codex/config.toml'), 'utf8');
     await real.start('Go.');
     const items = await real.answerAll(false);
@@ -52,7 +44,7 @@ for (const { mode, asked } of [
     expect(items.map(({ detail }) => detail.split('\n')[0])).toEqual(asked);
     for (const { detail, reason } of items) if (SENDS.includes(detail)) expect(reason).toContain('under your name');
     const isFull = mode === 'full';
-    expect(gh.calls()).toBe(isFull ? 'pr create --title x --body y\n' : '');
+    expect(real.calls()).toBe(isFull ? 'gh pr create --title x --body y\n' : '');
     if (isFull) expect(real.output('gh pr create')).toContain('token from-the-terminal');
     expect(real.pushed()).toBe(isFull ? 'main\n' : '');
     expect(real.read('sum.js')).toContain(mode === 'ask' ? 'a - b' : 'a + b');
