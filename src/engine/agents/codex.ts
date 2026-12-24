@@ -2,7 +2,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { ProblemError, toProblem, type Agent, type AgentMode, type AgentModel } from '../../protocol/index.ts';
 import { settleBranches } from '../git-tool.ts';
-import { spawnRecorded } from '../leftovers.ts';
+import { killAfterLook, spawnRecorded } from '../leftovers.ts';
 import { logFault } from '../log.ts';
 import { otherKeptPlaces } from '../kept.ts';
 import { realPath } from '../paths.ts';
@@ -234,9 +234,14 @@ class CodexTurn {
     const child = spawnRecorded(this.program.path, ['app-server', ...HOOK_FLAGS], { cwd: folder, env: { ...own, PUFFIN_HOOK: this.server.hookUrl } }, (pid) => this.events.process(pid));
     this.peer = new LinePeer(child, (method, params) => this.onNote(method, params), (method, params) => this.onRequest(method, params));
     let killTimer: NodeJS.Timeout | undefined;
-    const closeSoon = (time = STOP_TIME) => (killTimer ??= setTimeout(() => child.kill('SIGKILL'), time));
+    const kill = () => killAfterLook(child, () => this.events.findStarted());
+    const closeSoon = (time = STOP_TIME) => (killTimer ??= setTimeout(() => void kill(), time));
+    const interrupt = async () => {
+      await this.events.findStarted();
+      if (this.turnId) await this.peer.call('turn/interrupt', { threadId: this.threadId, turnId: this.turnId });
+    };
     const stop = () => {
-      if (this.turnId) this.peer.call('turn/interrupt', { threadId: this.threadId, turnId: this.turnId }).catch(() => {});
+      if (this.turnId) interrupt().catch(() => {});
       closeSoon(this.turnId ? STOP_TIME : 0);
     };
     signal.addEventListener('abort', stop, { once: true });
@@ -247,6 +252,7 @@ class CodexTurn {
       await this.open();
       const rules = [RULES, ...(this.hasCopy ? [MESSAGE_RULE] : []), ...(sandbox ? [SANDBOX_RULES] : [])].join(' ');
       await this.talk(instructionsFor(this.turn, rules, { names: config.project_doc_fallback_filenames ?? [], most: config.project_doc_max_bytes ?? undefined }));
+      await this.events.findStarted();
       // Then it writes the last of its memory, and exits.
       this.peer.end();
       closeSoon();
@@ -260,7 +266,7 @@ class CodexTurn {
     } finally {
       clearTimeout(killTimer);
       signal.removeEventListener('abort', stop);
-      child.kill('SIGKILL');
+      await kill();
       this.server.close();
     }
   }

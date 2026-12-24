@@ -90,6 +90,8 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
   update chat set body = json_set(body, '$.limit', null) where body ->> 'limit' = 5;
   delete from change;
   `,
+  // By which a process can be found when what started it is gone.
+  'alter table process add column mark text;',
 ];
 
 /** A project was one folder, and becomes one with one repository. Windows get a new snapshot. */
@@ -460,11 +462,11 @@ export class Store {
     return this.db
       .prepare('select * from process')
       .all()
-      .map(({ pid, group, started, program }) => ({ pid: Number(pid), group: Number(group), started: String(started), program: String(program) }));
+      .map(({ pid, group, started, program, mark }) => ({ pid: Number(pid), group: Number(group), started: String(started), program: String(program), mark: mark === null ? null : String(mark) }));
   }
 
-  addProcess({ pid, group, started, program }: AgentProcess) {
-    this.db.prepare('insert or replace into process (pid, "group", started, program) values (?, ?, ?, ?)').run(pid, group, started, program);
+  addProcess({ pid, group, started, program, mark }: AgentProcess) {
+    this.db.prepare('insert or replace into process (pid, "group", started, program, mark) values (?, ?, ?, ?, ?)').run(pid, group, started, program, mark ?? null);
   }
 
   removeProcess({ pid, started }: AgentProcess) {

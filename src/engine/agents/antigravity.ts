@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ProblemError, toProblem, type Agent, type AgentMode } from '../../protocol/index.ts';
-import { spawnRecorded } from '../leftovers.ts';
+import { killAfterLook, spawnRecorded } from '../leftovers.ts';
 import { logFault } from '../log.ts';
 import { MODES, type AgentAdapter, type TurnEvents, type TurnInput, type TurnRepository } from './agent.ts';
 import { REFUSED } from './agent-guard.ts';
@@ -147,7 +147,7 @@ class AntigravityTurn {
   private latest: Promise<{ stopReason: string }> | null = null;
   /** The user said no to a question of Antigravity itself, which ends its work. */
   private wasRefused = false;
-  private kill: () => void = () => {};
+  private kill: () => Promise<void> = () => Promise.resolve();
   private readonly tools: PuffinTool[];
 
   constructor(
@@ -197,12 +197,12 @@ class AntigravityTurn {
     this.writeHooks();
     const args = ['acp', '--add-dir', join(this.hookFolder, 'puffin-hooks')];
     const child = spawnRecorded(this.program.path, args, { cwd: this.repository.folder, env: this.program.env }, (pid) => this.events.process(pid));
-    this.kill = () => void child.kill('SIGKILL');
+    this.kill = () => killAfterLook(child, () => this.events.findStarted());
     this.peer = new LinePeer(child, (method, params) => this.onNote(method, params), (method, params) => this.onRequest(method, params), { jsonrpc: '2.0' });
     let killTimer: NodeJS.Timeout | undefined;
-    const closeSoon = (time = STOP_TIME) => (killTimer ??= setTimeout(this.kill, time));
+    const closeSoon = (time = STOP_TIME) => (killTimer ??= setTimeout(() => void this.kill(), time));
     const stop = () => {
-      if (this.latest) this.peer.tell('session/cancel', { sessionId: this.sessionId });
+      if (this.latest) void this.events.findStarted().then(() => this.peer.tell('session/cancel', { sessionId: this.sessionId }));
       closeSoon(this.latest ? STOP_TIME : 0);
     };
     signal.addEventListener('abort', stop, { once: true });
@@ -211,6 +211,7 @@ class AntigravityTurn {
       await this.peer.call('initialize', { protocolVersion: 1, clientInfo: { name: 'puffin', version: '0.1.0' }, clientCapabilities: { elicitation: { form: {} } } });
       await this.open();
       await this.talk();
+      await this.events.findStarted();
       // Then it writes the last of its memory, and exits.
       this.peer.end();
       closeSoon();
@@ -224,7 +225,7 @@ class AntigravityTurn {
     } finally {
       clearTimeout(killTimer);
       signal.removeEventListener('abort', stop);
-      this.kill();
+      await this.kill();
       this.server.close();
       rmSync(this.hookFolder, { recursive: true, force: true });
     }
@@ -361,7 +362,7 @@ class AntigravityTurn {
 
   private stopWith(fault: ProblemError) {
     this.fault ??= fault;
-    this.kill();
+    void this.kill();
   }
 
   private async onHook({ hookEventName, conversationId, rootConversationId, artifactDirectoryPath, cwd, toolCall, result }: HookInput): Promise<object> {
