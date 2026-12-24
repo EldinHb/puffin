@@ -87,41 +87,47 @@ const { chatId } = await request('startChat', { projectId, agentId, modelId, eff
 
 **Sign-in** happens in `claude` itself. Puffin only asks it whether somebody is signed in, and passes the environment of your shell on, as a terminal does. While something is wrong it looks again every five seconds.
 
-**The environment** of the agent is that of your terminal, because signing in and projects need it. So it can hold secrets that you export there. Taken out are GitHub tokens and the SSH agent. Puffin's own git commands get only a few variables, such as `PATH` and `HOME`.
+**The environment** of the agent is that of your terminal, with your GitHub tokens and SSH agent, because signing in, projects and `gh` need it. With the sandbox on, those two are taken out. Puffin's own git commands get only a few variables, such as `PATH` and `HOME`.
 
-**Settings.** `claude` does not read settings files itself. Puffin gives it a copy with only what `src/engine/agents/claude-settings.ts` lists: yours first, then the project's, exactly as they were when you trusted them.
+**Modes.** `MODES` in `src/engine/agents/agent.ts` has the names and texts; `CLAUDE_MODES` in `claude.ts` has the name that `claude` uses for each. A change during a turn goes through `setPermissionMode`, and the chat only gets the mode when `claude` took it. Auto is missing for a model when `claude` says so, or when you turned it off in your settings. `claude` can end a plan, and then goes on in the mode that you chose. In Plan nothing is judged by a model (`useAutoModeDuringPlan` is off), so a command that could change something asks. The agent cannot go to Plan by itself.
 
-| Used | Not used |
-| --- | --- |
-| Ways to sign in, addresses, proxies and `env`, only from your own settings. From a project's `env` only time limits, token limits, language, time zone and the like (`PROJECT_ENV`) | A project's sign-in, address, proxy, certificate, helper programs, `PATH`, `NODE_OPTIONS`. The trust question names them. Allow rules, permission modes, extra folders |
-| Rules that deny or ask; closed domains, files and credentials | Everything that opens the sandbox: excluded commands, allowed domains, sockets, proxy ports, writable folders |
-| Hooks, except the ones on the right | `PreToolUse`, `PermissionRequest` and `PermissionDenied` hooks, because they can answer for you. **A hook of yours that blocks something does not work here; use a deny rule** |
-| Language, output style, attribution, which skills are off | MCP servers; hooks, servers and programs of plugins |
+**What `claude` decides and what Puffin adds.** Without the sandbox, `claude` decides by its mode and your rules. `Guard` in `claude.ts` adds a question before a push, a post, and a change of a script that a hook starts, also when a rule allows it. In Full access it adds nothing. It always refuses Puffin's own data folder to the read and edit tools.
+
+**Settings.** `claude` does not read settings files itself. Puffin gives it a copy (`src/engine/agents/claude-settings.ts`): yours first, then the project's, exactly as they were when you trusted them.
+
+| | Used | Not used |
+| --- | --- | --- |
+| Yours | Everything else: rules, hooks, `env`, sign-in, your own `sandbox` when the project's switch is off | The default mode, because the chat has one. The status line. With the project's sandbox on: your own `sandbox`, except what makes it stricter, and extra folders |
+| A trusted project's | Rules that allow, ask or deny. Hooks. Language, output style, attribution, which skills are off. From `env` only time limits, token limits, language, time zone and the like (`PROJECT_ENV`) | Its mode, extra folders, sign-in, address, proxy, certificate, helper programs, `PATH`, `NODE_OPTIONS`; the trust question names them. `PreToolUse`, `PermissionRequest` and `PermissionDenied` hooks, because they can answer for you. **A project's hook that blocks something does not work here; use a deny rule** |
+
+**MCP servers.** The ones of your account, of all your projects and of this project alone work as in a terminal, and so do those of plugins you turned on. Puffin reads the ones for all projects from `~/.claude.json` and passes them on; they can hold keys, which are not stored or logged. A trusted project's `.mcp.json` counts from the folder up to the top of the repository, the nearest first. An MCP tool follows the mode of the chat, also one that posts something. A server of a plugin that needs settings you gave that plugin (`user_config`) does not get them.
 
 `CLAUDE.md` of the project, the folders above it and `CLAUDE.local.md` work as in a terminal, with imports. Your own `~/.claude/CLAUDE.md` is added too, but its imports are not followed. Your rules in `~/.claude/rules` are not read. A relative path in the settings of a parent folder counts from the project. Settings that your organisation manages are applied by `claude` itself, and Puffin does not check them.
 
 **Hooks** always run in the project folder, with `CLAUDE_PROJECT_DIR` set to it. In a terminal they run where the agent is at that moment. `src/engine/agents/claude-hooks.ts` reads their commands and finds the files in the project that they start: scripts, links and what they point to, and scripts that are not there yet. Those are looked up at the start of each turn. A git command that has to replace such a script, such as switching to a branch with another version, is stopped there by the sandbox; do that yourself.
 
-**Trust.** Before you trust a folder, Puffin runs only git commands that read git's own settings, with hooks and the file watcher off. It names settings files without reading them. Settings count from the project up to the top of its repository. A settings file that is a link, not an ordinary file, or larger than 256 KB is refused. When the content of the Claude settings changes, Puffin asks again. Git hooks and filters that change later are not asked again; the engine runs neither. Something in `project.brings` with the kind `ignored-setting` is a Claude setting that Puffin does not use.
+**Trust.** Before you trust a folder, Puffin runs only git commands that read git's own settings, with hooks and the file watcher off. It names settings files without reading them. Settings count from the project up to the top of its repository. A settings file that is a link, not an ordinary file, or larger than 256 KB is refused. When the content of the Claude settings or of `.mcp.json` changes, Puffin asks again. A folder with allow rules that you trusted before those counted is asked once more. Git hooks and filters that change later are not asked again; the engine runs neither. Something in `project.brings` with the kind `ignored-setting` is a Claude setting that Puffin does not use.
 
 **The engine's own git** (`src/engine/git.ts`) never starts a program that a repository names, because an agent can make a repository inside the project. Files are read and written with settings that Puffin wrote (`withOwnSettings`), and git does not look inside nested repositories; Puffin compares those itself. The only filter is LFS, with a fixed command. This has a price: files of another filter, such as git-crypt, are in a checkpoint as they are on disk. When Puffin cannot tell safely whether a submodule changed, the checkpoint says that it is not covered. A new worktree has LFS files as pointers when their content is not on this computer.
 
-**The sandbox** is what stops an agent. Commands cannot leave it, whatever you or the settings say. They write only in the project, in git's folder and in the sandbox's temporary folder, but not in git's hooks and settings and not in `.claude`, nor in the scripts that hooks start. They cannot see Puffin's data folder. When the sandbox cannot start, the agent does not start either.
+**The sandbox** is a switch per project, off at first. Without it a command can do what you can do in your terminal. With it, commands cannot leave the sandbox, whatever you or the settings say. They write only in the project, in git's folder and in the sandbox's temporary folder, but not in git's hooks and settings, `.claude` and `.mcp.json`, nor in the scripts that hooks start. They cannot see Puffin's data folder. When the sandbox cannot start, the agent does not start either.
 
-**What is asked.** In a turn with a checkpoint, reading, changes inside the project and commands run without a question. These do ask:
+`gh`, and other programs written in Go, ask macOS whether a certificate is good. The sandbox closes that by default, and then `gh` says that your token is invalid, which is not so. Puffin opens it (`enableWeakerNetworkIsolation`), so `gh` works after you allow its address. A token in `GH_TOKEN` stays out of the sandbox; Puffin then says to sign in with `gh auth login` or to turn the sandbox off.
 
-- A push, and a command that may send something.
+**What is asked with the sandbox on.** In the mode Accept edits, in a turn with a checkpoint, reading, changes inside the project and commands run without a question. In Ask and Plan every command asks. These always ask, but not in Full access:
+
+- A push, a post, and a command that may send something.
 - A network address, also for reading a web page. Your yes covers every port of it, and counts until the turn ends, or for this project until you take it back. `project.addresses` keeps those.
 - Writing outside the project, in `.git` or in `.claude`. Reading or searching where keys are, such as `~/.ssh`.
 - Destroying what no checkpoint has (`src/engine/risks.ts`): files that git ignores, forced changes of branches and tags, stashes, `git gc`, the reflog, repositories inside the project, `refs/puffin`. Folders that a build makes again, such as `node_modules` and `dist`, are not asked. The list is in that file.
-- Changing a script that a hook in the Claude settings starts, because it runs outside the sandbox. Commands cannot change it at all.
+- Changing a script that a hook in the Claude settings starts, because it runs outside the sandbox. Commands cannot change it at all; without the sandbox they ask.
 - What your own `ask` rules say. Your `deny` rules refuse.
 
 Without a checkpoint every change and command is asked. That is so in a folder without git, and after “Go on without a checkpoint”. A command inside a skill then does not run at all.
 
-**Skills, commands and helper agents** of yours, of a trusted project and of enabled plugins work under the names they have in a terminal. For each turn `src/engine/agents/claude-extras.ts` makes copies with only the harmless fields: `allowed-tools`, hooks, MCP servers and permission modes are left out. So a skill cannot answer a question, and every tool call in it is checked like any other. A command in the text of a skill runs before the agent reads it, when nobody can be asked; it is refused if it would have to be asked. From a plugin come only skills, commands and helper agents. Its hooks, MCP and language servers, `bin` folder and workflows stay out, because `claude` would start them outside the sandbox; a skill that needs one of those does not work completely. A changed skill of a project is not asked again. Texts larger than 256 KB, and texts of a project or plugin that link to outside it, are left out.
+**Skills, commands and helper agents** of yours, of a trusted project and of enabled plugins work under the names they have in a terminal. For each turn `src/engine/agents/claude-extras.ts` makes copies with only the fields it knows: hooks, MCP servers and permission modes in the head of a file are left out. `allowed-tools` counts for your own skills and those of plugins that you turned on, and never for a push. From a project it is left out, so a command in the text of its skill is refused when it would have to be asked: it runs before the agent reads the text, when nobody can be asked. Of a plugin that you turned on, the MCP servers and hooks work too, and hooks run in the project. When only the project turned it on, they stay out. Language servers, the `bin` folder and workflows of plugins stay out. A changed skill of a project is not asked again. Texts larger than 256 KB, and texts of a project or plugin that link to outside it, are left out.
 
-**Git settings.** One file, `.git/config`, says which branch follows which and which programs git starts, so it is closed for commands. Git stops halfway when it cannot write there, so Puffin (`src/engine/git-tool.ts`) fills in what is missing:
+**Git settings, with the sandbox on.** One file, `.git/config`, says which branch follows which and which programs git starts, so it is closed for commands. Git stops halfway when it cannot write there, so Puffin (`src/engine/git-tool.ts`) fills in what is missing:
 
 - A new branch that is made from a remote one follows it: Puffin sets that right after the command.
 - With the tool `git` the agent lets a branch follow another, renames a branch, and, after your yes, adds or changes a remote, sets one of a few harmless settings, or adds or removes a worktree.
@@ -130,7 +136,7 @@ Without a checkpoint every change and command is asked. That is so in a folder w
 
 A project can be a part of its repository or a linked worktree. Worktrees that the agent adds are inside the project, in `.worktrees`, and `.git/info/exclude` hides them. Checkpoints do not hold what is in them; the question says so, and in a later turn the first change there with an edit tool asks once.
 
-**Pushing.** The agent asks with the tool `push`, and `src/engine/push.ts` does it. The approval shows the address, the branch, the commit and the commits that are added. After your yes the engine works it all out again, and does nothing when it differs. It then sends that commit number to that address, with a fixed list of options, from an empty repository that borrows the commits. So the project's hooks and git settings do not count, and yours do, such as your credential helper. The remote must still be where the approval said. Overwriting commits is a question of its own that lists what is lost. Limits:
+**Pushing.** Without the sandbox the agent runs `git push` itself after your yes, with your hooks and login. With it, the agent asks with the tool `push`, and `src/engine/push.ts` does it. The approval shows the address, the branch, the commit and the commits that are added. After your yes the engine works it all out again, and does nothing when it differs. It then sends that commit number to that address, with a fixed list of options, from an empty repository that borrows the commits. So the project's hooks and git settings do not count, and yours do, such as your credential helper. The remote must still be where the approval said. Overwriting commits is a question of its own that lists what is lost. Limits:
 
 - `pre-push` hooks do not run. The question says so when there is one that does more than upload large files.
 - Files in LFS are listed and uploaded first, with your `git-lfs`, to the same address. Without that program, when their content is not on this computer, or when the project keeps them at another address, the push is refused with the reason. Tested with git-lfs 3.8.1 and a remote on this computer.
@@ -138,16 +144,18 @@ A project can be a part of its repository or a linked worktree. Worktrees that t
 - Git settings of yours that only count in certain folders (`includeIf`) do not count.
 - It has not been tried with a remote over the network.
 
-**Reading commands** (`src/engine/guard.ts`, `src/engine/shell.ts`) gives early messages and is not the boundary. A certain push is refused with a pointer to the tool. `gh` and `glab` commands that post are refused: you do that yourself for now. What may send something is asked. When Puffin cannot read a word with certainty and the program can send, it asks; so it sometimes asks too much.
+**Reading commands** (`src/engine/guard.ts`, `src/engine/shell.ts`) is a help and not a boundary. It tells four things apart: a push, a post, what may be one of them, and what can reach another computer or cannot be read. Without the sandbox the first three ask, and the last follows the mode, such as `ssh` or a request to a server on this computer. With the sandbox on, a push is refused with a pointer to the tool, and the others ask. When Puffin cannot read a word with certainty and the program can push or post, it asks; so it sometimes asks too much.
 
-**What still gets through:**
+**What gets through without the sandbox:** all that a command can do once it runs. A push or post inside a script (`sh release.sh`) is not seen. A command can read Puffin's data folder, with the key that opens the engine. See section 6 of `architecture.md`.
+
+**What still gets through with the sandbox on:**
 
 - An address you allowed is open to every command until the turn ends, and one you allowed for the project in every turn. Think twice before you allow a place like `github.com` for a project.
 - If you allow `github.com` for a `git fetch`, a script in the same turn could post there, if it finds a sign-in. The scanner does not see into scripts.
 - Commands can read most files. The sandbox keeps them from the usual places for keys. A web page from an address you allowed can carry data out, and so can a web search.
 - What a script does to files that git ignores is not seen: `sh clean.sh` or `npm run reset` can delete `.env` without a question. A `git reset` on another branch than the one at the start of the turn can lose commits from it; git's reflog still has them.
 - Servers on this computer can be reached without a question, because tests need that. A server that sends things on is a way out.
-- Hooks in your settings and in those of a trusted project run outside the sandbox without a question. The scripts they name are protected, as above. An agent can still change, without a question, what runs behind them:
+- MCP servers, and hooks in your settings and in those of a trusted project, run outside the sandbox without a question. The scripts they name are protected, as above. An agent can still change, without a question, what runs behind them:
   - what such a script loads or starts itself;
   - code behind `npm run lint`, `make check` and the like. `package.json` and a Makefile change too often in normal work to ask each time;
   - the configuration and plugins of a tool, such as an ESLint config;
