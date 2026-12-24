@@ -105,7 +105,7 @@ test('when the engine does not respond, a message stays visible and the window s
     await garden.send('Are you there?');
     await expect(garden.view.locator('.waiting')).toContainText('Are you there?');
     await expect(garden.view.locator('.waiting')).toContainText('Sending');
-    await expect(page.locator('.connection')).toContainText('The engine is not responding.', { timeout: 8000 });
+    await expect(page.locator('.connection')).toContainText('The engine does not answer.', { timeout: 14_000 });
     await garden.newChat();
     await garden.send('And here?');
     await expect(garden.box).toHaveValue('And here?');
@@ -120,24 +120,48 @@ test('when the engine does not respond, a message stays visible and the window s
   await expect(garden.view.locator('.waiting')).toHaveCount(0);
 });
 
-test('a message that a dying engine never read comes back in the box, also when the app quit meanwhile', async ({ garden }) => {
+test('a message that a dying engine never read arrives by itself, once, also when the app quit meanwhile', async ({ garden }) => {
   await garden.say('Hello');
   process.kill(garden.enginePid, 'SIGSTOP');
-  await garden.send('Lost on the way');
-  await expect(garden.view.locator('.waiting')).toContainText('Lost on the way');
+  await garden.send('First');
+  await garden.send('Second');
+  await expect(garden.view.locator('.waiting li')).toHaveCount(2);
   process.kill(garden.enginePid, 'SIGKILL');
-  await expect(garden.box).toHaveValue('Lost on the way', { timeout: 15_000 });
-  await expect(garden.view.getByRole('alert')).toContainText('Your message did not arrive. Send it again.');
+  await expect(garden.view.locator('.bubble')).toHaveText(['Hello', 'First', 'Second'], { timeout: 15_000 });
+  await expect(garden.box).toHaveValue('');
+  await expect(garden.view.locator('.waiting')).toHaveCount(0);
+  await garden.finished();
 
-  await expect(garden.page.locator('.connection')).toHaveCount(0);
+  // A chat that was starting, in a tab that the user went on typing in.
+  await garden.newChat();
   const engine = garden.enginePid;
   process.kill(engine, 'SIGSTOP');
-  await garden.box.press('Enter');
-  await expect(garden.view.locator('.waiting')).toContainText('Lost on the way');
+  await garden.send('A new start');
+  await expect(garden.view.locator('.waiting')).toContainText('A new start');
+  await garden.box.fill('And then this');
   await garden.app.close();
   process.kill(engine, 'SIGKILL');
   await garden.open();
-  await expect(garden.box).toHaveValue('Lost on the way', { timeout: 15_000 });
-  await garden.box.press('Enter');
-  await expect(garden.view.locator('.bubble')).toHaveText(['Hello', 'Lost on the way']);
+  await expect(garden.view.locator('.bubble')).toHaveText('A new start', { timeout: 15_000 });
+  await expect(garden.box).toHaveValue('And then this');
+  await expect(garden.page.locator('#side').getByRole('button', { name: 'A new start', exact: true })).toHaveCount(1);
+});
+
+test('a message whose chat is gone comes in a new chat, and a tab closed while its chat starts leaves the chat', async ({ garden }) => {
+  await garden.say('Hello');
+  const { page } = garden;
+  const engine = garden.enginePid;
+  process.kill(engine, 'SIGSTOP');
+  try {
+    await garden.palette('Remove this chat');
+    await garden.send('Too late');
+    await garden.newChat();
+    await garden.send('Goes on');
+    await garden.paneKey('x');
+    await expect(page.locator('.snack')).not.toHaveClass(/on/);
+  } finally {
+    process.kill(engine, 'SIGCONT');
+  }
+  await expect(page.locator('#side').getByRole('button', { name: 'Goes on', exact: true })).toHaveCount(1);
+  await expect(garden.box).toHaveValue('Too late');
 });

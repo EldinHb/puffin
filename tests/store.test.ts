@@ -134,7 +134,7 @@ test('settings that an earlier version stored in an approval are removed', () =>
   store.close();
   // Back to the version before.
   const db = new DatabaseSync(join(folder, 'puffin.db'));
-  db.exec('drop table trust; drop table prompt; alter table checkpoint drop column projectId; pragma user_version = 2');
+  db.exec('drop table trust; drop table prompt; drop table received; alter table checkpoint drop column projectId; pragma user_version = 2');
   db.close();
   store = new Store(folder);
   expect(store.item('old')).toMatchObject({ detail: 'Not kept.' });

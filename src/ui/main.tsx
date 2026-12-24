@@ -10,7 +10,7 @@ import './styles/approval.css';
 import './styles/settings.css';
 import './styles/palette.css';
 import { engineState, subscribe } from './client.ts';
-import { finishSending } from './chat/sending.ts';
+import { resumeSending } from './chat/actions.ts';
 import { listenToKeys } from './commands/keys.ts';
 import { Boundary, Broken } from './components/Boundary.tsx';
 import { focusInside } from './lib/focus.ts';
@@ -37,7 +37,7 @@ const start = () => {
   if (engineState().connection !== 'online') return false;
   followEngine();
   listenToKeys();
-  finishSending();
+  resumeSending();
   draw(
     'shell',
     <>

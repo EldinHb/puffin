@@ -3,13 +3,18 @@ import { Problem } from './problem.ts';
 import { Agent, Brought, Chat, Item, Project, Turn } from './records.ts';
 
 /** Raise this when messages change in a way an older client or engine cannot follow. */
-export const PROTOCOL_VERSION = 5;
+export const PROTOCOL_VERSION = 6;
 
 // ---- What the window can ask for ----
 
 const id = z.string().min(1);
 const text = z.string().trim().min(1, 'Write a message first.');
 const nothing = z.object({});
+/**
+ * Made by the window, a new one for each message the user sends. The engine carries out the same one
+ * only once, so after a lost connection the window can safely send it again.
+ */
+const messageId = z.string().min(1).max(100).optional();
 const ask = { chatId: id, turnId: id, itemId: id };
 
 export const requests = {
@@ -22,7 +27,7 @@ export const requests = {
   trustProject: { params: z.strictObject({ projectId: id, brings: z.array(Brought) }), result: nothing },
   /** A chat exists from its first message on, so there are no empty chats. */
   startChat: {
-    params: z.strictObject({ projectId: id, agentId: id, modelId: id, effortId: id.nullable(), text }),
+    params: z.strictObject({ projectId: id, agentId: id, modelId: id, effortId: id.nullable(), text, messageId }),
     result: z.object({ chatId: id }),
   },
   /** A new title, or another model or effort from the next turn on. */
@@ -38,7 +43,7 @@ export const requests = {
   /** Makes the engine send a "chat" message with all turns and items of this chat. */
   loadChat: { params: z.strictObject({ chatId: id }), result: nothing },
   /** While the agent works, the message waits in `chat.waiting` until the agent can take it. */
-  sendMessage: { params: z.strictObject({ chatId: id, text }), result: nothing },
+  sendMessage: { params: z.strictObject({ chatId: id, text, messageId }), result: nothing },
   /** Takes a waiting message back and returns its text. Refused with "already-delivered" when it is too late. */
   takeBackMessage: { params: z.strictObject({ chatId: id, messageId: id }), result: z.object({ text: z.string() }) },
   /** Sends what is still waiting after a turn was stopped or failed. */
@@ -89,7 +94,10 @@ export const Request = z.strictObject({
 });
 export type Request = z.infer<typeof Request>;
 
-export type ClientMessage = Hello | Request;
+/** Asks for a sign of life. The engine answers with "pong", also while it is working. */
+export const Ping = z.strictObject({ type: z.literal('ping') });
+
+export type ClientMessage = Hello | Request | z.infer<typeof Ping>;
 
 // ---- From the engine to the window ----
 
@@ -127,6 +135,7 @@ export const EngineMessage = z.discriminatedUnion('type', [
   /** The answer to hello. Without a snapshot, the changes since the last one the client saw follow. */
   z.object({ type: z.literal('welcome'), seq: z.number(), snapshot: Snapshot.nullable() }),
   z.object({ type: z.literal('refused'), problem: Problem }),
+  z.object({ type: z.literal('pong') }),
   z.object({ type: z.literal('change'), ...NumberedChange.shape }),
   /** One whole chat, sent after loadChat. */
   z.object({ type: z.literal('chat'), chatId: id, turns: z.array(Turn), items: z.array(Item) }),

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import type { Agent, AgentModel, ChatState } from '../../protocol/index.ts';
+import type { Agent, AgentModel, ChatState, WaitingMessage } from '../../protocol/index.ts';
 import { request, useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import type { IconName } from '../icons/icons.ts';
@@ -93,7 +93,7 @@ export function ComposerNews({ tabId, chat }: { tabId: string; chat: ChatState |
       )}
       {shown && <Notice problem={shown} />}
       {chat && chat.chat.waiting.length > 0 && <Waiting chat={chat} />}
-      <OnItsWay chatKey={chat?.chat.id ?? tabId} />
+      <OnItsWay chatKey={chat?.chat.id ?? tabId} waiting={chat?.chat.waiting} />
     </>
   );
 }
@@ -101,9 +101,9 @@ export function ComposerNews({ tabId, chat }: { tabId: string; chat: ChatState |
 const TELL_AFTER = 250;
 
 /** Messages that the engine did not answer yet. Mostly that takes no time, and then there is nothing to see. */
-function OnItsWay({ chatKey }: { chatKey: string }) {
+function OnItsWay({ chatKey, waiting = [] }: { chatKey: string; waiting?: WaitingMessage[] | undefined }) {
   const all = useStore(sending);
-  const own = all.filter(({ key }) => key === chatKey);
+  const own = all.filter(({ id, key }) => key === chatKey && !waiting.some((message) => message.id === id));
   const [isLong, setLong] = useState(false);
   const first = own[0]?.id;
   useEffect(() => {

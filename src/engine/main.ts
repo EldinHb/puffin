@@ -5,13 +5,17 @@ import { connectionKey, openDataFolder } from '../system/data-folder.ts';
 import { ClaudeAgent } from './agents/claude.ts';
 import { FakeAgent } from './agents/fake.ts';
 import { startEngine } from './engine.ts';
+import { exitCodeFor } from '../system/problems.ts';
 import { logFault } from './log.ts';
+import { rescue } from './rescue.ts';
 
 // The engine's own process. The app starts it with: engine.js <data folder> <socket> <claude|fake>
+// With "start-fresh" behind that it only replaces a damaged database, prints what it saved, and ends.
+// When it cannot start, its exit code says why; see problems.ts.
 
 declare const __BUILD__: string;
 
-const [, , folder, socketPath, agent] = process.argv;
+const [, , folder, socketPath, agent, task] = process.argv;
 if (!folder || !socketPath || !agent) throw new Error('Usage: engine.js <data folder> <socket> <claude|fake>');
 
 // Electron's binary runs as plain Node because of this. The programs we start must not inherit it.
@@ -19,13 +23,23 @@ delete process.env.ELECTRON_RUN_AS_NODE;
 
 // Everything in the data folder, including the socket, is for this user only.
 process.umask(0o077);
-openDataFolder(folder);
 
 // Without this, Node writes the whole error to engine.log, with whatever is in it.
 process.on('uncaughtException', (error) => {
   logFault('something nobody handled', error);
   process.exit(1);
 });
+
+function cannotStart(error: unknown): never {
+  logFault('starting', error);
+  process.exit(exitCodeFor(error));
+}
+
+try {
+  openDataFolder(folder);
+} catch (error) {
+  cannotStart(error);
+}
 
 // One engine per data folder. The system frees this lock when the process ends, also after a crash.
 // An engine that is just closing gets a few seconds to do so. `stop` uses the lock, which also keeps
@@ -38,6 +52,15 @@ try {
   process.exit(1);
 }
 
+if (task === 'start-fresh') {
+  try {
+    console.log(JSON.stringify(rescue(folder)));
+    process.exit(0);
+  } catch (error) {
+    cannotStart(error);
+  }
+}
+
 rmSync(join(folder, 'trusted-settings.json'), { force: true }); // Of an earlier version.
 
 const engine = await startEngine({
@@ -46,8 +69,9 @@ const engine = await startEngine({
   key: connectionKey(folder),
   build: __BUILD__,
   agents: agent === 'fake' ? [new FakeAgent()] : [new ClaudeAgent(folder)],
+  onDamaged: stop,
   onDone: stop,
-});
+}).catch(cannotStart);
 writeFileSync(join(folder, 'engine.pid'), String(process.pid));
 
 process.on('SIGTERM', stop);

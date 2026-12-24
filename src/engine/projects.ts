@@ -1,11 +1,12 @@
-import { realpathSync, statSync } from 'node:fs';
+import { realpathSync } from 'node:fs';
 import { basename, isAbsolute } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { ProblemError, toProblem, type Brought, type Project } from '../protocol/index.ts';
 import { GitError, repositoryOf } from './git.ts';
-import { readSettings, whatFolderBrings, type ProjectSettings } from './folder.ts';
+import { checkFolder, readSettings, whatFolderBrings, type ProjectSettings } from './folder.ts';
 import { logFault } from './log.ts';
 import { newId, type Store } from './store.ts';
+import { explained } from '../system/problems.ts';
 
 export async function addProject(store: Store, folder: string): Promise<string> {
   const path = existingFolder(folder);
@@ -34,6 +35,7 @@ export async function addProject(store: Store, folder: string): Promise<string> 
 export async function trustProject(store: Store, projectId: string, seen: Brought[]) {
   const folder = store.project(projectId)?.folder;
   if (folder === undefined) throw new ProblemError('not-found', 'This project does not exist any more.');
+  checkFolder(folder, 'trust it');
   // First the content and then the look at the files: a change in between shows up in the look.
   const settings = readSettings(folder);
   const brings = await whatFolderBrings(folder);
@@ -76,7 +78,14 @@ export function forgetAddress(store: Store, projectId: string, address: string) 
 export async function refreshUntrusted(store: Store) {
   for (const project of store.projects()) {
     if (project.trustedAt !== null) continue;
-    const brings = await whatFolderBrings(project.folder);
+    let brings: Brought[];
+    try {
+      checkFolder(project.folder);
+      brings = await whatFolderBrings(project.folder);
+    } catch (error) {
+      if (!(error instanceof ProblemError)) logFault('looking at a folder', error);
+      continue; // One folder that cannot be read does not keep the engine from starting.
+    }
     const now = store.isOpen ? store.project(project.id) : undefined;
     if (now?.trustedAt === null && !isDeepStrictEqual(brings, now.brings)) store.putProject({ ...now, brings });
   }
@@ -89,7 +98,7 @@ export async function findRepository(store: Store, project: Project): Promise<st
     noteCheckpoints(store, project.id, null);
     return repository;
   } catch (error) {
-    const problem = toProblem(error);
+    const problem = toProblem(explained(error));
     if (problem.code !== 'no-git') throw error;
     noteCheckpoints(store, project.id, problem);
     return null;
@@ -102,11 +111,15 @@ function noteCheckpoints(store: Store, projectId: string, noCheckpoints: Project
 }
 
 function existingFolder(folder: string): string {
+  if (!isAbsolute(folder)) throw new ProblemError('folder-missing', `There is no folder at ${folder}.`, 'Choose another folder.');
+  let path = folder;
   try {
-    const path = realpathSync.native(folder);
-    if (isAbsolute(folder) && statSync(path).isDirectory()) return path;
-  } catch {
-    // Explained below.
+    path = realpathSync.native(folder);
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === 'ENOENT' || code === 'ENOTDIR') throw new ProblemError('folder-missing', `There is no folder at ${folder}.`, 'Choose another folder.');
+    if (code !== 'EACCES' && code !== 'EPERM') throw error;
   }
-  throw new ProblemError('folder-missing', `There is no folder at ${folder}.`, 'Choose another folder.');
+  checkFolder(path);
+  return path;
 }

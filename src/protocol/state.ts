@@ -17,7 +17,7 @@ export interface ChatState {
 export interface ClientState {
   /** "connecting" until the first welcome; "offline" while a lost connection is being restored. */
   connection: 'connecting' | 'online' | 'offline';
-  /** Why there is no connection, when there is something to tell. */
+  /** Why there is no connection, or that the engine hangs. */
   problem: Problem | null;
   projects: Project[];
   agents: Agent[];
@@ -37,6 +37,8 @@ export function nextState(state: ClientState, event: BridgeEvent): ClientState {
   switch (event.type) {
     case 'offline':
       return { ...state, connection: state.connection === 'connecting' ? 'connecting' : 'offline', problem: event.problem };
+    case 'stuck':
+      return { ...state, problem: event.problem };
     case 'refused':
       return { ...state, connection: 'offline', problem: event.problem };
     case 'welcome':

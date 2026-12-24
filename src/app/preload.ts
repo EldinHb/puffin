@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webFrame } from 'electron';
-import { PROTOCOL_VERSION, type Bridge, type BridgeEvent, type ClientMessage, type Problem, type Reply } from '../protocol/index.ts';
+import { PROTOCOL_VERSION, type Bridge, type BridgeEvent, type ClientMessage, type FreshStartReply, type Problem, type Reply } from '../protocol/index.ts';
 import type { LinkEvent } from './engine-link.ts';
 
 declare const __BUILD__: string;
@@ -39,6 +39,8 @@ ipcRenderer.on('engine:event', (_, from: number, event: LinkEvent) => {
       waiting.get(event.id)?.(event.reply as Reply<never>);
       waiting.delete(event.id);
       return;
+    case 'pong':
+      return;
     case 'welcome':
       online = true;
       if (event.snapshot) seq = event.seq;
@@ -71,6 +73,8 @@ const bridge: Bridge = {
     });
   },
   chooseFolder: () => ipcRenderer.invoke('choose-folder') as Promise<string | null>,
+  restartEngine: () => ipcRenderer.invoke('restart-engine') as Promise<void>,
+  startFresh: () => ipcRenderer.invoke('start-fresh') as Promise<FreshStartReply>,
   openLink: (address) => ipcRenderer.invoke('open-link', address) as Promise<void>,
   zoom: (factor) => webFrame.setZoomFactor(factor),
   onMenu: (onCommand) => {

@@ -20,11 +20,13 @@ export interface EngineOptions {
   agents: AgentAdapter[];
   /** How long it stays when no window is open and nothing runs, in milliseconds. */
   idleTime?: number;
+  /** The database turned out to be damaged. The next engine tells the user. */
+  onDamaged?: () => void;
   /** Called once, when it is idle, or when an app of another version waits and no agent is working. */
   onDone: () => void;
 }
 
-export async function startEngine({ folder, socketPath, key, build, agents, idleTime = 10_000, onDone }: EngineOptions) {
+export async function startEngine({ folder, socketPath, key, build, agents, idleTime = 10_000, onDamaged = () => {}, onDone }: EngineOptions) {
   const store = new Store(folder);
   const chats = new Chats(store);
   await chats.start(agents);
@@ -46,6 +48,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, idle
       void chats.findAgents();
     },
     onReplaced: () => (isReplaced = true),
+    onDamaged,
     handlers: {
       addProject: async ({ folder }) => ({ projectId: await addProject(store, folder) }),
       trustProject: async ({ projectId, brings }) => {
@@ -61,8 +64,8 @@ export async function startEngine({ folder, socketPath, key, build, agents, idle
         send({ type: 'chat', chatId, turns: store.turns(chatId), items: store.items(chatId) });
         return {};
       },
-      sendMessage: ({ chatId, text }) => {
-        chats.sendMessage(chatId, text);
+      sendMessage: (params) => {
+        chats.sendMessage(params);
         return {};
       },
       takeBackMessage: ({ chatId, messageId }) => ({ text: chats.takeBackMessage(chatId, messageId) }),

@@ -171,7 +171,7 @@ describe('large files', () => {
   function standIn(exit = 0) {
     const bin = join(base, 'bin');
     mkdirSync(bin, { recursive: true });
-    writeFileSync(join(bin, 'git-lfs'), `#!/bin/sh\n[ "$1" = version ] && exit 0\necho "$@" >> '${base}/asked'\ngit --git-dir='${remote}' for-each-ref >> '${base}/asked'\nexit ${exit}\n`, { mode: 0o755 });
+    writeFileSync(join(bin, 'git-lfs'), `#!/bin/sh\n[ "$1" = version ] && exit 0\necho "$@" >> '${base}/asked'\n[ -z "$GIT_DIR" ] || echo "GIT_DIR is set" >> '${base}/asked'\ngit --git-dir='${remote}' for-each-ref >> '${base}/asked'\nexit ${exit}\n`, { mode: 0o755 });
     process.env.PATH = `${bin}:${path}`;
   }
 

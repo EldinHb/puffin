@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { isSlow, useEngine } from '../client.ts';
+import type { Problem } from '../../protocol/index.ts';
+import { useEngine } from '../client.ts';
 import { Palette } from '../commands/Palette.tsx';
 import { PANE_KEYS } from '../commands/keys.ts';
 import { Boundary } from '../components/Boundary.tsx';
@@ -8,8 +9,8 @@ import { isDragging } from '../panes/drag.ts';
 import { focusTab } from '../lib/focus.ts';
 import { enter } from '../lib/motion.ts';
 import { useStore } from '../lib/store.ts';
-import { cx } from '../lib/text.ts';
-import { closeMenu, holdSnack, menu, paletteOpen, paneKeys, snack, spoken, undo } from './state.ts';
+import { cx, plural } from '../lib/text.ts';
+import { closeMenu, holdSnack, menu, paletteOpen, paneKeys, showSnack, snack, spoken, undo } from './state.ts';
 
 /** Everything that floats over the window, in a tree of its own. */
 export function Overlays() {
@@ -139,7 +140,7 @@ function Snack() {
       onFocus={() => holdSnack(true)}
       onBlur={() => holdSnack(false)}
     >
-      <span>{last?.text}</span>
+      <span data-tip={last?.text}>{last?.text}</span>
       {last?.undo && (
         <button
           type="button"
@@ -235,15 +236,15 @@ function Tip() {
 }
 
 const TELL_AFTER = 800;
-
-const NOT_RESPONDING = 'The engine is not responding. Puffin keeps waiting for it.';
+/** For words with a path in them. */
+const TIME_TO_NOTE = 30_000;
 
 /** Says in the title bar that the connection is lost, or that the engine hangs. Short gaps are not worth a word. */
 export function Connection() {
-  const isHanging = useStore(isSlow);
   const isCovered = useStore(snack, (now) => now !== null);
   const hasPaneKeys = useStore(paneKeys);
-  const isOffline = useEngine((state) => state.connection === 'offline');
+  // An engine that hangs keeps its connection, but nothing gets through.
+  const isOffline = useEngine((state) => state.connection === 'offline' || state.problem !== null);
   const problem = useEngine((state) => state.problem);
   const [isShown, setShown] = useState(false);
 
@@ -256,17 +257,51 @@ export function Connection() {
     };
   }, [isOffline]);
 
-  const lost = problem ? [problem.message, problem.fix].filter(Boolean).join(' ') : 'The connection to the engine is lost. Puffin restores it by itself.';
-  const text = isShown ? lost : NOT_RESPONDING;
+  const text = problem ? [problem.message, problem.fix].filter(Boolean).join(' ') : 'The connection to the engine is lost. Puffin restores it by itself.';
   return (
     <div role="status">
-      {(isShown || isHanging) && (
+      {isShown && (
         <p className={cx('connection', (isCovered || hasPaneKeys) && 'covered')} data-tip={text}>
           <Icon name="cloud_off" />
           <span>{text}</span>
+          <Remedy problem={problem} look="text" />
         </p>
       )}
     </div>
+  );
+}
+
+/** The button for the problems that only the user can end. */
+function Remedy({ problem, look }: { problem: Problem | null; look: 'text' | 'filled' }) {
+  const [isBusy, setBusy] = useState(false);
+  const act = (work: () => Promise<unknown>) => () => {
+    setBusy(true);
+    void work().finally(() => setBusy(false));
+  };
+  if (problem?.code === 'engine-hangs') {
+    return (
+      <button
+        type="button"
+        className={look}
+        data-tip="Agents that are working stop. You can continue them."
+        disabled={isBusy}
+        onClick={act(() => window.puffin.restartEngine())}
+      >
+        Restart the engine
+      </button>
+    );
+  }
+  if (problem?.code !== 'data-damaged') return null;
+  const startFresh = async () => {
+    const reply = await window.puffin.startFresh();
+    if (!reply.ok) return showSnack([reply.problem.message, reply.problem.fix].filter(Boolean).join(' '));
+    const { chats, isComplete, keptAs } = reply.value;
+    showSnack(`${plural(chats, 'chat')} saved${isComplete ? '' : ', and some things could not be read'}. The damaged file is kept as ${keptAs}.`, null, TIME_TO_NOTE);
+  };
+  return (
+    <button type="button" className={look} disabled={isBusy} onClick={act(startFresh)}>
+      Start fresh
+    </button>
   );
 }
 
@@ -283,6 +318,8 @@ export function Starting() {
     <div className="empty starting" role="status">
       <h2>{problem?.message ?? 'Starting'}</h2>
       <p>{problem ? problem.fix : 'The engine takes a little longer than usual.'}</p>
+      <Remedy problem={problem} look="filled" />
+      <Snack />
     </div>
   );
 }

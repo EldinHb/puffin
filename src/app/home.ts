@@ -1,5 +1,6 @@
 import { app } from 'electron';
 import { join, resolve } from 'node:path';
+import { ProblemError } from '../protocol/index.ts';
 import { connectionKey, openDataFolder } from '../system/data-folder.ts';
 
 // macOS allows 103 bytes for the path of a socket.
@@ -24,7 +25,7 @@ export function findHome(): Home {
   const folder = trial ? resolve(trial) : join(app.getPath('appData'), 'puffin-ide');
   const socketPath = join(folder, 'engine.sock');
   if (Buffer.byteLength(socketPath) > LONGEST_SOCKET_PATH) {
-    throw new Error(`The data folder needs a shorter path, for the engine's socket: ${folder}`);
+    throw new ProblemError('invalid', `The path of Puffin's data folder is too long: ${folder}.`, `macOS allows ${LONGEST_SOCKET_PATH - '/engine.sock'.length} characters, and this has ${Buffer.byteLength(folder)}. Set PUFFIN_HOME to a shorter one.`);
   }
   openDataFolder(folder);
   return { folder, socketPath, key: connectionKey(folder), agent: trial && process.env.PUFFIN_AGENT !== 'claude' ? 'fake' : 'claude' };

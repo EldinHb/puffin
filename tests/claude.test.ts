@@ -36,6 +36,22 @@ test.skipIf(existsSync('/opt/homebrew/bin/claude') || existsSync('/usr/local/bin
   },
 );
 
+test('nobody signed in is said as such, also when Claude Code then does not give its models', async () => {
+  const program = join(folder, 'claude');
+  // What the installed one prints with an empty CLAUDE_CONFIG_DIR.
+  writeFileSync(program, `#!/bin/sh
+case "$1" in
+  --version) echo "2.1.358 (Claude Code)" ;;
+  auth) echo '{"loggedIn":false,"authMethod":"none","apiProvider":"firstParty"}'; exit 1 ;;
+  *) echo "Please run /login" >&2; exit 1 ;;
+esac
+`, { mode: 0o755 });
+  vi.stubEnv('SHLVL', '1');
+  vi.stubEnv('PATH', `${folder}:/usr/bin:/bin`);
+  const agent = await new ClaudeAgent(join(folder, 'data')).describe(() => {});
+  expect(agent).toMatchObject({ models: [], problem: { code: 'agent-not-signed-in' } });
+});
+
 test('writing outside the project or in git’s own files is asked', () => {
   symlinkSync('/etc', join(folder, 'link'));
   symlinkSync('/etc/not-there', join(folder, 'dangling'));

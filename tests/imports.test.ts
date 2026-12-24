@@ -7,7 +7,7 @@ import { expect, test } from 'vitest';
 // "node" stands for everything built into Node.
 const RULES: Record<string, { folders: string[]; packages: string[] }> = {
   protocol: { folders: [], packages: ['zod'] },
-  system: { folders: [], packages: ['node'] },
+  system: { folders: ['protocol'], packages: ['node'] },
   engine: { folders: ['protocol', 'system'], packages: ['node', 'zod'] },
   app: { folders: ['protocol', 'system'], packages: ['node', 'electron'] },
   ui: { folders: ['protocol'], packages: ['react', 'react-dom', 'react-markdown', '@material/material-color-utilities'] },

@@ -37,8 +37,10 @@ body.noside { grid-template-columns: var(--rail) 0 minmax(0, 1fr); }
   background: var(--tertiary-container);
   color: var(--on-tertiary-container);
   font-size: var(--t-small);
+  -webkit-app-region: no-drag; /* Else it cannot be pointed at or clicked. */
 }
 .connection > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.connection button { flex: none; }
 .connection .ic { width: 16px; height: 16px; }
 /* One thing at a time in the title bar. */
 .covered { visibility: hidden; }

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs';
+import { accessSync, closeSync, constants, fstatSync, lstatSync, opendirSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { ProblemError, type Brought } from '../protocol/index.ts';
 import { notFromProject } from './agents/claude-settings.ts';
@@ -14,6 +14,29 @@ const MOST_NAMED = 50;
 const MAX_SETTINGS = 256 * 1024;
 
 const RUNS_PROGRAM = /^(core\.(sshcommand|gitproxy|editor|pager|askpass|alternaterefscommand)|sequence\.editor|credential\.(.*\.)?helper|diff\.(external|.*\.(command|textconv))|merge\..*\.driver|gpg\.(.*\.)?program|remote\..*\.(uploadpack|receivepack|vcs)|hook\..*\.command|alias\..*|pager\..*|(diff|merge)tool\..*\.cmd|submodule\..*\.update|include\.path|includeif\..*\.path)$/i;
+
+/** Throws a problem that says what is wrong when Puffin cannot read this folder. */
+export function checkFolder(folder: string, after = 'choose the folder again') {
+  const fix = (first: string) => `${first}, then ${after}.`;
+  try {
+    if (!statSync(folder).isDirectory()) throw new ProblemError('folder-missing', `This is not a folder: ${folder}.`, fix('Put the folder back'));
+    opendirSync(folder).closeSync(); // macOS can allow the first look and not this one.
+    accessSync(folder, constants.X_OK);
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === 'ENOENT' || code === 'ENOTDIR') {
+      throw new ProblemError('folder-missing', `The folder of this project is not there: ${folder}.`, fix('Put it back'));
+    }
+    if (code === 'EACCES' || code === 'EPERM') {
+      throw new ProblemError(
+        'no-access',
+        `Puffin may not read the folder ${folder}. It needs the permission to read and open it.`,
+        fix(`Give yourself that permission, with Get Info in Finder or \`chmod u+rx\` in a terminal. If macOS holds it back, allow Puffin in System Settings, Privacy & Security, Files & Folders`),
+      );
+    }
+    throw error;
+  }
+}
 
 /** The folders whose Claude settings count: the project, and those above it in the same repository. */
 export function settingsFolders(folder: string): string[] {

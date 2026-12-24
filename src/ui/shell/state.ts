@@ -116,9 +116,11 @@ export const snack = createStore<Snack | null>(null);
 let snackTimer: ReturnType<typeof setTimeout> | undefined;
 
 const SNACK_TIME = 7000;
+let snackTime = SNACK_TIME;
 
 /** A short message in the title bar, where it covers nothing. It leaves by itself; what it can undo stays possible. */
-export function showSnack(text: string, undo: Undo | null = null) {
+export function showSnack(text: string, undo: Undo | null = null, time = SNACK_TIME) {
+  snackTime = time;
   if (undo) undos.set((now) => [...now, undo].slice(-UNDOS));
   snack.set({ text, undo });
   holdSnack(false);
@@ -127,7 +129,7 @@ export function showSnack(text: string, undo: Undo | null = null) {
 /** While the pointer or the focus is on it, it stays. */
 export function holdSnack(isHeld: boolean) {
   clearTimeout(snackTimer);
-  if (!isHeld) snackTimer = setTimeout(() => snack.set(null), SNACK_TIME);
+  if (!isHeld) snackTimer = setTimeout(() => snack.set(null), snackTime);
 }
 
 /** Read out by a screen reader. */
