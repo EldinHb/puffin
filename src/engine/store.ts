@@ -83,6 +83,13 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
   create table sessionBefore (id text primary key, chatId text not null, session text) strict;
   alter table session add column isEarlier integer not null default 0;
   `,
+  // Every new chat had a limit of $5, which nobody chose. Without it there is nothing left to answer.
+  `
+  update item set body = json_set(body, '$.state', 'answered')
+    where body ->> 'kind' = 'limit' and body ->> 'state' = 'open' and chatId in (select id from chat where body ->> 'limit' = 5);
+  update chat set body = json_set(body, '$.limit', null) where body ->> 'limit' = 5;
+  delete from change;
+  `,
 ];
 
 /** A project was one folder, and becomes one with one repository. Windows get a new snapshot. */
