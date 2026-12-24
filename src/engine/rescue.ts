@@ -1,8 +1,9 @@
 import { copyFileSync, existsSync, mkdtempSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { Chat, Checkpoint, Item, Project, Turn, type FreshStart } from '../protocol/index.ts';
+import { Chat, Checkpoint, Item, Project, Repository, Turn, type FreshStart } from '../protocol/index.ts';
 import { DATABASE, RESCUED, Store } from './store.ts';
+import { repositoryIn, upgradeChat, upgradeItem, upgradeProject, upgradeTurn } from './upgrade.ts';
 
 // Starts with a new database when the old one is damaged. The old file is only renamed: everything
 // is read from a copy, because opening a database can already change it.
@@ -43,35 +44,39 @@ function save(from: string, folder: string) {
   let isComplete = true;
   const onLoss = () => (isComplete = false);
   const rows = readAll(from, onLoss);
-  const list = <T extends { id: string }>(kind: 'project' | 'chat' | 'turn' | 'item', schema: Parser<T>) => {
+  const list = <T extends { id: string }>(kind: 'project' | 'repository' | 'chat' | 'turn' | 'item', schema: Parser<T>, upgrade: (record: Row) => Row | null = (record) => record, from: keyof typeof rows = kind) => {
+    const parse = (value: unknown) => (value && typeof value === 'object' ? schema.safeParse(upgrade(value as Row)).data : undefined);
     // The history of changes has the newest records a second time.
     const records = new Map<string, T>();
     for (const row of rows.change) {
       const change = json(row.body) as Record<string, unknown> | null;
-      const record = change?.type === kind ? schema.safeParse(change[kind]).data : undefined;
+      const record = change?.type === from ? parse(change[from]) : undefined;
       if (record) records.set(record.id, record);
     }
-    for (const row of rows[kind]) {
-      const record = schema.safeParse(json(row.body)).data;
+    for (const row of rows[from]) {
+      const record = parse(json(row.body));
       if (record) records.set(record.id, record);
-      else onLoss();
+      else if (from === kind) onLoss();
     }
     return records;
   };
-  const projects = list('project', Project);
-  const chats = list('chat', Chat);
-  const turns = list('turn', Turn);
-  const items = list('item', Item);
-  const trust = new Map(rows.trust.map((row) => [String(row.projectId), String(row.digest)]));
+  const projects = list('project', Project, upgradeProject);
+  // In an older database they are in the projects.
+  const repositories = new Map([...list('repository', Repository, repositoryIn, 'project'), ...list('repository', Repository)]);
+  const chats = list('chat', Chat, upgradeChat);
+  const projectOf = (record: Row) => chats.get(String(record.chatId))?.projectId;
+  const turns = list('turn', Turn, (turn) => upgradeTurn(turn, projectOf(turn)));
+  const items = list('item', Item, (item) => upgradeItem(item, projectOf(item)));
+  const trust = new Map(rows.trust.map((row) => [String(row.repositoryId ?? row.projectId), String(row.digest)]));
 
   const store = new Store(folder, RESCUED);
   try {
     store.write(() => {
-      for (const project of projects.values()) {
-        const digest = trust.get(project.id);
+      for (const repository of repositories.values()) {
+        const digest = trust.get(repository.id);
         // Without what exactly was trusted, the question comes back.
-        store.putProject({ ...project, trustedAt: digest === undefined ? null : project.trustedAt });
-        if (digest !== undefined) store.setTrust(project.id, digest);
+        store.putRepository({ ...repository, trustedAt: digest === undefined ? null : repository.trustedAt });
+        if (digest !== undefined) store.setTrust(repository.id, digest);
       }
       const keep = <T>(records: Map<string, T>, isWhole: (record: T) => boolean, put: (record: T) => void) => {
         for (const [id, record] of records) {
@@ -82,7 +87,9 @@ function save(from: string, folder: string) {
           }
         }
       };
-      keep(chats, (chat) => projects.has(chat.projectId), (chat) => store.putChat(chat));
+      const areThere = (list: { repositoryId: string }[]) => list.every((one) => repositories.has(one.repositoryId));
+      keep(projects, (project) => areThere(project.repositories), (project) => store.putProject(project));
+      keep(chats, (chat) => projects.has(chat.projectId) && areThere(chat.repositories), (chat) => store.putChat(chat));
       keep(turns, (turn) => chats.has(turn.chatId), (turn) => store.putTurn(turn));
       keep(items, (item) => turns.has(item.turnId), (item) => store.putItem(item));
       for (const row of rows.session) if (chats.has(String(row.chatId))) store.setSession(String(row.chatId), String(row.id));
@@ -90,7 +97,8 @@ function save(from: string, folder: string) {
       for (const row of rows.received) if (chats.has(String(row.chatId))) store.setReceived(String(row.id), String(row.chatId));
       for (const row of rows.checkpoint) {
         const checkpoint = Checkpoint.safeParse(json(row.body)).data;
-        if (checkpoint && projects.has(String(row.projectId))) store.addCheckpoint(checkpoint, String(row.projectId), String(row.repository));
+        const repositoryId = String(row.repositoryId ?? row.projectId);
+        if (checkpoint && repositories.has(repositoryId)) store.addCheckpoint(checkpoint, repositoryId, String(row.repository));
       }
       // Programs of a turn that broke off. The engine ends them when it starts.
       for (const { pid, group, started, program } of rows.process) {
@@ -108,7 +116,7 @@ interface Parser<T> {
   safeParse(value: unknown): { data?: T };
 }
 
-const TABLES = ['project', 'chat', 'turn', 'item', 'change', 'trust', 'session', 'prompt', 'received', 'checkpoint', 'process'] as const;
+const TABLES = ['project', 'repository', 'chat', 'turn', 'item', 'change', 'trust', 'session', 'prompt', 'received', 'checkpoint', 'process'] as const;
 
 function readAll(path: string, onLoss: () => void): Record<(typeof TABLES)[number], Row[]> {
   const rows = Object.fromEntries(TABLES.map((table) => [table, [] as Row[]])) as Record<(typeof TABLES)[number], Row[]>;

@@ -1,6 +1,6 @@
 import type { GitRequest } from '../git-tool.ts';
 import type { PushRequest } from '../push.ts';
-import type { Agent, AgentMode, PlanItem, QuestionItem, ResultItem, StepItem, Usage } from '../../protocol/index.ts';
+import type { Access, Agent, AgentMode, PlanItem, QuestionItem, ChangedFile, StepItem, Usage } from '../../protocol/index.ts';
 
 /** What the engine asks of an agent. There is one of these per kind of agent. */
 export interface AgentAdapter {
@@ -30,34 +30,46 @@ export const MODES: AgentMode[] = [
   { id: 'full', name: 'Full access', kind: 'full', description: 'Asks nothing, also not before a push. Use it only where nothing can be lost.' },
 ];
 
-export interface TurnInput {
-  /** Null to go on with the turn that was broken off. */
-  prompt: string | null;
-  /** Where the agent works: the chat's own copy, or the project's folder. */
+/** One repository of the chat, as the agent gets it. Its settings and rules count only for work in its folder. */
+export interface TurnRepository {
+  id: string;
+  name: string;
+  /** Where the agent works: the chat's own copy, or the user's folder. The copies of a chat lie beside each other. */
   folder: string;
   /** The top of the git repository that the folder is in, or null. */
   repository: string | null;
+  /** With "read" the agent may change nothing in it. The engine puts back what changed all the same. */
+  access: Access;
   /** False when what the agent changes in this turn cannot be got back, so that it has to ask more. */
   hasCheckpoint: boolean;
+  /** Commands have to run in a sandbox. When that is not possible, the turn must fail. */
+  sandbox: boolean;
+  /** Its Claude settings, exactly as the user trusted them. A later one wins. */
+  settings: string[];
+  /** Its files with MCP servers, trusted in the same way. */
+  servers: string[];
+  /** What the user allowed this agent for good here. */
+  allowRules: string[];
+}
+
+export interface TurnInput {
+  /** Null to go on with the turn that was broken off. */
+  prompt: string | null;
+  /** The agent starts in the first. An agent that pushes several does it in this order. */
+  repositories: [TurnRepository, ...TurnRepository[]];
+  /** How the repositories fit together, in the user's words. For the agent's instructions. */
+  notes: string | null;
   /**
-   * Other projects of the user inside this folder, with their Claude settings when those are trusted.
-   * This agent may not change how they work.
+   * Other folders that the user opened, inside one of these, with their Claude settings when those
+   * are trusted. This agent may not change how they work.
    */
   innerProjects: { folder: string; settings: string[] }[];
   modelId: string;
   effortId: string | null;
   /** The mode to begin in, of the ones the agent named. `events.onMode` tells of another one. */
   modeId: string | null;
-  /** Commands have to run in a sandbox. When that is not possible, the turn must fail. */
-  sandbox: boolean;
   /** What `session` was last told in this chat, so that the agent remembers what was said. */
   session: string | null;
-  /** The Claude settings of the project, exactly as the user trusted them. A later one wins. */
-  projectSettings: string[];
-  /** The files with MCP servers of the project, trusted in the same way. */
-  projectServers: string[];
-  /** What the user allowed this agent for good in this project. */
-  allowRules: string[];
   signal: AbortSignal;
 }
 
@@ -84,13 +96,19 @@ export interface TurnEvents {
   step(key: string, step: Step): void;
   /**
    * Waits for the user. Rejects when the turn is stopped. With a network address there is no question
-   * when the user allowed it before, in this turn or for this project.
+   * when the user allowed it before, in this turn or for this repository. `repositoryId` says where it
+   * happens; without it, that is the first one.
    */
-  approve(ask: { title: string; detail: string; reason: string | null; note?: string | null; helper?: string | null; address?: string; always?: Always }): Promise<boolean>;
+  approve(ask: { title: string; detail: string; reason: string | null; note?: string | null; helper?: string | null; address?: string; always?: Always; repositoryId?: string }): Promise<boolean>;
   /** Waits for the user. Rejects when the turn is stopped. */
   ask(question: Question): Promise<Answer>;
   /** Shows a finished plan and waits. With a mode in the answer, the agent goes on in that mode. */
   plan(plan: { text: string; helper?: string | null }): Promise<PlanAnswer>;
+  /**
+   * Asks the user to add a repository, for a tool that the agent has for it. Resolves when its copy is
+   * ready, so the agent can go on with it. Null when the user says no. Throws like `push`.
+   */
+  repository(ask: { folder: string; access: Access; note: string; helper?: string | null }): Promise<TurnRepository | null>;
   /** The agent itself changed its mode. */
   mode(modeId: string): void;
   /**
@@ -104,16 +122,16 @@ export interface TurnEvents {
    * Asks the engine to push, which asks the user. Resolves to what the agent should know about it.
    * Throws a ProblemError when it is not possible.
    */
-  push(request: PushRequest): Promise<string>;
+  push(request: PushRequest, repositoryId?: string): Promise<string>;
   /**
    * Lets the engine change git's settings, which commands cannot. It asks the user where needed. A new
    * worktree is a folder that the agent may work in from now on. Throws like `push`.
    */
-  git(request: GitRequest): Promise<{ text: string; worktree: string | null }>;
+  git(request: GitRequest, repositoryId?: string): Promise<{ text: string; worktree: string | null }>;
   /** The process that does this turn. Call it before that process can do anything, so that it can always be ended. */
   process(pid: number): void;
-  /** For the scripted agent in a chat without a copy. The engine itself finds out what a real one changed. */
-  result(files: ResultItem['files']): void;
+  /** For the scripted agent in a chat without copies. The engine itself finds out what a real one changed. */
+  result(files: ChangedFile[]): void;
   /**
    * What the turn used up to now, not what was added. Tell it after each call of the model when you
    * can: when the chat reaches its limit, the engine aborts `signal` from inside this call.

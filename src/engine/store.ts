@@ -3,8 +3,9 @@ import { existsSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { AgentProcess } from './leftovers.ts';
-import { Change, Chat, Item, Project, Turn, type Checkpoint, type NumberedChange, type Snapshot, ProblemError } from '../protocol/index.ts';
+import { Change, Chat, Item, Project, Repository, Turn, type Checkpoint, type NumberedChange, type Snapshot, ProblemError } from '../protocol/index.ts';
 import { damaged, explained } from '../system/problems.ts';
+import { repositoryIn, upgradeChat, upgradeItem, upgradeProject, upgradeTurn } from './upgrade.ts';
 
 export const DATABASE = 'puffin.db';
 /** What is saved from a damaged database, until it takes its place. */
@@ -15,7 +16,7 @@ const KEPT_CHANGES = 10_000;
 
 // Each step brings the database one version further. Never edit a step that was released; add one.
 // Records are JSON, checked by the schemas in the protocol, with columns only for what we search by.
-const MIGRATIONS = [
+const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
   `
   create table project (id text primary key, body text not null) strict;
   create table chat (id text primary key, body text not null) strict;
@@ -69,16 +70,48 @@ const MIGRATIONS = [
   create index resultOfChat on item (chatId, number) where body ->> 'kind' = 'result';
   create index removedTurn on turn (chatId, number) where body ->> 'removedAt' is not null;
   `,
+  splitProjects,
 ];
+
+/** A project was one folder, and becomes one with one repository. Windows get a new snapshot. */
+function splitProjects(db: DatabaseSync) {
+  db.exec(`
+    create table repository (id text primary key, body text not null) strict;
+    alter table trust rename column projectId to repositoryId;
+    create table checkpointIn (
+      id text not null, chatId text not null, repositoryId text, repository text not null, body text not null,
+      primary key (id, repository)
+    ) strict;
+    insert into checkpointIn select id, chatId, projectId, repository, body from checkpoint;
+    drop table checkpoint;
+    alter table checkpointIn rename to checkpoint;
+    create index checkpointOfChat on checkpoint (chatId);
+    delete from change;
+  `);
+  const each = (query: string, change: (body: Record<string, unknown>, projectId: unknown) => object, table: string) => {
+    const save = db.prepare(`update ${table} set body = ? where id = ?`);
+    for (const { id, body, projectId } of db.prepare(query).all()) save.run(JSON.stringify(change(JSON.parse(String(body)) as Record<string, unknown>, projectId)), id!);
+  };
+  const add = db.prepare('insert into repository (id, body) values (?, ?)');
+  for (const { id, body } of db.prepare('select id, body from project order by rowid').all()) {
+    const repository = repositoryIn(JSON.parse(String(body)) as Record<string, unknown>);
+    if (repository) add.run(id!, JSON.stringify(repository));
+  }
+  each('select id, body from project', upgradeProject, 'project');
+  each('select id, body from chat', upgradeChat, 'chat');
+  const ofChat = (table: string) => `select ${table}.id, ${table}.body, chat.body ->> 'projectId' as projectId from ${table} join chat on chat.id = ${table}.chatId`;
+  each(`${ofChat('turn')} where turn.body ->> 'checkpointGaps' <> '[]'`, upgradeTurn, 'turn');
+  each(`${ofChat('item')} where item.body ->> 'kind' = 'result'`, upgradeItem, 'item');
+}
 
 /** Rewound turns stay stored for undoRewind, but nothing reads them otherwise. */
 const NOT_REMOVED = `body ->> 'removedAt' is null`;
 const NOT_REWOUND = `turnId not in (select id from turn where body ->> 'removedAt' is not null)`;
 /** What waits for the user, and the last result of each chat. */
-const LAST_ITEMS = `${NOT_REWOUND} and (body ->> 'state' = 'open' or (chatId, number) in
+const LAST_ITEMS = `${NOT_REWOUND} and (body ->> 'state' in ('open', 'partly-accepted') or (chatId, number) in
   (select chatId, max(number) from item where body ->> 'kind' = 'result' and ${NOT_REWOUND} group by chatId))`;
 
-type StoredKind = 'project' | 'chat' | 'turn' | 'item';
+type StoredKind = 'project' | 'repository' | 'chat' | 'turn' | 'item';
 
 /** The database. Every write also adds the numbered change that windows follow. */
 export class Store {
@@ -147,6 +180,10 @@ export class Store {
     this.put('project', project, { type: 'project', project });
   }
 
+  putRepository(repository: Repository) {
+    this.put('repository', repository, { type: 'repository', repository });
+  }
+
   putChat(chat: Chat) {
     this.put('chat', chat, { type: 'chat', chat });
   }
@@ -212,8 +249,16 @@ export class Store {
     return this.read(Project, 'from project order by rowid');
   }
 
-  projectIn(folder: string): Project | undefined {
-    return this.read(Project, `from project where body ->> 'folder' = ?`, folder)[0];
+  repository(id: string): Repository | undefined {
+    return this.read(Repository, 'from repository where id = ?', id)[0];
+  }
+
+  repositories(): Repository[] {
+    return this.read(Repository, 'from repository order by rowid');
+  }
+
+  repositoryAt(folder: string): Repository | undefined {
+    return this.read(Repository, `from repository where body ->> 'folder' = ?`, folder)[0];
   }
 
   chat(id: string): Chat | undefined {
@@ -238,30 +283,30 @@ export class Store {
     this.db.exec('pragma wal_checkpoint(truncate)');
   }
 
-  /** Checkpoints of deleted chats, but only in folders that the user trusts. */
+  /** Checkpoints of deleted chats, but only in folders that the user trusts. `repository` is the top of the git repository. */
   oldCheckpoints(): { id: string; repository: string; commit: string }[] {
     return this.db
       .prepare(
-        `select checkpoint.id, repository, checkpoint.body ->> 'commit' as "commit" from checkpoint
-        join project on project.id = checkpoint.projectId and project.body ->> 'trustedAt' is not null
+        `select checkpoint.id, checkpoint.repository, checkpoint.body ->> 'commit' as "commit" from checkpoint
+        join repository on repository.id = checkpoint.repositoryId and repository.body ->> 'trustedAt' is not null
         where chatId not in (select id from chat)`,
       )
       .all()
       .map(({ id, repository, commit }) => ({ id: String(id), repository: String(repository), commit: String(commit) }));
   }
 
-  removeCheckpoint(id: string) {
-    this.db.prepare('delete from checkpoint where id = ?').run(id);
+  removeCheckpoint(id: string, repository: string) {
+    this.db.prepare('delete from checkpoint where id = ? and repository = ?').run(id, repository);
   }
 
   /** What the settings in the folder were when the user trusted it. */
-  trust(projectId: string): string | null {
-    const row = this.db.prepare('select digest from trust where projectId = ?').get(projectId);
+  trust(repositoryId: string): string | null {
+    const row = this.db.prepare('select digest from trust where repositoryId = ?').get(repositoryId);
     return row ? String(row.digest) : null;
   }
 
-  setTrust(projectId: string, digest: string) {
-    this.db.prepare('insert or replace into trust (projectId, digest) values (?, ?)').run(projectId, digest);
+  setTrust(repositoryId: string, digest: string) {
+    this.db.prepare('insert or replace into trust (repositoryId, digest) values (?, ?)').run(repositoryId, digest);
   }
 
   /** What was sent and the agent does not have yet, because the turn broke off before it began. */
@@ -313,10 +358,11 @@ export class Store {
     else this.db.prepare('insert or replace into session (chatId, id) values (?, ?)').run(chatId, id);
   }
 
-  addCheckpoint(checkpoint: Checkpoint, projectId: string, repository: string) {
+  /** One checkpoint has a commit in each repository of the chat. `repository` is the top of the git repository. */
+  addCheckpoint(checkpoint: Checkpoint, repositoryId: string, repository: string) {
     this.db
-      .prepare('insert into checkpoint (id, chatId, projectId, repository, body) values (?, ?, ?, ?, ?)')
-      .run(checkpoint.id, checkpoint.chatId, projectId, repository, JSON.stringify(checkpoint));
+      .prepare('insert into checkpoint (id, chatId, repositoryId, repository, body) values (?, ?, ?, ?, ?)')
+      .run(checkpoint.id, checkpoint.chatId, repositoryId, repository, JSON.stringify(checkpoint));
   }
 
   processes(): AgentProcess[] {
@@ -380,7 +426,8 @@ export class Store {
 
   snapshot(): Omit<Snapshot, 'agents'> {
     return {
-      projects: this.read(Project, 'from project order by rowid'),
+      projects: this.projects(),
+      repositories: this.repositories(),
       chats: this.read(Chat, `from chat where body ->> 'removedAt' is null order by rowid`),
       turns: this.read(Turn, `from turn where (chatId, number) in (select chatId, max(number) from turn where ${NOT_REMOVED} group by chatId)`),
       items: this.read(Item, `from item where ${LAST_ITEMS} order by number`),
@@ -421,7 +468,11 @@ export class Store {
       throw new ProblemError('data-newer', `This data was made by a newer version of the app (data version ${version}).`);
     }
     for (const [index, step] of MIGRATIONS.entries()) {
-      if (index >= version) this.db.exec(`begin; ${step}; pragma user_version = ${index + 1}; commit;`);
+      if (index < version) continue;
+      this.db.exec('begin');
+      if (typeof step === 'string') this.db.exec(step);
+      else step(this.db);
+      this.db.exec(`pragma user_version = ${index + 1}; commit;`);
     }
   }
 }

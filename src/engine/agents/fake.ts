@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { ProblemError, type Agent } from '../../protocol/index.ts';
 import type { ScriptedCopies } from '../scripted-copies.ts';
@@ -71,7 +72,8 @@ export class FakeAgent implements AgentAdapter {
     });
   }
 
-  async run({ prompt, folder, modelId, effortId, modeId, sandbox, allowRules, signal }: TurnInput, events: TurnEvents) {
+  async run({ prompt, repositories, modelId, effortId, modeId, signal }: TurnInput, events: TurnEvents) {
+    const [{ folder, sandbox, allowRules }] = repositories;
     const { models, takesMessages } = KINDS[this.id];
     const hasPrice = models.find((model) => model.id === modelId)?.hasPrice;
     let spent = 0;
@@ -124,6 +126,13 @@ export class FakeAgent implements AgentAdapter {
         wish = answer.text ?? 'nothing yet';
         await say('I change the plan.');
       }
+    }
+
+    if (asks('repository')) {
+      await say('The server is in another repository, so I need that one too.');
+      const own = folder.replace(/-copies\/.*$/, ''); // Beside the user's folder, not beside the copy.
+      const added = await events.repository({ folder: join(dirname(own), 'greenhouse-api'), access: asks('only read') ? 'read' : 'change', note: 'The API that gives the time zone is there.' });
+      return say(added ? `I can work in ${added.name} now${added.access === 'read' ? ', and only read there' : ''}.` : 'Then I stay in this one.');
     }
 
     if (asks('helper')) {

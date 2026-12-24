@@ -1,7 +1,8 @@
 import type { AgentAdapter } from './agents/agent.ts';
 import { Chats } from './chats.ts';
 import type { Copies } from './copies.ts';
-import { addProject, forgetAddress, forgetAllowed, refreshUntrusted, trustProject, updateProject } from './projects.ts';
+import { addProject, updateProject } from './projects.ts';
+import { forgetAddress, forgetAllowed, openRepository, refreshUntrusted, trustRepository, updateRepository } from './repositories.ts';
 import { EngineServer } from './server.ts';
 import { Store } from './store.ts';
 
@@ -53,8 +54,13 @@ export async function startEngine({ folder, socketPath, key, build, agents, copi
     onDamaged,
     handlers: {
       addProject: async ({ folder }) => ({ projectId: await addProject(store, folder) }),
-      trustProject: async ({ projectId, brings }) => {
-        await trustProject(store, projectId, brings);
+      openRepository: async ({ folder }) => ({ repositoryId: (await openRepository(store, folder)).id }),
+      trustRepository: async ({ repositoryId, brings }) => {
+        await trustRepository(store, repositoryId, brings);
+        return {};
+      },
+      updateRepository: (params) => {
+        updateRepository(store, params);
         return {};
       },
       updateProject: (params) => {
@@ -99,16 +105,20 @@ export async function startEngine({ folder, socketPath, key, build, agents, copi
         chats.stopTurn(chatId);
         return {};
       },
-      forgetAddress: ({ projectId, address }) => {
-        forgetAddress(store, projectId, address);
+      forgetAddress: ({ repositoryId, address }) => {
+        forgetAddress(store, repositoryId, address);
         return {};
       },
-      forgetAllowed: ({ projectId, id }) => {
-        forgetAllowed(store, projectId, id);
+      forgetAllowed: ({ repositoryId, id }) => {
+        forgetAllowed(store, repositoryId, id);
         return {};
       },
       answerApproval: ({ allowed, forProject, ...ask }) => {
         chats.answerApproval(ask, allowed, forProject ?? false);
+        return {};
+      },
+      answerRepository: async ({ answer, ...ask }) => {
+        await chats.answerRepository(ask, answer);
         return {};
       },
       answerLimit: ({ limit, ...ask }) => {
@@ -116,7 +126,10 @@ export async function startEngine({ folder, socketPath, key, build, agents, copi
         return {};
       },
       loadDiff: (params) => chats.loadDiff(params),
-      acceptResult: (result) => chats.acceptResult(result),
+      acceptResult: async (result) => {
+        await chats.acceptResult(result);
+        return {};
+      },
       solveConflict: async (result) => {
         await chats.solveConflict(result);
         return {};

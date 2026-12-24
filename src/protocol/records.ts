@@ -8,7 +8,7 @@ const id = z.string().min(1);
 const time = z.number(); // milliseconds since 1970
 
 /**
- * Something in a project's folder that can run commands on this computer once the folder is trusted,
+ * Something in a folder that can run commands on this computer once the folder is trusted,
  * or a setting that Puffin leaves out for safety.
  * Names come from the folder, so show them as plain text.
  */
@@ -27,16 +27,16 @@ export const Brought = z.object({
   ]),
   /** A file, or the name of a git setting. */
   name: z.string(),
-  /** Changes when it changes. Only for sending back in trustProject. */
+  /** Changes when it changes. Only for sending back in trustRepository. */
   version: z.string(),
 });
 export type Brought = z.infer<typeof Brought>;
 
-/** A network address that agents in this project may reach without a question. */
+/** A network address that agents in this repository may reach without a question. */
 export const AllowedAddress = z.object({ address: z.string(), allowedAt: time });
 export type AllowedAddress = z.infer<typeof AllowedAddress>;
 
-/** What an agent may do in this project without a question, because the user said "always" to an approval. */
+/** What an agent may do in this repository without a question, because the user said "always" to an approval. */
 export const AllowedAction = z.object({
   id,
   agentId: id,
@@ -48,34 +48,62 @@ export const AllowedAction = z.object({
 });
 export type AllowedAction = z.infer<typeof AllowedAction>;
 
-export const Project = z.object({
+/**
+ * A folder that agents work in. Usually a git repository, or a part of one; without git there are no
+ * checkpoints and no Accept. One can be in several projects, and in a chat without being in its project.
+ * Trust, settings, rules and the sandbox belong to it alone: they never count for another one.
+ */
+export const Repository = z.object({
   id,
+  /** The name of the folder. Two can have the same; `folder` tells them apart. */
   name: z.string(),
   folder: z.string(),
-  createdAt: time,
-  /** Null until the user trusts the folder. Until then nothing runs in it, and chats cannot start. */
+  /** Null until the user trusts the folder, and again when its Claude settings change. Until then nothing runs in it. */
   trustedAt: time.nullable().default(null),
-  /** What to name when asking for trust. Empty when the folder brings nothing special. */
+  /** What the folder brings along, for the question whether to trust it. */
   brings: z.array(Brought).default([]),
-  /** Why turns in this project have no checkpoint. Null when they do. */
+  /** Why turns here have no checkpoint. Null when they do. */
   noCheckpoints: Problem.nullable().default(null),
-  /** Why chats in this project work in the folder itself, without Accept. Null when each gets its own copy. */
+  /**
+   * Why chats work in the folder itself, without Accept. Null when each gets its own copy. Such a
+   * folder can only be alone in a project or a chat, not beside others.
+   */
   noWorktrees: Problem.nullable().default(null),
-  /** Show these with the project, each with a way to take it back (forgetAddress). */
+  /** Show these with the repository, each with a way to take it back (forgetAddress). */
   addresses: z.array(AllowedAddress).default([]),
   /** Show these too, each with a way to take it back (forgetAllowed). */
   allowed: z.array(AllowedAction).default([]),
   /**
    * Whether commands of agents run in a sandbox, from the next turn on. Without it they can do what
    * they can do in the user's own terminal. Only with it is there a question for each network address.
+   * An agent has one sandbox, so in a chat with several repositories it is on when one of them wants it.
    */
   sandbox: z.boolean().default(false),
   /** Run once in each new copy, such as `npm ci`. The user writes it, so it is not asked. */
   setup: z.string().nullable().default(null),
-  /** Run after each turn that changed something. The result shows how it went. */
+  /** Run after each turn that changed something here. The result shows how it went. */
   test: z.string().nullable().default(null),
-  /** Files that git ignores and that each new copy needs, such as `.env`. Paths from the project folder. */
+  /** Files that git ignores and that each new copy needs, such as `.env`. Paths from the folder. */
   copies: z.array(z.string()).default([]),
+});
+export type Repository = z.infer<typeof Repository>;
+
+/** "read": nothing in it may change. The agent still gets a copy of its own, so that paths between copies work. */
+export const Access = z.enum(['change', 'read']);
+export type Access = z.infer<typeof Access>;
+
+export const ProjectRepository = z.object({ repositoryId: id, access: Access });
+export type ProjectRepository = z.infer<typeof ProjectRepository>;
+
+/** What new chats start with. */
+export const Project = z.object({
+  id,
+  name: z.string(),
+  createdAt: time,
+  /** At least one. The agent starts in the first, and pushes go in this order. */
+  repositories: z.array(ProjectRepository).min(1),
+  /** How the repositories fit together, in the user's words. Every agent in this project gets it. */
+  notes: z.string().nullable().default(null),
 });
 export type Project = z.infer<typeof Project>;
 
@@ -94,18 +122,24 @@ export const Usage = z.object({
 });
 export type Usage = z.infer<typeof Usage>;
 
-/** The chat's own copy of the project, on a branch of its own. Agents never touch the user's folder. */
+/** The chat's own copy of a repository, on a branch of its own. Agents never touch the user's folder. The copies of a chat lie beside each other. */
 export const Worktree = z.object({
   folder: z.string(),
   branch: z.string(),
-  /** The branch that Accept brings the work into. Null when the project was on no branch. */
+  /** The branch that Accept brings the work into. Null when the repository was on no branch. */
   target: z.string().nullable(),
   /** How many files of the user had changes that were not committed, so that the agent does not have them. Say this once. */
   uncommitted: z.number().int(),
-  /** False until the project's setup command has worked. */
+  /** False until the setup command has worked. */
   isReady: z.boolean(),
 });
 export type Worktree = z.infer<typeof Worktree>;
+
+export const ChatRepository = ProjectRepository.extend({
+  /** Null until the first turn with this repository has made the copy, and always when `chat.worksInFolder`. */
+  worktree: Worktree.nullable(),
+});
+export type ChatRepository = z.infer<typeof ChatRepository>;
 
 /** What the user decided for a new chat, in dollars. */
 export const DEFAULT_LIMIT = 5;
@@ -131,14 +165,18 @@ export const Chat = z.object({
    */
   waiting: z.array(WaitingMessage).default([]),
   /**
-   * Null when it works in the project's folder itself: a chat from before there were copies, or a
-   * project with `noWorktrees`. Such a chat has no Accept, Throw away or Rewind. Also null until the
-   * first turn has made the copy.
+   * Its own list, so a chat can have another mix than its project, and keeps it when the project
+   * changes. The agent starts in the first.
    */
-  worktree: Worktree.nullable().default(null),
+  repositories: z.array(ChatRepository).min(1),
+  /**
+   * True when the agent works in the folder itself: a chat from before there were copies, or one in a
+   * repository with `noWorktrees`. It has one repository, and no Accept, Throw away or Rewind.
+   */
+  worksInFolder: z.boolean(),
   /** Where the agent stops and the user is asked, in dollars. Null is no limit. Only counts for models with a price. */
   limit: z.number().positive().nullable().default(null),
-  /** What all turns used together, also those that were rewound. Null when nothing was reported yet. */
+  /** What the finished turns used together, also those that were rewound. `usedBy` adds the turn that is going on. */
   used: Usage.nullable().default(null),
   /** When the user rewound it. Until the next message, undoRewind brings back what was taken away. */
   rewoundAt: time.nullable().default(null),
@@ -166,7 +204,7 @@ export const Turn = z.object({
    * What the checkpoint may not hold: changes inside submodules, files that kept changing while it
    * was made, or which part was staged, because of a merge conflict.
    */
-  checkpointGaps: z.array(z.enum(['submodules', 'changing-files', 'staged'])).default([]),
+  checkpointGaps: z.array(z.object({ repositoryId: id, what: z.enum(['submodules', 'changing-files', 'staged']) })).default([]),
   /** Grows during the turn, if the agent reports it. Null until it does. */
   usage: Usage.nullable().default(null),
   /** When it was rewound. Windows never see rewound turns, nor what is in them. */
@@ -239,6 +277,8 @@ export const ApprovalItem = z.object({
    * this project (`forProject`). `reason` says what each yes means. Null for every other approval.
    */
   address: z.string().nullable().default(null),
+  /** Where it happens. A yes for the project is kept with this repository. Null when it is from before there were several. */
+  repositoryId: id.nullable().default(null),
   /**
    * What a yes for the project would allow from now on, in words. Then there is a third answer too: the
    * same `forProject`. Show this text with it. Null when there is no such answer, as for a push.
@@ -265,6 +305,25 @@ export const PlanItem = z.object({
 });
 export type PlanItem = z.infer<typeof PlanItem>;
 
+/**
+ * The agent asks to add a repository to the chat. While `repository.trustedAt` is null, show what
+ * its folder brings in the same question: one yes gives both.
+ */
+export const RepositoryItem = z.object({
+  ...itemBase,
+  kind: z.literal('repository'),
+  repositoryId: id,
+  /** Why, in the agent's words. */
+  note: z.string(),
+  /** What the agent asks for. The user can give the other. */
+  access: Access,
+  helper: z.string().nullable().default(null),
+  state: askState,
+  /** Null in an answered one means no. */
+  answer: z.object({ access: Access, forProject: z.boolean() }).nullable(),
+});
+export type RepositoryItem = z.infer<typeof RepositoryItem>;
+
 /** The chat reached its limit. It stays open after the turn, until the user allows more or stops here. */
 export const LimitItem = z.object({
   ...itemBase,
@@ -286,7 +345,7 @@ export const ChangedFile = z.object({
 });
 export type ChangedFile = z.infer<typeof ChangedFile>;
 
-/** The project's test command in the chat's copy, after the turn. */
+/** The repository's test command in the chat's copy, after the turn. */
 export const TestRun = z.object({
   command: z.string(),
   /** "stopped" when work went on before it ended, or the engine stopped. */
@@ -296,25 +355,36 @@ export const TestRun = z.object({
 });
 export type TestRun = z.infer<typeof TestRun>;
 
+/** What changed in one repository. */
+export const ChangedRepository = z.object({
+  repositoryId: id,
+  /** In a chat with its own copies: everything that Accept would bring in. Otherwise what this turn changed. */
+  files: z.array(ChangedFile),
+  /** Null when the repository has no test command, or when the turn did not finish. */
+  tests: TestRun.nullable(),
+  /** Work in the copy that Accept does not bring along. The same words as in `turn.checkpointGaps`. */
+  gaps: z.array(z.enum(['submodules', 'changing-files'])),
+  /** The commit that Accept made, and the branch it is on. */
+  accepted: z.object({ commit: z.string(), branch: z.string() }).nullable(),
+});
+export type ChangedRepository = z.infer<typeof ChangedRepository>;
+
 /** What changed. Comes last in a turn, and only when files changed. */
 export const ResultItem = z.object({
   ...itemBase,
   kind: z.literal('result'),
-  /** In a chat with its own copy: everything that Accept would bring into the project. Otherwise what this turn changed. */
-  files: z.array(ChangedFile),
+  /** Only those with changes, in the order of the chat. */
+  repositories: z.array(ChangedRepository),
   /**
-   * "shown": only tells what changed, because the chat works in the project's folder itself.
-   * "open": the user can accept it or throw it away. "replaced": a later result holds everything.
+   * "shown": only tells what changed, because the chat works in the folder itself.
+   * "open": the user can accept it or throw it away, all of it. "replaced": a later result holds everything.
+   * "partly-accepted": Puffin was cut off during Accept and could not finish or undo it later;
+   * `problem` says why. acceptResult tries the rest again.
    */
-  state: z.enum(['shown', 'open', 'replaced', 'accepted', 'thrown-away']).default('shown'),
-  /** Null when the project has no test command, or when the turn did not finish. */
-  tests: TestRun.nullable().default(null),
-  /** Work in the copy that Accept does not bring along. The same words as `turn.checkpointGaps`. */
-  gaps: z.array(z.enum(['submodules', 'changing-files'])).default([]),
-  /** The commit that Accept made, and the branch it is on. */
-  accepted: z.object({ commit: z.string(), branch: z.string() }).nullable().default(null),
+  state: z.enum(['shown', 'open', 'replaced', 'accepted', 'partly-accepted', 'thrown-away']),
+  problem: Problem.nullable(),
   /** It was thrown away and no message was sent since, so bringBackResult still works. */
-  canBringBack: z.boolean().default(false),
+  canBringBack: z.boolean(),
 });
 export type ResultItem = z.infer<typeof ResultItem>;
 
@@ -328,10 +398,10 @@ export const FileDiff = z.object({
 });
 export type FileDiff = z.infer<typeof FileDiff>;
 
-export const Item = z.discriminatedUnion('kind', [TextItem, StepItem, QuestionItem, ApprovalItem, PlanItem, LimitItem, ResultItem]);
+export const Item = z.discriminatedUnion('kind', [TextItem, StepItem, QuestionItem, ApprovalItem, PlanItem, RepositoryItem, LimitItem, ResultItem]);
 export type Item = z.infer<typeof Item>;
 /** What an agent waits for during its turn. */
-export type AskItem = QuestionItem | ApprovalItem | PlanItem;
+export type AskItem = QuestionItem | ApprovalItem | PlanItem | RepositoryItem;
 
 export const Checkpoint = z.object({
   id,
