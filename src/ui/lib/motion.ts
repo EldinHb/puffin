@@ -13,8 +13,8 @@ const ENTRANCES = {
   /** The command palette. */
   quick: { from: { opacity: 0, transform: 'scale(.96) translateY(-8px)' }, time: '--fast', ease: '--spring' },
   menu: { from: { opacity: 0, transform: 'scale(.9)' }, time: '--fast', ease: '--spring' },
-  /** The strip with pane keys. */
-  strip: { from: { opacity: 0, transform: 'translateY(24px)' }, time: '--move', ease: '--spring' },
+  /** The strip with pane keys, in the title bar. */
+  strip: { from: { opacity: 0, transform: 'translateY(-24px)' }, time: '--move', ease: '--spring' },
 } as const;
 
 export type Entrance = keyof typeof ENTRANCES;

@@ -28,7 +28,14 @@ export function turnsOf({ turns, items }: ChatState): TurnView[] {
   });
 }
 
-/** What the turns used together. Dollars are null as soon as one of them has no known price. */
+/** Why something the agent asked never got an answer. */
+export function whyUnanswered({ state, stoppedBy }: Turn): string {
+  if (state === 'stopped') return stoppedBy === 'engine' ? 'Not answered, because the engine stopped' : 'Not answered, because you stopped the agent';
+  if (state === 'failed') return 'Not answered, because the agent had a problem';
+  return state === 'done' ? 'Not answered, because the agent went on without it' : 'Not answered';
+}
+
+/** What the turns used together. Dollars are of the turns with a known price, and null when there are none. */
 export function totalUse(turns: Turn[]): Usage | null {
   const used = turns.flatMap(({ usage }) => usage ?? []);
   if (!used.length) return null;
@@ -36,6 +43,6 @@ export function totalUse(turns: Turn[]): Usage | null {
     inputTokens: sum.inputTokens + one.inputTokens,
     cachedTokens: sum.cachedTokens + one.cachedTokens,
     outputTokens: sum.outputTokens + one.outputTokens,
-    dollars: sum.dollars === null || one.dollars === null ? null : sum.dollars + one.dollars,
+    dollars: sum.dollars === null ? one.dollars : sum.dollars + (one.dollars ?? 0),
   }));
 }

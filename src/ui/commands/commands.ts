@@ -7,7 +7,8 @@ import { focusInside, focusTab } from '../lib/focus.ts';
 import type { IconName } from '../icons/icons.ts';
 import { even, focusedPane, toggleZoom, turnTab } from '../panes/tree.ts';
 import { activeTab, canSplit, currentLayout, openTab, paneCount, setLayout, splitFocused } from '../panes/workspace.ts';
-import { remember, renaming, showSide, side, showSnack, toggleSide } from '../shell/state.ts';
+import { remember, renaming, showSide, side, showSnack, toggleSide, undo, undos } from '../shell/state.ts';
+import { canZoom, zoom, zoomBy } from '../shell/zoom.ts';
 import { appearance, MODES, SEEDS, setAppearance, type Mode } from '../theme/theme.ts';
 import { THEMES, type ThemeId } from '../theme/tokens.ts';
 
@@ -24,6 +25,8 @@ export interface Command {
   key?: string;
   /** It takes the focus somewhere itself, which also ends the pane keys. */
   leaves?: boolean;
+  /** Why it cannot be done right now. */
+  cannot?: string | false;
   run: () => void;
 }
 
@@ -70,34 +73,44 @@ async function openFolderInNewChat() {
   }
 }
 
+const TOO_SMALL = 'This pane is too small to split.';
+const ONE_PANE = 'There is only one pane.';
+const ONE_TAB = 'There is only one tab in this pane.';
+
 /** The commands that work right now. One that cannot do anything is not in the list. */
-export function commands(): Command[] {
+export const commands = () => allCommands().filter(({ cannot }) => !cannot);
+
+/** Also the ones that cannot do anything now, with the reason. */
+export function allCommands(): Command[] {
   const layout = currentLayout();
   const tab = activeTab();
   const look = appearance.get();
-  const list: (Command | false)[] = [
+  const isOnlyTab = focusedPane(layout).tabs.length === 1;
+  const last = undos.get().at(-1);
+  return [
+    ...(last ? [{ id: 'undo', name: last.name, also: 'undo restore', icon: 'undo', leaves: true, run: () => undo(last) } satisfies Command] : []),
     { id: 'chat', name: 'New chat', icon: 'add', key: 'C', leaves: true, run: newChat },
     { id: 'folder', name: 'Open a folder', also: 'project add', icon: 'folder_open', leaves: true, run: () => void openFolderInNewChat() },
-    canSplit('right') && { id: 'right', name: 'Split right', also: 'pane vertical', icon: 'splitscreen_right', key: '|', run: () => splitFocused('right') },
-    canSplit('bottom') && { id: 'down', name: 'Split down', also: 'pane horizontal bottom', icon: 'splitscreen_bottom', key: '-', run: () => splitFocused('bottom') },
-    paneCount() > 1 && {
+    { id: 'right', cannot: !canSplit('right') && TOO_SMALL, name: 'Split right', also: 'pane vertical', icon: 'splitscreen_right', key: '|', run: () => splitFocused('right') },
+    { id: 'down', cannot: !canSplit('bottom') && TOO_SMALL, name: 'Split down', also: 'pane horizontal bottom', icon: 'splitscreen_bottom', key: '-', run: () => splitFocused('bottom') },
+    {
       id: 'zoom',
+      cannot: paneCount() === 1 && ONE_PANE,
       name: layout.zoomId ? 'Show all panes' : 'Zoom this pane',
       also: 'zoom maximise full screen',
       icon: layout.zoomId ? 'close_fullscreen' : 'open_in_full',
       key: 'Z',
       run: () => setLayout(toggleZoom(layout, focusedPane(layout).id)),
     },
-    paneCount() > 1 && { id: 'even', name: 'Make panes equal', also: 'balance resize same size', icon: 'grid_view', key: '=', run: () => setLayout(even(layout)) },
-    ...(focusedPane(layout).tabs.length > 1
-      ? [
-          { id: 'next', name: 'Next tab', icon: 'arrow_forward', key: ']', run: () => setLayout(turnTab(layout, 1)) } satisfies Command,
-          { id: 'previous', name: 'Previous tab', icon: 'arrow_back', key: '[', run: () => setLayout(turnTab(layout, -1)) } satisfies Command,
-        ]
-      : []),
+    { id: 'even', cannot: paneCount() === 1 && ONE_PANE, name: 'Make panes equal', also: 'balance resize same size', icon: 'grid_view', key: '=', run: () => setLayout(even(layout)) },
+    { id: 'next', cannot: isOnlyTab && ONE_TAB, name: 'Next tab', icon: 'arrow_forward', key: ']', run: () => setLayout(turnTab(layout, 1)) },
+    { id: 'previous', cannot: isOnlyTab && ONE_TAB, name: 'Previous tab', icon: 'arrow_back', key: '[', run: () => setLayout(turnTab(layout, -1)) },
     { id: 'close', name: 'Close this tab', icon: 'close', key: 'X', run: () => closeTab(tab) },
     { id: 'side', name: side.get().isOpen ? 'Hide the sidebar' : 'Show the sidebar', also: 'toggle panel', icon: 'dock_to_right', key: 'S', run: toggleSide },
     ...(tab.kind === 'chat' && tab.about ? chatCommands(tab.about) : []),
+    { id: 'zoom-in', cannot: !canZoom(1) && 'This is as large as it goes.', name: 'Zoom in', also: 'larger bigger text size', icon: 'search', run: () => zoomBy(1) },
+    { id: 'zoom-out', cannot: !canZoom(-1) && 'This is as small as it goes.', name: 'Zoom out', also: 'smaller text size', icon: 'search', run: () => zoomBy(-1) },
+    { id: 'actual-size', cannot: zoom.get() === 1 && 'This is the actual size.', name: 'Actual size', also: 'zoom reset 100%', icon: 'search', run: () => zoom.set(1) },
     ...MODES.filter((mode) => mode !== look.mode).map(
       (mode): Command => ({ id: `mode-${mode}`, ...MODE_COMMANDS[mode], also: 'change theme appearance night day', run: () => setAppearance({ mode }) }),
     ),
@@ -108,7 +121,6 @@ export function commands(): Command[] {
       ({ name, seed }): Command => ({ id: `colour-${name}`, name: `Use the colour ${name}`, also: 'change theme color appearance', icon: 'palette', run: () => setAppearance({ seed }) }),
     ),
   ];
-  return list.filter((command) => command !== false);
 }
 
 /** Runs a command and leaves the focus where it was useful. */

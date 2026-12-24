@@ -129,3 +129,120 @@ test('from first launch to an answer with only the keyboard, and the focus can a
   await page.keyboard.press('F6');
   await expect(page.locator('#rail button[tabindex="0"]')).toBeFocused();
 });
+
+test('a removed chat comes back with the keyboard alone: Command Z, F6 to Undo, or the palette', async ({ garden }) => {
+  const { page } = garden;
+  await garden.say('Keep');
+  await garden.newChat();
+  await garden.say('Victim');
+  const row = page.locator('#side').getByRole('button', { name: 'Victim', exact: true });
+  const remove = async () => {
+    await row.focus();
+    await page.keyboard.press('Delete');
+    await expect(row).toHaveCount(0);
+  };
+  await remove();
+  await page.keyboard.press('Meta+z');
+  await expect(row).toBeVisible();
+
+  await remove();
+  const undo = page.getByRole('button', { name: 'Undo' });
+  for (let press = 0; press < 4 && !(await undo.evaluate((one) => one === document.activeElement)); press++) await page.keyboard.press('F6');
+  await expect(undo).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(row).toBeVisible();
+
+  // While text is being edited, Command Z belongs to the text.
+  await remove();
+  await garden.tab('Keep').click();
+  await garden.box.fill('words');
+  await page.keyboard.press('Meta+z');
+  await page.waitForTimeout(300);
+  await expect(row).toHaveCount(0);
+  await garden.palette('undo');
+  await expect(row).toBeVisible();
+  await page.keyboard.press('Meta+k');
+  await page.keyboard.type('undo');
+  await expect(page.getByRole('option', { name: /Bring back/ })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+});
+
+test('after a rename the focus is on the chat again', async ({ garden }) => {
+  const { page } = garden;
+  await garden.say('Hello');
+  const row = (name: string) => page.locator('#side').getByRole('button', { name, exact: true });
+  await row('Hello').focus();
+  await page.keyboard.press('F2');
+  await page.keyboard.type('Greetings');
+  await page.keyboard.press('Enter');
+  await expect(row('Greetings')).toBeFocused();
+  await page.keyboard.press('F2');
+  await page.keyboard.press('Escape');
+  await expect(row('Greetings')).toBeFocused();
+});
+
+test('folders with the same name show where they are', async ({ garden }) => {
+  const { page } = garden;
+  await garden.say('Hello');
+  await garden.answerFolderDialog('work/garden-planner');
+  await garden.palette('open a folder');
+  const heads = page.locator('#side section > h3');
+  await expect(heads).toHaveCount(2);
+  await expect(heads.nth(1)).toHaveText('garden-plannerwork');
+  await expect(heads.nth(0)).not.toHaveText('garden-planner');
+});
+
+test('the key that starts the pane keys can be changed, but not to one that is taken', async ({ garden }) => {
+  const { page } = garden;
+  await garden.palette('keyboard');
+  const change = garden.view.getByRole('button', { name: /^Change/ });
+  await change.click();
+  await page.keyboard.press('Meta+k');
+  await expect(garden.view.getByRole('alert')).toContainText('Command K is taken: Find anything.');
+  await page.keyboard.press('x');
+  await expect(garden.view.getByRole('alert')).toContainText('Control');
+  await page.keyboard.press('Control+Space');
+  await expect(garden.view).toContainText('Control Space');
+  await page.keyboard.press('Control+b');
+  await expect(page.locator('.keystrip')).toHaveCount(0);
+  await page.keyboard.press('Control+Space');
+  await expect(page.locator('.keystrip')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Meta+k');
+  await page.keyboard.type('split right');
+  await expect(page.getByRole('option', { selected: true })).toContainText('Control Space');
+  await page.keyboard.press('Escape');
+  await garden.view.getByRole('button', { name: 'Use Control B again' }).click();
+  await page.keyboard.press('Control+b');
+  await expect(page.locator('.keystrip')).toBeVisible();
+});
+
+test('older models are one step further away', async ({ garden }) => {
+  const { page } = garden;
+  await garden.view.getByRole('button', { name: /^Model:/ }).click();
+  await expect(page.getByRole('menuitemradio', { name: 'Fake Mini 2' })).toBeVisible();
+  await expect(page.getByRole('menuitemradio', { name: 'Fake Mini 1' })).toHaveCount(0);
+  await page.getByRole('menuitem', { name: 'More models' }).click();
+  await page.getByRole('menuitemradio', { name: 'Fake Mini 1' }).click();
+  await expect(garden.view.getByRole('button', { name: 'Model: Fake Mini 1' })).toBeVisible();
+  await garden.view.getByRole('button', { name: /^Model:/ }).click();
+  await expect(page.getByRole('menuitemradio', { name: 'Fake Mini 1' })).toBeChecked();
+});
+
+test('the cost beside the reply box never turns into another unit', async ({ garden }) => {
+  await garden.say('Hello');
+  const units = await garden.page.evaluateHandle(() => {
+    const seen = new Set<string>();
+    const read = () => {
+      const text = document.querySelector('.use')?.textContent;
+      if (text) seen.add(text.includes('$') ? 'dollars' : 'tokens');
+    };
+    read();
+    new MutationObserver(read).observe(document.getElementById('work')!, { subtree: true, childList: true, characterData: true });
+    return seen;
+  });
+  await garden.view.getByRole('button', { name: /^Model:/ }).click();
+  await garden.page.getByRole('menuitemradio', { name: 'Fake Small' }).click();
+  await garden.say('Again');
+  expect(await units.evaluate((seen) => [...seen])).toEqual(['dollars']);
+});

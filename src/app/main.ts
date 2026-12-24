@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, session, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, session, shell, type IpcMainEvent, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from 'electron';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { PRODUCT, toProblem, type ClientMessage } from '../protocol/index.ts';
@@ -109,9 +109,22 @@ ipcMain.handle('open-link', async (event, address: unknown) => {
 
 // Without the standard menu, whose Reload and Close Window keys would throw work away by accident.
 function setMenu() {
-  const roles = ['appMenu', 'editMenu', 'windowMenu'] as const;
-  const forDevelopment = isDevelopment ? [{ role: 'viewMenu' as const }] : [];
-  Menu.setApplicationMenu(Menu.buildFromTemplate([...roles.map((role) => ({ role })), ...forDevelopment]));
+  // The page has a command with each of these ids. It gets the keys first, so nothing happens twice.
+  const command = (id: string, label: string, accelerator: string): MenuItemConstructorOptions => ({
+    id,
+    label,
+    accelerator,
+    click: () => window?.webContents.send('menu', id),
+  });
+  const view = [
+    command('zoom-in', 'Zoom In', 'CommandOrControl+Plus'),
+    command('zoom-out', 'Zoom Out', 'CommandOrControl+-'),
+    command('actual-size', 'Actual Size', 'CommandOrControl+0'),
+  ];
+  const forDevelopment: MenuItemConstructorOptions[] = isDevelopment ? [{ type: 'separator' }, { role: 'reload' }, { role: 'toggleDevTools' }] : [];
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { label: 'View', submenu: [...view, ...forDevelopment] }, { role: 'windowMenu' }]),
+  );
 }
 
 if (app.requestSingleInstanceLock()) {

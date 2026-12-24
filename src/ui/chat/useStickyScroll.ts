@@ -1,18 +1,25 @@
-import { useLayoutEffect, useRef } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 
 const NEAR_END = 8;
 
 /**
  * Keeps a list at its end while it grows, but never pulls the user down who scrolled up.
- * Returns refs for the scrolling element and its content.
+ * Returns refs for the scrolling element and its content, and whether something new came in below
+ * what the user is reading. `isBusy`: what grows now is new, and not an old part that opens.
  */
-export function useStickyScroll() {
+export function useStickyScroll(isBusy: boolean) {
+  const [hasNew, setNew] = useState(false);
+  const isGrowing = useRef(isBusy);
+  useLayoutEffect(() => {
+    isGrowing.current = isBusy;
+  }, [isBusy]);
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const isAtEnd = useRef(true);
 
   const toEnd = () => {
     isAtEnd.current = true;
+    setNew(false);
     if (scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight;
   };
 
@@ -29,6 +36,7 @@ export function useStickyScroll() {
     const view = scroller.current;
     if (!view || !content.current) return;
     let last = view.scrollTop;
+    let height = view.scrollHeight;
 
     const onScroll = () => {
       const left = view.scrollHeight - view.scrollTop - view.clientHeight;
@@ -37,6 +45,7 @@ export function useStickyScroll() {
       else if (view.scrollTop < last) isAtEnd.current = false;
       else if (left < NEAR_END) isAtEnd.current = true;
       last = view.scrollTop;
+      if (isAtEnd.current) setNew(false);
     };
     // This comes before the scroll itself, and text can arrive in between.
     const onWheel = (event: WheelEvent) => {
@@ -44,6 +53,8 @@ export function useStickyScroll() {
     };
     const follow = () => {
       if (isAtEnd.current) view.scrollTop = view.scrollHeight;
+      else if (isGrowing.current && view.scrollHeight > height) setNew(true);
+      height = view.scrollHeight;
       last = view.scrollTop;
     };
 
@@ -60,5 +71,5 @@ export function useStickyScroll() {
     };
   }, []);
 
-  return { scroller, content, toEnd, holdPlace };
+  return { scroller, content, toEnd, holdPlace, hasNew };
 }

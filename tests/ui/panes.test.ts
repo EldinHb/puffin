@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import {
-  closeTab, even, focusPane, GAP, moveBar, moveTo, MIN_WIDTH, neighbour, panesOf, paneOfTab, placesOf, push, readLayout, resizePane, showTab,
-  singlePane, splitAt, toggleZoom, type Edge, type Layout,
+  closeTab, even, focusPane, GAP, hiddenIn, moveBar, moveTo, MIN_HEIGHT, MIN_WIDTH, neighbour, panesOf, paneOfTab, placesOf, push, readLayout, resizePane, shownIn, showTab,
+  singlePane, splitAt, toggleZoom, type Edge, type Layout, type Size,
 } from '../../src/ui/panes/tree.ts';
 
 const AREA = { w: 1200, h: 800 };
@@ -84,32 +84,104 @@ test('zoom follows the focus and ends with a split', () => {
   expect(toggleZoom(zoomed, 'any').zoomId).toBeNull();
 });
 
-test('after thousands of random moves every tab is there once, and the panes fill the area', () => {
-  let seed = 7;
+test('little room hides the panes that had the focus longest ago, and gives them back', () => {
+  const layout = focusPane(three(), 'gone');
+  const names = (area: Size) => {
+    const hidden = hiddenIn(layout, area);
+    return panesOf(layout.root).filter(({ id }) => !hidden.has(id)).map(({ active }) => active).join('');
+  };
+  expect(names(AREA)).toBe('abc');
+  expect(names({ w: 400, h: 800 })).toBe('bc');
+  expect(names({ w: 1200, h: 300 })).toBe('ac');
+  expect(names({ w: 400, h: 300 })).toBe('c');
+  expect(names({ w: 10, h: 10 })).toBe('c');
+  expect(shownIn(layout, { w: 400, h: 300 }).panes.get(layout.focusId)).toEqual({ x: 0, y: 0, w: 400, h: 300 });
+});
+
+test('a small area gives each pane what it needs first, and a divider moves from where it is drawn', () => {
+  const layout = moveBar(three(), placesOf(three().root, AREA).bars[0]!, 0);
+  const wide = moveBar(layout, placesOf(layout.root, AREA).bars.find(({ dir }) => dir === 'row')!, 5000);
+  const small = { w: 700, h: 800 };
+  const at = (one: Layout) => shownIn(one, small).panes.get(pane(one, 'a').id)!.w;
+  expect(at(wide)).toBeCloseTo(700 - GAP - MIN_WIDTH);
+  const bar = shownIn(wide, small).bars.find(({ dir }) => dir === 'row')!;
+  expect(at(moveBar(wide, bar, -50))).toBeCloseTo(700 - GAP - MIN_WIDTH - 50);
+});
+
+// Everything that can be done with panes, in any order, also with things that are gone and in areas of any size.
+test.each([7, 21, 1234, 98765])('after thousands of random actions the panes are whole (seed %i)', (start) => {
+  let seed = start;
   const random = (below: number) => (seed = (seed * 48271) % 2147483647) % below;
   const edges: Edge[] = ['left', 'right', 'top', 'bottom'];
-  const tabs = ['a', 'b', 'c', 'd', 'e', 'f'];
-  let layout = tabs.slice(1).reduce((now, tab) => moveTo(now, now.focusId, tab), singlePane('a'));
-  for (let step = 0; step < 3000; step++) {
-    const tab = tabs[random(6)]!;
+  const edge = () => edges[random(4)]!;
+  let made = 0;
+  let open = ['t0'];
+  let layout = singlePane('t0');
+  let area = AREA;
+  let old = layout;
+  for (let step = 0; step < 4000; step++) {
     const panes = panesOf(layout.root);
-    const target = panes[random(panes.length)]!;
-    const isAlone = target.tabs.length === 1 && target.tabs[0] === tab;
-    const kind = random(6);
-    if (kind === 0) layout = moveTo(layout, target.id, tab, random(target.tabs.length + 1));
-    else if (kind === 1 && !isAlone) layout = splitAt(layout, target.id, edges[random(4)]!, tab);
-    else if (kind === 2 && panes.length > 1) layout = splitAt(layout, 'root', edges[random(4)]!, tab);
-    else if (kind === 3) layout = push(showTab(layout, tab), edges[random(4)]!, AREA).layout;
-    else if (kind === 4) layout = toggleZoom(layout, target.id);
-    else layout = resizePane(layout, target.id, edges[random(4)]!, AREA) ?? layout;
+    const tab = random(15) ? open[random(open.length)]! : 'gone';
+    const target = random(15) ? panes[random(panes.length)]!.id : random(2) ? 'gone' : panesOf(old.root)[0]!.id;
+    const isOpen = tab !== 'gone';
+    switch (random(13)) {
+      case 0:
+        if (isOpen) layout = moveTo(layout, target, tab, random(5));
+        break;
+      case 1:
+        if (isOpen) layout = splitAt(layout, target, edge(), tab);
+        break;
+      case 2:
+        if (isOpen) layout = splitAt(layout, 'root', edge(), tab);
+        break;
+      case 3:
+        layout = push(showTab(layout, tab), edge(), area).layout;
+        break;
+      case 4:
+        layout = toggleZoom(layout, target);
+        break;
+      case 5:
+        layout = resizePane(layout, target, edge(), area) ?? layout;
+        break;
+      case 6: {
+        const next = closeTab(layout, tab);
+        if (next) [layout, open] = [next, open.filter((one) => one !== tab)];
+        break;
+      }
+      case 7:
+      case 8: {
+        const fresh = `t${++made}`;
+        if (open.length < 12) [layout, open] = [moveTo(layout, layout.focusId, fresh), [...open, fresh]];
+        break;
+      }
+      case 9:
+        area = { w: random(2000), h: random(1300) };
+        break;
+      case 10: {
+        const { bars } = shownIn(layout, area);
+        if (bars.length) layout = moveBar(random(3) ? layout : even(layout), bars[random(bars.length)]!, random(800) - 400);
+        break;
+      }
+      case 11:
+        layout = readLayout(JSON.parse(JSON.stringify(layout)), () => true)!;
+        break;
+      default:
+        layout = focusPane(layout, neighbour(layout, target, edge(), area) ?? target);
+    }
+    if (!random(50)) old = layout;
 
     const now = panesOf(layout.root);
-    expect(now.flatMap((one) => one.tabs).sort()).toEqual(tabs);
+    expect(now.flatMap((one) => one.tabs).sort()).toEqual([...open].sort());
     expect(now.every((one) => one.tabs.includes(one.active))).toBe(true);
     expect(now.some((one) => one.id === layout.focusId)).toBe(true);
-    const { panes: places, bars } = placesOf(layout.root, AREA);
+    expect(layout.zoomId === null || layout.zoomId === layout.focusId).toBe(true);
+    expect([...layout.recent].sort()).toEqual(now.map((one) => one.id).sort());
+    expect(layout.recent.at(-1)).toBe(layout.focusId);
+    const { panes: places, bars } = shownIn(layout, area);
+    expect(places.has(layout.focusId)).toBe(true);
     const covered = [...places.values(), ...bars].reduce((sum, { w, h }) => sum + w * h, 0);
-    expect(covered).toBeCloseTo(AREA.w * AREA.h, 0);
+    expect(covered / Math.max(1, area.w * area.h)).toBeCloseTo(area.w * area.h ? 1 : 0, 4);
+    if (places.size > 1) for (const { w, h } of places.values()) expect(w >= MIN_WIDTH - 0.1 && h >= MIN_HEIGHT - 0.1).toBe(true);
   }
 });
 

@@ -88,7 +88,10 @@ test('the window is sandboxed, never shown, and never leaves its page', async ({
     const all = globalThis as unknown as Record<string, unknown>;
     return { node: typeof all.require + typeof all.process, bridge: Object.keys(all.puffin as object).sort() };
   });
-  expect(reach).toEqual({ node: 'undefinedundefined', bridge: ['chooseFolder', 'listen', 'openLink', 'request', 'restartEngine', 'startFresh'] });
+  expect(reach).toEqual({
+    node: 'undefinedundefined',
+    bridge: ['chooseFolder', 'listen', 'onMenu', 'openLink', 'request', 'restartEngine', 'startFresh', 'zoom'],
+  });
   const window = await app.evaluate(({ app, BrowserWindow }) => ({
     visible: BrowserWindow.getAllWindows().map((one) => one.isVisible()),
     data: app.getPath('userData'),

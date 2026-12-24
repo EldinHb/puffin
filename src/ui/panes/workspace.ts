@@ -6,12 +6,13 @@ import {
   fits,
   focusedPane,
   focusPane,
+  hiddenIn,
   moveTo,
   neighbour,
   paneOfTab,
   panesOf,
-  placesOf,
   readLayout,
+  shownIn,
   showTab,
   singlePane,
   splitAt,
@@ -46,9 +47,10 @@ function fresh(): Workspace {
 
 export const workspace = savedStore<Workspace>('workspace', fresh(), (saved) => {
   if (!isRecord(saved) || !Array.isArray(saved.tabs)) return null;
+  const ids = new Set<unknown>();
   const tabs = saved.tabs
     .filter(isRecord)
-    .filter((tab) => typeof tab.id === 'string' && typeof tab.kind === 'string')
+    .filter((tab) => typeof tab.id === 'string' && typeof tab.kind === 'string' && !ids.has(tab.id) && ids.add(tab.id))
     .map((tab) => ({ id: tab.id, kind: tab.kind, about: typeof tab.about === 'string' ? tab.about : null }) as Tab);
   const layout = readLayout(saved.layout, (tabId) => tabs.some((tab) => tab.id === tabId));
   return layout && { layout, tabs: tabs.filter((tab) => paneOfTab(layout, tab.id)) };
@@ -64,10 +66,20 @@ export const area = createStore<Size>({ w: 0, h: 0 });
 export const moving = createStore<ReadonlySet<string> | null>(null);
 let movingTimer: ReturnType<typeof setTimeout> | undefined;
 
-const shapeOf = ({ root, zoomId }: Layout) =>
-  JSON.stringify([root, zoomId], (key, value: unknown) => (key === 'tabs' || key === 'active' ? undefined : value));
+const shapeOf = (layout: Layout) =>
+  JSON.stringify([layout.root, layout.zoomId, [...hiddenIn(layout, area.get())]], (key, value: unknown) => (key === 'tabs' || key === 'active' ? undefined : value));
+
+/** Every tab is in one pane, and every pane has only tabs that are open. The window cannot be drawn without that. */
+function isWhole({ layout, tabs }: Workspace) {
+  const placed = panesOf(layout.root).flatMap((pane) => pane.tabs);
+  return placed.length === tabs.length && tabs.every(({ id }) => placed.includes(id));
+}
 
 function update(next: Workspace, glide: boolean) {
+  if (!isWhole(next)) {
+    console.error('A change of the panes did not fit what is open, so it was left out.');
+    return;
+  }
   const { layout } = workspace.get();
   if (glide && shapeOf(next.layout) !== shapeOf(layout)) {
     const changed = next.tabs.filter(({ id }) => paneOfTab(next.layout, id)?.id !== paneOfTab(layout, id)?.id);
@@ -131,7 +143,7 @@ export function focus(paneId: string) {
 
 export const focusedPlace = () => {
   const layout = currentLayout();
-  return placesOf(layout.root, area.get()).panes.get(focusedPane(layout).id)!;
+  return shownIn(layout, area.get()).panes.get(focusedPane(layout).id)!;
 };
 
 export const canSplit = (edge: Edge) => fits(focusedPlace(), edge);
@@ -152,3 +164,12 @@ export function focusNeighbour(edge: Edge) {
 }
 
 export const paneCount = () => panesOf(currentLayout().root).length;
+
+/** Puts every tab in one pane. For when the panes cannot be drawn. */
+export function gather() {
+  const { tabs, layout } = workspace.get();
+  const { active } = focusedPane(layout);
+  const [first = newTab('chat', null), ...rest] = tabs;
+  const pane = rest.reduce((now, tab) => moveTo(now, now.focusId, tab.id), singlePane(first.id));
+  workspace.set({ layout: showTab(pane, active), tabs: [first, ...rest] });
+}

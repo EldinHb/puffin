@@ -15,8 +15,9 @@ async function answer(chatId: string, work: () => Promise<unknown>) {
 
 const naming = ({ chatId, turnId, id }: AskItem) => ({ chatId, turnId, itemId: id });
 
-export function Approval({ item }: { item: ApprovalItem }) {
-  if (item.state !== 'open') return <AnsweredApproval item={item} />;
+/** `unanswered` says why there is no answer, for when it is too late to give one. */
+export function Approval({ item, unanswered }: { item: ApprovalItem; unanswered: string }) {
+  if (item.state !== 'open') return <AnsweredApproval item={item} unanswered={unanswered} />;
   const give = (allowed: boolean, forProject = false) => answer(item.chatId, () => request('answerApproval', { ...naming(item), allowed, forProject }));
   return (
     <Entering as="section" kind="grow" className="approval" id={item.id} label="Approval">
@@ -64,10 +65,10 @@ export function Approval({ item }: { item: ApprovalItem }) {
 }
 
 /** One quiet line. What takes more lines, such as a push, opens below it. */
-function AnsweredApproval({ item: { id, title, detail, allowed, forProject } }: { item: ApprovalItem }) {
+function AnsweredApproval({ item: { id, title, detail, allowed, forProject }, unanswered }: { item: ApprovalItem; unanswered: string }) {
   const [isOpen, setOpen] = useState(false);
   const isLong = detail.includes('\n');
-  const said = allowed === null ? 'Nobody answered this in time' : forProject ? 'You allowed this for the project' : allowed ? 'You allowed this' : 'You did not allow this';
+  const said = allowed === null ? unanswered : forProject ? 'You allowed this for the project' : allowed ? 'You allowed this' : 'You did not allow this';
   return (
     <Entering as="div" kind="rise" className="msg answered" id={`${id}-answer`}>
       <p className="dim">
@@ -96,7 +97,7 @@ function AnsweredApproval({ item: { id, title, detail, allowed, forProject } }: 
   );
 }
 
-export function Question({ item }: { item: QuestionItem }) {
+export function Question({ item, unanswered }: { item: QuestionItem; unanswered: string }) {
   const [chosen, setChosen] = useState<string[]>([]);
   const [text, setText] = useState('');
 
@@ -105,7 +106,7 @@ export function Question({ item }: { item: QuestionItem }) {
     return (
       <Entering as="div" kind="rise" className="msg" id={`${item.id}-answer`}>
         <p className="dim">
-          <Icon name={said ? 'check' : 'close'} /> {item.question} {said ? `You chose “${said}”.` : 'You did not answer this in time.'}
+          <Icon name={said ? 'check' : 'close'} /> {item.question} {said ? `You chose “${said}”.` : `${unanswered}.`}
         </p>
       </Entering>
     );

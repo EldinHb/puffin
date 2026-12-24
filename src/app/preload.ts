@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webFrame } from 'electron';
 import { PROTOCOL_VERSION, type Bridge, type BridgeEvent, type ClientMessage, type FreshStartReply, type Problem, type Reply } from '../protocol/index.ts';
 import type { LinkEvent } from './engine-link.ts';
 
@@ -76,6 +76,10 @@ const bridge: Bridge = {
   restartEngine: () => ipcRenderer.invoke('restart-engine') as Promise<void>,
   startFresh: () => ipcRenderer.invoke('start-fresh') as Promise<FreshStartReply>,
   openLink: (address) => ipcRenderer.invoke('open-link', address) as Promise<void>,
+  zoom: (factor) => webFrame.setZoomFactor(factor),
+  onMenu: (onCommand) => {
+    ipcRenderer.on('menu', (_, commandId: string) => onCommand(commandId));
+  },
 };
 
 contextBridge.exposeInMainWorld('puffin', bridge);

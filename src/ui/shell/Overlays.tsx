@@ -3,15 +3,38 @@ import type { Problem } from '../../protocol/index.ts';
 import { useEngine } from '../client.ts';
 import { Palette } from '../commands/Palette.tsx';
 import { PANE_KEYS } from '../commands/keys.ts';
+import { Boundary } from '../components/Boundary.tsx';
 import { Icon } from '../components/Icon.tsx';
 import { isDragging } from '../panes/drag.ts';
+import { focusTab } from '../lib/focus.ts';
 import { enter } from '../lib/motion.ts';
 import { useStore } from '../lib/store.ts';
 import { cx, plural } from '../lib/text.ts';
-import { closeMenu, menu, paletteOpen, paneKeys, showSnack, snack, spoken } from './state.ts';
+import { closeMenu, holdSnack, menu, paletteOpen, paneKeys, showSnack, snack, spoken, undo } from './state.ts';
 
 /** Everything that floats over the window, in a tree of its own. */
 export function Overlays() {
+  return (
+    <Boundary fallback={(again) => <CloseAll onDone={again} />}>
+      <All />
+    </Boundary>
+  );
+}
+
+/** After a fault in something that floats: closes it, so that the window can be used again. */
+function CloseAll({ onDone }: { onDone: () => void }) {
+  useEffect(() => {
+    menu.set(null);
+    paletteOpen.set(false);
+    paneKeys.set(false);
+    snack.set(null);
+    const timer = setTimeout(onDone, 500);
+    return () => clearTimeout(timer);
+  });
+  return null;
+}
+
+function All() {
   const openMenu = useStore(menu);
   const isPaletteOpen = useStore(paletteOpen);
   const hasPaneKeys = useStore(paneKeys);
@@ -109,14 +132,21 @@ function Snack() {
   const [last, setLast] = useState(now);
   if (now && now !== last) setLast(now);
   return (
-    <div className={cx('snack', now && 'on')} role="status">
-      <span>{last?.text}</span>
+    <div
+      className={cx('snack', now && 'on')}
+      role="status"
+      onPointerEnter={() => holdSnack(true)}
+      onPointerLeave={() => holdSnack(false)}
+      onFocus={() => holdSnack(true)}
+      onBlur={() => holdSnack(false)}
+    >
+      <span data-tip={last?.text}>{last?.text}</span>
       {last?.undo && (
         <button
           type="button"
           onClick={() => {
-            last.undo!();
-            snack.set(null);
+            focusTab(); // The button goes away.
+            undo(last.undo!);
           }}
         >
           Undo
@@ -126,7 +156,9 @@ function Snack() {
   );
 }
 
+/** The pane keys, on one line in the title bar. What does not fit is left out; Settings has them all. */
 function KeyStrip() {
+  const isCovered = useStore(snack, (now) => now !== null);
   const element = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     enter(element.current!, 'strip');
@@ -134,13 +166,19 @@ function KeyStrip() {
     return () => document.body.classList.remove('panekeys');
   }, []);
   return (
-    <div ref={element} className="keystrip">
-      {PANE_KEYS.map(({ keys, short }) => (
-        <span key={keys}>
-          <kbd>{keys}</kbd>
-          {short}
-        </span>
-      ))}
+    <div ref={element} className={cx('keystrip', isCovered && 'covered')}>
+      <div>
+        {PANE_KEYS.slice(0, -1).map(({ keys, short }) => (
+          <span key={keys}>
+            <kbd>{keys}</kbd>
+            {short}
+          </span>
+        ))}
+      </div>
+      <span>
+        <kbd>{PANE_KEYS.at(-1)!.keys}</kbd>
+        {PANE_KEYS.at(-1)!.short}
+      </span>
     </div>
   );
 }
@@ -198,9 +236,13 @@ function Tip() {
 }
 
 const TELL_AFTER = 800;
+/** For words with a path in them. */
+const TIME_TO_NOTE = 30_000;
 
-/** Says in the title bar that the connection is lost. Short gaps are not worth a word. */
+/** Says in the title bar that the connection is lost, or that the engine hangs. Short gaps are not worth a word. */
 export function Connection() {
+  const isCovered = useStore(snack, (now) => now !== null);
+  const hasPaneKeys = useStore(paneKeys);
   // An engine that hangs keeps its connection, but nothing gets through.
   const isOffline = useEngine((state) => state.connection === 'offline' || state.problem !== null);
   const problem = useEngine((state) => state.problem);
@@ -219,10 +261,10 @@ export function Connection() {
   return (
     <div role="status">
       {isShown && (
-        <p className="connection" data-tip={text}>
+        <p className={cx('connection', (isCovered || hasPaneKeys) && 'covered')} data-tip={text}>
           <Icon name="cloud_off" />
           <span>{text}</span>
-          <Remedy problem={problem} />
+          <Remedy problem={problem} look="text" />
         </p>
       )}
     </div>
@@ -230,7 +272,7 @@ export function Connection() {
 }
 
 /** The button for the problems that only the user can end. */
-function Remedy({ problem }: { problem: Problem | null }) {
+function Remedy({ problem, look }: { problem: Problem | null; look: 'text' | 'filled' }) {
   const [isBusy, setBusy] = useState(false);
   const act = (work: () => Promise<unknown>) => () => {
     setBusy(true);
@@ -238,7 +280,13 @@ function Remedy({ problem }: { problem: Problem | null }) {
   };
   if (problem?.code === 'engine-hangs') {
     return (
-      <button type="button" className="text" disabled={isBusy} onClick={act(() => window.puffin.restartEngine())}>
+      <button
+        type="button"
+        className={look}
+        data-tip="Agents that are working stop. You can continue them."
+        disabled={isBusy}
+        onClick={act(() => window.puffin.restartEngine())}
+      >
         Restart the engine
       </button>
     );
@@ -248,10 +296,10 @@ function Remedy({ problem }: { problem: Problem | null }) {
     const reply = await window.puffin.startFresh();
     if (!reply.ok) return showSnack([reply.problem.message, reply.problem.fix].filter(Boolean).join(' '));
     const { chats, isComplete, keptAs } = reply.value;
-    showSnack(`${plural(chats, 'chat')} saved${isComplete ? '' : ', and some things could not be read'}. The damaged file is kept as ${keptAs}.`);
+    showSnack(`${plural(chats, 'chat')} saved${isComplete ? '' : ', and some things could not be read'}. The damaged file is kept as ${keptAs}.`, null, TIME_TO_NOTE);
   };
   return (
-    <button type="button" className="text" disabled={isBusy} onClick={act(startFresh)}>
+    <button type="button" className={look} disabled={isBusy} onClick={act(startFresh)}>
       Start fresh
     </button>
   );
@@ -270,7 +318,7 @@ export function Starting() {
     <div className="empty starting" role="status">
       <h2>{problem?.message ?? 'Starting'}</h2>
       <p>{problem ? problem.fix : 'The engine takes a little longer than usual.'}</p>
-      <Remedy problem={problem} />
+      <Remedy problem={problem} look="filled" />
       <Snack />
     </div>
   );

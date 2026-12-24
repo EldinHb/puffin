@@ -1,0 +1,76 @@
+import { toProblem } from '../../protocol/index.ts';
+import { engineState, request, subscribe } from '../client.ts';
+import { isRecord } from '../lib/check.ts';
+import { savedStore } from '../lib/saved.ts';
+
+// Messages on their way to the engine. A message is always somewhere the user can see it: in the box,
+// here, or in the chat. That also holds when the engine hangs, stops, or the app quits meanwhile.
+
+/** What a new chat starts with. */
+export interface ChatStart {
+  projectId: string;
+  agentId: string;
+  modelId: string;
+  effortId: string | null;
+}
+
+export interface Sending {
+  /** The engine carries out one id only once, so a message can safely go again. */
+  id: string;
+  /** The chat, or the tab of a chat that is starting. */
+  key: string;
+  text: string;
+  /** Null for a message in a chat that exists. */
+  start: ChatStart | null;
+}
+
+const isStart = (one: unknown): one is ChatStart =>
+  isRecord(one) && [one.projectId, one.agentId, one.modelId, one.effortId ?? ''].every((part) => typeof part === 'string');
+
+const isSending = (one: unknown): one is Sending =>
+  isRecord(one) && [one.id, one.key, one.text].every((part) => typeof part === 'string') && (one.start === null || isStart(one.start));
+
+export const sending = savedStore<Sending[]>('sending', [], (saved) => (Array.isArray(saved) ? saved.filter(isSending) : null));
+
+export const isStarting = (tabId: string) => sending.get().some(({ key }) => key === tabId);
+
+export function putOnItsWay(key: string, text: string, start: ChatStart | null): Sending {
+  const message = { id: crypto.randomUUID(), key, text, start };
+  sending.set((now) => [...now, message]);
+  return message;
+}
+
+const until = (isSo: () => boolean) =>
+  new Promise<void>((resolve) => {
+    const stop = subscribe(() => {
+      if (!isSo()) return;
+      stop();
+      resolve();
+    });
+  });
+
+const isOnline = () => engineState().connection === 'online';
+
+/**
+ * Sends a message until the engine answers, and returns the chat it is in. Throws when it is refused.
+ * After a lost connection nobody knows whether it arrived, so it goes again when the engine is back.
+ * They wait in the order in which they were written, and so they go.
+ */
+export async function carryOut({ id, key, text, start }: Sending): Promise<string> {
+  try {
+    for (;;) {
+      try {
+        if (start) return (await request('startChat', { ...start, text, messageId: id })).chatId;
+        await request('sendMessage', { chatId: key, text, messageId: id });
+        return key;
+      } catch (error) {
+        if (toProblem(error).code !== 'offline') throw error;
+        // The answer can be here just before the news that the connection is gone.
+        if (isOnline()) await until(() => !isOnline());
+        await until(isOnline);
+      }
+    }
+  } finally {
+    sending.set((now) => now.filter((one) => one.id !== id));
+  }
+}

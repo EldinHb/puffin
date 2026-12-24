@@ -1,16 +1,18 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import type { Agent, ChatState } from '../../protocol/index.ts';
+import type { Agent, AgentModel, ChatState, WaitingMessage } from '../../protocol/index.ts';
 import { request, useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import type { IconName } from '../icons/icons.ts';
 import { focusInside } from '../lib/focus.ts';
-import { cx, dollars, shortNumber } from '../lib/text.ts';
+import { cx, dollars } from '../lib/text.ts';
 import { useStore } from '../lib/store.ts';
+import { placeOf } from '../lib/places.ts';
 import { openMenu, type MenuItem } from '../shell/state.ts';
 import { attempt, openFolder, problems, sendDraft, setProblem, startChat, stopTurn, takeBack } from './actions.ts';
 import { choices, choose, drafts, lastChoice, resolve, setDraft, type Start } from './drafts.ts';
+import { splitModels } from './models.ts';
 import { Notice } from './Notice.tsx';
-import { outbox } from './outbox.ts';
+import { sending } from './sending.ts';
 import { Trust } from './Trust.tsx';
 import { isWorking, totalUse } from './turns.ts';
 import { describeUse } from './Work.tsx';
@@ -91,8 +93,37 @@ export function ComposerNews({ tabId, chat }: { tabId: string; chat: ChatState |
       )}
       {shown && <Notice problem={shown} />}
       {chat && chat.chat.waiting.length > 0 && <Waiting chat={chat} />}
-      {chat && <Sending chat={chat} />}
+      <OnItsWay chatKey={chat?.chat.id ?? tabId} waiting={chat?.chat.waiting} />
     </>
+  );
+}
+
+const TELL_AFTER = 250;
+
+/** Messages that the engine did not answer yet. Mostly that takes no time, and then there is nothing to see. */
+function OnItsWay({ chatKey, waiting = [] }: { chatKey: string; waiting?: WaitingMessage[] | undefined }) {
+  const all = useStore(sending);
+  const own = all.filter(({ id, key }) => key === chatKey && !waiting.some((message) => message.id === id));
+  const [isLong, setLong] = useState(false);
+  const first = own[0]?.id;
+  useEffect(() => {
+    if (!first) return;
+    const timer = setTimeout(() => setLong(true), TELL_AFTER);
+    return () => {
+      clearTimeout(timer);
+      setLong(false);
+    };
+  }, [first]);
+  if (!own.length || !isLong) return null;
+  return (
+    <ul className="waiting" aria-label="Messages on their way">
+      {own.map(({ id, text }) => (
+        <li key={id}>
+          <span data-tip={text}>{text}</span>
+          <small className="dim">Sending</small>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -122,28 +153,6 @@ function Waiting({ chat: state }: { chat: ChatState }) {
   );
 }
 
-/** What the engine has not answered yet. That normally takes a few milliseconds, which is not worth a word. */
-function Sending({ chat: { chat } }: { chat: ChatState }) {
-  const all = useStore(outbox);
-  const [late, setLate] = useState<string[]>([]);
-  useEffect(() => {
-    const timer = setTimeout(() => setLate(all.map((one) => one.id)), 500);
-    return () => clearTimeout(timer);
-  }, [all]);
-  const shown = all.filter((one) => one.chatId === chat.id && late.includes(one.id) && !chat.waiting.some(({ id }) => id === one.id));
-  if (!shown.length) return null;
-  return (
-    <ul className="waiting" aria-label="Messages on their way">
-      {shown.map(({ id, text }) => (
-        <li key={id}>
-          <span data-tip={text}>{text}</span>
-          <small className="dim">Sending</small>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
 // ---- What a new chat starts with ----
 
 export function useStart(tabId: string): Start {
@@ -165,6 +174,7 @@ function StartChips({ tabId }: { tabId: string }) {
   const agents = useEngine((state) => state.agents);
   const { project, agent, model, effortId } = useStart(tabId);
 
+  const name = project && [project.name, placeOf(project, projects)].filter(Boolean).join(', ');
   const pickProject = (anchor: HTMLElement) => {
     if (!projects.length) return void chooseFolder(tabId);
     openMenu(anchor, 'Project', [
@@ -175,8 +185,8 @@ function StartChips({ tabId }: { tabId: string }) {
 
   return (
     <>
-      <Chip icon="folder" label={project ? `Project: ${project.name}` : undefined} onOpen={pickProject}>
-        {project?.name ?? 'Choose a folder'}
+      <Chip icon="folder" label={project ? `Project: ${name}` : undefined} onOpen={pickProject}>
+        {name ?? 'Choose a folder'}
       </Chip>
       {!agents.length && <span className="dim">Looking for agents…</span>}
       {agent && (
@@ -201,7 +211,7 @@ function StartChips({ tabId }: { tabId: string }) {
       {agent && model && (
         <Chip
           label={`Model: ${model.name}`}
-          onOpen={(anchor) => openMenu(anchor, 'Model', modelItems(agent, model.id, (modelId) => choose(tabId, { modelId })))}
+          onOpen={(anchor) => openMenu(anchor, 'Model', modelItems(anchor, agent, model.id, (modelId) => choose(tabId, { modelId })))}
         >
           {shortName(model.name)}
         </Chip>
@@ -218,8 +228,13 @@ function StartChips({ tabId }: { tabId: string }) {
   );
 }
 
-const modelItems = (agent: Agent, modelId: string, pick: (modelId: string) => void): MenuItem[] =>
-  agent.models.map(({ id, name }) => ({ text: name, checked: id === modelId, run: () => pick(id) }));
+/** The current models, and the chosen one. The older ones are behind one more step. */
+function modelItems(anchor: HTMLElement, agent: Agent, modelId: string, pick: (modelId: string) => void): MenuItem[] {
+  const { current, older } = splitModels(agent.models);
+  const item = ({ id, name }: AgentModel): MenuItem => ({ text: name, checked: id === modelId, run: () => pick(id) });
+  const more: MenuItem = { text: 'More models', icon: 'more_horiz', run: () => openMenu(anchor, 'More models', older.map(item)) };
+  return [...current.map(item), ...older.filter(({ id }) => id === modelId).map(item), ...(older.length ? [more] : [])];
+}
 
 function effortItems(agent: Agent, modelId: string, effortId: string | null, pick: (effortId: string | null) => void): MenuItem[] {
   const model = agent.models.find((one) => one.id === modelId);
@@ -250,7 +265,7 @@ function ChatChips({ chat: { chat, turns } }: { chat: ChatState }) {
     const efforts = effortItems(agent, chat.modelId, chat.effortId, (effortId) => update({ effortId }));
     openMenu(anchor, 'Model and effort', [
       { head: 'Model, from the next message on' },
-      ...modelItems(agent, chat.modelId, (modelId) => update({ modelId })),
+      ...modelItems(anchor, agent, chat.modelId, (modelId) => update({ modelId })),
       ...(efforts.length ? [{ head: 'Effort' }, ...efforts] : []),
     ]);
   };
@@ -262,9 +277,9 @@ function ChatChips({ chat: { chat, turns } }: { chat: ChatState }) {
           {[shortName(model.name), chat.effortId && effortName(agent, model.id, chat.effortId)].filter(Boolean).join(', ')}
         </Chip>
       )}
-      {use && (
+      {use && use.dollars !== null && (
         <span className="dim use" data-tip={describeUse(use)}>
-          {use.dollars === null ? `${shortNumber(use.inputTokens + use.outputTokens)} tokens` : dollars(use.dollars)}
+          {dollars(use.dollars)}
         </span>
       )}
     </>

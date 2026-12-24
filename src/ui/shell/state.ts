@@ -88,19 +88,48 @@ export function closeMenu({ focusBack = false } = {}) {
   if (focusBack) open?.anchor.focus();
 }
 
+/** Something that can be taken back. */
+export interface Undo {
+  /** As a command: "Bring back “Fix the date”". */
+  name: string;
+  run: () => void;
+}
+
+/** The last things that can still be taken back, newest last. */
+export const undos = createStore<Undo[]>([]);
+const UNDOS = 20;
+
+/** Takes back the last thing, or this one. */
+export function undo(which = undos.get().at(-1)) {
+  if (!which || !undos.get().includes(which)) return;
+  undos.set((now) => now.filter((one) => one !== which));
+  if (snack.get()?.undo === which) snack.set(null);
+  which.run();
+}
+
 interface Snack {
   text: string;
-  undo: (() => void) | null;
+  undo: Undo | null;
 }
 
 export const snack = createStore<Snack | null>(null);
 let snackTimer: ReturnType<typeof setTimeout> | undefined;
 
-/** A short message at the bottom. It leaves by itself. */
-export function showSnack(text: string, undo: (() => void) | null = null) {
+const SNACK_TIME = 7000;
+let snackTime = SNACK_TIME;
+
+/** A short message in the title bar, where it covers nothing. It leaves by itself; what it can undo stays possible. */
+export function showSnack(text: string, undo: Undo | null = null, time = SNACK_TIME) {
+  snackTime = time;
+  if (undo) undos.set((now) => [...now, undo].slice(-UNDOS));
   snack.set({ text, undo });
+  holdSnack(false);
+}
+
+/** While the pointer or the focus is on it, it stays. */
+export function holdSnack(isHeld: boolean) {
   clearTimeout(snackTimer);
-  snackTimer = setTimeout(() => snack.set(null), 7000);
+  if (!isHeld) snackTimer = setTimeout(() => snack.set(null), snackTime);
 }
 
 /** Read out by a screen reader. */

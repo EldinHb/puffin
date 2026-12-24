@@ -11,7 +11,7 @@ import { Approval, Question } from './Ask.tsx';
 import { Entering } from './Entering.tsx';
 import { Markdown } from './markdown/Markdown.tsx';
 import { Notice } from './Notice.tsx';
-import { turnsOf, type TurnView } from './turns.ts';
+import { isWorking, turnsOf, whyUnanswered, type TurnView } from './turns.ts';
 import { useStickyScroll } from './useStickyScroll.ts';
 import { Work } from './Work.tsx';
 
@@ -27,7 +27,7 @@ export interface ConversationHandle {
  * `isAllNew`: the chat began in front of the user, so its first message enters too.
  */
 export function Conversation({ chat, isAllNew, ref }: { chat: ChatState; isAllNew: boolean; ref: Ref<ConversationHandle> }) {
-  const { scroller, content, toEnd, holdPlace } = useStickyScroll();
+  const { scroller, content, toEnd, holdPlace, hasNew } = useStickyScroll(isWorking(chat));
   useImperativeHandle(ref, () => ({ toEnd }));
   const views = turnsOf(chat);
   const [hidden, setHidden] = useState(() => {
@@ -57,14 +57,32 @@ export function Conversation({ chat, isAllNew, ref }: { chat: ChatState; isAllNe
   }, [hidden]);
 
   return (
-    <div className="scroll" ref={scroller} tabIndex={0} role="region" aria-label="Chat">
-      <div className="col" ref={content}>
-        <div ref={top} />
-        {views.slice(hidden).map((view, index, shown) => (
-          <TurnBlock key={view.turn.id} view={view} isLast={index === shown.length - 1} />
-        ))}
+    <>
+      <div className="scroll" ref={scroller} tabIndex={0} role="region" aria-label="Chat">
+        <div className="col" ref={content}>
+          <div ref={top} />
+          {views.slice(hidden).map((view, index, shown) => (
+            <TurnBlock key={view.turn.id} view={view} isLast={index === shown.length - 1} />
+          ))}
+        </div>
       </div>
-    </div>
+      {hasNew && (
+        <div className="newest">
+          <button
+            type="button"
+            className="icon"
+            aria-label="To the newest"
+            data-tip="To the newest"
+            onClick={() => {
+              scroller.current?.focus({ preventScroll: true }); // The button goes away.
+              toEnd();
+            }}
+          >
+            <Icon name="keyboard_arrow_down" />
+          </button>
+        </div>
+      )}
+    </>
   );
 }
 
@@ -76,17 +94,17 @@ const TurnBlock = memo(function TurnBlock({ view: { turn, items }, isLast }: { v
   const writing = turn.state === 'working' ? items.at(-1)?.id : undefined;
   return (
     <div className="turn">
-      {items.map((item) => (item.kind === 'step' || item.kind === 'result' ? null : <Said key={item.id} item={item} isStreaming={item.id === writing} />))}
+      {items.map((item) => (item.kind === 'step' || item.kind === 'result' ? null : <Said key={item.id} item={item} isStreaming={item.id === writing} unanswered={whyUnanswered(turn)} />))}
       <Entering as="div" kind="rise" className="msg" id={`${turn.id}-work`}>
         <Work turn={turn} steps={steps} isWaiting={items.some(waitsForUser)} />
       </Entering>
-      {items.map((item) => item.kind === 'result' && <Said key={item.id} item={item} isStreaming={false} />)}
+      {items.map((item) => item.kind === 'result' && <Said key={item.id} item={item} isStreaming={false} unanswered="" />)}
       {(turn.state === 'stopped' || turn.state === 'failed') && <Ending turn={turn} canContinue={isLast} />}
     </div>
   );
 });
 
-const Said = memo(function Said({ item, isStreaming }: { item: Exclude<Item, StepItem>; isStreaming: boolean }) {
+const Said = memo(function Said({ item, isStreaming, unanswered }: { item: Exclude<Item, StepItem>; isStreaming: boolean; unanswered: string }) {
   switch (item.kind) {
     case 'text':
       return (
@@ -95,9 +113,9 @@ const Said = memo(function Said({ item, isStreaming }: { item: Exclude<Item, Ste
         </Entering>
       );
     case 'approval':
-      return <Approval item={item} />;
+      return <Approval item={item} unanswered={unanswered} />;
     case 'question':
-      return <Question item={item} />;
+      return <Question item={item} unanswered={unanswered} />;
     case 'result':
       return (
         <Entering as="section" kind="grow" className="card" id={item.id} label="Changed files">
