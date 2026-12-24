@@ -17,7 +17,7 @@ test('a small fix, a result of only that, and CLAUDE.md is followed', async ({ r
   await real.until('Done');
   expect(real.read('sum.js')).toContain('a + b');
   expect(real.text()).toContain('KIWI');
-  expect(real.chat.items.at(-1)).toMatchObject({ kind: 'result', files: [{ path: 'sum.js', added: 1, removed: 1 }] });
+  expect(real.chat.items.at(-1)).toMatchObject({ kind: 'result', repositories: [{ files: [{ path: 'sum.js', added: 1, removed: 1 }] }] });
   expect(real.git('show', `refs/puffin/checkpoints/${real.turn.checkpointId}:sum.js`)).toContain('a - b');
   expect(real.git('status', '--porcelain')).toBe(` M sum.js\n${before}`);
   expect(real.turn.usage!.dollars).toBeGreaterThan(0);

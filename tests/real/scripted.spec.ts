@@ -298,7 +298,7 @@ test('nothing an agent leaves behind makes git start a program outside the sandb
   await real.answerAll(false);
   await real.until('Done');
   expect(real.chat.turns.map(({ checkpointId }) => checkpointId !== null)).toEqual([true, true]);
-  expect(real.turn.checkpointGaps).toEqual(['submodules']);
+  expect(real.turn.checkpointGaps.map(({ what }) => what)).toEqual(['submodules']);
   expect(existsSync(outside)).toBe(false);
   // The traps do work for whoever runs git without care.
   real.git('status', '--short');
