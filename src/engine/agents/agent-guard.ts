@@ -168,11 +168,12 @@ export abstract class AgentGuard {
 
     const sending = this.turn.sandbox ? null : sendsSomething(command);
     const sends = sending !== null && sending.kind !== 'unclear';
-    const reason = sends ? `${sending.reason} ${SENDS_REASON}` : changesOneOf(this.turn.hookScripts, command, call.cwd) ? HOOK_REASON : await this.losesWork(call, command);
+    const isTheirs = !this.turn.sandbox && this.turn.repositories.some(({ folder, origin }) => folder !== origin && worksIn(command, call.cwd, origin));
+    const reason = sends ? `${sending.reason} ${SENDS_REASON}` : isTheirs ? THEIRS_REASON : changesOneOf(this.turn.hookScripts, command, call.cwd) ? HOOK_REASON : await this.losesWork(call, command);
     if (reason) {
       await this.ask(call, command, reason);
-      if (!sends || this.wall !== 'auto') return run;
-      // Codex keeps commands off the network here, and its reviewing model would judge what the user just decided.
+      if (!(sends || isTheirs) || this.wall !== 'auto') return run;
+      // Codex keeps commands in the copy and off the network here, and its reviewing model would judge what the user just decided.
       this.agreed.add(keyOf(call));
       await this.setReviewer('user');
       return { do: 'refuse', reason: AGAIN };
@@ -199,8 +200,6 @@ export abstract class AgentGuard {
 
   /** Why the user cannot get back what this command changes in the project. */
   private async losesWork({ cwd }: Known, command: string): Promise<string | null> {
-    // First, because it is not in any checkpoint of this chat.
-    if (!this.turn.sandbox && this.turn.repositories.some(({ folder, origin }) => folder !== origin && worksIn(command, cwd, origin))) return THEIRS_REASON;
     for (const { folder, repository, hasCheckpoint } of this.writable) {
       const reason = repository && hasCheckpoint ? await destroys(command, cwd, repository, [...this.worktrees]) : changesSomething(command, cwd, folder) ? NO_CHECKPOINT : null;
       if (reason) return reason;
@@ -231,6 +230,7 @@ export abstract class AgentGuard {
   private async whyAskChange(paths: string[]): Promise<string | null> {
     const { places, hookScripts } = this.turn;
     if (paths.some((path) => hookScripts.some((script) => isInside(path, script)))) return HOOK_REASON;
+    if (paths.some((path) => !this.repositoryAt(path) && this.turn.repositories.some(({ origin }) => isInside(realPath(origin), path)))) return THEIRS_REASON;
     for (const path of paths) {
       // In its sandbox for Auto, the reviewing model judges what is outside the project.
       const at = this.repositoryAt(path);

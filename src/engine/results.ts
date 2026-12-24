@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { ProblemError, type ChangedRepository, type FileDiff, type Item, type Params, type Problem, type ResultItem, type TestRun, type Turn, testsOf } from '../protocol/index.ts';
 import type { Accepted, Copies, Finished } from './copies.ts';
 import { logFault } from './log.ts';
@@ -46,9 +47,13 @@ export class Results {
       const detail = `This chat may only read it, so this is not in the result: ${paths.slice(0, MOST_NAMED).join(', ')}${paths.length > MOST_NAMED ? ` and ${paths.length - MOST_NAMED} more` : ''}`;
       add({ kind: 'step', action: 'other', title, detail: visible(detail), note: null, helper: null, output: null, state: 'done' });
     }
+    const chat = this.store.chat(turn.chatId)!;
+    const keptIn = (id: string) => made.kept.find(({ repositoryId }) => repositoryId === id)?.kept;
+    const repositoriesNow = chat.repositories.map((one) => (one.worktree && keptIn(one.repositoryId) ? { ...one, worktree: { ...one.worktree, kept: keptIn(one.repositoryId)! } } : one));
+    if (!isDeepStrictEqual(repositoriesNow, chat.repositories)) this.store.putChat({ ...chat, repositories: repositoriesNow });
     for (const { repositoryId, names } of made.branches) {
       const title = `Keep commits on ${names.join(', ')} in the copy`;
-      const detail = `The agent made them in its copy of ${this.store.repository(repositoryId)!.name}. Your own ${names.length === 1 ? 'branch did' : 'branches did'} not change, and Accept does not bring them. Ask the agent to push or merge them when you want them.`;
+      const detail = `The agent made them in its copy of ${this.store.repository(repositoryId)!.name}. Your own ${names.length === 1 ? 'branch did' : 'branches did'} not change, and Accept does not bring them. Ask the agent to push or merge them when you want them. Puffin keeps them, also when this chat is removed.`;
       add({ kind: 'step', action: 'other', title: visible(title), detail, note: null, helper: null, output: null, state: 'done' });
     }
     const last = this.last(turn.chatId);

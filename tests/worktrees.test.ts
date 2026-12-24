@@ -124,7 +124,6 @@ test('a copy that is gone is made again with the work in it, after its setup', a
   const begun = await begin('echo 1 > n.txt; git add .; git commit -qm one; echo 2 > m.txt', { setup: 'ls > .env' });
   const { top } = copy(begun);
   rmSync(top, { recursive: true });
-  expect(await begun.client.request('rewind', { chatId: begun.chatId, turnId: begun.client.chat(begun.chatId).turns[0]!.id })).toMatchObject({ problem: { code: 'folder-missing' } });
   await begun.say('echo 3 > o.txt; cat .env');
   expect(filesIn(begun)).toEqual(['added m.txt', 'added n.txt', 'added o.txt']);
   expect(gitIn(top, 'log', '-1', '--format=%s')).toBe('one');
@@ -134,6 +133,27 @@ test('a copy that is gone is made again with the work in it, after its setup', a
   expect([read('n.txt'), read('m.txt'), read('o.txt')]).toEqual(['1\n', '2\n', '3\n']);
   await begun.say('echo 4 > p.txt');
   expect(filesIn(begun)).toEqual(['added p.txt']);
+});
+
+test('without its copy a chat can still be rewound, and its work thrown away and brought back', async () => {
+  const begun = await begin('echo 1 > n.txt');
+  await begun.say('echo 2 > n.txt; echo 2 > m.txt');
+  const { top } = copy(begun);
+  const without = async (method: 'throwAwayResult' | 'bringBackResult') => {
+    rmSync(top, { recursive: true, force: true });
+    await begun.client.ask(method, naming(result(begun)));
+  };
+  await without('throwAwayResult');
+  await without('bringBackResult');
+  rmSync(top, { recursive: true, force: true });
+  await begun.client.ask('rewind', { chatId: begun.chatId, turnId: begun.client.chat(begun.chatId).turns[1]!.id });
+  await begun.client.ask('undoRewind', { chatId: begun.chatId });
+  await begun.client.ask('rewind', { chatId: begun.chatId, turnId: begun.client.chat(begun.chatId).turns[1]!.id });
+  await begun.say('cat n.txt; ls');
+  expect(begun.client.texts(begun.chatId).at(-1)).toBe('1\na.txt\nb.txt\nn.txt\n');
+  await without('throwAwayResult');
+  await begun.say('ls');
+  expect(begun.client.texts(begun.chatId).at(-1)).toBe('a.txt\nb.txt\n');
 });
 
 test('a copy that could not be set up again keeps the work, and Accept still works', async () => {

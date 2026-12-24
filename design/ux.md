@@ -46,7 +46,7 @@ Each chat has a mode: how much the agent asks. It stands in the reply box beside
 | Accept edits | Changes project files without asking if you can get them back. Outside the sandbox, most commands ask. New chats start here |
 | Plan | Reads and makes a plan, changes nothing until you agree |
 | Auto | Judges by itself what is safe, asks about the rest |
-| Full access | Asks nothing, also not before a push |
+| Full access | Asks nothing, also not before a push or a change to your own folder |
 
 - **Changing it:** the menu explains each mode in a line. Shift + Tab in the reply box goes to the next one, but never to Full access: you choose that by name, in the menu or the palette, without a dialog. Tab and F6 still leave the box.
 - **No slip gives Full access.** The palette finds it only by “full” or “mode”, always last and never chosen beforehand, also not when it was used lately. The mode of now is in the list, marked “Now”.

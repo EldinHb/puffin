@@ -1,14 +1,14 @@
 import { execFile, execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, expect, vi } from 'vitest';
 import type { TurnInput } from '../src/engine/agents/agent.ts';
 import type { Store } from '../src/engine/store.ts';
 import { Worktrees } from '../src/engine/worktrees.ts';
 import type { Params, ResultItem, Worktree } from '../src/protocol/index.ts';
 import { agentThat, eventually, firstOf, naming, online, openTrusted, start, stop, type TestClient } from './engine-client.ts';
+import { wholeOf } from './whole-of.ts';
 
 // A chat in its own copy, with real git. Each message to the agent is a command that it runs there.
 
@@ -28,35 +28,6 @@ export function write(path: string, text: string, place = project) {
   writeFileSync(join(place, path), text);
 }
 export const read = (path: string, place = project) => readFileSync(join(place, path), 'utf8');
-
-/** Everything that is the user's in a repository. What Puffin keeps in it has a name of its own, and is left out. */
-export function wholeOf(place: string): Record<string, string> {
-  const all: Record<string, string> = {};
-  const look = (at: string, name: string) => {
-    for (const one of readdirSync(at).sort()) {
-      if (one === '.git' && name === '') continue;
-      const path = join(at, one);
-      const stat = lstatSync(path);
-      if (stat.isDirectory()) look(path, `${name}${one}/`);
-      else all[`${name}${one}`] = stat.isSymbolicLink() ? `-> ${readlinkSync(path)}` : `${(stat.mode & 0o777).toString(8)} ${createHash('sha1').update(readFileSync(path)).digest('hex')}`;
-    }
-  };
-  look(place, '');
-  if (!existsSync(join(place, '.git'))) return all;
-  const own = gitIn(place, 'rev-parse', '--absolute-git-dir');
-  const common = resolve(place, gitIn(place, 'rev-parse', '--git-common-dir'));
-  look(join(common, 'hooks'), '.git/hooks/');
-  for (const name of ['config', 'config.worktree', 'packed-refs', 'shallow', 'info/exclude']) if (existsSync(join(common, name))) all[`.git/${name}`] = readFileSync(join(common, name), 'utf8');
-  return {
-    ...all,
-    head: readFileSync(join(own, 'HEAD'), 'utf8'),
-    index: gitIn(place, 'ls-files', '--stage', '-v'),
-    refs: gitIn(place, 'for-each-ref', '--format=%(refname) %(objectname)').split('\n').filter((line) => !line.startsWith('refs/puffin/')).join('\n'),
-    stash: gitIn(place, 'stash', 'list', '--format=%H %s'),
-    worktrees: gitIn(place, 'worktree', 'list', '--porcelain'),
-    inGit: readdirSync(own).filter((name) => /HEAD|MERGE|REVERT|rebase|BISECT|sequencer|lock|puffin/.test(name) && name !== 'puffin-accept-done').join(),
-  };
-}
 
 /** Nothing that happens in here may change anything of the user. */
 export async function changesNothing<T>(work: () => Promise<T>, places = [project]): Promise<T> {
