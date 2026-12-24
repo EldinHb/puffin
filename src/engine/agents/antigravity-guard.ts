@@ -3,8 +3,9 @@ import { isDeepStrictEqual } from 'node:util';
 import { isInside, realPath } from '../paths.ts';
 import { AgentGuard, ONLY_PLANNING, OWN_DATA, PASS, REFUSED, type Decision, type GuardTurn, type Known } from './agent-guard.ts';
 import type { TurnEvents } from './agent.ts';
-import { approvalDetail, describeTool, readsKeys, type ToolInput } from './claude-tools.ts';
+import { ADD_TOOL, approvalDetail, describeTool, readsKeys, type ToolInput } from './claude-tools.ts';
 import type { PatchedFile } from './codex-commands.ts';
+import { ONLY_MAIN } from './puffin-tools.ts';
 
 /** What Antigravity tells our hook, as far as we use it. */
 export interface AgyCall {
@@ -80,12 +81,12 @@ export class AntigravityGuard extends AgentGuard {
   seenCall = (id: string) => this.seen.get(id);
 
   isNote = ({ name, args }: Pick<AgyCall, 'name' | 'args'>) =>
-    this.notesFolder !== null && ['write_file', 'edit_file', 'read_file'].includes(name) && isInside(realPath(this.notesFolder), realPath(resolve(this.turn.folder, text(args, 'Path'))));
+    this.notesFolder !== null && ['write_file', 'edit_file', 'read_file'].includes(name) && isInside(realPath(this.notesFolder), realPath(resolve(this.folder, text(args, 'Path'))));
 
   async before(call: AgyCall): Promise<AgyAnswer> {
     this.seen.set(call.id, call);
     const command = call.name === 'run_command' ? text(call.args, 'CommandLine') : null;
-    const known: Known = { command, cwd: call.cwd || this.turn.folder, helper: call.helper && this.nameOf(call.helper), isAgreed: false };
+    const known: Known = { command, cwd: call.cwd || this.folder, helper: call.helper && this.nameOf(call.helper), isAgreed: false };
     const decision = await this.decide(call.id, known, async () => {
       const first = await this.check(known, call);
       // A rule of the user can still answer it, so then Antigravity asks. A "no" to that ends its turn.
@@ -117,10 +118,11 @@ export class AntigravityGuard extends AgentGuard {
     if (this.isNote(call)) return agreed(known);
     if (name === 'write_file' || name === 'edit_file') {
       const file: PatchedFile = { path: text(args, 'Path'), kind: name === 'edit_file' || args.Overwrite === true || args.Append === true ? 'update' : 'add' };
-      const decision = await this.change(known, [file], approvalDetail(this.turn.folder, translated(call).input, null));
+      const decision = await this.change(known, [file], approvalDetail(this.folder, translated(call).input, null, this.beside));
       return decision.do === 'pass' ? agreed(known) : decision;
     }
     if (name === 'read_file') return this.read(known, call);
+    if (translated(call).tool === ADD_TOOL) return call.helper ? { do: 'refuse', reason: ONLY_MAIN } : agreed(known); // It asks the user itself.
     if (this.modeId === 'full') return PASS;
     if (name === 'manage_task' && args.Action === 'send_input') return { do: 'refuse', reason: NO_INPUT };
     if (name === 'run_workflow') return (await this.askFor(call, known, WORKFLOW)) ? agreed(known) : { do: 'refuse', reason: REFUSED };
@@ -130,7 +132,7 @@ export class AntigravityGuard extends AgentGuard {
   private async read(known: Known, call: AgyCall): Promise<Decision> {
     const path = realPath(resolve(known.cwd, text(call.args, 'Path')));
     if (this.isOwnData(path)) return { do: 'refuse', reason: OWN_DATA };
-    const reason = this.modeId === 'full' ? null : readsKeys(this.turn.folder, 'Read', { path });
+    const reason = this.modeId === 'full' ? null : readsKeys(this.folder, 'Read', { path });
     if (reason && !(await this.askFor(call, known, reason))) return { do: 'refuse', reason: REFUSED };
     return agreed(known);
   }
@@ -140,7 +142,7 @@ export class AntigravityGuard extends AgentGuard {
     const call = this.seen.get(id)!;
     const { name, args } = call;
     if (known.command !== null) known.isAgreed = await this.onCommand(id, known.command, null);
-    else if (name === 'call_mcp_tool') known.isAgreed = await this.onTool(text(args, 'ServerName'), text(args, 'ToolName'), translated(call).input, known.helper);
+    else if (name === 'call_mcp_tool') known.isAgreed = await this.onTool(text(args, 'ServerName'), text(args, 'ToolName'), translated(call).input, known.helper, known.at);
     else if (this.modeId === 'full') known.isAgreed = true;
     else await this.askFor(call, known, this.modeId === 'plan' ? ONLY_PLANNING : null);
     return known.isAgreed;
@@ -148,7 +150,7 @@ export class AntigravityGuard extends AgentGuard {
 
   private async askFor(call: AgyCall, known: Known, reason: string | null): Promise<boolean> {
     const { tool, input } = translated(call);
-    const allowed = await this.approve({ title: describeTool(this.turn.folder, tool, input).title, detail: approvalDetail(this.turn.folder, input, null), reason, helper: known.helper });
+    const allowed = await this.approve({ title: describeTool(this.folder, tool, input).title, detail: approvalDetail(this.folder, input, null, this.beside), reason, helper: known.helper }, known.at);
     known.isAgreed = allowed;
     return allowed;
   }

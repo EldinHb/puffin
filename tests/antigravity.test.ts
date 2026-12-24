@@ -7,8 +7,7 @@ import { AntigravityGuard, type AgyCall } from '../src/engine/agents/antigravity
 import { readModels, usageOf } from '../src/engine/agents/antigravity-program.ts';
 import { AntigravityReader } from '../src/engine/agents/antigravity-reader.ts';
 import { AntigravityAgent } from '../src/engine/agents/antigravity.ts';
-import type { Step, TurnEvents, TurnInput } from '../src/engine/agents/agent.ts';
-import { CodexAgent } from '../src/engine/agents/codex.ts';
+import type { Step, TurnEvents } from '../src/engine/agents/agent.ts';
 import { projectInstructions } from '../src/engine/agents/codex-instructions.ts';
 import { readSettings, whatFolderBrings } from '../src/engine/folder.ts';
 import type { Usage } from '../src/protocol/index.ts';
@@ -67,7 +66,7 @@ function reader() {
   const steps = new Map<string, Step>();
   const uses: Usage[] = [];
   const events = { text: (_: string, piece: string) => said.push(piece), step: (key: string, step: Step) => steps.set(key, step), usage: (usage: Usage) => uses.push(usage), model: () => {}, chosenModel: () => {} };
-  return { reader: new AntigravityReader(folder, events as unknown as TurnEvents, 'gemini-4-neon', 'Neon', () => false), said, steps, uses };
+  return { reader: new AntigravityReader(folder, [], events as unknown as TurnEvents, 'gemini-4-neon', 'Neon', () => false), said, steps, uses };
 }
 const chunk = (text: string, messageId = 'step-1') => ({ sessionUpdate: 'agent_message_chunk', messageId, content: { type: 'text', text } });
 
@@ -115,7 +114,7 @@ test('the output of a command is what the command said', () => {
 
 function guard(modeId: string, answer = false, rules: 'none' | 'count' | 'rewritten' = 'none') {
   const asked: string[] = [];
-  const turn = { folder, repository: null, hasCheckpoint: false, sandbox: false, allowRules: [], hookScripts: [], hasToken: false, places: { gitFolder: null, worktrees: [], branches: null, closed: [], hasFilters: false } };
+  const turn = { repositories: [{ id: 'one', name: 'one', access: 'change' as const, folder, repository: null, hasCheckpoint: false, allowRules: [] }], sandbox: false, hookScripts: [], hasToken: false, places: { worktrees: [], closed: [] } };
   const one = new AntigravityGuard(turn, join(folder, 'data'), modeId, { approve: ({ title, reason }) => (asked.push(`${title}: ${reason}`), Promise.resolve(answer)) }, rules, () => 'helper');
   const call = (name: string, args: object): AgyCall => ({ id: 'x', name, args: { ...args }, cwd: folder, helper: null });
   return { one, asked, before: (name: string, args: object) => one.before(call(name, args)) };
@@ -189,12 +188,4 @@ test('only the instructions that a copy lacks are passed on, because it reads th
   const text = projectInstructions(copy, { names: ['GEMINI.md'], isOnlyLeftOut: true });
   expect(text).toContain('ignored by git');
   expect(text).not.toContain('in both');
-});
-
-test('several repositories are refused before anything starts', async () => {
-  const turn = { repositories: [{ folder }, { folder }], signal: new AbortController().signal } as unknown as TurnInput;
-  const events = { onMode: () => {} } as unknown as TurnEvents;
-  for (const agent of [new AntigravityAgent(join(folder, 'data')), new CodexAgent(join(folder, 'data'))]) {
-    await expect(agent.run(turn, events)).rejects.toThrow('several repositories');
-  }
 });

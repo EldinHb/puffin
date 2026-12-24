@@ -2,7 +2,7 @@ import { ProblemError } from '../../protocol/index.ts';
 import type { Step, TurnEvents } from './agent.ts';
 import { translated, type AgyCall } from './antigravity-guard.ts';
 import { notSignedIn, usageOf, type Tokens } from './antigravity-program.ts';
-import { describeTool, outputOf, type ToolInput } from './claude-tools.ts';
+import { ADD_TOOL, describeTool, outputOf, type ToolInput } from './claude-tools.ts';
 
 /** What Antigravity tells during a turn, as far as we use it. */
 export interface Update {
@@ -43,6 +43,8 @@ export class AntigravityReader {
 
   constructor(
     private readonly folder: string,
+    /** The other repositories. One can come in later. */
+    private readonly beside: string[],
     private readonly events: TurnEvents,
     private readonly modelId: string,
     private readonly modelName: string,
@@ -70,8 +72,8 @@ export class AntigravityReader {
     }
     if (HIDDEN.has(name)) return;
     const { tool, input } = translated(call);
-    const { action, title, detail, note } = name === 'manage_task' ? { action: 'other' as const, title: 'Look after a running command', detail: null, note: null } : describeTool(this.folder, tool, input);
-    const shown = tool.startsWith('mcp__') && Object.keys(input).length ? JSON.stringify(input) : detail;
+    const { action, title, detail, note } = name === 'manage_task' ? { action: 'other' as const, title: 'Look after a running command', detail: null, note: null } : describeTool(this.folder, tool, input, this.beside);
+    const shown = tool.startsWith('mcp__') && tool !== ADD_TOOL && Object.keys(input).length ? JSON.stringify(input) : detail;
     this.put(id, { action, title, detail: shown, note: note || null, helper: helper && this.helperName(helper), output: null, state: 'working' });
   }
 

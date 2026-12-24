@@ -5,19 +5,20 @@ import { settleBranches } from '../git-tool.ts';
 import { spawnRecorded } from '../leftovers.ts';
 import { logFault } from '../log.ts';
 import { realPath } from '../paths.ts';
-import { MODES, type AgentAdapter, type TurnEvents, type TurnInput, type TurnRepository } from './agent.ts';
+import { MODES, type AgentAdapter, type TurnEvents, type TurnInput } from './agent.ts';
 import { hookScripts } from './claude-hooks.ts';
 import { withoutPushKeys } from './claude-program.ts';
-import { KEY_PLACES, type ToolInput } from './claude-tools.ts';
+import { ADD_TOOL, KEY_PLACES, type ToolInput } from './claude-tools.ts';
 import type { Wall } from './agent-guard.ts';
 import { CodexGuard, type HookCall } from './codex-guard.ts';
 import { instructionsFor } from './codex-instructions.ts';
 import { checkCodex, codexHome, findCodex, hasPrice, notSignedIn } from './codex-program.ts';
 import { CodexReader, type CodexEnd, type Note } from './codex-reader.ts';
 import { LinePeer, PeerEnded, RpcError } from './line-peer.ts';
-import { gitPlaces, withoutFollowing, type GitPlaces } from './places.ts';
+import { inParts } from './parts.ts';
+import { placesOf, withoutFollowing, type TurnPlaces } from './places.ts';
 import type { AgentProgram } from './program.ts';
-import { askTool, gitTools } from './puffin-tools.ts';
+import { askTool, gitTools, ONLY_MAIN, repositoryTool } from './puffin-tools.ts';
 import { startTurnServer, type TurnServer } from './turn-server.ts';
 
 // Codex through `codex app-server`, the one the user installed and signed in to. One turn is one
@@ -29,6 +30,7 @@ const CONTINUE = 'Your last turn was broken off, and the commands that were stil
 const RULES = 'You work inside Puffin, an app in which the user reads along. For your own edits, prefer the tool apply_patch over a script, because then the user sees the change itself. Other commands are fine, also when they write files. To ask the user something, use the tool ask_user of the MCP server puffin.';
 const SANDBOX_RULES =
   'Commands run in a sandbox: they can write in the project and have no network. To push, use the tool push of the MCP server puffin. Commands cannot change git’s settings: use the tool git of that server, also to add a worktree. For another command that needs the network or a place outside the project, set sandbox_permissions to require_escalated, and the user is asked.';
+const RESTARTS = 'Puffin starts you again with the new repository. Do nothing more until then.';
 /** How long Codex gets to stop. */
 const STOP_TIME = 3000;
 
@@ -136,20 +138,25 @@ export class CodexAgent implements AgentAdapter {
   }
 
   async run(turn: TurnInput, events: TurnEvents) {
-    const [work] = turn.repositories;
-    if (turn.repositories.length > 1) throw new ProblemError('invalid', 'Codex cannot work in several repositories at once yet.', 'Start a chat with one, or choose Claude Code.');
     let run: CodexTurn | null = null;
     let modeId = turn.modeId ?? 'edits';
     events.onMode(async (id) => {
       if (run) await run.changeMode(id);
       else modeId = id;
     });
-    const found = await findCodex();
-    const program = work.sandbox ? { ...found, env: withoutPushKeys(found.env) } : found;
-    const places = await gitPlaces({ ...turn, ...work });
-    turn.signal.throwIfAborted();
-    run = new CodexTurn(program, turn, events, places, this.dataFolder, modeId, Boolean(found.env.GH_TOKEN || found.env.GITHUB_TOKEN), (id) => this.modelNames.get(id) ?? id);
-    await run.work();
+    await inParts(turn, events, async (part, told) => {
+      const found = await findCodex();
+      const program = part.repositories.some(({ sandbox }) => sandbox) ? { ...found, env: withoutPushKeys(found.env) } : found;
+      const places = await placesOf(part);
+      part.signal.throwIfAborted();
+      const now = (run = new CodexTurn(program, part, told, places, this.dataFolder, modeId, Boolean(found.env.GH_TOKEN || found.env.GITHUB_TOKEN), (id) => this.modelNames.get(id) ?? id));
+      try {
+        return await now.work();
+      } finally {
+        ({ modeId } = now);
+        run = null;
+      }
+    });
   }
 }
 
@@ -160,7 +167,10 @@ const greet = async (peer: LinePeer) => {
 
 /** One turn of a chat: one process, and as many turns of Codex as the messages and a plan need. */
 class CodexTurn {
-  private readonly repository: TurnRepository;
+  /** Where Codex starts. */
+  private readonly folder: string;
+  /** One for all: when a repository wants it, it is on. */
+  private readonly sandbox: boolean;
   private readonly scripts: string[] = [];
   private readonly guard: CodexGuard;
   private readonly reader: CodexReader;
@@ -172,27 +182,45 @@ class CodexTurn {
   private ended: (end: CodexEnd) => void = () => {};
   /** Messages that came too late for a turn of Codex, for the next one. */
   private left: string[] = [];
+  /** What to go on with after a new start, when the user added a repository. */
+  private added: string | null = null;
 
   constructor(
     private readonly program: AgentProgram,
     private readonly turn: TurnInput,
     private readonly events: TurnEvents,
-    private readonly places: GitPlaces,
+    private readonly places: TurnPlaces,
     private readonly dataFolder: string,
     modeId: string,
     hasToken: boolean,
     nameOf: (model: string) => string,
   ) {
-    [this.repository] = turn.repositories;
-    this.reader = new CodexReader(this.repository.folder, events, turn.modelId, nameOf);
-    const given = { ...this.repository, places, hookScripts: this.scripts, hasToken: hasToken && this.repository.sandbox };
+    const [{ folder }, ...others] = turn.repositories;
+    this.folder = folder;
+    this.sandbox = turn.repositories.some((one) => one.sandbox);
+    this.reader = new CodexReader(folder, others.map((one) => one.folder), events, turn.modelId, nameOf);
+    const given = { repositories: [...turn.repositories], sandbox: this.sandbox, places, hookScripts: this.scripts, hasToken: hasToken && this.sandbox };
     this.guard = new CodexGuard(given, dataFolder, modeId, events, (reviewer) => this.setReviewer(reviewer), (id) => this.reader.helperName(id));
   }
 
-  async work() {
-    const { signal } = this.turn;
-    const { folder, sandbox } = this.repository;
-    const tools = [askTool(this.events), ...(sandbox ? gitTools(this.events, (path) => Promise.resolve(this.guard.addWorktree(path))) : [])];
+  get modeId() {
+    return this.guard.modeId;
+  }
+
+  /** Returns what to go on with, when the user added a repository. */
+  async work(): Promise<string | null> {
+    const { signal, repositories } = this.turn;
+    const { folder, sandbox } = this;
+    const tools = [
+      askTool(this.events),
+      ...(sandbox ? gitTools(this.events, (path) => Promise.resolve(this.guard.addWorktree(path)), [...repositories]) : []),
+      ...(folder === repositories[0].origin
+        ? []
+        : [repositoryTool(this.events, this.turn, ({ name, folder: copy, access }) => {
+            this.added = `The user added the repository ${name}, and Puffin started you again with it. The user did not stop you. Your copy of it is ${copy}${access === 'read' ? ', only to read' : ''}. Go on with what you were doing.`;
+            return `The user agreed. Your copy is ${copy}.`;
+          })]),
+    ];
     this.server = await startTurnServer(tools, (input) => this.onHook(input as unknown as HookCall));
     const own = sandbox || this.guard.modeId === 'auto' ? withoutFollowing(this.program.env) : this.program.env;
     const child = spawnRecorded(this.program.path, ['app-server', ...HOOK_FLAGS], { cwd: folder, env: { ...own, PUFFIN_HOOK: this.server.hookUrl } }, (pid) => this.events.process(pid));
@@ -215,6 +243,7 @@ class CodexTurn {
       this.peer.end();
       closeSoon();
       await this.peer.closed;
+      return this.added === null ? null : [this.added, ...this.left].join('\n\n');
     } catch (error) {
       if (error instanceof ProblemError) throw error;
       if (error instanceof RpcError) throw new ProblemError('agent-failed', `Codex stopped: ${error.message}`, 'Choose Continue to try again.');
@@ -246,7 +275,8 @@ class CodexTurn {
 
   /** Starts the thread or goes on with it, and makes sure that our hook is in it. */
   private async open() {
-    const { folder, origin, repository, sandbox } = this.repository;
+    const { folder, sandbox } = this;
+    const { repositories } = this.turn;
     // Asked by the flags, so that the user's MCP servers do not start for it.
     const flags = await this.hooks({ cwds: [folder] });
     const state = Object.fromEntries(flags.filter(isOurs).map(({ key, currentHash }) => [key, { trusted_hash: currentHash }]));
@@ -260,7 +290,7 @@ class CodexTurn {
       config: {
         // Then the project's own settings, rules, hooks and servers for Codex do not count, and Codex
         // does not write in the user's settings that they trust this folder.
-        projects: Object.fromEntries([folder, origin, ...(repository ? [repository] : [])].map((one) => [one, { trust_level: 'untrusted' }])),
+        projects: Object.fromEntries(repositories.flatMap((one) => [one.folder, one.origin, ...(one.repository ? [one.repository] : [])]).map((one) => [one, { trust_level: 'untrusted' }])),
         // Without a terminal, a command that runs cannot get more input, which no hook would see.
         features: { hooks: true, unified_exec_tty: false },
         hooks: { ...HOOKS, state },
@@ -290,14 +320,14 @@ class CodexTurn {
     }
     if (sandbox && started.activePermissionProfile?.id !== PROFILE) throw new ProblemError('agent-unavailable', 'Codex could not use the sandbox, so it did not start.', 'Turn the sandbox off for this project, or see what `codex sandbox` says in a terminal.');
     const own = hooks.filter((hook) => !isOurs(hook) && hook.enabled && hook.trustStatus !== 'untrusted').map(({ command }) => ({ type: 'command', command }));
-    this.scripts.push(...hookScripts({ all: [{ hooks: own }] }, folder, repository, this.program.env));
+    this.scripts.push(...repositories.flatMap((one) => hookScripts({ all: [{ hooks: own }] }, one.folder, one.repository, this.program.env)));
   }
 
   private hooks = async (where: object) => (await this.peer.call<{ data: { hooks: HookInfo[] }[] }>('hooks/list', where)).data.flatMap(({ hooks }) => hooks);
 
   /** How Codex asks in the mode of this moment. The guard has to know what holds commands in. */
   private policy() {
-    const { sandbox } = this.repository;
+    const { sandbox } = this;
     const wall: Wall = sandbox ? 'sandbox' : this.guard.modeId === 'auto' ? 'auto' : null;
     this.guard.wall = wall;
     return {
@@ -309,16 +339,17 @@ class CodexTurn {
 
   /** What commands may do with files inside the sandbox. Without our own list, Codex keeps git closed, so that nothing can be committed. */
   private files(): Record<string, 'read' | 'write' | 'deny'> {
-    const { folder, sandbox } = this.repository;
-    const { gitFolder, closed } = this.places;
+    const { gitFolders, closed } = this.places;
     // Codex closes the folder that belongs to a worktree by itself, unless it is named.
-    const ofWorktrees = gitFolder && existsSync(join(gitFolder, 'worktrees')) ? readdirSync(join(gitFolder, 'worktrees')).map((name) => join(gitFolder, 'worktrees', name)) : [];
+    const ofWorktrees = gitFolders.map((one) => join(one, 'worktrees')).filter((one) => existsSync(one)).flatMap((one) => readdirSync(one).map((name) => join(one, name)));
+    const folders = this.turn.repositories.map(({ folder }) => folder);
+    const writable = this.turn.repositories.flatMap(({ folder, access }) => (access === 'change' ? [folder] : []));
     const all = (paths: string[], access: 'read' | 'write' | 'deny') => paths.map((path) => [path, access] as const);
     return Object.fromEntries([
       ...all([':root'], 'read'),
-      ...all([':tmpdir', ':slash_tmp', folder, ...(gitFolder ? [gitFolder] : []), ...ofWorktrees], 'write'),
-      ...all([...closed, ...this.scripts, join(folder, '.codex'), join(folder, '.agents'), join(folder, '.claude'), join(folder, '.mcp.json')], 'read'),
-      ...all([...new Set([this.dataFolder, realPath(this.dataFolder)]), ...(sandbox ? [...HIDDEN_PLACES, join(codexHome(this.program.env), 'auth.json')] : [])], 'deny'),
+      ...all([':tmpdir', ':slash_tmp', ...writable, ...gitFolders, ...ofWorktrees], 'write'),
+      ...all([...closed, ...this.scripts, ...folders.flatMap((folder) => ['.codex', '.agents', '.claude', '.mcp.json'].map((name) => join(folder, name)))], 'read'),
+      ...all([...new Set([this.dataFolder, realPath(this.dataFolder)]), ...(this.sandbox ? [...HIDDEN_PLACES, join(codexHome(this.program.env), 'auth.json')] : [])], 'deny'),
     ]);
   }
 
@@ -326,7 +357,9 @@ class CodexTurn {
     const { signal } = this.turn;
     let text = this.turn.prompt ?? CONTINUE;
     for (;;) {
-      this.reader.result(await this.say(text, instructions), signal.aborted);
+      const end = await this.say(text, instructions);
+      if (this.added !== null && !signal.aborted) return;
+      this.reader.result(end, signal.aborted);
       const plan = this.reader.takePlan();
       const next: string[] = [];
       if (plan !== null && !signal.aborted) {
@@ -373,6 +406,8 @@ class CodexTurn {
   private onNote(method: string, note: Note) {
     if (method === 'turn/completed' && note.threadId === this.threadId) return this.ended(note.turn!);
     this.reader.note(method, note);
+    // The answer of our tool is in its memory now.
+    if (this.added !== null && this.turnId && method === 'item/completed' && note.item?.type === 'mcpToolCall') this.peer.call('turn/interrupt', { threadId: this.threadId, turnId: this.turnId }).catch(() => {});
     if (method === 'item/completed' && note.item?.type === 'commandExecution') this.guard.after(note.item.id, note.item.exitCode === 0).catch((error: unknown) => logFault('giving Codex its reviewer back', error));
   }
 
@@ -380,7 +415,7 @@ class CodexTurn {
     const hookEventName = call.hook_event_name;
     if (hookEventName === 'PreToolUse') {
       this.reader.before(call);
-      const decision = await this.guard.before(call);
+      const decision = this.added !== null ? { do: 'refuse' as const, reason: RESTARTS } : call.agent_id && call.tool_name === ADD_TOOL ? { do: 'refuse' as const, reason: ONLY_MAIN } : await this.guard.before(call);
       if (decision.do === 'pass') return {};
       if (decision.do === 'run') return { hookSpecificOutput: { hookEventName, permissionDecision: 'allow', updatedInput: { command: decision.command } } };
       this.reader.refused(call.tool_use_id, decision.reason);
@@ -388,11 +423,10 @@ class CodexTurn {
     }
     this.reader.after(call);
     // Between two steps is the moment that the agent can take a message.
-    await this.giveMessages();
-    const { repository } = this.repository;
-    const { branches } = this.places;
+    if (this.added === null) await this.giveMessages();
     const { command } = call.tool_input;
-    const notes = this.guard.wall && repository && branches && call.tool_name === 'Bash' && typeof command === 'string' ? await settleBranches(repository, branches, command).catch(() => []) : [];
+    const isCommand = this.guard.wall && call.tool_name === 'Bash' && typeof command === 'string';
+    const notes = isCommand ? (await Promise.all([...this.places.branches].map(([repository, branches]) => settleBranches(repository, branches, command).catch(() => [])))).flat() : [];
     return notes.length ? { hookSpecificOutput: { hookEventName, additionalContext: notes.join(' ') } } : {};
   }
 
