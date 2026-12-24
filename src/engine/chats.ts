@@ -14,6 +14,7 @@ import {
   type Params,
   type ProjectRepository,
   type Repository,
+  type Source,
   type RepositoryItem,
   type Turn,
   type WaitingMessage,
@@ -179,6 +180,15 @@ export class Chats {
     }
   }
 
+  /** What an agent can do by name in the folder where it starts for this project. */
+  async agentCommands(agentId: string, projectId: string) {
+    const project = this.store.project(projectId);
+    if (!project) throw new ProblemError('not-found', 'This project does not exist any more.');
+    const one = repository(this.store, project.repositories[0]!.repositoryId);
+    if (one.trustedAt === null) return []; // Its own skills could be anything.
+    return (await this.agent(agentId).adapter.commands?.(one.folder)) ?? [];
+  }
+
   agentList(): Agent[] {
     return [...this.agents.values()].map(({ agent }) => this.shown(agent));
   }
@@ -210,14 +220,39 @@ export class Chats {
     return this.isBusy() || [...this.running.values()].some((turn) => turn.waiting.size === 0);
   }
 
-  async startChat({ projectId, agentId, modelId, effortId, modeId, limit, repositories, text, messageId }: Params<'startChat'>): Promise<string> {
-    const project = this.store.project(projectId);
-    if (!project) throw new ProblemError('not-found', 'This project does not exist any more.');
-    const list = repositories ?? project.repositories;
+  async startChat(params: Params<'startChat'>): Promise<string> {
+    const { text, source, messageId } = params;
+    const list = this.listFor(params);
     // Whether they can have a copy: git may have been set up, or its first commit made, since the last look.
     for (const { repositoryId } of list) await findRepository(this.store, repository(this.store, repositoryId)).catch(() => null);
     const known = messageId && this.store.received(messageId);
     if (known) return known;
+    const chat = this.newChat(params);
+    this.startTurn(chat, [{ ...newMessage(text), source }], messageId);
+    return chat.id;
+  }
+
+  /** A chat in which no agent worked yet: its first turn only holds this text. */
+  openChat(params: Params<'startChat'>): string {
+    const chat = this.newChat(params);
+    const turn = { ...newTurn(chat.id, 1), state: 'done' as const, endedAt: Date.now() };
+    this.store.write(() => {
+      this.store.putChat(chat);
+      this.store.putTurn(turn);
+      this.addItem(turn, { kind: 'text', from: 'user', text: params.text, source: params.source });
+    });
+    return chat.id;
+  }
+
+  private listFor({ projectId, repositories }: Params<'startChat'>): ProjectRepository[] {
+    const project = this.store.project(projectId);
+    if (!project) throw new ProblemError('not-found', 'This project does not exist any more.');
+    return repositories ?? project.repositories;
+  }
+
+  private newChat(params: Params<'startChat'>): Chat {
+    const { projectId, agentId, modelId, effortId, modeId, limit, text } = params;
+    const list = this.listFor(params);
     this.checkList(list);
     const now = Date.now();
     const chat: Chat = {
@@ -238,8 +273,7 @@ export class Chats {
       removedAt: null,
     };
     chat.worksInFolder = !this.copies?.areFor(chat, this.repositoriesOf(chat));
-    this.startTurn(chat, [newMessage(text)], messageId);
-    return chat.id;
+    return chat;
   }
 
   private checkList(list: ProjectRepository[]) {
@@ -270,6 +304,11 @@ export class Chats {
       if (open && !isAtLimit(changed, turn)) this.store.putItem({ ...open, state: 'answered', raisedTo: changed.limit });
     });
     if (isAtLimit(changed, turn)) this.stopAtLimit(chatId);
+  }
+
+  /** A turn about something that others wrote, which a plugin of Puffin starts. */
+  goOn(chatId: string, { text, source }: { text: string; source: Source }) {
+    this.startTurn({ ...this.chat(chatId), updatedAt: Date.now() }, [{ ...newMessage(text), source }], undefined, 'watch');
   }
 
   sendMessage({ chatId, text, messageId }: Params<'sendMessage'>) {
@@ -359,8 +398,8 @@ export class Chats {
     return this.results.diff(params);
   }
 
-  acceptResult(id: AskId) {
-    return this.change(id.chatId, (results) => results.accept(id));
+  acceptResult({ newBranch, ...id }: Params<'acceptResult'>) {
+    return this.change(id.chatId, (results) => results.accept(id, newBranch));
   }
 
   async solveConflict(id: AskId) {
@@ -480,7 +519,7 @@ export class Chats {
   }
 
   /** Stores the chat with its new turn, and lets the agent begin. Null goes on with the last turn. */
-  private startTurn(chat: Chat, messages: WaitingMessage[] | null, messageId?: string) {
+  private startTurn(chat: Chat, messages: WaitingMessage[] | null, messageId?: string, startedBy?: 'watch') {
     this.checkIsFree(chat.id);
     const { adapter, agent } = this.agent(chat.agentId);
     // Someone who just signed in need not wait until we notice; if not, the turn itself says so.
@@ -500,22 +539,7 @@ export class Chats {
       return;
     }
 
-    const turn: Turn = {
-      id: newId(),
-      chatId: chat.id,
-      number: this.store.nextTurnNumber(chat.id),
-      state: 'working',
-      stoppedBy: null,
-      problem: null,
-      startedAt: Date.now(),
-      endedAt: null,
-      checkpointId: null,
-      checkpointGaps: [],
-      usage: null,
-      removedAt: null,
-      models: [],
-      chosenModel: null,
-    };
+    const turn: Turn = { ...newTurn(chat.id, this.store.nextTurnNumber(chat.id)), startedBy };
     this.store.write(() => {
       this.store.putChat({ ...chat, rewoundAt: null });
       this.results?.goOn(chat.id);
@@ -758,7 +782,7 @@ export class Chats {
     this.store.write(() => {
       const chat = this.store.chat(turn.chatId)!;
       this.store.putChat({ ...chat, waiting: chat.waiting.filter((one) => !messages.some(({ id }) => id === one.id)) });
-      for (const { text } of messages) this.addItem(turn, { kind: 'text', from: 'user', text });
+      for (const { text, source } of messages) this.addItem(turn, { kind: 'text', from: 'user', text, source });
     });
   }
 
@@ -1101,3 +1125,20 @@ function titleFrom(text: string): string {
   const line = text.trim().split('\n')[0]!.trim();
   return line.length > 60 ? `${line.slice(0, 59).trimEnd()}…` : line;
 }
+
+const newTurn = (chatId: string, number: number): Turn => ({
+  id: newId(),
+  chatId,
+  number,
+  state: 'working',
+  stoppedBy: null,
+  problem: null,
+  startedAt: Date.now(),
+  endedAt: null,
+  checkpointId: null,
+  checkpointGaps: [],
+  usage: null,
+  removedAt: null,
+  models: [],
+  chosenModel: null,
+});

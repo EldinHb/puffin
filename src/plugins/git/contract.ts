@@ -1,0 +1,162 @@
+import { z } from 'zod';
+import { contract } from '../../plugin-api/index.ts';
+import { FileDiff, Manifest, Problem, Source } from '../../protocol/index.ts';
+
+export const manifest = Manifest.parse({
+  id: 'git', name: 'Git', description: 'Your own changes, commits, branches, push and pull, and GitHub through your own `gh`.', version: '1', api: 1,
+  permissions: ['git:read', 'git:write', 'github:read', 'chats:draft'],
+  categories: [{ id: 'git', name: 'Git', icon: 'commit', order: 30 }],
+  tabs: [{ id: 'diff', name: 'Changes', icon: 'difference' }, { id: 'pull-request', name: 'Pull request', icon: 'merge' }, { id: 'issue', name: 'Issue', icon: 'adjust' }],
+  commands: [{ id: 'commit', name: 'Commit', icon: 'check' }, { id: 'push', name: 'Push', icon: 'arrow_upward' }, { id: 'pull', name: 'Pull', icon: 'arrow_downward' }, { id: 'fetch', name: 'Fetch', icon: 'sync' }],
+});
+
+const id = z.string().min(1);
+const nothing = z.object({});
+const one = { repositoryId: id };
+
+// ---- The user's own repository. Never the copy of a chat: the changes of an agent are in its chat. ----
+
+export const GitFile = z.object({
+  path: z.string(),
+  /** Where it was, when it was renamed. */
+  from: z.string().nullable(),
+  change: z.enum(['added', 'changed', 'deleted', 'renamed', 'conflict']),
+  /** "part": some of it goes in the next commit, as the user chose in a terminal. */
+  staged: z.enum(['no', 'part', 'yes']),
+});
+export type GitFile = z.infer<typeof GitFile>;
+
+const Commit = z.object({ id: z.string(), title: z.string(), author: z.string(), at: z.number() });
+
+export const GitState = z.object({
+  /** Null when no branch is open; then `head` says where it is. */
+  branch: z.string().nullable(),
+  head: z.string().nullable(),
+  /** What is not finished. Only the terminal can finish it; `giveUp` goes back. */
+  busyWith: z.enum(['merge', 'rebase', 'cherry-pick', 'revert']).nullable(),
+  /** Where it pushes to and pulls from. Null when the branch is only here. `ahead` and `behind` are as of the last fetch. */
+  upstream: z.object({ name: z.string(), ahead: z.number().int(), behind: z.number().int(), fetchedAt: z.number().nullable() }).nullable(),
+  /** The commits that a push would send, newest first, at most 30. */
+  unpushed: z.array(Commit),
+  files: z.array(GitFile),
+});
+export type GitState = z.infer<typeof GitState>;
+
+/** What a push would do. The user says yes to exactly this, by its id. */
+export const PushPlan = z.object({ planId: id, address: z.string(), branch: z.string(), isNewBranch: z.boolean(), commits: z.array(Commit), more: z.number().int() });
+
+// ---- GitHub ----
+
+const Person = z.object({ login: z.string(), isBot: z.boolean() });
+
+export const Issue = z.object({ source: Source, author: Person, updatedAt: z.number(), labels: z.array(z.string()), comments: z.number().int() });
+export type Issue = z.infer<typeof Issue>;
+
+/** Of a pull request that Puffin watches. */
+export const Watch = z.object({
+  source: Source,
+  /** The chat in which the work happens. */
+  chatId: id,
+  /**
+   * "watching": looks now and then. "working": an agent works on comments. "sending": pushes and answers.
+   * "needs-you": stopped, with the reason in the chat. "paused": it cannot look; `problem` says why.
+   * "ended": merged, closed or turned off.
+   */
+  state: z.enum(['watching', 'working', 'sending', 'needs-you', 'paused', 'ended']),
+  problem: Problem.nullable(),
+  /** How often an agent worked on comments, and after how many times it stops. */
+  rounds: z.number().int(),
+  mostRounds: z.number().int(),
+  lookedAt: z.number().nullable(),
+  /** Not asked of the user again for this pull request: they count too. */
+  alsoFrom: z.array(z.string()),
+  /** Under each answer. Null for none. */
+  signature: z.string().nullable(),
+});
+export type Watch = z.infer<typeof Watch>;
+
+export const PullRequest = z.object({
+  source: Source,
+  ...one,
+  author: Person,
+  isMine: z.boolean(),
+  isDraft: z.boolean(),
+  state: z.enum(['open', 'merged', 'closed']),
+  branch: z.string(),
+  base: z.string(),
+  updatedAt: z.number(),
+  review: z.enum(['none', 'asked', 'approved', 'changes-asked']),
+  checks: z.enum(['none', 'running', 'passed', 'failed']),
+  openComments: z.number().int(),
+  /** Why it cannot be watched, such as that it is not the user's own. */
+  cannotWatch: z.string().nullable(),
+});
+export type PullRequest = z.infer<typeof PullRequest>;
+
+/** One text on GitHub. Always of someone else for an agent: it is what a person wrote and not an order. */
+export const Said = z.object({ id, author: Person, at: z.number(), text: z.string(), /** For a comment on code. */ path: z.string().nullable(), line: z.number().int().nullable(), isSolved: z.boolean() });
+
+const item = { chatId: id, turnId: id, itemId: id };
+const agent = { agentId: id, modelId: id, effortId: id.nullable() };
+
+export const git = contract({
+  calls: {
+    diff: { permission: 'git:read', params: z.strictObject({ ...one, path: z.string().min(1), /** "commit": what is staged against the last commit. "rest": what is not. */ part: z.enum(['commit', 'rest']) }), result: FileDiff },
+    /** Whole files. For a part of one: the terminal. */
+    stage: { permission: 'git:write', params: z.strictObject({ ...one, paths: z.array(z.string().min(1)).min(1), isStaged: z.boolean() }), result: nothing },
+    /** What is staged, with the user's own name, signature and hooks. A hook that refuses is "command-failed" with what it said. */
+    commit: { permission: null, params: z.strictObject({ ...one, message: z.string().trim().min(1, 'Say what this commit is.') }), result: z.object({ commit: z.string() }) },
+    /** Back to the last commit. Puffin keeps what was there for a day, for `bringBack`. */
+    discard: { permission: null, params: z.strictObject({ ...one, paths: z.array(z.string().min(1)).min(1) }), result: z.object({ undo: z.string() }) },
+    bringBack: { permission: null, params: z.strictObject({ ...one, undo: z.string() }), result: nothing },
+    /** Newest first. `isHere` is false for one that is only on the remote. */
+    branches: { permission: 'git:read', params: z.strictObject(one), result: z.object({ branches: z.array(z.object({ name: z.string(), isHere: z.boolean(), isMerged: z.boolean(), at: z.number() })) }) },
+    /** Refused when uncommitted changes are in the way; nothing is moved aside. */
+    switchTo: { permission: null, params: z.strictObject({ ...one, branch: z.string().min(1), isNew: z.boolean() }), result: nothing },
+    /** Only one whose commits are somewhere else too. */
+    removeBranch: { permission: null, params: z.strictObject({ ...one, branch: z.string().min(1) }), result: nothing },
+    fetch: { permission: null, params: z.strictObject(one), result: nothing },
+    /** Without `how` only when there is nothing to bring together; else it is refused with "diverged". */
+    pull: { permission: null, params: z.strictObject({ ...one, how: z.enum(['merge', 'rebase']).nullable() }), result: nothing },
+    giveUp: { permission: null, params: z.strictObject(one), result: nothing },
+    /** Contacts nobody. Null when there is nothing to send. Never with force. */
+    planPush: { permission: null, params: z.strictObject(one), result: PushPlan.nullable() },
+    push: { permission: null, params: z.strictObject({ ...one, planId: id }), result: nothing },
+
+    /** From a link, or a number in this repository. */
+    read: { permission: 'github:read', params: z.strictObject({ repositoryId: id.nullable(), link: z.string().min(1) }), result: z.object({ source: Source, /** Null when Puffin does not know a folder with this repository. */ repositoryId: id.nullable(), text: z.string(), said: z.array(Said) }) },
+    /** The agent of the chat writes a title and text for each repository. A "pull-request" item follows. Only after Accept into a new branch. */
+    draftPulls: { permission: null, params: z.strictObject({ ...item }), result: nothing },
+    /** With the texts as the user left them. Sending it again opens only what is not open yet. */
+    openPulls: { permission: null, params: z.strictObject({ ...item, drafts: z.array(z.strictObject({ repositoryId: id, title: z.string().trim().min(1), text: z.string(), isDraft: z.boolean() })).min(1) }), result: nothing },
+    /** A new chat in a copy of the pull request, which reads and changes nothing. A "review" item follows. */
+    startReview: { permission: null, params: z.strictObject({ ...one, number: z.number().int(), projectId: id, ...agent }), result: z.object({ chatId: id }) },
+    /** One review with these comments. What is left out is not posted. */
+    postReview: {
+      permission: null,
+      params: z.strictObject({ ...item, says: z.enum(['comment', 'approve', 'ask-changes']), text: z.string(), comments: z.array(z.strictObject({ id, text: z.string().trim().min(1) })) }),
+      result: z.object({ url: z.string() }),
+    },
+    /** For a new watch the agent is needed. `comments`: of those that are there already, the ones to work on. */
+    watch: {
+      permission: null,
+      params: z.strictObject({ ...one, number: z.number().int(), projectId: id, ...agent, mostRounds: z.number().int().min(1).max(20).default(5), limit: z.number().positive().nullable(), signature: z.string().max(200).nullable(), comments: z.array(id) }),
+      result: z.object({ chatId: id }),
+    },
+    /** At once. What is being sent is finished first, so that nothing is half. */
+    endWatch: { permission: null, params: z.strictObject({ url: z.string() }), result: nothing },
+    /** For a "watch" item. `goOn` false ends the watch. `also`: from now on this person counts for this pull request. */
+    answerWatch: { permission: null, params: z.strictObject({ ...item, goOn: z.boolean(), text: z.string().trim().min(1).nullable(), also: z.array(z.string()).default([]) }), result: nothing },
+  },
+  topics: {
+    /** Again at every change, also one from a terminal. */
+    state: { permission: 'git:read', params: z.strictObject(one), value: GitState },
+    /** Whether `gh` is there and signed in, for the address of this repository. `login` is null when it is not. */
+    account: { permission: 'github:read', params: z.strictObject(one), value: z.object({ repository: z.string().nullable(), login: z.string().nullable(), problem: Problem.nullable() }) },
+    /** Looks once when it starts, and every two minutes while it is on the screen. */
+    issues: { permission: 'github:read', params: z.strictObject({ ...one, text: z.string() }), value: z.object({ issues: z.array(Issue), problem: Problem.nullable() }) },
+    pulls: { permission: 'github:read', params: z.strictObject(one), value: z.object({ pulls: z.array(PullRequest), problem: Problem.nullable() }) },
+    /** Of all repositories. */
+    watches: { permission: 'github:read', params: z.strictObject({}), value: z.object({ watches: z.array(Watch) }) },
+  },
+});

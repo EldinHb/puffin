@@ -1,8 +1,11 @@
+import { randomUUID } from 'node:crypto';
+import { ProblemError } from '../protocol/index.ts';
 import type { AgentAdapter } from './agents/agent.ts';
 import { Chats } from './chats.ts';
 import type { Copies } from './copies.ts';
 import { addProject, updateProject } from './projects.ts';
 import { forgetAddress, forgetAllowed, openRepository, refreshUntrusted, trustRepository, updateRepository } from './repositories.ts';
+import { Plugins, type BuiltIn } from './plugins.ts';
 import { EngineServer } from './server.ts';
 import { Store } from './store.ts';
 
@@ -20,6 +23,7 @@ export interface EngineOptions {
   /** Tells engines of different versions apart. */
   build: string;
   agents: AgentAdapter[];
+  plugins?: BuiltIn[];
   copies?: Copies | ((store: Store) => Copies);
   /** How long it stays when no window is open and nothing runs, in milliseconds. */
   idleTime?: number;
@@ -29,10 +33,12 @@ export interface EngineOptions {
   onDone: () => void;
 }
 
-export async function startEngine({ folder, socketPath, key, build, agents, copies, idleTime = 10_000, onDamaged = () => {}, onDone }: EngineOptions) {
+export async function startEngine({ folder, socketPath, key, build, agents, plugins: builtIn = [], copies, idleTime = 10_000, onDamaged = () => {}, onDone }: EngineOptions) {
   const store = new Store(folder);
   const chats = new Chats(store, typeof copies === 'function' ? copies(store) : copies);
   await chats.start(agents);
+  const plugins = new Plugins(store, chats, builtIn);
+  plugins.start();
 
   let isReplaced = false;
   let idleSince = Date.now();
@@ -42,7 +48,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, copi
     socketPath,
     key,
     build,
-    snapshot: () => ({ ...store.snapshot(), agents: chats.agentList() }),
+    snapshot: () => ({ ...store.snapshot(), agents: chats.agentList(), plugins: plugins.list() }),
     lastSeq: () => store.lastSeq(),
     changesSince: (seq) => store.changesSince(seq),
     onConnected: () => {
@@ -67,7 +73,10 @@ export async function startEngine({ folder, socketPath, key, build, agents, copi
         updateProject(store, params);
         return {};
       },
-      startChat: async (params) => ({ chatId: await chats.startChat(params) }),
+      startChat: async (params) => {
+        if (params.source && !plugins.list().some(({ id, isOn }) => id === 'git' && isOn)) throw new ProblemError('plugin-off', 'Git is turned off, so Puffin cannot read this.', 'Turn it on in Settings, or paste the text yourself.');
+        return { chatId: await chats.startChat(params) };
+      },
       updateChat: async (params) => {
         await chats.updateChat(params);
         return {};
@@ -76,7 +85,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, copi
         chats.setDefaultMode(agentId, modeId);
         return {};
       },
-      loadChat: ({ chatId }, send) => {
+      loadChat: ({ chatId }, { send }) => {
         send({ type: 'chat', chatId, turns: store.turns(chatId), items: store.items(chatId) });
         return {};
       },
@@ -155,15 +164,40 @@ export async function startEngine({ folder, socketPath, key, build, agents, copi
         chats.answerPlan(ask, { modeId, text });
         return {};
       },
+      savePrompt: ({ id = randomUUID(), ...prompt }) => {
+        store.putPrompt({ id, ...prompt });
+        return { id };
+      },
+      removePrompt: ({ id }) => {
+        store.removePrompt(id);
+        return {};
+      },
+      agentCommands: async ({ agentId, projectId }) => ({ commands: await chats.agentCommands(agentId, projectId) }),
+      setPlugin: async ({ pluginId, isOn }) => {
+        await plugins.set(pluginId, isOn);
+        return {};
+      },
+      callPlugin: async ({ pluginId, name, params }) => ({ value: await plugins.call(pluginId, name, params) }),
+      watchPlugin: async ({ watchId, ...what }, { send, watches }) => {
+        await plugins.watch(watches, watchId, what, (value) => send({ type: 'plugin', watchId, value }));
+        return {};
+      },
+      unwatchPlugin: ({ watchId }, { watches }) => {
+        watches.get(watchId)?.();
+        return {};
+      },
     },
   });
-  store.onChange = (change) => server.broadcast(change);
+  store.onChange = (change) => {
+    server.broadcast(change);
+    plugins.saw(change.change);
+  };
   await refreshUntrusted(store);
   await server.listen();
 
   const clock = setInterval(() => {
     const now = Date.now();
-    if (server.hasWindows() || !chats.isIdle()) idleSince = now;
+    if (server.hasWindows() || !chats.isIdle() || plugins.isRunning()) idleSince = now;
     // A turn that waits for the user cannot finish when no window can reach this engine. It is left
     // as it is; the next engine marks it as stopped and the chat offers Continue.
     if (isReplaced ? !chats.isWorking() : now - idleSince >= idleTime) {
@@ -185,6 +219,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, copi
     close() {
       clearInterval(clock);
       server.close();
+      void plugins.close();
       store.close();
     },
   };

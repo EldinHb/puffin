@@ -118,7 +118,7 @@ export class ScriptedCopies implements Copies {
     return Promise.resolve(DIFFS[path] ?? { before: null, after: 'A note.\n', omitted: null });
   }
 
-  accept(chat: Chat, result: ResultItem) {
+  accept(chat: Chat, result: ResultItem, newBranch?: string) {
     const copy = this.copy(chat.id);
     const title = chat.title.toLowerCase();
     const isFirst = !copy.wasRefused;
@@ -129,7 +129,7 @@ export class ScriptedCopies implements Copies {
     if (isFirst && title.includes('editing')) {
       return Promise.reject(new ProblemError('cannot-accept', 'You are changing src/frost/warning.ts yourself. Nothing was changed.', 'Commit or undo your change in that file, then accept again.'));
     }
-    const accepted: Accepted[] = result.repositories.map(({ repositoryId }) => ({ repositoryId, commit: 'c0ffee1c0ffee1c0ffee1c0ffee1c0ffee1c0ffe', branch: 'main', newer: title.includes('newer') ? 3 : 0 }));
+    const accepted: Accepted[] = result.repositories.map(({ repositoryId }) => ({ repositoryId, commit: 'c0ffee1c0ffee1c0ffee1c0ffee1c0ffee1c0ffe', branch: newBranch ?? 'main', isNewBranch: !!newBranch, newer: title.includes('newer') ? 3 : 0 }));
     if (isFirst && title.includes('halfway') && accepted.length > 1) {
       return Promise.resolve({ accepted: accepted.slice(0, 1), problem: { code: 'cannot-accept' as const, message: `Puffin was cut off, and src/zones.ts changed since then. Only ${basename(chat.repositories[0]!.worktree!.folder)} has the work.`, fix: 'Commit or undo your change in that file, then accept the rest.' } });
     }

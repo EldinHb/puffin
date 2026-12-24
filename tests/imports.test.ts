@@ -8,9 +8,11 @@ import { expect, test } from 'vitest';
 const RULES: Record<string, { folders: string[]; packages: string[] }> = {
   protocol: { folders: [], packages: ['zod'] },
   system: { folders: ['protocol'], packages: ['node'] },
-  engine: { folders: ['protocol', 'system'], packages: ['node', 'zod'] },
+  'plugin-api': { folders: ['protocol'], packages: ['zod', 'react'] },
+  plugins: { folders: ['protocol', 'plugin-api'], packages: ['node', 'zod'] },
+  engine: { folders: ['protocol', 'system', 'plugin-api', 'plugins'], packages: ['node', 'zod'] },
   app: { folders: ['protocol', 'system'], packages: ['node', 'electron'] },
-  ui: { folders: ['protocol'], packages: ['react', 'react-dom', 'react-markdown', '@material/material-color-utilities'] },
+  ui: { folders: ['protocol', 'plugin-api', 'plugins'], packages: ['react', 'react-dom', 'react-markdown', '@material/material-color-utilities'] },
 };
 
 // The SDK of an agent stays inside its adapter, so that it can be replaced.
@@ -27,6 +29,8 @@ function forbiddenImports(file: string, source: string): string[] {
     .filter((target) => {
       if (target.startsWith('.')) {
         const [top, inside] = relative('.', join(dirname(file), target)).split(sep);
+        // The window gets what a plugin says and offers, never what runs in the engine.
+        if (folder === 'ui' && inside === 'plugins') return !target.endsWith('/contract.ts');
         return top !== 'src' || (inside !== folder && !rule.folders.includes(inside!));
       }
       const name = target.startsWith('@') ? target.split('/').slice(0, 2).join('/') : target.split('/')[0]!;

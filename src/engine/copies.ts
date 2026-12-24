@@ -25,7 +25,8 @@ export interface Copies {
   /** The file as it was in the repository and as it is in this result. */
   diff(chat: Chat, result: ResultItem, repositoryId: string, path: string): Promise<FileDiff>;
   /** Throws when one of them cannot take it. With a problem it was done in part, and could not be undone. */
-  accept(chat: Chat, result: ResultItem): Promise<{ accepted: Accepted[]; problem: Problem | null }>;
+  /** With `newBranch` it makes that one, and the branch and files of the user stay as they are. */
+  accept(chat: Chat, result: ResultItem, newBranch?: string): Promise<{ accepted: Accepted[]; problem: Problem | null }>;
   /** Brings newer commits into the copies. Returns the files that clash, as the agent finds them. */
   update(chat: Chat): Promise<string[]>;
   throwAway(chat: Chat, result: ResultItem): Promise<void>;

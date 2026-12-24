@@ -21,6 +21,11 @@ export const Problem = z.object({
     'cannot-accept', // something in the user's own folder is in the way, such as a file they are changing
     'over-limit', // the chat used what the user allowed
     'too-late', // work went on, so this cannot be taken back any more
+    'plugin-off',
+    'file-changed', // it is not on the disk as the user last saw it; ask which one stays
+    'command-failed', // a program of the user, such as git or a hook, said no; the message is what it said
+    'diverged', // both sides have new commits; ask how to bring them together
+    'github-unavailable', // `gh` is missing, not signed in, or cannot reach it
     'agent-unavailable',
     'agent-not-installed',
     'agent-not-signed-in',

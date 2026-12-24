@@ -35,6 +35,7 @@ const KINDS = {
     defaultModeId: 'edits',
     warnings: [],
     takesMessages: true,
+    subscription: { name: 'Max', windows: [{ name: '5 hours', usedPercent: 38 }, { name: 'Week', usedPercent: 91 }] },
   },
   codex: {
     name: 'Fake Codex',
@@ -48,6 +49,7 @@ const KINDS = {
     defaultModeId: 'workspace',
     warnings: [],
     takesMessages: true,
+    subscription: { name: null, windows: [{ name: 'Week', usedPercent: 12 }] },
   },
   antigravity: {
     name: 'Fake Antigravity',
@@ -56,8 +58,9 @@ const KINDS = {
     defaultModeId: 'edits',
     warnings: ['Puffin was not tested with this version.', 'Your own settings allow “npm *” without a question.'],
     takesMessages: false,
+    subscription: undefined, // As the real one, which does not say.
   },
-} satisfies Record<string, Pick<Agent, 'name' | 'models' | 'modes' | 'defaultModeId' | 'warnings' | 'takesMessages'>>;
+} satisfies Record<string, Pick<Agent, 'name' | 'models' | 'modes' | 'defaultModeId' | 'warnings' | 'takesMessages'> & { subscription: unknown }>;
 
 /**
  * An agent that follows a script, for development and tests. It costs nothing and touches no files.
@@ -72,15 +75,24 @@ export class FakeAgent implements AgentAdapter {
   ) {}
 
   describe(): Promise<Agent> {
-    const { models } = KINDS[this.id];
+    const { models, subscription } = KINDS[this.id];
+    const now = Date.now();
     return Promise.resolve({
       id: this.id,
       ...KINDS[this.id],
+      subscription: subscription && { ...subscription, windows: subscription.windows.map((one) => ({ ...one, resetsAt: now + (one.name === 'Week' ? 3 * 24 : 2) * 60 * 60 * 1000 })), readAt: now },
       defaultModelId: models[0]!.id,
       problem: existsSync(SIGNED_OUT)
         ? { code: 'agent-not-signed-in', message: 'Nobody is signed in to the fake agent.', fix: 'Sign in in a terminal. Puffin notices it by itself.' }
         : null,
     });
+  }
+
+  commands() {
+    return Promise.resolve(this.id === 'antigravity' ? [] : [
+      { name: 'review', description: 'Reviews the changes in this folder.', text: '/review' },
+      { name: 'frost-notes', description: 'Writes notes for the next release. A skill of this project.', text: '/frost-notes' },
+    ]);
   }
 
   async run({ prompt, repositories, modelId, effortId, modeId, signal }: TurnInput, events: TurnEvents) {

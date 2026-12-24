@@ -1,0 +1,60 @@
+import type { Chat, Item, Manifest, Params, Place, Source, Turn } from '../protocol/index.ts';
+import type { CallParams, CallResult, Contract, TopicParams, TopicValue } from './contract.ts';
+
+/** The part of a plugin that runs in the engine. */
+export interface EnginePlugin<C extends Contract = Contract> {
+  manifest: Manifest;
+  contract: C;
+  /** When it is turned on, and at each start of the engine while it is on. */
+  start(host: Host): EngineHalf<C>;
+}
+
+export interface EngineHalf<C extends Contract> {
+  calls: { [K in keyof C['calls']]: (params: CallParams<C, K>) => CallResult<C, K> | Promise<CallResult<C, K>> };
+  /** Returns what ends it. It may send its first value before or after that. */
+  topics: { [K in keyof C['topics']]: (params: TopicParams<C, K>, send: (value: TopicValue<C, K>) => void) => (() => void) | Promise<() => void> };
+  /** What would stop now that the user would miss, in words. While there is any, the engine stays when all windows are closed. */
+  running?(): string[];
+  /** When it is turned off, or the engine ends. Nothing of it runs after this. */
+  stop(): void | Promise<void>;
+}
+
+/** All of the engine that a plugin can reach. */
+export interface Host {
+  /** The folder of a place that the user trusts, made again when the copy was put away. Refused for any other. */
+  folderOf(place: Place): Promise<{ folder: string; /** False in a copy: only the agent of the chat changes files there. */ canWrite: boolean }>;
+  /** Runs one thing after another that changes a repository, also with Accept and pushes of agents. */
+  inTurn<T>(repositoryId: string, work: () => Promise<T>): Promise<T>;
+  /** The environment of the user's terminal. */
+  env(): Promise<NodeJS.ProcessEnv>;
+  /** Its own data, in the database of the engine. All of `write` is stored, or nothing. */
+  store: {
+    get(key: string): unknown;
+    /** All with this at the start of their key. */
+    list(prefix: string): { key: string; value: unknown }[];
+    /** Undefined takes it away. */
+    write(changes: Record<string, unknown>): void;
+  };
+  /** `running` says something else now. After a call it is asked by itself. */
+  changed(): void;
+  chats: {
+    get(chatId: string): Chat | undefined;
+    start(params: Params<'startChat'>): Promise<string>;
+    /** A chat that begins without its agent, with this as its first message. For what the user follows and may never need an agent. */
+    open(params: Params<'startChat'>): string;
+    /** Lets the agent go on with this text of others, which is not a message of the user. Refused while it works. */
+    goOn(chatId: string, message: { text: string; source: Source }): void;
+    /** The last turn, once no agent is working in the chat. Also after a restart. */
+    afterTurn(chatId: string): Promise<Turn>;
+    /** An item in the last turn of the chat, such as a draft that waits for the user. Returns its id. */
+    addItem(chatId: string, item: NewItem): string;
+    changeItem(itemId: string, change: Partial<Item>): void;
+    item(itemId: string): Item | undefined;
+  };
+}
+
+/** What the engine gives so far. The rest comes with the first plugin that needs it. */
+export type HostSoFar = Pick<Host, 'store' | 'chats' | 'changed'>;
+
+type Unplaced<T> = T extends Item ? Omit<T, 'id' | 'chatId' | 'turnId' | 'number' | 'createdAt'> : never;
+export type NewItem = Unplaced<Item>;

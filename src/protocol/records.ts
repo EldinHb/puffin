@@ -107,8 +107,20 @@ export const Project = z.object({
 });
 export type Project = z.infer<typeof Project>;
 
+/** Something on GitHub that a chat or message is about. */
+export const Source = z.object({
+  kind: z.enum(['issue', 'pull-request']),
+  url: z.string(),
+  /** As `owner/name`. */
+  repository: z.string(),
+  number: z.number().int(),
+  /** Written by someone else, so show it as plain text. */
+  title: z.string(),
+});
+export type Source = z.infer<typeof Source>;
+
 /** A message the user sent while the agent was working, and that the agent does not have yet. */
-export const WaitingMessage = z.object({ id, text: z.string(), createdAt: time });
+export const WaitingMessage = z.object({ id, text: z.string(), createdAt: time, source: Source.optional() });
 export type WaitingMessage = z.infer<typeof WaitingMessage>;
 
 export const Usage = z.object({
@@ -207,6 +219,8 @@ export const Turn = z.object({
   problem: Problem.nullable(),
   startedAt: time,
   endedAt: time.nullable(),
+  /** "watch": comments on a pull request that the user lets Puffin watch, and not a message of the user. */
+  startedBy: z.enum(['user', 'watch']).optional(),
   /** The code as it was before this turn. */
   checkpointId: id.nullable(),
   /**
@@ -247,6 +261,8 @@ export const TextItem = z.object({
   from: z.enum(['user', 'agent']),
   /** Markdown when it is from the agent. */
   text: z.string(),
+  /** Puffin gave its text to the agent with this message, as something that others wrote. */
+  source: Source.optional(),
 });
 export type TextItem = z.infer<typeof TextItem>;
 
@@ -386,6 +402,8 @@ export const ChangedRepository = z.object({
     .object({
       commit: z.string(),
       branch: z.string(),
+      /** Accept made this branch, and left the one of the user as it was. A pull request can come from it. */
+      isNewBranch: z.boolean().optional(),
       /** How many newer commits the branch had, that the agent and the tests did not see. */
       newer: z.number().int().default(0),
     })
@@ -426,7 +444,78 @@ export const FileDiff = z.object({
 });
 export type FileDiff = z.infer<typeof FileDiff>;
 
-export const Item = z.discriminatedUnion('kind', [TextItem, StepItem, QuestionItem, ApprovalItem, PlanItem, RepositoryItem, LimitItem, ResultItem]);
+// The next three wait for the user after the turn, as a result does. They are answered with calls of the
+// plugin "git" (src/plugins/git/contract.ts). While it is off they only tell what happened.
+
+/** What waits on GitHub's side of the work. "dropped": the user did not want it, or something newer took its place. */
+const waitState = z.enum(['open', 'done', 'dropped']);
+
+/** The agent wrote a pull request for each repository. Nothing is on GitHub until the user opens them. */
+export const PullRequestItem = z.object({
+  ...itemBase,
+  kind: z.literal('pull-request'),
+  drafts: z.array(
+    z.object({
+      repositoryId: id,
+      /** Where it goes, as `owner/name`, from this branch into that one. */
+      repository: z.string(),
+      branch: z.string(),
+      base: z.string(),
+      title: z.string(),
+      text: z.string(),
+      /** Null until it is open. In an item that is "open" some can be there already, when it was cut off halfway. */
+      opened: Source.nullable(),
+    }),
+  ),
+  /** Why not all of them could be opened. */
+  problem: Problem.nullable(),
+  state: waitState,
+});
+export type PullRequestItem = z.infer<typeof PullRequestItem>;
+
+/** What the agent would say about a pull request of someone else. The user chooses what is posted, under their name. */
+export const ReviewItem = z.object({
+  ...itemBase,
+  kind: z.literal('review'),
+  source: Source,
+  /** For the review as a whole. */
+  text: z.string(),
+  comments: z.array(z.object({ id, path: z.string(), /** In the new file, or in the old one for a line that is gone. */ line: z.number().int(), side: z.enum(['old', 'new']), code: z.string(), text: z.string() })),
+  problem: Problem.nullable(),
+  /** The ids of the comments that were posted, and where. */
+  posted: z.object({ url: z.string(), comments: z.array(id) }).nullable(),
+  state: waitState,
+});
+export type ReviewItem = z.infer<typeof ReviewItem>;
+
+/** Puffin stopped working on the comments of a pull request, and says why. */
+export const WatchItem = z.object({
+  ...itemBase,
+  kind: z.literal('watch'),
+  source: Source,
+  why: z.enum([
+    'disagrees', // the agent thinks that a comment is wrong
+    'unclear',
+    'too-much', // it asks for more than the pull request is about
+    'stranger', // someone without write access, or a bot, wrote it
+    'tests-fail',
+    'clash', // someone else pushed something that does not go with it
+    'sensitive', // the work or an answer holds something that Puffin does not send by itself, such as a key or a change of a workflow
+    'rounds', // the set number is reached
+    'limit',
+    'unknown-send', // Puffin cannot find out whether something was sent
+  ]),
+  /** For the user, in the words of Puffin. */
+  text: z.string(),
+  /** What the agent says about it. Not checked. */
+  note: z.string().nullable(),
+  /** What this is about, as others wrote it. */
+  comments: z.array(z.object({ id, author: z.string(), text: z.string(), url: z.string() })),
+  state: waitState,
+});
+export type WatchItem = z.infer<typeof WatchItem>;
+
+export const Item = z.discriminatedUnion('kind', [TextItem, StepItem, QuestionItem, ApprovalItem, PlanItem, RepositoryItem, LimitItem, ResultItem, PullRequestItem, ReviewItem, WatchItem]);
 export type Item = z.infer<typeof Item>;
 /** What an agent waits for during its turn. */
 export type AskItem = QuestionItem | ApprovalItem | PlanItem | RepositoryItem;
@@ -482,5 +571,25 @@ export const Agent = Choice.extend({
   warnings: z.array(z.string()).default([]),
   /** Whether a message reaches it while it works. If not, the message waits for the end of the turn. */
   takesMessages: z.boolean().default(true),
+  /** What the user has used of their subscription, as the agent itself says it. Absent when it does not say. */
+  subscription: z
+    .object({
+      /** Such as "Max". Null when it does not say. */
+      name: z.string().nullable(),
+      /** Each limit apart, such as "5 hours" and "Week". */
+      windows: z.array(z.object({ name: z.string(), /** From 0 to 100. */ usedPercent: z.number(), resetsAt: time.nullable() })),
+      readAt: time,
+    })
+    .optional(),
 });
 export type Agent = z.infer<typeof Agent>;
+
+/** A text that the user keeps to use again. It goes into the reply box, and is not sent by itself. */
+export const Prompt = z.object({
+  id,
+  name: z.string(),
+  text: z.string(),
+  /** Only offered in this project. Null for all. */
+  projectId: id.nullable(),
+});
+export type Prompt = z.infer<typeof Prompt>;

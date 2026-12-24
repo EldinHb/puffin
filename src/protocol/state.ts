@@ -1,7 +1,8 @@
 import type { BridgeEvent } from './bridge.ts';
 import type { Change, Snapshot } from './messages.ts';
 import type { Problem } from './problem.ts';
-import type { Agent, AskItem, Chat, Item, LimitItem, Project, Repository, ResultItem, Turn, Usage } from './records.ts';
+import type { Plugin } from './plugins.ts';
+import type { Agent, AskItem, Chat, Item, LimitItem, Project, Prompt, PullRequestItem, Repository, ResultItem, ReviewItem, Turn, Usage, WatchItem } from './records.ts';
 import { statusOf, testsOf, type Status } from './status.ts';
 
 /** A chat as the window knows it. */
@@ -23,6 +24,8 @@ export interface ClientState {
   /** Of all projects and chats. Find one with repositoryOf. */
   repositories: Repository[];
   agents: Agent[];
+  plugins: Plugin[];
+  prompts: Prompt[];
   chats: ReadonlyMap<string, ChatState>;
 }
 
@@ -32,6 +35,8 @@ export const emptyState: ClientState = {
   projects: [],
   repositories: [],
   agents: [],
+  plugins: [],
+  prompts: [],
   chats: new Map(),
 };
 
@@ -55,6 +60,8 @@ export function nextState(state: ClientState, event: BridgeEvent): ClientState {
       }));
     case 'change':
       return applyChange(state, event.change);
+    case 'plugin':
+      return state; // For who follows it, and not for all.
   }
 }
 
@@ -84,7 +91,7 @@ export function addUsage(one: Usage, other: Usage): Usage {
   };
 }
 
-export type NeedsYouItem = AskItem | LimitItem | ResultItem;
+export type NeedsYouItem = AskItem | LimitItem | ResultItem | PullRequestItem | ReviewItem | WatchItem;
 
 /** Everything that waits for the user, oldest first. */
 export function needsYou(state: ClientState): { chat: Chat; item: NeedsYouItem }[] {
@@ -97,7 +104,7 @@ export function needsYou(state: ClientState): { chat: Chat; item: NeedsYouItem }
 function needsOf({ turns, items }: ChatState): NeedsYouItem[] {
   const isOver = turns.at(-1)?.state === 'done';
   return items.filter((item): item is NeedsYouItem => {
-    if (item.kind === 'limit') return item.state === 'open';
+    if (item.kind === 'limit' || item.kind === 'pull-request' || item.kind === 'review' || item.kind === 'watch') return item.state === 'open';
     if (item.kind === 'result') return item.state === 'partly-accepted' || (item.state === 'open' && isOver && testsOf(item) !== 'running');
     return waitsForUser(item);
   });
@@ -118,7 +125,7 @@ function fromSnapshot(snapshot: Snapshot): ClientState {
       items: snapshot.items.filter((item) => item.chatId === chat.id),
     });
   }
-  return { ...emptyState, projects: snapshot.projects, repositories: snapshot.repositories, agents: snapshot.agents, chats };
+  return { ...emptyState, projects: snapshot.projects, repositories: snapshot.repositories, agents: snapshot.agents, plugins: snapshot.plugins, prompts: snapshot.prompts, chats };
 }
 
 function applyChange(state: ClientState, change: Change): ClientState {
@@ -129,6 +136,12 @@ function applyChange(state: ClientState, change: Change): ClientState {
       return { ...state, repositories: replace(state.repositories, change.repository) };
     case 'agent':
       return { ...state, agents: replace(state.agents, change.agent) };
+    case 'plugin':
+      return { ...state, plugins: replace(state.plugins, change.plugin) };
+    case 'prompt':
+      return { ...state, prompts: replace(state.prompts, change.prompt) };
+    case 'prompt-removed':
+      return { ...state, prompts: state.prompts.filter(({ id }) => id !== change.promptId) };
     case 'chat': {
       const { chat } = change;
       // A chat that is new to us is complete from here on: all its changes will follow.

@@ -111,10 +111,10 @@ export class Results {
     return this.copies.diff(this.store.chat(id.chatId)!, result, repositoryId, path);
   }
 
-  async accept(id: ResultId) {
+  async accept(id: ResultId, newBranch?: string) {
     const before = this.find(id);
     const result = before.state === 'partly-accepted' ? before : this.findOpen(id);
-    const { accepted, problem } = await this.copies.accept(this.store.chat(id.chatId)!, result).catch((error: unknown) => {
+    const { accepted, problem } = await this.copies.accept(this.store.chat(id.chatId)!, result, newBranch).catch((error: unknown) => {
       const { problem } = error instanceof ProblemError ? error : { problem: null };
       if (result.state === 'open' && (problem?.code === 'conflict' || problem?.code === 'cannot-accept')) this.store.putItem({ ...this.find(id), problem });
       throw error;
@@ -129,7 +129,7 @@ export class Results {
     if (now?.kind !== 'result') return;
     const repositories = now.repositories.map((one) => {
       const done = accepted.find(({ repositoryId }) => repositoryId === one.repositoryId);
-      return done ? { ...one, accepted: { commit: done.commit, branch: done.branch, newer: done.newer } } : one;
+      return done ? { ...one, accepted: { commit: done.commit, branch: done.branch, newer: done.newer, isNewBranch: done.isNewBranch } } : one;
     });
     this.store.write(() => {
       this.store.putItem({ ...now, repositories, problem, state: problem ? 'partly-accepted' : 'accepted' });

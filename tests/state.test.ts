@@ -25,7 +25,7 @@ const approval = (state: ApprovalItem['state'], number = 5): ApprovalItem => ({
   kind: 'approval', title: 'Run', detail: 'ls', note: null, reason: null, helper: null, address: null, repositoryId: null, always: null, forProject: false, state, allowed: null,
 });
 const snapshot = (extra: Partial<Snapshot> = {}): Snapshot => ({
-  projects: [], repositories: [], agents: [], chats: [chat('a'), chat('b')], turns: [], items: [], ...extra,
+  projects: [], repositories: [], agents: [], chats: [chat('a'), chat('b')], turns: [], items: [], plugins: [], prompts: [], ...extra,
 });
 const start = (extra?: Partial<Snapshot>) => nextState(emptyState, { type: 'welcome', seq: 0, snapshot: snapshot(extra) });
 const change = (state: ClientState, ...changes: Change[]) =>

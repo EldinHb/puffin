@@ -3,6 +3,7 @@ import { rmSync } from 'node:fs';
 import { createServer, type Server, type Socket } from 'node:net';
 import { explained } from '../system/problems.ts';
 import { logFault } from './log.ts';
+import type { Watches } from './plugins.ts';
 import {
   Hello,
   Ping,
@@ -28,8 +29,15 @@ const HELLO_TIME = 5000;
 const MOST_CONNECTIONS = 20;
 
 export type Handlers = {
-  [M in Method]: (params: Params<M>, send: (message: EngineMessage) => void) => Result<M> | Promise<Result<M>>;
+  [M in Method]: (params: Params<M>, window: Window) => Result<M> | Promise<Result<M>>;
 };
+
+/** One connection. */
+export interface Window {
+  send: (message: EngineMessage) => void;
+  /** What it follows of plugins. Ended with the connection. */
+  watches: Watches;
+}
 
 export interface ServerOptions {
   socketPath: string;
@@ -51,7 +59,7 @@ export interface ServerOptions {
 /** Talks to the windows over a socket: the key and hello first, then requests one way and changes the other. */
 export class EngineServer {
   private readonly server: Server;
-  private readonly sockets = new Set<Socket>();
+  private readonly sockets = new Map<Socket, Window>();
   /** The sockets that gave the key. */
   private readonly known = new Set<Socket>();
   /** The sockets that said hello and follow the changes. */
@@ -73,7 +81,7 @@ export class EngineServer {
 
   close() {
     this.server.close();
-    for (const socket of this.sockets) socket.destroy();
+    for (const socket of this.sockets.keys()) socket.destroy();
   }
 
   hasWindows(): boolean {
@@ -85,7 +93,8 @@ export class EngineServer {
   }
 
   private accept(socket: Socket) {
-    this.sockets.add(socket);
+    const watches: Watches = new Map();
+    this.sockets.set(socket, { send: (message) => send(socket, message), watches });
     socket.setEncoding('utf8');
     socket.on('data', readLines((line) => this.receive(socket, line), LONGEST_REQUEST, () => socket.destroy()));
     const timer = setTimeout(() => {
@@ -97,6 +106,7 @@ export class EngineServer {
       this.known.delete(socket);
       this.sockets.delete(socket);
       this.followers.delete(socket);
+      for (const end of [...watches.values()]) end();
     });
   }
 
@@ -167,9 +177,9 @@ export class EngineServer {
     if (!checked.success) throw new ProblemError('invalid', checked.error.issues[0]!.message);
     const handler = this.options.handlers[method] as (
       params: unknown,
-      send: (message: EngineMessage) => void,
+      window: Window,
     ) => unknown;
-    return handler(checked.data, (reply) => send(socket, reply));
+    return handler(checked.data, this.sockets.get(socket)!);
   }
 }
 

@@ -43,9 +43,12 @@ export function statusOf({ turn, need, result }: Work): Status {
   if (need?.kind === 'plan') return { state: 'needs-you', text: 'Has a plan', icon: 'question' };
   if (need?.kind === 'repository') return { state: 'needs-you', text: 'Asks for a repository', icon: 'approval' };
   if (need?.kind === 'limit') return { state: 'needs-you', text: 'Stopped at its limit', icon: 'limit' };
+  if (need?.kind === 'watch') return { state: 'needs-you', text: 'Stopped watching', icon: 'problem' };
   if (turn?.state === 'working') return { state: 'working', text: 'Working', icon: 'working' };
   if (result && testsOf(result) === 'running') return { state: 'working', ...resultStatus(result) };
   if (need?.kind === 'result') return { state: 'needs-you', ...resultStatus(need) };
+  if (need?.kind === 'pull-request') return { state: 'needs-you', text: 'Pull request to open', icon: 'result' };
+  if (need?.kind === 'review') return { state: 'needs-you', text: 'Review to post', icon: 'result' };
   switch (turn?.state) {
     case undefined:
       return { state: 'new', text: 'New', icon: 'new' };

@@ -40,9 +40,11 @@ The engine is a process of its own. After the app quits it finishes its turns, a
 | --- | --- | --- |
 | `src/protocol` | Records, messages, the window's state, the status function | zod |
 | `src/system` | The data folder and its key, and errors of the system in words | protocol, Node |
-| `src/engine` | Store, chats, git, socket, agents | protocol, system, Node, zod |
+| `src/plugin-api` | What a plugin offers and gets | protocol, zod, types of React |
+| `src/plugins` | The built-in plugins: a contract, and what plays it, for each | protocol, plugin-api, Node, zod |
+| `src/engine` | Store, chats, git, socket, agents | protocol, system, plugin-api, plugins, Node, zod |
 | `src/app` | Electron main, preload, link to the engine | protocol, system, Node, Electron |
-| `src/ui` | The page | protocol, React |
+| `src/ui` | The page | protocol, plugin-api, the contracts in plugins, React |
 
 `tests/imports.test.ts` guards the last column. A new folder or package needs a line there. The product name is `PRODUCT` in `src/protocol/product.ts`.
 
@@ -129,6 +131,32 @@ const { chatId } = await request('startChat', { projectId, agentId, modelId, eff
 - **An engine that hangs:** `state.problem.code` is `engine-hangs` while `connection` stays as it was. Offer `window.puffin.restartEngine()`. The problem goes when the engine answers again.
 - **A damaged database:** `state.problem.code` is `data-damaged`, and the app waits. Offer `window.puffin.startFresh()`, and show what it returns: how many chats were saved, whether that was all, and where the damaged file is. That stays in the title bar until the user closes it (`kept` in `shell/state.ts`).
 - **Never lost, never twice:** give `startChat` and `sendMessage` a `messageId`, a new one for each message. After `offline` nobody knows whether it arrived, so send it again with the same id. The engine carries out one id once, also after a restart. `chat/sending.ts` does this for messages.
+
+## Plugins
+
+[tools.md](tools.md) has the design. `state.plugins` lists them; draw nothing of one that is not `isOn`. Before turning one off, say what is in `running`.
+
+- **Ask:** `request('callPlugin', { pluginId, name, params })` gives `{ value }`. Names and shapes are in `src/plugins/<id>/contract.ts`.
+- **Follow:** `request('watchPlugin', { watchId, pluginId, topic, params })` with an id of your own. The values come as events of type `plugin` with that id, the first one often before the reply. Stop with `unwatchPlugin`. After a lost connection, follow again with a new id; the first value is complete.
+- **`src/plugin-api/window.ts`** has the types for the window half and for the link that hides these three requests.
+- **Items** of the kinds `pull-request`, `review` and `watch` wait for the user after a turn, in Needs you too. They are answered with calls of the plugin `git`. The chat does not draw them yet.
+- **A turn with `startedBy: 'watch'`** begins with what others wrote on GitHub, and not with a message of the user. A text item with a `source` is about that issue or pull request.
+
+With the fake agent these play in memory, and nothing is sent:
+
+| Do | Shows |
+| --- | --- |
+| Write a file with “somebody else” in it | It changes on the disk a moment later |
+| `serve`, `flood`, `exit` in a terminal | A program that goes on, 3 MB of output, the end |
+| Commit with “hook” in the message | A hook that says no |
+| Fetch, then pull | Both sides have new commits |
+| Switch branch while `src/plants.ts` is changed | A refusal |
+| Accept with `newBranch`, then `draftPulls` | A pull request to open. With `halfway` in the chat's title and two repositories, the second fails once |
+| `startReview` of 38 | A review to post |
+| `watch` 41, 42, 43 | One that goes well until it is merged; one where the agent disagrees; one with a comment of a stranger |
+| A file `github-signed-out` in the data folder | Nobody is signed in to GitHub |
+
+The real agents have no plugins yet, and with them `newBranch` is refused.
 
 ## Claude Code
 

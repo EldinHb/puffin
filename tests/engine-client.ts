@@ -1,3 +1,5 @@
+import type { CallParams, CallResult, Contract, TopicParams, TopicValue } from '../src/plugin-api/index.ts';
+import { fakePlugins } from '../src/plugins/fakes.ts';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { connect, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -20,6 +22,7 @@ import {
   type EngineMessage,
   type Hello,
   type Item,
+  type Manifest,
   type Method,
   type Params,
   type Reply,
@@ -41,6 +44,7 @@ export class TestClient {
   readonly messages: EngineMessage[] = [];
   isClosed = false;
   private readonly socket: Socket;
+  private readonly watched = new Map<string, (value: unknown) => void>();
   private readonly replies = new Map<number, (reply: Reply<never>) => void>();
 
   constructor(hello: Partial<Hello> = {}, from?: TestClient, key = KEY) {
@@ -66,6 +70,19 @@ export class TestClient {
 
   close() {
     this.socket.destroy();
+  }
+
+  /** Does what the window half of a plugin does. */
+  async call<C extends Contract, K extends keyof C['calls'] & string>({ manifest }: { manifest: Manifest; contract: C }, name: K, params: CallParams<C, K>) {
+    return (await this.ask('callPlugin', { pluginId: manifest.id, name, params })).value as CallResult<C, K>;
+  }
+
+  /** The values that came, in order; more are added. */
+  async watch<C extends Contract, K extends keyof C['topics'] & string>({ manifest }: { manifest: Manifest; contract: C }, topic: K, params: TopicParams<C, K>, watchId = `${topic}-${this.replies.size}`) {
+    const values: TopicValue<C, K>[] = [];
+    this.watched.set(watchId, (value) => values.push(value as TopicValue<C, K>));
+    await this.ask('watchPlugin', { watchId, pluginId: manifest.id, topic, params });
+    return values;
   }
 
   request<M extends Method>(method: M, params: Params<M>): Promise<Reply<M>> {
@@ -98,6 +115,7 @@ export class TestClient {
     this.messages.push(message);
     if (message.type === 'reply') return this.replies.get(message.id)!(message.reply as Reply<never>);
     if (message.type === 'pong') return;
+    if (message.type === 'plugin') return void this.watched.get(message.watchId)?.(message.value);
     if (message.type === 'change' || (message.type === 'welcome' && message.snapshot)) this.seq = message.seq;
     this.state = nextState(this.state, message);
   }
@@ -106,7 +124,7 @@ export class TestClient {
 export async function start(pace = 0, agent?: AgentAdapter | AgentAdapter[], idleTime?: number, real?: (store: Store) => Copies) {
   const copies = new ScriptedCopies(pace);
   const agents = agent ? [agent].flat() : (['fake', 'codex', 'antigravity'] as const).map((id) => new FakeAgent(pace, id, copies));
-  engine = await startEngine({ folder, socketPath: join(folder, 'engine.sock'), key: KEY, build: 'test', agents, copies: real ?? copies, idleTime, onDone: replaced });
+  engine = await startEngine({ folder, socketPath: join(folder, 'engine.sock'), key: KEY, build: 'test', agents, plugins: agent ? [] : fakePlugins(pace), copies: real ?? copies, idleTime, onDone: replaced });
 }
 
 export const stop = () => engine.close();

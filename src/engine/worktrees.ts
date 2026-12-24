@@ -274,7 +274,8 @@ export class Worktrees implements Copies {
     return { before: sides[0]!, after: sides[1]!, omitted: null };
   }
 
-  async accept(chat: Chat, result: ResultItem) {
+  async accept(chat: Chat, result: ResultItem, newBranch?: string) {
+    if (newBranch) throw cannot('Puffin cannot accept into a new branch yet. Nothing was changed.');
     const left = this.store.jobs().find((job) => job.kind === 'accept' && job.id === result.id);
     // Something is half done. The same again finishes it, unless the user went on from there.
     if (left?.kind === 'accept') {

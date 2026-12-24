@@ -12,6 +12,8 @@ export interface AgentAdapter {
    * work off, and resolves when the work was finished anyway.
    */
   run(turn: TurnInput, events: TurnEvents): Promise<void>;
+  /** What it can do by name in this folder, such as skills. `text` starts it when the user sends that. */
+  commands?(folder: string): Promise<{ name: string; description: string; text: string }[]>;
 }
 
 /** What a yes to a network address means. */
