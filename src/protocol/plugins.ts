@@ -32,9 +32,11 @@ export const Manifest = z.strictObject({
   permissions: z.array(Permission),
   /** An icon in the rail, with a list in the sidebar. */
   categories: z.array(z.strictObject({ id, name: z.string(), icon: z.string(), /** From the top. Chats are 0. */ order: z.number() })).default([]),
-  tabs: z.array(z.strictObject({ id, name: z.string(), icon: z.string(), /** It is in the `+` of a pane. For what has no category. */ isInPlus: z.boolean().default(false) })).default([]),
+  tabs: z.array(z.strictObject({ id, name: z.string(), icon: z.string(), /** It is in the `+` of a pane. For what has no category. */ isInPlus: z.boolean().default(false), /** Keys that it needs for itself while it has the focus, such as Control R. The key that starts the pane keys is never among them. */ keys: z.array(z.string()).default([]) })).default([]),
   /** What it always offers by name. Its window half can add those that depend on what is in view. */
-  commands: z.array(z.strictObject({ id, name: z.string(), icon: z.string(), also: z.string().default('') })).default([]),
+  commands: z.array(z.strictObject({ id, name: z.string(), icon: z.string(), also: z.string().default(''), /** After the key that starts the pane keys. Puffin's own keys come first. */ paneKey: z.string().length(1).optional() })).default([]),
+  /** It has a page in Settings. */
+  hasSettings: z.boolean().default(false),
 });
 export type Manifest = z.infer<typeof Manifest>;
 

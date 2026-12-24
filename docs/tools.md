@@ -10,6 +10,9 @@ A plugin is a **manifest**, a **contract**, a half in the engine and a half in t
 - **Three requests** carry all of it: `callPlugin`, `watchPlugin`, `unwatchPlugin`. The protocol does not know any single plugin.
 - **`permission` per call.** An outside plugin gets a call only when it was granted that name. `null` means never: only the plugin's own window half, after something the user did. Terminal, push, commit, discard, and all that is posted are `null`.
 - **Off without a trace.** `setPlugin` stops its half, ends what follows it, and refuses its calls. The window draws rail, tabs, commands and settings from `snapshot.plugins`, so they go too. `plugin.running` says before what stops, such as “watching 2 pull requests”. What it stored stays for when it is on again.
+- **In the window** a tab knows what it is about (one text, saved with the layout), whether it is in view, and what it kept, such as a draft. Closing a tab with a draft can be undone, as with chats. Tabs draw with our components and tokens only.
+- **Needs you** is not in the API. The three items for GitHub are records of Puffin itself, so the notification of the system works for them too.
+- **After a lost connection a topic starts over**, also that of a terminal. Going on from a number would need a history per window; the whole screen of 5,000 lines takes 31 ms and a lost connection is rare.
 - **`Host`** is all that an engine half gets: the folder of a place, one queue per repository, the environment of the user's shell, a store of its own, and chats.
 
 **For milestone 6.** An outside plugin has the same manifest, calls and topics, over a message port and from its own process. It differs in how it draws (in its frame) and in what it may be granted. Not decided here: how a user reviews permissions, network, and versions. Nothing above has to change for those.
@@ -23,7 +26,9 @@ Every call about files has a `Place`: `own` (the user's folder) or `copy` (that 
 - Files and Search start in **your folder**, and only change place when the user does. Opening a chat never switches them.
 - A header above the list and in each tab says **Your folder** or **Copy of “title of the chat”**, with an icon and its own surface, not by colour alone.
 - **A copy is only for reading** in the editor. The engine takes the work of a chat from what its agent did; a second writer there makes it unclear who changed what. To change something, the user asks the agent, or opens the same file in their folder.
-- A copy that was put away is made again when it is opened.
+- A file in a copy says why it cannot be changed, and offers “Say something about this line”, as Changes does.
+- A copy that was put away is made again when it is opened. When its work was accepted or the chat is gone, the tab says so and offers the same file in your folder.
+- With several repositories, each is a folder at the top of the list.
 - The Git view only shows the user's own repositories. What an agent changed is in its chat.
 
 ## 3. The parts we did not write
@@ -56,7 +61,7 @@ node-pty needs care when packaging: its `spawn-helper` is not executable after a
 ## 5. Git
 
 - **State** comes from `git status --porcelain=v2`, again at every change, also one from a terminal.
-- **A tick is the index of git itself**, so Puffin and the terminal never disagree. Whole files only.
+- **A tick is the index of git itself**, so Puffin and the terminal never disagree. Puffin ticks whole files; a file that was staged in part in a terminal shows a third state.
 - **Commit** is a real `git commit`: the user's name, signature and hooks. What a hook says is shown.
 - **Push** has two steps. `planPush` shows address, branch and commits, without contacting anyone; `push` takes the id of that plan and does exactly that, once. Any change in between makes the plan invalid. Never with force.
 - **Pull** goes forward only. When both sides have new commits it says `diverged`, and the user picks merge or rebase. During an unfinished merge or rebase there is `giveUp`, and the terminal for the rest.
@@ -71,6 +76,8 @@ All of it goes through the user's `gh`, with their login. Puffin never reads the
 **A pull request after Accept.** Accept now moves the user's `main`. After a pull request is merged as one commit, their `main` and that of GitHub would differ for good. So Accept can also put the work on a **new branch** (`acceptResult` with `newBranch`) and leave the user's branch and files as they are. Then the agent drafts title and text per repository, the user changes them, and Puffin pushes and opens them one by one. When all are open, each gets a line with links to the others. After a break only the missing ones are opened: Puffin first looks whether GitHub has one for that branch.
 
 **A review.** A new chat, with a copy of the pull request, only to read. It is code of a stranger: setup commands, hooks and settings of the folder that differ from the user's own do not run without a question. The agent proposes comments; the user ticks and changes them; they are posted as one review in one call.
+
+**On the screen.** A draft or review is a short card in the chat, which opens a tab beside it, as a result does with Changes. Before anything is posted, the tab says with which account and to which repository.
 
 ## 7. Watching a pull request
 
@@ -131,8 +138,8 @@ It works while the engine runs, and a watch keeps the engine running. What came 
 
 ## 8. Subscription and prompts
 
-- **Subscription.** `agent.subscription` has each limit with its percentage and when it starts again. Claude Code and Codex report it. In Claude Code's SDK the full call is marked experimental, so without it Puffin shows what comes along with turns. Antigravity reports nothing that we found; then nothing is shown.
-- **Prompts** are records with a name and a text, for all projects or one. Choosing one in the palette puts it in the reply box and does not send it. `agentCommands` lists what the agent has itself, for the same palette. Claude Code and Codex can say it; for Antigravity it is not looked at yet.
+- **Subscription.** `agent.subscription` has each limit with its percentage and when it starts again. Claude Code and Codex report it. In Claude Code's SDK the full call is marked experimental, so without it Puffin shows what comes along with turns. Antigravity reports nothing that we found; then nothing is shown. The Agent menu says it in words beside the bar, such as “62% used, starts again at 18:00”.
+- **Prompts** are records with a name and a text, for all projects or one. Choosing one in the palette puts it in the reply box, after what is there already, and does not send it. `agentCommands` lists what the agent has itself, for the same palette, with the name of the agent beside it. Claude Code and Codex can say it; for Antigravity it is not looked at yet.
 
 ## 9. Order
 
