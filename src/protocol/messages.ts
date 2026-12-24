@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { Plugin } from './plugins.ts';
 import { Problem } from './problem.ts';
-import { Access, Agent, Brought, Chat, FileDiff, Item, Project, ProjectRepository, Prompt, Repository, Source, Turn } from './records.ts';
+import { Access, Agent, Brought, Chat, FileDiff, Item, Kept, LowRoom, Project, ProjectRepository, Prompt, Repository, Source, Turn } from './records.ts';
 
 /** Raise this when messages change in a way an older client or engine cannot follow. */
 export const PROTOCOL_VERSION = 8;
@@ -22,6 +22,8 @@ const messageId = z.string().min(1).max(100).optional();
 /** In order: the agent starts in the first. Every one is there once. */
 const repositories = z.array(ProjectRepository.strict()).min(1, 'Choose a repository.').max(20);
 const ask = { chatId: id, turnId: id, itemId: id };
+/** What someone changed by hand in a copy that went back to an earlier state: each file, and where that version is for 14 days. Name them when there are any. */
+const savedFiles = z.object({ saved: z.array(z.object({ path: z.string(), place: z.string() })).default([]) });
 
 export const requests = {
   /** A project with this folder. When there is one that starts in it, that one is returned. */
@@ -134,14 +136,18 @@ export const requests = {
   /** Puts all copies of the chat back to where the result began. */
   throwAwayResult: { params: z.strictObject(ask), result: nothing },
   /** Undoes throwAwayResult, as long as the result says `canBringBack`. */
-  bringBackResult: { params: z.strictObject(ask), result: nothing },
+  bringBackResult: { params: z.strictObject(ask), result: savedFiles },
   /**
    * Takes this turn and all after it away, with what they changed in all copies of the chat. The agent
    * forgets them too. What was accepted stays. Returns what the user wrote, for the draft.
    */
   rewind: { params: z.strictObject({ chatId: id, turnId: id }), result: z.object({ text: z.string() }) },
   /** Possible while `chat.rewoundAt` is set. */
-  undoRewind: { params: z.strictObject({ chatId: id }), result: nothing },
+  undoRewind: { params: z.strictObject({ chatId: id }), result: savedFiles },
+  /** Everything that Puffin took away or replaced and still has, newest first. Reading it can take a second. */
+  listKept: { params: z.strictObject({}), result: z.object({ kept: z.array(Kept), /** Free on the disk, in bytes. */ free: z.number() }) },
+  /** Deletes these for good, before their time. Only after the user chose them. */
+  deleteKept: { params: z.strictObject({ ids: z.array(id).min(1) }), result: nothing },
   /** Takes back that an address was allowed. It is asked again from the next turn on. */
   forgetAddress: { params: z.strictObject({ repositoryId: id, address: z.string().min(1) }), result: nothing },
   /** Takes back an “always” of the user (`repository.allowed`). It is asked again from the next turn on. */
@@ -220,6 +226,8 @@ export const Snapshot = z.object({
   items: z.array(Item),
   plugins: z.array(Plugin).default([]),
   prompts: z.array(Prompt).default([]),
+  /** Set while the disk is nearly full and things are kept. */
+  lowRoom: LowRoom.nullable().default(null),
 });
 export type Snapshot = z.infer<typeof Snapshot>;
 
@@ -230,6 +238,7 @@ export const Change = z.discriminatedUnion('type', [
   z.object({ type: z.literal('plugin'), plugin: Plugin }),
   z.object({ type: z.literal('prompt'), prompt: Prompt }),
   z.object({ type: z.literal('prompt-removed'), promptId: id }),
+  z.object({ type: z.literal('low-room'), lowRoom: LowRoom.nullable() }),
   z.object({ type: z.literal('chat'), chat: Chat }),
   z.object({ type: z.literal('chat-removed'), chatId: id }),
   /** With its last turn and items, as in the snapshot. */

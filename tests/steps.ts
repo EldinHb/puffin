@@ -10,6 +10,11 @@ interface Faults {
   at: number;
   isCrash: boolean;
   isDown: boolean;
+  /** What the system says when it is no crash. */
+  code: string;
+  /** From then on it says so to every step of that kind. */
+  isAlways: boolean;
+  kind?: string;
   /** What someone else does before a step and after it, or a crash right there. */
   onStep?: (name: string) => void | 'die';
 }
@@ -20,9 +25,11 @@ export function step(name: string) {
   if (!faults) return;
   look(faults, name);
   if (faults.isDown) throw new Error('crashed');
-  if (++faults.count !== faults.at) return;
-  faults.isDown = faults.isCrash;
-  throw Object.assign(new Error('no room'), { code: 'ENOSPC' });
+  if (++faults.count === faults.at) {
+    faults.isDown = faults.isCrash;
+    faults.kind = name;
+  } else if (!faults.isAlways || faults.kind !== name) return;
+  throw Object.assign(new Error('no room'), { code: faults.code });
 }
 function look(faults: Faults | undefined, name: string) {
   if (faults && !faults.isDown && faults.onStep?.(name) === 'die') faults.isDown = true;
@@ -66,7 +73,7 @@ vi.mock('node:child_process', async (original) => {
 });
 
 export const withFaults = <T>(given: Partial<Faults>, work: () => Promise<T>) => {
-  const faults = { count: 0, at: Infinity, isCrash: true, isDown: false, ...given };
+  const faults = { count: 0, at: Infinity, isCrash: true, isDown: false, code: 'ENOSPC', isAlways: false, ...given };
   return run.run(faults, async () => ({ faults, result: await work() }));
 };
 

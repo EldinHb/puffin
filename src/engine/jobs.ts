@@ -1,4 +1,5 @@
 import type { Accepted } from './copies.ts';
+import type { About } from './kept.ts';
 import type { Take } from './take.ts';
 
 /** Gives a copy these files, on its own branch at `head`. */
@@ -11,6 +12,14 @@ export interface Put {
   tree: string;
 }
 
+/** What a setup command did in a copy. */
+export interface SetUp {
+  /** When it was done. */
+  at: number;
+  /** Full paths of what came from the user's folder instead. */
+  listed: string[];
+}
+
 /** What the engine is changing. Written down first, so that the next engine can finish it. */
 export type Job =
   /** An Accept. Its id is that of the result. First all takes, then all puts. */
@@ -19,4 +28,4 @@ export type Job =
   /** After an Accept: looking a moment later whether something was still saved in what it replaced. */
   | { kind: 'late'; id: string; itemId: string; places: { repositoryId: string; repository: string; branch: string }[] }
   /** A copy that goes, or that is still being made. */
-  | { kind: 'remove'; id: string; top: string; identity: string };
+  | { kind: 'remove'; id: string; top: string; identity: string; about?: Partial<About>; setUp?: SetUp };

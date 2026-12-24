@@ -23,6 +23,7 @@ import { settleBranches } from '../git-tool.ts';
 import { sendsSomething } from '../guard.ts';
 import { spawnRecorded } from '../leftovers.ts';
 import { logFault } from '../log.ts';
+import { namesKeptPlace, otherKeptPlaces } from '../kept.ts';
 import { isInside, realPath } from '../paths.ts';
 import { changesIn, changesOneOf, changesSomething, destroys, destroysFiles, needsGitTool, worksIn } from '../risks.ts';
 import { ADDRESS_REASON, MODES, SENDS_REASON, THEIRS_REASON, type AgentAdapter, type TurnEvents, type TurnInput, type TurnRepository } from './agent.ts';
@@ -393,6 +394,7 @@ function optionsFor({ path, env }: ClaudeProgram, dataFolder: string, process: (
     ...new Set([...(turn ? leftOutInstructions(turn.origin, turn.folder) : []), ...others.flatMap(({ origin, folder }) => besideInstructions(origin, folder))]),
   ];
   // From here `claude` would read the project's settings and extensions. There are only our copies.
+  const hidden = [dataFolder, ...(turn ? otherKeptPlaces(turn.repositories.map(({ origin }) => origin)) : [])];
   const root = extras?.root ?? join(dataFolder, 'no-settings');
   mkdirSync(root, { recursive: true });
   return {
@@ -423,7 +425,7 @@ function optionsFor({ path, env }: ClaudeProgram, dataFolder: string, process: (
       permissions: { ...permissions, allow: [...allow, ...(hasSandbox || !turn ? [] : readable(turn.folder, permissions.additionalDirectories))], ask: strict('ask'),
         // Here and not as an option: that would also take skills from there as they are, with all that they allow themselves.
         additionalDirectories: turn ? [...besideOf(turn), ...turn.places.worktrees] : [],
-        deny: [...strict('deny'), `Read(/${dataFolder}/**)`, `Edit(/${dataFolder}/**)`, `Edit(/${root}/**)`] },
+        deny: [...strict('deny'), ...hidden.flatMap((one) => [`Read(/${one}/**)`, `Edit(/${one}/**)`]), `Edit(/${root}/**)`] },
     } as Options['settings'],
     // When the user turned it on. Commands may write in the project; every network address is asked, and nothing leaves it.
     ...(hasSandbox && {
@@ -438,11 +440,11 @@ function optionsFor({ path, env }: ClaudeProgram, dataFolder: string, process: (
         excludedCommands: [],
         network: { deniedDomains: [limits, ...beside.map((one) => one.limits)].flatMap(({ network }) => network.deniedDomains), allowLocalBinding: true },
         filesystem: {
-          denyRead: [...placed('denyRead'), dataFolder],
+          denyRead: [...placed('denyRead'), ...hidden],
           // Git's folder can be outside the project, for a part of a repository or a linked worktree.
           allowWrite: turn?.places.gitFolders ?? [],
           // What git and `claude` would run later, outside the sandbox.
-          denyWrite: [...placed('denyWrite'), dataFolder, root, '.git/hooks', '.git/config', '.claude', '.mcp.json', ...(turn?.places.closed ?? [])],
+          denyWrite: [...placed('denyWrite'), ...hidden, root, '.git/hooks', '.git/config', '.claude', '.mcp.json', ...(turn?.places.closed ?? [])],
         },
         credentials: {
           ...limits.credentials,
@@ -705,7 +707,7 @@ class Guard {
     const changes = (place: string) => (file !== null && isInside(place, file)) || (command !== null && changesIn(command, cwd, place));
     const closed = this.turn.repositories.find((one) => one.access === 'read' && changes(one.repository ?? one.folder));
     if (closed) return `The user lets you only read ${closed.name}. Change nothing in it.`;
-    if (reaches(this.dataFolder, this.turn.folder, input)) return 'This is Puffin’s own data. It is not for agents.';
+    if (reaches(this.dataFolder, this.turn.folder, input) || (command !== null && namesKeptPlace(command)) || (file !== null && namesKeptPlace(file))) return 'This is Puffin’s own data. It is not for agents.';
     if (input.isolation !== undefined) return 'Helper agents work in the same folder here. Leave out isolation.';
     if (!this.turn.sandbox || command === null) return null;
     if (input.dangerouslyDisableSandbox === true) return 'Commands cannot leave the sandbox here. Try it without that option.';

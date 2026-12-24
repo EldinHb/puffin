@@ -93,14 +93,17 @@ When an agent breaks the repository of its copy, begins another one there, or le
 
 The setup command runs outside the sandbox, before the work of the agent is in the copy. Tests run code of the agent: with the sandbox on they write only in the copy, not in git's settings and hooks there, and reach only this computer.
 
-**What was saved at the last moment.** A program can hold a file open that Accept replaces, and write in the old one. Two seconds after an Accept, or at the next start, the engine looks for that; `accepted.saved` names it. A program that writes later than that is not named, but what it wrote is in the kept folder too.
+**What was saved at the last moment.** A program can hold a file open that Accept replaces, and write in the old one. Two seconds after an Accept, at the next start, and once more before the kept version is emptied, the engine looks for that. `accepted.saved` names what it finds, and then it stays 14 days longer.
 
-**Where to look when something is missing.** Nothing that Puffin takes away is gone at once. Each folder has an `about.json` that says what it is, when and where from, and `was` with the files. After 14 days it is emptied.
+**How far an Accept got.** `.git/puffin-accept/list` says what is going on, and `index` beside it is the new index of git. The one moment of success is when that index takes the place of git's own. Until then a try can be undone; after it, it only goes forward, and what fails from then on (such as moving old versions away on a full disk) is done later. An Accept that was cut off before it moved anything stays open, and is not carried out by itself. `tests/take-refused.ts` lets every single file operation fail: no room, not supported, not allowed.
+
+**Where to look when something is missing.** Nothing that Puffin takes away is gone at once. `listKept` has all of it for the window. Each folder has an `about.json` that says what it is, when and where from, and `was` with the files. After 14 days it is emptied, when it is certain to be the very folder that Puffin made. Only the user can read these places, and agents are refused them; without the sandbox, a script that goes there is not seen.
 
 | Place | Holds |
 | --- | --- |
-| `.git/puffin-kept/<time>/was/old` in the user's repository | The files that an Accept replaced, as they were at that moment. `undone` beside it has what was taken back |
-| `<copies>/.kept/<time>/was` | The copy of a chat that was removed or lay still, or a git repository in a copy that was broken |
+| `<data folder>/kept/<time>/was` | The files that an Accept replaced (`old`; `undone` beside it has what was taken back), the copy of a chat that was removed or lay still, or a git repository in a copy that was broken. What the setup command made and nobody changed is left out of a copy |
+| `/Volumes/<disk>/.puffin-kept-<your number>/<time>/was` | The same, for a project on another disk |
+| `.git/puffin-kept/<time>/was` in the user's repository | The same, when nobody may make a folder at the top of that disk |
 | `refs/puffin/kept/…` in the user's repository | Other branches, tags and stashes of a copy. These stay |
 
 `tests/random.test.ts` lets the user, an editor, git and crashes come by chance, and checks that the last version of everything is still somewhere. Run it with `PUFFIN_RUNS=500 PUFFIN_SEED=1000` for more.
@@ -133,6 +136,8 @@ const { chatId } = await request('startChat', { projectId, agentId, modelId, eff
 - **Copies:** `chat.repositories[].worktree` has the branch, the target and how many of the user's changes are not in it (`uncommitted`), and what git leaves out of it, such as `.env` and `node_modules/` (`missing`); say both once, and offer `repository.copies` and `repository.setup` for the next chat. It is null until the first turn made it. When `chat.worksInFolder` is true the agent works in the user's folder: a chat from before, or a folder without git. Then a result has the state `shown`, without Accept, Throw away and Rewind.
 - **Result:** one item for all repositories, `result.repositories`, each with `files`, `tests` and what Accept leaves out (`gaps`). One that did not change is not there. `testsOf(result)` sums up the tests. Lines come from `loadDiff({ ...ids, repositoryId, path })`. An `open` one has `acceptResult` and `throwAwayResult`. When Accept was refused, `problem` says why and stays with the result until Accept works or a newer result comes; after `conflict`, offer `solveConflict`. `resultStatus(result)` has the title and icon for each of these. In the state `partly-accepted`, `problem` says why and `accepted` which ones have it; `acceptResult` tries the rest again. `canBringBack` tells whether `bringBackResult` is possible.
 - **After an Accept:** say it when `accepted.isElsewhere` is true (the user's folder is not on that branch, so their files did not change), and name what is in `accepted.saved` with its `place`: a version that the user saved while Puffin replaced the file. That list can come two seconds later, and the file is there for 14 days.
+- **What is kept:** `request('listKept', {})` gives everything that Puffin took away or replaced, newest first: what (`kind`), of which chat, from where, when, until when, and `place`. `window.puffin.showInFinder(place)` opens it, and `deleteKept({ ids })` deletes for good, so ask first. While `state.lowRoom` is set, the disk is nearly full and a part of it is this: say it and offer the list. Nothing is emptied early by itself.
+- **After Bring back or undoing a rewind:** the answer has `saved`: files in the copy that someone changed by hand since, each with the `place` of that version. Name them when there are any.
 - **Before removing a chat:** `worktree.kept` names what the agent committed on other branches (`name`, such as `feature`, `tag v2` or `stash`) and where it stays (`ref`). `worktree.identity` is not for the window.
 - **Commit message:** `result.repositories[].message` has the proposal, a first line and sometimes more below an empty line. Let the user change it, and give only what they changed: `acceptResult({ ...ids, messages: [{ repositoryId, message }] })`. An empty one is refused. It stays with the result, also when Accept is refused.
 - **Rewind:** `rewind({ chatId, turnId })` takes that turn and later ones away in all copies, and returns the text for the draft. While `chat.rewoundAt` is set, `undoRewind` brings them back.
@@ -391,8 +396,9 @@ A word in the message chooses what it does:
 | `other branch` | Commits on `feature` in the copy, which are not in the result (`worktree.kept`), for removing the chat |
 | `large` | A changed file of 20,000 lines |
 | `newer` in the first message | Accept finds three newer commits on the branch and takes the work in beside them (`accepted.newer`) |
-| `other branch` | The agent committed on another branch of its copy (`worktree.kept`) |
 | `elsewhere`, `saving` in the first message | Accept only moves the branch (`accepted.isElsewhere`); a file was saved during it (`accepted.saved`) |
+| `detached`, `full disk`, `locked` in the first message | The first Accept is refused: no branch, no room, or a file that cannot be replaced |
+| `low room` in the first message | The disk is nearly full (`state.lowRoom`), until you delete something of `listKept` |
 | `unnamed`, `own message` | The agent proposes no commit message, so it is made from yours; the other repositories get a message of their own |
 | `repository` | Asks for the folder `greenhouse-api` beside yours. With `only read` too: to read it |
 | `expensive` | Two dollars for each of four steps, to reach a limit |

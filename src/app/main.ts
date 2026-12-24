@@ -1,5 +1,6 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, powerMonitor, session, shell, type IpcMainEvent, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from 'electron';
-import { join } from 'node:path';
+import { existsSync } from 'node:fs';
+import { isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { PRODUCT, toProblem, type ClientMessage, type Notice, type SystemEvent } from '../protocol/index.ts';
 import { EngineLink } from './engine-link.ts';
@@ -165,6 +166,10 @@ ipcMain.handle('open-link', async (event, address: unknown) => {
   if (!isOurPage(event) || typeof address !== 'string' || !URL.canParse(address)) return;
   const { protocol, href } = new URL(address);
   if (['http:', 'https:', 'mailto:'].includes(protocol)) await shell.openExternal(href);
+});
+
+ipcMain.handle('show-in-finder', (event, path: unknown) => {
+  if (isOurPage(event) && typeof path === 'string' && isAbsolute(path) && existsSync(path)) shell.showItemInFolder(path);
 });
 
 // Without the standard menu, whose Reload and Close Window keys would throw work away by accident.

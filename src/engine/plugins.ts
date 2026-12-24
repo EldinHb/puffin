@@ -4,14 +4,13 @@ import { dirname, join } from 'node:path';
 import type { Contract, EngineHalf, EnginePlugin, Host, TopicValue } from '../plugin-api/index.ts';
 import { ProblemError, type Change, type Item, type Plugin, type Turn } from '../protocol/index.ts';
 import { git, withOwnSettings } from './git.ts';
-import { emptyKept, moveAside } from './kept.ts';
+import { keptInGit, keptPlaceOf, moveAside } from './kept.ts';
 import { logFault } from './log.ts';
 import type { Chats } from './chats.ts';
 import type { Queue } from './queue.ts';
 import { repository } from './repositories.ts';
 import { shellEnv } from './shell-env.ts';
 import type { Store } from './store.ts';
-import { keptFor } from './take.ts';
 
 /** What one connection follows, by the id that the window gave it. Each ends once. */
 export type Watches = Map<string, () => void>;
@@ -33,12 +32,11 @@ export class Plugins {
     private readonly chats: Chats,
     private readonly queue: Queue,
     private readonly plugins: EnginePlugin[],
-    /** Where files stay that a plugin took away from a folder without git. */
+    /** Where files stay that a plugin took away. */
     private readonly kept: string,
   ) {}
 
   start() {
-    void emptyKept(this.kept).catch((error: unknown) => logFault('emptying what was taken away', error));
     for (const one of this.plugins) if (!this.off().includes(one.manifest.id)) this.turnOn(one);
   }
 
@@ -224,11 +222,11 @@ const lookAtFiles = (top: string, args: string[], { input, signal }: { input?: s
     return run(args, input, { signal, isWhole: true });
   });
 
-/** Beside what Accept replaced, or in the data folder when there is no git. */
+/** Beside what Accept replaced. */
 async function takeAway(folder: string, path: string, name: string, kept: string): Promise<string> {
-  const own = await git(folder, ['rev-parse', '--absolute-git-dir']).catch(() => null);
   try {
-    return await moveAside(own ? keptFor(own) : kept, join(folder, path), { what: `Removed by the user, in ${name}.` });
+    const place = keptPlaceOf(kept, folder) ?? keptInGit(await git(folder, ['rev-parse', '--absolute-git-dir']));
+    return await moveAside(place, join(folder, path), { kind: 'other', what: `Removed by the user, in ${name}.` });
   } catch (error) {
     const { code } = error as NodeJS.ErrnoException;
     if (code === 'EXDEV') throw new ProblemError('no-access', `${path} is on another disk than where Puffin keeps what is removed. Nothing was changed.`, 'Remove it in the Finder or a terminal.');

@@ -4,7 +4,7 @@ import { expect, test } from 'vitest';
 import { Store } from '../src/engine/store.ts';
 import { Worktrees } from '../src/engine/worktrees.ts';
 import { eventually, folder, naming, online, openTrusted, stop } from './engine-client.ts';
-import { accept, begin, copiesRoot, copy, filesIn, git, gitIn, inputs, problemOf, project, read, restart, result, setCopies, settled, startReal, write } from './worktree-client.ts';
+import { accept, begin, copiesRoot, copy, filesIn, git, gitIn, inputs, keptHome, problemOf, project, read, restart, result, setCopies, settled, startReal, write } from './worktree-client.ts';
 
 // A job in its own copy: from message to Accept, thrown away, rewound, and after a crash.
 
@@ -186,7 +186,7 @@ test('after a crash in a turn, the result shows what the agent did until then', 
 /** Never comes back, as an engine that died there. */
 class DyingCopies extends Worktrees {
   constructor(store: Store, private readonly diesBefore: boolean) {
-    super(store, copiesRoot);
+    super(store, copiesRoot, keptHome);
   }
 
   override async accept(...args: Parameters<Worktrees['accept']>) {
@@ -197,7 +197,7 @@ class DyingCopies extends Worktrees {
 }
 
 for (const [when, diesBefore] of [['was decided', true], ['was done', false]] as const) {
-  test(`an engine that dies when Accept ${when} finishes it at the next start`, async () => {
+  test(`an engine that dies when Accept ${when} ${diesBefore ? 'and nothing happened yet leaves it to the user' : 'finishes it at the next start'}`, async () => {
     setCopies((store) => new DyingCopies(store, diesBefore));
     stop();
     await startReal();
@@ -211,8 +211,12 @@ for (const [when, diesBefore] of [['was decided', true], ['was done', false]] as
       if (!diesBefore) expect(git('log', '--oneline').split('\n')).toHaveLength(2);
     });
     if (!diesBefore) await eventually(() => expect(gitIn(copy(begun).top, 'rev-parse', 'HEAD')).toBe(git('rev-parse', 'main')));
-    setCopies((store) => new Worktrees(store, copiesRoot));
+    setCopies((store) => new Worktrees(store, copiesRoot, keptHome));
     const again = await restart(begun.chatId);
+    if (diesBefore) {
+      expect([result(again).state, git('log', '--oneline').split('\n').length, git('status', '--porcelain')]).toEqual(['open', 1, '']);
+      expect(await accept(again)).toMatchObject({ ok: true });
+    }
     expect(result(again)).toMatchObject({ state: 'accepted', repositories: [{ accepted: { commit: git('rev-parse', 'main') } }] });
     expect([git('log', '--oneline').split('\n').length, git('status', '--porcelain'), read('x.txt')]).toEqual([2, '', 'x\n']);
     await again.say('echo y > y.txt');
@@ -227,7 +231,7 @@ test('the copy of a deleted chat goes, and one that lies still makes room and co
   stop();
   const store = new Store(folder);
   for (const { id } of store.snapshot().chats) store.putChat({ ...store.chat(id)!, updatedAt: 1 });
-  const copies = new Worktrees(store, copiesRoot);
+  const copies = new Worktrees(store, copiesRoot, keptHome);
   for (const { id } of store.snapshot().chats) await copies.park(store.chat(id)!);
   // The second has a file that only the user can make again.
   expect([existsSync(one.top), existsSync(two.top)]).toEqual([false, true]);
@@ -252,7 +256,7 @@ test('when the place of the copies is behind a link, the agent gets the real one
   const link = `${copiesRoot}-link`;
   mkdirSync(copiesRoot);
   symlinkSync(copiesRoot, link);
-  setCopies((store) => new Worktrees(store, link));
+  setCopies((store) => new Worktrees(store, link, keptHome));
   stop();
   await startReal();
   const begun = await begin('echo six >> a.txt');

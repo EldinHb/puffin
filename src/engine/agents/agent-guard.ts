@@ -7,6 +7,7 @@ import { changesIn, changesOneOf, changesSomething, destroys, destroysFiles, nee
 import { SENDS_REASON, THEIRS_REASON, type Always, type TurnEvents, type TurnRepository } from './agent.ts';
 import { placeOf } from './claude-rules.ts';
 import { approvalDetail, describeTool, type ToolInput } from './claude-tools.ts';
+import { namesKeptPlace } from '../kept.ts';
 import { closedPlace, ruleFor, whatItDoes, type PatchedFile } from './codex-commands.ts';
 import type { TurnPlaces } from './places.ts';
 
@@ -190,6 +191,7 @@ export abstract class AgentGuard {
   private refusal({ cwd }: Known, command: string): string | null {
     // The copies of the chats are beside it, with a longer name.
     const namesData = this.ownFolders.some((own) => command.split(own).slice(1).some((rest) => !/^[\w-]/.test(rest)));
+    if (namesKeptPlace(command)) return OWN_DATA;
     if (namesData && !this.ownFolders.some((own) => isInside(own, cwd))) return OWN_DATA;
     const closed = this.turn.repositories.find(({ access, folder, repository }) => access === 'read' && changesIn(command, cwd, repository ?? folder));
     if (closed) return onlyRead(closed);
@@ -207,7 +209,7 @@ export abstract class AgentGuard {
     return null;
   }
 
-  protected isOwnData = (path: string) => isInside(this.ownFolders[0]!, path) && !this.repositoryAt(path);
+  protected isOwnData = (path: string) => namesKeptPlace(path) || (isInside(this.ownFolders[0]!, path) && !this.repositoryAt(path));
 
   /** `detail` is what the user sees of the change. */
   protected async change(call: Known, files: PatchedFile[], detail: string): Promise<Decision> {

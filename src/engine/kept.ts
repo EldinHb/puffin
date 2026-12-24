@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { createReadStream, lstatSync, type Stats } from 'node:fs';
+import { createReadStream, lstatSync, mkdirSync, readdirSync, statSync, type Stats } from 'node:fs';
 import { link, lstat, mkdir, open, readdir, readFile, readlink, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, sep } from 'node:path';
+import { logFault } from './log.ts';
 import { isInside, realPath } from './paths.ts';
 
 // The engine deletes nothing that could be of the user. What it takes away or replaces moves to a
@@ -66,21 +67,70 @@ export async function linkNew(from: string, to: string): Promise<Stats> {
   return file;
 }
 
-interface About {
+export const KINDS = ['replaced', 'removed-chat', 'unused-copy', 'repository', 'other'] as const;
+
+export interface About {
+  /** In words, for someone who looks in the folder. */
   what: string;
+  kind: (typeof KINDS)[number];
   keptAt: number;
   /** Where it was. Paths of an Accept are below it. */
   from: string;
   /** False when Puffin is not certain that it made this. Then it is never emptied. */
   isKnown: boolean;
+  /** Of the folder that this file is in. Another folder with the same name is never emptied. */
+  identity: string | null;
+  /** The chat it belonged to. */
+  chatTitle: string | null;
+  /** What was left out, because a build or the setup command makes it again and nobody changed it. */
+  leftOut: string[];
+  /** For what an Accept replaced: later versions that the user was told of. */
+  told?: Record<string, string>;
 }
 
+const uid = process.getuid!();
+/** On a disk where Puffin's data folder is not. */
+const ON_OTHER_DISK = `.puffin-kept-${uid}`;
+/** Where that disk lets nobody make a folder at its top. */
+const IN_GIT = 'puffin-kept';
+
+/**
+ * Where to keep what is in this folder now. It has to be on the same disk, or moving there would be
+ * copying. Normally that is `home`, in Puffin's data folder, which agents cannot see. On another disk
+ * it is a folder at the top of that one, for this user only. Null when neither is possible.
+ */
+export function keptPlaceOf(home: string, folder: string): string | null {
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+  const dev = statSync(folder, { throwIfNoEntry: false })?.dev;
+  if (dev === undefined || statSync(home).dev === dev) return home;
+  let top = realPath(folder);
+  while (dirname(top) !== top && statSync(dirname(top)).dev === dev) top = dirname(top);
+  const place = join(top, ON_OTHER_DISK);
+  try {
+    mkdirSync(place, { mode: 0o700, recursive: true });
+    const stat = lstatSync(place);
+    // Someone else can have made it, to read along.
+    return stat.isDirectory() && stat.uid === uid && !(stat.mode & 0o077) ? place : null;
+  } catch {
+    return null;
+  }
+}
+/** The place of last resort. */
+export const keptInGit = (gitFolder: string) => join(gitFolder, IN_GIT);
+
+/** The kept places outside the data folder, which agents may not see either. */
+export function otherKeptPlaces(folders: string[]): string[] {
+  const disks = lstatSync('/Volumes', { throwIfNoEntry: false }) ? readdirSync('/Volumes').map((name) => join('/Volumes', name, ON_OTHER_DISK)) : [];
+  return [...disks.filter((one) => lstatSync(one, { throwIfNoEntry: false })), ...folders.map((folder) => keptInGit(join(folder, '.git')))];
+}
+export const namesKeptPlace = (text: string) => /\/\.puffin-kept-\d+\b|\.git\/puffin-kept\b/.test(text);
+
 /** Moves a folder or file into a new folder inside `place`, which is on the same disk. Returns where it is now. */
-export async function moveAside(place: string, from: string, about: Pick<About, 'what'> & Partial<About>): Promise<string> {
+export async function moveAside(place: string, from: string, about: Pick<About, 'what' | 'kind'> & Partial<About>): Promise<string> {
   const now = new Date();
   const folder = join(place, `${now.toISOString().slice(0, 19).replaceAll(':', '-')}-${randomUUID().slice(0, 8)}`);
   await mkdir(folder, { recursive: true, mode: 0o700 });
-  const full: About = { keptAt: now.getTime(), from, isKnown: true, ...about };
+  const full: About = { keptAt: now.getTime(), from, isKnown: true, chatTitle: null, leftOut: [], ...about, identity: identityOf(folder) };
   await writeWhole(join(folder, 'about.json'), `${JSON.stringify(full, null, 2)}\n`);
   const to = join(folder, 'was');
   try {
@@ -89,10 +139,19 @@ export async function moveAside(place: string, from: string, about: Pick<About, 
     await rm(folder, { recursive: true, force: true }); // Only the list is in it.
     throw error;
   }
+  await flush(folder);
   return to;
 }
 
-export async function keptIn(place: string): Promise<{ folder: string; about: About }[]> {
+export interface KeptThing {
+  folder: string;
+  about: About;
+}
+
+/** The user hears of something in it, so its time begins again. */
+export const retell = ({ folder, about }: KeptThing, told: Record<string, string>) => writeWhole(join(folder, 'about.json'), `${JSON.stringify({ ...about, told, keptAt: Date.now() }, null, 2)}\n`);
+
+export async function keptIn(place: string): Promise<KeptThing[]> {
   const names = await readdir(place).catch((error: unknown) => ifMissing(error) ?? []);
   const all = await Promise.all(names.map(async (name) => {
     const about = await readFile(join(place, name, 'about.json'), 'utf8').then((text) => JSON.parse(text) as About).catch(() => null);
@@ -105,9 +164,26 @@ export async function keptIn(place: string): Promise<{ folder: string; about: Ab
 export async function emptyKept(place: string, before = Date.now() - KEEP_TIME) {
   if (lstatSync(place, { throwIfNoEntry: false })?.isDirectory() !== true) return;
   for (const { folder, about } of await keptIn(place)) {
-    if (!about.isKnown || !(about.keptAt < before) || realPath(folder) !== join(realPath(place), relative(place, folder))) continue;
-    await rm(folder, { recursive: true, force: true, maxRetries: 3 });
+    // One that cannot be deleted does not hold up the others.
+    if (about.isKnown && about.keptAt < before) await deleteKept(place, folder).catch((error: unknown) => logFault('emptying what was kept', error));
   }
+}
+
+/** Deletes one of them for good. Returns false, and does nothing, when this is not the very folder that Puffin made there. */
+export async function deleteKept(place: string, folder: string): Promise<boolean> {
+  const about = (await keptIn(place)).find((one) => one.folder === folder)?.about;
+  if (!about || !isProven(place, folder, about.identity ?? '')) return false;
+  // Under a new name nobody else is in it any more. A link in it is deleted, and not what it leads to.
+  const going = join(place, `going-${randomUUID().slice(0, 8)}`);
+  await rename(folder, going);
+  if (!isProven(place, going, about.identity!)) {
+    await rename(going, folder);
+    return false;
+  }
+  // The list goes last: after a crash halfway the next time finishes it.
+  await rm(join(going, 'was'), { recursive: true, force: true, maxRetries: 3 });
+  await rm(going, { recursive: true, force: true, maxRetries: 3 });
+  return true;
 }
 
 /** Whether every folder between `top` and this file is a real one. A link could lead out of the project. */

@@ -2,7 +2,7 @@ import type { BridgeEvent } from './bridge.ts';
 import type { Change, Snapshot } from './messages.ts';
 import type { Problem } from './problem.ts';
 import type { Plugin } from './plugins.ts';
-import type { Agent, AskItem, Chat, Item, LimitItem, Project, Prompt, PullRequestItem, Repository, ResultItem, ReviewItem, Turn, Usage, WatchItem } from './records.ts';
+import type { Agent, AskItem, Chat, Item, LimitItem, LowRoom, Project, Prompt, PullRequestItem, Repository, ResultItem, ReviewItem, Turn, Usage, WatchItem } from './records.ts';
 import { statusOf, testsOf, type Status } from './status.ts';
 
 /** A chat as the window knows it. */
@@ -27,6 +27,8 @@ export interface ClientState {
   plugins: Plugin[];
   prompts: Prompt[];
   chats: ReadonlyMap<string, ChatState>;
+  /** The disk is nearly full, and what Puffin keeps takes a part of it. Say it, and offer the list of `listKept`. */
+  lowRoom: LowRoom | null;
 }
 
 export const emptyState: ClientState = {
@@ -38,6 +40,7 @@ export const emptyState: ClientState = {
   plugins: [],
   prompts: [],
   chats: new Map(),
+  lowRoom: null,
 };
 
 /** The next state after an event. Everything that did not change keeps its identity, so React can skip it. */
@@ -126,7 +129,7 @@ function fromSnapshot(snapshot: Snapshot): ClientState {
       items: snapshot.items.filter((item) => item.chatId === chat.id),
     });
   }
-  return { ...emptyState, projects: snapshot.projects, repositories: snapshot.repositories, agents: snapshot.agents, plugins: snapshot.plugins, prompts: snapshot.prompts, chats };
+  return { ...emptyState, projects: snapshot.projects, repositories: snapshot.repositories, agents: snapshot.agents, plugins: snapshot.plugins, prompts: snapshot.prompts, chats, lowRoom: snapshot.lowRoom };
 }
 
 function applyChange(state: ClientState, change: Change): ClientState {
@@ -143,6 +146,8 @@ function applyChange(state: ClientState, change: Change): ClientState {
       return { ...state, prompts: replace(state.prompts, change.prompt) };
     case 'prompt-removed':
       return { ...state, prompts: state.prompts.filter(({ id }) => id !== change.promptId) };
+    case 'low-room':
+      return { ...state, lowRoom: change.lowRoom };
     case 'chat': {
       const { chat } = change;
       // A chat that is new to us is complete from here on: all its changes will follow.

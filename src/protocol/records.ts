@@ -164,6 +164,42 @@ export const Worktree = z.object({
 });
 export type Worktree = z.infer<typeof Worktree>;
 
+/**
+ * Something that Puffin took away or replaced. It deletes nothing of the user at once: it moves to a
+ * place of its own on the same disk, and stays there for 14 days.
+ */
+export const Kept = z.object({
+  id,
+  kind: z.enum([
+    'replaced', // files in the user's own folder that an Accept replaced
+    'removed-chat', // the copy that a removed chat worked in
+    'unused-copy', // the copy of a chat that lay still; the chat makes a new one with the same work in it
+    'repository', // the .git of a copy that an agent broke
+    'other',
+  ]),
+  /** The chat it belonged to. */
+  chatTitle: z.string().nullable(),
+  /** The folder where it was. */
+  from: z.string(),
+  keptAt: z.number(),
+  /** When it is deleted. Null when it stays, because Puffin is not certain that it made it. */
+  until: z.number().nullable(),
+  /** The folder where it is now. */
+  place: z.string(),
+  /** For "replaced": which files, seen from `from` and from `place`. At most 200; `fileCount` counts all. */
+  files: z.array(z.string()),
+  fileCount: z.number().int(),
+  /** Folders such as `node_modules/` that did not stay as a whole: what the setup command made there and nobody changed is left out. */
+  leftOut: z.array(z.string()),
+  /** In bytes. Deleting it can free less, because files are shared with others as long as they are the same. */
+  size: z.number(),
+});
+export type Kept = z.infer<typeof Kept>;
+
+/** The disk is getting full while things are kept. Puffin never empties early by itself, so ask the user. In bytes. */
+export const LowRoom = z.object({ free: z.number(), /** At most this much comes free. */ kept: z.number() });
+export type LowRoom = z.infer<typeof LowRoom>;
+
 export const ChatRepository = ProjectRepository.extend({
   /** Null until the first turn with this repository has made the copy, and always when `chat.worksInFolder`. */
   worktree: Worktree.nullable(),

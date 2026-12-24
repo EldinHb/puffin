@@ -7,7 +7,7 @@ import type { Store } from '../src/engine/store.ts';
 import type { EnginePlugin, Host } from '../src/plugin-api/index.ts';
 import { Manifest } from '../src/protocol/index.ts';
 import { eventually, firstOf, naming, stop } from './engine-client.ts';
-import { begin, changesNothing, copiesRoot, git, gitIn, home, project, read, result, setCopies, startReal, write } from './worktree-client.ts';
+import { begin, changesNothing, copiesRoot, git, gitIn, home, keptHome, project, read, result, setCopies, startReal, write } from './worktree-client.ts';
 
 // What the engine gives to a plugin, with real repositories and copies.
 
@@ -33,7 +33,7 @@ async function startWithHost() {
   stop();
   let store!: Store;
   let copies!: Worktrees;
-  setCopies((given, queue) => ((store = given), (copies = new Worktrees(given, copiesRoot, queue))));
+  setCopies((given, queue) => ((store = given), (copies = new Worktrees(given, copiesRoot, keptHome, queue))));
   await startReal([plugin]);
   return { park: (chatId: string) => copies.park(store.chat(chatId)!) };
 }
@@ -119,7 +119,7 @@ test('an Accept waits for what a plugin changes in the same repository', async (
   let hasBegun = false;
   setCopies((store, queue) => {
     const watched = { run: (folders: string[], work: () => Promise<unknown>) => (asked.go(), queue!.run(folders, () => ((hasBegun = true), work()))) };
-    return new Worktrees(store, copiesRoot, watched as Queue);
+    return new Worktrees(store, copiesRoot, keptHome, watched as Queue);
   });
   await startReal([plugin]);
   const begun = await begin('echo agent > a.txt');

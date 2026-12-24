@@ -5,7 +5,7 @@ import { filesPlugin } from '../src/plugins/files/engine.ts';
 import { decode, encode, withEndsOf } from '../src/plugins/files/text.ts';
 import type { Place } from '../src/protocol/index.ts';
 import { eventually, firstOf, online, openTrusted, stop, type TestClient } from './engine-client.ts';
-import { begin, changesNothing, copiesRoot, git, gitIn, home, project, read, setCopies, startReal, write } from './worktree-client.ts';
+import { begin, changesNothing, copiesRoot, git, gitIn, home, keptHome, project, read, setCopies, startReal, write } from './worktree-client.ts';
 import { Worktrees } from '../src/engine/worktrees.ts';
 
 // Files and the editor, with a real folder, a real git and what the disk says about changes.
@@ -243,7 +243,7 @@ test('what is removed comes back as it was, also after a restart, and never over
 test('a copy can be read and followed but not changed, and says so when it is gone', async () => {
   stop();
   let copies!: Worktrees;
-  setCopies((store, queue) => (copies = new Worktrees(store, copiesRoot, queue)));
+  setCopies((store, queue) => (copies = new Worktrees(store, copiesRoot, keptHome, queue)));
   await startReal([f]);
   const begun = await begin('echo agent > a.txt; echo new > new.txt');
   client = begun.client;
