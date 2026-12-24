@@ -54,7 +54,10 @@ test('Shift and Tab goes round the modes but not to full access, and nobody is s
   await garden.say('Hello');
   await garden.box.press('Shift+Tab');
   await expect(chip(garden)).toHaveAccessibleName('Mode: Plan');
-  await garden.palette('mode full');
+  await page.keyboard.press('Meta+k');
+  await page.keyboard.type('mode full');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
   await expect(chip(garden)).toHaveAccessibleName('Mode: Full access');
 });
 
@@ -155,4 +158,64 @@ test('full access is seen at a glance: both themes, light and dark, both sizes, 
     return left >= 0 && top >= 0 && right <= innerWidth && bottom <= innerHeight && one.scrollHeight <= one.clientHeight;
   });
   expect(inside).toBe(true); // All of it, without scrolling.
+});
+
+test('no quick Enter gives full access, whatever is typed, was used lately, or opens', async ({ garden }) => {
+  const { page, view } = garden;
+  const row = page.getByRole('option', { name: /Mode: Full access/ });
+  const now = (name: string) => expect(chip(garden)).toHaveAccessibleName(`Mode: ${name}`);
+  await garden.say('Hello');
+  for (const query of ['acc', 'access', 'accses', 'mfa', 'full', 'full access', 'mode full']) {
+    await garden.palette(query);
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(100);
+    await now('Accept edits');
+  }
+  // The mode of now is there, and says so.
+  await page.keyboard.press('Meta+k');
+  await page.keyboard.type('acc');
+  await expect(page.getByRole('option').first()).toHaveText(/Mode: Accept edits.*Now/);
+  await expect(row).toHaveCount(0);
+  await page.keyboard.press('Meta+a');
+  await page.keyboard.type('full');
+  await expect(row).toHaveAttribute('aria-selected', 'false');
+  await page.keyboard.press('ArrowDown');
+  await expect(row).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('Enter');
+  await now('Full access');
+
+  // Used lately, and still not at the top of an empty palette.
+  await pick(garden, 'Plan');
+  await page.keyboard.press('Meta+k');
+  await expect(page.getByRole('option').first()).toBeVisible();
+  await expect(row).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  // The menus open on the mode of now, or on the most careful one.
+  await chip(garden).press('Enter');
+  await expect(page.getByRole('menuitemradio', { name: /^Plan/ })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await garden.send('Fix the warning');
+  await view.getByRole('button', { name: 'Another mode' }).press('Enter');
+  await expect(page.getByRole('menu').getByRole('button').or(page.getByRole('menuitem')).or(page.getByRole('menuitemradio')).first()).toBeFocused();
+  await expect(page.locator('.menu button:focus')).toHaveText(/^Ask/);
+});
+
+test('with the sandbox on, the mode menu and its tip say so in one line; without it there is nothing', async ({ garden }) => {
+  const { page } = garden;
+  const line = 'The sandbox is on for this project.';
+  const look = async (isOn: boolean) => {
+    await page.mouse.move(5, 5);
+    await chip(garden).hover();
+    await expect(page.locator('.tip')).toContainText('Accept edits.');
+    await expect(page.locator('.tip').getByText(line)).toHaveCount(isOn ? 1 : 0);
+    await chip(garden).click();
+    await expect(page.getByRole('menu', { name: 'Mode' }).getByText(line)).toHaveCount(isOn ? 1 : 0);
+    await page.keyboard.press('Escape');
+  };
+  await look(false);
+  await garden.turnOnSandbox();
+  await look(true);
+  await garden.say('Hello');
+  await look(true);
 });

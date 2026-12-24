@@ -49,6 +49,8 @@ Each chat has a mode: how much the agent asks. It stands in the reply box beside
 | Full access | Asks nothing, also not before a push |
 
 - **Changing it:** the menu explains each mode in a line. Shift + Tab in the reply box goes to the next one, but never to Full access: you choose that by name, in the menu or the palette, without a dialog. Tab and F6 still leave the box.
+- **No slip gives Full access.** The palette finds it only by “full” or “mode”, always last and never chosen beforehand, also not when it was used lately. The mode of now is in the list, marked “Now”.
+- **The sandbox** has one quiet line in the mode menu and its tip when it is on for the project, and nothing when it is off.
 - **Full access** has a colour and an open lock of its own, in every pane and theme. In the narrowest pane the icon stays.
 - **A mode the model does not have** stays in the menu, with the reason.
 - **Always allow** stands on an approval where the agent offers it, with the exact rule in words. It counts for the project; Settings, Projects shows it and takes it back. A push never has it.

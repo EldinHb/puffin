@@ -324,14 +324,16 @@ function ModeChip({ tabId }: { tabId: string }) {
   const mode = modeOf(tabById(tabId)!);
   const now = mode?.all.find(({ id }) => id === mode.nowId);
   if (!mode || !now) return null;
+  const sandbox = mode.hasSandbox ? 'The sandbox is on for this project.' : undefined;
   return (
     <button
       type="button"
       className={cx('chip mode', now.kind === 'full' ? 'full' : 'quiet')}
       aria-haspopup="menu"
       aria-label={`Mode: ${now.name}`}
-      data-tip={`${now.name}. ${now.description}`}
-      onClick={(event) => openMenu(event.currentTarget, 'Mode', modeItems(mode.all, mode.nowId, mode.pick))}
+      aria-description={sandbox}
+      data-tip={[`${now.name}. ${now.description}`, sandbox].filter(Boolean).join(' ')}
+      onClick={(event) => openMenu(event.currentTarget, 'Mode', [...modeItems(mode.all, mode.nowId, mode.pick), ...(sandbox ? [{ head: sandbox }] : [])])}
     >
       <Icon name={MODE_ICONS[now.kind]} />
       <span>{now.name}</span>

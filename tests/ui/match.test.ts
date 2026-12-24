@@ -52,3 +52,20 @@ test('marks the letters that matched', () => {
   const marks = match('nc', { id: '', title: 'New chat' })!.marks;
   expect(pieces('New chat', marks).filter((one) => one.isMarked).map((one) => one.text)).toEqual(['N', 'c']);
 });
+
+test('what is dangerous is only found by its own name, always last, and never by what was used lately', () => {
+  const modes: [string, string?][] = [['Ask'], ['Accept edits'], ['Plan'], ['Auto'], ['Full access', 'full']];
+  const all = [
+    ...modes.map(([name, byName]) => ({ id: name, title: `Mode: ${name}`, also: 'permission access allow', ...(byName ? { onlyBy: { start: byName, word: 'mode' } } : {}) })),
+    { id: 'zoom', title: 'Zoom this pane', also: 'zoom maximise full screen' },
+    { id: 'light', title: 'Use light mode' },
+    { id: 'fruit', title: 'Fruit and access' },
+  ];
+  const found = (query: string) => search(query, all, ['Full access']).map(({ found }) => found.id);
+  for (const query of ['a', 'ac', 'acc', 'access', 'accses', 'permission', 'allow', 'mfa', 'fa', 'mo', 'mod', 'mdoe', 'flul', 'ful access now', 'fullscreen', 'ull', 'light mode']) {
+    expect(found(query), query).not.toContain('Full access');
+  }
+  for (const query of ['f', 'ful', 'full', 'Full acc', 'mode', 'Mode: full', 'mode a']) expect(found(query).at(-1), query).toBe('Full access');
+  expect(found('mode').length).toBe(6);
+  expect(found('acc')[0]).toBe('Accept edits');
+});

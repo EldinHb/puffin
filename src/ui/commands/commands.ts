@@ -22,6 +22,10 @@ export interface Command {
   icon: IconName;
   /** Other words that find it. */
   also?: string;
+  /** It never comes first, and is only found by these. See `Findable`. */
+  onlyBy?: { start: string; word: string } | undefined;
+  /** It is how things are now. */
+  isNow?: boolean;
   /** The key after Control B. */
   key?: string;
   /** It takes the focus somewhere itself, which also ends the pane keys. */
@@ -67,7 +71,9 @@ function modeCommands(tab: Tab): Command[] {
   const mode = modeOf(tab);
   return (mode?.all ?? []).map((one) => ({
     id: `permission-${one.id}`,
-    cannot: one.id === mode!.nowId ? 'This is the mode now.' : (one.cannot ?? false),
+    cannot: one.cannot ?? false,
+    isNow: one.id === mode!.nowId,
+    onlyBy: one.kind === 'full' ? { start: one.name.split(' ')[0]!.toLowerCase(), word: 'mode' } : undefined,
     name: `Mode: ${one.name}`,
     also: 'permission access allow',
     icon: MODE_ICONS[one.kind],

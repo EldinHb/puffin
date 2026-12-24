@@ -169,7 +169,7 @@ export function resumeSending() {
 }
 
 /** The modes for the chat in this tab, which may not have started, and how to change it. Null when there are none. */
-export function modeOf(tab: Tab): { all: ModeChoice[]; nowId: string | null; pick: (mode: ModeChoice) => void } | null {
+export function modeOf(tab: Tab): { all: ModeChoice[]; nowId: string | null; hasSandbox: boolean; pick: (mode: ModeChoice) => void } | null {
   const state = engineState();
   const chat = tab.about === null ? undefined : state.chats.get(tab.about)?.chat;
   const start = resolve(state, choices.get()[tab.id] ?? lastChoice.get());
@@ -181,7 +181,8 @@ export function modeOf(tab: Tab): { all: ModeChoice[]; nowId: string | null; pic
     else if (!(await attempt(chat.id, () => request('updateChat', { chatId: chat.id, modeId })))) return;
     say(`Mode: ${name}`);
   };
-  return { all: modesFor(agent, modelId), nowId: chat ? chat.modeId : start.modeId, pick: (mode) => void pick(mode) };
+  const project = chat ? state.projects.find(({ id }) => id === chat.projectId) : start.project;
+  return { all: modesFor(agent, modelId), hasSandbox: project?.sandbox ?? false, nowId: chat ? chat.modeId : start.modeId, pick: (mode) => void pick(mode) };
 }
 
 export async function takeBack(chatId: string, messageId: string) {

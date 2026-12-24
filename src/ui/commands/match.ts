@@ -11,6 +11,11 @@ export interface Findable {
   sub?: string;
   /** Searched as well, but not shown. */
   also?: string;
+  /**
+   * For what should never happen by a slip. It is only found by the start of the one word or all of the
+   * other, and stays below everything else.
+   */
+  onlyBy?: { start: string; word: string } | undefined;
 }
 
 interface Hit {
@@ -96,6 +101,14 @@ export function match(query: string, { title, sub, also }: Findable): Hit | null
   return score ? { score, marks, isTypo } : null;
 }
 
+/** Whether something with `onlyBy` is really asked for: every word is the start of one in its title, and one is its own. */
+function isAskedFor(query: string, { title, onlyBy }: Findable): boolean {
+  if (!onlyBy) return true;
+  const parts = wordsOf(query.toLowerCase()).map(({ word }) => word);
+  const words = wordsOf(title).map(({ word }) => word);
+  return parts.every((part) => words.some((word) => word.startsWith(part))) && parts.some((part) => onlyBy.start.startsWith(part) || part === onlyBy.word);
+}
+
 /** From here on a match is clear: the title has these words. */
 const CLEAR = 88;
 /** Below this it is only related: a typo, a part of a word, or another word for it. */
@@ -109,7 +122,7 @@ const UNLIKELY = 5;
  */
 export function search<T extends Findable>(query: string, list: T[], recent: string[]): { found: T; marks: Marks }[] {
   const hits = list.flatMap((found) => {
-    const hit = match(query, found);
+    const hit = isAskedFor(query, found) ? match(query, found) : null;
     return hit ? [{ found, hit }] : [];
   });
   const isClear = hits.some(({ hit }) => hit.score >= CLEAR);
@@ -123,7 +136,7 @@ export function search<T extends Findable>(query: string, list: T[], recent: str
       const score = hit.score - Math.floor(found.title.length / 4) * 0.2 + (age === -1 ? 0 : 6 - age * 0.4);
       return { found, marks: hit.marks, score };
     })
-    .sort((a, b) => b.score - a.score)
+    .sort((a, b) => Number(!!a.found.onlyBy) - Number(!!b.found.onlyBy) || b.score - a.score)
     .slice(0, 30);
 }
 
