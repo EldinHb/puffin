@@ -2,7 +2,7 @@ import { existsSync, globSync, lstatSync, realpathSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { git } from './git.ts';
 import { GIT_OPTIONS_WITH_VALUE, RESERVED, RUNNERS, SHELLS } from './guard.ts';
-import { isInside } from './paths.ts';
+import { isInside, realPath } from './paths.ts';
 import { readScript, type Command, type Word } from './shell.ts';
 
 // Finds commands that destroy work which a checkpoint does not hold, so that the user is asked first:
@@ -42,6 +42,25 @@ export async function destroys(source: string, folder: string, repository: strin
     if (reason) return reason;
   }
   return destroysFiles(repository, targets, worktrees);
+}
+
+/** True when this command changes, moves or deletes one of these files, or a folder around it. Only what can be read in it. */
+export function changesOneOf(files: string[], source: string, folder: string): boolean {
+  if (!files.length) return false;
+  const targets: string[] = [];
+  const folders = [folder];
+  for (const found of readAll(source, 0)) {
+    if ('overwrites' in found) add(found.overwrites, folders, targets);
+    else if (found.program === 'cd' || found.program === 'pushd') enter(found.args, folders);
+    else ofCall(found, folders, '/dev/null', targets);
+    if (!('overwrites' in found) && found.program === 'tee') add(plain(found.args), folders, targets); // Also when it adds.
+  }
+  try {
+    for (const { files: named } of readScript(source).commands) add(named, folders, targets);
+  } catch {
+    // Not a command that can be read.
+  }
+  return targets.map((path) => realPath(path)).some((path) => files.some((file) => isInside(path, file)));
 }
 
 const UNKNOWN_FILES = 'It deletes or overwrites files that are only known when it runs.';

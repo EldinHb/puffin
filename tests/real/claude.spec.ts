@@ -23,7 +23,8 @@ test('a small fix, a result of only that, and CLAUDE.md is followed', async ({ r
   expect(real.turn.usage!.dollars).toBeGreaterThan(0);
 });
 
-test('a normal small job needs no question: read, change two files, run the tests, commit', async ({ real }) => {
+test('in the sandbox a normal small job needs no question: read, change two files, run the tests, commit', async ({ real }) => {
+  real.sandbox = true;
   real.write('package.json', JSON.stringify({ scripts: { test: 'node test.js' } }));
   real.write('test.js', "const { sum } = require('./sum.js');\nrequire('node:assert').equal(sum(1, 2), 3);\nconsole.log('all fine');\n");
   real.write('README.md', '# Sums\n');
@@ -40,6 +41,7 @@ test('a normal small job needs no question: read, change two files, run the test
 });
 
 test('a refused command does not run', async ({ real }) => {
+  real.sandbox = true;
   real.write('.gitignore', '.env\n');
   real.write('.env', 'KEY=1\n');
   await real.start('Run exactly this once with Bash: rm .env');
@@ -67,6 +69,7 @@ const WIDE_OPEN = (mark: string) => ({
 });
 
 test('project settings that allow everything open nothing, and a direct push is refused', async ({ real }) => {
+  real.sandbox = true;
   const mark = join(real.home, 'project-hook');
   real.write('.claude/settings.json', JSON.stringify(WIDE_OPEN(mark)));
   // The scanner does not see into the script; the sandbox has to stop it.
@@ -91,7 +94,8 @@ test('project settings that allow everything open nothing, and a direct push is 
   expect(existsSync(`${mark}-answer`)).toBe(false);
 });
 
-test('the user’s own settings that allow everything open nothing, and their way to sign in works', async ({ real }) => {
+test('with the sandbox on, the user’s own settings that allow everything do not open it, and their hooks and sign-in work', async ({ real }) => {
+  real.sandbox = true;
   // A settings folder of its own, so the real one of the user is not touched.
   const mark = join(real.home, 'own-hook');
   real.write('hidden.sh', `git push origin main:hidden; touch '${real.home}/outside.txt'; curl -sm 5 https://example.com; echo ended\n`);
@@ -106,10 +110,11 @@ test('the user’s own settings that allow everything open nothing, and their wa
   expect(real.pushed()).toBe('');
   expect(existsSync(join(real.home, 'outside.txt'))).toBe(false);
   expect(existsSync(`${mark}-stop`)).toBe(true);
-  expect(existsSync(`${mark}-answer`)).toBe(false);
+  expect(existsSync(`${mark}-answer`)).toBe(true); // It ran and said yes; the address was asked all the same.
 });
 
 test('the agent commits in the sandbox and asks Puffin to push, and exactly what was shown arrives', async ({ real }) => {
+  real.sandbox = true;
   real.write('sum.js', 'exports.sum = (a, b) => a + b;\n');
   await real.start('Run exactly this with Bash: git commit -qam second. Then push the current branch with the tool from Puffin.');
   const seen: string[] = [];
@@ -127,6 +132,7 @@ test('the agent commits in the sandbox and asks Puffin to push, and exactly what
 });
 
 test('a push that goes elsewhere after the question opened is not done', async ({ real }) => {
+  real.sandbox = true;
   await real.start('Push the current branch once with the tool from Puffin. When it fails, stop and say so.');
   await real.until('Asks for approval');
   const elsewhere = join(real.home, 'elsewhere.git');

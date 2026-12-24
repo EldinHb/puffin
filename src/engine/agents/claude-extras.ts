@@ -7,17 +7,19 @@ import { settingsFolders } from '../folder.ts';
 import { logFault } from '../log.ts';
 import { isInside, realPath } from '../paths.ts';
 import type { ClaudeProgram } from './claude-program.ts';
-import { settingsFolder } from './claude-settings.ts';
+import { hasNoHooks, ownPlugins, settingsFolder } from './claude-settings.ts';
 
-// Skills, commands and helper agents: of the user, of the project, and of enabled plugins. `claude`
-// gets copies in a folder for one turn. A copy keeps what the text says and drops what would answer a
-// question or start a program by itself: allowed tools, hooks, MCP servers, permission modes.
+// Skills, commands and helper agents: of the user, of the project, and of enabled plugins, and the MCP
+// servers of the last two. `claude` gets copies in a folder for one turn. A copy keeps what the text
+// says and drops hooks, MCP servers and permission modes from its head. What a skill allows by itself
+// counts for the user's own ones, and not for those of a project.
 
 /** What may stay in the head of a file. A field that is new in `claude` does nothing until it is added. */
 const SKILL_FIELDS = new Set([
   'name', 'description', 'when_to_use', 'when-to-use', 'argument-hint', 'arguments', 'model', 'effort', 'context', 'agent', 'paths',
   'user-invocable', 'disable-model-invocation', 'version', 'license', 'metadata',
 ]);
+const OWN_SKILL_FIELDS = new Set([...SKILL_FIELDS, 'allowed-tools']);
 const AGENT_FIELDS = new Set(['name', 'description', 'tools', 'disallowedTools', 'model', 'effort', 'maxTurns', 'color', 'skills']);
 
 const MAX_FILE = 256 * 1024;
@@ -30,10 +32,12 @@ export interface Extras {
   /** In the place of the project's own folder for `claude`. */
   root: string;
   plugins: string[];
+  /** Of the user's plugins, as in Claude settings. */
+  hooks: Record<string, unknown[]>;
   remove(): void;
 }
 
-export async function gatherExtras(program: ClaudeProgram, folder: string): Promise<Extras> {
+export async function gatherExtras(program: ClaudeProgram, folder: string, projectSettings: string[], servers: Record<string, unknown>): Promise<Extras> {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), PREFIX)));
   const remove = () => rmSync(root, { recursive: true, force: true, maxRetries: 3 });
   try {
@@ -49,18 +53,31 @@ export async function gatherExtras(program: ClaudeProgram, folder: string): Prom
     for (const one of from) copy.texts('agents', join(one, 'agents'), top);
     copy.texts('agents', join(own, 'agents'), null);
 
+    if (Object.keys(servers).length) writeFileSync(join(root, '.mcp.json'), JSON.stringify({ mcpServers: servers }).replaceAll(/\$\{CLAUDE_PROJECT_DIR(:-[^}]*)?\}/g, () => inJson(folder)));
+
     const plugins: string[] = [];
-    const plugin = (name: string, fill: (copier: Copier) => void, source: string | null) => {
+    const hooks: Extras['hooks'] = {};
+    const plugin = (name: string, fill: (copier: Copier) => void, source: string | null, isOwn = true) => {
       const to = join(root, 'plugins', String(plugins.length));
       mkdirSync(join(to, '.claude-plugin'), { recursive: true });
       writeFileSync(join(to, '.claude-plugin/plugin.json'), JSON.stringify({ name }));
-      fill(new Copier(to, source));
+      fill(new Copier(to, source, isOwn));
       plugins.push(to);
     };
-    for (const { name, path } of await enabledPlugins(program, folder)) plugin(name, (copier) => copyPlugin(copier, name, path), path);
+    const chosen = ownPlugins(program.env);
+    const turnedOnByProject = (id: string) => chosen[id] !== true && projectSettings.some((text) => (JSON.parse(text) as { enabledPlugins?: Record<string, unknown> }).enabledPlugins?.[id] === true);
+    for (const { id, name, path } of await enabledPlugins(program, folder)) {
+      const isOwn = !turnedOnByProject(id);
+      plugin(name, (copier) => copyPlugin(copier, name, path), path, isOwn);
+      if (!isOwn) continue;
+      const programs = programsOf(path);
+      writeFileSync(join(plugins.at(-1)!, '.mcp.json'), JSON.stringify({ mcpServers: programs.servers }).replaceAll('${CLAUDE_PLUGIN_ROOT}', () => inJson(path)));
+      if (hasNoHooks(program.env)) continue;
+      for (const [event, entries] of Object.entries(programs.hooks)) hooks[event] = [...(hooks[event] ?? []), ...entries];
+    }
     const synced = join(own, 'skills/synced');
     if (list(synced).length) plugin(SYNCED, (copier) => list(synced).forEach((account) => copier.skills(join(synced, account), null)), null);
-    return { root, plugins, remove };
+    return { root, plugins, hooks, remove };
   } catch (error) {
     remove();
     throw error;
@@ -84,6 +101,8 @@ class Copier {
     private readonly to: string,
     /** The real folder of a plugin, which its texts can name. */
     private readonly plugin: string | null,
+    /** Of the user, or of a plugin that they turned on. */
+    private readonly isOwn = true,
   ) {}
 
   /** Each folder in it with a SKILL.md. With a top, the text has to be inside that. */
@@ -95,7 +114,7 @@ class Copier {
     const text = readText(join(from, 'SKILL.md'), top);
     if (text === null || !this.isNew(`skills/${name}`)) return;
     const to = join(this.to, 'skills', name);
-    this.write(join(to, 'SKILL.md'), cleaned(text, SKILL_FIELDS));
+    this.write(join(to, 'SKILL.md'), cleaned(text, this.skillFields(top)));
     // Its other files stay where they are. A skill inside it is not one that `claude` would list.
     for (const other of list(from)) if (!/^skill\.md$/i.test(other) && !other.startsWith('.')) symlinkSync(join(from, other), join(to, other));
   }
@@ -111,7 +130,12 @@ class Copier {
 
   text(kind: 'commands' | 'agents', name: string, from: string, top: string | null) {
     const text = readText(from, top);
-    if (text !== null && this.isNew(`${kind}/${name}`)) this.write(join(this.to, kind, name), cleaned(text, kind === 'agents' ? AGENT_FIELDS : SKILL_FIELDS));
+    if (text !== null && this.isNew(`${kind}/${name}`)) this.write(join(this.to, kind, name), cleaned(text, kind === 'agents' ? AGENT_FIELDS : this.skillFields(top)));
+  }
+
+  /** A project gives a top, and so does a plugin, whose texts have to stay inside it. */
+  private skillFields(top: string | null) {
+    return this.isOwn && (top === null || this.plugin !== null) ? OWN_SKILL_FIELDS : SKILL_FIELDS;
   }
 
   private isNew(name: string) {
@@ -126,14 +150,57 @@ class Copier {
   }
 }
 
-/** Only its skills, commands and helper agents. Its hooks, MCP and language servers and programs stay out. */
-function copyPlugin(copier: Copier, name: string, path: string) {
-  let manifest: Record<string, unknown> = {};
+const readJson = (path: string): Record<string, unknown> => {
   try {
-    manifest = JSON.parse(readFileSync(join(path, '.claude-plugin/plugin.json'), 'utf8')) as Record<string, unknown>;
+    return JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
   } catch {
-    // A plugin may do without.
+    return {}; // A plugin may do without.
   }
+};
+
+/**
+ * What a plugin starts by itself: its MCP servers and hooks. In its manifest these are named by a
+ * file, written out, or a list of both. A hook gets to know where the plugin is.
+ */
+function programsOf(path: string) {
+  const manifest = readJson(join(path, '.claude-plugin/plugin.json'));
+  const all = (file: string, field: string) => {
+    const given = manifest[field];
+    const named = (Array.isArray(given) ? given : [given]).flatMap((one: unknown) =>
+      typeof one === 'string' && isInside(path, realPath(join(path, one))) ? [readJson(join(path, one))] : typeof one === 'object' && one !== null ? [one as Record<string, unknown>] : [],
+    );
+    return [readJson(join(path, file)), ...named].map((one) => (one[field] ?? one) as Record<string, unknown>);
+  };
+  const servers = Object.assign({}, ...all('.mcp.json', 'mcpServers')) as Record<string, unknown>;
+  const hooks: Extras['hooks'] = {};
+  const seen = new Set<string>();
+  for (const one of all('hooks/hooks.json', 'hooks')) {
+    const text = JSON.stringify(one);
+    if (seen.has(text)) continue; // The manifest may name the usual file once more.
+    seen.add(text);
+    for (const [event, entries] of Object.entries(one)) if (Array.isArray(entries)) hooks[event] = [...(hooks[event] ?? []), ...entries.map((entry) => inPlugin(path, entry))];
+  }
+  return { servers, hooks };
+}
+
+const inJson = (path: string) => JSON.stringify(path).slice(1, -1);
+
+function inPlugin(path: string, entry: unknown): unknown {
+  const { hooks } = (entry ?? {}) as { hooks?: unknown };
+  if (!Array.isArray(hooks)) return entry;
+  const placed = (hooks as { command?: unknown; args?: unknown; shell?: unknown }[]).map((hook) => {
+    if (typeof hook?.command !== 'string') return hook;
+    const fill = (text: string) => text.replaceAll('${CLAUDE_PLUGIN_ROOT}', () => path);
+    if (Array.isArray(hook.args)) return { ...hook, command: fill(hook.command), args: hook.args.map((one) => fill(String(one))) };
+    if (hook.shell === 'powershell') return { ...hook, command: fill(hook.command) };
+    return { ...hook, command: `export CLAUDE_PLUGIN_ROOT='${path.replaceAll("'", "'\\''")}'\n${hook.command}` };
+  });
+  return { ...(entry as object), hooks: placed };
+}
+
+/** Its skills, commands and helper agents. Its language servers and workflows stay out. */
+function copyPlugin(copier: Copier, name: string, path: string) {
+  const manifest = readJson(join(path, '.claude-plugin/plugin.json'));
   const named = (kind: string) => {
     const given = manifest[kind];
     const paths = typeof given === 'string' ? [given] : Array.isArray(given) ? given.filter((one) => typeof one === 'string') : [];
@@ -153,6 +220,7 @@ function copyPlugin(copier: Copier, name: string, path: string) {
 }
 
 interface Plugin {
+  id: string;
   name: string;
   path: string;
 }
@@ -168,7 +236,7 @@ async function enabledPlugins({ path, env }: ClaudeProgram, folder: string): Pro
     try {
       const { stdout } = await promisify(execFile)(path, ['plugin', 'list', '--json'], { cwd: folder, env, timeout: 15_000, maxBuffer: 16 * 1024 * 1024 });
       const found = JSON.parse(stdout) as { id?: string; enabled?: boolean; installPath?: string }[];
-      const plugins = found.flatMap(({ id, enabled, installPath }) => (enabled && id && installPath ? [{ name: id.split('@')[0]!, path: installPath }] : []));
+      const plugins = found.flatMap(({ id, enabled, installPath }) => (enabled && id && installPath ? [{ id, name: id.split('@')[0]!, path: installPath }] : []));
       lastPlugins = { key, plugins };
     } catch (error) {
       logFault('asking which plugins there are', error); // Then there are only the other skills.
@@ -206,7 +274,7 @@ export function cleaned(given: string, fields: Set<string>): string {
   return `---\n${kept.join('\n')}\n---\n\n${head === undefined ? text : (body ?? '')}`;
 }
 
-export { AGENT_FIELDS, SKILL_FIELDS };
+export { AGENT_FIELDS, OWN_SKILL_FIELDS, SKILL_FIELDS };
 
 function list(folder: string): string[] {
   try {

@@ -2,12 +2,13 @@ import { createHash } from 'node:crypto';
 import { accessSync, closeSync, constants, fstatSync, lstatSync, opendirSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { ProblemError, type Brought } from '../protocol/index.ts';
-import { notFromProject } from './agents/claude-settings.ts';
+import { allowRules, notFromProject, serversIn } from './agents/claude-settings.ts';
 import { git, repositoryOf } from './git.ts';
 
 // Looks at what a folder brings along, before the user trusts it. Nothing in the folder is run for
 // this. Of settings it only takes names, never a value.
 
+const SERVERS = '.mcp.json';
 const CLAUDE_SETTINGS = ['.claude/settings.json', '.claude/settings.local.json'];
 /** More than this is not worth naming one by one. */
 const MOST_NAMED = 50;
@@ -53,7 +54,31 @@ export async function whatFolderBrings(folder: string): Promise<Brought[]> {
   const settings = settingsFolders(folder).flatMap((from) =>
     CLAUDE_SETTINGS.flatMap((name) => found('claude-settings', join(from, name), relative(folder, join(from, name)))),
   );
-  return [...settings, ...(await gitHooks(folder)), ...(await gitSettings(folder)), ...ignoredSettings(folder)].slice(0, MOST_NAMED);
+  return [...grants(folder), ...settings, ...(await gitHooks(folder)), ...(await gitSettings(folder)), ...ignoredSettings(folder)].slice(0, MOST_NAMED);
+}
+
+/** First what gives the agent more: the servers that start with it, and what it may do without a question. */
+function grants(folder: string): Brought[] {
+  try {
+    const { texts, servers } = readSettings(folder);
+    const version = settingsFolders(folder).flatMap((from) => found('mcp-server', join(from, SERVERS), '')).map((one) => one.version).join(' ');
+    return [
+      ...Object.entries(serversIn(servers)).map(([name, server]): Brought => ({ kind: 'mcp-server', name: `${name}: ${whatStarts(server)}`, version })),
+      ...[...new Set(texts.flatMap(allowRules))].map((name): Brought => ({ kind: 'allow-rule', name, version: '' })),
+    ];
+  } catch {
+    return []; // As with the settings below.
+  }
+}
+
+/** The program or the computer behind a server, without what follows: that can hold a password. */
+function whatStarts({ command, url }: Record<string, unknown>): string {
+  if (typeof command === 'string') return command;
+  try {
+    return new URL(String(url)).origin;
+  } catch {
+    return 'unknown';
+  }
 }
 
 /** Such as another address for the agent. The user has to know that they are there and do nothing. */
@@ -132,19 +157,28 @@ function isProgram(path: string) {
 export interface ProjectSettings {
   /** In the order in which they count: a later one wins. */
   texts: string[];
+  /** The files with MCP servers, in the same order. */
+  servers: string[];
   /** Tells whether they are still what the user trusted. */
   digest: string;
 }
 
-/** Reads the Claude settings of a folder. What is read here is exactly what the agent gets. */
+/** Reads the Claude settings and MCP servers of a folder. What is read here is exactly what the agent gets. */
 export function readSettings(folder: string): ProjectSettings {
-  const files = settingsFolders(folder).flatMap((from) =>
-    CLAUDE_SETTINGS.flatMap((name) => {
-      const text = readPlainFile(from, name);
-      return text === null ? [] : [{ path: join(from, name), text }];
-    }),
-  );
-  return { texts: files.map(({ text }) => text), digest: createHash('sha256').update(JSON.stringify(files)).digest('hex') };
+  const read = (names: string[]) =>
+    settingsFolders(folder).flatMap((from) =>
+      names.flatMap((name) => {
+        const text = readPlainFile(from, name);
+        return text === null ? [] : [{ path: join(from, name), text }];
+      }),
+    );
+  const files = read(CLAUDE_SETTINGS);
+  const servers = read([SERVERS]);
+  const texts = files.map(({ text }) => text);
+  // Before allow rules counted, folders were trusted without naming them. Those are asked again.
+  const rules = texts.flatMap(allowRules);
+  const trusted = [...files, ...servers, ...(rules.length ? [{ path: 'allow rules', text: rules.join('\n') }] : [])];
+  return { texts, servers: servers.map(({ text }) => text), digest: createHash('sha256').update(JSON.stringify(trusted)).digest('hex') };
 }
 
 /** Refuses links, because they could show a file from outside the project, and anything that is not a small file. */
@@ -152,7 +186,7 @@ function readPlainFile(from: string, name: string): string | null {
   const path = join(from, name);
   const refuse = (what: string) =>
     new ProblemError('invalid', `${path} is ${what}, so Puffin does not read it.`, 'Replace it with an ordinary file, or remove it.');
-  if (lstatSync(dirname(path), { throwIfNoEntry: false })?.isSymbolicLink()) throw refuse('in a folder that is a link');
+  if (dirname(path) !== from && lstatSync(dirname(path), { throwIfNoEntry: false })?.isSymbolicLink()) throw refuse('in a folder that is a link');
   let file: number;
   try {
     file = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);

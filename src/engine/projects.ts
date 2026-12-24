@@ -21,6 +21,7 @@ export async function addProject(store: Store, folder: string): Promise<string> 
     brings: await whatFolderBrings(path),
     noCheckpoints: null,
     addresses: [],
+    sandbox: false,
   };
   const added = store.projectIn(path); // Someone may have opened it at the same moment.
   if (added) return added.id;
@@ -57,7 +58,7 @@ export function trustedSettings(store: Store, project: Project): ProjectSettings
     if (settings.digest === store.trust(project.id)) return settings;
     store.putProject({ ...project, trustedAt: null });
     void refreshUntrusted(store).catch((error: unknown) => logFault('looking at a folder', error));
-    throw new ProblemError('not-trusted', `The Claude settings of ${project.name} changed.`, 'Look at what the folder brings, and trust it again.');
+    throw new ProblemError('not-trusted', `The Claude settings or MCP servers of ${project.name} changed, or Puffin uses more of them now.`, 'Look at what the folder brings, and trust it again.');
   }
   throw new ProblemError('not-trusted', `You have not said yet whether you trust ${project.name}.`, 'Look at what the folder brings, and trust it first.');
 }
@@ -83,6 +84,12 @@ export function forgetAddress(store: Store, projectId: string, address: string) 
   const project = store.project(projectId);
   if (!project) throw new ProblemError('not-found', 'This project does not exist any more.');
   store.putProject({ ...project, addresses: project.addresses.filter((one) => one.address !== address) });
+}
+
+export function updateProject(store: Store, projectId: string, change: Pick<Project, 'sandbox'>) {
+  const project = store.project(projectId);
+  if (!project) throw new ProblemError('not-found', 'This project does not exist any more.');
+  store.putProject({ ...project, ...change });
 }
 
 /** What the folders bring may have changed while the engine was not running. */

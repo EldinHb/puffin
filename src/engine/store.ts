@@ -62,6 +62,8 @@ const MIGRATIONS = [
   `,
   // The messages that a window gave a number of its own, so that sending one again does nothing.
   'create table received (id text primary key, chatId text not null) strict;',
+  // What the user chose once for all new chats.
+  'create table setting (name text primary key, value text not null) strict;',
 ];
 
 type StoredKind = 'project' | 'chat' | 'turn' | 'item';
@@ -243,6 +245,15 @@ export class Store {
   setPrompt(chatId: string, text: string | null) {
     if (text === null) this.db.prepare('delete from prompt where chatId = ?').run(chatId);
     else this.db.prepare('insert or replace into prompt (chatId, text) values (?, ?)').run(chatId, text);
+  }
+
+  setting(name: string): string | null {
+    const row = this.db.prepare('select value from setting where name = ?').get(name);
+    return row ? String(row.value) : null;
+  }
+
+  setSetting(name: string, value: string) {
+    this.db.prepare('insert or replace into setting (name, value) values (?, ?)').run(name, value);
   }
 
   /** The chat of a message that arrived before, or null when this is the first time. */

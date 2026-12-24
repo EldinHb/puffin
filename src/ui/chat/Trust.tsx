@@ -6,6 +6,8 @@ import { Entering } from './Entering.tsx';
 import { Exact, ReadAll } from './Exact.tsx';
 
 const KINDS: Record<Brought['kind'], string> = {
+  'mcp-server': 'Starts with the agent, and gives it tools',
+  'allow-rule': 'Lets the agent do this without a question',
   'claude-settings': 'Settings for Claude Code, which can start commands',
   'git-hook': 'Runs when git does something',
   'git-filter': 'Runs when git reads or writes a file',

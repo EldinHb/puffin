@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, expect, test } from 'vitest';
-import { destroys, needsGitTool } from '../src/engine/risks.ts';
+import { changesOneOf, destroys, needsGitTool } from '../src/engine/risks.ts';
 
 let folder: string;
 beforeAll(() => {
@@ -139,3 +139,14 @@ test.each(['git config user.name', 'git config --list', 'git config --get-regexp
   'leaves alone: %s',
   (command) => expect(needsGitTool(command)).toBeNull(),
 );
+
+test('a command that changes, moves or deletes the script of a hook is found, and work around it is not', () => {
+  const files = [join(folder, 'src/b.txt')];
+  const changes = (command: string) => changesOneOf(files, command, folder);
+  for (const command of [
+    'echo x > src/b.txt', 'echo x >> src/b.txt', 'cd src && rm b.txt', 'rm -rf src', 'mv src old', 'mv a.txt src/b.txt', 'cp a.txt src/b.txt', 'sed -i "" s/a/b/ src/b.txt',
+    'echo x | tee -a src/b.txt', `sh -c 'rm src/b.txt'`, 'git mv src/b.txt c.txt', 'rm src/*.txt',
+  ]) expect(changes(command), command).toBe(true);
+  for (const command of ['sh src/b.txt', 'cat src/b.txt', 'cp src/b.txt c.txt', 'echo x > src/c.txt', 'rm a.txt', 'npm test', 'rm "$X"']) expect(changes(command), command).toBe(false);
+  expect(changesOneOf([], 'rm -rf .', folder)).toBe(false);
+});

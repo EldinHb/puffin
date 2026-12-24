@@ -81,7 +81,7 @@ test('when the Claude settings of a folder change, it asks again and says why', 
   await garden.send('Go on');
   const card = view.getByRole('region', { name: 'Do you trust this folder?' });
   await expect(card).toContainText('.claude/settings.json');
-  await expect(view.getByRole('alert')).toContainText('The Claude settings of garden-planner changed.');
+  await expect(view.getByRole('alert')).toContainText('The Claude settings or MCP servers of garden-planner changed');
   await expect(garden.box).toHaveValue('Go on');
   await expect(card.getByRole('button', { name: 'Trust this folder' })).toBeFocused();
   await garden.page.keyboard.press('Enter');

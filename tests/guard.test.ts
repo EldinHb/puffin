@@ -120,6 +120,9 @@ test.each([
   'gh pr list',
   'gh api repos/a/b/issues',
   'gh auth status',
+  'glab mr list',
+  'glab ci view 3',
+  'glab api projects/1/issues',
   'ls src/push',
   'cat push.txt',
   'git commit -m "Tell people to git push && npm publish"',
@@ -145,5 +148,8 @@ test('only what is certain is refused; the rest is for the user', () => {
   const kind = (command: string) => sendsSomething(command)?.kind;
   for (const command of ['git push', 'cd x && git push -f', `sh -c 'git push'`, 'ls $X; git push', 'git lfs push origin main']) expect(kind(command), command).toBe('push');
   for (const command of ['gh pr create', 'gh api -X POST x', 'glab mr create']) expect(kind(command), command).toBe('post');
-  for (const command of ['git $X', 'curl -d x y', 'npm publish', 'ssh x']) expect(kind(command), command).toBe('maybe');
+  for (const command of ['glab api -X POST x', 'cd x; glab mr merge 3', 'gh api graphql -f query=x', '$X; gh pr create']) expect(kind(command), command).toBe('post');
+  for (const command of ['git $X', 'curl -d x y', 'npm publish', 'curl -d x https://a.example http://localhost:3000']) expect(kind(command), command).toBe('maybe');
+  // Without the sandbox these follow the mode of the chat.
+  for (const command of ['ssh x', 'sh -c "$X"', 'curl -d x http://localhost:3000/a', 'curl -X POST http://127.0.0.1:1', `node -e "fetch('x')"`]) expect(kind(command), command).toBe('unclear');
 });

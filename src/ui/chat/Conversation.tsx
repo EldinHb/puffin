@@ -7,7 +7,7 @@ import { Icon } from '../components/Icon.tsx';
 import { markSeen } from '../lib/motion.ts';
 import { plural } from '../lib/text.ts';
 import { attempt } from './actions.ts';
-import { Approval, Question } from './Ask.tsx';
+import { Approval, Plan, Question } from './Ask.tsx';
 import { Entering } from './Entering.tsx';
 import { Markdown } from './markdown/Markdown.tsx';
 import { Notice } from './Notice.tsx';
@@ -114,6 +114,8 @@ const Said = memo(function Said({ item, isStreaming, unanswered }: { item: Exclu
       );
     case 'approval':
       return <Approval item={item} unanswered={unanswered} />;
+    case 'plan':
+      return <Plan item={item} unanswered={unanswered} />;
     case 'question':
       return <Question item={item} unanswered={unanswered} />;
     case 'result':

@@ -19,7 +19,7 @@ export interface ToolDescription {
 export const PUSH_TOOL = 'mcp__puffin__push';
 export const GIT_TOOL = 'mcp__puffin__git';
 const MAX_OUTPUT = 20_000;
-const HIDDEN = new Set(['AskUserQuestion', 'TodoWrite', 'ToolSearch', 'TaskCreate', 'TaskGet', 'TaskList', 'TaskUpdate']);
+const HIDDEN = new Set(['AskUserQuestion', 'ExitPlanMode', 'TodoWrite', 'ToolSearch', 'TaskCreate', 'TaskGet', 'TaskList', 'TaskUpdate']);
 
 /** A tool call of Claude Code in words. The titles are ours: the agent does not write what the user decides on. */
 export function describeTool(folder: string, tool: string, input: ToolInput): ToolDescription {
@@ -58,8 +58,10 @@ export function describeTool(folder: string, tool: string, input: ToolInput): To
       return describe('other', 'Change git’s settings', ['action', 'name', 'branch', 'value'].map(text).filter(Boolean).join(' ') || null);
     case PUSH_TOOL:
       return describe('other', 'Ask to push', text('branch'));
-    default:
-      return describe('other', tool, null);
+    default: {
+      const [, server, name] = /^mcp__(.+?)__(.+)$/.exec(tool) ?? [];
+      return describe('other', server ? `Use the tool ${name} of ${server}` : tool, null);
+    }
   }
 }
 
@@ -100,6 +102,7 @@ export function leavesFolder(folder: string, tool: string, input: ToolInput): st
   const parts = relative(folder, path).toLowerCase().split(sep);
   if (parts.includes('.git')) return 'Git’s own files can run commands.';
   if (parts.includes('.claude')) return 'Claude’s own files can run commands.';
+  if (parts.at(-1) === '.mcp.json') return 'This file names programs that start with the agent.';
   return null;
 }
 

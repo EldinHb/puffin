@@ -1,6 +1,6 @@
 import type { AgentAdapter } from './agents/agent.ts';
 import { Chats } from './chats.ts';
-import { addProject, forgetAddress, refreshUntrusted, trustProject } from './projects.ts';
+import { addProject, forgetAddress, refreshUntrusted, trustProject, updateProject } from './projects.ts';
 import { EngineServer } from './server.ts';
 import { Store } from './store.ts';
 
@@ -56,8 +56,16 @@ export async function startEngine({ folder, socketPath, key, build, agents, idle
         return {};
       },
       startChat: (params) => ({ chatId: chats.startChat(params) }),
-      updateChat: (params) => {
-        chats.updateChat(params);
+      updateChat: async (params) => {
+        await chats.updateChat(params);
+        return {};
+      },
+      updateProject: ({ projectId, sandbox }) => {
+        updateProject(store, projectId, { sandbox });
+        return {};
+      },
+      setDefaultMode: ({ agentId, modeId }) => {
+        chats.setDefaultMode(agentId, modeId);
         return {};
       },
       loadChat: ({ chatId }, send) => {
@@ -99,6 +107,10 @@ export async function startEngine({ folder, socketPath, key, build, agents, idle
       },
       answerQuestion: ({ choices, text, ...ask }) => {
         chats.answerQuestion(ask, { choices, text });
+        return {};
+      },
+      answerPlan: ({ modeId, text, ...ask }) => {
+        chats.answerPlan(ask, { modeId, text });
         return {};
       },
     },
