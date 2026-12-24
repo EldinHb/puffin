@@ -63,13 +63,16 @@ function isProgram(path: string) {
   }
 }
 
+/** For work in the sandbox: the same without what could push. */
+export const withoutPushKeys = (env: Record<string, string>) => Object.fromEntries(Object.entries(env).filter(([name]) => !PUSH_KEYS.includes(name)));
+
 /** Set when Puffin was started from inside a Claude Code session; they would tie ours to that one. */
 const OUTER_SESSION = /^(CLAUDECODE|CLAUDE_PID|CLAUDE_EFFORT|CLAUDE_CODE_(ENTRYPOINT|EXECPATH|SESSION_.*|CHILD_.*|MESSAGING_.*|SSE_PORT|STARTER_.*))$/;
 
-/** All that a program in the user's terminal gets, because sign-in and projects need it, but not what could push. */
+/** All that a program in the user's terminal gets, because sign-in and projects need it. */
 function agentEnv(env: NodeJS.ProcessEnv): Record<string, string> {
   const entries = Object.entries(env).filter(
-    (entry): entry is [string, string] => entry[1] !== undefined && !PUSH_KEYS.includes(entry[0]) && !OUTER_SESSION.test(entry[0]),
+    (entry): entry is [string, string] => entry[1] !== undefined && !OUTER_SESSION.test(entry[0]),
   );
   // A turn is one process. Something left in the background would be cut off when the turn ends.
   return { ...Object.fromEntries(entries), CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1' };

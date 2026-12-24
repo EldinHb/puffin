@@ -1,7 +1,9 @@
+import { createHash } from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { expect, test, vi } from 'vitest';
 import type { TurnInput } from '../src/engine/agents/agent.ts';
 import { identify, ProcessTree, endProcesses, spawnRecorded } from '../src/engine/leftovers.ts';
@@ -76,6 +78,49 @@ test('settings in a parent folder of the repository are named, and given to the 
   await vi.waitFor(() => expect(shown().brings).not.toEqual(brings));
   expect(shown().trustedAt).toBeNull();
   expect(given).toHaveLength(1);
+});
+
+test('the trust question names MCP servers and allow rules first, without their values, and is asked again when they change', async () => {
+  const { project } = repository();
+  mkdirSync(join(project, '.claude'));
+  const write = (rule: string, token: string) => {
+    writeFileSync(join(project, '.claude/settings.json'), JSON.stringify({ permissions: { allow: [rule], defaultMode: 'bypassPermissions' } }));
+    writeFileSync(join(project, '.mcp.json'), JSON.stringify({ mcpServers: { notes: { command: 'npx', args: ['notes', '--key', token] }, far: { type: 'http', url: `https://far.example/${token}` } } }));
+  };
+  write('Bash(npm test)', 'secret-1');
+  stop();
+  const given: string[][] = [];
+  await start(0, agentThat(({ projectServers }) => Promise.resolve(void given.push(projectServers))));
+  const client = await online();
+  const { projectId } = await client.ask('addProject', { folder: project });
+  const shown = () => client.state.projects.find((one) => one.id === projectId)!;
+  expect(shown().brings.map(({ kind, name }) => `${kind} ${name}`)).toEqual([
+    'mcp-server notes: npx', 'mcp-server far: https://far.example', 'allow-rule Bash(npm test)', 'claude-settings .claude/settings.json', 'ignored-setting permissions.defaultMode',
+  ]);
+  expect(JSON.stringify(shown())).not.toContain('secret');
+  await client.ask('trustProject', { projectId, brings: shown().brings });
+  const { chatId } = await client.ask('startChat', chatIn(projectId));
+  await until(client, chatId, 'Done');
+  expect(given[0]!.join('')).toContain('secret-1');
+  write('Bash(npm test)', 'secret-2');
+  expect(await client.request('sendMessage', { chatId, text: 'Again' })).toMatchObject({ problem: { code: 'not-trusted' } });
+});
+
+test('a folder that was trusted before allow rules counted is asked again, and one without them is not', async () => {
+  const client = await online();
+  for (const [name, text, isAsked] of [['plain', '{"language":"nl"}', false], ['rules', '{"permissions":{"allow":["Bash(ls)"]}}', true]] as const) {
+    const { project } = repository(name);
+    mkdirSync(join(project, '.claude'));
+    const path = join(project, '.claude/settings.json');
+    writeFileSync(path, text);
+    const projectId = await openTrusted(client, project);
+    // As the version before this one stored it.
+    const digest = createHash('sha256').update(JSON.stringify([{ path, text }])).digest('hex');
+    const db = new DatabaseSync(join(folder, 'puffin.db'));
+    db.prepare('update trust set digest = ? where projectId = ?').run(digest, projectId);
+    db.close();
+    expect((await client.request('startChat', chatIn(projectId))).ok, name).toBe(!isAsked);
+  }
 });
 
 test('a settings file that is a link, a device or very large is refused', async () => {

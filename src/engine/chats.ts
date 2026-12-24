@@ -272,7 +272,7 @@ export class Chats {
     const project = this.store.project(chat.projectId);
     if (!project) throw new ProblemError('not-found', 'The project of this chat does not exist any more.');
     // When its folder cannot be read, the turn starts and fails, so that the chat shows why and offers Continue.
-    const settings = canRead(project.folder) ? trustedSettings(this.store, project) : { texts: [], digest: '' };
+    const settings = canRead(project.folder) ? trustedSettings(this.store, project) : { texts: [], servers: [], digest: '' };
     // What the agent never got, because the last turn broke off before it began, goes along.
     const prompt = [this.store.prompt(chat.id), ...(messages ?? []).map((message) => message.text)].filter((text) => text !== null).join('\n\n') || null;
 
@@ -350,7 +350,7 @@ export class Chats {
       .filter(({ folder }) => folder !== project.folder && isInside(project.folder, folder))
       .map((one) => ({ folder: one.folder, settings: settingsIfTrusted(this.store, one) }));
     try {
-      await adapter.run({ prompt, folder: project.folder, repository, hasCheckpoint: before !== null, innerProjects, modelId, effortId, modeId, sandbox: project.sandbox, session, projectSettings: settings.texts, signal }, events);
+      await adapter.run({ prompt, folder: project.folder, repository, hasCheckpoint: before !== null, innerProjects, modelId, effortId, modeId, sandbox: project.sandbox, session, projectSettings: settings.texts, projectServers: settings.servers, signal }, events);
     } finally {
       // A program that the agent left behind could still change files.
       await running.processes?.end();
@@ -430,6 +430,12 @@ export class Chats {
     });
   }
 
+  /** The user gave the agent full access in this chat. */
+  private asksNothing({ chatId }: Turn): boolean {
+    const chat = this.store.chat(chatId);
+    return this.agents.get(chat?.agentId ?? '')?.agent.modes.find(({ id }) => id === chat?.modeId)?.kind === 'full';
+  }
+
   private async askToPush(turn: Turn, project: Project, running: RunningTurn, request: PushRequest): Promise<string> {
     const { signal } = running.stop;
     const repository = await findRepository(this.store, project);
@@ -437,14 +443,8 @@ export class Chats {
     const plan = await planPush(repository, request);
     if (!plan) return 'The remote already has this branch as it is. There is nothing to push.';
     const { title, detail, reason } = describePush(plan);
-    const allowed = await this.waitForUser<boolean>(turn, running, {
-      kind: 'approval',
-      title,
-      detail: visible(detail),
-      note: null,
-      reason,
-      ...OPEN,
-    });
+    const allowed =
+      this.asksNothing(turn) || (await this.waitForUser<boolean>(turn, running, { kind: 'approval', title, detail: visible(detail), note: null, reason, ...OPEN }));
     if (!allowed) return 'The user did not allow this push. Do not try it another way.';
     await push(plan, request, signal);
     return `Pushed ${plan.branch} (${plan.commit.slice(0, 10)}) to ${plan.remote}.`;
@@ -454,7 +454,7 @@ export class Chats {
     const repository = await findRepository(this.store, project);
     if (!repository) throw new ProblemError('no-git', 'This project is not in a git repository.');
     const { question, run } = await planGitChange(repository, project.folder, request);
-    if (question) {
+    if (question && !this.asksNothing(turn)) {
       const { title, detail, reason } = question;
       const allowed = await this.waitForUser<boolean>(turn, running, { kind: 'approval', title, detail: visible(detail), note: null, reason, ...OPEN });
       if (!allowed) return { text: 'The user did not allow this. Do not try it another way.', worktree: null };

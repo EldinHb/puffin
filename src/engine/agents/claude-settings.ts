@@ -1,31 +1,35 @@
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { ProblemError } from '../../protocol/index.ts';
 
-// `claude` does not read settings files itself, because a setting in there can open the sandbox or
-// answer a question that is for the user. It gets a copy with only what is listed here. So a
-// setting that is new in `claude` does nothing until it is added.
+// `claude` does not read settings files itself. It gets a copy, so that Puffin's mode for the chat
+// counts, hooks run in the project, and a project cannot do more than what is listed here. From the
+// user's own settings everything counts, as in a terminal. A setting that is new in `claude` does
+// nothing in a project until it is added.
 
 type Json = Record<string, unknown>;
 
 export interface CheckedSettings extends Json {
   env: Record<string, string>;
   hooks: Record<string, unknown[]>;
-  permissions: { deny: string[]; ask: string[] };
-  sandbox: {
+  permissions: Json & { allow: string[]; deny: string[]; ask: string[]; additionalDirectories: string[] };
+  /** The user's own, for when Puffin does not ask for a sandbox. */
+  sandbox: Json | undefined;
+  /** What makes Puffin's sandbox stricter, from the user and the project. */
+  limits: {
     network: { deniedDomains: string[] };
     filesystem: { denyRead: string[]; denyWrite: string[] };
     credentials: { preset: 'standard'; files: { path: string; mode: 'deny' }[]; envVars: { name: string; mode: 'deny' }[] };
   };
 }
 
-/** How it answers and writes, and which skills there are. A project may say this too. */
+/** How it answers and writes, and which skills there are. Of a project, only this counts. */
 const FROM_ALL = [
   'language', 'outputStyle', 'attribution', 'includeCoAuthoredBy', 'includeGitInstructions', 'alwaysThinkingEnabled', 'effortLevel',
   'respectGitignore', 'claudeMdExcludes', 'bashOutputMaxChars', 'autoCompactEnabled', 'skillOverrides', 'disableBundledSkills',
 ];
-/** Only from the user: ways to sign in, which can start programs, and what decides where the conversation goes. */
+/** Only from the user: ways to sign in, which can start programs, and what decides where the conversation goes. The trust question names these. */
 const FROM_USER = [
   'apiKeyHelper', 'customHeadersHelper', 'proxyAuthHelper', 'awsCredentialExport', 'awsAuthRefresh', 'gcpAuthRefresh', 'otelHeadersHelper',
   'forceLoginMethod', 'forceLoginGatewayUrl', 'forceLoginOrgUUID', 'inferenceIdpOidc', 'availableModels', 'modelOverrides', 'cleanupPeriodDays',
@@ -35,14 +39,13 @@ const PROJECT_ENV = new Set([
   'BASH_DEFAULT_TIMEOUT_MS', 'BASH_MAX_TIMEOUT_MS', 'MAX_THINKING_TOKENS', 'CLAUDE_CODE_MAX_OUTPUT_TOKENS', 'NODE_ENV', 'CI', 'TZ', 'LANG', 'LC_ALL', 'NO_COLOR', 'FORCE_COLOR',
 ]);
 
-/** These can say yes to a tool, or change what it does after the user saw it. */
+/** These can say yes to a tool, or change what it does after the user saw it. A project may not. */
 const ANSWERING_HOOKS = ['PreToolUse', 'PermissionRequest', 'PermissionDenied'];
+/** Handled one by one below, or by Puffin: plugins come as copies, the mode belongs to the chat. */
+const NOT_COPIED = new Set(['env', 'hooks', 'disableAllHooks', 'permissions', 'sandbox', 'enabledPlugins', 'extraKnownMarketplaces', 'statusLine', 'subagentStatusLine', 'enableAllProjectMcpServers', 'enabledMcpjsonServers', 'disabledMcpjsonServers', 'useAutoModeDuringPlan']);
 
 /** Keys an agent could push with. */
 export const PUSH_KEYS = ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN', 'SSH_AUTH_SOCK', 'SSH_AGENT_PID'];
-/** What the way to sign in is made of. */
-const SIGN_IN = /^(ANTHROPIC_|AWS_|GOOGLE_|GCLOUD_|CLOUDSDK_|CLOUD_ML_REGION$|VERTEX_|AZURE_|CLAUDE_CODE_(USE_|SKIP_\w+_AUTH$|OAUTH_|API_KEY_|CLIENT_)|DISABLE_PROMPT_CACHING|API_TIMEOUT_MS$)/;
-
 export const settingsFolder = (env: Record<string, string>) => env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude');
 
 /** The user's own settings, and then the project's as the user trusted them. A later one wins. */
@@ -54,54 +57,104 @@ export function checkedSettings(env: Record<string, string>, projectSettings: st
 export const ownInstructions = (env: Record<string, string>): string => readOwn(env, 'CLAUDE.md');
 
 export function check(own: string, projectSettings: string[]): CheckedSettings {
-  const all = [parse(own, 'your Claude settings'), ...projectSettings.map((text) => parse(text, 'the Claude settings of this project'))];
+  const user = parse(own, 'your Claude settings');
+  const projects = projectSettings.map((text) => parse(text, 'the Claude settings of this project'));
+  const { defaultMode, ...permissions } = object(user.permissions);
+  void defaultMode; // The chat has a mode.
   const checked: CheckedSettings = {
+    ...Object.fromEntries(Object.entries(user).filter(([name]) => !NOT_COPIED.has(name))),
     env: {},
     hooks: {},
-    permissions: { deny: [], ask: [] },
-    sandbox: {
+    permissions: { ...permissions, allow: [], deny: [], ask: [], additionalDirectories: texts(permissions.additionalDirectories) },
+    sandbox: user.sandbox === undefined ? undefined : object(user.sandbox),
+    limits: {
       network: { deniedDomains: [] },
       filesystem: { denyRead: [], denyWrite: [] },
       credentials: { preset: 'standard', files: [], envVars: [] },
     },
+    enableAllProjectMcpServers: true, // The trust question named them.
+    disabledMcpjsonServers: [user, ...projects].flatMap((one) => texts(one.disabledMcpjsonServers)),
+    useAutoModeDuringPlan: false, // A plan changes nothing, also not what a model judges to be safe.
   };
-  const { permissions, sandbox } = checked;
-  for (const [index, settings] of all.entries()) {
-    const isUser = index === 0;
-    for (const key of isUser ? [...FROM_ALL, ...FROM_USER] : FROM_ALL) if (settings[key] !== undefined) checked[key] = settings[key];
-    for (const [name, value] of Object.entries(object(settings.env))) {
-      const isKept = isUser ? SIGN_IN.test(name) || !name.startsWith('CLAUDE') : PROJECT_ENV.has(name);
-      if (isKept && !PUSH_KEYS.includes(name)) checked.env[name] = String(value);
-    }
+  for (const settings of [user, ...projects]) {
+    const isUser = settings === user;
+    if (!isUser) for (const key of FROM_ALL) if (settings[key] !== undefined) checked[key] = settings[key];
+    for (const [name, value] of Object.entries(object(settings.env))) if (isUser || PROJECT_ENV.has(name)) checked.env[name] = String(value);
     for (const [event, hooks] of Object.entries(object(settings.hooks))) {
-      if (!ANSWERING_HOOKS.includes(event) && Array.isArray(hooks)) checked.hooks[event] = [...(checked.hooks[event] ?? []), ...(hooks as unknown[])];
+      if ((isUser || !ANSWERING_HOOKS.includes(event)) && Array.isArray(hooks)) checked.hooks[event] = [...(checked.hooks[event] ?? []), ...(hooks as unknown[])];
     }
-    // Only what makes it stricter.
-    permissions.deny.push(...texts(object(settings.permissions).deny));
-    permissions.ask.push(...texts(object(settings.permissions).ask));
+    for (const kind of ['allow', 'deny', 'ask'] as const) checked.permissions[kind].push(...texts(object(settings.permissions)[kind]));
+    const { network, filesystem, credentials } = checked.limits;
     const given = object(settings.sandbox);
-    sandbox.network.deniedDomains.push(...texts(object(given.network).deniedDomains));
-    sandbox.filesystem.denyRead.push(...texts(object(given.filesystem).denyRead));
-    sandbox.filesystem.denyWrite.push(...texts(object(given.filesystem).denyWrite));
+    network.deniedDomains.push(...texts(object(given.network).deniedDomains));
+    filesystem.denyRead.push(...texts(object(given.filesystem).denyRead));
+    filesystem.denyWrite.push(...texts(object(given.filesystem).denyWrite));
     const { files, envVars } = object(given.credentials);
-    sandbox.credentials.files.push(...texts(list(files).map((file) => object(file).path)).map((path) => ({ path, mode: 'deny' as const })));
-    sandbox.credentials.envVars.push(...texts(list(envVars).map((one) => object(one).name)).map((name) => ({ name, mode: 'deny' as const })));
+    credentials.files.push(...texts(list(files).map((file) => object(file).path)).map((path) => ({ path, mode: 'deny' as const })));
+    credentials.envVars.push(...texts(list(envVars).map((one) => object(one).name)).map((name) => ({ name, mode: 'deny' as const })));
   }
+  // Passing this on would turn off Puffin's own hook too, which asks before a push.
+  if (user.disableAllHooks === true) checked.hooks = {};
   return checked;
+}
+
+/** Modes that the user turned off for themselves, by the name Puffin gives them. */
+export function modesTurnedOff(env: Record<string, string>): string[] {
+  const own = parse(readOwn(env, 'settings.json') || '{}', 'your Claude settings');
+  const permissions = object(own.permissions);
+  return [
+    ...(own.disableAutoMode === 'disable' || permissions.disableAutoMode === 'disable' ? ['auto'] : []),
+    ...(permissions.disableBypassPermissionsMode === 'disable' ? ['full'] : []),
+  ];
+}
+
+/** The user wants no hooks, so also none of plugins. */
+export const hasNoHooks = (env: Record<string, string>) => parse(readOwn(env, 'settings.json') || '{}', 'your Claude settings').disableAllHooks === true;
+
+/** The plugins that the user turned on or off, by their full name. */
+export const ownPlugins = (env: Record<string, string>): Record<string, unknown> => object(parse(readOwn(env, 'settings.json') || '{}', 'your Claude settings').enabledPlugins);
+
+/** What a project lets the agent do without a question. */
+export const allowRules = (text: string): string[] => texts(object(parse(text, 'the Claude settings of this project').permissions).allow);
+
+/** The MCP servers in these files, by name. A later file wins. */
+export function serversIn(files: string[]): Record<string, Json> {
+  const all = files.flatMap((text) => Object.entries(object(parse(text, 'the .mcp.json of this project').mcpServers)));
+  return Object.fromEntries(all.map(([name, server]) => [name, object(server)]));
+}
+
+/**
+ * The user's own MCP servers for all projects, as they are. `claude` only reads those itself together
+ * with the user's settings; the ones for this project alone and those of their account it does read.
+ */
+export function ownServers(env: Record<string, string>, folder: string): Record<string, Json> {
+  const text = readFile(join(env.CLAUDE_CONFIG_DIR || homedir(), '.claude.json'));
+  const all = text ? parse(text, 'your .claude.json') : {};
+  const here = object(object(all.projects)[folder]);
+  const others = [...Object.keys(object(here.mcpServers)), ...texts(here.disabledMcpServers)];
+  return Object.fromEntries(Object.entries(object(all.mcpServers)).flatMap(([name, server]) => (others.includes(name) ? [] : [[name, object(server)]])));
 }
 
 /** What is in the settings of a project and only counts in those of the user. Names only: a value can be a secret. */
 export function notFromProject(text: string): string[] {
   const settings = parse(text, 'the Claude settings of this project');
-  return [...FROM_USER.filter((key) => settings[key] !== undefined), ...Object.keys(object(settings.env)).filter((name) => !PROJECT_ENV.has(name)).map((name) => `env.${name}`)];
+  const { defaultMode, additionalDirectories } = object(settings.permissions);
+  return [
+    ...FROM_USER.filter((key) => settings[key] !== undefined),
+    ...(defaultMode === undefined ? [] : ['permissions.defaultMode']),
+    ...(additionalDirectories === undefined ? [] : ['permissions.additionalDirectories']),
+    ...Object.keys(object(settings.env)).filter((name) => !PROJECT_ENV.has(name)).map((name) => `env.${name}`),
+  ];
 }
 
-function readOwn(env: Record<string, string>, name: string): string {
+const readOwn = (env: Record<string, string>, name: string) => readFile(join(settingsFolder(env), name));
+
+function readFile(path: string): string {
   try {
-    return readFileSync(join(settingsFolder(env), name), 'utf8');
+    return readFileSync(path, 'utf8');
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return '';
-    throw new ProblemError('agent-unavailable', `Puffin cannot read your ${name} for Claude Code.`, 'Check who may read it.');
+    throw new ProblemError('agent-unavailable', `Puffin cannot read your ${basename(path)} for Claude Code.`, 'Check who may read it.');
   }
 }
 
@@ -113,7 +166,7 @@ function parse(text: string, what: string): Json {
   } catch {
     // Explained below.
   }
-  throw new ProblemError('invalid', `Puffin cannot read ${what}, because it is not valid JSON.`, 'Correct settings.json, then try again.');
+  throw new ProblemError('invalid', `Puffin cannot read ${what}, because it is not valid JSON.`, 'Correct the file, then try again.');
 }
 
 const object = (value: unknown): Json => (typeof value === 'object' && value !== null ? (value as Json) : {});

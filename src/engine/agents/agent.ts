@@ -17,8 +17,8 @@ export interface AgentAdapter {
 export const ADDRESS_REASON =
   'This address could receive a push, a post or your files. A yes covers every port of it. Allow it once, and every command can use it until this turn ends. Allow it for this project, and every command in this project can use it without a question, until you take it back.';
 
-/** Why a push or a post is asked. */
-export const SENDS_REASON = 'It can send something to others, under your name.';
+/** Said with every question about a push or a post. */
+export const SENDS_REASON = 'After a yes it goes out under your name.';
 
 /** What the modes of an agent come down to, from careful to free. An adapter takes the ones it has. */
 export const MODES: AgentMode[] = [
@@ -52,6 +52,8 @@ export interface TurnInput {
   session: string | null;
   /** The Claude settings of the project, exactly as the user trusted them. A later one wins. */
   projectSettings: string[];
+  /** The files with MCP servers of the project, trusted in the same way. */
+  projectServers: string[];
   signal: AbortSignal;
 }
 
