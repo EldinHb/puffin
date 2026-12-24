@@ -5,8 +5,9 @@ import { isTextList } from '../lib/check.ts';
 import { flash } from '../lib/motion.ts';
 import { savedStore } from '../lib/saved.ts';
 import { createStore } from '../lib/store.ts';
+import { listed } from '../lib/text.ts';
 import { activeTab, close, findTab, openTab, retarget, tabById, workspace, type Tab } from '../panes/workspace.ts';
-import { remember, say, side, showSnack } from '../shell/state.ts';
+import { remember, removal, say, side, showSnack } from '../shell/state.ts';
 import { modesFor, type ModeChoice } from './modes.ts';
 import { isWorking } from './turns.ts';
 import { carryOut, isStarting, putOnItsWay, sending, type Sending } from './sending.ts';
@@ -231,8 +232,32 @@ export async function stopTurn(chatId: string) {
   set(false);
 }
 
-/** Removes a chat at once, and offers to bring it back. */
-export async function removeChat(chatId: string) {
+/** Removes a chat at once, unless something of it would be lost: then the user is asked first. */
+export async function removeChat(chatId: string, leave = () => {}) {
+  const chat = engineState().chats.get(chatId)?.chat;
+  if (!chat) return;
+  const branches = await request('ownBranches', { chatId }).then(
+    (found) => found.branches,
+    () => null,
+  );
+  if (branches?.length === 0) await removeNow(chatId, leave);
+  else removal.set({ chatId, title: chat.title, branches, hasMore: chat.repositories.length > 1, leave });
+}
+
+/** Returns why the branches could not be kept. Then the chat stays. */
+export async function keepAndRemove(chatId: string, leave: () => void): Promise<Problem | null> {
+  try {
+    const { kept } = await request('keepBranches', { chatId });
+    removal.set(null);
+    await removeNow(chatId, leave, kept.length ? `Kept in your own ${new Set(kept.map((one) => one.repositoryId)).size === 1 ? 'repository' : 'repositories'}: ${listed(kept.map((one) => one.as))}.` : undefined);
+    return null;
+  } catch (error) {
+    return toProblem(error);
+  }
+}
+
+/** Offers to bring it back. */
+export async function removeNow(chatId: string, leave: () => void, about = 'Your files stay as they are.') {
   const title = engineState().chats.get(chatId)?.chat.title ?? '';
   const wasOpen = findTab('chat', chatId) !== undefined;
   try {
@@ -241,6 +266,7 @@ export async function removeChat(chatId: string) {
     showSnack(toProblem(error).message);
     return;
   }
+  leave();
   const bringBack = async () => {
     try {
       await request('restoreChat', { chatId });
@@ -249,7 +275,7 @@ export async function removeChat(chatId: string) {
       showSnack(toProblem(error).message);
     }
   };
-  showSnack(`“${title}” is removed. Your files stay as they are.`, { name: `Bring back “${title}”`, run: () => void bringBack() });
+  showSnack(`“${title}” is removed. ${about}`, { name: `Bring back “${title}”`, run: () => void bringBack() });
 }
 
 /** Goes to something that waits for the user: opens its chat and focuses the first answer. */

@@ -90,6 +90,25 @@ export function closeMenu({ focusBack = false } = {}) {
   if (focusBack) open?.anchor.focus();
 }
 
+export interface OwnBranch {
+  repositoryId: string;
+  name: string;
+}
+
+/** A chat that the user wants to remove, and that has commits which are nowhere else. */
+export interface Removal {
+  chatId: string;
+  title: string;
+  /** Null when Puffin could not find out. */
+  branches: OwnBranch[] | null;
+  /** The chat has more than one repository, so a name of a branch says too little. */
+  hasMore: boolean;
+  /** Moves the focus, once the chat really goes. */
+  leave: () => void;
+}
+
+export const removal = createStore<Removal | null>(null);
+
 /** Something that can be taken back. */
 export interface Undo {
   /** As a command: "Bring back “Fix the date”". */

@@ -6,6 +6,7 @@ import { activeTab, findTab } from '../panes/workspace.ts';
 import { forgetUndo, say, showSnack, type Undo } from '../shell/state.ts';
 import { attempt, setProblem } from './actions.ts';
 import { addToDraft, drafts, setDraft } from './drafts.ts';
+import { changedMessages, forgetMessages } from './messages.ts';
 
 // What can be done with finished work: Accept, throwing away, bringing back, and rewinding.
 
@@ -58,7 +59,11 @@ async function deal(result: ResultItem, name: string, done: string | null, work:
 
 const naming = ({ chatId, turnId, id }: ResultItem) => ({ chatId, turnId, itemId: id });
 
-export const accept = (result: ResultItem) => deal(result, 'Accepting', 'Accepted', () => request('acceptResult', naming(result)));
+export const accept = (result: ResultItem) =>
+  deal(result, 'Accepting', 'Accepted', async () => {
+    await request('acceptResult', { ...naming(result), messages: changedMessages(result) });
+    forgetMessages(result.chatId);
+  });
 
 /** The agent takes the newer commits in and solves what clashes. A new result comes from that. */
 export const solve = (result: ResultItem) => deal(result, 'Getting the newer commits', null, () => request('solveConflict', naming(result)));

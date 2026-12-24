@@ -180,6 +180,89 @@ test('Accept shows that it is working, and what was accepted in part stays true 
   await expect(garden.view.getByText('also in the newer result below')).toHaveCount(0);
 });
 
+test('the commit message is one line that opens to change it, and stays through a restart and a refused Accept', async ({ garden }) => {
+  await garden.say('A job, while I am editing');
+  const fold = () => card(garden.view).getByRole('button', { name: /^Commit message/ });
+  const box = () => card(garden.view).getByRole('textbox', { name: 'Commit message' });
+  await expect(fold()).toHaveText('Commit messageWarn about frost on the day of the garden');
+  await fold().focus();
+  await garden.page.keyboard.press('Enter');
+  await expect(box()).toBeFocused();
+  await expect(box()).toHaveValue(/^Warn about frost.*\n\nThe warning used the day in Greenwich/);
+  await box().fill('');
+  await card(garden.view).getByRole('button', { name: 'Accept into main' }).click();
+  await expect(card(garden.view).getByRole('alert')).toHaveText('A commit needs a message.');
+  await expect(box()).toBeVisible();
+  await box().fill('Warn on the right day\n\nSee #12.');
+  await box().press('Escape');
+  await expect(fold()).toBeFocused();
+  await expect(fold()).toHaveText('Commit messageWarn on the right day');
+
+  await garden.app.close();
+  await garden.open();
+  await expect(fold()).toHaveText('Commit messageWarn on the right day');
+  await card(garden.view).getByRole('button', { name: 'Accept into main' }).click();
+  await expect(card(garden.view).getByRole('alert')).toContainText('You are changing src/frost/warning.ts yourself.');
+  // Now the engine has it too: it is there without what the window keeps.
+  await garden.page.waitForTimeout(400);
+  await garden.page.evaluate(() => localStorage.removeItem('commit-messages'));
+  await garden.app.close();
+  await garden.open();
+  await expect(fold()).toHaveText('Commit messageWarn on the right day');
+  await card(garden.view).getByRole('button', { name: 'Accept into main' }).click();
+  await expect(garden.view.getByText('Accepted into main on this computer. c0ffee1')).toBeVisible();
+});
+
+test('repositories share one commit message, or have one each when they differ', async ({ puffin: garden }) => {
+  await garden.chooseTwo();
+  await garden.say('A job for both');
+  const folds = card(garden.view).getByRole('button', { name: /^Commit message/ });
+  await expect(folds).toHaveCount(1);
+  await expect(card(garden.view).locator('.repository').getByRole('button', { name: /^Commit message/ })).toHaveCount(0);
+  await garden.say('Again for both, each with its own message');
+  await expect(folds).toHaveText(['Commit messageWarn about frost on the day of the garden', 'Commit messageGive each garden its time zone']);
+  await folds.nth(1).click();
+  await expect(card(garden.view).getByRole('textbox', { name: 'Commit message for greenhouse-api' })).toBeFocused();
+});
+
+test('Accept says when your folder is on another branch, and where a file is that you saved during it', async ({ garden }) => {
+  await garden.say('A job elsewhere, while I am saving');
+  await card(garden.view).getByRole('button', { name: 'Accept into main' }).click();
+  const said = garden.view.locator('.msg.accepted');
+  await expect(said).toContainText('Your folder is not on main, so the files there did not change. Switch to main to see the work.');
+  await expect(said.getByRole('status')).toContainText('You saved src/frost/warning.ts while Accept replaced it.');
+  await expect(said.getByRole('group', { name: 'Where your version of src/frost/warning.ts is' })).toContainText('/.git/puffin-saved/');
+  await expect(said.getByRole('button', { name: 'Copy path' })).toBeVisible();
+});
+
+test('a chat with branches that are nowhere else asks before it goes, and can keep them', async ({ puffin: garden }) => {
+  await garden.chooseTwo();
+  await garden.say('A job with branches');
+  const { page } = garden;
+  const row = page.locator('.chatrow .item');
+  const asked = page.getByRole('dialog', { name: 'Remove “A job with branches”?' });
+  await row.focus();
+  await page.keyboard.press('Delete');
+  await expect(asked).toContainText('try-zones in garden-planner and zones/api in greenhouse-api');
+  await expect(asked.getByRole('button', { name: 'Keep the branches and remove' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(asked).toHaveCount(0);
+  await expect(row).toBeFocused();
+  await expect(row).toHaveCount(1);
+
+  await page.keyboard.press('Delete');
+  await asked.getByRole('button', { name: 'Keep the branches and remove' }).click();
+  await expect(row).toHaveCount(0);
+  await expect(page.locator('.snack.on')).toContainText('Kept in your own repositories: try-zones-2 and zones/api.');
+  await page.locator('.snack').getByRole('button').first().click();
+  await expect(row).toHaveCount(1);
+  // They are kept now, so there is nothing to ask.
+  await row.focus();
+  await page.keyboard.press('Delete');
+  await expect(row).toHaveCount(0);
+  await expect(asked).toHaveCount(0);
+});
+
 test('the missing test command is said once for a project, not in every chat', async ({ garden }) => {
   await garden.say('A job');
   await expect(card(garden.view)).toContainText('No tests ran');
@@ -326,6 +409,8 @@ test('all of it can be read: light, dark and Ledger, both sizes, in a narrow pan
   }
   await garden.palette('Ledger');
   await look('Ledger');
+  await page.getByRole('button', { name: /^Commit message/ }).click();
+  await look('Ledger, with the message open');
   await garden.size(820, 700);
   await look('narrow');
   await garden.size(1440, 900);

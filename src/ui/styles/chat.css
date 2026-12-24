@@ -229,6 +229,10 @@ button.step:hover > b { text-decoration: underline; text-underline-offset: 3px; 
 .tests .passed { color: var(--good); }
 .tests .failed { color: var(--error); }
 .tests pre { margin-top: 4px; padding: 8px 12px; max-height: 320px; overflow: auto; scrollbar-width: thin; background: var(--surface-container-high); border-radius: var(--r-m); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--on-surface-variant); }
+.message .fold { max-width: 100%; }
+.message .fold > b { flex: none; font-weight: 620; }
+.message .fold > span { min-width: 0; margin-left: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.message .input { display: block; margin-top: 6px; max-height: 240px; overflow-wrap: anywhere; scrollbar-width: thin; }
 .gaps { font-size: var(--t-small); }
 .gaps h4 { font-size: inherit; font-weight: 620; }
 .gaps li { position: relative; padding-left: 14px; }
@@ -238,6 +242,12 @@ button.step:hover > b { text-decoration: underline; text-underline-offset: 3px; 
 .accepted .good { color: var(--good); }
 .accepted code { font: var(--t-code) var(--font-code); }
 .accepted > .text { margin-left: -14px; }
+.saved { width: 100%; padding-left: 26px; }
+.saved p { display: flex; gap: 8px; margin-left: -26px; }
+.saved p > .ic { flex: none; color: var(--error); }
+.saved code { font: var(--t-code) var(--font-code); overflow-wrap: anywhere; }
+.saved .row { gap: 4px; }
+.saved .row > code { flex: 1; min-width: 0; padding: 4px 0; color: var(--on-surface-variant); }
 
 /* Markdown from an agent */
 .md { width: 100%; min-width: 0; display: flex; flex-direction: column; gap: 10px; overflow-wrap: break-word; }
