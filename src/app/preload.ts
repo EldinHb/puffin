@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webFrame } from 'electron';
-import { PROTOCOL_VERSION, type Bridge, type BridgeEvent, type ClientMessage, type FreshStartReply, type Problem, type Reply } from '../protocol/index.ts';
+import { PROTOCOL_VERSION, type Bridge, type BridgeEvent, type ClientMessage, type FreshStartReply, type Problem, type Reply, type SystemEvent } from '../protocol/index.ts';
 import type { LinkEvent } from './engine-link.ts';
 
 declare const __BUILD__: string;
@@ -77,6 +77,11 @@ const bridge: Bridge = {
   startFresh: () => ipcRenderer.invoke('start-fresh') as Promise<FreshStartReply>,
   openLink: (address) => ipcRenderer.invoke('open-link', address) as Promise<void>,
   zoom: (factor) => webFrame.setZoomFactor(factor),
+  notify: (notice) => ipcRenderer.send('notify', notice),
+  onSystem: (onEvent) => {
+    ipcRenderer.on('system', (_, event: SystemEvent) => onEvent(event));
+    ipcRenderer.send('system:listen');
+  },
   onMenu: (onCommand) => {
     ipcRenderer.on('menu', (_, commandId: string) => onCommand(commandId));
   },

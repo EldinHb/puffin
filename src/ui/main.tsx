@@ -18,6 +18,7 @@ import { focusInside } from './lib/focus.ts';
 import { activeTab } from './panes/workspace.ts';
 import { WorkArea } from './panes/WorkArea.tsx';
 import { followEngine } from './shell/follow.ts';
+import { followNotices } from './shell/notices.ts';
 import { Connection, Overlays, Starting } from './shell/Overlays.tsx';
 import { Rail } from './shell/Rail.tsx';
 import { Sidebar } from './shell/Sidebar.tsx';
@@ -37,6 +38,7 @@ over.render(<Starting />);
 const start = () => {
   if (engineState().connection !== 'online') return false;
   followEngine();
+  followNotices();
   listenToKeys();
   resumeSending();
   draw(

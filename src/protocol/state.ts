@@ -87,7 +87,7 @@ export function addUsage(one: Usage, other: Usage): Usage {
 export type NeedsYouItem = AskItem | LimitItem | ResultItem;
 
 /** Everything that waits for the user, oldest first. */
-export function needsYou(state: ClientState): { chat: Chat; item: NeedsYouItem }[] {
+export function needsYou(state: Pick<ClientState, 'chats'>): { chat: Chat; item: NeedsYouItem }[] {
   return [...state.chats.values()]
     .flatMap((chat) => needsOf(chat).map((item) => ({ chat: chat.chat, item })))
     .sort((a, b) => a.item.createdAt - b.item.createdAt);

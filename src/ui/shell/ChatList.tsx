@@ -42,7 +42,7 @@ const iconOf = (item: NeedsYouItem) => (item.kind !== 'result' ? ASK_ICONS[item.
 /** Everything that waits for you. Answers are given in the chat; a row only takes you there. */
 function NeedsYou() {
   const chats = useEngine((state) => state.chats);
-  const waiting = useMemo(() => needsYou({ chats } as Parameters<typeof needsYou>[0]), [chats]);
+  const waiting = useMemo(() => needsYou({ chats }), [chats]);
   if (!waiting.length) return null;
   return (
     <section className="needs" aria-label="Needs you">
