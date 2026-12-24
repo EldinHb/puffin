@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { accessSync, closeSync, constants, fstatSync, lstatSync, opendirSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { ProblemError, type Brought } from '../protocol/index.ts';
+import { antigravityFiles } from './agents/antigravity-files.ts';
 import { allowRules, notFromProject, serversIn } from './agents/claude-settings.ts';
 import { git, repositoryOf } from './git.ts';
 
@@ -56,7 +57,7 @@ export async function whatFolderBrings(folder: string): Promise<Brought[]> {
   const settings = settingsFolders(folder).flatMap((from) =>
     CLAUDE_SETTINGS.flatMap((name) => found('claude-settings', join(from, name), relative(folder, join(from, name)))),
   );
-  return [...grants(folder), ...settings, ...(await gitHooks(folder)), ...(await gitSettings(folder)), ...ignoredSettings(folder), ...ignoredOfCodex(folder)].slice(0, MOST_NAMED);
+  return [...grants(folder), ...settings, ...ofAntigravity(folder), ...(await gitHooks(folder)), ...(await gitSettings(folder)), ...ignoredSettings(folder), ...ignoredOfCodex(folder)].slice(0, MOST_NAMED);
 }
 
 /** First what gives the agent more: the servers that start with it, and what it may do without a question. */
@@ -92,6 +93,9 @@ function ignoredSettings(folder: string): Brought[] {
     return []; // Settings that Puffin cannot read are refused when the user trusts the folder.
   }
 }
+
+/** The files that it starts things from. Skills and rules are only text. */
+const ofAntigravity = (folder: string) => [...antigravityFiles(folder)].map(([name, version]): Brought => ({ kind: 'antigravity-settings', name, version }));
 
 const ignoredOfCodex = (folder: string) =>
   settingsFolders(folder).flatMap((from) => CODEX_SETTINGS.flatMap((name) => found('ignored-setting', join(from, name), relative(folder, join(from, name)))));
@@ -182,7 +186,8 @@ export function readSettings(folder: string): ProjectSettings {
   const texts = files.map(({ text }) => text);
   // Before allow rules counted, folders were trusted without naming them. Those are asked again.
   const rules = texts.flatMap(allowRules);
-  const trusted = [...files, ...servers, ...(rules.length ? [{ path: 'allow rules', text: rules.join('\n') }] : [])];
+  const antigravity = [...antigravityFiles(folder)];
+  const trusted = [...files, ...servers, ...(rules.length ? [{ path: 'allow rules', text: rules.join('\n') }] : []), ...(antigravity.length ? [{ path: 'antigravity', text: JSON.stringify(antigravity) }] : [])];
   return { texts, servers: servers.map(({ text }) => text), digest: createHash('sha256').update(JSON.stringify(trusted)).digest('hex') };
 }
 

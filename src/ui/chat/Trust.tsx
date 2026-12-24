@@ -15,7 +15,7 @@ const KINDS: Record<Brought['kind'], string> = {
   'git-filter': 'Runs when git reads or writes a file',
   'git-fsmonitor': 'Tells git which files changed',
   'git-program': 'A program that git starts',
-  'ignored-setting': 'Not used: only your own settings may decide this',
+  'ignored-setting': 'Never used, also not after you trust the folder',
 };
 
 /** Asked once per folder, before anything runs in it. What you typed stays in the box meanwhile. */
@@ -37,7 +37,7 @@ export function Trust({ repository, onChooseOther, onDone }: { repository: Repos
   return (
     <Entering as="section" kind="grow" className="approval trust" id={`trust-${id}`} label="Do you trust this folder?">
       <p className="by">
-        <FixedIcon name="shield" /> {PRODUCT} asks this once, and again when the Claude settings of the folder change
+        <FixedIcon name="shield" /> {PRODUCT} asks this once, and again when the settings for agents in the folder change
       </p>
       <h3>Do you trust this folder?</h3>
       <p>
@@ -55,7 +55,7 @@ export function Trust({ repository, onChooseOther, onDone }: { repository: Repos
       )}
       {ignored.length > 0 && (
         <>
-          <p className="why">The folder also has these Claude settings. {PRODUCT} does not use them, because they can send your chat elsewhere or start programs:</p>
+          <p className="why">{PRODUCT} never uses these settings of the folder, also not after you trust it. They can send your chat elsewhere or start programs, so only your own settings may decide this:</p>
           <Brings label="Settings that are not used" items={ignored} />
         </>
       )}
