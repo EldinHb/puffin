@@ -31,7 +31,7 @@ test('first launch: a folder, an agent, a model and an effort, and the first ans
   await expect(view.getByRole('group', { name: 'Output' })).toHaveText('43 tests passed');
   await expect(view.locator('.fold-body')).toContainText(/tokens read, .* written, about \$0\.\d\d/);
   await expect(view.getByRole('region', { name: 'Changed files' })).toContainText('src/frost/warning.test.ts');
-  await expect(view.locator('.use')).toHaveText(/^(\$0\.\d\d|under \$0\.01) of \$5$/);
+  await expect(view.locator('.use')).toHaveText(/^(about \$0\.\d\d|under \$0\.01)$/);
 });
 
 test('an approval and a question are answered in place, and wait in the sidebar until then', async ({ garden }) => {
@@ -68,7 +68,7 @@ test('stop, continue, and go on after a failure', async ({ garden }) => {
   garden.holdAfter('Paragraph 1.');
   await garden.send('Give me a long reply');
   await garden.wrote('Paragraph 1.');
-  await view.getByRole('button', { name: 'Stop' }).click();
+  await view.getByRole('button', { name: 'Stop', exact: true }).click();
   await expect(view).toContainText('You stopped this.');
   await view.getByRole('button', { name: 'Continue' }).click();
   await garden.wrote('Everything is finished now.');
@@ -95,7 +95,7 @@ test('a message while the agent works: it waits, can be taken back, is taken alo
   await garden.box.press('Enter');
 
   // After a stop it stays, and goes when you say so. An agent with steps takes it along during its work.
-  await view.getByRole('button', { name: 'Stop' }).click();
+  await view.getByRole('button', { name: 'Stop', exact: true }).click();
   await expect(waiting).toContainText('Not sent');
   await waiting.getByRole('button', { name: 'Send now' }).click();
   await expect(waiting).toHaveCount(0);

@@ -133,6 +133,12 @@ test('Settings, Projects: what is in a project, how it fits together, and what e
 
 test('at its limit a chat stops and asks; you allow more, or stop there', async ({ garden }) => {
   const { view, page } = garden;
+  await expect(view.getByRole('button', { name: /^Spending limit/ })).toHaveCount(0); // There is none, unless you want one.
+  await garden.palette('new chats');
+  const own = garden.view.getByRole('group', { name: 'Spending limit for new chats' });
+  await expect(own.getByRole('button', { name: 'No limit' })).toHaveAttribute('aria-pressed', 'true');
+  await own.getByRole('button', { name: '$5', exact: true }).press('Enter');
+  await garden.newChat();
   await expect(view.getByRole('button', { name: 'Spending limit: Stop at $5' })).toBeVisible();
   await garden.send('An expensive one');
   const card = view.getByRole('region', { name: 'Limit' });
@@ -154,7 +160,7 @@ test('at its limit a chat stops and asks; you allow more, or stop there', async 
   await item(garden, 'No limit').click();
   await expect(view.locator('.use')).toHaveText(/^about \$1\d/);
 
-  // The next chat starts with the usual limit.
+  // The next chat starts with the limit from the settings.
   await garden.newChat();
   await expect(garden.view.getByRole('button', { name: 'Spending limit: Stop at $5' })).toBeVisible();
 });
@@ -165,6 +171,8 @@ test('each agent has its own models, modes, warnings and limit', async ({ garden
     await view.getByRole('button', { name: `Agent: ${from}` }).click();
     await item(garden, to).click();
   };
+  await garden.palette('limit: stop at $5');
+  await expect(view.getByRole('button', { name: 'Spending limit: Stop at $5' })).toBeVisible();
   await choose('Fake agent', 'Fake Codex');
   await expect(view.getByRole('button', { name: 'Model: Fake Codex Model' })).toBeVisible();
   await expect(view.getByRole('button', { name: 'Mode: Workspace' })).toBeVisible();
@@ -206,6 +214,7 @@ test('all of it can be read, and nothing is cut off: light, dark and Ledger, bot
   await puffin.send('A job in another repository');
   await expect(puffin.view.getByRole('region', { name: 'Repository' }).or(puffin.view.getByText('Worked for'))).toBeVisible();
   await puffin.finished();
+  await puffin.palette('limit: stop at $5');
   await puffin.send('An expensive one');
   await expect(puffin.view.getByRole('region', { name: 'Limit' })).toBeVisible();
 

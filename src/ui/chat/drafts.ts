@@ -1,4 +1,4 @@
-import { Access, DEFAULT_LIMIT, type Agent, type AgentModel, type ClientState, type Project, type ProjectRepository } from '../../protocol/index.ts';
+import { Access, type Agent, type AgentModel, type ClientState, type Project, type ProjectRepository } from '../../protocol/index.ts';
 import { isRecord } from '../lib/check.ts';
 import { savedStore } from '../lib/saved.ts';
 import { startingMode } from './modes.ts';
@@ -31,11 +31,16 @@ export interface Choice {
   modeId: string | null;
   /** Only for this one chat too. Null is what the project has. */
   repositories: ProjectRepository[] | null;
-  /** Also only for this one. In dollars; null is no limit. */
-  limit: number | null;
+  /** Also only for this one. In dollars; `at` null is no limit. Null is what the settings say. */
+  stop: { at: number | null } | null;
 }
 
-const NO_CHOICE: Choice = { projectId: null, agentId: null, modelId: null, effortId: null, modeId: null, repositories: null, limit: DEFAULT_LIMIT };
+const NO_CHOICE: Choice = { projectId: null, agentId: null, modelId: null, effortId: null, modeId: null, repositories: null, stop: null };
+
+const isLimit = (one: unknown) => typeof one === 'number' && Number.isFinite(one) && one > 0;
+
+/** Where new chats stop and ask, in dollars. Null is no limit. */
+export const newChatLimit = savedStore<number | null>('new-chat-limit', null, (saved) => (isLimit(saved) ? (saved as number) : null));
 
 const isInList = (one: unknown): one is ProjectRepository => isRecord(one) && typeof one.repositoryId === 'string' && Access.safeParse(one.access).success;
 
@@ -49,7 +54,7 @@ const readChoice = (saved: unknown): Choice | null => {
     effortId: read('effortId'),
     modeId: read('modeId'),
     repositories: Array.isArray(saved.repositories) && saved.repositories.length > 0 && saved.repositories.every(isInList) ? saved.repositories : null,
-    limit: saved.limit === null || (typeof saved.limit === 'number' && saved.limit > 0) ? saved.limit : DEFAULT_LIMIT,
+    stop: isRecord(saved.stop) && (saved.stop.at === null || isLimit(saved.stop.at)) ? { at: saved.stop.at as number | null } : null,
   };
 };
 
@@ -67,7 +72,7 @@ export function choose(tabId: string, change: Partial<Choice>) {
   // Another project has repositories of its own.
   const next = { ...now, ...(change.projectId !== undefined && change.projectId !== now.projectId && { repositories: null }), ...change };
   choices.set((now) => ({ ...now, [tabId]: next }));
-  lastChoice.set({ ...next, modeId: null, repositories: null, limit: DEFAULT_LIMIT });
+  lastChoice.set({ ...next, modeId: null, repositories: null, stop: null });
 }
 
 /** Forgets a tab that is gone. */
@@ -102,6 +107,6 @@ export function resolve({ projects, agents }: Pick<ClientState, 'projects' | 'ag
     effortId: knowsEffort ? choice.effortId : (model?.defaultEffortId ?? null),
     modeId: agent && model && startingMode(agent, model.id, choice.modeId),
     repositories: (project?.id === choice.projectId && choice.repositories) || (project?.repositories ?? []),
-    limit: choice.limit,
+    limit: choice.stop ? choice.stop.at : newChatLimit.get(),
   };
 }

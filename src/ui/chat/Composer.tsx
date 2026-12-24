@@ -10,7 +10,7 @@ import { placed, placeOf } from '../lib/places.ts';
 import { tabById } from '../panes/workspace.ts';
 import { openMenu, type MenuItem } from '../shell/state.ts';
 import { attempt, modeOf, openFolder, problems, sendDraft, setProblem, startChat, stopTurn, takeBack } from './actions.ts';
-import { choices, choose, drafts, lastChoice, resolve, setDraft, type Start } from './drafts.ts';
+import { choices, choose, drafts, lastChoice, newChatLimit, resolve, setDraft, type Start } from './drafts.ts';
 import { limitChoices, limitItems, limitName, money, whyNoLimit } from './limit.ts';
 import { splitModels } from './models.ts';
 import { MODE_ICONS, modeItems, nextMode } from './modes.ts';
@@ -187,6 +187,7 @@ export function useStart(tabId: string): Start {
   const agents = useEngine((state) => state.agents);
   const own = useStore(choices, (all) => all[tabId]);
   const last = useStore(lastChoice);
+  useStore(newChatLimit);
   return resolve({ projects, agents }, own ?? last);
 }
 
@@ -259,11 +260,11 @@ function StartChips({ tabId }: { tabId: string }) {
           {effortName(agent, model.id, effortId)}
         </Chip>
       )}
-      {agent && model && (
+      {agent && model && limit !== null && (
         <Chip
           label={`Spending limit: ${noLimit ? 'No limit' : limitName(limit)}`}
           tip={noLimit ?? 'Spending limit for this chat'}
-          onOpen={(anchor) => openMenu(anchor, 'Limit', limitItems(limitChoices(noLimit ? null : limit, 0, noLimit), noLimit, (limit) => choose(tabId, { limit })))}
+          onOpen={(anchor) => openMenu(anchor, 'Limit', limitItems(limitChoices(noLimit ? null : limit, 0, noLimit), noLimit, (at) => choose(tabId, { stop: { at } })))}
         >
           {noLimit ? 'No limit' : limitName(limit)}
         </Chip>

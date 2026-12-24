@@ -295,6 +295,7 @@ A word in the message chooses what it does:
 
 | Word | Shows |
 | --- | --- |
+| `approvals` | Three commands that ask, one after the other |
 | `approval` | Text, an approval, then a step or a refusal. With `long` too: a command that has to be scrolled, with a hidden character |
 | `push` | A question about `git push`; nothing is really pushed. With the repository's sandbox on: asks the engine to push the current branch, so after your yes it **really pushes**. With `force` too: a push that may overwrite commits |
 | `network` | A question about a network address |

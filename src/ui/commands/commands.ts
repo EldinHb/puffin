@@ -92,7 +92,7 @@ function limitCommands(tab: Tab): Command[] {
   const start = resolve(state, choices.get()[tab.id] ?? lastChoice.get());
   const model = chat ? state.agents.find(({ id }) => id === chat.chat.agentId)?.models.find(({ id }) => id === chat.chat.modelId) : start.model;
   const pick = async (limit: number | null) => {
-    if (!chat) choose(tab.id, { limit });
+    if (!chat) choose(tab.id, { stop: { at: limit } });
     else await attempt(chat.chat.id, () => request('updateChat', { chatId: chat.chat.id, limit }));
   };
   return limitChoices(chat ? chat.chat.limit : start.limit, (chat && totalUse(chat)?.dollars) ?? 0, whyNoLimit(model)).map(({ limit, isNow, cannot }) => ({

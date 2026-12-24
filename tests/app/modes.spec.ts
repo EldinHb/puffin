@@ -88,8 +88,8 @@ test('a mode that an agent only takes between two turns says so while it works',
   await expect(auto).toContainText('Only between two turns. Stop it or wait until it is done.');
   await expect(auto).toHaveAttribute('aria-disabled', 'true');
   await page.keyboard.press('Escape');
-  await view.getByRole('button', { name: 'Stop' }).click();
-  await expect(view.getByRole('button', { name: 'Stop' })).toHaveCount(0);
+  await view.getByRole('button', { name: 'Stop', exact: true }).click();
+  await expect(view.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0);
   await pick(garden, 'Auto');
 });
 
@@ -122,7 +122,7 @@ test('a turn names the model that worked when it was not the chosen one, and a s
   };
   await garden.send('Fix the warning');
   await garden.finished();
-  await expect(cost).toHaveText(/^(under )?\$\S+ of \$5$/);
+  await expect(cost).toHaveText(/^(about|under) \$\S+$/);
   await expect(view.getByText('Fake Large', { exact: false }).filter({ hasText: /used|with/i })).toHaveCount(0);
 
   await model('Fake Small');

@@ -150,9 +150,6 @@ export const ChatRepository = ProjectRepository.extend({
 });
 export type ChatRepository = z.infer<typeof ChatRepository>;
 
-/** What the user decided for a new chat, in dollars. */
-export const DEFAULT_LIMIT = 5;
-
 export const Chat = z.object({
   id,
   projectId: id,

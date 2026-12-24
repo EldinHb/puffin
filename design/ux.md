@@ -88,7 +88,7 @@ One task has one stage: **Plan, Build, Check, Finish**. Finish holds both work t
 - **One place decides what a result is called:** ready to accept, running the tests, tests failed, cannot be accepted yet, accepted in part. The card, Needs you, the sidebar and the tab use the same words and icon, also after a restart. While Accept is busy, the card says so. When work goes on after an Accept in part, the older card keeps saying where its part went.
 - **Throwing away and rewinding** ask nothing first, because both can be undone until the next message. After a rewind, a line in the chat says what does not come back: what you accepted, and what commands did outside the project.
 - **Accept** puts work into main on this computer. **Push** is separate, in Git. A push by an agent asks first in every mode but Full access. Puffin reads the command, so it does not see a push inside a script.
-- **The spending limit** is $5 for a new chat, stands beside the cost, and can change at any time. At the limit the chat stops and one card asks: allow more, or stop there. For a model without a known price it says that a limit does not work.
+- **The spending limit** is something you choose; at first there is none, because most people pay by subscription. Settings → New chats sets one for every new chat, and the cost in a chat sets it for that chat, at any time. Without a limit only the cost shows. At the limit the chat stops and one card asks: allow more, or stop there. For a model without a known price it says that a limit does not work.
 - **A chat that works in the folder itself**, from before there were copies or without git, says once that there is nothing to accept.
 - **Rewind** is on each of your messages. It takes chat and code back together.
 - **Approval windows** (push, install a plugin) use a fixed look that themes cannot reach.
@@ -131,5 +131,5 @@ One seed colour sets every colour. Focus is a lighter or darker pane, not a bord
 - Needs you stays at the top of the chats sidebar.
 - Control B starts the pane keys and can be changed in Settings, Keyboard (not in the prototype).
 - Small jobs get no second reviewer, unless you ask for one in the chat.
-- The lead may spend up to the limit without asking: $5 for a chat, $10 proposed for a team.
+- The lead may spend up to the limit of the chat without asking. For a team Puffin proposes $10.
 - Accepted work leaves the board after a week. The word is Accept, not Land.
