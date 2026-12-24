@@ -36,6 +36,21 @@ export interface Host {
   git(folder: string, args: string[], options?: GitOptions): Promise<string>;
   /** Takes a file or folder of the user away, as it is at that moment. It stays with Puffin for 14 days. Returns where it is now. */
   takeAway(folder: string, path: string): Promise<string>;
+  /**
+   * What replaces files in the user's own repository, as an Accept does it: what goes away stays with
+   * Puffin for 14 days, and all of it happens or nothing, also after a crash. Each takes its own turn, so
+   * not inside `inTurn`. They return what the user saved in the same moment and could not go back in its place.
+   */
+  moves: {
+    switchTo(repositoryId: string, branch: string): Promise<SavedElsewhere[]>;
+    /** Brings the open branch together with this commit, which goes by this name. Without `how` it only goes forward, or is refused with "diverged". */
+    goTo(repositoryId: string, commit: string, how: 'merge' | 'rebase' | null, name: string): Promise<SavedElsewhere[]>;
+    /** Paths are from the top of the repository. They become as in the last commit. */
+    discard(repositoryId: string, paths: string[]): Promise<{ undo: string; saved: SavedElsewhere[] }>;
+    bringBack(repositoryId: string, undo: string): Promise<SavedElsewhere[]>;
+    /** Puts copies away, before git itself changes these files. Inside `inTurn`. */
+    keepCopies(top: string, paths: string[], what: string): Promise<void>;
+  };
   /** The environment of the user's terminal. */
   env(): Promise<NodeJS.ProcessEnv>;
   /** Its own data, in the database of the engine. All of `write` is stored, or nothing. */
@@ -64,11 +79,19 @@ export interface Host {
   };
 }
 
+/** A version of a file, and where Puffin has it now. */
+export interface SavedElsewhere {
+  path: string;
+  place: string;
+}
+
 export interface GitOptions {
   /** For a command that reads the files, such as `status`. Then the folder has to be the top of the repository, and branches have no name. */
   looksAtFiles?: boolean;
   /** For a command that has to know where a letter ends, or its capital. */
   isUtf8?: boolean;
+  /** Each character of what it returns is one byte. */
+  isBytes?: boolean;
   input?: string;
   signal?: AbortSignal;
   /** Each piece of what it prints, as it comes. */

@@ -8,6 +8,7 @@ import { Chats } from './chats.ts';
 import type { Copies } from './copies.ts';
 import { addProject, updateProject } from './projects.ts';
 import { forgetAddress, forgetAllowed, openRepository, refreshUntrusted, trustRepository, updateRepository } from './repositories.ts';
+import { Moves } from './moves.ts';
 import { Plugins } from './plugins.ts';
 import { Queue } from './queue.ts';
 import { logFault } from './log.ts';
@@ -31,7 +32,7 @@ export interface EngineOptions {
   build: string;
   agents: AgentAdapter[];
   plugins?: EnginePlugin[];
-  copies?: Copies | ((store: Store, queue: Queue) => Copies);
+  copies?: Copies | ((store: Store, queue: Queue, kept: string) => Copies);
   /** How long it stays when no window is open and nothing runs, in milliseconds. */
   idleTime?: number;
   /** The database turned out to be damaged. The next engine tells the user. */
@@ -43,9 +44,12 @@ export interface EngineOptions {
 export async function startEngine({ folder, socketPath, key, build, agents, plugins: builtIn = [], copies, idleTime = 10_000, onDamaged = () => {}, onDone }: EngineOptions) {
   const store = new Store(folder);
   const queue = new Queue();
-  const chats = new Chats(store, typeof copies === 'function' ? copies(store, queue) : copies, queue);
+  const kept = join(folder, 'kept');
+  const chats = new Chats(store, typeof copies === 'function' ? copies(store, queue, kept) : copies, queue);
+  const moves = new Moves(store, queue, kept);
+  await moves.start();
   await chats.start(agents);
-  const plugins = new Plugins(store, chats, queue, builtIn, join(folder, 'kept'));
+  const plugins = new Plugins(store, chats, moves, builtIn, kept);
   plugins.start();
 
   let isReplaced = false;

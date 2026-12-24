@@ -9,7 +9,7 @@ import type { Store } from '../src/engine/store.ts';
 import type { EnginePlugin } from '../src/plugin-api/index.ts';
 import { Worktrees } from '../src/engine/worktrees.ts';
 import type { Params, ResultItem, Worktree } from '../src/protocol/index.ts';
-import { agentThat, eventually, firstOf, naming, online, openTrusted, start, stop, type TestClient } from './engine-client.ts';
+import { agentThat, eventually, firstOf, folder, naming, online, openTrusted, start, stop, type TestClient } from './engine-client.ts';
 import { wholeOf } from './whole-of.ts';
 
 // A chat in its own copy, with real git. Each message to the agent is a command that it runs there.
@@ -71,7 +71,7 @@ beforeEach(async () => {
   vi.stubEnv('XDG_CONFIG_HOME', '');
   writeFileSync(join(home, '.gitconfig'), '[user]\n\tname = Ada\n\temail = ada@example.com\n[init]\n\tdefaultBranch = main\n');
   copiesRoot = join(home, 'copies');
-  keptHome = join(home, 'kept');
+  keptHome = join(folder, 'kept');
   copiesOf = (store, queue) => new Worktrees(store, copiesRoot, keptHome, queue);
   project = join(home, 'garden');
   mkdirSync(project);

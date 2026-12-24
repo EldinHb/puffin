@@ -115,6 +115,8 @@ interface GitOptions {
   isOurs?: boolean;
   /** Everything it prints, for the content of a file. Otherwise the last line end goes. */
   isWhole?: boolean;
+  /** Each character of the output is one byte. */
+  isBytes?: boolean;
   /** Each piece of what it prints, as it comes. */
   onText?: (text: string) => void;
 }
@@ -137,7 +139,7 @@ async function hooksInSettings(folder: string, { env, isOurs, settings = [] }: G
   return [...new Set(hooks)].map((hook) => [`${hook}.enabled`, 'false']);
 }
 
-async function run(folder: string, args: string[], settings: [string, string][], { env, input, timeout, signal, isOurs, isWhole, onText }: GitOptions): Promise<string> {
+async function run(folder: string, args: string[], settings: [string, string][], { env, input, timeout, signal, isOurs, isWhole, isBytes, onText }: GitOptions): Promise<string> {
   const shell = await shellEnv();
   const kept = ['HOME', 'USER', 'LOGNAME', 'TMPDIR', 'XDG_CONFIG_HOME'].flatMap((name) => (shell[name] ? [[name, shell[name]]] : []));
   const given = settings.flatMap(([key, value], index) => [[`GIT_CONFIG_KEY_${index}`, key], [`GIT_CONFIG_VALUE_${index}`, value]]);
@@ -148,6 +150,7 @@ async function run(folder: string, args: string[], settings: [string, string][],
       {
         cwd: folder,
         maxBuffer: 256 * 1024 * 1024,
+        encoding: isBytes ? 'latin1' : 'utf8',
         timeout,
         signal,
         env: {

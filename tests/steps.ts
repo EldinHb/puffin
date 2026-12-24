@@ -72,6 +72,9 @@ vi.mock('node:child_process', async (original) => {
   return { ...real, execFile };
 });
 
+/** After a crash nothing is written, in a database neither. */
+export const isDown = () => run.getStore()?.isDown === true;
+
 export const withFaults = <T>(given: Partial<Faults>, work: () => Promise<T>) => {
   const faults = { count: 0, at: Infinity, isCrash: true, isDown: false, code: 'ENOSPC', isAlways: false, ...given };
   return run.run(faults, async () => ({ faults, result: await work() }));

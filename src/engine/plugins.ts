@@ -7,8 +7,7 @@ import { git, withOwnSettings } from './git.ts';
 import { keptInGit, keptPlaceOf, moveAside } from './kept.ts';
 import { logFault } from './log.ts';
 import type { Chats } from './chats.ts';
-import type { Queue } from './queue.ts';
-import { repository } from './repositories.ts';
+import type { Moves } from './moves.ts';
 import { shellEnv } from './shell-env.ts';
 import type { Store } from './store.ts';
 
@@ -30,7 +29,7 @@ export class Plugins {
   constructor(
     private readonly store: Store,
     private readonly chats: Chats,
-    private readonly queue: Queue,
+    private readonly moves: Moves,
     private readonly plugins: EnginePlugin[],
     /** Where files stay that a plugin took away. */
     private readonly kept: string,
@@ -138,7 +137,8 @@ export class Plugins {
     const own = (key: string) => `plugin:${one.manifest.id}:${key}`;
     return {
       folderOf: (place) => this.chats.folderOf(place),
-      inTurn: (repositoryId, work) => this.queue.run([repository(store, repositoryId).folder], work),
+      inTurn: (repositoryId, work) => this.moves.inTurn(repositoryId, work),
+      moves: this.moves,
       git: (folder, args, { looksAtFiles, isUtf8, ...options } = {}) => (looksAtFiles ? lookAtFiles(folder, args, options) : git(folder, args, { ...options, isWhole: true, ...(isUtf8 && { env: { LC_ALL: process.platform === 'darwin' ? 'en_US.UTF-8' : 'C.UTF-8' } }) })),
       takeAway: (folder, path) => takeAway(folder, path, one.manifest.name, this.kept),
       env: shellEnv,
