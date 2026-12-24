@@ -4,7 +4,7 @@ import { request, useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import type { IconName } from '../icons/icons.ts';
 import { focusInside } from '../lib/focus.ts';
-import { cx, dollars } from '../lib/text.ts';
+import { dollars } from '../lib/text.ts';
 import { useStore } from '../lib/store.ts';
 import { placeOf } from '../lib/places.ts';
 import { openMenu, type MenuItem } from '../shell/state.ts';
@@ -257,6 +257,9 @@ function ChatChips({ chat: { chat, turns } }: { chat: ChatState }) {
   const agent = useEngine((state) => state.agents.find((one) => one.id === chat.agentId));
   const model = agent?.models.find((one) => one.id === chat.modelId);
   const use = totalUse(turns);
+  const name = model && shortName(model.name);
+  const effort = agent && chat.effortId && effortName(agent, chat.modelId, chat.effortId);
+  const label = [model?.name, effort].filter(Boolean).join(', ');
 
   const update = (change: { modelId?: string; effortId?: string | null }) =>
     void attempt(chat.id, () => request('updateChat', { chatId: chat.id, ...change }));
@@ -273,9 +276,21 @@ function ChatChips({ chat: { chat, turns } }: { chat: ChatState }) {
   return (
     <>
       {agent && model && (
-        <Chip className="quiet model" label={`Model: ${model.name}`} onOpen={pickModel}>
-          {[shortName(model.name), chat.effortId && effortName(agent, model.id, chat.effortId)].filter(Boolean).join(', ')}
-        </Chip>
+        <button
+          type="button"
+          className="chip quiet model"
+          aria-haspopup="menu"
+          aria-label={`Model: ${label}`}
+          data-tip={label}
+          onClick={(event) => pickModel(event.currentTarget)}
+        >
+          <Icon name="tune" />
+          <span>
+            {name}
+            {effort && <span className="effort">, {effort}</span>}
+          </span>
+          <Icon name="keyboard_arrow_down" />
+        </button>
       )}
       {use && use.dollars !== null && (
         <span className="dim use" data-tip={describeUse(use)}>
@@ -289,18 +304,16 @@ function ChatChips({ chat: { chat, turns } }: { chat: ChatState }) {
 function Chip({
   icon,
   label,
-  className,
   onOpen,
   children,
 }: {
   icon?: IconName;
   label?: string | undefined;
-  className?: string;
   onOpen: (anchor: HTMLElement) => void;
   children: string;
 }) {
   return (
-    <button type="button" className={cx('chip', className)} aria-haspopup="menu" aria-label={label} onClick={(event) => onOpen(event.currentTarget)}>
+    <button type="button" className="chip" aria-haspopup="menu" aria-label={label} onClick={(event) => onOpen(event.currentTarget)}>
       {icon && <Icon name={icon} />}
       <span>{children}</span>
       {!icon && <Icon name="keyboard_arrow_down" />}

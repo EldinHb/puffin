@@ -46,10 +46,32 @@ test('a damaged database is told, and starting fresh keeps the file', async () =
   expect(kept()).toEqual([]);
   await puffin.page.getByRole('button', { name: 'Start fresh' }).click();
   await expect(puffin.page.locator('.composer')).toBeVisible({ timeout: 15_000 });
-  await expect(puffin.page.locator('.snack')).toContainText('0 chats saved, and some things could not be read');
+  const { page } = puffin;
+  const note = page.locator('.connection');
+  await expect(note).toContainText('0 chats saved, and some things could not be read. The damaged file is kept as puffin-damaged-');
   expect(kept()).toHaveLength(1);
+  // The clipboard belongs to the user, so nothing really goes there.
+  await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { value: { writeText: (text: string) => Promise.resolve(void (document.body.dataset.copied = text)) } }));
+  await note.getByRole('button', { name: 'Copy the path' }).click();
+  await expect(note).toContainText('Copied');
+  expect(await page.evaluate(() => document.body.dataset.copied)).toMatch(new RegExp(`^/.*/${kept()[0]}$`));
   await puffin.chooseFolder();
   await puffin.say('Hello');
+  // It stays, also over a restart and after another message, until the user closes it.
+  await puffin.palette('remove this chat');
+  await expect(page.locator('.snack')).toContainText('is removed');
+  await expect(note).toBeHidden();
+  await expect(note).toBeVisible({ timeout: 10_000 });
+  await puffin.app.close();
+  await puffin.open();
+  await expect(puffin.page.locator('.connection')).toContainText('The damaged file is kept');
+  await puffin.page.keyboard.press('F6');
+  await expect(puffin.page.getByRole('button', { name: 'Copy the path' })).toBeFocused();
+  await puffin.page.keyboard.press('Tab');
+  await expect(puffin.page.getByRole('button', { name: 'Close this message' })).toBeFocused();
+  await puffin.page.keyboard.press('Enter');
+  await expect(puffin.page.locator('.connection')).toHaveCount(0);
+  await expect(puffin.tab('New chat')).toBeFocused();
   await puffin.close();
   expect(puffin.errors).toEqual([]);
   removeHome(puffin.home);

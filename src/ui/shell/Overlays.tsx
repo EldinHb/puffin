@@ -10,7 +10,8 @@ import { focusTab } from '../lib/focus.ts';
 import { enter } from '../lib/motion.ts';
 import { useStore } from '../lib/store.ts';
 import { cx, plural } from '../lib/text.ts';
-import { closeMenu, holdSnack, menu, paletteOpen, paneKeys, showSnack, snack, spoken, undo } from './state.ts';
+import { useCopy } from './copy.ts';
+import { closeMenu, holdSnack, kept, menu, paletteOpen, paneKeys, showSnack, snack, spoken, undo, type Kept } from './state.ts';
 
 /** Everything that floats over the window, in a tree of its own. */
 export function Overlays() {
@@ -236,16 +237,15 @@ function Tip() {
 }
 
 const TELL_AFTER = 800;
-/** For words with a path in them. */
-const TIME_TO_NOTE = 30_000;
 
-/** Says in the title bar that the connection is lost, or that the engine hangs. Short gaps are not worth a word. */
+/** Says in the title bar that the connection is lost, or that the engine hangs. Short gaps are not worth a word. Else, what is kept there. */
 export function Connection() {
   const isCovered = useStore(snack, (now) => now !== null);
   const hasPaneKeys = useStore(paneKeys);
   // An engine that hangs keeps its connection, but nothing gets through.
   const isOffline = useEngine((state) => state.connection === 'offline' || state.problem !== null);
   const problem = useEngine((state) => state.problem);
+  const damaged = useStore(kept);
   const [isShown, setShown] = useState(false);
 
   useEffect(() => {
@@ -258,16 +258,43 @@ export function Connection() {
   }, [isOffline]);
 
   const text = problem ? [problem.message, problem.fix].filter(Boolean).join(' ') : 'The connection to the engine is lost. Puffin restores it by itself.';
+  const look = cx('connection', (isCovered || hasPaneKeys) && 'covered');
   return (
     <div role="status">
+      {!isShown && damaged && <KeptFile look={look} {...damaged} />}
       {isShown && (
-        <p className={cx('connection', (isCovered || hasPaneKeys) && 'covered')} data-tip={text}>
+        <p className={look} data-tip={text}>
           <Icon name="cloud_off" />
           <span>{text}</span>
           <Remedy problem={problem} look="text" />
         </p>
       )}
     </div>
+  );
+}
+
+function KeptFile({ look, text, path }: Kept & { look: string }) {
+  const [isCopied, copy] = useCopy(path);
+  return (
+    <p className={look}>
+      <Icon name="database" />
+      <span data-tip={`${text} ${path}`}>{text}</span>
+      <button type="button" className="text" data-tip={path} onClick={copy}>
+        {isCopied ? 'Copied' : 'Copy the path'}
+      </button>
+      <button
+        type="button"
+        className="icon"
+        aria-label="Close this message"
+        data-tip="Close"
+        onClick={() => {
+          focusTab(); // The button goes away.
+          kept.set(null);
+        }}
+      >
+        <Icon name="close" />
+      </button>
+    </p>
   );
 }
 
@@ -296,7 +323,10 @@ function Remedy({ problem, look }: { problem: Problem | null; look: 'text' | 'fi
     const reply = await window.puffin.startFresh();
     if (!reply.ok) return showSnack([reply.problem.message, reply.problem.fix].filter(Boolean).join(' '));
     const { chats, isComplete, keptAs } = reply.value;
-    showSnack(`${plural(chats, 'chat')} saved${isComplete ? '' : ', and some things could not be read'}. The damaged file is kept as ${keptAs}.`, null, TIME_TO_NOTE);
+    kept.set({
+      text: `${plural(chats, 'chat')} saved${isComplete ? '' : ', and some things could not be read'}. The damaged file is kept as ${keptAs.split('/').at(-1)}.`,
+      path: keptAs,
+    });
   };
   return (
     <button type="button" className={look} disabled={isBusy} onClick={act(startFresh)}>

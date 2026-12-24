@@ -49,6 +49,7 @@ export function moveThroughPanes(event: KeyboardEvent) {
     ]),
     ...[...work.querySelectorAll<HTMLElement>('.split')],
     ...tabbable(document.querySelector('.snack.on')),
+    ...tabbable(document.querySelector('.connection')),
   ];
   const at = order.indexOf(document.activeElement as HTMLElement);
   if (at === -1) return;

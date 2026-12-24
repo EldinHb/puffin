@@ -1,6 +1,6 @@
-import { memo, useEffect, useMemo, useState } from 'react';
+import { memo, useMemo } from 'react';
 import { Icon } from '../../components/Icon.tsx';
-import { say, showSnack } from '../../shell/state.ts';
+import { useCopy } from '../../shell/copy.ts';
 import { highlight } from './highlight.ts';
 
 export const CodeBlock = memo(function CodeBlock({ code, language }: { code: string; language: string }) {
@@ -26,26 +26,9 @@ export const CodeBlock = memo(function CodeBlock({ code, language }: { code: str
 });
 
 function CopyButton({ text }: { text: string }) {
-  const [isCopied, setCopied] = useState(false);
-
-  useEffect(() => {
-    if (!isCopied) return;
-    const timer = setTimeout(() => setCopied(false), 1500);
-    return () => clearTimeout(timer);
-  }, [isCopied]);
-
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-      say('Copied');
-    } catch {
-      showSnack('This could not be copied. Select the text and copy it yourself.');
-    }
-  };
-
+  const [isCopied, copy] = useCopy(text);
   return (
-    <button type="button" className="icon" aria-label="Copy this code" data-tip="Copy" onClick={() => void copy()}>
+    <button type="button" className="icon" aria-label="Copy this code" data-tip="Copy" onClick={copy}>
       <Icon name={isCopied ? 'check' : 'content_copy'} />
     </button>
   );

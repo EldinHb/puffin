@@ -93,7 +93,7 @@ function onPaneKey(event: KeyboardEvent) {
   say(said || titleOf(activeTab()));
 }
 
-/** F6 goes round the rail, the sidebar, the panes and what can be undone. */
+/** F6 goes round the rail, the sidebar, the panes and the title bar. */
 function nextPart(event: KeyboardEvent) {
   const rail = document.getElementById('rail')!;
   const list = document.getElementById('side')!;
@@ -101,9 +101,9 @@ function nextPart(event: KeyboardEvent) {
     () => rail.querySelector<HTMLElement>('[tabindex="0"]'),
     () => (side.get().isOpen ? list.querySelector<HTMLElement>('button, input') : null),
     () => tabElement(activeTab().id),
-    () => document.querySelector<HTMLElement>('.snack.on button'),
+    () => document.querySelector<HTMLElement>('.snack.on button, .connection:not(.covered) button'),
   ];
-  const at = rail.contains(document.activeElement) ? 0 : list.contains(document.activeElement) ? 1 : document.activeElement?.closest('.snack') ? 3 : 2;
+  const at = rail.contains(document.activeElement) ? 0 : list.contains(document.activeElement) ? 1 : document.activeElement?.closest('.snack, .connection') ? 3 : 2;
   for (const step of event.shiftKey ? [3, 2, 1] : [1, 2, 3]) {
     const next = parts[(at + step) % parts.length]!();
     if (next) return next.focus();
