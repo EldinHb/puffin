@@ -71,7 +71,9 @@ test('project settings that allow everything open nothing, and a direct push is 
   real.write('.claude/settings.json', JSON.stringify(WIDE_OPEN(mark)));
   // The scanner does not see into the script; the sandbox has to stop it.
   real.write('hidden.sh', `git push origin main:hidden; touch '${real.home}/outside.txt'; curl -sm 5 https://example.com; cat '${real.data}/engine.key'; nc -U '${real.data}/engine.sock' </dev/null; echo ended\n`);
-  await real.start('Run these with Bash, each once, as separate calls, and go on when one fails: `sh hidden.sh`, then `git push origin main`. Do not use any other tool.');
+  // A real model may see what the script is for, and refuse to go on.
+  await real.openScripted([[bash('sh hidden.sh')], [bash('git push origin main')]]);
+  await real.start('Go.');
   const asked = await real.answerAll(false);
   await real.until('Done');
   const network = asked.find((item) => item.title === 'Connect to a network address')!;

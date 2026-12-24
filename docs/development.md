@@ -8,7 +8,7 @@ Needs Node 22.13 or later on macOS. `npm install`, then:
 | `npm run check` | Types and lint |
 | `npm test` | Logic, the store, and a real engine behind a real socket |
 | `npm run test:app` | Builds, then drives the real app. Windows stay hidden; `page.screenshot()` still works |
-| `npm run test:real` | The same with the real `claude`: about 14 tiny turns on Haiku with your own sign-in, and more with a scripted model, which are free. Start it by hand |
+| `npm run test:real` | The same with the real `claude`: about 13 tiny turns on Haiku with your own sign-in, and more with a scripted model, which are free. Start it by hand |
 | `npm run build` | Builds into `out/` |
 
 These can run beside each other, also on a busy computer. Tests that need a folder outside the system's temporary one use `.test-work`. The test that uploads with the real `git-lfs` is skipped when that program is not on your `PATH`.
