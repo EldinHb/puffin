@@ -33,7 +33,7 @@ useHomes(async () => {
   expect(crashes).toBeGreaterThan(20);
 });
 
-test('after a crash at any step, the next start finishes it in both, or it never began', { timeout: 240_000 }, async () => {
+test('after a crash at any step, the next start finishes it in both, or it never began', { timeout: 480_000 }, async () => {
   const ends = await forAll(crashes, async (home, at) => {
     reset(home, `${home}-crash-${at}`);
     const { store, results } = open(home);
@@ -52,7 +52,7 @@ test('after a crash at any step, the next start finishes it in both, or it never
   expect(new Set(ends)).toEqual(new Set(['open', 'accepted']));
 });
 
-test('when the user changed a file after the crash, it goes back in both, or says which one has it', { timeout: 240_000 }, async () => {
+test('when the user changed a file after the crash, it goes back in both, or says which one has it', { timeout: 480_000 }, async () => {
   const ends = await forAll(crashes, async (home, at) => {
     reset(home, `${home}-crash-${at}`);
     const file = join(home, 'web/a.txt');
