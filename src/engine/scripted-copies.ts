@@ -62,7 +62,31 @@ export class ScriptedCopies implements Copies {
     return Promise.resolve({ folder: copy, top: copy, branch: `puffin/${chat.id.slice(0, 8)}`, target: 'main', uncommitted: 2, missing: ['.env', 'node_modules/'], isReady: false });
   }
 
-  async run(_: Worktree, command: string, signal: AbortSignal) {
+  refill() {
+    return Promise.resolve();
+  }
+
+  isThere() {
+    return true;
+  }
+
+  begin() {
+    return Promise.resolve([]);
+  }
+
+  remove() {
+    return Promise.resolve();
+  }
+
+  park() {
+    return Promise.resolve();
+  }
+
+  recover() {
+    return Promise.resolve([]);
+  }
+
+  async run(_: Worktree, command: string, __: boolean, signal: AbortSignal) {
     await sleep(this.pace * 60, undefined, { signal });
     const hasWorked = !command.includes('fail');
     return { hasWorked, output: hasWorked ? '43 passed in 1.8 s' : '✗ uses the day of the garden\n42 passed, 1 failed' };

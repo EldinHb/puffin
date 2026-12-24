@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { accessSync, chmodSync, constants, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { homedir } from 'node:os';
+import { basename, join } from 'node:path';
 import { ProblemError } from '../protocol/index.ts';
 
 // The folder with the database, the socket and the key. The app and the engine both check it before
@@ -34,3 +35,9 @@ export function connectionKey(folder: string): string {
   }
   return key;
 }
+
+/**
+ * Where the copies are that agents work in. Beside the data folder and not in it, because agents may
+ * not see that one. The user's own is in a place without a space, which many build tools cannot take.
+ */
+export const copiesFolder = (folder: string) => (basename(folder) === 'puffin-ide' && !process.env.PUFFIN_HOME ? join(homedir(), '.puffin', 'copies') : `${folder}-copies`);

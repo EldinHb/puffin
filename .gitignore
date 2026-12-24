@@ -7,3 +7,4 @@ test-results/
 .test-work/
 .puffin-dev/
 *.tsbuildinfo
+.puffin-dev-copies/

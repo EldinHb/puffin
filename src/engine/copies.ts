@@ -8,11 +8,19 @@ import type { ChangedRepository, Chat, FileDiff, Problem, Repository, ResultItem
 export interface Copies {
   /** False when this new chat has to work in the folder itself. */
   areFor(chat: Chat, repositories: Repository[]): boolean;
-  /** Makes the copy of one repository, beside the ones that are there. */
+  /**
+   * Makes the copy of one repository, beside the ones that are there. When the chat had one that is
+   * gone, it comes back in the same place, and `refill` brings the work back after its setup.
+   */
   create(chat: Chat, repository: Repository): Promise<Worktree>;
-  /** Runs a setup or test command in a copy. Rejects when `signal` aborts. */
-  run(copy: Worktree, command: string, signal: AbortSignal): Promise<{ hasWorked: boolean; output: string }>;
-  /** Keeps what is in the copies after this turn, and puts back what changed where the agent may only read. */
+  refill(chat: Chat, repositoryId: string): Promise<void>;
+  /** Whether the copy that the chat had is still there. */
+  isThere(copy: Worktree): boolean;
+  /** Runs a setup or test command in a copy. Rejects when `signal` aborts. In a sandbox it writes only in the copy, and reaches only this computer. */
+  run(copy: Worktree, command: string, inSandbox: boolean, signal: AbortSignal): Promise<{ hasWorked: boolean; output: string }>;
+  /** Keeps how the copies are before the agent works in this turn. Returns what is not covered. */
+  begin(chat: Chat, turn: Turn): Promise<Turn['checkpointGaps']>;
+  /** Keeps what is in the copies after this turn. */
   finish(chat: Chat, turn: Turn): Promise<Finished>;
   /** The file as it was in the repository and as it is in this result. */
   diff(chat: Chat, result: ResultItem, repositoryId: string, path: string): Promise<FileDiff>;
@@ -25,6 +33,19 @@ export interface Copies {
   /** Puts the copies back to how they were before this turn, and keeps how they are now. */
   rewind(chat: Chat, turn: Turn): Promise<void>;
   undoRewind(chat: Chat): Promise<void>;
+  /** Deletes the copies of a chat that does not exist any more. */
+  remove(chat: Chat): Promise<void>;
+  /** Makes room by deleting copies that nobody used for a long time. They come back when they are needed. */
+  park(chat: Chat): Promise<void>;
+  /** After a crash: finishes or undoes what was going on. Returns the Accepts among it. */
+  recover(): Promise<Recovered[]>;
+}
+
+export interface Recovered {
+  chatId: string;
+  itemId: string;
+  accepted: Accepted[];
+  problem: Problem | null;
 }
 
 export interface Accepted extends NonNullable<ChangedRepository['accepted']> {

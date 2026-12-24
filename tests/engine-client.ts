@@ -6,7 +6,9 @@ import { afterEach, beforeEach, expect, vi } from 'vitest';
 import type { AgentAdapter } from '../src/engine/agents/agent.ts';
 import { FakeAgent } from '../src/engine/agents/fake.ts';
 import { startEngine } from '../src/engine/engine.ts';
+import type { Copies } from '../src/engine/copies.ts';
 import { ScriptedCopies } from '../src/engine/scripted-copies.ts';
+import type { Store } from '../src/engine/store.ts';
 import {
   chatStatus,
   emptyState,
@@ -101,10 +103,10 @@ export class TestClient {
   }
 }
 
-export async function start(pace = 0, agent?: AgentAdapter, idleTime?: number) {
+export async function start(pace = 0, agent?: AgentAdapter, idleTime?: number, real?: (store: Store) => Copies) {
   const copies = new ScriptedCopies(pace);
   const agents = agent ? [agent] : (['fake', 'codex', 'antigravity'] as const).map((id) => new FakeAgent(pace, id, copies));
-  engine = await startEngine({ folder, socketPath: join(folder, 'engine.sock'), key: KEY, build: 'test', agents, copies, idleTime, onDone: replaced });
+  engine = await startEngine({ folder, socketPath: join(folder, 'engine.sock'), key: KEY, build: 'test', agents, copies: real ?? copies, idleTime, onDone: replaced });
 }
 
 export const stop = () => engine.close();
@@ -149,5 +151,5 @@ beforeEach(async () => {
 afterEach(() => {
   for (const client of clients.splice(0)) client.close();
   engine.close();
-  rmSync(folder, { recursive: true });
+  rmSync(folder, { recursive: true, maxRetries: 5 }); // Something that was still going on can write a last file.
 });
