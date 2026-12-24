@@ -18,14 +18,14 @@ const chat = (id: string): Chat => ({
   id, projectId: 'p', title: id, agentId: 'fake', modelId: 'm', effortId: null, createdAt: 1, updatedAt: 1, waiting: [], removedAt: null,
 });
 const turn = (state: Turn['state'], number = 1): Turn => ({
-  id: `turn-${number}`, chatId: 'a', number, state, stoppedBy: null, problem: null, startedAt: 1, endedAt: null, checkpointId: null, usage: null,
+  id: `turn-${number}`, chatId: 'a', number, state, stoppedBy: null, problem: null, startedAt: 1, endedAt: null, checkpointId: null, checkpointGaps: [], usage: null,
 });
 const text = (id: string, number: number, words = ''): TextItem => ({
   id, chatId: 'a', turnId: 'turn-1', number, createdAt: number, kind: 'text', from: 'agent', text: words,
 });
 const approval = (state: ApprovalItem['state'], number = 5): ApprovalItem => ({
   id: 'ask', chatId: 'a', turnId: 'turn-1', number, createdAt: number,
-  kind: 'approval', title: 'Run', detail: 'ls', reason: null, state, allowed: null,
+  kind: 'approval', title: 'Run', detail: 'ls', note: null, reason: null, state, allowed: null,
 });
 const snapshot = (extra: Partial<Snapshot> = {}): Snapshot => ({
   projects: [], agents: [], chats: [chat('a'), chat('b')], turns: [], items: [], ...extra,

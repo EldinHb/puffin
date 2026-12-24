@@ -1,17 +1,51 @@
 import { realpathSync, statSync } from 'node:fs';
 import { basename, isAbsolute } from 'node:path';
-import { ProblemError, toProblem, type Project } from '../protocol/index.ts';
+import { isDeepStrictEqual } from 'node:util';
+import { ProblemError, toProblem, type Brought, type Project } from '../protocol/index.ts';
 import { repositoryOf } from './git.ts';
+import { whatFolderBrings } from './folder.ts';
 import { newId, type Store } from './store.ts';
 
-export function addProject(store: Store, folder: string): string {
+export async function addProject(store: Store, folder: string): Promise<string> {
   const path = existingFolder(folder);
   const known = store.projectIn(path);
   if (known) return known.id;
-  const project = { id: newId(), name: basename(path) || path, folder: path, createdAt: Date.now(), noCheckpoints: null };
+  const project: Project = {
+    id: newId(),
+    name: basename(path) || path,
+    folder: path,
+    createdAt: Date.now(),
+    trustedAt: null,
+    brings: await whatFolderBrings(path),
+    noCheckpoints: null,
+  };
+  const added = store.projectIn(path); // Someone may have opened it at the same moment.
+  if (added) return added.id;
   store.putProject(project);
   void findRepository(store, project);
   return project.id;
+}
+
+/** Only for what the user saw: when the folder brings something else by now, they look again. */
+export async function trustProject(store: Store, projectId: string, seen: Brought[]) {
+  const folder = store.project(projectId)?.folder;
+  const brings = folder === undefined ? [] : await whatFolderBrings(folder);
+  const project = store.project(projectId);
+  if (!project) throw new ProblemError('not-found', 'This project does not exist any more.');
+  if (!isDeepStrictEqual(brings, seen)) {
+    store.putProject({ ...project, brings });
+    throw new ProblemError('folder-changed', 'The folder changed while you were looking.', 'Look at what it brings now, and decide again.');
+  }
+  store.putProject({ ...project, brings, trustedAt: Date.now() });
+}
+
+/** What the folders bring may have changed while the engine was not running. */
+export async function refreshUntrusted(store: Store) {
+  for (const project of store.projects()) {
+    if (project.trustedAt !== null) continue;
+    const brings = await whatFolderBrings(project.folder);
+    if (!isDeepStrictEqual(brings, project.brings)) store.putProject({ ...project, brings });
+  }
 }
 
 /** The repository of a project, or null. Lets the window know when that changed. */

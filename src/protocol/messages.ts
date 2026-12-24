@@ -1,27 +1,33 @@
 import { z } from 'zod';
 import { Problem } from './problem.ts';
-import { Agent, Chat, Item, Project, Turn } from './records.ts';
+import { Agent, Brought, Chat, Item, Project, Turn } from './records.ts';
 
 /** Raise this when messages change in a way an older client or engine cannot follow. */
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 
 // ---- What the window can ask for ----
 
 const id = z.string().min(1);
 const text = z.string().trim().min(1, 'Write a message first.');
 const nothing = z.object({});
+const ask = { chatId: id, turnId: id, itemId: id };
 
 export const requests = {
   /** Opening a folder that is already a project returns that project. */
-  addProject: { params: z.object({ folder: z.string().min(1) }), result: z.object({ projectId: id }) },
+  addProject: { params: z.strictObject({ folder: z.string().min(1) }), result: z.object({ projectId: id }) },
+  /**
+   * The user trusts the folder of this project. Send back the `brings` that was on screen. When the
+   * folder brings something else by now, it is refused with "folder-changed" and the project is updated.
+   */
+  trustProject: { params: z.strictObject({ projectId: id, brings: z.array(Brought) }), result: nothing },
   /** A chat exists from its first message on, so there are no empty chats. */
   startChat: {
-    params: z.object({ projectId: id, agentId: id, modelId: id, effortId: id.nullable(), text }),
+    params: z.strictObject({ projectId: id, agentId: id, modelId: id, effortId: id.nullable(), text }),
     result: z.object({ chatId: id }),
   },
   /** A new title, or another model or effort from the next turn on. */
   updateChat: {
-    params: z.object({
+    params: z.strictObject({
       chatId: id,
       title: z.string().trim().min(1, 'A chat needs a title.').optional(),
       modelId: id.optional(),
@@ -30,24 +36,25 @@ export const requests = {
     result: nothing,
   },
   /** Makes the engine send a "chat" message with all turns and items of this chat. */
-  loadChat: { params: z.object({ chatId: id }), result: nothing },
+  loadChat: { params: z.strictObject({ chatId: id }), result: nothing },
   /** While the agent works, the message waits in `chat.waiting` until the agent can take it. */
-  sendMessage: { params: z.object({ chatId: id, text }), result: nothing },
+  sendMessage: { params: z.strictObject({ chatId: id, text }), result: nothing },
   /** Takes a waiting message back and returns its text. Refused with "already-delivered" when it is too late. */
-  takeBackMessage: { params: z.object({ chatId: id, messageId: id }), result: z.object({ text: z.string() }) },
+  takeBackMessage: { params: z.strictObject({ chatId: id, messageId: id }), result: z.object({ text: z.string() }) },
   /** Sends what is still waiting after a turn was stopped or failed. */
-  sendWaiting: { params: z.object({ chatId: id }), result: nothing },
+  sendWaiting: { params: z.strictObject({ chatId: id }), result: nothing },
   /** Goes on after a turn that was stopped or failed. */
-  continueChat: { params: z.object({ chatId: id }), result: nothing },
+  continueChat: { params: z.strictObject({ chatId: id }), result: nothing },
   /** Stops the agent and takes the chat away. The user's files stay as they are. */
-  removeChat: { params: z.object({ chatId: id }), result: nothing },
+  removeChat: { params: z.strictObject({ chatId: id }), result: nothing },
   /** Brings a removed chat back. Possible for at least a day. */
-  restoreChat: { params: z.object({ chatId: id }), result: nothing },
-  stopTurn: { params: z.object({ chatId: id }), result: nothing },
-  answerApproval: { params: z.object({ itemId: id, allowed: z.boolean() }), result: nothing },
+  restoreChat: { params: z.strictObject({ chatId: id }), result: nothing },
+  stopTurn: { params: z.strictObject({ chatId: id }), result: nothing },
+  /** An answer names the chat, turn and item it is for, as they are in the item. */
+  answerApproval: { params: z.strictObject({ ...ask, allowed: z.boolean() }), result: nothing },
   /** Choices are labels of options. Text is the user's own answer, beside or instead of a choice. */
   answerQuestion: {
-    params: z.object({ itemId: id, choices: z.array(z.string()), text: z.string().trim().min(1).nullable() }),
+    params: z.strictObject({ ...ask, choices: z.array(z.string()), text: z.string().trim().min(1).nullable() }),
     result: nothing,
   },
 } as const;
@@ -59,7 +66,7 @@ export type Reply<M extends Method> = { ok: true; value: Result<M> } | { ok: fal
 
 // ---- From the window to the engine ----
 
-export const Hello = z.object({
+export const Hello = z.strictObject({
   type: z.literal('hello'),
   protocol: z.number(),
   build: z.string(),
@@ -68,7 +75,7 @@ export const Hello = z.object({
 });
 export type Hello = z.infer<typeof Hello>;
 
-export const Request = z.object({
+export const Request = z.strictObject({
   type: z.literal('request'),
   id: z.number(),
   method: z.string(),

@@ -38,6 +38,8 @@ test.beforeEach(async () => {
   }, join(home, 'garden-planner'));
   await page.getByRole('button', { name: 'Open folder' }).click();
   await expect(page.getByRole('navigation')).toContainText('garden-planner');
+  await page.getByRole('button', { name: 'Trust' }).click();
+  await expect(page.getByRole('button', { name: 'Trust' })).toHaveCount(0);
 });
 
 test.afterEach(async () => {

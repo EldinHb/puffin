@@ -25,6 +25,9 @@ const KEEP_REMOVED = 24 * 60 * 60 * 1000;
 
 type NewItem = Item extends infer One ? (One extends Item ? Omit<One, 'id' | 'chatId' | 'turnId' | 'number' | 'createdAt'> : never) : never;
 
+/** An answer has to name all three, so that it cannot land in another place. */
+type AskId = Pick<Params<'answerApproval'>, 'chatId' | 'turnId' | 'itemId'>;
+
 interface RunningTurn {
   stop: AbortController;
   /** Hands the user's answer to the agent, per open item. */
@@ -161,14 +164,14 @@ export class Chats {
     this.running.get(chatId)?.stop.abort();
   }
 
-  answerApproval(itemId: string, allowed: boolean) {
-    const { item, resolve } = this.openItem(itemId, 'approval');
+  answerApproval(ask: AskId, allowed: boolean) {
+    const { item, resolve } = this.openItem(ask, 'approval');
     this.store.putItem({ ...item, state: 'answered', allowed });
     resolve(allowed);
   }
 
-  answerQuestion(itemId: string, answer: Answer) {
-    const { item, resolve } = this.openItem(itemId, 'question');
+  answerQuestion(ask: AskId, answer: Answer) {
+    const { item, resolve } = this.openItem(ask, 'question');
     const unknown = answer.choices.find((choice) => !item.options.some((option) => option.label === choice));
     if (unknown !== undefined) throw new ProblemError('invalid', `“${unknown}” is not one of the options.`);
     if (answer.choices.length > 1 && !item.multiple) throw new ProblemError('invalid', 'Choose one option.');
@@ -187,6 +190,9 @@ export class Chats {
     if (agent.problem && agent.problem.code !== 'agent-not-signed-in') throw new ProblemError(agent.problem.code, agent.problem.message, agent.problem.fix);
     const project = this.store.project(chat.projectId);
     if (!project) throw new ProblemError('not-found', 'The project of this chat does not exist any more.');
+    if (project.trustedAt === null) {
+      throw new ProblemError('not-trusted', `You have not said yet whether you trust ${project.name}.`, 'Look at what the folder brings, and trust it first.');
+    }
 
     const turn: Turn = {
       id: newId(),
@@ -198,6 +204,7 @@ export class Chats {
       startedAt: Date.now(),
       endedAt: null,
       checkpointId: null,
+      checkpointGaps: [],
       usage: null,
     };
     this.store.write(() => {
@@ -342,9 +349,9 @@ export class Chats {
         flush();
         const before = store.item(itemIds.get(key) ?? '');
         if (before?.kind === 'step') store.putItem({ ...before, ...step });
-        else itemIds.set(key, this.addItem(turn, { kind: 'step', ...step }).id);
+        else itemIds.set(key, this.addItem(turn, { kind: 'step', note: null, ...step }).id);
       },
-      approve: (ask) => waitForUser<boolean>({ kind: 'approval', ...ask, state: 'open', allowed: null }),
+      approve: (ask) => waitForUser<boolean>({ kind: 'approval', note: null, ...ask, state: 'open', allowed: null }),
       ask: (question) => waitForUser<Answer>({ kind: 'question', ...question, state: 'open', answer: null }),
       session: (id) => store.setSession(turn.chatId, id),
       process: (pid) => {
@@ -403,9 +410,9 @@ export class Chats {
     return found;
   }
 
-  private openItem<K extends AskItem['kind']>(itemId: string, kind: K) {
+  private openItem<K extends AskItem['kind']>({ chatId, turnId, itemId }: AskId, kind: K) {
     const item = this.store.item(itemId);
-    if (item?.kind !== kind) throw new ProblemError('not-found', 'This question does not exist any more.');
+    if (item?.kind !== kind || item.chatId !== chatId || item.turnId !== turnId) throw new ProblemError('not-found', 'This question does not exist any more.');
     const resolve = this.running.get(item.chatId)?.waiting.get(itemId);
     if (!waitsForUser(item) || !resolve) {
       throw new ProblemError('already-answered', 'This was already answered, or the agent stopped.');

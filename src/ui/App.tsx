@@ -54,6 +54,13 @@ export function App() {
         </p>
       )}
 
+      {project && project.trustedAt === null && (
+        <p>
+          Trust {project.name}? It brings {project.brings.map((one) => one.name).join(', ') || 'nothing special'}.{' '}
+          <button onClick={() => run(() => request('trustProject', { projectId: project.id, brings: project.brings }))}>Trust</button>
+        </p>
+      )}
+
       <nav aria-label="Chats">
         <button onClick={() => run(openFolder)}>Open folder</button> {project?.name}{' '}
         <button onClick={() => setChatId(null)}>New chat</button>
@@ -110,7 +117,7 @@ function ItemView({ item, run }: { item: Item; run: (work: () => Promise<unknown
         </p>
       );
     case 'approval': {
-      const answer = (allowed: boolean) => run(() => request('answerApproval', { itemId: item.id, allowed }));
+      const answer = (allowed: boolean) => run(() => request('answerApproval', { chatId: item.chatId, turnId: item.turnId, itemId: item.id, allowed }));
       return (
         <fieldset>
           <legend>{item.title}</legend>
@@ -127,7 +134,7 @@ function ItemView({ item, run }: { item: Item; run: (work: () => Promise<unknown
     }
     case 'question': {
       const answer = (choice: string) =>
-        run(() => request('answerQuestion', { itemId: item.id, choices: [choice], text: null }));
+        run(() => request('answerQuestion', { chatId: item.chatId, turnId: item.turnId, itemId: item.id, choices: [choice], text: null }));
       return (
         <fieldset>
           <legend>{item.question}</legend>

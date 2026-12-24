@@ -22,7 +22,7 @@ export interface TurnInput {
   signal: AbortSignal;
 }
 
-export type Step = Pick<StepItem, 'action' | 'title' | 'detail' | 'output' | 'state'>;
+export type Step = Pick<StepItem, 'action' | 'title' | 'detail' | 'output' | 'state'> & { note?: string | null };
 export type Question = Pick<QuestionItem, 'question' | 'options' | 'multiple'>;
 export type Answer = NonNullable<QuestionItem['answer']>;
 
@@ -33,7 +33,7 @@ export interface TurnEvents {
   /** Shows a step, or replaces it when the key was used before. */
   step(key: string, step: Step): void;
   /** Waits for the user. Rejects when the turn is stopped. */
-  approve(ask: { title: string; detail: string; reason: string | null }): Promise<boolean>;
+  approve(ask: { title: string; detail: string; reason: string | null; note?: string | null }): Promise<boolean>;
   /** Waits for the user. Rejects when the turn is stopped. */
   ask(question: Question): Promise<Answer>;
   /** The agent's name for this conversation. Null when its memory of it is gone. */

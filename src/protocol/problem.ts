@@ -10,6 +10,8 @@ export const Problem = z.object({
     'nothing-to-continue',
     'already-answered',
     'folder-missing',
+    'not-trusted', // the user has to trust the project's folder first
+    'folder-changed', // what the folder brings along changed while the user was deciding
     'no-git', // no checkpoints, because the folder is not in a git repository
     'agent-unavailable',
     'agent-not-installed',

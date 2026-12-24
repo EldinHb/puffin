@@ -9,7 +9,7 @@ const run = promisify(execFile);
 const REFS = 'refs/puffin/checkpoints';
 const IDENTITY = { GIT_AUTHOR_NAME: 'Puffin', GIT_AUTHOR_EMAIL: 'puffin@localhost', GIT_COMMITTER_NAME: 'Puffin', GIT_COMMITTER_EMAIL: 'puffin@localhost' };
 
-async function git(folder: string, args: string[], env: Record<string, string> = {}): Promise<string> {
+export async function git(folder: string, args: string[], env: Record<string, string> = {}): Promise<string> {
   // A GIT_DIR or GIT_INDEX_FILE from outside would point every command at the wrong place.
   const clean = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')));
   const { stdout } = await run('git', args, {

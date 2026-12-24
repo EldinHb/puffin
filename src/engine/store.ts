@@ -135,6 +135,10 @@ export class Store {
     return this.read(Project, 'from project where id = ?', id)[0];
   }
 
+  projects(): Project[] {
+    return this.read(Project, 'from project order by rowid');
+  }
+
   projectIn(folder: string): Project | undefined {
     return this.read(Project, `from project where body ->> 'folder' = ?`, folder)[0];
   }

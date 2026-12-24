@@ -1,6 +1,6 @@
 import type { AgentAdapter } from './agents/agent.ts';
 import { Chats } from './chats.ts';
-import { addProject } from './projects.ts';
+import { addProject, refreshUntrusted, trustProject } from './projects.ts';
 import { EngineServer } from './server.ts';
 import { Store } from './store.ts';
 
@@ -41,7 +41,11 @@ export async function startEngine({ folder, socketPath, build, agents, idleTime 
     },
     onReplaced: () => (isReplaced = true),
     handlers: {
-      addProject: ({ folder }) => ({ projectId: addProject(store, folder) }),
+      addProject: async ({ folder }) => ({ projectId: await addProject(store, folder) }),
+      trustProject: async ({ projectId, brings }) => {
+        await trustProject(store, projectId, brings);
+        return {};
+      },
       startChat: (params) => ({ chatId: chats.startChat(params) }),
       updateChat: (params) => {
         chats.updateChat(params);
@@ -76,17 +80,18 @@ export async function startEngine({ folder, socketPath, build, agents, idleTime 
         chats.stopTurn(chatId);
         return {};
       },
-      answerApproval: ({ itemId, allowed }) => {
-        chats.answerApproval(itemId, allowed);
+      answerApproval: ({ allowed, ...ask }) => {
+        chats.answerApproval(ask, allowed);
         return {};
       },
-      answerQuestion: ({ itemId, choices, text }) => {
-        chats.answerQuestion(itemId, { choices, text });
+      answerQuestion: ({ choices, text, ...ask }) => {
+        chats.answerQuestion(ask, { choices, text });
         return {};
       },
     },
   });
   store.onChange = (change) => server.broadcast(change);
+  await refreshUntrusted(store);
   await server.listen();
 
   const clock = setInterval(() => {
