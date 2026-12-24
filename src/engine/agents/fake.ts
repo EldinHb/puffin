@@ -178,7 +178,7 @@ export class FakeAgent implements AgentAdapter {
       await say('I need one more package for this.');
       const command = asks('long') ? LONG_COMMAND : 'npm install date-fns';
       const rules = ['npm install *'];
-      const always = asks('long') ? undefined : { rule: '`npm install`, with any options or words after it but no other command, in this project', rules, onChosen: () => {} };
+      const always = asks('long') ? undefined : { rule: 'any single `npm install …` command, in this project', rules, onChosen: () => {} };
       const isKnown = always && rules.every((rule) => allowRules.includes(rule));
       const allowed = isKnown || await approve({ title: 'Run a command', detail: command, reason: 'It downloads from the internet.', note: 'I need this to compare dates.', always });
       if (!allowed) return say('Then I leave it out. Nothing was installed.');

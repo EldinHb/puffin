@@ -191,7 +191,7 @@ export function ruleInWords({ toolName, ruleContent }: Rule): string | null {
   if (toolName !== 'Bash' || !ruleContent || /[`\n]/.test(ruleContent)) return null;
   const start = ruleContent.replace(/ \*$/, '');
   if (/\*|:$/.test(start)) return null; // A star further on counts too, and that is hard to say.
-  return start === ruleContent ? `exactly \`${start}\`` : `\`${start}\`, with any options or words after it but no other command`;
+  return start === ruleContent ? `exactly \`${start}\`` : `any single \`${start} …\` command`;
 }
 
 /** As in the settings of `claude`. */

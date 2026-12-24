@@ -90,7 +90,7 @@ test('commands that only read, simple changes in the project, and the rest', () 
 
 test('a yes for good covers what it says and nothing more', () => {
   const words = (command: string) => ruleFor(command)?.words ?? null;
-  expect(words('npm test')).toBe('`npm test`, with any options or words after it but no other command, in this project');
+  expect(words('npm test')).toBe('any single `npm test …` command, in this project');
   expect(words('npm run build --silent')).toContain('`npm run build`,');
   expect(words('node x.js')).toBe('exactly `node x.js`, in this project');
   for (const command of ['bash x.sh', 'npx x', 'sudo ls', 'rm x', 'a && b', 'npm test > x', 'npm test "$X"', 'A=1 npm test', 'node -e "a; b"', '']) expect(words(command), command).toBeNull();
