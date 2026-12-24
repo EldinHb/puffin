@@ -20,7 +20,7 @@ export interface EngineOptions {
   /** Tells engines of different versions apart. */
   build: string;
   agents: AgentAdapter[];
-  copies?: Copies;
+  copies?: Copies | ((store: Store) => Copies);
   /** How long it stays when no window is open and nothing runs, in milliseconds. */
   idleTime?: number;
   /** The database turned out to be damaged. The next engine tells the user. */
@@ -31,7 +31,7 @@ export interface EngineOptions {
 
 export async function startEngine({ folder, socketPath, key, build, agents, copies, idleTime = 10_000, onDamaged = () => {}, onDone }: EngineOptions) {
   const store = new Store(folder);
-  const chats = new Chats(store, copies);
+  const chats = new Chats(store, typeof copies === 'function' ? copies(store) : copies);
   await chats.start(agents);
 
   let isReplaced = false;
@@ -67,7 +67,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, copi
         updateProject(store, params);
         return {};
       },
-      startChat: (params) => ({ chatId: chats.startChat(params) }),
+      startChat: async (params) => ({ chatId: await chats.startChat(params) }),
       updateChat: async (params) => {
         await chats.updateChat(params);
         return {};
@@ -173,7 +173,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, copi
     }
     if (now - purgedAt >= PURGE_CHECK) {
       purgedAt = now;
-      void chats.purge();
+      void chats.purge().then(() => chats.parkOld());
     }
     if (server.hasWindows() && now - agentsCheckedAt >= AGENT_CHECK) {
       agentsCheckedAt = now;

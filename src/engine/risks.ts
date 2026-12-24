@@ -12,7 +12,7 @@ import { readScript, type Command, type Word } from './shell.ts';
 // archive. What it cannot read, but would change or delete, counts. Adding to a file changes it too.
 
 /** Folders that a build or an install makes again. Asking for these would teach people to say yes. */
-const MADE_AGAIN = new Set([
+export const MADE_AGAIN = new Set([
   'node_modules', '__pycache__', '.pytest_cache', '.mypy_cache', '.ruff_cache', '.next', '.nuxt', '.svelte-kit', '.turbo', '.cache',
   '.parcel-cache', '.vite', '.gradle', 'coverage', 'dist', 'out', 'build', 'target', '.DS_Store',
 ]);

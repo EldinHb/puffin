@@ -1,0 +1,55 @@
+import { ProblemError } from '../protocol/index.ts';
+import { git, GitError, settingsOf, withOwnSettings } from './git.ts';
+import { shellEnv } from './shell-env.ts';
+
+// Commits that the engine makes without touching a file.
+
+/** Someone may have to type a password or touch a key. */
+const SIGN_TIME = 120_000;
+
+/** A commit that only Puffin uses, to keep something. */
+export const hiddenCommit = (repository: string, tree: string, parents: string[], message = 'Puffin') =>
+  git(repository, ['commit-tree', tree, ...[...new Set(parents)].flatMap((one) => ['-p', one]), '-m', message]);
+
+/** A commit in the user's name, signed when they do that for their own. */
+export async function commitAsUser(repository: string, tree: string, parent: string, message: string): Promise<string> {
+  const settings = await settingsOf(repository);
+  const last = (name: string, isOwn = false) => settings.findLast((one) => one.name === name && !(isOwn && ['local', 'worktree'].includes(one.scope)))?.value;
+  const shell = await shellEnv();
+  const who = (role: 'author' | 'committer') => {
+    const upper = `GIT_${role.toUpperCase()}`;
+    const name = shell[`${upper}_NAME`] || last(`${role}.name`) || last('user.name');
+    const email = shell[`${upper}_EMAIL`] || last(`${role}.email`) || last('user.email') || shell.EMAIL;
+    if (name && email) return { [`${upper}_NAME`]: name, [`${upper}_EMAIL`]: email };
+    throw new ProblemError('cannot-accept', 'Git does not know who you are, and a commit needs a name. Nothing was changed.', 'Run `git config --global user.name "Your Name"` and `git config --global user.email you@example.com`, then accept again.');
+  };
+  const env: Record<string, string> = { ...who('author'), ...who('committer') };
+  const args = ['commit-tree', tree, '-p', parent];
+  if (!isTrue(last('commit.gpgsign'))) return git(repository, args, { env, input: message });
+
+  // How to sign can come from the repository, but which program does it only from the user.
+  const chosen = ['user.signingkey', 'gpg.format'].flatMap((name): [string, string][] => (last(name) ? [[name, last(name)!]] : []));
+  for (const name of ['SSH_AUTH_SOCK', 'GNUPGHOME', 'GPG_TTY', 'GPG_AGENT_INFO']) if (shell[name]) env[name] = shell[name];
+  return withOwnSettings(repository, { filters: false }, (run) => run([...args, '-S'], message, { env, settings: chosen, timeout: SIGN_TIME })).catch((error: unknown) => {
+    if (!(error instanceof GitError)) throw error;
+    throw new ProblemError('cannot-accept', 'You sign your commits, and git could not sign this one. Nothing was changed.', 'Make a signed commit in a terminal to see what is wrong, then accept again. Or turn it off for this repository with `git config commit.gpgsign false`.');
+  });
+}
+
+const isTrue = (value: string | undefined) => value !== undefined && ['', 'true', 'yes', 'on', '1'].includes(value.toLowerCase());
+
+/** Brings two commits together without touching a file. With conflicts, the tree has markers in those files. */
+export async function mergeCommits(repository: string, ours: string, theirs: string): Promise<{ tree: string; conflicts: string[] }> {
+  const output = await withOwnSettings(repository, { filters: false }, (run) => run(['merge-tree', '--write-tree', '-z', '--name-only', '--no-messages', ours, theirs])).catch((error: unknown) => {
+    if (error instanceof GitError && error.exitCode === 1 && error.output) return error.output;
+    if (error instanceof GitError && error.exitCode === 129) throw new ProblemError('cannot-accept', 'Your git is too old for this. Nothing was changed.', 'Install git 2.38 or newer, then try again.');
+    throw error;
+  });
+  const [tree, ...conflicts] = output.split('\0').filter(Boolean);
+  return { tree: tree!, conflicts: [...new Set(conflicts)] };
+}
+
+export const treeOf = (repository: string, commit: string) => git(repository, ['rev-parse', '--verify', `${commit}^{tree}`]);
+export const parentsOf = async (repository: string, commit: string) => (await git(repository, ['rev-list', '--no-walk', '--parents', commit])).split(' ').slice(1);
+export const commitAt = (repository: string, name: string) => git(repository, ['rev-parse', '--verify', '--quiet', `${name}^{commit}`]).catch(() => null);
+export const branchOf = (folder: string) => git(folder, ['symbolic-ref', '--quiet', '--short', 'HEAD']).catch(() => null);

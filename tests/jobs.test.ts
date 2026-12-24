@@ -28,7 +28,10 @@ test('a job is set up in its own copy, tested, shown and accepted', async () => 
   await until(client, chatId, 'Running the tests');
   expect(need(client)).toEqual([]);
   expect(client.chat(chatId).chat.repositories[0]!.worktree).toMatchObject({ target: 'main', uncommitted: 2, isReady: true });
-  expect(client.chat(chatId).items.find((item) => item.kind === 'step')).toMatchObject({ title: 'Set up the copy', detail: 'npm ci', state: 'done' });
+  expect(client.chat(chatId).items.filter((item) => item.kind === 'step').slice(0, 2)).toMatchObject([
+    { title: 'Make a copy to work in', state: 'done' },
+    { title: 'Set up the copy', detail: 'npm ci', state: 'done' },
+  ]);
   await until(client, chatId, 'Ready to accept');
   expect(need(client)).toEqual(['result']);
   const result = last(client, chatId);

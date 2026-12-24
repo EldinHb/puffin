@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, renameSync } from 'node:fs';
+import { existsSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import type { Job } from './jobs.ts';
 import type { AgentProcess } from './leftovers.ts';
 import { Change, Chat, Item, Project, Repository, Turn, type Checkpoint, type NumberedChange, type Snapshot, ProblemError } from '../protocol/index.ts';
 import { damaged, explained } from '../system/problems.ts';
@@ -10,6 +11,10 @@ import { repositoryIn, upgradeChat, upgradeItem, upgradeProject, upgradeTurn } f
 export const DATABASE = 'puffin.db';
 /** What is saved from a damaged database, until it takes its place. */
 export const RESCUED = 'puffin-rescued.db';
+
+/** How long the copy from before a change of version is kept, for someone who wants the older app back. */
+const KEEP_BEFORE = 30 * 24 * 60 * 60 * 1000;
+const BEFORE = /^puffin-before-v\d+-[\d-]+\.db$/;
 
 /** How many changes are kept for a window that lost its connection. Past that it gets a snapshot. */
 const KEPT_CHANGES = 10_000;
@@ -71,6 +76,13 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
   create index removedTurn on turn (chatId, number) where body ->> 'removedAt' is not null;
   `,
   splitProjects,
+  // What the engine was changing in copies and in the user's folder, to finish or undo it after a crash.
+  // And the agent's memory as it was before each turn, for a rewind.
+  `
+  create table job (id text primary key, body text not null) strict;
+  create table sessionBefore (id text primary key, chatId text not null, session text) strict;
+  alter table session add column isEarlier integer not null default 0;
+  `,
 ];
 
 /** A project was one folder, and becomes one with one repository. Windows get a new snapshot. */
@@ -131,7 +143,7 @@ export class Store {
     this.db = new DatabaseSync(path);
     try {
       this.db.exec('pragma journal_mode = wal; pragma synchronous = normal; pragma secure_delete = on;');
-      this.migrate();
+      this.migrate(folder);
       if (this.db.prepare('pragma quick_check(1)').get()?.quick_check !== 'ok') throw damaged();
       this.checkRecords();
     } catch (error) {
@@ -277,7 +289,7 @@ export class Store {
     if (!old.length) return;
     this.write(() => {
       for (const { id } of old) {
-        for (const table of ['item', 'turn', 'session', 'prompt', 'received']) this.db.prepare(`delete from ${table} where chatId = ?`).run(id!);
+        for (const table of ['item', 'turn', 'session', 'sessionBefore', 'prompt', 'received']) this.db.prepare(`delete from ${table} where chatId = ?`).run(id!);
         this.db.prepare('delete from chat where id = ?').run(id!);
       }
       this.db.exec('delete from change');
@@ -355,9 +367,41 @@ export class Store {
     return row ? String(row.id) : null;
   }
 
-  setSession(chatId: string, id: string | null) {
+  setSession(chatId: string, id: string | null, isEarlier = false) {
     if (id === null) this.db.prepare('delete from session where chatId = ?').run(chatId);
-    else this.db.prepare('insert or replace into session (chatId, id) values (?, ?)').run(chatId, id);
+    else this.db.prepare('insert or replace into session (chatId, id, isEarlier) values (?, ?, ?)').run(chatId, id, Number(isEarlier));
+  }
+
+  /** True after a rewind, until the agent told its next session: the conversation went on after this one. */
+  isEarlierSession(chatId: string): boolean {
+    return this.db.prepare('select isEarlier from session where chatId = ?').get(chatId)?.isEarlier === 1;
+  }
+
+  /** Remembers the session of this moment under a name: a turn that begins, or the chat when it is rewound. */
+  keepSession(name: string, chatId: string) {
+    this.putKeptSession(name, chatId, this.session(chatId));
+  }
+
+  putKeptSession(name: string, chatId: string, session: string | null) {
+    this.db.prepare('insert or replace into sessionBefore (id, chatId, session) values (?, ?, ?)').run(name, chatId, session);
+  }
+
+  /** Undefined when nothing was remembered, null when there was no session yet. */
+  keptSession(name: string): string | null | undefined {
+    const row = this.db.prepare('select session from sessionBefore where id = ?').get(name);
+    return row && (row.session === null ? null : String(row.session));
+  }
+
+  jobs(): Job[] {
+    return this.db.prepare('select body from job order by rowid').all().map(({ body }) => JSON.parse(String(body)) as Job);
+  }
+
+  putJob(job: Job) {
+    this.db.prepare('insert or replace into job (id, body) values (?, ?)').run(job.id, JSON.stringify(job));
+  }
+
+  removeJob(id: string) {
+    this.db.prepare('delete from job where id = ?').run(id);
   }
 
   /** One checkpoint has a commit in each repository of the chat. `repository` is the top of the git repository. */
@@ -365,6 +409,19 @@ export class Store {
     this.db
       .prepare('insert into checkpoint (id, chatId, repositoryId, repository, body) values (?, ?, ?, ?, ?)')
       .run(checkpoint.id, checkpoint.chatId, repositoryId, repository, JSON.stringify(checkpoint));
+  }
+
+  /** The commit of a checkpoint in one repository. Without an id it is the last one that the chat made there. */
+  checkpointIn(repositoryId: string, chatId: string, id?: string): { id: string; commit: string; repository: string } | null {
+    const row = this.db
+      .prepare(`select id, repository, body ->> 'commit' as "commit" from checkpoint where repositoryId = ? and chatId = ? and (id = ? or ? is null) order by rowid desc limit 1`)
+      .get(repositoryId, chatId, id ?? null, id ?? null);
+    return row ? { id: String(row.id), repository: String(row.repository), commit: String(row.commit) } : null;
+  }
+
+  /** Chats that were removed before this time. */
+  removedChats(before: number): Chat[] {
+    return this.read(Chat, `from chat where body ->> 'removedAt' < ?`, before);
   }
 
   processes(): AgentProcess[] {
@@ -464,11 +521,24 @@ export class Store {
     return rows.map((row) => schema.parse(JSON.parse(String(row.body))));
   }
 
-  private migrate() {
+  /** The whole database under another name, before it becomes one that an older app cannot read. */
+  private keepBefore(folder: string) {
+    const name = `puffin-before-v${MIGRATIONS.length}-${new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-')}.db`;
+    const making = join(folder, `${name}.part`);
+    rmSync(making, { force: true });
+    this.db.prepare('vacuum into ?').run(making);
+    renameSync(making, join(folder, name));
+  }
+
+  private migrate(folder: string) {
+    for (const name of readdirSync(folder)) {
+      if (BEFORE.test(name) && Date.now() - statSync(join(folder, name)).mtimeMs > KEEP_BEFORE) rmSync(join(folder, name), { force: true });
+    }
     const version = Number(this.db.prepare('pragma user_version').get()!.user_version);
     if (version > MIGRATIONS.length) {
       throw new ProblemError('data-newer', `This data was made by a newer version of the app (data version ${version}).`);
     }
+    if (version > 0 && version < MIGRATIONS.length) this.keepBefore(folder);
     for (const [index, step] of MIGRATIONS.entries()) {
       if (index < version) continue;
       this.db.exec('begin');

@@ -1,5 +1,5 @@
-import { ProblemError, type ChangedRepository, type FileDiff, type Params, type ResultItem, type TestRun, type Turn, testsOf } from '../protocol/index.ts';
-import type { Copies } from './copies.ts';
+import { ProblemError, type ChangedRepository, type FileDiff, type Params, type Problem, type ResultItem, type TestRun, type Turn, testsOf } from '../protocol/index.ts';
+import type { Accepted, Copies } from './copies.ts';
 import { logFault } from './log.ts';
 import type { Store } from './store.ts';
 
@@ -22,9 +22,10 @@ export class Results {
     return this.testing.size > 0;
   }
 
-  /** After a crash. Nothing goes on by itself. */
-  start() {
+  /** After a crash. Finishes or undoes what the engine itself was changing; nothing else goes on by itself. */
+  async start() {
     for (const item of this.store.snapshot().items) if (item.kind === 'result') this.endTests(item.chatId);
+    for (const { itemId, ...outcome } of await this.copies.recover()) this.settle(itemId, outcome);
   }
 
   /** Shows what is in the copies after a turn. A turn that changed nothing leaves the result before it open. */
@@ -48,7 +49,7 @@ export class Results {
     const runs = result.repositories.flatMap(({ repositoryId, tests }) => {
       const command = this.store.repository(repositoryId)?.test;
       const copy = copies.find((one) => one.repositoryId === repositoryId)?.worktree;
-      return command && copy && (!tests || tests.state === 'stopped') ? [{ repositoryId, command, copy }] : [];
+      return command && copy && (!tests || tests.state === 'stopped') ? [{ repositoryId, command, copy, inSandbox: this.store.repository(repositoryId)!.sandbox }] : [];
     });
     if (!runs.length) return;
     const stop = new AbortController();
@@ -56,8 +57,8 @@ export class Results {
     this.store.write(() => {
       for (const { repositoryId, command } of runs) this.putTests(result.id, repositoryId, { command, state: 'running', output: '' });
     });
-    const each = runs.map(async ({ repositoryId, command, copy }) => {
-      const { hasWorked, output } = await this.copies.run(copy, command, stop.signal).catch((error: unknown) => {
+    const each = runs.map(async ({ repositoryId, command, copy, inSandbox }) => {
+      const { hasWorked, output } = await this.copies.run(copy, command, inSandbox, stop.signal).catch((error: unknown) => {
         if (!stop.signal.aborted) logFault('running the tests', error);
         return { hasWorked: false, output: 'The command could not be run.' };
       });
@@ -108,12 +109,21 @@ export class Results {
       throw error;
     });
     this.endTests(id.chatId);
-    const now = this.find(id);
+    this.settle(result.id, { accepted, problem });
+  }
+
+  /** Stores how an Accept ended. */
+  private settle(itemId: string, { accepted, problem }: { accepted: Accepted[]; problem: Problem | null }) {
+    const now = this.store.item(itemId);
+    if (now?.kind !== 'result') return;
     const repositories = now.repositories.map((one) => {
       const done = accepted.find(({ repositoryId }) => repositoryId === one.repositoryId);
       return done ? { ...one, accepted: { commit: done.commit, branch: done.branch, newer: done.newer } } : one;
     });
-    this.store.putItem({ ...now, repositories, problem, state: problem ? 'partly-accepted' : 'accepted' });
+    this.store.write(() => {
+      this.store.putItem({ ...now, repositories, problem, state: problem ? 'partly-accepted' : 'accepted' });
+      if (!problem) this.store.removeJob(itemId);
+    });
   }
 
   /** Returns what the agent has to do. */
@@ -146,6 +156,10 @@ export class Results {
     this.store.write(() => {
       this.store.putChat({ ...this.store.chat(chatId)!, rewoundAt: now });
       this.store.removeTurns(chatId, turn.number, now);
+      // The agent forgets what is taken away.
+      this.store.keepSession(chatId, chatId);
+      const before = this.store.keptSession(turn.id);
+      if (before !== undefined) this.store.setSession(chatId, before, true);
       // The result before it holds everything again.
       const last = this.last(chatId);
       if (last?.state === 'replaced') this.store.putItem({ ...last, state: 'open' });
@@ -161,6 +175,7 @@ export class Results {
     this.store.write(() => {
       this.store.putChat({ ...chat, rewoundAt: null });
       this.store.restoreTurns(chatId, chat.rewoundAt!);
+      this.store.setSession(chatId, this.store.keptSession(chatId) ?? null, true);
       if (before && this.last(chatId)!.id !== before.id) this.store.putItem({ ...before, state: 'replaced', problem: null });
     });
   }

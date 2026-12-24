@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import { ProblemError, type PlanItem } from '../src/protocol/index.ts';
 import { Store } from '../src/engine/store.ts';
-import { agentThat, eventually, firstOf, folder, naming, online, openTrusted, start, startChat, stop, type TestClient, until } from './engine-client.ts';
+import { agentThat, eventually, firstOf, folder, naming, online, openTrusted, start, startChat, stop, until, type TestClient } from './engine-client.ts';
 
 const modeOf = (client: TestClient, chatId: string) => client.chat(chatId).chat.modeId;
 const last = (client: TestClient, chatId: string) => client.chat(chatId).items.at(-1)!;

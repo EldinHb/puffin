@@ -1,7 +1,7 @@
 import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { connectionKey, openDataFolder } from '../system/data-folder.ts';
+import { connectionKey, copiesFolder, openDataFolder } from '../system/data-folder.ts';
 import { ClaudeAgent } from './agents/claude.ts';
 import { FakeAgent } from './agents/fake.ts';
 import { startEngine } from './engine.ts';
@@ -9,6 +9,7 @@ import { exitCodeFor } from '../system/problems.ts';
 import { logFault } from './log.ts';
 import { ScriptedCopies } from './scripted-copies.ts';
 import { rescue } from './rescue.ts';
+import { Worktrees } from './worktrees.ts';
 
 // The engine's own process. The app starts it with: engine.js <data folder> <socket> <claude|fake>
 // With "start-fresh" behind that it only replaces a damaged database, prints what it saved, and ends.
@@ -62,7 +63,7 @@ if (task === 'start-fresh') {
   }
 }
 
-const copies = agent === 'fake' ? new ScriptedCopies() : undefined;
+const scripted = agent === 'fake' ? new ScriptedCopies() : undefined;
 rmSync(join(folder, 'trusted-settings.json'), { force: true }); // Of an earlier version.
 
 const engine = await startEngine({
@@ -70,8 +71,8 @@ const engine = await startEngine({
   socketPath,
   key: connectionKey(folder),
   build: __BUILD__,
-  agents: copies ? (['fake', 'codex', 'antigravity'] as const).map((id) => new FakeAgent(undefined, id, copies)) : [new ClaudeAgent(folder)],
-  copies,
+  agents: scripted ? (['fake', 'codex', 'antigravity'] as const).map((id) => new FakeAgent(undefined, id, scripted)) : [new ClaudeAgent(folder)],
+  copies: scripted ?? ((store) => new Worktrees(store, copiesFolder(folder))),
   onDamaged: stop,
   onDone: stop,
 }).catch(cannotStart);
