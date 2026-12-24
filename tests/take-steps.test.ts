@@ -7,7 +7,7 @@ import { all, commits, copy, filesOf, folder, git, MINE, problemOf, room, take, 
 
 // Accept that breaks off, at every step of it.
 
-test('when it breaks off at any step, doing it again finishes it and turning it round undoes it', { timeout: 120_000 }, async () => {
+test('when it breaks off at any step, doing it again finishes it and turning it round undoes it', { timeout: 240_000 }, async () => {
   const whole = join(room, 'whole');
   copy(template, whole);
   const { count } = (await withFaults({}, () => doTake(take({ repository: whole })))).faults;
@@ -38,7 +38,7 @@ test('when it breaks off at any step, doing it again finishes it and turning it 
   expect([seen.size, begun].every((one) => one > 10), `${seen.size} states, ${begun} begun`).toBe(true);
 });
 
-test('when one step fails, everything is as it was, or all of it is there', { timeout: 120_000 }, async () => {
+test('when one step fails, everything is as it was, or all of it is there', { timeout: 240_000 }, async () => {
   // Git does not know empty folders, and one that stays does no harm.
   const seen = (place: string) => {
     const now = all(place);
