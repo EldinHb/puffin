@@ -55,10 +55,17 @@
 .chat:not(.new) .composer { display: flex; align-items: flex-end; gap: 8px; padding: 8px 8px 8px 18px; }
 .chat:not(.new) .composer textarea { margin: 0 0 5px; min-height: 24px; font-size: inherit; flex: 1; min-width: 0; }
 .chat:not(.new) .composer .row { margin: 0; flex: none; max-width: 60%; }
+/* With less room the model says less, and never half a word. The menu and the tip have all of it. */
+.composer .model .ic:first-child { display: none; }
+@container (max-width: 640px) { .composer .model .effort { display: none; } }
 @container (max-width: 480px) {
   .new .composer .row { flex-wrap: wrap; }
   .chat.new h1 { font-size: var(--t-title); }
-  .chat:not(.new) .composer .model { display: none; }
+}
+@container (max-width: 520px) {
+  .composer .model { width: 28px; padding: 0; flex: none; justify-content: center; }
+  .composer .model .ic:first-child { display: block; width: 18px; height: 18px; }
+  .composer .model > :not(:first-child) { display: none; }
 }
 /* A low pane has room for the box, not for a question above it. */
 @container (max-height: 300px) {

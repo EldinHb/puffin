@@ -17,7 +17,12 @@ test('a folder is trusted once before anything runs, and the message waits in th
   const card = view.getByRole('region', { name: 'Do you trust this folder?' });
   await expect(card).toContainText('.claude/settings.json');
   await expect(card).toContainText('pre-commit');
-  await expect(card.getByLabel('Settings that are not used')).toContainText('env.ANTHROPIC_BASE_URL');
+  const unused = card.getByLabel('Settings that are not used');
+  await expect(unused).toContainText('env.ANTHROPIC_BASE_URL');
+  await expect(unused).toContainText('Not used: only your own settings may decide this');
+  await expect(unused).not.toContainText('pre-commit');
+  await expect(card.getByLabel('What the folder brings')).not.toContainText('ANTHROPIC_BASE_URL');
+  await expect(card).toContainText('Puffin does not use them, because they can send your chat elsewhere or start programs');
   await puffin.send('Print recipes on one page');
   const other = card.getByRole('button', { name: 'Choose another folder' });
   await expect(other).toBeFocused();

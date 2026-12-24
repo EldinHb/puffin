@@ -29,6 +29,25 @@ test('loose matches only show when nothing matches clearly', () => {
   expect(search('pnae', some, []).length).toBeGreaterThan(1);
 });
 
+test('a typo shows what it is most likely meant to be, and nothing that is only a little like it', () => {
+  const commands: [string, string?][] = [
+    ['New chat'], ['Rename this chat', 'title'], ['Remove this chat', 'delete'], ['Projects and chats'], ['Open a folder', 'project add'],
+    ['Split right', 'pane vertical'], ['Make panes equal', 'balance resize same size'], ['Next tab'], ['Hide the sidebar', 'toggle panel'],
+    ['Use light mode', 'change theme appearance night day'], ['Use dark mode', 'change theme appearance night day'],
+    ['Use the Ledger theme', 'change appearance'], ['Use the colour Beak', 'change theme color appearance'], ['Keyboard', 'keys shortcuts'],
+  ];
+  const all = commands.map(([title, also = '']) => ({ id: title, title, also }));
+  const found = (query: string) => search(query, all, []).map(({ found }) => found.title);
+  expect(found('nc')).toEqual(['New chat']);
+  expect(found('chta').sort()).toEqual(['New chat', 'Projects and chats', 'Remove this chat', 'Rename this chat']);
+  expect(found('splti')).toEqual(['Split right']);
+  expect(found('sidebra')).toEqual(['Hide the sidebar']);
+  expect(found('keybaord')).toEqual(['Keyboard']);
+  expect(found('drak')).toEqual(['Use dark mode']);
+  expect(found('fodler')).toEqual(['Open a folder']);
+  expect(found('thmee')[0]).toBe('Use the Ledger theme');
+});
+
 test('marks the letters that matched', () => {
   const marks = match('nc', { id: '', title: 'New chat' })!.marks;
   expect(pieces('New chat', marks).filter((one) => one.isMarked).map((one) => one.text)).toEqual(['N', 'c']);

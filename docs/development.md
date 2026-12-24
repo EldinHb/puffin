@@ -74,7 +74,7 @@ const { chatId } = await request('startChat', { projectId, agentId, modelId, eff
 - **Hidden characters** in approvals and steps arrive as `⟨U+202E⟩`. Show them as they are; the window marks them.
 - **The connection** restores itself. Requests made without one fail with code `offline`.
 - **An engine that hangs:** `state.problem.code` is `engine-hangs` while `connection` stays as it was. Offer `window.puffin.restartEngine()`. The problem goes when the engine answers again.
-- **A damaged database:** `state.problem.code` is `data-damaged`, and the app waits. Offer `window.puffin.startFresh()`, and show what it returns: how many chats were saved, whether that was all, and where the damaged file is.
+- **A damaged database:** `state.problem.code` is `data-damaged`, and the app waits. Offer `window.puffin.startFresh()`, and show what it returns: how many chats were saved, whether that was all, and where the damaged file is. That stays in the title bar until the user closes it (`kept` in `shell/state.ts`).
 - **Never lost, never twice:** give `startChat` and `sendMessage` a `messageId`, a new one for each message. After `offline` nobody knows whether it arrived, so send it again with the same id. The engine carries out one id once, also after a restart. `chat/sending.ts` does this for messages.
 
 ## Claude Code

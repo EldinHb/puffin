@@ -136,3 +136,76 @@ test('after scrolling up while text streams, a button goes to the newest', async
   await garden.finished();
   await expect(garden.view.getByText('This is the end of the long reply.')).toBeInViewport();
 });
+
+test('model and effort can be chosen in a pane of any width, and their names are never cut off', async ({ garden }) => {
+  const { page } = garden;
+  const fits = async () => {
+    const wrong = await garden.view.locator('.composer').evaluate((box) => {
+      const edge = box.getBoundingClientRect();
+      const parts = [...box.querySelectorAll<HTMLElement>('.row > *, .row .chip > span')].filter((one) => one.offsetWidth > 0 && !one.classList.contains('grow'));
+      return parts
+        .filter((one) => one.scrollWidth > one.clientWidth + 1 || one.getBoundingClientRect().right > edge.right || one.getBoundingClientRect().left < edge.left)
+        .map((one) => one.textContent);
+    });
+    expect(wrong).toEqual([]);
+  };
+  const width = () => garden.view.evaluate((one) => one.clientWidth);
+  /** From a wide pane to the smallest one there can be. */
+  const sweep = async (check: () => Promise<void>) => {
+    const seen: number[] = [];
+    for (const size of [1200, 1000, 900, 850, 760, 720]) {
+      await garden.size(size, 600);
+      await expect.poll(() => page.evaluate(() => innerWidth)).toBe(size);
+      await check();
+      seen.push(await width());
+    }
+    return seen;
+  };
+  const model = garden.view.getByRole('button', { name: /^Model:/ });
+
+  await sweep(async () => {
+    await fits();
+    await expect(garden.view.getByRole('button', { name: 'Effort: Medium' })).toBeVisible();
+  });
+  await garden.say('Hello');
+  // A name as long as the real ones get, and a cost to match.
+  const real = () =>
+    garden.view.evaluate((view) => {
+      view.querySelector('.composer .model > span')!.firstChild!.nodeValue = 'Sonnet 5.6';
+      view.querySelector('.composer .effort')!.lastChild!.nodeValue = 'Extra high';
+      view.querySelector('.composer .use')!.firstChild!.nodeValue = 'about $12.34';
+    });
+  const check = async () => {
+    await real();
+    await fits();
+    await expect(model).toBeVisible();
+  };
+  await sweep(check);
+  await garden.size(1440, 900);
+  await garden.paneKey('|');
+  await garden.tab('Hello').click();
+  const narrow = await sweep(check);
+  expect(Math.min(...narrow)).toBeLessThan(300);
+
+  // By keyboard, in the narrowest pane and while the agent works.
+  await garden.size(850, 600);
+  await expect.poll(width).toBeLessThan(300);
+  await garden.send('long');
+  await garden.box.fill('more');
+  await expect(garden.view.getByRole('button', { name: 'Stop' })).toBeVisible();
+  await fits();
+  await model.focus();
+  await page.keyboard.press('Enter');
+  await page.getByRole('menuitemradio', { name: 'High' }).press('Enter');
+  await expect(model).toHaveAccessibleName('Model: Fake Large, High');
+  await expect(model).toBeFocused();
+
+  // And at 200%.
+  await garden.size(1440, 900);
+  for (let step = 0; step < 8; step++) await page.keyboard.press('Meta+=');
+  await expect(model).toBeVisible();
+  await fits();
+  await model.click();
+  await page.getByRole('menuitemradio', { name: 'Low' }).click();
+  await expect(model).toHaveAccessibleName('Model: Fake Large, Low');
+});

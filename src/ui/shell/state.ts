@@ -116,11 +116,9 @@ export const snack = createStore<Snack | null>(null);
 let snackTimer: ReturnType<typeof setTimeout> | undefined;
 
 const SNACK_TIME = 7000;
-let snackTime = SNACK_TIME;
 
 /** A short message in the title bar, where it covers nothing. It leaves by itself; what it can undo stays possible. */
-export function showSnack(text: string, undo: Undo | null = null, time = SNACK_TIME) {
-  snackTime = time;
+export function showSnack(text: string, undo: Undo | null = null) {
   if (undo) undos.set((now) => [...now, undo].slice(-UNDOS));
   snack.set({ text, undo });
   holdSnack(false);
@@ -129,8 +127,18 @@ export function showSnack(text: string, undo: Undo | null = null, time = SNACK_T
 /** While the pointer or the focus is on it, it stays. */
 export function holdSnack(isHeld: boolean) {
   clearTimeout(snackTimer);
-  if (!isHeld) snackTimer = setTimeout(() => snack.set(null), snackTime);
+  if (!isHeld) snackTimer = setTimeout(() => snack.set(null), SNACK_TIME);
 }
+
+/** Where the damaged database is, until the user closes it. Also after a restart. */
+export interface Kept {
+  text: string;
+  path: string;
+}
+
+export const kept = savedStore<Kept | null>('kept', null, (saved) =>
+  isRecord(saved) && typeof saved.text === 'string' && typeof saved.path === 'string' ? { text: saved.text, path: saved.path } : null,
+);
 
 /** Read out by a screen reader. */
 export const spoken = createStore('');

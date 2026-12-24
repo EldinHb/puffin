@@ -15,6 +15,8 @@ export interface Findable {
 
 interface Hit {
   score: number;
+  /** The letters are not all there as they were typed. */
+  isTypo?: boolean;
   marks: Marks;
 }
 
@@ -50,9 +52,12 @@ function matchPart(part: string, text: string): Hit | null {
   for (const { word, at } of words) {
     for (const length of [part.length - 1, part.length, part.length + 1]) {
       if (word.length < length) continue;
-      const wrong = edits(part, word.slice(0, length));
-      const score = 48 - wrong * 6 - (word[0] === part[0] ? 0 : 8);
-      if (wrong <= allowed && score > (best?.score ?? 0)) best = { score, marks: [[at, length]] };
+      const guess = word.slice(0, length);
+      const wrong = edits(part, guess);
+      // The same letters in another order is the likeliest slip.
+      const isSwapped = [...part].sort().join('') === [...guess].sort().join('');
+      const score = 48 - wrong * 6 + (isSwapped ? 5 : 0) - (word[0] === part[0] ? 0 : 8);
+      if (wrong <= allowed && score > (best?.score ?? 0)) best = { score, isTypo: true, marks: [[at, length]] };
     }
   }
   return best;
@@ -62,16 +67,18 @@ export function match(query: string, { title, sub, also }: Findable): Hit | null
   const parts = query.toLowerCase().split(/\s+/).filter(Boolean);
   let score = 0;
   let marks: Marks = [];
+  let isTypo = false;
   for (const part of parts) {
     const inTitle = matchPart(part, title);
     if (inTitle) marks.push(...inTitle.marks);
-    const beside = [also, sub].map((text) => (text ? (matchPart(part, text)?.score ?? 0) : 0));
-    const worth = inTitle?.score ?? Math.max(...beside) * 0.55;
-    if (!worth) {
+    const beside = [also, sub].flatMap((text) => (text && matchPart(part, text)) || []).sort((a, b) => b.score - a.score)[0];
+    const hit = inTitle ?? (beside && { ...beside, score: beside.score * 0.55 });
+    if (!hit) {
       score = 0;
       break;
     }
-    score += worth / parts.length;
+    score += hit.score / parts.length;
+    isTypo ||= hit.isTypo ?? false;
   }
   if (parts.length > 1 && title.toLowerCase().startsWith(parts.join(' '))) score = 125;
 
@@ -82,26 +89,35 @@ export function match(query: string, { title, sub, also }: Findable): Hit | null
     const worth = at === 0 ? 92 : at > 0 ? 66 : 0;
     if (worth > score) {
       score = worth;
+      isTypo = false;
       marks = words.slice(at, at + letters.length).map((word) => [word.at, 1]);
     }
   }
-  return score ? { score, marks } : null;
+  return score ? { score, marks, isTypo } : null;
 }
 
 /** From here on a match is clear: the title has these words. */
 const CLEAR = 88;
 /** Below this it is only related: a typo, a part of a word, or another word for it. */
 const LOOSE = 72;
+/** Typos this much less likely than the best one do not show. */
+const UNLIKELY = 5;
 
-/** The best matches first. What was used lately, and short names, win a tie. Loose matches only show when none is clear. */
+/**
+ * The best matches first. What was used lately, and short names, win a tie. Loose matches only show when
+ * none is clear, and typos when nothing has the letters as they are.
+ */
 export function search<T extends Findable>(query: string, list: T[], recent: string[]): { found: T; marks: Marks }[] {
   const hits = list.flatMap((found) => {
     const hit = match(query, found);
     return hit ? [{ found, hit }] : [];
   });
   const isClear = hits.some(({ hit }) => hit.score >= CLEAR);
+  const hasExact = hits.some(({ hit }) => !hit.isTypo);
+  const likely = Math.max(...hits.map(({ hit }) => hit.score)) - UNLIKELY;
+  const isShown = ({ score, isTypo }: Hit) => (isClear ? score >= LOOSE : !isTypo || (!hasExact && score >= likely));
   return hits
-    .filter(({ hit }) => !isClear || hit.score >= LOOSE)
+    .filter(({ hit }) => isShown(hit))
     .map(({ found, hit }) => {
       const age = recent.indexOf(found.id);
       const score = hit.score - Math.floor(found.title.length / 4) * 0.2 + (age === -1 ? 0 : 6 - age * 0.4);
