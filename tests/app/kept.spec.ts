@@ -76,8 +76,11 @@ test('a full disk that is found out before Accept looks does not leave the title
   await expect(window.getByRole('region', { name: 'Needs you' })).toContainText('Cannot be accepted yet');
   await expect(window.locator('.chatrow .item')).toHaveAccessibleDescription('Cannot be accepted yet');
   await expect(window.getByRole('tab', { selected: true })).toHaveAccessibleDescription('Cannot be accepted yet');
-  await result.getByRole('button', { name: 'Accept into main' }).click();
-  await expect(view.getByText('Accepted into main on this computer.')).toBeVisible();
+  await garden.app.close();
+  await garden.open();
+  await expect(garden.view.getByRole('region', { name: 'Result' }).getByRole('heading', { level: 3 })).toHaveText('Cannot be accepted yet');
+  await garden.view.getByRole('button', { name: 'Accept into main' }).click();
+  await expect(garden.view.getByText('Accepted into main on this computer.')).toBeVisible();
 });
 
 test('files that you changed by hand and that a way back replaced are named, until the chat goes on', async ({ garden }) => {

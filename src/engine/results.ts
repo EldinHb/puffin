@@ -1,11 +1,13 @@
 import { isDeepStrictEqual } from 'node:util';
-import { ProblemError, type ChangedRepository, type FileDiff, type Item, type Params, type Problem, type ResultItem, type TestRun, type Turn, testsOf } from '../protocol/index.ts';
+import { ProblemError, toProblem, type ChangedRepository, type FileDiff, type Item, type Params, type Problem, type ResultItem, type TestRun, type Turn, testsOf } from '../protocol/index.ts';
 import type { Accepted, Copies, Finished, TellSaved } from './copies.ts';
 import { logFault } from './log.ts';
 import type { Store } from './store.ts';
 import type { Saved } from './take.ts';
 import { visible } from './visible.ts';
 
+/** Why an Accept was refused, when that is still so until the user does something. */
+const LASTING = new Set<Problem['code']>(['conflict', 'cannot-accept', 'folder-missing', 'disk-full']);
 /** How much of what the tests print is kept, in characters. */
 const KEPT_OUTPUT = 20_000;
 const MOST_NAMED = 10;
@@ -144,8 +146,12 @@ export class Results {
     const result = { ...known, repositories: known.repositories.map((one) => (one.accepted ? one : { ...one, message: messages.find(({ repositoryId }) => repositoryId === one.repositoryId)?.message ?? one.message })) };
     if (messages.length) this.store.putItem(result); // What the user wrote stays, also when it cannot be accepted now.
     const { accepted, problem } = await this.copies.accept(this.store.chat(id.chatId)!, result).catch((error: unknown) => {
-      const { problem } = error instanceof ProblemError ? error : { problem: null };
-      if (result.state === 'open' && ['conflict', 'cannot-accept', 'folder-missing'].includes(problem?.code ?? '')) this.store.putItem({ ...this.find(id), problem });
+      const problem = toProblem(error);
+      try {
+        if (result.state === 'open' && LASTING.has(problem.code)) this.store.putItem({ ...this.find(id), problem });
+      } catch (fault) {
+        logFault('keeping why an Accept was refused', fault); // Such as with a full disk. The user still hears why.
+      }
       throw error;
     });
     this.endTests(id.chatId);

@@ -1,4 +1,6 @@
-import { execFile, execFileSync, spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { platform } from 'node:os';
 import type { Readable, Writable } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
@@ -18,7 +20,15 @@ export interface AgentProcess {
   started: string;
   /** Only the program: its arguments may hold a password. */
   program: string;
+  /** Only of what the engine started itself: everything that comes from it has this in its environment. */
+  mark?: string | null;
 }
+
+const MARK = 'PUFFIN_RUN';
+/** By process number, from the start until the engine has written it down. */
+const marks = new Map<number, string>();
+/** How long an agent has to wait for a look, at most. */
+const LONGEST_LOOK = 3000;
 
 const LOOK_EVERY = 500;
 const COLUMNS = ['-o', 'pid=,ppid=,pgid=,lstart=,comm='];
@@ -31,6 +41,18 @@ function readList(output: string): Listed[] {
     const [, pid, parent, group, started, program] = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+\s+\S+\s+\S+\s+\S+\s+\S+)\s+(.*)$/.exec(line) ?? [];
     return pid ? [{ pid: Number(pid), parent: Number(parent), group: Number(group), started: started!, program: program!.trim() }] : [];
   });
+}
+
+/**
+ * What has one of these marks. A program with a group of its own whose parent is gone cannot be found in
+ * another way. macOS does not show the environment of its own programs, such as `sleep`, so this is no
+ * substitute for looking in time. The text holds passwords, so nothing of it is kept.
+ */
+async function markedWith(wanted: string[]): Promise<AgentProcess[]> {
+  if (!wanted.length || platform() !== 'darwin') return [];
+  const { stdout } = await promisify(execFile)('ps', ['-axwwE', '-o', 'pid=,command='], PS);
+  const found = new Set(stdout.split('\n').filter((line) => wanted.some((mark) => line.includes(`${MARK}=${mark}`))).map((line) => Number.parseInt(line, 10)));
+  return found.size ? (await listAll()).filter(({ pid }) => found.has(pid)).map(withoutParent) : [];
 }
 
 const listAll = async () => readList((await promisify(execFile)('ps', ['-ax', ...COLUMNS], PS)).stdout);
@@ -49,17 +71,37 @@ export function identify(pid: number): AgentProcess | null {
  * down: it first waits for a line on an extra pipe, and leaves when the engine dies before that.
  */
 export function spawnRecorded(command: string, args: string[], options: { cwd?: string; env?: NodeJS.ProcessEnv; signal?: AbortSignal }, record: (pid: number) => void) {
+  const mark = randomUUID();
   const child = spawn('/bin/sh', ['-c', 'read -r go <&3 && exec "$0" "$@" 3<&-', command, ...args], {
     ...options,
+    env: { ...(options.env ?? process.env), [MARK]: mark },
     detached: true,
     // Nothing is kept of what it says on stderr: that can hold anything.
     stdio: ['pipe', 'pipe', 'ignore', 'pipe'],
   });
   const gate = child.stdio[3] as Writable;
   gate.on('error', () => {}); // It was stopped before it began.
-  if (child.pid) record(child.pid);
+  if (child.pid) {
+    marks.set(child.pid, mark);
+    record(child.pid);
+    marks.delete(child.pid);
+  }
   gate.end('go\n');
   return child as typeof child & { stdin: Writable; stdout: Readable };
+}
+
+/**
+ * Ends a program at once, and first looks what it started: nothing leads to that when it is gone.
+ * Meanwhile it stands still, so that it cannot start more.
+ */
+export async function killAfterLook(child: Pick<ChildProcess, 'kill' | 'exitCode' | 'signalCode'>, look: () => Promise<void>) {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  child.kill('SIGSTOP');
+  try {
+    await look();
+  } finally {
+    child.kill('SIGKILL');
+  }
 }
 
 /** The processes of one turn, or of one question to an agent. */
@@ -67,10 +109,12 @@ export class ProcessTree {
   private readonly known = new Map<number, AgentProcess>();
   private readonly timer: NodeJS.Timeout;
   private looking: Promise<void> | null = null;
+  private readonly mark: string | null;
 
   constructor(private readonly store: Store, pid: number) {
     const leader = identify(pid);
-    if (leader) this.keep(leader);
+    this.mark = marks.get(pid) ?? null;
+    if (leader) this.keep({ ...leader, mark: this.mark });
     this.timer = setInterval(() => void this.look(), LOOK_EVERY);
   }
 
@@ -79,7 +123,17 @@ export class ProcessTree {
     clearInterval(this.timer);
     await this.looking;
     await this.look();
+    if (this.mark && this.store.isOpen) {
+      const marked = await markedWith([this.mark]).catch((error: unknown) => (logFault('looking for processes', error), []));
+      if (this.store.isOpen) for (const one of marked) if (this.known.get(one.pid)?.started !== one.started) this.keep(one);
+    }
     if (this.store.isOpen) await endProcesses(this.store, [...this.known.values()]);
+  }
+
+  /** Call it before a program goes away by itself or is ended: what it started is found through it. Does not fail, and does not take long. */
+  async lookNow() {
+    const looked = (this.looking ?? Promise.resolve()).then(() => this.look()); // One that is going on can have missed the newest.
+    await Promise.race([looked, sleep(LONGEST_LOOK, undefined, { ref: false })]);
   }
 
   private look(): Promise<void> {
@@ -110,9 +164,19 @@ export class ProcessTree {
   private keep(one: AgentProcess) {
     const before = this.known.get(one.pid);
     if (before?.started === one.started && before.program === one.program && before.group === one.group) return;
-    this.known.set(one.pid, one);
-    this.store.addProcess(one);
+    const whole = { ...one, mark: one.mark ?? (before?.started === one.started ? before.mark : null) };
+    this.known.set(one.pid, whole);
+    this.store.addProcess(whole);
   }
+}
+
+/** After a crash: ends what the last engine wrote down, and what comes from it. */
+export async function endLeftBehind(store: Store) {
+  const records = store.processes();
+  const marked = await markedWith(records.flatMap(({ mark }) => mark ?? [])).catch((error: unknown) => (logFault('looking for processes', error), []));
+  const others = marked.filter(({ pid }) => !records.some((one) => one.pid === pid));
+  for (const one of others) store.addProcess(one);
+  await endProcesses(store, [...records, ...others]);
 }
 
 /** Ends these processes with everything in their groups, and forgets each one only when it is gone. */

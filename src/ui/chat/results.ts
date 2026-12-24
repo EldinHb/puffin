@@ -63,7 +63,7 @@ const naming = ({ chatId, turnId, id }: ResultItem) => ({ chatId, turnId, itemId
 export const accept = (result: ResultItem) =>
   deal(result, 'Accepting', 'Accepted', async () => {
     await request('acceptResult', { ...naming(result), messages: changedMessages(result) }).catch((error: unknown) => {
-      // On a full disk the engine cannot write down that it did not work. It has to show all the same.
+      // The engine keeps this with the result, unless the disk is too full for that as well. It has to show all the same.
       if (error instanceof ProblemError && error.problem.code === 'disk-full' && result.state === 'open') showItem({ ...result, problem: error.problem });
       throw error;
     });
