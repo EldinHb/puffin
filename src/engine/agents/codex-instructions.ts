@@ -4,7 +4,8 @@ import { isInside } from '../paths.ts';
 import type { TurnInput, TurnRepository } from './agent.ts';
 
 // Codex reads the AGENTS.md of a project only together with its settings, hooks and rules, and those
-// may not count here. So Puffin reads these files the way Codex does, and passes them on.
+// may not count here. So Puffin reads these files the way Codex does, and passes them on. Antigravity
+// only misses those that git ignores.
 
 /** What Codex reads itself, unless the user set another number. */
 const MOST = 32 * 1024;
@@ -13,10 +14,12 @@ interface Options {
   /** Other names that the user set, for when a folder has no AGENTS.md. */
   names?: string[];
   most?: number;
+  /** Only the files that a copy does not have, for an agent that reads the others itself. */
+  isOnlyLeftOut?: boolean;
 }
 
 /** From the top of the repository down to the folder, one file for each folder. */
-export function projectInstructions({ folder, repository, origin }: Pick<TurnRepository, 'folder' | 'repository' | 'origin'>, { names = [], most = MOST }: Options = {}): string {
+export function projectInstructions({ folder, repository, origin }: Pick<TurnRepository, 'folder' | 'repository' | 'origin'>, { names = [], most = MOST, isOnlyLeftOut = false }: Options = {}): string {
   const top = repository && isInside(repository, folder) ? repository : folder;
   const folders = [folder];
   while (folders[0] !== top) folders.unshift(dirname(folders[0]!));
@@ -26,7 +29,9 @@ export function projectInstructions({ folder, repository, origin }: Pick<TurnRep
     // A personal file that git ignores is only in the user's own folder, not in a copy.
     const own = join(origin, relative(folder, from));
     for (const name of ['AGENTS.override.md', 'AGENTS.md', ...names]) {
-      const text = read(top, join(from, name)) ?? (own === from ? null : read(ownTop, join(own, name)));
+      const here = read(top, join(from, name));
+      if (here !== null && isOnlyLeftOut) continue;
+      const text = here ?? (own === from ? null : read(ownTop, join(own, name)));
       if (!text?.trim() || left <= 0) continue;
       const part = Buffer.from(text).subarray(0, left).toString('utf8');
       left -= Buffer.byteLength(text);

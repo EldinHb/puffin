@@ -28,7 +28,7 @@ test('no token of the user is in it, and a test that adds one does not start', (
   execFileSync('gh', ['pr', 'create'], { env });
   expect(callsIn(home)).toBe('gh pr create\n');
   expect(folders.some((folder) => existsSync(join(folder, 'git')))).toBe(true);
-  expect(closedEnv(home, { GH_TOKEN: FAKE_TOKEN, removeStandIns }).GH_TOKEN).toBe(FAKE_TOKEN);
+  expect(closedEnv(home, { GH_TOKEN: FAKE_TOKEN }).GH_TOKEN).toBe(FAKE_TOKEN);
   expect(() => closedEnv(home, { GH_TOKEN: 'real' })).toThrow('GH_TOKEN would reach the agent');
 });
 
