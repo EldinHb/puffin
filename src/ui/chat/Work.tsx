@@ -86,7 +86,7 @@ function Step({ step }: { step: StepItem }) {
         {state === 'failed' && ' (failed)'}
         {state === 'stopped' && ' (stopped)'}
       </b>
-      {about && <span className={cx('dim', !words && 'path')}>{isOpen && !words ? '' : about}</span>}
+      {about && <span className={cx('dim', !words && 'path', ours && 'ours')}>{isOpen && !words ? '' : about}</span>}
     </>
   );
   return (

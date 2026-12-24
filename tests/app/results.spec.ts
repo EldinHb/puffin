@@ -239,6 +239,11 @@ test('a chat with branches that are nowhere else asks before it goes, and can ke
   await garden.chooseTwo();
   await garden.say('A job with branches');
   const { page } = garden;
+  // Before that, the work says it in plain words, and all of them can be read.
+  await garden.view.getByRole('button', { name: /^Worked for/ }).click();
+  const step = garden.view.locator('.steps li', { hasText: 'Keep commits on try-zones in the copy' }).locator('.ours');
+  await expect(step).toHaveText(/^The agent made them in its copy of garden-planner\. .* when you want them\.$/);
+  expect(await step.evaluate((one) => one.scrollWidth <= one.clientWidth && one.scrollHeight <= one.clientHeight + 1)).toBe(true);
   const row = page.locator('.chatrow .item');
   const asked = page.getByRole('dialog', { name: 'Remove “A job with branches”?' });
   await row.focus();

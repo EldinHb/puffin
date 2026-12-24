@@ -165,7 +165,9 @@ button.fold:hover { background: var(--surface-container-high); }
 .step { display: flex; align-items: center; gap: 8px; text-align: left; border-radius: var(--r-s); }
 .step > b { flex: none; max-width: 100%; font-weight: 520; }
 .step > .dim { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.step[aria-expanded=true] > .dim { white-space: normal; }
+.step[aria-expanded=true] > .dim, .step > .ours { white-space: normal; }
+.step:has(> .ours) { flex-wrap: wrap; row-gap: 0; }
+.step > .ours { flex-basis: 100%; order: 1; }
 .steps .step > .ic { flex: none; margin: 0; transition: transform var(--fast) var(--spring); }
 .step[aria-expanded=true] > .ic { transform: rotate(90deg); }
 button.step:hover > b { text-decoration: underline; text-underline-offset: 3px; }
