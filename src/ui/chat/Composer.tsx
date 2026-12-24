@@ -1,19 +1,21 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import type { Agent, AgentModel, ChatState, WaitingMessage } from '../../protocol/index.ts';
+import { repositoriesOf, type Agent, type AgentModel, type ChatState, type WaitingMessage } from '../../protocol/index.ts';
 import { request, useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import type { IconName } from '../icons/icons.ts';
 import { focusInside } from '../lib/focus.ts';
-import { cx, dollars, dollarsAtLeast } from '../lib/text.ts';
+import { cx, dollars, dollarsAtLeast, listed } from '../lib/text.ts';
 import { useStore } from '../lib/store.ts';
 import { placed, placeOf } from '../lib/places.ts';
 import { tabById } from '../panes/workspace.ts';
 import { openMenu, type MenuItem } from '../shell/state.ts';
 import { attempt, modeOf, openFolder, problems, sendDraft, setProblem, startChat, stopTurn, takeBack } from './actions.ts';
 import { choices, choose, drafts, lastChoice, resolve, setDraft, type Start } from './drafts.ts';
+import { limitChoices, limitItems, limitName, money, whyNoLimit } from './limit.ts';
 import { splitModels } from './models.ts';
 import { MODE_ICONS, modeItems, nextMode } from './modes.ts';
 import { Notice } from './Notice.tsx';
+import { addItem, openRepositories, placeOfTab } from './repositories.ts';
 import { sending } from './sending.ts';
 import { Trust } from './Trust.tsx';
 import { isWorking, totalUse } from './turns.ts';
@@ -55,7 +57,7 @@ export function Composer({ tabId, chat, onSend }: { tabId: string; chat: ChatSta
   }, [text]);
 
   return (
-    <form className="composer" onSubmit={submit}>
+    <form className={cx('composer', chat && chat.chat.repositories.length > 1 && 'stacked')} onSubmit={submit}>
       <textarea
         ref={box}
         rows={1}
@@ -92,12 +94,20 @@ export function ComposerNews({ tabId, chat }: { tabId: string; chat: ChatState |
   const problem = useStore(problems, (all) => all[chat?.chat.id ?? tabId]);
   const agent = useEngine((state) => state.agents.find((one) => one.id === chat?.chat.agentId));
   const start = useStart(tabId);
-  const chatProject = useEngine((state) => state.projects.find((one) => one.id === chat?.chat.projectId));
-  const project = chat ? chatProject : start.project;
   const shown = problem ?? (chat ? agent?.problem : start.agent?.problem);
   const repositories = useEngine((state) => state.repositories);
-  const list = chat?.chat.repositories ?? project?.repositories ?? [];
+  const list = chat?.chat.repositories ?? start.repositories;
   const untrusted = repositories.find(({ id, trustedAt }) => trustedAt === null && list.some(({ repositoryId }) => repositoryId === id));
+  const wayOut =
+    untrusted?.id === list[0]?.repositoryId
+      ? { name: 'Choose another folder', run: () => void chooseFolder(tabId) }
+      : {
+          name: 'Leave it out',
+          run: () => {
+            choose(tabId, { repositories: start.repositories.filter(({ repositoryId }) => repositoryId !== untrusted!.id) });
+            focusInside(tabId);
+          },
+        };
   const onTrusted = () => {
     setProblem(chat?.chat.id ?? tabId, undefined);
     focusInside(tabId);
@@ -105,7 +115,7 @@ export function ComposerNews({ tabId, chat }: { tabId: string; chat: ChatState |
   return (
     <>
       {untrusted && (
-        <Trust key={untrusted.id} repository={untrusted} onChooseOther={chat ? undefined : () => void chooseFolder(tabId)} onDone={onTrusted} />
+        <Trust key={untrusted.id} repository={untrusted} other={chat ? undefined : wayOut} onDone={onTrusted} />
       )}
       {shown && <Notice problem={shown} />}
       {chat && chat.chat.waiting.length > 0 && <Waiting chat={chat} />}
@@ -146,12 +156,13 @@ function OnItsWay({ chatKey, waiting = [] }: { chatKey: string; waiting?: Waitin
 function Waiting({ chat: state }: { chat: ChatState }) {
   const { chat } = state;
   const isBusy = isWorking(state);
+  const takesMessages = useEngine((state) => state.agents.find(({ id }) => id === chat.agentId)?.takesMessages ?? true);
   return (
     <ul className="waiting" aria-label="Messages that wait">
       {chat.waiting.map((message) => (
         <li key={message.id}>
           <span data-tip={message.text}>{message.text}</span>
-          <small className="dim">{isBusy ? 'Waits for the agent' : 'Not sent'}</small>
+          <small className="dim">{!isBusy ? 'Not sent' : takesMessages ? 'Waits for the agent' : 'Waits until the agent is done'}</small>
           <button type="button" className="icon" aria-label="Take back" data-tip="Take back" onClick={() => void takeBack(chat.id, message.id)}>
             <Icon name="undo" />
           </button>
@@ -190,22 +201,28 @@ function StartChips({ tabId }: { tabId: string }) {
   const repositories = useEngine((state) => state.repositories);
   const projects = placed(all, repositories);
   const agents = useEngine((state) => state.agents);
-  const { project, agent, model, effortId } = useStart(tabId);
+  const { project, agent, model, effortId, limit, repositories: own } = useStart(tabId);
+  const noLimit = whyNoLimit(model);
 
   const name = project && [project.name, placeOf(project, projects)].filter(Boolean).join(', ');
   const pickProject = (anchor: HTMLElement) => {
     if (!projects.length) return void chooseFolder(tabId);
     openMenu(anchor, 'Project', [
-      ...projects.map(({ id, name, folder }) => ({ text: name, sub: folder, checked: id === project?.id, run: () => choose(tabId, { projectId: id }) })),
+      ...projects.map(({ id, name, folder }, index) => {
+        const inside = repositoriesOf({ repositories }, all[index]!);
+        return { text: name, sub: inside.length > 1 ? listed(inside.map(({ name }) => name)) : folder, checked: id === project?.id, run: () => choose(tabId, { projectId: id }) };
+      }),
       { text: 'Open another folder', icon: 'folder_open', run: () => void chooseFolder(tabId) },
+      ...(own.length === 1 ? [addItem(anchor, placeOfTab(tabById(tabId)!)!)] : []),
     ]);
   };
 
   return (
     <>
-      <Chip icon="folder" label={project ? `Project: ${name}` : undefined} onOpen={pickProject}>
+      <Chip icon="folder" className="folder" label={project ? `Project: ${name}` : undefined} onOpen={pickProject}>
         {name ?? 'Choose a folder'}
       </Chip>
+      <RepositoriesChip tabId={tabId} count={own.length} />
       {!agents.length && <span className="dim">Looking for agents…</span>}
       {agent && (
         <Chip
@@ -242,8 +259,42 @@ function StartChips({ tabId }: { tabId: string }) {
           {effortName(agent, model.id, effortId)}
         </Chip>
       )}
+      {agent && model && (
+        <Chip
+          label={`Spending limit: ${noLimit ? 'No limit' : limitName(limit)}`}
+          tip={noLimit ?? 'Spending limit for this chat'}
+          onOpen={(anchor) => openMenu(anchor, 'Limit', limitItems(limitChoices(noLimit ? null : limit, 0, noLimit), noLimit, (limit) => choose(tabId, { limit })))}
+        >
+          {noLimit ? 'No limit' : limitName(limit)}
+        </Chip>
+      )}
       <ModeChip tabId={tabId} />
     </>
+  );
+}
+
+/** Only there when a chat has more than one. */
+function RepositoriesChip({ tabId, count, isQuiet = false }: { tabId: string; count: number; isQuiet?: boolean }) {
+  const place = () => placeOfTab(tabById(tabId)!);
+  if (count < 2) return null;
+  return (
+    <button
+      type="button"
+      className={cx('chip repositories', isQuiet && 'quiet')}
+      aria-haspopup="menu"
+      aria-label={`${count} repositories`}
+      data-tip="The repositories of this chat"
+      onClick={(event) => {
+        const now = place();
+        if (now) openRepositories(event.currentTarget, now);
+      }}
+    >
+      <Icon name="folder" />
+      <span>
+        {count}
+        <span className="unit"> repositories</span>
+      </span>
+    </button>
   );
 }
 
@@ -275,9 +326,13 @@ const effortName = (agent: Agent, modelId: string, effortId: string | null) =>
 function ChatChips({ tabId, chat: state }: { tabId: string; chat: ChatState }) {
   const { chat } = state;
   const agent = useEngine((state) => state.agents.find((one) => one.id === chat.agentId));
+  const isOneOfMany = useEngine((state) => state.agents.length > 1);
   const model = agent?.models.find((one) => one.id === chat.modelId);
   const use = totalUse(state);
   const name = model && shortName(model.name);
+  const noLimit = whyNoLimit(model);
+  const limit = noLimit ? null : chat.limit;
+  const spent = use && use.dollars !== null && (use.isPartial ? dollarsAtLeast(use.dollars) : dollars(use.dollars));
   const effort = agent && chat.effortId && effortName(agent, chat.modelId, chat.effortId);
   const label = [model?.name, effort].filter(Boolean).join(', ');
 
@@ -285,11 +340,13 @@ function ChatChips({ tabId, chat: state }: { tabId: string; chat: ChatState }) {
     void attempt(chat.id, () => request('updateChat', { chatId: chat.id, ...change }));
   const pickModel = (anchor: HTMLElement) => {
     if (!agent) return;
+    const place = placeOfTab(tabById(tabId)!);
     const efforts = effortItems(agent, chat.modelId, chat.effortId, (effortId) => update({ effortId }));
     openMenu(anchor, 'Model and effort', [
       { head: 'Model, from the next message on' },
       ...modelItems(anchor, agent, chat.modelId, (modelId) => update({ modelId })),
       ...(efforts.length ? [{ head: 'Effort' }, ...efforts] : []),
+      ...(place?.list.length === 1 ? [{ head: 'Repository' }, addItem(anchor, place)] : []),
     ]);
   };
 
@@ -302,7 +359,7 @@ function ChatChips({ tabId, chat: state }: { tabId: string; chat: ChatState }) {
           className="chip quiet model"
           aria-haspopup="menu"
           aria-label={`Model: ${label}`}
-          data-tip={label}
+          data-tip={isOneOfMany ? `${agent.name}: ${label}` : label}
           onClick={(event) => pickModel(event.currentTarget)}
         >
           <Icon name="tune" />
@@ -313,10 +370,21 @@ function ChatChips({ tabId, chat: state }: { tabId: string; chat: ChatState }) {
           <Icon name="keyboard_arrow_down" />
         </button>
       )}
-      {use && use.dollars !== null && (
-        <span className="dim use" data-tip={describeUse(use, use.isPartial)}>
-          {use.isPartial ? dollarsAtLeast(use.dollars) : dollars(use.dollars)}
-        </span>
+      <RepositoriesChip tabId={tabId} count={chat.repositories.length} isQuiet />
+      {(spent || limit !== null || noLimit) && (spent || chat.limit !== null) && (
+        <button
+          type="button"
+          className="chip quiet use"
+          aria-haspopup="menu"
+          aria-label={[noLimit ? 'No spending limit' : limit === null ? 'Spending limit' : `Spending limit ${money(limit)}`, spent && `used ${spent}`].filter(Boolean).join(', ')}
+          data-tip={[use && describeUse(use, use.isPartial), noLimit ?? (limit === null ? 'No spending limit.' : `Stops and asks at ${money(limit)}.`)].filter(Boolean).join(' ')}
+          onClick={(event) => openMenu(event.currentTarget, 'Limit', limitItems(limitChoices(limit, use?.dollars ?? 0, noLimit), noLimit, (limit) => void attempt(chat.id, () => request('updateChat', { chatId: chat.id, limit }))))}
+        >
+          <span>
+            {!spent ? (limit === null ? 'No limit' : limitName(limit)) : limit === null ? spent : spent.replace('about ', '')}
+            {spent && limit !== null && <span className="of"> of {money(limit)}</span>}
+          </span>
+        </button>
       )}
     </>
   );
@@ -350,16 +418,20 @@ function ModeChip({ tabId }: { tabId: string }) {
 function Chip({
   icon,
   label,
+  tip,
+  className,
   onOpen,
   children,
 }: {
   icon?: IconName;
+  tip?: string;
+  className?: string;
   label?: string | undefined;
   onOpen: (anchor: HTMLElement) => void;
   children: string;
 }) {
   return (
-    <button type="button" className="chip" aria-haspopup="menu" aria-label={label} onClick={(event) => onOpen(event.currentTarget)}>
+    <button type="button" className={cx('chip', className)} aria-haspopup="menu" aria-label={label} data-tip={tip} onClick={(event) => onOpen(event.currentTarget)}>
       {icon && <Icon name={icon} />}
       <span>{children}</span>
       {!icon && <Icon name="keyboard_arrow_down" />}

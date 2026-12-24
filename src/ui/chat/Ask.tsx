@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { PRODUCT, type ApprovalItem, type AskItem, type PlanItem, type QuestionItem } from '../../protocol/index.ts';
+import { PRODUCT, type Access, type ApprovalItem, type AskItem, type LimitItem, type PlanItem, type QuestionItem, type RepositoryItem } from '../../protocol/index.ts';
 import { FixedIcon, Icon } from '../components/Icon.tsx';
 import { request, useEngine } from '../client.ts';
 import { focusInside } from '../lib/focus.ts';
@@ -9,15 +9,17 @@ import { openMenu } from '../shell/state.ts';
 import { attempt } from './actions.ts';
 import { Entering } from './Entering.tsx';
 import { Exact, ReadAll } from './Exact.tsx';
+import { money, raised } from './limit.ts';
 import { Markdown } from './markdown/Markdown.tsx';
 import { modeItems, modesAfterPlan } from './modes.ts';
+import { WhatItBrings } from './Trust.tsx';
 
 /** Answers, and puts the focus back in the message box, because the button that had it is gone. */
 async function answer(chatId: string, work: () => Promise<unknown>) {
   if ((await attempt(chatId, work)) && activeTab().about === chatId) focusInside(activeTab().id);
 }
 
-const naming = ({ chatId, turnId, id }: AskItem) => ({ chatId, turnId, itemId: id });
+const naming = ({ chatId, turnId, id }: AskItem | LimitItem) => ({ chatId, turnId, itemId: id });
 
 /** `unanswered` says why there is no answer, for when it is too late to give one. */
 export function Approval({ item, unanswered }: { item: ApprovalItem; unanswered: string }) {
@@ -107,6 +109,107 @@ function AnsweredApproval({ item: { id, title, detail, always, allowed, forProje
           <Exact text={detail} />
         </pre>
       )}
+    </Entering>
+  );
+}
+
+const MAY: Record<Access, string> = { change: 'to change', read: 'only to read' };
+const GIVES: Record<Access, string> = { change: 'Let it change files', read: 'Only read' };
+
+/** The agent asks for another repository. One yes also trusts its folder, so what that brings is in the same question. */
+export function AskedRepository({ item, unanswered }: { item: RepositoryItem; unanswered: string }) {
+  const [forProject, setForProject] = useState(false);
+  const repository = useEngine((state) => state.repositories.find(({ id }) => id === item.repositoryId));
+  const project = useEngine((state) => state.projects.find(({ id }) => id === state.chats.get(item.chatId)?.chat.projectId));
+  if (!repository) return null;
+  const { name, folder, trustedAt, brings } = repository;
+
+  if (item.state !== 'open') {
+    const { answer } = item;
+    const said = answer ? `You added ${name}, ${MAY[answer.access]}${answer.forProject ? ', also for new chats in this project' : ''}.` : item.state === 'answered' ? `You did not add ${name}.` : `${name}: ${unanswered.toLowerCase()}.`;
+    return (
+      <Entering as="div" kind="rise" className="msg" id={`${item.id}-answer`}>
+        <p className="dim">
+          <Icon name={answer ? 'check' : 'close'} /> {said}
+        </p>
+      </Entering>
+    );
+  }
+
+  const give = (access: Access | null) =>
+    answer(item.chatId, () => request('answerRepository', { ...naming(item), answer: access && { access, forProject, trusts: trustedAt === null ? brings : null } }));
+  const other: Access = item.access === 'change' ? 'read' : 'change';
+  return (
+    <Entering as="section" kind="grow" className="approval" id={item.id} label="Repository">
+      <p className="by">
+        <FixedIcon name="folder" /> The agent asks for another repository
+        {item.helper && (
+          <>
+            , for the helper agent <Exact text={item.helper} />
+          </>
+        )}
+      </p>
+      <h3>
+        Let the agent {item.access === 'read' ? 'read' : 'work in'} <Exact text={name} /> too?
+      </h3>
+      <p>
+        <code>
+          <Exact text={folder} />
+        </code>
+      </p>
+      <p className="why">
+        The agent says: “<Exact text={item.note} />”
+      </p>
+      {trustedAt === null && <WhatItBrings repository={repository} isAsked />}
+      {project && (
+        <label className="also">
+          <input type="checkbox" checked={forProject} onChange={(event) => setForProject(event.target.checked)} />
+          Also for new chats in {project.name}
+        </label>
+      )}
+      <div className="answers">
+        <button type="button" onClick={() => void give(null)}>
+          Don’t add
+        </button>
+        <button type="button" onClick={() => void give(other)}>
+          {GIVES[other]}
+        </button>
+        <button type="button" className="yes" onClick={() => void give(item.access)}>
+          {GIVES[item.access]}
+        </button>
+      </div>
+    </Entering>
+  );
+}
+
+/** The chat stopped at its limit, and stays so until you decide. */
+export function Limit({ item }: { item: LimitItem }) {
+  if (item.state === 'answered') {
+    return (
+      <Entering as="div" kind="rise" className="msg" id={`${item.id}-answer`}>
+        <p className="dim">
+          <Icon name={item.raisedTo === null ? 'pause_circle' : 'check'} /> {item.raisedTo === null ? 'You stopped it here. The work so far is kept.' : `You allowed ${money(item.raisedTo - item.limit)} more.`}
+        </p>
+      </Entering>
+    );
+  }
+  const more = raised(item);
+  const give = (limit: number | null) => void answer(item.chatId, () => request('answerLimit', { ...naming(item), limit }));
+  return (
+    <Entering as="section" kind="grow" className="card ask" id={item.id} label="Limit">
+      <h3>
+        <Icon name="pause_circle" />
+        Stopped at the {money(item.limit)} limit
+      </h3>
+      <p>This chat used about ${item.used.toFixed(2)}. The work so far is kept.</p>
+      <div className="row">
+        <button type="button" className="filled" onClick={() => give(more)}>
+          Allow {money(more - item.limit)} more
+        </button>
+        <button type="button" className="text" onClick={() => give(null)}>
+          Stop here
+        </button>
+      </div>
     </Entering>
   );
 }

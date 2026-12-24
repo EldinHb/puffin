@@ -261,6 +261,7 @@ function TabRow({ tabs, active, withoutRoom }: { tabs: Tab[]; active: string; wi
 
 function TabHandle({ tab, row, isActive }: { tab: Tab; row: Tab[]; isActive: boolean }) {
   const title = useTitle(tab);
+  const problem = useEngine((state) => KINDS[tab.kind]!.problem?.(tab.about, state));
   const alike = useEngine(() => sharedStart(title, row.filter((one) => one !== tab).map(titleOf)));
 
   const closeThis = () => {
@@ -287,13 +288,14 @@ function TabHandle({ tab, row, isActive }: { tab: Tab; row: Tab[]; isActive: boo
       tabIndex={isActive ? 0 : -1}
       aria-selected={isActive}
       aria-controls={`panel-${tab.id}`}
-      data-tip={title}
-      data-tip-if-cut
+      data-tip={problem ? `${title}. ${problem}` : title}
+      data-tip-if-cut={problem ? undefined : true}
+      aria-description={problem}
       onPointerDown={onPointerDown}
       onKeyDown={onKeyDown}
       onAuxClick={(event) => event.button === 1 && closeThis()}
     >
-      <Icon name={KINDS[tab.kind]!.icon} filled={isActive} />
+      <Icon name={problem ? 'error' : KINDS[tab.kind]!.icon} filled={isActive && !problem} className={cx(problem && 'problem')} />
       <span className="name">
         {alike > 0 && <span className="alike">{title.slice(0, alike)}</span>}
         <span>{title.slice(alike)}</span>

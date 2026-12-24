@@ -1,8 +1,7 @@
-import { toProblem, type ChangedRepository, type ChatState, type Chat, type Problem, type Repository, type ResultItem } from '../../protocol/index.ts';
-import { engineState, request } from '../client.ts';
+import { chatStatus, toProblem, type ChatState, type Chat, type Problem, type ResultItem } from '../../protocol/index.ts';
+import { request } from '../client.ts';
 import { focusInside } from '../lib/focus.ts';
 import { createStore } from '../lib/store.ts';
-import { plural } from '../lib/text.ts';
 import { activeTab, findTab } from '../panes/workspace.ts';
 import { say, showSnack } from '../shell/state.ts';
 import { attempt, setProblem } from './actions.ts';
@@ -24,6 +23,9 @@ export function resultOf(chat: ChatState | undefined, itemId: string): ResultIte
   // The newer one comes a moment after the older one is replaced.
   return all.findLast(({ state }) => state !== 'replaced') ?? all.at(-1);
 }
+
+/** Whether something is wrong with the result of a chat, for the places that show it by an icon only. */
+export const hasResultProblem = (chat: ChatState | undefined) => chat !== undefined && chatStatus(chat).icon === 'problem';
 
 async function deal(result: ResultItem, done: string | null, work: () => Promise<unknown>) {
   if (dealings.get()[result.id]?.isBusy) return;
@@ -84,27 +86,8 @@ export async function undoRewind(chatId: string) {
   });
 }
 
-// ---- In words ----
-
-const list = (words: string[]) => words.join(', ').replace(/, ([^,]*)$/, ' and $1');
-
 /** The branch that Accept brings everything into, or null when there is not one for all. */
 export function targetOf(chat: Chat | undefined, { repositories }: ResultItem): string | null {
   const targets = new Set(repositories.map((one) => chat?.repositories.find(({ repositoryId }) => repositoryId === one.repositoryId)?.worktree?.target ?? null));
   return targets.size === 1 ? [...targets][0]! : null;
 }
-
-/** What the user should know before Accept, per repository. `isFirst`: this is the first result of the chat. */
-export function goodToKnow({ repositoryId, tests, gaps, skippedHooks }: ChangedRepository, chat: Chat, repository: Repository | undefined, isFirst: boolean): string[] {
-  const copy = chat.repositories.find((one) => one.repositoryId === repositoryId)?.worktree;
-  const without = copy && isFirst ? [...(copy.uncommitted ? [`your ${plural(copy.uncommitted, 'uncommitted change')}`] : []), ...copy.missing] : [];
-  return [
-    ...(tests || repository?.test ? [] : ['No tests ran, because this project has no test command.']),
-    ...(gaps.includes('submodules') ? ['Accept leaves out changes inside submodules.'] : []),
-    ...(gaps.includes('changing-files') ? ['Accept may leave out files that kept changing at the end of the work.'] : []),
-    ...(skippedHooks.length ? [`Accept does not run your ${list(skippedHooks)} ${skippedHooks.length === 1 ? 'hook' : 'hooks'}.`] : []),
-    ...(without.length ? [`The agent worked in a copy, without ${list(without)}.`] : []),
-  ];
-}
-
-export const isFirstResult = (result: ResultItem) => engineState().chats.get(result.chatId)?.items.find(({ kind }) => kind === 'result')?.id === result.id;

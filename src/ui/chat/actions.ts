@@ -1,7 +1,9 @@
-import { ProblemError, repositoriesOf, toProblem, type Problem } from '../../protocol/index.ts';
+import { ProblemError, repositoriesOf, toProblem, type Agent, type Problem } from '../../protocol/index.ts';
 import { engineState, request } from '../client.ts';
 import { drawNow, focusInside, panelElement } from '../lib/focus.ts';
+import { isTextList } from '../lib/check.ts';
 import { flash } from '../lib/motion.ts';
+import { savedStore } from '../lib/saved.ts';
 import { createStore } from '../lib/store.ts';
 import { activeTab, close, findTab, openTab, retarget, tabById, workspace, type Tab } from '../panes/workspace.ts';
 import { remember, say, side, showSnack } from '../shell/state.ts';
@@ -79,7 +81,7 @@ export function closeTab(tab: Tab) {
   });
 }
 
-function putInNewChat(text: string, choice: Choice | null | undefined) {
+function putInNewChat(text: string, choice: Partial<Choice> | null | undefined) {
   const tab = openNewChat();
   addToDraft(tab.id, text);
   if (choice) choose(tab.id, choice);
@@ -106,11 +108,21 @@ function needConnection() {
   throw new ProblemError(problem?.code ?? 'offline', problem?.message ?? 'There is no connection to the engine.', problem?.fix ?? 'Try again in a moment.');
 }
 
+/** What there is to know about an agent, until a chat with it was started. By agent, as one text. */
+export const warned = savedStore<string[]>('warned', [], (saved) => (isTextList(saved) ? saved : null));
+export const warningOf = ({ id, warnings }: Agent) => `${id}: ${warnings.join(' ')}`;
+
+function readWarnings(agent: Agent) {
+  const text = warningOf(agent);
+  if (agent.warnings.length && !warned.get().includes(text)) warned.set((now) => [...now, text]);
+}
+
 export async function startChat(tabId: string) {
   const text = drafts.get()[tabId]?.trim();
   // A second Enter must not start another chat.
   if (!text || isStarting(tabId)) return;
-  const { project, agent, model, effortId, modeId } = resolve(engineState(), choices.get()[tabId] ?? lastChoice.get());
+  const choice = choices.get()[tabId] ?? lastChoice.get();
+  const { project, agent, model, effortId, modeId, limit, repositories } = resolve(engineState(), choice);
   if (project && agent?.problem) {
     // The reason is on screen for as long as it is true. The message waits in the box.
     setProblem(tabId, undefined);
@@ -122,7 +134,8 @@ export async function startChat(tabId: string) {
     if (!project) throw new ProblemError('invalid', 'Choose a folder first.', 'The agent works in that folder.');
     if (!agent) throw new ProblemError('agent-unavailable', 'Puffin is still looking for agents.', 'Try again in a moment.');
     if (!model) throw new ProblemError('agent-unavailable', `${agent.name} has no models to choose from.`, 'Choose another agent, or start Puffin again.');
-    await deliver(putOnItsWay(tabId, text, { projectId: project.id, agentId: agent.id, modelId: model.id, effortId, modeId }));
+    await deliver(putOnItsWay(tabId, text, { projectId: project.id, agentId: agent.id, modelId: model.id, effortId, modeId, limit, repositories: repositories === project.repositories ? null : repositories }));
+    readWarnings(agent);
   });
 }
 
@@ -186,8 +199,7 @@ export function modeOf(tab: Tab): { all: ModeChoice[]; nowId: string | null; has
     else if (!(await attempt(chat.id, () => request('updateChat', { chatId: chat.id, modeId })))) return;
     say(`Mode: ${name}`);
   };
-  const place = chat ?? start.project;
-  const hasSandbox = place !== undefined && place !== null && repositoriesOf(state, place).some(({ sandbox }) => sandbox);
+  const hasSandbox = repositoriesOf(state, chat ?? start).some(({ sandbox }) => sandbox);
   return { all: modesFor(agent, modelId), hasSandbox, nowId: chat ? chat.modeId : start.modeId, pick: (mode) => void pick(mode) };
 }
 

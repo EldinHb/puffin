@@ -124,6 +124,7 @@ body.noside { grid-template-columns: var(--rail) 0 minmax(0, 1fr); }
 .item.cur { background: var(--surface-container-highest); font-weight: 600; border-radius: var(--r-m); }
 .item.cur small { font-weight: 400; }
 #side :focus-visible { outline-offset: -2px; }
+.item .problem { color: var(--error); }
 .item .working { color: var(--primary); font-weight: 600; }
 
 /* A chat in the list. Its menu button takes the place of the status while you point at it. */

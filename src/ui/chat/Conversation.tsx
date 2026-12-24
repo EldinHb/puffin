@@ -5,7 +5,7 @@ import { request } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import { markSeen } from '../lib/motion.ts';
 import { attempt } from './actions.ts';
-import { Approval, Plan, Question } from './Ask.tsx';
+import { Approval, AskedRepository, Limit, Plan, Question } from './Ask.tsx';
 import { Entering } from './Entering.tsx';
 import { Markdown } from './markdown/Markdown.tsx';
 import { Notice } from './Notice.tsx';
@@ -92,7 +92,7 @@ const keysOf = (views: TurnView[]) =>
   views.flatMap(({ turn, items }) => [`${turn.id}-work`, `${turn.id}-end`, ...items.flatMap((item) => (isOpen(item) ? [item.id] : [item.id, `${item.id}-answer`]))]);
 
 /** What the user decides about it is still to come, and enters then. */
-const isOpen = (item: Item) => waitsForUser(item) || (item.kind === 'result' && (item.state === 'open' || item.state === 'partly-accepted'));
+const isOpen = (item: Item) => waitsForUser(item) || (item.kind === 'limit' && item.state === 'open') || (item.kind === 'result' && (item.state === 'open' || item.state === 'partly-accepted'));
 
 const TurnBlock = memo(function TurnBlock({ view: { turn, items }, isLast, canRewind }: { view: TurnView; isLast: boolean; canRewind: boolean }) {
   const steps = items.filter((item): item is StepItem => item.kind === 'step');
@@ -105,7 +105,7 @@ const TurnBlock = memo(function TurnBlock({ view: { turn, items }, isLast, canRe
         <Work turn={turn} steps={steps} others={otherModels(turn, items)} isWaiting={items.some(waitsForUser)} />
       </Entering>
       {items.map((item) => item.kind === 'result' && <Said key={item.id} item={item} isStreaming={false} unanswered="" canRewind={false} />)}
-      {(turn.state === 'stopped' || turn.state === 'failed') && <Ending turn={turn} canContinue={isLast} />}
+      {(turn.state === 'failed' || (turn.state === 'stopped' && turn.stoppedBy !== 'limit')) && <Ending turn={turn} canContinue={isLast} />}
     </div>
   );
 });
@@ -129,6 +129,10 @@ const Said = memo(function Said({ item, isStreaming, unanswered, canRewind }: { 
       return <Plan item={item} unanswered={unanswered} />;
     case 'question':
       return <Question item={item} unanswered={unanswered} />;
+    case 'repository':
+      return <AskedRepository item={item} unanswered={unanswered} />;
+    case 'limit':
+      return <Limit item={item} />;
     case 'result':
       return <Result item={item} />;
   }

@@ -19,11 +19,9 @@ const KINDS: Record<Brought['kind'], string> = {
 };
 
 /** Asked once per folder, before anything runs in it. What you typed stays in the box meanwhile. */
-export function Trust({ repository, onChooseOther, onDone }: { repository: Repository; onChooseOther: (() => void) | undefined; onDone: () => void }) {
+export function Trust({ repository, other, onDone }: { repository: Repository; /** The way out, where there is one. */ other: { name: string; run: () => void } | undefined; onDone: () => void }) {
   const [problem, setProblem] = useState<Problem | null>(null);
   const { id, folder, brings } = repository;
-  const ignored = brings.filter(({ kind }) => kind === 'ignored-setting');
-  const active = brings.filter(({ kind }) => kind !== 'ignored-setting');
 
   const trust = async () => {
     try {
@@ -45,29 +43,16 @@ export function Trust({ repository, onChooseOther, onDone }: { repository: Repos
           <Exact text={folder} />
         </code>
       </p>
-      {active.length > 0 ? (
-        <>
-          <p className="why">The agent will read, change and run things here. The folder also brings these along, and they can run by themselves:</p>
-          <Brings label="What the folder brings" items={active} />
-        </>
-      ) : (
-        <p className="why">The agent will read, change and run things here.</p>
-      )}
-      {ignored.length > 0 && (
-        <>
-          <p className="why">The folder also has these Claude settings. {PRODUCT} does not use them, because they can send your chat elsewhere or start programs:</p>
-          <Brings label="Settings that are not used" items={ignored} />
-        </>
-      )}
+      <WhatItBrings repository={repository} />
       {problem && (
         <p className="more" role="alert">
           {problem.message} {problem.fix}
         </p>
       )}
       <div className="answers">
-        {onChooseOther && (
-          <button type="button" onClick={onChooseOther}>
-            Choose another folder
+        {other && (
+          <button type="button" onClick={other.run}>
+            {other.name}
           </button>
         )}
         <button type="button" className="yes" onClick={() => void trust()}>
@@ -75,6 +60,31 @@ export function Trust({ repository, onChooseOther, onDone }: { repository: Repos
         </button>
       </div>
     </Entering>
+  );
+}
+
+/** What a yes to a folder means: all that comes along with it. */
+export function WhatItBrings({ repository: { brings }, isAsked = false }: { repository: Repository; /** In a question that says what the agent may do. */ isAsked?: boolean }) {
+  const works = isAsked ? 'This folder is new to Puffin. A yes also means that you trust it.' : 'The agent will read, change and run things here.';
+  const ignored = brings.filter(({ kind }) => kind === 'ignored-setting');
+  const active = brings.filter(({ kind }) => kind !== 'ignored-setting');
+  return (
+    <>
+      {active.length > 0 ? (
+        <>
+          <p className="why">{works} The folder also brings these along, and they can run by themselves:</p>
+          <Brings label="What the folder brings" items={active} />
+        </>
+      ) : (
+        <p className="why">{works}</p>
+      )}
+      {ignored.length > 0 && (
+        <>
+          <p className="why">The folder also has these Claude settings. {PRODUCT} does not use them, because they can send your chat elsewhere or start programs:</p>
+          <Brings label="Settings that are not used" items={ignored} />
+        </>
+      )}
+    </>
   );
 }
 

@@ -207,7 +207,7 @@ textarea { resize: none; field-sizing: content; }
 /* There, but not to choose now. The line below it says why. */
 .menu button[aria-disabled] { color: var(--on-surface-variant); cursor: default; background: none; }
 .menu button[aria-disabled] > :is(.ic, span) > :not(small), .menu button[aria-disabled] > .ic { opacity: .6; }
-.menu button > span { flex: 1; }
+.menu button > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 
 .tip {
   position: fixed;

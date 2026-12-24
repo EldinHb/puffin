@@ -1,9 +1,9 @@
 import type { ComponentType } from 'react';
-import type { ClientState } from '../../protocol/index.ts';
+import { chatStatus, type ChatState, type ClientState } from '../../protocol/index.ts';
 import { ChangesTab } from '../changes/ChangesTab.tsx';
 import { partsOf } from '../changes/open.ts';
 import { ChatTab } from '../chat/ChatTab.tsx';
-import { resultOf } from '../chat/results.ts';
+import { hasResultProblem, resultOf } from '../chat/results.ts';
 import { engineState, useEngine } from '../client.ts';
 import type { IconName } from '../icons/icons.ts';
 import type { Tab } from '../panes/workspace.ts';
@@ -15,21 +15,27 @@ export interface TabKind {
   icon: IconName;
   /** Has to be a plain value from the state, because tabs follow it. */
   title: (about: string | null, state: ClientState) => string;
+  /** What is wrong with it, in words. Its icon then says so too. */
+  problem?: (about: string | null, state: ClientState) => string | undefined;
   /** False when what it shows is gone. The tab then closes. */
   exists: (about: string | null, state: ClientState) => boolean;
   View: ComponentType<{ tab: Tab }>;
 }
 
+const problemOf = (chat: ChatState | undefined) => (chat && hasResultProblem(chat) ? chatStatus(chat).text : undefined);
+
 export const KINDS: Record<string, TabKind> = {
   chat: {
     icon: 'forum',
     title: (about, state) => (about && state.chats.get(about)?.chat.title) || 'New chat',
+    problem: (about, state) => problemOf(state.chats.get(about ?? '')),
     exists: (about, state) => about === null || state.chats.has(about),
     View: ChatTab,
   },
   changes: {
     icon: 'difference',
     title: (about, state) => `Changes: ${state.chats.get(partsOf(about)[0])?.chat.title ?? ''}`,
+    problem: (about, state) => problemOf(state.chats.get(partsOf(about)[0])),
     // Also gone once they are thrown away. Bringing them back does not open the tab again.
     exists: (about, state) => {
       const [chatId, itemId] = partsOf(about);

@@ -1,4 +1,5 @@
 import { usedBy, type ChatState, type Item, type Turn, type Usage } from '../../protocol/index.ts';
+import { listed } from '../lib/text.ts';
 
 export interface TurnView {
   turn: Turn;
@@ -30,6 +31,7 @@ export function turnsOf({ turns, items }: ChatState): TurnView[] {
 
 /** Why something the agent asked never got an answer. */
 export function whyUnanswered({ state, stoppedBy }: Turn): string {
+  if (state === 'stopped' && stoppedBy === 'limit') return 'Not answered, because the chat reached its limit';
   if (state === 'stopped') return stoppedBy === 'engine' ? 'Not answered, because the engine stopped' : 'Not answered, because you stopped the agent';
   if (state === 'failed') return 'Not answered, because the agent had a problem';
   return state === 'done' ? 'Not answered, because the agent went on without it' : 'Not answered';
@@ -45,7 +47,7 @@ export function otherModels({ models, chosenModel }: Turn, items: Item[]): strin
   if (!others.length) return null;
   const isPlanner = others.length === 1 && models[0] === others[0] && items.some(({ kind }) => kind === 'plan');
   const verb = isPlanner ? 'Planned with' : others.length < models.length ? 'Also used' : 'Used';
-  return `${verb} ${others.join(', ').replace(/, ([^,]*)$/, ' and $1')}`;
+  return `${verb} ${listed(others)}`;
 }
 
 export interface TotalUse extends Usage {

@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type RefObject } from 'react';
-import { toProblem, type ChangedFile, type FileDiff, type Problem, type ResultItem } from '../../protocol/index.ts';
+import { resultStatus, toProblem, type ChangedFile, type FileDiff, type Problem, type ResultItem } from '../../protocol/index.ts';
 import { exactPieces } from '../chat/exact.ts';
 import { highlightLines, type CodePiece } from '../chat/markdown/highlight.ts';
 import { Notice } from '../chat/Notice.tsx';
@@ -54,7 +54,7 @@ function Changes({ result, scroller }: { result: ResultItem; scroller: RefObject
   const files = result.repositories.flatMap((one) => one.files);
   const sum = (key: 'added' | 'removed') => files.reduce((sum, file) => sum + file[key], 0);
   const branches = [...new Set(result.repositories.flatMap(({ accepted }) => accepted?.branch ?? []))];
-  const state = result.state === 'accepted' ? `accepted into ${branches.join(' and ')}` : result.state === 'partly-accepted' ? 'accepted in part' : 'not accepted yet';
+  const state = result.state === 'accepted' ? `accepted into ${branches.join(' and ')}` : resultStatus(result).icon === 'result' ? 'not accepted yet' : resultStatus(result).text;
   return (
     <>
       <p className="lede">

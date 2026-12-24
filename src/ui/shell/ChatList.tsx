@@ -1,5 +1,6 @@
 import { memo, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { chatStatus, needsYou, testsOf, toProblem, type Chat, type NeedsYouItem } from '../../protocol/index.ts';
+import { chatStatus, needsYou, resultStatus, toProblem, type Chat, type NeedsYouItem } from '../../protocol/index.ts';
+import { hasResultProblem } from '../chat/results.ts';
 import { goToAsk, newChat, openChat, removeChat } from '../chat/actions.ts';
 import { request, useEngine } from '../client.ts';
 import { chatCommands, run } from '../commands/commands.ts';
@@ -35,7 +36,8 @@ export function ChatList() {
   );
 }
 
-const ASK_ICONS: Record<NeedsYouItem['kind'], IconName> = { question: 'help', approval: 'shield', plan: 'checklist', limit: 'pause_circle', result: 'check_circle', repository: 'folder' };
+const ASK_ICONS: Record<Exclude<NeedsYouItem['kind'], 'result'>, IconName> = { question: 'help', approval: 'shield', plan: 'checklist', limit: 'pause_circle', repository: 'folder' };
+const iconOf = (item: NeedsYouItem) => (item.kind !== 'result' ? ASK_ICONS[item.kind] : resultStatus(item).icon === 'problem' ? 'error' : 'check_circle');
 
 /** Everything that waits for you. Answers are given in the chat; a row only takes you there. */
 function NeedsYou() {
@@ -47,7 +49,7 @@ function NeedsYou() {
       <h3>Needs you</h3>
       {waiting.map(({ chat, item }) => (
         <button key={item.id} type="button" className="item" onClick={() => goToAsk(chat.id, item.id)}>
-          <Icon name={ASK_ICONS[item.kind]} />
+          <Icon name={iconOf(item)} />
           <span className="t">
             <b>{nameOf(item)}</b>
             <small>{chat.title}</small>
@@ -60,8 +62,7 @@ function NeedsYou() {
 
 function nameOf(item: NeedsYouItem): string {
   if (item.kind === 'limit') return 'Stopped at its limit';
-  if (item.kind === 'result' && item.state === 'partly-accepted') return 'Accepted in part';
-  if (item.kind === 'result') return testsOf(item) === 'failed' ? 'Tests failed' : 'Ready to accept';
+  if (item.kind === 'result') return resultStatus(item).text;
   if (item.kind === 'repository') return 'Asks for a repository';
   if (item.kind === 'plan') return 'A plan is ready';
   return item.kind === 'question' ? item.question : `Approve: ${item.title}`;
@@ -105,6 +106,7 @@ const ChatRow = memo(function ChatRow({ chatId }: { chatId: string }) {
     const now = state.chats.get(chatId);
     return now && chatStatus(now).state;
   });
+  const hasProblem = useEngine((state) => hasResultProblem(state.chats.get(chatId)));
   const isShown = useIsShown('chat', chatId);
   const isRenaming = useStore(renaming, (id) => id === chatId);
   const more = useRef<HTMLButtonElement>(null);
@@ -137,8 +139,9 @@ const ChatRow = memo(function ChatRow({ chatId }: { chatId: string }) {
         showMenu();
       }}
     >
-      <button ref={row} type="button" data-chat={chatId} className={cx('item', isShown && 'cur')} aria-current={isShown || undefined} onClick={() => openChat(chatId)} onKeyDown={onKeyDown}>
+      <button ref={row} type="button" data-chat={chatId} data-tip={hasProblem ? status : undefined} aria-description={hasProblem ? status : undefined} className={cx('item', isShown && 'cur')} aria-current={isShown || undefined} onClick={() => openChat(chatId)} onKeyDown={onKeyDown}>
         <span className="t">{chat.title}</span>
+        {hasProblem && <Icon name="error" className="problem" />}
         {!isQuiet && <small className={cx(state === 'working' && 'working')}>{status}</small>}
       </button>
       <button ref={more} type="button" className="icon" aria-label={`More for ${chat.title}`} aria-haspopup="menu" onClick={showMenu}>

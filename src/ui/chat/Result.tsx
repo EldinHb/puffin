@@ -1,17 +1,20 @@
 import { useState, type ReactNode } from 'react';
-import { testsOf, type ChangedFile, type ChangedRepository, type ResultItem, type TestRun } from '../../protocol/index.ts';
+import { resultStatus, type ChangedFile, type ChangedRepository, type ResultItem, type StatusIcon, type TestRun } from '../../protocol/index.ts';
 import { openChanges } from '../changes/open.ts';
 import { useEngine } from '../client.ts';
 import { Delta } from '../components/Delta.tsx';
 import { Icon } from '../components/Icon.tsx';
 import { WorkingMark } from '../components/Mark.tsx';
 import { Words } from '../components/Words.tsx';
+import { useSaidOnce } from '../lib/once.ts';
 import { placeOf } from '../lib/places.ts';
 import { useStore } from '../lib/store.ts';
 import { plainOutput, plural } from '../lib/text.ts';
+import { openRepositorySettings } from '../settings/open.ts';
 import { Entering } from './Entering.tsx';
+import { notesOn, withoutTests } from './notes.ts';
 import { Notice } from './Notice.tsx';
-import { accept, bringBack, dealings, goodToKnow, isFirstResult, solve, targetOf, throwAway } from './results.ts';
+import { accept, bringBack, dealings, solve, targetOf, throwAway } from './results.ts';
 import { isWorking } from './turns.ts';
 
 const filesOf = ({ repositories }: ResultItem) => repositories.flatMap(({ files }) => files);
@@ -21,15 +24,7 @@ export function Result({ item }: { item: ResultItem }) {
   const count = plural(filesOf(item).length, 'changed file');
   switch (item.state) {
     case 'shown':
-      return (
-        <Entering as="section" kind="grow" className="card result" id={item.id} label="Changed files">
-          <h3>
-            <Icon name="check_circle" filled className="good" />
-            {count}
-          </h3>
-          <Repositories result={item}>{({ files }) => <Files files={files} />}</Repositories>
-        </Entering>
-      );
+      return <Shown item={item} count={count} />;
     case 'open':
     case 'partly-accepted':
       return <OpenResult item={item} />;
@@ -54,6 +49,26 @@ export function Result({ item }: { item: ResultItem }) {
   }
 }
 
+/** In a chat that works in the folder itself. The changes are there already, which is said once. */
+function Shown({ item, count }: { item: ResultItem; count: string }) {
+  const why = useEngine((state) => state.repositories.find(({ id }) => id === item.repositories[0]?.repositoryId)?.noWorktrees?.message);
+  const saysWhy = useSaidOnce(`in-folder:${item.chatId}`, item.id, true);
+  return (
+    <Entering as="section" kind="grow" className="card result" id={item.id} label="Changed files">
+      <h3>
+        <Icon name="check_circle" filled className="good" />
+        {count}
+      </h3>
+      <Repositories result={item}>{({ files }) => <Files files={files} />}</Repositories>
+      {saysWhy && (
+        <p className="dim">
+          <Words text={why ? `${why} The agent changes your files directly, so there is nothing to accept.` : 'This chat changes the files in your folder directly, so there is nothing to accept. In a new chat you can look first and then accept.'} />
+        </p>
+      )}
+    </Entering>
+  );
+}
+
 function OpenResult({ item }: { item: ResultItem }) {
   const chat = useEngine((state) => state.chats.get(item.chatId)?.chat);
   const repositories = useEngine((state) => state.repositories);
@@ -62,38 +77,24 @@ function OpenResult({ item }: { item: ResultItem }) {
     return chat !== undefined && isWorking(chat);
   });
   const dealing = useStore(dealings, (all) => all[item.id]);
-  const [isFirst] = useState(() => isFirstResult(item));
-  const tests = testsOf(item);
+  const isUntested = withoutTests(item, repositories).length > 0;
+  const saysNoTests = useSaidOnce(`no-tests:${chat?.projectId}`, item.id, isUntested && !isBusy);
+  const notes = chat && notesOn(item, chat, repositories, saysNoTests);
+  const { text, icon } = resultStatus(item);
   const isPart = item.state === 'partly-accepted';
   const target = targetOf(chat, item);
   const isWaiting = dealing?.isBusy ?? false;
-  const clashes = dealing?.problem?.code === 'conflict';
-  const isReady = tests !== 'failed' && tests !== 'running';
+  const clashes = item.problem?.code === 'conflict';
 
   return (
     <Entering as="section" kind="grow" className="card result" id={item.id} label="Result">
       <h3>
         {isBusy ? (
           'The agent goes on with this'
-        ) : isPart ? (
-          <>
-            <Icon name="error" className="bad" />
-            Accepted in part
-          </>
-        ) : tests === 'running' ? (
-          <>
-            <WorkingMark />
-            Running the tests
-          </>
-        ) : tests === 'failed' ? (
-          <>
-            <Icon name="error" className="bad" />
-            Tests failed
-          </>
         ) : (
           <>
-            <Icon name="check_circle" filled className="good" />
-            Ready to accept
+            <ResultIcon icon={icon} />
+            {text}
           </>
         )}
       </h3>
@@ -102,12 +103,20 @@ function OpenResult({ item }: { item: ResultItem }) {
           <>
             {isPart && <p className="dim">{one.accepted ? <IntoBranch accepted={one.accepted} /> : 'Not accepted yet.'}</p>}
             <Files files={one.files} onOpen={(path) => openChanges(item, one.repositoryId, path)} />
-            {one.tests && <Tests tests={one.tests} />}
-            {chat && !isPart && <Gaps texts={goodToKnow(one, chat, repositories.find(({ id }) => id === one.repositoryId), isFirst)} />}
+            {one.tests && one.tests.state !== 'running' && <Tests tests={one.tests} />}
+            {!isPart && <Notes texts={notes?.own.get(one.repositoryId) ?? []} />}
           </>
         )}
       </Repositories>
-      {item.problem && !dealing?.problem && <Notice problem={item.problem} />}
+      {!isPart && notes && (
+        <Notes title="Good to know" texts={notes.common}>
+          {notes.settingsOf && (
+            <button type="button" className="text" onClick={() => openRepositorySettings(notes.settingsOf!)}>
+              Project settings
+            </button>
+          )}
+        </Notes>
+      )}
       <Trouble item={item} />
       {!isBusy && (
         <div className="row end">
@@ -121,7 +130,7 @@ function OpenResult({ item }: { item: ResultItem }) {
               Let the agent solve it
             </button>
           ) : (
-            <button type="button" className={isReady ? 'filled' : 'tonal'} aria-disabled={isWaiting || undefined} onClick={() => void accept(item)}>
+            <button type="button" className={icon === 'result' || isPart ? 'filled' : 'tonal'} aria-disabled={isWaiting || undefined} onClick={() => void accept(item)}>
               {isPart ? 'Accept the rest' : target ? `Accept into ${target}` : 'Accept'}
             </button>
           )}
@@ -131,8 +140,15 @@ function OpenResult({ item }: { item: ResultItem }) {
   );
 }
 
+/** What a title says, as a shape. While tests run it moves, as an agent does. */
+function ResultIcon({ icon }: { icon: StatusIcon }) {
+  if (icon === 'working') return <WorkingMark />;
+  return icon === 'problem' ? <Icon name="error" className="bad" /> : <Icon name="check_circle" filled className="good" />;
+}
+
+/** What went wrong last. A refused Accept stays with the result; the rest is only of this moment. */
 function Trouble({ item }: { item: ResultItem }) {
-  const problem = useStore(dealings, (all) => all[item.id]?.problem);
+  const problem = useStore(dealings, (all) => all[item.id]?.problem) ?? item.problem;
   return problem ? <Notice problem={problem} /> : null;
 }
 
@@ -221,10 +237,11 @@ function Tests({ tests: { command, state, output } }: { tests: TestRun }) {
   );
 }
 
-const Gaps = ({ texts }: { texts: string[] }) =>
-  texts.length > 0 && (
+/** Without a title it is about the repository it stands with. The children come after the last one. */
+const Notes = ({ title, texts, children }: { title?: string; texts: string[]; children?: ReactNode }) =>
+  (texts.length > 0 || Boolean(children)) && (
     <div className="gaps">
-      <h4>Good to know</h4>
+      {title && <h4>{title}</h4>}
       <ul>
         {texts.map((text) => (
           <li key={text}>
@@ -232,6 +249,7 @@ const Gaps = ({ texts }: { texts: string[] }) =>
           </li>
         ))}
       </ul>
+      {children}
     </div>
   );
 

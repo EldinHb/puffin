@@ -96,3 +96,20 @@
 .page .option { background: var(--card); }
 .page .option[aria-pressed=true] { background: var(--secondary-container); color: var(--on-secondary-container); }
 .project .path.rule { font: inherit; white-space: normal; padding: 6px 0; }
+
+.projects { display: flex; flex-direction: column; gap: 14px; }
+.projects > section { display: flex; flex-direction: column; gap: 10px; }
+.projects > section + section { margin-top: 18px; }
+.projects h3 small { font: 400 var(--t-small) var(--font); }
+.projects .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.projects .add { align-self: flex-start; margin-left: -10px; }
+.projects .seg { flex: none; }
+.textsetting { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 4px 16px; align-items: center; }
+.textsetting > small { grid-column: 2; }
+.codebox { font: var(--t-code) / 1.6 var(--font-code); }
+@container (max-width: 480px) {
+  .textsetting { grid-template-columns: minmax(0, 1fr); }
+  .textsetting > small { grid-column: 1; }
+  .projects li:has(.seg) { flex-wrap: wrap; padding: 4px 0; }
+  .projects li:has(.seg) .name { flex-basis: calc(100% - 80px); }
+}

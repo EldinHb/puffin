@@ -1,10 +1,12 @@
 import { toProblem } from '../../protocol/index.ts';
-import { engineState } from '../client.ts';
+import { engineState, request } from '../client.ts';
 import { openChanges } from '../changes/open.ts';
-import { closeTab, modeOf, newChat, openFolder, openNewChat, removeChat, stopTurn } from '../chat/actions.ts';
+import { attempt, closeTab, modeOf, newChat, openFolder, openNewChat, removeChat, stopTurn } from '../chat/actions.ts';
+import { limitChoices, limitName, whyNoLimit } from '../chat/limit.ts';
 import { MODE_ICONS } from '../chat/modes.ts';
-import { choose } from '../chat/drafts.ts';
-import { isWorking } from '../chat/turns.ts';
+import { addRepositoryIn, placeOfTab } from '../chat/repositories.ts';
+import { choices, choose, lastChoice, resolve } from '../chat/drafts.ts';
+import { isWorking, totalUse } from '../chat/turns.ts';
 import { focusInside, focusTab } from '../lib/focus.ts';
 import type { IconName } from '../icons/icons.ts';
 import { even, focusedPane, toggleZoom, turnTab } from '../panes/tree.ts';
@@ -63,6 +65,7 @@ export function chatCommands(chatId: string): Command[] {
         renaming.set(chatId);
       },
     },
+    ...repositoryCommand({ id: '', kind: 'chat', about: chatId }),
     { id: 'remove', name: 'Remove this chat', also: 'delete', icon: 'delete', run: () => void removeChat(chatId) },
   ];
 }
@@ -72,6 +75,35 @@ function changesCommand({ kind, about }: Tab): Command[] {
   const result = kind === 'chat' && about ? engineState().chats.get(about)?.items.findLast((item) => item.kind === 'result') : undefined;
   if (!result || result.state === 'shown' || result.state === 'thrown-away') return [];
   return [{ id: 'changes', name: 'Show the changes', also: 'diff files review', icon: 'difference', leaves: true, run: () => openChanges(result) }];
+}
+
+/** For a chat that may not have started. */
+function repositoryCommand(tab: Tab): Command[] {
+  const place = placeOfTab(tab);
+  if (!place || place.cannotAdd) return [];
+  return [{ id: 'repository', name: 'Add a repository', also: 'second project folder several', icon: 'folder', leaves: true, run: () => addRepositoryIn(tab) }];
+}
+
+/** For the chat in view. */
+function limitCommands(tab: Tab): Command[] {
+  if (tab.kind !== 'chat') return [];
+  const state = engineState();
+  const chat = state.chats.get(tab.about ?? '');
+  const start = resolve(state, choices.get()[tab.id] ?? lastChoice.get());
+  const model = chat ? state.agents.find(({ id }) => id === chat.chat.agentId)?.models.find(({ id }) => id === chat.chat.modelId) : start.model;
+  const pick = async (limit: number | null) => {
+    if (!chat) choose(tab.id, { limit });
+    else await attempt(chat.chat.id, () => request('updateChat', { chatId: chat.chat.id, limit }));
+  };
+  return limitChoices(chat ? chat.chat.limit : start.limit, (chat && totalUse(chat)?.dollars) ?? 0, whyNoLimit(model)).map(({ limit, isNow, cannot }) => ({
+    id: `limit-${limit}`,
+    cannot: cannot ?? false,
+    isNow,
+    name: limit === null ? 'Limit: none' : `Limit: ${limitName(limit).toLowerCase()}`,
+    also: 'spending cost money dollars',
+    icon: 'pause_circle',
+    run: () => void pick(limit),
+  }));
 }
 
 /** For the chat in view. */
@@ -138,6 +170,8 @@ export function allCommands(): Command[] {
     ...(tab.kind === 'chat' && tab.about ? chatCommands(tab.about) : []),
     ...changesCommand(tab),
     ...modeCommands(tab),
+    ...(tab.about === null ? repositoryCommand(tab) : []),
+    ...limitCommands(tab),
     { id: 'zoom-in', cannot: !canZoom(1) && 'This is as large as it goes.', name: 'Zoom in', also: 'larger bigger text size', icon: 'search', run: () => zoomBy(1) },
     { id: 'zoom-out', cannot: !canZoom(-1) && 'This is as small as it goes.', name: 'Zoom out', also: 'smaller text size', icon: 'search', run: () => zoomBy(-1) },
     { id: 'actual-size', cannot: zoom.get() === 1 && 'This is the actual size.', name: 'Actual size', also: 'zoom reset 100%', icon: 'search', run: () => zoom.set(1) },
