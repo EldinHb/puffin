@@ -1,9 +1,9 @@
 import { chatStatus, toProblem, type ChatState, type Chat, type Problem, type ResultItem } from '../../protocol/index.ts';
-import { request } from '../client.ts';
+import { engineState, request, subscribe } from '../client.ts';
 import { focusInside } from '../lib/focus.ts';
 import { createStore } from '../lib/store.ts';
 import { activeTab, findTab } from '../panes/workspace.ts';
-import { say, showSnack } from '../shell/state.ts';
+import { forgetUndo, say, showSnack, type Undo } from '../shell/state.ts';
 import { attempt, setProblem } from './actions.ts';
 import { addToDraft, drafts, setDraft } from './drafts.ts';
 
@@ -54,15 +54,33 @@ export const bringBack = (result: ResultItem) => deal(result, 'The changes are b
 export const throwAway = (result: ResultItem) =>
   deal(result, null, async () => {
     await request('throwAwayResult', naming(result));
-    const undo = async () => {
+    const bringItBack = async () => {
       try {
         await request('bringBackResult', naming(result));
       } catch (error) {
         showSnack(toProblem(error).message);
       }
     };
-    showSnack('Changes thrown away.', { name: 'Bring back the changes', run: () => void undo() });
+    const undo = { name: 'Bring back the changes', run: () => void bringItBack() };
+    showSnack('Changes thrown away.', undo);
+    forgetWhenGone(result, undo);
   });
+
+/** The card can bring the changes back too, and new work makes it impossible. Then there is nothing to undo. */
+function forgetWhenGone({ chatId, id }: ResultItem, undo: Undo) {
+  let couldBefore = false; // The change may come before or after the reply.
+  const look = () => {
+    const item = engineState().chats.get(chatId)?.items.find((one) => one.id === id);
+    if (item?.kind !== 'result') return; // Not known now, such as while connecting again.
+    if (couldBefore && !item.canBringBack) {
+      stop();
+      forgetUndo(undo);
+    }
+    couldBefore = item.canBringBack;
+  };
+  const stop = subscribe(look);
+  look();
+}
 
 /** What the user wrote in the message that a chat was rewound to, by chat. */
 const taken = new Map<string, string>();

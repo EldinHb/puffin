@@ -68,6 +68,7 @@ test('what was thrown away can come back until work goes on', async ({ garden })
 
   await garden.view.getByRole('button', { name: 'Bring back' }).click();
   await expect(card(garden.view)).toBeVisible();
+  await expect(page.locator('.snack.on')).toHaveCount(0); // There is nothing left to undo.
 
   // The message in the title bar and Command Z do the same.
   await card(garden.view).getByRole('button', { name: 'Throw away' }).click();
@@ -76,8 +77,10 @@ test('what was thrown away can come back until work goes on', async ({ garden })
   await expect(card(garden.view)).toBeVisible();
 
   await card(garden.view).getByRole('button', { name: 'Throw away' }).click();
+  await expect(page.locator('.snack.on')).toBeVisible();
   await garden.say('Something else');
   await expect(garden.view.getByRole('button', { name: 'Bring back' })).toHaveCount(0);
+  await expect(page.locator('.snack.on')).toHaveCount(0);
 });
 
 /** The card, Needs you, the sidebar and the tab have the same words, and nowhere a check. */

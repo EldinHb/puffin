@@ -60,7 +60,7 @@ export function notesOn(result: Pick<ResultItem, 'repositories'>, chat: Chat, al
   if (uncommitted.length) {
     common.unshift(
       isOne
-        ? `The agent worked without your ${plural(uncommitted[0]!.count, 'uncommitted change')}.`
+        ? `The agent worked without your ${uncommitted[0]!.count === 1 ? 'uncommitted change' : plural(uncommitted[0]!.count, 'uncommitted change')}.`
         : `The agent worked without your uncommitted changes: ${listed(uncommitted.map(({ count, name }) => `${count} in ${name}`))}.`,
     );
   }

@@ -31,6 +31,11 @@ test('what differs stands with its repository, the rest is said once', () => {
   expect(settingsOf).toBe('web');
 });
 
+test('one uncommitted change is not counted', () => {
+  const of = (uncommitted: number) => notesOn({ repositories: [changed('web', { tests: passed })] }, chat({ id: 'web', uncommitted }), [repository('web', { test: 'x' })], false).common;
+  expect([1, 3].map(of)).toEqual([['The agent worked without your uncommitted change.'], ['The agent worked without your 3 uncommitted changes.']]);
+});
+
 test('what the settings take care of by now is not missing', () => {
   const notes = notesOn({ repositories: [changed('web', { tests: failed })] }, chat({ id: 'web', missing: ['.env', 'node_modules/'] }), [repository('web', { test: 'x', setup: 'npm ci', copies: ['.env'] })], false);
   expect(notes.own.get('web')).toEqual([]);

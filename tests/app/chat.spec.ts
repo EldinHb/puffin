@@ -190,6 +190,8 @@ test('code is coloured and can be copied', async ({ garden }) => {
   });
   const code = view.locator('.md').filter({ hasText: 'dayIn' }).first();
   await expect(code.locator('pre [class^="c-"]').first()).toBeAttached();
+  const [button, text] = [await code.getByRole('button', { name: /copy/i }).boundingBox(), await code.locator('pre').boundingBox()];
+  expect(button!.x).toBeGreaterThanOrEqual(text!.x + text!.width); // Code that scrolls does not go under it.
   await code.getByRole('button', { name: /copy/i }).click();
   await expect.poll(() => page.evaluate(() => (globalThis as unknown as { copied: string }).copied)).toContain('export function dayIn(timeZone: string, now: Date) {\n  return');
   expect(await page.evaluate(() => navigator.permissions.query({ name: 'clipboard-write' as PermissionName }).then(({ state }) => state))).toBe('granted');
