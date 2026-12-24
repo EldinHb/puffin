@@ -13,7 +13,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ProblemError, toProblem, type Agent, type Usage } from '../../protocol/index.ts';
-import { sendsSomething } from '../guard.ts';
+import { isPlainPush, sendsSomething } from '../guard.ts';
 import type { AgentAdapter, TurnEvents, TurnInput } from './agent.ts';
 import { checkVersion, findClaude, isSignedIn, notSignedIn, type ClaudeProgram } from './claude-program.ts';
 import { describeTool, leavesFolder, outputOf, type ToolInput } from './claude-tools.ts';
@@ -191,12 +191,16 @@ async function modelsOf(program: ClaudeProgram): Promise<Agent['models']> {
   }
 }
 
+/** A push cannot work inside the sandbox, so one yes covers both, and the approval says so. */
+const leavesSandbox = (input: ToolInput) =>
+  input.dangerouslyDisableSandbox === true || (typeof input.command === 'string' && isPlainPush(input.command));
+
 /** Why a tool has to be asked, whatever the user's allow rules say. */
 function mustAsk(folder: string, tool: string, input: ToolInput): string | null {
   if (typeof input.command === 'string') {
     const reasons = [
       sendsSomething(input.command),
-      input.dangerouslyDisableSandbox === true ? 'It runs outside the sandbox, with full access to your files and the network.' : null,
+      leavesSandbox(input) ? 'It runs outside the sandbox, with full access to your files and the network.' : null,
     ];
     return reasons.filter(Boolean).join(' ') || null;
   }
@@ -230,7 +234,8 @@ const askUser =
         detail: full ?? detail ?? JSON.stringify(input, null, 2),
         reason: mustAsk(folder, tool, input) ?? decisionReason ?? null,
       });
-      return allowed ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: REFUSED };
+      if (!allowed) return { behavior: 'deny', message: REFUSED };
+      return { behavior: 'allow', updatedInput: leavesSandbox(input) ? { ...input, dangerouslyDisableSandbox: true } : input };
     } catch {
       return { behavior: 'deny', message: 'The user stopped the turn.', interrupt: true };
     }

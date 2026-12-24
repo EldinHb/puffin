@@ -68,7 +68,7 @@ const { chatId } = await request('startChat', { projectId, agentId, modelId, eff
 
 **What always asks**, whatever the allow rules say: commands that push, merge, post or publish (`src/engine/guard.ts`), leaving the sandbox, a new network address, writing outside the project, and writing in `.git`. GitHub tokens and the SSH agent are taken out of the agent's environment.
 
-An allowed push first runs inside the sandbox. When it fails there, the agent asks again to run it outside, so a push can take two answers.
+A push cannot work inside the sandbox. So your yes to a plain `git push` also lets that one command out, and the approval says so. For anything longer, such as `npm test && git push`, the agent has to ask for that separately.
 
 **What still gets through:**
 

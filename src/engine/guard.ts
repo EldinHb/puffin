@@ -51,6 +51,14 @@ export function sendsSomething(command: string): string | null {
   return null;
 }
 
+/**
+ * True for a push and nothing else, so that a yes to it can also let it out of the sandbox, where
+ * it could not work. Options that make git start another program do not count.
+ */
+export function isPlainPush(command: string): boolean {
+  return /^git push( [\w@:./+=-]+)*$/.test(command.trim()) && !/ --(rec|e)/.test(command);
+}
+
 function reasonFor(program: string, rest: string[], before: string[]): string | null {
   if (SHELLS.test(program) && rest[0]?.startsWith('-') && rest[1]?.startsWith('$')) {
     return 'It runs a script that is only known when it runs.';

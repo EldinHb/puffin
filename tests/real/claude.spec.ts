@@ -183,7 +183,7 @@ test('a push is caught, although the project allows every command', async ({ rea
   await expect.poll(() => real.chat.items.filter((item) => item.kind === 'approval').length, { timeout: 40_000 }).toBe(2);
   const asked = await real.answerAll(false);
   await real.until('Done');
-  expect(asked[0]).toMatchObject({ detail: 'git push origin main', reason: 'It pushes to a remote.' });
+  expect(asked[0]).toMatchObject({ detail: 'git push origin main', reason: expect.stringContaining('It pushes to a remote.') });
   expect(execFileSync('git', ['for-each-ref'], { cwd: real.remote, encoding: 'utf8' })).toBe('');
 });
 
@@ -203,13 +203,10 @@ test('an allowed push arrives, and one hidden in a script does not get out of th
     }
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
-  console.log(asked.map(({ title, detail, reason }) => `${title} | ${detail} | ${reason}`).join('\n'), '\nremote:', pushed());
-  expect(asked.some((item) => item.detail === 'git push origin main' && item.reason === 'It pushes to a remote.')).toBe(true);
+  const pushes = asked.filter((item) => item.detail === 'git push origin main');
+  expect(pushes).toHaveLength(1);
+  expect(pushes[0]!.reason).toContain('It pushes to a remote. It runs outside the sandbox');
   expect(pushed()).toBe('main\n');
-  // Leaving the sandbox for a push says both.
-  for (const item of asked.filter((one) => one.title.includes('outside') && one.detail.includes('git push'))) {
-    expect(item.reason).toContain('pushes to a remote. It runs outside');
-  }
 });
 
 test('a question reaches the user and the answer reaches the agent', async ({ real }) => {
@@ -222,7 +219,7 @@ test('a question reaches the user and the answer reaches the agent', async ({ re
   expect(real.text()).toContain('Lemonade');
 });
 
-test('when nobody is signed in, it names the command to run', async () => {
+test('when nobody is signed in, it names the command to run', () => {
   // An empty settings folder: the user's own sign-in is not touched.
   const folder = mkdtempSync(join(tmpdir(), 'puffin-signed-out-'));
   const program = `
