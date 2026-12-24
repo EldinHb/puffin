@@ -42,7 +42,7 @@ export class FakeAgent implements AgentAdapter {
       }
       report();
     };
-    const step = async (doing: Pick<Step, 'action' | 'title' | 'detail'>, output: string | null, ok = true) => {
+    const step = async (doing: Pick<Step, 'action' | 'title' | 'detail' | 'note' | 'helper'>, output: string | null, ok = true) => {
       const key = `step-${count++}`;
       events.step(key, { ...doing, output: null, state: 'working' });
       await sleep(this.pace * 30, undefined, { signal });
@@ -65,6 +65,15 @@ export class FakeAgent implements AgentAdapter {
     if (asks('network')) {
       const ask = { title: 'Connect to a network address', detail: 'registry.npmjs.org', address: 'registry.npmjs.org', reason: ADDRESS_REASON };
       return say((await events.approve(ask)) ? 'I can reach it.' : 'Then I do it without.');
+    }
+
+    if (asks('helper')) {
+      const ask = { action: 'other' as const, title: 'Ask the helper agent Explore', detail: 'Find where the time zone is set.', note: 'Find the time zone', output: null };
+      events.step('helper', { ...ask, state: 'working' });
+      await step({ action: 'search', title: 'Search the code', detail: 'timeZone', helper: 'Explore' }, 'src/garden.ts');
+      await step({ action: 'read', title: 'Read a file', detail: 'src/garden.ts', helper: 'Explore' }, null);
+      events.step('helper', { ...ask, output: 'It is set in src/garden.ts.', state: 'done' });
+      return say('The helper found it in src/garden.ts.');
     }
 
     if (asks('question')) {
