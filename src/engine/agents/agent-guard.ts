@@ -42,11 +42,13 @@ export interface Known {
   helper: string | null;
   /** The user said yes to exactly this call. */
   isAgreed: boolean;
+  /** The user saw a question about it. */
+  wasAsked?: boolean;
   /** The repository in which it happens. */
   at?: GuardRepository;
 }
 
-export type GuardRepository = Pick<TurnRepository, 'id' | 'name' | 'folder' | 'repository' | 'access' | 'hasCheckpoint' | 'allowRules'>;
+export type GuardRepository = Pick<TurnRepository, 'id' | 'name' | 'folder' | 'origin' | 'repository' | 'access' | 'hasCheckpoint' | 'allowRules'>;
 
 export interface GuardTurn {
   /** The agent starts in the first. One that is added later comes in here too. */
@@ -217,6 +219,7 @@ export abstract class AgentGuard {
     if (this.modeId === 'plan') return { do: 'refuse', reason: 'You are planning: change no files. Give the plan, and the user decides.' };
     const reason = await this.whyAskChange(paths);
     if (!reason && this.modeId !== 'ask') return PASS;
+    call.wasAsked = true;
     if (!(await this.approve({ title: describePatch(files).title, detail, reason, helper: call.helper }, call.at))) return { do: 'refuse', reason: REFUSED };
     call.isAgreed = true;
     for (const worktree of this.turn.places.worktrees) if (paths.some((path) => isInside(worktree, path))) this.worktrees.add(worktree);
@@ -283,6 +286,7 @@ export abstract class AgentGuard {
 
   /** Asks about a command, and notes the yes. Throws at a no. */
   private async ask(call: Known, command: string, reason: string | null): Promise<void> {
+    call.wasAsked = true;
     const allowed = await this.approve({ title: 'Run a command', detail: command, reason, helper: call.helper, ...(reason === null && { always: this.always(command, call.cwd) }) }, call.at);
     if (!allowed) throw new NotAllowed(REFUSED);
     call.isAgreed = true;

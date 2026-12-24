@@ -31,7 +31,7 @@ const WRITERS = new Set([...COPIERS, ...Object.keys(IN_PLACE), ...Object.keys(OU
 const MAKERS = new Set(['touch', 'mkdir']);
 
 /** One program with its words, also from inside `sh -c`, `xargs` and the like. */
-interface Call {
+export interface Call {
   program: string;
   args: Word[];
   /** It gets more words when it runs, as with xargs. */
@@ -127,6 +127,9 @@ function whereItIs(path: string): string | null {
     return null;
   }
 }
+
+/** Every program that a command starts, as far as that can be read in it. */
+export const callsIn = (source: string): Call[] => [...readAll(source, 0)].filter((found): found is Call => 'program' in found);
 
 function* readAll(source: string, depth: number): Generator<Call | Pick<Command, 'writes'>> {
   if (depth > 5) return; // The guard asks for these.

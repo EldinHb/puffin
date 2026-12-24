@@ -9,6 +9,7 @@ import { REFUSED } from './agent-guard.ts';
 import { antigravityFiles, hasConversation, hooksFor, notAsTrusted, userSettings } from './antigravity-files.ts';
 import { AntigravityGuard, type AgyCall } from './antigravity-guard.ts';
 import { checkAntigravity, findAntigravity, listModels, notSignedIn, readModels } from './antigravity-program.ts';
+import { userRules } from './antigravity-rules.ts';
 import { AntigravityReader, bareId, type Update } from './antigravity-reader.ts';
 import { hookScripts } from './claude-hooks.ts';
 import type { ToolInput } from './claude-tools.ts';
@@ -161,16 +162,13 @@ class AntigravityTurn {
     [this.repository] = turn.repositories;
     const { folder } = this.repository;
     this.beside = turn.repositories.slice(1).map((one) => one.folder);
-    const { permissions, toolPermission } = userSettings();
-    const letsGo = ['always-proceed', 'proceed-in-sandbox'].includes(toolPermission ?? '');
+    const { hasAllow, ...rulesOfUser } = userRules();
+    const letsGo = ['always-proceed', 'proceed-in-sandbox'].includes(userSettings().toolPermission ?? '');
     this.hasProjectHooks = [...antigravityFiles(folder).keys()].some((path) => /hooks\.json$|plugin/.test(path));
-    const rules = this.hasProjectHooks && (letsGo || permissions?.allow?.length) ? 'rewritten' : !letsGo && permissions?.allow?.length ? 'count' : 'none';
-    if (rules === 'rewritten' && permissions?.deny?.length && modeId !== 'full') {
-      throw new ProblemError('agent-unavailable', 'This project has hooks of its own for Antigravity, and your Antigravity settings both allow and deny things. Then Puffin cannot make both hold.', 'Take the allow rules out of your Antigravity settings, or choose another agent in a new chat.');
-    }
+    const allowRules = this.hasProjectHooks ? 'rewritten' : !letsGo && hasAllow ? 'count' : 'none';
     this.tools = folder === this.repository.origin ? [] : [repositoryTool(events, turn, (added) => this.takeIn(added))];
     this.scripts = turn.repositories.flatMap(this.scriptsIn);
-    this.guard = new AntigravityGuard({ repositories: turn.repositories, sandbox: false, places, hookScripts: this.scripts, hasToken: false }, dataFolder, modeId, events, rules, (conversation) => this.reader.helperName(conversation));
+    this.guard = new AntigravityGuard({ repositories: turn.repositories, sandbox: false, places, hookScripts: this.scripts, hasToken: false }, dataFolder, modeId, events, allowRules, rulesOfUser, (conversation) => this.reader.helperName(conversation));
     this.reader = new AntigravityReader(folder, this.beside, events, turn.modelId, modelName, this.guard.isNote);
   }
 

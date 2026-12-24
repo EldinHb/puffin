@@ -45,13 +45,13 @@ export interface UserSettings {
   /** As its list of models names it. */
   model?: string;
   toolPermission?: string;
-  permissions?: { allow?: unknown[]; deny?: unknown[] };
+  permissions?: unknown;
 }
 
 /** Whether Antigravity still has the memory of it. */
 export const hasConversation = (id: string) => existsSync(join(HOME, 'antigravity-cli/conversations', `${id}.db`));
 
-export const userSettings = () => readJson(join(HOME, 'antigravity-cli/settings.json')) as UserSettings;
+export const userSettings = (home = HOME) => readJson(join(home, 'antigravity-cli/settings.json')) as UserSettings;
 
 /** The commands that hooks of the user or the project start, in the shape that `hookScripts` reads. */
 export function hooksFor(folder: string): { all: { hooks: object[] }[] } {
@@ -64,7 +64,7 @@ export function hooksFor(folder: string): { all: { hooks: object[] }[] } {
   return { all: [{ hooks: files.flatMap((path) => commands(readJson(path))).map((command) => ({ type: 'command', command })) }] };
 }
 
-function readJson(path: string): object {
+export function readJson(path: string): object {
   try {
     const value: unknown = JSON.parse(readFileSync(path, 'utf8'));
     return typeof value === 'object' && value !== null ? value : {};

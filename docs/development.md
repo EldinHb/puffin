@@ -297,13 +297,15 @@ What to know before you change it:
 | `antigravity.ts` | A turn: one `agy acp`, and as many messages as the user and a plan need |
 | `antigravity-guard.ts` | What asks, in each mode: from its tools to `agent-guard.ts`, and what our hook answers |
 | `antigravity-reader.ts` | From what it reports to text, steps, use and problems |
+| `antigravity-rules.ts` | The user's own rules from all three places where it keeps them, and which call a deny or ask rule is about |
 | `antigravity-files.ts` | Its files in a project, the settings of the user, and the folder with our hook |
 | `antigravity-program.ts` | Finding it, its version, its models and the price list |
 
 What to know before you change it:
 - When a hook fails, `agy` goes on as if there was none. So the command of our hook says no by itself, and a call before the first step proves that it is there.
 - Our hook has another name in each turn. A project can turn off a hook that has the same name.
-- The answer `ask` leaves the user's deny rules alone; `force_ask` overrules them. That is why it is only used when a hook of the project could rewrite the command.
+- The answer `ask` leaves the user's deny rules alone; `force_ask` overrules them, and it is needed when a hook of the project could rewrite the command. So `antigravity-rules.ts` judges deny rules itself, before anything else and again after a rewrite.
+- Rules can be in `antigravity-cli/settings.json`, in `config/config.json` (`userSettings.globalPermissionGrants`) and in `config/projects/*.json`.
 - A “no” to a question of `agy` itself ends its work, so Puffin sends a message after it to go on.
 - `session/new` leaves an empty conversation in the user's list. So the models come from `agy models`.
 - The session is the conversation and its last message, `<session>@<message>`.

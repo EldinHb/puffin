@@ -4,6 +4,7 @@ import { isInside, realPath } from '../paths.ts';
 import { AgentGuard, ONLY_PLANNING, OWN_DATA, PASS, REFUSED, type Decision, type GuardTurn, type Known } from './agent-guard.ts';
 import type { TurnEvents } from './agent.ts';
 import { ADD_TOOL, approvalDetail, describeTool, readsKeys, type ToolInput } from './claude-tools.ts';
+import { ruleAbout, type UserRules } from './antigravity-rules.ts';
 import type { PatchedFile } from './codex-commands.ts';
 import { ONLY_MAIN } from './puffin-tools.ts';
 
@@ -69,10 +70,11 @@ export class AntigravityGuard extends AgentGuard {
     modeId: string,
     events: Pick<TurnEvents, 'approve'>,
     /**
-     * Whether the user's own allow rules can answer before us. "rewritten": they could, but a hook of the
-     * project can change a command after ours has seen it, so that everything has to come past us again.
+     * Whether the user's own allow rules can answer before us. "rewritten": they do not count, because a hook
+     * of the project can change a command after ours has seen it, so that everything has to come past us again.
      */
-    private readonly rulesOfUser: 'none' | 'count' | 'rewritten',
+    private readonly allowRules: 'none' | 'count' | 'rewritten',
+    private readonly rulesOfUser: Omit<UserRules, 'hasAllow'>,
     private readonly nameOf: (conversation: string) => string,
   ) {
     super(turn, dataFolder, modeId, events);
@@ -88,13 +90,18 @@ export class AntigravityGuard extends AgentGuard {
     const command = call.name === 'run_command' ? text(call.args, 'CommandLine') : null;
     const known: Known = { command, cwd: call.cwd || this.folder, helper: call.helper && this.nameOf(call.helper), isAgreed: false };
     const decision = await this.decide(call.id, known, async () => {
+      const denied = this.rulesAbout(this.rulesOfUser.deny, call);
+      if (denied?.isCertain) return { do: 'refuse', reason: `The user’s Antigravity settings do not allow this: ${denied.rule}. Do not try to do it another way.` };
       const first = await this.check(known, call);
+      if (first.do === 'refuse') return first;
+      const reason = known.wasAsked ? null : this.whyAskByRule(call);
+      if (reason) return (await this.askFor(call, known, reason)) ? first : { do: 'refuse', reason: REFUSED };
       // A rule of the user can still answer it, so then Antigravity asks. A "no" to that ends its turn.
-      const isLater = known.isAgreed || ['full', 'auto'].includes(this.modeId) || (this.rulesOfUser === 'count' && this.modeId !== 'plan');
-      return first.do === 'refuse' || isLater || (await this.agree(call.id, known)) ? first : { do: 'refuse', reason: REFUSED };
+      const isLater = known.isAgreed || ['full', 'auto'].includes(this.modeId) || (this.allowRules === 'count' && this.modeId !== 'plan');
+      return isLater || (await this.agree(call.id, known)) ? first : { do: 'refuse', reason: REFUSED };
     });
     if (decision.do === 'refuse') return decision;
-    if (this.modeId !== 'auto') return { do: this.rulesOfUser === 'rewritten' && this.modeId !== 'full' ? 'force_ask' : 'ask' };
+    if (this.modeId !== 'auto') return { do: this.allowRules === 'rewritten' && this.modeId !== 'full' ? 'force_ask' : 'ask' };
     // A command is only agreed here when the user said yes. Its sandbox has no network, and git does not work in it.
     const isAgreed = command !== null && known.isAgreed;
     return { do: isAgreed ? 'force_ask' : 'judge', outside: isAgreed || (command !== null && /\bgit\b/.test(command)) };
@@ -110,6 +117,19 @@ export class AntigravityGuard extends AgentGuard {
     if (known.isAgreed) return true;
     // In Auto the model that judges leaves this to the user.
     return (this.modeId === 'auto' ? this.askFor(this.seen.get(id)!, known, null) : this.agree(id, known)).catch(() => false);
+  }
+
+  private rulesAbout = (rules: string[], call: AgyCall) => ruleAbout(rules, { ...call, cwd: call.cwd || this.folder }, this.turn.repositories);
+
+  /** Why the user's own rules want a question, wherever our answer would take their place. */
+  private whyAskByRule(call: AgyCall): string | null {
+    if (this.modeId === 'full' || this.modeId === 'auto') return null; // There Antigravity still judges them itself.
+    const { deny, denyElsewhere, ask } = this.rulesOfUser;
+    // Only here we have to overrule Antigravity's own judgement of these.
+    const denied = this.allowRules === 'rewritten' ? this.rulesAbout([...deny, ...denyElsewhere], call) : null;
+    if (denied) return `Your Antigravity settings refuse ${denied.rule}, and Puffin cannot be certain whether this is that.`;
+    const asks = this.rulesAbout(ask, call);
+    return asks && `Your Antigravity settings ask about ${asks.rule}.`;
   }
 
   private async check(known: Known, call: AgyCall): Promise<Decision> {
@@ -150,7 +170,8 @@ export class AntigravityGuard extends AgentGuard {
 
   private async askFor(call: AgyCall, known: Known, reason: string | null): Promise<boolean> {
     const { tool, input } = translated(call);
-    const allowed = await this.approve({ title: describeTool(this.folder, tool, input).title, detail: approvalDetail(this.folder, input, null, this.beside), reason, helper: known.helper }, known.at);
+    known.wasAsked = true;
+    const allowed = await this.approve({ title: describeTool(this.folder, tool, input).title, detail: known.command ?? approvalDetail(this.folder, input, null, this.beside), reason, helper: known.helper }, known.at);
     known.isAgreed = allowed;
     return allowed;
   }

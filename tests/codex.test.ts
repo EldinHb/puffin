@@ -149,7 +149,7 @@ test('without a checkpoint a change of what is there asks, in Auto too, and only
   const asked: string[] = [];
   const guard = (modeId: string) =>
     new CodexGuard(
-      { repositories: [{ id: 'one', name: 'one', access: 'change' as const, folder, repository: null, hasCheckpoint: false, allowRules: [] }], sandbox: false, hookScripts: [join(folder, 'hook.sh')], hasToken: false, places: { worktrees: [], closed: [] } },
+      { repositories: [{ id: 'one', name: 'one', access: 'change' as const, folder, origin: folder, repository: null, hasCheckpoint: false, allowRules: [] }], sandbox: false, hookScripts: [join(folder, 'hook.sh')], hasToken: false, places: { worktrees: [], closed: [] } },
       join(folder, 'data'),
       modeId,
       { approve: ({ reason }) => (asked.push(reason ?? ''), Promise.resolve(false)) },
@@ -177,7 +177,7 @@ test('the data folder is closed by its real name too, when it is reached through
   mkdirSync(join(folder, 'real/data'), { recursive: true });
   mkdirSync(join(folder, 'project'));
   symlinkSync(join(folder, 'real'), join(folder, 'link'));
-  const turn = { repositories: [{ id: 'one', name: 'one', access: 'change' as const, folder: join(folder, 'project'), repository: null, hasCheckpoint: false, allowRules: [] }], sandbox: false, hookScripts: [], hasToken: false, places: { worktrees: [], closed: [] } };
+  const turn = { repositories: [{ id: 'one', name: 'one', access: 'change' as const, folder: join(folder, 'project'), origin: join(folder, 'project'), repository: null, hasCheckpoint: false, allowRules: [] }], sandbox: false, hookScripts: [], hasToken: false, places: { worktrees: [], closed: [] } };
   const guard = new CodexGuard(turn, join(folder, 'link/data'), 'full', { approve: () => Promise.resolve(true) }, () => Promise.resolve());
   const call = (tool_name: string, command: string): HookCall => ({ hook_event_name: 'PreToolUse', tool_name, tool_input: { command }, tool_use_id: command, cwd: join(folder, 'project') });
   for (const place of ['link/data', 'real/data']) {
