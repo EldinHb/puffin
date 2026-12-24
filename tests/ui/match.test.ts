@@ -23,6 +23,12 @@ test('the start of a name wins from a word inside one, and lately used wins a ti
   expect(search('fix', twins, ['2'])[0]!.found.id).toBe('2');
 });
 
+test('loose matches only show when nothing matches clearly', () => {
+  const some = [{ id: '1', title: 'Split right', also: 'pane' }, { id: '2', title: 'Pane sizes' }, { id: '3', title: 'Panel of plans' }];
+  expect(search('pane', some, []).map(({ found }) => found.id)).toEqual(['2', '3']);
+  expect(search('pnae', some, []).length).toBeGreaterThan(1);
+});
+
 test('marks the letters that matched', () => {
   const marks = match('nc', { id: '', title: 'New chat' })!.marks;
   expect(pieces('New chat', marks).filter((one) => one.isMarked).map((one) => one.text)).toEqual(['N', 'c']);

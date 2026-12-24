@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webFrame } from 'electron';
 import { PROTOCOL_VERSION, type Bridge, type BridgeEvent, type ClientMessage, type Problem, type Reply } from '../protocol/index.ts';
 import type { LinkEvent } from './engine-link.ts';
 
@@ -72,6 +72,10 @@ const bridge: Bridge = {
   },
   chooseFolder: () => ipcRenderer.invoke('choose-folder') as Promise<string | null>,
   openLink: (address) => ipcRenderer.invoke('open-link', address) as Promise<void>,
+  zoom: (factor) => webFrame.setZoomFactor(factor),
+  onMenu: (onCommand) => {
+    ipcRenderer.on('menu', (_, commandId: string) => onCommand(commandId));
+  },
 };
 
 contextBridge.exposeInMainWorld('puffin', bridge);

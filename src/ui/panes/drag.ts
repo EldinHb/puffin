@@ -1,10 +1,13 @@
 import { createStore } from '../lib/store.ts';
 import { focusTab } from '../lib/focus.ts';
-import { fits, moveTo, paneOfTab, panesOf, placesOf, showTab, splitAt, type Edge, type Layout, type Rect } from './tree.ts';
-import { area, currentLayout, setLayout } from './workspace.ts';
+import { fits, fitsBeside, moveTo, paneById, paneOfTab, panesOf, shownIn, showTab, splitAt, type Edge, type Layout, type Rect } from './tree.ts';
+import { area, currentLayout, setLayout, workspace } from './workspace.ts';
 
 // Dragging a tab. A pane's edge splits it, its middle or its row of tabs takes the tab in, and the
 // outer rim splits the whole working area. A preview shows what will happen.
+//
+// The layout can change during a drag: by a key, by a chat that is removed, by the size of the window.
+// The preview then follows. When the tab or the pane under it is gone, the drag ends.
 
 const START_AFTER = 6;
 const STRIP = 42;
@@ -38,18 +41,31 @@ export const cancelDrag = () => end?.();
 
 /** Call this when the pointer goes down on a tab. A press without a drag shows the tab. */
 export function startDrag(tabId: string, from: PointerEvent) {
+  end?.();
   const { pointerId, clientX, clientY } = from;
   const listening = new AbortController();
   const options = { signal: listening.signal };
 
+  const follow = () => {
+    const now = drag.get();
+    if (!now) return;
+    const layout = currentLayout();
+    const target = now.drop?.target;
+    const isTargetThere = target === undefined || target === 'root' || paneById(layout, target);
+    if (!paneOfTab(layout, tabId) || !isTargetThere) return end?.();
+    drag.set({ ...now, drop: findDrop(tabId, now.x, now.y) });
+  };
+  const unfollow = [workspace.subscribe(follow), area.subscribe(follow)];
   end = () => {
     listening.abort();
+    for (const stop of unfollow) stop();
     end = undefined;
     document.body.classList.remove('dragging');
     drag.set(null);
   };
   const move = (event: PointerEvent) => {
     if (event.pointerId !== pointerId) return;
+    if (!event.buttons) return end?.(); // It was let go where we could not see it.
     if (!isDragging()) {
       if (Math.hypot(event.clientX - clientX, event.clientY - clientY) < START_AFTER) return;
       document.body.classList.add('dragging');
@@ -59,11 +75,12 @@ export function startDrag(tabId: string, from: PointerEvent) {
   };
   const drop = (event: PointerEvent) => {
     if (event.pointerId !== pointerId) return;
+    const wasDragged = isDragging();
     const drop = drag.get()?.drop;
-    const layout = currentLayout();
-    if (!isDragging()) setLayout(showTab(layout, tabId));
-    else if (drop) setLayout(drop.edge ? splitAt(layout, drop.target, drop.edge, tabId) : moveTo(layout, drop.target, tabId, drop.index));
     end?.();
+    const layout = currentLayout();
+    if (!wasDragged) setLayout(showTab(layout, tabId));
+    else if (drop) setLayout(drop.edge ? splitAt(layout, drop.target, drop.edge, tabId) : moveTo(layout, drop.target, tabId, drop.index));
     focusTab();
   };
   document.addEventListener('pointermove', move, options);
@@ -81,17 +98,17 @@ function findDrop(tabId: string, clientX: number, clientY: number): Drop | null 
   if (!reaches(whole)) return null;
 
   const layout = currentLayout();
-  const { panes } = placesOf(layout.root, size);
+  const { panes } = shownIn(layout, size);
   const [target, rect] = layout.zoomId ? [layout.zoomId, whole] : ([...panes].find(([, rect]) => reaches(rect)) ?? []);
-  if (!target || !rect) return null;
-  const from = paneOfTab(layout, tabId)!;
+  const from = paneOfTab(layout, tabId);
+  if (!target || !rect || !from) return null;
   const isAlone = from.id === target && from.tabs.length === 1;
 
   if (y - rect.y < STRIP) return dropInRow(target, clientX, work);
 
   if (panes.size > 1 && !layout.zoomId) {
     const edge = x < RIM ? 'left' : x > size.w - RIM ? 'right' : y > size.h - RIM ? 'bottom' : null;
-    if (edge && !(isAlone && isAlreadyThere(layout, target, edge))) return { target: 'root', edge, rect: part(whole, edge, 1 / 3) };
+    if (edge && fitsBeside(layout, size, edge) && !(isAlone && isAlreadyThere(layout, target, edge))) return { target: 'root', edge, rect: part(whole, edge, 1 / 3) };
   }
   if (isAlone) return null;
   const distances: [Edge, number][] = [
@@ -110,7 +127,8 @@ function dropInRow(paneId: string, clientX: number, work: DOMRect): Drop {
   const tabs = [...document.querySelectorAll(`.pane[data-pane="${paneId}"] .tab`)].map((tab) => tab.getBoundingClientRect());
   const after = tabs.findIndex((tab) => clientX < tab.left + tab.width / 2);
   const index = after === -1 ? tabs.length : after;
-  const beside = tabs[index] ?? tabs.at(-1)!;
+  const beside = tabs[index] ?? tabs.at(-1);
+  if (!beside) return { target: paneId, index, rect: { x: 0, y: 0, w: 0, h: 0 } }; // Not drawn yet.
   const x = (tabs[index] ? beside.left - 3 : beside.right + 1) - work.left;
   return { target: paneId, index, rect: { x, y: beside.top - work.top + 3, w: 3, h: beside.height - 6 } };
 }

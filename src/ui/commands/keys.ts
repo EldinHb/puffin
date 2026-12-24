@@ -1,12 +1,12 @@
-import { focusTab, moveThroughPanes, tabElement } from '../lib/focus.ts';
+import { focusTab, isEditingText, moveThroughPanes, tabElement } from '../lib/focus.ts';
 import { focusedPane, push, resizePane, type Edge } from '../panes/tree.ts';
 import { activeTab, area, currentLayout, focusNeighbour, setLayout } from '../panes/workspace.ts';
-import { closeMenu, openPalette, paletteOpen, paneKeys, say, showSnack, side } from '../shell/state.ts';
+import { closeMenu, openPalette, paletteOpen, paneKeys, say, showSnack, side, undo, undos } from '../shell/state.ts';
 import { titleOf } from '../tabs/kinds.tsx';
 import { cancelDrag, isDragging } from '../panes/drag.ts';
-import { commands, run } from './commands.ts';
+import { allCommands, commands, run } from './commands.ts';
+import { IS_MAC, isPrefix, recorder } from './prefix.ts';
 
-const IS_MAC = navigator.platform.startsWith('Mac');
 export const PALETTE_KEY = IS_MAC ? 'Command K' : 'Control K';
 
 interface KeyHelp {
@@ -32,6 +32,8 @@ export const PANE_KEYS: KeyHelp[] = [
 ];
 
 export const WINDOW_KEYS: KeyHelp[] = [
+  { keys: IS_MAC ? 'Command + - 0' : 'Control + - 0', does: 'Zoom in, zoom out, actual size' },
+  { keys: IS_MAC ? 'Command Z' : 'Control Z', does: 'Take back what you removed, when you are not typing' },
   { keys: 'F6', does: 'Next part of the window' },
   { keys: 'Enter', does: 'Send a message' },
   { keys: 'Shift + Enter', does: 'New line in a message' },
@@ -77,8 +79,12 @@ function onPaneKey(event: KeyboardEvent) {
   } else if (edge) {
     focusNeighbour(edge);
   } else {
-    const command = commands().find(({ key }) => key === event.key.toUpperCase());
+    const command = allCommands().find(({ key }) => key === event.key.toUpperCase());
     if (!command) return;
+    if (command.cannot) {
+      say(command.cannot);
+      return showSnack(command.cannot);
+    }
     if (command.leaves) setPaneKeys(false);
     run(command);
     if (command.leaves) return;
@@ -87,7 +93,7 @@ function onPaneKey(event: KeyboardEvent) {
   say(said || titleOf(activeTab()));
 }
 
-/** F6 goes round the rail, the sidebar and the panes. */
+/** F6 goes round the rail, the sidebar, the panes and what can be undone. */
 function nextPart(event: KeyboardEvent) {
   const rail = document.getElementById('rail')!;
   const list = document.getElementById('side')!;
@@ -95,18 +101,35 @@ function nextPart(event: KeyboardEvent) {
     () => rail.querySelector<HTMLElement>('[tabindex="0"]'),
     () => (side.get().isOpen ? list.querySelector<HTMLElement>('button, input') : null),
     () => tabElement(activeTab().id),
+    () => document.querySelector<HTMLElement>('.snack.on button'),
   ];
-  const at = rail.contains(document.activeElement) ? 0 : list.contains(document.activeElement) ? 1 : 2;
-  for (const step of event.shiftKey ? [2, 1] : [1, 2]) {
-    const next = parts[(at + step) % 3]!();
+  const at = rail.contains(document.activeElement) ? 0 : list.contains(document.activeElement) ? 1 : document.activeElement?.closest('.snack') ? 3 : 2;
+  for (const step of event.shiftKey ? [3, 2, 1] : [1, 2, 3]) {
+    const next = parts[(at + step) % parts.length]!();
     if (next) return next.focus();
   }
 }
 
+const ZOOM_KEYS: Record<string, string> = { '=': 'zoom-in', '+': 'zoom-in', '-': 'zoom-out', '0': 'actual-size' };
+
+/** For the menu bar and its keys. The focus stays where it is. */
+export const runById = (id: string) => commands().find((command) => command.id === id)?.run();
+
 function onKeyDown(event: KeyboardEvent) {
+  const record = recorder.get();
+  if (record) {
+    event.preventDefault();
+    event.stopPropagation();
+    return record.take(event);
+  }
   const key = event.key.toLowerCase();
-  const hasPaletteKey = IS_MAC ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
-  if (key === 'k' && hasPaletteKey && !event.altKey && !event.shiftKey && !isDragging()) {
+  const hasMainKey = IS_MAC ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+  const zoomCommand = hasMainKey && !event.altKey && ZOOM_KEYS[key];
+  if (zoomCommand) {
+    event.preventDefault();
+    return runById(zoomCommand);
+  }
+  if (key === 'k' && hasMainKey && !event.altKey && !event.shiftKey && !isDragging()) {
     event.preventDefault();
     if (paletteOpen.get()) return paletteOpen.set(false);
     closeMenu();
@@ -115,7 +138,11 @@ function onKeyDown(event: KeyboardEvent) {
   }
   if (paletteOpen.get()) return;
   if (event.key === 'Escape' && isDragging()) return cancelDrag();
-  if (key === 'b' && event.ctrlKey && !event.metaKey && !event.altKey) {
+  if (key === 'z' && hasMainKey && !event.altKey && !event.shiftKey && !isEditingText() && undos.get().length) {
+    event.preventDefault();
+    return undo();
+  }
+  if (isPrefix(event)) {
     event.preventDefault();
     return setPaneKeys(!paneKeys.get());
   }
@@ -132,5 +159,6 @@ function onKeyDown(event: KeyboardEvent) {
 export function listenToKeys() {
   // Before the elements themselves, so that pane keys do not type.
   document.addEventListener('keydown', onKeyDown, { capture: true });
+  window.puffin.onMenu(runById);
   document.addEventListener('pointerdown', () => paneKeys.set(false), { capture: true });
 }

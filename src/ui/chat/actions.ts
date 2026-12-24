@@ -5,6 +5,7 @@ import { flash } from '../lib/motion.ts';
 import { createStore } from '../lib/store.ts';
 import { activeTab, close, findTab, openTab, retarget, tabById, type Tab } from '../panes/workspace.ts';
 import { remember, side, showSnack } from '../shell/state.ts';
+import { deliver, sending } from './sending.ts';
 import { addToDraft, choices, choose, drafts, forgetDraft, lastChoice, resolve, setDraft } from './drafts.ts';
 
 /** What went wrong with the last thing the user asked for, by draft key. Shown at the message box. */
@@ -65,11 +66,14 @@ export function closeTab(tab: Tab) {
   if (tab.about !== null) return;
   forgetDraft(tab.id);
   if (!text) return;
-  showSnack('You closed a message you had not sent.', () => {
-    const again = openTab('chat', null);
-    addToDraft(again.id, text);
-    if (choice) choose(again.id, choice);
-    focusInside(again.id);
+  showSnack('You closed a message you had not sent.', {
+    name: 'Bring back the message you closed',
+    run: () => {
+      const again = openTab('chat', null);
+      addToDraft(again.id, text);
+      if (choice) choose(again.id, choice);
+      focusInside(again.id);
+    },
   });
 }
 
@@ -79,25 +83,38 @@ export async function openFolder(): Promise<string | null> {
   return folder && (await request('addProject', { folder })).projectId;
 }
 
-/** Tabs that are starting a chat right now. A second Enter must not start another. */
-const starting = new Set<string>();
+/** Draws attention to what is already said at the message box. */
+function pointAtProblem(key: string) {
+  const tab = tabById(key) ?? findTab('chat', key);
+  const notice = tab && panelElement(tab.id)?.querySelector('.notice');
+  if (notice) flash(notice);
+}
 
 export async function startChat(tabId: string) {
   const text = drafts.get()[tabId]?.trim();
-  if (!text || starting.has(tabId)) return;
+  // A second Enter must not start another chat.
+  if (!text || sending.get().some(({ key }) => key === tabId)) return;
   const { project, agent, model, effortId } = resolve(engineState(), choices.get()[tabId] ?? lastChoice.get());
-  starting.add(tabId);
+  if (project && agent?.problem) {
+    // The reason is on screen for as long as it is true. The message waits in the box.
+    setProblem(tabId, undefined);
+    drawNow();
+    return pointAtProblem(tabId);
+  }
   await attempt(tabId, async () => {
     if (!project) throw new ProblemError('invalid', 'Choose a folder first.', 'The agent works in that folder.');
-    if (!agent || !model) throw new ProblemError('agent-unavailable', 'Puffin is still looking for agents.', 'Try again in a moment.');
+    if (!agent) throw new ProblemError('agent-unavailable', 'Puffin is still looking for agents.', 'Try again in a moment.');
+    if (!model) throw new ProblemError('agent-unavailable', `${agent.name} has no models to choose from.`, 'Choose another agent, or start Puffin again.');
     const isFirst = engineState().chats.size === 0;
-    const { chatId } = await request('startChat', { projectId: project.id, agentId: agent.id, modelId: model.id, effortId, text });
+    const start = { projectId: project.id, agentId: agent.id, modelId: model.id, effortId, text };
+    const chatId = await deliver(tabId, text, true, async () => (await request('startChat', start)).chatId);
+    const typedSince = drafts.get()[tabId];
     retarget(tabId, chatId);
     remember(`chat:${chatId}`);
     forgetDraft(tabId);
+    if (typedSince && typedSince.trim() !== text) setDraft(chatId, typedSince);
     if (isFirst) side.set((now) => ({ ...now, isOpen: true }));
   });
-  starting.delete(tabId);
 }
 
 /** Sends the draft. The box is emptied at once, and gets its text back when sending fails. */
@@ -105,7 +122,12 @@ export async function sendDraft(chatId: string) {
   const text = drafts.get()[chatId]?.trim();
   if (!text) return;
   setDraft(chatId, '');
-  const isSent = await attempt(chatId, () => request('sendMessage', { chatId, text }));
+  const isSent = await attempt(chatId, () =>
+    deliver(chatId, text, false, async () => {
+      await request('sendMessage', { chatId, text });
+      return chatId;
+    }),
+  );
   if (!isSent) addToDraft(chatId, text);
 }
 
@@ -125,7 +147,7 @@ export async function removeChat(chatId: string) {
     showSnack(toProblem(error).message);
     return;
   }
-  const undo = async () => {
+  const bringBack = async () => {
     try {
       await request('restoreChat', { chatId });
       if (wasOpen) openChat(chatId);
@@ -133,7 +155,7 @@ export async function removeChat(chatId: string) {
       showSnack(toProblem(error).message);
     }
   };
-  showSnack(`“${title}” is removed. Your files stay as they are.`, () => void undo());
+  showSnack(`“${title}” is removed. Your files stay as they are.`, { name: `Bring back “${title}”`, run: () => void bringBack() });
 }
 
 /** Goes to something that waits for the user: opens its chat and focuses the first answer. */

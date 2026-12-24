@@ -1,14 +1,18 @@
+import { useEffect, useState } from 'react';
 import { PALETTE_KEY, PANE_KEYS, WINDOW_KEYS } from '../commands/keys.ts';
+import { comboOf, DEFAULT_PREFIX, nameOf, prefix, recorder, whyNot } from '../commands/prefix.ts';
+import { useStore } from '../lib/store.ts';
 
 export function Keyboard() {
   return (
     <>
       <h2>Keyboard</h2>
+      <PaneKey />
       <table className="keys">
         <tbody>
           <tr>
             <th colSpan={2}>
-              Pane keys. <span>Control B, then:</span>
+              Pane keys. <span>{nameOf(useStore(prefix))}, then:</span>
             </th>
           </tr>
           {PANE_KEYS.map(({ does, keys }) => (
@@ -24,6 +28,59 @@ export function Keyboard() {
         </tbody>
       </table>
     </>
+  );
+}
+
+/** Which keys turn on the pane keys, and a way to choose others. */
+function PaneKey() {
+  const now = nameOf(useStore(prefix));
+  const [isAsking, setAsking] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isAsking) return;
+    const take = (event: KeyboardEvent) => {
+      if (['Shift', 'Alt', 'Control', 'Meta'].includes(event.key)) return; // More is coming.
+      if (event.key === 'Escape') return setAsking(false);
+      const combo = comboOf(event);
+      const why = whyNot(combo);
+      setProblem(why);
+      if (why) return;
+      prefix.set(combo);
+      setAsking(false);
+    };
+    recorder.set({ take });
+    return () => recorder.set(null);
+  }, [isAsking]);
+
+  const original = nameOf(DEFAULT_PREFIX);
+  return (
+    <div className="panekey">
+      <span>Start the pane keys</span>
+      <kbd>{isAsking ? 'Press the new keys' : now}</kbd>
+      <button
+        type="button"
+        className="tonal"
+        aria-label={isAsking ? 'Stop choosing keys' : `Change ${now}`}
+        onClick={() => {
+          setProblem(null);
+          setAsking(!isAsking);
+        }}
+        onBlur={() => setAsking(false)}
+      >
+        {isAsking ? 'Cancel' : 'Change'}
+      </button>
+      {now !== original && !isAsking && (
+        <button type="button" className="text" onClick={() => prefix.set(DEFAULT_PREFIX)}>
+          Use {original} again
+        </button>
+      )}
+      {isAsking && problem && (
+        <p className="dim" role="alert">
+          {problem}
+        </p>
+      )}
+    </div>
   );
 }
 

@@ -88,15 +88,24 @@ export function match(query: string, { title, sub, also }: Findable): Hit | null
   return score ? { score, marks } : null;
 }
 
-/** The best matches first. What was used lately, and short names, win a tie. */
+/** From here on a match is clear: the title has these words. */
+const CLEAR = 88;
+/** Below this it is only related: a typo, a part of a word, or another word for it. */
+const LOOSE = 72;
+
+/** The best matches first. What was used lately, and short names, win a tie. Loose matches only show when none is clear. */
 export function search<T extends Findable>(query: string, list: T[], recent: string[]): { found: T; marks: Marks }[] {
-  return list
-    .flatMap((found) => {
-      const hit = match(query, found);
-      if (!hit) return [];
+  const hits = list.flatMap((found) => {
+    const hit = match(query, found);
+    return hit ? [{ found, hit }] : [];
+  });
+  const isClear = hits.some(({ hit }) => hit.score >= CLEAR);
+  return hits
+    .filter(({ hit }) => !isClear || hit.score >= LOOSE)
+    .map(({ found, hit }) => {
       const age = recent.indexOf(found.id);
       const score = hit.score - Math.floor(found.title.length / 4) * 0.2 + (age === -1 ? 0 : 6 - age * 0.4);
-      return [{ found, marks: hit.marks, score }];
+      return { found, marks: hit.marks, score };
     })
     .sort((a, b) => b.score - a.score)
     .slice(0, 30);

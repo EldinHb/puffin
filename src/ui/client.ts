@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { createStore } from './lib/store.ts';
 import {
   emptyState,
   nextState,
@@ -19,7 +20,21 @@ declare global {
 let state: ClientState = emptyState;
 const listeners = new Set<() => void>();
 
+const SLOW_AFTER = 4000;
+/** True when the engine owes us an answer and has not said anything for a while. */
+export const isSlow = createStore(false);
+let unanswered = 0;
+let slowTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** Call it at every sign of life, and when we start to wait. */
+function heard() {
+  clearTimeout(slowTimer);
+  isSlow.set(false);
+  if (unanswered > 0) slowTimer = setTimeout(() => isSlow.set(true), SLOW_AFTER);
+}
+
 window.puffin.listen((event) => {
+  heard();
   const before = state;
   state = nextState(before, event);
   if (event.type === 'welcome' && event.snapshot) keepOpenChats(before);
@@ -60,7 +75,10 @@ export function useEngine<T>(select: (state: ClientState) => T): T {
 
 /** Asks the engine for something. Throws a ProblemError, whose problem can be shown as it is. */
 export async function request<M extends Method>(method: M, params: Params<M>): Promise<Result<M>> {
+  if (++unanswered === 1) heard();
   const reply = await window.puffin.request(method, params);
+  unanswered--;
+  heard();
   if (reply.ok) return reply.value;
   throw new ProblemError(reply.problem.code, reply.problem.message, reply.problem.fix);
 }

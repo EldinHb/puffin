@@ -190,19 +190,24 @@ textarea { resize: none; field-sizing: content; }
   position: fixed;
   z-index: 45;
   left: 50%;
-  bottom: 20px;
+  top: calc((var(--bar) - 28px) / 2);
+  height: 28px;
+  max-width: calc(100vw - 2 * var(--lights));
   translate: -50% 0;
   background: var(--inverse-surface);
   color: var(--inverse-on-surface);
-  border-radius: var(--r-m);
-  padding: 10px 18px;
+  border-radius: var(--r-full);
+  padding: 0 16px;
+  font-size: var(--t-small);
+  -webkit-app-region: no-drag;
   display: flex;
   gap: 18px;
   align-items: center;
-  transform: translateY(90px);
+  transform: translateY(-40px);
   visibility: hidden;
   transition: transform var(--move) var(--spring), visibility .3s;
 }
 .snack.on { transform: none; visibility: visible; }
+.snack > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .snack button { color: var(--inverse-primary); font-weight: 640; }
 .snack :focus-visible { outline-color: var(--inverse-primary); }

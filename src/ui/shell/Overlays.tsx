@@ -1,16 +1,39 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { useEngine } from '../client.ts';
+import { isSlow, useEngine } from '../client.ts';
 import { Palette } from '../commands/Palette.tsx';
 import { PANE_KEYS } from '../commands/keys.ts';
+import { Boundary } from '../components/Boundary.tsx';
 import { Icon } from '../components/Icon.tsx';
 import { isDragging } from '../panes/drag.ts';
+import { focusTab } from '../lib/focus.ts';
 import { enter } from '../lib/motion.ts';
 import { useStore } from '../lib/store.ts';
 import { cx } from '../lib/text.ts';
-import { closeMenu, menu, paletteOpen, paneKeys, snack, spoken } from './state.ts';
+import { closeMenu, holdSnack, menu, paletteOpen, paneKeys, snack, spoken, undo } from './state.ts';
 
 /** Everything that floats over the window, in a tree of its own. */
 export function Overlays() {
+  return (
+    <Boundary fallback={(again) => <CloseAll onDone={again} />}>
+      <All />
+    </Boundary>
+  );
+}
+
+/** After a fault in something that floats: closes it, so that the window can be used again. */
+function CloseAll({ onDone }: { onDone: () => void }) {
+  useEffect(() => {
+    menu.set(null);
+    paletteOpen.set(false);
+    paneKeys.set(false);
+    snack.set(null);
+    const timer = setTimeout(onDone, 500);
+    return () => clearTimeout(timer);
+  });
+  return null;
+}
+
+function All() {
   const openMenu = useStore(menu);
   const isPaletteOpen = useStore(paletteOpen);
   const hasPaneKeys = useStore(paneKeys);
@@ -108,14 +131,21 @@ function Snack() {
   const [last, setLast] = useState(now);
   if (now && now !== last) setLast(now);
   return (
-    <div className={cx('snack', now && 'on')} role="status">
+    <div
+      className={cx('snack', now && 'on')}
+      role="status"
+      onPointerEnter={() => holdSnack(true)}
+      onPointerLeave={() => holdSnack(false)}
+      onFocus={() => holdSnack(true)}
+      onBlur={() => holdSnack(false)}
+    >
       <span>{last?.text}</span>
       {last?.undo && (
         <button
           type="button"
           onClick={() => {
-            last.undo!();
-            snack.set(null);
+            focusTab(); // The button goes away.
+            undo(last.undo!);
           }}
         >
           Undo
@@ -125,7 +155,9 @@ function Snack() {
   );
 }
 
+/** The pane keys, on one line in the title bar. What does not fit is left out; Settings has them all. */
 function KeyStrip() {
+  const isCovered = useStore(snack, (now) => now !== null);
   const element = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     enter(element.current!, 'strip');
@@ -133,13 +165,19 @@ function KeyStrip() {
     return () => document.body.classList.remove('panekeys');
   }, []);
   return (
-    <div ref={element} className="keystrip">
-      {PANE_KEYS.map(({ keys, short }) => (
-        <span key={keys}>
-          <kbd>{keys}</kbd>
-          {short}
-        </span>
-      ))}
+    <div ref={element} className={cx('keystrip', isCovered && 'covered')}>
+      <div>
+        {PANE_KEYS.slice(0, -1).map(({ keys, short }) => (
+          <span key={keys}>
+            <kbd>{keys}</kbd>
+            {short}
+          </span>
+        ))}
+      </div>
+      <span>
+        <kbd>{PANE_KEYS.at(-1)!.keys}</kbd>
+        {PANE_KEYS.at(-1)!.short}
+      </span>
     </div>
   );
 }
@@ -198,8 +236,13 @@ function Tip() {
 
 const TELL_AFTER = 800;
 
-/** Says in the title bar that the connection is lost. Short gaps are not worth a word. */
+const NOT_RESPONDING = 'The engine is not responding. Puffin keeps waiting for it.';
+
+/** Says in the title bar that the connection is lost, or that the engine hangs. Short gaps are not worth a word. */
 export function Connection() {
+  const isHanging = useStore(isSlow);
+  const isCovered = useStore(snack, (now) => now !== null);
+  const hasPaneKeys = useStore(paneKeys);
   const isOffline = useEngine((state) => state.connection === 'offline');
   const problem = useEngine((state) => state.problem);
   const [isShown, setShown] = useState(false);
@@ -213,11 +256,12 @@ export function Connection() {
     };
   }, [isOffline]);
 
-  const text = problem ? [problem.message, problem.fix].filter(Boolean).join(' ') : 'The connection to the engine is lost. Puffin restores it by itself.';
+  const lost = problem ? [problem.message, problem.fix].filter(Boolean).join(' ') : 'The connection to the engine is lost. Puffin restores it by itself.';
+  const text = isShown ? lost : NOT_RESPONDING;
   return (
     <div role="status">
-      {isShown && (
-        <p className="connection" data-tip={text}>
+      {(isShown || isHanging) && (
+        <p className={cx('connection', (isCovered || hasPaneKeys) && 'covered')} data-tip={text}>
           <Icon name="cloud_off" />
           <span>{text}</span>
         </p>

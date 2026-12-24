@@ -1,12 +1,29 @@
 body {
   --side-now: var(--side);
+  /* The system's three buttons stay the same size at every zoom, and have to fit in the bar. */
+  --bar: max(34px, calc(34px / var(--zoom, 1)));
+  --lights: calc(84px / var(--zoom, 1));
   display: grid;
-  grid-template: 34px minmax(0, 1fr) / var(--rail) var(--side-now) minmax(0, 1fr);
+  grid-template: var(--bar) minmax(0, 1fr) / var(--rail) var(--side-now) minmax(0, 1fr);
   transition: grid-template-columns var(--move) var(--glide);
 }
 @media (max-width: 1200px) { body { --side-now: var(--side-narrow); } }
 body.noside { grid-template-columns: var(--rail) 0 minmax(0, 1fr); }
 #shell { display: contents; }
+/* A narrow window, or a large zoom: the sidebar lies over the work instead of beside it. */
+@media (max-width: 580px) {
+  body, body.noside { grid-template-columns: var(--rail) 0 minmax(0, 1fr); }
+  body #side {
+    position: absolute;
+    z-index: 20;
+    inset: var(--bar) auto 0 var(--rail);
+    width: var(--side-now);
+    background: var(--surface-container);
+    border-radius: 0 var(--r-pane) 0 0;
+    box-shadow: 12px 0 18px -12px #0004;
+  }
+  body.noside #side { box-shadow: none; }
+}
 
 /* The title bar. The system draws its three buttons at the left. */
 #top { grid-column: 1 / -1; display: flex; align-items: center; justify-content: center; -webkit-app-region: drag; }
@@ -14,7 +31,7 @@ body.noside { grid-template-columns: var(--rail) 0 minmax(0, 1fr); }
   display: flex;
   align-items: center;
   gap: 8px;
-  max-width: calc(100vw - 200px);
+  max-width: calc(100vw - 2 * var(--lights));
   padding: 2px 14px;
   border-radius: var(--r-full);
   background: var(--tertiary-container);
@@ -23,6 +40,8 @@ body.noside { grid-template-columns: var(--rail) 0 minmax(0, 1fr); }
 }
 .connection > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .connection .ic { width: 16px; height: 16px; }
+/* One thing at a time in the title bar. */
+.covered { visibility: hidden; }
 
 #rail { grid-area: 2 / 1; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 6px 0 12px; }
 #rail button {
@@ -81,6 +100,7 @@ body.noside { grid-template-columns: var(--rail) 0 minmax(0, 1fr); }
 }
 #side section > h3 button { display: flex; align-items: center; gap: 2px; max-width: 100%; margin-left: -8px; font-weight: 600; }
 #side section > h3 span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#side section > h3 small { font-weight: 400; margin-left: 4px; min-width: 40px; flex: 0 2 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #side h3 .ic { width: 18px; height: 18px; transition: transform var(--fast) var(--spring); }
 #side h3 [aria-expanded=true] > .ic { transform: rotate(90deg); }
 #side .pad { padding: 0 12px 8px; }
@@ -124,21 +144,23 @@ body.noside { grid-template-columns: var(--rail) 0 minmax(0, 1fr); }
   position: fixed;
   z-index: 40;
   left: 50%;
-  bottom: 20px;
+  top: calc((var(--bar) - 28px) / 2);
+  height: 28px;
+  line-height: 28px;
   translate: -50% 0;
   width: max-content;
-  max-width: calc(100vw - 40px);
+  max-width: calc(100vw - 2 * var(--lights));
   display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 4px 16px;
-  padding: 9px 18px;
+  gap: 16px;
+  padding: 0 16px;
   border-radius: var(--r-full);
   background: var(--inverse-surface);
   color: var(--inverse-on-surface);
   font-size: 12.5px;
   white-space: nowrap;
 }
+/* Keys that do not fit go to a second line, which nobody sees. */
+.keystrip > div { display: flex; flex-wrap: wrap; column-gap: 16px; overflow: hidden; min-width: 0; }
 .keystrip kbd { font: 600 12px var(--font); color: var(--inverse-primary); margin-right: 5px; }
 
 /* Before the first connection */

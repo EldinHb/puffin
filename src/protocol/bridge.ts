@@ -14,4 +14,8 @@ export interface Bridge {
   chooseFolder(): Promise<string | null>;
   /** Opens an http, https or mailto address in the user's browser or mail program. Call it only after a click. */
   openLink(address: string): Promise<void>;
+  /** Draws the page larger or smaller. 1 is the actual size. */
+  zoom(factor: number): void;
+  /** Tells which command the user chose in the menu bar. */
+  onMenu(listener: (commandId: string) => void): void;
 }

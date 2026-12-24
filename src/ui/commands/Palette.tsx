@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
-import type { ClientState } from '../../protocol/index.ts';
+import type { ClientState, Project } from '../../protocol/index.ts';
 import { openChat } from '../chat/actions.ts';
 import { useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
@@ -7,11 +7,13 @@ import type { IconName } from '../icons/icons.ts';
 import { focusInside } from '../lib/focus.ts';
 import { enter } from '../lib/motion.ts';
 import { useStore } from '../lib/store.ts';
+import { placeOf } from '../lib/places.ts';
 import { cx, plural } from '../lib/text.ts';
 import { activeTab, openTab } from '../panes/workspace.ts';
 import { SETTINGS } from '../settings/pages.ts';
-import { CATEGORIES, memory, paletteOpen, remember, showSide } from '../shell/state.ts';
+import { CATEGORIES, memory, paletteOpen, remember, showSide, undos } from '../shell/state.ts';
 import { commands, run } from './commands.ts';
+import { nameOf, prefix } from './prefix.ts';
 import { pieces, search, type Findable, type Marks } from './match.ts';
 
 // A faster way to things that already have a home. It has no features of its own: every row runs the
@@ -71,13 +73,15 @@ function entries({ chats, projects }: Pick<ClientState, 'chats' | 'projects'>): 
       .map(({ chat }) => ({
         id: `chat:${chat.id}`,
         title: chat.title,
-        sub: projects.find((project) => project.id === chat.projectId)?.name ?? '',
+        sub: nameWithPlace(projects.find((project) => project.id === chat.projectId), projects),
         icon: 'forum' as const,
         kind: 'Chat',
         run: () => focusInside(openChat(chat.id).id),
       })),
   ];
 }
+
+const nameWithPlace = (project: Project | undefined, all: Project[]) => (project ? [project.name, placeOf(project, all)].filter(Boolean).join(', ') : '');
 
 const SUGGESTED = ['cmd:chat', 'cmd:folder', 'cmd:right', 'cmd:side'];
 
@@ -103,7 +107,9 @@ export function Palette() {
   const chats = useEngine((state) => state.chats);
   const projects = useEngine((state) => state.projects);
   const recent = useStore(memory, (now) => now.recent);
-  const rows = useMemo(() => rowsFor(query, entries({ chats, projects }), recent), [query, chats, projects, recent]);
+  const canUndo = useStore(undos);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the commands read what can be undone
+  const rows = useMemo(() => rowsFor(query, entries({ chats, projects }), recent), [query, chats, projects, recent, canUndo]);
   const chosen = Math.max(0, rows.findIndex(({ found }) => found.id === chosenId));
 
   useLayoutEffect(() => {
@@ -229,7 +235,7 @@ function PaletteRow({ row, index, isChosen, onPoint, onGo }: RowProps) {
         <span className="end">
           {found.key ? (
             <>
-              <kbd>Control B</kbd>
+              <kbd>{nameOf(prefix.get())}</kbd>
               <kbd>{found.key}</kbd>
             </>
           ) : (

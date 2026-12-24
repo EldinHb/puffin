@@ -21,6 +21,9 @@ export function focusInside(tabId: string) {
   (box ?? tabElement(tabId))?.focus({ preventScroll: true });
 }
 
+/** Whether keys such as Command Z belong to a text box. */
+export const isEditingText = () => document.activeElement?.matches('textarea, input:not([type=range], [type=file], [type=checkbox])') ?? false;
+
 const TABBABLE = 'a[href], button, input, textarea, [tabindex]';
 
 const tabbable = (root: Element | null | undefined) =>
@@ -45,6 +48,7 @@ export function moveThroughPanes(event: KeyboardEvent) {
       ...tabbable(work.querySelector(`.content[data-pane="${pane.dataset.pane}"]:not(.behind)`)),
     ]),
     ...[...work.querySelectorAll<HTMLElement>('.split')],
+    ...tabbable(document.querySelector('.snack.on')),
   ];
   const at = order.indexOf(document.activeElement as HTMLElement);
   if (at === -1) return;

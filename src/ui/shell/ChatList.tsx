@@ -5,6 +5,8 @@ import { request, useEngine } from '../client.ts';
 import { chatCommands, run } from '../commands/commands.ts';
 import { Icon } from '../components/Icon.tsx';
 import type { IconName } from '../icons/icons.ts';
+import { drawNow } from '../lib/focus.ts';
+import { placeOf } from '../lib/places.ts';
 import { useStore } from '../lib/store.ts';
 import { cx } from '../lib/text.ts';
 import { openMenu, renaming, showSnack, side, toggleProject } from './state.ts';
@@ -23,8 +25,8 @@ export function ChatList() {
       </div>
       <SideScroll category="chats">
         <NeedsYou />
-        {projects.map(({ id, name }) => (
-          <ProjectChats key={id} id={id} name={name} />
+        {projects.map((project) => (
+          <ProjectChats key={project.id} id={project.id} name={project.name} place={placeOf(project, projects)} />
         ))}
         {!projects.length && <p className="dim pad">Your chats show up here.</p>}
       </SideScroll>
@@ -57,7 +59,8 @@ function NeedsYou() {
 
 const nameOf = (item: AskItem) => (item.kind === 'question' ? item.question : `Approve: ${item.title}`);
 
-function ProjectChats({ id, name }: { id: string; name: string }) {
+/** `place` tells it apart from another folder with the same name. */
+function ProjectChats({ id, name, place }: { id: string; name: string; place: string | null }) {
   const chats = useEngine((state) => state.chats);
   const isOpen = useStore(side, ({ shut }) => !shut.includes(id));
   // The ids as one text, so that streaming does not draw the list again.
@@ -70,11 +73,12 @@ function ProjectChats({ id, name }: { id: string; name: string }) {
     [chats, id],
   );
   return (
-    <section aria-label={name}>
+    <section aria-label={place ? `${name}, ${place}` : name}>
       <h3>
         <button type="button" aria-expanded={isOpen} onClick={() => toggleProject(id)}>
           <Icon name="chevron_right" />
           <span>{name}</span>
+          {place && <small>{place}</small>}
         </button>
       </h3>
       {isOpen && ids.map((chatId) => <ChatRow key={chatId} chatId={chatId} />)}
@@ -125,7 +129,7 @@ const ChatRow = memo(function ChatRow({ chatId }: { chatId: string }) {
         showMenu();
       }}
     >
-      <button ref={row} type="button" className={cx('item', isShown && 'cur')} aria-current={isShown || undefined} onClick={() => openChat(chatId)} onKeyDown={onKeyDown}>
+      <button ref={row} type="button" data-chat={chatId} className={cx('item', isShown && 'cur')} aria-current={isShown || undefined} onClick={() => openChat(chatId)} onKeyDown={onKeyDown}>
         <span className="t">{chat.title}</span>
         {!isQuiet && <small className={cx(state === 'working' && 'working')}>{status}</small>}
       </button>
@@ -136,15 +140,19 @@ const ChatRow = memo(function ChatRow({ chatId }: { chatId: string }) {
   );
 });
 
-/** The title as a text box. Enter or leaving it saves, Escape does not. */
+/** The title as a text box. Enter or leaving it saves, Escape does not. After a key, the focus is on the chat again. */
 function Rename({ chat }: { chat: Chat }) {
   const [title, setTitle] = useState(chat.title);
   const isDone = useRef(false);
 
-  const finish = async (isSaved: boolean) => {
+  const finish = async (isSaved: boolean, isByKey = true) => {
     if (isDone.current) return;
     isDone.current = true;
     renaming.set(null);
+    if (isByKey) {
+      drawNow();
+      document.querySelector<HTMLElement>(`#side [data-chat="${chat.id}"]`)?.focus();
+    }
     if (!isSaved || !title.trim() || title.trim() === chat.title) return;
     try {
       await request('updateChat', { chatId: chat.id, title });
@@ -166,7 +174,7 @@ function Rename({ chat }: { chat: Chat }) {
         value={title}
         onFocus={(event) => event.target.select()}
         onChange={(event) => setTitle(event.target.value)}
-        onBlur={() => void finish(true)}
+        onBlur={() => void finish(true, false)}
         onKeyDown={(event) => {
           if (event.key !== 'Escape') return;
           event.stopPropagation();

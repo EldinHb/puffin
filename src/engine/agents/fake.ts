@@ -22,6 +22,8 @@ export class FakeAgent implements AgentAdapter {
       models: [
         { id: 'fake-large', name: 'Fake Large', efforts, defaultEffortId: 'medium' },
         { id: 'fake-small', name: 'Fake Small', efforts: [], defaultEffortId: null },
+        { id: 'fake-mini-2', name: 'Fake Mini 2', efforts: [], defaultEffortId: null },
+        { id: 'fake-mini-1', name: 'Fake Mini 1', efforts: [], defaultEffortId: null },
       ],
       defaultModelId: 'fake-large',
       problem: existsSync(SIGNED_OUT)

@@ -1,7 +1,9 @@
 /* A new chat is a box in the middle; after the first message the same box is at the bottom. */
 .chat { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .chat.new {
-  overflow: auto;
+  overflow: hidden auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--outline-variant) transparent;
   justify-content: safe center;
   align-items: center;
   gap: 22px;
@@ -19,6 +21,10 @@
 .new .foot { max-width: 620px; }
 .chat:not(.new) .foot { padding: 6px var(--pad) 14px; flex: none; }
 .chat:not(.new) .foot > * { max-width: 720px; margin-inline: auto; }
+
+/* Lies over the end of the chat, so that nothing moves when it comes. */
+.newest { position: relative; height: 0; display: flex; justify-content: center; z-index: 1; }
+.newest .icon { position: absolute; bottom: 8px; width: 34px; height: 34px; background: var(--surface-container-highest); color: var(--on-surface); box-shadow: 0 2px 8px #0002; }
 
 .composer {
   width: 100%;
@@ -51,6 +57,7 @@
 .chat:not(.new) .composer .row { margin: 0; flex: none; max-width: 60%; }
 @container (max-width: 480px) {
   .new .composer .row { flex-wrap: wrap; }
+  .chat.new h1 { font-size: var(--t-title); }
   .chat:not(.new) .composer .model { display: none; }
 }
 @container (max-width: 340px) { .chat:not(.new) .composer .use { display: none; } }

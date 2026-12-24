@@ -1,25 +1,48 @@
-import { memo, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type CSSProperties } from 'react';
+import { memo, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type CSSProperties } from 'react';
 import { flushSync } from 'react-dom';
 import { closeTab } from '../chat/actions.ts';
 import { commands, run } from '../commands/commands.ts';
 import { EDGE_KEYS } from '../commands/keys.ts';
+import { Boundary, Broken } from '../components/Boundary.tsx';
 import { Icon } from '../components/Icon.tsx';
-import { focusTab } from '../lib/focus.ts';
+import { focusInside, focusTab } from '../lib/focus.ts';
 import { markSeen, useEntrance } from '../lib/motion.ts';
 import { useStore } from '../lib/store.ts';
 import { cx } from '../lib/text.ts';
-import { KINDS, useTitle } from '../tabs/kinds.tsx';
+import { openMenu, type MenuItem } from '../shell/state.ts';
+import { KINDS, titleOf, useTitle } from '../tabs/kinds.tsx';
 import { drag, startDrag } from './drag.ts';
-import { even, moveBar, panesOf, placesOf, turnTab, type Bar, type Pane, type Rect } from './tree.ts';
-import { area, currentLayout, focus, moving, setLayout, tabById, workspace, type Tab } from './workspace.ts';
+import { even, hiddenIn, moveBar, panesOf, placesOf, showTab, turnTab, type Bar, type Pane, type Rect } from './tree.ts';
+import { area, currentLayout, focus, gather, moving, setLayout, tabById, workspace, type Tab } from './workspace.ts';
 
 const STRIP = 42;
 
 const paneKey = (id: string) => `pane-${id}`;
 const placed = ({ x, y, w, h }: Rect): CSSProperties => ({ left: x, top: y, width: w, height: h });
 
-/** All panes and tabs. See styles/panes.css for why they lie beside each other instead of inside. */
+/** The working area. When it cannot be drawn, the user still has a way on. */
 export function WorkArea() {
+  return (
+    <Boundary
+      fallback={(again) => (
+        <Broken
+          what="Something went wrong with the panes."
+          next="Your chats and what you typed are still there."
+          action="Show everything in one pane"
+          onAction={() => {
+            gather();
+            again();
+          }}
+        />
+      )}
+    >
+      <Panes />
+    </Boundary>
+  );
+}
+
+/** All panes and tabs. See styles/panes.css for why they lie beside each other instead of inside. */
+function Panes() {
   // What was open at the last quit is simply there again. Only panes that come after it enter.
   useState(() => markSeen(panesOf(currentLayout().root).map(({ id }) => paneKey(id))));
   const { layout, tabs } = useStore(workspace);
@@ -37,9 +60,19 @@ export function WorkArea() {
     return () => sizes.disconnect();
   }, []);
 
-  const { panes, bars } = placesOf(layout.root, size);
+  const hidden = hiddenIn(layout, size);
+  const { panes, bars } = placesOf(layout.root, size, hidden);
   const zoomed = layout.zoomId;
-  const rectOf = (pane: Pane): Rect => (pane.id === zoomed ? { x: 0, y: 0, ...size } : panes.get(pane.id)!);
+  const isAway = (paneId: string) => (zoomed ? zoomed !== paneId : hidden.has(paneId));
+  const stateOf = (paneId: string) => (isAway(paneId) ? 'away' : paneId === zoomed && 'zoomed');
+  // A pane without room keeps the place it had, so that nothing in it moves until it is back.
+  const [lastPlaces] = useState(() => new Map<string, Rect>());
+  useLayoutEffect(() => {
+    for (const [id, rect] of panes) lastPlaces.set(id, rect);
+  });
+  const rectOf = ({ id }: Pane): Rect =>
+    id === zoomed ? { x: 0, y: 0, ...size } : (panes.get(id) ?? lastPlaces.get(id) ?? placesOf(layout.root, size).panes.get(id)!);
+  const withoutRoom = panesOf(layout.root).filter(({ id }) => hidden.has(id));
   const all = panesOf(layout.root);
   // By age, so that no pane is ever moved in the page.
   const byAge = [...all].sort((a, b) => a.id.localeCompare(b.id));
@@ -55,11 +88,12 @@ export function WorkArea() {
               tabs={pane.tabs.map((id) => tabs.find((tab) => tab.id === id)!)}
               rect={rectOf(pane)}
               isFocused={pane.id === layout.focusId}
-              zoomed={zoomed}
+              state={stateOf(pane.id)}
               paneCount={all.length}
+              withoutRoom={pane.id === layout.focusId && !zoomed ? withoutRoom : NO_PANES}
             />
           ))}
-          {!zoomed && bars.map((bar) => <Divider key={`${bar.splitId}-${bar.index}`} bar={bar} />)}
+          {!zoomed && bars.map((bar) => <Divider key={`${bar.splitId}-${bar.between[0]}`} bar={bar} />)}
           {tabs.map((tab) => {
             const pane = all.find((one) => one.tabs.includes(tab.id))!;
             const rect = rectOf(pane);
@@ -71,8 +105,8 @@ export function WorkArea() {
                 data-focus={(pane.id === layout.focusId && pane.active === tab.id) || undefined}
                 role="tabpanel"
                 aria-labelledby={`tab-${tab.id}`}
-                className={cx('content', moved?.has(tab.id) && 'moved', pane.active !== tab.id && 'behind', placeClass(pane.id, zoomed))}
-                inert={pane.active !== tab.id || (zoomed !== null && zoomed !== pane.id)}
+                className={cx('content', moved?.has(tab.id) && 'moved', pane.active !== tab.id && 'behind', stateOf(pane.id))}
+                inert={pane.active !== tab.id || isAway(pane.id)}
                 style={placed({ ...rect, y: rect.y + STRIP, h: Math.max(0, rect.h - STRIP) })}
               >
                 <TabView tab={tab} />
@@ -86,7 +120,7 @@ export function WorkArea() {
   );
 }
 
-const placeClass = (paneId: string, zoomed: string | null) => zoomed !== null && (zoomed === paneId ? 'zoomed' : 'away');
+const NO_PANES: Pane[] = [];
 
 function focusPaneOf({ target }: { target: EventTarget }) {
   const paneId = (target as Element).closest<HTMLElement>('[data-pane]')?.dataset.pane;
@@ -96,7 +130,15 @@ function focusPaneOf({ target }: { target: EventTarget }) {
 /** Draws again only when the tab itself changes, never because panes move. */
 const TabView = memo(function TabView({ tab }: { tab: Tab }) {
   const { View } = KINDS[tab.kind]!;
-  return <View tab={tab} />;
+  return (
+    <Boundary
+      fallback={(again) => (
+        <Broken what="Something went wrong in this tab." next="The rest of Puffin goes on, and your agents too." action="Try again" onAction={again} />
+      )}
+    >
+      <View tab={tab} />
+    </Boundary>
+  );
 });
 
 interface FrameProps {
@@ -104,46 +146,113 @@ interface FrameProps {
   tabs: Tab[];
   rect: Rect;
   isFocused: boolean;
-  zoomed: string | null;
+  state: 'zoomed' | 'away' | false;
   paneCount: number;
+  /** Panes that the user can only reach from here, because the window is too small for them. */
+  withoutRoom: Pane[];
 }
 
 /** The surface of a pane and its row of tabs. */
-function PaneFrame({ pane, tabs, rect, isFocused, zoomed, paneCount }: FrameProps) {
+function PaneFrame({ pane, tabs, rect, isFocused, state, paneCount, withoutRoom }: FrameProps) {
+  const isZoomed = state === 'zoomed';
   const element = useRef<HTMLElement>(null);
   useEntrance(element, 'grow', paneKey(pane.id));
   return (
     <section
       ref={element}
-      className={cx('pane', isFocused && 'focus', placeClass(pane.id, zoomed))}
+      className={cx('pane', isFocused && 'focus', state)}
       data-pane={pane.id}
-      inert={zoomed !== null && zoomed !== pane.id}
+      inert={state === 'away'}
       style={placed(rect)}
       role="group"
       aria-label="Pane"
     >
       <header className="strip">
-        <TabRow tabs={tabs} active={pane.active} />
+        <Boundary
+          fallback={(again) => (
+            <button type="button" className="text" onClick={again}>
+              Show the tabs again
+            </button>
+          )}
+        >
+          <TabRow tabs={tabs} active={pane.active} withoutRoom={withoutRoom} />
+        </Boundary>
         <span className="grow" />
-        {paneCount > 1 && <ZoomButton paneId={pane.id} isZoomed={zoomed === pane.id} paneCount={paneCount} />}
+        {(paneCount > 1 + withoutRoom.length || isZoomed) && <ZoomButton paneId={pane.id} isZoomed={isZoomed} paneCount={paneCount} />}
       </header>
     </section>
   );
 }
 
-function TabRow({ tabs, active }: { tabs: Tab[]; active: string }) {
+const LIST_BUTTON = 30;
+
+/** The tabs of a pane. When they do not all fit they scroll, and a button lists them. */
+function TabRow({ tabs, active, withoutRoom }: { tabs: Tab[]; active: string; withoutRoom: Pane[] }) {
   const row = useRef<HTMLDivElement>(null);
+  const [isFull, setFull] = useState(false);
+
   useLayoutEffect(() => {
     const all = row.current!;
-    const tab = all.querySelector<HTMLElement>('[aria-selected=true]');
-    if (tab && all.scrollWidth > all.clientWidth) all.scrollLeft = tab.offsetLeft - all.offsetLeft - 30;
-  }, [active, tabs.length]);
+    const measure = () => {
+      const isTight = all.scrollWidth > all.clientWidth + 1;
+      setFull((was) => isTight || (was && all.scrollWidth + LIST_BUTTON > all.parentElement!.clientWidth));
+      const tab = all.querySelector<HTMLElement>('[aria-selected=true]');
+      if (tab && isTight) all.scrollLeft = tab.offsetLeft - all.offsetLeft - 30;
+    };
+    measure();
+    const sizes = new ResizeObserver(measure);
+    sizes.observe(all);
+    return () => sizes.disconnect();
+  }, [active, tabs]);
+
+  // A wheel that only goes up and down is enough to go through the tabs.
+  useEffect(() => {
+    const all = row.current!;
+    const onWheel = (event: WheelEvent) => {
+      if (all.scrollWidth <= all.clientWidth || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+      event.preventDefault();
+      all.scrollLeft += event.deltaY;
+    };
+    all.addEventListener('wheel', onWheel, { passive: false });
+    return () => all.removeEventListener('wheel', onWheel);
+  }, []);
+
+  const list = (anchor: HTMLElement) => {
+    const item = ({ id, kind }: Tab, checked?: boolean): MenuItem => ({
+      text: titleOf(tabById(id)!),
+      ...(checked === undefined ? { icon: KINDS[kind]!.icon } : { checked }),
+      run: () => {
+        setLayout(showTab(currentLayout(), id));
+        focusInside(id);
+      },
+    });
+    openMenu(anchor, 'All tabs', [
+      ...tabs.map((tab) => item(tab, tab.id === active)),
+      ...(withoutRoom.length ? [{ head: 'No room now' }] : []),
+      ...withoutRoom.flatMap((pane) => pane.tabs.flatMap((id) => item(tabById(id)!))),
+    ]);
+  };
+
   return (
-    <div ref={row} className="tabs" role="tablist" aria-label="Tabs">
-      {tabs.map((tab) => (
-        <TabHandle key={tab.id} tab={tab} isActive={tab.id === active} />
-      ))}
-    </div>
+    <>
+      <div ref={row} className="tabs" role="tablist" aria-label="Tabs">
+        {tabs.map((tab) => (
+          <TabHandle key={tab.id} tab={tab} isActive={tab.id === active} />
+        ))}
+      </div>
+      {(isFull || withoutRoom.length > 0) && (
+        <button
+          type="button"
+          className="icon"
+          aria-label="All tabs"
+          aria-haspopup="menu"
+          data-tip={withoutRoom.length ? `All tabs. ${withoutRoom.length} more ${withoutRoom.length === 1 ? 'pane comes' : 'panes come'} back when there is room` : 'All tabs'}
+          onClick={(event) => list(event.currentTarget)}
+        >
+          <Icon name="keyboard_arrow_down" />
+        </button>
+      )}
+    </>
   );
 }
 
@@ -221,12 +330,17 @@ function Divider({ bar }: { bar: Bar }) {
     // Always from where the drag began, so that the divider stays under the pointer after a limit.
     const before = currentLayout();
     const start = isRow ? event.clientX : event.clientY;
-    const move = ({ clientX, clientY }: globalThis.PointerEvent) =>
-      setLayout(moveBar(before, bar, (isRow ? clientX : clientY) - start), { glide: false });
+    let last = before;
+    const move = ({ clientX, clientY }: globalThis.PointerEvent) => {
+      if (currentLayout() !== last) return stop(); // Something else changed the panes, such as a tab that closed.
+      last = moveBar(before, bar, (isRow ? clientX : clientY) - start);
+      setLayout(last, { glide: false });
+    };
     const stop = () => {
       handle.classList.remove('sizing');
       handle.removeEventListener('pointermove', move);
       handle.removeEventListener('lostpointercapture', stop);
+      if (handle.hasPointerCapture(event.pointerId)) handle.releasePointerCapture(event.pointerId);
     };
     handle.addEventListener('pointermove', move);
     handle.addEventListener('lostpointercapture', stop);
