@@ -4,9 +4,11 @@ import {
   tool,
   type CanUseTool,
   type HookCallback,
+  type ModelUsage,
   type Options,
   type PermissionMode,
   type PermissionUpdate,
+  type Query,
   type SDKAssistantMessage,
   type SDKPartialAssistantMessage,
   type SDKResultMessage,
@@ -15,6 +17,7 @@ import {
 import { existsSync, lstatSync, mkdirSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { z } from 'zod';
 import { ProblemError, toProblem, type Agent, type AgentModel, type Usage } from '../../protocol/index.ts';
 import { branchesOf, GIT_ACTIONS, gitFolderOf, settleBranches, worktreesIn } from '../git-tool.ts';
@@ -63,6 +66,9 @@ const claudeMode = (id: string): PermissionMode => CLAUDE_MODES[id] ?? 'default'
 const modeNamed = (name: PermissionMode | undefined) => Object.keys(CLAUDE_MODES).find((id) => CLAUDE_MODES[id] === name);
 
 export class ClaudeAgent implements AgentAdapter {
+  /** What `claude` calls its models, by the name that the model has for itself. */
+  private modelNames = new Map<string, string>();
+
   /** Puffin's data folder, which no agent may see. */
   constructor(private readonly dataFolder: string) {
     removeOldExtras();
@@ -75,10 +81,12 @@ export class ClaudeAgent implements AgentAdapter {
       await checkVersion(program);
       const signedIn = await isSignedIn(program);
       // Without a sign-in it may not give its models, and that is not what is wrong.
-      agent.models = await modelsOf(program, this.dataFolder, process).catch((error: unknown) => {
+      const found = await modelsOf(program, this.dataFolder, process).catch((error: unknown) => {
         if (signedIn) throw error;
-        return [];
+        return null;
       });
+      agent.models = found?.models ?? [];
+      if (found) this.modelNames = found.names;
       agent.defaultModelId = agent.models[0]?.id ?? null;
       if (!signedIn) throw notSignedIn();
     } catch (error) {
@@ -114,7 +122,6 @@ export class ClaudeAgent implements AgentAdapter {
   private async runWith(program: ClaudeProgram, extras: Extras, places: Places, mode: Mode, input: Work, events: TurnEvents, hasToken: boolean) {
     const { signal, repository } = input;
     const messages = new MessageQueue();
-    messages.add(input.prompt ?? CONTINUE);
     const options = optionsFor(program, this.dataFolder, (pid) => events.process(pid), { ...input, modeId: mode.id, extras, places });
     const guard = new Guard({ ...input, modeId: mode.id }, this.dataFolder, places, events, mode, {
       hasToken: hasToken && input.sandbox,
@@ -172,10 +179,14 @@ export class ClaudeAgent implements AgentAdapter {
     signal.addEventListener('abort', stop, { once: true });
     if (signal.aborted) stop();
 
-    const reader = new TurnReader(input.folder, events);
     let isFinished = false;
     let wasCut = false;
     try {
+      // Before the agent gets to work, or a part of this turn would count as used before.
+      const before = input.session === null ? NOTHING_USED : await usedBefore(turn, signal);
+      signal.throwIfAborted();
+      const reader = new TurnReader(input.folder, events, before, (id) => this.modelNames.get(id) ?? id);
+      messages.add(input.prompt ?? CONTINUE);
       for await (const message of turn) {
         if (message.type === 'system' && message.subtype === 'init') events.session(message.session_id);
         // The mode it really has: it may not have given what we asked, or a finished plan changed it.
@@ -387,15 +398,15 @@ const startsFree = ({ hasCheckpoint, modeId }: Pick<Work, 'hasCheckpoint' | 'mod
 const ASKS_COMMANDS = new Set(['ask', 'plan']);
 
 /** What `claude` offers this user. Starting it for this costs nothing, because no message is sent. */
-async function modelsOf(program: ClaudeProgram, dataFolder: string, process: (pid: number) => void): Promise<Agent['models']> {
+async function modelsOf(program: ClaudeProgram, dataFolder: string, process: (pid: number) => void): Promise<{ models: AgentModel[]; names: Map<string, string> }> {
   const messages = new MessageQueue();
   const session = query({ prompt: messages.stream(), options: { ...optionsFor(program, dataFolder, process), cwd: dataFolder, persistSession: false } });
   const timer = setTimeout(() => session.close(), 20_000);
   try {
-    const models = await session.supportedModels();
+    const found = await session.supportedModels();
     const off = modesTurnedOff(program.env).map((modeId) => ({ modeId, reason: 'You turned this off in your Claude settings.' }));
     const withoutAuto: AgentModel['withoutModes'] = off.some(({ modeId }) => modeId === 'auto') ? [] : [{ modeId: 'auto', reason: 'Claude Code does not offer Auto for this model.' }];
-    return models.map((model) => ({
+    const models = found.map((model) => ({
       id: model.value,
       name: model.displayName,
       hasPrice: true,
@@ -403,10 +414,45 @@ async function modelsOf(program: ClaudeProgram, dataFolder: string, process: (pi
       defaultEffortId: null, // `claude` does not say; without a choice it uses its own.
       withoutModes: [...off, ...(model.supportsAutoMode ? [] : withoutAuto)],
     }));
+    // “Default” comes first, and is the same model as one with a name.
+    return { models, names: new Map(found.map((model) => [model.resolvedModel ?? model.value, model.displayName])) };
   } finally {
     clearTimeout(timer);
     messages.end();
     session.close();
+  }
+}
+
+type Totals = Omit<Usage, 'dollars'> & { dollars: number; models: Record<string, ModelUsage> };
+const NOTHING_USED: Totals = { inputTokens: 0, cachedTokens: 0, outputTokens: 0, dollars: 0, models: {} };
+/** How long `claude` gets to say what earlier turns used. It takes a few tenths of a second. */
+const USED_TIME = 5000;
+
+const totalsOf = (models: Record<string, ModelUsage>, dollars: number): Totals => {
+  const sum = (pick: (model: ModelUsage) => number) => Object.values(models).reduce((total, model) => total + pick(model), 0);
+  return {
+    inputTokens: sum((model) => model.inputTokens + model.cacheReadInputTokens + model.cacheCreationInputTokens),
+    cachedTokens: sum((model) => model.cacheReadInputTokens),
+    outputTokens: sum((model) => model.outputTokens),
+    dollars,
+    models,
+  };
+};
+
+/**
+ * What a session that goes on had used already. `claude` counts on from there, but not always: after a
+ * hard stop it has lost the last part. Only it knows from where. Null when it does not say.
+ */
+async function usedBefore(turn: Query, signal: AbortSignal): Promise<Totals | null> {
+  const late = sleep(USED_TIME, null, { signal, ref: false }).catch(() => null);
+  try {
+    // The name of this call may change. Then turns that go on have no price, instead of a wrong one.
+    const asked = turn.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }).then(({ session }) => totalsOf(session.model_usage, session.total_cost_usd));
+    asked.catch(() => {});
+    return await Promise.race([asked, late]);
+  } catch (error) {
+    if (!signal.aborted) logFault('asking what earlier turns used', error);
+    return null;
   }
 }
 
@@ -675,6 +721,9 @@ class TurnReader {
   constructor(
     private readonly folder: string,
     private readonly events: TurnEvents,
+    /** What the session had used before this turn. When that is not known, the turn has tokens and no price. */
+    private readonly before: Totals | null,
+    private readonly nameOf: (modelId: string) => string,
   ) {}
 
   stream({ event, parent_tool_use_id }: SDKPartialAssistantMessage) {
@@ -691,6 +740,7 @@ class TurnReader {
   }
 
   assistant({ message, error, parent_tool_use_id }: SDKAssistantMessage) {
+    if (!message.model.startsWith('<')) this.events.model(this.nameOf(message.model)); // Else `claude` itself says something.
     const helper = parent_tool_use_id === null ? null : (this.helpers.get(parent_tool_use_id) ?? 'helper agent');
     for (const block of message.content) {
       if (helper !== null && block.type === 'text') continue;
@@ -713,15 +763,19 @@ class TurnReader {
   }
 
   result(result: SDKResultMessage, events: TurnEvents) {
-    const models = Object.values(result.modelUsage);
-    if (models.length) {
-      const sum = (pick: (model: (typeof models)[number]) => number) => models.reduce((total, model) => total + pick(model), 0);
+    if (Object.keys(result.modelUsage).length && this.before) {
+      const now = totalsOf(result.modelUsage, result.total_cost_usd);
+      // It started to count again when it has less than before.
+      const { before } = this;
+      const from = now.inputTokens < before.inputTokens || now.outputTokens < before.outputTokens ? NOTHING_USED : before;
       events.usage({
-        inputTokens: sum((model) => model.inputTokens + model.cacheReadInputTokens + model.cacheCreationInputTokens),
-        cachedTokens: sum((model) => model.cacheReadInputTokens),
-        outputTokens: sum((model) => model.outputTokens),
-        dollars: models.some((model) => model.costBasis === 'unknown') ? null : result.total_cost_usd,
+        inputTokens: now.inputTokens - from.inputTokens,
+        cachedTokens: now.cachedTokens - from.cachedTokens,
+        outputTokens: now.outputTokens - from.outputTokens,
+        dollars: Object.values(result.modelUsage).some((model) => model.costBasis === 'unknown') ? null : now.dollars - from.dollars,
       });
+      // Of a helper agent that only says something, `claude` does not pass on the message.
+      for (const [id, { outputTokens }] of Object.entries(now.models)) if (this.helpers.size && outputTokens > (from.models[id]?.outputTokens ?? 0)) events.model(this.nameOf(id));
     }
     if (result.subtype !== 'success' && result.startup_failure_reason === 'resume_target_not_found') {
       events.session(null);

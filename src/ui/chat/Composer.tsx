@@ -6,7 +6,7 @@ import type { IconName } from '../icons/icons.ts';
 import { focusInside } from '../lib/focus.ts';
 import { dollars } from '../lib/text.ts';
 import { useStore } from '../lib/store.ts';
-import { placeOf } from '../lib/places.ts';
+import { placed, placeOf } from '../lib/places.ts';
 import { openMenu, type MenuItem } from '../shell/state.ts';
 import { attempt, openFolder, problems, sendDraft, setProblem, startChat, stopTurn, takeBack } from './actions.ts';
 import { choices, choose, drafts, lastChoice, resolve, setDraft, type Start } from './drafts.ts';
@@ -82,14 +82,17 @@ export function ComposerNews({ tabId, chat }: { tabId: string; chat: ChatState |
   const chatProject = useEngine((state) => state.projects.find((one) => one.id === chat?.chat.projectId));
   const project = chat ? chatProject : start.project;
   const shown = problem ?? (chat ? agent?.problem : start.agent?.problem);
+  const repositories = useEngine((state) => state.repositories);
+  const list = chat?.chat.repositories ?? project?.repositories ?? [];
+  const untrusted = repositories.find(({ id, trustedAt }) => trustedAt === null && list.some(({ repositoryId }) => repositoryId === id));
   const onTrusted = () => {
     setProblem(chat?.chat.id ?? tabId, undefined);
     focusInside(tabId);
   };
   return (
     <>
-      {project?.trustedAt === null && (
-        <Trust key={project.id} project={project} onChooseOther={chat ? undefined : () => void chooseFolder(tabId)} onDone={onTrusted} />
+      {untrusted && (
+        <Trust key={untrusted.id} repository={untrusted} onChooseOther={chat ? undefined : () => void chooseFolder(tabId)} onDone={onTrusted} />
       )}
       {shown && <Notice problem={shown} />}
       {chat && chat.chat.waiting.length > 0 && <Waiting chat={chat} />}
@@ -170,7 +173,9 @@ const chooseFolder = (tabId: string) =>
   });
 
 function StartChips({ tabId }: { tabId: string }) {
-  const projects = useEngine((state) => state.projects);
+  const all = useEngine((state) => state.projects);
+  const repositories = useEngine((state) => state.repositories);
+  const projects = placed(all, repositories);
   const agents = useEngine((state) => state.agents);
   const { project, agent, model, effortId } = useStart(tabId);
 

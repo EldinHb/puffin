@@ -205,8 +205,14 @@ export const Turn = z.object({
    * was made, or which part was staged, because of a merge conflict.
    */
   checkpointGaps: z.array(z.object({ repositoryId: id, what: z.enum(['submodules', 'changing-files', 'staged']) })).default([]),
-  /** Grows during the turn, if the agent reports it. Null until it does. */
+  /** What this turn itself used. Grows during the turn, if the agent reports it. Null until it does. */
   usage: Usage.nullable().default(null),
+  /**
+   * The names of the models that worked in this turn, the first one first. An agent can use others than
+   * the one in `chat.modelId`: Claude Code plans with Sonnet when Haiku is chosen, and helper agents can have
+   * their own. Empty when the agent does not say.
+   */
+  models: z.array(z.string()).default([]),
   /** When it was rewound. Windows never see rewound turns, nor what is in them. */
   removedAt: time.nullable().default(null),
 });

@@ -98,7 +98,7 @@ Agents get a few MCP tools from Puffin. A secret per run tells the engine who is
 
 **The sandbox is a choice per project, off at first.** With it on:
 - Commands write only in the project and the sandbox's temporary folder, cannot see Puffin's data, and ask for each network address. That question says that the address could receive a push, a post or files. Settings cannot open it.
-- In Accept edits with a checkpoint, commands run without a question, except the ones that destroy what no checkpoint has. Without a checkpoint every change asks.
+- In Accept edits with a checkpoint, commands run without a question, except the ones that change or destroy what no checkpoint has. Without a checkpoint every change asks.
 - **The engine pushes,** because commands have no way to the SSH agent. The agent has a tool to ask for it. The engine works out the address, branch, commits and large files (LFS), shows exactly those, checks again right after the yes, and sends that one commit to that one address from an empty repository in which the project's git settings and hooks do not count. A second tool changes git's settings, which commands cannot.
 - `gh` works after a yes to its address. For that, the sandbox opens the macOS service that checks certificates; `claude` warns that data could leave through it.
 
@@ -118,7 +118,7 @@ Agents get a few MCP tools from Puffin. A secret per run tells the engine who is
 1. A command that runs can do all that the user can: write anywhere, read keys, reach any address. The question before it is the only stop.
 2. A push or post inside a script is not seen, and is then not stopped by a network question either.
 3. An agent can read Puffin's data folder with a command, and so its key. With that it could answer its own questions. The edit and read tools refuse that folder.
-4. Commands can change git's settings and hooks. Of files that no checkpoint has, such as `.env`, Puffin sees only what the command itself names: a script that deletes them is not recognised, and Auto and Full access do not get this question.
+4. Commands can change git's settings and hooks. Of files that no checkpoint has, such as `.env`, Puffin sees only what the command itself names: a script or a piece of code that changes or deletes them is not recognised, and Auto and Full access do not get this question.
 5. The user's MCP servers and plugin hooks run with their own logins. An MCP tool follows the mode, also when it posts something.
 6. The environment has everything the terminal has, such as `GH_TOKEN` and the SSH agent.
 

@@ -4,11 +4,12 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { Store } from '../src/engine/store.ts';
-import type { Chat, NumberedChange, Project, TextItem } from '../src/protocol/index.ts';
+import type { NumberedChange, TextItem } from '../src/protocol/index.ts';
+import { aChat, aProject } from './records.ts';
 
 let folder: string;
 let store: Store;
-const project = (id: string): Project => ({ id, name: id, folder: `/${id}`, createdAt: 1, noCheckpoints: null, trustedAt: null, brings: [], addresses: [], allowed: [], sandbox: false, noWorktrees: null, setup: null, test: null, copies: [] });
+const project = (id: string) => aProject(id);
 
 beforeEach(() => {
   folder = mkdtempSync(join(tmpdir(), 'puffin-'));
@@ -80,9 +81,7 @@ test('a client gets the changes it missed, or null when they are gone', () => {
 });
 
 test('chats that were removed long ago are deleted, others stay', () => {
-  const chat = (id: string, removedAt: number | null): Chat => ({
-    id, projectId: 'p', title: id, agentId: 'a', modelId: 'm', effortId: null, modeId: 'edits', createdAt: 1, updatedAt: 1, waiting: [], worktree: null, limit: null, used: null, rewoundAt: null, removedAt,
-  });
+  const chat = (id: string, removedAt: number | null) => aChat(id, 'p', { removedAt });
   for (const one of [chat('old', 5), chat('recent', 50), chat('kept', null)]) store.putChat(one);
   store.purgeRemoved(10);
   expect(['old', 'recent', 'kept'].map((id) => store.chat(id)?.id)).toEqual([undefined, 'recent', 'kept']);
@@ -117,7 +116,7 @@ test('when a write cannot begin, the next one works as usual', () => {
 
 test('nothing of a deleted chat is left in the files, and a window that was away gets a snapshot', () => {
   const secret = 'the word PERSIMMON';
-  store.putChat({ id: 'c', projectId: 'p', title: secret, agentId: 'a', modelId: 'm', effortId: null, modeId: 'edits', createdAt: 1, updatedAt: 1, waiting: [], worktree: null, limit: null, used: null, rewoundAt: null, removedAt: 5 });
+  store.putChat(aChat('c', 'p', { title: secret, removedAt: 5 }));
   store.putItem({ id: 'i', chatId: 'c', turnId: 't', number: 1, createdAt: 1, kind: 'text', from: 'user', text: secret });
   store.setPrompt('c', secret);
   store.purgeRemoved(10);
@@ -129,12 +128,13 @@ test('nothing of a deleted chat is left in the files, and a window that was away
 });
 
 test('settings that an earlier version stored in an approval are removed', () => {
-  const ask = { chatId: 'c', turnId: 't', number: 1, createdAt: 1, kind: 'approval' as const, note: null, reason: null, helper: null, address: null, always: null, forProject: false, state: 'answered' as const, allowed: true };
+  const ask = { chatId: 'c', turnId: 't', number: 1, createdAt: 1, kind: 'approval' as const, note: null, reason: null, helper: null, address: null, repositoryId: null, always: null, forProject: false, state: 'answered' as const, allowed: true };
   store.putItem({ ...ask, id: 'old', title: 'Trust this project’s Claude settings', detail: 'KEY=secret' });
   store.close();
   // Back to the version before.
   const db = new DatabaseSync(join(folder, 'puffin.db'));
-  db.exec('drop table trust; drop table prompt; drop table received; drop table setting; alter table checkpoint drop column projectId; pragma user_version = 2');
+  db.exec(`drop table trust; drop table prompt; drop table received; drop table setting; drop table repository; drop index if exists resultOfChat; drop index if exists removedTurn; drop table checkpoint;
+    create table checkpoint (id text primary key, chatId text not null, repository text not null, body text not null) strict; pragma user_version = 2`);
   db.close();
   store = new Store(folder);
   expect(store.item('old')).toMatchObject({ detail: 'Not kept.' });

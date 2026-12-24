@@ -58,7 +58,8 @@ export class Puffin {
     const reply = await this.page.evaluate(async (folder) => {
       const { puffin } = window as unknown as { puffin: Bridge };
       const added = await puffin.request('addProject', { folder });
-      return added.ok ? puffin.request('updateProject', { projectId: added.value.projectId, sandbox: true }) : added;
+      const opened = added.ok ? await puffin.request('openRepository', { folder }) : added; // The same one.
+      return opened.ok ? puffin.request('updateRepository', { repositoryId: opened.value.repositoryId, sandbox: true }) : opened;
     }, join(this.home, name));
     expect(reply.ok).toBe(true);
   }

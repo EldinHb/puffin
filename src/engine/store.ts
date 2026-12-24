@@ -86,6 +86,8 @@ function splitProjects(db: DatabaseSync) {
     drop table checkpoint;
     alter table checkpointIn rename to checkpoint;
     create index checkpointOfChat on checkpoint (chatId);
+    drop index openItem;
+    create index openItem on item (body ->> 'state') where body ->> 'state' in ('open', 'partly-accepted');
     delete from change;
   `);
   const each = (query: string, change: (body: Record<string, unknown>, projectId: unknown) => object, table: string) => {

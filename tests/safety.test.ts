@@ -11,7 +11,7 @@ import { logFault } from '../src/engine/log.ts';
 import { Store } from '../src/engine/store.ts';
 import type { ApprovalItem } from '../src/protocol/index.ts';
 import { connectionKey, openDataFolder } from '../src/system/data-folder.ts';
-import { agentThat, folder, naming, online, openTrusted, start, startChat, stop, TestClient, until } from './engine-client.ts';
+import { agentThat, firstOf, folder, naming, online, openTrusted, start, startChat, stop, TestClient, until } from './engine-client.ts';
 
 const chatIn = (projectId: string, text = 'Hi') => ({ projectId, agentId: 'fake', modelId: 'fake-large', effortId: null, text });
 
@@ -47,9 +47,9 @@ test('looking at a folder before it is trusted starts nothing in it', async () =
 
 test('settings in a parent folder of the repository are named, and given to the agent as they were trusted', async () => {
   stop();
-  const given: TurnInput['projectSettings'][] = [];
-  await start(0, agentThat(({ projectSettings }) => {
-    given.push(projectSettings);
+  const given: string[][] = [];
+  await start(0, agentThat(({ repositories: [{ settings }] }) => {
+    given.push(settings);
     return Promise.resolve();
   }));
   const { project } = repository();
@@ -59,15 +59,15 @@ test('settings in a parent folder of the repository are named, and given to the 
   writeFileSync(settings, '{"language":"one"}');
   const client = await online();
   const { projectId } = await client.ask('addProject', { folder: join(project, 'sub') });
-  const shown = () => client.state.projects.find((one) => one.id === projectId)!;
+  const shown = () => firstOf(client, projectId);
   expect(shown().brings).toMatchObject([{ kind: 'claude-settings', name: '../.claude/settings.json' }]);
   expect(JSON.stringify(shown())).not.toContain('language');
 
   // Changed while the question is open, with the same size.
   const { brings } = shown();
   writeFileSync(settings, '{"language":"two"}');
-  expect(await client.request('trustProject', { projectId, brings })).toMatchObject({ problem: { code: 'folder-changed' } });
-  await client.ask('trustProject', { projectId, brings: shown().brings });
+  expect(await client.request('trustRepository', { repositoryId: firstOf(client, projectId).id, brings })).toMatchObject({ problem: { code: 'folder-changed' } });
+  await client.ask('trustRepository', { repositoryId: firstOf(client, projectId).id, brings: shown().brings });
   const { chatId } = await client.ask('startChat', chatIn(projectId));
   await until(client, chatId, 'Done');
   expect(given).toEqual([['{"language":"two"}']]);
@@ -90,15 +90,15 @@ test('the trust question names MCP servers and allow rules first, without their 
   write('Bash(npm test)', 'secret-1');
   stop();
   const given: string[][] = [];
-  await start(0, agentThat(({ projectServers }) => Promise.resolve(void given.push(projectServers))));
+  await start(0, agentThat(({ repositories: [{ servers }] }) => Promise.resolve(void given.push(servers))));
   const client = await online();
   const { projectId } = await client.ask('addProject', { folder: project });
-  const shown = () => client.state.projects.find((one) => one.id === projectId)!;
+  const shown = () => firstOf(client, projectId);
   expect(shown().brings.map(({ kind, name }) => `${kind} ${name}`)).toEqual([
     'mcp-server notes: npx', 'mcp-server far: https://far.example', 'allow-rule Bash(npm test)', 'claude-settings .claude/settings.json', 'ignored-setting permissions.defaultMode',
   ]);
   expect(JSON.stringify(shown())).not.toContain('secret');
-  await client.ask('trustProject', { projectId, brings: shown().brings });
+  await client.ask('trustRepository', { repositoryId: firstOf(client, projectId).id, brings: shown().brings });
   const { chatId } = await client.ask('startChat', chatIn(projectId));
   await until(client, chatId, 'Done');
   expect(given[0]!.join('')).toContain('secret-1');
@@ -117,7 +117,7 @@ test('a folder that was trusted before allow rules counted is asked again, and o
     // As the version before this one stored it.
     const digest = createHash('sha256').update(JSON.stringify([{ path, text }])).digest('hex');
     const db = new DatabaseSync(join(folder, 'puffin.db'));
-    db.prepare('update trust set digest = ? where projectId = ?').run(digest, projectId);
+    db.prepare('update trust set digest = ? where repositoryId = ?').run(digest, firstOf(client, projectId).id);
     db.close();
     expect((await client.request('startChat', chatIn(projectId))).ok, name).toBe(!isAsked);
   }
@@ -141,9 +141,9 @@ test('a settings file that is a link, a device or very large is refused', async 
   for (const [why, make] of attempts) {
     rmSync(settings, { force: true });
     make();
-    const brings = () => client.state.projects.find((one) => one.id === projectId)!.brings;
-    await client.request('trustProject', { projectId, brings: brings() });
-    const reply = await client.request('trustProject', { projectId, brings: brings() });
+    const brings = () => firstOf(client, projectId).brings;
+    await client.request('trustRepository', { repositoryId: firstOf(client, projectId).id, brings: brings() });
+    const reply = await client.request('trustRepository', { repositoryId: firstOf(client, projectId).id, brings: brings() });
     expect(reply, why).toMatchObject({ problem: { message: expect.stringContaining(why) as string } });
   }
 });
@@ -242,11 +242,12 @@ test('checkpoints of a deleted chat go only while the project is trusted', async
   await until(client, chatId, 'Has a question');
   await client.ask('removeChat', { chatId });
   await vi.waitFor(() => expect(git('for-each-ref', 'refs/puffin')).not.toBe(''));
+  const repositoryId = firstOf(client, projectId).id;
   client.close();
   const refsAfterStart = async (trustedAt: number | null) => {
     stop();
     const store = new Store(folder);
-    store.putProject({ ...store.project(projectId)!, trustedAt });
+    store.putRepository({ ...store.repository(repositoryId)!, trustedAt });
     const chat = store.chat(chatId);
     if (chat) store.putChat({ ...chat, removedAt: 1 });
     store.close();
@@ -403,7 +404,7 @@ test('the agent hears of the hooks of a project inside this one, but only when t
   const { projectId } = await client.ask('addProject', { folder: inner });
   const chatId = await startChat(client, 'one');
   await until(client, chatId, 'Done');
-  await client.ask('trustProject', { projectId, brings: client.state.projects.find((one) => one.id === projectId)!.brings });
+  await client.ask('trustRepository', { repositoryId: firstOf(client, projectId).id, brings: firstOf(client, projectId).brings });
   await client.ask('sendMessage', { chatId, text: 'two' });
   await vi.waitFor(() => expect(given).toHaveLength(2));
   expect(given).toEqual([[{ folder: inner, settings: [] }], [{ folder: inner, settings: [settings] }]]);

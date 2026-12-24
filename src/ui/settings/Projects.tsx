@@ -1,4 +1,4 @@
-import { toProblem, type Project } from '../../protocol/index.ts';
+import { toProblem, type Repository } from '../../protocol/index.ts';
 import { request, useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import { focusInside } from '../lib/focus.ts';
@@ -7,7 +7,7 @@ import { showSnack } from '../shell/state.ts';
 
 /** What you allowed per project, with a way to take it back. */
 export function Projects() {
-  const projects = useEngine((state) => state.projects);
+  const projects = useEngine((state) => state.repositories);
   return (
     <>
       <h2>Projects</h2>
@@ -20,10 +20,10 @@ export function Projects() {
   );
 }
 
-function ProjectAddresses({ project: { id, name, folder, addresses } }: { project: Project }) {
+function ProjectAddresses({ project: { id, name, folder, addresses } }: { project: Repository }) {
   const takeBack = async (address: string) => {
     try {
-      await request('forgetAddress', { projectId: id, address });
+      await request('forgetAddress', { repositoryId: id, address });
       focusInside(activeTab().id); // The button that had the focus is gone.
     } catch (error) {
       showSnack(toProblem(error).message);

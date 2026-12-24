@@ -13,6 +13,7 @@ import {
   nextState,
   PROTOCOL_VERSION,
   readLines,
+  repositoriesOf,
   type ClientState,
   type EngineMessage,
   type Hello,
@@ -120,10 +121,14 @@ export async function online(client = new TestClient()) {
 
 export async function openTrusted(client: TestClient, folder: string) {
   const { projectId } = await client.ask('addProject', { folder });
-  const { brings, trustedAt } = client.state.projects.find((one) => one.id === projectId)!;
-  if (trustedAt === null) await client.ask('trustProject', { projectId, brings });
+  const { id, brings, trustedAt } = firstOf(client, projectId);
+  if (trustedAt === null) await client.ask('trustRepository', { repositoryId: id, brings });
   return projectId;
 }
+
+/** The repository in which the agents of a project start. */
+export const firstOf = (client: TestClient, projectId = client.state.projects[0]!.id) =>
+  repositoriesOf(client.state, client.state.projects.find((one) => one.id === projectId)!)[0]!;
 
 export const naming = ({ chatId, turnId, id }: Item) => ({ chatId, turnId, itemId: id });
 

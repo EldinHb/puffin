@@ -1,22 +1,31 @@
-import { existsSync, globSync, lstatSync, realpathSync } from 'node:fs';
+import { existsSync, globSync, lstatSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { git } from './git.ts';
 import { GIT_OPTIONS_WITH_VALUE, RESERVED, RUNNERS, SHELLS } from './guard.ts';
 import { isInside, realPath } from './paths.ts';
 import { readScript, type Command, type Word } from './shell.ts';
 
-// Finds commands that destroy work which a checkpoint does not hold, so that the user is asked first:
+// Finds commands that change or destroy work which a checkpoint does not hold, so that the user is asked first:
 // ignored files, other branches, stashes, old commits, checkpoints themselves.
 //
-// It reads the command, not what a script inside it does. What it cannot read, but would delete, counts.
+// It reads the command, not what a script or a piece of code inside it does, nor what comes out of an
+// archive. What it cannot read, but would change or delete, counts. Adding to a file changes it too.
 
 /** Folders that a build or an install makes again. Asking for these would teach people to say yes. */
 const MADE_AGAIN = new Set([
   'node_modules', '__pycache__', '.pytest_cache', '.mypy_cache', '.ruff_cache', '.next', '.nuxt', '.svelte-kit', '.turbo', '.cache',
   '.parcel-cache', '.vite', '.gradle', 'coverage', 'dist', 'out', 'build', 'target', '.DS_Store',
 ]);
-const REMOVERS = new Set(['rm', 'unlink', 'shred', 'truncate']);
-const WRITERS = new Set(['mv', 'cp', 'install', 'ln', 'tee', 'dd', 'sed', 'gsed', 'perl', 'find']);
+const PACKERS = ['gzip', 'gunzip', 'bzip2', 'bunzip2', 'xz', 'unxz', 'compress', 'uncompress'];
+/** They delete or change every file that they name. The packers put another file in its place. */
+const REMOVERS = new Set(['rm', 'unlink', 'shred', 'srm', 'trash', 'truncate', 'tee', ...PACKERS]);
+/** The last name is where it goes, or a folder in which the others land. */
+const COPIERS = new Set(['mv', 'cp', 'install', 'ln', 'ditto', 'rsync']);
+/** They change the files that they name, but only with this option. */
+const IN_PLACE: Record<string, RegExp> = { sed: /^-[a-zA-Z]*i|^--in-place/, gsed: /^-[a-zA-Z]*i|^--in-place/, perl: /^-[a-zA-Z0-9]*i/, ruby: /^-[a-zA-Z0-9]*i/, gawk: /^-i$|^--include/ };
+/** The option after which they name the file that they write. */
+const OUTPUT: Record<string, RegExp> = { curl: /^(-[a-zA-Z#]*o|--output)$/, wget: /^(-[a-zA-Z]*O|--output-document)$/, sort: /^(-[a-zA-Z]*o|--output)$/ };
+const WRITERS = new Set([...COPIERS, ...Object.keys(IN_PLACE), ...Object.keys(OUTPUT), 'dd', 'find', 'patch']);
 
 /** One program with its words, also from inside `sh -c`, `xargs` and the like. */
 interface Call {
@@ -34,8 +43,8 @@ export async function destroys(source: string, folder: string, repository: strin
   const targets: string[] = [];
   const folders = [folder];
   for (const found of readAll(source, 0)) {
-    if ('overwrites' in found) {
-      if (!add(found.overwrites, folders, targets)) return UNKNOWN_FILES;
+    if ('writes' in found) {
+      if (!add(found.writes, folders, targets)) return UNKNOWN_FILES;
       continue;
     }
     const reason = found.program === 'cd' || found.program === 'pushd' ? enter(found.args, folders) : ofCall(found, folders, repository, targets);
@@ -67,15 +76,14 @@ function changedBy(source: string, folder: string) {
   const folders = [folder];
   let isUnclear = false;
   for (const found of readAll(source, 0)) {
-    if ('overwrites' in found) isUnclear = !add(found.overwrites, folders, targets) || isUnclear;
+    if ('writes' in found) isUnclear = !add(found.writes, folders, targets) || isUnclear;
     else if (found.program === 'cd' || found.program === 'pushd') enter(found.args, folders);
-    else isUnclear = ofCall(found, folders, '/dev/null', targets) !== null || isUnclear;
-    if (!('overwrites' in found) && found.program === 'tee') add(plain(found.args), folders, targets); // Also when it adds.
+    else isUnclear = ofCall(found, folders, '/dev/null', targets) !== null || (found.program === 'git' && discards(found.args, folders)) || isUnclear;
   }
   return { targets, folders, isUnclear };
 }
 
-const UNKNOWN_FILES = 'It deletes or overwrites files that are only known when it runs.';
+const UNKNOWN_FILES = 'It changes or deletes files that are only known when it runs.';
 
 /** Why these files or folders cannot be got back from a checkpoint once they are gone, or null. */
 export async function destroysFiles(repository: string, paths: string[], worktrees: string[] = []): Promise<string | null> {
@@ -96,8 +104,8 @@ export async function destroysFiles(repository: string, paths: string[], worktre
   // Git itself fails on `--directory` for a path deep in an ignored folder. Without it the list is only longer.
   const [ignored, untracked, tracked] = await Promise.all([list(...ignores, '--directory').catch(() => list(...ignores)), list('--others'), list('--stage')]);
   const lost = ignored.find((path) => !path.split('/').some((part) => MADE_AGAIN.has(part)));
-  if (lost !== undefined) return `It deletes or overwrites a file that git ignores, so no checkpoint has it: ${lost}`;
-  if (untracked.some((path) => path.endsWith('/')) || tracked.some((line) => line.startsWith('160000 '))) return 'It deletes a git repository inside the project, with the commits in it.';
+  if (lost !== undefined) return `It changes or deletes a file that git ignores, so no checkpoint has it: ${lost}`;
+  if (untracked.some((path) => path.endsWith('/')) || tracked.some((line) => line.startsWith('160000 '))) return 'It moves or deletes a git repository inside the project, with the commits in it.';
   return null;
 }
 
@@ -111,7 +119,7 @@ function whereItIs(path: string): string | null {
   }
 }
 
-function* readAll(source: string, depth: number): Generator<Call | Pick<Command, 'overwrites'>> {
+function* readAll(source: string, depth: number): Generator<Call | Pick<Command, 'writes'>> {
   if (depth > 5) return; // The guard asks for these.
   let commands: Command[];
   try {
@@ -123,11 +131,11 @@ function* readAll(source: string, depth: number): Generator<Call | Pick<Command,
     let { words } = command;
     while (words[0] && (RESERVED.has(words[0].text) || /^\w+\+?=/.test(words[0].text))) words = words.slice(1);
     yield* ofWords(words, command, depth, false);
-    if (command.overwrites.length) yield { overwrites: command.overwrites };
+    if (command.writes.length) yield { writes: command.writes };
   }
 }
 
-function* ofWords(words: Word[], command: Command, depth: number, hasMore: boolean): Generator<Call | Pick<Command, 'overwrites'>> {
+function* ofWords(words: Word[], command: Command, depth: number, hasMore: boolean): Generator<Call | Pick<Command, 'writes'>> {
   const [first, ...args] = words;
   if (!first?.known) return;
   const program = nameOf(first);
@@ -156,6 +164,8 @@ function* ofWords(words: Word[], command: Command, depth: number, hasMore: boole
 /** Adds what this program deletes or overwrites to the targets, or says at once why to ask. */
 function ofCall({ program, args, hasMore }: Call, folders: string[], repository: string, targets: string[]): string | null {
   if (program === 'git') return ofGit(args, folders, targets);
+  // Then they leave the file, or only look at it.
+  if (PACKERS.includes(program) && args.some(({ text }) => /^(-[a-zA-Z0-9]*[cklt]|--stdout|--keep|--list|--test)/.test(text))) return null;
   if (REMOVERS.has(program)) return !hasMore && add(plain(args), folders, targets) ? null : UNKNOWN_FILES;
   if (!WRITERS.has(program)) return null;
   const options = args.filter(({ text }) => text.startsWith('-')).map(({ text }) => text);
@@ -163,41 +173,80 @@ function ofCall({ program, args, hasMore }: Call, folders: string[], repository:
   switch (program) {
     case 'find':
       return options.includes('-delete') ? UNKNOWN_FILES : null;
-    case 'tee':
-      return options.some((one) => one === '-a' || one === '--append') || add(names, folders, targets) ? null : UNKNOWN_FILES;
-    case 'sed':
-    case 'gsed':
-    case 'perl':
-      return !options.some((one) => /^-[a-zA-Z]*i|^--in-place/.test(one)) || (!hasMore && add(names.filter(isPath), folders, targets)) ? null : UNKNOWN_FILES;
     case 'dd':
       return add(args.filter(({ text }) => text.startsWith('of=')).map((word) => ({ ...word, text: word.text.slice(3) })), folders, targets) ? null : UNKNOWN_FILES;
-    default: {
-      // cp, mv, install and ln: the last one is where it goes, or a folder in which the others land.
-      if (options.some((one) => /^-[a-zA-Z]*t|^--target-directory/.test(one)) || hasMore) return UNKNOWN_FILES;
-      if (options.some((one) => /^-[a-zA-Z]*n|^--no-clobber/.test(one)) || (program === 'ln' && !options.some((one) => /^-[a-zA-Z]*f|^--force/.test(one)))) return null;
-      const last = names.at(-1);
-      if (!last || names.length < 2) return null;
-      const goals: string[] = [];
-      if (!add([last], folders, goals)) return UNKNOWN_FILES;
-      const sources: string[] = [];
-      const areKnown = add(names.slice(0, -1), folders, sources);
-      for (const goal of goals) {
-        const isFolder = lstatSync(goal, { throwIfNoEntry: false })?.isDirectory();
-        if (isFolder && !areKnown) return isInside(repository, goal) ? UNKNOWN_FILES : null;
-        targets.push(...(isFolder ? sources.map((one) => join(goal, basename(one))) : [goal]));
-        // What moves out of the project is gone from it.
-        if (program === 'mv' && !isInside(repository, goal)) targets.push(...sources);
-      }
-      return null;
-    }
+    case 'patch':
+      return names.length && add(names.slice(0, 1), folders, targets) ? null : UNKNOWN_FILES;
   }
+  if (IN_PLACE[program]) return !options.some((one) => IN_PLACE[program]!.test(one)) || (!hasMore && add(names.filter(isPath), folders, targets)) ? null : UNKNOWN_FILES;
+  if (OUTPUT[program]) return add(outputsOf(args, OUTPUT[program]), folders, targets) ? null : UNKNOWN_FILES;
+  return hasMore ? UNKNOWN_FILES : ofCopier(program, options, names, folders, repository, targets);
+}
+
+/** The words after this option, also when they are part of it. */
+function outputsOf(args: Word[], option: RegExp): Word[] {
+  return args.flatMap((word, index) => {
+    if (option.test(word.text)) return args[index + 1] ?? [];
+    // As in --output=x, and in -ox.
+    const [name, ...rest] = word.text.split('=');
+    if (name!.startsWith('--')) return rest.length && option.test(name!) ? [{ ...word, text: rest.join('=') }] : [];
+    const letters = /^-[a-zA-Z#]+/.exec(word.text)?.[0] ?? '';
+    const end = [...letters].findIndex((_, at) => at > 0 && option.test(letters.slice(0, at + 1)));
+    return end > 0 ? [{ ...word, text: word.text.slice(end + 1) }] : [];
+  });
+}
+
+function ofCopier(program: string, options: string[], names: Word[], folders: string[], repository: string, targets: string[]): string | null {
+  const has = (letters: string, ...long: string[]) => options.some((one) => new RegExp(`^-[a-zA-Z]*[${letters}]`).test(one) || long.includes(one.split('=')[0]!));
+  if (program === 'rsync' ? has('n', '--dry-run') : program === 'install' && has('d', '--directory')) return null;
+  // Here -t is the folder where it goes, except for rsync.
+  if (program !== 'rsync' && program !== 'ditto' && has('t', '--target-directory')) return UNKNOWN_FILES;
+  const sources: string[] = [];
+  const areKnown = add(names.slice(0, -1), folders, sources);
+  // What moves away is gone from where it was, also when it stays in the project.
+  if (program === 'mv' || (program === 'rsync' && has('', '--remove-source-files'))) {
+    if (!areKnown) return UNKNOWN_FILES;
+    targets.push(...sources);
+  }
+  if (['mv', 'cp'].includes(program) && has('n', '--no-clobber')) return null;
+  if (program === 'ln' && !has('fF', '--force')) return null;
+  const last = names.at(-1);
+  if (!last) return null;
+  const goals: string[] = [];
+  if (names.length < 2) {
+    // A link with only a source lands in the folder of this moment.
+    if (program === 'ln') return add([{ ...last, text: basename(last.text) }], folders, targets) ? null : UNKNOWN_FILES;
+    return null;
+  }
+  if (program === 'rsync' && /^[^/]*:/.test(last.text)) return null; // To another computer.
+  if (!add([last], folders, goals)) return UNKNOWN_FILES;
+  for (const goal of goals) {
+    if (!lstatSync(join(goal, '.'), { throwIfNoEntry: false })?.isDirectory()) targets.push(goal);
+    else if (!areKnown) return isInside(repository, goal) ? UNKNOWN_FILES : null;
+    else if (has('', '--delete', '--delete-before', '--delete-during', '--delete-after', '--delete-excluded', '--del')) targets.push(goal);
+    else targets.push(...landing(program, names.slice(0, -1), folders).map((name) => join(goal, name)));
+  }
+  return null;
+}
+
+/** The names that these get in the folder where they go. With a slash or a dot at the end, that is what is in them. */
+function landing(program: string, words: Word[], folders: string[]): string[] {
+  return words.flatMap((word) => {
+    const found: string[] = [];
+    add([word], folders, found);
+    const isInsideOf = program === 'ditto' || (program !== 'mv' && /(^|\/)\.?$/.test(word.text));
+    return found.flatMap((path) => (isInsideOf && statSync(path, { throwIfNoEntry: false })?.isDirectory() ? readdirSync(path) : [basename(path)]));
+  });
 }
 
 function readGit(given: Word[]) {
   let index = 0;
   let folder: string | null = null;
   while (given[index]?.text.startsWith('-')) {
-    if (given[index]!.text === '-C' && given[index + 1]?.known) folder = resolve(folder ?? '/', given[index + 1]!.text);
+    if (given[index]!.text === '-C' && given[index + 1]?.known) {
+      const next = given[index + 1]!.text;
+      folder = folder === null || isAbsolute(next) ? next : join(folder, next);
+    }
     index += GIT_OPTIONS_WITH_VALUE.has(given[index]!.text) ? 2 : 1;
   }
   const args = given.slice(index + 1);
@@ -264,6 +313,51 @@ export function needsGitTool(source: string): string | null {
 
 const NO_TRACK = 'Leave out --track, which fails here halfway. Make the branch from the remote one, as in `git switch -c topic origin/topic`: Puffin then lets it follow by itself.';
 
+/**
+ * Git commands that throw away or replace work in the folder that is not committed. A checkpoint has
+ * that work, so this only counts without one.
+ */
+function discards(given: Word[], folders: string[]): boolean {
+  const { command, args, texts, has, folder } = readGit(given);
+  const here = folder === null ? folders : folders.map((one) => resolve(one, folder));
+  const [action] = texts;
+  const names = plain(args);
+  switch (command) {
+    case 'reset':
+      return has('', '--hard', '--merge') || args.some(({ known }) => !known);
+    case 'restore':
+      return !has('S', '--staged') || has('W', '--worktree');
+    case 'checkout': {
+      if (has('fp', '--force', '--patch', '--ours', '--theirs', '--pathspec-from-file') || texts.includes('--') || args.some(({ known }) => !known)) return true;
+      if (has('bB', '--orphan')) return false;
+      // One name is a branch or a file. Git takes the branch when it is both, but asking is safe.
+      return names.length > 1 || names.some(({ text }) => /[*?[:]/.test(text) || here.some((one) => existsSync(resolve(one, text))));
+    }
+    case 'switch':
+      return has('f', '--force', '--discard-changes');
+    case 'stash':
+      return action === undefined || action.startsWith('-') || action === 'push' || action === 'save';
+    case 'read-tree':
+      return has('u', '--reset');
+    case 'checkout-index':
+      return has('f', '--force');
+    case 'apply':
+      return !has('', '--check', '--stat', '--numstat', '--summary', '--cached') || has('', '--apply', '--index');
+    case 'clean':
+      return !has('n', '--dry-run');
+    case 'merge':
+    case 'rebase':
+    case 'cherry-pick':
+    case 'revert':
+    case 'am':
+      return has('', '--abort', '--skip');
+    case 'merge-file':
+      return !has('p', '--stdout');
+    default:
+      return false;
+  }
+}
+
 /** Git commands after which something is gone that no checkpoint has. */
 function ofGit(given: Word[], folders: string[], targets: string[]): string | null {
   const { command, args, texts, has, folder } = readGit(given);
@@ -303,6 +397,7 @@ function ofGit(given: Word[], folders: string[], targets: string[]): string | nu
     case 'reflog':
       return action === 'expire' || action === 'delete' || isUnclear ? 'It deletes git’s list of old commits, with which lost work can be found again.' : null;
     case 'worktree':
+      if (action === 'remove') return 'It deletes another worktree, with what is only there.';
       return action === 'prune' || isUnclear ? 'It removes what git knows about other worktrees.' : null;
     case 'submodule':
       return action === 'update' && has('f', '--force') ? 'It deletes changes inside a submodule, which no checkpoint has.' : null;

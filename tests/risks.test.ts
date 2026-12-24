@@ -37,6 +37,42 @@ test.each([
   'cp a.txt .env',
   'mv a.txt .env',
   'mv .env /tmp/x',
+  'mv .env old',
+  'mv -n .env old',
+  'mv data other',
+  'mv "$X" other',
+  'mv a.txt private/notes.txt',
+  'echo MORE=1 >> .env',
+  'echo MORE=1 >>.env',
+  'npm test &>> .env',
+  'echo x >& .env',
+  'echo x 1<> .env',
+  'echo x >! .env',
+  'echo x | tee -a .env',
+  'echo x | tee --append .env',
+  'printf x | sudo tee -a .env',
+  'ln -sf a.txt .env',
+  'ln -f a.txt .env',
+  'ln -sf /tmp/.env',
+  'dd if=/dev/zero of=.env count=1',
+  'perl -pi -e "s/a/b/" .env',
+  'perl -i.bak -pe "s/a/b/" .env',
+  'ruby -i -pe "x" .env',
+  'sed -i.bak s/a/b/ .env',
+  'sed -E -i "" s/a/b/ .env',
+  'install -m 600 a.txt .env',
+  'rsync a.txt .env',
+  'rsync -a /tmp/x/ data --delete',
+  'rsync --remove-source-files .env /tmp/x',
+  'cp -R ./private/. private',
+  'ditto a.txt .env',
+  'gzip .env',
+  'sort -u a.txt -o .env',
+  'curl -so .env https://example.com',
+  'curl --output=.env https://example.com',
+  'wget -O.env https://example.com',
+  'patch .env x.patch',
+  'patch -p1 < x.patch',
   'cp a.txt x/../.env',
   'echo x | tee .env',
   "sed -i '' s/a/b/ .env",
@@ -45,6 +81,8 @@ test.each([
   'rm $(cat list)',
   'cat list | xargs rm',
   'rm way-in/shop.sqlite',
+  'git -C data rm -f shop.sqlite',
+  'git -C packages -C ../data rm -f shop.sqlite',
   'find . -name "*.txt" -delete',
   'find . -name "*.txt" -exec rm {} +',
   'cd "$X" && rm a.txt',
@@ -68,6 +106,8 @@ test.each([
   'git repack -ad',
   'git reflog expire --expire=now --all',
   'git worktree prune',
+  'git worktree remove ../other',
+  'git worktree remove --force ../other',
   'git update-ref -d refs/heads/topic',
   'git for-each-ref --format="delete %(refname)" refs/puffin | git update-ref --stdin',
   'git tag -d v1',
@@ -89,8 +129,24 @@ test.each([
   'mv a.txt b.txt',
   'cp .env .env.copy',
   'echo x > a.txt 2>/dev/null',
-  'echo x >> .env',
+  'echo x >> a.txt',
+  'echo x >> fresh.txt 2>&1',
+  'npm test >&2 2>&-',
+  'cat < .env',
   'cat .env | tee copy.txt > /dev/null',
+  'cat .env | tee -a a.txt',
+  'mv src lib',
+  'mv a.txt new.txt src',
+  'ln -s .env link.txt',
+  'dd if=.env of=copy.txt',
+  'rsync -a src/ out/',
+  'rsync -an --delete src/ data',
+  'rsync -a .env host:/x',
+  'perl -ne "print" .env',
+  'install -d data',
+  'sort .env',
+  'gzip -c .env',
+  'curl -so page.html https://example.com',
   "sed -i '' 's/a/b/' a.txt",
   "sed -n 's/a/b/p' .env",
   'find . -name "*.txt" | head',
@@ -151,8 +207,31 @@ test('a command that changes, moves or deletes the script of a hook is found, an
   expect(changesOneOf([], 'rm -rf .', folder)).toBe(false);
 });
 
+test.each([
+  'git reset --hard', 'git reset --har HEAD~1', 'git reset --merge', 'git -C src reset --hard',
+  'git checkout -- .', 'git checkout .', 'git checkout a.txt', 'git checkout HEAD a.txt', 'git checkout -f main', 'git checkout --force main', 'git checkout --ours a.txt', "git checkout ':/'", 'git checkout "$X"', 'git -C src checkout b.txt',
+  'git restore .', 'git restore --staged --worktree a.txt', 'git restore -SW a.txt', 'git restore --source=HEAD~1 a.txt',
+  'git stash', 'git stash -u', 'git stash push -m x', 'git stash save x', 'git stash && git stash pop',
+  'git switch --discard-changes main', 'git switch -f main',
+  'git read-tree -u --reset HEAD', 'git read-tree -mu HEAD', 'git checkout-index -af',
+  'git apply x.patch', 'git apply -R x.patch', 'git apply --index x.patch',
+  'git merge --abort', 'git rebase --abort', 'git rebase --skip', 'git cherry-pick --abort', 'git revert --abort', 'git am --abort',
+  'git clean -f', 'git clean -fd', 'git rm a.txt', 'git merge-file a.txt b.txt c.txt',
+  "sh -c 'git reset --hard'", 'npm test && git restore .',
+])('without a checkpoint, this throws work away: %s', (command) => {
+  expect(changesSomething(command, folder, folder)).toBe(true);
+});
+
+test.each([
+  'git status', 'git diff', 'git log --all', 'git add -A && git commit -m "reset --hard"', 'git reset', 'git reset HEAD a.txt', 'git reset --soft HEAD~1', 'git restore --staged a.txt',
+  'git checkout main', 'git checkout -b topic', 'git checkout -b topic origin/topic', 'git switch main', 'git switch -c topic', 'git stash list', 'git stash show -p', 'git stash pop',
+  'git apply --check x.patch', 'git apply --stat x.patch', 'git merge main', 'git rebase main', 'git rebase --continue', 'git cherry-pick abc', 'git clean -nd', 'git read-tree HEAD', 'git pull', 'git fetch origin',
+])('without a checkpoint, this keeps all work: %s', (command) => {
+  expect(changesSomething(command, folder, folder)).toBe(false);
+});
+
 test('without any checkpoint, everything that deletes or overwrites a file counts', () => {
-  for (const command of ['rm a.txt', 'echo x > a.txt', 'cd src && rm b.txt', 'rm "$FILE"', 'cp new.txt a.txt']) expect(changesSomething(command, folder, folder), command).toBe(true);
+  for (const command of ['rm a.txt', 'echo x > a.txt', 'cd src && rm b.txt', 'rm "$FILE"', 'cp new.txt a.txt', 'echo x >> a.txt', 'echo x | tee -a a.txt', 'mv a.txt c.txt', 'ln -sf new.txt a.txt']) expect(changesSomething(command, folder, folder), command).toBe(true);
   for (const command of ['ls', 'npm test 2>/dev/null', 'touch b.txt', 'echo x > fresh.txt', 'mkdir -p lib']) expect(changesSomething(command, folder, folder), command).toBe(false);
 });
 

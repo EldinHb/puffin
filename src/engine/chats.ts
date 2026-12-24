@@ -463,6 +463,7 @@ export class Chats {
       checkpointGaps: [],
       usage: null,
       removedAt: null,
+      models: [],
     };
     this.store.write(() => {
       this.store.putChat({ ...chat, rewoundAt: null });
@@ -836,6 +837,10 @@ export class Chats {
         if (now?.id !== turn.id) return;
         store.putTurn({ ...now, usage });
         if (isAtLimit(store.chat(turn.chatId)!, { ...now, usage })) this.stopAtLimit(turn.chatId);
+      },
+      model: (name) => {
+        const now = store.lastTurn(turn.chatId);
+        if (now?.id === turn.id && !now.models.includes(name)) store.putTurn({ ...now, models: [...now.models, name] });
       },
       takeMessages: () => {
         const messages = signal.aborted ? [] : (store.chat(turn.chatId)?.waiting ?? []);

@@ -23,7 +23,7 @@ export const SENDS_REASON = 'After a yes it goes out under your name.';
 
 /** What the modes of an agent come down to, from careful to free. An adapter takes the ones it has. */
 export const MODES: AgentMode[] = [
-  { id: 'ask', name: 'Ask', kind: 'ask', description: 'Asks before edits and commands, unless a rule allows them.' },
+  { id: 'ask', name: 'Ask', kind: 'ask', description: 'Asks before edits and commands, unless they only read or a rule allows them.' },
   { id: 'edits', name: 'Accept edits', kind: 'edits', description: 'Changes project files without asking if you can get them back. Outside the sandbox, most commands ask.' },
   { id: 'plan', name: 'Plan', kind: 'plan', description: 'Reads and makes a plan. Changes nothing until you agree.' },
   { id: 'auto', name: 'Auto', kind: 'auto', description: 'Judges by itself what is safe, and asks about the rest.' },
@@ -133,10 +133,13 @@ export interface TurnEvents {
   /** For the scripted agent in a chat without copies. The engine itself finds out what a real one changed. */
   result(files: ChangedFile[]): void;
   /**
-   * What the turn used up to now, not what was added. Tell it after each call of the model when you
-   * can: when the chat reaches its limit, the engine aborts `signal` from inside this call.
+   * What this turn used up to now: not what was added, and not what earlier turns
+   * used. Tell it after each call of the model when you can: when the chat reaches its limit, the
+   * engine aborts `signal` from inside this call.
    */
   usage(usage: Usage): void;
+  /** The name of a model that works in this turn, also for a helper agent. Naming it again is fine. */
+  model(name: string): void;
   /**
    * What the user wrote since the turn began. Taking it means the agent has it now. An agent that
    * cannot take messages during a turn never calls this; they are sent when the turn ends.

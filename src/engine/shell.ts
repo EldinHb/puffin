@@ -18,8 +18,8 @@ export interface Command {
   input: { kind: 'pipe' | 'file' } | { kind: 'text'; text: Word } | null;
   /** The files it writes to or reads from. */
   files: Word[];
-  /** Those of them whose old content goes away. */
-  overwrites: Word[];
+  /** Those of them that it writes to, also when it only adds. */
+  writes: Word[];
 }
 
 export interface Script {
@@ -90,7 +90,7 @@ class Reader {
   }
 
   private begin(input: Command['input']): Command {
-    const command: Command = { words: [], input, files: [], overwrites: [] };
+    const command: Command = { words: [], input, files: [], writes: [] };
     this.commands.push(command);
     return command;
   }
@@ -115,7 +115,15 @@ class Reader {
     else {
       command.files.push(word);
       if (kind.startsWith('<')) command.input = { kind: 'file' };
-      if (kind === '>' || kind === '>|') command.overwrites.push(word);
+      // With a number or a dash after it, `>&` is about another stream. `<>` opens to read and write.
+      if (kind !== '<' && kind !== '<&' && !(kind === '>&' && /^(\d+-?|-)$/.test(word.text))) command.writes.push(word);
+      // In zsh `>!` means `>|`. In other shells it writes a file with that name.
+      if (kind.startsWith('>') && word.text === '!') {
+        while (' \t'.includes(this.source[this.at] ?? '\n')) this.at++;
+        const next = this.word();
+        command.files.push(next);
+        command.writes.push(next);
+      }
     }
   }
 
