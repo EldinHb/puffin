@@ -109,7 +109,7 @@ A word in the message chooses what it does:
 
 | Word | Shows |
 | --- | --- |
-| `approval` | Text, an approval, then a step or a refusal |
+| `approval` | Text, an approval, then a step or a refusal. With `long` too: a command that has to be scrolled, with a hidden character |
 | `question` | A question with two options |
 | `error` | A failed step, then a failed turn |
 | `long` | About eight seconds of Markdown: headings, code, a table, many paragraphs |

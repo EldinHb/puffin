@@ -34,3 +34,17 @@ test('an approval looks the same in every theme, and its text can be read in lig
     expect((await weakText(page)).weak, mode).toEqual([]);
   }
 });
+
+test('a long command is complete, says that there is more, and hides no character', async ({ garden }) => {
+  const { page, view } = garden;
+  await garden.send('A long approval');
+  const card = view.getByRole('region', { name: 'Approval' });
+  const more = card.getByText('There is more below. Scroll to read all of it.');
+  await expect(more).toBeVisible();
+  await expect(card.locator('pre')).toContainText('open reportU+202Efdp.sh');
+  await expect(card.locator('mark')).toHaveText('U+202E');
+  await card.locator('pre').focus();
+  await page.keyboard.press('End');
+  await expect(more).toHaveCount(0);
+  await expect(card.locator('mark')).toBeInViewport();
+});

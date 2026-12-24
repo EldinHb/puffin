@@ -1,14 +1,14 @@
-import type { ReactNode } from 'react';
 import type { Problem } from '../../protocol/index.ts';
 import { Icon } from '../components/Icon.tsx';
+import { Words } from '../components/Words.tsx';
 
 /** One line that says what is wrong and what to do about it. */
-export function Notice({ problem, children }: { problem: Problem; children?: ReactNode }) {
+export function Notice({ problem }: { problem: Problem }) {
   return (
     <div className="notice" role="alert">
       <Icon name="error" />
       <span>
-        {problem.message} {problem.fix} {children}
+        <Words text={[problem.message, problem.fix].filter(Boolean).join(' ')} />
       </span>
     </div>
   );

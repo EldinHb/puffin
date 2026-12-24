@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { loadChat, useEngine } from '../client.ts';
+import { Words } from '../components/Words.tsx';
 import { useStore } from '../lib/store.ts';
 import { cx } from '../lib/text.ts';
 import type { Tab } from '../panes/workspace.ts';
@@ -54,5 +55,5 @@ function Hint({ tabId }: { tabId: string }) {
         : usedPalette
           ? ''
           : 'Command K finds chats and commands.';
-  return <p className="dim">{hint}</p>;
+  return <p className="dim"><Words text={hint} /></p>;
 }

@@ -7,6 +7,7 @@ test('first launch: a folder, an agent, a model and an effort, and the first ans
   await puffin.send('Too early');
   await expect(view.getByRole('alert')).toContainText('Choose a folder first.');
   await puffin.chooseFolder();
+  await expect(view.locator('code')).toHaveText('git init');
 
   const choose = async (chip: string, choice: string) => {
     await view.getByRole('button', { name: chip }).click();

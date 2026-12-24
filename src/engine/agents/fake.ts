@@ -65,7 +65,7 @@ export class FakeAgent implements AgentAdapter {
 
     if (asks('approval')) {
       await say('I need one more package for this.');
-      const command = 'npm install date-fns';
+      const command = asks('long') ? LONG_COMMAND : 'npm install date-fns';
       const allowed = await events.approve({ title: 'Run a command', detail: command, reason: 'It downloads from the internet.' });
       if (!allowed) return say('Then I leave it out. Nothing was installed.');
       await step({ action: 'command', title: 'Run a command', detail: command }, 'added 1 package in 2s');
@@ -118,4 +118,12 @@ export const LONG_REPLY = [
       `Paragraph ${index + 1}. The garden is in one place and the server in another, so midnight does not come at the same moment for both of them.\n`,
   ),
   'This is the end of the long reply.',
+].join('\n');
+
+/** Too long to see at once, and with a character that turns the text after it around. */
+const LONG_COMMAND = [
+  "cat > notes.txt <<'END'",
+  ...Array.from({ length: 40 }, (_, index) => `Line ${index + 1} of a long command.`),
+  'END',
+  'open report\u202Efdp.sh',
 ].join('\n');
