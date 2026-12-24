@@ -1,10 +1,11 @@
 import { execFile } from 'node:child_process';
-import { constants, lstatSync } from 'node:fs';
+import { constants, lstatSync, statfsSync } from 'node:fs';
 import { access, appendFile, copyFile, mkdir, mkdtemp, readdir, rename, rm, stat, utimes } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { ProblemError, type ChangedFile, type Turn } from '../protocol/index.ts';
+import { cloneFiles } from './clone.ts';
 import { isInside, realPath } from './paths.ts';
 import { safePath, shellEnv } from './shell-env.ts';
 
@@ -34,6 +35,7 @@ const QUIET: [string, string][] = [
 
 /** What a person can be told about a fault. What git itself said may hold a password or a piece of a file. */
 export const LOCKED = 'Another git command is busy in this repository.';
+const FULL = 'The disk is full.';
 const REASONS: [RegExp, string][] = [
   [/not a git repository|must be run in a work tree|cannot use bare repository/i, 'This is not a git repository.'],
   [/\.lock'?: File exists|Another git process|cannot lock ref .* but expected/i, LOCKED],
@@ -44,7 +46,7 @@ const REASONS: [RegExp, string][] = [
   [/transport '.*' not allowed/i, 'Puffin does not push to this kind of address.'],
   [/filter .* failed|external filter/i, 'A git filter of this project failed.'],
   [/does not have a commit checked out/i, 'A folder in this project is a git repository of its own, without commits.'],
-  [/No space left/i, 'The disk is full.'],
+  [/No space left/i, FULL],
   // Git does not say why. Most often it is this.
   [/unable to (write|create|append)|write error|failed to write/i, 'Git could not write a file. The disk may be full.'],
   [/Permission denied|unable to (read|open|index)/i, 'Git could not read one of the files.'],
@@ -52,11 +54,27 @@ const REASONS: [RegExp, string][] = [
   [/dubious ownership/i, 'The repository belongs to another user.'],
 ];
 
+const UNSURE = /may be full|could not read one/;
+/** With less than this, in bytes, git can fail in any place. */
+const LEAST_ROOM = 32 * 1024 * 1024;
+function hasNoRoom(folder: string): boolean {
+  try {
+    return [folder, tmpdir()].some((one) => {
+      const { bavail, bsize } = statfsSync(one);
+      return bavail * bsize < LEAST_ROOM;
+    });
+  } catch {
+    return false; // The folder is gone.
+  }
+}
+
 export class GitError extends Error {
   readonly reason: string;
   readonly exitCode: number | null;
   /** Only because a file changed meanwhile, so trying again makes sense. */
   readonly isPassing: boolean;
+  /** As the system says it, so that everyone who knows that one knows this one. */
+  readonly code?: 'ENOSPC';
 
   constructor(
     command: string,
@@ -64,13 +82,17 @@ export class GitError extends Error {
     stderr: string,
     /** For a command that answers with its exit code too. It can hold names of files. */
     readonly output = '',
+    /** Git often does not say that the disk is the reason. */
+    isFull = false,
   ) {
     super(`git ${command} failed`);
     this.name = 'GitError';
     this.exitCode = exitCode;
     const known = REASONS.find(([pattern]) => pattern.test(stderr.replace(/unable to index file/gi, '')));
     this.isPassing = !known && CHANGED_MEANWHILE.test(stderr);
-    this.reason = known?.[1] ?? (this.isPassing ? 'Files kept changing while git read them.' : `“git ${command}” failed.`);
+    if (isFull && (!known || UNSURE.test(known[1]))) this.code = 'ENOSPC';
+    if (known?.[1] === FULL) this.code = 'ENOSPC';
+    this.reason = this.code ? FULL : known?.[1] ?? (this.isPassing ? 'Files kept changing while git read them.' : `“git ${command}” failed.`);
   }
 }
 
@@ -144,7 +166,7 @@ async function run(folder: string, args: string[], settings: [string, string][],
         // Only the line end that git adds: a name may itself end in a space or a line end.
         if (!error) done(!isWhole && stdout.endsWith('\n') ? stdout.slice(0, -1) : stdout);
         else {
-          const end = () => fail(new GitError(args[0]!, typeof error.code === 'number' ? error.code : null, `${stderr}\n${args[0] === 'push' ? stdout : ''}`, stdout));
+          const end = () => fail(new GitError(args[0]!, typeof error.code === 'number' ? error.code : null, `${stderr}\n${args[0] === 'push' ? stdout : ''}`, stdout, hasNoRoom(folder)));
           // After a stop it can still be writing for a moment.
           if (signal?.aborted && child.pid !== undefined && child.exitCode === null && child.signalCode === null) child.once('exit', end);
           else end();
@@ -364,11 +386,35 @@ export async function putWorktree(top: string, { branch, head, tree }: { branch:
   await rename(made, join(own, 'index'));
 }
 
-/** Writes the files of a new worktree, which has none yet. */
-export async function fillWorktree(worktree: string, signal?: AbortSignal) {
+/** Files of the user that are exactly what this commit has. They can be shared, and git writes only the others. */
+async function sameAs(repository: string, commit: string): Promise<string[]> {
+  return withOwnSettings(repository, { filters: false, isReadOnly: true }, async (run) => {
+    const [changed, listed, wanted] = await Promise.all([['diff-files', '--name-only', '-z', '--ignore-submodules=all'], ['ls-files', '-v', '--stage', '-z'], ['ls-tree', '-r', '-z', commit]].map(async (args) => (await run(args)).split('\0').filter(Boolean)));
+    const isChanged = new Set(changed);
+    const inCommit = new Set(wanted!.map((line) => line.replace(/^(\d+) \w+ /, '$1 ')));
+    return listed!.flatMap((line) => {
+      const [, entry, path] = /^H (100\d{3} \w+) 0\t([^]*)$/.exec(line) ?? [];
+      return path !== undefined && !isChanged.has(path) && inCommit.has(`${entry}\t${path}`) ? [path] : [];
+    });
+  });
+}
+
+async function shareFiles(repository: string, worktree: string, paths: string[], signal?: AbortSignal) {
+  const folders = new Map<string, string[]>();
+  for (const path of paths) folders.set(dirname(path), [...(folders.get(dirname(path)) ?? []), join(repository, path)]);
+  await Promise.all([...folders.keys()].map((folder) => mkdir(join(worktree, folder), { recursive: true })));
+  await cloneFiles([...folders].map(([folder, from]) => ({ from, to: join(worktree, folder) })), signal);
+}
+
+/** Writes the files of a new copy, which has none yet, with those that the user has too shared on the disk. */
+export async function fillWorktree(worktree: string, repository: string, signal?: AbortSignal) {
   const commit = await git(worktree, ['rev-parse', '--verify', 'HEAD^{commit}']);
   const own = await git(worktree, ['rev-parse', '--absolute-git-dir']);
+  await shareFiles(repository, worktree, await sameAs(repository, commit), signal);
   await withOwnSettings(worktree, { filters: true }, async (run, index) => {
+    await run(['read-tree', '--reset', commit]);
+    // It fails when there are others left. Git reads each file, so one that changed meanwhile is written again.
+    await run(['update-index', '-q', '--refresh'], undefined, { signal }).catch(() => signal?.throwIfAborted());
     await run(['read-tree', '--reset', '-u', commit], undefined, { signal });
     await copyFile(index, join(own, 'index'), constants.COPYFILE_EXCL);
   });

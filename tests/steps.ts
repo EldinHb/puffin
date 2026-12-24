@@ -10,18 +10,22 @@ interface Faults {
   at: number;
   isCrash: boolean;
   isDown: boolean;
-  onStep?: (name: string) => void;
+  /** What someone else does before a step and after it, or a crash right there. */
+  onStep?: (name: string) => void | 'die';
 }
 /** Of each run its own, so that they can go side by side. */
 const run = await vi.hoisted(async () => new (await import('node:async_hooks')).AsyncLocalStorage<Faults>());
 export function step(name: string) {
   const faults = run.getStore();
   if (!faults) return;
-  faults.onStep?.(name);
+  look(faults, name);
   if (faults.isDown) throw new Error('crashed');
   if (++faults.count !== faults.at) return;
   faults.isDown = faults.isCrash;
   throw Object.assign(new Error('no room'), { code: 'ENOSPC' });
+}
+function look(faults: Faults | undefined, name: string) {
+  if (faults && !faults.isDown && faults.onStep?.(name) === 'die') faults.isDown = true;
 }
 vi.mock('node:fs/promises', async (original) => {
   const real = await original<typeof fsPromises>();
@@ -37,8 +41,7 @@ vi.mock('node:fs/promises', async (original) => {
         }
       }
       const done = (real[name] as (...given: unknown[]) => Promise<unknown>)(...args);
-      // What someone else does right after it, before we go on.
-      return done.then((value) => (run.getStore()?.isDown ? value : (run.getStore()?.onStep?.(`after ${name}`), value)));
+      return done.then((value) => (look(run.getStore(), `after ${name}`), value));
     },
   ]);
   return { ...real, ...(Object.fromEntries(counted) as object) };

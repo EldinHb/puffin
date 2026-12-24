@@ -153,15 +153,18 @@ export async function leaveAsChanges(take: Take, saved: Saved[] = []): Promise<b
  */
 export const doTake = (take: Take, saved: Saved[] = []) => inWords(async () => {
   checkPlace(take);
-  const folder = await folderWith(take.repository, take.branch);
+  const there = await folderWith(take.repository, take.branch);
   const half = await halfDoneIn(take);
-  if (half && half !== folder) {
+  // The user can have made another branch there since. When that is at the commit we go to, its files belong with that commit too.
+  const isOnOther = half !== null && half !== there;
+  if (isOnOther && (there !== null || (await commitIn(half)) !== take.to)) {
     throw new TornError(refuse(`${half} is on another branch now, and this work was half done there.`, `Go back to ${take.branch} there, then accept again.`));
   }
+  const folder = half ?? there;
   if (!folder) return moveBranch(take);
   await locked(take, folder, saved, async (own, room, wasBroken) => {
     // Someone could have switched branches just before the lock.
-    if ((await folderWith(take.repository, take.branch)) !== folder) throw BUSY();
+    if (!isOnOther && (await folderWith(take.repository, take.branch)) !== folder) throw BUSY();
     const at = await checkBranch(take);
     if (at !== 'before' && !wasBroken) return; // It was finished, so the files are the user's.
     const all = await changesOf(take);
@@ -184,6 +187,8 @@ export const doTake = (take: Take, saved: Saved[] = []) => inWords(async () => {
     await writeWhole(listIn(room), JSON.stringify({ from, to, branch, steps } satisfies List));
     try {
       await moveBranch(take);
+      // A new branch needs no lock of git. One that was made before our commit came must not get its files.
+      if (at !== 'further' && (await commitIn(folder)) !== to) throw refuse(`You switched to another branch in ${folder} at the same moment. Nothing was changed.`, 'Accept again.');
       for (const one of steps) await replaceFile(folder, room, one);
       // A program can have written in a file after it moved away.
       const late = await changedIn(join(room, 'old'), steps);
@@ -208,9 +213,11 @@ export const doTake = (take: Take, saved: Saved[] = []) => inWords(async () => {
 const keptFor = (own: string) => join(own, 'puffin-kept');
 /** Of a repository and all its worktrees. */
 export async function emptyKeptOf(repository: string) {
+  for (const own of await gitDirsOf(repository)) await emptyKept(keptFor(own));
+}
+async function gitDirsOf(repository: string): Promise<string[]> {
   const common = await commonOf(repository);
-  const others = (await readdir(join(common, 'worktrees')).catch(() => [])).map((name) => join(common, 'worktrees', name));
-  for (const own of [common, ...others]) await emptyKept(keptFor(own));
+  return [common, ...(await readdir(join(common, 'worktrees')).catch(() => [])).map((name) => join(common, 'worktrees', name))];
 }
 const roomIn = (own: string) => join(own, 'puffin-accept');
 const listIn = (room: string) => join(room, 'list');
@@ -252,13 +259,12 @@ async function archive(folder: string, own: string, room: string, saved: Saved[]
 
 /** Finds what was still written in files after an Accept replaced them. Call it a moment after one, and after a crash. */
 export async function lateSaves(repository: string, branch: string): Promise<Saved[]> {
-  const folder = await folderWith(repository, branch).catch(() => null);
-  if (!folder) return [];
   const saved: Saved[] = [];
-  for (const { folder: kept } of await keptIn(keptFor(await gitDirOf(folder)))) {
+  const all = await Promise.all((await gitDirsOf(repository)).map((own) => keptIn(keptFor(own))));
+  for (const { folder: kept } of all.flat()) {
     const seen = join(kept, 'looked');
     const list = await readListIn(join(kept, 'was')).catch(() => null);
-    if (!list || (await exists(seen))) continue;
+    if (list?.branch !== branch || (await exists(seen))) continue;
     for (const path of await changedIn(join(kept, 'was/old'), list.steps)) saved.push({ path, place: join(kept, 'was/old', path) });
     await writeFile(seen, '');
   }
@@ -328,8 +334,7 @@ const inWords = <T>(work: () => Promise<T>): Promise<T> => work().catch((error: 
 
 /** What the system or git says, as something that the user can do about it. */
 function inOurWords(error: unknown): Error {
-  const isFull = (error as NodeJS.ErrnoException).code === 'ENOSPC' || (error instanceof GitError && error.reason === 'The disk is full.');
-  if (isFull) return refuse('The disk is full. Nothing was changed.', 'Make some room, then accept again.');
+  if ((error as NodeJS.ErrnoException).code === 'ENOSPC') return refuse('The disk is full. Nothing was changed.', 'Make some room, then accept again.');
   if (error instanceof GitError) return refuse(`${error.reason} Nothing was changed.`, 'Solve that, then accept again.');
   return error as Error;
 }
@@ -372,6 +377,7 @@ async function textIn(path: string): Promise<string | null> {
   }
 }
 
+const commitIn = (folder: string) => git(folder, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']).catch(() => null);
 const commitOf = (repository: string, branch: string) => git(repository, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}^{commit}`]).catch(() => null);
 
 /** Whether the branch still has to move, is there already, or has newer commits on top of that. */
@@ -625,7 +631,10 @@ async function takeAway(folder: string, path: string, to: string): Promise<strin
   // What is there from an earlier try is not written over.
   if (await exists(away)) throw new Error('Something is in this place already.');
   await rename(join(folder, path), away);
-  return digestOf(away);
+  if (await isWithin(folder, path)) return digestOf(away);
+  // A folder above it just became a link, so this may be a file from elsewhere. It goes back through that same link.
+  if (await linkNew(away, join(folder, path)).then(() => true, () => false)) await unlink(away);
+  return null;
 }
 
 /** Undoes as much as was done. What the user saved in the place of a new file stays there. */
@@ -652,6 +661,7 @@ async function giveBack(folder: string, path: string, from: string) {
   try {
     await mkdir(dirname(place), { recursive: true });
     await linkNew(join(from, path), place);
+    if (!(await isWithin(folder, path))) return void (await unlink(place)); // It led elsewhere, so it stays with us.
   } catch (error) {
     if (!['EEXIST', 'ENOTDIR', 'ENOTEMPTY'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
     const [mine, theirs] = await Promise.all([join(from, path), place].map((one) => lstat(one).catch(() => null)));
