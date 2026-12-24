@@ -5,7 +5,7 @@ import { expect, test } from 'vitest';
 import { folder as data, naming, stop } from './engine-client.ts';
 import { Store } from '../src/engine/store.ts';
 import { Worktrees } from '../src/engine/worktrees.ts';
-import { accept, begin, changesNothing, copiesRoot, copy, filesIn, git, gitIn, home, project, read, result, startReal, write, type Begun } from './worktree-client.ts';
+import { accept, begin, changesNothing, copiesRoot, copy, filesIn, git, gitIn, home, keptHome, project, read, result, startReal, write, type Begun } from './worktree-client.ts';
 
 // Ways in which a copy, or its removal, once reached the user's own files, or lost what was only in it.
 
@@ -13,14 +13,13 @@ import { accept, begin, changesNothing, copiesRoot, copy, filesIn, git, gitIn, h
 async function later(work: (copies: Worktrees, store: Store) => Promise<void>) {
   stop();
   const store = new Store(data);
-  await work(new Worktrees(store, copiesRoot), store).finally(() => store.close());
+  await work(new Worktrees(store, copiesRoot, keptHome), store).finally(() => store.close());
   await startReal();
 }
 const remove = (begun: Begun) => later((copies, store) => copies.remove(store.chat(begun.chatId)!));
 const park = (begun: Begun) => later((copies, store) => copies.park(store.chat(begun.chatId)!));
 const kept = () => {
-  const place = join(copiesRoot, '.kept');
-  return existsSync(place) ? readdirSync(place).map((name) => join(place, name, 'was')).filter(existsSync) : [];
+  return existsSync(keptHome) ? readdirSync(keptHome).map((name) => join(keptHome, name, 'was')).filter(existsSync) : [];
 };
 
 test('removing a chat takes only its own copy, not what a link leads to', async () => {
@@ -57,14 +56,14 @@ test('a copy that goes is kept for two weeks, and only what is old enough is del
   const { top } = copy(begun);
   await later(async (copies, store) => {
     await copies.remove(store.chat(begun.chatId)!);
-    await copies.empty();
+    await copies.empty(() => {});
     const [was] = kept();
     expect(readFileSync(join(was!, '.env'), 'utf8')).toBe('only here\n');
     const about = join(dirname(was!), 'about.json');
     const known = JSON.parse(readFileSync(about, 'utf8')) as { from: string; keptAt: number };
     expect(known.from).toBe(top);
     writeFileSync(about, JSON.stringify({ ...known, keptAt: Date.now() - 15 * 24 * 60 * 60 * 1000 }));
-    await copies.empty();
+    await copies.empty(() => {});
     expect(kept()).toEqual([]);
   });
 });
@@ -126,4 +125,70 @@ test('when the agent begins another repository in its copy, its work can still b
   expect(await accept(begun)).toMatchObject({ ok: true });
   expect([read('x.txt'), read('y.txt'), read('z.txt'), git('log', '--format=%an').split('\n').length]).toEqual(['x\n', 'y\n', 'z\n', 2]);
   expect(kept().length).toBeGreaterThan(0); // What was in those repositories.
+});
+
+test('an own link of git that leads to the project through somewhere else goes to the copy', async () => {
+  const elsewhere = join(home, 'elsewhere');
+  mkdirSync(elsewhere);
+  symlinkSync(project, join(elsewhere, 'alias'));
+  symlinkSync(join(elsewhere, 'alias/.git/config'), join(project, 'indirect'));
+  symlinkSync(join(elsewhere, 'alias/new-file'), join(project, 'to-nothing'));
+  git('add', '.');
+  git('commit', '-qm', 'links');
+  const begun = await begin('echo "# mine" >> indirect; echo x > to-nothing'); // It checks that nothing of the user changes.
+  expect(read('.git/config', copy(begun).top)).toContain('# mine');
+  expect(existsSync(join(project, 'new-file'))).toBe(false);
+});
+
+test('nothing that the engine writes in a copy goes through a link that the agent made', async () => {
+  write('secret', 'only here\n');
+  write('.gitignore', 'secret\n.env\n');
+  git('add', '.gitignore');
+  git('commit', '-qm', 'ignore');
+  const begun = await begin('echo x > x.txt');
+  for (const name of ['puffin-index', 'puffin-refs-new', 'puffin-refs', 'logs/HEAD', 'ORIG_HEAD', 'refs/heads/deep']) {
+    // This also compares everything of the user before and after.
+    await begun.say(`mkdir -p .git/$(dirname ${name}); rm -rf .git/${name}; ln -s '${project}/secret' .git/${name}; echo ${name} > y.txt`);
+    expect(read('y.txt', copy(begun).top)).toBe(`${name}\n`);
+    await changesNothing(() => begun.client.request('throwAwayResult', naming(result(begun))));
+    await changesNothing(() => begun.client.request('bringBackResult', naming(result(begun))));
+  }
+});
+
+test('what someone writes by hand in a copy after Throw away is kept and named by Bring back', async () => {
+  const begun = await begin('echo x > x.txt');
+  const { top } = copy(begun);
+  await begun.client.ask('throwAwayResult', naming(result(begun)));
+  write('a.txt', 'by hand\n', top);
+  write('sub/new.txt', 'by hand too\n', top);
+  const { saved } = await begun.client.ask('bringBackResult', naming(result(begun)));
+  expect(saved.map(({ path, place }) => [path, readFileSync(place, 'utf8')]).sort()).toEqual([['a.txt', 'by hand\n'], ['sub/new.txt', 'by hand too\n']]);
+  expect([read('x.txt', top), existsSync(join(top, 'sub'))]).toEqual(['x\n', false]);
+  // And it is in the list of what is kept.
+  const { kept: listed } = await begun.client.ask('listKept', {});
+  expect(listed).toMatchObject([{ kind: 'replaced', files: ['a.txt', 'sub/new.txt'], fileCount: 2, chatTitle: expect.any(String) as unknown }]);
+  // Without such changes there is nothing to name.
+  await begun.client.ask('throwAwayResult', naming(result(begun)));
+  expect(await begun.client.ask('bringBackResult', naming(result(begun)))).toEqual({ saved: [] });
+  await begun.client.ask('deleteKept', { ids: listed.map(({ id }) => id) });
+  expect((await begun.client.ask('listKept', {})).kept).toEqual([]);
+  expect(await begun.client.request('deleteKept', { ids: [project] })).toMatchObject({ ok: false, problem: { code: 'not-found' } });
+  expect(existsSync(project)).toBe(true);
+});
+
+test('a tag with words of its own stays in the list, however often a turn ends', async () => {
+  const begun = await begin('git tag -a memo -m "only here"; echo x > x.txt');
+  expect(copy(begun).kept.map(({ name }) => name)).toEqual(['tag memo']);
+  await begun.say('echo y > y.txt');
+  expect(copy(begun).kept.map(({ name }) => name)).toEqual(['tag memo']);
+});
+
+test('a kept copy leaves out what the setup made and nobody changed, and nothing else', async () => {
+  const begun = await begin('echo mine > node_modules/lib/changed.js; echo mine > node_modules/lib/added.js; echo x > x.txt', { setup: 'mkdir -p node_modules/lib node_modules/other; for f in lib/changed lib/same other/same; do echo made > node_modules/$f.js; done' });
+  await remove(begun);
+  const [was] = kept();
+  const below = (at: string): string[] => readdirSync(at, { withFileTypes: true }).flatMap((one) => (one.isDirectory() ? below(join(at, one.name)) : [join(at, one.name).slice(was!.length + 1)]));
+  expect(below(join(was!, 'node_modules')).sort()).toEqual(['node_modules/lib/added.js', 'node_modules/lib/changed.js']);
+  expect(read('x.txt', was)).toBe('x\n');
+  expect(JSON.parse(readFileSync(join(dirname(was!), 'about.json'), 'utf8'))).toMatchObject({ kind: 'removed-chat', leftOut: ['node_modules/'] });
 });

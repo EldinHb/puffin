@@ -10,6 +10,8 @@ import { Store } from './store.ts';
 const AGENT_CHECK = 5000;
 /** How often removed chats are looked through, in milliseconds. */
 const PURGE_CHECK = 60 * 60 * 1000;
+/** How often it looks whether the disk is nearly full, in milliseconds. */
+const ROOM_CHECK = 60 * 1000;
 
 export interface EngineOptions {
   /** Holds the database. */
@@ -38,11 +40,12 @@ export async function startEngine({ folder, socketPath, key, build, agents, copi
   let idleSince = Date.now();
   let agentsCheckedAt = Date.now();
   let purgedAt = Date.now();
+  let roomAt = Date.now();
   const server = new EngineServer({
     socketPath,
     key,
     build,
-    snapshot: () => ({ ...store.snapshot(), agents: chats.agentList() }),
+    snapshot: () => ({ ...store.snapshot(), agents: chats.agentList(), lowRoom: chats.lowRoom }),
     lastSeq: () => store.lastSeq(),
     changesSince: (seq) => store.changesSince(seq),
     onConnected: () => {
@@ -105,6 +108,11 @@ export async function startEngine({ folder, socketPath, key, build, agents, copi
         chats.stopTurn(chatId);
         return {};
       },
+      listKept: () => chats.listKept(),
+      deleteKept: async ({ ids }) => {
+        await chats.deleteKept(ids);
+        return {};
+      },
       forgetAddress: ({ repositoryId, address }) => {
         forgetAddress(store, repositoryId, address);
         return {};
@@ -139,15 +147,9 @@ export async function startEngine({ folder, socketPath, key, build, agents, copi
         await chats.throwAwayResult(result);
         return {};
       },
-      bringBackResult: async (result) => {
-        await chats.bringBackResult(result);
-        return {};
-      },
+      bringBackResult: (result) => chats.bringBackResult(result),
       rewind: async (params) => ({ text: await chats.rewind(params) }),
-      undoRewind: async ({ chatId }) => {
-        await chats.undoRewind(chatId);
-        return {};
-      },
+      undoRewind: ({ chatId }) => chats.undoRewind(chatId),
       answerQuestion: ({ choices, text, ...ask }) => {
         chats.answerQuestion(ask, { choices, text });
         return {};
@@ -175,6 +177,10 @@ export async function startEngine({ folder, socketPath, key, build, agents, copi
     if (now - purgedAt >= PURGE_CHECK) {
       purgedAt = now;
       void chats.purge().then(() => chats.parkOld());
+    }
+    if (server.hasWindows() && now - roomAt >= ROOM_CHECK) {
+      roomAt = now;
+      void chats.checkRoom();
     }
     if (server.hasWindows() && now - agentsCheckedAt >= AGENT_CHECK) {
       agentsCheckedAt = now;

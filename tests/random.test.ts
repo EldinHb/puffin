@@ -168,7 +168,7 @@ test('whatever happens at the same time, the last version of everything of the u
     for (let start = 0; start < 2; start++) {
       const { store, results, copies } = open(home);
       await results.start();
-      if (what === 'accept') for (const { saved } of await copies.lateSaves(item.id)) told.push(...saved.map(({ place }) => place));
+      if (what === 'accept') await copies.lateSaves(item.id, (_, __, saved) => void told.push(...saved.map(({ place }) => place)));
       const now = resultIn(store);
       told.push(now.problem?.message ?? '', ...now.repositories.flatMap(({ accepted }) => accepted?.saved.map(({ place }) => place) ?? []));
       store.close();
@@ -177,7 +177,7 @@ test('whatever happens at the same time, the last version of everything of the u
     const git2 = NAMES.map((name) => inGit(join(home, name)));
     const everywhere = filesBelow(home).filter((path) => !path.includes('/.git/') && !path.startsWith(join(home, 'copies/')) && !path.startsWith(join(home, 'data')));
     const inPlace = everywhere.map((path) => readFileSync(path, 'utf8')).join('\n');
-    const kept = filesBelow(join(home, 'api/.git/puffin-kept')).concat(filesBelow(join(home, 'web/.git/puffin-kept')));
+    const kept = filesBelow(join(home, 'data/kept'));
     const inTold = kept.filter((path) => told.some((one) => one.includes(path))).map((path) => readFileSync(path, 'utf8')).join('\n');
     for (const [path, text] of user.wrote) expect([inPlace, ...git2, inTold].some((one) => one.includes(text)), `${path} with “${text.trim()}” is gone. ${story}`).toBe(true);
     // A line in a file that they deleted, or wrote over, went with it.
@@ -193,7 +193,7 @@ test('whatever happens at the same time, the last version of everything of the u
       expect(git(join(home, name), 'fsck', '--connectivity-only', '--no-dangling', '--no-progress'), story).toBe('');
     }
     if (what === 'remove' || what === 'park') {
-      const copies = [...filesBelow(join(home, 'copies')), ...filesBelow(join(home, 'moved'))].filter((path) => path.endsWith('/a.txt') && !path.includes('/.git/') && readFileSync(path, 'utf8').includes('only in the copy'));
+      const copies = [...filesBelow(join(home, 'copies')), ...filesBelow(join(home, 'moved')), ...kept].filter((path) => path.endsWith('/a.txt') && !path.includes('/.git/') && readFileSync(path, 'utf8').includes('only in the copy'));
       expect(copies.length, story).toBe(2);
     }
     return `${what}${faults.isDown ? ' and a crash' : ''}`;

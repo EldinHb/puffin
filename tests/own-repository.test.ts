@@ -5,7 +5,7 @@ import { expect, test, vi } from 'vitest';
 import { planPush, push, tellOwner } from '../src/engine/push.ts';
 import { Store } from '../src/engine/store.ts';
 import { eventually, folder, naming, online, openTrusted, stop } from './engine-client.ts';
-import { accept, begin, changesNothing, copiesRoot, copy, filesIn, git, gitIn, home, inputs, project, read, restart, result, results, settled, startReal, write, type Begun } from './worktree-client.ts';
+import { accept, begin, changesNothing, copiesRoot, copy, filesIn, git, gitIn, home, inputs, keptHome, project, read, restart, result, results, settled, startReal, write, type Begun } from './worktree-client.ts';
 import { GIT_COMMANDS, wholeOf } from './whole-of.ts';
 
 // Each copy has a repository of its own. Whatever an agent does with git there, that of the user stays
@@ -319,8 +319,7 @@ for (const dies of [false, true]) {
     execFileSync('/bin/sh', ['-c', '(exec 3>>a.txt; n=0; while ! grep -q six a.txt && [ $n -lt 600 ]; do n=$((n+1)); sleep 0.05; done; echo late >&3) >/dev/null 2>&1 &'], { cwd: project });
     expect(await accept(begun)).toMatchObject({ ok: true });
     if (dies) {
-      const kept = join(project, '.git/puffin-kept');
-      await eventually(() => expect(readdirSync(kept).map((name) => readFileSync(join(kept, name, 'was/old/a.txt'), 'utf8')).join('')).toMatch(/late$/m));
+      await eventually(() => expect(readdirSync(keptHome).map((name) => readFileSync(join(keptHome, name, 'was/old/a.txt'), 'utf8')).join('')).toMatch(/late$/m));
       begun = await restart(begun.chatId);
     }
     await eventually(() => expect(result(begun).repositories[0]!.accepted!.saved).toHaveLength(1));

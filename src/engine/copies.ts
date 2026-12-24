@@ -1,4 +1,4 @@
-import type { ChangedRepository, Chat, FileDiff, Problem, Repository, ResultItem, Turn, Worktree } from '../protocol/index.ts';
+import type { ChangedRepository, Chat, FileDiff, Kept, Problem, Repository, ResultItem, Turn, Worktree } from '../protocol/index.ts';
 
 /**
  * What happens to the files of a chat that has its own copies. The engine decides when, and keeps the
@@ -30,25 +30,36 @@ export interface Copies {
   /** With the `message` of each as its commit message. Throws when one of them cannot take it. With a problem it was done in part, and could not be undone. */
   accept(chat: Chat, result: ResultItem): Promise<{ accepted: Accepted[]; problem: Problem | null }>;
   /** Call it a moment after an Accept, and after a crash: what someone still saved in a file while it was replaced. */
-  lateSaves(itemId: string): Promise<Pick<Accepted, 'repositoryId' | 'saved'>[]>;
+  lateSaves(itemId: string, tell: TellSaved): Promise<void>;
   /** Brings newer commits into the copies. Returns the files that clash, as the agent finds them. */
   update(chat: Chat): Promise<string[]>;
   throwAway(chat: Chat, result: ResultItem): Promise<void>;
-  bringBack(chat: Chat, result: ResultItem): Promise<void>;
+  /** Returns what someone changed in the copies since then, and where that is now. */
+  bringBack(chat: Chat, result: ResultItem): Promise<Accepted['saved']>;
   /** Puts the copies back to how they were before this turn, and keeps how they are now. */
   rewind(chat: Chat, turn: Turn): Promise<void>;
-  undoRewind(chat: Chat): Promise<void>;
+  /** Returns the same as `bringBack`. */
+  undoRewind(chat: Chat): Promise<Accepted['saved']>;
   /** Makes branches of the user of what is `kept`, and never moves one that is there. */
   keepBranches(chat: Chat): Promise<{ repositoryId: string; name: string; as: string }[]>;
   /** Deletes the copies of a chat that does not exist any more. */
   remove(chat: Chat): Promise<void>;
   /** Makes room by deleting copies that nobody used for a long time. They come back when they are needed. */
   park(chat: Chat): Promise<void>;
-  /** Deletes for good what was taken away long ago, such as the copies of removed chats. */
-  empty(): Promise<void>;
+  /** Deletes for good what was taken away long ago, such as the copies of removed chats. First it looks whether a program still wrote in it. */
+  empty(tell: TellSaved): Promise<void>;
+  /** Everything that was taken away or replaced and is still there, newest first. */
+  kept(): Promise<Kept[]>;
+  /** Deletes these for good, because the user wants the room. */
+  deleteKept(ids: string[]): Promise<void>;
+  /** What is free on the disk of the copies, in bytes. */
+  room(): number;
   /** After a crash: finishes or undoes what was going on. Returns the Accepts among it. */
   recover(): Promise<Recovered[]>;
 }
+
+/** Puts these with an accepted result, so that the user sees them. */
+export type TellSaved = (itemId: string, repositoryId: string, saved: Accepted['saved']) => void;
 
 export interface Recovered {
   chatId: string;

@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { constants, lstatSync, statfsSync } from 'node:fs';
 import { access, appendFile, copyFile, mkdir, mkdtemp, readdir, rename, rm, stat, utimes } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
@@ -367,7 +368,7 @@ export async function withoutSubmodules(repository: string, tree: string, base: 
  */
 export async function putWorktree(top: string, { branch, head, tree }: { branch: string; head: string; tree: string }) {
   const own = await git(top, ['rev-parse', '--absolute-git-dir']);
-  const made = join(own, 'puffin-index');
+  const made = join(own, `puffin-index-${randomUUID()}`); // An agent cannot have put a link there.
   await withOwnSettings(top, { filters: true }, async (run, index) => {
     if (await run(['ls-files', '--unmerged', '-z'])) await run(['read-tree', '--reset', head]);
     await seeAllFiles(top, run);
@@ -375,7 +376,7 @@ export async function putWorktree(top: string, { branch, head, tree }: { branch:
     await run(['read-tree', '--reset', '-u', tree]);
     await run(['read-tree', '--reset', head]);
     await run(['update-index', '-q', '--refresh']).catch(() => {}); // It fails when the tree differs from the commit.
-    await copyFile(index, made);
+    await copyFile(index, made, constants.COPYFILE_EXCL);
   });
   // What the agent was in the middle of, such as a merge, is over.
   for (const name of ['MERGE_HEAD', 'MERGE_MSG', 'MERGE_MODE', 'AUTO_MERGE', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'REBASE_HEAD', 'SQUASH_MSG', 'BISECT_START', 'rebase-merge', 'rebase-apply', 'sequencer', 'index.lock']) {

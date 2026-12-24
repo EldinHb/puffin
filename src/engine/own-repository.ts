@@ -1,5 +1,5 @@
-import { createHash } from 'node:crypto';
-import { createReadStream, existsSync, lstatSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { constants, createReadStream, existsSync, lstatSync, readdirSync } from 'node:fs';
 import { chmod, copyFile, mkdir, mkdtemp, open, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
@@ -7,6 +7,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { git, lfsStorage, quoted, settingsOf, type Setting } from './git.ts';
 import { largeFilesIn } from './lfs.ts';
 import { cloneFolder } from './clone.ts';
+import { writeWhole } from './kept.ts';
 import { logFault } from './log.ts';
 import { isInside, realPath } from './paths.ts';
 
@@ -90,10 +91,12 @@ export async function keepOthers(top: string, repository: string, branch: string
   ]);
   const tips = new Set([...theirs.values()].map(({ commit }) => commit));
   const now = new Map(stash.split('\n').filter(Boolean).map((commit, index) => [`${kept}/stash/${index}`, commit]));
-  for (const [name, { commit, leadsTo }] of here) {
+  for (const [name, { commit, leadsTo, isTag }] of here) {
     if (leadsTo || name === `refs/heads/${branch}` || tips.has(commit) || known.get(name) === commit) continue;
+    // A tag can have words of its own, also on a commit that the user has.
+    if (isTag) now.set(`${kept}/${name.slice('refs/'.length)}`, commit);
     // The user has it when it is below one of theirs. It fails when they do not know it at all.
-    if ((await git(repository, ['rev-list', '--max-count=1', commit, '--not', '--branches', '--tags', '--remotes']).catch(() => commit)) !== '') now.set(`${kept}/${name.slice('refs/'.length)}`, commit);
+    else if ((await git(repository, ['rev-list', '--max-count=1', commit, '--not', '--branches', '--tags', '--remotes']).catch(() => commit)) !== '') now.set(`${kept}/${name.slice('refs/'.length)}`, commit);
   }
   const changed = [...now].filter(([ref, commit]) => before.get(ref)?.commit !== commit);
   await bring(top, repository, changed.map(([, commit]) => commit));
@@ -110,12 +113,16 @@ export async function keepOthers(top: string, repository: string, branch: string
  * delete it, begin another one there, or make a part of it lead to the repository of the user. `known`
  * is a commit that it had.
  */
+/** Git and Puffin write in here, and through a link that would end up elsewhere. Puffin makes none itself, except to hooks, where neither writes. */
+function hasLinks(folder: string, name = ''): boolean {
+  return readdirSync(join(folder, name), { withFileTypes: true }).some((one) => one.isSymbolicLink() || (one.isDirectory() && join(name, one.name) !== 'hooks' && hasLinks(folder, join(name, one.name))));
+}
+
 export async function isSound(top: string, branch: string, known: string | null): Promise<boolean> {
   const own = join(top, '.git');
   const kind = (name: string) => lstatSync(join(own, name), { throwIfNoEntry: false });
   if (!kind('')?.isDirectory() || kind('commondir')) return false;
-  const folders = ['logs', 'refs'].flatMap((name) => [name, `${name}/refs`, `${name}/heads`, `${name}/refs/heads`, `${name}/heads/puffin`, `${name}/refs/heads/puffin`]);
-  if (['HEAD', 'index', 'config', 'packed-refs', 'objects', 'objects/pack', 'info', 'lfs', 'puffin-refs', ...folders].some((name) => kind(name)?.isSymbolicLink())) return false;
+  if (hasLinks(own)) return false;
   const place = await git(top, ['rev-parse', '--show-toplevel']).catch(() => null);
   if (place === null || realPath(place) !== realPath(top)) return false;
   if (known && !(await git(top, ['cat-file', '-e', `${known}^{commit}`]).then(() => true, () => false))) return false;
@@ -127,13 +134,15 @@ interface Ref {
   commit: string;
   /** Another name, for one that only leads there. */
   leadsTo: string;
+  /** A tag with words of its own, and not only a name for a commit. */
+  isTag: boolean;
 }
 
 export async function refsOf(repository: string, ...which: string[]): Promise<Map<string, Ref>> {
-  const lines = await git(repository, ['for-each-ref', '--format=%(objectname) %(refname) %(symref)', ...(which.length ? which : SHOWN)]);
+  const lines = await git(repository, ['for-each-ref', '--format=%(objectname) %(objecttype) %(refname) %(symref)', ...(which.length ? which : SHOWN)]);
   return new Map(lines.split('\n').filter(Boolean).map((line) => {
-    const [commit, name, leadsTo] = line.split(' ') as [string, string, string];
-    return [name, { commit, leadsTo }];
+    const [commit, kind, name, leadsTo] = line.split(' ') as [string, string, string, string];
+    return [name, { commit, leadsTo, isTag: kind === 'tag' }];
   }));
 }
 
@@ -170,8 +179,7 @@ export async function bringRefs(repository: string, top: string) {
     if (now) known.set(name, now);
     else known.delete(name);
   }
-  await writeFile(`${file}-new`, asLines(known));
-  await rename(`${file}-new`, file);
+  await writeWhole(file, asLines(known));
 }
 
 /** Carries commits with all that they need from one repository to the other. `known` are commits that both may have. */
@@ -224,8 +232,8 @@ async function takeIn(repository: string, pack: string) {
   const name = `pack-${createHash('sha1').update(pack).digest('hex')}`;
   // Git sees it when the index is there, so that comes last.
   for (const end of ['pack', 'idx']) {
-    const passing = join(objects, `tmp_puffin_${name}.${end}`);
-    await copyFile(`${pack}.${end}`, passing);
+    const passing = join(objects, `tmp_puffin_${randomUUID()}.${end}`);
+    await copyFile(`${pack}.${end}`, passing, constants.COPYFILE_EXCL);
     await chmod(passing, 0o444);
     await rename(passing, join(objects, `${name}.${end}`));
   }
@@ -347,8 +355,8 @@ async function bringLargeFiles(from: string, to: string, range: string[], settin
     const name = join(oid.slice(0, 2), oid.slice(2, 4), oid);
     if (existsSync(join(target, name)) || !existsSync(join(source, name))) continue; // It was never fetched: then the file is a pointer everywhere.
     await mkdir(dirname(join(target, name)), { recursive: true });
-    const passing = join(target, `${name}.puffin`);
-    await copyFile(join(source, name), passing);
+    const passing = join(target, `${name}.${randomUUID()}`);
+    await copyFile(join(source, name), passing, constants.COPYFILE_EXCL);
     if ((await numberOf(passing)) === oid) await rename(passing, join(target, name));
     else {
       await rm(passing, { force: true });

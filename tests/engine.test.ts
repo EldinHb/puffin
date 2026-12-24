@@ -179,7 +179,7 @@ test('requests that make no sense are refused with a reason', async () => {
   expect(await client.request('startChat', { ...chat, agentId: 'x', text: 'Hi' })).toMatchObject({ problem: { code: 'agent-unavailable' } });
   expect(await client.request('stopTurn', { chatId: '' })).toMatchObject({ problem: { code: 'invalid' } });
   expect(await client.request('sendMessage', { chatId: 'x', text: 'Hi' })).toMatchObject({ problem: { code: 'not-found' } });
-  expect(await client.request('toString' as Method, {} as never)).toMatchObject({ problem: { code: 'invalid' } });
+  expect(await client.request('toString' as Method, {})).toMatchObject({ problem: { code: 'invalid' } });
   expect(client.state.chats.size).toBe(0);
 });
 
