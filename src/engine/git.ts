@@ -33,9 +33,10 @@ const QUIET: [string, string][] = [
 ];
 
 /** What a person can be told about a fault. What git itself said may hold a password or a piece of a file. */
+export const LOCKED = 'Another git command is busy in this repository.';
 const REASONS: [RegExp, string][] = [
   [/not a git repository|must be run in a work tree|cannot use bare repository/i, 'This is not a git repository.'],
-  [/\.lock'?: File exists|Another git process/i, 'Another git command is busy in this repository.'],
+  [/\.lock'?: File exists|Another git process|cannot lock ref .* but expected/i, LOCKED],
   [/stale info|fetch first|non-fast-forward/i, 'The remote has other commits than this computer knows. Fetch them first.'],
   [/Authentication failed|could not read (Username|Password)|Permission denied \(|terminal prompts disabled/i, 'Git is not signed in to this remote.'],
   [/Could not resolve host|unable to access|Connection (refused|timed out)|Could not read from remote/i, 'The remote could not be reached.'],

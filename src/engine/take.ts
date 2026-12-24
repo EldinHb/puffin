@@ -2,7 +2,7 @@ import { constants, type Stats } from 'node:fs';
 import { chmod, copyFile, link, lstat, mkdir, open, readdir, readFile, readlink, rename, rm, rmdir, stat, symlink, unlink, utimes, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { ProblemError } from '../protocol/index.ts';
-import { asInput, git, GitError, seeAllFiles, withOwnSettings } from './git.ts';
+import { asInput, git, GitError, LOCKED, seeAllFiles, withOwnSettings } from './git.ts';
 import { logFault } from './log.ts';
 
 // Moves a branch of the user to another commit, with the files in the folder where that branch is
@@ -313,8 +313,8 @@ async function checkBranch({ repository, branch, from, to, isUndo }: Take): Prom
 
 async function moveBranch(take: Take) {
   if ((await checkBranch(take)) !== 'before') return;
-  await git(take.repository, ['update-ref', '-m', 'puffin: accept', `refs/heads/${take.branch}`, take.to, take.from]).catch(() => {
-    throw BUSY();
+  await git(take.repository, ['update-ref', '-m', 'puffin: accept', `refs/heads/${take.branch}`, take.to, take.from]).catch((error: unknown) => {
+    throw error instanceof GitError && error.reason === LOCKED ? BUSY() : error;
   });
 }
 
