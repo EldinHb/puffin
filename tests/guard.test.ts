@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { sendsSomething } from '../src/engine/guard.ts';
+import { isPlainPush, sendsSomething } from '../src/engine/guard.ts';
 
 test.each([
   'git push',
@@ -86,4 +86,26 @@ test.each([
   `git commit -m "$(cat <<'EOF'\nFix the warning\n\n* one\n- two\nEOF\n)"`,
 ])('does not ask because of: %s', (command) => {
   expect(sendsSomething(command)).toBeNull();
+});
+
+test('only a push and nothing else may leave the sandbox with one yes', () => {
+  for (const plain of ['git push', 'git push origin main', 'git push -u origin feature/a-b', 'git push --force-with-lease origin HEAD:main']) {
+    expect(isPlainPush(plain), plain).toBe(true);
+  }
+  for (const other of [
+    'git push && ./x.sh',
+    'git push; ls',
+    'git push\nls',
+    'git push $(ls)',
+    'git push "$X"',
+    'git push > x',
+    'git -c core.sshCommand=./x push',
+    'git push --receive-pack=./x origin',
+    'git push --rec=./x origin',
+    'git push --exec=./x origin',
+    'sh hidden.sh',
+    'git commit -m push',
+  ]) {
+    expect(isPlainPush(other), other).toBe(false);
+  }
 });
