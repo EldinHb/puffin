@@ -60,6 +60,7 @@ function NeedsYou() {
 
 function nameOf(item: NeedsYouItem): string {
   if (item.kind === 'limit') return 'Stopped at its limit';
+  if (item.kind === 'result' && item.state === 'partly-accepted') return 'Accepted in part';
   if (item.kind === 'result') return testsOf(item) === 'failed' ? 'Tests failed' : 'Ready to accept';
   if (item.kind === 'repository') return 'Asks for a repository';
   if (item.kind === 'plan') return 'A plan is ready';

@@ -73,6 +73,10 @@ One task has one stage: **Plan, Build, Check, Finish**. Finish holds both work t
 - **Work is folded** into one line under each reply, “Worked for 48 s”, which opens to the steps. When another model than the chosen one worked, it stands beside it: “Planned with Sonnet 5.6”.
 - **What a chat cost** stands in the reply box. When the price of a turn is not known, it says “at least”.
 - **Agents talk in their own tab.** The lead's chat shows only a status per task and a message count.
+- **A result** is one card for as long as there is something to decide: the files, the tests, what is good to know, Throw away and Accept. After that it is one line. When work goes on, the newer card holds everything and the older one becomes a line. With several repositories the card is grouped by repository, still with one Accept.
+- **The changes** open beside the chat at the file you chose, one tab per chat, which goes along with newer results. Long lines wrap, so no pane is too narrow. A line number puts that line in the reply box, for you to say something about.
+- **When Accept cannot be done**, the card says which file or repository is in the way and what to do. When newer commits change the same lines, its button lets the agent solve that. After an Accept in part it says for each repository whether it has the work.
+- **Throwing away and rewinding** ask nothing first, because both can be undone until the next message. After a rewind, a line in the chat says what does not come back: what you accepted, and what commands did outside the project.
 - **Accept** puts work into main on this computer. **Push** is separate, in Git. A push by an agent asks first in every mode but Full access. Puffin reads the command, so it does not see a push inside a script.
 - **Rewind** is on each of your messages. It takes chat and code back together.
 - **Approval windows** (push, install a plugin) use a fixed look that themes cannot reach.

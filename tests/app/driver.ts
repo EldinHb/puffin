@@ -2,7 +2,7 @@ import { _electron, expect, test as base, type ElectronApplication, type Locator
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Bridge } from '../../src/protocol/index.ts';
+import type { Bridge, Method, Params, Result } from '../../src/protocol/index.ts';
 
 /** Drives the real app and the real engine with the fake agent, in a data folder of its own. */
 export class Puffin {
@@ -84,15 +84,23 @@ export class Puffin {
     await expect(this.view.locator('.trust')).toHaveCount(0);
   }
 
+  /** Asks the engine directly, for what the window has no place for yet. */
+  async ask<M extends Method>(method: M, params: Params<M>): Promise<Result<M>> {
+    const reply = await this.page.evaluate(([method, params]) => (window as unknown as { puffin: Bridge }).puffin.request(method as Method, params as never), [method as string, params as unknown] as const);
+    if (!reply.ok) throw new Error(reply.problem.message);
+    return reply.value as Result<M>;
+  }
+
+  /** The id of the repository in this folder, which may be new. */
+  async repository(name = 'garden-planner') {
+    mkdirSync(join(this.home, name), { recursive: true });
+    return (await this.ask('openRepository', { folder: join(this.home, name) })).repositoryId;
+  }
+
   /** With it, the fake agent pushes through Puffin. */
   async turnOnSandbox(name = 'garden-planner') {
-    const reply = await this.page.evaluate(async (folder) => {
-      const { puffin } = window as unknown as { puffin: Bridge };
-      const added = await puffin.request('addProject', { folder });
-      const opened = added.ok ? await puffin.request('openRepository', { folder }) : added; // The same one.
-      return opened.ok ? puffin.request('updateRepository', { repositoryId: opened.value.repositoryId, sandbox: true }) : opened;
-    }, join(this.home, name));
-    expect(reply.ok).toBe(true);
+    await this.ask('addProject', { folder: join(this.home, name) });
+    await this.ask('updateRepository', { repositoryId: await this.repository(name), sandbox: true });
   }
 
   /** The tab in the focused pane, which is the one you work in. */

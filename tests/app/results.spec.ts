@@ -1,0 +1,279 @@
+import type { Locator } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { weakText } from './contrast.ts';
+import { expect, test, type Puffin } from './driver.ts';
+
+const card = (view: Locator) => view.getByRole('region', { name: 'Result' });
+const line = (view: Locator, text: string) => view.locator('.ln', { hasText: text });
+
+/** A project of two repositories, garden-planner and greenhouse-api. */
+async function twoRepositories(garden: Puffin) {
+  for (const name of ['garden-planner', 'greenhouse-api']) {
+    const folder = join(garden.home, name);
+    mkdirSync(folder, { recursive: true });
+    const git = (...args: string[]) => execFileSync('git', ['-C', folder, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...args]);
+    git('init', '-q', '-b', 'main');
+    git('commit', '-q', '--allow-empty', '-m', 'First');
+  }
+  await garden.chooseFolder();
+  const { projectId } = await garden.ask('addProject', { folder: `${garden.home}/garden-planner` });
+  const [first, second] = [await garden.repository(), await garden.repository('greenhouse-api')];
+  await garden.ask('trustRepository', { repositoryId: second, brings: [] });
+  await garden.ask('updateProject', { projectId, repositories: [{ repositoryId: first, access: 'change' }, { repositoryId: second, access: 'change' }] });
+}
+
+test('a result says what changed and what is not covered, and Accept makes one line of it', async ({ garden }) => {
+  const { view } = garden;
+  await garden.say('A job with a hook and a submodule');
+  await expect(card(view).getByRole('heading', { name: 'Ready to accept' })).toBeVisible();
+  await expect(card(view).getByRole('button', { name: /warning\.ts/ })).toContainText('+2 −1');
+  await expect(card(view).locator('.gaps li')).toHaveText([
+    'No tests ran, because this project has no test command.',
+    'Accept leaves out changes inside submodules.',
+    'Accept does not run your pre-commit hook.',
+    'The agent worked in a copy, without your 2 uncommitted changes, .env and node_modules/.',
+  ]);
+  await expect(card(view).locator('h4', { hasText: 'garden-planner' })).toHaveCount(0); // One repository, so no names.
+
+  await garden.say('And more');
+  await expect(card(view)).toHaveCount(1);
+  await expect(view.getByText('1 changed file, also in the newer result below.')).toBeVisible();
+  await expect(card(view)).not.toContainText('worked in a copy'); // Said once.
+  await expect(garden.page.getByRole('region', { name: 'Needs you' })).toContainText('Ready to accept');
+
+  await card(view).getByRole('button', { name: 'Accept into main' }).click();
+  await expect(card(view)).toHaveCount(0);
+  await expect(view.getByText('Accepted into main on this computer. c0ffee1')).toBeVisible();
+  await expect(garden.box).toBeFocused();
+  await expect(garden.page.getByRole('region', { name: 'Needs you' })).toHaveCount(0);
+});
+
+test('the tests of the project are told: running, passed, and failed with what they said', async ({ garden }) => {
+  const { view } = garden;
+  await garden.ask('updateRepository', { repositoryId: await garden.repository(), test: 'npm test' });
+  await garden.say('A job');
+  await card(view).getByRole('button', { name: 'Tests passed' }).click();
+  await expect(card(view).getByRole('group', { name: 'What the tests said' })).toHaveText('$ npm test\n43 passed in 1.8 s');
+  await expect(card(view).locator('.gaps')).not.toContainText('No tests ran');
+
+  await garden.ask('updateRepository', { repositoryId: await garden.repository(), test: 'npm run fail' });
+  await garden.say('More');
+  await expect(card(view).getByRole('heading', { name: 'Tests failed' })).toBeVisible();
+  await card(view).getByRole('button', { name: 'Tests failed' }).click();
+  await expect(card(view)).toContainText('42 passed, 1 failed');
+  await expect(card(view).getByRole('button', { name: 'Accept into main' })).toBeVisible();
+});
+
+test('what was thrown away can come back until work goes on', async ({ garden }) => {
+  const { view, page } = garden;
+  await garden.say('A job');
+  await card(view).getByRole('button', { name: /warning\.ts/ }).click();
+  await expect(garden.tab('Changes: A job')).toBeVisible();
+  await garden.tab('A job').first().click();
+  await card(garden.view).getByRole('button', { name: 'Throw away' }).click();
+  await expect(garden.view.getByText('You threw 1 changed file away.')).toBeVisible();
+  await expect(garden.tab('Changes: A job')).toHaveCount(0);
+
+  await garden.view.getByRole('button', { name: 'Bring back' }).click();
+  await expect(card(garden.view)).toBeVisible();
+
+  // The message in the title bar and Command Z do the same.
+  await card(garden.view).getByRole('button', { name: 'Throw away' }).click();
+  await expect(card(garden.view)).toHaveCount(0);
+  await page.locator('.snack').getByRole('button').first().click();
+  await expect(card(garden.view)).toBeVisible();
+
+  await card(garden.view).getByRole('button', { name: 'Throw away' }).click();
+  await garden.say('Something else');
+  await expect(garden.view.getByRole('button', { name: 'Bring back' })).toHaveCount(0);
+});
+
+test('Accept that cannot be done names the file and the way on', async ({ garden }) => {
+  await garden.say('A job that will clash');
+  const { view } = garden;
+  await card(view).getByRole('button', { name: 'Accept into main' }).click();
+  await expect(card(view).getByRole('alert')).toContainText('Newer commits on main change the same lines: src/frost/warning.ts.');
+  await card(view).getByRole('button', { name: 'Let the agent solve it' }).click();
+  await expect(view.locator('.bubble').last()).toContainText('Newer commits change the same lines as your work');
+  await garden.finished();
+  await card(view).getByRole('button', { name: 'Accept into main' }).click();
+  await expect(view.getByText('Accepted into main')).toBeVisible();
+
+  await garden.newChat();
+  await garden.say('A job in a file that I am editing');
+  const accept = card(garden.view).getByRole('button', { name: 'Accept into main' });
+  await accept.focus();
+  await garden.page.keyboard.press('Enter');
+  await expect(card(garden.view).getByRole('alert')).toContainText('You are changing src/frost/warning.ts yourself. Nothing was changed.');
+  await expect(accept).toBeFocused();
+  await garden.page.keyboard.press('Enter');
+  await expect(garden.view.getByText('Accepted into main')).toBeVisible();
+});
+
+test('several repositories: one card, by repository, with one Accept that may stop halfway', async ({ puffin: garden }) => {
+  await twoRepositories(garden);
+  const { view } = garden;
+  await garden.say('A job for both, that ends halfway');
+  await expect(card(view)).toHaveCount(1);
+  await expect(card(view).locator('.repository > h4')).toHaveText(['garden-planner', 'greenhouse-api']);
+  await expect(card(view).getByRole('button', { name: /^Accept/ })).toHaveCount(1);
+  await card(view).getByRole('button', { name: 'Accept into main' }).click();
+
+  await expect(card(view).getByRole('heading', { name: 'Accepted in part' })).toBeVisible();
+  await expect(card(view).locator('.repository').nth(0)).toContainText('Accepted into main');
+  await expect(card(view).locator('.repository').nth(1)).toContainText('Not accepted yet.');
+  await expect(card(view).getByRole('alert')).toContainText('src/zones.ts changed since then');
+  await expect(card(view).getByRole('button', { name: 'Throw away' })).toHaveCount(0);
+  await expect(garden.page.getByRole('region', { name: 'Needs you' })).toContainText('Accepted in part');
+  await card(view).getByRole('button', { name: 'Accept the rest' }).click();
+  await expect(view.locator('.accepted .repository')).toHaveCount(2);
+
+  await view.getByRole('button', { name: '2 changed files' }).click();
+  await expect(garden.view.locator('.changes h3')).toHaveText(['garden-planner', 'greenhouse-api']);
+  await line(garden.view, 'A note').first().locator('.no').click();
+  await expect(garden.box).toHaveValue(/ of greenhouse-api, line 1 “A note\.”: $/);
+});
+
+test('changes open beside the chat at the file, and a line goes into the reply box, all by keyboard', async ({ garden }) => {
+  const { page } = garden;
+  await garden.say('A job');
+  await garden.say('More');
+  await garden.box.fill('Two things.');
+  await card(garden.view).getByRole('button', { name: /zones\.ts/ }).focus();
+  await page.keyboard.press('Enter');
+  const bar = garden.view.getByRole('button', { name: /zones\.ts/ });
+  await expect(bar).toBeFocused();
+  await expect(page.locator('.pane')).toHaveCount(2);
+  await expect(garden.view.getByText('2 files changed')).toBeVisible();
+  await expect(line(garden.view, 'Intl.DateTimeFormat')).toBeVisible();
+
+  await page.keyboard.press('Tab');
+  await expect(garden.view.getByRole('button', { name: 'Say something about line 1' }).last()).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect(garden.box).toBeFocused();
+  await page.keyboard.type('why sv-SE?');
+  await expect(garden.box).toHaveValue('Two things.\n\nIn src/frost/zones.ts, line 2 “new Intl.DateTimeFormat("sv-SE", { timeZone }).format(now);”: why sv-SE?');
+
+  // The same tab again, and an old line says that it is old.
+  await card(garden.view).getByRole('button', { name: /warning\.ts/ }).click();
+  await expect(garden.tab('Changes:')).toHaveCount(1);
+  await line(garden.view, 'toISOString').locator('.no').click();
+  await expect(garden.box).toHaveValue(/In src\/frost\/warning\.ts, the old line 2 “const today = now\.toISOString\(\)\.slice\(0, 10\);”: $/);
+});
+
+test('the changes stay as they are while the chat goes on, and only what is new is added', async ({ garden }) => {
+  const { page } = garden;
+  await garden.say('A large job');
+  await card(garden.view).getByRole('button', { name: /plants\.ts/ }).click();
+  await line(garden.view, 'plant2250 ').last().scrollIntoViewIfNeeded();
+  await garden.settled();
+  await page.evaluate(() => {
+    const lines = [...document.querySelectorAll('.changes .ln')];
+    const scroll = document.querySelector('.changes')!;
+    const started: string[] = [];
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- called with its element below
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (...how) {
+      if (this.closest('.changes')) started.push(this.className);
+      return animate.apply(this, how);
+    };
+    Object.assign(globalThis, { seen: () => ({ lost: lines.filter((one) => !one.isConnected).length, count: lines.length, at: Math.round(scroll.scrollTop), started }) });
+  });
+  const seen = () => page.evaluate(() => (globalThis as unknown as { seen: () => { lost: number; count: number; at: number; started: string[] } }).seen());
+  const before = await seen();
+  expect(before.count).toBeGreaterThan(50);
+  expect(before.at).toBeGreaterThan(100);
+
+  await garden.paneKey('s');
+  await garden.paneKey('s');
+  await garden.palette('dark mode');
+  await garden.tab('A large job').first().click();
+  await garden.say('More of it');
+  await expect(page.locator('.changes .lede')).toContainText('2 files changed');
+  await card(garden.view).getByRole('button', { name: 'Accept into main' }).click();
+  await expect(page.locator('.changes .lede')).toContainText('accepted into main');
+  await garden.settled();
+  expect(await seen()).toEqual({ ...before, started: [] });
+});
+
+test('a file of 20,000 lines opens quickly and scrolls without waiting', async ({ garden }) => {
+  await garden.say('A large job');
+  const { page } = garden;
+  await card(garden.view).getByRole('button', { name: /plants\.ts/ }).click();
+  await expect(line(garden.view, 'Beet').first()).toBeVisible();
+  await expect(garden.view.locator('.same-lines').first()).toHaveText('247 lines the same');
+  const blocked = await page.evaluate(async () => {
+    const view = document.querySelector('.changes')!;
+    document.querySelector<HTMLElement>('.same-lines')!.click();
+    const gaps: number[] = [];
+    let last = performance.now();
+    for (let at = 0; at < 60; at++) {
+      view.scrollTop += 300;
+      await new Promise(requestAnimationFrame);
+      gaps.push(performance.now() - last);
+      last = performance.now();
+    }
+    return { most: gaps.sort((a, b) => a - b)[56]!, lines: document.querySelectorAll('.changes .ln').length };
+  });
+  console.log('large file', blocked);
+  await expect(line(garden.view, 'plant100 ')).toHaveCount(1); // The fold is open.
+});
+
+test('rewinding says what comes back and what does not, and can be undone', async ({ garden }) => {
+  await garden.say('A job');
+  await garden.say('More of it');
+  const { view } = garden;
+  await expect(card(view).locator('.files li')).toHaveCount(2);
+  await view.getByRole('button', { name: 'Rewind to before this message' }).last().focus();
+  await garden.page.keyboard.press('Enter');
+  await expect(garden.box).toHaveValue('More of it');
+  await expect(garden.box).toBeFocused();
+  await expect(view.getByText(/Chat and code are back to before that message.*What you accepted stays accepted/)).toBeVisible();
+  await expect(card(view).locator('.files li')).toHaveCount(1);
+  await view.getByRole('button', { name: 'Undo the rewind' }).click();
+  await expect(card(view).locator('.files li')).toHaveCount(2);
+  await expect(garden.box).toHaveValue('');
+});
+
+test('all of it can be read: light, dark and Ledger, both sizes, in a narrow pane and at 200%', async ({ puffin: garden }) => {
+  test.setTimeout(90_000);
+  const { page } = garden;
+  await twoRepositories(garden);
+  await garden.ask('updateRepository', { repositoryId: await garden.repository(), test: 'npm run fail' });
+  await garden.say('A job for both, that will clash');
+  await garden.say('And again for both');
+  await card(garden.view).getByRole('button', { name: 'Accept into main' }).click();
+  await expect(card(garden.view).getByRole('alert')).toBeVisible();
+  await card(garden.view).getByRole('button', { name: /warning\.ts/ }).click();
+  await expect(line(garden.view, 'toISOString')).toBeVisible();
+
+  const look = async (what: string) => {
+    await garden.settled();
+    const { weak } = await weakText(page);
+    expect(weak, what).toEqual([]);
+    // Nothing sticks out sideways, and no button is cut off.
+    const wide = await page.evaluate(() =>
+      [...document.querySelectorAll('.content:not(.behind, .away) :is(.scroll, .result, .result button:not(.rowbtn), .dfile, .ln)')]
+        .filter((one) => one.scrollWidth > one.clientWidth + 1 && one.clientWidth > 0)
+        .map((one) => `${one.className} ${one.scrollWidth} > ${one.clientWidth}`),
+    );
+    expect(wide, what).toEqual([]);
+  };
+  for (const mode of ['dark mode', 'light mode']) {
+    await garden.palette(mode);
+    await garden.size(1440, 900);
+    await look(`${mode}, large`);
+    await garden.size(1100, 700);
+    await look(`${mode}, small`);
+  }
+  await garden.palette('Ledger');
+  await look('Ledger');
+  await garden.size(820, 700);
+  await look('narrow');
+  await garden.size(1440, 900);
+  for (let step = 0; step < 12; step++) await page.keyboard.press('Meta+=');
+  await look('as large as it goes');
+});

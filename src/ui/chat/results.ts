@@ -20,7 +20,9 @@ export const dealings = createStore<Record<string, { isBusy: boolean; problem: P
 export function resultOf(chat: ChatState | undefined, itemId: string): ResultItem | undefined {
   const own = chat?.items.findLast((item) => item.id === itemId);
   if (own?.kind === 'result' && own.state !== 'replaced') return own;
-  return chat?.items.findLast((item) => item.kind === 'result' && item.state !== 'replaced') as ResultItem | undefined;
+  const all = chat?.items.filter((item) => item.kind === 'result') ?? [];
+  // The newer one comes a moment after the older one is replaced.
+  return all.findLast(({ state }) => state !== 'replaced') ?? all.at(-1);
 }
 
 async function deal(result: ResultItem, done: string | null, work: () => Promise<unknown>) {
