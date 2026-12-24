@@ -125,7 +125,7 @@ async function addWorktree(repository: string, folder: string, branch: string, g
     run: async () => {
       mkdirSync(dirname(path), { recursive: true });
       await attempt(repository, ['worktree', 'add', '--quiet', '--no-checkout', ...(isNew && !isRemote ? ['-b', branch, '--', path] : ['--', path, branch])]);
-      await fillWorktree(path);
+      await fillWorktree(path, repository);
       await hide(repository, path);
       return { text: `The worktree is in ${name}, on the branch ${branch}.`, worktree: path };
     },

@@ -16,7 +16,7 @@ const RULES: Record<string, { folders: string[]; packages: string[] }> = {
 // The SDK of an agent stays inside its adapter, so that it can be replaced.
 const ONLY_IN: Record<string, string> = { '@anthropic-ai/claude-agent-sdk': join('src', 'engine', 'agents', 'claude.ts') };
 
-const IMPORT = /(?:from\s*|import\s*\(?\s*)(['"])([^'"\n]+)\1/g;
+const IMPORT = /(?:(?<!['"])from\s*|import\s*\(?\s*)(['"])([^'"\n]+)\1/g;
 
 function forbiddenImports(file: string, source: string): string[] {
   const folder = file.split(sep)[1]!;
