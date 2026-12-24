@@ -461,6 +461,8 @@ export const AgentMode = Choice.extend({
    * "full": nothing is asked.
    */
   kind: z.enum(['ask', 'edits', 'plan', 'auto', 'full']),
+  /** The agent refuses to change to it during a turn. The window says so beforehand. */
+  onlyBetweenTurns: z.boolean().optional(),
 });
 export type AgentMode = z.infer<typeof AgentMode>;
 
