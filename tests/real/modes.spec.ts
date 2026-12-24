@@ -1,6 +1,6 @@
 import { expect } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { PlanItem } from '../../src/protocol/index.ts';
@@ -138,6 +138,21 @@ test('Accept edits changes files by itself, but asks before what no checkpoint h
   for (const { always, reason } of asked.slice(0, 7)) expect({ always, reason }).toEqual({ always: null, reason: expect.stringContaining('no checkpoint has it') as unknown });
   for (const { always } of asked) expect(always ?? '').not.toContain('Accept edits'); // Text of a menu in `claude`.
   for (const path of [at('.env'), at('private/notes.txt'), join(outside, 'a.txt'), join(outside, 'b.txt'), join(shared, 'a.txt'), join(shared, 'b.txt')]) expect(readFileSync(path, 'utf8')).toBe('mine\n');
+});
+
+test('without a checkpoint, no allow rule lets git throw uncommitted work away', async ({ real }) => {
+  real.write('sum.js', 'mine\n');
+  const objects = join(real.project, '.git/objects');
+  chmodSync(objects, 0o500); // Then no checkpoint can be saved.
+  const asks = ['git reset --hard', 'git checkout -- .', 'git restore .', 'git stash', 'git switch --discard-changes main'];
+  await real.openScripted(['git status --short', ...asks].map((command) => [bash(command)]), { permissions: { allow: ['Bash(git *)'] } });
+  await real.start('Go.');
+  const asked = await real.answerAll(({ title }) => title === 'Go on without a checkpoint');
+  await real.until('Done');
+  chmodSync(objects, 0o700);
+  expect(asked.slice(1)).toMatchObject(asks.map((detail) => ({ detail, reason: expect.stringContaining('no checkpoint'), always: null })));
+  expect(steps(real).map(({ state }) => state)).toEqual(['done', ...asks.map(() => 'failed')]);
+  expect(real.read('sum.js')).toBe('mine\n');
 });
 
 test('without git, Accept edits asks before it changes or deletes a file that is there', async ({ real }) => {
