@@ -86,6 +86,13 @@ export const requests = {
   continueChat: { params: z.strictObject({ chatId: id }), result: nothing },
   /** Stops the agent and takes the chat away. The user's files stay as they are. */
   removeChat: { params: z.strictObject({ chatId: id }), result: nothing },
+  /**
+   * The branches that the agent made commits on in the chat's copies, and that are nowhere else. They go
+   * when a removed chat is deleted for good, so ask before `removeChat`.
+   */
+  ownBranches: { params: z.strictObject({ chatId: id }), result: z.object({ branches: z.array(z.object({ repositoryId: id, name: z.string() })) }) },
+  /** Puts those as branches in the user's own repositories. `as` differs from `name` when the user has another branch with that name. No file changes. */
+  keepBranches: { params: z.strictObject({ chatId: id }), result: z.object({ kept: z.array(z.object({ repositoryId: id, name: z.string(), as: z.string() })) }) },
   /** Brings a removed chat back. Possible for at least a day. */
   restoreChat: { params: z.strictObject({ chatId: id }), result: nothing },
   stopTurn: { params: z.strictObject({ chatId: id }), result: nothing },

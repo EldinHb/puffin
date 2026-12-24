@@ -78,9 +78,26 @@ test('commits on another branch are said once, and make that the copy is not cle
   git('branch', 'feature');
   const begun = await begin(quietly('git switch feature', 'echo x > x.txt', 'git add .', 'git commit -m x', 'git switch -', 'git branch same main'));
   const lines = () => steps(begun).filter(({ title }) => title.startsWith('Keep commits'));
-  expect(lines()).toMatchObject([{ title: 'Keep commits on feature in the copy', detail: expect.stringContaining('Your own branch did not change') as unknown }]);
+  expect(lines()).toMatchObject([{ title: 'Keep commits on feature in the copy', about: expect.stringContaining('Your own branch did not change') as unknown }]);
   await begun.say('echo y > y.txt');
   expect(lines()).toHaveLength(1);
+});
+
+test('branches that are only in the copy are named, and can be kept without moving one of the user', async () => {
+  git('branch', 'feature');
+  const make = (name: string) => [`git switch -C ${name} main`, `git commit --allow-empty -m "on ${name}"`];
+  const begun = await begin(quietly(...make('feature'), ...make('free'), ...make('zones/own'), 'git switch puffin/$(git branch --format="%(refname:lstrip=3)" --list "puffin/*")', 'git branch same main', 'git switch -c merged', 'git commit --allow-empty -m merged', 'git switch -', 'git merge -q merged'));
+  const own = async () => (await begun.client.ask('ownBranches', { chatId: begun.chatId })).branches.map(({ name }) => name);
+  expect(await own()).toEqual(['feature', 'free', 'zones/own']);
+  git('branch', 'zones'); // Beside this one there can be no zones/own.
+  const before = git('rev-parse', 'feature', 'zones', 'main');
+  const { kept } = await begun.client.ask('keepBranches', { chatId: begun.chatId });
+  expect(kept.map(({ name, as }) => [name, as])).toEqual([['feature', 'feature-2'], ['free', 'free'], ['zones/own', 'zones-own']]);
+  expect(git('rev-parse', 'feature', 'zones', 'main')).toBe(before);
+  expect(git('log', '-1', '--format=%s', 'feature-2', '--')).toContain('on feature');
+  expect(git('log', '-1', '--format=%s', 'zones-own', '--')).toContain('on zones/own');
+  expect(git('status', '--porcelain')).toBe('');
+  expect(await own()).toEqual([]);
 });
 
 test('an agent that breaks its repository, or lets it lead to that of the user, gets a new one, and its work is kept', async () => {
@@ -163,7 +180,7 @@ test('what the setup changed is said and is not in the result, unless the agent 
   git('commit', '-qm', 'locks');
   const begun = await begin('echo work > work.txt', { setup: 'echo 2 > lock.json; echo 2 > list.txt; echo made > made.txt; rm b.txt' });
   expect(filesIn(begun)).toEqual(['added work.txt']);
-  expect(steps(begun).find(({ title }) => title === 'Set up the copy')!.note).toMatch(/^This changed b\.txt, list\.txt, lock\.json, made\.txt\. That stays in the copy/);
+  expect(steps(begun).find(({ title }) => title === 'Set up the copy')!.about).toMatch(/^This changed b\.txt, list\.txt, lock\.json, made\.txt\. That stays in the copy/);
   await begun.say('echo 3 >> list.txt');
   expect(filesIn(begun)).toEqual(['changed list.txt', 'added work.txt']);
   expect(await accept(begun)).toMatchObject({ ok: true });

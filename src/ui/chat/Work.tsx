@@ -74,9 +74,10 @@ function Steps({ steps, turn: { usage, checkpointGaps } }: { steps: StepItem[]; 
 
 /** One line, because an agent takes many steps with a lot of output. Opens to all of it. */
 function Step({ step }: { step: StepItem }) {
-  const { action, title, detail, note, output, helper, state } = step;
+  const { action, title, detail, note, about: ours, output, helper, state } = step;
   const [isOpen, setOpen] = useState(false);
-  const about = note ? `“${note}”` : detail;
+  const words = ours ?? (note && `“${note}”`);
+  const about = words ?? detail;
   const line = (
     <>
       <b>
@@ -85,7 +86,7 @@ function Step({ step }: { step: StepItem }) {
         {state === 'failed' && ' (failed)'}
         {state === 'stopped' && ' (stopped)'}
       </b>
-      {about && <span className={cx('dim', !note && 'path')}>{isOpen && !note ? '' : about}</span>}
+      {about && <span className={cx('dim', !words && 'path')}>{isOpen && !words ? '' : about}</span>}
     </>
   );
   return (

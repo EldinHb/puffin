@@ -256,6 +256,8 @@ export const StepItem = z.object({
   detail: z.string().nullable(),
   /** What the agent itself says about it. Not checked, so show it as the agent's words. */
   note: z.string().nullable().default(null),
+  /** What Puffin itself says about it. */
+  about: z.string().optional(),
   output: z.string().nullable(),
   /** The name of the helper agent that does this step. Null for the agent of the chat itself. */
   helper: z.string().nullable().default(null),

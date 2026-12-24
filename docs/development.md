@@ -108,7 +108,7 @@ const { chatId } = await request('startChat', { projectId, agentId, modelId, eff
 - **A message while the agent works** goes to `chat.waiting`; show it as waiting. `takeBackMessage` returns its text, for the draft. When the agent gets it, it leaves the list and becomes an item. After a stopped or failed turn it stays, and `sendWaiting`, a new message or Continue sends it.
 - **Use:** `turn.usage` has tokens and dollars. Dollars are an estimate, or null when no price is known. It is what this turn itself used, also after a restart, so a chat used the sum of its turns. After a hard kill in the middle of a turn, `claude` never says the price of that turn: it keeps its tokens and has no dollars. Turns from before protocol version 7 can hold the running total of the whole chat instead, which cannot be told apart with certainty, so they stay as they are.
 - **Models:** `turn.models` names the models that worked in the turn, helper agents included. It can differ from the chosen one: with Haiku chosen, Claude Code itself plans with Sonnet. `turn.chosenModel` has the chosen one under the same name, also when “Default” was chosen. Show the others only. The fake agent does the same: Fake Small plans with Fake Large.
-- **Removing a chat:** `removeChat` at once, then offer Undo with `restoreChat`. That works for at least a day.
+- **Removing a chat:** ask for `ownBranches` first: branches in the copies with commits that are nowhere else. Without any, `removeChat` at once, then offer Undo with `restoreChat`. That works for at least a day. With some, ask the user, by name; `keepBranches` puts them in the user's own repository, under another name when that one is taken.
 - **No checkpoints:** `repository.noCheckpoints` says why, for example because the folder has no git.
 - **Streaming:** text grows about 25 times a second. The text being written is the last item of a turn that is `working`.
 - **After a turn** that is `stopped` or `failed`, offer Continue (`continueChat`). `turn.problem` says why it failed.
@@ -340,7 +340,8 @@ A word in the message chooses what it does:
 | `large` | A changed file of 20,000 lines |
 | `newer` in the first message | Accept finds three newer commits on the branch and takes the work in beside them (`accepted.newer`) |
 | `elsewhere`, `saving` in the first message | Accept only moves the branch (`accepted.isElsewhere`); a file was saved during it (`accepted.saved`) |
-| `unnamed` | The agent proposes no commit message, so it is made from yours |
+| `unnamed`, `own message` | The agent proposes no commit message, so it is made from yours; the other repositories get a message of their own |
+| `branches` in the first message | Commits on a branch that is only in the copy, for removing the chat |
 | `repository` | Asks for the folder `greenhouse-api` beside yours. With `only read` too: to read it |
 | `expensive` | Two dollars for each of four steps, to reach a limit |
 | anything, in the mode Plan | A plan that waits for you. After your yes the rest of this table |

@@ -399,6 +399,17 @@ export class Chats {
     return this.change(chatId, (results) => results.undoRewind(chatId));
   }
 
+  /** Also while the agent works. */
+  async ownBranches(chatId: string) {
+    const chat = this.chat(chatId);
+    return this.copies && !chat.worksInFolder ? (await this.copies.ownBranches(chat)).map(({ repositoryId, name }) => ({ repositoryId, name })) : [];
+  }
+
+  async keepBranches(chatId: string) {
+    const chat = this.chat(chatId);
+    return this.copies && !chat.worksInFolder ? this.copies.keepBranches(chat) : [];
+  }
+
   /** Changes the copies of a chat while no agent works in it. */
   private async change<T>(chatId: string, work: (results: Results) => Promise<T>): Promise<T> {
     const chat = this.chat(chatId);
@@ -684,8 +695,8 @@ export class Chats {
       const step = this.addItem(turn, { ...doing, output: null, state: 'working' });
       const { hasWorked, output } = await this.copies!.run(copy, setup, false, signal);
       const changed = hasWorked && !known ? await this.copies!.afterSetup(this.store.chat(turn.chatId)!, id) : [];
-      const note = changed.length ? visible(`This changed ${changed.slice(0, 5).join(', ')}${changed.length > 5 ? ` and ${changed.length - 5} more` : ''}. That stays in the copy: it is not in the result, unless the agent changes it further.`) : null;
-      this.store.putItem({ ...step, ...doing, note, output: visible(output), state: hasWorked ? 'done' : 'failed' });
+      const about = changed.length ? visible(`This changed ${changed.slice(0, 5).join(', ')}${changed.length > 5 ? ` and ${changed.length - 5} more` : ''}. That stays in the copy: it is not in the result, unless the agent changes it further.`) : undefined;
+      this.store.putItem({ ...step, ...doing, ...(about && { about }), output: visible(output), state: hasWorked ? 'done' : 'failed' });
       if (!hasWorked) throw new ProblemError('setup-failed', `The setup command of ${name} did not work, so the agent did not start with it.`, 'Look at what it printed, correct it, then choose Continue.');
     }
     // The setup runs with only what the user committed. What the agent made comes after it.

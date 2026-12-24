@@ -3,7 +3,7 @@ import { cp, lstat, mkdir, readdir, readlink, rm, symlink, unlink } from 'node:f
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { ProblemError, type Chat, type ChatRepository, type FileDiff, type Item, type Problem, type Repository, type ResultItem, type Turn, type Worktree } from '../protocol/index.ts';
 import { branchOf, commitAsUser, commitAt, hiddenCommit, mergeCommits, parentsOf, treeOf } from './commits.ts';
-import type { Accepted, Copies, Finished, Recovered } from './copies.ts';
+import type { Accepted, Copies, Finished, OwnBranch, Recovered } from './copies.ts';
 import { gitPlacesOf, runsOwnHook } from './folder.ts';
 import { capture, changedFiles, checkpointCommit, deleteCheckpoint, fillWorktree, git, GitError, keepCommit, putWorktree, repositoryOf, uncommittedIn, withEntriesOf, withoutSubmodules } from './git.ts';
 import type { Job, Put } from './jobs.ts';
@@ -604,6 +604,34 @@ export class Worktrees implements Copies {
     return [...own].some(([name, { commit }]) => name !== `refs/heads/${branch}` && !known.has(commit));
   }
 
+  async ownBranches(chat: Chat): Promise<(OwnBranch & { commit: string })[]> {
+    const found: (OwnBranch & { commit: string })[] = [];
+    for (const { repositoryId, worktree } of this.all(chat)) {
+      const { top, branch } = worktree;
+      if (!(await isSound(top, branch))) continue; // Without a repository there are no commits either.
+      const theirs = await refsOf(await this.repositoryOf(repositoryId));
+      const mine = await refsOf(top, 'refs/heads');
+      const known = [...theirs.values(), ...(mine.has(`refs/heads/${branch}`) ? [mine.get(`refs/heads/${branch}`)!] : [])].map((one) => `^${one.commit}\n`).join('');
+      for (const [ref, { commit, leadsTo }] of mine) {
+        if (ref === `refs/heads/${branch}` || leadsTo) continue;
+        // The user can have commits that the copy never got.
+        const own = await git(top, ['rev-list', '--max-count=1', '--ignore-missing', '--stdin'], { input: `${commit}\n${known}` });
+        if (own) found.push({ repositoryId, name: ref.slice('refs/heads/'.length), commit });
+      }
+    }
+    return found;
+  }
+
+  async keepBranches(chat: Chat) {
+    const kept: (OwnBranch & { as: string })[] = [];
+    for (const { repositoryId, name, commit } of await this.ownBranches(chat)) {
+      const repository = await this.repositoryOf(repositoryId);
+      await this.fetch(chat, repositoryId, this.mine(chat, repositoryId).worktree, commit);
+      kept.push({ repositoryId, name, as: await makeBranch(repository, name, commit) });
+    }
+    return kept;
+  }
+
   async recover(): Promise<Recovered[]> {
     const found: Recovered[] = [];
     // An Accept first, because the copies follow it.
@@ -668,4 +696,16 @@ async function turnLinks(at: string, from: string[], to: string) {
     await unlink(path);
     await symlink(join(to, relative(home, target)), path);
   }));
+}
+
+/** Under this name, or else under one like it. */
+async function makeBranch(repository: string, name: string, commit: string): Promise<string> {
+  const taken = [...(await refsOf(repository, 'refs/heads')).keys()].map((ref) => ref.slice('refs/heads/'.length).toLowerCase());
+  // `a` and `a/b` cannot both be there, and on most Macs neither can `a` and `A`.
+  const isTaken = (one: string) => taken.some((other) => `${other}/`.startsWith(`${one.toLowerCase()}/`) || `${one.toLowerCase()}/`.startsWith(`${other}/`));
+  const plain = name.replaceAll('/', '-');
+  let as = isTaken(name) ? plain : name;
+  for (let count = 2; isTaken(as); count++) as = `${plain}-${count}`;
+  await git(repository, ['update-ref', '--no-deref', '-m', 'puffin: keep', `refs/heads/${as}`, commit, '']);
+  return as;
 }

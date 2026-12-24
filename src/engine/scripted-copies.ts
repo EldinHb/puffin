@@ -41,6 +41,8 @@ interface Copy {
   history: { turn: number; files: Files }[];
   /** For undoing. */
   before: Files;
+  /** The branches of "branches" are in the user's repository now. */
+  keptBranches: boolean;
   /** The first Accept did not work, for a chat that plays that. */
   wasRefused: boolean;
 }
@@ -93,6 +95,17 @@ export class ScriptedCopies implements Copies {
     return Promise.resolve();
   }
 
+  ownBranches(chat: Chat) {
+    const isOwn = chat.title.toLowerCase().includes('branches') && !this.copy(chat.id).keptBranches;
+    return Promise.resolve(isOwn ? chat.repositories.map(({ repositoryId }, index) => ({ repositoryId, name: index ? 'zones/api' : 'try-zones' })) : []);
+  }
+
+  async keepBranches(chat: Chat) {
+    const own = await this.ownBranches(chat);
+    this.copy(chat.id).keptBranches = true;
+    return own.map((one) => ({ ...one, as: one.name === 'try-zones' ? 'try-zones-2' : one.name }));
+  }
+
   recover() {
     return Promise.resolve([]);
   }
@@ -117,7 +130,7 @@ export class ScriptedCopies implements Copies {
     this.set(copy, turn.number, files);
     const changed = chat.repositories.filter(({ repositoryId, access }) => access === 'change' && files[repositoryId]?.length);
     const gaps: Finished['repositories'][number]['gaps'] = copy.text.includes('submodule') ? ['submodules'] : [];
-    return Promise.resolve({ repositories: changed.map(({ repositoryId }) => ({ repositoryId, files: files[repositoryId]!, gaps, skippedHooks: copy.text.includes('hook') ? ['pre-commit'] : [], message: copy.text.includes('unnamed') ? null : PROPOSED })), isNew, leftOut: [], branches: [] });
+    return Promise.resolve({ repositories: changed.map(({ repositoryId }) => ({ repositoryId, files: files[repositoryId]!, gaps, skippedHooks: copy.text.includes('hook') ? ['pre-commit'] : [], message: copy.text.includes('unnamed') ? null : repositoryId !== first && copy.text.includes('own message') ? 'Give each garden its time zone' : PROPOSED })), isNew, leftOut: [], branches: [] });
   }
 
   diff(_: Chat, __: ResultItem, ___: string, path: string): Promise<FileDiff> {
@@ -186,7 +199,7 @@ export class ScriptedCopies implements Copies {
 
   private copy(chatId: string): Copy {
     let copy = this.copies.get(chatId);
-    if (!copy) this.copies.set(chatId, (copy = { text: '', files: {}, history: [], before: {}, wasRefused: false }));
+    if (!copy) this.copies.set(chatId, (copy = { text: '', files: {}, history: [], before: {}, wasRefused: false, keptBranches: false }));
     return copy;
   }
 }

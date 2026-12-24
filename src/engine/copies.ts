@@ -37,6 +37,10 @@ export interface Copies {
   /** Puts the copies back to how they were before this turn, and keeps how they are now. */
   rewind(chat: Chat, turn: Turn): Promise<void>;
   undoRewind(chat: Chat): Promise<void>;
+  /** The branches with commits of the agent that are only in the copies. */
+  ownBranches(chat: Chat): Promise<OwnBranch[]>;
+  /** Makes those branches in the user's repositories, and never moves one that is there. */
+  keepBranches(chat: Chat): Promise<(OwnBranch & { as: string })[]>;
   /** Deletes the copies of a chat that does not exist any more. */
   remove(chat: Chat): Promise<void>;
   /** Makes room by deleting copies that nobody used for a long time. They come back when they are needed. */
@@ -50,6 +54,11 @@ export interface Recovered {
   itemId: string;
   accepted: Accepted[];
   problem: Problem | null;
+}
+
+export interface OwnBranch {
+  repositoryId: string;
+  name: string;
 }
 
 export interface Accepted extends NonNullable<ChangedRepository['accepted']> {
