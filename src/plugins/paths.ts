@@ -35,6 +35,7 @@ export function inWords(error: unknown, path: string): unknown {
   if (code === 'EACCES' || code === 'EPERM' || code === 'EROFS') return new ProblemError('no-access', `The system does not let Puffin do this with ${path}. Nothing was changed.`);
   if (code === 'ENOSPC' || code === 'EDQUOT') return new ProblemError('disk-full', 'The disk is full. Nothing was changed.', 'Make some room and try again.');
   if (code === 'EEXIST' || code === 'ENOTEMPTY') return new ProblemError('invalid', `${path} is there already.`, 'Choose another name.');
+  if (code === 'EISDIR') return new ProblemError('invalid', `${path} is a folder now. Nothing was changed.`, 'Give that folder another name first, or copy your text to another file.');
   if (code === 'ENAMETOOLONG' || code === 'EILSEQ') return new ProblemError('invalid', `The disk does not take the name ${path}.`, 'Choose another name.');
   if (code === 'EXDEV') return new ProblemError('invalid', 'This would go to another disk. Nothing was changed.', 'Move it in the Finder or a terminal.');
   if (code === 'EINVAL') return new ProblemError('invalid', `${path} cannot go there. Nothing was changed.`);

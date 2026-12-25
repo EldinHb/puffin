@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
-import { copyFile, lstat, mkdir, readdir, unlink } from 'node:fs/promises';
+import { chmod, copyFile, link, lstat, mkdir, readdir, unlink, utimes } from 'node:fs/promises';
 import { platform } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { ifMissing } from './kept.ts';
 
 // Copies that share their room on the disk with the original, until one of the two changes. Node has a
@@ -47,6 +47,28 @@ async function isMissing(from: string, to: string): Promise<string[]> {
   if (there && (there.size === here.size || here.isSymbolicLink())) return [];
   await unlink(to).catch(ifMissing);
   return copyFile(from, to).then(() => [], (error: unknown) => (ifMissing(error), [from]));
+}
+
+/** These files as they are, with their rights and with what macOS keeps with them, such as tags. Two names of one file stay that. */
+export async function cloneExactly(from: string, to: string, paths: string[]) {
+  const names = new Map<string, string[]>();
+  for (const path of paths) {
+    const { dev, ino } = await lstat(join(from, path));
+    names.set(`${dev} ${ino}`, [...(names.get(`${dev} ${ino}`) ?? []), path]);
+  }
+  const folders = new Map<string, string[]>();
+  for (const [first] of names.values()) folders.set(dirname(first!), [...(folders.get(dirname(first!)) ?? []), join(from, first!)]);
+  for (const folder of new Set(paths.map((path) => dirname(path)))) await mkdir(join(to, folder), { recursive: true });
+  const missing = await cloneFiles(to, [...folders].map(([folder, files]) => ({ from: files, to: join(to, folder) })));
+  if (missing.length) throw new Error(`${missing[0]} is gone.`);
+  for (const [first, ...others] of names.values()) {
+    const [was, made] = await Promise.all([lstat(join(from, first!)), lstat(join(to, first!))]);
+    if (!was.isSymbolicLink()) {
+      if (made.mode !== was.mode) await chmod(join(to, first!), was.mode & 0o7777);
+      await utimes(join(to, first!), new Date(), new Date()); // It is new here, and a build has to see that.
+    }
+    for (const other of others) await link(join(to, first!), join(to, other));
+  }
 }
 
 /** Everything in a folder, also what git does not know. `wants` can leave out names. */

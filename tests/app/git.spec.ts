@@ -144,6 +144,42 @@ test('what you do while something else goes on waits its turn, and is not lost',
   await expect(button(garden, 'Pull 2 commits')).toBeVisible();
 });
 
+test('what git left clashing, and what a crash cut off, say what they are and how to go on', async ({ garden }) => {
+  await openGit(garden);
+  const say = async (message: string) => {
+    await box(garden).fill(message);
+    await box(garden).press('Enter');
+  };
+  const said = side(garden).locator('.gitask');
+  await say('Was cut off');
+  await expect(said).toContainText('Puffin stopped while it discarded your changes in src/a.ts, src/b.ts, src/c.ts and 1 more file, and finished that later.');
+  await said.getByRole('button', { name: 'Bring them back' }).press('Enter');
+  await expect(said).toHaveCount(0);
+  await expect(file(garden, 'a.ts')).toBeVisible();
+
+  await tick(garden, 'src/a.ts').click();
+  await say('After a stash');
+  await expect(said).toContainText('Two versions clash here.');
+  await expect(file(garden, 'beds.ts')).toContainText('Clashes');
+  expect((await weakText(garden.page)).weak).toEqual([]);
+  await button(garden, 'Go back to before it').click();
+  await garden.page.getByRole('dialog').getByRole('button', { name: 'Go back', exact: true }).click();
+  await expect(said).toHaveCount(0);
+
+  await tick(garden, 'src/b.ts').click();
+  await say('Not twice');
+  await button(garden, 'Look for new commits').click();
+  await button(garden, 'Pull 2 commits').click();
+  await side(garden).getByRole('alert').getByRole('button', { name: 'Rebase' }).click();
+  await expect(garden.page.locator('.snack')).toContainText('Pulled. “Not twice” is left out, because the same change is there already.');
+
+  await say('In half a rebase');
+  await expect(said).toContainText('A rebase is not finished.');
+  await button(garden, 'Go back to before it').click();
+  await garden.page.getByRole('dialog').getByRole('button', { name: 'Go back', exact: true }).click();
+  await expect(garden.page.locator('.snack')).toContainText('“Sort the beds” and 1 more commit are on no branch any more. Look under Settings, Kept files.');
+});
+
 test('branches: a new one, another one, a refusal that names the file, and removing one', async ({ garden }) => {
   const { page } = garden;
   await openGit(garden);

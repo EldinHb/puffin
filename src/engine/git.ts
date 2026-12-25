@@ -5,7 +5,7 @@ import { access, copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, 
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { ProblemError, type ChangedFile, type Turn, visible } from '../protocol/index.ts';
+import { ProblemError, visible, type ChangedFile, type Turn } from '../protocol/index.ts';
 import { cloneFiles } from './clone.ts';
 import { isInside, realPath } from './paths.ts';
 import { safePath, shellEnv } from './shell-env.ts';
@@ -563,7 +563,8 @@ function ignoresCapitals(repository: string): boolean {
   return own !== undefined && own.ino === other?.ino;
 }
 
-const inOneCase = (name: string) => name.normalize().toLowerCase();
+/** The same for two names that can be of one file, where capitals and accents do not count. */
+export const inOneCase = (name: string) => name.normalize().toLowerCase();
 
 /** What was in a folder, by each way to write a name. It holds for as long as the folder has the same time. */
 export type Listed = Map<string, { changedAt: number | undefined; isSure: boolean; names: Map<string, string> }>;

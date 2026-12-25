@@ -39,23 +39,85 @@ export function encode(text: string, encoding: Encoding): Buffer | { misses: str
 /** An editor has one kind of line end. */
 export const withPlainEnds = (text: string) => text.replace(/\r\n?/g, '\n');
 
-/** Lines that stayed keep the line end they had in `old`. New ones get the one that is there most. */
+/** Lines that stayed keep the line end they had in `old`, and one in the place of another gets the end of that. New ones get the one that is there most. */
 export function withEndsOf(old: string, text: string): string {
-  const were = old.split(LINE_END);
   const ends = old.match(new RegExp(LINE_END, 'g')) ?? [];
   const count = (end: string) => ends.filter((one) => one === end).length;
   const most = ['\n', '\r\n', '\r'].reduce((best, end) => (count(end) > count(best) ? end : best));
   if (count(most) === ends.length) return most === '\n' ? text : text.replaceAll('\n', most);
-
   const lines = text.split('\n');
-  const least = Math.min(were.length, lines.length);
-  let first = 0;
-  while (first < least && were[first] === lines[first]) first++;
-  let last = 0;
-  while (last < least - first && were[were.length - 1 - last] === lines[lines.length - 1 - last]) last++;
-  return lines.map((line, at) => {
-    if (at === lines.length - 1) return line;
-    const was = at < first ? at : at >= lines.length - last ? at - lines.length + were.length : -1;
-    return line + (ends[was] ?? most);
-  }).join('');
+  const were = linesBefore(old.split(LINE_END), lines);
+  return lines.map((line, at) => (at === lines.length - 1 ? line : line + (ends[were[at]!] ?? most))).join('');
+}
+
+/** Of each line which one it was in `old`, or -1 when it is new. */
+function linesBefore(old: string[], now: string[]): Int32Array {
+  const found = new Int32Array(now.length).fill(-1);
+  const waiting: [number, number, number, number][] = [[0, old.length, 0, now.length]];
+  while (waiting.length) {
+    let [from, to, first, last] = waiting.pop()!;
+    while (from < to && first < last && old[from] === now[first]) found[first++] = from++;
+    while (from < to && first < last && old[to - 1] === now[last - 1]) found[--last] = --to;
+    if (from === to || first === last) continue;
+    const same = (to - from) * (last - first) <= MOST_COMPARED ? longest(old, now, from, to, first, last) : once(old, now, from, to, first, last);
+    if (!same.length) {
+      for (let at = 0; at < Math.min(to - from, last - first); at++) found[first + at] = from + at;
+      continue;
+    }
+    // Between two that are the same, the rest is looked at by itself.
+    let [was, at] = [from, first];
+    for (const [one, other] of [...same, [to, last] as const]) {
+      waiting.push([was, one, at, other]);
+      if (other < last) found[other] = one;
+      [was, at] = [one + 1, other + 1];
+    }
+  }
+  return found;
+}
+/** Pairs of lines. More than this takes too long. */
+const MOST_COMPARED = 1_000_000;
+
+/** The longest row of lines that are in both, in the same order. */
+function longest(old: string[], now: string[], from: number, to: number, first: number, last: number): [number, number][] {
+  const width = last - first + 1;
+  const best = new Uint16Array((to - from + 1) * width);
+  for (let one = to - from - 1; one >= 0; one--) for (let other = width - 2; other >= 0; other--) {
+    const at = one * width + other;
+    best[at] = old[from + one] === now[first + other] ? best[at + width + 1]! + 1 : Math.max(best[at + width]!, best[at + 1]!);
+  }
+  const same: [number, number][] = [];
+  for (let one = 0, other = 0; one < to - from && other < width - 1; ) {
+    const at = one * width + other;
+    if (old[from + one] === now[first + other]) same.push([from + one++, first + other++]);
+    else if (best[at + width]! >= best[at + 1]!) one++;
+    else other++;
+  }
+  return same;
+}
+
+/** For more: lines that are in each of the two exactly once, as many as are in the same order. */
+function once(old: string[], now: string[], from: number, to: number, first: number, last: number): [number, number][] {
+  const places = (lines: string[], begin: number, end: number) => {
+    const found = new Map<string, number>();
+    for (let at = begin; at < end; at++) found.set(lines[at]!, found.has(lines[at]!) ? -1 : at);
+    return found;
+  };
+  const [were, are] = [places(old, from, to), places(now, first, last)];
+  const pairs = [...are].flatMap(([line, at]): [number, number][] => (at >= 0 && (were.get(line) ?? -1) >= 0 ? [[were.get(line)!, at]] : [])).sort((a, b) => a[1] - b[1]);
+  // The longest row that goes up: of each length the one that ends lowest, and what came before each.
+  const ends: number[] = [];
+  const before = new Int32Array(pairs.length);
+  pairs.forEach(([was], index) => {
+    let [low, high] = [0, ends.length];
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (pairs[ends[middle]!]![0] < was) low = middle + 1;
+      else high = middle;
+    }
+    before[index] = low ? ends[low - 1]! : -1;
+    ends[low] = index;
+  });
+  const same: [number, number][] = [];
+  for (let at = ends.at(-1) ?? -1; at >= 0; at = before[at]!) same.push(pairs[at]!);
+  return same.reverse();
 }

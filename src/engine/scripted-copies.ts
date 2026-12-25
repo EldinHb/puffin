@@ -42,13 +42,14 @@ const PROPOSED = 'Warn about frost on the day of the garden\n\nThe warning used 
 const DAY = 24 * 60 * 60 * 1000;
 const keptOf = (one: Pick<Kept, 'id' | 'kind' | 'chatTitle' | 'from' | 'size'> & Partial<Kept>, days: number): Kept => {
   const keptAt = Date.now() - days * DAY;
-  return { keptAt, daysLeft: 14 - days, until: keptAt + 14 * DAY, place: `/tmp/puffin-fake/kept/${one.id}/was`, files: [], fileCount: 0, leftOut: [], ...one };
+  return { keptAt, daysLeft: 14 - days, until: keptAt + 14 * DAY, place: `/tmp/puffin-fake/kept/${one.id}/was`, files: [], fileCount: 0, commits: [], leftOut: [], ...one };
 };
 const KEPT: Kept[] = [
   keptOf({ id: 'one', kind: 'replaced', chatTitle: null, from: '/tmp/puffin-fake/garden', size: 24_576, files: ['src/frost/old-day.ts', 'src/frost/warning.ts'], fileCount: 2 }, 0),
   keptOf({ id: 'two', kind: 'removed-chat', chatTitle: 'Water the tomatoes', from: '/tmp/puffin-fake/copies/two/garden', size: 48_000_000, leftOut: ['node_modules/'] }, 3),
   keptOf({ id: 'four', kind: 'brought-back', chatTitle: 'Plan the beds', from: '/tmp/puffin-fake/copies/four/garden', size: 2_400, files: ['src/beds.ts'], fileCount: 1 }, 5),
   keptOf({ id: 'three', kind: 'unused-copy', chatTitle: 'Sort the seeds', from: '/tmp/puffin-fake/copies/three/garden', size: 1_900_000_000 }, 12),
+  keptOf({ id: 'five', kind: 'replaced-by-git', chatTitle: null, from: '/tmp/puffin-fake/garden', size: 0, commits: [{ id: '7d1e5ed07d1e5ed0', title: 'Sort the beds' }] }, 13),
 ];
 
 type Files = Record<string, ChangedFile[]>;
@@ -188,9 +189,9 @@ export class ScriptedCopies implements Copies {
     const changed = chat.repositories.filter(({ repositoryId, access }) => access === 'change' && files[repositoryId]?.length);
     const gaps: Finished['repositories'][number]['gaps'] = copy.text.includes('submodule') ? ['submodules'] : [];
     const clashes = copy.clashesFor > 0 ? { clashes: [chat.title.includes('photo') ? 'assets/leek.png' : 'src/frost/warning.ts'] } : {};
-    copy.clashesFor = Math.max(0, copy.clashesFor - 1);
     const isSame = copy.shown === JSON.stringify([files, clashes]);
     copy.shown = JSON.stringify([files, clashes]);
+    copy.clashesFor = Math.max(0, copy.clashesFor - 1);
     // Commits on a branch that is not in the result.
     const here = first !== undefined && copy.text.includes('other branch') ? [first] : [];
     const kept = here.map((repositoryId) => ({ repositoryId, kept: [{ name: 'feature', ref: `refs/puffin/kept/${chat.id.slice(0, 8)}/heads/feature` }] }));

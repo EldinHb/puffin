@@ -208,10 +208,13 @@ export function Palette() {
     setGlides(true);
     setChosenId(rows.at(index % rows.length)?.found.id ?? null);
   };
-  const go = (row: Row | undefined) => {
-    if (!row) return;
+  const close = () => {
     dialog.current!.close();
     paletteOpen.set(false); // Now, and not when the dialog says so later: the next Command K can come first.
+  };
+  const go = (row: Row | undefined) => {
+    if (!row) return;
+    close();
     row.found.run();
   };
   const onKeyDown = (event: KeyboardEvent) => {
@@ -240,8 +243,9 @@ export function Palette() {
       className="palette"
       aria-label="Find anything"
       onKeyDown={onKeyDown}
+      onCancel={close}
       onClose={() => paletteOpen.set(false)}
-      onClick={(event) => event.target === dialog.current && dialog.current.close()}
+      onClick={(event) => event.target === dialog.current && close()}
     >
       <div className="pal-box">
         <Icon name="search" />

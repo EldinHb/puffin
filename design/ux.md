@@ -26,7 +26,7 @@ Open `prototype/index.html` and press send to play a small job. The dashed butto
 
 - **A tick is what goes in the next commit**, the same as `git add`. With no tick the button says “Commit all”. Enter commits, Shift + Enter makes a new line, the space bar ticks the chosen file and Delete discards it.
 - **Discard has no question, but Undo.** Push has a question, because it cannot be taken back: it shows the address, the branch and the commits, and does exactly that.
-- **When both sides have new commits** you choose merge or rebase in the list. What a hook or git says is shown there as it is, and what you wrote stays.
+- **When both sides have new commits** you choose merge or rebase in the list. What a hook or git says is shown there as it is, and what you wrote stays. A discard that a crash cut off can be brought back there, and commits that a rebase left out or that no branch has any more are named.
 - **A click on a file** opens your changes in one tab per repository, at that file. It follows the disk. A click on a line number opens the file there.
 - **Several repositories** stand below each other, each with its own branch and commit. Command K finds branches by name.
 

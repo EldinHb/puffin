@@ -26,7 +26,7 @@ function script({ tools, text }: Asked): Call[] | string {
 }
 
 test('from an issue to an answered review, and your own branch and files are as they were', async ({ real }) => {
-  test.setTimeout(330_000); // Puffin waits for two quiet minutes before a round, and looks once a minute.
+  test.setTimeout(240_000); // Puffin looks once a minute at a pull request.
   const { home, project } = real;
   const shots = process.env.PUFFIN_SHOTS;
   let count = 0;
@@ -124,9 +124,15 @@ test('from an issue to an answered review, and your own branch and files are as 
     await view.getByRole('form', { name: 'Watch this pull request' }).getByRole('checkbox', { name: /Make it 21/ }).click();
     await look('watch');
     await press('Start watching');
-    await expect(view.getByRole('button', { name: 'Round 1: Pushed and answered 1 comment' })).toBeVisible({ timeout: 180_000 });
+    await expect(view.getByRole('button', { name: 'Round 1: Pushed and answered 1 comment' })).toBeVisible({ timeout: 60_000 });
     await press('Round 1: Pushed and answered 1 comment');
-    await expect(view).not.toContainText('in your folder directly');
+    // The round stands below the comment that it is about, with all of it.
+    const top = async (name: string, role: 'article' | 'button') => (await view.getByRole(role, { name }).first().boundingBox())!.y;
+    expect(await top('Comment by noor', 'article')).toBeLessThan(await top('Round 1: Pushed and answered 1 comment', 'button'));
+    const sign = view.locator('.round .good');
+    expect((await sign.boundingBox())!.y).toBeGreaterThan((await top('Round 1: Pushed and answered 1 comment', 'button')) - 10); // Beside it, also in a narrow pane.
+    await expect(view.getByText('From the pull request')).toHaveCount(0);
+    await expect(view.locator('.result')).toHaveCount(0);
     await look('watched');
     expect(git(repo.git, 'show', 'fix-cold:heat.js')).toBe('exports.heat = 21;');
     expect(git(repo.git, 'rev-parse', 'fix-cold~1')).toBe(accepted);
