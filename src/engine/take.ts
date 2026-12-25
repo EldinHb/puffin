@@ -516,6 +516,40 @@ async function putLeftAway(common: string, repository: string, kept: string | nu
   return saved;
 }
 
+/**
+ * After a crash, or when the user's git was busy: takes away what Accepts left in git's folder of a repository. Not
+ * what is half done, and nothing while git holds it: then the next start tries it again. Returns what the user saved
+ * in the old files, by the result that it belongs to. `isListed` is for when a late look puts away those with a list.
+ */
+export async function clearLeft(repository: string, kept: string | null, isListed: boolean): Promise<{ of: string | undefined; saved: Saved[] }[]> {
+  const common = await commonOf(repository);
+  const names = (await readdir(common)).filter((name) => PREPARED.test(name) || name === ROOM || name.startsWith(`${ROOM}-of-`));
+  const found: { of: string | undefined; saved: Saved[] }[] = [];
+  for (const name of names.filter((one) => !PREPARED.test(one))) {
+    const room = join(common, name);
+    const own = name === ROOM ? common : join(common, 'worktrees', name.slice(`${ROOM}-of-`.length));
+    const isThere = await exists(own);
+    if (isThere && isHeld(await holderOf(join(own, 'index.lock')))) continue;
+    const lock = isThere ? await lockIndex(own) : null;
+    try {
+      if ((await exists(indexIn(room))) || !(await exists(room))) continue;
+      const list = await readListIn(room);
+      if (list && isListed) continue;
+      const saved: Saved[] = [];
+      if ((await filesIn(room, '.')).every(isOfGit)) await rm(room, { recursive: true, force: true });
+      else await archive({ kept: kept ?? undefined }, repository, common, room, saved);
+      if (saved.length) found.push({ of: list?.of, saved });
+    } finally {
+      await lock?.open();
+    }
+  }
+  if (names.some((name) => PREPARED.test(name)) && !isHeld(await holderOf(join(common, 'index.lock')))) {
+    const lock = await lockIndex(common);
+    await dropOldPrepared(common).finally(() => lock.open());
+  }
+  return found;
+}
+
 /** After a crash before anything of it was done: opens the lock that is left, and takes away what git had made for it. */
 export async function tidyAfter(take: Take) {
   const now = await folderFor(take).catch(() => null);
@@ -605,10 +639,12 @@ async function clearRoom(take: Take, folder: string, common: string, room: strin
   for (const name of PARTS) await mkdir(join(room, name), { recursive: true });
 }
 
+/** What git made for us, or we ourselves: nothing of the user. */
+const isOfGit = (path: string) => /^\.\/(list$|try(-too)?$|new\/)/.test(path);
+
 /** From here on it is done, or undone. */
 async function finishRoom(take: Take, folder: string, { own, common, room }: GitPlaces, saved: Saved[]) {
   await markOver(room);
-  const isOfGit = (path: string) => /^\.\/(list$|try(-too)?$|new\/)/.test(path);
   if (!(await filesIn(room, '.')).every(isOfGit)) await archive(take, folder, common, room, saved);
   else await rm(room, { recursive: true, force: true }); // Nothing took the place of what git made for us.
   await flush(own);
