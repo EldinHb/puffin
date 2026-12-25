@@ -131,7 +131,7 @@ export const gitWith = (paces: Paces) => ({
       let hasEnded = false;
       const tell = async () => {
         const began = Date.now();
-        const state = await stateOf(host, top);
+        const state = { ...(await stateOf(host, top)), saved: host.moves.saved(repositoryId) };
         const text = JSON.stringify(state);
         if (text !== last && !hasEnded) send(state);
         last = text;
@@ -142,7 +142,7 @@ export const gitWith = (paces: Paces) => ({
         topOf(repositoryId).then((now) => now === top && !hasEnded && setTimeout(again, 1000), refuse);
       });
       const folders = (await gitIn(top)('rev-parse', '--absolute-git-dir', '--git-common-dir')).trimEnd().split('\n').map((one) => resolve(top, one));
-      const stops = [watched(top, again), ...[...new Set(folders)].filter((one) => !one.startsWith(`${top}/`)).map((one) => watched(one, again))];
+      const stops = [host.moves.onSaved(again), watched(top, again), ...[...new Set(folders)].filter((one) => !one.startsWith(`${top}/`)).map((one) => watched(one, again))];
       again();
       return () => {
         hasEnded = true;
@@ -195,6 +195,10 @@ export const gitWith = (paces: Paces) => ({
           await topOf(repositoryId);
           return { saved: await host.moves.bringBack(repositoryId, undo) };
         }),
+        forgetSaved: ({ repositoryId }) => {
+          host.moves.forgetSaved(repositoryId);
+          return {};
+        },
         branches: async ({ repositoryId }) => {
           const git = gitIn(await topOf(repositoryId));
           const format = '--format=%(refname)%00%(committerdate:unix)%00%(symref)';

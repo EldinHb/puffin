@@ -328,7 +328,7 @@ function ChatChips({ tabId, chat: state }: { tabId: string; chat: ChatState }) {
   const name = model && shortName(model.name);
   const noLimit = whyNoLimit(model);
   const limit = noLimit ? null : chat.limit;
-  const spent = use && use.dollars !== null && (use.isPartial ? dollarsAtLeast(use.dollars) : dollars(use.dollars));
+  const spent = use && use.dollars !== null && use.dollars > 0 && (use.isPartial ? dollarsAtLeast(use.dollars) : dollars(use.dollars));
   const effort = agent && chat.effortId && effortName(agent, chat.modelId, chat.effortId);
   const label = [model?.name, effort].filter(Boolean).join(', ');
 

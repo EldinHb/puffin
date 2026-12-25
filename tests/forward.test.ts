@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { expect, test, vi } from 'vitest';
 import type * as fs from 'node:fs';
 import { withFaults } from './steps.ts';
-import { deleteKept, emptyKept, identityOf, keptIn, KEEP_TIME } from '../src/engine/kept.ts';
+import { deleteKept, emptyKept, identityOf, keptIn, KEEP_DAYS } from '../src/engine/kept.ts';
 import { Store } from '../src/engine/store.ts';
 import { checkTake, doTake, findLate, keptPlacesIn, lateSaves, markTold } from '../src/engine/take.ts';
 import { all, commits, folder, git, problemOf, room, take, write } from './take-project.ts';
@@ -67,6 +67,8 @@ test('only locks with exactly the names of Puffin are cleaned up', async () => {
   expect(readdirSync(join(folder, '.git')).filter((name) => name.startsWith('puffin-lock')).sort()).toEqual(['puffin-lock-12345678.txt', 'puffin-lock-notes']);
 });
 
+const day = (count: number) => ({ id: 'days', count });
+
 test('emptying deletes only what Puffin made, in the place where it made it', async () => {
   // Of a worktree that a link leads to.
   const elsewhere = join(room, 'elsewhere');
@@ -80,16 +82,20 @@ test('emptying deletes only what Puffin made, in the place where it made it', as
   writeFileSync(join(place(), 'theirs/about.json'), JSON.stringify({ ...mine!.about, keptAt: 1 }));
   // And a link to it.
   symlinkSync(join(place(), 'theirs'), join(place(), 'link'));
-  await emptyKept(place(), Date.now() - KEEP_TIME);
+  await emptyKept(place(), day(0));
+  await emptyKept(place(), day(KEEP_DAYS - 1));
+  await emptyKept(place(), { id: 'another', count: 900 }); // Of another data folder, that sees it for the first time.
   expect(readdirSync(place())).toHaveLength(3);
+  expect((JSON.parse(readFileSync(join(place(), 'theirs/about.json'), 'utf8')) as object)).not.toHaveProperty('seen');
   expect(await deleteKept(place(), join(place(), 'theirs'))).toBe(false);
-  await emptyKept(place(), Date.now() + 1000);
+  await emptyKept(place(), day(KEEP_DAYS));
   expect(readdirSync(place()).sort()).toEqual(['link', 'theirs']);
   // A link in it is deleted, not what it leads to.
   symlinkSync(join(place(), 'theirs'), join(place(), 'theirs/was/link'));
   writeFileSync(join(place(), 'theirs/about.json'), JSON.stringify({ ...mine!.about, identity: identityOf(join(place(), 'theirs')) }));
   rmSync(join(place(), 'link'));
-  await emptyKept(place(), Date.now() + 1000);
+  await emptyKept(place(), day(0));
+  await emptyKept(place(), day(KEEP_DAYS));
   expect([readdirSync(place()), existsSync(join(elsewhere, 'a/puffin-kept/foreign'))]).toEqual([[], true]);
 });
 
@@ -98,7 +104,7 @@ test('what a program writes in an old file long after an Accept is told once, an
   await doTake(take({ of: 'the result' }));
   expect(await lateSaves(folder, 'main')).toEqual([]);
   const [thing] = await keptIn(place());
-  const about = { ...thing!.about, keptAt: Date.now() - KEEP_TIME - 1 };
+  const about = { ...thing!.about, seen: { days: 0 } };
   writeFileSync(join(thing!.folder, 'about.json'), JSON.stringify(about));
   writeSync(file, 'at last\n');
   closeSync(file);
@@ -106,7 +112,7 @@ test('what a program writes in an old file long after an Accept is told once, an
   expect([late!.list.of, late!.list.repositoryId, late!.saved.map(({ path }) => path)]).toEqual(['the result', 'r', ['changed.txt']]);
   await markTold(late!);
   expect(await findLate(place())).toEqual([]);
-  await emptyKept(place());
+  await emptyKept(place(), day(KEEP_DAYS));
   expect(readFileSync(late!.saved[0]!.place, 'utf8')).toBe('changed.txt\nat last\n');
 });
 

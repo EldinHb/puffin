@@ -14,7 +14,7 @@
 }
 .palette::backdrop { background: #0000001c; }
 .confirm { width: min(500px, calc(100vw - 40px)); padding: 22px 24px 18px; }
-.confirm > * + * { margin-top: 12px; }
+.confirm > * + *, #confirm-text > * + * { margin-top: 12px; }
 .confirm .notice { padding: 0; }
 .confirm h2, .confirm b { overflow-wrap: anywhere; }
 .confirm .row { justify-content: flex-end; }

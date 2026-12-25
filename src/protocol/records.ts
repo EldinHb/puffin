@@ -166,14 +166,17 @@ export type Worktree = z.infer<typeof Worktree>;
 
 /**
  * Something that Puffin took away or replaced. It deletes nothing of the user at once: it moves to a
- * place of its own on the same disk, and stays there for 14 days.
+ * place of its own on the same disk, and stays there for 14 days on which Puffin runs. Days on which
+ * the computer or Puffin is off do not count, so that someone who was away still finds it.
  */
 export const Kept = z.object({
   id,
   kind: z.enum([
     'replaced', // files in the user's own folder that an Accept replaced
+    'replaced-by-git', // the same, by a discard, a pull or another branch in the Git view
     'removed-chat', // the copy that a removed chat worked in
     'unused-copy', // the copy of a chat that lay still; the chat makes a new one with the same work in it
+    'brought-back', // files changed by hand in a copy, which Bring back or undoing a rewind replaced
     'repository', // the .git of a copy that an agent broke
     'removed-file', // a file or folder that the user removed in Puffin
     'other',
@@ -183,11 +186,13 @@ export const Kept = z.object({
   /** The folder where it was. */
   from: z.string(),
   keptAt: z.number(),
-  /** When it is deleted. Null when it stays, because Puffin is not certain that it made it. */
+  /** How many more days on which Puffin runs it stays. Say that, and no date. Null when it stays, because Puffin is not certain that it made it. */
+  daysLeft: z.number().int().nullable(),
+  /** The earliest moment on which it can be deleted: when Puffin runs every day from now on. Null as `daysLeft`. */
   until: z.number().nullable(),
   /** The folder where it is now. */
   place: z.string(),
-  /** For "replaced": which files, seen from `from` and from `place`. At most 200; `fileCount` counts all. */
+  /** For "replaced", "replaced-by-git" and "brought-back": which files, seen from `from` and from `place`. At most 200; `fileCount` counts all. */
   files: z.array(z.string()),
   fileCount: z.number().int(),
   /** Folders such as `node_modules/` that did not stay as a whole: what the setup command made there and nobody changed is left out. */
@@ -427,6 +432,10 @@ export const ChangedFile = z.object({
   added: z.number().int(),
   removed: z.number().int(),
   change: z.enum(['added', 'changed', 'deleted']).default('changed'),
+  /** Only when that changed (`chmod +x`): whether it can now be run as a program. The text can be the same. */
+  canRun: z.boolean().optional(),
+  /** Not text, such as a picture. It has no lines to count or show. */
+  isBinary: z.boolean().optional(),
 });
 export type ChangedFile = z.infer<typeof ChangedFile>;
 
@@ -449,6 +458,8 @@ export const ChangedRepository = z.object({
   tests: TestRun.nullable(),
   /** Work in the copy that Accept does not bring along. The same words as in `turn.checkpointGaps`. */
   gaps: z.array(z.enum(['submodules', 'changing-files'])),
+  /** Files in the copy that still clash with newer commits. Not all have conflict markers: one can be binary, or deleted on one side. While there are any the result has the problem "conflict" and Accept is refused. */
+  clashes: z.array(z.string()).optional(),
   /** The commit that Accept made, and the branch it is on. */
   accepted: z
     .object({
@@ -482,8 +493,9 @@ export const ResultItem = z.object({
    * "open": the user can accept it or throw it away, all of it. "replaced": a later result holds everything.
    * "partly-accepted": Puffin was cut off during Accept and could not finish or undo it later;
    * `problem` says why. acceptResult tries the rest again.
-   * An open one has a `problem` after an Accept that could not be done, with the code "conflict" or
-   * "cannot-accept". It stays until Accept works, or until there is a newer result.
+   * An open one has a `problem` after an Accept that could not be done, with the code "conflict",
+   * "outdated", "cannot-accept", "folder-missing" or "disk-full", and from the start with "conflict" when
+   * files still clash. It stays until Accept works, or until there is a newer result.
    */
   state: z.enum(['shown', 'open', 'replaced', 'accepted', 'partly-accepted', 'thrown-away']),
   problem: Problem.nullable(),

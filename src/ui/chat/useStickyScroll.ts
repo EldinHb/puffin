@@ -37,14 +37,20 @@ export function useStickyScroll(isBusy: boolean) {
     if (!view || !content.current) return;
     let last = view.scrollTop;
     let height = view.scrollHeight;
+    // When something goes away the view can get too short for where it was, and the browser moves it up.
+    let hasLost = false;
+    const losses = new MutationObserver((changes) => {
+      hasLost ||= changes.some(({ removedNodes }) => removedNodes.length > 0);
+    });
 
     const onScroll = () => {
       const left = view.scrollHeight - view.scrollTop - view.clientHeight;
       // Any move up means: let me read. Reaching the end again means: go along.
       if (left <= 1) isAtEnd.current = true;
-      else if (view.scrollTop < last) isAtEnd.current = false;
+      else if (view.scrollTop < last && !hasLost) isAtEnd.current = false;
       else if (left < NEAR_END) isAtEnd.current = true;
       last = view.scrollTop;
+      hasLost = false;
       if (isAtEnd.current) setNew(false);
     };
     // This comes before the scroll itself, and text can arrive in between.
@@ -56,6 +62,7 @@ export function useStickyScroll(isBusy: boolean) {
       else if (isGrowing.current && view.scrollHeight > height) setNew(true);
       height = view.scrollHeight;
       last = view.scrollTop;
+      hasLost = false;
     };
 
     view.addEventListener('scroll', onScroll, { passive: true });
@@ -63,11 +70,13 @@ export function useStickyScroll(isBusy: boolean) {
     const sizes = new ResizeObserver(follow);
     sizes.observe(view);
     sizes.observe(content.current);
+    losses.observe(content.current, { childList: true, subtree: true });
     follow();
     return () => {
       view.removeEventListener('scroll', onScroll);
       view.removeEventListener('wheel', onWheel);
       sizes.disconnect();
+      losses.disconnect();
     };
   }, []);
 

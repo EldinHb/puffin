@@ -62,7 +62,7 @@ export const fakeGit = (pace = 15) => ({
         one = {
           state: {
             branch: 'main', head: 'c0ffee1', busyWith: null, upstream: { name: 'origin/main', ahead: 1, behind: 0, fetchedAt: Date.now() - HOUR }, unpushed: [commit('Warn for frost at night')],
-            files: [file('README.md', 'changed', 'yes'), file('src/frost/warning.ts', 'changed'), file('src/plants.ts', 'changed', 'part'), file('notes.txt', 'added')],
+            files: [file('README.md', 'changed', 'yes'), file('src/frost/warning.ts', 'changed'), file('src/plants.ts', 'changed', 'part'), file('notes.txt', 'added')], saved: [],
           },
           branches: ['main', 'summer', 'old-idea'], remote: 2, undo: new Map(), plan: null,
         };
@@ -189,6 +189,11 @@ export const fakeGit = (pace = 15) => ({
           const undo = String(++count);
           one.undo.set(undo, one.state.files.filter(({ path }) => paths.includes(path)));
           change(repositoryId, { files: one.state.files.filter(({ path }) => !paths.includes(path)) });
+          // A program that has the notes open still writes in them.
+          if (paths.includes('notes.txt')) goOn(async () => {
+            await wait(200);
+            change(repositoryId, { saved: [{ path: 'notes.txt', place: '/tmp/puffin-fake/kept/now/was/old/notes.txt' }] });
+          });
           return { undo, saved: [] };
         },
         bringBack: ({ repositoryId, undo }) => {
@@ -199,6 +204,7 @@ export const fakeGit = (pace = 15) => ({
           change(repositoryId, { files: [...one.state.files, ...files] });
           return { saved: [] };
         },
+        forgetSaved: ({ repositoryId }) => change(repositoryId, { saved: [] }),
         branches: ({ repositoryId }) => ({ branches: [...of(repositoryId).branches.map((name) => ({ name, isHere: true, isMerged: name === 'summer', at: Date.now() - HOUR })), { name: 'winter', isHere: false, isMerged: false, at: Date.now() - 48 * HOUR }] }),
         switchTo: ({ repositoryId, branch, isNew }) => {
           const one = of(repositoryId);

@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeEach, expect, test, vi } from 'vitest';
 import { gitPlugin } from '../src/plugins/git/engine.ts';
@@ -251,6 +251,22 @@ test('without git or a commit it says what to do, and GitHub is honest about not
   await client.call(g, 'commit', { ...without, message: 'first' });
   await eventually(() => expect(fresh.at(-1)).toMatchObject({ files: [], unpushed: [{ title: 'first' }] }));
   expect(await problem(client.call(g, 'planPush', without))).toContain('no remote yet');
-  expect((await client.watch(g, 'issues', { ...one, text: '' })).at(-1)!.problem!.code).toBe('github-unavailable');
-  expect(await problem(client.call(g, 'endWatch', { url: 'x' }))).toContain('cannot do this with GitHub yet');
+  const issues = await client.watch(g, 'issues', { ...one, text: '' });
+  await eventually(() => expect(issues.at(-1)!.problem!.code).toBe('github-unavailable'));
+  expect(await problem(client.call(g, 'endWatch', { url: 'x' }))).toContain('cannot watch');
+});
+
+test('what a program still writes in a file that was discarded is told, until the user has seen it', async () => {
+  write('a.txt', 'mine\n');
+  const held = openSync(join(project, 'a.txt'), 'a');
+  await client.call(g, 'discard', { ...one, paths: ['a.txt'] });
+  writeSync(held, 'and more\n');
+  closeSync(held);
+  await eventually(() => expect(now().saved).toHaveLength(1));
+  const [late] = now().saved;
+  expect([late!.path, readFileSync(late!.place, 'utf8'), read('a.txt').includes('mine')]).toEqual(['a.txt', 'mine\nand more\n', false]);
+  await client.call(g, 'forgetSaved', one);
+  await eventually(() => expect(now().saved).toEqual([]));
+  const { kept } = await client.ask('listKept', {});
+  expect(kept).toContainEqual(expect.objectContaining({ kind: 'replaced-by-git', files: ['a.txt'] }));
 });

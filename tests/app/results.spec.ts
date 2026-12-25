@@ -129,6 +129,107 @@ test('Accept that cannot be done names the file and the way on', async ({ garden
   await expect(garden.view.getByText('Accepted into main')).toBeVisible();
 });
 
+test('Accept while the repository is away says so everywhere, and works when it is back', async ({ garden }) => {
+  await garden.say('A job on a disk that is unplugged');
+  await card(garden.view).getByRole('button', { name: 'Accept into main' }).click();
+  await expect(card(garden.view).getByRole('alert')).toContainText('Nothing was changed. Put it back, then accept again.');
+  await saysEverywhere(garden, 'Cannot be accepted yet');
+  await card(garden.view).getByRole('button', { name: 'Accept into main' }).click();
+  await expect(garden.view.getByText('Accepted into main on this computer.')).toBeVisible();
+});
+
+for (const [what, reason, next] of [
+  ['a detached folder', 'Your folder is on no branch', 'git switch main'],
+  ['a full disk', 'The disk is full. Nothing was changed.', 'Make some room, then accept again.'],
+  ['a locked file', 'is locked or read-only. Nothing was changed.', 'Unlock it, then accept again.'],
+] as const) {
+  test(`Accept with ${what} says why not and what to do, and works after that`, async ({ garden }) => {
+    await garden.size(1100, 700);
+    await garden.say(`A job with ${what}`);
+    const { view } = garden;
+    await card(view).getByRole('button', { name: 'Accept into main' }).click();
+    await expect(card(view).getByRole('alert')).toContainText(reason);
+    await expect(card(view).getByRole('alert')).toContainText(next);
+    await saysEverywhere(garden, 'Cannot be accepted yet');
+    expect(await card(view).getByRole('alert').evaluate((one) => one.scrollWidth <= one.clientWidth)).toBe(true);
+    await card(view).getByRole('button', { name: 'Accept into main' }).click();
+    await expect(view.getByText('Accepted into main on this computer.')).toBeVisible();
+  });
+}
+
+test('a clash that the agent did not solve cannot be accepted, and the agent goes on or you solve it yourself', async ({ garden }) => {
+  await garden.app.evaluate(({ ipcMain }) => {
+    ipcMain.removeHandler('show-in-finder');
+    ipcMain.handle('show-in-finder', (_, place: string) => void ((globalThis as { shown?: string }).shown = place));
+  });
+  await garden.size(1100, 700);
+  for (const way of ['agent', 'hand']) {
+    await garden.newChat();
+    await garden.say(`A job that will clash, unsolved, for the ${way}`);
+    const { view } = garden;
+    const button = (name: string) => card(view).getByRole('button', { name });
+    await button('Accept into main').click();
+    await button('Let the agent solve it').press('Enter'); // Playwright's mouse scrolls up now and then, and that means: let me read.
+    await expect(card(view).getByRole('alert')).toContainText('One file still clashes with the newer commits: src/frost/warning.ts. Let the agent go on, or solve it yourself in the copy.');
+    await expect(card(view).getByRole('heading', { level: 3 })).toHaveText('Cannot be accepted yet');
+    await expect(button('Let the agent go on')).toBeInViewport({ ratio: 1 }); // The chat went along, although the old card got shorter first.
+    await expect(button('Accept into main')).toHaveCount(0);
+    if (way === 'agent') {
+      await button('Let the agent go on').click();
+      await garden.finished();
+    } else {
+      const turns = await view.locator('.bubble').count();
+      await button('Solve it yourself').press('Enter');
+      await expect.poll(() => garden.app.evaluate(() => (globalThis as { shown?: string }).shown)).toMatch(/-copies\//);
+      await button('I solved it').press('Enter');
+      await expect(button('Accept into main')).toBeVisible();
+      await expect(view.locator('.bubble')).toHaveCount(turns); // No turn of the agent.
+    }
+    await expect(card(view).getByRole('heading', { level: 3 })).toHaveText('Ready to accept');
+    await expect(card(view).getByRole('alert')).toHaveCount(0);
+    await button('Accept into main').click();
+    await expect(view.getByText('Accepted into main on this computer.')).toBeVisible();
+  }
+});
+
+test('a branch that was rewritten is brought up to date without the agent, and the same card shows what is left', async ({ garden }) => {
+  await garden.size(1100, 700);
+  await garden.say('A job on a rewritten branch');
+  const { view } = garden;
+  await card(view).getByRole('button', { name: 'Accept into main' }).click();
+  await expect(card(view).getByRole('alert')).toContainText('main was rewritten since this work began');
+  await saysEverywhere(garden, 'Cannot be accepted yet');
+  await expect(card(view).locator('.files')).toContainText('+2');
+  await card(view).evaluate((one) => one.setAttribute('data-same', ''));
+  await card(view).getByRole('button', { name: 'Bring it up to date' }).click();
+  await expect(card(view).getByRole('heading', { level: 3 })).toHaveText('Ready to accept');
+  await expect(card(view).locator('.files')).toContainText('+1');
+  await expect(card(view)).toHaveAttribute('data-same'); // The very same, that did not come in again.
+  await expect(view.locator('.bubble')).toHaveCount(1);
+  await card(view).getByRole('button', { name: 'Accept into main' }).click();
+  await expect(view.getByText('Accepted into main on this computer.')).toBeVisible();
+});
+
+test('a new mode and a picture say what they are, in the card and in the changes', async ({ garden }) => {
+  await garden.size(1100, 700);
+  const { view, page } = garden;
+  await garden.say('A job for a program');
+  const row = card(view).locator('.files li').first();
+  await expect(row).toContainText('scripts/water.shCan now be run as a program');
+  await expect(row.locator('.delta')).toHaveText(/^\s*$/);
+  await row.getByRole('button').click();
+  await expect(page.locator('.dfile')).toContainText('Can now be run as a program. What is in it did not change.');
+  await expect(page.locator('.dfile')).not.toContainText('line ends');
+
+  await garden.newChat();
+  await garden.say('A job with a picture');
+  const picture = card(garden.view).locator('.files li').first();
+  await expect(picture).toContainText('assets/tomato.pngNot text');
+  await expect(picture.locator('.delta')).toHaveText(/^\s*$/);
+  await picture.getByRole('button').click();
+  await expect(page.locator('.dfile').last()).toContainText('This is not text, so there are no lines to show.');
+});
+
 test('several repositories: one card, by repository, with one Accept that may stop halfway', async ({ puffin: garden }) => {
   await garden.chooseTwo();
   const { view } = garden;
@@ -230,8 +331,8 @@ test('Accept says when your folder is on another branch, and where a file is tha
   await card(garden.view).getByRole('button', { name: 'Accept into main' }).click();
   const said = garden.view.locator('.msg.accepted');
   await expect(said).toContainText('Your folder is not on main, so the files there did not change. Switch to main to see the work.');
-  await expect(said.getByRole('status')).toContainText('You saved src/frost/warning.ts while Accept replaced it.');
-  await expect(said.getByRole('group', { name: 'Where your version of src/frost/warning.ts is' })).toContainText('/.git/puffin-saved/');
+  await expect(said.getByRole('status')).toContainText('You saved src/frost/warning.ts while Accept replaced it. Your version is not in the project any more, but Puffin keeps it here, for 14 days that you use it:');
+  await expect(said.getByRole('group', { name: 'Where your version of src/frost/warning.ts is' })).toContainText('/tmp/puffin-fake/kept/now/was/old/src/frost/warning.ts');
   await expect(said.getByRole('button', { name: 'Copy path' })).toBeVisible();
 });
 
@@ -250,10 +351,13 @@ test('a chat with work on another branch asks before it goes, and can make a bra
   await page.keyboard.press('Delete');
   await expect(asked).toContainText('work on feature in garden-planner that is in no branch of yours');
   await expect(asked.getByRole('button', { name: 'Make a branch and remove' })).toBeFocused();
+  // Escape lets go of it at once: what the browser tells later would close a question that was asked in between.
+  await page.evaluate(() => window.addEventListener('close', () => (document.title = 'closed late'), true));
   await page.keyboard.press('Escape');
   await expect(asked).toHaveCount(0);
   await expect(row).toBeFocused();
   await expect(row).toHaveCount(1);
+  expect(await page.title()).not.toBe('closed late');
 
   await page.keyboard.press('Delete');
   await asked.getByRole('button', { name: 'Make a branch and remove' }).click();
@@ -366,14 +470,17 @@ test('a file of 20,000 lines opens quickly and scrolls without waiting', async (
 });
 
 test('rewinding says what comes back and what does not, and can be undone', async ({ garden }) => {
+  await garden.size(1100, 700);
   await garden.say('A job');
   await garden.say('More of it');
   const { view } = garden;
   await expect(card(view).locator('.files li')).toHaveCount(2);
   await view.getByRole('button', { name: 'Rewind to before this message' }).last().focus();
+  await view.getByRole('region', { name: 'Chat' }).evaluate((one) => one.scrollTo(0, 0));
   await garden.page.keyboard.press('Enter');
   await expect(garden.box).toHaveValue('More of it');
   await expect(garden.box).toBeFocused();
+  await expect(view.getByRole('button', { name: 'Undo the rewind' })).toBeInViewport({ ratio: 1 }); // Also from further up in the chat.
   await expect(view.getByText(/Chat and code are back to before that message.*What you accepted stays accepted/)).toBeVisible();
   await expect(card(view).locator('.files li')).toHaveCount(1);
   await view.getByRole('button', { name: 'Undo the rewind' }).click();

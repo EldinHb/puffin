@@ -4,23 +4,34 @@ import { copyFile, lstat, mkdir, mkdtemp } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { SavedElsewhere } from '../plugin-api/index.ts';
 import { ProblemError } from '../protocol/index.ts';
-import { branchOf, commitAsUser, commitAt, mergeCommits, parentsOf, treeOf } from './commits.ts';
+import { branchOf, commitAsUser, commitAt, mergeCommits, mergeFrom, parentsOf, treeOf } from './commits.ts';
 import { asInput, git, hasOwnFilters, repositoryOf, settingsOf } from './git.ts';
 import { digestOf, isWithin, keptPlaceOf, linkNew, moveAside } from './kept.ts';
 import { logFault } from './log.ts';
 import type { Queue } from './queue.ts';
 import { repository } from './repositories.ts';
 import type { Store } from './store.ts';
-import { AwayError, checkTake, doTake, dropHalf, findKept, keptPlacesIn, stateOfTake, tidyAfter, TornError, type Change, type Entry, type Files, type Saved, type Take } from './take.ts';
+import { AwayError, BY_GIT, checkTake, doTake, dropHalf, findKept, findLate, isByGit, LATE, markTold, keptPlacesIn, stateOfTake, tidyAfter, TornError, type Change, type Entry, type Files, type Saved, type Take } from './take.ts';
 
 /** The setting that holds what is going on in a repository, so that the next engine can finish it. */
 const GOING_ON = 'moving:';
+/** And what programs still wrote in files that it replaced, until the user has seen it. */
+const SAVED = 'saved-late:';
+
+const savedIn = (store: Store, repositoryId: string) => JSON.parse(store.setting(SAVED + repositoryId) ?? '[]') as SavedElsewhere[];
+export function noteSaved(store: Store, repositoryId: string, found: Saved[]) {
+  const known = savedIn(store, repositoryId);
+  const added = found.filter(({ place }) => !known.some((one) => one.place === place));
+  if (added.length) store.setSetting(SAVED + repositoryId, JSON.stringify([...known, ...added]));
+}
 
 /**
  * What the user asks for in their own repository that replaces files. It all goes with the primitives
  * of Accept: what goes away stays with Puffin, and it happens as a whole or not at all, also after a crash.
  */
 export class Moves {
+  private readonly followers = new Set<() => void>();
+
   constructor(
     private readonly store: Store,
     private readonly queue: Queue,
@@ -41,7 +52,7 @@ export class Moves {
       if (now === branch) return [];
       const others = (await git(top, ['for-each-ref', '--format=%(worktreepath)', `refs/heads/${branch}`])).trim();
       if (others) throw new ProblemError('invalid', `${branch} is open in ${others}. Nothing was changed.`, 'Work there, or open another branch there first.');
-      return this.carryOut({ repositoryId, repository: top, branch: now ?? '', from, to, switchTo: branch });
+      return this.carryOut({ repositoryId, repository: top, branch: now ?? '', from, to, switchTo: branch, of: BY_GIT });
     });
   }
 
@@ -58,7 +69,7 @@ export class Moves {
         if (!how) throw new ProblemError('diverged', `${branch} and ${name} both have new commits.`, 'Choose merge, or rebase to put yours on top.');
         to = how === 'merge' ? await merged(top, from, commit, `Merge ${name} into ${branch}`) : await rebased(top, from, commit);
       }
-      return this.carryOut({ repositoryId, repository: top, branch, from, to, note: `puffin: pull ${name}` });
+      return this.carryOut({ repositoryId, repository: top, branch, from, to, of: BY_GIT, note: `puffin: pull ${name}` });
     });
   }
 
@@ -97,6 +108,39 @@ export class Moves {
     });
   }
 
+  saved(repositoryId: string): SavedElsewhere[] {
+    return savedIn(this.store, repositoryId);
+  }
+
+  forgetSaved(repositoryId: string) {
+    this.store.removeSetting(SAVED + repositoryId);
+    this.tell();
+  }
+
+  onSaved(tell: () => void): () => void {
+    this.followers.add(tell);
+    return () => void this.followers.delete(tell);
+  }
+
+  private tell() {
+    for (const one of this.followers) one();
+  }
+
+  /** A program can hold a file open that this replaced, and write in the old one after that. */
+  private async lookLate(repositoryId: string, top: string) {
+    if (!this.store.isOpen) return;
+    await this.queue.run([top], async () => {
+      for (const place of await this.placesOf(top)) {
+        for (const late of (await findLate(place)).filter(({ list }) => isByGit(list) && list.repositoryId === repositoryId)) {
+          if (!this.store.isOpen) return;
+          noteSaved(this.store, repositoryId, late.saved);
+          await markTold(late);
+          this.tell();
+        }
+      }
+    });
+  }
+
   /** Copies of these files, before git itself changes them. */
   async keepCopies(top: string, paths: string[], what: string) {
     const [place] = await this.placesOf(top);
@@ -104,7 +148,7 @@ export class Moves {
     // First it is on the list, so that a crash halfway leaves nothing that nobody knows of.
     const into = await moveAside(place!, await mkdtemp(join(place!, 'copies-')), { what, kind: 'other', from: top });
     for (const path of paths) {
-      if (!(await isWithin(top, path))) continue;
+      if (!isWithin(top, path)) continue;
       const file = await lstat(join(top, path)).catch(() => null);
       if (!file || file.isDirectory()) continue;
       const to = join(into, path);
@@ -160,6 +204,7 @@ export class Moves {
       });
     }
     this.store.removeSetting(GOING_ON + repositoryId);
+    setTimeout(() => void this.lookLate(repositoryId, top).catch((error: unknown) => logFault('looking for what was saved in replaced files', error)), LATE).unref(); // Each start looks too.
     if (problem) return inOtherWords(problem);
     return saved;
   }
@@ -179,7 +224,7 @@ async function headOf(top: string): Promise<string> {
   return head;
 }
 
-const digestsOf = async (top: string, paths: string[]) => Object.fromEntries(await Promise.all(paths.map(async (path) => [path, (await isWithin(top, path)) ? await digestOf(join(top, path)) : null] as const)));
+const digestsOf = async (top: string, paths: string[]) => Object.fromEntries(await Promise.all(paths.map(async (path) => [path, isWithin(top, path) ? await digestOf(join(top, path)) : null] as const)));
 
 /** What git has for these paths, in the index or in a commit. */
 async function entriesIn(top: string, args: string[], paths: string[]): Promise<Map<string, Entry>> {
@@ -193,8 +238,8 @@ async function entriesIn(top: string, args: string[], paths: string[]): Promise<
 }
 
 async function merged(top: string, ours: string, theirs: string, message: string): Promise<string> {
-  const { tree, conflicts } = await mergeCommits(top, ours, theirs);
-  if (conflicts.length) throw inConflict(conflicts);
+  const { tree, sides } = await mergeCommits(top, ours, theirs);
+  if (sides.size) throw inConflict([...sides.keys()]);
   return commitAsUser(top, tree, [ours, theirs], message).catch(inOtherWords);
 }
 
@@ -205,8 +250,8 @@ async function rebased(top: string, ours: string, theirs: string): Promise<strin
   for (const one of mine) {
     const [parent, ...more] = await parentsOf(top, one);
     if (!parent || more.length) throw new ProblemError('invalid', 'One of your new commits is a merge, and Puffin does not take that apart. Nothing was changed.', 'Choose merge, or rebase in a terminal.');
-    const { tree, conflicts } = await mergeCommits(top, on, one, parent);
-    if (conflicts.length) throw inConflict(conflicts);
+    const { tree, sides } = await mergeFrom(top, parent, await treeOf(top, on), await treeOf(top, one));
+    if (sides.size) throw inConflict([...sides.keys()]);
     if (tree === (await treeOf(top, on))) continue; // The others have the same change already.
     const about = await git(top, ['show', '--no-patch', '--no-show-signature', '--format=%an%x00%ae%x00%ad%x00%B', '--date=raw', one], { isWhole: true });
     const [name, email, date, ...message] = about.split('\0');

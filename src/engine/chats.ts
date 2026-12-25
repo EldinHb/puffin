@@ -485,8 +485,13 @@ export class Chats {
 
   async solveConflict(id: AskId) {
     const text = await this.change(id.chatId, (results) => results.update(id));
+    if (text === null) return;
     const chat = { ...this.chat(id.chatId), updatedAt: Date.now() };
     this.startTurn(chat, [...chat.waiting, newMessage(text)]);
+  }
+
+  lookAgain(id: AskId) {
+    return this.change(id.chatId, (results) => results.lookAgain(id));
   }
 
   throwAwayResult(id: AskId) {

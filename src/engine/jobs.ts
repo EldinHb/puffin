@@ -1,4 +1,5 @@
 import type { Accepted } from './copies.ts';
+import type { Clash } from './clashes.ts';
 import type { About } from './kept.ts';
 import type { Take } from './take.ts';
 
@@ -10,6 +11,10 @@ export interface Put {
   branch: string;
   head: string;
   tree: string;
+  /** The head is a commit of the user, on which the work goes on. */
+  isOnto?: boolean;
+  /** What still has to be solved in these files. */
+  clashes?: Clash[];
 }
 
 /** What a setup command did in a copy. */

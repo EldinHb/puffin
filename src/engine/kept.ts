@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { createReadStream, lstatSync, mkdirSync, readdirSync, statSync, type Stats } from 'node:fs';
+import { createReadStream, lstatSync, readFileSync, readlinkSync, mkdirSync, readdirSync, statSync, type Stats } from 'node:fs';
 import { link, lstat, mkdir, open, readdir, readFile, readlink, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, sep } from 'node:path';
+import type { Days } from './days.ts';
 import { logFault } from './log.ts';
 import { isInside, realPath } from './paths.ts';
 
@@ -9,8 +10,8 @@ import { isInside, realPath } from './paths.ts';
 // folder of Puffin on the same disk, with a list of where it came from, and only that folder is
 // emptied, long after. So a fault anywhere else never costs more than looking there.
 
-/** How long everything stays. */
-export const KEEP_TIME = 14 * 24 * 60 * 60 * 1000;
+/** How long everything stays, in days on which Puffin ran. */
+export const KEEP_DAYS = 14;
 
 /** Of a folder, for as long as it exists: another one in its place has another number or another time. */
 export function identityOf(folder: string): string | null {
@@ -24,14 +25,27 @@ export function isProven(root: string, folder: string, identity: string): boolea
   return realPath(folder) === join(realPath(root), relative(root, folder)) && identityOf(folder) === identity;
 }
 
+/** In bytes. Reading less than this at once is many times faster than in parts, and holds nobody up. */
+const SMALL = 256 * 1024;
+
+/** What is there, itself and not what it leads to. Null when nothing is. */
+export function statOf(path: string): Stats | null {
+  try {
+    return lstatSync(path);
+  } catch (error) {
+    return ifMissing(error);
+  }
+}
+
 /** What a file is, whatever the clock says: its kind, rights and content. Null when there is none, or a folder. */
 export async function digestOf(path: string): Promise<string | null> {
-  const stat = await lstat(path).catch(ifMissing);
+  const stat = statOf(path);
   if (!stat || stat.isDirectory()) return null;
   const hash = createHash('sha256');
-  if (stat.isSymbolicLink()) return `link ${hash.update(await readlink(path)).digest('hex')}`;
+  if (stat.isSymbolicLink()) return `link ${hash.update(readlinkSync(path)).digest('hex')}`;
   if (!stat.isFile()) return `other ${stat.ino}`;
-  for await (const part of createReadStream(path)) hash.update(part as Buffer);
+  if (stat.size < SMALL) hash.update(readFileSync(path));
+  else for await (const part of createReadStream(path)) hash.update(part as Buffer);
   return `${(stat.mode & 0o777).toString(8)} ${hash.digest('hex')}`;
 }
 
@@ -67,13 +81,16 @@ export async function linkNew(from: string, to: string): Promise<Stats> {
   return file;
 }
 
-export const KINDS = ['replaced', 'removed-chat', 'unused-copy', 'repository', 'removed-file', 'other'] as const;
+export const KINDS = ['replaced', 'replaced-by-git', 'brought-back', 'removed-chat', 'unused-copy', 'repository', 'removed-file', 'other'] as const;
 
 export interface About {
   /** In words, for someone who looks in the folder. */
   what: string;
   kind: (typeof KINDS)[number];
+  /** 0 for something that nobody can miss. That goes at once. */
   keptAt: number;
+  /** Which day it was when Puffin first counted for it, by the id of the count. */
+  seen?: Record<string, number>;
   /** Where it was. Paths of an Accept are below it. */
   from: string;
   /** False when Puffin is not certain that it made this. Then it is never emptied. */
@@ -149,7 +166,7 @@ export interface KeptThing {
 }
 
 /** The user hears of something in it, so its time begins again. */
-export const retell = ({ folder, about }: KeptThing, told: Record<string, string>) => writeWhole(join(folder, 'about.json'), `${JSON.stringify({ ...about, told, keptAt: Date.now() }, null, 2)}\n`);
+export const retell = ({ folder, about }: KeptThing, told: Record<string, string>) => writeWhole(join(folder, 'about.json'), `${JSON.stringify({ ...about, told, keptAt: Date.now(), seen: {} }, null, 2)}\n`);
 
 export async function keptIn(place: string): Promise<KeptThing[]> {
   const names = await readdir(place).catch((error: unknown) => ifMissing(error) ?? []);
@@ -160,12 +177,23 @@ export async function keptIn(place: string): Promise<KeptThing[]> {
   return all.flat();
 }
 
+/** How many days of Puffin it still stays. Null when it is never emptied. */
+export function daysLeft({ isKnown, keptAt, seen }: About, { id, count }: Days): number | null {
+  if (!isKnown) return null;
+  return keptAt === 0 ? 0 : Math.max(0, KEEP_DAYS - (count - (seen?.[id] ?? count)));
+}
+
 /** The only place where the engine deletes: what lies there long enough, and is certain to be its own. */
-export async function emptyKept(place: string, before = Date.now() - KEEP_TIME) {
+export async function emptyKept(place: string, days: Days) {
   if (lstatSync(place, { throwIfNoEntry: false })?.isDirectory() !== true) return;
   for (const { folder, about } of await keptIn(place)) {
     // One that cannot be deleted does not hold up the others.
-    if (about.isKnown && about.keptAt < before) await deleteKept(place, folder).catch((error: unknown) => logFault('emptying what was kept', error));
+    try {
+      if (daysLeft(about, days) === 0) await deleteKept(place, folder);
+      else if (about.isKnown && about.seen?.[days.id] === undefined && isProven(place, folder, about.identity ?? '')) await writeWhole(join(folder, 'about.json'), `${JSON.stringify({ ...about, seen: { ...about.seen, [days.id]: days.count } }, null, 2)}\n`);
+    } catch (error) {
+      logFault('emptying what was kept', error);
+    }
   }
 }
 
@@ -187,10 +215,10 @@ export async function deleteKept(place: string, folder: string): Promise<boolean
 }
 
 /** Whether every folder between `top` and this file is a real one. A link could lead out of the project. */
-export async function isWithin(top: string, path: string): Promise<boolean> {
+export function isWithin(top: string, path: string): boolean {
   const parts = dirname(path).split(sep).filter((part) => part !== '.' && part !== '');
   for (let count = 1; count <= parts.length; count++) {
-    const stat = await lstat(join(top, ...parts.slice(0, count))).catch(ifMissing);
+    const stat = statOf(join(top, ...parts.slice(0, count)));
     if (!stat) return true; // There is nothing yet.
     if (!stat.isDirectory()) return false;
   }

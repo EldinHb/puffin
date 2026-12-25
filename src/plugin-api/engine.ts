@@ -64,6 +64,11 @@ export interface Host {
     /** Paths are from the top of the repository. They become as in the last commit. */
     discard(repositoryId: string, paths: string[]): Promise<{ undo: string; saved: SavedElsewhere[] }>;
     bringBack(repositoryId: string, undo: string): Promise<SavedElsewhere[]>;
+    /** What programs still wrote in replaced files a moment later, until `forgetSaved`. */
+    saved(repositoryId: string): SavedElsewhere[];
+    forgetSaved(repositoryId: string): void;
+    /** Returns what ends it. */
+    onSaved(tell: () => void): () => void;
     /** Puts copies away, before git itself changes these files. Inside `inTurn`. */
     keepCopies(top: string, paths: string[], what: string): Promise<void>;
   };

@@ -23,6 +23,10 @@ const DIFFS: Record<string, FileDiff> = {
   'src/frost/old-day.ts': { before: 'export const today = () =>\n  new Date().toISOString();\n', after: null, omitted: null },
 };
 
+/** What has no lines to show. */
+const RUNNABLE: ChangedFile = { path: 'scripts/water.sh', added: 0, removed: 0, change: 'changed', canRun: true };
+const PICTURE: ChangedFile = { path: 'assets/tomato.png', added: 0, removed: 0, change: 'added', isBinary: true };
+
 /** Twenty thousand lines, of which one in five hundred changed. */
 const LARGE: ChangedFile = { path: 'src/plants.ts', added: 40, removed: 40, change: 'changed' };
 const plants = (change: string) => Array.from({ length: 20_000 }, (_, line) => `export const plant${line} = { row: ${line}, name: "${line % 500 === 250 ? change : 'Bean'}" };\n`).join('');
@@ -33,11 +37,12 @@ const PROPOSED = 'Warn about frost on the day of the garden\n\nThe warning used 
 const DAY = 24 * 60 * 60 * 1000;
 const keptOf = (one: Pick<Kept, 'id' | 'kind' | 'chatTitle' | 'from' | 'size'> & Partial<Kept>, days: number): Kept => {
   const keptAt = Date.now() - days * DAY;
-  return { keptAt, until: keptAt + 14 * DAY, place: `/tmp/puffin-fake/kept/${one.id}/was`, files: [], fileCount: 0, leftOut: [], ...one };
+  return { keptAt, daysLeft: 14 - days, until: keptAt + 14 * DAY, place: `/tmp/puffin-fake/kept/${one.id}/was`, files: [], fileCount: 0, leftOut: [], ...one };
 };
 const KEPT: Kept[] = [
   keptOf({ id: 'one', kind: 'replaced', chatTitle: null, from: '/tmp/puffin-fake/garden', size: 24_576, files: ['src/frost/old-day.ts', 'src/frost/warning.ts'], fileCount: 2 }, 0),
   keptOf({ id: 'two', kind: 'removed-chat', chatTitle: 'Water the tomatoes', from: '/tmp/puffin-fake/copies/two/garden', size: 48_000_000, leftOut: ['node_modules/'] }, 3),
+  keptOf({ id: 'four', kind: 'brought-back', chatTitle: 'Plan the beds', from: '/tmp/puffin-fake/copies/four/garden', size: 2_400, files: ['src/beds.ts'], fileCount: 1 }, 5),
   keptOf({ id: 'three', kind: 'unused-copy', chatTitle: 'Sort the seeds', from: '/tmp/puffin-fake/copies/three/garden', size: 1_900_000_000 }, 12),
 ];
 
@@ -54,6 +59,8 @@ interface Copy {
   before: Files;
   /** The first Accept did not work, for a chat that plays that. */
   wasRefused: boolean;
+  /** The next result still has a clash. */
+  isClashing: boolean;
 }
 
 /**
@@ -143,22 +150,27 @@ export class ScriptedCopies implements Copies {
     const isNew = !copy.text.includes('why');
     const [first, ...others] = chat.repositories.filter(({ access }) => access === 'change').map(({ repositoryId }) => repositoryId);
     const files = { ...copy.files };
-    if (isNew && first) {
+    // Looking again after the same turn finds the same.
+    if (isNew && first && copy.history.at(-1)?.turn !== turn.number) {
       const known = files[first] ?? [];
-      const next = copy.text.includes('large') ? LARGE : WORK[known.length];
+      const next = copy.text.includes('large') ? LARGE : copy.text.includes('program') ? RUNNABLE : copy.text.includes('picture') ? PICTURE : WORK[known.length];
       files[first] = [...known, next ?? { path: `notes/${turn.number}.md`, added: 1, removed: 0, change: 'added' }];
     }
     if (isNew && copy.text.includes('both')) for (const id of others) files[id] = OTHER_WORK;
     this.set(copy, turn.number, files);
     const changed = chat.repositories.filter(({ repositoryId, access }) => access === 'change' && files[repositoryId]?.length);
     const gaps: Finished['repositories'][number]['gaps'] = copy.text.includes('submodule') ? ['submodules'] : [];
+    const clashes = copy.isClashing ? { clashes: ['src/frost/warning.ts'] } : {};
+    copy.isClashing = false;
     // Commits on a branch that is not in the result.
     const here = first !== undefined && copy.text.includes('other branch') ? [first] : [];
     const kept = here.map((repositoryId) => ({ repositoryId, kept: [{ name: 'feature', ref: `refs/puffin/kept/${chat.id.slice(0, 8)}/heads/feature` }] }));
-    return Promise.resolve({ repositories: changed.map(({ repositoryId }) => ({ repositoryId, files: files[repositoryId]!, gaps, skippedHooks: copy.text.includes('hook') ? ['pre-commit'] : [], message: copy.text.includes('unnamed') ? null : repositoryId !== first && copy.text.includes('own message') ? 'Give each garden its time zone' : PROPOSED })), isNew, leftOut: [], branches: here.map((repositoryId) => ({ repositoryId, names: ['feature'] })), kept });
+    return Promise.resolve({ repositories: changed.map(({ repositoryId }) => ({ repositoryId, files: files[repositoryId]!, gaps, ...(repositoryId === first && clashes), skippedHooks: copy.text.includes('hook') ? ['pre-commit'] : [], message: copy.text.includes('unnamed') ? null : repositoryId !== first && copy.text.includes('own message') ? 'Give each garden its time zone' : PROPOSED })), isNew, leftOut: [], branches: here.map((repositoryId) => ({ repositoryId, names: ['feature'] })), kept });
   }
 
   diff(_: Chat, __: ResultItem, ___: string, path: string): Promise<FileDiff> {
+    if (path === PICTURE.path) return Promise.resolve({ before: null, after: null, omitted: 'binary' });
+    if (path === RUNNABLE.path) return Promise.resolve({ before: 'npm run water\n', after: 'npm run water\n', omitted: null });
     if (path === LARGE.path) return Promise.resolve({ before: plants('Leek'), after: plants('Beet'), omitted: null });
     return Promise.resolve(DIFFS[path] ?? { before: null, after: 'A note.\n', omitted: null });
   }
@@ -170,7 +182,13 @@ export class ScriptedCopies implements Copies {
     if (isFirst && title.includes('clash')) {
       return Promise.reject(new ProblemError('conflict', 'Newer commits on main change the same lines: src/frost/warning.ts.', 'Let the agent solve it, then accept the new result.'));
     }
+    if (isFirst && title.includes('rewritten')) {
+      return Promise.reject(new ProblemError('outdated', 'main was rewritten since this work began, for example by an amend, a rebase or a reset. Nothing was changed.', 'Let Puffin put this work on the branch as it is now. Then look at the result again.'));
+    }
     copy.wasRefused = true;
+    if (isFirst && title.includes('unplugged')) {
+      return Promise.reject(new ProblemError('folder-missing', `The repository is not at /Volumes/Garden/${basename(chat.repositories[0]!.worktree!.folder)} now, or another one is there. Nothing was changed.`, 'Put it back, then accept again.'));
+    }
     // In the words of worktrees.ts and take.ts.
     if (isFirst && title.includes('detached')) {
       return Promise.reject(new ProblemError('cannot-accept', 'Your folder is on no branch, so Puffin does not know where this belongs. Nothing was changed.', 'Go to a branch, for example with `git switch main`, then accept again.'));
@@ -178,13 +196,16 @@ export class ScriptedCopies implements Copies {
     if (isFirst && title.includes('full disk')) {
       return Promise.reject(new ProblemError('cannot-accept', 'The disk is full. Nothing was changed.', 'Make some room, then accept again.'));
     }
+    if (isFirst && title.includes('no room')) {
+      return Promise.reject(new ProblemError('disk-full', 'The disk is full.', 'Make some room, then try again.')); // Found out before Accept looked at anything.
+    }
     if (isFirst && title.includes('locked')) {
       return Promise.reject(new ProblemError('cannot-accept', 'Puffin cannot replace src/frost/warning.ts in /tmp/puffin-fake/garden, because the file or its folder is locked or read-only. Nothing was changed.', 'Unlock it, then accept again.'));
     }
     if (isFirst && title.includes('editing')) {
       return Promise.reject(new ProblemError('cannot-accept', 'You are changing src/frost/warning.ts yourself. Nothing was changed.', 'Commit or undo your change in that file, then accept again.'));
     }
-    const accepted: Accepted[] = result.repositories.map(({ repositoryId }) => ({ repositoryId, commit: 'c0ffee1c0ffee1c0ffee1c0ffee1c0ffee1c0ffe', branch: newBranch ?? 'main', isNewBranch: !!newBranch, newer: title.includes('newer') ? 3 : 0, isElsewhere: title.includes('elsewhere'), saved: title.includes('saving') ? [{ path: 'src/frost/warning.ts', place: `${chat.repositories[0]!.worktree!.folder}/.git/puffin-saved/2026-07-30T10-00-00.000Z/src/frost/warning.ts` }] : [] }));
+    const accepted: Accepted[] = result.repositories.map(({ repositoryId }) => ({ repositoryId, commit: 'c0ffee1c0ffee1c0ffee1c0ffee1c0ffee1c0ffe', branch: newBranch ?? 'main', isNewBranch: !!newBranch, newer: title.includes('newer') ? 3 : 0, isElsewhere: title.includes('elsewhere'), saved: title.includes('saving') ? [{ path: 'src/frost/warning.ts', place: '/tmp/puffin-fake/kept/now/was/old/src/frost/warning.ts' }] : [] }));
     if (isFirst && title.includes('halfway') && accepted.length > 1) {
       return Promise.resolve({ accepted: accepted.slice(0, 1), problem: { code: 'cannot-accept' as const, message: `Puffin was cut off, and src/zones.ts changed since then. Only ${basename(chat.repositories[0]!.worktree!.folder)} has the work.`, fix: 'Commit or undo your change in that file, then accept the rest.' } });
     }
@@ -197,8 +218,14 @@ export class ScriptedCopies implements Copies {
   }
 
   update(chat: Chat) {
-    this.copy(chat.id).wasRefused = true;
-    return Promise.resolve(['src/frost/warning.ts']);
+    const copy = this.copy(chat.id);
+    const title = chat.title.toLowerCase();
+    copy.isClashing = !copy.wasRefused && title.includes('unsolved');
+    copy.wasRefused = true;
+    if (!title.includes('rewritten')) return Promise.resolve([{ path: 'src/frost/warning.ts', hasMarkers: true }]);
+    // The rewritten branch has a part of it already.
+    copy.files = Object.fromEntries(Object.entries(copy.files).map(([id, files]) => [id, files.map((file) => (file.path === WORK[0]!.path ? { ...file, added: 1 } : file))]));
+    return Promise.resolve([]);
   }
 
   throwAway(chat: Chat) {
@@ -211,20 +238,25 @@ export class ScriptedCopies implements Copies {
   bringBack(chat: Chat, result: ResultItem) {
     const copy = this.copy(chat.id);
     this.set(copy, copy.history.at(-1)?.turn ?? 1, Object.fromEntries(result.repositories.map(({ repositoryId, files }) => [repositoryId, files])));
-    return Promise.resolve([]);
+    return Promise.resolve(this.changedByHand(chat));
   }
 
   rewind(chat: Chat, turn: Turn) {
     const copy = this.copy(chat.id);
     copy.before = copy.files;
     copy.files = copy.history.findLast((one) => one.turn < turn.number)?.files ?? {};
-    return Promise.resolve();
+    return Promise.resolve({ hasClashes: false });
   }
 
   undoRewind(chat: Chat) {
     const copy = this.copy(chat.id);
     copy.files = copy.before;
-    return Promise.resolve([]);
+    return Promise.resolve(this.changedByHand(chat));
+  }
+
+  /** What the user changed in the copy, which a way back replaces. */
+  private changedByHand({ title }: Chat) {
+    return title.toLowerCase().includes('by hand') ? [{ path: 'src/frost/warning.ts', place: '/tmp/puffin-fake/kept/now/was/src/frost/warning.ts' }] : [];
   }
 
   private set(copy: Copy, turn: number, files: Files) {
@@ -234,7 +266,7 @@ export class ScriptedCopies implements Copies {
 
   private copy(chatId: string): Copy {
     let copy = this.copies.get(chatId);
-    if (!copy) this.copies.set(chatId, (copy = { text: '', files: {}, history: [], before: {}, wasRefused: false }));
+    if (!copy) this.copies.set(chatId, (copy = { text: '', files: {}, history: [], before: {}, wasRefused: false, isClashing: false }));
     return copy;
   }
 }

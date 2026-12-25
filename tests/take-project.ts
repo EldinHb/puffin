@@ -39,6 +39,13 @@ export const all = (place = folder) => ({
   left: readdirSync(join(place, '.git')).filter((name) => /lock|puffin/.test(name) && name !== 'puffin-kept'), // That one stays for two weeks.
 });
 
+/** How far an Accept got here. Breaking off before and after something that writes nothing is the same. */
+export function halfway(place: string, before: string) {
+  const own = join(place, '.git');
+  const isOldIndex = readFileSync(join(own, 'index')).equals(readFileSync(join(before, '.git/index')));
+  return JSON.stringify([filesOf(place), Object.keys(filesOf(own)).filter((name) => /puffin|lock/.test(name)).map((name) => name.replace(/(prepared|lock)-[0-9a-f]{8}/, '$1')), readFileSync(join(own, 'refs/heads/main'), 'utf8'), isOldIndex]);
+}
+
 /** A repository with work that changes all kinds of files, and a user who is in the middle of something else. */
 function makeProject() {
   mkdirSync(folder);

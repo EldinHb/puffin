@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { expect, test } from 'vitest';
 import { Store } from '../src/engine/store.ts';
@@ -62,6 +62,25 @@ test('a file that the user is changing too is refused with its name, and nothing
   git('checkout', '-q', 'b.txt');
   expect(await accept(begun)).toMatchObject({ ok: true });
   expect(read('b.txt')).toBe('theirs\n');
+});
+
+test('a repository that is away is told with the result, until Accept works', async () => {
+  const begun = await begin('echo six >> a.txt');
+  renameSync(project, `${project}-away`);
+  const isRefused = async () => {
+    expect(await accept(begun)).toMatchObject({ ok: false, problem: { code: 'folder-missing', message: `The repository is not at ${project} now, or another one is there. Nothing was changed.` } });
+    expect(result(begun)).toMatchObject({ state: 'open', problem: { code: 'folder-missing' } });
+  };
+  await isRefused();
+  mkdirSync(project); // Such as where a disk was.
+  await isRefused();
+  git('init', '-q');
+  git('commit', '-qm', 'another one', '--allow-empty');
+  await isRefused();
+  rmSync(project, { recursive: true });
+  renameSync(`${project}-away`, project);
+  expect(await accept(begun)).toMatchObject({ ok: true });
+  expect(result(begun)).toMatchObject({ state: 'accepted', problem: null });
 });
 
 test('newer commits on the branch are taken along, or solved by the agent when they clash', async () => {

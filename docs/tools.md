@@ -71,7 +71,7 @@ node-pty needs care when packaging: its `spawn-helper` is not executable after a
 - **Pull** goes forward only. When both sides have new commits it says `diverged`, and the user picks merge or rebase. During an unfinished merge or rebase there is `giveUp`, and the terminal for the rest.
 - **Discard, switch and pull** go through `src/engine/moves.ts`, on the code of Accept (`take.ts`). What goes away is moved aside, never deleted. It happens as a whole or not at all; after a crash the next engine finishes it, or it never began. A file in the way is a refusal that names it. Merge and rebase are made without touching a file, so a conflict changes nothing and is for the terminal. A discard can be brought back, with what was staged, as long as nothing new is in its place.
 - **Refused, for the terminal:** a discard, switch or pull of files that go through a filter that the repository itself names, such as git-crypt set up in `.git/config`. Those of the user's own settings and git LFS work. A rebase over a merge of one's own is refused too.
-- **Saved in the same moment** as a discard, switch or pull: that version is kept, and the answer names it (`saved`). What a program writes in an old file later than that is kept too, but nobody is told.
+- **Saved in the same moment** as a discard, switch or pull: that version is kept, and the answer names it (`saved`). What a program still writes in an old file is found two seconds later, or once more before that file goes. Then it is in the state of the repository (`saved`) until the user has seen it.
 - **Queue.** Whatever changes a repository waits its turn, together with Accept and the pushes of agents.
 
 ## 6. GitHub

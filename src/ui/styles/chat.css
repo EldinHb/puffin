@@ -222,6 +222,7 @@ button.step:hover > b { text-decoration: underline; text-underline-offset: 3px; 
 .repository h4 .ic { width: 16px; height: 16px; color: var(--on-surface-variant); }
 .files { margin: 0 -8px; }
 .rowbtn { position: relative; width: 100%; min-height: 28px; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 2px 8px; border-radius: var(--r-s); text-align: left; }
+.rowbtn > small { min-width: 0; margin-left: auto; text-align: right; }
 .path { font: var(--t-code) var(--font-code); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .path.file { min-width: 0; display: flex; }
 .path.file > span { overflow: hidden; text-overflow: ellipsis; }

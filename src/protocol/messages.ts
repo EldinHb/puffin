@@ -119,7 +119,8 @@ export const requests = {
    * Brings an open result into all its repositories, on this computer only, with a commit in each.
    * When one of them cannot take it, none changes and the message names that one. Files the user is
    * changing stay as they are; if one of them is in the result, it is refused with "cannot-accept".
-   * "conflict" means that newer commits clash with it. `messages` has the commit messages that the
+   * "conflict" means that newer commits clash with it, "outdated" that it first has to go on the branch
+   * as it is now. `messages` has the commit messages that the
    * user changed; a repository without one gets the `message` of the result.
    */
   acceptResult: {
@@ -131,8 +132,18 @@ export const requests = {
     }),
     result: nothing,
   },
-  /** After "conflict": brings the newer commits into the chat's copies and lets the agent solve it. A new result follows. */
+  /**
+   * After "conflict" or "outdated": puts the work in the chat's copies on the branch as it is now. When
+   * that clashes, or files still did, the agent solves it and a new result follows; otherwise the same
+   * result shows what it became, and no turn starts.
+   */
   solveConflict: { params: z.strictObject(ask), result: nothing },
+  /**
+   * After the user solved `clashes` by hand in the copy: the same result shows the copy as it is now, with
+   * what still clashes. No turn starts. A file without conflict markers counts as solved when it was
+   * changed or deleted, or saved again as it is.
+   */
+  lookAgain: { params: z.strictObject(ask), result: nothing },
   /** Puts all copies of the chat back to where the result began. */
   throwAwayResult: { params: z.strictObject(ask), result: nothing },
   /** Undoes throwAwayResult, as long as the result says `canBringBack`. */

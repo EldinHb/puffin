@@ -125,6 +125,7 @@ function StepBody({ detail, output }: { detail: string | null; output: string | 
 /** "14.2k tokens read, 312 written, about $0.02" */
 export function describeUse({ inputTokens, outputTokens, dollars: amount }: Usage, isPartial = false): string {
   const tokens = `${shortNumber(inputTokens)} tokens read, ${shortNumber(outputTokens)} written`;
-  if (amount === null) return `${tokens}. The price is not known.`;
-  return isPartial ? `${tokens}, ${dollarsAtLeast(amount)}. The price of a part is not known.` : `${tokens}, ${dollars(amount)}`;
+  const least = isPartial && amount !== null ? dollarsAtLeast(amount) : null;
+  if (amount === null || (isPartial && !least)) return `${tokens}. The price is not known.`;
+  return least ? `${tokens}, ${least}. The price of a part is not known.` : `${tokens}, ${dollars(amount)}`;
 }

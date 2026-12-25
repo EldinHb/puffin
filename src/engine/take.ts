@@ -1,10 +1,12 @@
-import { randomUUID } from 'node:crypto';
-import { constants, type Stats } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { constants, lstatSync, type Stats } from 'node:fs';
 import { chmod, copyFile, lstat, mkdir, open, readdir, readFile, rename, rm, rmdir, stat, unlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { ProblemError } from '../protocol/index.ts';
 import { asInput, git, GitError, gitFoldersOf, LOCKED, seeAllFiles, withOwnSettings, type InCopy } from './git.ts';
-import { digestOf, flush, identityOf, ifMissing, isWithin, keptIn, keptInGit, linkNew, moveAside, retell, writeWhole, type KeptThing } from './kept.ts';
+import { digestOf, flush, identityOf, ifMissing, isWithin, keptIn, keptInGit, linkNew, moveAside, retell, statOf, writeWhole, type KeptThing } from './kept.ts';
 import { identify, type AgentProcess } from './leftovers.ts';
 import { logFault } from './log.ts';
 import { realPath } from './paths.ts';
@@ -38,7 +40,7 @@ export interface Take {
   files?: Files;
   /** It brings back what an earlier one did. */
   isUndo?: boolean;
-  /** The result that this belongs to. */
+  /** The result that this belongs to, `BY_GIT`, or a number for files to bring back. */
   of?: string;
   /** What the log of git says that moved the branch. */
   note?: string;
@@ -47,6 +49,12 @@ export interface Take {
   /** Where the branch was checked out when this was planned, and which folders these are. */
   at?: Place;
 }
+
+/** What the user asked in the Git view, and no Accept. */
+export const BY_GIT = 'git';
+export const isByGit = ({ of, entries }: Pick<List, 'of' | 'entries'>) => of === BY_GIT || !!entries;
+/** How long after it was replaced a program may still write in a file that it had open, in milliseconds. */
+export const LATE = 2000;
 
 export interface Files {
   /** By what the index has for them, before and after. */
@@ -116,9 +124,9 @@ export const checkTake = (take: Take): Promise<Place> => inWords(async () => {
   if (folder) {
     const own = await gitDirOf(folder);
     const lock = join(own, 'index.lock');
-    if (isHeld(await holderOf(lock), lock)) throw BUSY();
+    if (isHeld(await holderOf(lock))) throw BUSY();
     const changes = await changesOf(take);
-    await lookAt(folder, changes, take.files);
+    await lookAt(folder, changes, null, take.files);
     await checkIndex(folder, changes);
   }
   const places = [...new Set([take.repository, await commonOf(take.repository), ...(folder ? [folder, await gitDirOf(folder)] : [])])];
@@ -164,10 +172,10 @@ export async function leaveAsChanges(take: Take, saved: Saved[] = []): Promise<b
   const folder = (await halfDoneIn(take)) ?? (await folderFor(take));
   if (!folder) return moveBranch(undoing(take)).then(() => false);
   let isLeft = false;
-  await locked(take, folder, saved, async () => {
+  await locked(take, folder, saved, async (_, still) => {
     const at = await checkBranch(take).catch(() => null); // Null when the user went on without it.
     if (at === 'there') await moveBranch(undoing(take));
-    isLeft = [...(await stateOf(folder, await changesOf(take), new Set(), take.files)).values()].some(({ isNew, isOld }) => isNew && !isOld);
+    isLeft = [...(await stateOf(folder, await changesOf(take), new Set(), still, take.files)).values()].some(({ isNew, isOld }) => isNew && !isOld);
   });
   return isLeft;
 }
@@ -187,28 +195,44 @@ export const doTake = (take: Take, saved: Saved[] = []) => inWords(async () => {
   }
   const folder = half ?? there;
   if (!folder) return moveBranch(take);
-  await locked(take, folder, saved, async ({ own, room }, wasBroken) => {
+  // The long part, while others can still use git. It counts when nothing changed since. When it fails, the same fails under the lock, where the rest of a crash is tidied too.
+  const prepared = half || (await checkBranch(take)) !== 'before' ? null : await prepareBeside(take, folder).catch(() => null);
+  try {
+    await locked(take, folder, saved, (places, still, lock) => replaceAll(take, folder, saved, { places, wasBroken: still !== null, still, lock, isOnOther, prepared }));
+  } finally {
+    if (prepared) await dropPrepared(prepared.place);
+  }
+});
+
+/** Of an Accept that broke off: where the old files still are, and where new ones can be. */
+interface Halfway {
+  old: Set<string>;
+  made: Set<string>;
+}
+
+interface Moment {
+  places: GitPlaces;
+  /** An earlier try left it half done. */
+  wasBroken: boolean;
+  still: Halfway | null;
+  lock: Lock;
+  isOnOther: boolean;
+  prepared: Plan | null;
+}
+
+async function replaceAll(take: Take, folder: string, saved: Saved[], { places: { own, room }, wasBroken, still, lock, isOnOther, prepared }: Moment) {
     checkPlace(take); // Now that nobody else can change it.
     // Someone could have switched branches just before the lock.
     if (!isOnOther && (await folderFor(take)) !== folder) throw BUSY();
     const at = await checkBranch(take);
     if (at !== 'before' && !wasBroken) return; // It was finished, so the files are the user's.
-    const all = await changesOf(take);
-    // When the user committed on top of what is half done, it can only be finished: all but what they are changing, or changed in that commit.
-    const theirs = new Set(at === 'further' ? await changedSince(take) : []);
-    const old = new Map(await Promise.all(all.map(async ({ path }) => [path, (await isWithin(folder, path)) ? await digestOf(join(folder, path)) : null] as const)));
-    const seen = at === 'further' ? await stateOf(folder, all, theirs) : await lookAt(folder, all, take.files);
-    const changes = all.filter(({ path }) => !theirs.has(path));
-    const waiting = changes.filter(({ path }) => seen.get(path)!.isOld);
+    let plan = prepared;
+    if (plan && at === 'before' && isStillSo(plan)) {
+      await rmdir(join(room, 'new'));
+      for (const name of ['new', 'index']) await rename(join(plan.place, name), join(room, name));
+    } else plan = await prepare(take, folder, room, at === 'further', still);
+    const { changes, steps, left } = plan;
     const index = indexIn(room);
-    const comes = (one: Change) => hasFileAfter(one, take.files);
-    const written = await makeFiles(folder, take.to, changes, waiting, join(room, 'new'), index, take.files?.source);
-    // First what goes, because a folder can take the place of a file, and the other way round.
-    const steps: Step[] = [];
-    for (const { path } of [...waiting.filter((one) => !comes(one)), ...waiting.filter(comes)]) {
-      const file = seen.get(path)!.stat;
-      steps.push({ path, old: file && !file.isDirectory() ? old.get(path)! : null, new: written.has(path) ? await digestOf(join(room, 'new', path)) : null });
-    }
     if (steps.length) await tryLinks(folder, room);
     const { from, to, branch, switchTo, repository, repositoryId, of } = take;
     // From here until the end this says that something is half done.
@@ -217,17 +241,23 @@ export const doTake = (take: Take, saved: Saved[] = []) => inWords(async () => {
       await moveBranch(take);
       // A new branch needs no lock of git. One that was made before our commit came must not get its files.
       if (at !== 'further' && (await commitIn(folder)) !== to) throw refuse(`You switched to another branch in ${folder} at the same moment. Nothing was changed.`, 'Accept again.');
-      for (const one of steps) await replaceFile(folder, room, one);
+      const goes = (one: Step) => one.new === null;
+      for (const one of steps.filter(goes)) await replaceFile(folder, room, one);
+      // Then a folder can come back under a name that only differs in capitals.
+      await dropEmpty(folder, steps.filter(goes));
+      for (const one of steps.filter((one) => !goes(one))) await replaceFile(folder, room, one);
       // A program can have written in a file after it moved away.
       const late = await changedIn(join(room, 'old'), steps);
       if (late.length) throw inTheirWay(late, new Set(late));
       // Before the end, because after a crash there nobody would look at them again. Undoing makes them again.
-      for (const one of changes) if (!comes(one)) await dropEmptyFolders(folder, dirname(one.path)).catch((error: unknown) => logFault('removing empty folders', error));
-      await finishIndex(folder, index, join(own, 'index'));
+      await dropEmpty(folder, changes.filter((one) => !hasFileAfter(one, take.files)));
+      checkPlaced(folder, changes.map((one) => ({ path: one.path, comes: hasFileAfter(one, take.files) })), left);
+      await finishIndex(folder, index, join(own, 'index'), () => {
+        if (!lock.isOurs() || signOf(join(own, 'index')) !== plan.index) throw refuse('Something else used git here at the same moment, or deleted its lock. Nothing was changed.', 'Accept again.');
+      });
     } catch (error) {
       try {
         await putBack(folder, room, steps);
-        for (const { path, old } of steps) if (old === null) await dropEmptyFolders(folder, dirname(path));
         await moveBranch(undoing(take));
       } catch (second) {
         // Say where their files are, as long as they are not back.
@@ -237,8 +267,114 @@ export const doTake = (take: Take, saved: Saved[] = []) => inWords(async () => {
       }
       throw error;
     }
+}
+
+/** What an Accept will do, and what that is based on. */
+interface Plan {
+  /** Has the new files in "new", and the new "index". */
+  place: string;
+  changes: Change[];
+  steps: Step[];
+  /** What a sparse checkout leaves out. */
+  left: Set<string>;
+  folder: string;
+  own: string;
+  /** Of each file, and of the index of git, before it was read. */
+  signs: Map<string, string>;
+  index: string;
+}
+
+/** Changes with every change of a file, also one that keeps its size and time. */
+function signOf(path: string): string {
+  try {
+    const { ino, size, mode, mtimeNs, ctimeNs } = lstatSync(path, { bigint: true });
+    return [ino, size, mode, mtimeNs, ctimeNs].join(' ');
+  } catch (error) {
+    ifMissing(error);
+    return '';
+  }
+}
+const isStillSo = ({ folder, own, signs, index }: Plan) => signOf(join(own, 'index')) === index && [...signs].every(([path, sign]) => signOf(join(folder, path)) === sign);
+
+const AT_ONCE = 16;
+async function forAll<T>(all: T[], work: (one: T) => Promise<void>) {
+  const rest = all.values();
+  await Promise.all(Array.from({ length: AT_ONCE }, async () => {
+    for (const one of rest) await work(one);
+  }));
+}
+
+/** Looks at every file, and lets git write the new ones in `place`. Changes nothing of the user. */
+async function prepare(take: Take, folder: string, place: string, isFurther = false, still: Halfway | null = null): Promise<Plan> {
+  const all = await changesOf(take);
+  const own = await gitDirOf(folder);
+  const index = signOf(join(own, 'index'));
+  const signs = new Map(all.map(({ path }) => [path, signOf(join(folder, path))]));
+  // When the user committed on top of what is half done, it can only be finished: all but what they are changing, or changed in that commit.
+  const theirs = new Set(isFurther ? await changedSince(take) : []);
+  const seen = isFurther ? await stateOf(folder, all, theirs, still, take.files) : await lookAt(folder, all, still, take.files);
+  const changes = all.filter(({ path }) => !theirs.has(path));
+  const waiting = changes.filter(({ path }) => seen.get(path)!.isOld);
+  const { written, left } = await makeFiles(folder, take.to, changes, waiting, join(place, 'new'), indexIn(place), take.files?.source);
+  const digests = new Map<string, Pick<Step, 'old' | 'new'>>();
+  await forAll(waiting, async ({ path }) => {
+    const file = seen.get(path)!.stat;
+    digests.set(path, { old: file && !file.isDirectory() && isWithin(folder, path) ? await digestOf(join(folder, path)) : null, new: written.has(path) ? await digestOf(join(place, 'new', path)) : null });
   });
-});
+  return { place, changes, steps: waiting.map(({ path }) => ({ path, ...digests.get(path)! })), left, folder, own, signs, index };
+}
+
+const PREPARED = /^puffin-prepared-[0-9a-f]{8}$/;
+/** Of this process. */
+const preparing = new Set<string>();
+
+/** In git's folder, because it has to be on the same disk. */
+async function prepareBeside(take: Take, folder: string): Promise<Plan> {
+  const place = join(await commonOf(folder), `puffin-prepared-${randomUUID().slice(0, 8)}`);
+  preparing.add(place);
+  try {
+    await mkdir(place, { mode: 0o700 });
+    await writeFile(join(place, 'by'), JSON.stringify(ourselves()), { flag: 'wx' });
+    await mkdir(join(place, 'new'));
+    return await prepare(take, folder, place);
+  } catch (error) {
+    await dropPrepared(place);
+    throw error;
+  }
+}
+
+/** Only git wrote in it, for us. */
+async function dropPrepared(place: string) {
+  await rm(place, { recursive: true, force: true }).catch((error: unknown) => logFault('removing what was prepared', error)); // The next one does it.
+  preparing.delete(place);
+}
+
+/** Those of engines that died. */
+async function dropOldPrepared(common: string) {
+  for (const name of await readdir(common)) {
+    const place = join(common, name);
+    if (!PREPARED.test(name) || preparing.has(place)) continue;
+    const by = await holderOf(join(place, 'by'));
+    if (by === 'git' || (by && by.pid !== process.pid && identify(by.pid)?.started === by.started)) continue;
+    await dropPrepared(place);
+  }
+}
+
+/** The last look before it counts: what must be there is there, and what must be gone is gone. Then git, the index and the folder agree. */
+function checkPlaced(folder: string, changes: { path: string; comes: boolean }[], left: Set<string>) {
+  const come = changes.filter(({ path, comes }) => comes && !left.has(path));
+  const files = new Map(come.map(({ path }) => [path, statOf(join(folder, path))]));
+  const theirs = new Set([...files.values()].flatMap((stat) => (stat ? [idOf(stat)] : [])));
+  const wrong = [
+    ...come.filter(({ path }) => files.get(path)?.isDirectory() !== false),
+    ...changes.filter(({ path, comes }) => {
+      const stat = comes ? null : statOf(join(folder, path));
+      return stat && !stat.isDirectory() && !theirs.has(idOf(stat)); // It can be the new one, under a name that only differs in capitals.
+    }),
+  ].map(({ path }) => path);
+  if (wrong.length) throw inTheirWay(wrong, new Set(wrong));
+}
+const idOf = ({ dev, ino }: Stats) => `${dev} ${ino}`;
 
 /** Where files of the user stay when there is no better place on that disk. Not in a part of git's folder that belongs to one worktree, because that goes with it. */
 export const keptPlacesIn = async (repository: string) => [keptInGit(await commonOf(repository))];
@@ -301,15 +437,15 @@ async function changedIn(place: string, steps: Step[]): Promise<string[]> {
   return found.flat();
 }
 
-const whatFor = ({ entries, switchTo }: Pick<List, 'entries' | 'switchTo'>) =>
-  `Files that ${entries ? 'the user discarded in Puffin' : switchTo === undefined ? 'an Accept or a pull of Puffin replaced' : 'another branch replaced'}: in old, and in undone what it took back.`;
+const whatFor = ({ of, entries, switchTo }: Pick<List, 'of' | 'entries' | 'switchTo'>) =>
+  `Files that ${entries ? 'the user discarded in Puffin' : switchTo !== undefined ? 'another branch replaced' : of === BY_GIT ? 'a pull in Puffin replaced' : 'an Accept of Puffin replaced'}: in old, and in undone what it took back.`;
 
 /** Puts a room with a list in the kept folder, and names what the user may miss: a version that Puffin had not looked at, and that is not in its place now. */
 async function archive({ kept }: Pick<Take, 'kept'>, folder: string, common: string, room: string, saved: Saved[]) {
   const list = await readListIn(room);
   const late = list ? await changedIn(join(room, 'old'), list.steps) : [];
   const told = await digestsIn(join(room, 'old'), late);
-  const at = await moveAside(kept ?? keptInGit(common), room, { what: whatFor(list ?? {}), kind: 'replaced', from: folder, told });
+  const at = await moveAside(kept ?? keptInGit(common), room, { what: whatFor(list ?? {}), kind: list && isByGit(list) ? 'replaced-by-git' : 'replaced', from: folder, told });
   for (const path of late) saved.push({ path, place: join(at, 'old', path) });
 }
 
@@ -344,7 +480,7 @@ export const markTold = ({ thing, told }: Late) => retell(thing, told);
 export async function lateSaves(repository: string, branch: string, place: string | null = null, tell: (saved: Saved[]) => void = () => {}): Promise<Saved[]> {
   const common = await commonOf(repository);
   const saved = await putLeftAway(common, repository, place);
-  const found = (await Promise.all([...(place ? [place] : []), keptInGit(common)].map(findLate))).flat().filter(({ list }) => list.branch === branch && !list.entries && list.switchTo === undefined && (list.repository ?? repository) === repository);
+  const found = (await Promise.all([...(place ? [place] : []), keptInGit(common)].map(findLate))).flat().filter(({ list }) => list.branch === branch && !isByGit(list) && (list.repository ?? repository) === repository);
   saved.push(...found.flatMap((one) => one.saved));
   tell(saved);
   for (const one of found) await markTold(one);
@@ -358,11 +494,11 @@ async function putLeftAway(common: string, repository: string, kept: string | nu
     const room = join(common, name);
     if ((name !== ROOM && !name.startsWith(`${ROOM}-of-`)) || (await exists(indexIn(room))) || !(await exists(listIn(room)))) continue;
     const own = name === ROOM ? common : join(common, 'worktrees', name.slice(`${ROOM}-of-`.length));
-    const unlock = (await exists(own)) ? await lockIndex(own) : async () => {};
+    const lock = (await exists(own)) ? await lockIndex(own) : null;
     try {
       await archive({ kept: kept ?? undefined }, repository, common, room, saved);
     } finally {
-      await unlock();
+      await lock?.open();
     }
   }
   return saved;
@@ -374,7 +510,7 @@ export async function tidyAfter(take: Take) {
   for (const folder of new Set([take.at?.folder, now])) {
     if (!folder || !(await exists(folder))) continue;
     const { own, room } = await gitPlacesFor(folder);
-    const isLeft = (await exists(room)) || (await readdir(own)).some((name) => name === 'index.lock' || LOCK_NAME.test(name));
+    const isLeft = (await exists(room)) || (await readdir(own)).some((name) => name === 'index.lock' || LOCK_NAME.test(name) || PREPARED.test(name));
     if (!isLeft || (await halfDoneList(room))) continue; // Nothing to do, or of another one.
     await locked(take, folder, [], () => Promise.resolve());
   }
@@ -396,17 +532,19 @@ export async function findKept(place: string, of: string): Promise<{ list: List;
 }
 
 /** Holds git's lock while it works. First it puts back what a crash left moved away. */
-async function locked(take: Take, folder: string, saved: Saved[], work: (places: GitPlaces, wasBroken: boolean) => Promise<void>) {
+async function locked(take: Take, folder: string, saved: Saved[], work: (places: GitPlaces, still: Halfway | null, lock: Lock) => Promise<void>) {
   const places = await gitPlacesFor(folder);
   const { own, common, room } = places;
   const dev = (await stat(folder)).dev;
   if ((await Promise.all([own, common].map((one) => stat(one)))).some((one) => one.dev !== dev)) throw refuse(`Git keeps its folder for ${folder} on another disk, and Puffin cannot replace files safely then. Nothing was changed.`, 'Merge the branch of this chat yourself: ask the agent to push it.');
-  const unlock = await lockIndex(own);
+  const lock = await lockIndex(own);
   let isWhole = false;
   try {
+    await dropOldPrepared(common);
     const half = await halfDoneList(room);
     const isOurs = half !== null && isOf(half, take);
     if (half) await returnOld(folder, room, half.steps);
+    const still = isOurs ? { old: new Set(hadOld(half.steps).flatMap(({ path }) => (statOf(join(room, 'old', path)) ? [] : [path]))), made: new Set(half.steps.flatMap(({ path, new: made }) => (made === null ? [] : [path]))) } : null;
     if (half && !isOurs) {
       // Of an engine with other data, that was cut off. It can begin again.
       await putBack(folder, room, half.steps);
@@ -418,7 +556,7 @@ async function locked(take: Take, folder: string, saved: Saved[], work: (places:
     await clearRoom(take, folder, common, room, saved);
     isWhole = false;
     try {
-      await work(places, isOurs);
+      await work(places, still, lock);
       isWhole = true;
     } catch (error) {
       // What was half done before still is, also when this try is undone.
@@ -427,7 +565,7 @@ async function locked(take: Take, folder: string, saved: Saved[], work: (places:
     }
   } finally {
     if (isWhole) await finishRoom(take, folder, places, saved).catch((error: unknown) => logFault('putting the old files away', error));
-    await unlock();
+    await lock.open();
   }
 }
 
@@ -590,67 +728,93 @@ async function moveBranch(take: Take) {
 
 /** Exactly our own names: the user can have a file that begins the same. */
 const LOCK_NAME = /^puffin-lock-[0-9a-f]{8}(-old)?$/;
-/** The locks of this process. */
+/** Who made a lock. Each one has an id, so that an engine also knows its own from the one it had before. */
+type Holder = AgentProcess & { id?: string };
+/** The ids of the locks of this process. */
 const held = new Set<string>();
 let self: AgentProcess | null = null;
+const ourselves = () => (self ??= identify(process.pid));
+
+export interface Lock {
+  /** False when someone deleted it, as git tells people to do. Then others may have used git meanwhile. */
+  isOurs: () => boolean;
+  open: () => Promise<void>;
+}
+
+/**
+ * Only one engine at a time takes over the lock of a dead one, or two could each think that they have it.
+ * The system lets go of this when an engine dies.
+ */
+async function takeOver(lock: string, work: () => Promise<void>) {
+  const guard = new DatabaseSync(join(realPath(tmpdir()), `puffin-lock-${createHash('sha256').update(lock).digest('hex').slice(0, 16)}`));
+  try {
+    try {
+      guard.exec('pragma busy_timeout = 0; begin exclusive');
+    } catch {
+      throw BUSY();
+    }
+    await work();
+  } finally {
+    guard.close();
+  }
+}
 
 /**
  * Git's own lock: other git commands wait or stop while it is there. It names the engine that has it,
  * so that after a crash the next one can tell it from the lock of another command or a living engine.
- * Returns what opens it.
  */
-export async function lockIndex(own: string): Promise<() => Promise<void>> {
+export async function lockIndex(own: string): Promise<Lock> {
   const lock = join(own, 'index.lock');
-  const mine = join(own, `puffin-lock-${randomUUID().slice(0, 8)}`);
+  const mark = randomUUID();
+  const mine = join(own, `puffin-lock-${mark.slice(0, 8)}`);
   const there = await holderOf(lock);
-  if (isHeld(there, lock)) throw BUSY();
-  await writeFile(mine, JSON.stringify((self ??= identify(process.pid))), { flag: 'wx', mode: 0o600 });
+  if (isHeld(there)) throw BUSY();
+  held.add(mark); // Before it is there: another one in this engine must not take it for that of a dead one.
+  let isDone = false;
   try {
-    if (there) {
-      // Another engine can be doing the same: then what we take is no longer what we saw.
-      const taken = `${mine}-old`;
-      await rename(lock, taken);
-      const what = await holderOf(taken);
-      if (JSON.stringify(what) !== JSON.stringify(there)) {
-        await linkNew(taken, lock).catch(() => {});
-        await unlink(taken);
-        throw BUSY();
-      }
-      await unlink(taken);
-    }
-    await linkNew(mine, lock);
+    await writeFile(mine, JSON.stringify({ ...ourselves(), id: mark }), { flag: 'wx', mode: 0o600 });
+    if (!there) await linkNew(mine, lock);
+    else await takeOver(lock, async () => {
+      if (JSON.stringify(await holderOf(lock)) !== JSON.stringify(there)) throw BUSY(); // Another one was first.
+      await unlink(lock);
+      await linkNew(mine, lock);
+    });
+    isDone = true;
   } catch (error) {
     const { code } = error as NodeJS.ErrnoException;
     throw code === 'EEXIST' || code === 'ENOENT' ? BUSY() : inWordsFor(dirname(own), 'the index of git', error);
   } finally {
+    if (!isDone) held.delete(mark);
     await unlink(mine).catch(() => {});
   }
-  held.add(lock);
+  const id = statOf(lock)?.ino;
+  const isOurs = () => statOf(lock)?.ino === id;
   // Left behind by engines that died. One that is trying now finds the lock.
   for (const name of await readdir(own).catch(() => [])) if (LOCK_NAME.test(name)) await unlink(join(own, name)).catch(() => {});
-  return async () => {
-    held.delete(lock);
-    await unlink(lock).catch(() => unlink(lock)).catch((error: unknown) => logFault('opening the lock of git', error)); // The next try does it.
+  const open = async () => {
+    held.delete(mark);
+    if (isOurs()) await unlink(lock).catch(() => unlink(lock)).catch((error: unknown) => logFault('opening the lock of git', error)); // The next try does it.
   };
+  return { isOurs, open };
 }
 
 /** Not by an engine that died, because the next one takes over its lock. */
-const isHeld = (holder: AgentProcess | 'git' | null, lock: string) => holder === 'git' || (holder !== null && isAlive(holder, lock));
+const isHeld = (holder: Holder | 'git' | null) => holder === 'git' || (holder !== null && isAlive(holder));
 
 /** Null when there is no lock, and "git" when it is not one of ours. */
-async function holderOf(lock: string): Promise<AgentProcess | 'git' | null> {
+async function holderOf(lock: string): Promise<Holder | 'git' | null> {
   const text = await textIn(lock);
   if (text === null) return (await exists(lock)) ? 'git' : null;
   try {
-    const found = JSON.parse(text) as AgentProcess | null;
+    const found = JSON.parse(text) as Holder | null;
     return typeof found?.pid === 'number' && typeof found.started === 'string' ? found : 'git';
   } catch {
     return 'git';
   }
 }
 
-function isAlive(one: AgentProcess, lock: string): boolean {
-  if (one.pid === process.pid) return held.has(lock);
+function isAlive(one: Holder): boolean {
+  if (one.pid === process.pid) return one.id !== undefined && held.has(one.id);
   return identify(one.pid)?.started === one.started;
 }
 
@@ -678,9 +842,9 @@ async function changedSince({ repository, branch, to }: Take): Promise<string[]>
 }
 
 /** Throws with the names when the user has something else in one of these places. */
-async function lookAt(folder: string, changes: Change[], files?: Files): Promise<Map<string, State>> {
+async function lookAt(folder: string, changes: Change[], still: Halfway | null, files?: Files): Promise<Map<string, State>> {
   const inTheWay = new Set<string>();
-  const states = await stateOf(folder, changes, inTheWay, files);
+  const states = await stateOf(folder, changes, inTheWay, still, files);
   if (!inTheWay.size) return states;
   const known = new Set((await git(folder, ['ls-files', '-z'])).split('\0'));
   throw inTheirWay([...inTheWay], known);
@@ -688,16 +852,17 @@ async function lookAt(folder: string, changes: Change[], files?: Files): Promise
 
 const hasFileAfter = ({ path, to }: Change, files?: Files) => (files?.source ? files.source.digests[path] !== null : to !== null);
 
-/** How each file is now, read as git would add it. Adds what is something else to `inTheWay`. */
-async function stateOf(folder: string, changes: Change[], inTheWay: Set<string>, files?: Files): Promise<Map<string, State>> {
+/** How each file is now, read as git would add it. Adds what is something else to `inTheWay`. `still` is for when it is half done. */
+async function stateOf(folder: string, changes: Change[], inTheWay: Set<string>, still: Halfway | null, files?: Files): Promise<Map<string, State>> {
   const paths = new Set(changes.map(({ path }) => path));
-  const going = new Set(changes.flatMap((one) => (hasFileAfter(one, files) ? [] : [one.path])));
+  const owners = ownersOf(folder, changes, still, files);
   const stats = new Map<string, Stats | null>();
-  for (const { path } of changes) {
-    const { file, blockedBy } = await placeOf(folder, path, going);
+  for (const one of changes) {
+    const { path } = one;
+    const { file, blockedBy } = placeOf(folder, path, owners);
     if (blockedBy) inTheWay.add(blockedBy);
     stats.set(path, file);
-    if (file?.isDirectory() && !going.has(path)) for (const one of await filesIn(folder, path)) if (!going.has(one)) inTheWay.add(one);
+    if (file?.isDirectory() && hasFileAfter(one, files)) for (const inside of await filesIn(folder, path)) if (!owners.goes(inside, statOf(join(folder, inside)))) inTheWay.add(inside);
   }
   const entries = (output: string) => {
     const found = new Map<string, Entry & { isLeftOut: boolean }>();
@@ -726,10 +891,14 @@ async function stateOf(folder: string, changes: Change[], inTheWay: Set<string>,
     const index = staged.get(path);
     if (files) {
       // By the file itself: what git reads can be the same for two files.
-      const digest = (await isWithin(folder, path)) && !stats.get(path)?.isDirectory() ? await digestOf(join(folder, path)) : null;
+      const stat = stats.get(path);
+      const isThere = isWithin(folder, path);
+      const digest = isThere && stat && !stat.isDirectory() ? await digestOf(join(folder, path)) : null;
+      // The file of another path, that only differs in capitals. Then this one is not there.
+      const isOther = isThere && !stat && statOf(join(folder, path)) !== null;
       const isDone = files.source ? digest === files.source.digests[path] : same(file, to);
-      if ((!isDone && digest !== files.now[path]) || (!same(index, from) && !same(index, to))) inTheWay.add(path);
-      states.set(path, { isOld: !isDone && !(index?.isLeftOut && !stats.get(path)), isNew: isDone, stat: stats.get(path)! });
+      if ((!isDone && !isOther && digest !== files.now[path]) || (!same(index, from) && !same(index, to))) inTheWay.add(path);
+      states.set(path, { isOld: !isDone && !(index?.isLeftOut && !stat), isNew: isDone, stat: stat! });
       continue;
     }
     if ((!same(file, from) && !same(file, to)) || (!same(index, from) && !same(index, to))) inTheWay.add(path);
@@ -748,21 +917,44 @@ function inTheirWay(paths: string[], known: Set<string>) {
     : new InTheWay(paths, `You are changing ${some} yourself. Nothing was changed.`, `Commit or undo your change in ${paths.length === 1 ? 'that file' : 'those files'}, then accept again.`);
 }
 
+/** To which path of the changes a file belongs. On most Macs a file is there under every name that only differs in capitals or accents. */
+interface Owners {
+  /** Whether it is the file of another path. Then this one is not there. */
+  isOther: (path: string, file: Stats) => boolean;
+  /** Whether what is at this path goes, by this name or another. */
+  goes: (path: string, file: Stats | null) => boolean;
+}
+
+function ownersOf(folder: string, changes: Change[], still: Halfway | null, files?: Files): Owners {
+  const goes = new Set(changes.flatMap((one) => (hasFileAfter(one, files) ? [] : [one.path])));
+  const turnOf = ({ path, from }: Change) => (still ? (still.old.has(path) ? 0 : still.made.has(path) ? 1 : 2) : from ? 0 : 1);
+  const owners = new Map<string, Set<string>>();
+  for (const turn of [0, 1, 2]) {
+    const found = changes.filter((one) => turnOf(one) === turn).flatMap(({ path }) => {
+      const stat = statOf(join(folder, path));
+      return stat && !stat.isDirectory() && !owners.has(idOf(stat)) ? [{ path, id: idOf(stat) }] : [];
+    });
+    // More than one with hard links.
+    for (const { path, id } of found) owners.set(id, (owners.get(id) ?? new Set()).add(path));
+  }
+  const ownersAt = (file: Stats | null) => (file ? owners.get(idOf(file)) : undefined);
+  return {
+    isOther: (path, file) => ownersAt(file)?.has(path) === false,
+    goes: (path, file) => goes.has(path) || [...(ownersAt(file) ?? [])].some((one) => goes.has(one)),
+  };
+}
+
 /** What is at a path now, and what is in the way above it: a file, or a link that could lead out of the folder. */
-async function placeOf(folder: string, path: string, going: Set<string>): Promise<{ file: Stats | null; blockedBy: string | null }> {
+function placeOf(folder: string, path: string, owners: Owners): { file: Stats | null; blockedBy: string | null } {
   const parts = path.split('/');
   for (let count = 1; count < parts.length; count++) {
     const above = parts.slice(0, count).join('/');
-    const there = await lstat(join(folder, above)).catch(() => null);
+    const there = statOf(join(folder, above));
     if (!there) return { file: null, blockedBy: null };
-    if (!there.isDirectory()) return { file: null, blockedBy: going.has(above) || going.has(path) ? null : above };
+    if (!there.isDirectory()) return { file: null, blockedBy: owners.goes(above, there) || owners.goes(path, null) ? null : above };
   }
-  const file = await lstat(join(folder, path)).catch(() => null);
-  if (!file || going.has(path)) return { file, blockedBy: null };
-  // Where capitals do not count, this can be another file, under the name that it is losing.
-  const names = await readdir(join(folder, dirname(path)));
-  const other = names.includes(parts.at(-1)!) ? undefined : names.find((name) => name.toLowerCase() === parts.at(-1)!.toLowerCase());
-  return { file: other && going.has([...parts.slice(0, -1), other].join('/')) ? null : file, blockedBy: null };
+  const file = statOf(join(folder, path));
+  return { file: file && owners.isOther(path, file) ? null : file, blockedBy: null };
 }
 
 async function filesIn(folder: string, path: string): Promise<string[]> {
@@ -789,9 +981,13 @@ async function changeIndex(run: InCopy, changes: Change[]) {
 const WHOLE: [string, string][] = [['core.splitIndex', 'false']];
 
 /** Lets git write the new files beside the project, and the index that goes with them. Returns which files it wrote. */
-async function makeFiles(folder: string, commit: string, changes: Change[], waiting: Change[], files: string, index: string, source?: Files['source']): Promise<Set<string>> {
+async function makeFiles(folder: string, commit: string, changes: Change[], waiting: Change[], files: string, index: string, source?: Files['source']): Promise<{ written: Set<string>; left: Set<string> }> {
   return withOwnSettings(folder, { filters: true }, async (run, own) => {
-    const left = new Set((await run(['ls-files', '-t', '-z'])).split('\0').filter((line) => line.startsWith('S ')).map((line) => line.slice(2)));
+    const ours = new Set(changes.map(({ path }) => path));
+    const marked = (await run(['ls-files', '-v', '-z'])).split('\0').flatMap((line) => (ours.has(line.slice(2)) ? [{ mark: line[0]!, path: line.slice(2) }] : []));
+    const skipped = marked.flatMap(({ mark, path }) => (mark.toUpperCase() === 'S' ? [path] : []));
+    // One with that mark can be there all the same: then it is a file like the others.
+    const left = new Set(skipped.filter((path) => !statOf(join(folder, path))));
     await changeIndex(run, changes);
     const isSparse = (await run(['config', '--type=bool', '--get', 'core.sparseCheckout']).catch(() => '')) === 'true';
     const added = isSparse ? changes.filter(({ from, to }) => !from && to).map(({ path }) => path) : [];
@@ -803,10 +999,14 @@ async function makeFiles(folder: string, commit: string, changes: Change[], wait
     if (source) for (const path of written) await copyThere(join(source.place, path), join(files, path));
     // The new attributes say how the new files are written.
     else if (written.length) await run(['checkout-index', '--force', '-z', '--stdin', `--prefix=${files}/`], asInput(written), { env: { GIT_ATTR_SOURCE: commit } });
-    const kept = changes.flatMap(({ path, to }) => (to && left.has(path) ? [path] : []));
-    if (kept.length) await run(['update-index', '--skip-worktree', '-z', '--stdin'], asInput(kept), { settings: WHOLE });
+    // The marks of the user stay.
+    const isThere = new Set(changes.flatMap(({ path, to }) => (to ? [path] : [])));
+    for (const [flag, paths] of [['--skip-worktree', [...new Set([...skipped, ...left])]], ['--assume-unchanged', marked.flatMap(({ mark, path }) => (mark !== mark.toUpperCase() ? [path] : []))]] as const) {
+      const kept = paths.filter((path) => isThere.has(path));
+      if (kept.length) await run(['update-index', flag, '-z', '--stdin'], asInput(kept), { settings: WHOLE });
+    }
     await copyFile(own, index);
-    return new Set(written);
+    return { written: new Set(written), left };
   });
 }
 
@@ -827,14 +1027,14 @@ async function replaceFile(folder: string, room: string, { path, old, new: made 
       // Until the new one is there the path has no file. So nothing else happens in between: what was taken is read after it.
       if (!(await moveAway(folder, path, join(room, 'old')))) throw theirs();
     } else {
-      if (!(await isWithin(folder, path))) throw theirs();
+      if (!isWithin(folder, path)) throw theirs();
       await mkdir(dirname(place), { recursive: true });
       if ((await lstat(place).catch(() => null))?.isDirectory()) await removeEmpty(place);
     }
     if (made !== null) await linkNew(join(room, 'new', path), place);
     if (old !== null && (await digestOf(join(room, 'old', path))) !== old) throw theirs();
     if (made === null) return;
-    if (await isWithin(folder, path)) return void (await unlink(join(room, 'new', path)));
+    if (isWithin(folder, path)) return void (await unlink(join(room, 'new', path)));
     // A folder above it just became a link. Only this second name goes again, wherever it is.
     if ((await digestOf(place)) === made) await unlink(place);
     throw theirs();
@@ -850,13 +1050,13 @@ const takeAway = async (folder: string, path: string, to: string) => ((await mov
 
 /** Returns false when it is not there, because something above it became a link. */
 async function moveAway(folder: string, path: string, to: string): Promise<boolean> {
-  if (!(await isWithin(folder, path))) return false;
+  if (!isWithin(folder, path)) return false;
   const away = join(to, path);
   await mkdir(dirname(away), { recursive: true });
   // What is there from an earlier try is not written over.
   if (await exists(away)) throw new Error('Something is in this place already.');
   await rename(join(folder, path), away);
-  if (await isWithin(folder, path)) return true;
+  if (isWithin(folder, path)) return true;
   // A folder above it just became a link, so this may be a file from elsewhere. It goes back through that same link.
   if (await linkNew(away, join(folder, path)).then(() => true, () => false)) await unlink(away);
   return false;
@@ -864,13 +1064,20 @@ async function moveAway(folder: string, path: string, to: string): Promise<boole
 
 /** Undoes as much as was done. What the user saved in the place of a new file stays there. */
 async function putBack(folder: string, room: string, steps: Step[]) {
+  // An old file that did not move yet can also be there under the name of a new one.
+  const still = new Set(hadOld(steps).flatMap(({ path }) => {
+    const stat = statOf(join(room, 'old', path)) ? null : statOf(join(folder, path));
+    return stat ? [idOf(stat)] : [];
+  }));
   for (const { path, new: made } of steps.toReversed()) {
-    if (made === null || !(await isWithin(folder, path)) || (await digestOf(join(folder, path))) !== made) continue;
+    const now = made === null ? null : statOf(join(folder, path));
+    if (!now || still.has(idOf(now)) || !isWithin(folder, path) || (await digestOf(join(folder, path))) !== made) continue;
     const undone = join(room, 'undone');
     if ((await takeAway(folder, path, undone)) === made) continue;
     // Someone saved it in the same moment.
     await giveBack(folder, path, undone);
   }
+  await dropEmpty(folder, steps.filter(({ old }) => old === null));
   await returnOld(folder, room, steps);
 }
 
@@ -881,7 +1088,7 @@ async function returnOld(folder: string, room: string, steps: Step[]) {
 
 async function giveBack(folder: string, path: string, from: string) {
   const place = join(folder, path);
-  if (!(await isWithin(folder, path))) return; // It stays with us.
+  if (!isWithin(folder, path)) return; // It stays with us.
   if ((await lstat(place).catch(() => null))?.isDirectory()) await removeEmpty(place).catch(() => {});
   try {
     await mkdir(dirname(place), { recursive: true });
@@ -890,7 +1097,7 @@ async function giveBack(folder: string, path: string, from: string) {
       await copyNew(join(from, path), place); // Then a copy. Ours stays where it is.
       return false;
     });
-    if (!(await isWithin(folder, path))) return void (await unlink(place)); // It led elsewhere, so it stays with us.
+    if (!isWithin(folder, path)) return void (await unlink(place)); // It led elsewhere, so it stays with us.
     if (!isLinked) return;
   } catch (error) {
     if (!IN_THE_WAY.has((error as NodeJS.ErrnoException).code ?? '')) throw error;
@@ -925,22 +1132,27 @@ async function removeEmpty(folder: string) {
   await rmdir(folder);
 }
 
+async function dropEmpty(folder: string, gone: { path: string }[]) {
+  for (const place of new Set(gone.map(({ path }) => dirname(path)))) await dropEmptyFolders(folder, place).catch((error: unknown) => logFault('removing empty folders', error));
+}
+
 async function dropEmptyFolders(folder: string, path: string) {
   for (let up = path; up !== '.'; up = dirname(up)) {
-    if (!(await isWithin(folder, up))) return;
+    if (!isWithin(folder, up)) return;
     const isGone = await rmdir(join(folder, up)).then(() => true, (error: NodeJS.ErrnoException) => error.code === 'ENOENT');
     if (!isGone) return;
   }
 }
 
 /** Puts the new index in place, with what git remembers about each file, so that it need not read them again. */
-async function finishIndex(folder: string, made: string, index: string) {
+async function finishIndex(folder: string, made: string, index: string, check: () => void) {
   await withOwnSettings(folder, { filters: true }, (run) =>
     run(['update-index', '-q', '--refresh'], undefined, { env: { GIT_INDEX_FILE: made }, settings: WHOLE }).catch(() => {}), // It fails when the user has other changes.
   );
   const mode = await stat(index).then((one) => one.mode & 0o777, () => 0o644);
   await chmod(made, mode);
   await flush(made);
+  check();
   await rename(made, index);
   await flush(dirname(index)).catch((error: unknown) => logFault('flushing the index', error)); // It is there, so it cannot be undone any more.
 }

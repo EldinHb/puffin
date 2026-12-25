@@ -85,13 +85,14 @@ export function usedBy({ chat, turns }: Pick<ChatState, 'chat' | 'turns'>): Usag
   return chat.used && now ? addUsage(chat.used, now) : (chat.used ?? now);
 }
 
-/** Dollars count where they are known. */
+/** Dollars count where they are known. Nothing beside something unknown is not an amount. */
 export function addUsage(one: Usage, other: Usage): Usage {
+  const isUnknown = (one.dollars === null || other.dollars === null) && !one.dollars && !other.dollars;
   return {
     inputTokens: one.inputTokens + other.inputTokens,
     cachedTokens: one.cachedTokens + other.cachedTokens,
     outputTokens: one.outputTokens + other.outputTokens,
-    dollars: one.dollars === null && other.dollars === null ? null : (one.dollars ?? 0) + (other.dollars ?? 0),
+    dollars: isUnknown ? null : (one.dollars ?? 0) + (other.dollars ?? 0),
   };
 }
 
