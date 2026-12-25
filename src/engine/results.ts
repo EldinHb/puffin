@@ -48,7 +48,7 @@ export class Results {
   }
 
   /** Shows what is in the copies after a turn. A turn that changed nothing leaves the result before it open. */
-  async show(turn: Turn, proposed: Map<string, string>, add: (item: Added) => void) {
+  async show(turn: Turn, proposed: Map<string, string>, add: (item: Added) => void, isInTeam = false) {
     const made = await this.copies.finish(this.store.chat(turn.chatId)!, turn);
     if (!this.store.isOpen) return;
     this.setSeen(turn.chatId);
@@ -64,6 +64,7 @@ export class Results {
       const about = `The agent made them in its copy of ${this.store.repository(repositoryId)!.name}. Your own ${names.length === 1 ? 'branch did' : 'branches did'} not change, and Accept does not bring them. Ask the agent to push or merge them when you want them. Puffin keeps them, also when this chat is removed.`;
       add({ kind: 'step', action: 'other', title: visible(title), detail: null, about: visible(about), note: null, helper: null, output: null, state: 'done' });
     }
+    if (isInTeam) return; // The result comes when the team is done, and has all of it.
     const last = this.last(turn.chatId);
     const before = last?.state === 'open' || last?.state === 'partly-accepted' ? last : undefined;
     const messageOf = ({ repositoryId, message }: Finished['repositories'][number]) =>

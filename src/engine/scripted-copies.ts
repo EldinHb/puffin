@@ -1,6 +1,6 @@
 import { basename, dirname } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { ProblemError, type ChangedFile, type Chat, type FileDiff, type Kept, type Repository, type ResultItem, type Turn, type Worktree } from '../protocol/index.ts';
+import { ProblemError, type ChangedFile, type Chat, type FileDiff, type Kept, type Repository, type ResultItem, type Task, type Turn, type Worktree } from '../protocol/index.ts';
 import type { Accepted, Copies, Finished } from './copies.ts';
 
 /** What a chat changes, one more file after each turn. */
@@ -61,11 +61,14 @@ interface Copy {
   wasRefused: boolean;
   /** The next result still has a clash. */
   isClashing: boolean;
+  /** Of a worker in a team: its task, and what went wrong with it already. */
+  task: string;
+  wrong: Set<string>;
 }
 
 /**
  * Plays copies for the fake agent, in memory only: no file is touched and no command is run. A chat
- * gets them when the word "job" is in its first message, or when it has several repositories;
+ * gets them when the word "job" or "team" is in its first message, or when it has several repositories;
  * docs/development.md lists the other words.
  */
 export class ScriptedCopies implements Copies {
@@ -77,11 +80,15 @@ export class ScriptedCopies implements Copies {
 
   /** The fake agent tells what it was asked. */
   heard(folder: string, text: string) {
-    this.copy(basename(dirname(folder))).text = text.toLowerCase();
+    const copy = this.copy(basename(dirname(folder)));
+    copy.text = text.toLowerCase();
+    if (!copy.text.includes('your task: ')) return;
+    copy.task = copy.text.split('your task: ')[1]!;
+    copy.wrong = new Set();
   }
 
   areFor(chat: Chat, repositories: Repository[]) {
-    return repositories.length > 1 || chat.title.toLowerCase().includes('job');
+    return repositories.length > 1 || /\b(job|team)\b/.test(chat.title.toLowerCase());
   }
 
   create(chat: Chat, { folder, name }: Repository): Promise<Worktree> {
@@ -139,24 +146,26 @@ export class ScriptedCopies implements Copies {
     return Promise.resolve([]);
   }
 
-  async run(_: Worktree, command: string, __: boolean, signal: AbortSignal) {
+  async run({ folder }: Worktree, command: string, __: boolean, signal: AbortSignal) {
     await sleep(this.pace * 60, undefined, { signal });
-    const hasWorked = !command.includes('fail');
+    const hasWorked = !command.includes('fail') && !this.goesWrong(this.copy(basename(dirname(folder))), 'red tests');
     return { hasWorked, output: hasWorked ? '43 passed in 1.8 s' : '✗ uses the day of the garden\n42 passed, 1 failed' };
   }
 
   finish(chat: Chat, turn: Turn): Promise<Finished> {
     const copy = this.copy(chat.id);
-    const isNew = !copy.text.includes('why');
+    // The work of a team comes from its workers.
+    const isOfTeam = chat.lead !== undefined || chat.team?.state === 'working' || chat.team?.state === 'stopped' || copy.text.startsWith('you lead a team');
+    const isNew = isOfTeam ? JSON.stringify(copy.files) !== JSON.stringify(copy.history.at(-1)?.files ?? {}) : !copy.text.includes('why');
     const [first, ...others] = chat.repositories.filter(({ access }) => access === 'change').map(({ repositoryId }) => repositoryId);
     const files = { ...copy.files };
     // Looking again after the same turn finds the same.
-    if (isNew && first && copy.history.at(-1)?.turn !== turn.number) {
+    if (isNew && !isOfTeam && first && copy.history.at(-1)?.turn !== turn.number) {
       const known = files[first] ?? [];
       const next = copy.text.includes('large') ? LARGE : copy.text.includes('program') ? RUNNABLE : copy.text.includes('picture') ? PICTURE : WORK[known.length];
       files[first] = [...known, next ?? { path: `notes/${turn.number}.md`, added: 1, removed: 0, change: 'added' }];
     }
-    if (isNew && copy.text.includes('both')) for (const id of others) files[id] = OTHER_WORK;
+    if (isNew && !isOfTeam && copy.text.includes('both')) for (const id of others) files[id] = OTHER_WORK;
     this.set(copy, turn.number, files);
     const changed = chat.repositories.filter(({ repositoryId, access }) => access === 'change' && files[repositoryId]?.length);
     const gaps: Finished['repositories'][number]['gaps'] = copy.text.includes('submodule') ? ['submodules'] : [];
@@ -213,6 +222,36 @@ export class ScriptedCopies implements Copies {
     return Promise.resolve({ accepted, problem: null });
   }
 
+  async bringUp(worker: Chat, lead: Chat) {
+    await sleep(this.pace * 30);
+    const copy = this.copy(worker.id);
+    const title = copy.task.split('\n')[0]!;
+    const { repositoryId } = lead.repositories.find(({ access }) => access === 'change')!;
+    const path = `src/${title.replaceAll(/\W+/g, '-')}.ts`;
+    const changes: Task['changes'] = [{ repositoryId, files: [{ path, added: 12, removed: 0, change: 'added' }] }];
+    copy.files = { [repositoryId]: changes[0]!.files };
+    return { clashes: this.goesWrong(copy, 'overlap') ? [path] : [], changes };
+  }
+
+  takeIn(lead: Chat, worker: Chat) {
+    const { files } = this.copy(lead.id);
+    const next = { ...files };
+    for (const [id, theirs] of Object.entries(this.copy(worker.id).files)) next[id] = [...(files[id] ?? []).filter(({ path }) => !theirs.some((one) => one.path === path)), ...theirs];
+    this.copy(lead.id).files = next;
+    return Promise.resolve(true);
+  }
+
+  taskDiff(_: Chat, { title }: Task): Promise<FileDiff> {
+    return Promise.resolve({ before: null, after: `// ${title}\nexport const linkTo = (garden: Garden) => new URL(garden.id, "https://garden.example");\n`, omitted: null });
+  }
+
+  /** Once for a task that plays it. */
+  private goesWrong({ task, wrong }: Copy, word: string) {
+    if (!task.includes(`play: ${word}`) || wrong.has(word)) return false;
+    wrong.add(word);
+    return true;
+  }
+
   lateSaves() {
     return Promise.resolve();
   }
@@ -266,7 +305,7 @@ export class ScriptedCopies implements Copies {
 
   private copy(chatId: string): Copy {
     let copy = this.copies.get(chatId);
-    if (!copy) this.copies.set(chatId, (copy = { text: '', files: {}, history: [], before: {}, wasRefused: false, isClashing: false }));
+    if (!copy) this.copies.set(chatId, (copy = { text: '', files: {}, history: [], before: {}, wasRefused: false, isClashing: false, task: '', wrong: new Set() }));
     return copy;
   }
 }

@@ -1,4 +1,4 @@
-import type { ChangedRepository, Chat, FileDiff, Kept, Problem, Repository, ResultItem, Turn, Worktree } from '../protocol/index.ts';
+import type { ChangedRepository, Chat, FileDiff, Kept, Problem, Repository, ResultItem, Task, Turn, Worktree } from '../protocol/index.ts';
 
 /**
  * What happens to the files of a chat that has its own copies. The engine decides when, and keeps the
@@ -45,6 +45,12 @@ export interface Copies {
   undoRewind(chat: Chat): Promise<Accepted['saved']>;
   /** Makes branches of the user of what is `kept`, and never moves one that is there. */
   keepBranches(chat: Chat): Promise<{ repositoryId: string; name: string; as: string }[]>;
+  /** For a team: brings the work of the lead into the copies of a worker, and returns what clashes there and what the worker itself changed since its task began. */
+  bringUp(worker: Chat, lead: Chat): Promise<{ clashes: string[]; changes: Task['changes'] }>;
+  /** Gives the copies of the lead exactly what those of the worker have. False, and nothing changed, when the lead has something else by now than `bringUp` saw. */
+  takeIn(lead: Chat, worker: Chat): Promise<boolean>;
+  /** A changed file of a task, as it was handed in. */
+  taskDiff(worker: Chat, task: Task, repositoryId: string, path: string): Promise<FileDiff>;
   /** Deletes the copies of a chat that does not exist any more. */
   remove(chat: Chat): Promise<void>;
   /** Makes room by deleting copies that nobody used for a long time. They come back when they are needed. */

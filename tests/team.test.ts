@@ -1,0 +1,277 @@
+import { expect, test } from 'vitest';
+import { progressOf, repositoriesOf, taskStatus, teamAsks, workerOf, type ResultItem, type Task, type TeamItem } from '../src/protocol/index.ts';
+import { eventually, firstOf, naming, online, start, startChat, stop, TestClient, until } from './engine-client.ts';
+
+// A whole team, played by the fake agents and the scripted copies.
+
+const cardOf = (client: TestClient, id: string) => client.chat(id).items.find((item): item is TeamItem => item.kind === 'team')!;
+const resultOf = (client: TestClient, id: string) => client.chat(id).items.findLast((item): item is ResultItem => item.kind === 'result');
+const taskOf = (client: TestClient, id: string, title: string): Task => client.chat(id).team!.tasks.find((one) => one.title === title)!;
+const says = (client: TestClient, id: string, title: string) => {
+  const { column, text } = taskStatus(client.chat(id), taskOf(client, id, title));
+  return `${column}: ${text}`;
+};
+const teamOf = (client: TestClient, id: string) => client.chat(id).chat.team;
+const isDone = (client: TestClient, id: string) => eventually(() => expect(teamOf(client, id)?.state).toBe('done'));
+const running = (client: TestClient, id: string) => client.chat(id).team!.workers.filter(({ turns }) => turns.at(-1)?.state === 'working');
+
+/** A yes with everything as it was proposed. */
+const yes = (card: TeamItem, more: object = {}) => ({
+  ...naming(card),
+  answer: { workers: card.workers.map(({ name, agentId, modelId, effortId }) => ({ name, agentId, modelId, effortId })), mode: card.mode, withReview: true, ...more },
+  text: null,
+});
+
+async function propose(client: TestClient, text: string) {
+  const id = await startChat(client, text);
+  await until(client, id, 'Proposes a team');
+  return { id, card: cardOf(client, id) };
+}
+
+async function begin(client: TestClient, text: string, more?: object) {
+  const { id, card } = await propose(client, text);
+  await client.ask('answerTeam', yes(card, more));
+  return id;
+}
+
+const messagesOf = async (client: TestClient, id: string) => {
+  await client.ask('loadMessages', { chatId: id });
+  await eventually(() => expect(client.chat(id).team!.messages).not.toBeNull());
+  return client.chat(id).team!.messages!;
+};
+
+test('a team starts after a yes, and its work becomes one result', async () => {
+  const client = await online();
+  const { id, card } = await propose(client, 'Share a garden, with a team');
+  expect(client.chat(id).team).toBeUndefined();
+  expect(card.workers).toMatchObject([
+    { name: 'Backend', agentId: 'fake', modelId: 'fake-large', effortId: 'high', isReviewer: false },
+    { name: 'Frontend', agentId: 'codex', isReviewer: false },
+    { name: 'Reviewer', agentId: 'antigravity', isReviewer: true }, // Of a vendor that made none of it.
+  ]);
+  expect(card).toMatchObject({ mode: 'edits', suggestedLimit: 10 });
+
+  await client.ask('answerTeam', yes(card));
+  await isDone(client, id);
+  await until(client, id, 'Ready to accept');
+  expect(resultOf(client, id)!.repositories[0]!.files.map(({ path }) => path).sort()).toEqual(['src/connect-the-two.ts', 'src/draw-the-button.ts', 'src/make-the-links.ts']);
+  expect(client.texts(id).at(-1)).toContain('Every garden has a button');
+  expect(says(client, id, 'Make the links')).toBe('finish: Ready to accept');
+  expect(progressOf(client.chat(id))).toEqual({ done: 4, all: 4 });
+
+  // Workers are in no list, and have no result.
+  expect([...client.state.chats.keys()]).toEqual([id]);
+  const fresh = await online(new TestClient());
+  expect([...fresh.state.chats.keys()]).toEqual([id]);
+  expect(fresh.chat(id).team).toMatchObject({ workers: [{}, {}, {}], tasks: [{}, {}, {}, {}], messages: null });
+  for (const { items } of client.chat(id).team!.workers) expect(items.some(({ kind }) => kind === 'result')).toBe(false);
+  // The other two were done before the one that waits for them.
+  const [links, button, both] = ['Make the links', 'Draw the button', 'Connect the two'].map((title) => taskOf(client, id, title)) as [Task, Task, Task];
+  expect(both.startedAt!).toBeGreaterThanOrEqual(Math.max(links.takenInAt!, button.takenInAt!));
+
+  const { repositoryId, files } = links.changes[0]!;
+  expect((await client.ask('loadTaskDiff', { taskId: links.id, repositoryId, path: files[0]!.path })).after).toContain('linkTo');
+  await expect(client.ask('loadTaskDiff', { taskId: links.id, repositoryId, path: '.env' })).rejects.toThrow('not in this task');
+
+  await client.ask('acceptResult', { ...naming(resultOf(client, id)!) });
+  expect(says(client, id, 'Make the links')).toBe('finish: Accepted');
+});
+
+test('a no starts nothing, and the agent hears why', async () => {
+  const client = await online();
+  const { id, card } = await propose(client, 'Share a garden, with a team');
+  await client.ask('answerTeam', { ...naming(card), answer: null, text: 'Too much for this' });
+  await eventually(() => expect(client.texts(id).at(-1)).toContain('I keep in mind what you said'));
+  expect(cardOf(client, id).answer).toEqual({ isStarted: false, text: 'Too much for this' });
+  expect(teamOf(client, id)).toBeUndefined();
+});
+
+test('tasks that cannot run side by side are refused, and nobody is asked', async () => {
+  const client = await online();
+  const id = await startChat(client, 'Share a garden, with a team in a chain');
+  await eventually(() => expect(client.texts(id).at(-1)).toContain('No two of these tasks'));
+  expect(cardOf(client, id)).toBeUndefined();
+});
+
+test('a yes has to fit the card', async () => {
+  const client = await online();
+  const { id, card } = await propose(client, 'Share a garden, with a team');
+  const { answer, ...ask } = yes(card);
+  await expect(client.ask('answerTeam', { ...ask, answer: { ...answer, workers: answer.workers.slice(1) } })).rejects.toThrow('Choose one agent for Backend');
+  await expect(client.ask('answerTeam', { ...ask, answer: { ...answer, workers: answer.workers.map((one) => ({ ...one, modelId: 'nothing' })) } })).rejects.toThrow('does not have this model');
+  expect((await client.request('answerTeam', { ...ask, answer: { ...answer, mode: 'full' as never } })).ok).toBe(false);
+  expect(cardOf(client, id).state).toBe('open');
+});
+
+test('without the review there is no reviewer', async () => {
+  const client = await online();
+  const id = await begin(client, 'Share a garden, with a team', { withReview: false });
+  await isDone(client, id);
+  expect(client.chat(id).team!.workers.map(({ chat }) => chat.title)).toEqual(['Backend', 'Frontend']);
+  expect(client.chat(id).team!.tasks.some(({ isReview }) => isReview)).toBe(false);
+});
+
+test('an approval of a worker is with the chat of the lead, and others go on meanwhile', async () => {
+  const client = await online();
+  const id = await begin(client, 'Share a garden, with a team: approval');
+  await until(client, id, 'Asks for approval');
+  const [ask] = teamAsks(client.chat(id));
+  expect(workerOf(client.chat(id), ask!)?.title).toBe('Backend');
+  expect(says(client, id, 'Make the links')).toBe('build: Asks for approval');
+  await eventually(() => expect(taskOf(client, id, 'Draw the button').takenInAt).not.toBeNull());
+  await client.ask('answerApproval', { ...naming(ask!), allowed: true });
+  await isDone(client, id);
+});
+
+test('a question goes to the lead and not to the user', async () => {
+  const client = await online();
+  const id = await begin(client, 'Share a garden, with a team: asks the lead');
+  await isDone(client, id);
+  expect(client.chat(id).items.some(({ kind }) => kind === 'question')).toBe(false);
+  expect(client.chat(id).team!.workers.flatMap(({ items }) => items).some(({ kind }) => kind === 'question')).toBe(false);
+  const [question, answer] = await messagesOf(client, id);
+  expect(question).toMatchObject({ kind: 'question', to: [id], waitingFor: [], text: 'How long does a link work?' });
+  expect(answer).toMatchObject({ from: id, to: [question!.from], waitingFor: [] });
+  // The user can see that these turns were not theirs.
+  expect(client.chat(id).turns.map(({ startedBy }) => startedBy)).toEqual([undefined, 'team', 'team']);
+});
+
+test('what only the user knows, the lead asks', async () => {
+  const client = await online();
+  const id = await begin(client, 'Share a garden, with a team: asks the user');
+  await until(client, id, 'Has a question');
+  const question = client.chat(id).items.findLast(({ kind }) => kind === 'question')!;
+  await client.ask('answerQuestion', { ...naming(question), choices: ['One week'], text: null });
+  await isDone(client, id);
+  expect((await messagesOf(client, id)).some(({ text }) => text === 'The user says: One week.')).toBe(true);
+});
+
+test('a clash, failed tests and a finding each bring a task back to its worker', async () => {
+  const client = await online();
+  const { id, card } = await propose(client, 'Share a garden, with a team: overlap, red tests, finding, message');
+  await client.ask('updateRepository', { repositoryId: firstOf(client).id, test: 'npm test' });
+  const seen = new Set<string>();
+  const links = () => client.state.chats.get(id)?.team?.tasks.find(({ title }) => title === 'Make the links');
+  await client.ask('answerTeam', yes(card));
+  await eventually(() => {
+    for (const { type, ...message } of client.messages) if (type === 'change' && 'change' in message && message.change.type === 'task' && message.change.task.id === links()?.id) seen.add(JSON.stringify([message.change.task.check?.state, message.change.task.check?.clashes.length, message.change.task.check?.tests[0]?.state]));
+    expect(teamOf(client, id)?.state).toBe('done');
+  });
+  expect([...seen]).toContain('["returned",1,null]');
+  expect([...seen]).toContain('["returned",0,"failed"]');
+  expect(links()).toMatchObject({ check: { state: 'passed', tests: [{ state: 'passed' }] }, findings: [{ round: 1, isSolved: true }], question: null });
+  expect(links()!.reviewedAt).not.toBeNull();
+  const finding = (await messagesOf(client, id)).find(({ kind }) => kind === 'finding');
+  expect(finding).toMatchObject({ to: [links()!.workerId], text: '- A link of a garden that was removed still works.' });
+});
+
+test('who forgets to hand in is told once, and then the lead decides', async () => {
+  const client = await online();
+  const id = await begin(client, 'Share a garden, with a team: forgets');
+  await isDone(client, id);
+  const texts = (await messagesOf(client, id)).map(({ text }) => text);
+  expect(texts.filter((text) => text.startsWith('You did not hand in'))).toHaveLength(1);
+  expect(texts.some((text) => text.includes('twice without handing in'))).toBe(true);
+});
+
+test('when the turn of a worker fails, the lead lets it try again', async () => {
+  const client = await online();
+  const id = await begin(client, 'Share a garden, with a team: breaks');
+  await isDone(client, id);
+  expect((await messagesOf(client, id)).some(({ text }) => text.startsWith('The turn of Backend failed'))).toBe(true);
+});
+
+test('Stop stops everyone, Continue goes on, and the chat can do nothing else meanwhile', async () => {
+  stop();
+  await start(5);
+  const client = await online();
+  const id = await begin(client, 'Share a garden, with a team: slow');
+  await eventually(() => expect(running(client, id)).toHaveLength(2));
+  await until(client, id, 'The team is working');
+  const worker = client.chat(id).team!.workers[0]!.chat;
+  await expect(client.ask('sendMessage', { chatId: worker.id, text: 'Hello' })).rejects.toThrow('only its lead speaks with you');
+  await expect(client.ask('rewind', { chatId: id, turnId: client.chat(id).turns[0]!.id })).rejects.toThrow('still working');
+
+  await eventually(() => expect(taskOf(client, id, 'Draw the button').takenInAt).not.toBeNull());
+  await client.ask('stopTurn', { chatId: id });
+  await eventually(() => expect(running(client, id)).toHaveLength(0));
+  expect(says(client, id, 'Make the links')).toBe('build: Stopped');
+  // What is together by now can be accepted, or the team goes on.
+  await eventually(() => expect(resultOf(client, id)?.repositories[0]?.files).toHaveLength(1));
+  await until(client, id, 'Stopped');
+
+  await client.ask('continueChat', { chatId: id });
+  await isDone(client, id);
+  await eventually(() => expect(resultOf(client, id)!.repositories[0]!.files).toHaveLength(3));
+});
+
+test('a result that is accepted after Stop ends the team', async () => {
+  stop();
+  await start(5);
+  const client = await online();
+  const id = await begin(client, 'Share a garden, with a team: slow');
+  await eventually(() => expect(taskOf(client, id, 'Draw the button').takenInAt).not.toBeNull());
+  await client.ask('stopTurn', { chatId: id });
+  await eventually(() => expect(resultOf(client, id)?.state).toBe('open'));
+  await client.ask('acceptResult', { ...naming(resultOf(client, id)!) });
+  expect(teamOf(client, id)?.state).toBe('done');
+  expect(client.chat(id).team!.tasks.map(({ title }) => title)).toEqual(['Draw the button']);
+});
+
+test('one worker can be stopped and go on, and the lead hears it', async () => {
+  stop();
+  await start(5);
+  const client = await online();
+  const id = await begin(client, 'Share a garden, with a team: slow');
+  await eventually(() => expect(running(client, id)).toHaveLength(2));
+  const worker = client.chat(id).team!.workers[0]!.chat.id;
+  await client.ask('stopTurn', { chatId: worker });
+  await eventually(() => expect(says(client, id, 'Make the links')).toBe('build: Stopped'));
+  await eventually(() => expect(taskOf(client, id, 'Draw the button').takenInAt).not.toBeNull());
+  await eventually(() => expect(teamOf(client, id)).toMatchObject({ state: 'stopped', problem: null }));
+  await client.ask('continueChat', { chatId: id });
+  await isDone(client, id);
+  expect((await messagesOf(client, id)).some(({ text }) => text === 'The user stopped Backend.')).toBe(true);
+});
+
+test('one limit counts for everyone, and more of it lets the team go on', async () => {
+  const client = await online();
+  const { id, card } = await propose(client, 'Share a garden, with a team');
+  await client.ask('answerTeam', yes(card, { limit: 0.02 }));
+  await until(client, id, 'Stopped at its limit');
+  expect(teamOf(client, id)?.state).toBe('stopped');
+  await eventually(() => expect(running(client, id)).toHaveLength(0));
+  const limits = client.chat(id).items.filter(({ kind }) => kind === 'limit');
+  expect(limits).toHaveLength(1);
+  await client.ask('answerLimit', { ...naming(limits[0]!), limit: 'none' });
+  await isDone(client, id);
+});
+
+test('after a crash nothing goes on by itself, and Continue finishes it', async () => {
+  stop();
+  await start(5);
+  const before = await online();
+  const id = await begin(before, 'Share a garden, with a team: slow');
+  await eventually(() => expect(running(before, id)).toHaveLength(2));
+  stop();
+  await start();
+  const client = await online(new TestClient());
+  expect(teamOf(client, id)?.state).toBe('stopped');
+  expect(running(client, id)).toHaveLength(0);
+  await eventually(() => expect(client.state.agents).toHaveLength(3));
+  await client.ask('continueChat', { chatId: id });
+  await isDone(client, id);
+  expect(client.chat(id).team!.tasks.every(({ takenInAt }) => takenInAt !== null)).toBe(true);
+});
+
+test('a chat that is removed takes its team along, and comes back with it', async () => {
+  const client = await online();
+  const id = await begin(client, 'Share a garden, with a team');
+  await isDone(client, id);
+  await until(client, id, 'Ready to accept');
+  await client.ask('removeChat', { chatId: id });
+  expect((await online(new TestClient())).state.chats.size).toBe(0);
+  await client.ask('restoreChat', { chatId: id });
+  expect(client.chat(id).team).toMatchObject({ workers: [{}, {}, {}], tasks: [{}, {}, {}, {}] });
+  expect(repositoriesOf(client.state, client.chat(id).chat)).toHaveLength(1);
+});

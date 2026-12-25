@@ -33,6 +33,7 @@ const COMMIT_HOOKS = ['pre-commit', 'prepare-commit-msg', 'commit-msg', 'post-co
 
 type Mine = ChatRepository & { worktree: Worktree };
 
+const NO_TEAMS = new ProblemError('invalid', 'Agents cannot work in a team in real copies yet.');
 const cannot = (message: string, fix: string | null = null) => new ProblemError('cannot-accept', message, fix);
 
 /**
@@ -55,6 +56,19 @@ export class Worktrees implements Copies {
     /** Keeps what the engine takes away or replaces. In the data folder, so that no agent can see it. */
     private readonly keptHome: string,
   ) {}
+
+  // The work of a team comes together in part B of docs/teams.md. Until then no real agent has the tools for it.
+  bringUp(): Promise<never> {
+    return Promise.reject(NO_TEAMS);
+  }
+
+  takeIn(): Promise<never> {
+    return Promise.reject(NO_TEAMS);
+  }
+
+  taskDiff(): Promise<never> {
+    return Promise.reject(NO_TEAMS);
+  }
 
   areFor(_: Chat, repositories: Repository[]) {
     return repositories.every(({ noCheckpoints, noWorktrees }) => !noCheckpoints && !noWorktrees);

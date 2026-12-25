@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { Job } from './jobs.ts';
 import type { AgentProcess } from './leftovers.ts';
-import { Change, Chat, Item, Project, Repository, Turn, type Checkpoint, type NumberedChange, type Snapshot, ProblemError } from '../protocol/index.ts';
+import { AgentMessage, Change, Chat, Item, Project, Repository, Task, Turn, type Checkpoint, type NumberedChange, type Snapshot, ProblemError } from '../protocol/index.ts';
 import { damaged, explained } from '../system/problems.ts';
 import { repositoryIn, upgradeChat, upgradeItem, upgradeProject, upgradeTurn } from './upgrade.ts';
 
@@ -92,6 +92,14 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
   `,
   // By which a process can be found when what started it is gone.
   'alter table process add column mark text;',
+  // Teams. A worker is a chat with a lead.
+  `
+  create table task (id text primary key, body text not null, chatId text not null generated always as (body ->> 'chatId') stored) strict;
+  create index taskOfChat on task (chatId);
+  create table agentMessage (id text primary key, body text not null, chatId text not null generated always as (body ->> 'chatId') stored) strict;
+  create index messageOfChat on agentMessage (chatId);
+  create index workerOfChat on chat (body ->> '$.lead.chatId') where body ->> '$.lead.chatId' is not null;
+  `,
 ];
 
 /** A project was one folder, and becomes one with one repository. Windows get a new snapshot. */
@@ -134,7 +142,8 @@ const NOT_REWOUND = `turnId not in (select id from turn where body ->> 'removedA
 const LAST_ITEMS = `${NOT_REWOUND} and (body ->> 'state' in ('open', 'partly-accepted') or (chatId, number) in
   (select chatId, max(number) from item where body ->> 'kind' = 'result' and ${NOT_REWOUND} group by chatId))`;
 
-type StoredKind = 'project' | 'repository' | 'chat' | 'turn' | 'item';
+type StoredKind = 'project' | 'repository' | 'chat' | 'turn' | 'item' | 'task' | 'agentMessage';
+const IS_WORKER = `body ->> '$.lead.chatId'`;
 
 /** The database. Every write also adds the numbered change that windows follow. */
 export class Store {
@@ -225,16 +234,63 @@ export class Store {
   }
 
   putChat(chat: Chat) {
-    this.put('chat', chat, { type: 'chat', chat });
+    this.put('chat', chat, { type: chat.lead ? 'worker' : 'chat', chat });
   }
 
-  /** Stores the chat as removed. Windows drop it. */
+  /** Stores the chat as removed, with its team. Windows drop it. */
   removeChat(chat: Chat) {
-    this.put('chat', chat, { type: 'chat-removed', chatId: chat.id });
+    this.write(() => {
+      this.setRemoved(chat.id, chat.removedAt);
+      this.put('chat', chat, { type: 'chat-removed', chatId: chat.id });
+    });
   }
 
   restoreChat(chat: Chat) {
-    this.put('chat', chat, { type: 'chat-restored', chat, turns: this.lastTurns(chat.id), items: this.lastItems(chat.id) });
+    this.write(() => {
+      this.setRemoved(chat.id, null);
+      const workers = this.workers(chat.id);
+      const all = [chat, ...workers].map(({ id }) => id);
+      this.put('chat', chat, { type: 'chat-restored', chat, turns: all.flatMap((id) => this.lastTurns(id)), items: all.flatMap((id) => this.lastItems(id)), workers, tasks: this.tasks(chat.id) });
+    });
+  }
+
+  /** Of the workers in its teams. Windows need not hear it: they go by the lead. */
+  private setRemoved(leadId: string, removedAt: number | null) {
+    this.db.prepare(`update chat set body = json_set(body, '$.removedAt', ?) where ${IS_WORKER} = ?`).run(removedAt, leadId);
+  }
+
+  /** The workers in all teams that this chat had, the oldest first. */
+  workers(leadId: string): Chat[] {
+    return this.read(Chat, `from chat where ${IS_WORKER} = ? order by rowid`, leadId);
+  }
+
+  allWorkers(): Chat[] {
+    return this.read(Chat, `from chat where ${IS_WORKER} is not null and ${NOT_REMOVED} order by rowid`);
+  }
+
+  putTask(task: Task) {
+    this.put('task', task, { type: 'task', task });
+  }
+
+  task(id: string): Task | undefined {
+    return this.read(Task, 'from task where id = ?', id)[0];
+  }
+
+  /** Of all teams that this chat had, in their order. */
+  tasks(chatId: string): Task[] {
+    return this.read(Task, `from task where chatId = ? order by body ->> 'number'`, chatId);
+  }
+
+  putMessage(message: AgentMessage) {
+    this.put('agentMessage', message, { type: 'agent-message', message });
+  }
+
+  messages(chatId: string): AgentMessage[] {
+    return this.read(AgentMessage, `from agentMessage where chatId = ? order by body ->> 'number'`, chatId);
+  }
+
+  nextMessageNumber(chatId: string): number {
+    return Number(this.db.prepare(`select coalesce(max(body ->> 'number'), 0) + 1 as next from agentMessage where chatId = ?`).get(chatId)!.next);
   }
 
   /** Takes the turns from this number on away, with everything in them. */
@@ -315,7 +371,7 @@ export class Store {
     if (!old.length) return;
     this.write(() => {
       for (const { id } of old) {
-        for (const table of ['item', 'turn', 'session', 'sessionBefore', 'prompt', 'received']) this.db.prepare(`delete from ${table} where chatId = ?`).run(id!);
+        for (const table of ['task', 'agentMessage', 'item', 'turn', 'session', 'sessionBefore', 'prompt', 'received']) this.db.prepare(`delete from ${table} where chatId = ?`).run(id!);
         this.db.prepare('delete from chat where id = ?').run(id!);
       }
       this.db.exec('delete from change');
@@ -529,7 +585,9 @@ export class Store {
     return {
       projects: this.projects(),
       repositories: this.repositories(),
-      chats: this.read(Chat, `from chat where body ->> 'removedAt' is null order by rowid`),
+      chats: this.read(Chat, `from chat where ${NOT_REMOVED} and ${IS_WORKER} is null order by rowid`),
+      workers: this.allWorkers(),
+      tasks: this.read(Task, `from task where body ->> 'droppedAt' is null order by body ->> 'number'`),
       turns: this.read(Turn, `from turn where (chatId, number) in (select chatId, max(number) from turn where ${NOT_REMOVED} group by chatId)`),
       items: this.read(Item, `from item where ${LAST_ITEMS} order by number`),
     };

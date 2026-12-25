@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { ProblemError, type Agent, type AgentMode } from '../../protocol/index.ts';
 import type { ScriptedCopies } from '../scripted-copies.ts';
+import { FakeTeam } from './fake-team.ts';
 import { ADDRESS_REASON, MODES, SENDS_REASON, type AgentAdapter, type Step, type TurnEvents, type TurnInput } from './agent.ts';
 
 /** While a file with this name is in the data folder, where the engine runs, nobody is signed in. */
@@ -66,6 +67,8 @@ const KINDS = {
  * A word in the message chooses what it does; docs/development.md lists them.
  */
 export class FakeAgent implements AgentAdapter {
+  private readonly team = new FakeTeam();
+
   /** The time between two words, in milliseconds. */
   constructor(
     private readonly pace = 15,
@@ -86,12 +89,13 @@ export class FakeAgent implements AgentAdapter {
     };
   }
 
-  async run({ prompt, repositories, modelId, effortId, modeId, signal }: TurnInput, events: TurnEvents) {
+  async run({ prompt: given, repositories, modelId, effortId, modeId, team, signal }: TurnInput, events: TurnEvents) {
     const [{ folder, sandbox, allowRules }] = repositories;
     const { models, modes, takesMessages } = KINDS[this.id];
+    let prompt = given;
     const hasPrice = models.find((model) => model.id === modelId)?.hasPrice;
     let spent = 0;
-    this.copies?.heard(folder, prompt ?? '');
+    this.copies?.heard(folder, given ?? '');
     let mode = modeId;
     events.onMode((next) => {
       const chosen: AgentMode | undefined = modes.find(({ id }) => id === next);
@@ -129,11 +133,14 @@ export class FakeAgent implements AgentAdapter {
       events.step(key, { ...doing, output: null, state: 'working' });
       await sleep(this.pace * 30, undefined, { signal });
       events.step(key, { ...doing, output, state: ok ? 'done' : 'failed' });
-      for (const message of takesMessages ? events.takeMessages() : []) await say(`You also wrote: “${message}”. I take that along.`);
+      for (const message of takesMessages ? events.takeMessages() : []) await say(message.startsWith('This is from another agent') ? `I take along what ${message.split('. ').slice(1).join('. ')}` : `You also wrote: “${message}”. I take that along.`);
     };
 
+    if (prompt === null && team?.role === 'worker') prompt = 'Go on with your task.';
     if (prompt === null) return say('I picked up where I was. Everything is finished now.');
     const asks = (word: string) => prompt.toLowerCase().includes(word);
+
+    if (team && (await this.team.play(folder, prompt, team, { say, step, approve, ask: (question) => events.ask(question) }))) return;
 
     if (mode === 'plan') {
       await say('I look around first, and change nothing.');

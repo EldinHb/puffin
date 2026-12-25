@@ -105,7 +105,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, copi
         return {};
       },
       stopTurn: ({ chatId }) => {
-        chats.stopTurn(chatId);
+        chats.stop(chatId);
         return {};
       },
       listKept: () => chats.listKept(),
@@ -134,6 +134,15 @@ export async function startEngine({ folder, socketPath, key, build, agents, copi
         return {};
       },
       loadDiff: (params) => chats.loadDiff(params),
+      loadTaskDiff: (params) => chats.loadTaskDiff(params),
+      loadMessages: ({ chatId }, send) => {
+        send({ type: 'messages', chatId, messages: store.messages(chatId) });
+        return {};
+      },
+      answerTeam: ({ answer, text, ...ask }) => {
+        chats.answerTeam(ask, answer, text);
+        return {};
+      },
       acceptResult: async (result) => {
         await chats.acceptResult(result);
         return {};

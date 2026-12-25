@@ -384,11 +384,24 @@ A word in the message chooses what it does:
 | `low room` in the first message | The disk is nearly full (`state.lowRoom`), until you delete something of `listKept` |
 | `unnamed`, `own message` | The agent proposes no commit message, so it is made from yours; the other repositories get a message of their own |
 | `repository` | Asks for the folder `greenhouse-api` beside yours. With `only read` too: to read it |
+| `team`, best in the first message | Proposes a team; see below |
 | `expensive` | Two dollars for each of four steps, to reach a limit |
 | anything, in the mode Plan | A plan that waits for you. After your yes the rest of this table |
 | anything, in the mode Ask | The same as below, with a question before the edit and one before the tests |
 | anything else | Text, four steps, an answer and a result with changed files |
 
 It takes a message you send during a turn after its next step. During `long` there are no steps, so the message waits for the end. There are three: Fake agent, Fake Codex with modes of its own and no known price, and Fake Antigravity, which takes no messages during a turn, has warnings, and goes to Auto only between two turns. A chat with several repositories always works in copies. The fake agent has one model with efforts and a price, others without either, and one that is older than another. Fake Small has no Auto. In Auto and Full access the words above ask nothing, except `push` in Auto. New behaviour goes in `src/engine/agents/fake.ts`.
+
+**A team.** With `team` in the message the agent proposes three tasks for Backend and Frontend, and Puffin adds a reviewer. After your yes the whole team is played, up to one result. These words in the same message change what happens to the first task, and can be used together:
+
+| Word | Shows |
+| --- | --- |
+| `approval` | A worker asks for approval, in the chat of the lead |
+| `asks the lead`, `asks the user` | A question that the lead answers, or that it asks you |
+| `message` | A message from one worker to another |
+| `overlap`, `red tests`, `finding` | The task comes back once: a clash, failed tests (the repository needs a test command), or the reviewer found something |
+| `forgets`, `breaks` | The worker ends twice without handing in, or its turn fails; both end with the lead |
+| `slow` | Ten more steps, to try Stop and Continue. With `limit` on the card: reaching it |
+| `chain` | The engine refuses the plan, because nothing in it could be done at the same time |
 
 One more thing to try: a file named `signed-out` in the data folder makes it report that nobody is signed in, until you delete it. With a file named `late`, Fake Codex does not answer until you delete it. A file named `hold` there makes it stop writing after the words in the file, until you change or delete it.
