@@ -138,7 +138,7 @@ test('closing it, turning the plugin off, or the end of the engine leaves no pro
   };
   const [one, two, three] = [await start(), await start(), await start()];
   const sleeping = () => execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,command=']).toString().split('\n').filter((line) => /sleep 98[67]$/.test(line)).length;
-  expect(sleeping()).toBe(6);
+  await eventually(() => expect(sleeping()).toBe(6));
   await client.call(t, 'close', { terminalId: one.id });
   expect(isAlive(one.pid)).toBe(false);
   await eventually(() => expect(sleeping()).toBe(4));
