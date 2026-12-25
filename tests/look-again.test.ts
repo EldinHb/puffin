@@ -4,15 +4,15 @@ import { expect, test, vi } from 'vitest';
 import { git as run, GitError } from '../src/engine/git.ts';
 import type * as Git from '../src/engine/git.ts';
 import { logFault } from '../src/engine/log.ts';
-import { accept, begin, copy, filesIn, project, result } from './worktree-client.ts';
+import { accept, begin, copy, filesIn, gitIn, project, result } from './worktree-client.ts';
 
 // Git fails while Puffin looks at what a turn changed, as on a computer that is very busy.
 
-let failing: { times: number; how: () => Error; /** Only once this is there, so when the agent is done. */ after: string } | null = null;
+let failing: { times: number; /** The command, by one of its words. */ word?: string; how: () => Error; /** Only once this is there, so when the agent is done. */ after: string } | null = null;
 vi.mock('../src/engine/git.ts', async (original) => {
   const real = await original<typeof Git>();
   const git: typeof real.git = (folder, args, options) => {
-    if (failing?.times && existsSync(failing.after) && args[0] === 'rev-list' && args.includes('--parents')) {
+    if (failing?.times && existsSync(failing.after) && args.includes(failing.word ?? '--parents')) {
       failing.times--;
       return Promise.reject(failing.how());
     }
@@ -51,6 +51,19 @@ test.each([
   log.mockRestore();
   expect(begun.client.chat(begun.chatId).turns.at(-1)).toMatchObject({ state: 'failed', problem: { message: expect.stringContaining('could not look at what changed') as unknown } });
   expect(result(begun).problem).toMatchObject({ code: 'outdated' });
+});
+
+test('what is kept of a stash stays when git does not start for the question what is in it', async () => {
+  const begun = await begin('echo one > one.txt; echo more >> a.txt; git stash -q');
+  const kept = () => gitIn(project, 'for-each-ref', '--format=%(refname)').split('\n').filter((name) => name.includes('/stash/'));
+  expect(kept()).toHaveLength(1);
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  failing = { times: 1, how: killed, word: '--walk-reflogs', after: join(copy(begun).folder, 'two.txt') };
+  await begun.say('echo two > two.txt');
+  log.mockRestore();
+  expect(failing.times).toBe(0);
+  failing = null;
+  expect(kept()).toHaveLength(1);
 });
 
 test('the log says which git command failed, how it ended and who asked, and nothing that git said', async () => {

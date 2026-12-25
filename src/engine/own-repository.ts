@@ -5,7 +5,7 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { RUNS_PROGRAM } from './folder.ts';
-import { git, GitError, lfsStorage, quoted, settingsOf, type Setting } from './git.ts';
+import { git, GitError, lfsStorage, orElse, quoted, settingsOf, type Setting } from './git.ts';
 import { largeFilesIn } from './lfs.ts';
 import { cloneFolder } from './clone.ts';
 import { writeWhole } from './kept.ts';
@@ -89,7 +89,7 @@ export interface Kept {
  */
 export async function keepOthers(top: string, repository: string, branch: string, kept: string): Promise<Kept[]> {
   const [here, theirs, before, known, stash] = await Promise.all([
-    refsOf(top, 'refs/heads', 'refs/tags'), refsOf(repository), refsOf(repository, kept), knownRefs(top), git(top, ['rev-list', '--walk-reflogs', 'refs/stash']).catch(() => ''),
+    refsOf(top, 'refs/heads', 'refs/tags'), refsOf(repository), refsOf(repository, kept), knownRefs(top), git(top, ['rev-list', '--walk-reflogs', 'refs/stash']).catch(orElse('')), // Not when git did not start: what is kept of the stash would go.
   ]);
   const tips = new Set([...theirs.values()].map(({ commit }) => commit));
   const now = new Map(stash.split('\n').filter(Boolean).map((commit, index) => [`${kept}/stash/${index}`, commit]));
