@@ -569,11 +569,16 @@ export class Worktrees implements Copies {
   private async alsoOfSetup(chat: Chat, { repositoryId, worktree: { top, folder } }: Mine, base: string, result: string): Promise<string[]> {
     const [began, setup] = [`began-${chat.id}`, `setup-${chat.id}`].map((id) => this.store.checkpointIn(repositoryId, chat.id, id));
     if (!began || !setup) return [];
-    const { changed, copied } = await withWorkOfSetup(setup.repository, { began: began.commit, setup: setup.commit, base, result });
+    // The result is there, and a note about it is no reason to lose it.
+    const { changed, copied, isUnsure } = await withWorkOfSetup(setup.repository, { began: began.commit, setup: setup.commit, base, result }).catch((error: unknown) => {
+      logFault('looking for what the setup changed in a result', error);
+      return { changed: [], copied: [], isUnsure: true };
+    });
     const named = (paths: string[]) => someOf(paths.map((path) => relative(folder, join(top, path))));
     return [
       ...(changed.length ? [`With what the setup changed in ${changed.length === 1 ? 'it' : 'them'}, because the agent changed ${changed.length === 1 ? 'it' : 'them'} too: ${named(changed)}.`] : []),
       ...(copied.length ? [`With what the setup changed, because the agent made ${copied.length === 1 ? 'it' : 'them'} from a file that the setup had changed: ${named(copied)}.`] : []),
+      ...(isUnsure ? ['Puffin could not look at everything here, so other files can have what the setup changed too.'] : []),
     ].map((note) => visible(note));
   }
 
