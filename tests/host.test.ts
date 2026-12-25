@@ -58,7 +58,10 @@ test('a queue lets one after another change a repository, also from another work
   first.go();
   expect(await refusal(crossed)).toBe('went wrong');
   await Promise.all([one, both, last]);
-  expect(did).toEqual(['one begins', 'one ends', 'both begins', 'both ends', 'last begins', 'last ends']);
+  // Which of the last two is first depends on whose repository git finds first. They never run together.
+  const pairs = [0, 2, 4].map((at) => did.slice(at, at + 2));
+  expect(pairs[0]).toEqual(['one begins', 'one ends']);
+  expect(pairs.slice(1).sort()).toEqual([['both begins', 'both ends'], ['last begins', 'last ends']]);
 });
 
 test('a place is the folder of the user or the copy of a chat, and never another one instead', async () => {
