@@ -8,7 +8,7 @@ import { cloneFiles, cloneFolder } from './clone.ts';
 import { clashesIn, clashesOf, inNewCopy, isOpen, namesOf, stillClashing, stillOpen, unfinishedIn, withClashes, withSolved, type Clash } from './clashes.ts';
 import type { Accepted, Copies, Finished, Recovered, TellSaved } from './copies.ts';
 import { gitPlacesOf, runsOwnHook } from './folder.ts';
-import { capture, changedFiles, checkpointCommit, deleteCheckpoint, fillWorktree, git, GitError, isBinaryText, keepCommit, putWorktree, repositoryOf, uncommittedIn, withEntriesOf, withoutSubmodules } from './git.ts';
+import { capture, changedFiles, checkpointCommit, deleteCheckpoint, fillWorktree, git, GitError, isBinaryText, putWorktree, replaceKept, repositoryOf, uncommittedIn, withEntriesOf, withoutSubmodules } from './git.ts';
 import type { Job, Put, SetUp } from './jobs.ts';
 import { countDays } from './days.ts';
 import { deleteKept, digestOf, emptyKept, identityOf, ifMissing, isProven, isWithin, keptIn, keptPlaceOf, moveAside, stays, type About } from './kept.ts';
@@ -368,16 +368,12 @@ export class Worktrees implements Copies {
 
   private async keep(chatId: string, repositoryId: string, id: string, commit: string) {
     const repository = await this.repositoryOf(repositoryId);
-    await this.forget(repositoryId, chatId, id);
-    await keepCommit(repository, id, commit);
-    this.store.addCheckpoint({ id, chatId, commit, createdAt: Date.now() }, repositoryId, repository);
-  }
-
-  private async forget(repositoryId: string, chatId: string, id: string) {
     const known = this.store.checkpointIn(repositoryId, chatId, id);
-    if (!known) return;
-    await deleteCheckpoint(known.repository, id, known.commit).catch(() => {}); // Someone else may have.
-    this.store.removeCheckpoint(id, known.repository);
+    await replaceKept(repository, id, commit);
+    if (known) this.store.removeCheckpoint(id, known.repository);
+    this.store.addCheckpoint({ id, chatId, commit, createdAt: Date.now() }, repositoryId, repository);
+    // The repository of the user was somewhere else then.
+    if (known && known.repository !== repository) await deleteCheckpoint(known.repository, id, known.commit).catch(() => {});
   }
 
   private repositoryOf(repositoryId: string) {

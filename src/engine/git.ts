@@ -617,6 +617,14 @@ export async function keepCommit(repository: string, id: string, commit: string)
   await git(repository, ['update-ref', '--no-deref', `${REFS}/${id}`, commit, '']);
 }
 
+/**
+ * The same for a name that is used again: in one step, so that there always is one. Deleting it first would also
+ * need the lock on the packed refs of the user, which another git can hold.
+ */
+export async function replaceKept(repository: string, id: string, commit: string) {
+  await git(repository, ['update-ref', '--no-deref', `${REFS}/${id}`, commit]);
+}
+
 /** Only when it still is the commit that we saved. A ref that points to a branch does not touch that branch. */
 export async function deleteCheckpoint(repository: string, id: string, commit: string) {
   await git(repository, ['update-ref', '--no-deref', '-d', `${REFS}/${id}`, commit]);

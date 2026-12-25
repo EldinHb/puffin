@@ -88,14 +88,16 @@ test('emptying deletes only what Puffin made, in the place where it made it', as
   expect(readdirSync(place())).toHaveLength(3);
   expect((JSON.parse(readFileSync(join(place(), 'theirs/about.json'), 'utf8')) as object)).not.toHaveProperty('seen');
   expect(await deleteKept(place(), join(place(), 'theirs'))).toBe(false);
-  await emptyKept(place(), day(KEEP_DAYS));
+  await emptyKept(place(), day(KEEP_DAYS)); // The first day was not a whole one.
+  expect(readdirSync(place())).toHaveLength(3);
+  await emptyKept(place(), day(KEEP_DAYS + 1));
   expect(readdirSync(place()).sort()).toEqual(['link', 'theirs']);
   // A link in it is deleted, not what it leads to.
   symlinkSync(join(place(), 'theirs'), join(place(), 'theirs/was/link'));
   writeFileSync(join(place(), 'theirs/about.json'), JSON.stringify({ ...mine!.about, identity: identityOf(join(place(), 'theirs')) }));
   rmSync(join(place(), 'link'));
   await emptyKept(place(), day(0));
-  await emptyKept(place(), day(KEEP_DAYS));
+  await emptyKept(place(), day(KEEP_DAYS + 1));
   expect([readdirSync(place()), existsSync(join(elsewhere, 'a/puffin-kept/foreign'))]).toEqual([[], true]);
 });
 
