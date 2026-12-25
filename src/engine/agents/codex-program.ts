@@ -27,7 +27,8 @@ export async function checkCodex(program: AgentProgram): Promise<string[]> {
   return [`Puffin was tested with Codex ${TESTED.join('.')}, and you have ${version.join('.')}. When something is off, that can be why.`];
 }
 
-export const notSignedIn = () => new ProblemError('agent-not-signed-in', 'Nobody is signed in to Codex.', 'Run `codex login` in a terminal and sign in there. Puffin notices it by itself.');
+/** `then` is what the user does after signing in. */
+export const notSignedIn = (then = 'Then choose Continue.') => new ProblemError('agent-not-signed-in', 'Nobody is signed in to Codex.', `Run \`codex login\` in a terminal and sign in there. ${then}`);
 
 export const codexHome = (env: Record<string, string>) => env.CODEX_HOME || join(homedir(), '.codex');
 

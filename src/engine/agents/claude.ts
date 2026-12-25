@@ -106,7 +106,7 @@ export class ClaudeAgent implements AgentAdapter {
       if (found) this.modelNames = found.names;
       agent.subscription = found?.subscription;
       agent.defaultModelId = agent.models[0]?.id ?? null;
-      if (!signedIn) throw notSignedIn();
+      if (!signedIn) throw notSignedIn('Puffin notices it by itself.');
     } catch (error) {
       if (!(error instanceof ProblemError)) logFault('asking Claude Code what it has', error);
       agent.problem =
