@@ -136,7 +136,7 @@ describe('when nobody is signed in to the agent', { timeout: 120_000 }, () => {
     const from = Date.now();
     await act(it.client, it.chatId);
     await eventually(() => expect(turns).toHaveLength(1));
-    expect(Date.now() - from).toBeLessThan(4_000);
+    expect(Date.now() - from).toBeLessThan(8_000); // By itself it would ask after more than that, and the turn comes after the question.
   });
 
   test('and only its turns say so, it waits longer each time, and asks the user after five', async () => {

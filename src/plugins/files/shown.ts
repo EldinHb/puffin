@@ -53,7 +53,7 @@ export class Shown {
     const glance = new Glance(this.host, folder);
     const { again, end } = looking(this.host, () => this.look(glance), () => this.hasMarks(), (isAsked) => glance.sees(isAsked)); // Git cannot read it now. The files are still there to see.
     this.again = again;
-    this.stops.push(end);
+    this.stops.push(end, () => glance.close());
     this.stops.push(watched(folder, (paths) => this.saw(paths)));
     // Of a linked worktree, or of a project that is a part of its repository, git's folder is elsewhere.
     const places = await this.host.git(folder, ['rev-parse', '--absolute-git-dir', '--git-common-dir']).then((text) => text.trimEnd().split('\n').map((one) => resolve(folder, one)), () => []);
