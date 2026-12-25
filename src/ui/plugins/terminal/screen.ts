@@ -50,7 +50,7 @@ export class Screen {
   /** Again after every change of theme. */
   look(isFocused = this.isFocused) {
     this.isFocused = isFocused;
-    this.terminal.options = { theme: coloursOf(isFocused), fontFamily: token('font-code'), fontSize: parseFloat(token('t-code')), lineHeight: 1.35 };
+    this.terminal.options = { theme: coloursOf(isFocused), fontFamily: token('own-font-code'), fontSize: parseFloat(token('t-code')), lineHeight: 1.35 };
   }
 
   /** The graphics card draws only what is in view: a page can have few of these at once. */

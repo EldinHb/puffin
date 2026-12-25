@@ -118,6 +118,27 @@ test('point in a real page: the outline is where the element is, also when the w
   }
 });
 
+test('a real page has the corners of its tab, round or square', async ({ web }) => {
+  await web.app.evaluate(({ BrowserWindow, WebContentsView }) => {
+    BrowserWindow.getAllWindows()[0]!.setContentSize(1440, 900);
+    const all = ((globalThis as { radii?: number[] }).radii = [] as number[]);
+    const set: (this: Electron.WebContentsView, radius: number) => void = Reflect.get(WebContentsView.prototype, 'setBorderRadius');
+    WebContentsView.prototype.setBorderRadius = function (radius) {
+      all.push(radius);
+      set.call(this, radius);
+    };
+  });
+  const last = () => web.app.evaluate(() => (globalThis as { radii?: number[] }).radii!.at(-1));
+  await command(web, 'open a browser');
+  await web.window.getByRole('textbox', { name: 'Address' }).fill(web.near("/run?document.title='Garden'"));
+  await web.window.keyboard.press('Enter');
+  await isInPlace(web);
+  await expect.poll(last).toBe(14);
+  await command(web, 'ledger');
+  await expect.poll(last).toBe(0);
+  await isInPlace(web);
+});
+
 test('from inside a real page: a click makes its pane the active one, and Command K, the pane keys and F6 lead out of it', async ({ web }) => {
   const { window } = web;
   await web.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1440, 900));

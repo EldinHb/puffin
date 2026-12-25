@@ -12,7 +12,7 @@ import { Confirm } from '../shell/Confirm.tsx';
 import { say } from '../shell/state.ts';
 import { AddPlugin } from './AddPlugin.tsx';
 import { Found } from './Found.tsx';
-import { ADD, iconOf, turn } from './manage.ts';
+import { ADD, doesMore, iconOf, NOT_YET, turn } from './manage.ts';
 
 export function PluginPage({ tab }: { tab: Tab }) {
   const plugin = useEngine((state) => state.plugins.find(({ id }) => id === tab.about));
@@ -59,6 +59,7 @@ function About({ plugin }: { plugin: Plugin }) {
           </ul>
         </>
       )}
+      {outside && doesMore(manifest) && <p className="dim">{NOT_YET}</p>}
       {outside ? <FromOutside plugin={plugin} outside={outside} /> : <p className="dim">Comes with Puffin.</p>}
       {isAsked && (
         <Confirm

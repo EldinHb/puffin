@@ -41,8 +41,8 @@ const PLACES: Record<PartName, string> = {
   'tooltip': '.tip',
 };
 
-/** Only of Puffin, with all that is in it: approvals and trust, what is reviewed before it is sent, the card of Accept, and the window with rights. */
-const OWN = '.approval, .result, .proposal';
+/** Only of Puffin, with all that is in it: approvals and trust, what is reviewed before it is sent or thrown away, the yes to Full access, the card of Accept, and the window with rights. */
+const OWN = '.approval, .result, .proposal, .gitask, .fullask';
 
 export const partRules = (theme: Theme) =>
   partsCss(theme)

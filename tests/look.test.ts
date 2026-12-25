@@ -45,9 +45,17 @@ test('Ledger is square, tight and quiet, and what it leaves out is as in Puffin'
   expect(Object.keys(tokens)).toEqual(Object.keys(own));
   expect(tokens).toMatchObject({ 'r-pane': '0px', 'ctl': '28px', 'fast': '0.16s', 'lh': '1.42', 'glide': 'cubic-bezier(0.2,0,0,1)', 'font-display': '"Roboto Slab", "Georgia", system-ui, sans-serif' });
   expect(tokens['shape-c']).toBe(polygon(corners(8, Math.PI / 8)));
-  const left = Object.keys(own).filter((token) => !(token in sizesCss(theme)) && !token.startsWith('shape-')) as (keyof typeof own)[];
+  const left = Object.keys(own).filter((token) => !(token in sizesCss(theme)) && !/^(shape|own)-/.test(token)) as (keyof typeof own)[];
   expect(left).toEqual(['font', 'font-code', 'wave', 'rail', 'side', 'side-narrow']);
   for (const token of left) expect(tokens[token]).toBe(own[token]);
+});
+
+test('what you agree to, commands and changes never use a font that a theme brings itself', () => {
+  const theme = Theme.parse({ sizes: { 'font': ['Loud'], 'font-code': ['loud code', 'Menlo'] }, fonts: [{ name: 'Loud', file: 'loud.woff2' }, { name: 'Loud Code', file: 'code.woff2' }] });
+  const [own, tokens] = [tokensOf(null), tokensOf(theme)];
+  expect(tokens).toMatchObject({ 'font': '"Loud", system-ui, sans-serif', 'own-font': own.font, 'own-font-display': own['font-display'], 'font-code': '"loud code", "Menlo", ui-monospace, monospace', 'own-font-code': '"Menlo", ui-monospace, monospace' });
+  const known = tokensOf(ledger.manifest.theme!);
+  expect(known['own-font-display']).toBe(known['font-display']);
 });
 
 test('a theme is only names, numbers and colours: nothing in it can be CSS', () => {

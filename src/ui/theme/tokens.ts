@@ -8,11 +8,19 @@ const SPRING =
   'linear(0, .009, .035 2.1%, .141, .281 6.7%, .723 12.9%, .938 16.7%, 1.017, 1.077, 1.121, 1.149 24.3%, 1.159, 1.163, 1.161, 1.154 29.9%, 1.129 32.8%, 1.051 39.6%, 1.017 43.1%, .991, .977 51%, .974 53.8%, .975 57.1%, .997 69.8%, 1.003 76.9%, 1.004 83.8%, 1)';
 const GLIDE = 'linear(0, .021, .082 4.8%, .3 11.2%, .62 20.5%, .8 28.2%, .905 36%, .968 46%, .996 61%, 1)';
 
-const STANDARD = {
-  // Type
+const FONTS = {
   'font': '"Google Sans Flex", system-ui, sans-serif',
   'font-display': '"Google Sans Flex", system-ui, sans-serif',
   'font-code': '"Google Sans Code", ui-monospace, monospace',
+};
+
+const STANDARD = {
+  // Type
+  ...FONTS,
+  // The same without the fonts that a theme brings itself, in which one letter can look like another. See base.css.
+  'own-font': FONTS.font,
+  'own-font-display': FONTS['font-display'],
+  'own-font-code': FONTS['font-code'],
   /** How round the letters are, 0 to 100. */
   'rond': '100',
   'w-display': '620',
@@ -63,9 +71,20 @@ function outlineOf(shape: Shape): string {
   return polygon(shape.is === 'wave' ? wave(shape.bumps, shape.depth, turned(shape.turn)) : corners(shape.count, turned(shape.turn)));
 }
 
+/** The fonts of a theme for what has to be read as it is: only those that this computer or Puffin has. */
+function ownFonts({ sizes, fonts = [] }: Theme) {
+  const brought = new Set(fonts.map(({ name }) => name.toLowerCase()));
+  const known = (all: string[] | undefined) => all?.filter((one) => !brought.has(one.toLowerCase()));
+  const css = (name: keyof typeof FONTS) => {
+    const names = known(sizes[name]);
+    return names?.length ? sizesCss({ sizes: { [name]: names } })[name]! : FONTS[name];
+  };
+  return { 'own-font': css('font'), 'own-font-display': css('font-display'), 'own-font-code': css('font-code') };
+}
+
 /** All of them for a theme. What it leaves out stays as Puffin has it. Null is Puffin's own look. */
 export function tokensOf(theme: Theme | null): Record<OtherToken, string> {
   if (!theme) return STANDARD;
   const [a, b, c, d] = theme.shapes?.map(outlineOf) ?? [];
-  return { ...STANDARD, ...sizesCss(theme), ...(a && { 'shape-a': a, 'shape-b': b!, 'shape-c': c!, 'shape-d': d! }) };
+  return { ...STANDARD, ...sizesCss(theme), ...ownFonts(theme), ...(a && { 'shape-a': a, 'shape-b': b!, 'shape-c': c!, 'shape-d': d! }) };
 }

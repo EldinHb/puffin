@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { weakText } from './contrast.ts';
@@ -123,9 +123,61 @@ test('a theme from a folder is chosen in Appearance, and gone when it is off; th
   // The choice is kept for when it is on again, also over a restart.
   await garden.turnPlugin('Loud');
   await expect.poll(() => token('--r-pane')).toBe('3px');
+  await page.addInitScript(() => {
+    const seen = ((globalThis as { seen?: string[] }).seen = [] as string[]);
+    const look = () => {
+      const now = document.documentElement?.style.getPropertyValue('--r-pane');
+      if (now && now !== seen.at(-1)) seen.push(now);
+      requestAnimationFrame(look);
+    };
+    look();
+  });
   await page.reload();
-  await expect.poll(() => token('--r-pane')).toBe('3px');
+  await expect(garden.view.getByRole('switch', { name: 'Loud' })).toBeVisible();
+  await garden.settled();
+  expect(await page.evaluate(() => (globalThis as { seen?: string[] }).seen)).toEqual(['3px']); // Never another look first.
   // And there is always a way out, from the menu of the system.
   await garden.app.evaluate(({ Menu }) => (Menu.getApplicationMenu()!.getMenuItemById('theme-standard')!.click as () => void)());
   await expect.poll(() => token('--r-pane')).toBe(round);
+});
+
+test('a plugin whose files changed in the folder of Puffin does not run, says so, and can be removed', async ({ garden }) => {
+  await add(garden, 'https://example.com/moss');
+  const own = join(garden.home, 'plugins', 'moss');
+  writeFileSync(join(own, readdirSync(own)[0]!, 'plugin.json'), '{}');
+  process.kill(garden.enginePid, 'SIGKILL'); // The next one looks at them again.
+  await garden.palette('plugins');
+  await expect(group(garden, 'Added').locator('.item')).toContainText('Does not run');
+  await expect(garden.view.getByRole('alert')).toBeVisible();
+  await expect(garden.view.getByRole('switch')).toHaveCount(0);
+  await garden.view.getByRole('button', { name: 'Remove', exact: true }).click();
+  await expect(garden.view.getByRole('button', { name: 'Bring it back' })).toBeVisible();
+});
+
+test('all of it can be read, and nothing is cut off: light, dark and Ledger, both sizes, and at 200%', async ({ garden }) => {
+  test.setTimeout(90_000);
+  const { page } = garden;
+  await add(garden, 'https://example.com/app-size');
+  await garden.view.getByRole('button', { name: 'Look for updates' }).click();
+  await garden.view.getByRole('button', { name: 'Update', exact: true }).click();
+  await garden.palette('plugins');
+  const isWhole = () => page.evaluate(() => [...document.querySelectorAll('#side > *, .plugin, .plugin > *, .rights, .rights *')].filter((one) => one.scrollWidth > one.clientWidth + 1 && getComputedStyle(one).display !== 'inline').map((one) => one.outerHTML.slice(0, 80)));
+  for (const look of ['light mode', 'dark mode', 'ledger']) {
+    await garden.palette(look);
+    for (const [width, height] of [[1440, 900], [1100, 700]] as const) {
+      await garden.size(width, height);
+      await garden.settled();
+      expect.soft((await weakText(page)).weak, `${look}, ${width}`).toEqual([]);
+      expect.soft(await isWhole(), `${look}, ${width}`).toEqual([]);
+    }
+  }
+  for (let step = 0; step < 8; step++) await garden.palette('zoom in');
+  await page.keyboard.press('Escape');
+  await garden.view.getByRole('button', { name: 'Look for updates' }).press('Enter');
+  await expect(rights(garden)).toBeVisible();
+  await garden.settled();
+  expect(await isWhole()).toEqual([]);
+  // The answers can be reached, also when the window is higher than what is on the screen.
+  await rights(garden).getByRole('button', { name: 'Update' }).scrollIntoViewIfNeeded();
+  await expect(rights(garden).getByRole('button', { name: 'Update' })).toBeInViewport({ ratio: 1 });
 });
