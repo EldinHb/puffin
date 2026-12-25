@@ -1,9 +1,9 @@
-import type { BrowserWindow, WebContents } from 'electron';
+import type { BrowserWindow, Input, WebContents } from 'electron';
 import { DAMAGED } from '../../system/data-folder.ts';
 import { readdir } from 'node:fs/promises';
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { browserRequests, ProblemError, type BrowserEvent, type BrowserMethod, type BrowserParams, type BrowserResult, type Did, type PageWork, type Reach } from '../../protocol/index.ts';
+import { browserRequests, ProblemError, type BrowserEvent, type BrowserMethod, type BrowserParams, type BrowserResult, type Did, type Key, type PageWork, type Reach } from '../../protocol/index.ts';
 import { hostOf, typedAddress } from './addresses.ts';
 import type { LookUp } from './door.ts';
 import { Page } from './page.ts';
@@ -56,6 +56,7 @@ export class Browser implements AnyBrowser {
   }
 
   hideAll() {
+    this.taken = [];
     for (const page of this.pages.values()) page.place(null);
   }
 
@@ -84,6 +85,19 @@ export class Browser implements AnyBrowser {
     for (const profile of this.profiles.values()) void profile.then((one) => one.close(), () => {});
   }
 
+  /** Of the window, also while a page has the keyboard. */
+  private taken: Key[] = [];
+
+  private takes({ type, isAutoRepeat, code, key, shift, control, alt: option, meta: command }: Input, pageId: string): boolean {
+    const has = this.taken.some((one) => one.key.toLowerCase() === key.toLowerCase() && one.shift === shift && one.control === control && one.option === option && one.command === command);
+    if (!has) return false;
+    if (type === 'keyDown' && !isAutoRepeat) {
+      this.window.webContents.focus(); // First, so that the next key is of the window already.
+      this.tell({ type: 'key', pageId, code, key, shift, control, option, command });
+    }
+    return true;
+  }
+
   private readonly handlers: Handlers = {
     pages: async () => ({ pages: await Promise.all([...this.pages.values()].map((page) => page.state())) }),
     open: async ({ projectId, chatId, address }) => {
@@ -104,6 +118,7 @@ export class Browser implements AnyBrowser {
     close: ({ pageId }) => (this.pages.get(pageId)?.close(), {}),
     place: ({ pageId, at }) => (this.page(pageId).place(at && this.inWindow(at)), {}),
     focus: ({ pageId }) => (this.page(pageId).focus(), {}),
+    keys: ({ taken }) => ((this.taken = taken), {}),
     still: async ({ pageId }) => ({ picture: await this.page(pageId).still() }),
     point: async ({ pageId, isOn }) => (await this.page(pageId).point(isOn), {}),
     answer: ({ pageId, isYes }) => (this.page(pageId).answer(isYes), {}),
@@ -168,6 +183,8 @@ export class Browser implements AnyBrowser {
       pointed: (found) => this.tell({ type: 'pointed', pageId: page.id, ...found }),
       saves: (item, name, say) => void this.downloads.save(item, name, say),
       opens: (address, from) => void this.openFrom(page, address, from),
+      focused: () => this.tell({ type: 'focused', pageId: page.id }),
+      takes: (input) => this.takes(input, page.id),
       closed: () => {
         this.pages.delete(page.id);
         if (chatId && this.ofAgents.get(chatId) === page) this.ofAgents.delete(chatId);

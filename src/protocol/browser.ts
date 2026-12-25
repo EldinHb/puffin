@@ -49,6 +49,10 @@ export const Page = z.object({
 });
 export type Page = z.infer<typeof Page>;
 
+/** Exactly with these held. Capitals make no difference in `key`, which is as in the `KeyboardEvent` of a page. */
+const Key = z.strictObject({ key: z.string().min(1).max(40), shift: z.boolean(), control: z.boolean(), option: z.boolean(), command: z.boolean() });
+export type Key = z.infer<typeof Key>;
+
 const page = z.strictObject({ pageId: id });
 const nothing = z.object({});
 
@@ -70,6 +74,11 @@ export const browserRequests = {
   place: { params: page.extend({ at: z.strictObject({ x: z.number(), y: z.number(), width: z.number().min(0), height: z.number().min(0) }).nullable() }), result: nothing },
   /** Gives it the keyboard. */
   focus: { params: page, result: nothing },
+  /**
+   * The keys that are of the window, also while a page has the keyboard. They take the place of the ones before, for all
+   * pages. A page does not see them: the window gets the keyboard back, and then the event `key`. None after the window was loaded again.
+   */
+  keys: { params: z.strictObject({ taken: z.array(Key).max(100) }), result: nothing },
   /** A picture of what it shows now, as a `data:` address, to put in its place while something floats there. Null when there is nothing. */
   still: { params: page, result: z.object({ picture: z.string().nullable() }) },
   /** Lets the user choose an element, once: `pointed` says which. Escape in the page ends it too. */
@@ -112,6 +121,10 @@ export type BrowserEvent =
    * goes with the message, after `whereIs` of the plugin `browser` turned `file` into its `source`.
    */
   | { type: 'pointed'; pageId: string; still: string | null; box: Box; pointed: Pointed; written: { file: string; line: number } | null }
+  /** The user clicked in it, so it has the keyboard. Not for a click of the agent. */
+  | { type: 'focused'; pageId: string }
+  /** The user pressed one of `keys` there. The window has the keyboard by now. */
+  | ({ type: 'key'; pageId: string; /** The place on the keyboard, such as "KeyB". */ code: string } & Key)
   | { type: 'closed'; pageId: string };
 
 // What the engine and the app say to each other about the browser of an agent: the topic `work` of the plugin
