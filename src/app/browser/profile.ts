@@ -20,6 +20,10 @@ export interface Owner {
   mayFrame(url: URL): Promise<boolean>;
   /** Its document is on this computer, and may ask nothing of others without a yes, because the agent has no network either. Not for a page that the user wants to go to. */
   isBound(isPage: boolean): Promise<boolean>;
+  /** What is loaded into it now, an agent in the sandbox can have made or changed. */
+  isTouched(isPage: boolean): boolean;
+  /** Whether its document is from there. */
+  isAt(origin: string | undefined): boolean;
   /** Whether there is one, and otherwise it says so. For a document that is bound. Before any name is looked up. */
   mayAsk(url: URL, isPage: boolean): Promise<boolean>;
   download(event: Electron.Event, item: Electron.DownloadItem): void;
@@ -46,6 +50,13 @@ export class Profile {
   private readonly routes = new Map<number, { from: Reach; isBound: boolean }>();
   /** Certificates of servers on this computer that the user accepted, until Puffin quits. */
   private readonly accepted = new Set<string>();
+
+  /**
+   * Servers on this computer of which an agent in the sandbox had a page, by origin. What such a page leaves behind
+   * can go on without it, such as a service worker, so that stays as closed as the page was. Until Puffin quits:
+   * at the next start no worker is left.
+   */
+  private readonly touched = new Set<string>();
 
   private constructor(
     projectId: string,
@@ -109,6 +120,8 @@ export class Profile {
     // Only what Puffin itself began has nobody who asked for it.
     const started = isPage && initiatorOrigin === undefined ? (owner?.startedFrom() ?? null) : null;
     const keeper = owner ?? this.ownerOf(undefined, initiatorOrigin);
+    // Of no page, or of one that went elsewhere meanwhile. Without a name nobody knows whose it is.
+    const isLeft = !owner?.isAt(initiatorOrigin) && (initiatorOrigin !== undefined && URL.canParse(initiatorOrigin) ? this.touched.has(initiatorOrigin) : !owner && this.touched.size > 0);
     let route = this.routes.get(id);
     if (!route) {
       let from: Reach;
@@ -116,11 +129,11 @@ export class Profile {
       else if (URL.canParse(initiatorOrigin)) from = await this.door.originOf(hostOf(new URL(initiatorOrigin)));
       else from = 'internet'; // A sandboxed frame or a `data:` page, which can hold anything.
       // A frame of a site that the user allowed is not bound, but one without a name is.
-      const isBound = (from === 'computer' || initiatorOrigin === undefined || !URL.canParse(initiatorOrigin)) && ((await keeper?.isBound(isPage)) ?? false);
+      const isBound = (from === 'computer' || initiatorOrigin === undefined || !URL.canParse(initiatorOrigin)) && (isLeft || ((await keeper?.isBound(isPage)) ?? false));
       route = { from, isBound };
     }
     const { from, isBound } = route;
-    if (isBound && keeper && this.door.knownOf(hostOf(url)) !== 'computer' && !(await keeper.mayAsk(url, isPage))) return false;
+    if (isBound && this.door.knownOf(hostOf(url)) !== 'computer' && !(await keeper?.mayAsk(url, isPage))) return false;
     const to = await this.door.reachOf(hostOf(url));
     if (isNearer(to, from)) {
       owner?.refusedRequest(url, to, isPage);
@@ -130,6 +143,7 @@ export class Profile {
     if ((resourceType === 'subFrame' || resourceType === 'object') && owner && !(await owner.mayFrame(url))) return false;
     // After a redirect, who sent it there asks.
     this.routes.set(id, { from: farthest([from, to]), isBound });
+    if (to === 'computer' && (isBound || owner?.isTouched(isPage))) this.touched.add(url.origin);
     this.door.admit(url, to);
     if (isPage && owner) owner.isForm = method !== 'GET';
     return true;
@@ -143,6 +157,17 @@ export class Profile {
   /** Of its own door, for the question that the door asks. */
   isDoor = ({ isProxy, host, port }: Electron.AuthInfo) => isProxy && host === '127.0.0.1' && port === this.door.port;
   keys = (): [string, string] => [this.door.user, this.door.password];
+
+  touch(origin: string) {
+    if (URL.canParse(origin) && this.door.knownOf(hostOf(new URL(origin))) === 'computer') this.touched.add(origin);
+  }
+
+  /** Ends the workers of these servers and of all that an agent in the sandbox touched, with what they keep to answer in the place of the server. */
+  async sweep(origins: string[] = []) {
+    await Promise.all(this.withTouched(origins).map((origin) => this.session.clearStorageData({ origin, storages: ['serviceworkers', 'cachestorage'] }).catch(() => {})));
+  }
+
+  withTouched = (origins: string[]) => [...new Set([...this.touched, ...origins])].filter((one) => /^https?:/.test(one));
 
   accept(host: string, fingerprint: string) {
     this.accepted.add(`${host} ${fingerprint}`);

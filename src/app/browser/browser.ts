@@ -103,16 +103,18 @@ export class Browser implements AnyBrowser {
     open: async ({ projectId, chatId, address }) => {
       const wanted = address === undefined ? null : typedAddress(address);
       const page = await this.add(projectId, chatId);
+      await this.sweep(page);
       if (wanted) page.go(wanted);
       return { page: await page.state() };
     },
-    go: ({ pageId, address }) => {
+    go: async ({ pageId, address }) => {
       const wanted = typedAddress(address);
+      await this.sweep(this.page(pageId));
       this.page(pageId).take(true);
       this.page(pageId).go(wanted);
       return {};
     },
-    step: ({ pageId, to }) => (this.page(pageId).take(to !== 'stop'), this.page(pageId).step(to), {}),
+    step: async ({ pageId, to }) => (to !== 'stop' && (await this.sweep(this.page(pageId))), this.page(pageId).take(to !== 'stop'), this.page(pageId).step(to), {}),
     takeOver: ({ pageId }) => (this.page(pageId).take(), {}),
     giveBack: ({ pageId }) => (this.page(pageId).giveBack(), {}),
     close: ({ pageId }) => (this.pages.get(pageId)?.close(), {}),
@@ -122,7 +124,7 @@ export class Browser implements AnyBrowser {
     still: async ({ pageId }) => ({ picture: await this.page(pageId).still() }),
     point: async ({ pageId, isOn }) => (await this.page(pageId).point(isOn), {}),
     answer: ({ pageId, isYes }) => (this.page(pageId).answer(isYes), {}),
-    allow: ({ pageId, refusedId }) => (this.page(pageId).take(true), this.page(pageId).allow(refusedId), {}),
+    allow: async ({ pageId, refusedId }) => (await this.sweep(this.page(pageId)), this.page(pageId).take(true), this.page(pageId).allow(refusedId), {}),
     dismiss: ({ pageId }) => (this.page(pageId).dismiss(), {}),
     forget: async ({ projectId }) => {
       const pages = [...this.pages.values()].filter((page) => page.projectId === projectId);
@@ -134,6 +136,11 @@ export class Browser implements AnyBrowser {
       return {};
     },
   };
+
+  /** What the user opens comes from the server, and not from a worker that an agent left there. */
+  private async sweep(page: Page) {
+    await (await this.profile(page.projectId)).sweep();
+  }
 
   private readonly jobs = new Map<string, AbortController>();
   /** The page that the agent of a chat uses. */
@@ -190,6 +197,7 @@ export class Browser implements AnyBrowser {
         if (chatId && this.ofAgents.get(chatId) === page) this.ofAgents.delete(chatId);
         if (!this.window.isDestroyed()) this.window.contentView.removeChildView(page.view);
         this.tell({ type: 'closed', pageId: page.id });
+        void profile.sweep();
       },
       used: (host) => this.use(projectId, host),
       isSignedIn: (address) => this.isSignedIn(projectId, profile, address),

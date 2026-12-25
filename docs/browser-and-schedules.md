@@ -52,12 +52,12 @@ Those for every site give no cookies, storage or value of a field for a password
 **What a script can reach** is what the page itself can:
 
 - everything in the page, also what you typed there, and its storage;
-- cookies that scripts may read. **All servers on `localhost` share their cookies**, whatever their port, so also those that another program of this project set. Not cookies marked `HttpOnly`;
+- cookies that scripts may read. **All servers on `localhost` share their cookies**, whatever their port, so also those that another program of this project set. Not cookies marked `HttpOnly`. Where no question says so, the first script of a chat does, in its step;
 - the network as the page: with the sandbox off anywhere, as commands can. It can send to another port of this computer, but not read the answer unless that server allows it.
 
 It cannot reach a frame of another site or port, Puffin, files, or your sign-ins elsewhere. It is tied to the one document that was there when it began. If that is gone, it runs nowhere. Nothing that it does counts as a click of yours: no download, no new tab, no sign-in. A script that sends the page elsewhere asks as a link does.
 
-**After the turn nothing of it goes on.** When its time is over or you stop the turn, Puffin ends what runs. When the turn is over, a page in which a script ran is loaded again, also when it is too busy to leave; then its process is ended. What you took over stays as it is, with what the script left there, until you load it again. Kept things stay too: storage, cookies and a service worker, which the page could make as well.
+**After the turn nothing of it goes on.** When its time is over or you stop the turn, Puffin ends what runs. When the turn is over, a page in which a script ran is loaded again, also when it is too busy to leave; then its process is ended. What you took over stays as it is, with what the script left there, until you load it again. Service workers of that server end too, with what they kept to answer in its place. Storage and cookies stay, which the page could make as well.
 
 **What each mode allows.** The engine decides this, so no agent's own Auto judges it. “Click” is typing too, and “once” is once per site.
 
@@ -91,6 +91,7 @@ It cannot reach a frame of another site or port, Puffin, files, or your sign-ins
 | Private addresses (this computer, the local network, cloud metadata) | Nothing reaches anything nearer than itself: a public page neither, a page in the local network not this computer. That goes for every way out of a page, redirects and service workers too. You may open one yourself, also when a page wanted to; for an agent it is another site, and asks |
 | The agent's page goes to another site, by a link, form, script or redirect | Nothing is sent there, the page stays as it was, and it asks as if the address was opened. After a yes it is opened, without what a form would have sent |
 | `file:`, addresses that open another app, camera, location, notifications, clipboard, full screen, printing, USB and the like | Refused for all |
+| What a page leaves behind | A service worker, a shared worker, a last message or a report can go on without a page, also one that the project itself has. Once an agent in the sandbox had a page of a server on this computer, all of that stays as closed as the page was, for that server and any other of this computer that the page reached, until Puffin quits. Its workers are removed after the turn, when the page closes and before you open one yourself. Puffin starts with no worker at all |
 | New windows | None. The address opens in the same page for the agent, in a new tab for you: one for each click, and without a click only after your yes |
 | Downloads, uploads | You choose the place or the file in the system's dialog. A download needs a click. It comes together in Puffin's own data folder and only goes to your place once it is whole and marked as from the web, so macOS checks a program before it runs (Electron does not do that by itself). On a disk that cannot hold the mark it is saved without, and you hear it. The site only proposes a plain name: no folders, nothing hidden, no characters that turn the text around. For the agent both are refused, and it hears that |
 | `alert`, `confirm` and “leave this page?” | Shown to you in the bar. Electron has no `prompt`. The agent hears the text; the careful answer is given |

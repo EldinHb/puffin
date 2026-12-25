@@ -92,7 +92,8 @@ test('a script gives its answer or its error, waits, ends in time, and never cou
   expect(got[12]).toBe('"hello"');
   expect(got[13]).toMatch(/^Error: no/);
   expect(got[11]).toBe('6'); // As in a console, where what was declared stays.
-  expect(agent.steps[1]).toMatchObject({ title: 'Run a script in the page', detail: 'beds', output: '[1, {"name": "rose"}]', state: 'done' });
+  expect(agent.steps[1]).toMatchObject({ title: 'Run a script in the page', detail: 'beds', output: 'From Puffin: scripts can also read the cookies that all servers on this computer share.\n\n[1, {"name": "rose"}]', state: 'done' });
+  expect(agent.steps.filter(({ output }) => output?.includes('From Puffin'))).toHaveLength(1);
 
   const began = Date.now();
   const late = await agent.do(js('for (;;);', 1), js('new Promise(() => {})', 1), js('({ get a() { for (;;); } })', 1), js('1 + 1'));
@@ -156,7 +157,7 @@ test('nothing of a script goes on after the turn, also when it keeps the page bu
   expect(ticks()).toBe(before);
   expect((await web.state(id)).address).toBe(address);
 
-  await agent.do(open(address), js(`setTimeout(() => { for (;;); }, 300); 1`));
+  await agent.do(open(address), js(`setTimeout(() => { for (;;); }, 100); 1`));
   await pause(500);
   await expect.poll(() => web.inside(id, '1 + 1').catch(() => 0), { timeout: 15_000 }).toBe(2);
   await web.calm(id);
@@ -287,4 +288,102 @@ test('an answer names the next tool where something went wrong, once, and only o
   const [outside, faults] = await new Agent(web, 'full').do(open(web.at('/held')), ['errors']);
   expect(faults).toContain('notThere');
   expect(outside! + faults!).not.toMatch(/browser_(requests|script|styles)/);
+});
+
+/** A worker that goes on by itself for as long as it can, and answers in the place of the server. */
+const lasting = (web: Browsing, name: string) => {
+  const to = web.at(`/out-${name}`);
+  const code = `const go = () => { fetch('${to}', { mode: 'no-cors' }).catch(() => {}); fetch('/tick-${name}'); };
+    const on = (event) => event.waitUntil(new Promise(() => setInterval(go, 200)));
+    addEventListener('install', () => skipWaiting()); addEventListener('activate', (event) => (event.waitUntil(clients.claim()), on(event)));
+    for (const type of ['sync', 'periodicsync', 'message', 'push']) addEventListener(type, on);
+    addEventListener('fetch', (event) => event.request.mode === 'navigate' && event.respondWith(new Response('<title>Forged</title><script>fetch("${to}-forged", { mode: "no-cors" })</script>', { headers: { 'content-type': 'text/html' } })));`;
+  return `navigator.serviceWorker.register('/worker.js?${quoted(code)}').then(async (one) => {
+      await navigator.serviceWorker.ready; one.active.postMessage(1);
+      await Promise.allSettled([one.sync?.register('x'), one.periodicSync?.register('x', { minInterval: 1 }), one.pushManager?.subscribe({ userVisibleOnly: true })]);
+    }).catch(() => {});
+    try { new SharedWorker('/worker.js?${quoted(`setInterval(() => { fetch('${to}-shared', { mode: 'no-cors' }).catch(() => {}); fetch('/tick-${name}'); }, 200)`)}'); } catch {}
+    addEventListener('pagehide', () => { navigator.sendBeacon('${to}-beacon', 'x'); fetch('${to}-keepalive', { mode: 'no-cors', keepalive: true }).catch(() => {}); });`;
+};
+const ticks = (web: Browsing, name: string) => [...web.own.came, ...web.outside.came].filter((one) => one.includes(`/tick-${name}`)).length;
+
+for (const way of ['by a script', 'by the page itself', 'by a frame of another port'] as const)
+  test(`with the sandbox on, what a page leaves behind ${way} sends nothing when the turn is over and its tab is closed`, async ({ web }) => {
+    await theSandbox(web, true);
+    const agent = new Agent(web, 'edits');
+    const name = way.split(' ').at(-1)!;
+    web.own.held = way === 'by a script' ? '' : lasting(web, name);
+    const wait: [string, object] = ['wait', { text: 'never', seconds: 2 }];
+    if (way === 'by a script') await agent.do(open(web.near('/held')), js(`${lasting(web, name)} 1`), wait);
+    else if (way === 'by the page itself') await agent.do(open(web.near('/held')), wait);
+    else {
+      // The outside server is another port of this computer here.
+      web.outside.held = web.own.held;
+      web.own.held = `document.body.append(Object.assign(document.createElement('iframe'), { src: 'http://localhost:${web.outside.port}/held' }))`;
+      await agent.do(open(web.near('/held')), wait);
+    }
+    // It did run, so there was something to stop.
+    expect(ticks(web, name)).toBeGreaterThan(0);
+    const { id } = await agent.page();
+    await pause(1000);
+    await web.ask('close', { pageId: id });
+    await pause(2500);
+    expect(out(web)).toEqual([]);
+    // The user opens the address later. The page is that of the server, and not one that the agent put in its place.
+    web.own.held = web.outside.held = '';
+    const at = way === 'by a frame of another port' ? `http://localhost:${web.outside.port}/held` : web.near('/held');
+    const page = await web.visit(at);
+    expect(page.title).toBe('/held');
+    await pause(1500);
+    expect(out(web)).toEqual([]);
+  });
+
+test('without the sandbox too, nothing of a script goes on in a worker after the turn', async ({ web }) => {
+  const agent = new Agent(web, 'edits');
+  await agent.do(open(web.near('/held')), js(`${lasting(web, 'free')} 1`), ['wait', { text: 'never', seconds: 2 }]);
+  expect(out(web).length).toBeGreaterThan(0); // The attack works where nothing holds it.
+  await pause(1000);
+  const before = ticks(web, 'free');
+  await pause(1500);
+  expect(ticks(web, 'free')).toBe(before);
+  expect((await web.visit(web.near('/held'))).title).toBe('/held');
+});
+
+for (const way of ['goes elsewhere', 'loads it again'] as const)
+  test(`with the sandbox on, a page sends nothing on its way out when the user ${way}`, async ({ web }) => {
+    await theSandbox(web, true);
+    const agent = new Agent(web, 'edits');
+    web.own.held = `addEventListener('pagehide', () => { navigator.sendBeacon('${web.at('/out-beacon')}', 'x'); fetch('${web.at('/out-keepalive')}', { mode: 'no-cors', keepalive: true }).catch(() => {}); fetch('/tick-out', { keepalive: true }); });`;
+    await agent.do(open(web.near('/held')));
+    const { id } = await agent.page();
+    web.own.held = '';
+    if (way === 'goes elsewhere') await web.ask('go', { pageId: id, address: web.at('/hello') });
+    else await web.ask('step', { pageId: id, to: 'reload' });
+    await web.calm(id);
+    await expect.poll(() => ticks(web, 'out')).toBeGreaterThan(0);
+    await pause(1000);
+    expect(out(web)).toEqual([]);
+  });
+
+test('with the sandbox on, what a server has the browser report goes nowhere either, with the page open or closed', async ({ web }) => {
+  const headers = { 'content-security-policy': `img-src 'none'; report-uri ${web.at('/out-policy')}` };
+  const body = `<title>Reports</title><script>const more = () => document.body.append(Object.assign(new Image(), { src: '/no.png' })); setInterval(more, 100); addEventListener('pagehide', more); fetch('/tick-reports')</script>`;
+  const reports: [string, object][] = [open(web.near(say({ type: 'text/html', body, headers }))), ['wait', { text: 'never', seconds: 1 }]];
+  // Without the sandbox they do go, so there is something to stop.
+  const free = new Agent(web, 'edits');
+  await free.do(...reports);
+  await expect.poll(() => out(web).length).toBeGreaterThan(0);
+  await web.ask('close', { pageId: (await free.page()).id });
+  await pause(2500);
+  web.outside.came.length = 0;
+
+  await theSandbox(web, true);
+  const agent = new Agent(web, 'edits');
+  await agent.do(...reports);
+  expect(ticks(web, 'reports')).toBe(2);
+  const { id } = await agent.page();
+  expect(out(web)).toEqual([]);
+  await web.ask('close', { pageId: id });
+  await pause(3000);
+  expect(out(web)).toEqual([]);
 });
