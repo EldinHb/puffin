@@ -26,6 +26,8 @@ export const GitFile = z.object({
   change: z.enum(['added', 'changed', 'deleted', 'renamed', 'conflict']),
   /** "part": some of it goes in the next commit, as the user chose in a terminal. */
   staged: z.enum(['no', 'part', 'yes']),
+  /** Another one as soon as `diff` can give something else. */
+  version: z.string(),
 });
 export type GitFile = z.infer<typeof GitFile>;
 

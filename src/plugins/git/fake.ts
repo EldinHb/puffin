@@ -58,7 +58,7 @@ export const fakeGit = (pace = 15) => ({
     const of = (id: string) => {
       let one = repositories.get(id);
       if (!one) {
-        const file = (path: string, change: GitFile['change'], staged: GitFile['staged'] = 'no'): GitFile => ({ path, from: null, change, staged });
+        const file = (path: string, change: GitFile['change'], staged: GitFile['staged'] = 'no'): GitFile => ({ path, from: null, change, staged, version: '1' });
         one = {
           state: {
             branch: 'main', head: 'c0ffee1', busyWith: null, upstream: { name: 'origin/main', ahead: 1, behind: 0, fetchedAt: Date.now() - HOUR }, unpushed: [commit('Warn for frost at night')],
@@ -173,7 +173,7 @@ export const fakeGit = (pace = 15) => ({
       },
       calls: {
         diff: ({ path }) => ({ before: path === 'notes.txt' ? null : 'const today = now.toISOString();\n', after: 'const today = dayIn(garden.timeZone, now);\n', omitted: null }),
-        stage: ({ repositoryId, paths, isStaged }) => change(repositoryId, { files: of(repositoryId).state.files.map((file) => (paths.includes(file.path) ? { ...file, staged: isStaged ? 'yes' : 'no' } : file)) }),
+        stage: ({ repositoryId, paths, isStaged }) => change(repositoryId, { files: of(repositoryId).state.files.map((file) => (paths.includes(file.path) ? { ...file, staged: isStaged ? 'yes' : 'no', version: `${file.version}+` } : file)) }),
         commit: async ({ repositoryId, message }) => {
           const { files } = of(repositoryId).state;
           if (!files.some(({ staged }) => staged !== 'no')) throw new ProblemError('invalid', 'Nothing is chosen for this commit.', 'Tick at least one file.');

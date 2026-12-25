@@ -1,4 +1,4 @@
-import { stat } from 'node:fs/promises';
+import { lstat, stat } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Host } from '../../plugin-api/index.ts';
@@ -45,18 +45,23 @@ export async function stateOf(host: Host, top: string): Promise<Omit<GitState, '
   return {
     branch, head, busyWith: busyIn(own.trimEnd()),
     upstream: from && { name: from.name, ahead: ahead!, behind: behind!, fetchedAt },
-    unpushed, files: filesFrom(changed),
+    unpushed, files: await filesFrom(top, changed),
   };
 }
 
 /** Git names a file twice when it is staged as deleted and is there again. */
-function filesFrom(changed: Changed[]): GitFile[] {
-  const files = new Map<string, GitFile>();
+async function filesFrom(top: string, changed: Changed[]): Promise<GitFile[]> {
+  const files = new Map<string, Omit<GitFile, 'version'>>();
+  const numbers = new Map(changed.map(({ path, staged }) => [path, staged ?? '']));
   for (const one of changed) {
     const isAgain = files.has(one.path);
     files.set(one.path, isAgain ? { path: one.path, from: null, change: 'changed', staged: 'part' } : { path: one.path, from: one.from, change: changeOf(one), staged: one.index === '.' || one.index === '?' || one.index === 'u' ? 'no' : one.file === '.' ? 'yes' : 'part' });
   }
-  return [...files.values()].sort((a, b) => (a.path < b.path ? -1 : 1));
+  const all = await Promise.all([...files.values()].map(async (file) => {
+    const about = await lstat(join(top, file.path)).catch(() => null);
+    return { ...file, version: `${numbers.get(file.path)!.slice(0, 12)} ${about ? `${about.mtimeMs} ${about.size}` : ''}` };
+  }));
+  return all.sort((a, b) => (a.path < b.path ? -1 : 1));
 }
 
 function changeOf({ index, file }: Changed): GitFile['change'] {

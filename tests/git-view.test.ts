@@ -72,6 +72,22 @@ test('the state follows the terminal, with what is staged in part, renamed and i
   expect(kept.map(({ place }) => read('a.txt', place))).toEqual(['half solved\n']);
 });
 
+test('a file that was changed already and changes again is told, so that an open diff can follow', async () => {
+  write('a.txt', 'one\n');
+  await eventually(() => expect(files()).toEqual(['a.txt changed no']));
+  const first = now().files[0]!.version;
+  write('a.txt', 'two\n');
+  await eventually(() => expect(now().files[0]!.version).not.toBe(first));
+  git('add', 'a.txt');
+  write('a.txt', 'three\n');
+  await eventually(() => expect(files()).toEqual(['a.txt changed part']));
+  const [before, count] = [now().files[0]!.version, states.length];
+  // Only what is staged differs, and not the file.
+  git('update-index', '--cacheinfo', `100644,${git('rev-parse', 'HEAD:b.txt')},a.txt`);
+  await eventually(() => expect(now().files[0]!.version).not.toBe(before));
+  expect(states.length).toBeGreaterThan(count);
+});
+
 test('looking and planning change nothing', async () => {
   write('a.txt', 'mine\n');
   write('b.txt', 'mine\n');
