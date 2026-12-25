@@ -19,7 +19,7 @@ async function openFile(garden: Puffin, ...path: string[]) {
 
 test('the rail, tabs, commands and keys come from the plugins, and go when one is turned off', async ({ garden }) => {
   const { page } = garden;
-  await expect(page.locator('#rail button')).toHaveCount(7); // Chats, files, search, git, board, schedules, settings.
+  await expect(page.locator('#rail button')).toHaveCount(8); // Chats, files, search, git, board, schedules, plugins, settings.
   await openFile(garden, 'src', 'frost', 'warning.ts');
   await expect(garden.tab('warning.ts')).toBeVisible();
   await garden.paneKey('t');
@@ -27,9 +27,11 @@ test('the rail, tabs, commands and keys come from the plugins, and go when one i
   await page.keyboard.type('serve\n');
   await expect(garden.tab('serve')).toBeVisible();
 
+  const turn = (name: string) => garden.turnPlugin(name);
   await garden.palette('plugins');
-  const turn = (name: string) => garden.view.getByRole('switch', { name }).click();
-  await turn('Files');
+  await row(page, 'Files').click();
+  await category(page, 'Files').click();
+  await garden.view.getByRole('switch', { name: 'Files' }).click();
   await expect(category(page, 'Files')).toHaveCount(0);
   await expect(garden.tab('warning.ts')).toHaveCount(0);
   // The list that was open is gone too, so the chats are back.

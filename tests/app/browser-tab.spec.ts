@@ -148,8 +148,7 @@ test('the pages of a chat go when it cannot come back any more, and all go when 
   await garden.palette('open a browser');
   await expect(address(garden)).toHaveValue(/garden/);
 
-  await garden.palette('plugins');
-  await garden.view.getByRole('switch', { name: 'Browser' }).click();
+  await garden.turnPlugin('Browser');
   await expect(garden.tab('garden at localhost:3000')).toHaveCount(0);
   await expect.poll(() => count(garden)).toBe(0);
 });

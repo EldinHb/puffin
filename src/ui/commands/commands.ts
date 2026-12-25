@@ -9,6 +9,7 @@ import { choices, choose, lastChoice, resolve } from '../chat/drafts.ts';
 import { isAtWork, totalUse } from '../chat/turns.ts';
 import { focusBack, focusInside, isWritingInTab } from '../lib/focus.ts';
 import type { IconName } from '../icons/icons.ts';
+import { addPlugin } from '../manage/manage.ts';
 import { even, focusedPane, toggleZoom, turnTab } from '../panes/tree.ts';
 import { activeTab, canSplit, currentLayout, paneCount, setLayout, splitFocused, type Tab } from '../panes/workspace.ts';
 import { remember, renaming, showSide, side, showSnack, toggleSide, undo, undos } from '../shell/state.ts';
@@ -164,6 +165,7 @@ export function allCommands(): Command[] {
     ...(last ? [{ id: 'undo', name: last.name, also: 'undo restore', icon: 'undo', leaves: true, run: () => undo(last) } satisfies Command] : []),
     { id: 'chat', name: 'New chat', icon: 'add', key: 'C', leaves: true, run: newChat },
     { id: 'folder', name: 'Open a folder', also: 'project add', icon: 'folder_open', leaves: true, run: () => void openFolderInNewChat() },
+    { id: 'add-plugin', name: 'Add a plugin', also: 'install extension theme', icon: 'extension', leaves: true, run: addPlugin },
     { id: 'right', cannot: !canSplit('right') && TOO_SMALL, name: 'Split right', also: 'pane vertical', icon: 'splitscreen_right', key: '|', run: () => splitFocused('right') },
     { id: 'down', cannot: !canSplit('bottom') && TOO_SMALL, name: 'Split down', also: 'pane horizontal bottom', icon: 'splitscreen_bottom', key: '-', run: () => splitFocused('bottom') },
     {

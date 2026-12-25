@@ -124,11 +124,26 @@
 .kept code { font: var(--t-code) var(--font-code); }
 .kept li > .row { flex: none; flex-wrap: nowrap; gap: 0; }
 
-.plugins { display: flex; flex-direction: column; gap: 8px; max-width: 640px; }
-.plugins li { display: flex; align-items: center; gap: 14px; padding: 12px 18px; border-radius: var(--r-l); background: var(--card); }
-.plugins li > span { flex: 1; min-width: 0; }
-.plugins small { display: block; color: var(--on-surface-variant); }
-.plugins b { font-weight: 560; }
+/* The page of a plugin. */
+.tile { flex: none; width: 38px; height: 38px; border-radius: var(--r-m); background: var(--primary-container); color: var(--on-primary-container); display: grid; place-items: center; }
+.plugin .pagehead { gap: 12px; }
+.plugin .pagehead h2 { flex: 1; }
+.plugin .own { align-self: flex-start; }
+.plugin .notice { padding: 0; }
+.can li { display: flex; gap: 8px; align-items: flex-start; padding: 2px 0; overflow-wrap: anywhere; }
+.can li > span { min-width: 0; }
+.can .ic { flex: none; width: 16px; height: 16px; margin-top: 3px; color: var(--good); }
+.plainlist li { display: flex; justify-content: space-between; align-items: center; gap: 16px; min-height: 34px; padding: 5px 0; }
+.plugin code { font: var(--t-code) var(--font-code); overflow-wrap: anywhere; }
+.address { display: flex; gap: 8px; }
+.address .input { flex: 1; min-width: 0; }
+.found { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; padding: 14px 18px; border-radius: var(--r-l); background: var(--card); }
+.findings { display: flex; flex-direction: column; gap: 8px; }
+.findings li { display: flex; gap: 10px; }
+.findings li > span { min-width: 0; overflow-wrap: anywhere; }
+.findings .ic { flex: none; width: 18px; height: 18px; margin-top: 1px; }
+.findings .problem { color: var(--error); }
+.findings code { display: block; color: var(--on-surface-variant); }
 
 .prompts { display: flex; flex-direction: column; gap: 14px; outline: none; }
 .prompts > .tonal { align-self: flex-start; }

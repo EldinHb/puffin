@@ -1,0 +1,221 @@
+import { useRef, useState } from 'react';
+import { addsOf, rightsOf, toProblem, type Outside, type Plugin, type PluginProposal } from '../../protocol/index.ts';
+import { Notice } from '../chat/Notice.tsx';
+import { request, useEngine } from '../client.ts';
+import { Icon } from '../components/Icon.tsx';
+import { Switch } from '../components/Switch.tsx';
+import { Words } from '../components/Words.tsx';
+import { useProblem } from '../lib/problems.ts';
+import { day, listed, plural } from '../lib/text.ts';
+import { openTab, type Tab } from '../panes/workspace.ts';
+import { Confirm } from '../shell/Confirm.tsx';
+import { say } from '../shell/state.ts';
+import { AddPlugin } from './AddPlugin.tsx';
+import { Found } from './Found.tsx';
+import { ADD, iconOf, turn } from './manage.ts';
+
+export function PluginPage({ tab }: { tab: Tab }) {
+  const plugin = useEngine((state) => state.plugins.find(({ id }) => id === tab.about));
+  return (
+    <div className="scroll" tabIndex={0} role="region" aria-label="Plugin">
+      <div className="col page plugin">{tab.about === ADD ? <AddPlugin tabId={tab.id} /> : plugin && <About plugin={plugin} />}</div>
+    </div>
+  );
+}
+
+function About({ plugin }: { plugin: Plugin }) {
+  const { manifest, isOn, running, outside } = plugin;
+  const [isAsked, setAsked] = useState(false);
+  const cancel = useRef<HTMLButtonElement>(null);
+  const isRemoved = outside?.removed != null;
+  const adds = outside ? addsOf(manifest, null).filter(({ kind }) => kind !== 'name') : [];
+  return (
+    <>
+      <div className="pagehead">
+        <span className="tile">
+          <Icon name={iconOf(manifest)} />
+        </span>
+        <h2>{manifest.name}</h2>
+        {!isRemoved && !outside?.problem && <Switch isOn={isOn} label={manifest.name} onChange={(next) => (!next && running.length ? setAsked(true) : void turn(plugin, next))} />}
+      </div>
+      <p>{outside ? manifest.description : <Words text={manifest.description} />}</p>
+      {!isRemoved && !outside?.problem && <p className="dim">{isOn ? 'Turn it off and it disappears from the window. What it kept is there again when you turn it on.' : 'Off. It leaves nothing on the screen and runs nothing.'}</p>}
+      {outside?.problem && !isRemoved && <Notice problem={outside.problem} />}
+      {manifest.theme && isOn && (
+        <button type="button" className="tonal own" onClick={() => openTab('settings', 'look')}>
+          Choose it in Appearance
+        </button>
+      )}
+      {adds.length > 0 && (
+        <>
+          <h3>What it adds</h3>
+          <ul className="can">
+            {adds.map(({ kind, text }) => (
+              <li key={`${kind} ${text}`}>
+                <Icon name="check" />
+                <span>{text}</span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {outside ? <FromOutside plugin={plugin} outside={outside} /> : <p className="dim">Comes with Puffin.</p>}
+      {isAsked && (
+        <Confirm
+          title={`Turn off ${manifest.name}?`}
+          safe={cancel}
+          onClose={() => setAsked(false)}
+          buttons={
+            <>
+              <button ref={cancel} type="button" className="text" onClick={() => setAsked(false)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="filled"
+                onClick={() => {
+                  setAsked(false);
+                  void turn(plugin, false);
+                }}
+              >
+                Turn off
+              </button>
+            </>
+          }
+        >
+          <p>This stops {listed(running)}.</p>
+        </Confirm>
+      )}
+    </>
+  );
+}
+
+/** What it may do, its versions, where it came from, and how to be rid of it. */
+function FromOutside({ plugin: { id, manifest }, outside: { origin, versions, removed } }: { plugin: Plugin; outside: Outside }) {
+  const [problem, setProblem] = useProblem();
+  const [proposal, setProposal] = useState<PluginProposal | null>(null);
+  const [busy, setBusy] = useState<'looking' | 'other' | null>(null);
+  const [isAsked, setAsked] = useState(false);
+  const cancel = useRef<HTMLButtonElement>(null);
+  const rights = rightsOf(manifest, null);
+
+  const act = async (what: 'looking' | 'other', work: () => Promise<unknown>, said?: string) => {
+    if (busy) return;
+    setBusy(what);
+    setProblem(null);
+    setProposal(null);
+    try {
+      await work();
+      if (said) say(said);
+    } catch (error) {
+      setProblem(toProblem(error));
+    }
+    setBusy(null);
+  };
+  const isBusy = busy !== null || undefined;
+
+  if (removed) {
+    return (
+      <>
+        <p>Removed. {removed.daysLeft > 0 ? `Puffin keeps it, with its data, for ${plural(removed.daysLeft, 'more day')} that you use Puffin.` : 'Today is the last day that Puffin keeps it.'}</p>
+        {problem && <Notice problem={problem} />}
+        <div className="row">
+          <button type="button" className="tonal" aria-disabled={isBusy} onClick={() => void act('other', () => request('undoRemovePlugin', { pluginId: id }), `${manifest.name} is back`)}>
+            Bring it back
+          </button>
+          <button type="button" className="text" aria-disabled={isBusy} onClick={() => setAsked(true)}>
+            Remove for good
+          </button>
+        </div>
+        {isAsked && (
+          <Confirm
+            title={`Remove ${manifest.name} for good?`}
+            safe={cancel}
+            onClose={() => setAsked(false)}
+            buttons={
+              <>
+                <button ref={cancel} type="button" className="text" onClick={() => setAsked(false)}>
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="filled"
+                  onClick={() => {
+                    setAsked(false);
+                    void act('other', () => request('removePlugin', { pluginId: id, isForGood: true }), `${manifest.name} is gone`);
+                  }}
+                >
+                  Remove
+                </button>
+              </>
+            }
+          >
+            <p>What it kept goes too. You cannot get it back.</p>
+          </Confirm>
+        )}
+      </>
+    );
+  }
+
+  return (
+    <>
+      <h3>What it may do</h3>
+      {rights.length ? (
+        <ul className="can">
+          {rights.map(({ id: right, text, items }) => (
+            <li key={`${right} ${text}`}>
+              <Icon name="check" />
+              <span>
+                {text}
+                {items.length > 0 && `: ${listed(items.map((one) => one.text))}`}
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="dim">It asked for no rights: nothing with your files, chats or the network.</p>
+      )}
+      <h3>Versions</h3>
+      <ul className="plainlist">
+        {versions.map(({ hash, version, installedAt }, at) => (
+          <li key={hash}>
+            <span>
+              {version} <small className="dim">Added on {day(installedAt)}</small>
+            </span>
+            {at === 0 ? (
+              <b>In use</b>
+            ) : (
+              <button type="button" className="text" aria-label={`Use version ${version}`} aria-disabled={isBusy} onClick={() => void act('other', () => request('usePluginVersion', { pluginId: id, hash }), `${manifest.name} now uses version ${version}`)}>
+                Use this version
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+      <p className="dim origin">
+        From <code>{origin.address}</code>
+        {origin.branch && `, branch ${origin.branch}`}. It only changes when you say so.
+      </p>
+      {busy === 'looking' && <p role="status">Looking for a newer version…</p>}
+      {problem && <Notice problem={problem} />}
+      {proposal && (
+        <Found
+          key={proposal.id}
+          proposal={proposal}
+          onDone={() => {
+            say(`${manifest.name} now uses version ${proposal.manifest!.version}`);
+            setProposal(null);
+          }}
+        />
+      )}
+      <div className="row">
+        <button type="button" className="tonal" aria-disabled={isBusy} onClick={() => void act('looking', async () => setProposal((await request('lookForUpdate', { pluginId: id })).proposal))}>
+          Look for updates
+        </button>
+        <button type="button" className="text" aria-disabled={isBusy} onClick={() => void act('other', () => request('removePlugin', { pluginId: id }), `${manifest.name} is removed`)}>
+          Remove
+        </button>
+      </div>
+    </>
+  );
+}

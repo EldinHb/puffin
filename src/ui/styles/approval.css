@@ -57,3 +57,15 @@
 .approval button:hover { filter: brightness(1.12); }
 .approval :focus-visible { outline: 3px solid var(--go); outline-offset: 2px; }
 .foot > .trust { margin-block: 14px 8px; }
+
+/* What a plugin wants, in the middle of the window. */
+.rights { position: fixed; inset: 0; margin: auto; width: min(540px, calc(100vw - 40px)); max-height: calc(100vh - 40px); overflow: auto; border: 0; box-shadow: 0 10px 44px #0006; }
+.rights::backdrop { background: #0000004d; }
+.rights h4 { font: 650 13px system-ui, sans-serif; margin: 14px 0 4px; }
+.rights .read-all > div { max-height: min(380px, 46vh); }
+.rights .read-all h4:first-child { margin-top: 0; }
+.rights p code { overflow-wrap: anywhere; }
+.approval.rights li { display: block; }
+.rights li ul { padding-left: 16px; }
+.rights .marked { padding: 0 0 8px; color: var(--look); font-weight: 600; }
+.approval.rights .marked :is(li, span) { color: var(--ink); font-weight: 400; }

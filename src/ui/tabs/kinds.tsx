@@ -9,6 +9,8 @@ import { hasResultProblem, resultOf } from '../chat/results.ts';
 import { engineState, subscribe } from '../client.ts';
 import type { IconName } from '../icons/icons.ts';
 import { focusInside } from '../lib/focus.ts';
+import { ADD } from '../manage/manage.ts';
+import { PluginPage } from '../manage/PluginPage.tsx';
 import { close, openTab, type Tab } from '../panes/workspace.ts';
 import { keepFor, keptOf } from '../plugins/kept.ts';
 import { PluginTab } from '../plugins/PluginTab.tsx';
@@ -78,6 +80,12 @@ const KINDS: Record<string, TabKind> = {
     title: (about) => SETTINGS.find((page) => page.id === about)?.name ?? 'Settings',
     exists: (about) => SETTINGS.some((page) => page.id === about),
     View: SettingsTab,
+  },
+  plugin: {
+    icon: 'extension',
+    title: (about, state) => (about === ADD ? 'Add a plugin' : (state.plugins.find(({ id }) => id === about)?.manifest.name ?? '')),
+    exists: (about, state) => about === ADD || state.plugins.some(({ id }) => id === about),
+    View: PluginPage,
   },
 };
 

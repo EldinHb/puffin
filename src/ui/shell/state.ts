@@ -18,6 +18,7 @@ export interface Category {
 }
 
 const CHATS: Category = { id: 'chats', name: 'Projects and chats', icon: 'forum' };
+const PLUGINS: Category = { id: 'plugins', name: 'Plugins', icon: 'extension' };
 const SETTINGS: Category = { id: 'settings', name: 'Settings', icon: 'settings', isLast: true };
 
 /** What is in the rail now, from the top. */
@@ -26,6 +27,7 @@ export const categoriesOf = (state: Pick<ClientState, 'plugins'>): Category[] =>
   ...pluginsOn(state)
     .flatMap(({ id, manifest }) => manifest.categories.map((one) => ({ ...one, id: nameIn(id, one.id), icon: iconNamed(one.icon) })))
     .sort((a, b) => a.order - b.order),
+  PLUGINS,
   SETTINGS,
 ];
 

@@ -11,7 +11,7 @@ const PLACES: Record<PartName, string> = {
   'pane': '.pane',
   'tab-row': '.strip',
   'composer': '.composer',
-  'card': '.card, .plugins li, .tcard',
+  'card': '.card, .tcard',
   'code': '.code',
   'quote': '.md blockquote',
   'table': '.md .table',
