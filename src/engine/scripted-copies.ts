@@ -1,7 +1,7 @@
 import { basename, dirname } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { ProblemError, type ChangedFile, type Chat, type FileDiff, type Kept, type Repository, type ResultItem, type Turn, type Worktree } from '../protocol/index.ts';
-import type { Accepted, Copies, Finished } from './copies.ts';
+import { HalfDoneError, type Accepted, type Copies, type Finished } from './copies.ts';
 import { GitError } from './git.ts';
 
 /** What a chat changes, one more file after each turn. */
@@ -62,8 +62,12 @@ interface Copy {
   history: { turn: number; files: Files }[];
   /** For undoing. */
   before: Files;
+  /** What the last card shows. */
+  shown: string;
   /** The first Accept did not work, for a chat that plays that. */
   wasRefused: boolean;
+  /** By repository, of an Accept that is half done. */
+  halfDone: Record<string, string> | null;
   /** How many times more a file still clashes when it is looked at. */
   clashesFor: number;
   /** The message after which Puffin could not look, and whether it did since. */
@@ -162,7 +166,7 @@ export class ScriptedCopies implements Copies {
 
   checkOpen = () => Promise.resolve();
 
-  finish(chat: Chat, turn: Turn): Promise<Finished> {
+  finish(chat: Chat, turn: Turn, by: 'turn' | 'engine' | 'user' = 'turn'): Promise<Finished> {
     const copy = this.copy(chat.id);
     if (copy.text.includes('unreadable') && copy.unseen?.text !== copy.text) {
       copy.unseen = { text: copy.text, isSeen: false };
@@ -173,22 +177,24 @@ export class ScriptedCopies implements Copies {
     if (copy.unseen) copy.unseen.isSeen = true;
     const [first, ...others] = chat.repositories.filter(({ access }) => access === 'change').map(({ repositoryId }) => repositoryId);
     const files = { ...copy.files };
-    // Looking again after the same turn finds the same.
-    if (isNew && first && (isLate || copy.history.at(-1)?.turn !== turn.number)) {
+    // Only a turn makes something, or the look that comes instead of the one that failed after it.
+    if (isNew && first && (by === 'turn' ? copy.history.at(-1)?.turn !== turn.number : isLate)) {
       const known = files[first] ?? [];
       const next = copy.text.includes('large') ? LARGE : copy.text.includes('program') ? RUNNABLE : copy.text.includes('picture') ? PICTURE : WORK[known.length];
       files[first] = [...known, next ?? { path: `notes/${turn.number}.md`, added: 1, removed: 0, change: 'added' }];
     }
-    if (isNew && copy.text.includes('both')) for (const id of others) files[id] = OTHER_WORK;
+    if (by === 'turn' && isNew && copy.text.includes('both')) for (const id of others) files[id] = OTHER_WORK;
     this.set(copy, turn.number, files);
     const changed = chat.repositories.filter(({ repositoryId, access }) => access === 'change' && files[repositoryId]?.length);
     const gaps: Finished['repositories'][number]['gaps'] = copy.text.includes('submodule') ? ['submodules'] : [];
     const clashes = copy.clashesFor > 0 ? { clashes: [chat.title.includes('photo') ? 'assets/leek.png' : 'src/frost/warning.ts'] } : {};
     copy.clashesFor = Math.max(0, copy.clashesFor - 1);
+    const isSame = copy.shown === JSON.stringify([files, clashes]);
+    copy.shown = JSON.stringify([files, clashes]);
     // Commits on a branch that is not in the result.
     const here = first !== undefined && copy.text.includes('other branch') ? [first] : [];
     const kept = here.map((repositoryId) => ({ repositoryId, kept: [{ name: 'feature', ref: `refs/puffin/kept/${chat.id.slice(0, 8)}/heads/feature` }] }));
-    return Promise.resolve({ repositories: changed.map(({ repositoryId }) => ({ repositoryId, files: withClashing(files[repositoryId]!, repositoryId === first ? clashes.clashes : []), gaps, ...(repositoryId === first && clashes), skippedHooks: copy.text.includes('hook') ? ['pre-commit'] : [], message: copy.text.includes('unnamed') ? null : repositoryId !== first && copy.text.includes('own message') ? 'Give each garden its time zone' : PROPOSED })), isNew, leftOut: [], branches: here.map((repositoryId) => ({ repositoryId, names: ['feature'] })), kept });
+    return Promise.resolve({ repositories: changed.map(({ repositoryId }) => ({ repositoryId, files: withClashing(files[repositoryId]!, repositoryId === first ? clashes.clashes : []), gaps, ...(repositoryId === first && clashes), skippedHooks: copy.text.includes('hook') ? ['pre-commit'] : [], message: copy.text.includes('unnamed') ? null : repositoryId !== first && copy.text.includes('own message') ? 'Give each garden its time zone' : PROPOSED })), isNew: by === 'turn' ? isNew : !isSame, leftOut: [], branches: here.map((repositoryId) => ({ repositoryId, names: ['feature'] })), kept });
   }
 
   diff(_: Chat, __: ResultItem, ___: string, path: string): Promise<FileDiff> {
@@ -229,7 +235,13 @@ export class ScriptedCopies implements Copies {
       return Promise.reject(new ProblemError('cannot-accept', 'You are changing src/frost/warning.ts yourself. Nothing was changed.', 'Commit or undo your change in that file, then accept again.'));
     }
     const accepted: Accepted[] = result.repositories.map(({ repositoryId }) => ({ repositoryId, commit: 'c0ffee1c0ffee1c0ffee1c0ffee1c0ffee1c0ffe', branch: newBranch ?? 'main', isNewBranch: !!newBranch, newer: title.includes('newer') ? 3 : 0, isElsewhere: title.includes('elsewhere'), saved: title.includes('saving') ? [{ path: 'src/frost/warning.ts', place: '/tmp/puffin-fake/kept/now/was/old/src/frost/warning.ts' }] : [] }));
+    const messages = Object.fromEntries(result.repositories.map(({ repositoryId, message }) => [repositoryId, message]));
+    const other = Object.entries(copy.halfDone ?? {}).find(([id, message]) => messages[id] !== message);
+    if (other) {
+      return Promise.reject(new HalfDoneError('cannot-accept', 'An earlier Accept is half done, and its commit has the message that you gave then. So this one did not begin.', `Accept again with that message: “${other[1]}”`));
+    }
     if (isFirst && title.includes('torn')) {
+      copy.halfDone = messages;
       return Promise.resolve({ accepted: [], problem: { code: 'cannot-accept' as const, message: 'Accept was broken off, because src/zones.ts changed since then.', fix: 'Commit or undo your change in src/zones.ts, then accept again.' } });
     }
     if (isFirst && title.includes('halfway') && accepted.length > 1) {
@@ -264,6 +276,7 @@ export class ScriptedCopies implements Copies {
   bringBack(chat: Chat, result: ResultItem) {
     const copy = this.copy(chat.id);
     this.set(copy, copy.history.at(-1)?.turn ?? 1, Object.fromEntries(result.repositories.map(({ repositoryId, files }) => [repositoryId, files])));
+    copy.shown = JSON.stringify([copy.files, {}]);
     return Promise.resolve(this.changedByHand(chat));
   }
 
@@ -271,12 +284,14 @@ export class ScriptedCopies implements Copies {
     const copy = this.copy(chat.id);
     copy.before = copy.files;
     copy.files = copy.history.findLast((one) => one.turn < turn.number)?.files ?? {};
-    return Promise.resolve({ hasClashes: false });
+    copy.shown = JSON.stringify([copy.files, {}]);
+    return Promise.resolve();
   }
 
   undoRewind(chat: Chat) {
     const copy = this.copy(chat.id);
     copy.files = copy.before;
+    copy.shown = JSON.stringify([copy.files, {}]);
     return Promise.resolve(this.changedByHand(chat));
   }
 
@@ -292,7 +307,7 @@ export class ScriptedCopies implements Copies {
 
   private copy(chatId: string): Copy {
     let copy = this.copies.get(chatId);
-    if (!copy) this.copies.set(chatId, (copy = { text: '', files: {}, history: [], before: {}, wasRefused: false, clashesFor: 0, unseen: null }));
+    if (!copy) this.copies.set(chatId, (copy = { text: '', files: {}, history: [], before: {}, shown: '', wasRefused: false, halfDone: null, clashesFor: 0, unseen: null }));
     return copy;
   }
 }

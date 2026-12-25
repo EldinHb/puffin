@@ -1,6 +1,7 @@
-import { chmodSync, existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
+import type { Finished } from '../src/engine/copies.ts';
 import type { Store } from '../src/engine/store.ts';
 import { eventually, naming, stop } from './engine-client.ts';
 import { accept, begin, changesNothing, copiesOf, copy, filesIn, git, gitIn, project, restart, result, setCopies, settled, startReal, write, type Begun } from './worktree-client.ts';
@@ -64,7 +65,7 @@ test('the same at the spending limit, and after the engine went down', async () 
   await expectIncomplete(begun, 'added no.txt', 'added one.txt', 'added two.txt');
 });
 
-test('it stays so until Puffin could look, also after a restart, a rewind and its undo, and the button on the card is enough', async () => {
+test('it stays so until Puffin could look, also after a restart; undoing a rewind looks again', async () => {
   let begun = await begin('echo one > one.txt');
   await begun.say(UNREADABLE);
   expect(lastTurn(begun)).toMatchObject({ state: 'failed' });
@@ -78,11 +79,118 @@ test('it stays so until Puffin could look, also after a restart, a rewind and it
   await begun.client.ask('rewind', { chatId: begun.chatId, turnId: lastTurn(begun).id });
   expect(result(begun)).toMatchObject({ state: 'open', problem: null });
   await begun.client.ask('undoRewind', { chatId: begun.chatId });
-  await expectIncomplete(begun, 'added one.txt');
-  await begun.client.ask('solveConflict', naming(result(begun)));
   expect(begun.client.chat(begun.chatId).turns).toHaveLength(turns.length);
   expect(result(begun)).toMatchObject({ state: 'open', problem: null });
   expect(filesIn(begun)).toEqual(['added no.txt', 'added one.txt', 'added two.txt']);
+});
+
+/** A turn that could not be looked at, and one after it that was. */
+async function seenLater(first = 'echo one > one.txt') {
+  const begun = await begin(first);
+  await begun.say(UNREADABLE);
+  chmodSync(inCopy(begun, 'no.txt'), 0o644);
+  await begun.say('echo three > three.txt');
+  expect(result(begun).problem).toBeNull();
+  return begun;
+}
+const WHOLE = ['added no.txt', 'added one.txt', 'added two.txt'];
+const rewindLast = (begun: Begun) => begun.client.ask('rewind', { chatId: begun.chatId, turnId: lastTurn(begun).id });
+/** The engine from now on, whose looks after something else than a turn go like this. */
+async function startWith(look: (real: () => Promise<Finished>) => Promise<Finished>) {
+  const make = copiesOf;
+  setCopies((store) => {
+    const copies = make(store);
+    const finish = copies.finish.bind(copies);
+    copies.finish = (chat, turn, by) => (by === 'engine' ? look(() => finish(chat, turn, by)) : finish(chat, turn, by));
+    return copies;
+  });
+  stop();
+  await startReal();
+  return () => setCopies(make);
+}
+
+test('after a rewind, its undo and Bring back the card has what the copy has', async () => {
+  const begun = await seenLater();
+  await rewindLast(begun);
+  expect(result(begun)).toMatchObject({ state: 'open', problem: null });
+  expect(filesIn(begun)).toEqual(WHOLE);
+  await begun.client.ask('undoRewind', { chatId: begun.chatId });
+  expect(filesIn(begun)).toEqual(['added no.txt', 'added one.txt', 'added three.txt', 'added two.txt']);
+  await rewindLast(begun);
+  // What the user did by hand is in the copy too, and comes back with it.
+  writeFileSync(inCopy(begun, 'mine.txt'), 'by hand\n');
+  await begun.client.ask('throwAwayResult', naming(result(begun)));
+  await begun.client.ask('bringBackResult', naming(result(begun)));
+  expect(result(begun)).toMatchObject({ state: 'open', problem: null });
+  expect(filesIn(begun)).toEqual(['added mine.txt', ...WHOLE]);
+  expect(await accept(begun)).toMatchObject({ ok: true });
+  expect(readFileSync(join(project, 'two.txt'), 'utf8')).toBe('two\n');
+});
+
+test('when that look fails, what was asked is done and the card says that it is not whole', async () => {
+  let isBroken = true;
+  await startWith((real) => (isBroken ? Promise.reject(new Error('no room')) : real()));
+  const begun = await seenLater();
+  expect(await rewindLast(begun)).toMatchObject({ text: 'echo three > three.txt' });
+  expect(begun.client.chat(begun.chatId).turns).toHaveLength(2);
+  await expectIncomplete(begun, 'added one.txt');
+  await begun.client.ask('undoRewind', { chatId: begun.chatId });
+  expect(begun.client.chat(begun.chatId).turns).toHaveLength(3);
+  await expectIncomplete(begun, 'added no.txt', 'added one.txt', 'added three.txt', 'added two.txt');
+  await rewindLast(begun);
+  isBroken = false;
+  await begun.client.ask('solveConflict', naming(result(begun)));
+  expect([filesIn(begun), result(begun).problem]).toEqual([WHOLE, null]);
+});
+
+test('when the engine goes down before that look, the next one looks', async () => {
+  let isAsked = false;
+  const undo = await startWith(() => new Promise(() => (isAsked = true)));
+  let begun = await seenLater();
+  void begun.client.request('rewind', { chatId: begun.chatId, turnId: lastTurn(begun).id });
+  await eventually(() => expect(isAsked).toBe(true));
+  undo();
+  begun = await restart(begun.chatId);
+  await eventually(() => expect(filesIn(begun)).toEqual(WHOLE));
+  expect(await accept(begun)).toMatchObject({ ok: true });
+});
+
+test('without a card for the work that is left after a rewind, the chat says so, and the next result has it', async () => {
+  const begun = await begin('echo one > one.txt');
+  expect(await accept(begun)).toMatchObject({ ok: true });
+  await begun.say(UNREADABLE);
+  chmodSync(inCopy(begun, 'no.txt'), 0o644);
+  await begun.say('echo three > three.txt');
+  const shown = () => begun.client.ask('loadDiff', { ...naming(begun.client.chat(begun.chatId).items.find((item) => item.kind === 'result')!), repositoryId: result(begun).repositories[0]!.repositoryId, path: 'one.txt' });
+  const before = await shown();
+  await rewindLast(begun);
+  expect(result(begun).state).toBe('accepted');
+  expect(await shown()).toEqual(before);
+  expect(lastTurn(begun)).toMatchObject({ isUnseen: true, problem: { message: expect.stringContaining('could not look') as unknown } });
+  await begun.say('true');
+  expect(result(begun).state).toBe('open');
+  expect(filesIn(begun)).toEqual(['added no.txt', 'added two.txt']);
+  expect(await accept(begun)).toMatchObject({ ok: true });
+
+  // Work of the user that the turn after it had in its card.
+  writeFileSync(inCopy(begun, 'mine.txt'), 'by hand\n');
+  await begun.say('echo four > four.txt');
+  await rewindLast(begun);
+  expect(steps(begun).at(-1)).toContain('no result shows');
+  await begun.say('true');
+  expect(filesIn(begun)).toEqual(['added mine.txt']);
+});
+
+test('a copy that is gone does not make its work disappear from the card', async () => {
+  const begun = await begin('echo one > one.txt');
+  await begun.say('echo two > two.txt');
+  rmSync(copy(begun).top, { recursive: true });
+  await begun.client.ask('lookAgain', naming(result(begun)));
+  expect([result(begun).state, filesIn(begun)]).toEqual(['open', ['added one.txt', 'added two.txt']]);
+  await rewindLast(begun);
+  expect([result(begun).state, filesIn(begun)]).toEqual(['open', ['added one.txt']]);
+  expect(await accept(begun)).toMatchObject({ ok: true });
+  expect(readFileSync(join(project, 'one.txt'), 'utf8')).toBe('one\n');
 });
 
 test('the next turn that Puffin can look at makes it whole, also when nothing is different then', async () => {

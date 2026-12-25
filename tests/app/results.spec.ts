@@ -279,6 +279,33 @@ test('an Accept that was broken off before any repository has the work does not 
   await expect(garden.view.locator('.accepted .repository')).toHaveCount(2);
 });
 
+test('a message for a commit that is made already is not used, and the user still sees it', async ({ puffin: garden }) => {
+  await garden.chooseTwo();
+  await garden.say('A job for both, torn');
+  const own = card(garden.view);
+  await own.getByRole('button', { name: 'Accept into main' }).click();
+  await expect(own.getByRole('button', { name: 'Accept again' })).toBeVisible();
+  const fold = own.getByRole('button', { name: /^Commit message/ });
+  await fold.click();
+  await own.getByRole('textbox', { name: 'Commit message' }).fill('My own words\n\nSee #12.');
+  await own.getByRole('button', { name: 'Accept again' }).click();
+  await expect(own.getByRole('alert')).toContainText('its commit has the message that you gave then');
+  await expect(own.getByRole('textbox', { name: 'Commit message' })).toHaveValue(/^Warn about frost/);
+  await expect(own.getByRole('status').filter({ hasText: 'was not used' })).toContainText('My own words');
+  // It is there after a restart, and Accept finishes what began.
+  await garden.page.reload();
+  await expect(own.locator('.unused')).toContainText('See #12.');
+  await expect(own.locator('.unused').getByRole('button', { name: 'Copy message' })).toBeVisible();
+  for (const look of ['light mode', 'dark mode', 'ledger']) {
+    await garden.palette(look);
+    await garden.settled();
+    expect.soft((await weakText(garden.page)).weak, look).toEqual([]);
+  }
+  await own.getByRole('button', { name: 'Accept again' }).click();
+  await expect(garden.view.locator('.accepted .repository')).toHaveCount(2);
+  await expect(garden.view.locator('.unused')).toHaveCount(0);
+});
+
 test('that there was no connection goes from the card and the message box once it is back', async ({ garden }) => {
   await garden.say('A job that will clash');
   const { view } = garden;

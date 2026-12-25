@@ -60,6 +60,17 @@ test('what a hook says is shown as it is, and the words are not lost', async ({ 
   await expect(said).toHaveCount(0);
 });
 
+test('what you wrote for a commit and for an Accept both stay over a restart', async ({ garden }) => {
+  await garden.say('A job for the frost warning');
+  await garden.view.getByRole('button', { name: /^Commit message/ }).click();
+  await garden.view.getByRole('textbox', { name: 'Commit message' }).fill('For Accept');
+  await openGit(garden);
+  await box(garden).fill('For my own');
+  await garden.page.reload();
+  await expect(box(garden)).toHaveValue('For my own');
+  await expect(garden.view.getByRole('button', { name: /^Commit message/ })).toContainText('For Accept');
+});
+
 test('discarding can be taken back, and a version that was saved meanwhile is told until it was seen', async ({ garden }) => {
   const { page } = garden;
   await openGit(garden);

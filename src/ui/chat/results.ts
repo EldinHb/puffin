@@ -7,7 +7,7 @@ import { activeTab, findTab } from '../panes/workspace.ts';
 import { forgetUndo, say, showSnack, type Undo } from '../shell/state.ts';
 import { attempt, setProblem } from './actions.ts';
 import { addToDraft, drafts, setDraft } from './drafts.ts';
-import { changedMessages, forgetMessages } from './messages.ts';
+import { changedMessages, forgetMessages, markUnused } from './messages.ts';
 import { tellReplaced } from './replaced.ts';
 import { isWorking } from './turns.ts';
 
@@ -63,12 +63,38 @@ async function deal(result: ResultItem, name: string, done: string | null, work:
 
 const naming = ({ chatId, turnId, id }: ResultItem) => ({ chatId, turnId, itemId: id });
 
+type Sent = ReturnType<typeof changedMessages>;
+
+/** What ends looking at the messages of the last Accept, by chat. */
+const looking = new Map<string, () => void>();
+
+/** Sees whether the engine takes the messages of this Accept back. That can be told after the reply, so it looks until the next Accept. */
+function followMessages({ chatId, id, repositories }: ResultItem, sent: Sent) {
+  looking.get(chatId)?.();
+  looking.delete(chatId);
+  if (!sent.length) return;
+  const taken = new Set<string>();
+  const stop = subscribe(() => {
+    const item = engineState().chats.get(chatId)?.items.find((one) => one.id === id);
+    if (item?.kind !== 'result') return;
+    for (const { repositoryId, message } of sent) {
+      const now = item.repositories.find((one) => one.repositoryId === repositoryId)?.message;
+      const before = repositories.find((one) => one.repositoryId === repositoryId)!.message;
+      if (now === message) taken.add(repositoryId);
+      else if (now === before && taken.delete(repositoryId)) markUnused(chatId, repositoryId, before, message);
+    }
+  });
+  looking.set(chatId, stop);
+}
+
 /** Into the branch where the work began, or into a new one, which leaves the branch and the files of the user as they are. */
 export const accept = (result: ResultItem, newBranch?: string) =>
   deal(result, 'Accepting', 'Accepted', async () => {
     // The rest goes where the first part went.
     const into = newBranch ?? result.repositories.find(({ accepted }) => accepted?.isNewBranch)?.accepted?.branch;
-    await request('acceptResult', { ...naming(result), messages: changedMessages(result), ...(into && { newBranch: into }) }).catch((error: unknown) => {
+    const messages = changedMessages(result);
+    followMessages(result, messages);
+    await request('acceptResult', { ...naming(result), messages, ...(into && { newBranch: into }) }).catch((error: unknown) => {
       // The engine keeps this with the result, unless the disk is too full for that as well. It has to show all the same.
       if (error instanceof ProblemError && error.problem.code === 'disk-full' && result.state === 'open') showItem({ ...result, problem: error.problem });
       throw error;
