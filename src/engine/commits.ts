@@ -75,12 +75,18 @@ export async function mergeFrom(repository: string, base: string, ours: string, 
   return mergeCommits(repository, one!, other!);
 }
 
-export const isAncestor = (repository: string, one: string, of: string) => git(repository, ['merge-base', '--is-ancestor', one, of]).then(() => true, () => false);
+/** Git looked and says that there is none. When it could not look, that is no answer. */
+export const nullIfNone = (error: unknown) => {
+  if (error instanceof GitError && (error.exitCode === 1 || error.isBroken)) return null;
+  throw error;
+};
+
+export const isAncestor = async (repository: string, one: string, of: string) => (await git(repository, ['merge-base', '--is-ancestor', one, of]).catch(nullIfNone)) !== null;
 
 export const treeOf = (repository: string, commit: string) => git(repository, ['rev-parse', '--verify', `${commit}^{tree}`]);
 export const parentsOf = async (repository: string, commit: string) => (await git(repository, ['rev-list', '--no-walk', '--parents', commit])).split(' ').slice(1);
-export const commitAt = (repository: string, name: string) => git(repository, ['rev-parse', '--verify', '--quiet', `${name}^{commit}`]).catch(() => null);
-export const branchOf = (folder: string) => git(folder, ['symbolic-ref', '--quiet', '--short', 'HEAD']).catch(() => null);
+export const commitAt = (repository: string, name: string) => git(repository, ['rev-parse', '--verify', '--quiet', `${name}^{commit}`]).catch(nullIfNone);
+export const branchOf = (folder: string) => git(folder, ['symbolic-ref', '--quiet', '--short', 'HEAD']).catch(nullIfNone);
 
 const MOST_SUBJECTS = 5;
 /** In characters. */

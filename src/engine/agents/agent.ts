@@ -7,6 +7,8 @@ import type { Access, Agent, AgentMode, PlanItem, QuestionItem, ChangedFile, Ste
 export interface AgentAdapter {
   /** It can hold to `TurnInput.isAlone`. Without it no chat that Puffin runs by itself gets this agent. */
   worksAlone?: boolean;
+  /** Nobody knows whether it takes the words of other agents for those of the user when it judges by itself. */
+  mixesVoices?: boolean;
   /** What is on this computer: the models, or the problem that makes it unusable. */
   describe(process: (pid: number) => void): Promise<Agent>;
   /**
