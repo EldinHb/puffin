@@ -30,7 +30,7 @@ const isAboutUnseen = (problem: Problem | null) => problem?.message === UNSEEN.m
 
 /** Whether the card has these files already. An engine that was cut off can have kept them without telling the card. */
 const isShown = (result: ResultItem, made: Finished) => {
-  const about = (all: Pick<ChangedRepository, 'repositoryId' | 'files' | 'gaps' | 'clashes'>[]) => all.map(({ repositoryId, files, gaps, clashes = [] }) => ({ repositoryId, files, gaps, clashes }));
+  const about = (all: Pick<ChangedRepository, 'repositoryId' | 'files' | 'gaps' | 'clashes' | 'notes'>[]) => all.map(({ repositoryId, files, gaps, clashes = [], notes = [] }) => ({ repositoryId, files, gaps, clashes, notes }));
   return isDeepStrictEqual(about(result.repositories), about(made.repositories));
 };
 

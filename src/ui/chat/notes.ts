@@ -30,7 +30,7 @@ export function notesOn(result: Pick<ResultItem, 'repositories'>, chat: Chat, al
   let settingsOf: string | null = null;
   const untested = saysNoTests ? withoutTests(result, all) : [];
 
-  const notesOf = ({ repositoryId, tests, gaps, skippedHooks }: ChangedRepository): string[] => {
+  const notesOf = ({ repositoryId, tests, gaps, skippedHooks, notes = [] }: ChangedRepository): string[] => {
     const repository = all.find(({ id }) => id === repositoryId);
     const missing = repository && (tests?.state === 'failed' || untested.includes(repository)) ? missingIn(chat, repository) : [];
     const needsTests = skippedHooks.length > 0 && !repository?.test;
@@ -38,6 +38,7 @@ export function notesOn(result: Pick<ResultItem, 'repositories'>, chat: Chat, al
     return [
       ...(gaps.includes('submodules') ? ['Accept leaves out changes inside submodules.'] : []),
       ...(gaps.includes('changing-files') ? ['Accept may leave out files that kept changing at the end of the work.'] : []),
+      ...notes,
       ...(skippedHooks.length ? [`Accept does not run your ${listed(skippedHooks)} ${skippedHooks.length === 1 ? 'hook' : 'hooks'}.${needsTests ? ' A test command can do that check.' : ''}`] : []),
       ...(missing.length ? [`${tests ? 'The tests ran' : 'The agent worked'} without ${listed(missing)}, because git leaves ${missing.length === 1 ? 'it' : 'them'} out of a copy.`] : []),
     ];

@@ -7,13 +7,14 @@ const line = (view: Locator, text: string) => view.locator('.ln', { hasText: tex
 
 test('a result says what changed and what is not covered, and Accept makes one line of it', async ({ garden }) => {
   const { view } = garden;
-  await garden.say('A job with a hook and a submodule');
+  await garden.say('A job with a hook, a lock file and a submodule');
   await expect(card(view).getByRole('heading', { name: 'Ready to accept' })).toBeVisible();
   await expect(card(view).getByRole('button', { name: /warning\.ts/ })).toContainText('+2 −1');
   await expect(card(view).locator('.gaps li')).toHaveText([
     'The agent worked without your 2 uncommitted changes.',
     'No tests ran, because this project has no test command.',
     'Accept leaves out changes inside submodules.',
+    'Left out, because only the setup changed it: package-lock.json.',
     'Accept does not run your pre-commit hook. A test command can do that check.',
     'The agent worked without .env and node_modules/, because git leaves them out of a copy.',
   ]);
