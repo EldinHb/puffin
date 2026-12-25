@@ -419,15 +419,15 @@ export class Chats {
 
   /** The tests of a chat that Puffin runs by itself. They run what an agent wrote after reading the words of others. */
   async runTests(chatId: string): Promise<TestRun | null> {
-    const { repositories: [one] } = this.chat(chatId);
+    const { repositories: [one], byItself } = this.chat(chatId);
     const command = repository(this.store, one!.repositoryId).test;
     if (!command || !one?.worktree) return null;
     return this.change(chatId, async () => {
       const stop = new AbortController();
       this.testing.set(chatId, stop);
       try {
-        const { hasWorked, output } = await this.copies!.run(one.worktree!, command, 'alone', stop.signal);
-        return { command, state: hasWorked ? 'passed' : 'failed', output: visible(output).slice(-KEPT_OUTPUT) };
+        const { hasWorked, output, wants } = await this.copies!.run(one.worktree!, command, { opened: byItself?.open ?? [] }, stop.signal);
+        return { command, state: hasWorked ? 'passed' : 'failed', output: visible(output).slice(-KEPT_OUTPUT), ...(wants?.length && { wants }) };
       } catch (error) {
         if (stop.signal.aborted) return { command, state: 'stopped', output: '' };
         throw error;
@@ -435,6 +435,14 @@ export class Chats {
         this.testing.delete(chatId);
       }
     });
+  }
+
+  /** What the user lets an agent that works by itself and its tests see, beside its copy. */
+  openFor(chatId: string, places: string[]) {
+    const chat = this.chat(chatId);
+    if (!chat.byItself) throw new ProblemError('invalid', 'Nothing is closed for this chat.');
+    for (const place of places) this.copies!.checkOpen(place);
+    this.store.putChat({ ...chat, byItself: { ...chat.byItself, open: [...new Set([...(chat.byItself.open ?? []), ...places])] } });
   }
 
   /** Something that the user asked with a button of a plugin. */
@@ -748,7 +756,7 @@ export class Chats {
     const main = all[0]!;
     const before = chat.worksInFolder ? await this.checkpoint(turn, main, () => this.checkpointOfFolder(turn, main), running) : null;
     const repositories: TurnRepository[] = [];
-    for (const one of all) repositories.push(await this.prepare(turn, one, settings.get(one.id)!, before !== null, running));
+    for (const one of all) repositories.push(await this.prepare(turn, one, settings.get(one.id)!, before !== null, running, commit !== undefined));
     if (commit !== undefined) await this.copies!.placeAt(this.store.chat(turn.chatId)!, commit);
     if (!chat.worksInFolder) {
       const isKept = await this.checkpoint(turn, main, async () => {
@@ -763,7 +771,7 @@ export class Chats {
     const notes = this.store.project(projectId)?.notes ?? null;
     const session = this.store.session(turn.chatId);
     const isRewound = this.store.isEarlierSession(turn.chatId);
-    const input: TurnInput = { prompt, repositories: repositories as [TurnRepository], ...this.around(turn, repositories, running), notes, tools: this.toolsFor(turn.chatId), modelId, effortId, modeId, session, isRewound, signal, isAlone: chat.byItself !== undefined };
+    const input: TurnInput = { prompt, repositories: repositories as [TurnRepository], ...this.around(turn, repositories, running), notes, tools: this.toolsFor(turn.chatId), modelId, effortId, modeId, session, isRewound, signal, isAlone: chat.byItself !== undefined, opened: chat.byItself?.open };
     running.input = input;
     try {
       await adapter.run(input, events);
@@ -799,9 +807,9 @@ export class Chats {
   }
 
   /** One repository as the agent gets it, with its copy made and set up. */
-  private async prepare(turn: Turn, given: Repository, settings: ProjectSettings, hasCheckpoint: boolean, running: RunningTurn): Promise<TurnRepository> {
+  private async prepare(turn: Turn, given: Repository, settings: ProjectSettings, hasCheckpoint: boolean, running: RunningTurn, isFresh = false): Promise<TurnRepository> {
     const { worksInFolder } = this.store.chat(turn.chatId)!;
-    const copy = worksInFolder ? null : await this.copyOf(turn.chatId, given, running.stop.signal, (step) => this.showStep(turn, step));
+    const copy = worksInFolder ? null : await this.copyOf(turn.chatId, given, running.stop.signal, (step) => this.showStep(turn, step), isFresh);
     // A copy is the top of a repository of its own.
     if (copy) running.subjects.set(given.id, await newestSubjects(copy.top));
     const top = copy ? null : await findRepository(this.store, given).catch(() => null);
@@ -827,12 +835,13 @@ export class Chats {
   }
 
   /** The chat's own copy of a repository, made in the first turn with it. */
-  private async copyOf(chatId: string, { id, name, setup }: Repository, signal: AbortSignal, show: ShowStep): Promise<Worktree> {
+  private async copyOf(chatId: string, { id, name, setup }: Repository, signal: AbortSignal, show: ShowStep, isFresh: boolean): Promise<Worktree> {
     await this.returning.get(chatId)?.catch(() => {}); // The one that did it said why not. It is tried again here.
-    return this.makeCopy(chatId, { id, name, setup }, signal, show);
+    return this.makeCopy(chatId, { id, name, setup }, signal, show, isFresh);
   }
 
-  private async makeCopy(chatId: string, { id, name, setup }: Pick<Repository, 'id' | 'name' | 'setup'>, signal: AbortSignal, show: ShowStep): Promise<Worktree> {
+  /** With `isFresh` also when there is one: what an agent left in it, such as in `node_modules`, must not run in the next round. */
+  private async makeCopy(chatId: string, { id, name, setup }: Pick<Repository, 'id' | 'name' | 'setup'>, signal: AbortSignal, show: ShowStep, isFresh = false): Promise<Worktree> {
     const chat = this.store.chat(chatId)!;
     const { worktree: known, ofOthers } = chat.repositories.find((one) => one.repositoryId === id)!;
     const put = (worktree: Worktree) => {
@@ -842,7 +851,7 @@ export class Chats {
     };
     signal.throwIfAborted();
     // One that is not ready can be half made.
-    if (known?.isReady && this.copies!.isThere(known)) return known;
+    if (known?.isReady && !isFresh && this.copies!.isThere(known)) return known;
     const ofWhich = chat.repositories.length > 1 ? ` of ${name}` : '';
     let copy: Worktree;
     const making = { kind: 'step' as const, action: 'other' as const, title: `Make a copy${ofWhich} to work in`, detail: null, note: null, helper: null, output: null };
@@ -861,13 +870,13 @@ export class Chats {
       const doing = { kind: 'step' as const, action: 'command' as const, title, detail: setup, note: null, helper: null };
       const showSetup = show({ ...doing, output: null, state: 'working' });
       const { hasWorked, output } = await this.copies!.run(copy, setup, false, signal);
-      const changed = hasWorked && !known ? await this.copies!.afterSetup(this.store.chat(chatId)!, id) : [];
+      const changed = hasWorked && (!known || chat.byItself) ? await this.copies!.afterSetup(this.store.chat(chatId)!, id) : [];
       const about = changed.length ? visible(`This changed ${changed.slice(0, 5).join(', ')}${changed.length > 5 ? ` and ${changed.length - 5} more` : ''}. That stays in the copy: it is not in the result, unless the agent changes it further.`) : undefined;
       showSetup({ ...doing, ...(about && { about }), output: visible(output), state: hasWorked ? 'done' : 'failed' });
       if (!hasWorked) throw new ProblemError('setup-failed', `The setup command of ${name} did not work, so the agent did not start with it.`, 'Look at what it printed, correct it, then choose Continue.');
     }
     // The setup runs with only what the user committed. What the agent made comes after it.
-    if (known) await this.copies!.refill(this.store.chat(chatId)!, id);
+    if (known && !isFresh) await this.copies!.refill(this.store.chat(chatId)!, id);
     return put({ ...copy, isReady: true });
   }
 

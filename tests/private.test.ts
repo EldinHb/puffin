@@ -3,32 +3,45 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { isInside } from '../src/engine/paths.ts';
-import { privatePlaces, secretNames } from '../src/engine/private.ts';
+import { cannotOpen, makeRoom, secretNames, sightOf, wantedIn, type Sight } from '../src/engine/private.ts';
 
 let home: string;
 const at = (path: string) => join(home, path);
 beforeEach(() => {
   home = realpathSync.native(mkdtempSync(join(tmpdir(), 'puffin-private-')));
-  for (const folder of ['Documents', 'Projects/garden/.copies/one', 'Projects/other', '.volta/bin', '.cargo/bin', 'tools/bin', '.claude', '.config', 'Library/Keychains', 'Library/Caches', 'Library/Application Support/puffin/copies/a', 'Library/Application Support/Chrome']) mkdirSync(at(folder), { recursive: true });
-  for (const file of ['notes.txt', '.zsh_history', '.zshrc', '.env', '.gitconfig']) writeFileSync(at(file), '');
+  for (const folder of ['Documents', 'data', '.volta/bin', '.cargo/bin', '.cargo/registry', 'tools/bin', '.config/op', '.nvm/versions', 'Library/Caches']) mkdirSync(at(folder), { recursive: true });
+  for (const file of ['notes.txt', '.cargo/credentials.toml', '.pgpass', 'data/set.json']) writeFileSync(at(file), '');
 });
 afterEach(() => rmSync(home, { recursive: true }));
 
-const isClosed = (all: string[], path: string) => all.some((one) => isInside(one, at(path)));
+const sees = ({ closed, open }: Sight, path: string) => !closed.some((one) => isInside(one, path)) || open.some((one) => isInside(one, path));
 
-test('own files, keys and history are closed, and what programs need is not', () => {
-  const all = privatePlaces([], { PATH: [at('.volta/bin'), at('tools/bin'), '/usr/bin'].join(':') }, home);
-  for (const path of ['Documents/x', 'Projects/other/x', 'notes.txt', '.zsh_history', '.env', '.claude/x', 'Library/Keychains/x', 'Library/Application Support/Chrome/x']) expect(isClosed(all, path), path).toBe(true);
-  for (const path of ['.volta/bin/node', 'tools/lib/x', '.gitconfig', '.zshrc', 'Library/Caches/x', '.cargo/bin/x']) expect(isClosed(all, path), path).toBe(false);
+test('of the user everything is closed but what programs need, whatever its name', () => {
+  const sight = sightOf({ PATH: [at('.volta/bin'), at('tools/bin'), home, '/usr/bin', 'here'].join(':') }, [at('data')], home);
+  for (const path of ['Documents/x', 'notes.txt', '.pgpass', '.a-new-tool/key', '.config/op/x', '.cargo/credentials.toml', 'tools/keys', 'Library/Caches/x']) expect(sees(sight, at(path)), path).toBe(false);
+  for (const path of ['/Volumes/Disk/x', '/Users/other/x', '/private/tmp/x']) expect(sees(sight, path), path).toBe(false);
+  for (const path of [at('.volta/tools/node'), at('tools/bin/x'), at('.cargo/registry/x'), at('.nvm/versions/x'), at('data/set.json'), '/usr/bin/git', '/etc/hosts']) expect(sees(sight, path), path).toBe(true);
 });
 
-test('around the copy everything else is closed, wherever it lies', () => {
-  const inProject = privatePlaces([at('Projects/garden/.copies/one')], { PATH: '' }, home);
-  expect(isClosed(inProject, 'Projects/garden/.copies/one/a.txt')).toBe(false);
-  expect(isClosed(inProject, 'Projects/other/x')).toBe(true);
-  const inData = privatePlaces([at('Library/Application Support/puffin/copies/a')], { PATH: '' }, home);
-  expect(isClosed(inData, 'Library/Application Support/puffin/copies/a/x')).toBe(false);
-  expect(isClosed(inData, 'Library/Application Support/Chrome/x')).toBe(true);
+test('programs get a home of their own, with the tools in it', async () => {
+  const env = { PATH: '/bin', HOME: home, XDG_CONFIG_HOME: at('.config'), NVM_DIR: at('.nvm'), MY_TOKEN: 'x', LANG: 'en' };
+  const room = await makeRoom(env, sightOf(env, [], home), home);
+  expect(room.env).toEqual({ HOME: room.home, TMPDIR: join(room.folder, 'tmp'), XDG_CONFIG_HOME: join(room.home, '.config'), MY_TOKEN: '', CHOKIDAR_USEPOLLING: '1' });
+  expect(realpathSync.native(join(room.home, '.cargo/registry'))).toBe(at('.cargo/registry'));
+  await room.remove();
+});
+
+test('what a command asked for can be opened, but not everything, keys or what is not there', () => {
+  const room = { folder: '/private/tmp/room', home: '/private/tmp/room/home' };
+  const wanted = (output: string) => wantedIn(output, sightOf({}, [], home), room, [5432], [at('Library')], home);
+  expect(wanted(`Error: EPERM: operation not permitted, open '${at('data/set.json')}'`)).toEqual([at('data/set.json')]);
+  expect(wanted(`cat: ${room.home}/data/set.json: No such file or directory\ncat: ${room.home}/data/other.json: No such file or directory`)).toEqual([at('data/set.json')]);
+  expect(wanted('connect EPERM 127.0.0.1:5432 - Local (0.0.0.0:0)\nconnect EPERM 127.0.0.1:81')).toEqual(['localhost:5432']);
+  expect(wanted(`EPERM ${home}\nEPERM ${at('Library/x')}\nEPERM ${room.folder}/x\nEPERM /etc/hosts`)).toEqual([]);
+  expect(cannotOpen('/Users', [], home)).toContain('everything');
+  expect(cannotOpen(at('none'), [], home)).toContain('not there');
+  expect(cannotOpen(at('data'), [at('data/puffin')], home)).toContain('Puffin');
+  expect(cannotOpen(at('data'), [], home)).toBeNull();
 });
 
 test('variables that can hold a key', () => {

@@ -188,6 +188,7 @@ export class Plugins {
         open: (params, { alone } = {}) => this.chats.openChat(params, alone),
         work: (chatId, message) => this.chats.workOf(chatId, message),
         runTests: (chatId) => this.chats.runTests(chatId),
+        openFor: (chatId, places) => this.chats.openFor(chatId, places),
         stop: (chatId) => this.chats.stopTurn(chatId),
         afterTurn: (chatId) => {
           const turn = store.lastTurn(chatId);

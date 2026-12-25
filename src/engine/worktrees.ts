@@ -2,7 +2,7 @@ import { constants, existsSync, lstatSync, statfsSync } from 'node:fs';
 import { copyFile, lstat, mkdir, mkdtemp, readdir, readlink, rm, rmdir, symlink, unlink } from 'node:fs/promises';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { ProblemError, type Chat, type ChatRepository, type FileDiff, type Item, type Kept, type Problem, type Repository, type ResultItem, type Turn, type Worktree } from '../protocol/index.ts';
+import { ProblemError, visible, type Chat, type ChatRepository, type FileDiff, type Item, type Kept, type Problem, type Repository, type ResultItem, type Turn, type Worktree } from '../protocol/index.ts';
 import { branchOf, commitAsUser, commitAt, hiddenCommit, isAncestor, mergeFrom, parentsOf, treeOf } from './commits.ts';
 import { cloneFiles, cloneFolder } from './clone.ts';
 import { clashesIn, clashesOf, markUntouched, namesOf, stillClashing, stillOpen, unfinishedIn, withClashes, type Clash } from './clashes.ts';
@@ -19,6 +19,7 @@ import { isInside, realPath } from './paths.ts';
 import { Queue } from './queue.ts';
 import { repository as repositoryWith } from './repositories.ts';
 import { MADE_AGAIN } from './risks.ts';
+import { cannotOpen } from './private.ts';
 import { runCommand } from './run-command.ts';
 import type { Store } from './store.ts';
 import { AwayError, checkTake, doTake, findLate, InTheWay, isByGit, keptPlacesIn, lateSaves, leaveAsChanges, markTold, stateOfTake, tidyAfter, TornError, undoing, type Saved } from './take.ts';
@@ -154,12 +155,15 @@ export class Worktrees implements Copies {
     const { worktree: known, ofOthers } = chat.repositories.find(({ repositoryId }) => repositoryId === given.id)!;
     const repository = await repositoryOf(folder);
     const short = shortOf(chat);
-    if (known) await this.takeAway(known, { what: 'A copy that was not ready.', kind: 'unused-copy', chatTitle: chat.title });
+    const mine = this.all(chat).find(({ repositoryId }) => repositoryId === given.id);
+    if (known) await this.takeAway(known, { what: known.isReady ? 'An earlier copy of a chat that Puffin runs by itself.' : 'A copy that was not ready.', kind: 'unused-copy', chatTitle: chat.title }, chat.byItself && mine && this.setUpOf(chat, mine));
     const isFree = known && lstatSync(known.top, { throwIfNoEntry: false }) === undefined && isWithin(this.root, relative(this.root, known.top));
     const top = isFree ? known.top : this.placeFor(chat, short, repository);
     const branch = known?.branch ?? ((await commitAt(repository, 'refs/heads/puffin')) ? `puffin-${short}` : `puffin/${short}`);
     const inside = relative(realPath(repository), realPath(folder));
-    const head = await commitAt(repository, ofOthers?.commit ?? 'HEAD');
+    // Their branch can have what an agent made by itself meanwhile, and the setup runs outside the sandbox.
+    const first = chat.byItself && known ? await this.firstOf(chat, given.id) : null;
+    const head = await commitAt(repository, ofOthers?.commit ?? first ?? 'HEAD');
     if (!head && ofOthers) throw new ProblemError('not-found', 'The commit that this chat is about is not in your repository any more.', 'Start a new review.');
     if (!head) throw new ProblemError('no-commits', 'This repository has no commit yet, so there is nothing to copy.', 'Make a first commit, then choose Continue.');
     await mkdir(dirname(top), { recursive: true, mode: 0o700 });
@@ -180,7 +184,7 @@ export class Worktrees implements Copies {
       if (ofOthers) await withoutAgentFiles(top);
       else if (chat.byItself?.withLeftOut !== false) await this.copyFiles(folder, place, copies, signal);
       signal.throwIfAborted();
-      if (!known) await this.keep(chat.id, given.id, `began-${chat.id}`, await hiddenCommit(repository, await treeOf(repository, head), [head]));
+      if (!known || chat.byItself) await this.keep(chat.id, given.id, `began-${chat.id}`, await hiddenCommit(repository, await treeOf(repository, head), [head]));
       const about = known ?? { branch, ...(ofOthers ? { target: null, uncommitted: 0, missing: [] } : { target: await branchOf(repository), ...(await this.leftOut(repository, folder, place)) }), kept: [] };
       const made = { ...about, folder: place, top, identity, isReady: false };
       // It is no work of the agent, so it counts as what the setup changed.
@@ -265,8 +269,18 @@ export class Worktrees implements Copies {
     await markUntouched(worktree.top, await clashesIn(last.repository, last.commit));
   }
 
-  run(copy: Worktree, command: string, inSandbox: boolean | 'alone', signal: AbortSignal) {
-    return runCommand(this.store, copy, command, inSandbox === 'alone' ? { hidden: [dirname(this.keptHome), this.root] } : inSandbox, signal);
+  run(copy: Worktree, command: string, inSandbox: boolean | { opened: string[] }, signal: AbortSignal) {
+    return runCommand(this.store, copy, command, typeof inSandbox === 'object' ? { ...inSandbox, hidden: this.hidden() } : inSandbox, signal);
+  }
+
+  checkOpen(path: string) {
+    if (/^localhost:\d{1,5}$/.test(path)) return;
+    const reason = cannotOpen(path, this.hidden());
+    if (reason) throw new ProblemError('invalid', `Puffin cannot open ${visible(path)} for this. ${reason}`);
+  }
+
+  private hidden() {
+    return [dirname(this.keptHome), this.root];
   }
 
   async placeAt(chat: Chat, commit: string) {

@@ -147,11 +147,13 @@ export class ScriptedCopies implements Copies {
     return Promise.resolve('c0ffee1'.repeat(6).slice(0, 40));
   }
 
-  async run(_: Worktree, command: string, __: boolean | 'alone', signal: AbortSignal) {
+  async run(_: Worktree, command: string, __: boolean | { opened: string[] }, signal: AbortSignal) {
     await sleep(this.pace * 60, undefined, { signal });
     const hasWorked = !command.includes('fail');
     return { hasWorked, output: hasWorked ? '43 passed in 1.8 s' : '✗ uses the day of the garden\n42 passed, 1 failed' };
   }
+
+  checkOpen() {}
 
   finish(chat: Chat, turn: Turn): Promise<Finished> {
     const copy = this.copy(chat.id);

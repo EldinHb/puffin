@@ -252,7 +252,14 @@ export const Chat = z.object({
    * The user can read along and stop it, but not write, change its mode, accept or rewind. The agent is
    * always in the sandbox, and what would ask is refused. Results are "shown".
    */
-  byItself: z.object({ /** The files that git ignores and the user listed are in its copy too, such as `.env`. */ withLeftOut: z.boolean() }).optional(),
+  byItself: z
+    .object({
+      /** The files that git ignores and the user listed are in its copy too, such as `.env`. */
+      withLeftOut: z.boolean(),
+      /** What the user opened for it: files and folders, which it can only read, and ports of this computer for the tests, such as `localhost:5432`. */
+      open: z.array(z.string()).optional(),
+    })
+    .optional(),
   /** Where the agent stops and the user is asked, in dollars. Null is no limit. Only counts for models with a price. */
   limit: z.number().positive().nullable().default(null),
   /** What the finished turns used together, also those that were rewound. `usedBy` adds the turn that is going on. */
@@ -452,6 +459,8 @@ export const TestRun = z.object({
   state: z.enum(['running', 'passed', 'failed', 'stopped']),
   /** The last part of what it printed. */
   output: z.string(),
+  /** In a chat that Puffin runs by itself: what these tests asked for and is closed there, as in `byItself.open`. It comes from what they printed. */
+  wants: z.array(z.string()).optional(),
 });
 export type TestRun = z.infer<typeof TestRun>;
 
@@ -587,6 +596,8 @@ export const WatchItem = z.object({
   note: z.string().nullable(),
   /** What this is about, as others wrote it. */
   comments: z.array(z.object({ id, author: z.string(), text: z.string(), url: z.string() })),
+  /** With "tests-fail": what the tests asked for and is closed. The user can open each, in `answerWatch`. The agent can read those too then. */
+  asksFor: z.array(z.string()).optional(),
   state: waitState,
 });
 export type WatchItem = z.infer<typeof WatchItem>;

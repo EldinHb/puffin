@@ -89,6 +89,8 @@ export interface TurnInput {
    * allow rules of the user, and no sight of their keys and own files (see `private.ts`). What would ask in any other turn is refused.
    */
   isAlone?: boolean;
+  /** Then: what the user opened for it, to read. Ports of this computer in it are not for the agent. */
+  opened?: string[];
   /** Tools for this turn from elsewhere in Puffin. They only propose something to the user, so nothing asks about them. */
   tools?: AgentTool[];
   modelId: string;

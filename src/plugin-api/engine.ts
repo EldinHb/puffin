@@ -119,6 +119,8 @@ export interface Host {
     work(chatId: string, message: (proposed: string) => string): Promise<Work | null>;
     /** The tests of the project on what is in the copy, in the sandbox and without the user's keys and own files. Null when there are none. */
     runTests(chatId: string): Promise<TestRun | null>;
+    /** What the user opened for the agent and its tests in a chat that Puffin runs by itself. Throws a ProblemError for what cannot be, such as the whole home folder. */
+    openFor(chatId: string, places: string[]): void;
     stop(chatId: string): void;
     /** Lets the agent do something that the user asked with a button. Refused while it works. */
     ask(chatId: string, text: string): void;

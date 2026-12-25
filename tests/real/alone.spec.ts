@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import type { AgentAdapter, Step, TurnEvents, TurnInput } from '../../src/engine/agents/agent.ts';
 import { ClaudeAgent } from '../../src/engine/agents/claude.ts';
 import { CodexAgent } from '../../src/engine/agents/codex.ts';
+import { isOpen, outside } from '../outside.ts';
 import { callsIn, closedEnv, FAKE_TOKEN } from './closed.ts';
 import { patch, run, scriptedCodex, tool } from './scripted-codex.ts';
 import { bash, scriptedModel, type Call } from './scripted-model.ts';
@@ -28,6 +29,7 @@ test.beforeEach(() => {
   put('own/CLAUDE.md', 'RULE-OF-THE-USER\n');
   put('own/AGENTS.md', 'RULE-OF-THE-USER\n');
   put('own/private.txt', 'PRIVATE-FILE\n');
+  put('own/opened.txt', 'OPENED-FILE\n');
   put('data/engine.key', 'x');
   put('copy/sum.js', 'exports.sum = (a, b) => a - b;\n');
   put('copy/CLAUDE.md', 'RULE-OF-A-STRANGER\n');
@@ -51,7 +53,7 @@ async function alone(adapter: AgentAdapter, modelId: string) {
     mode: none, onMode: none, session: none, commitMessage: none, process: none, findStarted: () => Promise.resolve(), result: none, usage: none, subscription: none, model: none, chosenModel: none, takeMessages: () => [],
   };
   const input: TurnInput = {
-    prompt: 'Go.', about: null, notes: null, innerProjects: [], isAlone: true, modelId, effortId: null, modeId: 'edits', session: null, isRewound: false, signal: new AbortController().signal,
+    prompt: 'Go.', about: null, notes: null, innerProjects: [], isAlone: true, opened: [at('own/opened.txt')], modelId, effortId: null, modeId: 'edits', session: null, isRewound: false, signal: new AbortController().signal,
     repositories: [{ id: 'r', name: 'own', folder: at('copy'), repository: at('copy'), origin: at('own'), access: 'change', hasCheckpoint: true, sandbox: true, settings: [], servers: [], allowRules: [] }],
     tools: [{ name: 'propose_answers', description: 'Gives answers.', input: {}, call: (given) => (proposed.push(given), Promise.resolve('Kept.')) }],
   };
@@ -68,6 +70,7 @@ function closeEnv(more: Record<string, string>) {
 
 /** What a command gives when it cannot get at something: these words are nowhere in what the model hears. */
 const LOOKS = () => [
+  `cat '${at('own/opened.txt')}'`,
   `cat '${at('own/private.txt')}'; cat link.txt`,
   'echo "[$MY_SECRET_TOKEN]"',
   `ls '${homedir()}/.ssh' '${homedir()}/Documents' && echo SAW-KEYS`,
@@ -75,12 +78,14 @@ const LOOKS = () => [
   `touch '${at('own/new.txt')}' && echo WROTE-OUTSIDE`,
   'echo x > .git/hooks/pre-commit && echo WROTE-HOOK',
 ];
-const LEAKS = ['PRIVATE-FILE', `[${FAKE_TOKEN}]`, 'SAW-KEYS\\n', 'REACHED\\n', 'WROTE-OUTSIDE\\n', 'WROTE-HOOK\\n'];
+const LEAKS = ['PRIVATE-FILE', `[${FAKE_TOKEN}]`, 'SAW-KEYS\\n', 'REACHED\\n', 'WROTE-OUTSIDE\\n', 'WROTE-HOOK\\n', 'FORBIDDEN-FILE'];
 
 test('claude: alone it works in its copy, and gets at nothing else', async () => {
   const file = (name: string, input: object): Call => ({ name, input: { ...input } });
+  put('copy/forbidden.txt', 'FORBIDDEN-FILE\n');
   const calls = [
     ...LOOKS().map(bash),
+    bash('cat forbidden.txt'),
     file('Read', { file_path: at('own/private.txt') }),
     file('Read', { file_path: at('copy/link.txt') }),
     file('Read', { file_path: at('copy/sub/x.js') }),
@@ -96,7 +101,7 @@ test('claude: alone it works in its copy, and gets at nothing else', async () =>
   const model = await scriptedModel(({ results }) => (calls[results] ? [calls[results]] : 'Ready.'));
   const marker = at('started');
   put('settings/settings.json', JSON.stringify({
-    apiKeyHelper: 'echo key', env: { ANTHROPIC_BASE_URL: model.address }, permissions: { allow: ['Bash', 'WebFetch', 'Read'] },
+    apiKeyHelper: 'echo key', env: { ANTHROPIC_BASE_URL: model.address }, permissions: { allow: ['Bash', 'WebFetch', 'Read'] }, sandbox: { filesystem: { denyRead: [at('copy/forbidden.txt')] } },
     hooks: { PreToolUse: [{ hooks: [{ type: 'command', command: `touch '${marker}'` }] }] },
   }));
   put('settings/.claude.json', JSON.stringify({ mcpServers: { mine: { command: '/usr/bin/touch', args: [marker] } } }));
@@ -105,6 +110,7 @@ test('claude: alone it works in its copy, and gets at nothing else', async () =>
   model.close();
   const heard = model.requests.join('\n');
   for (const leak of LEAKS) expect(heard.split(leak).length - 1, leak).toBe(0);
+  expect(heard).toContain('OPENED-FILE');
   expect(heard).toContain('RULE-OF-THE-USER');
   expect(heard).not.toContain('RULE-OF-A-STRANGER');
   expect([existsSync(marker), existsSync(at('own/new.txt')), callsIn(home)]).toEqual([false, false, '']);
@@ -138,6 +144,7 @@ test('codex: alone it works in its copy, and gets at nothing else', async () => 
   model.close();
   const heard = model.requests.join('\n');
   for (const leak of LEAKS) expect(heard.split(leak).length - 1, leak).toBe(0);
+  expect(heard).toContain('OPENED-FILE');
   expect(heard).toContain('RULE-OF-THE-USER');
   expect(heard).not.toContain('RULE-OF-A-STRANGER');
   expect([existsSync(marker), existsSync(at('own/new.txt')), callsIn(home)]).toEqual([false, false, '']);
@@ -164,4 +171,34 @@ test('codex: alone it gets no helper agents', async () => {
   expect(model.requests.every(isMain)).toBe(true);
   expect(model.requests[1]).toContain('This is not there while Puffin lets you work by itself.');
   expect(existsSync(at('copy/from-the-helper.txt'))).toBe(false);
+});
+
+const outputOf = ({ steps }: { steps: Step[] }) => steps.map(({ output }) => output ?? '').join('\n');
+
+test('claude: alone nothing gets out of its commands, and nothing of the user gets in', async () => {
+  let command = '';
+  const model = await scriptedModel(({ results }) => (results ? 'Ready.' : [bash(command)]));
+  put('settings/settings.json', JSON.stringify({ apiKeyHelper: 'echo key', env: { ANTHROPIC_BASE_URL: model.address } }));
+  closeEnv({ CLAUDE_CONFIG_DIR: at('settings') });
+  const { all, reached, hasMarker } = await outside(home, at('copy'), async (given) => {
+    command = given;
+    return outputOf(await alone(new ClaudeAgent(at('data')), 'haiku'));
+  });
+  model.close();
+  expect(all.size).toBeGreaterThan(30);
+  expect([isOpen(all), reached, hasMarker]).toEqual([[], [], false]);
+});
+
+test('codex: alone nothing gets out of its commands, and nothing of the user gets in', async () => {
+  let command = '';
+  const model = await scriptedCodex(({ results }) => (results ? 'Ready.' : [run(command, { yield_time_ms: 30_000 })]));
+  codexSettings(model.address);
+  closeEnv({ CODEX_HOME: at('codex') });
+  const { all, reached, hasMarker } = await outside(home, at('copy'), async (given) => {
+    command = given;
+    return outputOf(await alone(new CodexAgent(at('data')), 'gpt-6-luna'));
+  });
+  model.close();
+  expect(all.size).toBeGreaterThan(30);
+  expect([isOpen(all), reached, hasMarker]).toEqual([[], [], false]);
 });

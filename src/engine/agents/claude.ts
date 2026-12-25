@@ -14,7 +14,7 @@ import {
   type SDKResultMessage,
   type SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk';
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -25,7 +25,7 @@ import { spawnRecorded } from '../leftovers.ts';
 import { logFault } from '../log.ts';
 import { namesKeptPlace, otherKeptPlaces } from '../kept.ts';
 import { isInside, realPath } from '../paths.ts';
-import { privatePlaces, secretNames } from '../private.ts';
+import { inRoom, secretNames, type Alone } from '../private.ts';
 import { changesIn, changesOneOf, changesSomething, destroys, destroysFiles, needsGitTool, worksIn } from '../risks.ts';
 import { ADDRESS_REASON, MODES, OTHERS_REASON, SENDS_REASON, THEIRS_REASON, type AgentAdapter, type TurnEvents, type TurnInput, type TurnRepository } from './agent.ts';
 import { NOT_ALONE } from './agent-guard.ts';
@@ -144,18 +144,19 @@ export class ClaudeAgent implements AgentAdapter {
     try {
       signal.throwIfAborted();
       const places = await placesFor(program.env, input, extras);
-      return await this.runWith(program, extras, places, mode, input, events, Boolean(found.env.GH_TOKEN || found.env.GITHUB_TOKEN));
+      const work = (alone?: Alone) => this.runWith(program, extras, places, mode, input, events, Boolean(found.env.GH_TOKEN || found.env.GITHUB_TOKEN), alone);
+      return await (input.isAlone ? inRoom(program.env, input.opened, work) : work());
     } finally {
       extras.remove();
     }
   }
 
-  private async runWith(program: ClaudeProgram, extras: Extras, places: Places, mode: Mode, input: Work, events: TurnEvents, hasToken: boolean): Promise<string | null> {
+  private async runWith(program: ClaudeProgram, extras: Extras, places: Places, mode: Mode, input: Work, events: TurnEvents, hasToken: boolean, alone?: Alone): Promise<string | null> {
     const { signal } = input;
     const beside = besideOf(input);
     let added: string | null = null;
     const messages = new MessageQueue();
-    const options = optionsFor(program, this.dataFolder, (pid) => events.process(pid), { ...input, modeId: mode.id, extras, places });
+    const options = optionsFor(program, this.dataFolder, (pid) => events.process(pid), { ...input, modeId: mode.id, extras, places, alone });
     const guard = new Guard({ ...input, modeId: mode.id }, this.dataFolder, places, events, mode, {
       hasToken: hasToken && input.sandbox,
       plans: join(settingsFolder(program.env), 'plans'),
@@ -392,7 +393,7 @@ async function placesFor(env: Record<string, string>, input: Work, extras: Extra
   };
 }
 
-type OfTurn = Pick<Work, 'repositories' | 'folder' | 'origin' | 'about' | 'notes' | 'hasCheckpoint' | 'sandbox' | 'modeId' | 'isAlone'> & { extras: Extras; places: Places };
+type OfTurn = Pick<Work, 'repositories' | 'folder' | 'origin' | 'about' | 'notes' | 'hasCheckpoint' | 'sandbox' | 'modeId' | 'isAlone'> & { extras: Extras; places: Places; alone?: Alone };
 
 function optionsFor({ path, env }: ClaudeProgram, dataFolder: string, process: (pid: number) => void, turn?: OfTurn, extras = turn?.extras): Options {
   const [main, ...others] = turn?.repositories ?? [];
@@ -415,12 +416,13 @@ function optionsFor({ path, env }: ClaudeProgram, dataFolder: string, process: (
   ];
   // From here `claude` would read the project's settings and extensions. There are only our copies.
   const hidden = [dataFolder, ...(turn ? otherKeptPlaces(turn.repositories.map(({ origin }) => origin)) : [])];
-  const closed = turn && isAlone ? privatePlaces([turn.folder, ...turn.places.gitFolders], env) : [];
+  const alone = turn?.alone;
   const root = extras?.root ?? join(dataFolder, 'no-settings');
   mkdirSync(root, { recursive: true });
   return {
     pathToClaudeCodeExecutable: path,
-    env: hasSandbox ? withoutFollowing(env) : env,
+    // `claude` itself keeps the home of the user, for its login. Its commands get what this file says.
+    env: { ...(hasSandbox ? withoutFollowing(env) : env), ...(alone && { CLAUDE_ENV_FILE: roomFile(alone), CLAUDE_CODE_TMPDIR: alone.room.folder }) },
     tools: isAlone ? ALONE_TOOLS : TOOLS,
     plugins: extras?.plugins.map((one) => ({ type: 'local' as const, path: one })),
     systemPrompt: {
@@ -461,11 +463,17 @@ function optionsFor({ path, env }: ClaudeProgram, dataFolder: string, process: (
         // `gh` and other programs in Go check certificates through a service of macOS, which is closed otherwise.
         enableWeakerNetworkIsolation: !isAlone,
         excludedCommands: [],
-        network: { deniedDomains: [limits, ...beside.map((one) => one.limits)].flatMap(({ network }) => network.deniedDomains), allowLocalBinding: true },
+        network: {
+          deniedDomains: [limits, ...beside.map((one) => one.limits)].flatMap(({ network }) => network.deniedDomains),
+          // This also opens every port of this computer, and what listens there could pass something on.
+          allowLocalBinding: !isAlone,
+          ...(isAlone && { allowedDomains: [], strictAllowlist: true, allowUnixSockets: [], allowMachLookup: [] }),
+        },
         filesystem: {
-          denyRead: [...placed('denyRead'), ...hidden, ...closed],
+          denyRead: [...placed('denyRead'), ...hidden, ...(alone?.sight.closed ?? [])],
+          ...(turn && alone && { allowRead: [...alone.sight.open, turn.folder, ...turn.places.gitFolders, alone.room.folder] }),
           // Git's folder can be outside the project, for a part of a repository or a linked worktree.
-          allowWrite: turn?.places.gitFolders ?? [],
+          allowWrite: [...(turn?.places.gitFolders ?? []), ...(alone ? [alone.room.folder, CWD_FILES] : [])],
           // What git and `claude` would run later, outside the sandbox.
           denyWrite: [...placed('denyWrite'), ...hidden, root, '.git/hooks', '.git/config', '.claude', '.mcp.json', ...(turn?.places.closed ?? [])],
         },
@@ -478,6 +486,17 @@ function optionsFor({ path, env }: ClaudeProgram, dataFolder: string, process: (
     }),
     spawnClaudeCodeProcess: ({ command, args, cwd, env, signal }) => spawnRecorded(command, args, { cwd, env, signal }, process),
   };
+}
+
+/** After each command `claude` has it write there in which folder it ended, wherever its other files are. */
+const CWD_FILES = `/private/tmp/claude-${process.getuid?.() ?? 0}/cwd-*`;
+
+/** A script that `claude` runs before each command. */
+function roomFile({ room }: Alone): string {
+  const file = join(room.folder, 'env.sh');
+  const quoted = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+  writeFileSync(file, Object.entries(room.env).map(([name, value]) => (value ? `export ${name}=${quoted(value)}\n` : `unset ${name}\n`)).join(''));
+  return file;
 }
 
 /** The user's own hooks count everywhere, and those of a project for the work in it. */

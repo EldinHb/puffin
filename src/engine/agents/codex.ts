@@ -6,8 +6,8 @@ import { settleBranches } from '../git-tool.ts';
 import { killAfterLook, spawnRecorded } from '../leftovers.ts';
 import { logFault } from '../log.ts';
 import { otherKeptPlaces } from '../kept.ts';
-import { realPath } from '../paths.ts';
-import { privatePlaces, secretNames } from '../private.ts';
+import { isInside, realPath } from '../paths.ts';
+import { inRoom, systemPlaces, type Alone } from '../private.ts';
 import { MODES, type AgentAdapter, type TurnEvents, type TurnInput } from './agent.ts';
 import { hookScripts } from './claude-hooks.ts';
 import { withoutPushKeys } from './claude-program.ts';
@@ -176,7 +176,7 @@ export class CodexAgent implements AgentAdapter {
       part.signal.throwIfAborted();
       const now = (run = new CodexTurn(program, part, told, places, this.dataFolder, modeId, Boolean(found.env.GH_TOKEN || found.env.GITHUB_TOKEN), (id) => this.modelNames.get(id) ?? id));
       try {
-        return await now.work();
+        return await (part.isAlone ? inRoom(program.env, part.opened, (alone) => now.work(alone)) : now.work());
       } finally {
         ({ modeId } = now);
         run = null;
@@ -224,6 +224,7 @@ class CodexTurn {
   private left: string[] = [];
   /** What to go on with after a new start, when the user added a repository. */
   private added: string | null = null;
+  private alone: Alone | undefined;
 
   constructor(
     private readonly program: AgentProgram,
@@ -251,8 +252,9 @@ class CodexTurn {
     return this.guard.modeId;
   }
 
-  /** Returns what to go on with, when the user added a repository. */
-  async work(): Promise<string | null> {
+  /** With `alone` when nobody is there: what it sees then. Returns what to go on with, when the user added a repository. */
+  async work(alone?: Alone): Promise<string | null> {
+    this.alone = alone;
     const { signal, repositories } = this.turn;
     const { folder, sandbox } = this;
     const { isAlone } = this.turn;
@@ -332,7 +334,6 @@ class CodexTurn {
     // Asked by the flags, so that the user's MCP servers do not start for it.
     const flags = await this.hooks({ cwds: [folder] });
     const state = Object.fromEntries(flags.flatMap((hook): [string, object][] => (isOurs(hook) ? [[hook.key, { trusted_hash: hook.currentHash }]] : isAlone ? [[hook.key, { enabled: false }]] : [])));
-    const secrets = isAlone ? secretNames(this.program.env) : [];
     const { approvalPolicy, approvalsReviewer } = this.policy();
     const params = {
       cwd: folder,
@@ -348,7 +349,7 @@ class CodexTurn {
         features: { hooks: true, unified_exec_tty: false, ...(isAlone && Object.fromEntries(LEFT_OUT.map((name) => [name, false]))) },
         ...(isAlone && { web_search: 'disabled', skills: { include_instructions: false } }),
         hooks: { ...HOOKS, state },
-        shell_environment_policy: { set: { PUFFIN_HOOK: '', ...Object.fromEntries(secrets.map((name) => [name, ''])) } },
+        shell_environment_policy: { set: { PUFFIN_HOOK: '', ...this.alone?.room.env } },
         permissions: { [PROFILE]: { filesystem: this.files() } },
         mcp_servers: { ...(isAlone && Object.fromEntries(servers.map((name) => [name, { enabled: false }]))), puffin: { url: this.server.url, http_headers: { Authorization: this.server.authorization }, tool_timeout_sec: LONG_WAIT, default_tools_approval_mode: 'approve' } },
       },
@@ -399,14 +400,16 @@ class CodexTurn {
     const { gitFolders, closed } = this.places;
     // Codex closes the folder that belongs to a worktree by itself, unless it is named.
     const ofWorktrees = gitFolders.map((one) => join(one, 'worktrees')).filter((one) => existsSync(one)).flatMap((one) => readdirSync(one).map((name) => join(one, name)));
+    const system = systemPlaces();
     const folders = this.turn.repositories.map(({ folder }) => folder);
     const writable = this.turn.repositories.flatMap(({ folder, access }) => (access === 'change' ? [folder] : []));
     const all = (paths: string[], access: 'read' | 'write' | 'deny') => paths.map((path) => [path, access] as const);
     return Object.fromEntries([
-      ...all([':root'], 'read'),
-      ...all([':tmpdir', ':slash_tmp', ...writable, ...gitFolders, ...ofWorktrees], 'write'),
+      // Alone, what nobody names is closed, but ":minimal" has more than we want. A "deny" also hides that a folder is there, so not for those around the copy: git stops then.
+      ...(this.alone ? [...all([':minimal', ...system, ...this.alone.sight.open], 'read'), ...all(this.alone.sight.closed.filter((one) => ![...folders, this.alone!.room.folder, ...this.alone!.sight.open].some((path) => isInside(one, path))), 'deny')] : all([':root'], 'read')),
+      ...all([...(this.alone ? [this.alone.room.folder] : [':tmpdir', ':slash_tmp']), ...writable, ...gitFolders, ...ofWorktrees], 'write'),
       ...all([...closed, ...this.scripts, ...folders.flatMap((folder) => ['.codex', '.agents', '.claude', '.mcp.json'].map((name) => join(folder, name)))], 'read'),
-      ...all([...new Set([this.dataFolder, realPath(this.dataFolder), ...otherKeptPlaces(this.turn.repositories.map(({ origin }) => origin))]), ...(this.turn.isAlone ? privatePlaces([...folders, ...gitFolders], this.program.env) : []), ...(this.sandbox ? [...HIDDEN_PLACES, join(codexHome(this.program.env), 'auth.json')] : [])], 'deny'),
+      ...all([...new Set([this.dataFolder, realPath(this.dataFolder), ...otherKeptPlaces(this.turn.repositories.map(({ origin }) => origin))]), ...(this.sandbox ? [...HIDDEN_PLACES, join(codexHome(this.program.env), 'auth.json')] : [])], 'deny'),
     ]);
   }
 
