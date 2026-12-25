@@ -83,6 +83,28 @@ test('a save that is refused says why and what to do, and what was typed stays',
   await expect(mark(garden, 'warning.ts')).toHaveCount(0);
 });
 
+test('a file that is not on the disk any more: what you typed can be saved again, and a refusal takes none of it', async ({ garden }) => {
+  const { page } = garden;
+  await openFile(garden, 'src', 'frost', 'warning.ts');
+  await editor(garden).click();
+  await page.keyboard.press('Meta+ArrowDown');
+  await page.keyboard.type('// half a character');
+  await garden.ask('callPlugin', { pluginId: 'files', name: 'remove', params: { place: { kind: 'own', repositoryId: await garden.repository() }, path: 'src/frost/warning.ts' } });
+  const again = garden.view.getByRole('button', { name: 'Save it again' });
+  await again.click();
+  await expect(garden.view.getByRole('alert').filter({ hasText: 'would not read back as the text you have. Nothing was changed. Take out the characters you added last' })).toBeVisible();
+  await expect(editor(garden)).toContainText('// half a character');
+  await garden.settled();
+  if (process.env.PUFFIN_SHOTS) await page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/gone-refused.png` });
+  expect((await weakText(page)).weak).toEqual([]);
+  await editor(garden).click();
+  await page.keyboard.press('Meta+ArrowDown');
+  for (let left = 'a character'.length; left; left--) await page.keyboard.press('Backspace');
+  await again.click();
+  await expect(garden.view.getByRole('alert')).toHaveCount(0);
+  await expect(mark(garden, 'warning.ts')).toHaveCount(0);
+});
+
 test('a file: change it, save it, and what is not saved is still there after a restart', async ({ garden }) => {
   const { page } = garden;
   await openFile(garden, 'src', 'frost', 'warning.ts');
