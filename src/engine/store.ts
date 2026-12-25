@@ -93,7 +93,12 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
   `,
   // By which a process can be found when what started it is gone.
   'alter table process add column mark text;',
+  // Nothing is different in the tables. Records can hold what an older app does not know, such as a card of a watch, and with this it says so.
+  '',
 ];
+
+/** An app with a lower one does not open the database. See "What an older version can read" in docs/development.md. */
+export const DATA_VERSION = MIGRATIONS.length;
 
 /** A project was one folder, and becomes one with one repository. Windows get a new snapshot. */
 function splitProjects(db: DatabaseSync) {

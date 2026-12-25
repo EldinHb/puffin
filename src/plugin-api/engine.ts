@@ -103,6 +103,8 @@ export interface Host {
   acted: () => void;
   /** Tells when the user, an agent or a program in a terminal can have changed files, and when the user comes back to the window. Returns what ends it. */
   onActed(tell: () => void): () => void;
+  /** Tells when the user comes back to the window, or writes or chooses something in a chat. Returns what ends it. */
+  onUser(tell: () => void): () => void;
   /** False while every window that follows something is hidden. `onActed` tells when that ends. */
   isInView(): boolean;
   /** `running` says something else now. After a call it is asked by itself. */
