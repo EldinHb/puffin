@@ -2,6 +2,7 @@ import { expect, type Page } from '@playwright/test';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
+import { weakText } from '../app/contrast.ts';
 import { test, type RealApp } from './app.ts';
 
 // The daily tools in the window, with real files, git and copies. The model is scripted, so nothing is paid.
@@ -119,4 +120,63 @@ test('Git: commit with a hook, push exactly what was shown, pull what is new, an
   await expect.poll(() => existsSync(join(project, 'notes.txt'))).toBe(false);
   await page.locator('.snack').getByRole('button', { name: 'Undo' }).click();
   await expect.poll(() => existsSync(join(project, 'notes.txt')) && readFileSync(join(project, 'notes.txt'), 'utf8')).toBe('mine\n');
+});
+
+test('Git: a merge that is not finished says so, can be finished in a terminal, and goes back with your files kept', async ({ real }) => {
+  await real.openScripted([]);
+  const { project } = real;
+  const clash = () => {
+    try {
+      git(project, 'merge', 'side');
+    } catch {
+      // That is what it is for.
+    }
+  };
+  git(project, 'switch', '-qc', 'side');
+  writeFileSync(join(project, 'sum.js'), 'theirs\n');
+  git(project, 'commit', '-qam', 'Theirs');
+  git(project, 'switch', '-q', 'main');
+  writeFileSync(join(project, 'sum.js'), 'mine\n');
+  git(project, 'commit', '-qam', 'Mine');
+  await real.ask('addProject', { folder: project });
+  const { id: repositoryId, brings } = real.repository();
+  await real.ask('trustRepository', { repositoryId, brings });
+  const page = await windowOf(real);
+  await open(page, 'Git');
+  const side = page.locator('#side');
+  await expect(side).toContainText('Nothing to commit.');
+  clash();
+  await expect(side).toContainText('A merge is not finished.');
+  await expect(side.locator('.gitfile')).toContainText('Clashes');
+  await expect(side.getByRole('textbox', { name: 'What did you change?' })).toHaveCount(0);
+  await side.locator('.gitfile .item').click();
+  await expect(page.locator('.content[data-focus] .dfile')).toContainText('<<<<<<<');
+  for (const colorScheme of ['dark', 'light'] as const) {
+    await page.emulateMedia({ colorScheme });
+    await expect.poll(async () => (await weakText(page)).weak).toEqual([]);
+  }
+
+  // Solved, ticked, and finished in the terminal.
+  writeFileSync(join(project, 'sum.js'), 'both\n');
+  await side.getByRole('checkbox', { name: 'In the next commit: sum.js' }).click();
+  await expect(side.locator('.gitfile')).toContainText('Edited');
+  await side.getByRole('button', { name: 'Open a terminal' }).click();
+  await expect(page.locator('.content[data-focus] .xterm-screen')).toBeVisible();
+  await page.keyboard.type('git commit --no-edit\n');
+  await expect(side).not.toContainText('A merge is not finished.', { timeout: 15_000 });
+  await expect(side).toContainText('Nothing to commit.');
+
+  // Or not at all. What was solved is kept.
+  git(project, 'reset', '-q', '--hard', 'HEAD~1');
+  clash();
+  writeFileSync(join(project, 'sum.js'), 'half solved\n');
+  await side.getByRole('button', { name: 'Go back to before it' }).click();
+  const question = page.getByRole('dialog', { name: 'Go back to before this merge?' });
+  await expect(question.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await question.getByRole('button', { name: 'Go back', exact: true }).click();
+  await expect(side).not.toContainText('A merge is not finished.');
+  expect(readFileSync(join(project, 'sum.js'), 'utf8')).toBe('mine\n');
+  await page.locator('#rail').getByRole('button', { name: 'Settings' }).click();
+  await side.getByRole('button', { name: 'Kept files' }).click();
+  await expect(page.locator('.content[data-focus]').getByRole('listitem').filter({ hasText: project })).toBeVisible();
 });
