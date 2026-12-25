@@ -221,7 +221,7 @@ With the real agents files, search, terminal, git and GitHub are real, watching 
 
 `src/engine/agents/claude.ts` runs the `claude` you installed, through the Agent SDK. Nothing else imports the SDK, and `overrides` in `package.json` keeps npm from downloading the SDK's own copy of `claude`. Each turn is one process that resumes the session. Tested with Claude Code 2.1.358 and SDK 0.3.358; it needs 2.1.327 or later. After a rewind it goes on in a fork at the last message that still counts. The cost is asked after each step, with a function of the SDK that is still marked as experimental, so that a limit stops a turn halfway; without it the limit counts from the end of the turn.
 
-**Sign-in** happens in `claude` itself. Puffin only asks it whether somebody is signed in, and passes the environment of your shell on, as a terminal does. While something is wrong it looks again every five seconds.
+**Sign-in** happens in `claude` itself. Puffin only asks it whether somebody is signed in, and passes the environment of your shell on, as a terminal does. While something is wrong it looks again every five seconds. That nobody is signed in counts after three answers in a row: `claude` also says so when macOS refuses it the key for a moment.
 
 **The environment** of the agent is that of your terminal, with your GitHub tokens and SSH agent, because signing in, projects and `gh` need it. With the sandbox on, those two are taken out. Puffin's own git commands get only a few variables, such as `PATH` and `HOME`.
 

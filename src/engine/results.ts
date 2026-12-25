@@ -287,7 +287,10 @@ export class Results {
       const { commit, branch, newer, isElsewhere, saved, isNewBranch } = done;
       return { ...one, accepted: { commit, branch, newer, isElsewhere, saved, isNewBranch } };
     });
+    const clashing = accepted.flatMap((one) => (now.repositories.some(({ repositoryId, accepted: isKnown }) => repositoryId === one.repositoryId && !isKnown) ? (one.clashing ?? []) : []));
     this.store.write(() => {
+      // Nothing else says so before the next result.
+      if (clashing.length) this.addStep(now.chatId, 'Go on from what was accepted', `What changed in the copy after this result clashes with what is on your branch now, in ${clashing.slice(0, 5).join(', ')}${clashing.length > 5 ? ` and ${clashing.length - 5} more` : ''}. Your branch and your folder are in order. Ask the agent to solve it when you go on.`);
       // The chat went on without it, so the rest of it is over.
       if (now.state === 'replaced') {
         this.store.putItem({ ...now, repositories, state: repositories.every(({ accepted }) => accepted) ? 'accepted' : 'replaced' });

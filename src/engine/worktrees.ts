@@ -335,6 +335,16 @@ export class Worktrees implements Copies {
     return withEntriesOf(repository, tree, { from: await treeOf(repository, setup.commit), before: await treeOf(repository, began.commit), instead: await treeOf(repository, base) });
   }
 
+  /** The tree where newer commits win from the setup: nobody wrote what only that changed, so it cannot clash with them. */
+  private async belowNewer(chat: Chat, repositoryId: string, tree: string, base: string, newer: string) {
+    const setup = this.store.checkpointIn(repositoryId, chat.id, `setup-${chat.id}`);
+    if (!setup) return tree;
+    const { repository } = setup;
+    const made = await treeOf(repository, setup.commit);
+    // Where the newer commits changed nothing, it stays as the setup made it.
+    return this.withoutSetup(chat, repositoryId, tree, await withEntriesOf(repository, newer, { from: base, before: made, instead: made }));
+  }
+
   /** Keeps how a copy is now, with its commit as the first parent. */
   private async keepNow(chat: Chat, { repositoryId, worktree }: Mine, id: string) {
     const repository = await this.mend(chat, { repositoryId, worktree });
@@ -696,8 +706,10 @@ export class Worktrees implements Copies {
     if (!this.hasWork(one.worktree) && !this.store.checkpointIn(repositoryId, chat.id)) return put;
     const now = await this.keepAsItIs(chat, one, `accept-${result.slice(0, 20)}`);
     put.from = now.commit;
-    if (now.tree === (await treeOf(repository, result))) return put;
-    return { ...put, ...(await clashesOf(repository, await mergeFrom(repository, result, put.tree, now.tree), inNewCopy(now.clashes))) };
+    const accepted = await treeOf(repository, result);
+    if (now.tree === accepted) return put;
+    const tree = await this.belowNewer(chat, repositoryId, now.tree, accepted, put.tree);
+    return { ...put, ...(await clashesOf(repository, await mergeFrom(repository, result, put.tree, tree), inNewCopy(now.clashes))) };
   }
 
   private carryOut(job: Extract<Job, { kind: 'accept' }>) {
@@ -749,7 +761,7 @@ export class Worktrees implements Copies {
   /** The copies of what is accepted follow it. What is not, stays in the job for the next try. */
   private async keepDone(job: Extract<Job, { kind: 'accept' }>, takes: typeof job.takes, saved: Map<string, Saved[]>): Promise<Accepted[]> {
     const isIn = ({ repositoryId }: { repositoryId: string }) => takes.some((one) => one.repositoryId === repositoryId);
-    const now = await Promise.all(takes.map(async ({ repositoryId, repository, branch, to, newer, isNewBranch }): Promise<Accepted> => ({ repositoryId, commit: to, branch, isNewBranch, newer, isElsewhere: !isNewBranch && (await isOnOther(repository, branch, to).catch(() => false)), saved: saved.get(repositoryId)! })));
+    const now = await Promise.all(takes.map(async ({ repositoryId, repository, branch, to, newer, isNewBranch }): Promise<Accepted> => ({ repositoryId, commit: to, branch, isNewBranch, newer, isElsewhere: !isNewBranch && (await isOnOther(repository, branch, to).catch(() => false)), saved: saved.get(repositoryId)!, clashing: (job.puts.find((one) => one.repositoryId === repositoryId)?.clashes ?? []).filter(isOpen).map(({ path }) => path) })));
     const done = [...(job.done ?? []), ...now];
     const late = { kind: 'late' as const, id: `late-${job.id}`, itemId: job.id, places: takes.filter(({ isNewBranch }) => !isNewBranch).map(({ repositoryId, repository, branch }) => ({ repositoryId, repository, branch })) };
     const after = { kind: 'put' as const, id: `after-${job.id}`, chatId: job.chatId, puts: job.puts.filter(isIn) };
@@ -844,7 +856,9 @@ export class Worktrees implements Copies {
       const base = await this.beganAt(chat, repositoryId, worktree, now.commit, shown);
       let clashes = now.clashes.filter(isOpen);
       if (head !== base) {
-        const put = await clashesOf(repository, await mergeFrom(repository, base, await treeOf(repository, head), now.tree), inNewCopy(now.clashes));
+        const newer = await treeOf(repository, head);
+        const tree = await this.belowNewer(chat, repositoryId, now.tree, await treeOf(repository, base), newer);
+        const put = await clashesOf(repository, await mergeFrom(repository, base, newer, tree), inNewCopy(now.clashes));
         puts.push({ repositoryId, top, branch, head, ...put, isOnto: true, from: now.commit });
         clashes = put.clashes;
       }
