@@ -2,6 +2,7 @@ import { memo, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } f
 import { chatStatus, needsYou, resultStatus, toProblem, type Chat, type NeedsYouItem } from '../../protocol/index.ts';
 import { hasResultProblem } from '../chat/results.ts';
 import { goToAsk, newChat, openChat, removeChat } from '../chat/actions.ts';
+import { withoutOldRuns } from '../chat/runs.ts';
 import { request, useEngine } from '../client.ts';
 import { chatCommands, run } from '../commands/commands.ts';
 import { Icon } from '../components/Icon.tsx';
@@ -78,8 +79,7 @@ function ProjectChats({ id, name, place }: { id: string; name: string; place: st
   // The ids as one text, so that streaming does not draw the list again.
   const ids = useMemo(
     () =>
-      [...chats.values()]
-        .filter(({ chat }) => chat.projectId === id)
+      withoutOldRuns([...chats.values()].filter(({ chat }) => chat.projectId === id))
         .sort((a, b) => b.chat.updatedAt - a.chat.updatedAt)
         .map(({ chat }) => chat.id),
     [chats, id],

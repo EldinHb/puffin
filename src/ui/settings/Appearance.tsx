@@ -1,4 +1,5 @@
-import type { ChangeEvent, ReactNode } from 'react';
+import type { ChangeEvent } from 'react';
+import { Field } from '../components/Field.tsx';
 import { Icon } from '../components/Icon.tsx';
 import { AgentMark } from '../components/Mark.tsx';
 import type { IconName } from '../icons/icons.ts';
@@ -80,18 +81,6 @@ export function Appearance() {
       <h3>How it looks</h3>
       <Demo />
     </>
-  );
-}
-
-function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
-  return (
-    <div className="field">
-      <span className="label">{label}</span>
-      <div>
-        {children}
-        {hint && <p className="dim">{hint}</p>}
-      </div>
-    </div>
   );
 }
 

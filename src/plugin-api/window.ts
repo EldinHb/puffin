@@ -18,6 +18,21 @@ export interface WindowPlugin {
   /** What the palette adds for these words, best first. Commands of the manifest are there already. */
   find?: (text: string) => Promise<Found[]>;
   Settings?: ComponentType;
+  /** What the user has to know while they look elsewhere, besides what chats tell. */
+  news?: { /** All that holds now. Null while that is not known. */ now: () => PluginNews[] | null; subscribe: (listener: () => void) => () => void };
+}
+
+/** One notification of the system. It can appear on a locked screen, so no code, commands or paths. */
+export interface PluginNews {
+  /** The tab that a click opens, by its id in the manifest and what it is about. */
+  tabId: string;
+  about: string;
+  /** The same one is told once. */
+  key: string;
+  at: number;
+  title: string;
+  /** What is the matter, in a few words. */
+  text: string;
 }
 
 export interface Found {

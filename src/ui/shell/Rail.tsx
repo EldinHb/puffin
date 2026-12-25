@@ -4,12 +4,12 @@ import { useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import { drawNow } from '../lib/focus.ts';
 import { cx } from '../lib/text.ts';
-import { chooseCategory, remember, useCategories } from './state.ts';
+import { countOf } from '../plugins/registry.ts';
+import { chooseCategory, remember, useCategories, type Category } from './state.ts';
 
-/** The categories. The number says how many things wait for you, wherever you are. */
+/** The categories. */
 export function Rail() {
   const { all, shown, isOpen } = useCategories();
-  const waiting = useEngine((state) => needsYou(state).length);
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     const by = { ArrowDown: 1, ArrowUp: -1 }[event.key];
@@ -21,36 +21,44 @@ export function Rail() {
 
   return (
     <nav id="rail" aria-label="Categories" onKeyDown={onKeyDown}>
-      {all.map(({ id, name, icon, isLast }) => {
-        const isChosen = id === shown.id;
-        const count = id === 'chats' ? waiting : 0;
-        return [
-          isLast && <span key="gap" className="grow" />,
-          <button
-            key={id}
-            type="button"
-            className={cx(isChosen && (isOpen ? 'open' : 'was'))}
-            aria-expanded={isChosen && isOpen}
-            aria-label={count ? `${name}, ${count} waiting for you` : name}
-            data-tip={name}
-            tabIndex={isChosen ? 0 : -1}
-            onClick={() => {
-              chooseCategory(id);
-              remember(`cat:${id}`);
-              drawNow();
-              // Such as the box of Search. A list keeps the focus here.
-              document.querySelector<HTMLElement>('#side:not([inert]) [data-first]')?.focus();
-            }}
-          >
-            <Icon name={icon} filled={isChosen && isOpen} />
-            {count > 0 && (
-              <span className="badge" aria-hidden="true">
-                {count}
-              </span>
-            )}
-          </button>,
-        ];
-      })}
+      {all.map((category) => [
+        category.isLast && <span key="gap" className="grow" />,
+        <CategoryButton key={category.id} category={category} isChosen={category.id === shown.id} isOpen={category.id === shown.id && isOpen} />,
+      ])}
     </nav>
+  );
+}
+
+const useWaiting = () => useEngine((state) => needsYou(state).length);
+const useNone = () => null;
+
+/** The number says how many things wait for you, wherever you are. */
+function CategoryButton({ category: { id, name, icon }, isChosen, isOpen }: { category: Category; isChosen: boolean; isOpen: boolean }) {
+  // The same hook for as long as the button is there, because the key is the category.
+  const useCount = id === 'chats' ? useWaiting : (countOf(id) ?? useNone);
+  const count = useCount() ?? 0;
+  return (
+    <button
+      type="button"
+      className={cx(isChosen && (isOpen ? 'open' : 'was'))}
+      aria-expanded={isOpen}
+      aria-label={count ? `${name}, ${count} waiting for you` : name}
+      data-tip={name}
+      tabIndex={isChosen ? 0 : -1}
+      onClick={() => {
+        chooseCategory(id);
+        remember(`cat:${id}`);
+        drawNow();
+        // Such as the box of Search. A list keeps the focus here.
+        document.querySelector<HTMLElement>('#side:not([inert]) [data-first]')?.focus();
+      }}
+    >
+      <Icon name={icon} filled={isOpen} />
+      {count > 0 && (
+        <span className="badge" aria-hidden="true">
+          {count}
+        </span>
+      )}
+    </button>
   );
 }

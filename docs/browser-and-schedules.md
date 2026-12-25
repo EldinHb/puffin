@@ -78,6 +78,8 @@ A download, a new window, an upload dialog, an `alert`, location, the clipboard 
 
 **What this does not do.** With the sandbox off, commands of an agent can reach the network by themselves, for example with `curl`: these rules only protect *this* browser. They could also read the files in which it keeps your sign-ins. W1 finds out whether Electron's encryption with the keychain closes that; if not, the question about such a site says so. Behind a company's proxy, private addresses are checked by name only.
 
+**Text from a page must never look like Puffin's.** For the tab: an `alert`, a question of the page or “leave this page?” stands in the page's own bar, with the name of the site above it, and never in a dialog in Puffin's style. The address bar stays in sight, and nothing of the page can cover it.
+
 ## 5. When something floats over the page
 
 When a menu, dialog or card of Puffin would touch it, a still picture takes its place and the view hides, as in `architecture.md`. A picture is ready in 6 ms. The agent can work on meanwhile: clicks and pictures work in a hidden view (measured), and the still picture follows twice a second. If a person sees flicker, the fallback is a second transparent view for the floating parts. That is judged on a real screen, before agents get the tools.

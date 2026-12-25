@@ -19,6 +19,7 @@ import { activeTab } from './panes/workspace.ts';
 import { filesWindow } from './plugins/files/index.ts';
 import { gitWindow } from './plugins/git/index.ts';
 import { addPlugins } from './plugins/registry.ts';
+import { schedulesWindow } from './plugins/schedules/index.ts';
 import { searchWindow } from './plugins/search/index.ts';
 import { terminalWindow } from './plugins/terminal/index.ts';
 import { WorkArea } from './panes/WorkArea.tsx';
@@ -33,7 +34,7 @@ import { followAppearance } from './theme/theme.ts';
 const root = (id: string) => createRoot(document.getElementById(id)!);
 const draw = (id: string, node: ReactNode) => root(id).render(<StrictMode>{node}</StrictMode>);
 
-addPlugins(filesWindow, searchWindow, terminalWindow, gitWindow);
+addPlugins(filesWindow, searchWindow, terminalWindow, gitWindow, schedulesWindow);
 followAppearance();
 followZoom();
 const over = root('over');

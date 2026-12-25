@@ -37,7 +37,7 @@ export interface Choice {
   source: Source | null;
 }
 
-const NO_CHOICE: Choice = { projectId: null, agentId: null, modelId: null, effortId: null, modeId: null, repositories: null, stop: null, source: null };
+export const NO_CHOICE: Choice = { projectId: null, agentId: null, modelId: null, effortId: null, modeId: null, repositories: null, stop: null, source: null };
 
 const isLimit = (one: unknown) => typeof one === 'number' && Number.isFinite(one) && one > 0;
 

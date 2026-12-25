@@ -9,7 +9,7 @@ import { iconNamed, nameIn, pluginsOn } from '../plugins/registry.ts';
 
 // Small pieces of state that belong to the window as a whole.
 
-interface Category {
+export interface Category {
   id: string;
   name: string;
   icon: IconName;

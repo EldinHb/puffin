@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { ApprovalItem, ChatState, Turn } from '../src/protocol/index.ts';
-import { Teller } from '../src/ui/shell/news.ts';
+import { newsOfChats, Teller, type News } from '../src/ui/shell/news.ts';
 import { aChat, aTurn } from './records.ts';
 
 type Kind = 'working' | 'asks' | 'done' | 'failed' | 'stopped';
@@ -14,9 +14,9 @@ function chat(id: string, title: string, kind: Kind, number = 1): ChatState {
   } as ApprovalItem;
   return { chat: { ...aChat(id, 'p'), title }, loaded: true, turns: [aTurn(`${id}-${number}`, id, { number, state, endedAt: state === 'working' ? null : number })], items: kind === 'asks' ? [ask] : [] };
 }
-const all = (...chats: ChatState[]) => new Map(chats.map((one) => [one.chat.id, one]));
+const all = (...chats: ChatState[]) => newsOfChats(new Map(chats.map((one) => [one.chat.id, one])));
 const nobody = () => false;
-const looksAt = (id: string) => (chatId: string) => chatId === id;
+const looksAt = (id: string) => (opens: News['opens']) => 'chatId' in opens && opens.chatId === id;
 
 test('it says the name of the chat and what is needed, and never the command', () => {
   const teller = new Teller(all(chat('a', 'Frost', 'working')));
@@ -74,4 +74,14 @@ test('it is over when its chat is opened, answered or removed, and not before', 
 test('a long name is cut off', () => {
   const teller = new Teller(all(chat('a', 'A', 'working')));
   expect(teller.tell(all(chat('a', 'word '.repeat(60), 'done')), nobody)!.title.length).toBeLessThanOrEqual(80);
+});
+
+test('a schedule that cannot start is told once, with chats too, and again when it happens anew', () => {
+  const stuck = (key: string): News => ({ id: 'schedules.schedule s', key, at: 5, title: 'Packages', text: 'Cannot start', needsYou: true, opens: { pluginId: 'schedules', tabId: 'schedule', about: 's' } });
+  const teller = new Teller([]);
+  expect(teller.tell([stuck('1')], nobody)).toEqual({ title: 'Packages', text: 'Cannot start', opens: { pluginId: 'schedules', tabId: 'schedule', about: 's' } });
+  expect(teller.hasNews([stuck('1')], nobody)).toBe(false);
+  expect(teller.isOver([], nobody)).toBe(true);
+  expect(teller.hasNews([stuck('2')], nobody)).toBe(true);
+  expect(teller.tell([stuck('2'), ...all(chat('a', 'A', 'asks'))], nobody)).toMatchObject({ title: '2 things need you', opens: { chatId: 'a' } });
 });
