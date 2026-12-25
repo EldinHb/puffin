@@ -566,12 +566,12 @@ export class Store {
     return row ? { id: String(row.id), repository: String(row.repository), commit: String(row.commit), createdAt: Number(row.createdAt) } : null;
   }
 
-  /** The commits of the checkpoints whose name begins like this, the newest first. */
-  checkpointsNamed(repositoryId: string, chatId: string, begin: string): string[] {
+  /** The checkpoints whose name begins like this, the newest first. */
+  checkpointsNamed(repositoryId: string, chatId: string, begin: string): { id: string; commit: string }[] {
     return this.db
-      .prepare(`select body ->> 'commit' as "commit" from checkpoint where repositoryId = ? and chatId = ? and substr(id, 1, ?) = ? order by rowid desc`)
+      .prepare(`select id, body ->> 'commit' as "commit" from checkpoint where repositoryId = ? and chatId = ? and substr(id, 1, ?) = ? order by rowid desc`)
       .all(repositoryId, chatId, begin.length, begin)
-      .map((row) => String(row.commit));
+      .map((row) => ({ id: String(row.id), commit: String(row.commit) }));
   }
 
   /** Chats that were removed before this time. */

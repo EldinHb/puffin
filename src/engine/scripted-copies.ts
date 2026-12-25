@@ -260,7 +260,7 @@ export class ScriptedCopies implements Copies {
   }
 
   startTask() {
-    return Promise.resolve();
+    return Promise.resolve([]);
   }
 
   async bringUp(worker: Chat, lead: Chat) {

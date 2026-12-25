@@ -56,7 +56,7 @@ async function makeHome(home: string) {
       const chat = store.chat(id)!;
       store.putChat({ ...chat, repositories: chat.repositories.map((one) => (one.repositoryId === repositoryId ? { ...one, worktree } : one)) });
     }
-    if (id === 'worker') await copies.startTask(worker(all), lead(all), task(all), false);
+    if (id === 'worker') await copies.startTask(worker(all), lead(all), task(all), []);
     await copies.begin(store.chat(id)!, store.lastTurn(id)!);
   }
   for (const { worktree } of worker(all).repositories) {
@@ -77,7 +77,7 @@ async function makeHome(home: string) {
 
 /** As Teams does it: the lead's work comes to the worker, and tests run there. */
 async function bring(all: Home) {
-  const found = await all.copies.bringUp(worker(all), lead(all), task(all), false);
+  const found = await all.copies.bringUp(worker(all), lead(all), task(all), false, []);
   await all.copies.beforeTests(worker(all), task(all));
   for (const { worktree } of worker(all).repositories) writeFileSync(join(worktree!.folder, 'tested.txt'), 'left behind\n');
   return found;

@@ -24,8 +24,12 @@ export interface TeamPut extends Put {
   chatId: string;
   /** Names under which `head` is kept: what the lead had, on which this worker goes on. */
   bases?: string[];
-  /** The task that this copy was for is dropped, and what is in none of these commits was done for it. That goes to what is kept. */
-  dropped?: string[];
+  /** Names under which the copy is kept as it is after this: from here on it is for another task, or has more of the others. */
+  states?: string[];
+  /** A task of this worker was dropped. This commit is its copy without that, so what differs from it goes to what is kept. */
+  dropped?: string;
+  /** What was kept for that task, and is not needed any more after this. */
+  gone?: string[];
 }
 
 /** What a setup command did in a copy. */

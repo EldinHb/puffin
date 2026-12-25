@@ -361,9 +361,12 @@ export class Teams {
       return task;
     };
     const dropped = [...new Set(drop.map(find))];
-    for (const { title, takenInAt, findings, check } of dropped) {
+    for (const { title, workerId, startedAt, takenInAt, findings, check } of dropped) {
       if (takenInAt !== null || findings.length) throw no(`The work of “${title}” is in your copy already, so it cannot be dropped. Add a task that changes it.`);
       if (check?.state === 'running') throw no(`“${title}” is being checked just now, and comes in when that goes well. Add a task that changes it.`);
+      // The worker went back to another task in the same copy, so that one has this work in it too.
+      const other = startedAt === null ? undefined : tasks.find((one) => one.workerId === workerId && one.title !== title && (one.check?.state === 'running' || (one.takenInAt ?? 0) > startedAt));
+      if (other) throw no(`What was done for “${title}” ${other.takenInAt === null ? 'is being checked' : 'came into your copy'} together with “${other.title}”, so it cannot be dropped. Add a task that changes it.`);
     }
     const stays = tasks.filter((one) => !dropped.includes(one));
     const waits = stays.find(({ after }) => dropped.some(({ id }) => after.includes(id)));
@@ -389,7 +392,7 @@ export class Teams {
       const review = this.open(leadId).find(({ isReview }) => isReview);
       if (review) this.store.putTask({ ...review, after: review.after.filter((id) => !dropped.some((one) => one.id === id)) });
       this.addTasks(leadId, add);
-      for (const { title, workerId, startedAt } of dropped) if (startedAt !== null) this.send({ chatId: leadId, from: null, to: [workerId], taskId: null, kind: 'message', needsAnswer: false, text: `The lead dropped “${title}”. Forget it: what you did for it is not in your copy any more when your next task begins.` });
+      for (const { title, workerId, startedAt } of dropped) if (startedAt !== null) this.send({ chatId: leadId, from: null, to: [workerId], taskId: null, kind: 'message', needsAnswer: false, text: `The lead dropped “${title}”. Forget it: what you did for it is not in your copy any more at your next turn.` });
     });
     if (add.length || dropped.length) this.hasWork(leadId);
     for (const { id, workerId } of dropped) {
@@ -768,14 +771,14 @@ export class Teams {
 
   /** Before a turn of a worker, when its copies are there. */
   async prepare(worker: Chat) {
-    const task = this.current(worker);
-    if (task) await this.copies.startTask(worker, this.store.chat(worker.lead!.chatId)!, task, this.isAfterDropped(task));
+    const open = await this.copies.startTask(worker, this.store.chat(worker.lead!.chatId)!, this.current(worker) ?? null, this.droppedOf(worker));
+    if (!open.length) return;
+    this.send({ chatId: worker.lead!.chatId, from: null, to: [worker.id], taskId: null, kind: 'message', needsAnswer: false, text: `What you did for a dropped task is in the same lines as other work, so Puffin could not take it out of ${open.join(', ')}. Both are there now. Leave out what was for the dropped task.` });
   }
 
-  /** The task that this worker had before it was dropped, and its copy still has what it did for that. */
-  private isAfterDropped({ chatId, workerId, startedAt }: Task): boolean {
-    const before = this.store.tasks(chatId).filter((one) => one.workerId === workerId && one.startedAt !== null && one.startedAt < startedAt!);
-    return before.sort((a, b) => a.startedAt! - b.startedAt!).at(-1)?.droppedAt != null;
+  /** The tasks that this worker began and that were dropped then. */
+  private droppedOf({ id, lead }: Chat): string[] {
+    return this.store.tasks(lead!.chatId).filter((one) => one.workerId === id && one.startedAt !== null && one.droppedAt !== null).map((one) => one.id);
   }
 
   private async checkOne(leadId: string, { id, workerId, check: before }: Task, signal: AbortSignal) {
@@ -788,7 +791,7 @@ export class Teams {
     };
     const check = { state: 'running' as const, clashes: [], tests: [] as NonNullable<Task['check']>['tests'] };
     put({ check });
-    const { clashes, changes } = await this.copies.bringUp(this.store.chat(workerId)!, this.store.chat(leadId)!, this.store.task(id)!, before!.clashes.length > 0);
+    const { clashes, changes } = await this.copies.bringUp(this.store.chat(workerId)!, this.store.chat(leadId)!, this.store.task(id)!, before!.clashes.length > 0, this.droppedOf(this.store.chat(workerId)!));
     put({ changes: withChanges(this.store.task(id)!, changes) });
     if (clashes.length) return this.returned(id, { ...check, clashes }, `Others changed the same lines meanwhile, and their work is in your copy now. Solve what clashes, so that both keep working, and hand it in again: ${clashes.join(', ')}. A file without conflict markers has their version now; when that is right, leave it.`);
     if (changes.some(({ repositoryId }) => this.store.repository(repositoryId)!.test !== null)) await this.copies.beforeTests(this.store.chat(workerId)!, this.store.task(id)!);
