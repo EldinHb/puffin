@@ -160,7 +160,7 @@ export class ScriptedCopies implements Copies {
     this.set(copy, turn.number, files);
     const changed = chat.repositories.filter(({ repositoryId, access }) => access === 'change' && files[repositoryId]?.length);
     const gaps: Finished['repositories'][number]['gaps'] = copy.text.includes('submodule') ? ['submodules'] : [];
-    const clashes = copy.clashesFor > 0 ? { clashes: ['src/frost/warning.ts'] } : {};
+    const clashes = copy.clashesFor > 0 ? { clashes: [chat.title.includes('photo') ? 'assets/leek.png' : 'src/frost/warning.ts'] } : {};
     copy.clashesFor = Math.max(0, copy.clashesFor - 1);
     // Commits on a branch that is not in the result.
     const here = first !== undefined && copy.text.includes('other branch') ? [first] : [];
@@ -206,6 +206,9 @@ export class ScriptedCopies implements Copies {
       return Promise.reject(new ProblemError('cannot-accept', 'You are changing src/frost/warning.ts yourself. Nothing was changed.', 'Commit or undo your change in that file, then accept again.'));
     }
     const accepted: Accepted[] = result.repositories.map(({ repositoryId }) => ({ repositoryId, commit: 'c0ffee1c0ffee1c0ffee1c0ffee1c0ffee1c0ffe', branch: 'main', newer: title.includes('newer') ? 3 : 0, isElsewhere: title.includes('elsewhere'), saved: title.includes('saving') ? [{ path: 'src/frost/warning.ts', place: '/tmp/puffin-fake/kept/now/was/old/src/frost/warning.ts' }] : [] }));
+    if (isFirst && title.includes('torn')) {
+      return Promise.resolve({ accepted: [], problem: { code: 'cannot-accept' as const, message: 'Accept was broken off, because src/zones.ts changed since then.', fix: 'Commit or undo your change in src/zones.ts, then accept again.' } });
+    }
     if (isFirst && title.includes('halfway') && accepted.length > 1) {
       return Promise.resolve({ accepted: accepted.slice(0, 1), problem: { code: 'cannot-accept' as const, message: `Puffin was cut off, and src/zones.ts changed since then. Only ${basename(chat.repositories[0]!.worktree!.folder)} has the work.`, fix: 'Commit or undo your change in that file, then accept the rest.' } });
     }

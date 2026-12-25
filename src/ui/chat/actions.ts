@@ -1,8 +1,9 @@
 import { ProblemError, repositoriesOf, toProblem, type Agent, type Problem } from '../../protocol/index.ts';
-import { engineState, request } from '../client.ts';
+import { engineState, onBack, request } from '../client.ts';
 import { drawNow, focusInside, panelElement } from '../lib/focus.ts';
 import { isTextList } from '../lib/check.ts';
 import { flash } from '../lib/motion.ts';
+import { isOver } from '../lib/problems.ts';
 import { savedStore } from '../lib/saved.ts';
 import { createStore } from '../lib/store.ts';
 import { listed } from '../lib/text.ts';
@@ -18,6 +19,7 @@ export const problems = createStore<Record<string, Problem | undefined>>({});
 
 export const setProblem = (key: string, problem: Problem | undefined) =>
   problems.set((now) => (now[key] === problem ? now : { ...now, [key]: problem }));
+onBack(() => problems.set((now) => Object.fromEntries(Object.entries(now).filter(([, problem]) => !isOver(problem)))));
 
 /** The question whether to trust the folder of this chat, when it is on screen. */
 function trustCard(key: string) {
@@ -107,7 +109,7 @@ function pointAtProblem(key: string) {
 function needConnection() {
   const { connection, problem } = engineState();
   if (connection === 'online') return;
-  throw new ProblemError(problem?.code ?? 'offline', problem?.message ?? 'There is no connection to the engine.', problem?.fix ?? 'Try again in a moment.');
+  throw new ProblemError('offline', problem?.message ?? 'There is no connection to the engine.', problem?.fix ?? 'Try again in a moment.');
 }
 
 /** What there is to know about an agent, until a chat with it was started. By agent, as one text. */

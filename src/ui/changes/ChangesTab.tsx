@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type RefObject } from 'react';
-import { resultStatus, toProblem, type ChangedFile, type FileDiff, type Problem, type ResultItem } from '../../protocol/index.ts';
+import { resultStatus, toProblem, type ChangedFile, type FileDiff, type ResultItem } from '../../protocol/index.ts';
 import { exactPieces } from '../chat/exact.ts';
 import { highlightLines, type CodePiece } from '../chat/markdown/highlight.ts';
 import { Notice } from '../chat/Notice.tsx';
@@ -11,6 +11,7 @@ import { Icon } from '../components/Icon.tsx';
 import { placeOf } from '../lib/places.ts';
 import { useStore } from '../lib/store.ts';
 import { canRunText, plural } from '../lib/text.ts';
+import { useProblem } from '../lib/problems.ts';
 import type { Tab } from '../panes/workspace.ts';
 import { blocksOf, compare, linesOf, type Row } from './lines.ts';
 import { fileKey, partsOf, talkAbout, wanted } from './open.ts';
@@ -20,7 +21,7 @@ export function ChangesTab({ tab }: { tab: Tab }) {
   const [chatId, itemId] = partsOf(tab.about);
   const result = useEngine((state) => resultOf(state.chats.get(chatId), itemId));
   const mustLoad = useEngine((state) => state.connection === 'online' && state.chats.get(chatId)?.loaded === false);
-  const [problem, setProblem] = useState<Problem | null>(null);
+  const [problem, setProblem] = useProblem();
   const scroller = useRef<HTMLDivElement>(null);
   const goal = useStore(wanted, (one) => (one?.tabId === tab.id ? one : null));
 
@@ -30,7 +31,7 @@ export function ChangesTab({ tab }: { tab: Tab }) {
       () => setProblem(null),
       (error: unknown) => setProblem(toProblem(error)),
     );
-  }, [chatId, mustLoad]);
+  }, [chatId, mustLoad, setProblem]);
 
   useEffect(() => {
     if (!goal || !result) return;
@@ -117,7 +118,7 @@ function FileChanges({ result: { chatId, turnId, id: itemId }, repositoryId, rep
   const isNear = useIsNear(section, scroller);
   const isOnline = useEngine((state) => state.connection === 'online');
   const [diff, setDiff] = useState<{ of: string; value: FileDiff } | null>(null);
-  const [problem, setProblem] = useState<Problem | null>(null);
+  const [problem, setProblem] = useProblem();
   const [tries, setTries] = useState(0);
   // A result keeps its id when it is brought up to date.
   const version = `${itemId} ${useStore(renewed, (all) => all[itemId]) ?? 0}`;
@@ -138,7 +139,7 @@ function FileChanges({ result: { chatId, turnId, id: itemId }, repositoryId, rep
     return () => {
       isCurrent = false;
     };
-  }, [isNear, isOnline, isMissing, version, chatId, turnId, itemId, repositoryId, path, tries]);
+  }, [isNear, isOnline, isMissing, version, chatId, turnId, itemId, repositoryId, path, tries, setProblem]);
 
   const fold = () => {
     setOpen(!isOpen);

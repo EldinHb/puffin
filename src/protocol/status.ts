@@ -29,7 +29,8 @@ export function testsOf({ repositories }: Pick<ResultItem, 'repositories'>): Tes
 
 /** What an open result says of itself, wherever it is shown: its card, Needs you, the sidebar and tabs. */
 export function resultStatus(result: ResultItem): Pick<Status, 'text' | 'icon'> {
-  if (result.state === 'partly-accepted') return { text: 'Accepted in part', icon: 'problem' };
+  // It can be cut off before any repository has the work.
+  if (result.state === 'partly-accepted') return { text: result.repositories.some(({ accepted }) => accepted) ? 'Accepted in part' : 'Accept was broken off', icon: 'problem' };
   const tests = testsOf(result);
   if (tests === 'running') return { text: 'Running the tests', icon: 'working' };
   if (result.problem) return { text: 'Cannot be accepted yet', icon: 'problem' };

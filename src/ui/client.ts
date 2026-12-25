@@ -19,12 +19,14 @@ declare global {
 
 let state: ClientState = emptyState;
 const listeners = new Set<() => void>();
+const backListeners = new Set<() => void>();
 
 window.puffin.listen((event) => {
   const before = state;
   state = nextState(before, event);
   if (event.type === 'welcome' && event.snapshot) keepOpenChats(before);
   for (const listener of [...listeners]) listener();
+  if (before.connection !== 'online' && state.connection === 'online') for (const listener of [...backListeners]) listener();
 });
 
 /** The snapshot does not hold whole chats. The ones that were open stay as they are until they are fetched again. */
@@ -49,6 +51,12 @@ export const engineState = () => state;
 export function subscribe(listener: () => void) {
   listeners.add(listener);
   return () => listeners.delete(listener);
+}
+
+/** Hears each time that the connection is there again. */
+export function onBack(listener: () => void) {
+  backListeners.add(listener);
+  return () => void backListeners.delete(listener);
 }
 
 /**

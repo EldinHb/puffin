@@ -1,9 +1,9 @@
-import { useState } from 'react';
-import { PRODUCT, toProblem, type Brought, type Problem, type Repository } from '../../protocol/index.ts';
+import { PRODUCT, toProblem, type Brought, type Repository } from '../../protocol/index.ts';
 import { request } from '../client.ts';
 import { FixedIcon } from '../components/Icon.tsx';
 import { Entering } from './Entering.tsx';
 import { Exact, ReadAll } from './Exact.tsx';
+import { useProblem } from '../lib/problems.ts';
 
 const KINDS: Record<Brought['kind'], string> = {
   'mcp-server': 'Starts with the agent, and gives it tools',
@@ -20,7 +20,7 @@ const KINDS: Record<Brought['kind'], string> = {
 
 /** Asked once per folder, before anything runs in it. What you typed stays in the box meanwhile. */
 export function Trust({ repository, other, onDone }: { repository: Repository; /** The way out, where there is one. */ other: { name: string; run: () => void } | undefined; onDone: () => void }) {
-  const [problem, setProblem] = useState<Problem | null>(null);
+  const [problem, setProblem] = useProblem();
   const { id, folder, brings } = repository;
 
   const trust = async () => {

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { toProblem, type Kept, type Problem, type Result } from '../../protocol/index.ts';
+import { toProblem, type Kept, type Result } from '../../protocol/index.ts';
 import { Notice } from '../chat/Notice.tsx';
-import { request } from '../client.ts';
+import { onBack, request } from '../client.ts';
 import { day, listed, plural, size } from '../lib/text.ts';
+import { useProblem } from '../lib/problems.ts';
 import { Confirm } from '../shell/Confirm.tsx';
 import { say } from '../shell/state.ts';
 
@@ -42,7 +43,7 @@ const filesOf = ({ files, fileCount }: Kept) => {
 export function KeptFiles() {
   const page = useRef<HTMLDivElement>(null);
   const [list, setList] = useState<Result<'listKept'> | null>(null);
-  const [problem, setProblem] = useState<Problem | null>(null);
+  const [problem, setProblem] = useProblem();
   const [asked, setAsked] = useState<Kept | null>(null);
 
   const look = useCallback(async () => {
@@ -52,8 +53,9 @@ export function KeptFiles() {
     } catch (error) {
       setProblem(toProblem(error));
     }
-  }, []);
+  }, [setProblem]);
 
+  useEffect(() => onBack(() => void look()), [look]);
   // Each time that it comes into view, because work in a chat adds to it.
   useEffect(() => {
     const watcher = new IntersectionObserver(([entry]) => entry?.isIntersecting && void look());
