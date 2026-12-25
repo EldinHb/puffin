@@ -73,7 +73,7 @@ export interface Host {
     keepCopies(top: string, paths: string[], what: string): Promise<void>;
   };
   /** The environment of the user's terminal. */
-  env(): Promise<NodeJS.ProcessEnv>;
+  env(): Promise<Record<string, string | undefined>>;
   /** Its own data, in the database of the engine. All of `write` is stored, or nothing. */
   store: {
     get(key: string): unknown;

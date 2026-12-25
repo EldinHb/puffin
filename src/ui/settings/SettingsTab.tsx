@@ -6,9 +6,10 @@ import { Keyboard } from './Keyboard.tsx';
 import { NewChats } from './NewChats.tsx';
 import type { SettingsPage } from './pages.ts';
 import { Notifications } from './Notifications.tsx';
+import { Plugins } from './Plugins.tsx';
 import { Projects } from './Projects.tsx';
 
-const PAGES: Record<SettingsPage, () => ReactNode> = { look: Appearance, start: NewChats, projects: Projects, notices: Notifications, kept: KeptFiles, keys: Keyboard };
+const PAGES: Record<SettingsPage, () => ReactNode> = { look: Appearance, start: NewChats, projects: Projects, notices: Notifications, kept: KeptFiles, plugins: Plugins, keys: Keyboard };
 
 export function SettingsTab({ tab }: { tab: Tab }) {
   const Page = PAGES[tab.about as SettingsPage];

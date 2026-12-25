@@ -2,13 +2,12 @@ import type { KeyboardEvent } from 'react';
 import { needsYou } from '../../protocol/index.ts';
 import { useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
-import { useStore } from '../lib/store.ts';
 import { cx } from '../lib/text.ts';
-import { CATEGORIES, chooseCategory, remember, side } from './state.ts';
+import { chooseCategory, remember, useCategories } from './state.ts';
 
 /** The categories. The number says how many things wait for you, wherever you are. */
 export function Rail() {
-  const { category, isOpen } = useStore(side);
+  const { all, shown, isOpen } = useCategories();
   const waiting = useEngine((state) => needsYou(state).length);
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
@@ -21,8 +20,8 @@ export function Rail() {
 
   return (
     <nav id="rail" aria-label="Categories" onKeyDown={onKeyDown}>
-      {CATEGORIES.map(({ id, name, icon, isLast }) => {
-        const isChosen = id === category;
+      {all.map(({ id, name, icon, isLast }) => {
+        const isChosen = id === shown.id;
         const count = id === 'chats' ? waiting : 0;
         return [
           isLast && <span key="gap" className="grow" />,

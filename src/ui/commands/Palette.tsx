@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import type { ClientState, Project } from '../../protocol/index.ts';
 import { openChat } from '../chat/actions.ts';
 import { useEngine } from '../client.ts';
@@ -10,8 +10,9 @@ import { useStore } from '../lib/store.ts';
 import { placed, placeOf } from '../lib/places.ts';
 import { cx, plural } from '../lib/text.ts';
 import { activeTab, openTab } from '../panes/workspace.ts';
+import { iconNamed, pluginsOn } from '../plugins/registry.ts';
 import { SETTINGS } from '../settings/pages.ts';
-import { CATEGORIES, memory, paletteOpen, remember, showSide, undos } from '../shell/state.ts';
+import { categoriesOf, memory, paletteOpen, remember, showSide, undos } from '../shell/state.ts';
 import { allCommands, run } from './commands.ts';
 import { nameOf, prefix } from './prefix.ts';
 import { pieces, search, type Findable, type Marks } from './match.ts';
@@ -35,7 +36,7 @@ interface Row {
   head?: string | undefined;
 }
 
-function entries({ chats, projects, repositories }: Pick<ClientState, 'chats' | 'projects' | 'repositories'>): Entry[] {
+function entries({ chats, projects, repositories, plugins }: Pick<ClientState, 'chats' | 'projects' | 'repositories' | 'plugins'>): Entry[] {
   return [
     ...allCommands().map((command) => ({
       id: `cmd:${command.id}`,
@@ -49,7 +50,7 @@ function entries({ chats, projects, repositories }: Pick<ClientState, 'chats' | 
       kind: 'Command',
       run: () => run(command),
     })),
-    ...CATEGORIES.map(({ id, name, icon }) => ({
+    ...categoriesOf({ plugins }).map(({ id, name, icon }) => ({
       id: `cat:${id}`,
       title: name,
       icon,
@@ -57,7 +58,7 @@ function entries({ chats, projects, repositories }: Pick<ClientState, 'chats' | 
       run: () => {
         remember(`cat:${id}`);
         showSide(id);
-        requestAnimationFrame(() => document.querySelector<HTMLElement>('#side .item, #side button')?.focus());
+        requestAnimationFrame(() => (document.querySelector<HTMLElement>('#side [data-first]') ?? document.querySelector<HTMLElement>('#side .item, #side button'))?.focus());
       },
     })),
     ...SETTINGS.map(({ id, name, icon, also }) => ({
@@ -106,6 +107,29 @@ function suggestions(all: Entry[], recent: string[]): Row[] {
   return [...list(lately, 'Recent'), ...list(more, 'Commands')];
 }
 
+const FIND_AFTER = 90;
+const NOTHING_FOUND: Row[] = [];
+
+/** What plugins find for these words, such as files. It comes a moment later, and stands below the rest. */
+function useFound(query: string, plugins: ClientState['plugins']) {
+  const text = query.trim();
+  const [last, setLast] = useState<{ text: string; rows: Row[] }>({ text: '', rows: NOTHING_FOUND });
+  useEffect(() => {
+    if (text.length < 2) return;
+    let isOld = false;
+    const timer = setTimeout(async () => {
+      const all = await Promise.all(pluginsOn({ plugins }).map(({ half }) => (half.find ? half.find(text).catch(() => []) : Promise.resolve([]))));
+      if (!isOld) setLast({ text, rows: all.flat().map((one) => ({ found: { ...one, icon: iconNamed(one.icon) }, marks: [] })) });
+    }, FIND_AFTER);
+    return () => {
+      isOld = true;
+      clearTimeout(timer);
+    };
+  }, [text, plugins]);
+  const isLooking = text.length >= 2 && last.text !== text;
+  return useMemo(() => ({ rows: text.length < 2 || isLooking ? NOTHING_FOUND : last.rows, isLooking }), [text, isLooking, last]);
+}
+
 export function Palette() {
   const dialog = useRef<HTMLDialogElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -118,10 +142,14 @@ export function Palette() {
   const chats = useEngine((state) => state.chats);
   const projects = useEngine((state) => state.projects);
   const repositories = useEngine((state) => state.repositories);
+  const plugins = useEngine((state) => state.plugins);
   const recent = useStore(memory, (now) => now.recent);
   const canUndo = useStore(undos);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the commands read what can be undone
-  const { rows, none } = useMemo(() => rowsFor(query, entries({ chats, projects, repositories }), recent), [query, chats, projects, repositories, recent, canUndo]);
+  const { rows: own, none: whyNone } = useMemo(() => rowsFor(query, entries({ chats, projects, repositories, plugins }), recent), [query, chats, projects, repositories, plugins, recent, canUndo]);
+  const files = useFound(query, plugins);
+  const rows = useMemo(() => [...own, ...files.rows], [own, files]);
+  const none = files.isLooking ? '' : whyNone;
   // Nothing is chosen by itself when the first row is one that a quick Enter must not run.
   const chosen = Math.max(rows[0]?.found.onlyBy ? -1 : 0, rows.findIndex(({ found }) => found.id === chosenId));
 

@@ -122,3 +122,9 @@
 .kept li b { font-weight: 560; }
 .kept code { font: var(--t-code) var(--font-code); }
 .kept li > .row { flex: none; flex-wrap: nowrap; gap: 0; }
+
+.plugins { display: flex; flex-direction: column; gap: 8px; max-width: 640px; }
+.plugins li { display: flex; align-items: center; gap: 14px; padding: 12px 18px; border-radius: var(--r-l); background: var(--card); }
+.plugins li > span { flex: 1; min-width: 0; }
+.plugins small { display: block; color: var(--on-surface-variant); }
+.plugins b { font-weight: 560; }

@@ -1,0 +1,39 @@
+import type { TabType, WindowPlugin } from '../../plugin-api/index.ts';
+import type { ClientState, Plugin } from '../../protocol/index.ts';
+import { engineState } from '../client.ts';
+import { ICONS, type IconName } from '../icons/icons.ts';
+
+// The plugins of the window. What is drawn of them comes from their manifest and stops when they are off.
+
+const halves = new Map<string, WindowPlugin>();
+
+/** Once, before anything is drawn. This file imports none of them, so that they can use all of the window. */
+export function addPlugins(...plugins: WindowPlugin[]) {
+  for (const one of plugins) halves.set(one.id, one);
+}
+
+export interface PluginInUse extends Plugin {
+  half: WindowPlugin;
+}
+
+/** Those that are on, and that this window can draw. */
+export const pluginsOn = ({ plugins }: Pick<ClientState, 'plugins'> = engineState()): PluginInUse[] =>
+  plugins.flatMap((one) => {
+    const half = halves.get(one.id);
+    return one.isOn && half ? [{ ...one, half }] : [];
+  });
+
+/** A name in a manifest can be of an icon that this version does not have. */
+export const iconNamed = (name: string): IconName => (name in ICONS.rounded ? (name as IconName) : 'extension');
+
+/** Categories and types of tabs of plugins are named "<plugin>.<id>". */
+export const nameIn = (pluginId: string, id: string) => `${pluginId}.${id}`;
+
+/** The type behind a kind of tab, while its plugin is on. */
+export function tabTypeOf(kind: string, state: Pick<ClientState, 'plugins'> = engineState()): { type: TabType; icon: IconName } | null {
+  const [pluginId, id] = kind.split('.') as [string, string | undefined];
+  const plugin = state.plugins.find((one) => one.id === pluginId && one.isOn);
+  const about = plugin?.manifest.tabs.find((tab) => tab.id === id);
+  const type = id && halves.get(pluginId)?.tabs[id];
+  return about && type ? { type, icon: iconNamed(about.icon) } : null;
+}

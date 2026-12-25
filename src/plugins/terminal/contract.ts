@@ -5,7 +5,7 @@ import { Manifest, Place } from '../../protocol/index.ts';
 export const manifest = Manifest.parse({
   id: 'terminal', name: 'Terminal', description: 'Your own shell, in your folder or in the copy of a chat.', version: '1', api: 1, permissions: [],
   tabs: [{ id: 'terminal', name: 'Terminal', icon: 'terminal', isInPlus: true }],
-  commands: [{ id: 'new', name: 'New terminal', icon: 'terminal', also: 'shell console' }],
+  commands: [{ id: 'new', name: 'New terminal', icon: 'terminal', also: 'shell console', paneKey: 't' }],
 });
 
 const size = { columns: z.number().int().min(2).max(1000), rows: z.number().int().min(1).max(500) };

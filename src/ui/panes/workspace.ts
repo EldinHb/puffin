@@ -110,6 +110,13 @@ export const isInView = (kind: string, about: string) => {
   return tabs.some((tab) => tab.kind === kind && tab.about === about && active.includes(tab.id));
 };
 
+/** Whether this tab can be seen now. */
+export const isTabInView = (id: string) => {
+  const { layout } = workspace.get();
+  const pane = paneOfTab(layout, id);
+  return pane?.active === id && shownIn(layout, area.get()).panes.has(pane.id);
+};
+
 /** Tabs that make way as soon as something else is opened in their pane, such as an untouched new chat. */
 let isBlank: (tab: Tab) => boolean = () => false;
 export const setBlankTest = (test: typeof isBlank) => (isBlank = test);

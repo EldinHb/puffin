@@ -22,9 +22,9 @@ export function focusInside(tabId: string) {
 }
 
 /** Whether keys such as Command Z belong to a text box. */
-export const isEditingText = () => document.activeElement?.matches('textarea, input:not([type=range], [type=file], [type=checkbox])') ?? false;
+export const isEditingText = () => document.activeElement?.matches('textarea, [contenteditable=true], input:not([type=range], [type=file], [type=checkbox])') ?? false;
 
-const TABBABLE = 'a[href], button, input, textarea, [tabindex]';
+const TABBABLE = 'a[href], button, input, textarea, [contenteditable=true], [tabindex]';
 
 const tabbable = (root: Element | null | undefined) =>
   [...(root?.querySelectorAll<HTMLElement>(TABBABLE) ?? [])].filter(

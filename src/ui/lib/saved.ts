@@ -2,6 +2,54 @@ import { createStore, type Store } from './store.ts';
 
 const SAVE_AFTER = 250;
 const unsaved = new Map<string, () => void>();
+const timers = new Map<string, ReturnType<typeof setTimeout>>();
+
+/** Saves this a moment after the last call, or when the page goes. `onDone` hears whether there was room. Without it, what was saved before stays. */
+export function saveSoon(name: string, value: () => unknown, { most = Infinity, onDone }: { /** In characters. */ most?: number; onDone?: (fits: boolean) => void } = {}) {
+  clearTimeout(timers.get(name));
+  const save = () => {
+    clearTimeout(timers.get(name));
+    unsaved.delete(name);
+    onDone?.(write(name, JSON.stringify(value()), most));
+  };
+  timers.set(name, setTimeout(save, SAVE_AFTER));
+  unsaved.set(name, save);
+}
+
+function write(name: string, text: string, most: number): boolean {
+  if (text.length > most) return false;
+  try {
+    localStorage.setItem(name, text);
+    return true;
+  } catch {
+    return false; // Full.
+  }
+}
+
+export function forgetSaved(name: string) {
+  clearTimeout(timers.get(name));
+  unsaved.delete(name);
+  localStorage.removeItem(name);
+}
+
+/** What was saved under this name, or undefined. */
+export function loadSaved(name: string): unknown {
+  try {
+    const text = localStorage.getItem(name);
+    return text === null ? undefined : JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+function load<T>(name: string, read: (saved: unknown) => T | null): T | null {
+  try {
+    const saved = loadSaved(name);
+    return saved === undefined ? null : read(saved);
+  } catch {
+    return null;
+  }
+}
 
 /**
  * A store that comes back after a restart. `read` checks what was saved, because it can come from an
@@ -9,27 +57,8 @@ const unsaved = new Map<string, () => void>();
  */
 export function savedStore<T>(name: string, initial: T, read: (saved: unknown) => T | null): Store<T> {
   const store = createStore(load(name, read) ?? initial);
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const save = () => {
-    clearTimeout(timer);
-    unsaved.delete(name);
-    localStorage.setItem(name, JSON.stringify(store.get()));
-  };
-  store.subscribe(() => {
-    clearTimeout(timer);
-    timer = setTimeout(save, SAVE_AFTER);
-    unsaved.set(name, save);
-  });
+  store.subscribe(() => saveSoon(name, store.get));
   return store;
-}
-
-function load<T>(name: string, read: (saved: unknown) => T | null): T | null {
-  try {
-    const text = localStorage.getItem(name);
-    return text === null ? null : read(JSON.parse(text));
-  } catch {
-    return null;
-  }
 }
 
 addEventListener('pagehide', () => {

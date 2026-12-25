@@ -1,7 +1,9 @@
+import type { ClientState } from '../../protocol/index.ts';
 import { focusTab, isEditingText, moveThroughPanes, tabElement } from '../lib/focus.ts';
 import { focusedPane, push, resizePane, type Edge } from '../panes/tree.ts';
 import { activeTab, area, currentLayout, focusNeighbour, setLayout } from '../panes/workspace.ts';
 import { closeMenu, openPalette, paletteOpen, paneKeys, say, showSnack, side, undo, undos } from '../shell/state.ts';
+import { pluginsOn } from '../plugins/registry.ts';
 import { titleOf } from '../tabs/kinds.tsx';
 import { cancelDrag, isDragging } from '../panes/drag.ts';
 import { allCommands, commands, run } from './commands.ts';
@@ -17,7 +19,7 @@ interface KeyHelp {
 }
 
 /** For the strip and for Settings. The keys of single letters are the ones in commands.ts. */
-export const PANE_KEYS: KeyHelp[] = [
+const PANE_KEYS: KeyHelp[] = [
   { keys: '← ↑ ↓ →', does: 'Go to another pane', short: 'Move' },
   { keys: 'Shift + arrow', does: 'Push the tab to a side', short: 'Push tab' },
   { keys: IS_MAC ? 'Option + arrow' : 'Alt + arrow', does: 'Resize the pane', short: 'Resize' },
@@ -30,6 +32,14 @@ export const PANE_KEYS: KeyHelp[] = [
   { keys: 'S', does: 'Show or hide the sidebar', short: 'Sidebar' },
   { keys: 'Esc', does: 'Leave pane keys', short: 'Done' },
 ];
+
+/** Those of plugins stand before the sidebar. */
+export function paneKeysOf(state: Pick<ClientState, 'plugins'>): KeyHelp[] {
+  const added = pluginsOn(state).flatMap(({ manifest }) =>
+    manifest.commands.flatMap(({ name, paneKey }) => (paneKey ? [{ keys: paneKey.toUpperCase(), does: name, short: manifest.name }] : [])),
+  );
+  return [...PANE_KEYS.slice(0, -2), ...added, ...PANE_KEYS.slice(-2)];
+}
 
 export const WINDOW_KEYS: KeyHelp[] = [
   { keys: IS_MAC ? 'Command + - 0' : 'Control + - 0', does: 'Zoom in, zoom out, actual size' },
@@ -116,7 +126,15 @@ const ZOOM_KEYS: Record<string, string> = { '=': 'zoom-in', '+': 'zoom-in', '-':
 /** For the menu bar and its keys. The focus stays where it is. */
 export const runById = (id: string) => commands().find((command) => command.id === id)?.run();
 
+/** A text in which Tab indents (`tab`), or a terminal, which gets nearly every key (`all`). */
+const ownKeys = ({ target }: Event) => (target as Element).closest<HTMLElement>('[data-own-keys]')?.dataset.ownKeys;
+/** Escape, and Tab leaves such a text after all. */
+let wasEscape = false;
+
 function onKeyDown(event: KeyboardEvent) {
+  const own = ownKeys(event);
+  const isLeaving = wasEscape;
+  if (event.key !== 'Shift') wasEscape = event.key === 'Escape';
   const record = recorder.get();
   if (record) {
     event.preventDefault();
@@ -144,16 +162,20 @@ function onKeyDown(event: KeyboardEvent) {
     return undo();
   }
   if (isPrefix(event)) {
-    event.preventDefault();
-    return setPaneKeys(!paneKeys.get());
+    const isOn = paneKeys.get();
+    setPaneKeys(!isOn);
+    if (isOn && own === 'all') return; // Twice sends it to the terminal.
+    return event.preventDefault();
   }
   if (paneKeys.get()) return onPaneKey(event);
+  if (own === 'all') return;
   if (event.key === 'F6') {
     event.preventDefault();
     nextPart(event);
   } else if (event.key === 'Tab' && !event.ctrlKey && !event.altKey && !event.metaKey && !event.defaultPrevented) {
     // In a message, Shift and Tab is the next mode. Tab and F6 still leave it, both ways round.
     if (event.shiftKey && (event.target as Element).matches('[data-mode-keys]')) return;
+    if (own === 'tab' && !isLeaving) return;
     moveThroughPanes(event);
   }
 }

@@ -68,8 +68,8 @@ export function newChat() {
 
 export const isUntouched = (tab: Tab) => tab.kind === 'chat' && tab.about === null && !drafts.get()[tab.id];
 
-/** Closes a tab. Text in a chat that never started would be lost, so that can be undone. */
-export function closeTab(tab: Tab) {
+/** Closes the tab of a chat. Text in one that never started would be lost, so that can be undone. */
+export function closeChat(tab: Tab) {
   const text = tab.about === null ? drafts.get()[tab.id] : undefined;
   const choice = choices.get()[tab.id];
   close(tab.id);

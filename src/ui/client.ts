@@ -4,6 +4,7 @@ import {
   nextState,
   ProblemError,
   type Bridge,
+  type BridgeEvent,
   type ClientState,
   type Item,
   type Method,
@@ -20,7 +21,13 @@ declare global {
 let state: ClientState = emptyState;
 const listeners = new Set<() => void>();
 
+type PluginMessage = Extract<BridgeEvent, { type: 'plugin' | 'plugin-ended' }>;
+let tellPlugins: (message: PluginMessage) => void = () => {};
+/** For plugins/link.ts. What plugins send is not a part of the state, so nothing else draws again for it. */
+export const onPluginMessage = (listener: typeof tellPlugins) => (tellPlugins = listener);
+
 window.puffin.listen((event) => {
+  if (event.type === 'plugin' || event.type === 'plugin-ended') return tellPlugins(event);
   const before = state;
   state = nextState(before, event);
   if (event.type === 'welcome' && event.snapshot) keepOpenChats(before);

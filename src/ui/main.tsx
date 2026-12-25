@@ -8,14 +8,18 @@ import './styles/panes.css';
 import './styles/chat.css';
 import './styles/changes.css';
 import './styles/approval.css';
+import './styles/tools.css';
 import './styles/settings.css';
 import './styles/palette.css';
 import { engineState, subscribe } from './client.ts';
 import { resumeSending } from './chat/actions.ts';
 import { listenToKeys } from './commands/keys.ts';
-import { Boundary, Broken } from './components/Boundary.tsx';
 import { focusInside } from './lib/focus.ts';
 import { activeTab } from './panes/workspace.ts';
+import { filesWindow } from './plugins/files/index.ts';
+import { addPlugins } from './plugins/registry.ts';
+import { searchWindow } from './plugins/search/index.ts';
+import { terminalWindow } from './plugins/terminal/index.ts';
 import { WorkArea } from './panes/WorkArea.tsx';
 import { followEngine } from './shell/follow.ts';
 import { followNotices } from './shell/notices.ts';
@@ -28,6 +32,7 @@ import { followAppearance } from './theme/theme.ts';
 const root = (id: string) => createRoot(document.getElementById(id)!);
 const draw = (id: string, node: ReactNode) => root(id).render(<StrictMode>{node}</StrictMode>);
 
+addPlugins(filesWindow, searchWindow, terminalWindow);
 followAppearance();
 followZoom();
 const over = root('over');
@@ -45,9 +50,7 @@ const start = () => {
     'shell',
     <>
       <Rail />
-      <Boundary fallback={(again) => <Broken what="Something went wrong here." next="Your chats are still there." action="Try again" onAction={again} />}>
-        <Sidebar />
-      </Boundary>
+      <Sidebar />
     </>,
   );
   flushSync(() => draw('work', <WorkArea />));

@@ -13,15 +13,36 @@ export interface WindowPlugin {
   /** A hook, for the number on the icon of a category. Null shows none. */
   useCount?: Record<string, () => number | null>;
   tabs: Record<string, TabType>;
-  /** A hook, because what can be done depends on what is in view. `cannot` is the reason that it is shown and cannot be chosen. */
-  useCommands?: () => Record<string, { run: () => void; cannot?: string | null }>;
+  /** Asked each time that the commands are shown or a key is pressed, because what can be done depends on what is in view. `cannot` is the reason that it cannot be chosen. */
+  commands?: () => Record<string, { run: () => void; cannot?: string | null }>;
+  /** What the palette adds for these words, best first. Commands of the manifest are there already. */
+  find?: (text: string) => Promise<Found[]>;
   Settings?: ComponentType;
+}
+
+export interface Found {
+  id: string;
+  title: string;
+  sub?: string;
+  /** As in a manifest. */
+  icon: string;
+  /** What it is, in a word, such as "File". */
+  kind: string;
+  run: () => void;
 }
 
 export interface TabType {
   title: (about: string) => string;
   /** False when what it is about is gone, so that a saved layout does not bring it back. */
   exists: (about: string) => boolean;
+  /** Shown as a dot at the tab, in words, such as "Not saved". */
+  mark?: (about: string) => string | null;
+  /** Tells when one of the three above can be different. Not needed for what is in the state of Puffin itself. */
+  subscribe?: (listener: () => void) => () => void;
+  /** What the `+` of a pane offers, for a tab with `isInPlus`. The pane has the focus when one is run. */
+  choices?: () => { text: string; sub?: string; run: () => void }[];
+  /** The user closes it, with what it kept. Returns how to say so when something could be missed; then it can be undone. */
+  closed?: (about: string, kept: unknown) => string | null;
   View: ComponentType<TabProps>;
 }
 
@@ -32,6 +53,7 @@ export interface TabProps {
   isInView: boolean;
   /** What it kept, such as a draft and how far it was scrolled. Also after a restart. */
   kept: unknown;
+  /** Undefined forgets it. */
   keep: (value: unknown) => void;
 }
 
