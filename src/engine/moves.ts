@@ -1,17 +1,17 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, readlink } from 'node:fs/promises';
+import { readlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { SavedElsewhere } from '../plugin-api/index.ts';
-import { ProblemError } from '../protocol/index.ts';
-import { cloneExactly } from './clone.ts';
+import { ProblemError, type KeptCommit } from '../protocol/index.ts';
 import { branchOf, commitAsUser, commitAt, mergeCommits, mergeFrom, parentsOf, treeOf } from './commits.ts';
 import { asInput, git, hasOwnFilters, repositoryOf, settingsOf } from './git.ts';
-import { digestOf, isWithin, keptPlaceOf, moveAside, statOf } from './kept.ts';
+import { keepAndGoBack, type GoingBack } from './go-back.ts';
+import { digestOf, isWithin, keptPlaceOf, statOf } from './kept.ts';
 import { logFault } from './log.ts';
 import type { Queue } from './queue.ts';
 import { repository } from './repositories.ts';
 import type { Store } from './store.ts';
-import { A_REPOSITORY, AwayError, BY_GIT, checkTake, doTake, dropHalf, findKept, findLate, isByGit, LATE, markTold, keptPlacesIn, stateOfTake, tidyAfter, TornError, type Change, type Entry, type Files, type Saved, type Take } from './take.ts';
+import { A_REPOSITORY, AwayError, BY_GIT, checkTake, doTake, dropHalf, entriesIn, findKept, findLate, isByGit, LATE, markTold, keptPlacesIn, stateOfTake, tidyAfter, TornError, type Change, type Entry, type Files, type Saved, type Take } from './take.ts';
 
 /** The setting that holds what is going on in a repository, so that the next engine can finish it. */
 const GOING_ON = 'moving:';
@@ -57,19 +57,21 @@ export class Moves {
   }
 
   /** Brings the branch that is open together with this commit. Without `how` it only goes forward. */
-  goTo(repositoryId: string, commit: string, how: 'merge' | 'rebase' | null, name: string): Promise<SavedElsewhere[]> {
+  goTo(repositoryId: string, commit: string, how: 'merge' | 'rebase' | null, name: string): Promise<{ saved: SavedElsewhere[]; leftOut: KeptCommit[] }> {
     return this.inTop(repositoryId, async (top) => {
       const [branch, from] = await Promise.all([branchOf(top), headOf(top)]);
       if (!branch) throw new ProblemError('invalid', 'No branch is open, so there is nothing to pull into.', 'Switch to a branch first.');
       const base = await git(top, ['merge-base', from, commit]).catch(() => null);
-      if (base === commit) return [];
+      if (base === commit) return { saved: [], leftOut: [] };
       let to = commit;
+      let leftOut: KeptCommit[] = [];
       if (base !== from) {
         if (!base) throw new ProblemError('invalid', `${branch} and ${name} have no commit in common. Nothing was changed.`, 'Look at it in a terminal.');
         if (!how) throw new ProblemError('diverged', `${branch} and ${name} both have new commits.`, 'Choose merge, or rebase to put yours on top.');
-        to = how === 'merge' ? await merged(top, from, commit, `Merge ${name} into ${branch}`) : await rebased(top, from, commit);
+        if (how === 'merge') to = await merged(top, from, commit, `Merge ${name} into ${branch}`);
+        else ({ to, leftOut } = await rebased(top, from, commit));
       }
-      return this.carryOut({ repositoryId, repository: top, branch, from, to, of: BY_GIT, note: `puffin: pull ${name}` });
+      return { saved: await this.carryOut({ repositoryId, repository: top, branch, from, to, of: BY_GIT, note: `puffin: pull ${name}` }), leftOut };
     });
   }
 
@@ -141,13 +143,9 @@ export class Moves {
     });
   }
 
-  /** Copies of these files, before git itself changes them. */
-  async keepCopies(top: string, paths: string[], what: string) {
-    const [place] = await this.placesOf(top);
-    await mkdir(place!, { recursive: true, mode: 0o700 });
-    // First it is on the list, so that a crash halfway leaves nothing that nobody knows of.
-    const into = join(await moveAside(place!, await mkdtemp(join(place!, 'copies-')), { what, kind: 'replaced-by-git', from: top }), 'old');
-    await cloneExactly(top, into, paths.filter((path) => isWithin(top, path) && statOf(join(top, path))?.isDirectory() === false));
+  /** Git itself goes back to a commit, with `work`. What only the user has stays with Puffin. Inside `inTurn`. */
+  async goBack(top: string, about: GoingBack, work: () => Promise<void>): Promise<KeptCommit[]> {
+    return keepAndGoBack(top, (await this.placesOf(top))[0]!, about, work);
   }
 
   /** Waits for its turn. First it finishes what is left of an earlier one. */
@@ -218,17 +216,6 @@ async function headOf(top: string): Promise<string> {
 
 const digestsOf = async (top: string, paths: string[]) => Object.fromEntries(await Promise.all(paths.map(async (path) => [path, isWithin(top, path) ? await digestOf(join(top, path)) : null] as const)));
 
-/** What git has for these paths, in the index or in a commit. */
-async function entriesIn(top: string, args: string[], paths: string[]): Promise<Map<string, Entry>> {
-  const wanted = new Set(paths);
-  const found = new Map<string, Entry>();
-  for (const line of (await git(top, args)).split('\0').filter(Boolean)) {
-    const [about, path] = [line.slice(0, line.indexOf('\t')).split(' '), line.slice(line.indexOf('\t') + 1)];
-    if (wanted.has(path)) found.set(path, { mode: about[0]!, oid: about.length === 3 && about[1] === 'blob' ? about[2]! : about[1] === 'commit' ? about[2]! : about[1]! });
-  }
-  return found;
-}
-
 /** Those of which the index only has the name, as `git add -N` does. To git they look like an empty file. */
 async function onlyNamedIn(top: string): Promise<Set<string>> {
   const [all, without] = await Promise.all(['visible', 'invisible'].map(async (how) => (await git(top, ['diff-index', '--cached', '--raw', '-z', '--no-renames', '--no-abbrev', `--ita-${how}-in-index`, 'HEAD'])).split('\0')));
@@ -251,21 +238,27 @@ async function merged(top: string, ours: string, theirs: string, message: string
   return commitAsUser(top, tree, [ours, theirs], message).catch(inOtherWords);
 }
 
-/** Puts the user's own commits on top of the others, one by one. */
-async function rebased(top: string, ours: string, theirs: string): Promise<string> {
+/** Puts the user's own commits on top of the others, one by one. `leftOut` are those whose change is there already. */
+async function rebased(top: string, ours: string, theirs: string): Promise<{ to: string; leftOut: KeptCommit[] }> {
+  const leftOut: KeptCommit[] = [];
   const mine = (await git(top, ['rev-list', '--reverse', '--topo-order', `${theirs}..${ours}`])).split('\n').filter(Boolean);
   let on = theirs;
   for (const one of mine) {
     const [parent, ...more] = await parentsOf(top, one);
     if (!parent || more.length) throw new ProblemError('invalid', 'One of your new commits is a merge, and Puffin does not take that apart. Nothing was changed.', 'Choose merge, or rebase in a terminal.');
-    const { tree, sides } = await mergeFrom(top, parent, await treeOf(top, on), await treeOf(top, one));
+    const [was, now] = await Promise.all([treeOf(top, parent), treeOf(top, one)]);
+    const { tree, sides } = await mergeFrom(top, parent, await treeOf(top, on), now);
     if (sides.size) throw inConflict([...sides.keys()]);
-    if (tree === (await treeOf(top, on))) continue; // The others have the same change already.
+    // The others have the same change already. One that never had a change is empty on purpose, and stays.
+    if (now !== was && tree === (await treeOf(top, on))) {
+      leftOut.push({ id: one, title: await git(top, ['show', '--no-patch', '--no-show-signature', '--format=%s', one]) });
+      continue;
+    }
     const about = await git(top, ['show', '--no-patch', '--no-show-signature', '--format=%an%x00%ae%x00%ad%x00%B', '--date=raw', one], { isWhole: true });
     const [name, email, date, ...message] = about.split('\0');
     on = await commitAsUser(top, tree, on, `${message.join('\0').trimEnd()}\n`, { GIT_AUTHOR_NAME: name!, GIT_AUTHOR_EMAIL: email!, GIT_AUTHOR_DATE: `@${date!}` }).catch(inOtherWords);
   }
-  return on;
+  return { to: on, leftOut };
 }
 
 function inConflict(paths: string[]) {

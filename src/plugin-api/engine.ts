@@ -1,5 +1,5 @@
 import type { z } from 'zod';
-import type { ChangedFile, Chat, ChatRepository, Item, Manifest, Params, Place, Source, TestRun, Turn } from '../protocol/index.ts';
+import type { ChangedFile, Chat, ChatRepository, Item, KeptCommit, Manifest, Params, Place, Source, TestRun, Turn } from '../protocol/index.ts';
 import type { CallParams, CallResult, Contract, TopicParams, TopicValue } from './contract.ts';
 
 /** The part of a plugin that runs in the engine. */
@@ -60,7 +60,7 @@ export interface Host {
   moves: {
     switchTo(repositoryId: string, branch: string): Promise<SavedElsewhere[]>;
     /** Brings the open branch together with this commit, which goes by this name. Without `how` it only goes forward, or is refused with "diverged". */
-    goTo(repositoryId: string, commit: string, how: 'merge' | 'rebase' | null, name: string): Promise<SavedElsewhere[]>;
+    goTo(repositoryId: string, commit: string, how: 'merge' | 'rebase' | null, name: string): Promise<{ saved: SavedElsewhere[]; /** Commits of the user whose change the others have already, after a rebase. */ leftOut: KeptCommit[] }>;
     /** Paths are from the top of the repository. They become as in the last commit. */
     discard(repositoryId: string, paths: string[]): Promise<{ undo: string; saved: SavedElsewhere[] }>;
     bringBack(repositoryId: string, undo: string): Promise<SavedElsewhere[]>;
@@ -69,8 +69,8 @@ export interface Host {
     forgetSaved(repositoryId: string): void;
     /** Returns what ends it. */
     onSaved(tell: () => void): () => void;
-    /** Puts copies away, before git itself changes these files. Inside `inTurn`. */
-    keepCopies(top: string, paths: string[], what: string): Promise<void>;
+    /** For what git itself goes back to, with `work`: what only the user has stays with Puffin. Returns the commits that no branch has any more. Inside `inTurn`. */
+    goBack(top: string, about: { to: string; changed: string[]; what: string }, work: () => Promise<void>): Promise<KeptCommit[]>;
   };
   /**
    * A branch on a remote that the plugin follows by itself. Nothing of the repository starts, so also no

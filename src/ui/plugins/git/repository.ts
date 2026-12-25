@@ -1,5 +1,5 @@
 import type { git as contract, GitFile, GitState, PushPlan } from '../../../plugins/git/contract.ts';
-import { toProblem, type Problem } from '../../../protocol/index.ts';
+import { toProblem, type KeptCommit, type Problem } from '../../../protocol/index.ts';
 import type { SavedFile } from '../../chat/replaced.ts';
 import { fileKey, wanted } from '../../changes/open.ts';
 import { onBack } from '../../client.ts';
@@ -186,8 +186,16 @@ export async function push(repositoryId: string, plan: PushPlan) {
 }
 
 export async function pull(repositoryId: string, how: 'merge' | 'rebase' | null = null) {
-  const works = await act(repositoryId, 'pull', () => link.call('pull', { repositoryId, how }), ({ code }) => (code === 'diverged' ? 'bring-together' : null));
-  if (works) say('Pulled');
+  let leftOut: KeptCommit[] = [];
+  const pulling = async () => {
+    const done = await link.call('pull', { repositoryId, how });
+    leftOut = done.leftOut;
+    return done;
+  };
+  const works = await act(repositoryId, 'pull', pulling, ({ code }) => (code === 'diverged' ? 'bring-together' : null));
+  if (!works) return;
+  if (leftOut.length) showSnack(`Pulled. ${namesOf(leftOut)} ${leftOut.length === 1 ? 'is' : 'are'} left out, because the same change is there already.`);
+  else say('Pulled');
 }
 
 export async function lookForNew(repositoryId: string) {
@@ -208,7 +216,13 @@ export async function removeBranch(repositoryId: string, branch: string) {
   if (await act(repositoryId, 'other', async () => void (await link.call('removeBranch', { repositoryId, branch })))) showSnack(`${branch} is removed.`);
 }
 
-export const giveUp = (repositoryId: string) => act(repositoryId, 'other', async () => void (await link.call('giveUp', { repositoryId })));
+export const giveUp = (repositoryId: string) =>
+  act(repositoryId, 'other', async () => {
+    const { commits } = await link.call('giveUp', { repositoryId });
+    if (commits.length) showSnack(`${namesOf(commits)} ${commits.length === 1 ? 'is' : 'are'} on no branch any more. Look under Settings, Kept files.`);
+  });
+
+const namesOf = (commits: KeptCommit[]) => `“${commits[0]!.title}”${commits.length > 1 ? ` and ${plural(commits.length - 1, 'more commit')}` : ''}`;
 
 export const branchName = ({ branch, head }: Pick<GitState, 'branch' | 'head'>) => branch ?? (head ? `No branch, at ${head.slice(0, 7)}` : 'No branch');
 

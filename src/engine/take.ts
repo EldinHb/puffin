@@ -667,9 +667,9 @@ const gitDirOf = (folder: string) => git(folder, ['rev-parse', '--absolute-git-d
 const commonOf = async (folder: string) => realPath(resolve(folder, await git(folder, ['rev-parse', '--git-common-dir'])));
 
 /** What git did not finish in this folder. Git may come back to another branch or commit than the one that is open. */
-export async function unfinishedIn(folder: string): Promise<'merge' | 'rebase' | 'cherry-pick' | 'revert' | 'bisect' | null> {
+export async function unfinishedIn(folder: string): Promise<'merge' | 'rebase' | 'git am' | 'cherry-pick' | 'revert' | 'bisect' | null> {
   const own = await gitDirOf(folder);
-  for (const [name, what] of [['rebase-merge', 'rebase'], ['rebase-apply', 'rebase'], ['MERGE_HEAD', 'merge'], ['CHERRY_PICK_HEAD', 'cherry-pick'], ['REVERT_HEAD', 'revert'], ['BISECT_START', 'bisect']] as const) {
+  for (const [name, what] of [['rebase-merge', 'rebase'], ['rebase-apply/applying', 'git am'], ['rebase-apply', 'rebase'], ['MERGE_HEAD', 'merge'], ['CHERRY_PICK_HEAD', 'cherry-pick'], ['REVERT_HEAD', 'revert'], ['BISECT_START', 'bisect']] as const) {
     if (await exists(join(own, name))) return what;
   }
   return null;
@@ -913,7 +913,18 @@ async function changesOf({ repository, from, to, files }: Take): Promise<Change[
   });
 }
 
-const same = (one: Entry | null | undefined, other: Entry | null) => (one ? one.oid === other?.oid && one.mode === other.mode : !other);
+export const same = (one: Entry | null | undefined, other: Entry | null) => (one ? one.oid === other?.oid && one.mode === other.mode : !other);
+
+/** What git has for these paths, or for all, in the index or in a commit. */
+export async function entriesIn(top: string, args: string[], paths?: string[]): Promise<Map<string, Entry>> {
+  const wanted = paths && new Set(paths);
+  const found = new Map<string, Entry>();
+  for (const line of (await git(top, args)).split('\0').filter(Boolean)) {
+    const [about, path] = [line.slice(0, line.indexOf('\t')).split(' '), line.slice(line.indexOf('\t') + 1)];
+    if (!wanted || wanted.has(path)) found.set(path, { mode: about[0]!, oid: about.length === 3 && about[1] === 'blob' ? about[2]! : about[1] === 'commit' ? about[2]! : about[1]! });
+  }
+  return found;
+}
 
 interface State {
   /** The file as the branch has it now, or as it becomes. One of the two, or both when only the index differs. */
@@ -1044,7 +1055,7 @@ function placeOf(folder: string, path: string, owners: Owners): { file: Stats | 
   return { file: file && owners.isOther(path, file) ? null : file, blockedBy: null };
 }
 
-async function filesIn(folder: string, path: string): Promise<string[]> {
+export async function filesIn(folder: string, path: string): Promise<string[]> {
   const inside = await readdir(join(folder, path), { withFileTypes: true });
   return (await Promise.all(inside.map((one) => (one.isDirectory() ? filesIn(folder, `${path}/${one.name}`) : Promise.resolve([`${path}/${one.name}`]))))).flat();
 }
@@ -1112,7 +1123,7 @@ async function onlyName(run: InCopy, place: string, changes: Change[]) {
 }
 
 /** Writes what is staged of these, byte for byte as git has it, when the commit does not have it. */
-async function keepStaged(folder: string, changes: Change[], place: string) {
+export async function keepStaged(folder: string, changes: Change[], place: string) {
   const paths = changes.filter(({ from, to }) => from && !from.isOnlyNamed && from.mode !== A_REPOSITORY && !same(from, to)).map(({ path }) => path);
   if (!paths.length) return;
   await withOwnSettings(folder, { filters: false, isReadOnly: true }, async (run, own) => {

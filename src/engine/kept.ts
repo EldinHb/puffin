@@ -2,7 +2,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, lstatSync, readFileSync, readlinkSync, mkdirSync, readdirSync, statSync, type Stats } from 'node:fs';
 import { link, lstat, mkdir, open, readdir, readFile, readlink, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, relative, sep } from 'node:path';
+import type { KeptCommit } from '../protocol/index.ts';
 import { A_DAY, type Days } from './days.ts';
+import { git } from './git.ts';
 import { logFault } from './log.ts';
 import { isInside, realPath } from './paths.ts';
 
@@ -101,6 +103,8 @@ export interface About {
   chatTitle: string | null;
   /** What was left out, because a build or the setup command makes it again and nobody changed it. */
   leftOut: string[];
+  /** Commits that no branch has. The ref holds them for git, and goes with this. */
+  held?: { repository: string; ref: string; commit: string; commits: KeptCommit[] };
   /** For what an Accept replaced: later versions that the user was told of. */
   told?: Record<string, string>;
 }
@@ -213,6 +217,8 @@ export async function emptyKept(place: string, days: Days) {
 export async function deleteKept(place: string, folder: string): Promise<boolean> {
   const about = (await keptIn(place)).find((one) => one.folder === folder)?.about;
   if (!about || !isProven(place, folder, about.identity ?? '')) return false;
+  // Before the list, which is the only thing that knows of it.
+  if (about.held && statOf(about.held.repository)) await git(about.held.repository, ['update-ref', '--no-deref', '-d', about.held.ref]);
   // Under a new name nobody else is in it any more. A link in it is deleted, and not what it leads to.
   const going = join(place, `${GOING}${randomUUID().slice(0, 8)}`);
   await rename(folder, going);

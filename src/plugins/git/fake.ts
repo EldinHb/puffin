@@ -246,9 +246,12 @@ export const fakeGit = (pace = 15) => ({
           for (let left = one.remote; left > 0; left--) one.log.unshift(commit(`Water plant ${left}`));
           one.remote = 0;
           change(repositoryId, { head: one.log[0]!.id, upstream: { ...upstream, ahead: upstream.ahead + (how === 'merge' ? 1 : 0), behind: 0, fetchedAt: Date.now() } });
-          return { saved: [] };
+          return { saved: [], leftOut: [] };
         },
-        giveUp: ({ repositoryId }) => change(repositoryId, { busyWith: null, files: of(repositoryId).state.files.filter((file) => file.change !== 'conflict') }),
+        giveUp: ({ repositoryId }) => {
+          change(repositoryId, { busyWith: null, files: of(repositoryId).state.files.filter((file) => file.change !== 'conflict') });
+          return { commits: [] };
+        },
         planPush: ({ repositoryId }) => {
           const one = of(repositoryId);
           const { branch, upstream, unpushed } = one.state;
