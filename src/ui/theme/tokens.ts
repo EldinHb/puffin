@@ -1,28 +1,8 @@
-import { PRODUCT } from '../../protocol/index.ts';
+import { PRODUCT, type ColourToken } from '../../protocol/index.ts';
 import type { IconStyle } from '../icons/icons.ts';
 import { corners, polygon, square, wave } from './shapes.ts';
 
 // Every token a theme can set. In CSS, the token `r-pane` is `var(--r-pane)`.
-
-/** Set from one seed colour by colour.ts. */
-export const COLOUR_TOKENS = [
-  'primary', 'on-primary', 'primary-container', 'on-primary-container',
-  'secondary', 'on-secondary', 'secondary-container', 'on-secondary-container',
-  'tertiary', 'on-tertiary', 'tertiary-container', 'on-tertiary-container',
-  'error', 'on-error', 'error-container', 'on-error-container',
-  'surface', 'surface-container-lowest', 'surface-container-low', 'surface-container',
-  'surface-container-high', 'surface-container-highest',
-  'on-surface', 'on-surface-variant', 'outline', 'outline-variant',
-  'inverse-surface', 'inverse-on-surface', 'inverse-primary',
-  // Our own, beside the Material roles.
-  'good', 'good-container', 'on-good-container', 'bad-container', 'on-bad-container',
-  /** The pane with the focus, and the others. */
-  'pane', 'pane-2',
-  'card', 'raised',
-  'code-key', 'code-str', 'code-num', 'code-fn', 'code-dim',
-] as const;
-
-export type ColourToken = (typeof COLOUR_TOKENS)[number];
 
 const SPRING =
   'linear(0, .009, .035 2.1%, .141, .281 6.7%, .723 12.9%, .938 16.7%, 1.017, 1.077, 1.121, 1.149 24.3%, 1.159, 1.163, 1.161, 1.154 29.9%, 1.129 32.8%, 1.051 39.6%, 1.017 43.1%, .991, .977 51%, .974 53.8%, .975 57.1%, .997 69.8%, 1.003 76.9%, 1.004 83.8%, 1)';
@@ -73,6 +53,7 @@ const standard = {
   'move': '.5s',
 };
 
+export type { ColourToken };
 export type OtherToken = keyof typeof standard;
 export type Token = ColourToken | OtherToken;
 
