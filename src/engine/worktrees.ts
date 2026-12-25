@@ -9,7 +9,7 @@ import { cloneFiles, cloneFolder } from './clone.ts';
 import { clashesIn, clashesOf, inNewCopy, isOpen, namesOf, stillClashing, stillOpen, toAdd, unfinishedIn, withClashes, withSolved, type Clash } from './clashes.ts';
 import { HalfDoneError, type Accepted, type Copies, type Finished, type Recovered, type TellSaved } from './copies.ts';
 import { gitPlacesOf, runsOwnHook } from './folder.ts';
-import { capture, changedFiles, checkpointCommit, deleteCheckpoint, entriesOf, fillWorktree, git, GitError, isBinaryText, linkTo, putWorktree, replaceKept, repositoryOf, uncommittedIn, withEntries, withEntriesOf, withoutSubmodules, type Entry } from './git.ts';
+import { capture, changedFiles, checkpointCommit, deleteCheckpoint, entriesOf, fillWorktree, git, GitError, isBinaryText, linkTo, orElse, putWorktree, replaceKept, repositoryOf, uncommittedIn, withEntries, withEntriesOf, withoutSubmodules, type Entry } from './git.ts';
 import type { Job, Put, SetUp } from './jobs.ts';
 import { countDays } from './days.ts';
 import { deleteKept, digestOf, emptyKept, identityOf, ifMissing, isProven, isWithin, keptIn, keptPlaceOf, moveAside, stays, type About } from './kept.ts';
@@ -490,7 +490,10 @@ export class Worktrees implements Copies {
       const start = this.before(chat, repositoryId, turn);
       const names = last ? [] : await this.newBranches(worktree);
       if (names.length) branches.push({ repositoryId, names });
-      const kept = last ? null : await keepOthers(top, repository, worktree.branch, keptOf(chat)).catch((error: unknown) => logFault('keeping other branches of a copy', error));
+      const kept = last ? null : await keepOthers(top, repository, worktree.branch, keptOf(chat)).catch((error: unknown) => {
+        if (error instanceof GitError && error.hasNoAnswer) throw error; // It looks once more, and would else not say what is only in the copy.
+        return logFault('keeping other branches of a copy', error);
+      });
       if (kept) others.push({ repositoryId, kept });
       const head = last ? (await parentsOf(repository, last.commit))[0] : (await commitAt(top, 'HEAD')) ?? (await commitAt(top, `refs/heads/${worktree.branch}`));
       if (!head) throw cannot('The copy of this chat has no commit any more, so Puffin cannot say what changed.', 'Rewind the chat to an earlier message.');
@@ -566,7 +569,7 @@ export class Worktrees implements Copies {
     if (!others.length) return files;
     const repository = await this.repositoryOf(repositoryId);
     const added = await Promise.all(others.map(async (path): Promise<ChangedFile> => {
-      const text = await git(repository, ['cat-file', 'blob', `${commit}:${relative(top, join(folder, path))}`], { isWhole: true }).catch(() => '');
+      const text = await git(repository, ['cat-file', 'blob', `${commit}:${relative(top, join(folder, path))}`], { isWhole: true }).catch(orElse(''));
       return { path, added: 0, removed: 0, change: 'changed', ...(isBinaryText(text) && { isBinary: true }) };
     }));
     return [...files, ...added].sort((a, b) => (a.path < b.path ? -1 : 1));
@@ -579,7 +582,7 @@ export class Worktrees implements Copies {
     const found: string[] = [];
     for (const [name, { commit }] of await refsOf(top, 'refs/heads')) {
       if (name === `refs/heads/${branch}` || before.has(commit)) continue;
-      const own = await git(top, ['rev-list', '--max-count=1', commit, ...[...before].map((one) => `^${one}`), '--not', '--remotes', 'HEAD']).catch(() => '');
+      const own = await git(top, ['rev-list', '--max-count=1', commit, ...[...before].map((one) => `^${one}`), '--not', '--remotes', 'HEAD']).catch(orElse(''));
       if (own) found.push(name.slice('refs/heads/'.length));
     }
     return found;
@@ -592,7 +595,7 @@ export class Worktrees implements Copies {
   }
 
   private async skippedHooks(repository: string) {
-    const found = await Promise.all(COMMIT_HOOKS.map(async (name) => ((await runsOwnHook(repository, name).catch(() => false)) ? [name] : [])));
+    const found = await Promise.all(COMMIT_HOOKS.map(async (name) => ((await runsOwnHook(repository, name).catch(orElse(false))) ? [name] : [])));
     return found.flat();
   }
 

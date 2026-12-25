@@ -4,7 +4,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { ProblemError, type Brought } from '../protocol/index.ts';
 import { antigravityFiles } from './agents/antigravity-files.ts';
 import { allowRules, notFromProject, serversIn } from './agents/claude-settings.ts';
-import { git, repositoryOf } from './git.ts';
+import { git, orElse, repositoryOf } from './git.ts';
 import { realPath } from './paths.ts';
 
 // Looks at what a folder brings along, before the user trusts it. Nothing in the folder is run for
@@ -116,7 +116,7 @@ const ignoredOfCodex = (folder: string) =>
 /** Our own git calls have no hooks folder, so the real one has to be asked for by where it is set. */
 async function hooksFolder(folder: string, ...from: ('--local' | '--global')[]): Promise<string> {
   for (const scope of from) {
-    const own = await git(folder, ['config', scope, '--includes', '--type=path', '--get', 'core.hooksPath']).catch(() => null);
+    const own = await git(folder, ['config', scope, '--includes', '--type=path', '--get', 'core.hooksPath']).catch(orElse(null));
     if (own !== null) return resolve(await repositoryOf(folder), own);
   }
   return resolve(folder, await git(folder, ['rev-parse', '--git-common-dir']), 'hooks');
@@ -124,7 +124,7 @@ async function hooksFolder(folder: string, ...from: ('--local' | '--global')[]):
 
 /** True when git would run a hook here that does more than what Puffin does itself. */
 export async function runsOwnHook(repository: string, name: string): Promise<boolean> {
-  const inSettings = await git(repository, ['config', '--includes', '--get-regexp', '^hook\\..*\\.event$', `^${name}$`]).catch(() => '');
+  const inSettings = await git(repository, ['config', '--includes', '--get-regexp', '^hook\\..*\\.event$', `^${name}$`]).catch(orElse(''));
   if (inSettings) return true;
   const hook = join(await hooksFolder(repository, '--local', '--global'), name);
   if (!isProgram(hook)) return false;

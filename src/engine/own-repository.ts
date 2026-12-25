@@ -4,7 +4,7 @@ import { chmod, copyFile, mkdir, mkdtemp, open, readdir, readFile, rename, rm, w
 import { homedir, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { git, GitError, lfsStorage, quoted, settingsOf, type Setting } from './git.ts';
+import { git, GitError, lfsStorage, orElse, quoted, settingsOf, type Setting } from './git.ts';
 import { largeFilesIn } from './lfs.ts';
 import { cloneFolder } from './clone.ts';
 import { writeWhole } from './kept.ts';
@@ -87,7 +87,7 @@ export interface Kept {
  */
 export async function keepOthers(top: string, repository: string, branch: string, kept: string): Promise<Kept[]> {
   const [here, theirs, before, known, stash] = await Promise.all([
-    refsOf(top, 'refs/heads', 'refs/tags'), refsOf(repository), refsOf(repository, kept), knownRefs(top), git(top, ['rev-list', '--walk-reflogs', 'refs/stash']).catch(() => ''),
+    refsOf(top, 'refs/heads', 'refs/tags'), refsOf(repository), refsOf(repository, kept), knownRefs(top), git(top, ['rev-list', '--walk-reflogs', 'refs/stash']).catch(orElse('')), // Not when git did not start: what is kept of the stash would go.
   ]);
   const tips = new Set([...theirs.values()].map(({ commit }) => commit));
   const now = new Map(stash.split('\n').filter(Boolean).map((commit, index) => [`${kept}/stash/${index}`, commit]));
@@ -96,7 +96,7 @@ export async function keepOthers(top: string, repository: string, branch: string
     // A tag can have words of its own, also on a commit that the user has.
     if (isTag) now.set(`${kept}/${name.slice('refs/'.length)}`, commit);
     // The user has it when it is below one of theirs. It fails when they do not know it at all.
-    else if ((await git(repository, ['rev-list', '--max-count=1', commit, '--not', '--branches', '--tags', '--remotes']).catch(() => commit)) !== '') now.set(`${kept}/${name.slice('refs/'.length)}`, commit);
+    else if ((await git(repository, ['rev-list', '--max-count=1', commit, '--not', '--branches', '--tags', '--remotes']).catch(orElse(commit))) !== '') now.set(`${kept}/${name.slice('refs/'.length)}`, commit);
   }
   const changed = [...now].filter(([ref, commit]) => before.get(ref)?.commit !== commit);
   await bring(top, repository, changed.map(([, commit]) => commit));
