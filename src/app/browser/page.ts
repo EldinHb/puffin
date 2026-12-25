@@ -1,9 +1,10 @@
 import { WebContentsView, type AuthInfo, type DownloadItem, type Event, type Rectangle, type WebContents } from 'electron';
-import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { promisify } from 'node:util';
-import { PRODUCT, visible, type Page as Shown, type Reach, type Refused } from '../../protocol/index.ts';
+import { visible, type BrowserEvent, type Page as Shown, type Reach, type Refused } from '../../protocol/index.ts';
 import { hostOf, shownAddress } from './addresses.ts';
+import { fileName } from './file-name.ts';
+import { Hand } from './hand.ts';
+import { drawn, lookAt, type Ask } from './point.ts';
 import type { Owner, Profile } from './profile.ts';
 
 /** How long after a click or key of the user a page may open or save something, in milliseconds. */
@@ -11,16 +12,12 @@ const FRESH = 2000;
 const LONGEST_TEXT = 2000;
 const STILL_QUALITY = 85;
 
-/** So that macOS checks a program that came from the web before it runs, as with other browsers. Electron does not do it. */
-async function markDownloaded(path: string) {
-  if (process.platform !== 'darwin') return;
-  const time = Math.floor(Date.now() / 1000).toString(16);
-  await promisify(execFile)('/usr/bin/xattr', ['-w', 'com.apple.quarantine', `0081;${time};${PRODUCT};`, path]);
-}
-
 export interface Around {
   /** Something of this page is different. */
   changed(): void;
+  pointed(found: Pick<Extract<BrowserEvent, { type: 'pointed' }>, 'still' | 'box' | 'pointed' | 'written'>): void;
+  /** Asks the user where to, and says what went wrong. */
+  saves(item: DownloadItem, name: string, say: (text: string) => void): void;
   /** It wants another page, and a user who clicked. */
   opens(address: string, from: Reach): void;
   closed(): void;
@@ -40,6 +37,8 @@ export class Page implements Owner {
   private startReach: Reach | null = null;
   /** Where the user or the page wanted to go last. The address of the document only changes once it is there. */
   private wanted: string | null = null;
+  private isPointing = false;
+  private hand: Hand | null = null;
   private inputAt = 0;
   private onAnswer: ((isYes: boolean) => void) | null = null;
   /** The navigation of now once more, for when the page first asks whether the user wants to leave. */
@@ -79,6 +78,10 @@ export class Page implements Owner {
     page.debugger.on('message', (_, name, { sessionId }: { sessionId?: string }) => {
       if (name === 'Target.attachedToTarget' && sessionId) void this.noPrint(sessionId).catch(() => {}); // The frame can be gone.
     });
+    page.debugger.on('message', (_, name, { backendNodeId }: { backendNodeId: number }) => {
+      if (name === 'Overlay.inspectNodeRequested') void this.chosen(backendNodeId);
+      if (name === 'Overlay.inspectModeCanceled') void this.point(false);
+    });
     await this.noPrint();
   }
 
@@ -91,7 +94,7 @@ export class Page implements Owner {
       id: this.id, projectId: this.projectId, chatId: this.chatId,
       address: shownAddress(address), title: visible(page.getTitle()).slice(0, 300), reach: this.reach,
       isLoading: page.isLoadingMainFrame(), canGoBack: page.navigationHistory.canGoBack(), canGoForward: page.navigationHistory.canGoForward(),
-      ...this.shown, isSignedIn: await this.around.isSignedIn(address),
+      ...this.shown, agent: this.hand?.state ?? null, isPointing: this.isPointing, isSignedIn: await this.around.isSignedIn(address),
     };
   }
 
@@ -156,7 +159,39 @@ export class Page implements Owner {
     this.page.close({ waitForBeforeUnload: false });
   }
 
+  /** For the agent of its chat. */
+  handOf(): Hand {
+    return (this.hand ??= new Hand({
+      contents: this.page,
+      ask: this.ask,
+      state: () => this.state(),
+      go: (address) => this.go(address),
+      isSignedIn: (address) => this.around.isSignedIn(address),
+      reachOf: (url) => this.profile.reachOf(hostOf(url)),
+      forgetInput: () => (this.inputAt = 0),
+      changed: () => this.isClosed || this.around.changed(),
+    }));
+  }
+
+  /** The agent hears nothing more of it. */
+  handOver() {
+    this.hand?.over();
+  }
+
+  giveBack() {
+    this.hand?.giveBack();
+  }
+
+  /** What the user does with the bar around the page, and not in it. */
+  take() {
+    this.hand?.take();
+  }
+
   // What the profile asks.
+
+  mayVisit = (url: URL): Promise<boolean> => this.hand?.mayVisit(url) ?? Promise.resolve(true);
+
+  mayFrame = (url: URL): Promise<boolean> => this.hand?.mayFrame(url) ?? Promise.resolve(true);
 
   startedFrom(): Reach | null {
     const from = this.startReach;
@@ -172,23 +207,20 @@ export class Page implements Owner {
   }
 
   download(event: Event, item: DownloadItem) {
-    const name = visible(item.getFilename()).slice(0, 200);
+    const name = fileName(item.getFilename());
     if (!this.isFresh()) {
       event.preventDefault();
       return this.refuse(`This page wanted to save “${name}” on your computer without a click of you.`);
     }
     this.inputAt = 0; // One click saves one file.
-    item.setSaveDialogOptions({ defaultPath: item.getFilename(), title: `Save “${name}”`, properties: ['showOverwriteConfirmation', 'createDirectory'] });
-    item.once('done', (_, state) => {
-      if (state === 'interrupted') this.refuse(`“${name}” could not be saved whole.`);
-      if (state === 'completed') markDownloaded(item.getSavePath()).catch(() => this.refuse(`“${name}” is saved, but Puffin could not mark it as a file from the web. macOS will not check it when you open it.`));
-    });
+    this.around.saves(item, name, (text) => this.refuse(text));
   }
 
   private isFresh = () => Date.now() - this.inputAt < FRESH;
 
   private refuse(text: string, allow?: { text: string; act: () => void }) {
     if (this.isClosed) return;
+    this.hand?.note(text);
     this.shown.refused = { id: randomUUID(), text, allow: allow?.text ?? null } satisfies Refused;
     this.onAllow = allow?.act ?? null;
     this.around.changed();
@@ -228,6 +260,9 @@ export class Page implements Owner {
       if (isWeb && this.isFresh()) {
         this.inputAt = 0;
         this.around.opens(url, this.reach);
+      } else if (isWeb && this.hand?.holds && this.hand.isWarm) {
+        this.hand.note('The page opened a new page. It opens in the place of this one.');
+        this.go(url, this.reach);
       } else if (isWeb) this.refuse(`This page wanted to open ${shownAddress(url)} in a new page, without a click of you.`, { text: 'Open it', act: () => this.around.opens(url, this.reach) });
       else this.refuse('This page wanted to open a new page that is not on the web.');
       return { action: 'deny' };
@@ -235,6 +270,7 @@ export class Page implements Owner {
     page.on('did-navigate', (_, address, code) => {
       this.mayLeave = false;
       this.startReach = null; // Going back can need no request.
+      void this.point(false);
       const url = URL.canParse(address) ? new URL(address) : null;
       const isWeb = url?.protocol === 'http:' || url?.protocol === 'https:';
       if (this.isNew && isWeb) {
@@ -266,7 +302,7 @@ export class Page implements Owner {
       event.preventDefault();
       const url = new URL(address);
       const isAccepted = this.profile.hasAccepted(url.hostname, certificate.fingerprint);
-      answer(isAccepted);
+      setImmediate(() => answer(isAccepted)); // Inside this event, an answer could crash Electron and with it all of Puffin.
       if (isAccepted || !isMainFrame) return;
       // The answer of the page to who may accept it: only what runs on this computer.
       void this.profile.originOf(hostOf(url)).then((reach) => {
@@ -286,13 +322,16 @@ export class Page implements Owner {
       this.refuse(`${visible(about.host)} asks for a name and password in a way that this browser does not show.`);
     });
     page.on('input-event', (_, { type }) => {
+      if (this.isPointing) return; // Chromium keeps that click from the page.
       if (type !== 'mouseDown' && type !== 'rawKeyDown' && type !== 'keyDown' && type !== 'touchStart' && type !== 'gestureTap') return;
+      if (this.hand && !this.hand.isUser()) return;
       this.inputAt = Date.now();
       if (URL.canParse(page.getURL())) this.around.used(hostOf(new URL(page.getURL())));
     });
     page.on('render-process-gone', () => {
       if (this.isClosed) return;
       this.shown.dialog = this.onAnswer = null;
+      this.isPointing = false;
       this.shown.problem = { code: 'offline', message: 'This page crashed.', fix: 'Load it again.' };
       changed();
     });
@@ -304,6 +343,10 @@ export class Page implements Owner {
     // What Electron does by itself is a dialog of the system, over everything. `prompt` it does not have.
     page.removeAllListeners('-run-dialog');
     page.on('-run-dialog' as 'did-finish-load', ((about: { dialogType: string; messageText: string }, answer: (isYes: boolean, text: string) => void) => {
+      if (this.hand?.holds) {
+        this.hand.note(`The page ${about.dialogType === 'confirm' ? 'asked, and Puffin answered no' : 'said'}: “${visible(about.messageText).slice(0, LONGEST_TEXT)}”`);
+        return answer(false, '');
+      }
       this.onAnswer?.(false);
       this.onAnswer = (isYes) => answer(isYes, '');
       this.shown.dialog = { kind: about.dialogType === 'confirm' ? 'confirm' : 'alert', text: visible(about.messageText).slice(0, LONGEST_TEXT) };
@@ -316,6 +359,7 @@ export class Page implements Owner {
     // Electron wants to hear at once whether it may leave. So it stays, and goes after a yes.
     page.on('will-prevent-unload', (event) => {
       if (this.mayLeave) return event.preventDefault();
+      if (this.hand?.holds) return this.hand.note('The page says that something on it is not saved, so it stayed open. Ask the user to leave it.');
       const { again } = this;
       this.onAnswer = (isYes) => {
         if (!isYes) return;
@@ -325,6 +369,46 @@ export class Page implements Owner {
       this.shown.dialog = { kind: 'leave', text: '' };
       changed();
     });
+  }
+
+  private readonly ask: Ask = (name, params = {}) => this.page.debugger.sendCommand(name, params);
+
+  /** Chromium draws the outline and takes the click, so the page notices nothing of it. */
+  async point(isOn: boolean) {
+    if (this.isClosed || isOn === this.isPointing) return;
+    this.isPointing = isOn;
+    this.around.changed();
+    try {
+      if (isOn) {
+        await this.ask('DOM.enable');
+        await this.ask('Overlay.enable');
+      }
+      const line = { r: 60, g: 110, b: 240 };
+      await this.ask('Overlay.setInspectMode', { mode: isOn ? 'searchForNode' : 'none', highlightConfig: { showInfo: false, contentColor: { ...line, a: 0.25 }, paddingColor: { ...line, a: 0.25 }, borderColor: { ...line, a: 0.9 } } });
+      if (!isOn) {
+        await this.ask('Overlay.disable');
+        await this.ask('DOM.disable');
+      }
+    } catch {
+      this.isPointing = false; // The page is gone.
+    }
+  }
+
+  private async chosen(node: number) {
+    if (!this.isPointing) return;
+    const address = this.page.getURL();
+    try {
+      await this.ask('Overlay.setInspectMode', { mode: 'none', highlightConfig: {} });
+      await this.ask('Overlay.hideHighlight');
+      await drawn(this.page); // Otherwise the outline is in both pictures.
+      const still = await this.still();
+      const { source: written, ...found } = await lookAt(this.page, this.ask, node);
+      if (this.isPointing && this.page.getURL() === address) this.around.pointed({ still, ...found, written });
+    } catch {
+      this.refuse('Puffin could not see what this is. It cannot point inside a frame that shows another page.');
+    } finally {
+      await this.point(false);
+    }
   }
 
   /** `print` opens a dialog of the system without asking anybody, also from a frame. */

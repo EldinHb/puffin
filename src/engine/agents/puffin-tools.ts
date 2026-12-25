@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { homedir } from 'node:os';
-import type { AgentTool } from '../../plugin-api/index.ts';
+import type { AgentTool, ToolAnswer } from '../../plugin-api/index.ts';
 import { ProblemError, toProblem } from '../../protocol/index.ts';
 import { GIT_ACTIONS } from '../git-tool.ts';
 import { logFault } from '../log.ts';
@@ -118,9 +118,12 @@ export const askTool = (events: TurnEvents): PuffinTool =>
   );
 
 /** What a tool gives back to the agent, also when it fails. */
-export async function answer(name: string, work: () => Promise<string>) {
+export async function answer(name: string, work: () => Promise<string | ToolAnswer>) {
   try {
-    return { content: [{ type: 'text' as const, text: await work() }] };
+    const given = await work();
+    const { text, picture } = typeof given === 'string' ? { text: given, picture: null } : given;
+    const [, mimeType, data] = /^data:([^;]+);base64,(.+)$/s.exec(picture ?? '') ?? [];
+    return { content: [{ type: 'text' as const, text }, ...(data ? [{ type: 'image' as const, data, mimeType: mimeType! }] : [])] };
   } catch (error) {
     const { message, fix } = toProblem(error);
     if (!(error instanceof ProblemError)) logFault(`the tool ${name}`, error);

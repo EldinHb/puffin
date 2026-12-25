@@ -41,3 +41,6 @@ export function connectionKey(folder: string): string {
  * not see that one. The user's own is in a place without a space, which many build tools cannot take.
  */
 export const copiesFolder = (folder: string) => (basename(folder) === 'puffin-ide' && !process.env.PUFFIN_HOME ? join(homedir(), '.puffin', 'copies') : `${folder}-copies`);
+
+/** How the file begins that a damaged database is kept as. */
+export const DAMAGED = 'puffin-damaged-';

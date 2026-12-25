@@ -3,6 +3,7 @@ import { chmodSync, linkSync, lstatSync, readFileSync, rmSync, symlinkSync, writ
 import { platform } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
+import './steps.ts';
 import { findLate } from '../src/engine/take.ts';
 import { bytes, withMoves } from './moves.ts';
 import { commits, folder, git, room, write } from './take-project.ts';

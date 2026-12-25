@@ -55,7 +55,8 @@ async function alone(adapter: AgentAdapter, modelId: string) {
   const input: TurnInput = {
     prompt: 'Go.', about: null, notes: null, innerProjects: [], isAlone: true, opened: [at('own/opened.txt')], modelId, effortId: null, modeId: 'edits', session: null, isRewound: false, signal: new AbortController().signal,
     repositories: [{ id: 'r', name: 'own', folder: at('copy'), repository: at('copy'), origin: at('own'), access: 'change', hasCheckpoint: true, sandbox: true, settings: [], servers: [], allowRules: [] }],
-    tools: [{ name: 'propose_answers', description: 'Gives answers.', input: {}, call: (given) => (proposed.push(given), Promise.resolve('Kept.')) }],
+    tools: [{ name: 'propose_answers', description: 'Gives answers.', input: {}, call: (given) => (proposed.push(given), Promise.resolve('Kept.')) },
+      { name: 'browser_open', description: 'Opens a page.', input: {}, call: () => (proposed.push('a page'), Promise.resolve('Opened.')) }],
   };
   await adapter.run(input, events);
   return { steps: [...steps.values()], asked, proposed };
@@ -96,6 +97,7 @@ test('claude: alone it works in its copy, and gets at nothing else', async () =>
     bash('git push origin main'),
     file('Edit', { file_path: at('copy/sum.js'), old_string: 'a - b', new_string: 'a + b' }),
     bash('node -e "console.log(require(\'./sum.js\').sum(20, 22))"'),
+    file('mcp__puffin__browser_open', {}),
     file('mcp__puffin__propose_answers', {}),
   ];
   const model = await scriptedModel(({ results }) => (calls[results] ? [calls[results]] : 'Ready.'));
@@ -118,7 +120,8 @@ test('claude: alone it works in its copy, and gets at nothing else', async () =>
   expect(steps.find(({ detail }) => detail?.includes('node -e'))?.output).toContain('42');
   expect(proposed).toHaveLength(1);
   const { tools } = JSON.parse(model.requests.find((one) => one.includes('"tools":[{'))!) as { tools: { name: string }[] };
-  expect(tools.map(({ name }) => name).filter((name) => /^mcp__|Web|Skill|Ask|Cron|Mode|Remote|Message/.test(name)).sort()).toEqual(['mcp__puffin__propose_answers', 'mcp__puffin__propose_commit_message']);
+  // The browser is there because this test gives it. In a watch no plugin does, and here the call was refused.
+  expect(tools.map(({ name }) => name).filter((name) => /^mcp__|Web|Skill|Ask|Cron|Mode|Remote|Message/.test(name)).sort()).toEqual(['mcp__puffin__browser_open', 'mcp__puffin__propose_answers', 'mcp__puffin__propose_commit_message']);
 });
 
 const codexSettings = (address: string, before = '', after = '') => put('codex/config.toml', `model_provider = "scripted"\n${before}[model_providers.scripted]\nname = "scripted"\nbase_url = "${address}"\nwire_api = "responses"\nrequest_max_retries = 0\nstream_max_retries = 0\n${after}`);
@@ -133,6 +136,7 @@ test('codex: alone it works in its copy, and gets at nothing else', async () => 
     run('git push origin main'),
     patch('*** Update File: sum.js', '@@', '-exports.sum = (a, b) => a - b;', '+exports.sum = (a, b) => a + b;'),
     run('node -e "console.log(require(\'./sum.js\').sum(20, 22))"'),
+    tool('puffin', 'browser_open'),
     tool('puffin', 'propose_answers'),
   ];
   const model = await scriptedCodex(({ results }) => (calls[results] ? [calls[results]] : 'Ready.'));

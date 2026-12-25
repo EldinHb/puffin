@@ -119,6 +119,8 @@ test('nothing of a deleted chat is left in the files, and a window that was away
   store.putChat(aChat('c', 'p', { title: secret, removedAt: 5 }));
   store.putItem({ id: 'i', chatId: 'c', turnId: 't', number: 1, createdAt: 1, kind: 'text', from: 'user', text: secret });
   store.setPrompt('c', secret);
+  store.putPicture('x', 'c', secret);
+  store.putPicture('y', 'never', secret);
   store.purgeRemoved(10);
   expect(store.changesSince(store.lastSeq() - 1)).toBeNull();
   expect(store.changesSince(store.lastSeq())).toEqual([]);
@@ -135,7 +137,7 @@ test('settings that an earlier version stored in an approval are removed', () =>
   const db = new DatabaseSync(join(folder, 'puffin.db'));
   db.exec(`drop table trust; drop table prompt; drop table received; drop table setting; drop table repository; drop index if exists resultOfChat; drop index if exists removedTurn; drop table checkpoint;
     drop table job; drop table sessionBefore; alter table session drop column isEarlier;
-    create table checkpoint (id text primary key, chatId text not null, repository text not null, body text not null) strict; pragma user_version = 2`);
+    drop table picture; create table checkpoint (id text primary key, chatId text not null, repository text not null, body text not null) strict; pragma user_version = 2`);
   db.close();
   store = new Store(folder);
   expect(store.item('old')).toMatchObject({ detail: 'Not kept.' });
@@ -150,7 +152,7 @@ test('chats lose the limit that all new ones had, and no question about it stays
   }
   store.close();
   const db = new DatabaseSync(join(folder, 'puffin.db'));
-  db.exec('alter table process drop column mark; pragma user_version = 8'); // As it was then.
+  db.exec('alter table process drop column mark; drop table picture; pragma user_version = 8'); // As it was then.
   db.close();
   store = new Store(folder);
   expect(chats.map(([id]) => [store.chat(id)!.limit, store.item(`of-${id}`)])).toMatchObject([[null, { state: 'answered', raisedTo: null }], [8, { state: 'open' }], [5.5, { state: 'open' }], [null, { state: 'open' }]]);

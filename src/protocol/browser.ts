@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { Problem } from './problem.ts';
+import type { Pointed } from './records.ts';
 
 // The browser lives in the app and not in the engine: a page is a view on the user's screen. So the
 // window asks the app for it, with `window.puffin.browse`, in the same way as it asks the engine.
@@ -37,6 +38,10 @@ export const Page = z.object({
   isSignedIn: z.boolean(),
   /** The page waits for an answer to this, and does nothing else until then. `answer` gives it. */
   dialog: z.object({ /** "leave": it says that something there is not saved. Yes leaves it. */ kind: z.enum(['alert', 'confirm', 'leave']), /** Written by the page. Empty for "leave". */ text: z.string() }).nullable(),
+  /** The user chooses an element with the mouse, and their click does nothing in the page. */
+  isPointing: z.boolean(),
+  /** The agent of its chat uses it in this turn, or did until the user took it over by a click or a key. `giveBack` lets it go on, and so does the next message. */
+  agent: z.enum(['uses', 'taken']).nullable(),
   /** The last one. Gone when the user goes elsewhere, or with `dismiss`. */
   refused: Refused.nullable(),
   /** Why there is no page to see. Show this in its place. */
@@ -67,6 +72,12 @@ export const browserRequests = {
   focus: { params: page, result: nothing },
   /** A picture of what it shows now, as a `data:` address, to put in its place while something floats there. Null when there is nothing. */
   still: { params: page, result: z.object({ picture: z.string().nullable() }) },
+  /** Lets the user choose an element, once: `pointed` says which. Escape in the page ends it too. */
+  point: { params: page.extend({ isOn: z.boolean() }), result: nothing },
+  /** The user takes the page over from the agent. A click or key in it does the same. */
+  takeOver: { params: page, result: nothing },
+  /** The agent may use it again, after the user took it over. */
+  giveBack: { params: page, result: nothing },
   /** To `page.dialog`. */
   answer: { params: page.extend({ isYes: z.boolean() }), result: nothing },
   /** The user does what was refused, after all. */
@@ -83,9 +94,83 @@ export type BrowserResult<M extends BrowserMethod> = z.output<(typeof browserReq
 /** As `Reply` of the engine. */
 export type BrowserReply<M extends BrowserMethod> = { ok: true; value: BrowserResult<M> } | { ok: false; problem: Problem };
 
+/** In the pixels of the page, from the top left of its view. */
+export interface Box {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export type BrowserEvent =
   /** Something of it is different. */
   | { type: 'page'; page: Page }
-  /** A page opened another one, after a click of the user. Give it a tab beside that one. */
-  | { type: 'opened'; page: Page; from: string }
+  /** A page opened another one, after a click of the user: give it a tab beside that one. Null when the agent of its chat opened it: give it a tab beside the chat, without the focus. */
+  | { type: 'opened'; page: Page; from: string | null }
+  /**
+   * The user chose an element. `still` is the page at that moment, with everything in it: only for the screen. `pointed`
+   * goes with the message, after `whereIs` of the plugin `browser` turned `file` into its `source`.
+   */
+  | { type: 'pointed'; pageId: string; still: string | null; box: Box; pointed: Pointed; written: { file: string; line: number } | null }
   | { type: 'closed'; pageId: string };
+
+// What the engine and the app say to each other about the browser of an agent: the topic `work` of the plugin
+// `browser`, which the app follows, and its call `did`. The engine asks the user, and the app only does what `may` says.
+
+/** By host, with its port when that is not the usual one. `signedIn`: also when the user is signed in there. */
+export const Allowed = z.array(z.object({ site: z.string(), signedIn: z.boolean() }));
+
+export const BrowserJob = z.discriminatedUnion('do', [
+  z.object({ do: z.literal('open'), address: z.string() }),
+  z.object({ do: z.literal('read'), from: z.number() }),
+  z.object({ do: z.literal('click'), number: z.number() }),
+  z.object({ do: z.literal('type'), number: z.number(), text: z.string(), enter: z.boolean() }),
+  z.object({ do: z.literal('picture'), number: z.number().nullable() }),
+  z.object({ do: z.literal('errors') }),
+  z.object({ do: z.literal('wait'), text: z.string(), isGone: z.boolean(), seconds: z.number() }),
+]);
+export type BrowserJob = z.infer<typeof BrowserJob>;
+
+export const May = z.object({
+  look: Allowed,
+  act: Allowed,
+  /** On all other sites where the user is not signed in. */
+  others: z.enum(['none', 'look', 'act']),
+});
+export type May = z.infer<typeof May>;
+
+export const PageWork = z.discriminatedUnion('type', [
+  /** `round` is another one after each message of the user. */
+  z.object({ type: z.literal('job'), id: z.string(), projectId: z.string(), chatId: z.string(), round: z.string(), job: BrowserJob, may: May }),
+  z.object({ type: z.literal('cancel'), id: z.string() }),
+  /** The turn of this chat is over. */
+  z.object({ type: z.literal('over'), chatId: z.string() }),
+]);
+export type PageWork = z.infer<typeof PageWork>;
+
+/** A place that the agent may not be without a yes. */
+export const Wanted = z.object({ what: z.enum(['look', 'act']), address: z.string(), site: z.string(), reach: Reach, isSignedIn: z.boolean() });
+export type Wanted = z.infer<typeof Wanted>;
+
+export const Did = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('done'),
+    /** In the words of Puffin. */
+    said: z.array(z.string()),
+    /** In the words of the page. */
+    page: z.string(),
+    /** For the step: what it was about. From the page too. */
+    about: z.string().nullable(),
+    /** For the step. */
+    small: z.string().nullable(),
+    /** For the agent. */
+    picture: z.string().nullable(),
+    /** The page wanted to go there, and did not. */
+    leads: Wanted.nullable(),
+  }),
+  /** Nothing was done: first this has to be allowed. */
+  z.object({ type: z.literal('wants'), wanted: Wanted }),
+  z.object({ type: z.literal('taken') }),
+  z.object({ type: z.literal('failed'), message: z.string() }),
+]);
+export type Did = z.infer<typeof Did>;

@@ -38,6 +38,7 @@ const answer = (came: string[]): RequestListener => (incoming, outgoing) => {
   else if (path === '/to-post') outgoing.writeHead(307, { location: query }).end();
   else if (path === '/cookie') say('text/html', page(''), { 'set-cookie': ['session=1; Path=/', 'kept=1; Path=/; Max-Age=86400'] });
   else if (path === '/file') say('application/octet-stream', 'echo hello', { 'content-disposition': 'attachment; filename="garden.command"' });
+  else if (path === '/named') say('application/octet-stream', 'echo hello', { 'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(query)}` });
   else if (path === '/worker.js') say('text/javascript', query);
   else if (path === '/headers') say('application/json', JSON.stringify(incoming.headers));
   else if (path === '/basic') outgoing.writeHead(401, { 'www-authenticate': 'Basic realm="x"' }).end();

@@ -289,12 +289,13 @@ test('a record that makes no sense is damage too, and trust is asked again when 
   const data = dataFolder();
   filled(data, 2);
   const db = new DatabaseSync(join(data, 'puffin.db'));
-  db.exec(`update chat set body = '{"id":"chat-1"}' where id = 'chat-1'; delete from trust`);
+  db.exec(`insert into picture values ('kept', 'chat-0', 'data:x'), ('lost', 'chat-1', 'data:x'); update chat set body = '{"id":"chat-1"}' where id = 'chat-1'; delete from trust`);
   db.close();
   expect(() => new Store(data)).toThrow(isDamaged);
   expect(rescue(data)).toMatchObject({ chats: 1, isComplete: false });
   const store = new Store(data);
   expect(store.repository('p')).toMatchObject({ trustedAt: null });
+  expect([store.picture('kept')?.data, store.picture('lost')]).toEqual(['data:x', null]);
   store.close();
 });
 

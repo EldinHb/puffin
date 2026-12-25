@@ -2,6 +2,7 @@ import { copyFileSync, existsSync, mkdtempSync, renameSync, rmSync } from 'node:
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { Chat, Checkpoint, Item, Project, Repository, Turn, type FreshStart } from '../protocol/index.ts';
+import { DAMAGED } from '../system/data-folder.ts';
 import type { Job } from './jobs.ts';
 import { DATABASE, RESCUED, Store } from './store.ts';
 import { repositoryIn, upgradeChat, upgradeItem, upgradeProject, upgradeTurn } from './upgrade.ts';
@@ -35,8 +36,8 @@ export function rescue(folder: string, now = new Date()): FreshStart {
 
 function keptName(folder: string, now: Date): string {
   const time = now.toISOString().slice(0, 19).replace(/[T:]/g, '-');
-  let name = `puffin-damaged-${time}.db`;
-  for (let count = 2; existsSync(join(folder, name)); count++) name = `puffin-damaged-${time}-${count}.db`;
+  let name = `${DAMAGED}${time}.db`;
+  for (let count = 2; existsSync(join(folder, name)); count++) name = `${DAMAGED}${time}-${count}.db`;
   return name;
 }
 
@@ -99,6 +100,7 @@ function save(from: string, folder: string) {
       // An Accept that broke off holds git's lock, and only this knows how to finish it.
       for (const row of rows.job) if (json(row.body)) store.putJob(json(row.body) as Job);
       for (const row of rows.prompt) if (chats.has(String(row.chatId))) store.setPrompt(String(row.chatId), String(row.text));
+      for (const row of rows.picture) if (chats.has(String(row.chatId))) store.putPicture(String(row.id), String(row.chatId), String(row.data));
       for (const row of rows.received) if (chats.has(String(row.chatId))) store.setReceived(String(row.id), String(row.chatId));
       for (const row of rows.checkpoint) {
         const checkpoint = Checkpoint.safeParse(json(row.body)).data;
@@ -121,7 +123,7 @@ interface Parser<T> {
   safeParse(value: unknown): { data?: T };
 }
 
-const TABLES = ['project', 'repository', 'chat', 'turn', 'item', 'change', 'trust', 'session', 'prompt', 'received', 'checkpoint', 'process', 'setting', 'job', 'sessionBefore'] as const;
+const TABLES = ['project', 'repository', 'chat', 'turn', 'item', 'change', 'trust', 'session', 'prompt', 'received', 'checkpoint', 'process', 'setting', 'job', 'sessionBefore', 'picture'] as const;
 
 function readAll(path: string, onLoss: () => void): Record<(typeof TABLES)[number], Row[]> {
   const rows = Object.fromEntries(TABLES.map((table) => [table, [] as Row[]])) as Record<(typeof TABLES)[number], Row[]>;

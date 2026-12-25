@@ -1,155 +1,13 @@
-import { _electron, expect, test as base, type ElectronApplication, type Page as Window } from '@playwright/test';
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, readdirSync, readFileSync, rmSync, statSync, watch, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { createSocket } from 'node:dgram';
 import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { Bridge, BrowserEvent, BrowserMethod, BrowserParams, BrowserReply, BrowserResult, Page, Reach } from '../../src/protocol/index.ts';
-import { selfSigned, serve, type Server } from '../browser-servers.ts';
-import { makeHome, removeHome } from './driver.ts';
+import { selfSigned, serve } from '../browser-servers.ts';
+import { expect, pause, quoted, test, type Global } from './browsing.ts';
 
-// The real browser of Puffin in a hidden window, with two servers of our own: every row of section 4 of
-// docs/browser-and-schedules.md as an attack. What counts is what arrived at the server.
-
-const pause = (time: number) => new Promise((resolve) => setTimeout(resolve, time));
-
-type Global = typeof globalThis & { puffin: Bridge; told: BrowserEvent[] };
-
-class Browsing {
-  app!: ElectronApplication;
-  window!: Window;
-  own!: Server;
-  outside!: Server;
-  readonly home = makeHome();
-  /** Two real ones, because what belongs to no project is deleted. */
-  p = '';
-  q = '';
-  readonly names: Record<string, Reach> = { 'outside.test': 'internet', 'other.test': 'internet', 'inside.test': 'network' };
-
-  async open(hasSecond = true) {
-    this.own ??= await serve();
-    this.outside ??= await serve();
-    this.name({});
-    this.app = await _electron.launch({
-      args: ['.', '--use-mock-keychain', `--unsafely-treat-insecure-origin-as-secure=${this.at('')}`],
-      env: { ...process.env, PUFFIN_HOME: this.home, PUFFIN_HIDDEN: '1', PUFFIN_BROWSER: 'real', PUFFIN_TEST_NAMES: join(this.home, 'names.json') },
-    });
-    this.app.context().on('dialog', () => {}); // Otherwise Playwright answers them.
-    this.window = await this.app.firstWindow();
-    // Nothing of the system may come on the screen of who runs this. What would, is counted.
-    await this.app.evaluate(({ dialog, shell }) => {
-      const seen = ((globalThis as { seen?: string[] }).seen = []) as string[];
-      for (const name of ['showOpenDialog', 'showSaveDialog', 'showMessageBox'] as const) dialog[name] = (() => (seen.push(name), Promise.resolve({ canceled: true, filePaths: [], response: 0 }))) as never;
-      shell.openExternal = (address) => (seen.push(address), Promise.resolve());
-    });
-    await expect.poll(() => this.window.evaluate(() => (globalThis as Global).puffin.request('takeBackMessage', { chatId: 'x', messageId: 'x' }).then((reply) => !reply.ok && reply.problem.code))).toBe('not-found');
-    this.p = await this.project('p');
-    if (hasSecond) this.q = await this.project('q');
-    await this.window.evaluate(() => {
-      const all = globalThis as Global;
-      all.told = [];
-      all.puffin.onBrowser((event) => all.told.push(event));
-    });
-  }
-
-  async project(name: string) {
-    const folder = join(this.home, name);
-    mkdirSync(folder, { recursive: true });
-    const reply = await this.window.evaluate((folder) => (globalThis as Global).puffin.request('addProject', { folder }), folder);
-    if (!reply.ok) throw new Error(reply.problem.message);
-    return reply.value.projectId;
-  }
-
-  name(more: Record<string, Reach>) {
-    writeFileSync(join(this.home, 'names.json'), JSON.stringify(Object.assign(this.names, more)));
-  }
-
-  async close() {
-    await this.app.close().catch(() => {});
-    await this.endEngine();
-  }
-
-  async endEngine() {
-    const pid = Number(readFileSync(join(this.home, 'engine.pid'), 'utf8'));
-    try {
-      process.kill(pid, 'SIGTERM');
-      for (;;) {
-        process.kill(pid, 0);
-        await pause(20);
-      }
-    } catch {
-      // It is gone.
-    }
-  }
-
-  reply<M extends BrowserMethod>(method: M, params: BrowserParams<M>): Promise<BrowserReply<M>> {
-    return this.window.evaluate(([name, given]) => (globalThis as Global).puffin.browse(name as BrowserMethod, given as never), [method, params] as [string, unknown]) as Promise<BrowserReply<M>>;
-  }
-
-  async ask<M extends BrowserMethod>(method: M, params: BrowserParams<M>): Promise<BrowserResult<M>> {
-    const reply = await this.reply(method, params);
-    if (!reply.ok) throw new Error(reply.problem.message);
-    return reply.value;
-  }
-
-  at = (path: string, host = 'outside.test') => `http://${host}:${this.outside.port}${path}`;
-  near = (path: string, host = 'localhost') => `http://${host}:${this.own.port}${path}`;
-
-  /** Opens it as the user, and waits until it is there. */
-  async visit(address: string, projectId = this.p) {
-    const { page } = await this.ask('open', { projectId, chatId: null, address });
-    return this.calm(page.id);
-  }
-
-  async state(id: string): Promise<Page> {
-    const { pages } = await this.ask('pages', {});
-    return pages.find((one) => one.id === id)!;
-  }
-
-  async calm(id: string): Promise<Page> {
-    await expect.poll(async () => { const one = await this.state(id); return !one.isLoading && (one.address !== '' || one.refused !== null || one.problem !== null); }).toBe(true);
-    return this.state(id);
-  }
-
-  run = (script: string, host?: string) => this.visit(this.at(`/run?${quoted(script)}`, host));
-
-  /** In the page itself, as its own script would. */
-  inside(id: string, script: string, isGesture = false): Promise<unknown> {
-    return this.state(id).then(({ address }) =>
-      this.app.evaluate(({ webContents }, [address, script, isGesture]) => webContents.getAllWebContents().find((one) => one.getURL() === address)!.executeJavaScript(script, isGesture), [address, script, isGesture] as const),
-    );
-  }
-
-  /** A real click of the user, as the system gives it. */
-  async click(id: string, x = 50, y = 50) {
-    const { address } = await this.state(id);
-    await this.app.evaluate(({ webContents }, [address, x, y]) => {
-      const page = webContents.getAllWebContents().find((one) => one.getURL() === address)!;
-      for (const type of ['mouseDown', 'mouseUp'] as const) page.sendInputEvent({ type, x: x, y: y, button: 'left', clickCount: 1 });
-    }, [address, x, y] as const);
-  }
-
-  seen = () => this.app.evaluate(() => (globalThis as { seen?: string[] }).seen);
-  told = () => this.window.evaluate(() => (globalThis as Global).told);
-}
-
-const test = base.extend<{ web: Browsing }>({
-  // eslint-disable-next-line no-empty-pattern -- Playwright wants a pattern here
-  web: async ({}, use) => {
-    const web = new Browsing();
-    await web.open();
-    await use(web);
-    const seen = await web.seen().catch(() => []);
-    await web.close();
-    web.own.close();
-    web.outside.close();
-    removeHome(web.home);
-    expect(seen).toEqual([]);
-  },
-});
-
-/** For inside a script between single quotes. */
-const quoted = (text: string) => encodeURIComponent(text).replaceAll("'", '%27');
+// Every row of section 4 of docs/browser-and-schedules.md as an attack. What counts is what arrived at the server.
 
 test('the user goes where they want, also to their own server', async ({ web }) => {
   const page = await web.visit(web.near('/first'));
@@ -329,12 +187,46 @@ test('after a click, a new page opens in a tab of its own, as far away as the fi
 
 test('a download after a click goes where the user says, and the system knows that it came from the web', async ({ web }) => {
   const place = join(web.home, 'garden.command');
-  await web.app.evaluate(({ session }, [path, projectId]) => session.fromPartition(`persist:browser-${projectId}`).on('will-download', (_, item) => item.setSavePath(path)), [place, web.p] as const);
+  const answer = (filePath: string | null) =>
+    web.app.evaluate(({ dialog }, filePath) => {
+      const all = globalThis as { asked?: unknown[] };
+      all.asked ??= [];
+      dialog.showSaveDialog = ((_: unknown, options: unknown) => (all.asked!.push(options), Promise.resolve({ canceled: filePath === null, filePath: filePath ?? '' }))) as never;
+    }, filePath);
+  const asked = () => web.app.evaluate(() => (globalThis as { asked?: { defaultPath: string }[] }).asked!.map(({ defaultPath }) => defaultPath));
+  const marksOf = (path: string) => execFileSync('/usr/bin/xattr', [path], { encoding: 'utf8' });
+  // At the first moment that it is there, it is whole and marked.
+  const first: string[] = [];
+  const watching = watch(web.home, (_, name) => name === 'garden.command' && !first.length && existsSync(place) && first.push(readFileSync(place, 'utf8'), marksOf(place)));
+  await answer(place);
   const page = await web.run(`onmousedown = () => { location.href = '/file' }`);
   await web.click(page.id);
-  await expect.poll(() => existsSync(place) && readFileSync(place, 'utf8')).toBe('echo hello');
-  await expect.poll(async () => (await import('node:child_process')).execFileSync('/usr/bin/xattr', [place], { encoding: 'utf8' })).toContain('com.apple.quarantine');
+  await expect.poll(() => existsSync(place)).toBe(true);
+  await expect.poll(() => first).toEqual(['echo hello', expect.stringContaining('com.apple.quarantine')]);
+  watching.close();
   expect(statSync(place).mode & 0o111).toBe(0);
+
+  // On another disk too.
+  const image = join(web.home, 'disk.dmg');
+  const disk = join(web.home, 'disk');
+  execFileSync('/usr/bin/hdiutil', ['create', '-quiet', '-size', '5m', '-fs', 'HFS+', '-volname', 'puffin-test', image]);
+  execFileSync('/usr/bin/hdiutil', ['attach', '-quiet', '-nobrowse', '-mountpoint', disk, image]);
+  try {
+    await answer(join(disk, 'x.command'));
+    await web.click(page.id);
+    await expect.poll(() => existsSync(join(disk, 'x.command'))).toBe(true);
+    expect(marksOf(join(disk, 'x.command'))).toContain('com.apple.quarantine');
+    expect(readdirSync(disk).filter((name) => name.endsWith('.part'))).toEqual([]);
+  } finally {
+    execFileSync('/usr/bin/hdiutil', ['detach', '-quiet', '-force', disk]);
+  }
+
+  // A user who does not want it after all, and a name that lies.
+  await answer(null);
+  const other = await web.run(`onmousedown = () => { location.href = '/named?' + encodeURIComponent('../../.ssh/.gpj\\u202Eevil\\u0007.command') }`);
+  await web.click(other.id);
+  await expect.poll(asked).toEqual(['garden.command', 'garden.command', expect.stringMatching(/^[^./\\\p{C}][^/\\\p{C}]*\.command$/u)]);
+  await expect.poll(() => readdirSync(join(web.home, 'browser-downloads'))).toEqual([]);
 });
 
 test('what a page asks with alert and confirm is for the user, and never covers the window', async ({ web }) => {
@@ -450,7 +342,15 @@ test('the sign-ins of a project that is gone go by themselves: at once, and what
   const data = new DatabaseSync(join(web.home, 'puffin.db'));
   data.prepare('delete from project where id = ?').run(web.q);
   data.close();
-  await expect.poll(() => web.window.evaluate(() => (globalThis as Global).puffin.request('takeBackMessage', { chatId: 'x', messageId: 'x' }).then((reply) => !reply.ok && reply.problem.code))).toBe('not-found');
+  // After a damaged database was replaced, the list can miss a project that the user still has. Then nothing goes.
+  writeFileSync(join(web.home, 'puffin-damaged-2026-01-01.db'), '');
+  const online = () => web.window.evaluate(() => (globalThis as Global).puffin.request('takeBackMessage', { chatId: 'x', messageId: 'x' }).then((reply) => !reply.ok && reply.problem.code));
+  await expect.poll(online).toBe('not-found');
+  await web.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.reload());
+  await pause(1500);
+  expect(used()).toEqual(both);
+  rmSync(join(web.home, 'puffin-damaged-2026-01-01.db'));
+  await expect.poll(online).toBe('not-found');
   await web.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.reload());
   await pause(1500);
   await expect.poll(async () => (await web.ask('pages', {})).pages.map(({ projectId }) => projectId)).toEqual([web.p]);

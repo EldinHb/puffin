@@ -36,7 +36,7 @@ export const MODES: AgentMode[] = [
   { id: 'edits', name: 'Accept edits', kind: 'edits', description: 'Changes project files without asking if you can get them back. Outside the sandbox, most commands ask.' },
   { id: 'plan', name: 'Plan', kind: 'plan', description: 'Reads and makes a plan. Changes nothing until you agree.' },
   { id: 'auto', name: 'Auto', kind: 'auto', description: 'Judges by itself what is safe, and asks about the rest.' },
-  { id: 'full', name: 'Full access', kind: 'full', description: 'Asks nothing, also not before a push or a change to your own folder. Use it only where nothing can be lost.' },
+  { id: 'full', name: 'Full access', kind: 'full', description: 'Asks nothing, also not before a push or a change to your own folder. Only the browser asks, once for each site where you signed in. Use it only where nothing can be lost.' },
 ];
 
 /** One repository of the chat, as the agent gets it. Its settings and rules count only for work in its folder. */
@@ -91,7 +91,7 @@ export interface TurnInput {
   isAlone?: boolean;
   /** Then: what the user opened for it, to read. Ports of this computer in it are not for the agent. */
   opened?: string[];
-  /** Tools for this turn from elsewhere in Puffin. They only propose something to the user, so nothing asks about them. */
+  /** Tools for this turn from elsewhere in Puffin. They only propose something to the user, or ask by themselves. */
   tools?: AgentTool[];
   modelId: string;
   effortId: string | null;
@@ -117,7 +117,7 @@ export interface Always {
   onChosen(): void;
 }
 
-export type Step = Pick<StepItem, 'action' | 'title' | 'detail' | 'output' | 'state'> & { note?: string | null; helper?: string | null };
+export type Step = Pick<StepItem, 'action' | 'title' | 'detail' | 'output' | 'state' | 'picture'> & { note?: string | null; helper?: string | null };
 export type Question = Pick<QuestionItem, 'question' | 'options' | 'multiple'>;
 export type PlanAnswer = NonNullable<PlanItem['answer']>;
 export type Answer = NonNullable<QuestionItem['answer']>;

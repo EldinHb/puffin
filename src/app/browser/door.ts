@@ -25,6 +25,9 @@ const bySystem: LookUp = (host) => lookup(host, { all: true, verbatim: true });
 /** The proxy that the user's system has for an address, as `host:port`. Null for none. */
 export type Upstream = (url: string) => Promise<string | null>;
 
+/** Where a page is sent that may not go where it wants. The door says that there is nothing there, and the page stays as it was. */
+export const STAY = 'http://stay.invalid/';
+
 class Closed extends Error {}
 
 /**
@@ -193,6 +196,7 @@ export class Door {
 
   private async pass(incoming: IncomingMessage, outgoing: ServerResponse) {
     if (!this.isKnown(incoming)) return void outgoing.writeHead(407, { 'proxy-authenticate': 'Basic realm="Puffin"', 'content-length': 0 }).end();
+    if (incoming.url === STAY) return void outgoing.writeHead(204).end();
     if (!incoming.url?.startsWith('http://') || !URL.canParse(incoming.url)) return void outgoing.writeHead(400).end();
     const url = new URL(incoming.url);
     const [host, port] = [hostOf(url), portOf(url)];

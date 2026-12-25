@@ -50,7 +50,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
   await moves.start();
   await chats.start(agents);
   const plugins = new Plugins(store, chats, moves, builtIn, kept);
-  chats.toolsFor = (chatId) => plugins.tools(chatId);
+  chats.toolsFor = (chatId, turn) => plugins.tools(chatId, turn);
   plugins.start();
 
   let isReplaced = false;
@@ -107,7 +107,8 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
         chats.sendMessage(params);
         return {};
       },
-      takeBackMessage: ({ chatId, messageId }) => ({ text: chats.takeBackMessage(chatId, messageId) }),
+      loadPicture: ({ pictureId }) => ({ picture: store.picture(pictureId)?.data ?? null }),
+      takeBackMessage: ({ chatId, messageId }) => chats.takeBackMessage(chatId, messageId),
       sendWaiting: ({ chatId }) => {
         chats.sendWaiting(chatId);
         return {};

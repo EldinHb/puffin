@@ -1,6 +1,6 @@
 # The browser and scheduled tasks: the design of milestone 5
 
-Decided. **Built so far:** schedules without their screens (S1 and S2), and the browser for you alone, without its tab (W1). **Measured** means tried in a hidden Electron 45.8.2 on a page of our own on localhost. Both are built-in plugins like the others (`docs/tools.md`).
+Decided. **Built so far:** schedules without their screens (S1 and S2), the browser for you (W1) and for agents (W3), without its tab, and what Point needs of the app and the engine (half of W4). **Measured** means tried in a hidden Electron 45.8.2 on a page of our own on localhost. Both are built-in plugins like the others (`docs/tools.md`).
 
 # Browser
 
@@ -10,7 +10,7 @@ Decided. **Built so far:** schedules without their screens (S1 and S2), and the 
 
 **You see what the agent does.** Each action is a step in the chat with the picture after it. In the page, the element is outlined just before a click, and a bar above it says “Claude is using this page” with **Take over** and **Stop**. Its tab opens beside the chat without taking the focus. When the chat is not in view, the page works on unseen.
 
-**Taking over is simply clicking or typing in the page.** The agent's next action does not happen, and its tool says that you have the page. It gets it back with **Give back**, or with your next message. Scrolling takes nothing over. To Electron your clicks and the agent's look the same (measured), so Puffin keeps count of those that it sent itself.
+**Taking over is simply clicking or typing in the page.** The agent's next action does not happen, and its tool says that you have the page. It gets it back with **Give back**, or with your next message. Scrolling takes nothing over. To Electron your clicks and the agent's look the same (measured), so Puffin keeps count of those that it sent itself. What you do less than two seconds after the agent did something takes the page over, but gives the page nothing that only your click gives (a download, a new tab, the mark that you signed in), because the page could have it from the agent.
 
 **The address bar** also says whose code this is, “Copy of “Share a garden”” or “Your folder”, by the folder of the program that listens on the port. Puffin starts no server by itself.
 
@@ -20,10 +20,10 @@ Click Point, then an element. The page freezes to a picture with the element out
 
 - **what it is**: role and name, tag, selector, the start of its text and HTML, size, colour and font;
 - **where**: the address without its query, and the size of the window;
-- **a picture** of it with some room around. You see it in the message, and the agent fetches it with `browser_picture`;
+- **a picture** of it with some room around. Only you see it, in the message; the agent looks at the page itself with `browser_picture`;
 - **the source**: component, file and line, when known.
 
-React 19 no longer gives a file. It gives the component's name and a place in the built script (measured), which the script's source map turns into a file and line. Puffin only names a file that exists in the copy. Otherwise the agent searches by text and selector. What was typed in fields never goes along. All of this comes from the page, so the agent gets it as words of others; only what you typed is your message.
+React 19 no longer gives a file. It gives the component's name and a place in the built script (measured), which the script's source map turns into a file and line. Puffin only names a file that exists in the copy, and none when two fit. Otherwise the agent searches by text and selector. What was typed in fields never goes along, also not in the picture; a frame is left out of it too, and Point does not work inside a frame that shows another site. The page notices nothing of Point: Chromium draws the outline and keeps the click. A page can still lie about its component and source, so these only help to search. All of this comes from the page, so the agent gets it as words of others; only what you typed is your message.
 
 ## 3. The agent's tools
 
@@ -32,12 +32,14 @@ The same for all three agents, through Puffin's own tools. Each answers with wha
 | Tool | Does |
 | --- | --- |
 | `browser_open` | Opens an address in the chat's page |
-| `browser_read` | The page as an outline of roles, names and values, each with a number to click on. At most 20,000 characters, and more on request |
-| `browser_click`, `browser_type` | On such a number. Type can also press Enter or choose in a list |
+| `browser_read` | The page as an outline of roles, names and values, each with a number to click on. At most 20,000 characters, and more on request. What is inside a frame is not in it |
+| `browser_click`, `browser_type` | On such a number. Type can also press Enter or choose in a list. A click on a list that opens a menu is refused and says so: the menu is of the system, and no agent can click there |
 | `browser_picture` | The visible part, or one element |
 | `browser_errors`, `browser_wait` | Errors of the console and failed requests since the last look. Waits until a text is there or gone, at most 30 seconds |
 
-No tool runs a script in the page, or gives cookies, storage or the value of a password field.
+No tool runs a script in the page, or gives cookies, storage or the value of a field for a password, a code or a card; in the agent's pictures such a field is empty. Puffin goes by what the page says that the field is for. A click does not happen when something else lies on top of the element.
+
+**Frames.** An approved page can hold a frame of a site that you did not allow, also an invisible one over a button. So the agent never clicks or types in a frame: it hears that one is there. While its click is on its way, every frame lets clicks through to the page itself, so a page cannot slide one in at the last moment. Typing and Enter do not use the keyboard but go straight to the field, because a page can hand the keyboard to a frame. A frame of a site where you signed in stays empty while the agent has the page, unless you allowed that site with your sign-in. In the agent's pictures all frames are hidden as soon as one shows another site. An image that a page takes from such a site is not a frame, and can be in a picture.
 
 **What each mode allows.** The engine decides this, so no agent's own Auto judges it. “Click” is typing too, and “once” is once per site.
 
@@ -47,12 +49,13 @@ No tool runs a script in the page, or gives cookies, storage or the value of a p
 | **Ask** | Looks freely; the first click in a turn asks | Asks once; the first click in a turn asks | The same |
 | **Accept edits, Auto** | Free | Asks once, then free | Asks once; the first click in a turn asks |
 | **Full access** | Free | Free | **Asks once**, then free. The text of the mode says so |
-| **A team's worker** | As its mode | Asks, and only looks | Never |
+| **A team's worker** | No browser at first | No browser at first | No browser at first |
 | **A scheduled run** | As its mode | As its mode; a question waits for you | The same |
 | **A watch, alone** | No browser | No browser | No browser |
 
+- **A team's worker** gets no tools of the browser, because its questions go through the chat of its lead, who can look at a page itself. As a second lock, the engine would let a worker only look at other sites, after a question, and never where you signed in.
 - **Own server**: an address of this computer where the program that listens works in the chat's copy or the project's folder. Another port asks once and names the program: it can be your database. So does Docker, which hides the folder.
-- **A yes** is for one site in one project, for this chat or for good. You can take it back in the project's settings. It does not count for commands, nor the other way round.
+- **A yes** is for one site in one project, for this chat or for good. The question says when it also counts for clicking, typing and sending there. You can take it back in the project's settings. A “no” counts until the turn ends, so the agent cannot go on asking. It does not count for commands, nor the other way round.
 - **A click can send something under your name.** Puffin cannot tell “Post” from “Next”, so the question says that. This is weaker than for `git push`, where each asks.
 
 ## 4. Safety
@@ -66,20 +69,20 @@ No tool runs a script in the page, or gives cookies, storage or the value of a p
 | What | Rule |
 | --- | --- |
 | Private addresses (this computer, the local network, cloud metadata) | Nothing reaches anything nearer than itself: a public page neither, a page in the local network not this computer. That goes for every way out of a page, redirects and service workers too. You may open one yourself, also when a page wanted to; for an agent it is another site, and asks |
-| The agent's page goes to another site, by a link or redirect | Stops there, and asks as if it was opened |
+| The agent's page goes to another site, by a link, form, script or redirect | Nothing is sent there, the page stays as it was, and it asks as if the address was opened. After a yes it is opened, without what a form would have sent |
 | `file:`, addresses that open another app, camera, location, notifications, clipboard, full screen, printing, USB and the like | Refused for all |
 | New windows | None. The address opens in the same page for the agent, in a new tab for you: one for each click, and without a click only after your yes |
-| Downloads, uploads | You choose the place or the file in the system's dialog. A download needs a click, and macOS hears that it came from the web (Electron does not do that by itself). For the agent both are refused, and it hears that |
+| Downloads, uploads | You choose the place or the file in the system's dialog. A download needs a click. It comes together in Puffin's own data folder and only goes to your place once it is whole and marked as from the web, so macOS checks a program before it runs (Electron does not do that by itself). On a disk that cannot hold the mark it is saved without, and you hear it. The site only proposes a plain name: no folders, nothing hidden, no characters that turn the text around. For the agent both are refused, and it hears that |
 | `alert`, `confirm` and “leave this page?” | Shown to you in the bar. Electron has no `prompt`. The agent hears the text; the careful answer is given |
 | A wrong certificate | Refused, except for a server on this computer, after your yes and until Puffin quits |
 | A site that asks for a name and password in a dialog of the browser, or for a certificate of yours | Gets none, and you hear it |
-| With the project's sandbox on | The agent's pages reach an outside address only as commands may: it asks |
+| With the project's sandbox on | The agent's pages reach an outside address only as commands may: it asks, except in Full access |
 
 A download, a new window, an upload dialog, an `alert`, location, the clipboard and a step to `file:` were each stopped before anything appeared (measured).
 
 **What this does not do.** With the sandbox off, commands of an agent can reach the network by themselves, for example with `curl`: these rules only protect *this* browser. Behind a company's proxy, private addresses are checked by name when this computer cannot look the name up, and only an ordinary HTTP proxy is used.
 
-**Can other programs read your sign-ins? Yes, every program that runs under your name can.** They are in `Partitions/browser-<project>` in Puffin's data folder. Only your user can open it, so other people on this computer cannot. Tried with a page of our own: a cookie, the page's storage and its database were there as readable text. So an agent whose commands run without the sandbox can reach them too; the guards refuse a command that names the data folder, but cannot see through every script. In the sandbox of Claude Code and Codex that folder is closed; Antigravity has no sandbox. Electron can encrypt cookies with a key in the keychain. That is a setting of the program file (`EnableCookieEncryption`), so it needs an installed Puffin, and it is off now. It would not make this a “no”: storage and databases, where many sites keep their sign-in, stay readable, and a program could still use Puffin's own program file to get at the key, because the engine needs `RunAsNode`. So the question about a site where you signed in says it: “Commands of this agent could also read this sign-in, because the sandbox is off.” *Forget everything* takes it all away. Of a project that is gone it goes by itself: each time that the engine sends its list of projects, the app deletes what the browser kept of any other, also what a crash left. (Projects cannot be removed yet. With an Undo for that, the project has to stay in that list until it cannot come back.)
+**Can other programs read your sign-ins? Yes, every program that runs under your name can.** They are in `Partitions/browser-<project>` in Puffin's data folder. Only your user can open it, so other people on this computer cannot. Tried with a page of our own: a cookie, the page's storage and its database were there as readable text. So an agent whose commands run without the sandbox can reach them too; the guards refuse a command that names the data folder, but cannot see through every script. In the sandbox of Claude Code and Codex that folder is closed; Antigravity has no sandbox. Electron can encrypt cookies with a key in the keychain. That is a setting of the program file (`EnableCookieEncryption`), so it needs an installed Puffin, and it is off now. It would not make this a “no”: storage and databases, where many sites keep their sign-in, stay readable, and a program could still use Puffin's own program file to get at the key, because the engine needs `RunAsNode`. So the question about a site where you signed in says it: “Commands of this agent could also read this sign-in, because the sandbox is off.” *Forget everything* takes it all away. Of a project that is gone it goes by itself: each time that the engine sends its list of projects, the app deletes what the browser kept of any other, also what a crash left. Not when the list is empty or a damaged database was replaced: then a project can be missing that you still have, so nothing goes until its file `puffin-damaged-…` is gone. (Projects cannot be removed yet. With an Undo for that, the project has to stay in that list until it cannot come back.)
 
 **Text from a page must never look like Puffin's.** For the tab: an `alert`, a question of the page or “leave this page?” stands in the page's own bar, with the name of the site above it, and never in a dialog in Puffin's style. The address bar stays in sight, and nothing of the page can cover it.
 
@@ -91,7 +94,7 @@ When a menu, dialog or card of Puffin would touch it, a still picture takes its 
 
 **Where.** The view, the door and the debugger live in Electron's main process (`src/app/browser`), the agents in the engine. The window asks the app for pages with `window.puffin.browse`, without the engine between them (`src/protocol/browser.ts`). The app follows a topic `work` and answers with a call `did`, so the protocol needs no new route, and the engine asks you *before* it asks the app to act. When Puffin has quit or crashed, the page is gone and the tool says so; it does not wait.
 
-**Contract**, all with permission `null`: the call `whose` (whose code listens on a port); for the agents later `did`, `giveBack`, `point`, `sites`, `forgetSite` and the topic `work`. **Protocol:** `Pointed` on a message, a picture on a step. **Plugin API:** tools that do more than propose, which can ask with the chat's approval card and answer with a picture. Other plugins keep only `propose_`.
+**Contract**, all with permission `null`: the calls `whose` (whose code listens on a port) and `whereIs` (the file that a source map means); for the agents the calls `did`, `sites` and `forgetSite`, and the topic `work`. Take over and give back are requests to the app (`takeOver`, `giveBack`). **Protocol:** `Pointed` on a message, a picture on a step; records only have its id (`loadPicture`). **Plugin API:** tools that do more than propose, which can ask with the chat's approval card and answer with a picture. Other plugins keep only `propose_`.
 
 **The window needs** a tab that tells where it is and when something floats, the two bars, the Point card and a page in settings. A fake browser plays all states without a native view.
 
@@ -151,7 +154,7 @@ With that choice on, Puffin opens without a window. Only an installed Puffin on 
 
 - *Browser:* two servers of our own play “own” and “outside”. A hidden Electron runs every row of section 4 as an attack and counts what arrives. Each cell of the table of modes is a test, with all three agents scripted. Taking over is tried between any two actions.
 - *Schedules:* a clock that the test sets. Every row of section 8, a year of days in five time zones with sleep at random (each meant time at most once, no month forgotten, never more than two at a time), and a kill at each step of a start.
-- *Not provable without real models:* whether they use the tools well, and whether Codex and Antigravity pass a picture on to their model. That needs about 12 real turns, and I ask you first.
+- *Not provable without real models:* whether they use the tools well, and whether the models of Codex and Antigravity understand the picture. That the real programs send it to their model is tested, with a scripted one. That needs about 12 real turns, and I ask you first.
 
 **Order.** S and W can go side by side.
 
