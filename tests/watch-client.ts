@@ -5,8 +5,8 @@ import type { TurnEvents, TurnInput } from '../src/engine/agents/agent.ts';
 import type { RoundItem, WatchItem } from '../src/protocol/index.ts';
 import { gitWith } from '../src/plugins/git/engine.ts';
 import { agentThat, eventually, naming, online, start, stop, type TestClient } from './engine-client.ts';
-import { GitHubStandIn, type Pull, type Repo } from './github.ts';
-import { agentIds, AT, callTool, github as before, opened } from './github-client.ts';
+import type { GitHubStandIn, Pull, Repo } from './github.ts';
+import { agentIds, AT, callTool, gitHubOnPath, github as before, opened } from './github-client.ts';
 import { copiesOf, git, gitIn, home, project, write } from './worktree-client.ts';
 
 // Watching a pull request, with the stand-in for GitHub, real git and an agent that does what a test says.
@@ -48,7 +48,7 @@ beforeEach(async () => {
   const base = join(import.meta.dirname, '../.test-work');
   mkdirSync(base, { recursive: true });
   remotes = realpathSync.native(mkdtempSync(join(base, 'w-')));
-  github = await GitHubStandIn.start(home);
+  github = await gitHubOnPath();
   rmSync(join(home, 'garden-greenhouse.git'), { recursive: true });
   gitIn(home, 'config', '--global', '--remove-section', `url.${join(home, 'garden-greenhouse.git')}`);
   repo = github.add(home, AT, remotes);

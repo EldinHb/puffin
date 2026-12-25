@@ -99,7 +99,7 @@ test('a push says first what goes where, and sends only after a yes; new commits
   await button(garden, 'Push 1 commit').click();
   await question.getByRole('button', { name: 'Push', exact: true }).click();
   await expect(page.locator('.snack')).toContainText('Pushed to main.');
-  await expect(side(garden).getByRole('region', { name: 'Commits' })).toHaveCount(0);
+  await expect(side(garden).getByRole('region', { name: 'Commits', exact: true })).toHaveCount(0);
 
   // The question is of what was there then.
   await box(garden).fill('One more');
@@ -202,6 +202,40 @@ test('two repositories stand below each other, each with its own branch and comm
   await expect(one('garden-planner').locator('.gitfile')).toHaveCount(4);
 });
 
+test('all commits: closed at first, older ones on scrolling, and a new one on top', async ({ garden }) => {
+  await openGit(garden);
+  const fold = button(garden, 'All commits');
+  const all = side(garden).locator('.log.all');
+  await expect(fold).toHaveAttribute('aria-expanded', 'false');
+  await fold.press('Enter');
+  await expect(all.locator('li').first()).toContainText('Warn for frost at night');
+  await expect(all.locator('li').nth(99)).toBeAttached();
+  // Without scrolling there are not more than are near.
+  await garden.settled();
+  await expect(all.locator('li')).toHaveCount(100);
+  await button(garden, 'Show older commits').scrollIntoViewIfNeeded();
+  await expect(all.locator('li')).toHaveCount(200);
+  await button(garden, 'Show older commits').scrollIntoViewIfNeeded();
+  await expect(all.locator('li')).toHaveCount(250);
+  await expect(all.locator('li').last()).toContainText('Look after plant 1');
+  await expect(button(garden, 'Show older commits')).toHaveCount(0);
+
+  await box(garden).fill('Water at noon');
+  await box(garden).press('Enter');
+  await expect(all.locator('li').first()).toContainText('Water at noon');
+  await expect(all.locator('li')).toHaveCount(251);
+
+  // It is at the same place when you come back.
+  const place = () => side(garden).locator('.scroll').evaluate((one) => one.scrollTop);
+  await all.locator('li').nth(180).scrollIntoViewIfNeeded();
+  const before = await place();
+  expect(before).toBeGreaterThan(1000);
+  await category(garden.page, 'Files').click();
+  await category(garden.page, 'Git').click();
+  await expect.poll(place).toBeCloseTo(before, -1);
+  await expect(all.locator('li')).toHaveCount(251);
+});
+
 test('all of it can be read, and nothing is cut off: light, dark and Ledger, both sizes, and at 200%', async ({ garden }) => {
   test.setTimeout(60_000);
   const { page } = garden;
@@ -214,6 +248,8 @@ test('all of it can be read, and nothing is cut off: light, dark and Ledger, bot
   await button(garden, 'Pull 2 commits').click();
   await expect(side(garden).getByRole('alert')).toBeVisible();
   await file(garden, 'warning.ts').click();
+  await button(garden, 'All commits').click();
+  await expect(side(garden).locator('.log.all li').first()).toBeVisible();
   const cut = () => page.evaluate(() => [...document.querySelectorAll('#side .scroll, .gitask, .commit, .changes')].filter((one) => one.scrollWidth > one.clientWidth + 1).map((one) => one.className));
   for (const look of ['light mode', 'dark mode', 'ledger']) {
     await garden.palette(look);

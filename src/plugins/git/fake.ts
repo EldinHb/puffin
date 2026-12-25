@@ -32,7 +32,7 @@ const PULLS: { number: number; title: string; isMine: boolean; says: { id: strin
   },
   {
     number: 44, title: 'Read the soil data', isMine: true, says: [{ id: 'c4', author: 'noor', text: 'Test this with the real soil data.', path: 'src/soil.ts' }],
-    stops: { why: 'tests-fail', text: 'The tests still fail after the agent tried to solve it. They asked for something that is closed. Nothing was pushed or answered.', note: 'Error: EPERM: operation not permitted, open \'/data/soil.csv\'\n1 failed, 11 passed', asksFor: ['/data/soil.csv', 'localhost:5432'] },
+    stops: { why: 'tests-fail', text: 'The tests still fail after the agent tried to solve it. They ask for something of yours that is closed when an agent works by itself. The sandbox refused them /data/soil.csv. The tests say that they need localhost:5432. Puffin cannot tell whether that is so. You can open it for this pull request. Then the agent can read it too.', note: 'Error: EPERM: operation not permitted, open \'/data/soil.csv\'\n1 failed, 11 passed', asksFor: ['/data/soil.csv', 'localhost:5432'] },
   },
   { number: 38, title: 'Read the forecast in parts', isMine: false, stops: null, says: [] },
 ];

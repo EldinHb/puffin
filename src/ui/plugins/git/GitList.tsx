@@ -18,6 +18,8 @@ import { Refused, Slow } from '../Refused.tsx';
 import { pluginsOn } from '../registry.ts';
 import { newTerminal } from '../terminal/terminals.ts';
 import { useWhere } from '../where.ts';
+import { AllCommits } from './AllCommits.tsx';
+import { Fold } from './Fold.tsx';
 import { GitHubLists } from './GitHubLists.tsx';
 import { CHANGES, FROM } from './names.ts';
 import { askPush, branchesOf, branchName, change, commit, discard, forgetSaved, giveUp, lookForNew, messages, nextCommit, openDiff, pull, push, removeBranch, states, switchTo, tick, ticked, useDoing, write } from './repository.ts';
@@ -30,8 +32,8 @@ export function GitList() {
     <>
       <ProjectHead title="Git" project={project} />
       <SideScroll category="git.git">
-        {all.map(({ repositoryId }) => (
-          <Repository key={repositoryId} repositoryId={repositoryId} hasMore={all.length > 1} />
+        {all.map(({ repositoryId }, at) => (
+          <Repository key={repositoryId} repositoryId={repositoryId} hasMore={all.length > 1} isLast={at === all.length - 1} />
         ))}
         {!project && <p className="dim pad">Your changes show up here once you have opened a folder.</p>}
       </SideScroll>
@@ -41,7 +43,7 @@ export function GitList() {
 
 const isOn = (pluginId: string) => pluginsOn().some(({ id }) => id === pluginId);
 
-function Repository({ repositoryId, hasMore }: { repositoryId: string; hasMore: boolean }) {
+function Repository({ repositoryId, hasMore, isLast }: { repositoryId: string; hasMore: boolean; isLast: boolean }) {
   const name = useEngine((all) => all.repositories.find(({ id }) => id === repositoryId)?.name ?? '');
   const { value, state } = states.use({ repositoryId });
   const { plan } = useDoing(repositoryId);
@@ -55,13 +57,13 @@ function Repository({ repositoryId, hasMore }: { repositoryId: string; hasMore: 
           <span>{name}</span>
         </h3>
       )}
-      {state?.is === 'refused' ? <Refused problem={state.problem} /> : value ? <Shown repositoryId={repositoryId} state={value} /> : <Slow text="Looking at the repository…" />}
+      {state?.is === 'refused' ? <Refused problem={state.problem} /> : value ? <Shown repositoryId={repositoryId} state={value} isLast={isLast} /> : <Slow text="Looking at the repository…" />}
       {plan && <AskPush repositoryId={repositoryId} plan={plan} />}
     </div>
   );
 }
 
-function Shown({ repositoryId, state }: { repositoryId: string; state: GitState }) {
+function Shown({ repositoryId, state, isLast }: { repositoryId: string; state: GitState; isLast: boolean }) {
   return (
     <>
       <Branch repositoryId={repositoryId} state={state} />
@@ -71,6 +73,9 @@ function Shown({ repositoryId, state }: { repositoryId: string; state: GitState 
       <Changes repositoryId={repositoryId} state={state} />
       <Commits repositoryId={repositoryId} state={state} />
       <GitHubLists repositoryId={repositoryId} />
+      <Fold id={`${repositoryId}/commits`} name="All commits">
+        <AllCommits key={state.branch} repositoryId={repositoryId} branch={state.branch} head={state.head} isLast={isLast} />
+      </Fold>
     </>
   );
 }

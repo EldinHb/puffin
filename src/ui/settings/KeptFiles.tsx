@@ -16,7 +16,7 @@ function whatOf({ kind, chatTitle }: Kept): string {
     case 'replaced':
       return chatTitle === null ? 'Files that an Accept replaced' : `Files that Accept of ${chat} replaced`;
     case 'replaced-by-git':
-      return 'Files that you discarded, or that a pull or another branch replaced';
+      return 'Files that you discarded, or that a pull, another branch or going back replaced';
     case 'brought-back':
       return `What you changed in the copy of ${chat}, before it went back`;
     case 'removed-chat':
