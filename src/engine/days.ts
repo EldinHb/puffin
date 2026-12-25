@@ -10,17 +10,19 @@ import type { Store } from './store.ts';
 export interface Days {
   id: string;
   count: number;
+  /** How much of the next day is over, in milliseconds. */
+  passed?: number;
 }
 
-interface Counted extends Days {
+interface Counted extends Omit<Days, 'passed'> {
   /** When the last day was counted, by the clock and by how long the computer was on. */
   at: number;
   up: number;
   boot: string;
 }
 
-/** Less than a whole day, or starting an hour earlier than yesterday would skip one. */
-const A_DAY = 20 * 60 * 60 * 1000;
+/** A whole one: someone who starts an hour earlier than yesterday keeps things longer, and nobody shorter. */
+export const A_DAY = 24 * 60 * 60 * 1000;
 
 /** Changes with every start of the computer. */
 function bootId(): string {
@@ -42,5 +44,5 @@ export function countDays(store: Pick<Store, 'setting' | 'setSetting'>, now = { 
   const { id, count } = { ...last, count: last.count + (isNext ? 1 : 0) };
   // A clock that went back begins again from here.
   if (!text || isNext || passed < 0) store.setSetting('days', JSON.stringify({ id, count, ...now } satisfies Counted));
-  return { id, count };
+  return { id, count, passed: isNext ? 0 : Math.max(0, passed) };
 }

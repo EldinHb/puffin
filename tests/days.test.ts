@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
 import { countDays } from '../src/engine/days.ts';
+import { daysLeft, stays, type About } from '../src/engine/kept.ts';
 
 // The days that count for what Puffin keeps.
 
@@ -18,8 +19,7 @@ test('a day counts once, also when the engine looks every hour', () => {
     now.at += HOUR;
     now.up += HOUR;
   }
-  expect(count()).toBeGreaterThanOrEqual(10);
-  expect(count()).toBeLessThanOrEqual(12);
+  expect(count()).toBe(10);
 });
 
 test('three weeks away are one day, with the computer off or asleep', () => {
@@ -42,4 +42,23 @@ test('a clock that jumps does not count, and one that went back does not stop th
   expect(count()).toBe(0);
   Object.assign(now, { at: now.at + 24 * HOUR, boot: 'three' });
   expect(count()).toBe(1);
+});
+
+test('with Puffin always on, something stays at least 14 whole days, and no later moment is promised', () => {
+  for (const begin of [0, 1, 23]) {
+    const settings = new Map<string, string>();
+    const store = { setting: (name: string) => settings.get(name) ?? null, setSetting: (name: string, value: string) => void settings.set(name, value) };
+    const start = Date.now();
+    const daysAt = (hour: number) => countDays(store, { at: start + hour * HOUR, up: hour * HOUR, boot: 'one' });
+    for (let hour = 0; hour < begin; hour++) daysAt(hour);
+    const days = daysAt(begin);
+    const about = { isKnown: true, keptAt: start, seen: { [days.id]: days.count } } as unknown as About;
+    const said = stays(about, days);
+    expect(said.daysLeft).toBe(14);
+    let hour = begin;
+    while (daysLeft(about, daysAt(hour)) !== 0) hour++;
+    expect(hour - begin).toBeGreaterThanOrEqual(14 * 24);
+    expect(hour - begin).toBeLessThanOrEqual(15 * 24);
+    expect(Math.abs(said.until! - Date.now() - (hour - begin) * HOUR)).toBeLessThan(HOUR);
+  }
 });

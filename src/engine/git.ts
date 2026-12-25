@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { constants, lstatSync, statfsSync } from 'node:fs';
 import { access, appendFile, copyFile, mkdir, mkdtemp, readdir, rename, rm, stat, utimes } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { dirname, join, relative, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { ProblemError, type ChangedFile, type Turn } from '../protocol/index.ts';
 import { cloneFiles } from './clone.ts';
@@ -458,6 +458,11 @@ export async function readFiles(repository: string, inCopy: InCopy): Promise<{ t
     // A file that is a folder with new files now.
     const folders = new Set<string>();
     for (const name of others) for (let up = dirname(name); up !== '.' && !folders.has(up); up = dirname(up)) folders.add(up);
+    const renamed = await namesOnDisk(repository, known);
+    if (renamed.size) {
+      await inCopy(['update-index', '--force-remove', '-z', '--stdin'], asInput([...renamed.keys()]));
+      for (const [index, path] of known.entries()) known[index] = renamed.get(path) ?? path;
+    }
     const names = new Set([...known, ...others]);
     const paths: string[] = [];
     hasEmptyRepository = false;
@@ -486,6 +491,35 @@ export async function readFiles(repository: string, inCopy: InCopy): Promise<{ t
   }
   await add(true);
   return { tree: await inCopy(['write-tree', '--missing-ok']), isOneMoment: false, hasEmptyRepository };
+}
+
+const inOneCase = (name: string) => name.normalize().toLowerCase();
+
+/**
+ * Files that got other capitals, by the name that git has. Where capitals do not count, git itself does not
+ * see that. A name on the disk that git has too, in another path, says nothing: there both are one folder.
+ */
+async function namesOnDisk(repository: string, known: string[]): Promise<Map<string, string>> {
+  const tracked = new Set(known);
+  for (const path of known) for (let up = dirname(path); up !== '.' && !tracked.has(up); up = dirname(up)) tracked.add(up);
+  // By the path of a folder as git has it: what is in it now.
+  const listed = new Map<string, Map<string, string>>();
+  const now = new Map<string, string>([['.', '.']]);
+  for (const path of [...tracked].sort((a, b) => a.split('/').length - b.split('/').length)) {
+    const folder = dirname(path);
+    let names = listed.get(folder);
+    if (!names) {
+      const there = await readdir(join(repository, now.get(folder)!)).catch(() => []);
+      names = new Map(there.map((name) => [inOneCase(name), name]));
+      for (const name of there) names.set(name.normalize(), name);
+      listed.set(folder, names);
+    }
+    const name = basename(path);
+    const found = names.get(name.normalize()) ?? names.get(inOneCase(name));
+    const isOther = found !== undefined && found.normalize() !== name.normalize() && !tracked.has(join(folder, found));
+    now.set(path, join(now.get(folder)!, isOther ? found.normalize() : name));
+  }
+  return new Map(known.flatMap((path) => (now.get(path) === path ? [] : [[path, now.get(path)!]])));
 }
 
 /** All at once. When one cannot be read and may be skipped, it looks for that one by halves. */
