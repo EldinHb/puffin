@@ -46,7 +46,7 @@ The engine is a process of its own. After the app quits it finishes its turns, a
 | `src/plugins` | The built-in plugins: a contract, and what plays it, for each | protocol, plugin-api, Node, zod |
 | `src/engine` | Store, chats, git, socket, agents | protocol, system, plugin-api, plugins, Node, zod |
 | `src/app` | Electron main, preload, link to the engine | protocol, system, Node, Electron |
-| `src/ui` | The page | protocol, plugin-api, the contracts in plugins, React |
+| `src/ui` | The page | protocol, plugin-api, the contracts in plugins, React, CodeMirror, xterm (only in `plugins/terminal/screen.ts`) |
 
 `tests/imports.test.ts` guards the last column. A new folder or package needs a line there. The product name is `PRODUCT` in `src/protocol/product.ts`.
 
@@ -319,6 +319,8 @@ A project can be a part of its repository or a linked worktree. Worktrees that t
 | `panes` | `tree.ts` is the layout, as plain functions. `workspace.ts` says what is open. `WorkArea.tsx` draws it |
 | `tabs` | The types of tabs. A new type is one entry in `kinds.tsx` |
 | `commands` | `commands.ts` is the one list that the palette, pane keys, menus and buttons read |
+| `plugins` | `registry.ts` joins manifests with the window halves; `link.ts` hides the three requests. A new half is a folder here and one name in `addPlugins` (`main.tsx`) |
+| `editor` | CodeMirror without React: `editor.ts` what it does, `look.ts` its colours from tokens |
 | `chat`, `settings`, `shell` | What is in a tab, and what is around the panes |
 | `theme` | `tokens.ts` lists every token and theme; `colour.ts` makes all colours from one |
 | `lib` | Small stores, saved state, focus and motion |
@@ -333,6 +335,8 @@ Rules that keep it calm:
 - **`content-visibility: hidden` never on a size container:** Chromium 156 then crashes when something reads the styles of the page. That is why `.content` holds a `.view`.
 - **A message is always somewhere you can see it:** in the box, on its way (`chat/sending.ts`), or in the chat. It keeps its `messageId` until the engine answers, so it can go again after a lost connection. When it is refused, the text goes back in the box, or in a new chat when its own is gone.
 - **Messages with Undo, the strip with pane keys and news about the engine share the title bar,** one at a time, because there they cover nothing.
+- **An editor or terminal gets the keys that `data-own-keys` gives it** (`commands/keys.ts`): `tab` for the Tab key, `all` for all but Command K, zoom and the pane keys.
+- **A plugin without a window half is not drawn,** also not in Settings.
 - **Approvals use no token of the theme** (`styles/approval.css`), and mark characters that would be invisible.
 - **Modes in the window** are in `chat/modes.ts`: icons, the mode a new chat starts with, and which one Shift + Tab or a ready plan proposes. Never full access by itself. A mode chosen in one new chat does not carry over to the next; the default is the engine's `defaultModeId`.
 - **Agent text** goes through `chat/markdown`. HTML in it stays text and pictures are not loaded. Links open with `window.puffin.openLink`, which only takes web and mail addresses.

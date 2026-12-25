@@ -214,6 +214,23 @@ test('search: finds while you type, opens at the line, and is still there after 
 
 });
 
+test('the find bar of a narrow pane covers nothing, and speaks as the rest does', async ({ garden }) => {
+  const { page } = garden;
+  await garden.paneKey('|');
+  await openFile(garden, 'src', 'frost', 'warning.ts');
+  await garden.size(1100, 700);
+  await garden.view.locator('.cm-content').press('ControlOrMeta+f');
+  await expect(garden.view.getByRole('textbox', { name: 'Find' })).toBeFocused();
+  for (const name of ['Next', 'Previous', 'Select all', 'Close']) await expect(garden.view.locator('.cm-search').getByRole('button', { name, exact: true })).toBeVisible();
+  for (const name of ['Match case', 'Pattern', 'Whole words']) await expect(garden.view.getByRole('checkbox', { name, exact: true })).toBeVisible();
+  await garden.settled();
+  const covered = await page.locator('.content[data-focus] .cm-search').evaluate((bar) => {
+    const parts = [...bar.querySelectorAll('input:not([type=checkbox]), button, label')].map((one) => one.getBoundingClientRect());
+    return parts.some((a, i) => parts.some((b, j) => i < j && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom));
+  });
+  expect(covered).toBe(false);
+});
+
 test('the palette finds files, and searches in them', async ({ garden }) => {
   const { page } = garden;
   await page.keyboard.press('Meta+k');
@@ -268,6 +285,27 @@ test('a terminal: gets the keys, keeps its text, and a program in it goes on wit
   await expect(garden.view.getByText('The shell ended.')).toHaveCount(0);
   await page.keyboard.type('fresh\n');
   await expect(screen(garden)).toContainText('You typed: fresh');
+});
+
+test('who types in a tab goes on typing after the palette and the pane keys', async ({ garden }) => {
+  const { page } = garden;
+  await garden.say('A chat beside it');
+  await garden.paneKey('t');
+  await expect(screen(garden)).toContainText('garden %');
+  await garden.palette('dark mode');
+  await page.keyboard.type('one\n');
+  await expect(screen(garden)).toContainText('You typed: one');
+  await garden.paneKey('Shift+ArrowRight');
+  await page.keyboard.type('two\n');
+  await expect(screen(garden)).toContainText('You typed: two');
+  await garden.paneKey('ArrowLeft');
+  await page.keyboard.type('A message');
+  await expect(garden.box).toHaveValue('A message');
+  // Who was on a tab stays on a tab.
+  await garden.box.press('F6');
+  await page.keyboard.press('Shift+F6');
+  await garden.palette('light mode');
+  await expect(page.getByRole('tab', { selected: true }).and(page.locator(':focus'))).toHaveCount(1);
 });
 
 test('after a new start of the engine a terminal says that it stopped, and offers a new one', async ({ garden }) => {

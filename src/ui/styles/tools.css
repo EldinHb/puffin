@@ -41,15 +41,14 @@ button.place.copy:hover { background: color-mix(in srgb, currentColor 8%, var(--
 .cm-content:focus-visible { outline: none; }
 
 /* Finding in a file. CodeMirror draws the panel, and this makes it ours. */
-.cm-panel.cm-search { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 40px 10px 18px; font: var(--t-small) var(--font); position: relative; }
-.cm-panel.cm-search br { display: none; }
-.cm-panel.cm-search .cm-textfield { width: auto; flex: 1 1 140px; min-width: 0; min-height: 30px; margin: 0; padding: 4px 12px; border: 0; border-radius: var(--r-m); background: var(--surface-container-lowest); color: inherit; font: inherit; }
-.cm-panel.cm-search .cm-button { min-height: 28px; margin: 0; padding: 0 12px; border: 0; border-radius: var(--r-full); background: var(--secondary-container); color: var(--on-secondary-container); font: inherit; font-weight: 560; }
-.cm-panel.cm-search .cm-button::first-letter { text-transform: uppercase; }
-.cm-panel.cm-search label { display: inline-flex; align-items: center; gap: 4px; margin: 0 6px 0 0; font-size: inherit; }
-.cm-panel.cm-search input[type=checkbox] { accent-color: var(--primary); }
-.cm-panel.cm-search [name=close] { position: absolute; right: 10px; top: 4px; width: 28px; height: 28px; border-radius: var(--r-full); font-size: 18px; text-align: center; color: var(--on-surface-variant); }
-.cm-panel.cm-search [name=close]:hover { background: var(--surface-container-highest); }
+.fileview .cm-editor .cm-panel.cm-search { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 40px 10px 18px; font: var(--t-small) var(--font); position: relative; }
+.fileview .cm-editor .cm-panel.cm-search br { display: none; }
+.fileview .cm-editor .cm-panel.cm-search .cm-textfield { width: auto; flex: 1 1 140px; min-width: 0; min-height: 30px; margin: 0; padding: 4px 12px; border: 0; border-radius: var(--r-m); background: var(--surface-container-lowest); color: inherit; font: inherit; }
+.fileview .cm-editor .cm-panel.cm-search .cm-button { min-height: 28px; margin: 0; padding: 0 12px; border: 0; border-radius: var(--r-full); background: var(--secondary-container); color: var(--on-secondary-container); font: inherit; font-weight: 560; }
+.fileview .cm-editor .cm-panel.cm-search label { display: inline-flex; align-items: center; gap: 4px; margin: 0 6px 0 0; font-size: inherit; }
+.fileview .cm-editor .cm-panel.cm-search input[type=checkbox] { accent-color: var(--primary); }
+.fileview .cm-editor .cm-panel.cm-search [name=close] { position: absolute; right: 10px; top: 4px; width: 28px; height: 28px; border-radius: var(--r-full); font-size: 18px; text-align: center; color: var(--on-surface-variant); }
+.fileview .cm-editor .cm-panel.cm-search [name=close]:hover { background: var(--surface-container-highest); }
 
 /* Search */
 .searchbox { flex: none; display: grid; gap: 6px; justify-items: start; padding-bottom: 8px; }

@@ -26,7 +26,7 @@ export const look = [
     '.cm-searchMatch-selected': { background: 'var(--tertiary-container)', boxShadow: 'inset 0 0 0 2px var(--tertiary)' },
     '.cm-panels': { background: 'var(--pane-now)', color: 'var(--on-surface)', border: 'none' },
     '.cm-panels.cm-panels-top': { border: 'none' },
-    '.cm-changedLine': { background: 'var(--good-container)' },
+    '.cm-line.cm-changedLine': { background: 'var(--good-container)' },
     '.cm-deletedChunk': { background: 'var(--bad-container)', color: 'var(--on-bad-container)', padding: '0 0 0 0' },
     '.cm-changedText, .cm-deletedText': { background: 'none' },
   }),

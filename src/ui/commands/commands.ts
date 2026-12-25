@@ -7,7 +7,7 @@ import { MODE_ICONS } from '../chat/modes.ts';
 import { addRepositoryIn, placeOfTab } from '../chat/repositories.ts';
 import { choices, choose, lastChoice, resolve } from '../chat/drafts.ts';
 import { isWorking, totalUse } from '../chat/turns.ts';
-import { focusInside, focusTab } from '../lib/focus.ts';
+import { focusBack, focusInside, isWritingInTab } from '../lib/focus.ts';
 import type { IconName } from '../icons/icons.ts';
 import { even, focusedPane, toggleZoom, turnTab } from '../panes/tree.ts';
 import { activeTab, canSplit, currentLayout, paneCount, setLayout, splitFocused, type Tab } from '../panes/workspace.ts';
@@ -205,6 +205,7 @@ export function allCommands(): Command[] {
 /** Runs a command and leaves the focus where it was useful. */
 export function run(command: Command) {
   remember(`cmd:${command.id}`);
+  const wasWriting = isWritingInTab();
   command.run();
-  if (!command.leaves) focusTab();
+  if (!command.leaves) focusBack(wasWriting);
 }

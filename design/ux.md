@@ -20,6 +20,12 @@ Open `prototype/index.html` and press send to play a small job. The dashed butto
 - Files, Search, Git, Board, Schedules and Browser are plugins. Turned off, their icon, tabs, buttons and commands go.
 - Plugin Studio is a chat with a preview pane beside it.
 
+**Files and Search** say whose files they show, above the list and in each tab: your folder, or the copy of a chat, which is only for reading. A file with unsaved work has a dot in its tab, and the work is there after a restart. When the disk has something newer, a bar in the tab offers to show what differs, to take that one, or to save yours. Nothing is overwritten before you choose.
+
+Who was typing in a tab can go on typing after the palette or the pane keys, in the tab that then shows.
+
+**A terminal** gets every key, except Command K and the pane keys. A change of theme, pane or category leaves what runs in it alone.
+
 ## Command palette
 
 **Command K** (Control K outside macOS) opens one box for chats, files, categories, tasks and commands. Each row runs the same code as the button, key or sidebar item it stands for. It has no settings, and approving a plan or accepting work stays in the chat, next to the reason.

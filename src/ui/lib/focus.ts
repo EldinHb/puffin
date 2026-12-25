@@ -24,6 +24,12 @@ export function focusInside(tabId: string) {
 /** Whether keys such as Command Z belong to a text box. */
 export const isEditingText = () => document.activeElement?.matches('textarea, [contenteditable=true], input:not([type=range], [type=file], [type=checkbox])') ?? false;
 
+/** Whether the user is typing in a tab: a message, a file or a terminal. */
+export const isWritingInTab = () => isEditingText() && !!document.activeElement!.closest('.content');
+
+/** After a command or the pane keys: who was typing in a tab can go on typing in the one that shows now. */
+export const focusBack = (wasWriting: boolean) => (wasWriting ? focusInside(focusedPane(currentLayout()).active) : focusTab());
+
 const TABBABLE = 'a[href], button, input, textarea, [contenteditable=true], [tabindex]';
 
 const tabbable = (root: Element | null | undefined) =>

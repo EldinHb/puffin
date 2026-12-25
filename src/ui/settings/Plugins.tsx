@@ -4,7 +4,7 @@ import { request, useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import { Switch } from '../components/Switch.tsx';
 import { listed } from '../lib/text.ts';
-import { iconNamed } from '../plugins/registry.ts';
+import { canDraw, iconNamed } from '../plugins/registry.ts';
 import { Confirm } from '../shell/Confirm.tsx';
 import { showSnack } from '../shell/state.ts';
 
@@ -26,7 +26,7 @@ export function Plugins() {
       <h2>Plugins</h2>
       <p className="dim">These come with Puffin. When one is off, nothing of it shows. What it kept is there again when you turn it on.</p>
       <ul className="plugins">
-        {plugins.map((plugin) => {
+        {plugins.filter(canDraw).map((plugin) => {
           const { id, manifest, isOn, running } = plugin;
           return (
             <li key={id}>

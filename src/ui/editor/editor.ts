@@ -32,6 +32,9 @@ const hit = StateField.define<DecorationSet>({
 /** Long lines of prose are easier to read over several lines. Those of code are not. */
 const PROSE = /\.(md|mdx|markdown|txt|rst|adoc)$/i;
 
+/** The words of CodeMirror's find bar, as the rest of Puffin says them. */
+const WORDS = { next: 'Next', previous: 'Previous', all: 'Select all', 'match case': 'Match case', regexp: 'Pattern', 'by word': 'Whole words', replace: 'Replace', 'replace all': 'Replace all', close: 'Close' };
+
 interface Options {
   doc: Text;
   path: string;
@@ -70,6 +73,7 @@ export class Editor {
           ),
           highlightActiveLineGutter(), highlightActiveLine(), highlightSpecialChars(), drawSelection(), bracketMatching(), indentOnInput(), history(), highlightSelectionMatches(),
           search({ top: true }),
+          EditorState.phrases.of(WORDS),
           hit,
           keymap.of([{ key: 'Mod-s', run: () => (onSave(), true) }, ...searchKeymap, ...historyKeymap, ...defaultKeymap, indentWithTab]),
           EditorView.contentAttributes.of({ 'data-first': '', tabindex: '0' }),

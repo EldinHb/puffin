@@ -70,7 +70,9 @@ test('a command that cannot be done now says why, and Enter does nothing else', 
   await page.keyboard.type('actual size');
   await expect(page.locator('.pal-none')).toHaveText('This is the actual size.');
   await page.keyboard.press('Escape');
-  for (let at = 0; at < 12; at++) await garden.palette('zoom in');
+  const palette = page.getByRole('dialog', { name: 'Find anything' });
+  // It stays open when it refuses.
+  for (let at = 0; at < 12 && !(await palette.isVisible()); at++) await garden.palette('zoom in');
   await expect(page.locator('.pal-none')).toHaveText('This is as large as it goes.');
   await page.keyboard.press('Escape');
   await expect(page.getByRole('tab')).toHaveCount(1); // It opened “Kept files”: “zoom” looks like “room”.

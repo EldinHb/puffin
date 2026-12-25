@@ -1,5 +1,5 @@
 import type { ClientState } from '../../protocol/index.ts';
-import { focusTab, isEditingText, moveThroughPanes, tabElement } from '../lib/focus.ts';
+import { focusBack, focusTab, isEditingText, isWritingInTab, moveThroughPanes, tabElement } from '../lib/focus.ts';
 import { focusedPane, push, resizePane, type Edge } from '../panes/tree.ts';
 import { activeTab, area, currentLayout, focusNeighbour, setLayout } from '../panes/workspace.ts';
 import { closeMenu, openPalette, paletteOpen, paneKeys, say, showSnack, side, undo, undos } from '../shell/state.ts';
@@ -44,6 +44,9 @@ export function paneKeysOf(state: Pick<ClientState, 'plugins'>): KeyHelp[] {
 export const WINDOW_KEYS: KeyHelp[] = [
   { keys: IS_MAC ? 'Command + - 0' : 'Control + - 0', does: 'Zoom in, zoom out, actual size' },
   { keys: IS_MAC ? 'Command Z' : 'Control Z', does: 'Take back what you removed, when you are not typing' },
+  { keys: IS_MAC ? 'Command S' : 'Control S', does: 'Save a file' },
+  { keys: IS_MAC ? 'Command F' : 'Control F', does: 'Find in the open file' },
+  { keys: 'Escape, then Tab', does: 'Leave the editor of a file, where Tab indents' },
   { keys: 'F6', does: 'Next part of the window' },
   { keys: 'Enter', does: 'Send a message' },
   { keys: 'Shift + Enter', does: 'New line in a message' },
@@ -61,7 +64,11 @@ const PUSHED = {
   none: 'Open a second tab first, then you can split.',
 };
 
+/** Whether the user was typing in a tab when the pane keys came on. */
+let wasWriting = false;
+
 function setPaneKeys(on: boolean) {
+  if (on) wasWriting = isWritingInTab();
   closeMenu();
   paneKeys.set(on);
   say(on ? 'Pane keys on. Arrow keys move, Shift and arrow pushes the tab, Escape stops.' : 'Pane keys off');
@@ -73,7 +80,7 @@ function onPaneKey(event: KeyboardEvent) {
   event.stopPropagation();
   if (event.key === 'Escape' || event.key === 'Enter') {
     setPaneKeys(false);
-    return focusTab();
+    return focusBack(wasWriting);
   }
   const edge = EDGE_KEYS[event.key];
   const layout = currentLayout();

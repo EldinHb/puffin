@@ -16,6 +16,9 @@ export interface PluginInUse extends Plugin {
   half: WindowPlugin;
 }
 
+/** Whether this window has screens for it. */
+export const canDraw = ({ id }: Plugin) => halves.has(id);
+
 /** Those that are on, and that this window can draw. */
 export const pluginsOn = ({ plugins }: Pick<ClientState, 'plugins'> = engineState()): PluginInUse[] =>
   plugins.flatMap((one) => {
