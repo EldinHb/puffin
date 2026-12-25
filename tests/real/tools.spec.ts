@@ -180,3 +180,38 @@ test('Git: a merge that is not finished says so, can be finished in a terminal, 
   await side.getByRole('button', { name: 'Kept files' }).click();
   await expect(page.locator('.content[data-focus]').getByRole('listitem').filter({ hasText: project })).toContainText('sum.js');
 });
+
+test('a schedule begins in a project that can have copies, and one that cannot says what to do', async ({ real }) => {
+  await real.openScripted([]);
+  const bare = join(real.home, 'notes');
+  mkdirSync(bare);
+  git(bare, 'init', '-q');
+  await real.ask('addProject', { folder: bare });
+  const page = await windowOf(real);
+
+  await open(page, 'Schedules');
+  const add = page.locator('#side').getByRole('button', { name: 'New schedule' });
+  await add.click();
+  await expect(page.locator('.snack')).toContainText('A schedule needs a copy to work in, and notes has no commit yet. Make a first commit.');
+  await page.screenshot({ path: test.info().outputPath('none.png') });
+
+  await real.ask('addProject', { folder: real.project });
+  await add.click();
+  await page.getByRole('textbox', { name: 'What to do' }).fill('Look for old packages');
+  await page.getByRole('button', { name: /^Project: / }).click();
+  const notes = page.getByRole('menuitemradio', { name: /^notes/ });
+  await expect(notes).toContainText('Has no commit yet');
+  await expect(notes).not.toBeChecked();
+  await page.screenshot({ path: test.info().outputPath('menu.png') });
+  await notes.click();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  const problem = page.getByRole('alert').filter({ hasText: 'A schedule needs a copy to work in, and notes has no commit yet.' });
+  await expect(problem).toContainText('Make a first commit.');
+  await expect(page.getByRole('textbox', { name: 'What to do' })).toHaveValue('Look for old packages');
+  await page.screenshot({ path: test.info().outputPath('refused.png') });
+
+  // After doing what it says, the same press works.
+  git(bare, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '--allow-empty', '-m', 'First');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Run now' })).toBeVisible();
+});
