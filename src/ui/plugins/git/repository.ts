@@ -112,15 +112,20 @@ export async function discard(repositoryId: string, files: GitFile[]) {
     const { undo, saved } = await link.call('discard', { repositoryId, paths: files.map(({ path }) => path) });
     showSnack(`The changes in ${named(files)} are gone.`, {
       name: `Bring back the changes in ${named(files)}`,
-      run: () => void act(repositoryId, 'other', () => link.call('bringBack', { repositoryId, undo })).then((works) => works && say('The changes are back')),
+      run: () => void bringBack(repositoryId, undo),
     });
     return { saved };
   });
 }
 
+export async function bringBack(repositoryId: string, undo: string) {
+  if (await act(repositoryId, 'other', () => link.call('bringBack', { repositoryId, undo }))) say('The changes are back');
+}
+
 export async function forgetSaved(repositoryId: string) {
   change(repositoryId, { saved: [] });
-  if (stateOf(repositoryId)?.saved.length) await act(repositoryId, 'other', async () => void (await link.call('forgetSaved', { repositoryId })));
+  const state = stateOf(repositoryId);
+  if (state?.saved.length || state?.discarded) await act(repositoryId, 'other', async () => void (await link.call('forgetSaved', { repositoryId })));
 }
 
 /** Shows all changes of a repository, at this file. */

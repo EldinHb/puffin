@@ -11,12 +11,15 @@ import { logFault } from './log.ts';
 import type { Queue } from './queue.ts';
 import { repository } from './repositories.ts';
 import type { Store } from './store.ts';
-import { A_REPOSITORY, AwayError, BY_GIT, checkTake, doTake, dropHalf, entriesIn, findKept, findLate, isByGit, LATE, markTold, keptPlacesIn, stateOfTake, tidyAfter, TornError, type Change, type Entry, type Files, type Saved, type Take } from './take.ts';
+import { A_REPOSITORY, AwayError, BY_GIT, checkTake, doTake, dropHalf, entriesIn, findKept, findLate, isByGit, LATE, markTold, keptPlacesIn, same, stateOfTake, tidyAfter, TornError, type Change, type Entry, type Files, type Saved, type Take } from './take.ts';
 
 /** The setting that holds what is going on in a repository, so that the next engine can finish it. */
 const GOING_ON = 'moving:';
 /** And what programs still wrote in files that it replaced, until the user has seen it. */
 const SAVED = 'saved-late:';
+
+/** A discard that a crash cut off, and that the next engine finished. Nobody got its number to bring it back. */
+const DISCARDED = 'discarded:';
 
 const savedIn = (store: Store, repositoryId: string) => JSON.parse(store.setting(SAVED + repositoryId) ?? '[]') as SavedElsewhere[];
 export function noteSaved(store: Store, repositoryId: string, found: Saved[]) {
@@ -82,6 +85,8 @@ export class Moves {
       const [index, last] = await Promise.all([entriesIn(top, ['ls-files', '--stage', '-z'], paths), entriesIn(top, ['ls-tree', '-r', '-z', '--full-tree', from], paths)]);
       const onlyNamed = await onlyNamedIn(top);
       const changes = paths.map((path): Change => ({ path, from: index.has(path) ? { ...index.get(path)!, ...(onlyNamed.has(path) && { isOnlyNamed: true }) } : null, to: last.get(path) ?? null }));
+      const inside = changes.find(({ from, to }) => to?.mode === A_REPOSITORY && same(from, to));
+      if (inside) throw new ProblemError('invalid', `${inside.path} is a repository of its own, and what changed is in there. Nothing was changed.`, 'Discard it there, in a terminal.');
       const undo = randomUUID();
       const saved = await this.carryOut({ repositoryId, repository: top, branch: '', from, to: from, of: undo, files: { changes, now: await digestsOf(top, paths) } });
       return { undo, saved };
@@ -106,7 +111,9 @@ export class Moves {
         const isKnown = !was || (await isInGit(top, was, join(staged, path)));
         return { path, from: to, to: isKnown ? was : to };
       }));
-      return this.carryOut({ repositoryId, repository: top, branch: '', from, to: from, of: `${undo}-back`, files: { changes, now: expected, source } });
+      const saved = await this.carryOut({ repositoryId, repository: top, branch: '', from, to: from, of: `${undo}-back`, files: { changes, now: expected, source } });
+      if (this.discarded(repositoryId)?.undo === undo) this.forgetDiscarded(repositoryId);
+      return saved;
     });
   }
 
@@ -116,6 +123,15 @@ export class Moves {
 
   forgetSaved(repositoryId: string) {
     this.store.removeSetting(SAVED + repositoryId);
+    this.forgetDiscarded(repositoryId);
+  }
+
+  discarded(repositoryId: string): { undo: string; files: string[] } | null {
+    return JSON.parse(this.store.setting(DISCARDED + repositoryId) ?? 'null') as { undo: string; files: string[] } | null;
+  }
+
+  private forgetDiscarded(repositoryId: string) {
+    this.store.removeSetting(DISCARDED + repositoryId);
     this.tell();
   }
 
@@ -172,8 +188,24 @@ export class Moves {
     const state = await stateOfTake(take);
     if (state !== 'begun') await tidyAfter(take); // A crash at the very end leaves only the lock.
     // The user asked for it, so it goes on. When that is not possible now, it is as if it never began.
-    if (state === 'begun') await doTake(take).catch(() => dropHalf(take));
+    const isDiscard = take.files !== undefined && !take.files.source;
+    // From the beginning, so that all of it can be brought back from one place.
+    if (state === 'begun' && isDiscard) await dropHalf(take);
+    const works = state !== 'begun' || (await doTake(take).then(() => true, () => dropHalf(take).then(() => false)));
+    if (works) await noteOld(take);
+    if (works && isDiscard && (await this.isDiscarded(take))) {
+      this.store.setSetting(DISCARDED + repositoryId, JSON.stringify({ undo: take.of, files: take.files!.changes.map(({ path }) => path) }));
+      this.tell();
+    }
     this.store.removeSetting(GOING_ON + repositoryId);
+  }
+
+  /** Whether all of it happened. Otherwise it never began, or was undone. */
+  private async isDiscarded({ repository: top, of, files }: Take): Promise<boolean> {
+    const found = (await Promise.all((await this.placesOf(top)).map((place) => findKept(place, of!)))).find((one) => one !== null);
+    if (!found) return false;
+    const index = await entriesIn(top, ['ls-files', '--stage', '-z'], files!.changes.map(({ path }) => path));
+    return files!.changes.every(({ path, to }) => same(index.get(path), to)) && found.list.steps.every(({ path, old }) => old === null || statOf(join(found.old, path)) !== null);
   }
 
   private async carryOut(given: Take): Promise<SavedElsewhere[]> {
@@ -185,6 +217,7 @@ export class Moves {
     let problem: unknown = null;
     try {
       await doTake(take, saved);
+      await noteOld(take);
     } catch (error) {
       problem = error instanceof TornError ? error.problem : error;
       if (error instanceof TornError) await dropHalf(take).catch((second: unknown) => {
@@ -198,6 +231,11 @@ export class Moves {
     if (problem) return inOtherWords(problem);
     return saved;
   }
+}
+
+/** As git does with a pull, so that `git reset ORIG_HEAD` goes back. */
+async function noteOld({ repository: top, note, from, to }: Take) {
+  if (note && (await headOf(top)) === to) await git(top, ['update-ref', 'ORIG_HEAD', from]).catch((error: unknown) => logFault('noting where a branch was', error));
 }
 
 /** What Accept says, for something that is no Accept. */

@@ -66,7 +66,10 @@ export interface Host {
     bringBack(repositoryId: string, undo: string): Promise<SavedElsewhere[]>;
     /** What programs still wrote in replaced files a moment later, until `forgetSaved`. */
     saved(repositoryId: string): SavedElsewhere[];
+    /** Also forgets `discarded`. */
     forgetSaved(repositoryId: string): void;
+    /** A discard that a crash cut off and that Puffin finished later, so that nobody got its `undo`. */
+    discarded(repositoryId: string): { undo: string; files: string[] } | null;
     /** Returns what ends it. */
     onSaved(tell: () => void): () => void;
     /** For what git itself goes back to, with `work`: what only the user has stays with Puffin. Returns the commits that no branch has any more. Inside `inTurn`. */

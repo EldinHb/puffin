@@ -8,7 +8,7 @@ import { Words } from '../../components/Words.tsx';
 import { drawNow, focusInside } from '../../lib/focus.ts';
 import { markSeen, useEntrance } from '../../lib/motion.ts';
 import { useStore } from '../../lib/store.ts';
-import { cx, plural, when } from '../../lib/text.ts';
+import { cx, listed, plural, when } from '../../lib/text.ts';
 import { Confirm } from '../../shell/Confirm.tsx';
 import { SideScroll } from '../../shell/Sidebar.tsx';
 import { openMenu, showSnack, type MenuItem } from '../../shell/state.ts';
@@ -20,7 +20,7 @@ import { newTerminal } from '../terminal/terminals.ts';
 import { useWhere } from '../where.ts';
 import { GitHubLists } from './GitHubLists.tsx';
 import { CHANGES, FROM } from './names.ts';
-import { askPush, branchesOf, branchName, change, commit, discard, forgetSaved, giveUp, lookForNew, messages, nextCommit, openDiff, pull, push, removeBranch, states, switchTo, tick, ticked, useDoing, write } from './repository.ts';
+import { askPush, bringBack, branchesOf, branchName, change, commit, discard, forgetSaved, giveUp, lookForNew, messages, nextCommit, openDiff, pull, push, removeBranch, states, switchTo, tick, ticked, useDoing, write } from './repository.ts';
 
 /** The user's own changes. What agents change is in their chats, until it is accepted. */
 export function GitList() {
@@ -66,6 +66,7 @@ function Shown({ repositoryId, state }: { repositoryId: string; state: GitState 
     <>
       <Branch repositoryId={repositoryId} state={state} />
       <Trouble repositoryId={repositoryId} />
+      <Discarded repositoryId={repositoryId} state={state} />
       <NotInPlace repositoryId={repositoryId} state={state} />
       {state.busyWith && <Unfinished repositoryId={repositoryId} what={state.busyWith} />}
       <Changes repositoryId={repositoryId} state={state} />
@@ -205,6 +206,25 @@ function Trouble({ repositoryId }: { repositoryId: string }) {
   );
 }
 
+/** Puffin was cut off during it, so nobody could offer this at the time. */
+function Discarded({ repositoryId, state }: { repositoryId: string; state: GitState }) {
+  if (!state.discarded) return null;
+  const { undo, files } = state.discarded;
+  return (
+    <div className="gitask" role="status">
+      <p>Puffin stopped while it discarded your changes in {listed(files.slice(0, 3))}{files.length > 3 && ` and ${plural(files.length - 3, 'more file')}`}, and finished that later.</p>
+      <div className="row">
+        <button type="button" className="tonal" onClick={() => void bringBack(repositoryId, undo)}>
+          Bring them back
+        </button>
+        <button type="button" className="text" onClick={() => void forgetSaved(repositoryId)}>
+          Close
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function NotInPlace({ repositoryId, state }: { repositoryId: string; state: GitState }) {
   const { saved } = useDoing(repositoryId);
   const files = [...saved, ...state.saved.filter(({ place }) => !saved.some((one) => one.place === place))];
@@ -226,7 +246,7 @@ function Unfinished({ repositoryId, what }: { repositoryId: string; what: NonNul
   const cancel = useRef<HTMLButtonElement>(null);
   return (
     <div className="gitask" role="status">
-      <p>A {what} is not finished. Solve what clashes, tick it, and finish it in a terminal.</p>
+      <p>{what === 'clash' ? 'Two versions clash here. Solve that and tick it, or go back. A stash stays in git’s list until you drop it.' : `A ${what} is not finished. Solve what clashes, tick it, and finish it in a terminal.`}</p>
       <div className="row">
         {isOn('terminal') && (
           <button type="button" className="tonal" onClick={() => void newTerminal({ kind: 'own', repositoryId })}>

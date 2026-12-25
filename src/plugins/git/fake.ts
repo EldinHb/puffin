@@ -63,7 +63,7 @@ export const fakeGit = (pace = 15) => ({
           log,
           state: {
             branch: 'main', head: newest.id, busyWith: null, upstream: { name: 'origin/main', ahead: 1, behind: 0, fetchedAt: Date.now() - HOUR }, unpushed: [newest],
-            files: [file('README.md', 'changed', 'yes'), file('src/frost/warning.ts', 'changed'), file('src/plants.ts', 'changed', 'part'), file('notes.txt', 'added')], saved: [],
+            files: [file('README.md', 'changed', 'yes'), file('src/frost/warning.ts', 'changed'), file('src/plants.ts', 'changed', 'part'), file('notes.txt', 'added')], saved: [], discarded: null,
           },
           branches: ['main', 'summer', 'old-idea'], remote: 2, undo: new Map(), plan: null,
         };
@@ -209,7 +209,7 @@ export const fakeGit = (pace = 15) => ({
           change(repositoryId, { files: [...one.state.files, ...files] });
           return { saved: [] };
         },
-        forgetSaved: ({ repositoryId }) => change(repositoryId, { saved: [] }),
+        forgetSaved: ({ repositoryId }) => change(repositoryId, { saved: [], discarded: null }),
         log: ({ repositoryId, after }) => {
           const { log } = of(repositoryId);
           const [first, before = '0'] = after?.split(' ') ?? [log[0]!.id];

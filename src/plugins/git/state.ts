@@ -51,7 +51,7 @@ export function busyIn(own: string): GitState['busyWith'] {
 
 /** The commit that git goes back to when this is given up. */
 export async function backTo(git: Git, own: string, what: NonNullable<GitState['busyWith']>): Promise<string> {
-  const places = { rebase: ['rebase-merge/orig-head', 'rebase-apply/orig-head'], 'cherry-pick': ['sequencer/head'], revert: ['sequencer/head'], merge: [], bisect: [], 'git am': [] }[what];
+  const places = { rebase: ['rebase-merge/orig-head', 'rebase-apply/orig-head'], 'cherry-pick': ['sequencer/head'], revert: ['sequencer/head'], merge: [], bisect: [], clash: [], 'git am': [] }[what];
   for (const place of places) {
     const commit = await readFile(join(own, place), 'utf8').catch(() => null);
     if (commit) return commit.trim();
@@ -59,7 +59,7 @@ export async function backTo(git: Git, own: string, what: NonNullable<GitState['
   return (await git('rev-parse', '--verify', `${what === 'git am' ? 'ORIG_HEAD' : 'HEAD'}^{commit}`)).trim();
 }
 
-export async function stateOf(host: Host, top: string): Promise<Omit<GitState, 'saved'>> {
+export async function stateOf(host: Host, top: string): Promise<Omit<GitState, 'saved' | 'discarded'>> {
   const git: Git = (...args) => host.git(top, args);
   const [branch, head, own, { changed }] = await Promise.all([ask(git, 'symbolic-ref', '--quiet', '--short', 'HEAD'), ask(git, 'rev-parse', '--verify', '--quiet', 'HEAD'), git('rev-parse', '--absolute-git-dir'), statusOf(host, top)]);
   const from = branch ? await upstreamOf(git, branch) : null;
@@ -69,7 +69,7 @@ export async function stateOf(host: Host, top: string): Promise<Omit<GitState, '
   const [behind, ahead] = (counts ?? '0\t0').trim().split('\t').map(Number);
   const fetchedAt = await stat(join(own.trimEnd(), 'FETCH_HEAD')).then(({ mtimeMs }) => Math.round(mtimeMs), () => null);
   return {
-    branch, head, busyWith: busyIn(own.trimEnd()),
+    branch, head, busyWith: busyIn(own.trimEnd()) ?? (changed.some(({ index }) => index === 'u') ? 'clash' : null),
     upstream: from && { name: from.name, ahead: ahead!, behind: behind!, fetchedAt },
     unpushed, files: await filesFrom(top, changed),
   };

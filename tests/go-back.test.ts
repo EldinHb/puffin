@@ -136,6 +136,24 @@ test('a commit of a rebase that stopped is told, and stays as long as what is ke
   expect(() => git('cat-file', '-e', made)).toThrow();
 });
 
+test('a stash that clashes is said as a clash, and going back keeps the stash and what was solved', async () => {
+  const states = await client.watch(g, 'state', one);
+  write('a.txt', 'stashed\n');
+  write('b.txt', 'stashed too\n');
+  git('stash', '-q');
+  commit('a.txt', 'newer\n', 'newer');
+  stops('stash', 'pop');
+  await eventually(() => expect(states.at(-1)?.busyWith).toBe('clash'));
+  for (const call of [() => client.call(g, 'commit', { ...one, message: 'x' }), () => client.call(g, 'pull', { ...one, how: null })]) expect(await problem(call())).toBe('Two versions still clash here.');
+  expect(await problem(client.call(g, 'discard', { ...one, paths: ['a.txt'] }))).toMatch(/^Two versions of a\.txt still clash in .*\. Nothing was changed\.$/);
+  write('a.txt', 'half solved\n');
+  await goBack();
+  await eventually(() => expect(states.at(-1)).toMatchObject({ busyWith: null, files: [] }));
+  expect([read('a.txt'), git('stash', 'list').split('\n').length]).toEqual(['newer\n', 1]);
+  const [found] = await kept();
+  expect([found!.files, read('a.txt', found!.place)]).toEqual([['a.txt', 'b.txt'], 'half solved\n']);
+});
+
 test('nothing is kept when nothing goes', async () => {
   commit('more.txt', '1\n', 'more');
   git('switch', '-q', 'side');

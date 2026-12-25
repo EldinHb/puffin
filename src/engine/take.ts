@@ -269,14 +269,20 @@ async function replaceAll(take: Take, folder: string, saved: Saved[], { places: 
       const late = await changedIn(join(room, 'old'), steps);
       if (late.length) throw inTheirWay(late, new Set(late));
       // Before the end, because after a crash there nobody would look at them again. Undoing makes them again.
+      await dropRepositories(folder, changes);
       await dropEmpty(folder, changes.filter((one) => !hasFileAfter(one, take.files)));
+      await makeRepositories(folder, changes);
       checkPlaced(folder, changes.map((one) => ({ path: one.path, comes: hasFileAfter(one, take.files) })), left);
       await finishIndex(folder, index, join(own, 'index'), () => {
         if (!lock.isOurs() || signOf(join(own, 'index')) !== plan.index) throw refuse('Something else used git here at the same moment, or deleted its lock. Nothing was changed.', 'Accept again.');
       });
     } catch (error) {
       try {
+        const back = changes.map(({ path, from, to }) => ({ path, from: to, to: from }));
+        await dropRepositories(folder, back);
         await putBack(folder, room, steps);
+        await dropEmpty(folder, back.filter(({ from, to }) => from && !fileOf(from) && !to));
+        await makeRepositories(folder, back);
         await moveBranch(undoing(take));
       } catch (second) {
         // Say where their files are, as long as they are not back.
@@ -550,7 +556,7 @@ export async function dropHalf(take: Take) {
 export async function findKept(place: string, of: string): Promise<{ list: List; old: string; staged: string } | null> {
   for (const { folder } of await keptIn(place)) {
     const list = await readListIn(join(folder, 'was')).catch(() => null);
-    if (list?.of === of) return { list, old: join(folder, 'was/old'), staged: stagedIn(join(folder, 'was')) };
+    if (list?.of === of && list.canComeBack) return { list, old: join(folder, 'was/old'), staged: stagedIn(join(folder, 'was')) };
   }
   return null;
 }
@@ -573,6 +579,7 @@ async function locked(take: Take, folder: string, saved: Saved[], work: (places:
       // Of an engine with other data, that was cut off. It can begin again.
       await putBack(folder, room, half.steps);
       if (!half.entries) await moveBranch(undoing({ ...half, repositoryId: '', repository: folder })).catch(() => {}); // It did not move yet, or went on.
+      await writeWhole(listIn(room), JSON.stringify({ ...half, canComeBack: false } satisfies List)); // It is back already.
       await markOver(room);
     }
     if (!isOurs && (await exists(listIn(room)))) await archive(take, folder, common, room, saved);
@@ -609,7 +616,8 @@ async function clearRoom(take: Take, folder: string, common: string, room: strin
   if ((await exists(join(room, 'old'))) && (await Promise.all(PARTS.map((name) => filesIn(room, name).catch(() => [])))).some(({ length }) => length)) {
     const gone = join(room, `gone-${randomUUID().slice(0, 8)}`);
     await mkdir(gone);
-    if (await exists(listIn(room))) await copyFile(listIn(room), listIn(gone));
+    const list = await readListIn(room);
+    if (list) await writeWhole(listIn(gone), JSON.stringify({ ...list, canComeBack: false } satisfies List)); // The one that is finished later has all of it.
     for (const name of PARTS) await rename(join(room, name), join(gone, name)).catch(ifMissing);
     await archive(take, folder, common, gone, saved);
   }
@@ -947,7 +955,9 @@ async function lookAt(folder: string, changes: Change[], still: Halfway | null, 
   throw inTheirWay([...inTheWay], known);
 }
 
-const hasFileAfter = ({ path, to }: Change, files?: Files) => (files?.source ? files.source.digests[path] !== null : to !== null);
+/** What git writes for it. Of a repository inside this one it only makes the folder, and leaves what is in it alone. */
+const fileOf = (entry: Entry | null) => (entry?.mode === A_REPOSITORY ? null : entry);
+const hasFileAfter = ({ path, to }: Change, files?: Files) => (files?.source ? files.source.digests[path] !== null : fileOf(to) !== null);
 
 /** How each file is now, read as git would add it. Adds what is something else to `inTheWay`. `still` is for when it is half done. */
 async function stateOf(folder: string, changes: Change[], inTheWay: Set<string>, still: Halfway | null, files?: Files): Promise<Map<string, State>> {
@@ -965,8 +975,8 @@ async function stateOf(folder: string, changes: Change[], inTheWay: Set<string>,
     const found = new Map<string, Entry & { isLeftOut: boolean }>();
     for (const line of output.split('\0').filter(Boolean)) {
       const [mark, mode, oid, stage] = line.slice(0, line.indexOf('\t')).split(' ') as [string, string, string, string];
-      if (stage !== '0') throw refuse(`You are in the middle of a merge in ${folder}. Nothing was changed.`, 'Finish or abort it, then accept again.');
       const path = line.slice(line.indexOf('\t') + 1);
+      if (stage !== '0') throw refuse(`Two versions of ${path} still clash in ${folder}. Nothing was changed.`, 'Solve that and stage it, or go back to before it. Then accept again.');
       if (paths.has(path)) found.set(path, { mode, oid, isLeftOut: mark === 'S' });
     }
     return found;
@@ -985,6 +995,13 @@ async function stateOf(folder: string, changes: Change[], inTheWay: Set<string>,
   for (const { path, from, to } of changes) {
     const file = now.get(path);
     const index = staged.get(path);
+    const isInTheWay = !same(index, from) && !same(index, to);
+    if ((from ?? to)?.mode === A_REPOSITORY && !fileOf(from) && !fileOf(to)) {
+      const stat = stats.get(path) ?? null;
+      if (isInTheWay || (stat && !stat.isDirectory())) inTheWay.add(path);
+      states.set(path, { isOld: false, isNew: true, stat });
+      continue;
+    }
     if (files) {
       // By the file itself: what git reads can be the same for two files.
       const stat = stats.get(path);
@@ -992,15 +1009,15 @@ async function stateOf(folder: string, changes: Change[], inTheWay: Set<string>,
       const digest = isThere && stat && !stat.isDirectory() ? await digestOf(join(folder, path)) : null;
       // The file of another path, that only differs in capitals. Then this one is not there.
       const isOther = isThere && !stat && statOf(join(folder, path)) !== null;
-      const isDone = files.source ? digest === files.source.digests[path] : same(file, to);
-      if ((!isDone && !isOther && digest !== files.now[path]) || (!same(index, from) && !same(index, to))) inTheWay.add(path);
+      const isDone = files.source ? digest === files.source.digests[path] : same(file, fileOf(to));
+      if ((!isDone && !isOther && digest !== files.now[path]) || isInTheWay) inTheWay.add(path);
       states.set(path, { isOld: !isDone && !(index?.isLeftOut && !stat), isNew: isDone, stat: stat! });
       continue;
     }
-    if ((!same(file, from) && !same(file, to)) || (!same(index, from) && !same(index, to))) inTheWay.add(path);
+    if ((!same(file, fileOf(from)) && !same(file, fileOf(to))) || isInTheWay) inTheWay.add(path);
     // A file that a sparse checkout leaves out is not written either.
     const isLeftOut = index?.isLeftOut === true && !stats.get(path);
-    states.set(path, { isOld: !same(file, to) && !isLeftOut, isNew: same(file, to), stat: stats.get(path)! });
+    states.set(path, { isOld: !same(file, fileOf(to)) && !isLeftOut, isNew: same(file, fileOf(to)), stat: stats.get(path)! });
   }
   return states;
 }
@@ -1093,7 +1110,7 @@ async function makeFiles(folder: string, commit: string, changes: Change[], wait
       const inside = new Set((await run(['sparse-checkout', 'check-rules', '-z'], asInput(added))).split('\0'));
       for (const path of added) if (!inside.has(path) && !(await exists(join(folder, path)))) left.add(path);
     }
-    const written = waiting.flatMap(({ path, to }) => ((source ? source.digests[path] !== null : to) && !left.has(path) ? [path] : []));
+    const written = waiting.flatMap(({ path, to }) => ((source ? source.digests[path] !== null : fileOf(to)) && !left.has(path) ? [path] : []));
     if (source) await cloneExactly(source.place, files, written);
     // The new attributes say how the new files are written.
     else if (written.length) await run(['checkout-index', '--force', '-z', '--stdin', `--prefix=${files}/`], asInput(written), { env: { GIT_ATTR_SOURCE: commit } });
@@ -1239,6 +1256,14 @@ async function copyNew(from: string, to: string) {
 async function isBeginningOf(part: string, whole: string): Promise<boolean> {
   const [one, all] = await Promise.all([part, whole].map((path) => readFile(path).catch(() => null)));
   return !!one && !!all && all.subarray(0, one.length).equals(one);
+}
+
+/** The empty folder of a repository that is not in the new commit. One with something in it stays, as with git. */
+async function dropRepositories(folder: string, changes: Change[]) {
+  for (const { path, from, to } of changes) if (from && !fileOf(from) && !to && isWithin(folder, path)) await rmdir(join(folder, path)).catch(() => {});
+}
+async function makeRepositories(folder: string, changes: Change[]) {
+  for (const { path, to } of changes) if (to && !fileOf(to) && isWithin(folder, path)) await mkdir(join(folder, path), { recursive: true });
 }
 
 /** A folder with nothing but empty folders in it. */

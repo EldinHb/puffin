@@ -38,8 +38,8 @@ export const GitState = z.object({
   /** Null when no branch is open; then `head` says where it is. */
   branch: z.string().nullable(),
   head: z.string().nullable(),
-  /** What is not finished. Only the terminal can finish it; `giveUp` goes back. */
-  busyWith: z.enum(['merge', 'rebase', 'git am', 'cherry-pick', 'revert', 'bisect']).nullable(),
+  /** What is not finished. "clash" is of a stash, or of something else that git does not remember; once it is solved and staged it is over. Of the others only the terminal can finish it; `giveUp` goes back. */
+  busyWith: z.enum(['merge', 'rebase', 'git am', 'cherry-pick', 'revert', 'bisect', 'clash']).nullable(),
   /** Where it pushes to and pulls from. Null when the branch is only here. `ahead` and `behind` are as of the last fetch. */
   upstream: z.object({ name: z.string(), ahead: z.number().int(), behind: z.number().int(), fetchedAt: z.number().nullable() }).nullable(),
   /** The commits that a push would send, newest first, at most 30. */
@@ -47,6 +47,8 @@ export const GitState = z.object({
   files: z.array(GitFile),
   /** What a program still wrote in a file a moment after a discard, a pull or another branch replaced it, and where Puffin has it. Say so until `forgetSaved`. */
   saved: Saved.default([]),
+  /** A discard that a crash cut off and that Puffin finished at its next start: offer `bringBack`, until `forgetSaved`. */
+  discarded: z.object({ undo: z.string(), files: z.array(z.string()) }).nullable().default(null),
 });
 export type GitState = z.infer<typeof GitState>;
 
