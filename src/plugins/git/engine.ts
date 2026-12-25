@@ -15,7 +15,7 @@ import { askAccount, askIssues, askOne, askPulls, asText, readLink } from './que
 import { Reviews } from './review.ts';
 import { Watching, WATCH_PACES, type WatchPaces } from './watch.ts';
 import { doPush, idOf, planOf, shownPlan } from './push.ts';
-import { ask, busyIn, logOf, stateOf, upstreamOf, type Git } from './state.ts';
+import { ask, backTo, busyIn, logOf, stateOf, upstreamOf, type Git } from './state.ts';
 
 /** In bytes, of one side of a diff. */
 const LARGEST = 1024 * 1024;
@@ -108,6 +108,11 @@ export const gitWith = (paces: Paces) => ({
       };
     }
 
+    async function checkSolved(top: string) {
+      await checkFinished(top);
+      if (await ask(gitIn(top), 'ls-files', '--unmerged')) throw new ProblemError('invalid', 'Two versions still clash here.', 'Solve that and tick it, or go back to before it.');
+    }
+
     async function checkFinished(top: string) {
       const what = busyIn((await gitIn(top)('rev-parse', '--absolute-git-dir')).trimEnd());
       if (what) throw new ProblemError('invalid', `A ${what} is not finished here.`, what === 'bisect' ? 'Finish it in a terminal.' : 'Finish it in a terminal, or go back to before it.');
@@ -129,7 +134,7 @@ export const gitWith = (paces: Paces) => ({
       let hasEnded = false;
       const tell = async () => {
         const began = Date.now();
-        const state = { ...(await stateOf(host, top)), saved: host.moves.saved(repositoryId) };
+        const state = { ...(await stateOf(host, top)), saved: host.moves.saved(repositoryId), discarded: host.moves.discarded(repositoryId) };
         const text = JSON.stringify(state);
         if (text !== last && !hasEnded) send(state);
         last = text;
@@ -173,7 +178,7 @@ export const gitWith = (paces: Paces) => ({
           return {};
         }),
         commit: ({ repositoryId, message }) => change(repositoryId, 'a commit', async (top) => {
-          await checkFinished(top);
+          await checkSolved(top);
           const git = gitIn(top);
           const before = await ask(git, 'rev-parse', '--verify', '--quiet', 'HEAD');
           await own.run(top, ['commit', '--quiet', '--file=-'], `${message}\n`);
@@ -260,24 +265,31 @@ export const gitWith = (paces: Paces) => ({
         pull: ({ repositoryId, how }) => during('a pull', async () => {
           const top = await topOf(repositoryId);
           const git = gitIn(top);
-          await checkFinished(top);
+          await checkSolved(top);
           await fetch(own, gitIn, top);
           const branch = await ask(git, 'symbolic-ref', '--quiet', '--short', 'HEAD');
           const from = branch && (await upstreamOf(git, branch));
           if (!from) throw new ProblemError('invalid', branch ? `${branch} is only on this computer, so there is nothing to pull.` : 'No branch is open, so there is nothing to pull into.', branch ? 'Push it first.' : 'Switch to a branch first.');
           const before = await ask(git, 'rev-parse', 'HEAD');
-          const saved = await host.moves.goTo(repositoryId, from.commit, how, from.name);
+          const { saved, leftOut } = await host.moves.goTo(repositoryId, from.commit, how, from.name);
           if ((await ask(git, 'rev-parse', 'HEAD')) !== before) await own.hook(top, 'post-merge', ['0']);
-          return { saved };
+          return { saved, leftOut };
         }),
         giveUp: ({ repositoryId }) => change(repositoryId, 'a change in git', async (top) => {
-          const what = busyIn((await gitIn(top)('rev-parse', '--absolute-git-dir')).trimEnd());
+          const git = gitIn(top);
+          const at = (await git('rev-parse', '--absolute-git-dir')).trimEnd();
+          const what = busyIn(at) ?? ((await ask(git, 'ls-files', '--unmerged')) ? 'clash' : null);
           if (!what) throw new ProblemError('invalid', 'Nothing is unfinished here any more.');
           if (what === 'bisect') throw new ProblemError('invalid', 'Puffin does not end a bisect.', 'Run `git bisect reset` in a terminal.');
           const { changed } = await statusOf(host, top);
-          await host.moves.keepCopies(top, changed.flatMap(({ path, from }) => [path, ...(from ? [from] : [])]), `Your files from before Puffin ended a ${what}.`);
-          await own.run(top, [what, '--abort']);
-          return {};
+          const about = { to: await backTo(git, at, what), changed: changed.flatMap(({ path, from }) => [path, ...(from ? [from] : [])]), what: `Your files from before Puffin ended a ${what}: in old as they were, in staged as they were in the index.` };
+          const commits = await host.moves.goBack(top, about, async () => {
+            await own.run(top, what === 'clash' ? ['reset', '--merge'] : [what === 'git am' ? 'am' : what, '--abort']).catch((error: unknown) => {
+              const path = /Entry '(.+)' not uptodate/.exec(error instanceof Error ? error.message : '')?.[1];
+              throw path ? new ProblemError('invalid', `You changed ${path} again after you staged it, and git does not go back then. Nothing was changed.`, 'Stage it again, or undo that last change. Then go back.') : error;
+            });
+          });
+          return { commits };
         }),
         planPush: async ({ repositoryId }) => {
           const top = await topOf(repositoryId);

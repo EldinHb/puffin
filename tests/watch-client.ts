@@ -5,14 +5,14 @@ import type { TurnEvents, TurnInput } from '../src/engine/agents/agent.ts';
 import type { RoundItem, WatchItem } from '../src/protocol/index.ts';
 import { gitWith } from '../src/plugins/git/engine.ts';
 import { agentThat, eventually, naming, online, start, stop, type TestClient } from './engine-client.ts';
-import { GitHubStandIn, type Pull, type Repo } from './github.ts';
-import { agentIds, AT, callTool, github as before, opened } from './github-client.ts';
+import type { GitHubStandIn, Pull, Repo } from './github.ts';
+import { agentIds, AT, callTool, gitHubOnPath, github as before, opened } from './github-client.ts';
 import { copiesOf, git, gitIn, home, project, write } from './worktree-client.ts';
 
 // Watching a pull request, with the stand-in for GitHub, real git and an agent that does what a test says.
 
 /** Fast enough for a test. */
-const paces = { look: 50, again: 50, pause: 1, watch: { tick: 20, short: 40, full: 200, quiet: 30 } };
+export const paces = { look: 50, again: 50, pause: 1, watch: { tick: 20, short: 40, full: 200, quiet: 30 } };
 export const plugin = gitWith(paces);
 
 export let github: GitHubStandIn;
@@ -37,7 +37,7 @@ const agent = { ...agentThat(async (input, events) => {
   await work(input, events);
   events.text('said', 'Done.');
 }), worksAlone: true };
-export const run = () => start(0, agent, undefined, (store, queue) => copiesOf(store, queue), [plugin]);
+export const run = (made = plugin) => start(0, agent, undefined, (store, queue) => copiesOf(store, queue), [made]);
 
 /** Not in the temporary folder, where Puffin does not push. */
 let remotes: string;
@@ -48,7 +48,7 @@ beforeEach(async () => {
   const base = join(import.meta.dirname, '../.test-work');
   mkdirSync(base, { recursive: true });
   remotes = realpathSync.native(mkdtempSync(join(base, 'w-')));
-  github = await GitHubStandIn.start(home);
+  github = await gitHubOnPath();
   rmSync(join(home, 'garden-greenhouse.git'), { recursive: true });
   gitIn(home, 'config', '--global', '--remove-section', `url.${join(home, 'garden-greenhouse.git')}`);
   repo = github.add(home, AT, remotes);

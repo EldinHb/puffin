@@ -1,18 +1,13 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState } from 'react';
 import type { Source } from '../../../protocol/index.ts';
 import { Notice } from '../../chat/Notice.tsx';
 import { Icon } from '../../components/Icon.tsx';
-import { isTextList } from '../../lib/check.ts';
-import { savedStore } from '../../lib/saved.ts';
-import { useStore } from '../../lib/store.ts';
 import { cx, plural } from '../../lib/text.ts';
 import { useIsShown } from '../../shell/Sidebar.tsx';
 import type { Seen } from '../link.ts';
 import { Slow } from '../Refused.tsx';
+import { Fold } from './Fold.tsx';
 import { accounts, gist, issues, isOnWatch, nameOf, openSource, pulls, TABS, watches, watchOf } from './github.ts';
-
-/** Which lists are open. Nothing is asked of GitHub for one that is not. */
-const opened = savedStore<string[]>('github-open', [], (saved) => (isTextList(saved) ? saved : null));
 
 /** The issues and pull requests of a repository, when it is on GitHub. */
 export function GitHubLists({ repositoryId }: { repositoryId: string }) {
@@ -27,21 +22,6 @@ export function GitHubLists({ repositoryId }: { repositoryId: string }) {
         <Issues repositoryId={repositoryId} />
       </Fold>
     </>
-  );
-}
-
-function Fold({ id, name, children }: { id: string; name: string; children: ReactNode }) {
-  const isOpen = useStore(opened, (all) => all.includes(id));
-  return (
-    <section aria-label={name}>
-      <h3>
-        <button type="button" aria-expanded={isOpen} onClick={() => opened.set((all) => (isOpen ? all.filter((one) => one !== id) : [...all, id]))}>
-          <Icon name="chevron_right" />
-          <span>{name}</span>
-        </button>
-      </h3>
-      {isOpen && children}
-    </section>
   );
 }
 

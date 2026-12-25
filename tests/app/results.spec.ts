@@ -279,6 +279,33 @@ test('an Accept that was broken off before any repository has the work does not 
   await expect(garden.view.locator('.accepted .repository')).toHaveCount(2);
 });
 
+test('a message for a commit that is made already is not used, and the user still sees it', async ({ puffin: garden }) => {
+  await garden.chooseTwo();
+  await garden.say('A job for both, torn');
+  const own = card(garden.view);
+  await own.getByRole('button', { name: 'Accept into main' }).click();
+  await expect(own.getByRole('button', { name: 'Accept again' })).toBeVisible();
+  const fold = own.getByRole('button', { name: /^Commit message/ });
+  await fold.click();
+  await own.getByRole('textbox', { name: 'Commit message' }).fill('My own words\n\nSee #12.');
+  await own.getByRole('button', { name: 'Accept again' }).click();
+  await expect(own.getByRole('alert')).toContainText('its commit has the message that you gave then');
+  await expect(own.getByRole('textbox', { name: 'Commit message' })).toHaveValue(/^Warn about frost/);
+  await expect(own.getByRole('status').filter({ hasText: 'was not used' })).toContainText('My own words');
+  // It is there after a restart, and Accept finishes what began.
+  await garden.page.reload();
+  await expect(own.locator('.unused')).toContainText('See #12.');
+  await expect(own.locator('.unused').getByRole('button', { name: 'Copy message' })).toBeVisible();
+  for (const look of ['light mode', 'dark mode', 'ledger']) {
+    await garden.palette(look);
+    await garden.settled();
+    expect.soft((await weakText(garden.page)).weak, look).toEqual([]);
+  }
+  await own.getByRole('button', { name: 'Accept again' }).click();
+  await expect(garden.view.locator('.accepted .repository')).toHaveCount(2);
+  await expect(garden.view.locator('.unused')).toHaveCount(0);
+});
+
 test('that there was no connection goes from the card and the message box once it is back', async ({ garden }) => {
   await garden.say('A job that will clash');
   const { view } = garden;
@@ -583,4 +610,40 @@ test('all of it can be read: light, dark and Ledger, both sizes, in a narrow pan
   await garden.size(1440, 900);
   for (let step = 0; step < 12; step++) await page.keyboard.press('Meta+=');
   await look('as large as it goes');
+});
+
+test('a result that does not have the newest work says so, and Accept waits until it does', async ({ garden }) => {
+  const { view, page } = garden;
+  await garden.say('A job for the frost warning');
+  await expect(card(view).getByRole('heading', { name: 'Ready to accept' })).toBeVisible();
+  await garden.say('And an unreadable note');
+  await expect(view).toContainText('The work is done, but Puffin could not look at what changed.');
+  await expect(card(view)).toHaveCount(1);
+  await expect(card(view).getByRole('heading', { name: 'Cannot be accepted yet' })).toBeVisible();
+  await expect(card(view)).toContainText('There is newer work in the copy of this chat that this result does not show');
+  await expect(card(view).getByRole('button', { name: /^Accept/ })).toHaveCount(0);
+  await expect(page.locator('#side')).toContainText('Failed');
+  await garden.settled();
+  if (process.env.PUFFIN_SHOTS) await page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/unseen.png` });
+  await card(view).getByRole('button', { name: 'Bring it up to date' }).click();
+  await expect(card(view).getByRole('heading', { name: 'Ready to accept' })).toBeVisible();
+  await expect(card(view).locator('.files li')).toHaveCount(2);
+  await expect(view).toContainText('Puffin has looked since then. The result has all of the work.');
+  await expect(page.getByRole('region', { name: 'Needs you' })).toContainText('Ready to accept');
+  await expect(page.locator('#side')).not.toContainText('Failed');
+  await garden.settled();
+  if (process.env.PUFFIN_SHOTS) await page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/unseen-solved.png` });
+  await card(view).getByRole('button', { name: 'Accept into main' }).click();
+  await expect(card(view)).toHaveCount(0);
+});
+
+test('a stopped turn that Puffin could not look at says so, also without an older result', async ({ garden }) => {
+  const { view, page } = garden;
+  await garden.send('A long job with an unreadable note');
+  await view.getByRole('button', { name: 'Stop' }).click();
+  await expect(view).toContainText('You stopped this.');
+  await expect(view.locator('.notice')).toContainText('Puffin could not look at what changed.');
+  await expect(view.locator('.notice')).toContainText('Nothing is lost: the work is in the copy of this chat.');
+  await garden.settled();
+  if (process.env.PUFFIN_SHOTS) await page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/unseen-stopped.png` });
 });

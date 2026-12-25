@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { expect, test } from 'vitest';
 import { eventually, stop } from './engine-client.ts';
-import { again, commits, ended, fixes, github, pull, repo, thread, turns, watched, works, written } from './watch-client.ts';
+import { again, commits, ended, fixes, github, pull, repo, rounds, thread, turns, watched, works, written } from './watch-client.ts';
 
 // Each step that others can see, and what can go wrong with it. Whatever happens: one push, one answer,
 // one request to look again.
@@ -18,6 +18,8 @@ const hows = ['lost', 'away', 'the engine stops'] as const;
 const once = async (client: Parameters<typeof ended>[0], chatId: string) => {
   await ended(client, chatId);
   await sleep(300);
+  const { turns: all } = client.chat(chatId);
+  for (const { turnId } of rounds(client, chatId)) expect(turnId).not.toBe(all[0]!.id); // That one began the watch.
   expect([commits(), written().length, pull.threads![0]!.comments.length, pull.requests, pull.threads![0]!.resolved]).toEqual([2, 1, 2, ['noor'], true]);
 };
 

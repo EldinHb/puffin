@@ -2,9 +2,8 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { delimiter, join } from 'node:path';
-import { vi } from 'vitest';
-import { gitIn } from './worktree-client.ts';
+import { join } from 'node:path';
+import { gitIn } from './git-in.ts';
 
 // Plays GitHub behind a stand-in for `gh`. The answers have the shape of the real ones, as far as
 // tests/fixtures/github and the published schema show it. It refuses what it does not know.
@@ -62,9 +61,12 @@ export class GitHubStandIn {
   /** Runs when it did what was asked, and before anybody hears it. */
   after: (name: string) => void = () => {};
   private count = 50;
+  /** Where git reads that the address of GitHub leads to this disk. */
+  settings = ['--global'];
   private constructor(private readonly server: Server) {}
 
-  static async start(home: string): Promise<GitHubStandIn> {
+  /** Puts its `gh` in this folder. */
+  static async start(bin: string): Promise<GitHubStandIn> {
     const server = createServer((request, response) => {
       let text = '';
       request.setEncoding('utf8').on('data', (piece: string) => (text += piece));
@@ -75,7 +77,6 @@ export class GitHubStandIn {
     });
     const standIn = new GitHubStandIn(server);
     await new Promise<void>((go) => server.listen(0, '127.0.0.1', go));
-    const bin = join(home, 'stand-ins');
     mkdirSync(bin, { recursive: true });
     const program = `#!${process.execPath}
 let input = '';
@@ -88,7 +89,6 @@ process.stdin.on('data', (piece) => (input += piece)).on('end', async () => {
 });
 `;
     writeFileSync(join(bin, 'gh'), program, { mode: 0o755 });
-    vi.stubEnv('PATH', [bin, process.env.PATH].join(delimiter));
     return standIn;
   }
 
@@ -100,7 +100,7 @@ process.stdin.on('data', (piece) => (input += piece)).on('end', async () => {
   add(home: string, name: string, place = home): Repo {
     const repo: Repo = { git: join(place, `${name.replace('/', '-')}.git`), pulls: [], writers: [], issues: [] };
     gitIn(home, 'init', '-q', '--bare', repo.git);
-    gitIn(home, 'config', '--global', '--add', `url.${repo.git}.insteadOf`, `git@github.com:${name}.git`);
+    gitIn(home, 'config', ...this.settings, '--add', `url.${repo.git}.insteadOf`, `git@github.com:${name}.git`);
     this.repos.set(name, repo);
     return repo;
   }
@@ -173,7 +173,8 @@ process.stdin.on('data', (piece) => (input += piece)).on('end', async () => {
         return answer({ issueOrPullRequest: {
           __typename: 'PullRequest', number: pull.number, url: urlOf(at, pull), title: pull.title, body: pull.body, state: pull.state, headRefOid: pull.headOid, baseRefName: pull.base, author: person(pull.author), comments: { nodes: [] },
           reviews: { nodes: [{ id: 'r1', submittedAt: AT, body: 'Looks fine.\r\n', author: person('robot[bot]') }, { id: 'r2', submittedAt: null, body: 'Not sent yet', author: person(this.me) }] },
-          reviewThreads: { nodes: [{ isResolved: true, path: 'a.txt', line: null, originalLine: 2, comments: { nodes: [{ id: 't1', createdAt: '2026-12-23T10:00:00Z', body: 'Why?', author: person('noor') }] } }] },
+          reviewThreads: { nodes: [{ isResolved: true, path: 'a.txt', line: null, originalLine: 2, comments: { nodes: [{ id: 't1', createdAt: '2026-12-23T10:00:00Z', body: 'Why?', author: person('noor') }] } },
+            ...(pull.threads ?? []).map((one) => ({ isResolved: one.resolved, path: one.path, line: one.line, originalLine: one.line, comments: { nodes: one.comments.map(({ id, body, author }) => ({ id, createdAt: AT, body, author: person(author) })) } }))] },
         } });
       }
     }

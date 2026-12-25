@@ -178,5 +178,5 @@ test('Git: a merge that is not finished says so, can be finished in a terminal, 
   expect(readFileSync(join(project, 'sum.js'), 'utf8')).toBe('mine\n');
   await page.locator('#rail').getByRole('button', { name: 'Settings' }).click();
   await side.getByRole('button', { name: 'Kept files' }).click();
-  await expect(page.locator('.content[data-focus]').getByRole('listitem').filter({ hasText: project })).toBeVisible();
+  await expect(page.locator('.content[data-focus]').getByRole('listitem').filter({ hasText: project })).toContainText('sum.js');
 });

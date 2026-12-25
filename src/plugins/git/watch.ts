@@ -315,14 +315,15 @@ export class Watching {
   }
 
   /** The chat shows what the record says, also when the engine stopped between the two. */
-  private show(one: Record_) {
+  private show(one: Record_, hasTurn = false) {
     const { host } = this.tools;
     const { round, card, chatId, source, signature } = one;
     const put = (id: string, item: NewItem) => {
       if (host.chats.item(id)) host.chats.changeItem(id, item);
       else host.chats.addItem(chatId, item, id);
     };
-    if (round && (round.phase !== 'begin' || round.head)) {
+    // Not before its own turn began: it would stand in the one before.
+    if (round && (hasTurn || host.chats.item(round.itemId))) {
       put(round.itemId, {
         kind: 'round', source, round: one.rounds + 1, comments: commentsOf(round.units), files: round.work?.files ?? [], tests: round.tests,
         pushed: round.push === 'done' && round.work ? { commit: round.work.commit, branch: one.branch, at: round.pushedAt! } : null,
@@ -470,20 +471,23 @@ export class Watching {
       this.save(one);
       return false;
     }
+    // The user has just chosen these, so there is nothing to wait for. The others wait until nobody writes any more.
+    const chosen = units.filter(({ parts }) => parts.every(({ id, hash }) => one.ticked[id] === hash));
     const key = hashOf(units.map(({ parts }) => parts.map(({ id, hash }) => [id, hash])));
     if (one.quiet?.key !== key) {
       one.quiet = { key, since: now };
       one.eventAt = now;
     }
-    if (now - one.quiet.since < this.paces.quiet) {
+    if (!chosen.length && now - one.quiet.since < this.paces.quiet) {
       one.nextAt = Math.min(now + this.paces.short, one.quiet.since + this.paces.quiet);
       this.save(one);
       return false;
     }
     one.quiet = null;
-    one.round = newRound(units);
+    const ready = chosen.length ? chosen : units;
+    one.round = newRound(ready);
     if (one.rounds >= one.mostRounds) return this.ask(one, 'rounds', `An agent worked on comments here ${one.rounds} times, which is as often as you allowed. There are new ones.`);
-    const again = units.filter(({ talkId }) => (one.again[talkId] ?? 0) >= MOST_AGAIN);
+    const again = ready.filter(({ talkId }) => (one.again[talkId] ?? 0) >= MOST_AGAIN);
     if (again.length) return this.ask(one, 'unclear', 'The same thread came back after two answers, so the agent does not seem to understand it.', null, again);
     return true;
   }
@@ -566,7 +570,6 @@ export class Watching {
     await this.checkPlace(one);
     round.head = await host.remote.fetch(one.repositoryId, placeOf(one), `${refFor(one)}/head`);
     Object.assign(round, { answers: [], work: null, tests: null, isReminded: false, isFixing: false });
-    this.show(one);
     const about = round.units.map((unit) => describe(unit)).join('\n\n---\n\n');
     return this.letWork(one, round, { text: about, instructions: instructionsFor(one, round), commit: round.head });
   }
@@ -583,6 +586,7 @@ export class Watching {
       if (error instanceof ProblemError && error.problem.code === 'over-limit') return this.ask(one, 'limit', 'This chat used what you allowed.');
       throw error;
     }
+    this.show(one, true);
     return true;
   }
 
@@ -594,6 +598,7 @@ export class Watching {
       round.phase = 'begin';
       return true;
     }
+    this.show(one, true); // The engine can have stopped before it did.
     if (turn.state === 'stopped' && turn.stoppedBy === 'limit') return this.ask(one, 'limit', 'This chat used what you allowed.');
     if (turn.state === 'stopped' && turn.stoppedBy === 'user') return this.ask(one, 'unclear', 'You stopped the agent.');
     if (turn.state !== 'done') {

@@ -58,10 +58,11 @@ export function Result({ item }: { item: ResultItem }) {
   }
 }
 
-/** In a chat that works in the folder itself. The changes are there already, which is said once. */
+/** Where nothing can be accepted. In a chat that works in the folder itself the changes are there already, which is said once. */
 function Shown({ item, count }: { item: ResultItem; count: string }) {
   const why = useEngine((state) => state.repositories.find(({ id }) => id === item.repositories[0]?.repositoryId)?.noWorktrees?.message);
-  const saysWhy = useSaidOnce(`in-folder:${item.chatId}`, item.id, true);
+  const isInFolder = useEngine((state) => state.chats.get(item.chatId)?.chat.byItself === undefined); // A watch has its copy, and pushes from it.
+  const saysWhy = useSaidOnce(`in-folder:${item.chatId}`, item.id, isInFolder);
   return (
     <Entering as="section" kind="grow" className="card result" id={item.id} label="Changed files">
       <h3>

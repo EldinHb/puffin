@@ -97,7 +97,8 @@ test('stopped from below, its question goes away too', async ({ garden }) => {
 test('what the tests asked for is opened only when the user ticks it', async ({ garden }) => {
   await watch(garden, 'Read the soil data');
   const card = garden.view.getByRole('region', { name: 'The tests fail' });
-  await expect(card).toContainText('What you open the agent can read too');
+  await expect(card).toContainText('The tests say that they need localhost:5432. Puffin cannot tell whether that is so.');
+  await expect(card).toContainText('It can end up in the pull request.');
   for (const box of await card.getByRole('checkbox').all()) await expect(box).not.toBeChecked();
   await expect(card.getByRole('button', { name: 'Go on', exact: true })).toBeVisible();
   await card.getByRole('checkbox', { name: '/data/soil.csv' }).press(' ');

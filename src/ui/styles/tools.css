@@ -145,7 +145,7 @@ button.place.copy:hover { background: color-mix(in srgb, currentColor 8%, var(--
 .link { color: var(--primary); text-decoration: underline; text-underline-offset: 2px; }
 .round { align-items: stretch; }
 .round .good { color: var(--good); }
-.round > .row { gap: 6px; }
+.round > .row { gap: 6px; flex-wrap: nowrap; }
 .round-body { display: flex; flex-direction: column; gap: 10px; }
 .watchfoot { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; }
 .watchfoot > div { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
