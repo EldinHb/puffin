@@ -2,7 +2,7 @@ import { basename, isAbsolute } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { ProblemError } from '../protocol/index.ts';
 import { sidesOf, type Merged } from './commits.ts';
-import { entriesOf, filesWith, git, isBinaryText, isLargeFile, withEntries, type Entry } from './git.ts';
+import { entriesOf, filesWith, git, isBinaryText, isLargeFile, linesWith, withEntries, type Entry } from './git.ts';
 
 // Which files still clash after newer commits came into a copy, until someone dealt with each of them.
 //
@@ -33,14 +33,20 @@ const same = (one?: Entry, other?: Entry) => one?.oid === other?.oid && one?.mod
 /** Git gives at most 256 MB at once. */
 const TOO_LARGE = 200 * 1024 * 1024;
 
-/** What is too large to read counts as binary: git leaves no markers in it, and it is solved when it is another file. */
-async function textOf(repository: string, entry?: Entry): Promise<string> {
-  if (!entry || entry.mode === '160000') return '';
-  return git(repository, ['cat-file', 'blob', entry.oid], { isWhole: true }).catch(async (error: unknown) => {
-    if (Number(await git(repository, ['cat-file', '-s', entry.oid]).catch(() => 0)) > TOO_LARGE) return '\0';
-    throw error;
-  });
+/**
+ * The text of a file. Of one that is too large only the lines that can be markers, because git puts those in a text of
+ * up to 1 GB. Whether that is a text at all is not known then.
+ */
+async function contentOf(repository: string, entry?: Entry): Promise<{ text: string; isTooLarge: boolean }> {
+  if (!entry || entry.mode === '160000') return { text: '', isTooLarge: false };
+  try {
+    return { text: await git(repository, ['cat-file', 'blob', entry.oid], { isWhole: true }), isTooLarge: false };
+  } catch (error) {
+    if (Number(await git(repository, ['cat-file', '-s', entry.oid]).catch(() => 0)) <= TOO_LARGE) throw error;
+    return { text: await linesWith(repository, entry.oid, '^(<{7}|[|]{7}|={7}|>{7})'), isTooLarge: true };
+  }
 }
+const textOf = async (repository: string, entry?: Entry) => (await contentOf(repository, entry)).text;
 
 function countMarkers(text: string) {
   const found = new Map<string, number>();
@@ -135,7 +141,9 @@ export async function unfinishedIn(top: string, tree: string, before: Clash[]): 
   const open = await Promise.all(clashes.map(async ({ path, left, markers }) => {
     if (markers.length) return true;
     const { ours, theirs } = sides.get(path) ?? {};
-    const canHaveMarkers = ours && theirs && !(await Promise.all([ours, theirs].map((side) => textOf(top, side)))).some(isBinaryText);
+    const contents = await Promise.all([ours, theirs].map((side) => contentOf(top, side)));
+    if (contents.some(({ isTooLarge }) => isTooLarge)) return true; // Until git says that it is solved.
+    const canHaveMarkers = ours && theirs && !contents.some(({ text }) => isBinaryText(text));
     return !canHaveMarkers && (same(left, ours) || same(left, theirs));
   }));
   const isSettled = (clash: Clash) => before.some((one) => one.isSettled && one.path === clash.path && same(one.left, clash.left));
