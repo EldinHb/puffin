@@ -43,7 +43,7 @@ function useItem(about: string) {
 
 const Page = ({ label, children }: { label: string; children: ReactNode }) => (
   <div className="scroll" tabIndex={0} data-first role="region" aria-label={label}>
-    <div className="col page source">{children}</div>
+    <div className="col page source sending">{children}</div>
   </div>
 );
 
