@@ -77,6 +77,8 @@ export interface Host {
     /** Undefined takes it away. */
     write(changes: Record<string, unknown>): void;
   };
+  /** Notes a fault of work that nobody waits for, without its message: that can hold a secret. */
+  fault(during: string, error: unknown): void;
   /** `running` says something else now. After a call it is asked by itself. */
   changed(): void;
   /** The folders of the user that they trust. */

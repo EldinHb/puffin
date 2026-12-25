@@ -6,6 +6,7 @@ import {
   addUsage,
   ProblemError,
   toProblem,
+  visible,
   waitsForUser,
   type Agent,
   type AskItem,
@@ -42,7 +43,6 @@ import { allowAddress, allowAlways, findRepository, openRepository, settingsIfTr
 import { Queue } from './queue.ts';
 import { Results } from './results.ts';
 import { newId, type Store } from './store.ts';
-import { visible } from './visible.ts';
 import { explained } from '../system/problems.ts';
 
 /** How soon the end of a turn is stored again when that failed, in milliseconds. */

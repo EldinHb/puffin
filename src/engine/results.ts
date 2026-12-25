@@ -1,10 +1,9 @@
 import { isDeepStrictEqual } from 'node:util';
-import { ProblemError, toProblem, type ChangedRepository, type FileDiff, type Item, type Params, type Problem, type ResultItem, type TestRun, type Turn, testsOf } from '../protocol/index.ts';
+import { ProblemError, toProblem, type ChangedRepository, type FileDiff, type Item, type Params, type Problem, type ResultItem, type TestRun, type Turn, testsOf, visible } from '../protocol/index.ts';
 import type { Accepted, Copies, Finished, TellSaved } from './copies.ts';
 import { logFault } from './log.ts';
 import type { Store } from './store.ts';
 import type { Saved } from './take.ts';
-import { visible } from './visible.ts';
 
 /** How much of what the tests print is kept, in characters. */
 /** Why an Accept was refused, when that is still so until the user does something. */
