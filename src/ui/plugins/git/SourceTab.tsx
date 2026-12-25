@@ -10,6 +10,7 @@ import { useProblem } from '../../lib/problems.ts';
 import { cx, plural, when } from '../../lib/text.ts';
 import { Slow } from '../Refused.tsx';
 import { learn, nameOf, pulls, read, talkAbout } from './github.ts';
+import { WatchPart } from './WatchPanel.tsx';
 import { agentNow, startReview, useCall } from './proposals.ts';
 
 type Read = CallResult<typeof git, 'read'>;
@@ -79,6 +80,7 @@ export function SourceTab({ about: url, isInView }: TabProps) {
             <Icon name="sync" />
           </button>
         </div>
+        {source?.kind === 'pull-request' && seen?.repositoryId && isInView && <WatchPart repositoryId={seen.repositoryId} url={source.url} said={seen.said} />}
         {source && !seen.repositoryId && <p className="dim">Puffin does not know a folder with this repository. Open that folder first, and an agent can work on it.</p>}
         {seen && (
           <>

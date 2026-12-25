@@ -126,3 +126,27 @@ button.place.copy:hover { background: color-mix(in srgb, currentColor 8%, var(--
 .source .promptform textarea { min-height: 0; }
 .source code { font: var(--t-code) var(--font-code); overflow-wrap: anywhere; }
 .source .row.end { justify-content: flex-end; }
+
+/* Watching a pull request */
+.watchform h3 { font-weight: 560; outline: none; }
+.watchform .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.watchform ul { list-style: disc; margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; color: var(--on-surface-variant); }
+.promptform fieldset, .watchcard fieldset { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.promptform legend, .watchcard legend { padding: 0 0 6px; }
+.tickline { display: flex; min-width: 0; }
+.tickline > :not(input) { min-width: 0; overflow-wrap: anywhere; }
+.source .setting small { display: block; }
+.watchcard form { display: flex; flex-direction: column; align-items: stretch; gap: 12px; }
+.watchcard pre { max-height: 220px; overflow: auto; }
+.watchcard .said { background: color-mix(in srgb, currentColor 8%, transparent); }
+.watchcard :is(.said b, .dim, .link) { color: inherit; }
+.turn > .said { align-self: stretch; }
+.asis { white-space: pre-wrap; overflow-wrap: anywhere; }
+.link { color: var(--primary); text-decoration: underline; text-underline-offset: 2px; }
+.round { align-items: stretch; }
+.round .good { color: var(--good); }
+.round > .row { gap: 6px; }
+.round-body { display: flex; flex-direction: column; gap: 10px; }
+.watchfoot { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; }
+.watchfoot > div { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
+.watchfoot small { display: block; }

@@ -325,18 +325,18 @@ function RepositoriesChip({ tabId, list, isQuiet = false }: { tabId: string; lis
 }
 
 /** Just after a start some agents answer later. The engine gives them in one order, so they come at the end. */
-const agentItems = (agentId: string, pick: (agentId: string) => void) => (): MenuItem[] =>
+export const agentItems = (agentId: string, pick: (agentId: string) => void) => (): MenuItem[] =>
   engineState().agents.map(({ id, name, problem, subscription }) => ({ id, text: subscription?.name && !problem ? `${name}, ${subscription.name}` : name, sub: problem?.message ?? null, uses: problem ? [] : usesOf(subscription), checked: id === agentId, run: () => pick(id) }));
 
 /** The current models, and the chosen one. The older ones are behind one more step. */
-function modelItems(anchor: HTMLElement, agent: Agent, modelId: string, pick: (modelId: string) => void): MenuItem[] {
+export function modelItems(anchor: HTMLElement, agent: Agent, modelId: string, pick: (modelId: string) => void): MenuItem[] {
   const { current, older } = splitModels(agent.models);
   const item = ({ id, name }: AgentModel): MenuItem => ({ text: name, checked: id === modelId, run: () => pick(id) });
   const more: MenuItem = { text: 'More models', icon: 'more_horiz', run: () => openMenu(anchor, 'More models', older.map(item)) };
   return [...current.map(item), ...older.filter(({ id }) => id === modelId).map(item), ...(older.length ? [more] : [])];
 }
 
-function effortItems(agent: Agent, modelId: string, effortId: string | null, pick: (effortId: string | null) => void): MenuItem[] {
+export function effortItems(agent: Agent, modelId: string, effortId: string | null, pick: (effortId: string | null) => void): MenuItem[] {
   const model = agent.models.find((one) => one.id === modelId);
   if (!model?.efforts.length) return [];
   const item = (id: string | null, text: string): MenuItem => ({ text, checked: id === effortId, run: () => pick(id) });
@@ -345,10 +345,10 @@ function effortItems(agent: Agent, modelId: string, effortId: string | null, pic
 }
 
 /** "Default (recommended)" leaves no room for the folder. The menu has the whole name. */
-const shortName = (name: string) => name.replace(/ \(.*\)$/, '');
+export const shortName = (name: string) => name.replace(/ \(.*\)$/, '');
 
 const DEFAULT_EFFORT = 'Default effort';
-const effortName = (agent: Agent, modelId: string, effortId: string | null) =>
+export const effortName = (agent: Agent, modelId: string, effortId: string | null) =>
   agent.models.find((model) => model.id === modelId)?.efforts.find((effort) => effort.id === effortId)?.name ?? DEFAULT_EFFORT;
 
 // ---- A running chat: its model, and what it used, both quiet ----
@@ -449,7 +449,7 @@ function ModeChip({ tabId }: { tabId: string }) {
   );
 }
 
-function Chip({
+export function Chip({
   icon,
   label,
   tip,

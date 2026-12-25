@@ -30,7 +30,7 @@ export function turnsOf({ turns, items }: ChatState): TurnView[] {
 }
 
 /** What comes of a turn, and stands below it. */
-const AFTER = ['result', 'pull-request', 'review'] as const;
+const AFTER = ['result', 'pull-request', 'review', 'round', 'watch'] as const;
 type AfterItem = Extract<Item, { kind: (typeof AFTER)[number] }>;
 export const isAfter = (item: Item): item is AfterItem => (AFTER as readonly string[]).includes(item.kind);
 

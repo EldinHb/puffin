@@ -201,7 +201,7 @@ export function modeOf(tab: Tab): { all: ModeChoice[]; nowId: string | null; has
   const start = resolve(state, choices.get()[tab.id] ?? lastChoice.get());
   const agent = chat ? state.agents.find(({ id }) => id === chat.agentId) : start.agent;
   const modelId = chat?.modelId ?? start.model?.id;
-  if (tab.kind !== 'chat' || !agent?.modes.length || !modelId) return null;
+  if (tab.kind !== 'chat' || !agent?.modes.length || !modelId || chat?.byItself) return null;
   const pick = async ({ id: modeId, name }: ModeChoice) => {
     if (!chat) choose(tab.id, { modeId });
     else if (!(await attempt(chat.id, () => request('updateChat', { chatId: chat.id, modeId })))) return;

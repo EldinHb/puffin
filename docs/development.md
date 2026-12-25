@@ -183,8 +183,8 @@ const { chatId } = await request('startChat', { projectId, agentId, modelId, eff
 - **Ask:** `request('callPlugin', { pluginId, name, params })` gives `{ value }`. Names and shapes are in `src/plugins/<id>/contract.ts`.
 - **Follow:** `request('watchPlugin', { watchId, pluginId, topic, params })` with an id of your own. The values come as events of type `plugin` with that id, the first one often before the reply. Stop with `unwatchPlugin`. After a lost connection, follow again with a new id; the first value is complete. When a topic cannot go on, an event `plugin-ended` with that id says why.
 - **`src/plugin-api/window.ts`** has the types for the window half and for the link that hides these three requests.
-- **Items** of the kinds `pull-request`, `review` and `watch` wait for the user after a turn, in Needs you too. They are answered with calls of the plugin `git`. The chat does not draw them yet.
-- **An item `round`** shows one round of a watch: what came in, changed, was pushed and answered. It waits for nobody, and grows until it is "done" or "stopped". The chat does not draw it yet.
+- **Items** of the kinds `pull-request`, `review` and `watch` wait for the user after a turn, in Needs you too. They are answered with calls of the plugin `git`. The cards are in `src/ui/plugins/git/Cards.tsx` and `WatchCards.tsx`.
+- **An item `round`** shows one round of a watch: what came in, changed, was pushed and answered. It waits for nobody, and grows until it is "done" or "stopped".
 - **Before switching a watch on**, show `means` and `notWith` of the topic `watches`.
 - **A turn with `startedBy: 'watch'`** begins with what others wrote on GitHub, and not with a message of the user. A text item with a `source` is about that issue or pull request.
 
@@ -199,10 +199,10 @@ With the fake agent these play in memory, and nothing is sent:
 | Switch branch while `src/plants.ts` is changed | A refusal |
 | Accept with `newBranch`, then `draftPulls` | A pull request to open. With `halfway` in the chat's title and two repositories, the second fails once |
 | `startReview` of 38 | A review to post |
-| `watch` 41, 42, 43 | One that goes well until it is merged; one where the agent disagrees; one with a comment of a stranger |
+| `watch` 41, 42, 43, 44 | One that goes well until it is merged; one where the agent disagrees; one with a comment of a stranger; one whose tests ask for something that is closed |
 | A file `github-signed-out` in the data folder | Nobody is signed in to GitHub |
 
-With the real agents files, search, terminal, git and GitHub are real. Only `watch`, `endWatch` and `answerWatch` fail with `github-unavailable`, and `newBranch` is refused until Accept can do it. `agent.subscription` and `agentCommands` are real with them.
+With the real agents files, search, terminal, git and GitHub are real, watching too. Only `newBranch` is refused until Accept can do it. `agent.subscription` and `agentCommands` are real with them.
 
 **A new engine half** gets all of the engine through `Host` in `src/plugin-api/engine.ts`. What changes a repository of the user goes through `host.inTurn`, or an Accept could come in between. What replaces files there goes through `host.moves`, what takes one away through `host.takeAway`. `host.git` starts no program that a repository names; only what the user asks for in the Git view runs their own git, with hooks (`src/plugins/git/own.ts`). `tests/host.test.ts` has a plugin for tests with real repositories. A plugin can give the agent of a chat tools (`tools`), but only ones that propose: their names begin with `propose_`, and they send nothing.
 

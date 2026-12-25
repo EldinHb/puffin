@@ -67,7 +67,7 @@ function nameOf(item: NeedsYouItem): string {
   if (item.kind === 'plan') return 'A plan is ready';
   if (item.kind === 'pull-request') return 'Pull request to open';
   if (item.kind === 'review') return 'Review to post';
-  if (item.kind === 'watch') return 'Stopped watching';
+  if (item.kind === 'watch') return item.why === 'stranger' ? 'A comment to look at' : 'Stopped watching';
   return item.kind === 'question' ? item.question : `Approve: ${item.title}`;
 }
 

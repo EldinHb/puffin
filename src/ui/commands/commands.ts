@@ -82,7 +82,7 @@ function changesCommand({ kind, about }: Tab): Command[] {
 /** For a chat that may not have started. */
 function repositoryCommand(tab: Tab): Command[] {
   const place = placeOfTab(tab);
-  if (!place || place.cannotAdd) return [];
+  if (!place || place.cannotAdd || (tab.about && engineState().chats.get(tab.about)?.chat.byItself)) return [];
   return [{ id: 'repository', name: 'Add a repository', also: 'second project folder several', icon: 'folder', leaves: true, run: () => addRepositoryIn(tab) }];
 }
 

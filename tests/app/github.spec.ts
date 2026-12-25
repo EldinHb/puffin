@@ -82,7 +82,7 @@ test('a pull request says how it stands', async ({ garden }) => {
   await list(garden, 'Issues').locator('.item').first().click();
   await openList(garden, 'Pull requests');
   const pulls = list(garden, 'Pull requests');
-  await expect(pulls.locator('.item')).toHaveCount(4);
+  await expect(pulls.locator('.item')).toHaveCount(5);
   await expect(pulls.locator('.item').filter({ hasText: 'Read the forecast in parts' })).toContainText('To review');
   await pulls.locator('.item').filter({ hasText: 'Use the time zone' }).click();
   const drawn = (name: string) => garden.page.locator(name).first().getAttribute('d');
@@ -240,16 +240,12 @@ test('what is to be sent can be read, and nothing is cut off: light, dark and Le
   await expect(garden.tab('Review to post')).toBeVisible();
   await page.locator('#rail').getByRole('button', { name: 'Git' }).click(); // Closed, for the room.
   const cut = () => page.evaluate(() => [...document.querySelectorAll('.content .scroll, .proposal, .promptform')].filter((one) => one.clientWidth && one.scrollWidth > one.clientWidth + 1).map((one) => one.className));
-  const count = await page.getByRole('tab').count();
-  const look = async (name: string) => {
-    for (let at = 0; at < count; at++) {
-      await page.getByRole('tab').nth(at).evaluate((tab: HTMLElement) => tab.click()); // A real click is off at 200%.
-      await garden.settled();
+  const look = (name: string) =>
+    garden.eachTab(async (at) => {
       expect.soft((await weakText(page)).weak, name).toEqual([]);
       expect.soft(await cut(), name).toEqual([]);
       if (shots) await page.screenshot({ path: `${shots}/send ${name} ${at}.png` });
-    }
-  };
+    });
   for (const theme of ['light mode', 'dark mode', 'ledger']) {
     await garden.palette(theme);
     for (const [width, height] of [[1440, 900], [1100, 700]] as const) {

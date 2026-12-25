@@ -297,7 +297,7 @@ function Repositories({ result, children }: { result: ResultItem; children: (one
 
 const FILES_AT_FIRST = 8;
 
-function Files({ files, clashes = [], onOpen }: { files: ChangedFile[]; clashes?: string[] | undefined; onOpen?: (path: string) => void }) {
+export function Files({ files, clashes = [], onOpen }: { files: ChangedFile[]; clashes?: string[] | undefined; onOpen?: (path: string) => void }) {
   const [isAll, setAll] = useState(files.length <= FILES_AT_FIRST + 1);
   return (
     <ul className="files">
@@ -348,7 +348,7 @@ const TESTS: Record<TestRun['state'], string> = {
   stopped: 'The tests were stopped',
 };
 
-function Tests({ tests: { command, state, output } }: { tests: TestRun }) {
+export function Tests({ tests: { command, state, output } }: { tests: TestRun }) {
   const [isOpen, setOpen] = useState(false);
   return (
     <div className="tests">
