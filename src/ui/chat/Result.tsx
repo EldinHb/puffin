@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { resultStatus, type ChangedFile, type ChangedRepository, type ResultItem, type StatusIcon, type TestRun } from '../../protocol/index.ts';
+import { resultStatus, type ChangedFile, type ChangedRepository, type Problem, type ResultItem, type StatusIcon, type TestRun } from '../../protocol/index.ts';
 import { openChanges } from '../changes/open.ts';
 import { useEngine } from '../client.ts';
 import { Delta } from '../components/Delta.tsx';
@@ -20,6 +20,9 @@ import { nameOf } from './repositories.ts';
 import { accept, bringBack, dealings, lookAgain, solve, targetOf, throwAway } from './results.ts';
 import { Saved } from './Saved.tsx';
 import { isWorking } from './turns.ts';
+
+/** The work and the branch do not fit now. What brings them together only takes an open result; the rest of another one comes in the next result. */
+const isBehind = (problem: Problem | null) => problem?.code === 'conflict' || problem?.code === 'outdated';
 
 const filesOf = ({ repositories }: ResultItem) => repositories.flatMap(({ files }) => files);
 
@@ -114,7 +117,7 @@ function OpenResult({ item }: { item: ResultItem }) {
   const isPart = item.state === 'partly-accepted';
   const target = targetOf(chat, item);
   const isWaiting = dealing?.isBusy ?? false;
-  const needsUpdate = item.problem?.code === 'conflict' || item.problem?.code === 'outdated';
+  const needsUpdate = isBehind(item.problem);
   const clashing = item.repositories.find(({ clashes, accepted }) => clashes?.length && !accepted);
   const copy = clashing && chat?.repositories.find(({ repositoryId }) => repositoryId === clashing.repositoryId)?.worktree?.folder;
   const groups = messageGroups(item);
@@ -163,7 +166,7 @@ function OpenResult({ item }: { item: ResultItem }) {
             </button>
           )}
           {copy && <ByHand key={item.id} item={item} copy={copy} isWaiting={isWaiting} />}
-          {needsUpdate ? (
+          {isPart && isBehind(dealing?.problem ?? item.problem) ? null : needsUpdate ? (
             <button type="button" className="filled" aria-disabled={isWaiting || undefined} onClick={() => void solve(item)}>
               {clashing ? 'Let the agent go on' : item.problem?.code === 'outdated' ? 'Bring it up to date' : 'Let the agent solve it'}
             </button>
@@ -206,7 +209,8 @@ function ResultIcon({ icon }: { icon: StatusIcon }) {
 /** What went wrong last. A refused Accept stays with the result; the rest is only of this moment. */
 function Trouble({ item }: { item: ResultItem }) {
   const problem = useStore(dealings, (all) => all[item.id]?.problem) ?? item.problem;
-  return problem ? <Notice problem={problem} /> : null;
+  if (!problem) return null;
+  return <Notice problem={item.state === 'partly-accepted' && isBehind(problem) ? { ...problem, fix: 'Send a message. The next result has the rest of the work.' } : problem} />;
 }
 
 /** The repositories of a result. Their names only show when the chat has more than one. */

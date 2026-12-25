@@ -8,6 +8,8 @@ interface Written {
   /** What it was made from. When the agent proposes another message, that one counts again. */
   from: string;
   text: string;
+  /** The commit was made already, with the message in `from`. The user still sees what they wrote. */
+  isUnused?: boolean;
 }
 
 const isWritten = (one: unknown) => isRecord(one) && typeof one.from === 'string' && typeof one.text === 'string';
@@ -22,7 +24,18 @@ type All = Record<string, Written>;
 /** The message as it is now: that of the agent, or what the user made of it. */
 export function messageOf(all: All, chatId: string, { repositoryId, message }: Pick<ChangedRepository, 'repositoryId' | 'message'>): string {
   const own = all[keyOf(chatId, repositoryId)];
-  return own?.from === message ? own.text : message;
+  return own?.from === message && !own.isUnused ? own.text : message;
+}
+
+/** What the user wrote that no commit gets, or null. */
+export function unusedOf(all: All, chatId: string, { repositoryId, message }: Pick<ChangedRepository, 'repositoryId' | 'message'>): string | null {
+  const own = all[keyOf(chatId, repositoryId)];
+  return own?.from === message && own.isUnused ? own.text : null;
+}
+
+/** The engine keeps a message with the result as soon as it hears it. When it goes back to the one before, the commit has that one. */
+export function markUnused(chatId: string, repositoryId: string, from: string, text: string) {
+  written.set((now) => ({ ...now, [keyOf(chatId, repositoryId)]: { from, text, isUnused: true } }));
 }
 
 const without = (all: All, isGone: (key: string) => boolean): All => Object.fromEntries(Object.entries(all).filter(([key]) => !isGone(key)));
