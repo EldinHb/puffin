@@ -1,4 +1,4 @@
-import { WebContentsView, type AuthInfo, type DownloadItem, type Event, type Rectangle, type WebContents } from 'electron';
+import { WebContentsView, type AuthInfo, type DownloadItem, type Event, type Input, type Rectangle, type WebContents } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { visible, type BrowserEvent, type Page as Shown, type Reach, type Refused } from '../../protocol/index.ts';
 import { hostOf, shownAddress } from './addresses.ts';
@@ -21,6 +21,10 @@ export interface Around {
   /** It wants another page, and a user who clicked. */
   opens(address: string, from: Reach): void;
   closed(): void;
+  /** The user clicked in it, and not the agent. */
+  focused(): void;
+  /** Whether the window takes this key, and then the page does not see it. */
+  takes(input: Input): boolean;
   /** The user clicked or typed on this host. */
   used(host: string): void;
   isSignedIn(address: string): Promise<boolean>;
@@ -321,10 +325,13 @@ export class Page implements Owner {
       answer();
       this.refuse(`${visible(about.host)} asks for a name and password in a way that this browser does not show.`);
     });
+    page.on('before-input-event', (event, input) => this.around.takes(input) && event.preventDefault());
     page.on('input-event', (_, { type }) => {
       if (this.isPointing) return; // Chromium keeps that click from the page.
       if (type !== 'mouseDown' && type !== 'rawKeyDown' && type !== 'keyDown' && type !== 'touchStart' && type !== 'gestureTap') return;
-      if (this.hand && !this.hand.isUser()) return;
+      const isCertain = this.hand?.isUser() ?? true;
+      if (type === 'mouseDown' && this.hand?.state !== 'uses') this.around.focused();
+      if (!isCertain) return;
       this.inputAt = Date.now();
       if (URL.canParse(page.getURL())) this.around.used(hostOf(new URL(page.getURL())));
     });
