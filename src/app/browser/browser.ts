@@ -139,7 +139,9 @@ export class Browser implements AnyBrowser {
 
   /** What the user opens comes from the server, and not from a worker that an agent left there. */
   private async sweep(page: Page) {
-    await (await this.profile(page.projectId)).sweep();
+    const profile = await this.profile(page.projectId);
+    await profile.sweep();
+    if (profile.mayBeGone() && (await page.isWithoutWorkers())) profile.isGone();
   }
 
   private readonly jobs = new Map<string, AbortController>();
@@ -240,7 +242,7 @@ export class Browser implements AnyBrowser {
   private profile(projectId: string): Promise<Profile> {
     let profile = this.profiles.get(projectId);
     if (!profile) {
-      profile = Profile.open(projectId, (contents: WebContents | undefined, origin?: string) => [...this.pages.values()].find((page) => page.projectId === projectId && (contents ? page.isOf(contents) : origin !== undefined && page.isBoundAt(origin))), this.lookUp);
+      profile = Profile.open(projectId, (contents: WebContents | undefined, origin?: string) => [...this.pages.values()].find((page) => page.projectId === projectId && (contents ? page.isOf(contents) : origin !== undefined && page.isBoundAt(origin))), () => [...this.pages.values()].some((page) => page.projectId === projectId && page.isInSandbox), this.lookUp);
       this.profiles.set(projectId, profile);
       profile.catch(() => this.profiles.delete(projectId));
     }
