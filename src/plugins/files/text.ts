@@ -56,7 +56,15 @@ export async function withEndsOf(old: string, text: string): Promise<string | nu
   const [were, lines] = [old.split(LINE_END), text.split('\n')];
   const places = await linesBefore(were, lines, turns);
   await turns.next();
-  return places && lines.map((line, at) => (at === lines.length - 1 ? line : line + (ends[places[at]!] ?? most))).join('');
+  if (!places) return null;
+  let last = '';
+  return lines.map((line, at) => {
+    if (at === lines.length - 1) return line;
+    const end = ends[places[at]!] ?? most;
+    // Right after a lone \r an empty line with \n would be no line, but the other half of one \r\n.
+    last = last === '\r' && line === '' ? '\r' : end;
+    return line + last;
+  }).join('');
 }
 
 /** So that a long search holds up nobody: everything else in the engine gets its turn in between. */
