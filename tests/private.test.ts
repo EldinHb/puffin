@@ -26,7 +26,7 @@ test('of the user everything is closed but what programs need, whatever its name
 test('programs get a home of their own, with the tools in it', async () => {
   const env = { PATH: '/bin', HOME: home, XDG_CONFIG_HOME: at('.config'), NVM_DIR: at('.nvm'), MY_TOKEN: 'x', LANG: 'en' };
   const room = await makeRoom(env, sightOf(env, [], home), home);
-  expect(room.env).toEqual({ HOME: room.home, TMPDIR: join(room.folder, 'tmp'), XDG_CONFIG_HOME: join(room.home, '.config'), MY_TOKEN: '', CHOKIDAR_USEPOLLING: '1' });
+  expect(room.env).toEqual({ HOME: room.home, TMPDIR: join(room.folder, 'tmp'), XDG_CONFIG_HOME: join(room.home, '.config'), MY_TOKEN: '', VOLTA_HOME: at('.volta'), CHOKIDAR_USEPOLLING: '1' });
   expect(realpathSync.native(join(room.home, '.cargo/registry'))).toBe(at('.cargo/registry'));
   await room.remove();
 });
