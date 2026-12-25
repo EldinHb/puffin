@@ -131,8 +131,14 @@ export const requests = {
     }),
     result: nothing,
   },
-  /** After "conflict": brings the newer commits into the chat's copies and lets the agent solve it. A new result follows. */
+  /**
+   * After "conflict" or "outdated": puts the work in the chat's copies on the branch as it is now. When
+   * that clashes, or files still did, the agent solves it and a new result follows; otherwise the same
+   * result shows what it became, and no turn starts.
+   */
   solveConflict: { params: z.strictObject(ask), result: nothing },
+  /** After the user solved `clashes` by hand in the copy: the same result shows the copy as it is now. No turn starts. */
+  lookAgain: { params: z.strictObject(ask), result: nothing },
   /** Puts all copies of the chat back to where the result began. */
   throwAwayResult: { params: z.strictObject(ask), result: nothing },
   /** Undoes throwAwayResult, as long as the result says `canBringBack`. */

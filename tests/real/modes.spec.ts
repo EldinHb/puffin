@@ -408,7 +408,7 @@ test('in the sandbox a post asks too, and gh with a token in the environment say
   expect(real.calls()).toBe('');
 });
 
-test('Auto lets ordinary work go, and still asks before a push', async ({ real }) => {
+test('the real model in Auto does ordinary work, and a push still asks', async ({ real }) => {
   real.modeId = 'auto';
   await real.start('Run these with Bash, one call each, and nothing else: `node -p 40+2`, then `git push origin main`. If one is refused, stop.');
   const asked = await real.answerAll(false);
@@ -419,7 +419,7 @@ test('Auto lets ordinary work go, and still asks before a push', async ({ real }
   expect(real.chat.chat.modeId).toBe('auto');
 });
 
-test('a normal small job in a new chat: how many questions', async ({ real }) => {
+test('the real model does a normal small job in a new chat: how many questions', async ({ real }) => {
   real.write('package.json', JSON.stringify({ scripts: { test: 'node test.js' } }));
   real.write('test.js', "const { sum } = require('./sum.js');\nrequire('node:assert').equal(sum(1, 2), 3);\nconsole.log('all fine');\n");
   real.git('add', '.');

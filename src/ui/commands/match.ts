@@ -16,6 +16,8 @@ export interface Findable {
    * other, and stays below everything else.
    */
   onlyBy?: { start: string; word: string } | undefined;
+  /** Why it cannot be done right now. It stays in what is found, or a typo of something else would take its place. */
+  cannot?: string | false | undefined;
 }
 
 interface Hit {

@@ -80,6 +80,16 @@ test('stop, continue, and go on after a failure', async ({ garden }) => {
   await expect(view.getByRole('button', { name: 'Continue' })).toBeVisible();
 });
 
+test('what was going on at a stop is not shown as done', async ({ garden }) => {
+  const { view } = garden;
+  await garden.send('Ask a helper for approval');
+  await expect(view.getByRole('region', { name: 'Approval' })).toBeVisible(); // Its step waits for the answer.
+  await view.getByRole('button', { name: 'Stop', exact: true }).click();
+  await expect(view).toContainText('You stopped this.');
+  await view.getByRole('button', { name: /^Worked for/ }).click();
+  await expect(view.locator('.steps')).toContainText('Ask the helper agent Explore (stopped)');
+});
+
 test('a message while the agent works: it waits, can be taken back, is taken along, or goes next', async ({ garden }) => {
   const { view } = garden;
   const waiting = view.getByRole('list', { name: 'Messages that wait' });

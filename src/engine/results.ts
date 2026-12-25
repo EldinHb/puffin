@@ -5,9 +5,9 @@ import { logFault } from './log.ts';
 import type { Store } from './store.ts';
 import type { Saved } from './take.ts';
 
-/** How much of what the tests print is kept, in characters. */
 /** Why an Accept was refused, when that is still so until the user does something. */
-const LASTING = new Set<Problem['code']>(['conflict', 'cannot-accept', 'folder-missing', 'disk-full']);
+const LASTING = new Set<Problem['code']>(['conflict', 'outdated', 'cannot-accept', 'folder-missing', 'disk-full']);
+/** How much of what the tests print is kept, in characters. */
 const KEPT_OUTPUT = 20_000;
 const MOST_NAMED = 10;
 /** How long after an Accept a program may still write in a file that was replaced, in milliseconds. */
@@ -20,6 +20,14 @@ type Added = { [K in 'result' | 'step']: Omit<Extract<Item, { kind: K }>, 'id' |
 type ResultId = Pick<Params<'acceptResult'>, 'chatId' | 'turnId' | 'itemId'>;
 
 /** The results of chats that have their own copies: tests, Accept, throwing away, and what a rewind does to them. */
+/** Null when nothing clashes any more. */
+function clashIn(repositories: Pick<ChangedRepository, 'clashes'>[]): Problem | null {
+  const files = repositories.flatMap(({ clashes }) => clashes ?? []);
+  if (!files.length) return null;
+  const named = files.slice(0, MOST_NAMED).join(', ') + (files.length > MOST_NAMED ? ` and ${files.length - MOST_NAMED} more` : '');
+  return { code: 'conflict', message: `${files.length === 1 ? 'One file still clashes' : `${files.length} files still clash`} with the newer commits: ${named}.`, fix: 'Let the agent go on, or solve it yourself in the copy.' };
+}
+
 export class Results {
   /** By chat. */
   private readonly testing = new Map<string, AbortController>();
@@ -70,7 +78,7 @@ export class Results {
     this.store.write(() => {
       if (before) this.store.putItem({ ...before, state: 'replaced', problem: null });
       if (before?.state === 'partly-accepted') this.store.removeJob(before.id); // The new one has the rest.
-      if (repositories.length) add({ kind: 'result', repositories, state: 'open', problem: null, canBringBack: false });
+      if (repositories.length) add({ kind: 'result', repositories, state: 'open', problem: clashIn(repositories), canBringBack: false });
     });
   }
 
@@ -143,6 +151,8 @@ export class Results {
     const before = this.find(id);
     const known = before.state === 'partly-accepted' ? before : this.findOpen(id);
     const result = { ...known, repositories: known.repositories.map((one) => (one.accepted ? one : { ...one, message: messages.find(({ repositoryId }) => repositoryId === one.repositoryId)?.message ?? one.message })) };
+    const clash = clashIn(known.repositories.filter(({ accepted }) => !accepted));
+    if (clash) throw new ProblemError(clash.code, clash.message, clash.fix);
     if (messages.length) this.store.putItem(result); // What the user wrote stays, also when it cannot be accepted now.
     const { accepted, problem } = await this.copies.accept(this.store.chat(id.chatId)!, result, newBranch).catch((error: unknown) => {
       const problem = toProblem(error);
@@ -187,13 +197,34 @@ export class Results {
     });
   }
 
-  /** Returns what the agent has to do. */
-  async update(id: ResultId): Promise<string> {
+  /** Puts the work on the branch as it is now. Returns what the agent has to solve; without that the result itself shows what it became. */
+  async update(id: ResultId): Promise<string | null> {
     this.findOpen(id);
     this.endTests(id.chatId);
     const files = await this.copies.update(this.store.chat(id.chatId)!);
-    if (!files.length) throw new ProblemError('invalid', 'Nothing clashes any more.', 'Accept the result.');
+    if (!files.length) {
+      await this.showNow(id);
+      return null;
+    }
     return `Newer commits change the same lines as your work, in ${files.join(', ')}. They are in your copy now, with conflict markers. Solve the conflicts so that both changes keep working.`;
+  }
+
+  /** The user solved something by hand in the copy. */
+  async lookAgain(id: ResultId) {
+    this.findOpen(id);
+    this.endTests(id.chatId);
+    await this.showNow(id);
+    this.test(id.chatId);
+  }
+
+  /** The same result, with the copies as they are now. */
+  private async showNow(id: ResultId) {
+    const { repositories } = await this.copies.finish(this.store.chat(id.chatId)!, this.store.turns(id.chatId).find((turn) => turn.id === id.turnId)!);
+    const result = this.find(id);
+    const messageOf = (repositoryId: string) => result.repositories.find((one) => one.repositoryId === repositoryId)?.message;
+    const now = repositories.map((one) => ({ ...one, message: messageOf(one.repositoryId) ?? one.message ?? '', tests: null, accepted: null }));
+    // With nothing left, the branch has all of it already.
+    this.store.putItem({ ...result, problem: clashIn(now), ...(now.length ? { repositories: now } : { state: 'replaced' }) });
   }
 
   async throwAway(id: ResultId) {

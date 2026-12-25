@@ -59,9 +59,21 @@ test('the palette finds chats, settings and commands, and shows their pane keys'
   await expect(page.locator('.pane')).toHaveCount(2);
   await page.keyboard.press('Meta+k');
   await page.keyboard.type('qqqq');
-  await expect(page.getByText('Nothing found.')).toBeVisible();
+  await expect(page.locator('.pal-none')).toHaveText('Nothing found.');
   await page.keyboard.press('Escape');
   await expect(page.locator('dialog')).toHaveCount(0);
+});
+
+test('a command that cannot be done now says why, and Enter does nothing else', async ({ garden }) => {
+  const { page } = garden;
+  await page.keyboard.press('Meta+k');
+  await page.keyboard.type('actual size');
+  await expect(page.locator('.pal-none')).toHaveText('This is the actual size.');
+  await page.keyboard.press('Escape');
+  for (let at = 0; at < 12; at++) await garden.palette('zoom in');
+  await expect(page.locator('.pal-none')).toHaveText('This is as large as it goes.');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('tab')).toHaveCount(1); // It opened “Kept files”: “zoom” looks like “room”.
 });
 
 test('from first launch to an answer with only the keyboard, and the focus can always be seen', async ({ puffin }) => {
