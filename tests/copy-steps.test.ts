@@ -103,7 +103,6 @@ function look(home: string, store: Store, about: string, mayBeMarked: boolean) {
 /** Some steps, spread over all of it. With PUFFIN_EVERY_STEP=0/4 every one of the first of four parts, which takes a long time. */
 const EVERY_STEP = process.env.PUFFIN_EVERY_STEP;
 const [PART, PARTS] = (EVERY_STEP ?? '0/1').split('/').map(Number) as [number, number];
-const READS = /^git (rev-parse|rev-list|cat-file|ls-tree|ls-files|diff|diff-tree|diff-files|merge-base|for-each-ref|show-ref|version|check-attr|check-ignore|log|hash-object)$/;
 /** Broken off by a crash, by a fault that is over right after it, and by one that stays. */
 const HOW = { 'a crash': { isCrash: true }, 'one fault': { isCrash: false }, 'a fault that stays': { isCrash: false, isAlways: true } };
 
@@ -139,15 +138,17 @@ describe.each(Object.keys(ACTIONS))('%s', (name) => {
     const whole = await run(homes[0]!, {});
     expect(look(homes[0]!, whole.store, 'without a fault', false)).toBe(done);
     whole.store.close();
-    // Where the crash is between two calls that only read makes no difference.
-    const all = whole.names.flatMap((name, index) => (how === 'a crash' && READS.test(name) ? [] : [index + 1]));
-    const chosen = all.filter((_, index) => (EVERY_STEP ? index % PARTS === PART : index % Math.ceil(all.length / 12) === 0));
+    const all = whole.names.map((_, index) => index + 1);
+    const chosen = all.filter((_, index) => (EVERY_STEP ? index % PARTS === PART : index % Math.ceil(all.length / 12) === 0 || index < 3 || index >= all.length - 9));
     const ends = await forAll(chosen.length, async (home, index) => {
       const at = chosen[index]!;
       const about = `step ${at} of ${whole.faults.count}`;
-      const { store, faults } = await run(home, { at, ...HOW[how as keyof typeof HOW] });
+      const { store, results, faults } = await run(home, { at, ...HOW[how as keyof typeof HOW] });
       const kind = `${about} (${faults.kind})`;
-      const first = faults.isCrash ? null : look(home, store, kind, true);
+      // When nothing can be written any more, the card cannot say it either. Then it cannot be accepted.
+      const isUnsaid = faults.isAlways && faults.kind === 'store' && !isMarked(store) && store.jobs().some((job) => job.kind === 'look');
+      if (isUnsaid && last(store)!.state === 'open') await expect(results.accept(card(store)), kind).rejects.toMatchObject({ problem: { code: 'outdated' } });
+      const first = faults.isCrash || isUnsaid ? null : look(home, store, kind, true);
       store.close();
       // The next engine, in which nothing is wrong.
       const next = open(home);
@@ -162,4 +163,48 @@ describe.each(Object.keys(ACTIONS))('%s', (name) => {
     });
     expect(ends).toContain(done);
   });
+});
+
+test('a crash at the end of a look does not make the next one say that there is nothing new', { timeout: 600_000 }, async () => {
+  // Nobody could look at the second turn, so the card of the first one does not have its work. Then the third is rewound.
+  const home = homes[0]!;
+  reset(home);
+  const { store, copies, results } = open(home);
+  for (const number of [2, 3]) {
+    const turn: Turn = { ...store.turns('c')[0]!, id: `t${number}`, number, checkpointId: `t${number}` };
+    store.putTurn(turn);
+    store.keepSession(turn.id, 'c');
+    await copies.begin(store.chat('c')!, turn);
+    for (const { worktree } of store.chat('c')!.repositories) writeFileSync(join(worktree!.folder, number === 2 ? 'two.txt' : 'three.txt'), 'more\n');
+    const show = () => results.show(turn, new Map(), (item) => store.putItem({ id: `r${number}`, chatId: 'c', turnId: turn.id, number, createdAt: number, ...item }));
+    if (number === 3) await show();
+    else {
+      await expect(withFaults({ at: 1, isCrash: false, isEveryGit: true }, show)).rejects.toThrow();
+      store.putTurn({ ...turn, isUnseen: true });
+      results.tellUnseen('c');
+    }
+  }
+  store.close();
+  clone(home, `${home}-unseen`);
+  const act = async (given: Parameters<typeof withFaults>[0]) => {
+    reset(home, `${home}-unseen`);
+    const engine = open(home);
+    const { faults } = await withFaults({ isEveryGit: true, ...given }, () => engine.results.rewind('c', engine.store.turns('c')[2]!).catch(() => {}));
+    engine.store.close();
+    return faults.count;
+  };
+  const count = await act({});
+  for (let at = count - 14; at <= count; at += 1) {
+    await act({ at });
+    const next = open(home);
+    await next.results.start();
+    const card = last(next.store)!;
+    expect([card.id, card.problem], `step ${at} of ${count}`).toEqual(['r', null]);
+    for (const [index, { files }] of card.repositories.entries()) {
+      const name = NAMES[index]!;
+      expect(files.map(({ path }) => path), `step ${at} of ${count}, ${name}`).toEqual(changesIn(home, name, next.store.chat('c')!.repositories[index]!.worktree!.top));
+      expect(files.map(({ path }) => path)).toContain('two.txt');
+    }
+    next.store.close();
+  }
 });

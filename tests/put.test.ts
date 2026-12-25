@@ -1,8 +1,9 @@
-import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { expect, test } from 'vitest';
 import { GitError } from '../src/engine/git.ts';
-import { naming, stop } from './engine-client.ts';
+import { folder, naming, stop } from './engine-client.ts';
 import { accept, begin, copiesOf, copy, filesIn, git, problemOf, read, restart, result, setCopies, startReal, type Begun } from './worktree-client.ts';
 
 // The chat was changed, and Puffin cannot put the files in its copy. Nobody works in the wrong files, and what is in them is not laid over later work.
@@ -41,7 +42,7 @@ test('after a rewind the card says so, nobody works there, and the next message 
   expect(begun.client.chat(begun.chatId).turns).toHaveLength(1);
   expect(result(begun)).toMatchObject({ state: 'open', problem: UNPUT });
   const main = git('rev-parse', 'main');
-  expect(await accept(begun)).toMatchObject({ ok: false, problem: { code: 'outdated' } });
+  expect(await accept(begun)).toMatchObject({ ok: false, problem: UNPUT });
   expect(git('rev-parse', 'main')).toBe(main);
 
   await begun.say('touch wrong.txt');
@@ -59,6 +60,8 @@ test('after a rewind the card says so, nobody works there, and the next message 
   const { kept } = await begun.client.ask('listKept', {});
   const place = kept.find(({ kind }) => kind === 'brought-back')!.place;
   expect(['mine.txt', 'one.txt'].map((file) => readFileSync(join(place, file), 'utf8'))).toEqual(['by hand\n', 'by hand too\n']);
+  const said = begun.client.chat(begun.chatId).items.flatMap((item) => (item.kind === 'step' && item.title.startsWith('Keep files') ? [item.about] : []));
+  expect(said).toEqual([expect.stringContaining(`mine.txt is in “${join(place, 'mine.txt')}”, one.txt is in “${join(place, 'one.txt')}”`)]);
   expect(await accept(begun)).toMatchObject({ ok: true });
 });
 
@@ -117,4 +120,46 @@ test('a second rewind that is refused leaves the first one as it was, with its u
   chmodSync(inCopy(begun, 'no.txt'), 0o644);
   await begun.client.ask('undoRewind', { chatId: begun.chatId });
   expect(filesIn(begun)).toEqual(['added one.txt', 'added two.txt']);
+});
+
+test('a rewind of the very first message has no turn to say it in, so the answer says it', async () => {
+  const state = await startWithout();
+  const begun = await begin('echo one > one.txt');
+  state.isBroken = true;
+  expect(await rewind(begun)).toMatchObject({ ok: false, problem: { message: expect.stringContaining('The chat is rewound, but') as unknown } });
+  expect([begun.client.chat(begun.chatId).turns.length, existsSync(inCopy(begun, 'one.txt'))]).toEqual([0, true]);
+  state.isBroken = false;
+  await begun.say('ls > list.txt');
+  expect(filesIn(begun)).toEqual(['added list.txt']);
+});
+
+test('the files that a rewind replaces, changed by hand, are named in the chat', async () => {
+  const begun = await begin('echo one > one.txt');
+  await begun.say('echo two > two.txt');
+  writeFileSync(inCopy(begun, 'one.txt'), 'by hand\n');
+  expect(await rewind(begun)).toMatchObject({ ok: true });
+  const said = begun.client.chat(begun.chatId).items.flatMap((item) => (item.kind === 'step' && item.title.startsWith('Keep files') ? [item.about] : []));
+  expect(said).toEqual([expect.stringContaining('one.txt is in “')]);
+});
+
+test('what an engine of before decided for the copies, without a look, is on the card after the update', async () => {
+  const state = await startWithout();
+  let begun = await begin('echo one > one.txt');
+  await begun.say('echo two > two.txt');
+  const [before, last] = [begun.client.chat(begun.chatId), lastTurn(begun)];
+  state.isBroken = true;
+  await rewind(begun);
+  stop();
+  // That one stored the rest only after the copies were done.
+  const db = new DatabaseSync(join(folder, 'puffin.db'));
+  db.prepare(`delete from job where id = ?`).run(`look-${begun.chatId}`);
+  db.prepare(`update turn set body = json_set(body, '$.removedAt', null) where id = ?`).run(last.id);
+  db.prepare(`update chat set body = json_set(body, '$.rewoundAt', null) where id = ?`).run(begun.chatId);
+  for (const item of before.items) db.prepare('update item set body = ? where id = ?').run(JSON.stringify(item), item.id);
+  db.close();
+  state.isBroken = false;
+  await startReal();
+  begun = await restart(begun.chatId);
+  expect([begun.client.chat(begun.chatId).turns.length, existsSync(inCopy(begun, 'two.txt'))]).toEqual([2, false]);
+  expect([result(begun).problem, filesIn(begun)]).toEqual([null, ['added one.txt']]);
 });

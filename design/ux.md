@@ -96,6 +96,7 @@ One task has one stage: **Plan, Build, Check, Finish**. Finish holds both work t
 | Accepted, thrown away or stopped by you | No |
 
 - **Work is folded** into one line under each reply, “Worked for 48 s”, which opens to the steps. When another model than the chosen one worked, it stands beside it: “Planned with Sonnet 5.6”.
+- **What Puffin itself did** with files, such as leaving some out or putting yours away, stands under that work and is never folded.
 - **What a chat cost** stands in the reply box. When the price of a turn is not known, it says “at least”, and nothing when there is no amount.
 - **Agents talk in their own tab.** The lead's chat shows only a status per task and a message count.
 - **A result** is one card for as long as there is something to decide: the files, the tests, what is good to know, Throw away and Accept. After that it is one line. When work goes on, the newer card holds everything and the older one becomes a line. With several repositories the card is grouped by repository, still with one Accept.

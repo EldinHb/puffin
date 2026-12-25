@@ -429,6 +429,7 @@ A word in the message chooses what it does:
 | `program`, `picture`, later too | A file that can now be run as a program (`canRun`); one that is not text (`isBinary`) |
 | `both`, `submodule`, `hook`, `why`, later too | Changes in every repository; a gap; a commit hook that Accept does not run (`skippedHooks`); a turn that changes nothing |
 | `other branch` | Commits on `feature` in the copy, which are not in the result (`worktree.kept`), for removing the chat |
+| `take the rest back`, `leave out`, later too | The agent takes back what is not accepted yet; Puffin leaves changes out and says so in the chat (`about` of a step) |
 | `large` | A changed file of 20,000 lines |
 | `newer` in the first message | Accept finds three newer commits on the branch and takes the work in beside them (`accepted.newer`) |
 | `elsewhere`, `saving` in the first message | Accept only moves the branch (`accepted.isElsewhere`); a file was saved during it (`accepted.saved`) |
