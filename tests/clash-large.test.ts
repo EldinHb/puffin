@@ -85,11 +85,11 @@ test('settings of the user for what git finds change nothing in this', async () 
   mergeTexts();
   size = '300000000';
   const { clashes } = await clashesOf(place, { tree: await tree(), sides: sidesOf(git('ls-files', '--unmerged', '-z').split('\0').filter(Boolean)) });
-  expect(clashes).toMatchObject([{ path: 'big', markers: [['<<<<<<< HEAD', 0], ['  solveOne();
+  expect(clashes).toMatchObject([{ path: 'big', markers: [['<<<<<<< HEAD', 0], ['>>>>>>> other', 0], ['=======', 1]] }]);
+  solveOne();
   expect(await stillOpen(place, await tree(), clashes, false)).toHaveLength(1);
 });
 
->>>>>>> 10d45bc9d7f1104991deeb1fbc453bb32a988e8f
 test('a merge that was left open in a file that is no text is open until git says that it is solved', async () => {
   merging('one\0', 'three\0', 'two\0');
   size = '300000000';
