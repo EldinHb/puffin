@@ -8,9 +8,11 @@ import { expect, test, type Puffin } from './driver.ts';
 
 const clock = join(tmpdir(), `puffin-clock-${process.pid}`);
 const HOUR = 60 * 60_000;
-let ahead = 0;
+/** Every test begins at noon, so that the same runs are before and after it at every time of the day. */
+const NOON = new Date().setHours(12, 0, 0, 0) - Date.now();
+let ahead = NOON;
 test.beforeAll(() => void (process.env.PUFFIN_FAKE_CLOCK = clock));
-test.beforeEach(() => forward(-ahead));
+test.beforeEach(() => forward(NOON - ahead));
 test.afterAll(() => {
   delete process.env.PUFFIN_FAKE_CLOCK;
   rmSync(clock, { force: true });
