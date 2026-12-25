@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { ProblemError, visible, type ChangedFile, type Chat, type ChatRepository, type FileDiff, type Item, type Kept, type Problem, type Repository, type ResultItem, type Task, type Turn, type Worktree } from '../protocol/index.ts';
 import { branchOf, commitAsUser, commitAt, hiddenCommit, isAncestor, mergeFrom, nullIfNone, parentsOf, pathsBetween, treeOf, type Merged } from './commits.ts';
 import { cloneFiles, cloneFolder } from './clone.ts';
-import { clashesIn, clashesOf, inNewCopy, isOpen, namesOf, stillClashing, stillOpen, unfinishedIn, withClashes, withSolved, type Clash } from './clashes.ts';
+import { clashesIn, clashesOf, inNewCopy, isOpen, namesOf, stillClashing, stillOpen, toAdd, unfinishedIn, withClashes, withSolved, type Clash } from './clashes.ts';
 import { HalfDoneError, type Accepted, type Copies, type Finished, type Quiet, type Recovered, type TellSaved } from './copies.ts';
 import { gitPlacesOf, runsOwnHook } from './folder.ts';
 import { capture, changedFiles, checkpointCommit, deleteCheckpoint, entriesOf, fillWorktree, git, GitError, isBinaryText, linkTo, putWorktree, replaceKept, repositoryOf, uncommittedIn, withEntries, withEntriesOf, withoutSubmodules, type Entry } from './git.ts';
@@ -594,14 +594,16 @@ export class Worktrees implements Copies {
       if (!known || known.base !== base || (await treeOf(repository, known.commit)) !== tree || hadSome !== wasLeftOut(before, repositoryId)) isNew = true;
       // Also when it is the only thing: otherwise nobody hears that Accept leaves it out.
       const isOnlyThat = hadSome && start !== null && (await treeOf(repository, start.commit)) !== now.tree;
-      const clashes = all.filter(isOpen).map(({ path }) => relative(worktree.folder, join(top, path)));
+      const pathOf = ({ path }: Clash) => relative(worktree.folder, join(top, path));
+      const clashes = all.filter(isOpen).map(pathOf);
+      const waiting = all.filter((clash) => isOpen(clash) && clash.isToAdd).map(pathOf);
       if (!isDeepStrictEqual(clashes, shown?.clashes ?? [])) isNew = true;
       // Two parents that are the same would become one, so the base has a commit of its own.
       const commit = await hiddenCommit(repository, tree, [head, await hiddenCommit(repository, await treeOf(repository, base), [base], 'Puffin: where this work began')], withClashes('Puffin: a result', all));
       await this.keep(chat.id, repositoryId, resultName(turn.id), commit);
       const files = await this.withClashing(one, await this.changes(one, await treeOf(repository, base), tree), clashes, commit);
       const gaps = [...new Set([...now.gaps.filter((gap) => gap !== 'staged'), ...(hadSome ? ['submodules' as const] : [])])];
-      const notes = [...(await this.leftToSetup(one, own, ofAgent, base)), ...(await this.alsoOfSetup(chat, one, base, commit))];
+      const notes = [...(waiting.length ? [visible(toAdd(waiting))] : []), ...(await this.leftToSetup(one, own, ofAgent, base)), ...(await this.alsoOfSetup(chat, one, base, commit))];
       if (files.length || isOnlyThat || clashes.length) repositories.push({ repositoryId, files, ...(clashes.length && { clashes }), gaps, skippedHooks: await this.skippedHooks(repository), ...(notes.length && { notes }), message: await this.ownMessage(repository, commit, base) });
     }
     return { repositories, isNew, leftOut, branches, kept: others };

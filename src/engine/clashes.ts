@@ -2,7 +2,7 @@ import { basename, isAbsolute } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { ProblemError } from '../protocol/index.ts';
 import { sidesOf, type Merged } from './commits.ts';
-import { entriesOf, filesWith, git, isBinaryText, isLargeFile, withEntries, type Entry } from './git.ts';
+import { entriesOf, filesWith, git, isBinaryText, isLargeFile, linesWith, withEntries, type Entry } from './git.ts';
 
 // Which files still clash after newer commits came into a copy, until someone dealt with each of them.
 //
@@ -17,6 +17,8 @@ export interface Clash {
   markers: [line: string, most: number][];
   /** Of a merge that the agent began itself: git says when it is solved, for as long as the copy has that merge. */
   isOwn?: true;
+  /** It has no markers any more, but it is too large to tell whether that is enough. Git has to say it, or the user. */
+  isToAdd?: true;
   /** The user said that it is right as it is, and git keeps calling it open. */
   isSettled?: true;
   /** Dealt with. It stays in the list, because its markers can come back, such as from a stash. */
@@ -33,14 +35,20 @@ const same = (one?: Entry, other?: Entry) => one?.oid === other?.oid && one?.mod
 /** Git gives at most 256 MB at once. */
 const TOO_LARGE = 200 * 1024 * 1024;
 
-/** What is too large to read counts as binary: git leaves no markers in it, and it is solved when it is another file. */
-async function textOf(repository: string, entry?: Entry): Promise<string> {
-  if (!entry || entry.mode === '160000') return '';
-  return git(repository, ['cat-file', 'blob', entry.oid], { isWhole: true }).catch(async (error: unknown) => {
-    if (Number(await git(repository, ['cat-file', '-s', entry.oid]).catch(() => 0)) > TOO_LARGE) return '\0';
-    throw error;
-  });
+/**
+ * The text of a file. Of one that is too large only the lines that can be markers, because git puts those in a text of
+ * up to 1 GB. Whether that is a text at all is not known then.
+ */
+async function contentOf(repository: string, entry?: Entry): Promise<{ text: string; isTooLarge: boolean }> {
+  if (!entry || entry.mode === '160000') return { text: '', isTooLarge: false };
+  try {
+    return { text: await git(repository, ['cat-file', 'blob', entry.oid], { isWhole: true }), isTooLarge: false };
+  } catch (error) {
+    if (Number(await git(repository, ['cat-file', '-s', entry.oid]).catch(() => 0)) <= TOO_LARGE) throw error;
+    return { text: await linesWith(repository, entry.oid, '^(<{7}|[|]{7}|={7}|>{7})'), isTooLarge: true };
+  }
 }
+const textOf = async (repository: string, entry?: Entry) => (await contentOf(repository, entry)).text;
 
 function countMarkers(text: string) {
   const found = new Map<string, number>();
@@ -132,14 +140,16 @@ export async function unfinishedIn(top: string, tree: string, before: Clash[]): 
   const sides = sidesOf((await git(top, ['ls-files', '--unmerged', '-z'])).split('\0').filter(Boolean));
   if (!sides.size) return [];
   const { clashes } = await clashesOf(top, { tree, sides });
-  const open = await Promise.all(clashes.map(async ({ path, left, markers }) => {
+  const open = await Promise.all(clashes.map(async ({ path, left, markers }): Promise<boolean | 'to-add'> => {
     if (markers.length) return true;
     const { ours, theirs } = sides.get(path) ?? {};
-    const canHaveMarkers = ours && theirs && !(await Promise.all([ours, theirs].map((side) => textOf(top, side)))).some(isBinaryText);
+    const contents = await Promise.all([ours, theirs].map((side) => contentOf(top, side)));
+    if (contents.some(({ isTooLarge }) => isTooLarge)) return same(left, ours) || same(left, theirs) || 'to-add'; // Until git says that it is solved.
+    const canHaveMarkers = ours && theirs && !contents.some(({ text }) => isBinaryText(text));
     return !canHaveMarkers && (same(left, ours) || same(left, theirs));
   }));
   const isSettled = (clash: Clash) => before.some((one) => one.isSettled && one.path === clash.path && same(one.left, clash.left));
-  return clashes.flatMap((clash, index) => (open[index] ? [{ ...clash, isOwn: true as const, ...(isSettled(clash) && { isSettled: true as const }) }] : []));
+  return clashes.flatMap((clash, index) => (open[index] ? [{ ...clash, isOwn: true as const, ...(open[index] === 'to-add' && { isToAdd: true as const }), ...(isSettled(clash) && { isSettled: true as const }) }] : []));
 }
 
 const BEGIN = '\n{"clashes":';
@@ -153,6 +163,9 @@ export async function clashesIn(repository: string, commit: string): Promise<Cla
 }
 
 export const namesOf = (paths: string[]) => `${paths.slice(0, 5).join(', ')}${paths.length > 5 ? ` and ${paths.length - 5} more` : ''}`;
+/** For the card, about files that look solved while git does not say so. */
+export const toAdd = (paths: string[]) =>
+  `Git still lists ${namesOf(paths)} as not solved. Once ${paths.length === 1 ? 'it is right, add it' : 'they are right, add them'} in the copy with \`git add\`, or say that you solved ${paths.length === 1 ? 'it' : 'them'}.`;
 /** The same words on the card and at Accept. */
 export const stillClashing = (paths: string[]) =>
   new ProblemError('conflict', `${paths.length === 1 ? 'One file still clashes' : `${paths.length} files still clash`} with the newer commits: ${namesOf(paths)}.`, 'Let the agent go on, or solve it yourself in the copy. A file without conflict markers counts as solved when you change or delete it, or when you say that you solved it.');
