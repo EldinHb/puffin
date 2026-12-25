@@ -138,6 +138,7 @@ function OpenResult({ item }: { item: ResultItem }) {
             {isPart && <p className="dim">{one.accepted ? <IntoBranch accepted={one.accepted} /> : 'Not accepted yet.'}</p>}
             {one.accepted && <SavedMeanwhile saved={one.accepted.saved} />}
             <Files files={one.files} onOpen={(path) => openChanges(item, one.repositoryId, path)} />
+            {!one.accepted && <SameButClashing changed={one} />}
             {one.tests && one.tests.state !== 'running' && <Tests tests={one.tests} />}
             {!isPart && <Notes texts={notes?.own.get(one.repositoryId) ?? []} />}
             {groups.length > 1 && !one.accepted && messageFor([one], nameOf(one.repositoryId))}
@@ -169,7 +170,7 @@ function OpenResult({ item }: { item: ResultItem }) {
             </button>
           ) : (
             <button type="button" className={icon === 'result' || isPart ? 'filled' : 'tonal'} aria-disabled={isWaiting || undefined} onClick={() => void accept(item)}>
-              {isPart ? 'Accept the rest' : target ? `Accept into ${target}` : 'Accept'}
+              {isPart ? (item.repositories.some(({ accepted }) => accepted) ? 'Accept the rest' : 'Accept again') : target ? `Accept into ${target}` : 'Accept'}
             </button>
           )}
         </div>
@@ -256,6 +257,26 @@ function Files({ files, onOpen }: { files: ChangedFile[]; onOpen?: (path: string
           </button>
         </li>
       )}
+    </ul>
+  );
+}
+
+/** What clashes can be as it is on the branch, such as a picture of which the copy has the newer one. Then it is no change, but still to solve. */
+function SameButClashing({ changed: { files, clashes = [] } }: { changed: ChangedRepository }) {
+  const others = clashes.filter((path) => !files.some((file) => file.path === path));
+  if (!others.length) return null;
+  return (
+    <ul className="files">
+      {others.map((path) => (
+        <li key={path}>
+          <span className="rowbtn">
+            <span className="path file" data-tip={path}>
+              <Path path={path} />
+            </span>
+            <small className="dim">Still clashes</small>
+          </span>
+        </li>
+      ))}
     </ul>
   );
 }

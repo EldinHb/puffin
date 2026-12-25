@@ -1,9 +1,9 @@
 import { useRef, useState } from 'react';
-import type { Problem } from '../../protocol/index.ts';
 import { keepAndRemove, removeNow } from '../chat/actions.ts';
 import { Notice } from '../chat/Notice.tsx';
 import { nameOf } from '../chat/repositories.ts';
 import { listed } from '../lib/text.ts';
+import { useProblem } from '../lib/problems.ts';
 import { Confirm } from './Confirm.tsx';
 import { removal, type OwnBranch, type Removal as Asked } from './state.ts';
 
@@ -14,7 +14,7 @@ export const branchNames = (branches: OwnBranch[], hasMore: boolean) => listed(b
 export function Removal({ chatId, title, branches, hasMore, leave }: Asked) {
   const keepIt = useRef<HTMLButtonElement>(null);
   const [isBusy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<Problem | null>(null);
+  const [problem, setProblem] = useProblem();
   const isOne = branches.length === 1;
 
   const close = () => removal.set(null);

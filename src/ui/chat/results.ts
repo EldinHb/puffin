@@ -1,6 +1,7 @@
 import { chatStatus, ProblemError, toProblem, type ChatState, type Chat, type Problem, type ResultItem } from '../../protocol/index.ts';
-import { engineState, request, showItem, subscribe } from '../client.ts';
+import { engineState, onBack, request, showItem, subscribe } from '../client.ts';
 import { focusInside } from '../lib/focus.ts';
+import { isOver } from '../lib/problems.ts';
 import { createStore } from '../lib/store.ts';
 import { activeTab, findTab } from '../panes/workspace.ts';
 import { forgetUndo, say, showSnack, type Undo } from '../shell/state.ts';
@@ -21,6 +22,7 @@ interface Dealing {
 
 /** What goes on with a result, or went wrong with it. Shown in its card, by the id of the item. */
 export const dealings = createStore<Record<string, Dealing | undefined>>({});
+onBack(() => dealings.set((now) => Object.fromEntries(Object.entries(now).filter(([, dealing]) => !isOver(dealing?.problem)))));
 
 const SOON = 300;
 

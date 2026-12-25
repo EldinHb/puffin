@@ -2,6 +2,7 @@ import type { KeyboardEvent } from 'react';
 import { needsYou } from '../../protocol/index.ts';
 import { useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
+import { drawNow } from '../lib/focus.ts';
 import { cx } from '../lib/text.ts';
 import { chooseCategory, remember, useCategories } from './state.ts';
 
@@ -36,6 +37,9 @@ export function Rail() {
             onClick={() => {
               chooseCategory(id);
               remember(`cat:${id}`);
+              drawNow();
+              // Such as the box of Search. A list keeps the focus here.
+              document.querySelector<HTMLElement>('#side:not([inert]) [data-first]')?.focus();
             }}
           >
             <Icon name={icon} filled={isChosen && isOpen} />
