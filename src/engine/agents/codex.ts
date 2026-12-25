@@ -7,6 +7,7 @@ import { killAfterLook, spawnRecorded } from '../leftovers.ts';
 import { logFault } from '../log.ts';
 import { otherKeptPlaces } from '../kept.ts';
 import { realPath } from '../paths.ts';
+import { privatePlaces, secretNames } from '../private.ts';
 import { MODES, type AgentAdapter, type TurnEvents, type TurnInput } from './agent.ts';
 import { hookScripts } from './claude-hooks.ts';
 import { withoutPushKeys } from './claude-program.ts';
@@ -36,6 +37,9 @@ const MESSAGE_RULE = 'Before you end a turn in which you changed files, propose 
 const PLAN_RULE = 'A plan only reaches the user in a <proposed_plan> block. So always end with the whole plan in one, also when it is very short.';
 const SANDBOX_RULES =
   'Commands run in a sandbox: they can write in the project and have no network. To push, use the tool push of the MCP server puffin. Commands cannot change git’s settings: use the tool git of that server, also to add a worktree. For another command that needs the network or a place outside the project, set sandbox_permissions to require_escalated, and the user is asked.';
+const ALONE_RULES = 'You work inside Puffin. For your own edits, prefer the tool apply_patch over a script.';
+/** What Codex has beside files and commands. Without these it cannot reach anything outside the copy while it works by itself. */
+const LEFT_OUT = 'apps auth_elicitation browser_annotation_api browser_use browser_use_external browser_use_full_cdp_access computer_use enable_mcp_apps goals image_generation in_app_browser in_app_chat in_app_local_automation memories multi_agent multi_agent_v2 plugins recommended_plugins remote_plugin skill_mcp_dependency_install tool_suggest view_image'.split(' ');
 const RESTARTS = 'Puffin starts you again with the new repository. Do nothing more until then.';
 /** How long Codex gets to stop. */
 const STOP_TIME = 3000;
@@ -89,9 +93,11 @@ interface UserConfig {
   model_reasoning_effort?: string | null;
   project_doc_fallback_filenames?: string[] | null;
   project_doc_max_bytes?: number | null;
+  mcp_servers?: Record<string, unknown> | null;
 }
 
 export class CodexAgent implements AgentAdapter {
+  readonly worksAlone = true;
   private modelNames = new Map<string, string>();
 
   /** Puffin's data folder, which no agent may see. */
@@ -233,7 +239,7 @@ class CodexTurn {
     this.folder = folder;
     this.sandbox = turn.repositories.some((one) => one.sandbox);
     this.reader = new CodexReader(folder, others.map((one) => one.folder), events, turn.modelId, nameOf);
-    const given = { repositories: [...turn.repositories], sandbox: this.sandbox, places, hookScripts: this.scripts, hasToken: hasToken && this.sandbox };
+    const given = { repositories: [...turn.repositories], sandbox: this.sandbox, places, hookScripts: this.scripts, hasToken: hasToken && this.sandbox, isAlone: turn.isAlone };
     this.guard = new CodexGuard(given, dataFolder, modeId, events, (reviewer) => this.setReviewer(reviewer), (id) => this.reader.helperName(id));
   }
 
@@ -249,16 +255,17 @@ class CodexTurn {
   async work(): Promise<string | null> {
     const { signal, repositories } = this.turn;
     const { folder, sandbox } = this;
+    const { isAlone } = this.turn;
     const tools = [
-      askTool(this.events),
+      ...(isAlone ? [] : [askTool(this.events)]),
       ...(this.turn.tools ?? []),
-      ...(sandbox ? gitTools(this.events, (path) => Promise.resolve(this.guard.addWorktree(path)), [...repositories]) : []),
+      ...(sandbox && !isAlone ? gitTools(this.events, (path) => Promise.resolve(this.guard.addWorktree(path)), [...repositories]) : []),
       ...(!this.hasCopy
         ? []
-        : [messageTool(this.events, this.turn), repositoryTool(this.events, this.turn, ({ name, folder: copy, access }) => {
+        : [messageTool(this.events, this.turn), ...(isAlone ? [] : [repositoryTool(this.events, this.turn, ({ name, folder: copy, access }) => {
             this.added = `The user added the repository ${name}, and Puffin started you again with it. The user did not stop you. Your copy of it is ${copy}${access === 'read' ? ', only to read' : ''}. Go on with what you were doing.`;
             return `The user agreed. Your copy is ${copy}.`;
-          })]),
+          })])]),
     ];
     this.server = await startTurnServer(tools, (input) => this.onHook(input as unknown as HookCall));
     const own = sandbox || this.guard.modeId === 'auto' ? withoutFollowing(this.program.env) : this.program.env;
@@ -280,8 +287,8 @@ class CodexTurn {
     try {
       await greet(this.peer);
       const { config } = await this.peer.call<{ config: UserConfig }>('config/read', { includeLayers: false });
-      await this.open();
-      const rules = [RULES, ...(this.hasCopy ? [MESSAGE_RULE] : []), ...(sandbox ? [SANDBOX_RULES] : [])].join(' ');
+      await this.open(Object.keys(config.mcp_servers ?? {}));
+      const rules = [isAlone ? ALONE_RULES : RULES, ...(this.hasCopy ? [MESSAGE_RULE] : []), ...(sandbox && !isAlone ? [SANDBOX_RULES] : [])].join(' ');
       await this.talk(instructionsFor(this.turn, rules, { names: config.project_doc_fallback_filenames ?? [], most: config.project_doc_max_bytes ?? undefined }));
       await this.events.findStarted();
       // Then it writes the last of its memory, and exits.
@@ -319,12 +326,13 @@ class CodexTurn {
   }
 
   /** Starts the thread or goes on with it, and makes sure that our hook is in it. */
-  private async open() {
+  private async open(servers: string[]) {
     const { folder, sandbox } = this;
-    const { repositories } = this.turn;
+    const { repositories, isAlone } = this.turn;
     // Asked by the flags, so that the user's MCP servers do not start for it.
     const flags = await this.hooks({ cwds: [folder] });
-    const state = Object.fromEntries(flags.filter(isOurs).map(({ key, currentHash }) => [key, { trusted_hash: currentHash }]));
+    const state = Object.fromEntries(flags.flatMap((hook): [string, object][] => (isOurs(hook) ? [[hook.key, { trusted_hash: hook.currentHash }]] : isAlone ? [[hook.key, { enabled: false }]] : [])));
+    const secrets = isAlone ? secretNames(this.program.env) : [];
     const { approvalPolicy, approvalsReviewer } = this.policy();
     const params = {
       cwd: folder,
@@ -337,11 +345,12 @@ class CodexTurn {
         // does not write in the user's settings that they trust this folder.
         projects: Object.fromEntries(repositories.flatMap((one) => [one.folder, one.origin, ...(one.repository ? [one.repository] : [])]).map((one) => [one, { trust_level: 'untrusted' }])),
         // Without a terminal, a command that runs cannot get more input, which no hook would see.
-        features: { hooks: true, unified_exec_tty: false },
+        features: { hooks: true, unified_exec_tty: false, ...(isAlone && Object.fromEntries(LEFT_OUT.map((name) => [name, false]))) },
+        ...(isAlone && { web_search: 'disabled', skills: { include_instructions: false } }),
         hooks: { ...HOOKS, state },
-        shell_environment_policy: { set: { PUFFIN_HOOK: '' } },
+        shell_environment_policy: { set: { PUFFIN_HOOK: '', ...Object.fromEntries(secrets.map((name) => [name, ''])) } },
         permissions: { [PROFILE]: { filesystem: this.files() } },
-        mcp_servers: { puffin: { url: this.server.url, http_headers: { Authorization: this.server.authorization }, tool_timeout_sec: LONG_WAIT, default_tools_approval_mode: 'approve' } },
+        mcp_servers: { ...(isAlone && Object.fromEntries(servers.map((name) => [name, { enabled: false }]))), puffin: { url: this.server.url, http_headers: { Authorization: this.server.authorization }, tool_timeout_sec: LONG_WAIT, default_tools_approval_mode: 'approve' } },
       },
     };
     // The thread, and the last turn in it that still counts.
@@ -362,6 +371,9 @@ class CodexTurn {
     const isReady = (event: string) => hooks.some((hook) => isOurs(hook) && hook.eventName === event && hook.enabled && hook.trustStatus === 'trusted');
     if (!isReady('preToolUse') || !isReady('postToolUse')) {
       throw new ProblemError('agent-unavailable', 'Codex does not run the check of Puffin before its tools, so it did not start.', 'Look in your Codex settings, or those of your organisation, for a rule about hooks.');
+    }
+    if (isAlone && hooks.some((hook) => !isOurs(hook) && hook.enabled && hook.trustStatus !== 'untrusted')) {
+      throw new ProblemError('agent-unavailable', 'Codex runs a hook of its own that Puffin cannot turn off, so it does not work by itself here.', 'Look in your Codex settings, or those of your organisation, or choose another agent.');
     }
     if (sandbox && started.activePermissionProfile?.id !== PROFILE) throw new ProblemError('agent-unavailable', 'Codex could not use the sandbox, so it did not start.', 'Turn the sandbox off for this project, or see what `codex sandbox` says in a terminal.');
     const own = hooks.filter((hook) => !isOurs(hook) && hook.enabled && hook.trustStatus !== 'untrusted').map(({ command }) => ({ type: 'command', command }));
@@ -394,7 +406,7 @@ class CodexTurn {
       ...all([':root'], 'read'),
       ...all([':tmpdir', ':slash_tmp', ...writable, ...gitFolders, ...ofWorktrees], 'write'),
       ...all([...closed, ...this.scripts, ...folders.flatMap((folder) => ['.codex', '.agents', '.claude', '.mcp.json'].map((name) => join(folder, name)))], 'read'),
-      ...all([...new Set([this.dataFolder, realPath(this.dataFolder), ...otherKeptPlaces(this.turn.repositories.map(({ origin }) => origin))]), ...(this.sandbox ? [...HIDDEN_PLACES, join(codexHome(this.program.env), 'auth.json')] : [])], 'deny'),
+      ...all([...new Set([this.dataFolder, realPath(this.dataFolder), ...otherKeptPlaces(this.turn.repositories.map(({ origin }) => origin))]), ...(this.turn.isAlone ? privatePlaces([...folders, ...gitFolders], this.program.env) : []), ...(this.sandbox ? [...HIDDEN_PLACES, join(codexHome(this.program.env), 'auth.json')] : [])], 'deny'),
     ]);
   }
 

@@ -3,11 +3,12 @@ import { writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { AgentTool, Contract, EngineHalf, EnginePlugin, Host, TopicValue } from '../plugin-api/index.ts';
 import { ProblemError, type Change, type Item, type Plugin, type Source, type Turn } from '../protocol/index.ts';
-import { git, gitFoldersOf, withOwnSettings } from './git.ts';
+import { git, gitFoldersOf, repositoryOf, withOwnSettings } from './git.ts';
 import { isWithin, keptInGit, keptPlaceOf, moveAside } from './kept.ts';
 import { logFault } from './log.ts';
 import type { Chats } from './chats.ts';
 import type { Moves } from './moves.ts';
+import { fetchTip, pushCommit, tipOf } from './push.ts';
 import { shellEnv } from './shell-env.ts';
 import type { Store } from './store.ts';
 
@@ -24,6 +25,7 @@ export class Plugins {
   private readonly followed = new Map<string, Set<() => void>>();
   /** Who waits for the end of a turn, by chat. */
   private readonly waiting = new Map<string, ((turn: Turn) => void)[]>();
+  private readonly stops = new Map<string, AbortController>();
   private readonly told = new Map<string, string>();
 
   constructor(
@@ -135,6 +137,7 @@ export class Plugins {
   private async turnOff(id: string) {
     const half = this.halves.get(id);
     this.halves.delete(id);
+    this.stops.get(id)?.abort();
     for (const end of [...(this.followed.get(id) ?? [])]) end();
     this.followed.delete(id);
     try {
@@ -146,6 +149,10 @@ export class Plugins {
 
   private hostOf(one: EnginePlugin): Host {
     const { store } = this;
+    /** What it is doing elsewhere ends with it. */
+    const stopping = new AbortController();
+    this.stops.set(one.manifest.id, stopping);
+    const topOf = (id: string) => repositoryOf(this.trusted(id).folder);
     const own = (key: string) => `plugin:${one.manifest.id}:${key}`;
     return {
       folderOf: (place) => this.chats.folderOf(place),
@@ -153,6 +160,12 @@ export class Plugins {
       moves: this.moves,
       git: (folder, args, { looksAtFiles, isUtf8, ...options } = {}) => (looksAtFiles ? lookAtFiles(folder, args, options) : git(folder, args, { ...options, isWhole: true, ...(isUtf8 && { env: { LC_ALL: process.platform === 'darwin' ? 'en_US.UTF-8' : 'C.UTF-8' } }) })),
       takeAway: (folder, path) => takeAway(folder, path, one.manifest.name, this.kept),
+      remote: {
+        tip: (id, at) => topOf(id).then((top) => tipOf(top, at, stopping.signal)),
+        fetch: (id, at, as) => this.moves.inTurn(id, async () => fetchTip(await topOf(id), at, as, stopping.signal)),
+        // One that is on its way is not cut off: the next look says whether it arrived.
+        push: (id, at, commit, base) => this.moves.inTurn(id, async () => pushCommit(await topOf(id), at, commit, base, new AbortController().signal)),
+      },
       env: shellEnv,
       fault: logFault,
       changed: () => {
@@ -172,7 +185,10 @@ export class Plugins {
       chats: {
         get: (chatId) => store.chat(chatId),
         start: (params, { said, ofOthers } = {}) => this.chats.startChat(params, { ofOthers, ...(said !== undefined && { read: () => Promise.resolve(said) }) }),
-        open: (params) => this.chats.openChat(params),
+        open: (params, { alone } = {}) => this.chats.openChat(params, alone),
+        work: (chatId, message) => this.chats.workOf(chatId, message),
+        runTests: (chatId) => this.chats.runTests(chatId),
+        stop: (chatId) => this.chats.stopTurn(chatId),
         afterTurn: (chatId) => {
           const turn = store.lastTurn(chatId);
           if (!turn) return Promise.reject(new ProblemError('not-found', 'This chat does not exist any more.'));
@@ -196,6 +212,12 @@ export class Plugins {
         },
       },
     };
+  }
+
+  private trusted(id: string) {
+    const known = this.store.repository(id);
+    if (!known || known.trustedAt === null) throw new ProblemError('not-trusted', 'You do not trust this folder any more.', 'Look at what it brings, and trust it first.');
+    return known;
   }
 
   /** Only when something is different, because it is asked after each call. */

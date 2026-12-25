@@ -65,7 +65,7 @@ interface Copy {
 
 /**
  * Plays copies for the fake agent, in memory only: no file is touched and no command is run. A chat
- * gets them when the word "job" is in its first message, or when it has several repositories;
+ * gets them when the word "job" is in its first message, when it watches a pull request, or when it has several repositories;
  * docs/development.md lists the other words.
  */
 export class ScriptedCopies implements Copies {
@@ -81,7 +81,7 @@ export class ScriptedCopies implements Copies {
   }
 
   areFor(chat: Chat, repositories: Repository[]) {
-    return repositories.length > 1 || chat.title.toLowerCase().includes('job');
+    return repositories.length > 1 || /job|^watch pull request/i.test(chat.title);
   }
 
   create(chat: Chat, { folder, name }: Repository): Promise<Worktree> {
@@ -139,7 +139,15 @@ export class ScriptedCopies implements Copies {
     return Promise.resolve([]);
   }
 
-  async run(_: Worktree, command: string, __: boolean, signal: AbortSignal) {
+  placeAt() {
+    return Promise.resolve();
+  }
+
+  commitWork() {
+    return Promise.resolve('c0ffee1'.repeat(6).slice(0, 40));
+  }
+
+  async run(_: Worktree, command: string, __: boolean | 'alone', signal: AbortSignal) {
     await sleep(this.pace * 60, undefined, { signal });
     const hasWorked = !command.includes('fail');
     return { hasWorked, output: hasWorked ? '43 passed in 1.8 s' : '✗ uses the day of the garden\n42 passed, 1 failed' };

@@ -25,10 +25,12 @@ import { spawnRecorded } from '../leftovers.ts';
 import { logFault } from '../log.ts';
 import { namesKeptPlace, otherKeptPlaces } from '../kept.ts';
 import { isInside, realPath } from '../paths.ts';
+import { privatePlaces, secretNames } from '../private.ts';
 import { changesIn, changesOneOf, changesSomething, destroys, destroysFiles, needsGitTool, worksIn } from '../risks.ts';
 import { ADDRESS_REASON, MODES, OTHERS_REASON, SENDS_REASON, THEIRS_REASON, type AgentAdapter, type TurnEvents, type TurnInput, type TurnRepository } from './agent.ts';
+import { NOT_ALONE } from './agent-guard.ts';
 import { whatItDoes } from './codex-commands.ts';
-import { gatherExtras, removeOldExtras, type Extras } from './claude-extras.ts';
+import { gatherExtras, noExtras, removeOldExtras, type Extras } from './claude-extras.ts';
 import { checkVersion, findClaude, isSignedIn, notSignedIn, withoutPushKeys, type ClaudeProgram } from './claude-program.ts';
 import { hookScripts, hooksIn } from './claude-hooks.ts';
 import { isAllowed, placedRules, placeOf } from './claude-rules.ts';
@@ -64,6 +66,10 @@ const TOOLS = [
   'TaskCreate', 'TaskGet', 'TaskList', 'TaskUpdate', 'TodoWrite', 'ToolSearch', 'WebFetch', 'WebSearch', 'Write',
 ];
 
+/** For a turn that Puffin runs by itself. */
+const ALONE_TOOLS = ['Bash', 'Edit', 'Glob', 'Grep', 'NotebookEdit', 'Read', 'Task', 'TaskCreate', 'TaskGet', 'TaskList', 'TaskUpdate', 'TodoWrite', 'ToolSearch', 'Write'];
+const ALONE_RULES = 'You work inside Puffin.';
+
 /** Puffin's modes by the name that `claude` has for them. */
 const CLAUDE_MODES: Record<string, PermissionMode> = { ask: 'default', edits: 'acceptEdits', plan: 'plan', auto: 'auto', full: 'bypassPermissions' };
 /** An unknown one is the careful one. */
@@ -71,6 +77,7 @@ const claudeMode = (id: string): PermissionMode => CLAUDE_MODES[id] ?? 'default'
 const modeNamed = (name: PermissionMode | undefined) => Object.keys(CLAUDE_MODES).find((id) => CLAUDE_MODES[id] === name);
 
 export class ClaudeAgent implements AgentAdapter {
+  readonly worksAlone = true;
   /** What `claude` calls its models, by the name that the model has for itself and by the one to choose it with. */
   private modelNames = new Map<string, string>();
 
@@ -133,7 +140,7 @@ export class ClaudeAgent implements AgentAdapter {
     const program = input.sandbox ? { ...found, env: withoutPushKeys(found.env) } : found;
     signal.throwIfAborted();
 
-    const extras = await gatherExtras(program, main.origin, isStarted(main) ? main.settings : [], serversOf(input.repositories), main.folder, others.map(({ origin }) => origin));
+    const extras = input.isAlone ? noExtras() : await gatherExtras(program, main.origin, isStarted(main) ? main.settings : [], serversOf(input.repositories), main.folder, others.map(({ origin }) => origin));
     try {
       signal.throwIfAborted();
       const places = await placesFor(program.env, input, extras);
@@ -170,13 +177,13 @@ export class ClaudeAgent implements AgentAdapter {
     const tools = [
       ...(input.tools ?? []),
       // Without the sandbox commands can do all this by themselves.
-      ...(input.sandbox ? gitTools(events, addWorktree, input.repositories) : []),
+      ...(input.sandbox && !input.isAlone ? gitTools(events, addWorktree, input.repositories) : []),
       ...(input.folder === input.origin
         ? []
-        : [messageTool(events, input), repositoryTool(events, input, ({ name, folder, access }) => {
+        : [messageTool(events, input), ...(input.isAlone ? [] : [repositoryTool(events, input, ({ name, folder, access }) => {
             added = `The user added the repository ${name}. Your copy of it is ${folder}${access === 'read' ? ', only to read' : ''}. Go on with what you were doing.`;
             return `The user agreed. Your copy is ${folder}.`;
-          })]),
+          })])]),
     ];
     // The session, and the last message in it that still counts.
     const [session, lastMessage] = input.session?.split('@') ?? [];
@@ -200,7 +207,7 @@ export class ClaudeAgent implements AgentAdapter {
         ...(input.isRewound && session && { forkSession: true, resumeSessionAt: lastMessage }),
         includePartialMessages: true,
         mcpServers: {
-          ...withoutNames(ownServers(program.env, input.origin), Object.keys(serversOf(input.repositories))),
+          ...(!input.isAlone && withoutNames(ownServers(program.env, input.origin), Object.keys(serversOf(input.repositories)))),
           ...(tools.length && { puffin: puffinServer(tools) }),
         },
         canUseTool: guard.askUser,
@@ -385,34 +392,36 @@ async function placesFor(env: Record<string, string>, input: Work, extras: Extra
   };
 }
 
-type OfTurn = Pick<Work, 'repositories' | 'folder' | 'origin' | 'about' | 'notes' | 'hasCheckpoint' | 'sandbox' | 'modeId'> & { extras: Extras; places: Places };
+type OfTurn = Pick<Work, 'repositories' | 'folder' | 'origin' | 'about' | 'notes' | 'hasCheckpoint' | 'sandbox' | 'modeId' | 'isAlone'> & { extras: Extras; places: Places };
 
 function optionsFor({ path, env }: ClaudeProgram, dataFolder: string, process: (pid: number) => void, turn?: OfTurn, extras = turn?.extras): Options {
   const [main, ...others] = turn?.repositories ?? [];
   const { permissions, sandbox, limits, ...settings } = checkedSettings(env, main?.settings ?? []);
   const beside = others.map((one) => ({ ...one, ...projectSettings(env, one.settings) }));
   // A yes for good is a rule like the ones in the settings. With several repositories the guard judges both.
-  const allow = beside.length ? checkedSettings(env, []).permissions.allow : [...permissions.allow, ...(main?.allowRules ?? [])];
+  const isAlone = turn?.isAlone ?? false;
+  const allow = isAlone ? [] : beside.length ? checkedSettings(env, []).permissions.allow : [...permissions.allow, ...(main?.allowRules ?? [])];
   const strict = (kind: 'deny' | 'ask') => [...permissions[kind], ...beside.flatMap((one) => placedRules(one.folder, one.permissions[kind]))];
   const placed = (kind: 'denyRead' | 'denyWrite') => [...limits.filesystem[kind], ...beside.flatMap((one) => one.limits.filesystem[kind].map((path) => (/^[/~]/.test(path) ? path : join(one.folder, path))))];
   const hasSandbox = turn?.sandbox ?? false;
   const modeId = turn?.modeId ?? 'ask';
   const instructions = [
-    ...(hasSandbox ? [RULES] : []),
+    ...(isAlone ? [ALONE_RULES] : hasSandbox ? [RULES] : []),
     ...(hasSandbox && turn?.places.hookScripts.length ? [HOOK_RULE(turn.places.hookScripts)] : []),
     ...(turn?.about ? [`# Where you work\n\n${turn.about}\n\nBefore you end a turn in which you changed files, propose a commit message with the tool ${MESSAGE_TOOL}. That commits nothing: when the user asks for a commit, make it with git.`] : []),
     ...(turn?.notes ? [`# What the user says about this project\n\n${turn.notes}`] : []),
     ...[ownInstructions(env)].flatMap((text) => (text ? [`# The user's own instructions, for all projects\n\n${text}`] : [])),
-    ...new Set([...(turn ? leftOutInstructions(turn.origin, turn.folder) : []), ...others.flatMap(({ origin, folder }) => besideInstructions(origin, folder))]),
+    ...new Set([...(turn ? leftOutInstructions(turn.origin, isAlone ? null : turn.folder) : []), ...others.flatMap(({ origin, folder }) => besideInstructions(origin, folder))]),
   ];
   // From here `claude` would read the project's settings and extensions. There are only our copies.
   const hidden = [dataFolder, ...(turn ? otherKeptPlaces(turn.repositories.map(({ origin }) => origin)) : [])];
+  const closed = turn && isAlone ? privatePlaces([turn.folder, ...turn.places.gitFolders], env) : [];
   const root = extras?.root ?? join(dataFolder, 'no-settings');
   mkdirSync(root, { recursive: true });
   return {
     pathToClaudeCodeExecutable: path,
     env: hasSandbox ? withoutFollowing(env) : env,
-    tools: TOOLS,
+    tools: isAlone ? ALONE_TOOLS : TOOLS,
     plugins: extras?.plugins.map((one) => ({ type: 'local' as const, path: one })),
     systemPrompt: {
       type: 'preset',
@@ -421,17 +430,19 @@ function optionsFor({ path, env }: ClaudeProgram, dataFolder: string, process: (
       snapshot: false, // What it says can change between turns. As long as it does not, it stays in the cache.
     },
     permissionMode: claudeMode(modeId), // Whatever the settings say.
-    allowDangerouslySkipPermissions: true, // Or the user could not go to Full access during a turn.
+    allowDangerouslySkipPermissions: !isAlone, // Or the user could not go to Full access during a turn.
     askWhenAutoModeCannotCheck: true,
-    strictMcpConfig: !turn, // Asking for the models needs no servers.
+    strictMcpConfig: !turn || isAlone, // Asking for the models needs no servers.
     settingsDelivery: 'initialize',
-    // These two are needed for the project's CLAUDE.md. That comes from the folder itself.
-    settingSources: ['project', 'local'],
+    // These two are needed for the project's CLAUDE.md. That comes from the folder itself. A copy with the work of
+    // others can have another one, so by itself the agent only gets those in the user's own folder, from us.
+    settingSources: isAlone ? [] : ['project', 'local'],
     projectConfigRoot: root,
     settings: {
       ...settings,
       env: hasSandbox ? withoutPushKeys(settings.env) : settings.env,
-      hooks: turn ? allHooks(env, turn) : settings.hooks,
+      ...(isAlone && { autoMemoryEnabled: false }),
+      hooks: isAlone ? {} : turn ? allHooks(env, turn) : settings.hooks,
       ...(!hasSandbox && sandbox && { sandbox }),
       ...(turn?.places.hasFilters && { includeGitInstructions: false }),
       permissions: { ...permissions, allow: [...allow, ...(hasSandbox || !turn ? [] : readable(turn.folder, permissions.additionalDirectories))], ask: strict('ask'),
@@ -448,11 +459,11 @@ function optionsFor({ path, env }: ClaudeProgram, dataFolder: string, process: (
         autoAllowBashIfSandboxed: turn !== undefined && startsFree(turn),
         allowUnsandboxedCommands: false,
         // `gh` and other programs in Go check certificates through a service of macOS, which is closed otherwise.
-        enableWeakerNetworkIsolation: true,
+        enableWeakerNetworkIsolation: !isAlone,
         excludedCommands: [],
         network: { deniedDomains: [limits, ...beside.map((one) => one.limits)].flatMap(({ network }) => network.deniedDomains), allowLocalBinding: true },
         filesystem: {
-          denyRead: [...placed('denyRead'), ...hidden],
+          denyRead: [...placed('denyRead'), ...hidden, ...closed],
           // Git's folder can be outside the project, for a part of a repository or a linked worktree.
           allowWrite: turn?.places.gitFolders ?? [],
           // What git and `claude` would run later, outside the sandbox.
@@ -461,7 +472,7 @@ function optionsFor({ path, env }: ClaudeProgram, dataFolder: string, process: (
         credentials: {
           ...limits.credentials,
           files: [limits, ...beside.map((one) => one.limits)].flatMap(({ credentials }) => credentials.files),
-          envVars: [limits, ...beside.map((one) => one.limits)].flatMap(({ credentials }) => credentials.envVars),
+          envVars: [...[limits, ...beside.map((one) => one.limits)].flatMap(({ credentials }) => credentials.envVars), ...(isAlone ? secretNames({ ...env, ...settings.env }).map((name) => ({ name, mode: 'deny' as const })) : [])],
         },
       },
     }),
@@ -602,7 +613,7 @@ class Guard {
   private readonly allowed = new Map<string, string[]>();
 
   constructor(
-    private readonly turn: Pick<Work, 'repositories' | 'folder' | 'hasCheckpoint' | 'sandbox' | 'modeId'>,
+    private readonly turn: Pick<Work, 'repositories' | 'folder' | 'hasCheckpoint' | 'sandbox' | 'modeId' | 'isAlone'>,
     private readonly dataFolder: string,
     private readonly places: Places,
     private readonly events: TurnEvents,
@@ -712,8 +723,18 @@ class Guard {
     return isAllowed(this.allowed.get(folder)!, folder, this.folders, name, input, cwd);
   }
 
+  /** What an agent does by itself stays in its copy, also what it reads: nobody sees it before it goes out. */
+  private refusalAlone(name: string, input: ToolInput): string | null {
+    if (!ALONE_TOOLS.includes(name) && name !== 'Agent' && name !== MESSAGE_TOOL && !isProposal(name)) return NOT_ALONE;
+    const { folder } = this.turn;
+    const isInCopy = [input.file_path, input.notebook_path, input.path].every((path) => typeof path !== 'string' || isInside(realPath(folder), realPath(resolve(folder, path.replace(/^~(?=\/|$)/, homedir())))));
+    return isInCopy && !(name === 'Glob' && typeof input.pattern === 'string' && /^[/~]|\.\./.test(input.pattern)) ? null : 'Puffin lets you work by itself, so you can only read and change what is in your copy.';
+  }
+
   /** What never happens, whatever the user would say, with what the agent can do instead. */
   private refusal(name: string, input: ToolInput, cwd: string): string | null {
+    const alone = this.turn.isAlone ? this.refusalAlone(name, input) : null;
+    if (alone) return alone;
     const file = changedFile(this.turn.folder, name, input);
     const command = typeof input.command === 'string' ? input.command : null;
     const changes = (place: string) => (file !== null && isInside(place, file)) || (command !== null && changesIn(command, cwd, place));
@@ -724,7 +745,8 @@ class Guard {
     if (!this.turn.sandbox || command === null) return null;
     if (input.dangerouslyDisableSandbox === true) return 'Commands cannot leave the sandbox here. Try it without that option.';
     if (this.extra.hasToken && /(^|[\s;&|(/])gh\s/.test(command)) return NO_TOKEN;
-    return sendsSomething(command)?.kind === 'push' ? NO_PUSH : needsGitTool(command);
+    const refused = sendsSomething(command)?.kind === 'push' ? NO_PUSH : needsGitTool(command);
+    return refused && this.turn.isAlone ? NOT_ALONE : refused; // It has no tool for it either.
   }
 
   /** Why a call has to be asked, whatever `claude` itself thinks of it. */

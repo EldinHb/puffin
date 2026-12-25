@@ -68,7 +68,8 @@ export class Results {
     this.store.write(() => {
       if (before) this.store.putItem({ ...before, state: 'replaced', problem: null });
       if (before?.state === 'partly-accepted') this.store.removeJob(before.id); // The new one has the rest.
-      if (repositories.length) add({ kind: 'result', repositories, state: 'open', problem: this.clashIn(repositories), canBringBack: false });
+      // The user has nothing to decide about work that Puffin sends by itself.
+      if (repositories.length) add({ kind: 'result', repositories, state: chat.byItself ? 'shown' : 'open', problem: this.clashIn(repositories), canBringBack: false });
     });
   }
 
@@ -144,7 +145,7 @@ export class Results {
 
   async diff({ repositoryId, path, ...id }: Params<'loadDiff'>): Promise<FileDiff> {
     const result = this.find(id);
-    if (result.state === 'shown') throw new ProblemError('invalid', 'This chat works in the folder itself, so the lines are not kept.');
+    if (result.state === 'shown' && !this.store.chat(id.chatId)?.byItself) throw new ProblemError('invalid', 'This chat works in the folder itself, so the lines are not kept.');
     const changed = result.repositories.find((one) => one.repositoryId === repositoryId);
     if (!changed?.files.some((file) => file.path === path)) throw new ProblemError('not-found', `${path} is not in this result.`);
     return this.copies.diff(this.store.chat(id.chatId)!, result, repositoryId, path);

@@ -247,6 +247,12 @@ export const Chat = z.object({
    * repository with `noWorktrees`. It has one repository, and no Accept, Throw away or Rewind.
    */
   worksInFolder: z.boolean(),
+  /**
+   * Puffin lets the agent work here by itself, such as on the comments of a pull request that it watches.
+   * The user can read along and stop it, but not write, change its mode, accept or rewind. The agent is
+   * always in the sandbox, and what would ask is refused. Results are "shown".
+   */
+  byItself: z.object({ /** The files that git ignores and the user listed are in its copy too, such as `.env`. */ withLeftOut: z.boolean() }).optional(),
   /** Where the agent stops and the user is asked, in dollars. Null is no limit. Only counts for models with a price. */
   limit: z.number().positive().nullable().default(null),
   /** What the finished turns used together, also those that were rewound. `usedBy` adds the turn that is going on. */

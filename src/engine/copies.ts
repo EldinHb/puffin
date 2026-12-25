@@ -19,8 +19,12 @@ export interface Copies {
   afterSetup(chat: Chat, repositoryId: string): Promise<string[]>;
   /** Whether the copy that the chat had is still there. */
   isThere(copy: Worktree): boolean;
-  /** Runs a setup or test command in a copy. Rejects when `signal` aborts. In a sandbox it writes only in the copy, and reaches only this computer. */
-  run(copy: Worktree, command: string, inSandbox: boolean, signal: AbortSignal): Promise<{ hasWorked: boolean; output: string }>;
+  /** Runs a setup or test command in a copy. Rejects when `signal` aborts. In a sandbox it writes only in the copy, and reaches only this computer. "alone" is a sandbox in which it finds no keys and personal files of the user either. */
+  run(copy: Worktree, command: string, inSandbox: boolean | 'alone', signal: AbortSignal): Promise<{ hasWorked: boolean; output: string }>;
+  /** Makes the copy a clean one of this commit, which is in the repository of the user. From here on only what changes after it is work of the agent. */
+  placeAt(chat: Chat, commit: string): Promise<void>;
+  /** What this result of the first repository holds, as one commit on where its work began, in the name of the user. It is on no branch. Null when that is nothing. */
+  commitWork(chat: Chat, result: ResultItem, message: string): Promise<string | null>;
   /** Keeps how the copies are before the agent works in this turn. Returns what is not covered. */
   begin(chat: Chat, turn: Turn): Promise<Turn['checkpointGaps']>;
   /** Keeps what is in the copies after this turn. */

@@ -169,7 +169,8 @@ export class Worktrees implements Copies {
     const making = { kind: 'remove' as const, id: `making-${chat.id}-${given.id}`, top, identity };
     this.store.putJob(making);
     try {
-      const last = known && this.store.checkpointIn(given.id, chat.id);
+      // Of a chat that Puffin runs by itself, others can have pushed what it works on. The setup only gets what the user has.
+      const last = known && !chat.byItself && this.store.checkpointIn(given.id, chat.id);
       // The setup comes first, outside the sandbox, so what the agent committed may not be there yet.
       const from = last ? { branch: null, head: await this.baseOf(chat, given.id, known, (await parentsOf(repository, last.commit))[0]!) } : { branch, head };
       await makeRepository(repository, top, { ...from, kept: keptOf(chat), isOfOthers: ofOthers !== undefined }, signal);
@@ -177,7 +178,7 @@ export class Worktrees implements Copies {
       const place = join(top, inside);
       await mkdir(place, { recursive: true }); // The commit may not have this folder yet.
       if (ofOthers) await withoutAgentFiles(top);
-      else await this.copyFiles(folder, place, copies, signal);
+      else if (chat.byItself?.withLeftOut !== false) await this.copyFiles(folder, place, copies, signal);
       signal.throwIfAborted();
       if (!known) await this.keep(chat.id, given.id, `began-${chat.id}`, await hiddenCommit(repository, await treeOf(repository, head), [head]));
       const about = known ?? { branch, ...(ofOthers ? { target: null, uncommitted: 0, missing: [] } : { target: await branchOf(repository), ...(await this.leftOut(repository, folder, place)) }), kept: [] };
@@ -264,8 +265,21 @@ export class Worktrees implements Copies {
     await markUntouched(worktree.top, await clashesIn(last.repository, last.commit));
   }
 
-  run(copy: Worktree, command: string, inSandbox: boolean, signal: AbortSignal) {
-    return runCommand(this.store, copy, command, inSandbox, signal);
+  run(copy: Worktree, command: string, inSandbox: boolean | 'alone', signal: AbortSignal) {
+    return runCommand(this.store, copy, command, inSandbox === 'alone' ? { hidden: [dirname(this.keptHome), this.root] } : inSandbox, signal);
+  }
+
+  async placeAt(chat: Chat, commit: string) {
+    const [{ repositoryId, worktree: { top, branch } }] = this.all(chat) as [Mine];
+    const repository = await this.repositoryOf(repositoryId);
+    await this.putAll({ kind: 'put', id: `put-${chat.id}`, chatId: chat.id, puts: [{ repositoryId, top, branch, head: commit, tree: await treeOf(repository, commit), isOnto: true }] });
+  }
+
+  async commitWork(chat: Chat, result: ResultItem, message: string) {
+    const { repositoryId } = result.repositories[0]!;
+    const { repository, commit, base } = await this.resultOf(chat, result, repositoryId);
+    const tree = await treeOf(repository, commit);
+    return tree === (await treeOf(repository, base)) ? null : commitAsUser(repository, tree, base, message);
   }
 
   async begin(chat: Chat, turn: Turn): Promise<Turn['checkpointGaps']> {
