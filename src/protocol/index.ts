@@ -1,4 +1,5 @@
 export * from './bridge.ts';
+export * from './keys.ts';
 export * from './lines.ts';
 export * from './messages.ts';
 export * from './plugins.ts';

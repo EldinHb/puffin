@@ -108,11 +108,11 @@ export class Browser implements AnyBrowser {
     },
     go: ({ pageId, address }) => {
       const wanted = typedAddress(address);
-      this.page(pageId).take();
+      this.page(pageId).take(true);
       this.page(pageId).go(wanted);
       return {};
     },
-    step: ({ pageId, to }) => (this.page(pageId).take(), this.page(pageId).step(to), {}),
+    step: ({ pageId, to }) => (this.page(pageId).take(to !== 'stop'), this.page(pageId).step(to), {}),
     takeOver: ({ pageId }) => (this.page(pageId).take(), {}),
     giveBack: ({ pageId }) => (this.page(pageId).giveBack(), {}),
     close: ({ pageId }) => (this.pages.get(pageId)?.close(), {}),
@@ -122,7 +122,7 @@ export class Browser implements AnyBrowser {
     still: async ({ pageId }) => ({ picture: await this.page(pageId).still() }),
     point: async ({ pageId, isOn }) => (await this.page(pageId).point(isOn), {}),
     answer: ({ pageId, isYes }) => (this.page(pageId).answer(isYes), {}),
-    allow: ({ pageId, refusedId }) => (this.page(pageId).take(), this.page(pageId).allow(refusedId), {}),
+    allow: ({ pageId, refusedId }) => (this.page(pageId).take(true), this.page(pageId).allow(refusedId), {}),
     dismiss: ({ pageId }) => (this.page(pageId).dismiss(), {}),
     forget: async ({ projectId }) => {
       const pages = [...this.pages.values()].filter((page) => page.projectId === projectId);
@@ -232,7 +232,7 @@ export class Browser implements AnyBrowser {
   private profile(projectId: string): Promise<Profile> {
     let profile = this.profiles.get(projectId);
     if (!profile) {
-      profile = Profile.open(projectId, (contents: WebContents | undefined) => [...this.pages.values()].find((page) => page.isOf(contents)), this.lookUp);
+      profile = Profile.open(projectId, (contents: WebContents | undefined, origin?: string) => [...this.pages.values()].find((page) => page.projectId === projectId && (contents ? page.isOf(contents) : origin !== undefined && page.isBoundAt(origin))), this.lookUp);
       this.profiles.set(projectId, profile);
       profile.catch(() => this.profiles.delete(projectId));
     }

@@ -97,6 +97,7 @@ export class CodexReader {
   /** Our hook hears first of a tool. */
   before({ tool_use_id: id, tool_name: tool, tool_input: input, agent_id: helper }: HookCall) {
     const command = typeof input.command === 'string' ? input.command : '';
+    this.endSilent(helper ? this.helperName(helper) : null);
     if (tool === 'Bash') this.show(id, { ...describeTool(this.folder, 'Bash', { command: withoutPrefix(command) }, this.beside), helper: helper ? this.helperName(helper) : null });
     const files = tool === 'apply_patch' ? filesInPatch(command) : null;
     if (files) this.show(id, { action: 'edit', ...describePatch(files), helper: helper ? this.helperName(helper) : null });
@@ -120,6 +121,7 @@ export class CodexReader {
       case 'item/agentMessage/delta':
         if (!isOwn) return;
         this.streamed.add(itemId);
+        this.endSilent(null);
         return this.events.text(itemId, delta);
       case 'item/started':
         return this.started(item!, threadId);
@@ -134,6 +136,11 @@ export class CodexReader {
         // The step is there already, and fails after this.
         if (review?.status === 'denied' && targetItemId && this.steps.has(targetItemId)) this.steps.get(targetItemId)!.output = `The model that judges for Codex did not allow this. ${review.rationale ?? ''}`.trim();
     }
+  }
+
+  /** A patch that does not fit the file fails without a word of Codex, but it goes on after it. */
+  private endSilent(helper: string | null) {
+    for (const [id, step] of this.steps) if (step.action === 'edit' && step.state === 'working' && step.helper === helper && !this.told.has(id)) this.close(id, 'failed', 'Codex could not make this change. Often the file is not as it thought.');
   }
 
   private started(item: Item, threadId: string) {
@@ -220,6 +227,7 @@ export class CodexReader {
 
   /** Throws when the turn did not end well. */
   result({ status, error }: CodexEnd, wasStopped: boolean) {
+    if (status === 'completed') for (const name of [null, ...[...this.helpers.values()].map(({ name }) => name)]) this.endSilent(name);
     if (status === 'completed') return;
     if (wasStopped) throw new ProblemError('agent-failed', 'Codex stopped in the middle of its work.', 'Choose Continue to go on.');
     if (error) throw problemFor(error);

@@ -50,8 +50,8 @@ test('the played browser shows every state that a page can have, each by a word 
 test('it plays the agent of a chat too: what it asks, what it sees, and a user who takes the page over', async () => {
   const told: BrowserEvent[] = [];
   const fake = new FakeBrowser((event) => told.push(event));
-  const none: May = { look: [], act: [], others: 'none' };
-  const all: May = { look: [], act: [], others: 'act' };
+  const none: May = { look: [], act: [], others: 'none', debug: [], script: [], isInSandbox: false };
+  const all: May = { ...none, others: 'act' };
   const work = (job: BrowserJob, may = all, round = '1') => new Promise<Did>((resolve) => fake.work({ type: 'job', id: 'j', projectId: 'p', chatId: 'c', round, job, may }, (_, did) => resolve(did)));
   const agent = async () => (await fake.ask('pages', {})).pages[0]!.agent;
 
@@ -63,6 +63,12 @@ test('it plays the agent of a chat too: what it asks, what it sees, and a user w
   expect(told).toContainEqual(expect.objectContaining({ type: 'opened', from: null }));
   expect(await agent()).toBe('uses');
   expect(await work({ do: 'click', number: 1 })).toMatchObject({ type: 'done', about: 'button “Share garden”' });
+  // How the page works is only for an own server, whatever else it may.
+  const script: BrowserJob = { do: 'script', code: '1 + 1', seconds: 5 };
+  expect(await work(script)).toMatchObject({ type: 'wants', wanted: { what: 'script', site: 'localhost:3000' } });
+  const own: May = { ...all, debug: ['localhost:3000'], script: ['localhost:3000'] };
+  expect(await work(script, own)).toMatchObject({ type: 'done', page: '"Garden"' });
+  expect(await work({ do: 'requests', number: null, filter: '' }, own)).toMatchObject({ type: 'done', page: expect.stringContaining('[1] GET http://localhost:3000/') as string });
   // Where somebody signed in, a yes for the rest is not enough.
   expect(await work(open('sign-in'))).toMatchObject({ type: 'wants', wanted: { isSignedIn: true } });
 

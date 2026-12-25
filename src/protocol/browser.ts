@@ -139,7 +139,12 @@ export const BrowserJob = z.discriminatedUnion('do', [
   z.object({ do: z.literal('click'), number: z.number() }),
   z.object({ do: z.literal('type'), number: z.number(), text: z.string(), enter: z.boolean() }),
   z.object({ do: z.literal('picture'), number: z.number().nullable() }),
-  z.object({ do: z.literal('errors') }),
+  z.object({ do: z.literal('errors'), /** Null for only errors, which is possible everywhere. */ all: z.object({ filter: z.string() }).nullable() }),
+  /** Without a number the list, which `filter` is for. */
+  z.object({ do: z.literal('requests'), number: z.number().nullable(), filter: z.string() }),
+  /** One of the two is there. */
+  z.object({ do: z.literal('styles'), number: z.number().nullable(), selector: z.string().nullable() }),
+  z.object({ do: z.literal('script'), code: z.string(), seconds: z.number() }),
   z.object({ do: z.literal('wait'), text: z.string(), isGone: z.boolean(), seconds: z.number() }),
 ]);
 export type BrowserJob = z.infer<typeof BrowserJob>;
@@ -149,6 +154,12 @@ export const May = z.object({
   act: Allowed,
   /** On all other sites where the user is not signed in. */
   others: z.enum(['none', 'look', 'act']),
+  /** Own servers, where it may see how the page works: all of the console, requests and styles. */
+  debug: z.array(z.string()),
+  /** Own servers where it may run this script. */
+  script: z.array(z.string()),
+  /** Its commands have no network of their own. Then what it builds or runs in a page is no way out either. */
+  isInSandbox: z.boolean(),
 });
 export type May = z.infer<typeof May>;
 
@@ -162,7 +173,7 @@ export const PageWork = z.discriminatedUnion('type', [
 export type PageWork = z.infer<typeof PageWork>;
 
 /** A place that the agent may not be without a yes. */
-export const Wanted = z.object({ what: z.enum(['look', 'act']), address: z.string(), site: z.string(), reach: Reach, isSignedIn: z.boolean() });
+export const Wanted = z.object({ what: z.enum(['look', 'act', 'debug', 'script']), address: z.string(), site: z.string(), reach: Reach, isSignedIn: z.boolean() });
 export type Wanted = z.infer<typeof Wanted>;
 
 export const Did = z.discriminatedUnion('type', [
