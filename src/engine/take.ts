@@ -374,7 +374,8 @@ export async function tidyAfter(take: Take) {
   for (const folder of new Set([take.at?.folder, now])) {
     if (!folder || !(await exists(folder))) continue;
     const { own, room } = await gitPlacesFor(folder);
-    if ((await halfDoneList(room)) || (!(await exists(room)) && !(await exists(join(own, 'index.lock'))))) continue; // Of another one, or nothing to do.
+    const isLeft = (await exists(room)) || (await readdir(own)).some((name) => name === 'index.lock' || LOCK_NAME.test(name));
+    if (!isLeft || (await halfDoneList(room))) continue; // Nothing to do, or of another one.
     await locked(take, folder, [], () => Promise.resolve());
   }
 }
@@ -598,7 +599,7 @@ let self: AgentProcess | null = null;
  * so that after a crash the next one can tell it from the lock of another command or a living engine.
  * Returns what opens it.
  */
-async function lockIndex(own: string): Promise<() => Promise<void>> {
+export async function lockIndex(own: string): Promise<() => Promise<void>> {
   const lock = join(own, 'index.lock');
   const mine = join(own, `puffin-lock-${randomUUID().slice(0, 8)}`);
   const there = await holderOf(lock);

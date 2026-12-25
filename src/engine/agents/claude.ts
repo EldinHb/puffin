@@ -217,10 +217,18 @@ export class ClaudeAgent implements AgentAdapter {
       return !answer || answer.mode === claudeMode(id); // Without an answer it was accepted as it is.
     });
 
+    const close = async () => {
+      await events.findStarted();
+      turn.close();
+    };
     let killTimer: NodeJS.Timeout | undefined;
-    const closeSoon = () => (killTimer ??= setTimeout(() => turn.close(), STOP_TIME));
+    const closeSoon = () => (killTimer ??= setTimeout(() => void close(), STOP_TIME));
+    const interrupt = async () => {
+      await events.findStarted();
+      await turn.interrupt();
+    };
     const stop = () => {
-      turn.interrupt().catch(() => {});
+      interrupt().catch(() => {});
       closeSoon();
     };
     signal.addEventListener('abort', stop, { once: true });
@@ -253,6 +261,7 @@ export class ClaudeAgent implements AgentAdapter {
         if (!signal.aborted && message.queued_turn_count) continue;
         if (!signal.aborted && added === null && events.takeMessages().map((text) => messages.add(text)).length) continue;
         isFinished = true;
+        await events.findStarted();
         messages.end(); // Then `claude` exits, and this loop ends.
         closeSoon();
       }
@@ -262,6 +271,7 @@ export class ClaudeAgent implements AgentAdapter {
       reader = undefined; // What still comes in is too late to count.
       clearTimeout(killTimer);
       signal.removeEventListener('abort', stop);
+      await events.findStarted();
       messages.end();
       turn.close();
     }

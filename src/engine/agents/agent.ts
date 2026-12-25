@@ -154,6 +154,8 @@ export interface TurnEvents {
   commitMessage(message: string, repositoryId?: string): void;
   /** The process that does this turn. Call it before that process can do anything, so that it can always be ended. */
   process(pid: number): void;
+  /** Looks what the agent started, so that all of it can be ended. Wait for it before the agent is interrupted, or may exit: afterwards nothing leads there. */
+  findStarted(): Promise<void>;
   /** For the scripted agent in a chat without copies. The engine itself finds out what a real one changed. */
   result(files: ChangedFile[]): void;
   /**

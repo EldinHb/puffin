@@ -11,6 +11,8 @@ import { forAll, git, idOf, NAMES, open, reset, resultIn, useHomes } from './two
 
 const FIRST = Number(process.env.PUFFIN_SEED ?? 1);
 const RUNS = Number(process.env.PUFFIN_RUNS ?? 48);
+/** These went wrong once. */
+const KNOWN = process.env.PUFFIN_SEED ? [] : [100618, 500042];
 const PATHS = ['a.txt', 'new.txt', 'gone.txt', 'mine.txt', 'staged.txt', 'notes/one.txt', 'new.txt/inside.txt'];
 
 useHomes();
@@ -130,8 +132,8 @@ function inGit(folder: string): string {
 }
 
 test('whatever happens at the same time, the last version of everything of the user is still there and told', { timeout: 600_000 }, async () => {
-  const ends = await forAll(RUNS, async (home, index) => {
-    const seed = FIRST + index;
+  const ends = await forAll(KNOWN.length + RUNS, async (home, index) => {
+    const seed = KNOWN[index] ?? FIRST + index - KNOWN.length;
     const by = chance(seed);
     reset(home);
     const user = new User(home, by);

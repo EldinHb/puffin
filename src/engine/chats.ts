@@ -30,7 +30,7 @@ import { checkFolder, type ProjectSettings } from './folder.ts';
 import { newestSubjects } from './commits.ts';
 import { capture, changedFiles, deleteCheckpoint, GitError, repositoryOf, saveCheckpoint } from './git.ts';
 import { planGitChange, type GitRequest } from './git-tool.ts';
-import { endProcesses, ProcessTree } from './leftovers.ts';
+import { endLeftBehind, ProcessTree } from './leftovers.ts';
 import { logFault } from './log.ts';
 import { isInside, realPath } from './paths.ts';
 import { changedList, checkTogether } from './projects.ts';
@@ -79,8 +79,8 @@ interface RunningTurn {
   messages: Map<string, string>;
   /** The first lines of the newest commits, by repository. They show how the user writes them. */
   subjects: Map<string, string[]>;
-  /** The agent's process and what it started, when it told. */
-  processes: ProcessTree | null;
+  /** The agent's processes and what they started. There are more when it began again during the turn. */
+  processes: ProcessTree[];
   /** The chat used up what the user allowed. */
   isAtLimit: boolean;
   /** What broke off the turn from our side, such as a full disk. */
@@ -120,7 +120,7 @@ export class Chats {
 
   /** Brings the records in order after a crash, and looks up the agents. */
   async start(adapters: AgentAdapter[]) {
-    await endProcesses(this.store, this.store.processes());
+    await endLeftBehind(this.store);
     const brokenOff = this.store.workingTurns();
     for (const turn of brokenOff) this.endTurn(turn, { state: 'stopped', stoppedBy: 'engine' });
     if (this.results) {
@@ -622,7 +622,7 @@ export class Chats {
       if (messageId) this.store.setReceived(messageId, chat.id);
     });
 
-    const running: RunningTurn = { stop: new AbortController(), waiting: new Map(), setMode: null, addresses: new Set(), always: new Map(), messages: new Map(), subjects: new Map(), input: null, processes: null, isAtLimit: false, fault: null };
+    const running: RunningTurn = { stop: new AbortController(), waiting: new Map(), setMode: null, addresses: new Set(), always: new Map(), messages: new Map(), subjects: new Map(), input: null, processes: [], isAtLimit: false, fault: null };
     this.running.set(chat.id, running);
     const { signal } = running.stop;
     const events = this.eventsFor(turn, running);
@@ -688,7 +688,7 @@ export class Chats {
       await adapter.run(input, events);
     } finally {
       // A program that the agent left behind could still change files.
-      await running.processes?.end();
+      await Promise.all(running.processes.map((one) => one.end()));
       if (!chat.worksInFolder && this.store.isOpen) {
         await this.results!.show(turn, running.messages, (item) => this.addItem(turn, item)).catch((error: unknown) => {
           logFault('looking what a turn changed', error);
@@ -1071,7 +1071,10 @@ export class Chats {
         store.setSession(turn.chatId, id);
       },
       process: (pid) => {
-        running.processes = new ProcessTree(store, pid);
+        running.processes.push(new ProcessTree(store, pid));
+      },
+      findStarted: async () => {
+        await running.processes.at(-1)?.lookNow();
       },
       result: (files) => {
         flush();

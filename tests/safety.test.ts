@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { expect, test, vi } from 'vitest';
 import type { TurnInput } from '../src/engine/agents/agent.ts';
-import { identify, ProcessTree, endProcesses, spawnRecorded } from '../src/engine/leftovers.ts';
+import { endLeftBehind, endProcesses, identify, killAfterLook, ProcessTree, spawnRecorded } from '../src/engine/leftovers.ts';
 import { logFault } from '../src/engine/log.ts';
 import { Store } from '../src/engine/store.ts';
 import type { ApprovalItem } from '../src/protocol/index.ts';
@@ -312,6 +312,44 @@ test('after a crash the next engine ends them, and no process that only has the 
     other.kill();
     store.close();
   }
+});
+
+/** Starts one program in a group of its own and tells its number. No look comes by itself, as on a very busy computer. */
+async function unseen(store: Store, program: [string, ...string[]], isLeaving: boolean) {
+  const script = `const child = require('node:child_process').spawn(...${JSON.stringify([program[0], program.slice(1), { detached: true, stdio: 'ignore' }])}); console.log(child.pid); ${isLeaving ? 'process.exit()' : 'setInterval(() => {}, 1000)'}`;
+  let tree!: ProcessTree;
+  vi.useFakeTimers({ toFake: ['setInterval'] });
+  const leader = spawnRecorded(process.execPath, ['-e', script], {}, (pid) => (tree = new ProcessTree(store, pid)));
+  vi.useRealTimers();
+  const pid = await new Promise<number>((resolve) => leader.stdout.once('data', (data: Buffer) => resolve(Number(data.toString()))));
+  if (isLeaving) await eventually(() => expect(leader.exitCode).toBe(0));
+  await eventually(() => expect(isAlive(pid)).toBe(true));
+  expect(store.processes().map((one) => one.pid)).not.toContain(pid);
+  return { tree, leader, pid };
+}
+const LONG_LIVED: [string, ...string[]] = [process.execPath, '-e', 'setInterval(() => {}, 1000)'];
+
+test('a command that nobody saw, and whose agent is gone, is ended with the turn, and else by the next engine', async () => {
+  const store = new Store(mkdtempSync(join(folder, 'unseen-')));
+  const { tree, pid } = await unseen(store, LONG_LIVED, true);
+  await tree.end();
+  expect(isAlive(pid)).toBe(false);
+  const { pid: second } = await unseen(store, LONG_LIVED, true);
+  await endLeftBehind(store);
+  expect(isAlive(second)).toBe(false);
+  expect(store.processes()).toEqual([]);
+  store.close();
+});
+
+test('an agent that is killed is looked at first, so also a program of macOS that it just started is ended', async () => {
+  const store = new Store(mkdtempSync(join(folder, 'killed-')));
+  const { tree, leader, pid } = await unseen(store, ['/bin/sleep', '42'], false);
+  await killAfterLook(leader, () => tree.lookNow());
+  await eventually(() => expect(leader.signalCode).toBe('SIGKILL'));
+  expect(isAlive(pid)).toBe(true);
+  await tree.end();
+  expect(isAlive(pid)).toBe(false);
+  store.close();
 });
 
 test('a program does nothing when the engine is gone before it was written down', async () => {
