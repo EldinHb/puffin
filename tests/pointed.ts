@@ -29,13 +29,17 @@ export async function chatWithPointed() {
   const { chatId } = await client.ask('startChat', { projectId, agentId: 'fake', modelId: 'fake-large', effortId: null, text: 'Make it blue', pointed });
   await eventually(() => expect(prompts).toHaveLength(1));
   await client.ask('sendMessage', { chatId, text: 'And this', pointed, messageId: 'second' });
-  expect(await client.ask('takeBackMessage', { chatId, messageId: 'second' })).toEqual({ text: 'And this', pointed });
-  await client.ask('sendMessage', { chatId, text: 'And this', pointed });
+  const back = await client.ask('takeBackMessage', { chatId, messageId: 'second' });
+  expect(back).toEqual({ text: 'And this', pointed: { ...pointed, picture: expect.stringMatching(/^[0-9a-f-]{36}$/) as string } });
+  await client.ask('sendMessage', { chatId, ...back }); // With the id that its picture has by now.
   goOn();
   await eventually(() => expect(client.chat(chatId).turns.at(-1)!.state).toBe('done'));
   await client.ask('sendMessage', { chatId, text: 'Bigger', pointed });
   await eventually(() => expect(prompts).toHaveLength(3));
   await eventually(() => expect(client.chat(chatId).turns.at(-1)!.state).toBe('done'));
   const items = client.chat(chatId).items.filter((item): item is TextItem => item.kind === 'text' && item.from === 'user');
-  return { prompts, items, pointed, sent: ['Make it blue', 'And this', 'Bigger'] };
+  const pictures = await Promise.all(items.map(async (item) => (await client.ask('loadPicture', { pictureId: item.pointed!.picture! })).picture));
+  const other = await client.ask('startChat', { projectId, agentId: 'fake', modelId: 'fake-large', effortId: null, text: 'Elsewhere', pointed: back.pointed });
+  const again = client.chat(other.chatId).items.find((item): item is TextItem => item.kind === 'text')!;
+  return { prompts: prompts.slice(0, 3), items, pictures, again, pointed, sent: ['Make it blue', 'And this', 'Bigger'] };
 }

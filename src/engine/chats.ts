@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { join, relative } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
@@ -319,7 +319,7 @@ export class Chats {
     if (mayStart && !mayStart()) throw new ProblemError('busy', 'This changed while it started.', 'Try again.');
     if (schedule && noCopy) throw new ProblemError(noCopy.code, noCopy.message, noCopy.fix);
     const chat = { ...this.newChat(params, ofOthers), ...(title && { title }), ...(schedule && { schedule }) };
-    this.startTurn(chat, [{ ...newMessage(text), source, pointed }], { messageId, said });
+    this.startTurn(chat, [{ ...newMessage(text), source, pointed: this.withKept(chat.id, pointed) }], { messageId, said });
     return chat.id;
   }
 
@@ -486,7 +486,7 @@ export class Chats {
     if (messageId && this.store.received(messageId)) return;
     const chat = { ...this.chat(chatId), updatedAt: Date.now() };
     checkIsOfUser(chat);
-    const waiting = [...chat.waiting, { ...newMessage(text, messageId), pointed }];
+    const waiting = [...chat.waiting, { ...newMessage(text, messageId), pointed: this.withKept(chatId, pointed) }];
     if (!this.running.has(chatId)) {
       this.startTurn(chat, waiting, { messageId });
       return;
@@ -849,10 +849,21 @@ export class Chats {
       isInSandbox: repositories.every(({ sandbox }) => sandbox),
       messages: () => this.store.itemsOfTurn(id).filter((item) => item.kind === 'text' && item.from === 'user').length,
       approve: ({ always, ...ask }) => events.approve({ ...ask, ...(always && { always: { ...always, rules: [] } }) }),
-      step: (key, step) => events.step(`tool ${key}`, step),
+      step: (key, { picture, ...step }) => events.step(`tool ${key}`, { ...step, ...(picture && { picture: this.keepPicture(chatId, picture) }) }),
       asOthers: betweenMarks,
     };
   }
+
+  /** The id that a record gets for it. One that was sent before has an id already, maybe of another chat. */
+  private keepPicture(chatId: string, picture: string): string | undefined {
+    const known = picture.startsWith('data:') ? { chatId: null, data: picture } : this.store.picture(picture);
+    if (!known || known.chatId === chatId) return known ? picture : undefined;
+    const id = randomUUID();
+    this.store.putPicture(id, chatId, known.data);
+    return id;
+  }
+
+  private withKept = (chatId: string, pointed: WaitingMessage['pointed']) => pointed && { ...pointed, picture: (pointed.picture && this.keepPicture(chatId, pointed.picture)) ?? null };
 
   /** What the agent has to know about these repositories together. */
   private around(turn: Turn, repositories: TurnRepository[], running: RunningTurn): Pick<TurnInput, 'about' | 'innerProjects'> {

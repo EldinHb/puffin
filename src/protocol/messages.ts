@@ -79,6 +79,8 @@ export const requests = {
   },
   /** Makes the engine send a "chat" message with all turns and items of this chat. */
   loadChat: { params: z.strictObject({ chatId: id }), result: nothing },
+  /** A picture that a step or message names, as a `data:` address. Null when it is gone. */
+  loadPicture: { params: z.strictObject({ pictureId: id }), result: z.object({ picture: z.string().nullable() }) },
   /** While the agent works, the message waits in `chat.waiting` until the agent can take it. */
   sendMessage: { params: z.strictObject({ chatId: id, text, pointed: Pointed.optional(), messageId }), result: nothing },
   /** Takes a waiting message back and returns its text, and what the user pointed at with it. Refused with "already-delivered" when it is too late. */

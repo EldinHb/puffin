@@ -121,8 +121,9 @@ test('it opens, reads, clicks, types, looks, waits and hears of errors, and the 
   expect((await agent.do(['type', { number: number('combobox "Place"'), text: 'West' }], ['type', { number: number('button "Add"'), text: 'x' }])).join()).toMatch(/no such option.*not a field/s);
 
   expect(agent.approvals).toEqual([]);
-  expect(agent.steps[0]).toMatchObject({ title: 'Open a page', state: 'done', picture: expect.stringMatching(/^data:image\/jpeg;base64,/) });
-  expect(agent.steps[1]).toMatchObject({ title: 'Click on the page', detail: 'button “Add”', picture: expect.stringMatching(/^data:image\/jpeg;base64,/) });
+  expect(agent.steps[0]).toMatchObject({ title: 'Open a page', state: 'done' });
+  expect(await Agent.ask(web, 'loadPicture', { pictureId: agent.steps[0]!.picture })).toEqual({ picture: expect.stringMatching(/^data:image\/jpeg;base64,/) });
+  expect(agent.steps[1]).toMatchObject({ title: 'Click on the page', detail: 'button “Add”', picture: expect.stringMatching(/^[0-9a-f-]{36}$/) });
   expect(agent.steps.at(-4)!.state).toBe('failed');
 });
 

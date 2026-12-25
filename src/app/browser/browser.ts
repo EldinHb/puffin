@@ -1,4 +1,6 @@
 import type { BrowserWindow, WebContents } from 'electron';
+import { DAMAGED } from '../../system/data-folder.ts';
+import { readdir } from 'node:fs/promises';
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { browserRequests, ProblemError, type BrowserEvent, type BrowserMethod, type BrowserParams, type BrowserResult, type Did, type PageWork, type Reach } from '../../protocol/index.ts';
@@ -60,8 +62,11 @@ export class Browser implements AnyBrowser {
   /**
    * The engine says it, and not the window, so nobody has to remember it. What a crash leaves behind goes
    * the next time. Of a profile that is in use the contents go now, and its folder at the next start.
+   * Nobody can bring sign-ins back, so without any project, or when the engine had to start a new database
+   * because the old one was damaged, a project that is not in the list can still be one of the user.
    */
   async keepOnly(projectIds: string[]) {
+    if (!projectIds.length || (await readdir(this.folder)).some((name) => name.startsWith(DAMAGED))) return;
     const here = new Set(projectIds.map((id) => id.toLowerCase()));
     const isGone = (projectId: string) => !here.has(projectId.toLowerCase());
     for (const page of [...this.pages.values()]) if (isGone(page.projectId)) page.close();

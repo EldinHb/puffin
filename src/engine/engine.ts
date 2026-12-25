@@ -107,6 +107,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
         chats.sendMessage(params);
         return {};
       },
+      loadPicture: ({ pictureId }) => ({ picture: store.picture(pictureId)?.data ?? null }),
       takeBackMessage: ({ chatId, messageId }) => chats.takeBackMessage(chatId, messageId),
       sendWaiting: ({ chatId }) => {
         chats.sendWaiting(chatId);

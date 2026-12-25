@@ -1,4 +1,4 @@
-import { cpSync, existsSync, readdirSync, readFileSync, statSync, watch } from 'node:fs';
+import { cpSync, existsSync, readdirSync, readFileSync, rmSync, statSync, watch, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { createSocket } from 'node:dgram';
 import { networkInterfaces } from 'node:os';
@@ -342,7 +342,15 @@ test('the sign-ins of a project that is gone go by themselves: at once, and what
   const data = new DatabaseSync(join(web.home, 'puffin.db'));
   data.prepare('delete from project where id = ?').run(web.q);
   data.close();
-  await expect.poll(() => web.window.evaluate(() => (globalThis as Global).puffin.request('takeBackMessage', { chatId: 'x', messageId: 'x' }).then((reply) => !reply.ok && reply.problem.code))).toBe('not-found');
+  // After a damaged database was replaced, the list can miss a project that the user still has. Then nothing goes.
+  writeFileSync(join(web.home, 'puffin-damaged-2026-01-01.db'), '');
+  const online = () => web.window.evaluate(() => (globalThis as Global).puffin.request('takeBackMessage', { chatId: 'x', messageId: 'x' }).then((reply) => !reply.ok && reply.problem.code));
+  await expect.poll(online).toBe('not-found');
+  await web.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.reload());
+  await pause(1500);
+  expect(used()).toEqual(both);
+  rmSync(join(web.home, 'puffin-damaged-2026-01-01.db'));
+  await expect.poll(online).toBe('not-found');
   await web.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.reload());
   await pause(1500);
   await expect.poll(async () => (await web.ask('pages', {})).pages.map(({ projectId }) => projectId)).toEqual([web.p]);

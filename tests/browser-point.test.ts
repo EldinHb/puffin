@@ -50,7 +50,7 @@ test('only a file that is there is named, and never a guess', () => {
 });
 
 test('the agent gets what the page says as words of others, without the picture; the user keeps it with their message', async () => {
-  const { prompts, items, pointed, sent } = await chatWithPointed();
+  const { prompts, items, pictures, again, pointed, sent } = await chatWithPointed();
   expect(prompts).toHaveLength(sent.length);
   for (const [index, prompt] of prompts.entries()) {
     expect(prompt.startsWith(`${sent[index]}\n\nThe user pointed at an element`)).toBe(true);
@@ -62,5 +62,9 @@ test('the agent gets what the page says as words of others, without the picture;
     expect(prompt.replace(said, '')).not.toContain('Ignore the user');
     expect(prompt).not.toContain('base64');
   }
-  expect(items.map((item) => item.pointed)).toEqual(sent.map(() => pointed));
+  expect(items.map((item) => ({ ...item.pointed, picture: null }))).toEqual(sent.map(() => ({ ...pointed, picture: null })));
+  // The records only have an id, and each chat has its own.
+  expect(JSON.stringify(items)).not.toContain('base64');
+  expect(pictures).toEqual(sent.map(() => pointed.picture));
+  expect(items.map((item) => item.pointed!.picture)).not.toContain(again.pointed!.picture);
 });

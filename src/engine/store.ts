@@ -92,6 +92,8 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
   `,
   // By which a process can be found when what started it is gone.
   'alter table process add column mark text;',
+  // Of the browser. The records only have their ids, because those go to every window.
+  'create table picture (id text primary key, chatId text not null, data text not null) strict;',
 ];
 
 /** A project was one folder, and becomes one with one repository. Windows get a new snapshot. */
@@ -316,11 +318,12 @@ export class Store {
    * checkpoints stay listed until they are deleted from the repository.
    */
   purgeRemoved(before: number) {
+    this.db.exec('delete from picture where chatId not in (select id from chat)'); // Of a chat that never came to be.
     const old = this.db.prepare(`select id from chat where body ->> 'removedAt' < ?`).all(before);
     if (!old.length) return;
     this.write(() => {
       for (const { id } of old) {
-        for (const table of ['item', 'turn', 'session', 'sessionBefore', 'prompt', 'received']) this.db.prepare(`delete from ${table} where chatId = ?`).run(id!);
+        for (const table of ['item', 'turn', 'session', 'sessionBefore', 'prompt', 'received', 'picture']) this.db.prepare(`delete from ${table} where chatId = ?`).run(id!);
         this.db.prepare('delete from chat where id = ?').run(id!);
       }
       this.db.exec('delete from change');
@@ -372,6 +375,16 @@ export class Store {
 
   removeSetting(name: string) {
     this.db.prepare('delete from setting where name = ?').run(name);
+  }
+
+  /** As a `data:` address. */
+  picture(id: string): { chatId: string; data: string } | null {
+    const row = this.db.prepare('select chatId, data from picture where id = ?').get(id);
+    return row ? { chatId: String(row.chatId), data: String(row.data) } : null;
+  }
+
+  putPicture(id: string, chatId: string, data: string) {
+    this.db.prepare('insert or replace into picture (id, chatId, data) values (?, ?, ?)').run(id, chatId, data);
   }
 
   prompts(): Prompt[] {

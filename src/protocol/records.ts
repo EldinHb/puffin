@@ -143,8 +143,8 @@ export const Pointed = z.object({
   component: z.string().max(200).nullable(),
   /** A file that is there. The plugin `browser` finds it with `whereIs`. */
   source: z.object({ repositoryId: id, /** In that repository. */ path: z.string().min(1).max(2000), line: z.number().int() }).nullable(),
-  /** With some room around it. Null when there is none. */
-  picture: z.string().max(600_000).regex(/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/).nullable(),
+  /** With some room around it. Null when there is none. A `data:` address on the way to the engine; what comes from there has an id for `loadPicture`, and can be sent again with it. */
+  picture: z.string().max(600_000).regex(/^(data:image\/jpeg;base64,[A-Za-z0-9+/=]+|[0-9a-f-]{36})$/).nullable(),
 });
 export type Pointed = z.infer<typeof Pointed>;
 
@@ -385,7 +385,7 @@ export const StepItem = z.object({
   /** What Puffin itself says about it. */
   about: z.string().optional(),
   output: z.string().nullable(),
-  /** What the page in the browser looked like after it, small, as a `data:` address. */
+  /** What the page in the browser looked like after it, small: an id for `loadPicture`. */
   picture: z.string().optional(),
   /** The name of the helper agent that does this step. Null for the agent of the chat itself. */
   helper: z.string().nullable().default(null),
