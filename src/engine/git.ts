@@ -714,6 +714,9 @@ export async function withEntriesOf(repository: string, tree: string, { from, be
   return paths.length ? withEntries(repository, tree, new Map(paths.map((path) => [path, base.get(path)]))) : tree;
 }
 
+/** Keeps a link to this place, for in a tree. */
+export const linkTo = async (repository: string, target: string): Promise<Entry> => ({ mode: '120000', oid: await git(repository, ['hash-object', '-w', '--no-filters', '--stdin'], { input: target }) });
+
 /** A tree with these at their paths instead, or nothing there. */
 export async function withEntries(repository: string, tree: string, entries: Map<string, Entry | undefined>): Promise<string> {
   const none = '0'.repeat(tree.length);

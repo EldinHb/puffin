@@ -66,6 +66,7 @@ A copy is `<copies>/<10 letters>/<name of the repository>`, with a git repositor
 | In a real project | What the user sees |
 | --- | --- |
 | `node_modules` or `.env` missing | The chat names what the copy lacks, and the agent knows it too. With a setup command and a list of files to copy they are there. A setup that fails stops the turn, with its output; Continue tries again |
+| Links by full path into the project | In the copy they lead to the same place in the copy, and in a result to that in the user's folder, also those that the agent makes. A link into another repository of the chat stays as the user has it, so it leads to the user's own folder |
 | Submodules | The folder is empty in the copy and is named as missing; `git submodule update --init` can be the setup. A changed submodule is not accepted, and the result says so |
 | The setup changes files that git has, such as a lock file | They stay in the copy and are named with the step. They are not in the result, unless the agent changes them further, and the result names them (`notes`). Newer commits win from them. In a file where the copy got something else since, by an Accept or newer commits, being as the setup made it is a change like any other |
 | A listed file is a link | The copy gets its content, not the link, so nothing leads back to the user's file. A link that leads out of the project is not copied and is named as missing |
