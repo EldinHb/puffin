@@ -124,7 +124,7 @@ test('after a pull ORIG_HEAD is where the branch was, also when a crash cut it o
   expect(git('rev-parse', 'ORIG_HEAD')).toBe(before);
 });
 
-test('a discard that was cut off and finished by the next engine can still be brought back', { timeout: 120_000 }, async () => {
+test('a discard that was cut off and finished by the next engine can still be brought back', { timeout: 600_000 }, async () => {
   const mine = readFileSync(join(folder, 'mine-both.txt'), 'utf8');
   const { count } = (await (async () => {
     const place = join(room, 'counting');

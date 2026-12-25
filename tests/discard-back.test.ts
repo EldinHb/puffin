@@ -3,6 +3,7 @@ import { chmodSync, linkSync, lstatSync, readFileSync, rmSync, symlinkSync, writ
 import { platform } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
+import { findLate } from '../src/engine/take.ts';
 import { bytes, withMoves } from './moves.ts';
 import { commits, folder, git, room, write } from './take-project.ts';
 
@@ -14,7 +15,8 @@ const cleanUp = () => {
   git('reflog', 'expire', '--expire=now', '--all');
   git('gc', '-q', '--prune=now');
 };
-const debug = () => git('ls-files', '--debug').split('\n').filter((line) => !/time:|dev:|uid:|size:/.test(line) || / flags: /.test(line)).join('\n').replaceAll(/size: \d+/g, '');
+/** The flags too: marks of the user, and files with only their name in the index. */
+const debug = () => git('ls-files', '--debug').split('\n').filter((line) => !/^ +(ctime|mtime|dev|uid):/.test(line)).join('\n').replaceAll(/size: \d+/g, '');
 
 /** Discards these, and brings them back. */
 async function thereAndBack(paths: string[], between = () => {}) {
@@ -67,6 +69,18 @@ test.each<[string, () => void]>([
     git('add', '-N', 'changed-new.txt');
     rmSync(at('changed-new.txt'));
   }],
+  ...['--skip-worktree', '--assume-unchanged'].flatMap((mark): [string, () => void][] => [
+    [`a new staged file that git was told not to look at with ${mark}`, () => {
+      write('changed-new.txt', 'staged\n');
+      git('add', 'changed-new.txt');
+      git('update-index', mark, 'changed-new.txt');
+    }],
+    [`a staged edit of a file with ${mark}`, () => {
+      write('changed.txt', 'staged\n');
+      git('add', 'changed.txt');
+      git('update-index', mark, 'changed.txt');
+    }],
+  ]),
   ['an empty file that is really staged', () => {
     write('changed-empty.txt', '');
     git('add', 'changed-empty.txt');
@@ -102,8 +116,17 @@ test('one file with two names is discarded under both, and is one file again whe
   linkSync(at('changed.txt'), at('changed-too.txt'));
   await thereAndBack(['changed.txt', 'changed-too.txt'], () => expect(readFileSync(at('changed.txt'), 'utf8')).toBe('changed.txt\n'));
   expect(lstatSync(at('changed.txt')).ino).toBe(lstatSync(at('changed-too.txt')).ino);
-  // One of the two alone leaves the other.
-  await withMoves(folder, (moves, id) => moves.discard(id, ['changed.txt']));
-  expect([readFileSync(at('changed.txt'), 'utf8'), readFileSync(at('changed-too.txt'), 'utf8')]).toEqual(['changed.txt\n', 'mine\n']);
+  // One of the two alone leaves the other, and is a name of it again when it is back.
+  const home = join(room, 'home-names');
+  await withMoves(folder, async (moves, id) => {
+    const { undo } = await moves.discard(id, ['changed.txt']);
+    expect([readFileSync(at('changed.txt'), 'utf8'), readFileSync(at('changed-too.txt'), 'utf8')]).toEqual(['changed.txt\n', 'mine\n']);
+    expect(await moves.bringBack(id, undo)).toEqual([]);
+  }, home);
+  expect(lstatSync(at('changed.txt')).ino).toBe(lstatSync(at('changed-too.txt')).ino);
+  // What the user writes in it now is no late write in a file that was replaced.
+  writeFileSync(at('changed.txt'), 'mine 2\n');
+  expect(readFileSync(at('changed-too.txt'), 'utf8')).toBe('mine 2\n');
+  expect((await findLate(join(home, 'kept'))).flatMap(({ saved }) => saved)).toEqual([]);
   expect(git('rev-parse', 'HEAD')).toBe(commits.from);
 });

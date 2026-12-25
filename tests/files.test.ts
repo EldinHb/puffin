@@ -171,19 +171,19 @@ test('what is no text or too large is not opened, and other encodings stay what 
   expect(bytes('old.txt')).toEqual(Buffer.from('caf\xe9 \x80\r\n', 'latin1'));
 });
 
-test('line ends of lines that stayed do not change', () => {
-  expect(withEndsOf('a\r\nb\r\n', 'a\nx\nb\n')).toBe('a\r\nx\r\nb\r\n');
-  expect(withEndsOf('a\nb\r\nc\n', 'a\nb\nc\nd\n')).toBe('a\nb\r\nc\nd\n');
-  expect(withEndsOf('a\nb\r\nc\nd', 'b\nc\nd')).toBe('b\r\nc\nd');
-  expect(withEndsOf('', 'a\nb')).toBe('a\nb');
-  expect(withEndsOf('a\rb\r', 'a\nb\nc\n')).toBe('a\rb\rc\r');
+test('line ends of lines that stayed do not change', async () => {
+  expect(await withEndsOf('a\r\nb\r\n', 'a\nx\nb\n')).toBe('a\r\nx\r\nb\r\n');
+  expect(await withEndsOf('a\nb\r\nc\n', 'a\nb\nc\nd\n')).toBe('a\nb\r\nc\nd\n');
+  expect(await withEndsOf('a\nb\r\nc\nd', 'b\nc\nd')).toBe('b\r\nc\nd');
+  expect(await withEndsOf('', 'a\nb')).toBe('a\nb');
+  expect(await withEndsOf('a\rb\r', 'a\nb\nc\n')).toBe('a\rb\rc\r');
   // Two edits, and what is between them stays. A line in the place of another gets its end.
-  expect(withEndsOf('a\r\nb\nc\r\nd\ne\r\n', 'A\nb\nc\nd\nE\n')).toBe('A\r\nb\nc\r\nd\nE\r\n');
-  expect(withEndsOf('a\nb\r\nc\n}\r\n}\ne\n', 'new\na\nB\nc\n}\n}\nE\n')).toBe('new\na\nB\r\nc\n}\r\n}\nE\n');
-  expect(withEndsOf('}\r\n}\nx\r\n}\n', '}\n}\nnew\nx\n}\n')).toBe('}\r\n}\nnew\nx\r\n}\n');
+  expect(await withEndsOf('a\r\nb\nc\r\nd\ne\r\n', 'A\nb\nc\nd\nE\n')).toBe('A\r\nb\nc\r\nd\nE\r\n');
+  expect(await withEndsOf('a\nb\r\nc\n}\r\n}\ne\n', 'new\na\nB\nc\n}\n}\nE\n')).toBe('new\na\nB\r\nc\n}\r\n}\nE\n');
+  expect(await withEndsOf('}\r\n}\nx\r\n}\n', '}\n}\nnew\nx\n}\n')).toBe('}\r\n}\nnew\nx\r\n}\n');
 });
 
-test('in a large text with both line ends every line that stays keeps its own, whatever changes around it', () => {
+test('in a large text with both line ends every line that stays keeps its own, whatever changes around it', async () => {
   let seed = 7;
   const random = (below: number) => (seed = (seed * 48271) % 2147483647) % below;
   for (const size of [5, 40, 400, 30_000]) for (let round = 0; round < (size > 1000 ? 2 : 60); round++) {
@@ -194,10 +194,47 @@ test('in a large text with both line ends every line that stays keeps its own, w
       if (what === 1) return [{ text: `added at ${at}`, end: null }, one];
       return [what === 2 ? { text: `other ${at}`, end: null } : one];
     });
-    const lines = withEndsOf(old.map(({ text, end }) => text + end).join(''), next.map(({ text }) => `${text}\n`).join('')).split(/(?<=\n)/);
+    const lines = (await withEndsOf(old.map(({ text, end }) => text + end).join(''), next.map(({ text }) => `${text}\n`).join('')))!.split(/(?<=\n)/);
     expect(lines).toHaveLength(next.length);
     next.forEach(({ text, end }, at) => end && expect(lines[at]).toBe(text + end));
   }
+});
+
+test('lines that are there more than once keep their ends too, also far between two edits and with one that moved', async () => {
+  let seed = 3;
+  const random = (below: number) => (seed = (seed * 48271) % 2147483647) % below;
+  const rows = Array.from({ length: 4999 }, () => ({ text: `${random(5)},${random(9)},x`, end: random(3) ? '\n' : '\r\n' }));
+  const save = (next: typeof rows) => withEndsOf(rows.map(({ text, end }) => text + end).join(''), next.map(({ text }) => `${text}\n`).join(''));
+  const written = (next: typeof rows) => next.map(({ text, end }) => text + end).join('');
+  const edited = rows.flatMap((one, at) => (at === 3 ? [] : at === 4990 ? [{ text: 'new', end: '\n' }, one] : [one]));
+  expect(await save(edited)).toBe(written(edited));
+  // Half of it goes, and something else changes at the end.
+  const less = [...rows.slice(0, 100), ...rows.slice(2600, 4990), { text: 'other', end: rows[4990]!.end }, ...rows.slice(4991)];
+  expect(await save(less)).toBe(written(less));
+  // Every row with a 3 in it becomes another one.
+  const replaced = rows.map((one) => ({ ...one, text: one.text.replaceAll('3', 'three') }));
+  expect(await save(replaced)).toBe(written(replaced));
+  // The only line that is there once moves from the first to the last place.
+  const first = { text: 'only once', end: '\r\n' };
+  const moved = (await withEndsOf(written([first, ...rows]), [...rows, first].map(({ text }) => `${text}\n`).join('')))!;
+  expect(moved.startsWith(written(rows))).toBe(true);
+});
+
+test('a text that takes too long to compare is refused and stays, and nothing waits long for it', async () => {
+  let seed = 5;
+  const random = (below: number) => (seed = (seed * 48271) % 2147483647) % below;
+  const some = (count: number) => Array.from({ length: count }, () => 'abcdefgh'[random(8)]!);
+  const old = some(1_200_000).map((line, at) => line + (at % 2 ? '\n' : '\r\n')).join('').slice(0, 3_000_000);
+  writeFileSync(join(project, 'large.csv'), old);
+  const { version } = await fileOf('large.csv');
+  const text = some(1_200_000).join('\n');
+  let turns = 0;
+  const clock = setInterval(() => turns++, 1);
+  expect(await withEndsOf(old, text)).toBeNull();
+  clearInterval(clock);
+  expect(turns).toBeGreaterThan(10); // Everything else in the engine goes on in between.
+  expect(await refusal(client.call(f, 'write', { place: own, path: 'large.csv', text, version }))).toContain('more than one kind of line end, and too much changed in it at once');
+  expect(bytes('large.csv').toString()).toBe(old);
 });
 
 test.skipIf(platform() !== 'darwin')('a save keeps tags, rights and the other names of a file', async () => {
