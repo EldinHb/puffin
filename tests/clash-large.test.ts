@@ -46,7 +46,7 @@ beforeEach(() => {
 afterEach(() => rmSync(place, { recursive: true }));
 
 const tree = async () => (await capture(place)).tree;
-const open = async () => (await unfinishedIn(place, await tree(), [])).map(({ path }) => path);
+const open = async () => (await unfinishedIn(place, await tree(), [])).map(({ path, isToAdd }) => (isToAdd ? `${path}, to add` : path));
 /** Two clashes, and lines in the text that only look like a part of one. */
 const text = (second: string, eighth: string) => ['Title', '=======', second, '3', '4', '5', '6', '7', eighth, '9', ''].join('\n');
 const mergeTexts = () => merging(text('2', '8'), text('two of us', 'eight of us'), text('two of them', 'eight of them'));
@@ -60,7 +60,7 @@ test('a merge that the agent left open in a text stays open until git says that 
   expect(await open()).toEqual(['big']);
   solveOne();
   expect(now()).not.toContain('<<<<<<<');
-  expect(await open()).toEqual(['big']); // It is not known whether git could put markers in it.
+  expect(await open()).toEqual(['big, to add']); // It is not known whether git could put markers in it.
   git('add', 'big');
   expect(await open()).toEqual([]);
 });

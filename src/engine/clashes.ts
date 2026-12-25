@@ -17,6 +17,8 @@ export interface Clash {
   markers: [line: string, most: number][];
   /** Of a merge that the agent began itself: git says when it is solved, for as long as the copy has that merge. */
   isOwn?: true;
+  /** It has no markers any more, but it is too large to tell whether that is enough. Git has to say it, or the user. */
+  isToAdd?: true;
   /** The user said that it is right as it is, and git keeps calling it open. */
   isSettled?: true;
   /** Dealt with. It stays in the list, because its markers can come back, such as from a stash. */
@@ -138,16 +140,16 @@ export async function unfinishedIn(top: string, tree: string, before: Clash[]): 
   const sides = sidesOf((await git(top, ['ls-files', '--unmerged', '-z'])).split('\0').filter(Boolean));
   if (!sides.size) return [];
   const { clashes } = await clashesOf(top, { tree, sides });
-  const open = await Promise.all(clashes.map(async ({ path, left, markers }) => {
+  const open = await Promise.all(clashes.map(async ({ path, left, markers }): Promise<boolean | 'to-add'> => {
     if (markers.length) return true;
     const { ours, theirs } = sides.get(path) ?? {};
     const contents = await Promise.all([ours, theirs].map((side) => contentOf(top, side)));
-    if (contents.some(({ isTooLarge }) => isTooLarge)) return true; // Until git says that it is solved.
+    if (contents.some(({ isTooLarge }) => isTooLarge)) return same(left, ours) || same(left, theirs) || 'to-add'; // Until git says that it is solved.
     const canHaveMarkers = ours && theirs && !contents.some(({ text }) => isBinaryText(text));
     return !canHaveMarkers && (same(left, ours) || same(left, theirs));
   }));
   const isSettled = (clash: Clash) => before.some((one) => one.isSettled && one.path === clash.path && same(one.left, clash.left));
-  return clashes.flatMap((clash, index) => (open[index] ? [{ ...clash, isOwn: true as const, ...(isSettled(clash) && { isSettled: true as const }) }] : []));
+  return clashes.flatMap((clash, index) => (open[index] ? [{ ...clash, isOwn: true as const, ...(open[index] === 'to-add' && { isToAdd: true as const }), ...(isSettled(clash) && { isSettled: true as const }) }] : []));
 }
 
 const BEGIN = '\n{"clashes":';
@@ -161,6 +163,9 @@ export async function clashesIn(repository: string, commit: string): Promise<Cla
 }
 
 export const namesOf = (paths: string[]) => `${paths.slice(0, 5).join(', ')}${paths.length > 5 ? ` and ${paths.length - 5} more` : ''}`;
+/** For the card, about files that look solved while git does not say so. */
+export const toAdd = (paths: string[]) =>
+  `Git still lists ${namesOf(paths)} as not solved. Once ${paths.length === 1 ? 'it is right, add it' : 'they are right, add them'} in the copy with \`git add\`, or say that you solved ${paths.length === 1 ? 'it' : 'them'}.`;
 /** The same words on the card and at Accept. */
 export const stillClashing = (paths: string[]) =>
   new ProblemError('conflict', `${paths.length === 1 ? 'One file still clashes' : `${paths.length} files still clash`} with the newer commits: ${namesOf(paths)}.`, 'Let the agent go on, or solve it yourself in the copy. A file without conflict markers counts as solved when you change or delete it, or when you say that you solved it.');
