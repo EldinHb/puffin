@@ -3,10 +3,12 @@ import { listed } from '../lib/text.ts';
 
 // What the user can choose for a team before it starts, and what that comes down to.
 
-export const ASKS: Record<WorkerMode, { name: string; description: string }> = {
+/** Without Auto: it judges by what the user asked, and to a worker the lead speaks. */
+export type TeamMode = Exclude<WorkerMode, 'auto'>;
+
+export const ASKS: Record<TeamMode, { name: string; description: string }> = {
   ask: { name: 'Ask', description: 'They ask before edits and commands, except what you always allow.' },
   edits: { name: 'Accept edits', description: 'Edits in their own copies go through. Most commands ask.' },
-  auto: { name: 'Auto', description: 'Each agent judges by itself what to ask.' },
 };
 
 export type Choice = Pick<ProposedWorker, 'name' | 'agentId' | 'modelId' | 'effortId'>;
@@ -22,14 +24,14 @@ const agentOf = (agents: Agent[], { agentId }: Choice) => agents.find(({ id }) =
 export const modelOf = (agents: Agent[], one: Choice) => agentOf(agents, one)?.models.find(({ id }) => id === one.modelId);
 
 /** Why this way of asking cannot be chosen: no worker would have it. */
-export function whyNotMode(agents: Agent[], builders: Choice[], wanted: WorkerMode): string | null {
+export function whyNotMode(agents: Agent[], builders: Choice[], wanted: TeamMode): string | null {
   const all = builders.flatMap((one) => agentOf(agents, one) ?? []);
   if (!all.length || builders.some((one) => { const agent = agentOf(agents, one); return agent && workerMode(agent, one.modelId, wanted)?.kind === wanted; })) return null;
   return all.flatMap(({ modes }) => modes.find(({ kind }) => kind === wanted)?.notForWorkers ?? [])[0] ?? 'None of these agents can work in this way.';
 }
 
 /** Who gets a more careful way than was chosen, in words. */
-export function otherwise(agents: Agent[], builders: Choice[], wanted: WorkerMode): string[] {
+export function otherwise(agents: Agent[], builders: Choice[], wanted: TeamMode): string[] {
   return builders.flatMap((one) => {
     const agent = agentOf(agents, one);
     const mode = agent && workerMode(agent, one.modelId, wanted);

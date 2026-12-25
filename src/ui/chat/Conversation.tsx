@@ -38,11 +38,13 @@ export function Conversation({ chat, isAllNew, ref }: { chat: ChatState; isAllNe
   useImperativeHandle(ref, () => ({ toEnd }));
   const views = turnsOf(chat);
   const isAlone = chat.chat.byItself !== undefined;
-  const hasStopped = chat.chat.team?.state === 'stopped';
+  // The copies of a team cannot go back together to a moment within it. One that has to go on goes as a whole.
+  const { team } = chat.chat;
+  const teamTurn = team?.state === 'stopped' && chat.items.find(({ id }) => id === team.itemId)?.turnId;
+  const lastBefore = teamTurn ? chat.turns.find(({ id }) => id === teamTurn)?.number : undefined;
   const asked = teamAsks(chat);
   const isAtLimit = chat.items.some((item) => item.kind === 'limit' && item.state === 'open');
-  // Of a team, many copies would have to go back to moments that do not match.
-  const canRewind = !isAlone && !isAtWork(chat) && !hasStopped && chat.chat.repositories.some(({ worktree }) => worktree);
+  const canRewind = !isAlone && !isAtWork(chat) && chat.chat.repositories.some(({ worktree }) => worktree);
   const [hidden, setHidden] = useState(() => {
     // What is here already does not enter; only what comes after this does.
     if (!isAllNew) markSeen([...keysOf(views), ...asked.map(({ id }) => id)]);
@@ -86,12 +88,12 @@ export function Conversation({ chat, isAllNew, ref }: { chat: ChatState; isAllNe
         <div className="col" ref={content}>
           <div ref={top} />
           {views.slice(hidden).map((view, index, shown) => (
-            <TurnBlock key={view.turn.id} view={view} canContinue={!isAlone && index === shown.length - 1} canRewind={canRewind} />
+            <TurnBlock key={view.turn.id} view={view} canContinue={!isAlone && index === shown.length - 1} canRewind={canRewind && (lastBefore === undefined || view.turn.number <= lastBefore)} />
           ))}
           {asked.map((item) => (
             <Approval key={item.id} item={item} unanswered="" from={{ chatId: chat.chat.id, name: workerOf(chat, item)!.title }} />
           ))}
-          {hasStopped && chat.turns.at(-1)?.state === 'done' && !isAtLimit && <TeamStopped chatId={chat.chat.id} />}
+          {team?.state === 'stopped' && chat.turns.at(-1)?.state === 'done' && !isAtLimit && <TeamStopped chatId={chat.chat.id} />}
           {rewoundAt !== null && <Rewound key={rewoundAt} chatId={chat.chat.id} at={rewoundAt} />}
           {replaced && (
             <div className="msg">

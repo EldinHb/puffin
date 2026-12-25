@@ -10,6 +10,7 @@ import { AgentMark } from '../components/Mark.tsx';
 import { plural } from '../lib/text.ts';
 import { useMade } from './follow.ts';
 import { rowOf, type TaskRow } from './members.ts';
+import { redBefore } from './notes.ts';
 import { openAgents, openTask } from './open.ts';
 
 /** How the team does, for as long as it is the last one of the chat. A line once it is done. */
@@ -18,10 +19,10 @@ export function AtWork({ chatId, itemId }: { chatId: string; itemId: string }) {
   const now = useMade((state) => {
     const lead = state.chats.get(chatId);
     if (!lead || lead.chat.team?.itemId !== itemId) return null;
-    return { state: lead.chat.team.state, messages: lead.chat.team.messages, ...progressOf(lead), rows: (lead.team?.tasks ?? []).map((task) => rowOf(lead, task)) };
+    return { state: lead.chat.team.state, messages: lead.chat.team.messages, red: redBefore(lead, state.repositories), ...progressOf(lead), rows: (lead.team?.tasks ?? []).map((task) => rowOf(lead, task)) };
   });
   if (!now) return null;
-  const { state, messages, done, all, rows } = now;
+  const { state, messages, red, done, all, rows } = now;
   const list = <Tasks chatId={chatId} rows={rows} />;
   const talk = messages > 0 && (
     <button type="button" className="tonal" onClick={() => openAgents(chatId)}>
@@ -52,6 +53,7 @@ export function AtWork({ chatId, itemId }: { chatId: string; itemId: string }) {
       </h3>
       <Progress done={done} all={all} isMoving={state === 'working'} />
       {list}
+      {red && <p className="dim">{red}</p>}
       {talk && <div className="row">{talk}</div>}
     </Entering>
   );

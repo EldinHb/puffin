@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { Agent, ProposedWorker, TeamItem, WorkerMode } from '../../protocol/index.ts';
+import type { Agent, ProposedWorker, TeamItem } from '../../protocol/index.ts';
 import { answer } from '../chat/actions.ts';
 import { effortItems, modelItems, shortName } from '../chat/Composer.tsx';
 import { Entering } from '../chat/Entering.tsx';
@@ -14,7 +14,7 @@ import { openMenu, type MenuItem } from '../shell/state.ts';
 import { AtWork } from './AtWork.tsx';
 import { useMade } from './follow.ts';
 import { lookOf, workersOf } from './members.ts';
-import { ASKS, modelOf, otherwise, unpriced, whyNotMode, withAgent, withModel, type Choice } from './plan.ts';
+import { ASKS, modelOf, otherwise, unpriced, whyNotMode, withAgent, withModel, type Choice, type TeamMode } from './plan.ts';
 
 const nameOf = (agents: Agent[], one: Choice) => {
   const agent = agents.find(({ id }) => id === one.agentId);
@@ -48,7 +48,7 @@ function OpenProposal({ item }: { item: TeamItem }) {
   const { chatId, turnId, id: itemId, workers } = item;
   const agents = useEngine((state) => state.agents);
   const [chosen, setChosen] = useState<Record<string, Choice>>({});
-  const [mode, setMode] = useState<WorkerMode>(item.mode);
+  const [mode, setMode] = useState<TeamMode>(item.mode === 'auto' ? 'edits' : item.mode);
   const [withReview, setReview] = useState(true);
   /** Undefined leaves the limit of the chat as it is. */
   const [limit, setLimit] = useState<number | null | undefined>(undefined);
@@ -84,7 +84,7 @@ function OpenProposal({ item }: { item: TeamItem }) {
     openMenu(
       anchor,
       'How much they ask',
-      (Object.keys(ASKS) as WorkerMode[]).map((one) => ({ text: ASKS[one].name, sub: ASKS[one].description, checked: one === mode, cannot: whyNotMode(agents, builders, one), run: () => setMode(one) })),
+      (Object.keys(ASKS) as TeamMode[]).map((one) => ({ text: ASKS[one].name, sub: ASKS[one].description, checked: one === mode, cannot: whyNotMode(agents, builders, one), run: () => setMode(one) })),
     );
 
   // From the chat, until the user chooses something here.
@@ -102,6 +102,7 @@ function OpenProposal({ item }: { item: TeamItem }) {
     `${plural(team.length, 'agent')} ${team.length === 1 ? 'works' : 'work'}, each in a copy of its own.`,
     setups.length > 0 && `Each copy first runs ${listed(setups.map((one) => `“${one}”`))}.`,
     withReview && reviewer && `${reviewer.name} can only read, and did not write any of it.`,
+    item.mode === 'auto' && 'This chat is in Auto, but agents in a team do not get that.',
     ...otherwise(agents, builders, mode),
     now !== null && unpriced(agents, team.map(choiceOf)),
   ].filter(Boolean);

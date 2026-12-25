@@ -20,10 +20,9 @@ const one = agent('One', { models: [model('m')], modes: [mode('ask'), mode('edit
 const two = agent('Two', { models: [model('n', { hasPrice: false, efforts: [], defaultEffortId: null })], modes: [mode('ask'), mode('auto')] });
 const given = (name: string, { id, models }: Agent): Choice => ({ name, agentId: id, modelId: models[0]!.id, effortId: 'low' });
 
-test('Auto is there as soon as one worker can have it, and who gets something else is named', () => {
-  expect(whyNotMode([one, two], [given('A', one)], 'auto')).toBe('It would judge wrong.');
-  expect(whyNotMode([one, two], [given('A', one), given('B', two)], 'auto')).toBeNull();
-  expect(otherwise([one, two], [given('A', one), given('B', two)], 'auto')).toEqual(['A works in Edits, because One has no Auto here.']);
+test('a way of asking is there as soon as one worker can have it, and who gets something else is named', () => {
+  expect(whyNotMode([one, two], [given('B', two)], 'edits')).toBe('None of these agents can work in this way.');
+  expect(whyNotMode([one, two], [given('A', one), given('B', two)], 'edits')).toBeNull();
   expect(otherwise([one, two], [given('A', one), given('B', two)], 'edits')).toEqual(['B works in Careful, because Two has no Accept edits here.']);
 });
 
@@ -56,6 +55,7 @@ test('the board: what waits to be accepted needs the user, accepted leaves after
   const tasks = [task('links', { takenInAt: 3 })];
   const at = (state: ResultItem['state'], now: number) => boardOf(stateWith('done', tasks, [result(state)]), 'p', now).map(({ text, asks }) => [text, asks?.itemId]);
   expect(at('open', 30 * DAY)).toEqual([['Ready to accept', 'res']]);
+  expect(boardOf(stateWith('done', tasks, [{ ...result('accepted'), acceptedAt: 5 * DAY }]), 'p', 11 * DAY)).toHaveLength(1); // Accepted long after it came in.
   expect(at('accepted', 6 * DAY)).toEqual([['Accepted', undefined]]);
   expect(at('accepted', 8 * DAY)).toEqual([]);
   expect(at('thrown-away', DAY)).toEqual([]);

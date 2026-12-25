@@ -33,6 +33,7 @@
 [data-theme=ledger] .wave i { mask: none; top: 3px; bottom: 3px; animation: none; }
 
 /* What the agents say to each other. */
+.use .idle { display: block; }
 .talk .chip[aria-pressed=true] { background: var(--secondary-container); color: var(--on-secondary-container); border-radius: var(--r-full); }
 .say { display: flex; gap: 12px; }
 .say > div { min-width: 0; flex: 1; }

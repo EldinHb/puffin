@@ -17,7 +17,7 @@ import { openRepositorySettings } from '../settings/open.ts';
 import { openMenu } from '../shell/state.ts';
 import { CommitMessage } from './CommitMessage.tsx';
 import { useMade } from '../team/follow.ts';
-import { teamNotes } from '../team/notes.ts';
+import { notDone, redBefore, teamNotes } from '../team/notes.ts';
 import { Entering } from './Entering.tsx';
 import { messageGroups } from './messages.ts';
 import { notesOn, withoutTests } from './notes.ts';
@@ -52,6 +52,7 @@ export function Result({ item }: { item: ResultItem }) {
           <p className="dim">
             <Icon name="delete" /> You threw {count} away.
           </p>
+          <NotDone item={item} />
           {item.canBringBack && (
             <button type="button" className="tonal" onClick={() => void bringBack(item)}>
               Bring back
@@ -121,7 +122,7 @@ function OpenResult({ item }: { item: ResultItem }) {
   const saysNoTests = useSaidOnce(`no-tests:${chat?.projectId}`, item.id, isUntested && !isBusy);
   const ofTeam = useMade((state) => {
     const lead = state.chats.get(item.chatId);
-    return lead?.items.findLast(({ kind }) => kind === 'result')?.id === item.id ? teamNotes(lead) : [];
+    return lead?.items.findLast(({ kind }) => kind === 'result')?.id === item.id ? [notDone(item), ...teamNotes(lead), redBefore(lead, state.repositories)].filter((one) => one !== null) : [];
   });
   const notes = chat && notesOn(item, chat, repositories, saysNoTests);
   const { text, icon } = resultStatus(item);
@@ -447,10 +448,16 @@ function ToPullRequest({ item }: { item: ResultItem }) {
   );
 }
 
+const NotDone = ({ item }: { item: ResultItem }) => {
+  const text = notDone(item);
+  return text && <p className="dim">{text}</p>;
+};
+
 function Accepted({ item, count }: { item: ResultItem; count: string }) {
   return (
     <Entering as="div" kind="rise" className="msg accepted" id={`${item.id}-answer`}>
       <Repositories result={item}>{WhereItWent}</Repositories>
+      <NotDone item={item} />
       <div className="row">
         <button type="button" className="text" onClick={() => openChanges(item)}>
           {count}

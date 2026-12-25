@@ -44,7 +44,7 @@ test('the plan: who does what, how much they ask and the limit can be chosen, an
   await pick(/^Limit/, '$10');
   await expect(plan(garden)).toContainText('The limit does not count Backend and Frontend, because Puffin does not know what those models cost.');
   await plan(garden).getByRole('button', { name: /^How much they ask/ }).click();
-  await expect(page.getByRole('menuitemradio', { name: /^Auto/ })).toHaveAttribute('aria-disabled', 'true');
+  await expect(page.getByRole('menuitemradio')).toHaveText([/^Ask/, /^Accept edits/]);
   await page.keyboard.press('Escape');
   await pick(/^How much they ask/, /^Ask/);
   await plan(garden).getByRole('switch', { name: 'Review the work' }).click();
@@ -151,6 +151,37 @@ test('Stop stops all of them, the result names what is missing, and Continue goe
   await expect(page.getByText('The team stopped.')).toHaveCount(0);
   await isOver(garden);
   await expect(result.last()).not.toContainText('Not in here yet');
+});
+
+test('a stopped team goes back as a whole, and comes back stopped; what is accepted of it names what is not in it', async ({ garden }) => {
+  const { page } = garden;
+  await garden.say('Tell me about the garden');
+  await begin(garden, 'Share it with a team, slow');
+  await expect(row(garden, 'Draw the button')).toContainText('Waits for the review', { timeout: 20_000 });
+  await row(garden, 'Draw the button').click();
+  await garden.palette('open the board');
+  await garden.palette('tell me about');
+  await page.getByRole('button', { name: 'Stop', exact: true }).click();
+  const back = page.getByRole('button', { name: 'Rewind to before this message' });
+  await expect(back).toHaveCount(2);
+  await back.last().press('Enter');
+  await expect(card(garden)).toHaveCount(0);
+  await expect(page.locator('.tcard')).toHaveCount(0);
+  await expect(page.getByRole('tab', { name: 'Draw the button' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Undo the rewind' }).click();
+  await expect(row(garden, 'Make the links')).toContainText('Stopped');
+  await expect(page.getByRole('button', { name: 'Continue' })).toBeVisible();
+  await page.getByRole('button', { name: 'Accept into main' }).click();
+  await expect(page.locator('.accepted')).toContainText('Not in it: “Make the links” and “Connect the two”. The team ended before that was done.');
+  await expect(page.getByRole('button', { name: 'Continue' })).toHaveCount(0);
+});
+
+test('tests that also fail without the team hold nothing back, and that is said', async ({ garden }) => {
+  const { page } = garden;
+  await garden.ask('updateRepository', { repositoryId: await garden.repository(), test: 'npm run fail' });
+  await begin(garden, 'Share it with a team');
+  await isOver(garden);
+  await expect(page.getByRole('region', { name: 'Result' })).toContainText('The tests also fail without the work of the team, so they held no task back.');
 });
 
 test('one worker can be stopped and go on, while the others work', async ({ garden }) => {

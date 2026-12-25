@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useState } from 'react';
-import { toProblem, type AgentMessage } from '../../protocol/index.ts';
+import { toProblem, type AgentMessage, type Chat } from '../../protocol/index.ts';
 import { attempt } from '../chat/actions.ts';
 import { shortName } from '../chat/Composer.tsx';
 import { Entering } from '../chat/Entering.tsx';
@@ -12,7 +12,7 @@ import { Icon } from '../components/Icon.tsx';
 import { AgentMark } from '../components/Mark.tsx';
 import { markSeen } from '../lib/motion.ts';
 import { useProblem } from '../lib/problems.ts';
-import { listed } from '../lib/text.ts';
+import { listed, plural } from '../lib/text.ts';
 import type { Tab } from '../panes/workspace.ts';
 import { useMade } from './follow.ts';
 import { LEAD, membersOf, ownUse, PUFFIN, workersOf, type Member } from './members.ts';
@@ -101,6 +101,12 @@ function Said({ message: { id, from, to, kind, text, taskId, createdAt, chatId }
   );
 }
 
+/** More talk than work shows here first. */
+function idleIn({ lead }: Chat) {
+  const { all, idle } = lead?.turns ?? { all: 0, idle: 0 };
+  return idle > 0 && <span className="idle">{`${idle} of ${plural(all, 'turn')} changed nothing`}</span>;
+}
+
 /** What each used, and the place to stop one of them. */
 function Use({ chatId, members }: { chatId: string; members: Member[] }) {
   const [isOpen, setOpen] = useState(false);
@@ -131,6 +137,7 @@ function Use({ chatId, members }: { chatId: string; members: Member[] }) {
                     {[agent?.name, model && shortName(model.name)].filter(Boolean).join(', ')}
                     {' · '}
                     {used ? describeUse(used) : 'Nothing yet'}
+                    {idleIn(chat)}
                   </small>
                 </span>
                 {chat.id !== chatId && isTeamAtWork && <StopOne chatId={chatId} workerId={chat.id} name={name} isWorking={isWorking} isStopped={isStopped} />}

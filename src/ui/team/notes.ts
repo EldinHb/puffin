@@ -1,7 +1,17 @@
-import type { ChatState } from '../../protocol/index.ts';
+import type { ChatState, Repository, ResultItem } from '../../protocol/index.ts';
 import { listed } from '../lib/text.ts';
 
 const quoted = (texts: string[]) => listed(texts.map((one) => `“${one}”`));
+
+/** The tests say nothing about the work then. */
+export function redBefore({ chat }: ChatState, repositories: Pick<Repository, 'id' | 'name'>[]): string | null {
+  const names = (chat.team?.testsFailAlready ?? []).flatMap((id) => repositories.find((one) => one.id === id)?.name ?? []);
+  if (!names.length) return null;
+  return `The tests${chat.repositories.length > 1 ? ` of ${listed(names)}` : ''} also fail without the work of the team, so they held no task back.`;
+}
+
+/** Of a team that ended before it was done. */
+export const notDone = ({ missing = [] }: Pick<ResultItem, 'missing'>) => (missing.length ? `Not in it: ${quoted(missing)}. The team ended before that was done.` : null);
 
 /** What the user has to know about the last result of a chat because a team made it. */
 export function teamNotes({ chat, team }: ChatState): string[] {
