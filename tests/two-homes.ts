@@ -157,7 +157,7 @@ export function useHomes(prepare = async () => {}, count = 8, extra: Parameters<
     vi.spyOn(console, 'error').mockReturnValue(); // Every fault here is ours.
     vi.stubEnv('HOME', room);
     vi.stubEnv('XDG_CONFIG_HOME', '');
-    writeFileSync(join(room, '.gitconfig'), '[user]\n\tname = Ada\n\temail = ada@example.com\n[init]\n\tdefaultBranch = main\n');
+    writeFileSync(join(room, '.gitconfig'), '[user]\n\tname = Ada\n\temail = ada@example.com\n[init]\n\tdefaultBranch = main\n[maintenance]\n\tauto = false\n');
     homes = Array.from({ length: count }, (_, index) => join(room, `home-${index}`));
     await Promise.all(homes.map((home) => makeHome(home, extra)));
     await prepare();
