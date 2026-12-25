@@ -159,12 +159,31 @@ async function hooksInSettings(folder: string, { env, isOurs, settings = [] }: G
   return [...new Set(hooks)].map((hook) => [`${hook}.enabled`, 'false']);
 }
 
+/**
+ * How many run at the same time, for all chats together. Many places ask one thing for each file, and a system
+ * that has to start thousands of programs at once refuses to start any, also those of the user.
+ */
+const MOST_AT_ONCE = 24;
+let running = 0;
+const waiting: (() => void)[] = [];
+async function inTurn<T>(work: () => Promise<T>): Promise<T> {
+  if (running < MOST_AT_ONCE) running++;
+  else await new Promise<void>((go) => waiting.push(go)); // Who ends gives its place to the next.
+  try {
+    return await work();
+  } finally {
+    const next = waiting.shift();
+    if (next) next();
+    else running--;
+  }
+}
+
 async function run(folder: string, args: string[], settings: [string, string][], { env, input, timeout, signal, isOurs, isWhole, isBytes, seesAll }: GitOptions): Promise<string> {
   const caller = new Error(); // When git ends, the stack no longer says who asked.
   const shell = await shellEnv();
   const kept = ['HOME', 'USER', 'LOGNAME', 'TMPDIR', 'XDG_CONFIG_HOME'].flatMap((name) => (shell[name] ? [[name, shell[name]]] : []));
   const given = settings.flatMap(([key, value], index) => [[`GIT_CONFIG_KEY_${index}`, key], [`GIT_CONFIG_VALUE_${index}`, value]]);
-  return new Promise((done, fail) => {
+  return inTurn(() => new Promise((done, fail) => {
     const child = execFile(
       'git',
       args,
@@ -210,7 +229,7 @@ async function run(folder: string, args: string[], settings: [string, string][],
     );
     child.stdin!.on('error', () => {}); // Git may stop before it read everything; its exit code tells.
     child.stdin!.end(input ?? '');
-  });
+  }));
 }
 
 /** The top of the worktree this folder is in. Throws a "no-git" problem when there is none. */
