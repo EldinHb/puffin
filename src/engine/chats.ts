@@ -295,13 +295,19 @@ export class Chats {
     return this.changing.size > 0 || this.returning.size > 0 || (this.results?.isTesting ?? false);
   }
 
+  now(chatId: string): 'still' | 'working' | 'asking' {
+    const turn = this.running.get(chatId);
+    if (!turn) return 'still';
+    return turn.waiting.size ? 'asking' : 'working';
+  }
+
   /** True when something goes on that does not wait for the user. */
   isWorking(): boolean {
     return this.isBusy() || [...this.running.values()].some((turn) => turn.waiting.size === 0);
   }
 
   /** `read` gives what others wrote about its source. When that does not work, there is no chat. */
-  async startChat(params: Params<'startChat'>, { read, ofOthers }: { read?: () => Promise<string>; ofOthers?: ChatRepository['ofOthers'] } = {}): Promise<string> {
+  async startChat(params: Params<'startChat'>, { read, ofOthers, title, schedule }: { read?: () => Promise<string>; ofOthers?: ChatRepository['ofOthers'] } & Partial<Pick<Chat, 'title' | 'schedule'>> = {}): Promise<string> {
     const { text, source, messageId } = params;
     const list = this.listFor(params);
     // Whether they can have a copy: git may have been set up, or its first commit made, since the last look.
@@ -311,7 +317,7 @@ export class Chats {
     const said = source && read ? asOthers(source, await read()) : undefined;
     const known = messageId && this.store.received(messageId); // The same can have come again meanwhile.
     if (known) return known;
-    const chat = this.newChat(params, ofOthers);
+    const chat = { ...this.newChat(params, ofOthers), ...(title && { title }), ...(schedule && { schedule }) };
     this.startTurn(chat, [{ ...newMessage(text), source }], { messageId, said });
     return chat.id;
   }

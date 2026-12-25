@@ -1,5 +1,5 @@
 import type { z } from 'zod';
-import type { ChangedFile, Chat, ChatRepository, Item, KeptCommit, Manifest, Params, Place, Source, TestRun, Turn } from '../protocol/index.ts';
+import type { Agent, ChangedFile, Chat, ChatRepository, Item, KeptCommit, Manifest, Params, Place, Project, Source, TestRun, Turn } from '../protocol/index.ts';
 import type { CallParams, CallResult, Contract, TopicParams, TopicValue } from './contract.ts';
 
 /** The part of a plugin that runs in the engine. */
@@ -103,13 +103,25 @@ export interface Host {
   changed(): void;
   /** The folders of the user that they trust. */
   repositories(): { id: string; folder: string }[];
+  project(projectId: string): Project | undefined;
+  agents: {
+    /** Undefined when it is not known yet, just after the start. */
+    get(agentId: string): Agent | undefined;
+    /** Looks again for those that had a problem. With a window open, Puffin does this by itself. */
+    lookAgain(): Promise<void>;
+  };
   chats: {
     get(chatId: string): Chat | undefined;
+    /** The chat that `start` made for this message, also when a crash came before it could say so. */
+    of(messageId: string): string | undefined;
+    /** Whether an agent works in it now, or waits for the user in the middle of its turn. */
+    now(chatId: string): 'still' | 'working' | 'asking';
     /**
      * `said` is what others wrote, for the agent. With `ofOthers` its repositories hold that commit, which has to
-     * be in the repository of the user. Such a chat starts in the mode that asks most.
+     * be in the repository of the user. Such a chat starts in the mode that asks most. With a `messageId` that
+     * came before, also before a crash, it gives that chat back and starts nothing.
      */
-    start(params: Params<'startChat'>, more?: { said?: string; ofOthers?: NonNullable<ChatRepository['ofOthers']> }): Promise<string>;
+    start(params: Params<'startChat'>, more?: { said?: string; ofOthers?: NonNullable<ChatRepository['ofOthers']>; title?: string; schedule?: Chat['schedule'] }): Promise<string>;
     /** A chat that begins without its agent, with this as its first message. For what the user follows and may never need an agent. */
     open(params: Params<'startChat'>, more?: { /** Only `goOn` lets the agent work in it, always in the sandbox and with nobody to ask. Refused for an agent that cannot. */ alone?: Chat['byItself'] }): string;
     /**

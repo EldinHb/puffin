@@ -192,6 +192,7 @@ const { chatId } = await request('startChat', { projectId, agentId, modelId, eff
 - **Items** of the kinds `pull-request`, `review` and `watch` wait for the user after a turn, in Needs you too. They are answered with calls of the plugin `git`. The cards are in `src/ui/plugins/git/Cards.tsx` and `WatchCards.tsx`.
 - **An item `round`** shows one round of a watch: what came in, changed, was pushed and answered. It waits for nobody, and grows until it is "done" or "stopped".
 - **Before switching a watch on**, show `means` and `notWith` of the topic `watches`.
+- **A schedule** starts ordinary chats, with `chat.schedule` (its id and name). `src/plugins/schedules/contract.ts` has all that the window needs: how a run goes is the status of its chat, `needsUser` is the mark, and `FULL_ACCESS` is the sentence before that mode.
 - **A turn with `startedBy: 'watch'`** begins with what others wrote on GitHub, and not with a message of the user. A text item with a `source` is about that issue or pull request.
 
 With the fake agent these play in memory, and nothing is sent:
@@ -207,6 +208,7 @@ With the fake agent these play in memory, and nothing is sent:
 | `startReview` of 38 | A review to post |
 | `watch` 41, 42, 43, 44 | One that goes well until it is merged; one where the agent disagrees; one with a comment of a stranger; one whose tests ask for something that is closed |
 | A file `github-signed-out` in the data folder | Nobody is signed in to GitHub |
+| A schedule, and milliseconds in the file that `PUFFIN_FAKE_CLOCK` names | The clock is that far ahead. A jump counts as sleep, so what is due starts after half a minute more. The runs are chats with the fake agent, so its words work (`approval`, `error`, `question`) |
 
 With the real agents files, search, terminal, git and GitHub are real, watching too. `agent.subscription` and `agentCommands` are real with them.
 

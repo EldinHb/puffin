@@ -1,0 +1,384 @@
+import { randomUUID } from 'node:crypto';
+import { access } from 'node:fs/promises';
+import { readlinkSync } from 'node:fs';
+import type { CallParams, EngineHalf, Host } from '../../plugin-api/index.ts';
+import { ProblemError, toProblem, type Problem } from '../../protocol/index.ts';
+import { Followers } from '../followers.ts';
+import { FULL_ACCESS, manifest, schedules as contract, type Moment, type Run, type Schedule, type Waits } from './contract.ts';
+import { dateInWords, inWords, lastTime, minutesOf, momentOf, nextTimes, wallAt } from './when.ts';
+
+/** Two scheduled runs work at the same time, and the rest waits. */
+const AT_ONCE = 2;
+/** How often it looks at the clock. There are no timers for a moment, so sleep and a changed clock need no care. */
+const LOOK = 15_000;
+/** When it did not look for this long, the computer was asleep. Then the network needs a moment. */
+const ASLEEP = 60_000;
+const SETTLE = 30_000;
+/** How often it looks again for an agent with a problem. Each look starts that agent's program. */
+const AGENT_AGAIN = 5 * 60_000;
+/** More hours than there are between any two time zones. Who is further ahead had a wrong clock. */
+const FURTHEST = 27 * 60;
+const KEEP_REMOVED = 24 * 60 * 60_000;
+const MOST_RUNS = 200;
+
+export interface Clock {
+  now(): number;
+  zone(): string;
+  /** Calls it again and again, and returns what ends that. */
+  every(look: () => Promise<void>): () => void;
+}
+
+/** The system is asked each time: a running program does not notice that its user travels. */
+function zoneNow(): string {
+  try {
+    const zone = process.env.TZ || readlinkSync('/etc/localtime').split('/zoneinfo/')[1];
+    if (zone) return new Intl.DateTimeFormat('en', { timeZone: zone }).resolvedOptions().timeZone;
+  } catch {
+    // Not every system has that link. Then the zone of the start has to do.
+  }
+  return new Intl.DateTimeFormat().resolvedOptions().timeZone;
+}
+
+export const systemClock: Clock = {
+  now: Date.now,
+  zone: zoneNow,
+  every: (look) => {
+    const timer = setInterval(() => void look(), LOOK);
+    return () => clearInterval(timer);
+  },
+};
+
+type Written = Omit<CallParams<typeof contract, 'save'>, 'scheduleId' | 'agreesToFull'>;
+
+interface Stored extends Written {
+  id: string;
+  isOn: boolean;
+  createdAt: number;
+  /** Times up to here had their turn. In minutes on the wall. */
+  after: number;
+  offBecause: string | null;
+  removedAt: number | null;
+  /** Written before the chat starts and gone once its `Run` is there. What a crash leaves here says for which chat to look. */
+  starting: { key: string; meantFor: Moment | null } | null;
+}
+
+export const schedulesPlugin = (clock: Clock = systemClock) => ({
+  manifest,
+  contract,
+  start(host: Host): EngineHalf<typeof contract> {
+    const half = new Schedules(host, clock);
+    return {
+      calls: {
+        preview: ({ when }) => ({ words: inWords(when), next: nextTimes(when, half.wall(), 3).map(momentOf) }),
+        save: (params) => half.save(params),
+        turn: ({ scheduleId, isOn }) => half.turn(scheduleId, isOn),
+        runNow: ({ scheduleId }) => half.runNow(scheduleId),
+        remove: ({ scheduleId }) => half.setRemoved(scheduleId, true),
+        undoRemove: ({ scheduleId }) => half.setRemoved(scheduleId, false),
+      },
+      topics: { list: half.list.topic, runs: half.runs.topic },
+      running: () => half.running(),
+      stop: () => half.stop(),
+    };
+  },
+});
+
+class Schedules {
+  readonly list = new Followers(() => ({ schedules: [...this.all.values()].filter(isThere).sort((a, b) => a.createdAt - b.createdAt).map((one) => this.shown(one)) }));
+  readonly runs = new Followers(({ scheduleId }: { scheduleId: string }) => ({ runs: this.runsOf(scheduleId) }));
+
+  private readonly all = new Map<string, Stored>();
+  /** Why a due run waits, by schedule. */
+  private readonly waits = new Map<string, Waits>();
+  private readonly endClock: () => void;
+  private lookedAt = 0;
+  private notBefore = 0;
+  private agentsAt = 0;
+  private told = '';
+  private isStopped = false;
+  /** One thing after another: a start takes a moment, and the next one has to see it. */
+  private last: Promise<unknown> = Promise.resolve();
+
+  constructor(
+    private readonly host: Host,
+    private readonly clock: Clock,
+  ) {
+    for (const { value } of host.store.list('schedule:')) {
+      const one = value as Stored;
+      if (one.removedAt !== null && clock.now() - one.removedAt > KEEP_REMOVED) this.forget(one.id);
+      else this.all.set(one.id, one);
+    }
+    void this.look();
+    this.endClock = clock.every(() => this.look());
+  }
+
+  stop() {
+    this.isStopped = true;
+    this.endClock();
+  }
+
+  running(): string[] {
+    const on = [...this.all.values()].filter((one) => isThere(one) && one.isOn).length;
+    return on ? [on === 1 ? '1 schedule is on' : `${on} schedules are on`] : [];
+  }
+
+  /** In minutes. */
+  wall = () => wallAt(this.clock.now(), this.clock.zone());
+
+  save({ scheduleId, agreesToFull, ...written }: CallParams<typeof contract, 'save'>) {
+    const before = scheduleId === undefined ? undefined : this.get(scheduleId);
+    this.check(written);
+    if (this.isFull(written) && !agreesToFull && !(before && this.isFull(before))) throw new ProblemError('invalid', FULL_ACCESS, 'Say that you agree, or choose another mode.');
+    if (before?.isOn) checkCanRun(written, this.wall());
+    const hasOtherTimes = JSON.stringify(before?.when) !== JSON.stringify(written.when);
+    const one: Stored = {
+      id: randomUUID(), isOn: false, createdAt: this.clock.now(), removedAt: null, starting: null, after: 0,
+      ...before, ...written, offBecause: null, ...(hasOtherTimes && { after: this.wall() }),
+    };
+    this.put(one);
+    void this.look();
+    return { scheduleId: one.id };
+  }
+
+  turn(scheduleId: string, isOn: boolean) {
+    const one = this.get(scheduleId);
+    if (isOn) checkCanRun(one, this.wall());
+    if (isOn !== one.isOn) this.put({ ...one, isOn, offBecause: null, ...(isOn && { after: this.wall() }) });
+    return {};
+  }
+
+  runNow(scheduleId: string): Promise<{ chatId: string }> {
+    return this.inTurn(async () => {
+      this.finish(scheduleId);
+      const one = this.get(scheduleId);
+      if (!one.text.trim()) throw new ProblemError('invalid', 'First say what to do.');
+      const waits = this.lastRunOf(one);
+      if (waits) throw new ProblemError('busy', waits.isAsking ? 'The last run waits for you.' : 'The last run is still working.', 'Open it, and answer or stop it first.');
+      const problem = await this.problemOf(one, true);
+      if (problem) throw new ProblemError(problem.code, problem.message, problem.fix);
+      return { chatId: await this.begin(this.get(scheduleId), { key: `now-${randomUUID()}`, meantFor: null }) };
+    });
+  }
+
+  setRemoved(scheduleId: string, isRemoved: boolean) {
+    const one = this.all.get(scheduleId);
+    if (!one) throw new ProblemError('not-found', 'This schedule is not there any more.');
+    if (isRemoved === isThere(one)) this.put({ ...one, removedAt: isRemoved ? this.clock.now() : null, ...(!isRemoved && { after: this.wall() }) });
+    return {};
+  }
+
+  /** Starts what is due. */
+  look(): Promise<void> {
+    return this.inTurn(async () => {
+      const now = this.clock.now();
+      if (now - this.lookedAt > ASLEEP) this.notBefore = now + SETTLE;
+      if (this.notBefore - now > SETTLE) this.notBefore = now; // The clock was set back.
+      this.lookedAt = now;
+      for (const id of this.all.keys()) this.finish(id);
+      const due = [...this.all.values()].flatMap((one) => this.dueOf(one) ?? []);
+      // Who waited longest goes first.
+      for (const { id, meantFor } of due.sort((a, b) => (a.meantFor < b.meantFor ? -1 : 1))) {
+        if (this.isStopped) return;
+        await this.tryOne(id, meantFor);
+      }
+      this.tell();
+    }).catch((error: unknown) => {
+      if (!this.isStopped) this.host.fault('looking at the schedules', error);
+    });
+  }
+
+  private async tryOne(id: string, meantFor: Moment) {
+    const one = this.all.get(id)!;
+    const run = this.lastRunOf(one);
+    if (run) return void this.waits.set(one.id, run);
+    if (this.clock.now() < this.notBefore || this.working() >= AT_ONCE) return void this.waits.set(one.id, { kind: 'soon' });
+    if (!this.host.project(one.projectId)) {
+      this.waits.delete(one.id);
+      return this.put({ ...one, isOn: false, offBecause: 'Its project is not there any more.' });
+    }
+    const before = this.waits.get(one.id);
+    const wait = (problem: Problem) => this.waits.set(one.id, { kind: 'problem', problem, since: before?.kind === 'problem' ? before.since : this.clock.now() });
+    const problem = await this.problemOf(one, false);
+    if (this.isStopped || this.all.get(id) !== one) return; // The user changed it meanwhile, and that looks again.
+    if (problem === 'soon') return void this.waits.set(one.id, { kind: 'soon' });
+    if (problem) return void wait(problem);
+    try {
+      await this.begin(one, { key: meantFor, meantFor });
+      this.waits.delete(one.id);
+    } catch (error) {
+      if (this.isStopped) return;
+      if (!(error instanceof ProblemError)) this.host.fault('starting a scheduled chat', error);
+      wait(toProblem(error));
+    }
+  }
+
+  /** The end of a start, also of one that was cut off: either its chat is there, or nothing happened. */
+  private finish(id: string): boolean {
+    const one = this.all.get(id);
+    if (!one?.starting) return false;
+    const chatId = this.host.chats.of(messageOf(id, one.starting.key));
+    if (chatId) this.began(id, one.starting, chatId);
+    else this.put({ ...one, starting: null });
+    return chatId !== undefined;
+  }
+
+  /** The one run that has to start, if there is one. An older one that never started gives way to it. */
+  private dueOf(one: Stored): { id: string; meantFor: Moment } | null {
+    const { id } = one;
+    if (!one.isOn || !isThere(one)) return null;
+    const wall = this.wall();
+    const after = one.after - wall > FURTHEST ? wall : one.after;
+    const time = lastTime(one.when, after, wall);
+    const hadIt = time !== null && this.host.store.get(runKey(id, momentOf(time))) !== undefined; // The clock was set back.
+    const now = hadIt ? time : after;
+    if (now !== one.after) this.put({ ...one, after: now });
+    if (time !== null && !hadIt) return { id, meantFor: momentOf(time) };
+    this.waits.delete(id);
+    return null;
+  }
+
+  private async begin(one: Stored, starting: NonNullable<Stored['starting']>): Promise<string> {
+    const { id, text, projectId, agentId, modelId, effortId, modeId, limit, when } = one;
+    this.put({ ...one, starting });
+    const name = nameOf(one);
+    const at = starting.meantFor ?? momentOf(this.wall());
+    const messageId = messageOf(id, starting.key);
+    try {
+      await this.host.chats.start({ text, projectId, agentId, modelId, effortId, modeId, limit, messageId }, {
+        title: `${name}, ${dateInWords(at)}${when.kind === 'hours' ? `, ${at.slice(11)}` : ''}`,
+        schedule: { id, name },
+      });
+    } catch (error) {
+      // It can go wrong after the chat is there. Then the chat says so itself.
+      if (this.isStopped || !this.finish(id)) throw error;
+      if (!(error instanceof ProblemError)) this.host.fault('starting a scheduled chat', error);
+    }
+    if (!this.isStopped) this.finish(id);
+    return this.host.chats.of(messageId)!;
+  }
+
+  private began(id: string, { key, meantFor }: NonNullable<Stored['starting']>, chatId: string) {
+    const one = this.all.get(id)!; // The user may have changed it while it started.
+    const run: Run = { id: key, meantFor, startedAt: this.clock.now(), chatId };
+    const old = this.runsOf(id).slice(MOST_RUNS - 1);
+    this.put({
+      ...one,
+      starting: null,
+      ...(meantFor && { after: Math.max(one.after, minutesOf(meantFor)) }),
+      ...(one.when.kind === 'once' && meantFor === `${one.when.date}T${one.when.time}` && { isOn: false }),
+    }, { [runKey(id, key)]: run, ...Object.fromEntries(old.map((each) => [runKey(id, each.id), undefined])) });
+    this.runs.changed();
+    // Another one can be waiting for the end of this.
+    void this.host.chats.afterTurn(chatId).then(() => {
+      if (!this.isStopped) void this.look();
+    }, () => {});
+  }
+
+  /** What keeps it from starting now. "soon" when that is not known yet. */
+  private async problemOf(one: Stored, isAsked: false): Promise<Problem | 'soon' | null>;
+  private async problemOf(one: Stored, isAsked: true): Promise<Problem | null>;
+  private async problemOf({ projectId, agentId }: Stored, isAsked: boolean): Promise<Problem | 'soon' | null> {
+    const project = this.host.project(projectId);
+    if (!project) return { code: 'not-found', message: 'Its project is not there any more.', fix: 'Choose another project.' };
+    const folders = this.host.repositories();
+    for (const { repositoryId } of project.repositories) {
+      const folder = folders.find(({ id }) => id === repositoryId)?.folder;
+      // Without trust the start says so, and names it.
+      if (folder && !(await access(folder).then(() => true, () => false))) return { code: 'folder-missing', message: `${folder} is not there.`, fix: 'Is it on a disk that is not connected?' };
+    }
+    const agent = this.host.agents.get(agentId);
+    if (agent && !agent.problem) return null;
+    if (!isAsked && this.clock.now() - this.agentsAt < AGENT_AGAIN && this.clock.now() >= this.agentsAt) return agent?.problem ?? 'soon';
+    this.agentsAt = this.clock.now();
+    await this.host.agents.lookAgain();
+    const now = this.host.agents.get(agentId);
+    if (now) return now.problem;
+    return isAsked ? { code: 'agent-unavailable', message: 'This agent is not available.', fix: 'If Puffin just started, try again in a moment.' } : 'soon';
+  }
+
+  /** The last run, while it is not over. */
+  private lastRunOf({ id }: Stored): Extract<Waits, { kind: 'run' }> | null {
+    const chatId = this.runsOf(id)[0]?.chatId;
+    const now = chatId ? this.host.chats.now(chatId) : 'still';
+    return now === 'still' ? null : { kind: 'run', chatId: chatId!, isAsking: now === 'asking' };
+  }
+
+  private working(): number {
+    return [...this.all.values()].filter((one) => this.lastRunOf(one)?.isAsking === false).length;
+  }
+
+  private runsOf(id: string): Run[] {
+    return this.host.store.list(`run:${id}:`).map(({ value }) => value as Run).sort((a, b) => b.startedAt - a.startedAt);
+  }
+
+  private shown(one: Stored): Schedule {
+    const { id, name, text, projectId, agentId, modelId, effortId, modeId, limit, when, isOn, offBecause } = one;
+    const wall = this.wall();
+    const time = isOn ? lastTime(when, one.after, wall) : null;
+    const next = isOn ? nextTimes(when, Math.max(wall, one.after))[0] : undefined;
+    const due = time === null ? null : { meantFor: momentOf(time), waits: this.waits.get(id) ?? { kind: 'soon' as const } };
+    return {
+      id, name, text, projectId, agentId, modelId, effortId, modeId, limit, when, isOn, offBecause, due,
+      words: inWords(when),
+      next: next === undefined ? null : momentOf(next),
+      needsUser: offBecause !== null || due?.waits.kind === 'problem' || (due?.waits.kind === 'run' && due.waits.isAsking),
+      lastRun: this.runsOf(id)[0] ?? null,
+    };
+  }
+
+  private check({ projectId, agentId, modelId, modeId }: Written) {
+    if (!this.host.project(projectId)) throw new ProblemError('not-found', 'This project does not exist any more.', 'Choose another project.');
+    const agent = this.host.agents.get(agentId);
+    if (!agent || agent.problem) return; // What it has is not known now. A run says what is wrong.
+    const model = agent.models.find((each) => each.id === modelId);
+    if (!model) throw new ProblemError('invalid', `${agent.name} does not have this model.`, 'Choose another model.');
+    const without = model.withoutModes.find((each) => each.modeId === modeId);
+    if (without || !agent.modes.some((each) => each.id === modeId)) throw new ProblemError('invalid', without?.reason ?? `${agent.name} does not have this mode.`, 'Choose another mode.');
+  }
+
+  private isFull({ agentId, modeId }: Pick<Stored, 'agentId' | 'modeId'>): boolean {
+    return modeId === 'full' || this.host.agents.get(agentId)?.modes.find(({ id }) => id === modeId)?.kind === 'full';
+  }
+
+  private get(scheduleId: string): Stored {
+    const one = this.all.get(scheduleId);
+    if (!one || !isThere(one)) throw new ProblemError('not-found', 'This schedule is not there any more.');
+    return one;
+  }
+
+  private put(one: Stored, more: Record<string, unknown> = {}) {
+    this.host.store.write({ [`schedule:${one.id}`]: one, ...more });
+    this.all.set(one.id, one);
+    if (!one.isOn) this.waits.delete(one.id);
+    this.tell();
+  }
+
+  private forget(id: string) {
+    this.host.store.write(Object.fromEntries([`schedule:${id}`, ...this.runsOf(id).map((run) => runKey(id, run.id))].map((key) => [key, undefined])));
+  }
+
+  /** Only when something is different, because it is asked at every look. */
+  private tell() {
+    const now = JSON.stringify([...this.all.values()].filter(isThere).map((one) => this.shown(one)));
+    if (now === this.told) return;
+    this.told = now;
+    this.list.changed();
+    this.host.changed();
+  }
+
+  private inTurn<T>(work: () => Promise<T>): Promise<T> {
+    const mine = this.last.then(work);
+    this.last = mine.catch(() => {});
+    return mine;
+  }
+}
+
+const isThere = ({ removedAt }: Stored) => removedAt === null;
+const messageOf = (id: string, key: string) => `schedule-${id}-${key}`;
+const runKey = (id: string, key: string) => `run:${id}:${key}`;
+const nameOf = ({ name, text }: Written) => name || text.trim().split('\n')[0]!.slice(0, 60);
+
+function checkCanRun({ text, when }: Written, wall: number) {
+  if (!text.trim()) throw new ProblemError('invalid', 'First say what to do.');
+  if (when.kind === 'once' && !nextTimes(when, wall).length) throw new ProblemError('invalid', 'This time is over already.', 'Choose a later one.');
+}

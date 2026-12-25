@@ -1,6 +1,6 @@
 # The browser and scheduled tasks: the design of milestone 5
 
-A proposal; nothing is built. **Measured** means tried in a hidden Electron 45.8.2 on a page of our own on localhost. Both are built-in plugins like the others (`docs/tools.md`).
+Decided. **Built so far:** the engine half of schedules (S1). **Measured** means tried in a hidden Electron 45.8.2 on a page of our own on localhost. Both are built-in plugins like the others (`docs/tools.md`).
 
 # Browser
 
@@ -44,9 +44,9 @@ No tool runs a script in the page, or gives cookies, storage or the value of a p
 | | Own server | Another site | Where you signed in |
 | --- | --- | --- | --- |
 | **Plan** | Only looks | Asks once, and only looks | Asks once, and only looks |
-| **Ask** | Looks freely; the first click in a turn asks | Asks once; the first click in a turn asks | As another site |
-| **Accept edits, Auto** | Free | As in Ask | As in Ask |
-| **Full access** | Free | Free | **Asks once**, then free |
+| **Ask** | Looks freely; the first click in a turn asks | Asks once; the first click in a turn asks | The same |
+| **Accept edits, Auto** | Free | Asks once, then free | Asks once; the first click in a turn asks |
+| **Full access** | Free | Free | **Asks once**, then free. The text of the mode says so |
 | **A team's worker** | As its mode | Asks, and only looks | Never |
 | **A scheduled run** | As its mode | As its mode; a question waits for you | The same |
 | **A watch, alone** | No browser | No browser | No browser |
@@ -97,15 +97,15 @@ When a menu, dialog or card of Puffin would touch it, a still picture takes its 
 | It holds | |
 | --- | --- |
 | **Message, project, agent, model, effort** | As in a chat. When the model is gone, it says so and does not choose another |
-| **Mode** | Accept edits at first; also Plan, Ask, and Auto where the agent has it. Not Full access |
-| **When** | Every day, weekdays, chosen days of the week, or once on a date; each with one time |
+| **Mode** | Accept edits at first, never what the project or the last chat had. **Full access** only after one sentence that says what can happen while nobody looks, such as a push or a post. The question for sites where you signed in stays |
+| **When** | On chosen days of the week at a time; every so many hours on chosen days, all day or between two times; every month on a day (or its last day, when it has no such day); or once |
 | **Limit** | None at first. An amount per run, if you want |
 
 Only you make or change one; an agent has no tool for it. **A run is an ordinary chat**, with your message, a copy from your code as it is then, one result and one Accept. Nothing is accepted or pushed by itself. It is named after the schedule and the date, and you can write in it.
 
 **Where you see runs.** The schedule's page lists them with the status of their chat, such as Ready to accept, Nothing changed or Failed. The list of chats shows only the last run of each schedule, and older ones that still need you or work.
 
-**Notifications** are those of chats. “Nothing changed” is silent. A schedule that cannot start tells you once, with a mark at Schedules, and not again until it worked.
+**Notifications** are those of chats. “Nothing changed” is silent. A schedule that cannot start tells you once. **The mark at Schedules stays** (`needsUser`) for as long as it cannot start, and also when a run waits for you past its next time.
 
 ## 8. When it runs
 
@@ -115,16 +115,16 @@ Only you make or change one; an agent has no tool for it. **A run is an ordinary
 | --- | --- |
 | Asleep, off, or Puffin not running at the time | Due, and starts once afterwards; the page says “Meant for 09:00”. Three missed days are one run |
 | The last run still works, or waits for you | Due, and starts when that turn ends. Two never overlap. A result that you did not accept holds nothing up |
-| Agent missing or signed out, no trust, damaged folder | Due, with the reason and the way out. Starts when it is solved |
+| Agent missing or signed out, no trust, folder away | Due, with the reason and the way out. Starts when it is solved; an agent is looked at again every 5 minutes |
 | The project is gone | The schedule turns itself off and says why |
 | You change the time, or turn it on | Counts from now. Earlier times are not made up for |
-| Summer time | A 02:30 that does not exist runs at 03:30. When it comes twice, only the first counts |
+| Summer time | A 02:30 that does not exist runs at 03:00, when the clock is past it. When it comes twice, only the first counts |
 | Another time zone, or a clock set back | 09:00 is 09:00 where you are; the engine asks the system for the zone each time. What ran for a date and time does not run again |
-| Many due at once | Two scheduled runs work at a time; after sleep they begin 30 seconds later, when the network is back |
+| Many due at once | Two scheduled runs work at a time, and who waits for you does not count; after sleep they begin 30 seconds later, when the network is back |
 
 **Never twice.** A run has a key of its schedule and the date and time it was *meant* for, as on the wall clock. It is stored before the chat starts, and is also the message id of the first message, for which the engine already gives back the same chat instead of a second one. It looks at the clock every 15 seconds and sets no timers, so sleep needs no signal.
 
-**A run that broke off** is not started again by itself. Its chat offers Continue, as always. **When a run asks something and nobody is there,** it waits. One notification says it, and it gets no more rights by waiting. With the sandbox off, most commands ask in Accept edits too, so the form says before: “It will probably wait for you at its first command. With the sandbox on, or in Auto, it can work on.”
+**A run that broke off** is not started again by itself. Its chat offers Continue, as always. **When a run asks something and nobody is there,** it waits. One notification says it, and it gets no more rights by waiting. With the sandbox off, most commands ask in Accept edits too, so the form says before: “It will probably wait for you at its first command. With the sandbox on, or in Auto, it can work on.” After saving, the form offers **Run now**, to try it while you are there. What you always allow then, or allowed in this project before, counts in every run.
 
 ## 9. What keeps it going
 
@@ -135,36 +135,37 @@ The engine stays when a schedule is on, also with no window and after Puffin qui
 
 With that choice on, Puffin opens without a window.
 
-**Contract.** Calls: `save`, `turn` (on or off), `runNow`, `remove`, `undoRemove`. Topics: `list` and `schedule` (with its runs). **Stored** in the plugin's own store: `schedule:<id>`, and `run:<id>:<date and time>` with its state and chat. **In the protocol:** `Chat.schedule?` (id and name), and a notice that can open a tab instead of a chat. **The window needs** list, page, form, the mark at the rail, and that notice. A fake plays every row of section 8.
+**Contract.** Calls: `save`, `turn` (on or off), `runNow`, `remove`, `undoRemove`. Topics: `list` and `schedule` (with its runs). **Stored** in the plugin's own store: `schedule:<id>`, and `run:<id>:<date and time>` with its state and chat. **In the protocol:** `Chat.schedule?` (id and name), and a notice that can open a tab instead of a chat. **The window needs** list, page, form, the mark at the rail, and that notice. The fake is the real half with a clock that can be moved: the file in `PUFFIN_FAKE_CLOCK` holds how many milliseconds it is ahead. A jump counts as sleep, so jump half a minute more to start what is due.
 
 # Both
 
 **Tests, without models or real sites.**
 
 - *Browser:* two servers of our own play “own” and “outside”. A hidden Electron runs every row of section 4 as an attack and counts what arrives. Each cell of the table of modes is a test, with all three agents scripted. Taking over is tried between any two actions.
-- *Schedules:* a clock that the test sets. Every row of section 8, a year of days in five time zones with sleep at random (each meant time at most once, never two at a time), and a kill at each step of a start.
+- *Schedules:* a clock that the test sets. Every row of section 8, a year of days in five time zones with sleep at random (each meant time at most once, no month forgotten, never more than two at a time), and a kill at each step of a start.
 - *Not provable without real models:* whether they use the tools well, and whether Codex and Antigravity pass a picture on to their model. That needs about 12 real turns, and I ask you first.
 
 **Order.** S and W can go side by side.
 
 | | In it | Reviewed for |
 | --- | --- | --- |
-| **S1, S2** | Contract, the rule of section 8, fake; then real runs, staying alive, notices | Each time once, also after a crash |
-| **S3** | Screens (the window), open at login | The words on what does not run |
+| **S1** | Contract, the rule of section 8, the engine half, fake | Each time once |
+| **S2** | With real agents, a kill at each step, staying alive, notices, open at login | Also once after a crash |
+| **S3** | Screens (the window) | The words on what does not run |
 | **W1** | Contract, fake; view, door, profile and section 4, for you alone | **Security**, before any agent |
 | **W2** | Floating, on a real screen; tab and bar (the window) | Flicker |
 | **W3** | Tools, modes, sites, taking over | **Security** again |
 | **W4** | Point, with source | “Point at a button, ask, see it change” |
 
-**Left out:** several pages per chat for an agent, tabs from your own browser, saved passwords, phone sizes, monthly or hourly repeats, a schedule that starts on an event, runs that remember the last one, and waking the computer.
+**Left out:** several pages per chat for an agent, tabs from your own browser, saved passwords, phone sizes, a schedule that starts on an event, runs that remember the last one, and waking the computer.
 
-**Decisions I need.** My recommendation comes first.
+**Decided** on what were open questions.
 
-1. **Full access still asks once per site where you signed in.** Yes. Otherwise one page can use your accounts. The mode's text must then say so.
-2. **After that yes, does acting ask again each turn, outside Full access?** Yes, the first click in a turn. You proposed once per site; I would keep that for looking only.
-3. **Does a site count as signed in when it has cookies and you used it by hand?** Yes, though it asks too often.
-4. **Agents cannot upload or download at first.** Yes.
-5. **Full access for a schedule?** No, as for workers. Otherwise a push can go out while you sleep.
-6. **A due run waits for the last one, instead of being skipped.** Yes; one rule for all cases.
-7. **Open Puffin at login?** Offer it with a schedule, off until chosen.
-8. **A team in a scheduled run?** The agent may propose one, and the card waits for you.
+1. Full access still asks once per site where you signed in, and the text of the mode says so.
+2. There, the first click in each turn asks too, outside Full access. On another site the yes for the site covers clicking in Accept edits and Auto: too many questions make people say yes without reading.
+3. A site counts as signed in when it has cookies and you used it by hand.
+4. Agents cannot upload or download at first.
+5. Full access can be chosen for a schedule, because a person chooses it for one message that they wrote. It is never the default and never carried over. A team's workers stay without it, also in a scheduled run.
+6. A due run waits for the last one, instead of being skipped.
+7. “Open Puffin when I log in” is offered with a schedule, and off.
+8. A scheduled run may propose a team, and the card waits for you.
