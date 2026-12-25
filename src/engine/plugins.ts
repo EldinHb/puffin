@@ -184,9 +184,16 @@ export class Plugins {
         }),
       },
       repositories: () => store.repositories().flatMap(({ id, folder, trustedAt }) => (trustedAt === null ? [] : [{ id, folder }])),
+      project: (id) => store.project(id),
+      agents: {
+        get: (id) => this.chats.agentList().find((agent) => agent.id === id),
+        lookAgain: () => this.chats.findAgents((agent) => agent.problem !== null),
+      },
       chats: {
         get: (chatId) => store.chat(chatId),
-        start: (params, { said, ofOthers } = {}) => this.chats.startChat(params, { ofOthers, ...(said !== undefined && { read: () => Promise.resolve(said) }) }),
+        of: (messageId) => store.received(messageId) ?? undefined,
+        now: (chatId) => this.chats.now(chatId),
+        start: (params, { said, ofOthers, title, schedule } = {}) => this.chats.startChat(params, { ofOthers, title, schedule, ...(said !== undefined && { read: () => Promise.resolve(said) }) }),
         open: (params, { alone } = {}) => this.chats.openChat(params, alone),
         work: (chatId, message) => this.chats.workOf(chatId, message),
         runTests: (chatId, asksWhy) => this.chats.runTests(chatId, asksWhy),

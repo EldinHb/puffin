@@ -1,0 +1,171 @@
+# The browser and scheduled tasks: the design of milestone 5
+
+Decided. **Built so far:** schedules without their screens (S1 and S2). **Measured** means tried in a hidden Electron 45.8.2 on a page of our own on localhost. Both are built-in plugins like the others (`docs/tools.md`).
+
+# Browser
+
+## 1. One page, two hands
+
+**A page belongs to a chat, or to nobody.** Opened beside a chat, or by its agent, it is that chat's page, and you and the agent use the same one. A page that you open from the `+` without a chat is yours alone, and no agent sees it until you send something about it to a chat.
+
+**You see what the agent does.** Each action is a step in the chat with the picture after it. In the page, the element is outlined just before a click, and a bar above it says “Claude is using this page” with **Take over** and **Stop**. Its tab opens beside the chat without taking the focus. When the chat is not in view, the page works on unseen.
+
+**Taking over is simply clicking or typing in the page.** The agent's next action does not happen, and its tool says that you have the page. It gets it back with **Give back**, or with your next message. Scrolling takes nothing over. To Electron your clicks and the agent's look the same (measured), so Puffin keeps count of those that it sent itself.
+
+**The address bar** also says whose code this is, “Copy of “Share a garden”” or “Your folder”, by the folder of the program that listens on the port. Puffin starts no server by itself.
+
+## 2. Point at something
+
+Click Point, then an element. The page freezes to a picture with the element outlined, and the card asks “What should change?”. Send goes to the page's chat, or to a new one. With your words go, in a fold that you can open first:
+
+- **what it is**: role and name, tag, selector, the start of its text and HTML, size, colour and font;
+- **where**: the address without its query, and the size of the window;
+- **a picture** of it with some room around. You see it in the message, and the agent fetches it with `browser_picture`;
+- **the source**: component, file and line, when known.
+
+React 19 no longer gives a file. It gives the component's name and a place in the built script (measured), which the script's source map turns into a file and line. Puffin only names a file that exists in the copy. Otherwise the agent searches by text and selector. What was typed in fields never goes along. All of this comes from the page, so the agent gets it as words of others; only what you typed is your message.
+
+## 3. The agent's tools
+
+The same for all three agents, through Puffin's own tools. Each answers with what changed.
+
+| Tool | Does |
+| --- | --- |
+| `browser_open` | Opens an address in the chat's page |
+| `browser_read` | The page as an outline of roles, names and values, each with a number to click on. At most 20,000 characters, and more on request |
+| `browser_click`, `browser_type` | On such a number. Type can also press Enter or choose in a list |
+| `browser_picture` | The visible part, or one element |
+| `browser_errors`, `browser_wait` | Errors of the console and failed requests since the last look. Waits until a text is there or gone, at most 30 seconds |
+
+No tool runs a script in the page, or gives cookies, storage or the value of a password field.
+
+**What each mode allows.** The engine decides this, so no agent's own Auto judges it. “Click” is typing too, and “once” is once per site.
+
+| | Own server | Another site | Where you signed in |
+| --- | --- | --- | --- |
+| **Plan** | Only looks | Asks once, and only looks | Asks once, and only looks |
+| **Ask** | Looks freely; the first click in a turn asks | Asks once; the first click in a turn asks | The same |
+| **Accept edits, Auto** | Free | Asks once, then free | Asks once; the first click in a turn asks |
+| **Full access** | Free | Free | **Asks once**, then free. The text of the mode says so |
+| **A team's worker** | As its mode | Asks, and only looks | Never |
+| **A scheduled run** | As its mode | As its mode; a question waits for you | The same |
+| **A watch, alone** | No browser | No browser | No browser |
+
+- **Own server**: an address of this computer where the program that listens works in the chat's copy or the project's folder. Another port asks once and names the program: it can be your database. So does Docker, which hides the folder.
+- **A yes** is for one site in one project, for this chat or for good. You can take it back in the project's settings. It does not count for commands, nor the other way round.
+- **A click can send something under your name.** Puffin cannot tell “Post” from “Next”, so the question says that. This is weaker than for `git push`, where each asks.
+
+## 4. Safety
+
+**A page is never an instruction or a permission.** Its text reaches the agent marked as words of others. No mark is certain, so what counts is what the agent can do: the table above, and the usual questions for commands and pushes.
+
+**Sign-ins.** Each project has its own profile, apart from your own browser and from other projects (measured), kept on this computer. You sign in by hand. Puffin cannot see for certain that you did, because many sites sign you in by a redirect. So a site counts as signed in when it holds cookies and you ever clicked or typed there yourself. You can make it forget everything.
+
+**One door for all traffic.** The browser reaches the network only through a small proxy inside Puffin. Pages, scripts, WebSockets and service workers all went through it, also to localhost, and WebRTC found no way round (measured). There Puffin checks the address it really connects to, not the name.
+
+| What | Rule |
+| --- | --- |
+| Private addresses (this computer, the local network, cloud metadata) | A public page never reaches them. You may open one yourself; for an agent it is another site, and asks |
+| The agent's page goes to another site, by a link or redirect | Stops there, and asks as if it was opened |
+| `file:`, addresses that open another app, camera, location, notifications, clipboard | Refused for all |
+| New windows | None. The address opens in the same page for the agent, in a new tab for you |
+| Downloads, uploads | You choose the place or the file in the system's dialog. For the agent both are refused, and it hears that |
+| `alert` and “leave this page?” | Shown to you in the bar. The agent hears the text; the careful answer is given |
+| A wrong certificate | Refused, except for your own server, after your yes |
+| With the project's sandbox on | The agent's pages reach an outside address only as commands may: it asks |
+
+A download, a new window, an upload dialog, an `alert`, location, the clipboard and a step to `file:` were each stopped before anything appeared (measured).
+
+**What this does not do.** With the sandbox off, commands of an agent can reach the network by themselves, for example with `curl`: these rules only protect *this* browser. They could also read the files in which it keeps your sign-ins. W1 finds out whether Electron's encryption with the keychain closes that; if not, the question about such a site says so. Behind a company's proxy, private addresses are checked by name only.
+
+## 5. When something floats over the page
+
+When a menu, dialog or card of Puffin would touch it, a still picture takes its place and the view hides, as in `architecture.md`. A picture is ready in 6 ms. The agent can work on meanwhile: clicks and pictures work in a hidden view (measured), and the still picture follows twice a second. If a person sees flicker, the fallback is a second transparent view for the floating parts. That is judged on a real screen, before agents get the tools.
+
+## 6. How it is built
+
+**Where.** The view, the door and the debugger live in Electron's main process, the agents in the engine. The app follows a topic `work` and answers with a call `did`, so the protocol needs no new route, and the engine asks you *before* it asks the app to act. When Puffin has quit or crashed, the page is gone and the tool says so; it does not wait.
+
+**Contract**, all with permission `null`: calls `open`, `go`, `giveBack`, `point`, `did`, `sites`, `forgetSite`, `forgetAll`; topics `page` (address, title, who has it, whose code, what was refused) and `work`. **Protocol:** `Pointed` on a message, a picture on a step. **Plugin API:** tools that do more than propose, which can ask with the chat's approval card and answer with a picture. Other plugins keep only `propose_`.
+
+**The window needs** a tab that tells where it is and when something floats, the two bars, the Point card and a page in settings. A fake browser plays all states without a native view.
+
+# Scheduled tasks
+
+## 7. What a schedule is
+
+| It holds | |
+| --- | --- |
+| **Message, project, agent, model, effort** | As in a chat. When the model is gone, it says so and does not choose another |
+| **Mode** | Accept edits at first, never what the project or the last chat had. **Full access** only after one sentence that says what can happen while nobody looks, such as a push or a post. The question for sites where you signed in stays |
+| **When** | On chosen days of the week at a time; every so many hours on chosen days, all day or between two times; every month on a day (or its last day, when it has no such day); or once |
+| **Limit** | None at first. An amount per run, if you want |
+
+Only you make or change one; an agent has no tool for it. **A run is an ordinary chat**, with your message, a copy from your code as it is then, one result and one Accept. Nothing is accepted or pushed by itself. It is named after the schedule and the date, and you can write in it.
+
+**Where you see runs.** The schedule's page lists them with the status of their chat, such as Ready to accept, Nothing changed or Failed. The list of chats shows only the last run of each schedule, and older ones that still need you or work.
+
+**Notifications** are those of chats. “Nothing changed” is silent. A schedule that cannot start tells you once. **The mark at Schedules stays** (`needsUser`) for as long as it cannot start, and also when a run waits for you past its next time.
+
+## 8. When it runs
+
+**One rule covers everything.** When its time comes, a run is *due*, and takes the place of an older one that never started. A due run starts as soon as it can.
+
+| What happens | So |
+| --- | --- |
+| Asleep, off, or Puffin not running at the time | Due, and starts once afterwards; the page says “Meant for 09:00”. Three missed days are one run |
+| The last run still works, or waits for you | Due, and starts when that turn ends. Two never overlap. A result that you did not accept holds nothing up |
+| Agent missing or signed out, no trust, folder away | Due, with the reason and the way out. Starts when it is solved; an agent is looked at again every 5 minutes |
+| The project is gone | The schedule turns itself off and says why |
+| You change the time, or turn it on | Counts from now. Earlier times are not made up for |
+| Summer time | A 02:30 that does not exist runs at 03:00, when the clock is past it. When it comes twice, only the first counts |
+| Another time zone, or a clock set back | 09:00 is 09:00 where you are; the engine asks the system for the zone each time. What ran for a date and time does not run again |
+| Many due at once | Two scheduled runs work at a time, and who waits for you does not count; after sleep they begin 30 seconds later, when the network is back |
+
+**Never twice.** A run has a key of its schedule and the date and time it was *meant* for, as on the wall clock. It is stored before the chat starts, and is also the message id of the first message, for which the engine already gives back the same chat instead of a second one. It looks at the clock every 15 seconds and sets no timers, so sleep needs no signal.
+
+**A run that broke off** is not started again by itself. Its chat offers Continue, as always. **When a run asks something and nobody is there,** it waits. One notification says it, and it gets no more rights by waiting. With the sandbox off, most commands ask in Accept edits too, so the form says before: “It will probably wait for you at its first command. With the sandbox on, or in Auto, it can work on.” After saving, the form offers **Run now**, to try it while you are there. What you always allow then, or allowed in this project before, counts in every run.
+
+## 9. What keeps it going
+
+The engine stays when a schedule is on, also with no window and after Puffin quits (`running()` says “1 schedule is on”). It does not wake a sleeping computer, and it is not there after a restart until Puffin opens. When Puffin has quit there are no notifications, because the app shows them. The page says it in two lines:
+
+> Runs while this computer is on and awake. If it was asleep, the task runs once afterwards.
+> After a restart, open Puffin first. *Open Puffin when I log in*
+
+With that choice on, Puffin opens without a window. Only an installed Puffin on a Mac can do that: from `npm start` the choice is not offered, and on other systems Puffin ends with its window.
+
+**Contract.** Calls: `save`, `turn` (on or off), `runNow`, `remove`, `undoRemove`. Topics: `list` and `schedule` (with its runs). **Stored** in the plugin's own store: `schedule:<id>`, and `run:<id>:<date and time>` with its state and chat. **In the protocol:** `Chat.schedule?` (id and name), and a notice that can open a tab instead of a chat. **The window needs** list, page, form, the mark at the rail, and that notice. The fake is the real half with a clock that can be moved: the file in `PUFFIN_FAKE_CLOCK` holds how many milliseconds it is ahead. A jump counts as sleep, so jump half a minute more to start what is due.
+
+# Both
+
+**Tests, without models or real sites.**
+
+- *Browser:* two servers of our own play “own” and “outside”. A hidden Electron runs every row of section 4 as an attack and counts what arrives. Each cell of the table of modes is a test, with all three agents scripted. Taking over is tried between any two actions.
+- *Schedules:* a clock that the test sets. Every row of section 8, a year of days in five time zones with sleep at random (each meant time at most once, no month forgotten, never more than two at a time), and a kill at each step of a start.
+- *Not provable without real models:* whether they use the tools well, and whether Codex and Antigravity pass a picture on to their model. That needs about 12 real turns, and I ask you first.
+
+**Order.** S and W can go side by side.
+
+| | In it | Reviewed for |
+| --- | --- | --- |
+| **S1** | Contract, the rule of section 8, the engine half, fake | Each time once |
+| **S2** | With real agents, a kill at each step, staying alive, notices, open at login | Also once after a crash |
+| **S3** | Screens (the window) | The words on what does not run |
+| **W1** | Contract, fake; view, door, profile and section 4, for you alone | **Security**, before any agent |
+| **W2** | Floating, on a real screen; tab and bar (the window) | Flicker |
+| **W3** | Tools, modes, sites, taking over | **Security** again |
+| **W4** | Point, with source | “Point at a button, ask, see it change” |
+
+**Left out:** several pages per chat for an agent, tabs from your own browser, saved passwords, phone sizes, a schedule that starts on an event, runs that remember the last one, and waking the computer.
+
+**Decided** on what were open questions.
+
+1. Full access still asks once per site where you signed in, and the text of the mode says so.
+2. There, the first click in each turn asks too, outside Full access. On another site the yes for the site covers clicking in Accept edits and Auto: too many questions make people say yes without reading.
+3. A site counts as signed in when it has cookies and you used it by hand.
+4. Agents cannot upload or download at first.
+5. Full access can be chosen for a schedule, because a person chooses it for one message that they wrote. It is never the default and never carried over. A team's workers stay without it, also in a scheduled run.
+6. A due run waits for the last one, instead of being skipped.
+7. “Open Puffin when I log in” is offered with a schedule, and off.
+8. A scheduled run may propose a team, and the card waits for you.

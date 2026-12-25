@@ -30,6 +30,9 @@ if (isHidden) {
   Notification.prototype.show = () => {};
 }
 
+/** Not from the source, where the system would open a bare Electron. And only on a Mac Puffin goes on without a window. */
+const canOpenAtLogin = app.isPackaged && !isHidden && process.platform === 'darwin';
+
 const devServer = app.isPackaged ? undefined : process.env.ELECTRON_RENDERER_URL;
 const isDevelopment = devServer !== undefined;
 /** The address of our page, exactly. */
@@ -61,7 +64,9 @@ function openWindow() {
       backgroundThrottling: !isHidden,
     },
   });
-  if (!isHidden) window.once('ready-to-show', () => window?.show());
+  // At login only the page is needed: it starts the engine and says when something needs the user.
+  const isAtLogin = canOpenAtLogin && app.getLoginItemSettings().wasOpenedAtLogin;
+  if (!isHidden && !isAtLogin) window.once('ready-to-show', () => window?.show());
   // The page never leaves itself and opens nothing. Only the development server may load it again.
   window.webContents.on('will-navigate', (event) => {
     if (!isDevelopment || event.url !== page || !event.isMainFrame) event.preventDefault();
@@ -120,7 +125,7 @@ function showNotice(next: Notice | null) {
   mine.on('failed', () => tell({ type: 'notice-shown', isShown: false }));
   mine.on('click', () => {
     bringForward();
-    tell({ type: 'notice-clicked', chatId: next.chatId });
+    tell({ type: 'notice-clicked', opens: next.opens });
   });
   notice = mine; // The system forgets the click of one that nothing holds.
   mine.show();
@@ -170,6 +175,12 @@ ipcMain.handle('open-link', async (event, address: unknown) => {
 
 ipcMain.handle('show-in-finder', (event, path: unknown) => {
   if (isOurPage(event) && typeof path === 'string' && isAbsolute(path) && existsSync(path)) shell.showItemInFolder(path);
+});
+
+ipcMain.handle('opens-at-login', (event, isOn: unknown) => {
+  if (!isOurPage(event) || !canOpenAtLogin) return null;
+  if (typeof isOn === 'boolean') app.setLoginItemSettings({ openAtLogin: isOn });
+  return app.getLoginItemSettings().openAtLogin;
 });
 
 // Without the standard menu, whose Reload and Close Window keys would throw work away by accident.

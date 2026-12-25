@@ -265,6 +265,8 @@ export const Chat = z.object({
       open: z.array(z.string()).optional(),
     })
     .optional(),
+  /** The schedule that started it, as it was called then. The chat stays when the schedule is removed. */
+  schedule: z.object({ id, name: z.string() }).optional(),
   /** Where the agent stops and the user is asked, in dollars. Null is no limit. Only counts for models with a price. */
   limit: z.number().positive().nullable().default(null),
   /** What the finished turns used together, also those that were rewound. `usedBy` adds the turn that is going on. */

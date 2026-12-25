@@ -3,7 +3,8 @@ import { engineState, subscribe } from '../client.ts';
 import { isRecord } from '../lib/check.ts';
 import { savedStore } from '../lib/saved.ts';
 import { createStore } from '../lib/store.ts';
-import { isInView, workspace } from '../panes/workspace.ts';
+import { isInView, openTab, workspace } from '../panes/workspace.ts';
+import { nameIn } from '../plugins/registry.ts';
 import { firstNeed, Teller } from './news.ts';
 
 // A notification of the system when an agent needs the user or is done, while the user looks elsewhere.
@@ -49,7 +50,7 @@ export function followNotices() {
       case 'notice-shown':
         return areRefused.set(!event.isShown);
       case 'notice-clicked':
-        return goToNews(event.chatId);
+        return 'chatId' in event.opens ? goToNews(event.opens.chatId) : void openTab(nameIn(event.opens.pluginId, event.opens.tabId), event.opens.about);
     }
   });
 }
