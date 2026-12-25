@@ -129,6 +129,20 @@ test('it says that it goes on by itself, and does so at once when the user comes
   expect(world.started()).toHaveLength(2);
 });
 
+test('it goes on at once when the engine hears that somebody signed in', async () => {
+  const world = morning();
+  await world.make({ kind: 'hours', every: 1, between: null, days: every });
+  world.saysNo = { code: 'agent-not-signed-in', message: 'Nobody is signed in.', fix: null };
+  await world.awake(61 * 60);
+  world.saysNo = null;
+  world.signedIn('other');
+  await new Promise((done) => setTimeout(done, 20));
+  expect(world.started()).toEqual([]);
+  world.signedIn('fake');
+  await new Promise((done) => setTimeout(done, 20));
+  expect(world.started()).toHaveLength(1);
+});
+
 test('after five runs in a row that failed on signing in it waits, until the user runs it or the agent said no and then yes', async () => {
   const problem = { code: 'agent-not-signed-in' as const, message: 'Nobody is signed in.', fix: null };
   const fail = (world: World) => {

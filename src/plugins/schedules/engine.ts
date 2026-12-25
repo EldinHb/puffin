@@ -100,6 +100,7 @@ class Schedules {
   private readonly waits = new Map<string, Waits>();
   private readonly endClock: () => void;
   private readonly endUser: () => void;
+  private readonly endSignedIn: () => void;
   private lookedAt = 0;
   /** When a due run may start, by schedule. After sleep that is a moment later, once for each run. */
   private readonly settles = new Map<string, { meantFor: Moment; at: number }>();
@@ -123,6 +124,9 @@ class Schedules {
     void this.look();
     this.endClock = clock.every(() => this.look());
     this.endUser = host.onUser(() => this.userIsHere());
+    this.endSignedIn = host.onSignedIn((agentId) => {
+      if (this.signIns.get(agentId)?.problem && this.signIns.delete(agentId)) void this.look();
+    });
   }
 
   /** They can have signed in, so an agent that said no is asked again. */
@@ -136,6 +140,7 @@ class Schedules {
     this.isStopped = true;
     this.endClock();
     this.endUser();
+    this.endSignedIn();
   }
 
   running(): string[] {

@@ -25,8 +25,8 @@ export const LIMITS = {
 export interface WorkOfSetup {
   changed: string[];
   copied: string[];
-  /** Made by the agent from a file that only the setup had made, such as with another name. */
-  moved: string[];
+  /** Made by the agent from a file that only the setup had made: with other content, or another name. */
+  ofMade: string[];
   /** Not all could be looked at, so new files can have it too. */
   isUnsure: boolean;
 }
@@ -39,7 +39,7 @@ export async function withWorkOfSetup(repository: string, { began, setup, base, 
   const [before, after, known, now] = (await Promise.all([began, setup, base, result].map((one) => entriesOf(repository, one)))) as [Entries, Entries, Entries, Entries];
   const ofSetup = [...before].flatMap(([path, entry]) => (isSame(known.get(path), entry) && after.has(path) && !isSame(entry, after.get(path)) ? [path] : []));
   const madeBySetup = [...after.keys()].filter((path) => !before.has(path) && !known.has(path));
-  if (!ofSetup.length && !madeBySetup.length) return { changed: [], copied: [], moved: [], isUnsure: false };
+  if (!ofSetup.length && !madeBySetup.length) return { changed: [], copied: [], ofMade: [], isUnsure: false };
   const works = new Map(ofSetup.map((path) => [path, { before: before.get(path)!, after: after.get(path)! }]));
 
   const changed = ofSetup.flatMap((path): Asked[] => {
@@ -53,11 +53,12 @@ export async function withWorkOfSetup(repository: string, { began, setup, base, 
     const work = works.get(from);
     return work ? [{ path, is: now.get(path)!, work }] : [];
   });
-  const moved = copies.found.flatMap(([path, from]) => (works.has(from) ? [] : [path]));
+  const edited = madeBySetup.filter((path) => now.has(path) && !isSame(now.get(path), after.get(path)));
+  const ofMade = [...edited, ...copies.found.flatMap(([path, from]) => (works.has(from) ? [] : [path]))].sort();
 
   const having = await whichHaveIt(repository, [...changed, ...copied], limits);
   const paths = (all: Asked[]) => all.filter((one) => having.has(one)).map(({ path }) => path);
-  return { changed: paths(changed), copied: paths(copied), moved, isUnsure: copies.isUnsure };
+  return { changed: paths(changed), copied: paths(copied), ofMade, isUnsure: copies.isUnsure };
 }
 
 type Entries = Map<string, Entry>;

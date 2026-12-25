@@ -34,6 +34,8 @@ export class World {
   look!: () => Promise<void>;
   /** The user comes back to the window. */
   userIsHere!: () => void;
+  /** The engine hears a yes from the agent. */
+  signedIn!: (agentId: string) => void;
   half!: ReturnType<ReturnType<typeof schedulesPlugin>['start']>;
   shown: Schedule[] = [];
 
@@ -96,6 +98,7 @@ export class World {
       fault: (_: string, error: unknown) => this.faults.push(error),
       changed: () => {},
       onUser: (tell: () => void) => ((this.userIsHere = tell), () => {}),
+      onSignedIn: (tell: (agentId: string) => void) => ((this.signedIn = tell), () => {}),
       repositories: () => [{ id: 'r', folder: this.folder }],
       project: (id: string) => (this.projects.has(id) ? { id, repositories: [{ repositoryId: 'r', access: 'change' }] } : undefined),
       agents: { get: () => (this.isKnown ? agent() : undefined), lookAgain: async () => {
