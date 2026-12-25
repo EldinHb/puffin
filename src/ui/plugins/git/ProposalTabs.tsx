@@ -162,7 +162,7 @@ function Review({ item }: { item: ReviewItem }) {
   }
   const count = comments.filter(({ isTicked }) => isTicked).length;
   const wrong = problem ?? item.problem;
-  const tick = (id: string, isTicked: boolean) => editReview(item.id, { left: comments.filter((one) => (one.id === id ? isTicked : !one.isTicked)).map((one) => one.id) });
+  const tick = (id: string, isTicked: boolean) => editReview(item.id, { left: comments.filter((one) => (one.id === id ? !isTicked : !one.isTicked)).map((one) => one.id) });
   return (
     <>
       <div>
