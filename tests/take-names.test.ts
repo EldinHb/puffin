@@ -73,6 +73,21 @@ describe.runIf(isLoose)('a name that only differs in capitals or accents', () =>
     });
   }
 
+  test('an old folder that cannot be removed at the first try still gets its new name', async () => {
+    for (const [index, what] of ['a folder', 'a folder, by its accents'].entries()) {
+      const [before, after] = cases[what]!;
+      const take = projectWith(`stuck-${index}`, before, after);
+      const seen = new Set<string>();
+      await withFaults({ onStep: (name) => {
+        if (name !== 'rmdir' || seen.has('failed') || namesIn(take.repository).length) return;
+        seen.add('failed');
+        throw Object.assign(new Error('busy'), { code: 'EBUSY' });
+      } }, () => doTake(take));
+      expect([...seen]).toEqual(['failed']);
+      expect([namesIn(take.repository), gitIn(take.repository)('status', '--porcelain')]).toEqual([Object.keys(after).sort(), '']);
+    }
+  });
+
   test('a part of a folder: every file is there', async () => {
     const [before, after] = [{ 'src/Foo/a.txt': 'a\n', 'src/Foo/b.txt': 'b\n' }, { 'src/foo/a.txt': 'a\n', 'src/Foo/b.txt': 'b\n' }];
     const take = projectWith('part', before, after);

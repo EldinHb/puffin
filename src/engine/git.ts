@@ -377,6 +377,7 @@ export async function putWorktree(top: string, { branch, head, tree }: { branch:
     await seeAllFiles(top, run);
     await readFiles(top, run); // Now git knows every file that is there, and removes what the tree does not have.
     await run(['read-tree', '--reset', '-u', tree]);
+    await putNamesBack(top, run);
     await run(['read-tree', '--reset', head]);
     await run(['update-index', '-q', '--refresh']).catch(() => {}); // It fails when the tree differs from the commit.
     await copyFile(index, made, constants.COPYFILE_EXCL);
@@ -454,6 +455,7 @@ export const quoted = (value: string) => `"${value.replace(/[\\"]/g, '\\$&').rep
 export async function readFiles(repository: string, inCopy: InCopy): Promise<{ tree: string; isOneMoment: boolean; hasEmptyRepository: boolean }> {
   let last = '';
   let hasEmptyRepository = false;
+  const listed: Listed = new Map();
   // Not with `git add`: that looks inside nested repositories, with their settings.
   const add = async (canSkip = false) => {
     const list = async (...which: string[]) => (await inCopy(['ls-files', '-z', ...which])).split('\0').filter(Boolean);
@@ -461,7 +463,7 @@ export async function readFiles(repository: string, inCopy: InCopy): Promise<{ t
     // A file that is a folder with new files now.
     const folders = new Set<string>();
     for (const name of others) for (let up = dirname(name); up !== '.' && !folders.has(up); up = dirname(up)) folders.add(up);
-    const renamed = ignoresCapitals(repository) ? await namesOnDisk(repository, known) : new Map<string, string>();
+    const renamed = await namesOnDisk(repository, known, inCopy, listed);
     if (renamed.size) {
       await inCopy(['update-index', '--force-remove', '-z', '--stdin'], asInput([...renamed.keys()]));
       for (const [index, path] of known.entries()) known[index] = renamed.get(path) ?? path;
@@ -504,31 +506,64 @@ function ignoresCapitals(repository: string): boolean {
 
 const inOneCase = (name: string) => name.normalize().toLowerCase();
 
+/** What was in a folder, by each way to write a name. It holds for as long as the folder has the same time. */
+type Listed = Map<string, { changedAt: bigint | undefined; names: Map<string, string> }>;
+
+async function listFolder(folder: string, listed: Listed): Promise<Map<string, string>> {
+  const changedAt = await stat(folder, { bigint: true }).then((one) => one.mtimeNs, () => undefined);
+  const last = listed.get(folder);
+  if (last && last.changedAt === changedAt) return last.names;
+  const there = changedAt === undefined ? [] : await readdir(folder).catch(() => []);
+  const names = new Map(there.map((name) => [inOneCase(name), name]));
+  for (const name of there) names.set(name.normalize(), name);
+  listed.set(folder, { changedAt, names });
+  return names;
+}
+
 /**
  * Files that got other capitals, by the name that git has. Where capitals do not count, git itself does not
  * see that. A name on the disk that git has too, in another path, says nothing: there both are one folder.
  */
-async function namesOnDisk(repository: string, known: string[]): Promise<Map<string, string>> {
+async function namesOnDisk(repository: string, known: string[], inCopy: InCopy, listed: Listed = new Map()): Promise<Map<string, string>> {
+  if (!ignoresCapitals(repository)) return new Map();
   const tracked = new Set(known);
   for (const path of known) for (let up = dirname(path); up !== '.' && !tracked.has(up); up = dirname(up)) tracked.add(up);
-  // By the path of a folder as git has it: what is in it now.
-  const listed = new Map<string, Map<string, string>>();
+  const levels: string[][] = [];
+  for (const path of tracked) (levels[path.split('/').length] ??= []).push(path);
   const now = new Map<string, string>([['.', '.']]);
-  for (const path of [...tracked].sort((a, b) => a.split('/').length - b.split('/').length)) {
-    const folder = dirname(path);
-    let names = listed.get(folder);
-    if (!names) {
-      const there = await readdir(join(repository, now.get(folder)!)).catch(() => []);
-      names = new Map(there.map((name) => [inOneCase(name), name]));
-      for (const name of there) names.set(name.normalize(), name);
-      listed.set(folder, names);
+  let keepsAccents: Promise<boolean> | undefined;
+  for (const level of levels) {
+    if (!level) continue;
+    const folders = [...new Set(level.map((path) => dirname(path)))];
+    const lists = new Map(await Promise.all(folders.map(async (folder) => [folder, await listFolder(join(repository, now.get(folder)!), listed)] as const)));
+    for (const path of level) {
+      const [folder, name] = [dirname(path), basename(path)];
+      const names = lists.get(folder)!;
+      let found = names.get(name.normalize()) ?? names.get(inOneCase(name)) ?? name;
+      if (found.normalize() === name.normalize() || [found, found.normalize()].some((one) => tracked.has(join(folder, one)))) found = name;
+      // As git itself writes a name from the disk.
+      else if (found !== found.normalize() && !(await (keepsAccents ??= inCopy(['config', '--type=bool', 'core.precomposeUnicode']).then((value) => value !== 'true', () => true)))) found = found.normalize();
+      now.set(path, join(now.get(folder)!, found));
     }
-    const name = basename(path);
-    const found = names.get(name.normalize()) ?? names.get(inOneCase(name));
-    const isOther = found !== undefined && found.normalize() !== name.normalize() && !tracked.has(join(folder, found));
-    now.set(path, join(now.get(folder)!, isOther ? found.normalize() : name));
   }
   return new Map(known.flatMap((path) => (now.get(path) === path ? [] : [[path, now.get(path)!]])));
+}
+
+/** Git writes in a folder that is there under a name with other capitals, and leaves it that name. */
+async function putNamesBack(top: string, inCopy: InCopy) {
+  const known = (await inCopy(['ls-files', '-z'])).split('\0').filter(Boolean);
+  const done = new Set<string>();
+  for (const [path, now] of await namesOnDisk(top, known, inCopy)) {
+    const [names, others] = [path.split('/'), now.split('/')];
+    for (const [index, name] of names.entries()) {
+      const place = join(top, ...names.slice(0, index + 1));
+      if (name === others[index] || done.has(place)) continue;
+      done.add(place);
+      const from = join(dirname(place), others[index]!);
+      const [one, other] = [from, place].map((at) => lstatSync(at, { throwIfNoEntry: false }));
+      if (one && one.ino === other?.ino) await rename(from, place);
+    }
+  }
 }
 
 /** All at once. When one cannot be read and may be skipped, it looks for that one by halves. */
