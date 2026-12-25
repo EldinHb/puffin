@@ -97,7 +97,7 @@ export function TerminalTab({ about, isInView }: TabProps) {
 
   const isOver = ended !== null || isGone;
   return (
-    <div className="terminal">
+    <div className="termview">
       <header className="filebar">{place && <PlaceMark place={place} />}</header>
       <div ref={parent} className="screen" data-own-keys="all" hidden={isGone} />
       {problem && <Notice problem={problem} />}

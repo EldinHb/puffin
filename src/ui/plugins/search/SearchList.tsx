@@ -139,10 +139,13 @@ function Near({ rows, children }: { rows: number; children: () => ReactNode }) {
 
 /** What was found should be in view, also in a narrow list. */
 const BEFORE = 12;
+/** Cutting off less than this only makes it harder to read. */
+const WORTH_CUTTING = 8;
 
 function Hit({ found: { place, path, line, text, matches } }: { found: Found }) {
   const skipped = text.length - text.trimStart().length;
-  const start = Math.max(skipped, (matches[0]?.[0] ?? 0) - BEFORE);
+  const near = (matches[0]?.[0] ?? 0) - BEFORE;
+  const start = near - skipped < WORTH_CUTTING ? skipped : near;
   const parts: ReactNode[] = start > skipped ? ['…'] : [];
   let at = start;
   for (const [from, to] of matches) {

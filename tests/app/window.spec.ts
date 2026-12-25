@@ -59,7 +59,7 @@ test('the palette finds chats, settings and commands, and shows their pane keys'
   await expect(page.locator('.pane')).toHaveCount(2);
   await page.keyboard.press('Meta+k');
   await page.keyboard.type('qqqq');
-  await expect(page.locator('.pal-none')).toHaveText('Nothing found.');
+  await expect(page.getByRole('option')).toHaveText(/^Search for “qqqq” in files/);
   await page.keyboard.press('Escape');
   await expect(page.locator('dialog')).toHaveCount(0);
 });

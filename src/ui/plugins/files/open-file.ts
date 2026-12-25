@@ -4,6 +4,7 @@ import { toProblem, type Place, type Problem } from '../../../protocol/index.ts'
 import { talkAbout } from '../../changes/open.ts';
 import { engineState } from '../../client.ts';
 import { Editor } from '../../editor/editor.ts';
+import { drawNow } from '../../lib/focus.ts';
 import { createStore } from '../../lib/store.ts';
 import { activeTab } from '../../panes/workspace.ts';
 import { say } from '../../shell/state.ts';
@@ -146,6 +147,7 @@ export class OpenFile {
     this.editor = editor;
     editor.top = this.draft.top;
     const tab = activeTab();
+    drawNow(); // It has to be shown before it can have the focus.
     if (tab.about === this.about && document.activeElement?.id === `tab-${tab.id}`) editor.view.contentDOM.focus({ preventScroll: true });
   }
 

@@ -10,7 +10,8 @@ export function saveSoon(name: string, value: () => unknown, { most = Infinity, 
   const save = () => {
     clearTimeout(timers.get(name));
     unsaved.delete(name);
-    onDone?.(write(name, JSON.stringify(value()), most));
+    const fits = write(name, JSON.stringify(value()), most);
+    onDone?.(fits);
   };
   timers.set(name, setTimeout(save, SAVE_AFTER));
   unsaved.set(name, save);

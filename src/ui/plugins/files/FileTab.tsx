@@ -47,7 +47,7 @@ export function FileTab({ about, kept, keep }: TabProps) {
   const hasEditor = isUnsaved || (seen === 'text' && !refusal);
 
   return (
-    <div className="file">
+    <div className="fileview">
       <header className="filebar">
         <PlaceMark place={place} />
         <span className="path file" data-tip={path} data-tip-if-cut>

@@ -117,8 +117,21 @@ export async function remove(place: Place, path: string) {
   }
 }
 
-/** Puts the focus on a row of the list, once it is there. */
+const COMES_WITHIN = 1000;
+
+/** Puts the focus on a row of the list. One that is new comes a moment later, and then only gets it when nothing else took it. */
 export function focusRow(place: Place, path: string) {
+  const list = document.getElementById('side')!;
+  const find = () => list.querySelector<HTMLElement>(`[data-file="${CSS.escape(aboutFile(place, path))}"]`);
   drawNow();
-  document.querySelector<HTMLElement>(`#side [data-file="${CSS.escape(aboutFile(place, path))}"]`)?.focus();
+  const row = find();
+  if (row) return row.focus();
+  const watcher = new MutationObserver(() => {
+    const row = find();
+    if (!row) return;
+    watcher.disconnect();
+    if (document.activeElement === document.body) row.focus();
+  });
+  watcher.observe(list, { childList: true, subtree: true });
+  setTimeout(() => watcher.disconnect(), COMES_WITHIN);
 }

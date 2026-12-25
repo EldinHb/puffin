@@ -90,10 +90,12 @@ const nameWithPlace = (project: Project | undefined, all: Parameters<typeof plac
 
 const SUGGESTED = ['cmd:chat', 'cmd:folder', 'cmd:right', 'cmd:side'];
 
+const NOTHING = 'Nothing found.';
+
 /** What can be done now, or else why the best match cannot. */
 function rowsFor(query: string, all: Entry[], recent: string[]): { rows: Row[]; none: string } {
   const found = query.trim() ? search(query, all, recent) : suggestions(all, recent);
-  return { rows: found.filter((row) => !row.found.cannot), none: found[0]?.found.cannot || 'Nothing found.' };
+  return { rows: found.filter((row) => !row.found.cannot), none: found[0]?.found.cannot || NOTHING };
 }
 
 function suggestions(all: Entry[], recent: string[]): Row[] {
@@ -148,8 +150,10 @@ export function Palette() {
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the commands read what can be undone
   const { rows: own, none: whyNone } = useMemo(() => rowsFor(query, entries({ chats, projects, repositories, plugins }), recent), [query, chats, projects, repositories, plugins, recent, canUndo]);
   const files = useFound(query, plugins);
-  const rows = useMemo(() => [...own, ...files.rows], [own, files]);
-  const none = files.isLooking ? '' : whyNone;
+  // A command that cannot be done now says why, and Enter must not do something else instead.
+  const isRefused = !own.length && whyNone !== NOTHING;
+  const rows = useMemo(() => (isRefused ? own : [...own, ...files.rows]), [own, files, isRefused]);
+  const none = files.isLooking && !isRefused ? '' : whyNone;
   // Nothing is chosen by itself when the first row is one that a quick Enter must not run.
   const chosen = Math.max(rows[0]?.found.onlyBy ? -1 : 0, rows.findIndex(({ found }) => found.id === chosenId));
 

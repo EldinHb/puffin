@@ -26,19 +26,18 @@ button.place.copy:hover { background: color-mix(in srgb, currentColor 8%, var(--
 .namebox { padding-left: calc(20px + var(--d) * 14px); }
 .refused { display: grid; justify-items: start; gap: 8px; padding: 4px 12px 8px; }
 
-.file, .terminal { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.fileview, .termview { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .filebar { flex: none; display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 2px 10px 6px 18px; font-size: var(--t-small); }
 .filebar .placemark { flex: 0 1 auto; max-width: 45%; }
 .filebar .placemark.copy { padding: 3px 10px; border-radius: var(--r-s); background: var(--secondary-container); color: var(--on-secondary-container); }
-.filebar .path { flex: 1; min-width: 0; }
+.filebar .path { flex: 1; }
 .filebar .tonal { min-height: 28px; padding: 0 12px; }
 .filebar .icon + .icon { margin-left: -8px; }
 .fileask { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin: 0 12px 8px; padding: 10px 14px; border-radius: var(--r-l); background: var(--tertiary-container); color: var(--on-tertiary-container); }
 .fileask .text { color: inherit; }
-.file > .notice, .terminal > .notice { flex: none; padding: 4px 18px 10px; }
+.fileview > .notice, .termview > .notice { flex: none; padding: 4px 18px 10px; }
 .editor { flex: 1; min-height: 0; border-radius: 0 0 var(--r-pane) var(--r-pane); overflow: hidden; }
-/* The whole editor has the focus, and not a line in it. */
-.editor:has(.cm-content:focus-visible) { box-shadow: inset 0 0 0 2px var(--primary); }
+/* The cursor shows the focus, as in every text. */
 .cm-content:focus-visible { outline: none; }
 
 /* Finding in a file. CodeMirror draws the panel, and this makes it ours. */
@@ -71,7 +70,6 @@ button.place.copy:hover { background: color-mix(in srgb, currentColor 8%, var(--
 .screen { flex: 1; min-height: 0; margin: 0 6px 14px 18px; overflow: hidden; }
 .screen .xterm { height: 100%; }
 .screen .xterm .xterm-viewport { background-color: transparent; }
-.terminal:has(.xterm-helper-textarea:focus) { box-shadow: inset 0 0 0 2px var(--primary); border-radius: 0 0 var(--r-pane) var(--r-pane); }
 .xterm-helper-textarea:focus-visible { outline: none; }
 .ended { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 14px 14px 18px; color: var(--on-surface-variant); }
 .ended .tonal { color: var(--on-secondary-container); }

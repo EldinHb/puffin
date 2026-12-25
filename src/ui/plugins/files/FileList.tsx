@@ -214,7 +214,8 @@ function NameBox({ now, depth }: { now: Naming; depth: number }) {
     const next = name.trim();
     const isChanged = counts && next !== '' && next !== old;
     const works = isChanged && (await finishNaming(now, next));
-    const hadFocus = document.activeElement?.closest('.namebox') !== null;
+    // The list can have the new name already, and then the box is gone.
+    const hadFocus = document.activeElement === document.body || document.activeElement?.closest('.namebox') !== null;
     naming.set((one) => (one === now || (one && one.what === now.what && one.path === now.path) ? null : one));
     if (hadFocus && now.what !== 'file') focusRow(now.place, works && now.what === 'rename' ? inFolder(folderOf(now.path), next) : now.path);
   };
