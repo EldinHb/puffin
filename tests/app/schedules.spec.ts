@@ -83,6 +83,7 @@ test('Full access only after its sentence, and what is not saved stays: after a 
   await add(garden, 'Push', 'Hello');
   await menu(garden, /^Mode:/, 'Full access');
   const ask = garden.view.getByRole('group', { name: 'Full access' });
+  await expect(garden.view.getByText('Nothing is accepted or pushed by itself.')).toBeVisible();
   await expect(ask).toContainText('It will do anything without asking while nobody looks, also push, post under your name and change files outside its copy.');
   await expect(ask.getByRole('button', { name: 'Leave it as it is' })).toBeFocused();
   await garden.page.keyboard.press('Enter');
@@ -90,6 +91,9 @@ test('Full access only after its sentence, and what is not saved stays: after a 
   await menu(garden, /^Mode:/, 'Full access');
   await ask.getByRole('button', { name: 'Use Full access' }).click();
   await expect(garden.view.getByRole('button', { name: 'Mode: Full access' })).toBeFocused();
+
+  // It can push then.
+  await expect(garden.view.getByText('Results wait for you. Nothing is accepted by itself.')).toBeVisible();
 
   await garden.app.close();
   await garden.open();

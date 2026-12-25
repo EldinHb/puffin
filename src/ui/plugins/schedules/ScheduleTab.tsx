@@ -283,7 +283,7 @@ function With({ schedule, now, change }: { schedule: Schedule; now: Written; cha
           )}
         </Field>
       )}
-      <Field label="Limit" hint="Per run. Results wait for you. Nothing is accepted or pushed by itself.">
+      <Field label="Limit" hint={`Per run. Results wait for you. Nothing is accepted ${mode?.kind === 'full' ? '' : 'or pushed '}by itself.`}>
         <Chip label={`Limit: ${noLimit ? 'No limit' : limitName(now.limit)}`} onOpen={(anchor) => openMenu(anchor, 'Limit', limitItems(limitChoices(noLimit ? null : now.limit, 0, noLimit), noLimit, (limit) => change({ limit })))}>
           {noLimit ? 'No limit' : limitName(now.limit)}
         </Chip>

@@ -103,7 +103,7 @@ When a menu, dialog or card of Puffin would touch it, a still picture takes its 
 | **When** | On chosen days of the week at a time; every so many hours on chosen days, all day or between two times; every month on a day (or its last day, when it has no such day); or once |
 | **Limit** | None at first. An amount per run, if you want |
 
-Only you make or change one; an agent has no tool for it. **A run is an ordinary chat**, with your message, a copy from your code as it is then, one result and one Accept. Nothing is accepted or pushed by itself. It is named after the schedule and the date, and you can write in it.
+Only you make or change one; an agent has no tool for it. **A run is an ordinary chat**, with your message, a copy from your code as it is then, one result and one Accept. Nothing is accepted by itself, and nothing is pushed by itself but in Full access. It is named after the schedule and the date, and you can write in it.
 
 **Where you see runs.** The schedule's page lists them with the status of their chat, such as Ready to accept, Nothing changed or Failed. The list of chats shows only the last run of each schedule, and older ones that still need you or work.
 
