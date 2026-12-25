@@ -4,6 +4,7 @@ import { waitsForUser } from '../../protocol/index.ts';
 import { request } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import { markSeen } from '../lib/motion.ts';
+import { PullRequestCard, ReviewCard } from '../plugins/git/Cards.tsx';
 import { attempt } from './actions.ts';
 import { Allowed, Approval, AskedRepository, Limit, Plan, Question } from './Ask.tsx';
 import { Entering } from './Entering.tsx';
@@ -14,7 +15,7 @@ import { useReplaced } from './replaced.ts';
 import { rewind, undoRewind } from './results.ts';
 import { Saved } from './Saved.tsx';
 import { SourceLink } from './SourceLink.tsx';
-import { isWorking, otherModels, saidIn, turnsOf, whyUnanswered, type TurnView } from './turns.ts';
+import { isAfter, isWorking, otherModels, saidIn, turnsOf, whyUnanswered, type TurnView } from './turns.ts';
 import { useStickyScroll } from './useStickyScroll.ts';
 import { Work } from './Work.tsx';
 
@@ -111,7 +112,7 @@ const keysOf = (views: TurnView[]) =>
   views.flatMap(({ turn, items }) => [`${turn.id}-work`, `${turn.id}-end`, ...items.flatMap((item) => (isOpen(item) ? [item.id] : [item.id, `${item.id}-answer`]))]);
 
 /** What the user decides about it is still to come, and enters then. */
-const isOpen = (item: Item) => waitsForUser(item) || (item.kind === 'limit' && item.state === 'open') || (item.kind === 'result' && (item.state === 'open' || item.state === 'partly-accepted'));
+const isOpen = (item: Item) => waitsForUser(item) || ((item.kind === 'limit' || item.kind === 'pull-request' || item.kind === 'review') && item.state === 'open') || (item.kind === 'result' && (item.state === 'open' || item.state === 'partly-accepted'));
 
 const TurnBlock = memo(function TurnBlock({ view: { turn, items }, isLast, canRewind }: { view: TurnView; isLast: boolean; canRewind: boolean }) {
   const steps = items.filter((item): item is StepItem => item.kind === 'step');
@@ -129,7 +130,7 @@ const TurnBlock = memo(function TurnBlock({ view: { turn, items }, isLast, canRe
       <Entering as="div" kind="rise" className="msg" id={`${turn.id}-work`}>
         <Work turn={turn} steps={steps} others={otherModels(turn, items)} isWaiting={items.some(waitsForUser)} />
       </Entering>
-      {items.map((item) => item.kind === 'result' && <Said key={item.id} item={item} isStreaming={false} unanswered="" canRewind={false} />)}
+      {items.map((item) => isAfter(item) && <Said key={item.id} item={item} isStreaming={false} unanswered="" canRewind={false} />)}
       {(turn.state === 'failed' || (turn.state === 'stopped' && turn.stoppedBy !== 'limit')) && <Ending turn={turn} canContinue={isLast} />}
     </div>
   );
@@ -160,6 +161,10 @@ const Said = memo(function Said({ item, isStreaming, unanswered, canRewind }: { 
       return <Limit item={item} />;
     case 'result':
       return <Result item={item} />;
+    case 'pull-request':
+      return <PullRequestCard item={item} />;
+    case 'review':
+      return <ReviewCard item={item} />;
   }
 });
 

@@ -7,6 +7,7 @@ import { whereNow } from '../where.ts';
 import { DiffTab } from './DiffTab.tsx';
 import { GitList } from './GitList.tsx';
 import { known, linkIn, nameOf, openSource, read } from './github.ts';
+import { DraftTab, isProposalThere, ReviewTab } from './ProposalTabs.tsx';
 import { SourceTab } from './SourceTab.tsx';
 import { askPush, branchesOf, focusMessage, lookForNew, pull, stateSoon, states, switchTo } from './repository.ts';
 
@@ -46,6 +47,8 @@ export const gitWindow: WindowPlugin = {
     },
     issue: sourceTab(),
     'pull-request': sourceTab(),
+    draft: { title: () => 'Pull request to open', exists: isProposalThere, View: DraftTab },
+    review: { title: () => 'Review to post', exists: isProposalThere, View: ReviewTab },
   },
   commands: () => {
     const cannot = repositoriesNow().length ? null : 'Open a folder first.';

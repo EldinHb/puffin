@@ -117,3 +117,12 @@ button.place.copy:hover { background: color-mix(in srgb, currentColor 8%, var(--
 .facts code, .said > code { font: 12px var(--font-code); overflow-wrap: anywhere; }
 .said { display: flex; flex-direction: column; gap: 6px; padding: 14px 18px; border-radius: var(--r-l); background: var(--card); min-width: 0; }
 .said b { font-weight: 600; color: var(--on-surface); }
+.source .promptform .setting { max-width: 320px; }
+.tickline { flex-direction: row !important; align-items: center; gap: 10px !important; cursor: pointer; }
+.tickline input { width: 16px; height: 16px; margin: 0; accent-color: var(--primary); flex: none; }
+.source .seg { flex-wrap: wrap; }
+.source .seg button { white-space: nowrap; }
+.comment pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 6px 12px; border-radius: var(--r-s); background: var(--surface-container-high); font: var(--t-code) / 1.6 var(--font-code); }
+.source .promptform textarea { min-height: 0; }
+.source code { font: var(--t-code) var(--font-code); overflow-wrap: anywhere; }
+.source .row.end { justify-content: flex-end; }

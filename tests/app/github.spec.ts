@@ -104,6 +104,92 @@ test('without a login one line says what to do, and git goes on', async ({ garde
   rmSync(join(garden.home, 'github-signed-out'));
 });
 
+const card = (garden: Puffin) => garden.view.locator('.proposal');
+
+async function startNewBranch(garden: Puffin, name?: string) {
+  await garden.view.getByRole('button', { name: 'Another way to accept' }).press('Enter');
+  await garden.page.keyboard.press('Enter'); // The only choice.
+  const branch = garden.view.getByRole('textbox', { name: 'New branch' });
+  await expect(branch).toBeFocused();
+  if (name) await branch.fill(name);
+  await branch.press('Enter');
+}
+
+async function acceptInNewBranch(garden: Puffin, name?: string) {
+  await startNewBranch(garden, name);
+  await expect(garden.view.locator('.accepted')).toContainText('Your own branch and files are as they were.');
+}
+
+test('work goes to a new branch and becomes a pull request, in the words of the user', async ({ garden }) => {
+  const { page } = garden;
+  await garden.say('A job for the frost warning');
+  // It can be left again, and then all is as before.
+  await garden.view.getByRole('button', { name: 'Another way to accept' }).click();
+  await page.getByRole('menuitem', { name: /^Accept into a new branch/ }).click();
+  await expect(garden.view.getByRole('textbox', { name: 'New branch' })).toHaveValue('a-job-for-the-frost-warning');
+  await page.keyboard.press('Escape');
+  await expect(garden.view.getByRole('button', { name: 'Another way to accept' })).toBeFocused();
+  await acceptInNewBranch(garden, 'frost');
+  await expect(garden.view.locator('.accepted')).toContainText('Accepted into the new branch frost');
+
+  await garden.view.getByRole('button', { name: 'Make a pull request' }).click();
+  await expect(card(garden)).toContainText('Use the time zone of the garden');
+  await expect(card(garden)).toContainText('garden/greenhouse, frost into main');
+  await expect(garden.view.getByRole('button', { name: 'Make a pull request' })).toHaveCount(0);
+  await card(garden).getByRole('button', { name: 'Look at it' }).click();
+  await expect(garden.view).toContainText('Nothing is sent yet. It goes to garden/greenhouse as sam.');
+  const title = garden.view.getByRole('textbox', { name: 'Title' });
+  await title.fill('');
+  await garden.view.getByRole('button', { name: 'Open pull request' }).click();
+  await expect(garden.view).toContainText('A pull request needs a title.');
+  await title.fill('The day of the garden');
+  await garden.view.getByRole('switch', { name: 'Open it as a draft, for garden/greenhouse' }).click();
+
+  // What was written stays, also after a restart.
+  await page.reload();
+  await expect(garden.view.getByRole('textbox', { name: 'Title' })).toHaveValue('The day of the garden');
+  await garden.view.getByRole('button', { name: 'Open pull request' }).press('Enter');
+  await expect(garden.view).toContainText('The pull request is open');
+  await expect(garden.view.getByRole('button', { name: 'Pull request 50: The day of the garden' })).toBeVisible();
+});
+
+test('of two pull requests the one that did not work can be tried again, and the rest put away', async ({ puffin: garden }) => {
+  await garden.chooseTwo();
+  await garden.say('A job for both, halfway');
+  await startNewBranch(garden, 'frost');
+  // The rest goes to the same branch.
+  await garden.view.getByRole('button', { name: 'Accept the rest' }).click();
+  await expect(garden.view.locator('.accepted').getByText('Accepted into the new branch frost')).toHaveCount(2);
+  await garden.view.getByRole('button', { name: 'Make a pull request' }).click();
+  await expect(card(garden)).toContainText('2 pull requests to open');
+  await card(garden).getByRole('button', { name: 'Look at it' }).click();
+  await garden.view.getByRole('button', { name: 'Open 2 pull requests' }).click();
+  await expect(garden.view).toContainText('The one for garden/greenhouse-api is not open yet.');
+  await expect(garden.view.getByRole('button', { name: /^Pull request 50/ })).toBeVisible();
+  await garden.view.getByRole('button', { name: 'Put away' }).click();
+  await expect(garden.view).toContainText('You put the rest away. The work is still on frost.');
+});
+
+test('a review is proposed by the agent, and only what the user leaves in is posted', async ({ garden }) => {
+  const { page } = garden;
+  await openList(garden, 'Pull requests');
+  await list(garden, 'Pull requests').locator('.item').filter({ hasText: 'Read the forecast in parts' }).click();
+  await garden.view.getByRole('button', { name: 'Review it with Fake agent' }).click();
+  await expect(card(garden)).toContainText('Review to post');
+  await expect(card(garden)).toContainText('Pull request 38 in garden/greenhouse, 2 comments');
+  await page.locator('#rail').getByRole('button', { name: 'Chats' }).click();
+  await expect(side(garden).getByRole('region', { name: 'Needs you' })).toContainText('Review to post');
+  await card(garden).getByRole('button', { name: 'Look at it' }).press('Enter');
+  await expect(garden.view).toContainText('It goes to garden/greenhouse as sam.');
+  await garden.view.getByRole('checkbox', { name: 'Post the comment on src/forecast.ts:14' }).press(' ');
+  await garden.view.getByRole('textbox', { name: 'What to say on src/forecast.ts:31' }).fill('An empty forecast fails without this.');
+  await garden.view.getByRole('button', { name: 'Ask for changes' }).click();
+  await garden.view.getByRole('button', { name: 'Post with 1 comment' }).click();
+  await expect(garden.view).toContainText('The review is posted');
+  await expect(page.locator('.chat')).toContainText('You posted a review of pull request 38, with 1 comment.');
+  await expect(side(garden).getByRole('region', { name: 'Needs you' })).toHaveCount(0);
+});
+
 test('all of it can be read, and nothing is cut off: light, dark and Ledger, both sizes, and at 200%', async ({ garden }) => {
   test.setTimeout(60_000);
   const { page } = garden;
@@ -136,5 +222,42 @@ test('all of it can be read, and nothing is cut off: light, dark and Ledger, bot
   }
   await garden.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.setZoomFactor(2));
   await expect.poll(() => page.evaluate(() => innerWidth)).toBeLessThan(700);
+  await look('200%');
+});
+
+test('what is to be sent can be read, and nothing is cut off: light, dark and Ledger, both sizes, and at 200%', async ({ garden }) => {
+  test.setTimeout(90_000);
+  const { page } = garden;
+  const shots = process.env.PUFFIN_SHOTS;
+  await garden.say('A job for the frost warning');
+  await acceptInNewBranch(garden);
+  await garden.view.getByRole('button', { name: 'Make a pull request' }).click();
+  await card(garden).getByRole('button', { name: 'Look at it' }).click();
+  await openList(garden, 'Pull requests');
+  await list(garden, 'Pull requests').locator('.item').filter({ hasText: 'Read the forecast in parts' }).click();
+  await garden.view.getByRole('button', { name: 'Review it with Fake agent' }).click();
+  await card(garden).getByRole('button', { name: 'Look at it' }).click();
+  await expect(garden.tab('Review to post')).toBeVisible();
+  await page.locator('#rail').getByRole('button', { name: 'Git' }).click(); // Closed, for the room.
+  const cut = () => page.evaluate(() => [...document.querySelectorAll('.content .scroll, .proposal, .promptform')].filter((one) => one.clientWidth && one.scrollWidth > one.clientWidth + 1).map((one) => one.className));
+  const count = await page.getByRole('tab').count();
+  const look = async (name: string) => {
+    for (let at = 0; at < count; at++) {
+      await page.getByRole('tab').nth(at).evaluate((tab: HTMLElement) => tab.click()); // A real click is off at 200%.
+      await garden.settled();
+      expect.soft((await weakText(page)).weak, name).toEqual([]);
+      expect.soft(await cut(), name).toEqual([]);
+      if (shots) await page.screenshot({ path: `${shots}/send ${name} ${at}.png` });
+    }
+  };
+  for (const theme of ['light mode', 'dark mode', 'ledger']) {
+    await garden.palette(theme);
+    for (const [width, height] of [[1440, 900], [1100, 700]] as const) {
+      await garden.size(width, height);
+      await look(`${theme} ${width}`);
+    }
+  }
+  await garden.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.setZoomFactor(2));
+  await expect.poll(() => page.evaluate(() => innerWidth)).toBeLessThan(800);
   await look('200%');
 });

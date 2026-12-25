@@ -299,3 +299,11 @@ button.step:hover > b { text-decoration: underline; text-underline-offset: 3px; 
 .about .icon { flex: none; }
 .bubbles { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; min-width: 0; max-width: 78%; }
 .bubbles .bubble { max-width: 100%; }
+.proposal > div:not(.row):not(.notice) { min-width: 0; overflow-wrap: anywhere; }
+.proposal b, .proposal small { display: block; }
+.proposal b { font-weight: 560; }
+.proposal .row.end { justify-content: flex-end; }
+.proposal .notice { padding: 0; }
+.msg > p > .good { color: var(--good); }
+.branchform { display: flex; flex-direction: column; gap: 8px; }
+.branchform label { display: flex; flex-direction: column; gap: 4px; }

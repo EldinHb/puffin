@@ -4,12 +4,13 @@ import type { git, PullRequest, Said } from '../../../plugins/git/contract.ts';
 import { toProblem } from '../../../protocol/index.ts';
 import { Markdown } from '../../chat/markdown/Markdown.tsx';
 import { Notice } from '../../chat/Notice.tsx';
-import { onBack } from '../../client.ts';
+import { onBack, useEngine } from '../../client.ts';
 import { Icon } from '../../components/Icon.tsx';
 import { useProblem } from '../../lib/problems.ts';
 import { cx, plural, when } from '../../lib/text.ts';
 import { Slow } from '../Refused.tsx';
 import { learn, nameOf, pulls, read, talkAbout } from './github.ts';
+import { agentNow, startReview, useCall } from './proposals.ts';
 
 type Read = CallResult<typeof git, 'read'>;
 
@@ -70,6 +71,7 @@ export function SourceTab({ about: url, isInView }: TabProps) {
               Start a chat about this
             </button>
           )}
+          {source?.kind === 'pull-request' && seen?.repositoryId && isInView && <ReviewButton repositoryId={seen.repositoryId} url={url} />}
           <button type="button" className="text" onClick={() => void window.puffin.openLink(url)}>
             Open on GitHub
           </button>
@@ -94,6 +96,23 @@ export function SourceTab({ about: url, isInView }: TabProps) {
         )}
       </div>
     </div>
+  );
+}
+
+/** The agent reads and proposes. What it says is posted only after the user looked at it. */
+function ReviewButton({ repositoryId, url }: { repositoryId: string; url: string }) {
+  const pull = pulls.use({ repositoryId }).value?.pulls.find(({ source }) => source.url === url);
+  const { isBusy, problem } = useCall(url);
+  useEngine((state) => state.agents);
+  const now = agentNow();
+  if (!pull || pull.state !== 'open' || pull.isMine || !now) return null;
+  return (
+    <>
+      <button type="button" className="tonal" data-tip="It proposes comments, and you choose what is posted" aria-disabled={isBusy || undefined} onClick={() => void startReview(pull)}>
+        Review it with {now.agent.name}
+      </button>
+      {problem && <Notice problem={problem} />}
+    </>
   );
 }
 

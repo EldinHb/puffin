@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { resultStatus, type ChangedFile, type ChangedRepository, type ResultItem, type StatusIcon, type TestRun } from '../../protocol/index.ts';
 import { openChanges } from '../changes/open.ts';
 import { useEngine } from '../client.ts';
@@ -7,10 +7,14 @@ import { Icon } from '../components/Icon.tsx';
 import { WorkingMark } from '../components/Mark.tsx';
 import { Words } from '../components/Words.tsx';
 import { useSaidOnce } from '../lib/once.ts';
+import { drawNow } from '../lib/focus.ts';
 import { placeOf } from '../lib/places.ts';
 import { useStore } from '../lib/store.ts';
 import { canRunText, listed, plainOutput, plural } from '../lib/text.ts';
+import { canRead } from '../plugins/git/github.ts';
+import { draftPulls, useCall } from '../plugins/git/proposals.ts';
 import { openRepositorySettings } from '../settings/open.ts';
+import { openMenu } from '../shell/state.ts';
 import { CommitMessage } from './CommitMessage.tsx';
 import { Entering } from './Entering.tsx';
 import { messageGroups } from './messages.ts';
@@ -118,6 +122,9 @@ function OpenResult({ item }: { item: ResultItem }) {
   const clashing = item.repositories.find(({ clashes, accepted }) => clashes?.length && !accepted);
   const copy = clashing && chat?.repositories.find(({ repositoryId }) => repositoryId === clashing.repositoryId)?.worktree?.folder;
   const groups = messageGroups(item);
+  const [branch, setBranch] = useState<string | null>(null);
+  const more = useRef<HTMLButtonElement>(null);
+  const canBranch = !isPart && !needsUpdate && icon !== 'working';
   const messageFor = (group: ChangedRepository[], of: string | null) => <CommitMessage chatId={item.chatId} repositories={group} of={of} isWaiting={isWaiting} />;
 
   return (
@@ -156,7 +163,20 @@ function OpenResult({ item }: { item: ResultItem }) {
         </Notes>
       )}
       <Trouble item={item} />
-      {!isBusy && (
+      {!isBusy && canBranch && branch !== null && (
+        <NewBranch
+          name={branch}
+          isWaiting={isWaiting}
+          onName={setBranch}
+          onAccept={() => void accept(item, branch.trim().replace(/\s+/g, '-'))}
+          onClose={() => {
+            setBranch(null);
+            drawNow();
+            more.current?.focus();
+          }}
+        />
+      )}
+      {!isBusy && (canBranch && branch !== null ? null : (
         <div className="row end">
           {!isPart && (
             <button type="button" className="text" aria-disabled={isWaiting || undefined} onClick={() => void throwAway(item)}>
@@ -173,9 +193,53 @@ function OpenResult({ item }: { item: ResultItem }) {
               {isPart ? (item.repositories.some(({ accepted }) => accepted) ? 'Accept the rest' : 'Accept again') : target ? `Accept into ${target}` : 'Accept'}
             </button>
           )}
+          {canBranch && (
+            <button
+              ref={more}
+              type="button"
+              className="icon"
+              aria-label="Another way to accept"
+              data-tip="Another way to accept"
+              aria-haspopup="menu"
+              onClick={(event) => openMenu(event.currentTarget, 'Accept', [{ text: 'Accept into a new branch', sub: 'Your own branch and files stay as they are. From there it can become a pull request.', icon: 'call_split', run: () => setBranch(branchFrom(chat?.title ?? '')) }])}
+            >
+              <Icon name="keyboard_arrow_down" />
+            </button>
+          )}
         </div>
-      )}
+      ))}
     </Entering>
+  );
+}
+
+/** "Fix the date!" as the name of a branch. */
+const branchFrom = (title: string) =>
+  title
+    .toLowerCase()
+    .replace(/[^\p{L}\d]+/gu, '-')
+    .replace(/^(.{0,40})(?:-.*)?$/, '$1')
+    .replace(/^-+|-+$/g, '') || 'work';
+
+function NewBranch({ name, isWaiting, onName, onAccept, onClose }: { name: string; isWaiting: boolean; onName: (name: string) => void; onAccept: () => void; onClose: () => void }) {
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (name.trim() && !isWaiting) onAccept();
+  };
+  return (
+    <form className="branchform" onSubmit={submit} onKeyDown={(event) => event.key === 'Escape' && onClose()}>
+      <label>
+        <span>New branch</span>
+        <input className="input" autoFocus spellCheck={false} autoComplete="off" readOnly={isWaiting} value={name} onChange={(event) => onName(event.target.value)} />
+      </label>
+      <div className="row end">
+        <button type="button" className="text" onClick={onClose}>
+          Cancel
+        </button>
+        <button className="filled" aria-disabled={isWaiting || !name.trim() || undefined}>
+          Accept into it
+        </button>
+      </div>
+    </form>
   );
 }
 
@@ -338,11 +402,12 @@ const Notes = ({ title, texts, children }: { title?: string; texts: string[]; ch
     </div>
   );
 
-const IntoBranch = ({ accepted: { branch, commit, newer, isElsewhere } }: { accepted: NonNullable<ChangedRepository['accepted']> }) => (
+const IntoBranch = ({ accepted: { branch, commit, newer, isElsewhere, isNewBranch } }: { accepted: NonNullable<ChangedRepository['accepted']> }) => (
   <>
-    <b>Accepted into {branch}</b> on this computer. <code>{commit.slice(0, 7)}</code>
-    {(isElsewhere || newer > 0) && '.'}
-    {isElsewhere && ` Your folder is not on ${branch}, so the files there did not change. Switch to ${branch} to see the work.`}
+    <b>Accepted into {isNewBranch && 'the new branch '}{branch}</b> on this computer. <code>{commit.slice(0, 7)}</code>
+    {(isElsewhere || isNewBranch || newer > 0) && '.'}
+    {isNewBranch && ' Your own branch and files are as they were.'}
+    {isElsewhere && !isNewBranch && ` Your folder is not on ${branch}, so the files there did not change. Switch to ${branch} to see the work.`}
     {newer > 0 && ` There ${newer === 1 ? 'was 1 newer commit' : `were ${newer} newer commits`} on ${branch} that the agent and the tests did not see.`}
   </>
 );
@@ -373,13 +438,35 @@ const AcceptedInPart = ({ item }: { item: ResultItem }) => (
   </div>
 );
 
+/** Only from a new branch, and until there is one. */
+function ToPullRequest({ item }: { item: ResultItem }) {
+  const { isBusy, problem } = useCall(item.id);
+  const isThere = useEngine((state) => {
+    const chat = state.chats.get(item.chatId);
+    return chat === undefined || isWorking(chat) || chat.items.some((one) => one.kind === 'pull-request' && one.state !== 'dropped' && one.createdAt > item.createdAt);
+  });
+  if (isThere || !canRead() || !item.repositories.some(({ accepted }) => accepted?.isNewBranch)) return null;
+  return (
+    <>
+      <button type="button" className="tonal" aria-disabled={isBusy || undefined} onClick={() => void draftPulls(item)}>
+        <Icon name="merge" />
+        Make a pull request
+      </button>
+      {problem && <Notice problem={problem} />}
+    </>
+  );
+}
+
 function Accepted({ item, count }: { item: ResultItem; count: string }) {
   return (
     <Entering as="div" kind="rise" className="msg accepted" id={`${item.id}-answer`}>
       <Repositories result={item}>{WhereItWent}</Repositories>
-      <button type="button" className="text" onClick={() => openChanges(item)}>
-        {count}
-      </button>
+      <div className="row">
+        <button type="button" className="text" onClick={() => openChanges(item)}>
+          {count}
+        </button>
+        <ToPullRequest item={item} />
+      </div>
     </Entering>
   );
 }

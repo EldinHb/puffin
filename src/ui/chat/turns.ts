@@ -1,4 +1,4 @@
-import { usedBy, type ApprovalItem, type ChatState, type Item, type ResultItem, type StepItem, type Turn, type Usage } from '../../protocol/index.ts';
+import { usedBy, type ApprovalItem, type ChatState, type Item, type StepItem, type Turn, type Usage } from '../../protocol/index.ts';
 import { listed } from '../lib/text.ts';
 
 export interface TurnView {
@@ -29,13 +29,18 @@ export function turnsOf({ turns, items }: ChatState): TurnView[] {
   });
 }
 
-export type SaidItem = Exclude<Item, StepItem | ResultItem>;
+/** What comes of a turn, and stands below it. */
+const AFTER = ['result', 'pull-request', 'review'] as const;
+type AfterItem = Extract<Item, { kind: (typeof AFTER)[number] }>;
+export const isAfter = (item: Item): item is AfterItem => (AFTER as readonly string[]).includes(item.kind);
+
+export type SaidItem = Exclude<Item, StepItem | AfterItem>;
 
 /** What stands in the conversation, in order. What the user allowed in a row is one list. */
 export function saidIn(items: Item[]): (SaidItem | ApprovalItem[])[] {
   const all: (SaidItem | ApprovalItem[])[] = [];
   for (const item of items) {
-    if (item.kind === 'step' || item.kind === 'result') continue;
+    if (item.kind === 'step' || isAfter(item)) continue;
     const last = all.at(-1);
     if (item.kind !== 'approval' || !item.allowed) all.push(item);
     else if (Array.isArray(last)) last.push(item);
