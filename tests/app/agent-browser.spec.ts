@@ -119,6 +119,10 @@ test('it opens, reads, clicks, types, looks, waits and hears of errors, and the 
   // In the picture for the agent, and only for that moment.
   expect(await web.inside((await agent.page()).id, `[...new Set(seen)].sort().join()`)).toBe('rgb(0, 0, 0)rgb(0, 0, 0),rgba(0, 0, 0, 0)rgb(0, 0, 0)');
   expect((await agent.do(['type', { number: number('combobox "Place"'), text: 'West' }], ['type', { number: number('button "Add"'), text: 'x' }])).join()).toMatch(/no such option.*not a field/s);
+  // Real agents tried to click there, and one went on with the wrong option.
+  const lists = await agent.do(['click', { number: number('combobox "Place"') }], ['click', { number: number('option "North"') }]);
+  for (const list of lists) expect(list).toMatch(/Nothing was chosen\. Use browser_type with the number of the list/);
+  expect(await web.inside((await agent.page()).id, 'place.value')).toBe('South');
 
   expect(agent.approvals).toEqual([]);
   expect(agent.steps[0]).toMatchObject({ title: 'Open a page', state: 'done' });

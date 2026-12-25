@@ -374,6 +374,7 @@ export class Hand {
     const { ask } = this.body;
     const { objectId, about } = await this.element(number);
     if (await this.on<boolean>(objectId, IS_FILE)) throw new Refusal('This chooses a file from the computer of the user. Agents cannot do that: ask the user to do it.');
+    if (await this.on<boolean>(objectId, OPENS_MENU)) throw new Refusal('A list like this opens a menu of the system, where agents cannot click. Nothing was chosen. Use browser_type with the number of the list (the combobox, not the option) and the text of the option.');
     const { x, y, width, height } = await this.boxOf(objectId);
     const at = { x: x + width / 2, y: y + height / 2 };
     await this.isFree(objectId, at);
@@ -460,6 +461,12 @@ const COVERED = `function (x, y) {
   const hit = this.getRootNode().elementFromPoint(x, y);
   if (hit && (hit === this || this.contains(hit) || hit.contains(this) || this.control === hit)) return null;
   return { what: said(hit), isFrame: false };
+}`;
+
+/** A list that shows one option, or an option in it. A list that shows several can be clicked. */
+const OPENS_MENU = `function () {
+  const list = this.closest('select');
+  return !!list && !list.multiple && list.size <= 1;
 }`;
 
 /** In one go, so that the page cannot come in between. What it does when the field gets the focus has happened then. */

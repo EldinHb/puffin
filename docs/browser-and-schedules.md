@@ -33,7 +33,7 @@ The same for all three agents, through Puffin's own tools. Each answers with wha
 | --- | --- |
 | `browser_open` | Opens an address in the chat's page |
 | `browser_read` | The page as an outline of roles, names and values, each with a number to click on. At most 20,000 characters, and more on request. What is inside a frame is not in it |
-| `browser_click`, `browser_type` | On such a number. Type can also press Enter or choose in a list |
+| `browser_click`, `browser_type` | On such a number. Type can also press Enter or choose in a list. A click on a list that opens a menu is refused and says so: the menu is of the system, and no agent can click there |
 | `browser_picture` | The visible part, or one element |
 | `browser_errors`, `browser_wait` | Errors of the console and failed requests since the last look. Waits until a text is there or gone, at most 30 seconds |
 
