@@ -1,16 +1,17 @@
 import { protocol, session, type BrowserWindow, type Session } from 'electron';
 import { join } from 'node:path';
 import { hashOf, readFolder } from '../../system/plugin-files.ts';
-import { panelRequests, ProblemError, type Key, type Problem, type PanelEvent, type PanelMethod, type PanelParams, type PanelResult } from '../../protocol/index.ts';
+import { panelRequests, ProblemError, type Key, type Problem, type PanelEvent, type PanelLook, type PanelMethod, type PanelParams, type PanelResult } from '../../protocol/index.ts';
 import type { EngineLink } from '../engine-link.ts';
 import { isTaken, keyOf } from '../taken-keys.ts';
+import { kitFile } from './kit/files.ts';
 import { Panel } from './panel.ts';
 
 const SCHEME = 'puffin-panel';
 const MOST_PANELS = 30;
 
-/** Before the app is ready. */
-export const registerPanels = () => protocol.registerSchemesAsPrivileged([{ scheme: SCHEME, privileges: { standard: true, secure: true } }]);
+/** Before the app is ready. With `corsEnabled`, a panel without an origin can load its own modules and fonts; `connect-src` still lets it fetch nothing. */
+export const registerPanels = () => protocol.registerSchemesAsPrivileged([{ scheme: SCHEME, privileges: { standard: true, secure: true, corsEnabled: true } }]);
 
 /**
  * `sandbox` without more takes its origin away, and with it all storage and workers of the kind that stay. Nothing in
@@ -34,6 +35,7 @@ export class Panels {
   /** By plugin and version. Each has a process of its own, and keeps nothing on the disk. */
   private readonly sessions = new Map<string, Promise<Session>>();
   private taken: Key[] = [];
+  private look: PanelLook | null = null;
 
   constructor(
     private readonly window: BrowserWindow,
@@ -93,6 +95,7 @@ export class Panels {
           this.tell({ type: 'focused', panelId: panel.id });
         },
         giveBack: () => this.window.webContents.focus(),
+        look: () => this.look,
         tell: (event) => this.tell({ ...event, panelId: panel.id, pluginId }),
         ended: (problem) => {
           this.end(panel.id, problem);
@@ -107,7 +110,7 @@ export class Panels {
     place: ({ panelId, at }) => {
       const zoom = this.window.webContents.getZoomFactor();
       const [x, y] = at ? [Math.round(at.x * zoom), Math.round(at.y * zoom)] : [0, 0];
-      this.panel(panelId).place(at && { x, y, width: Math.round((at.x + at.width) * zoom) - x, height: Math.round((at.y + at.height) * zoom) - y, radius: Math.round((at.radius ?? 0) * zoom) });
+      this.panel(panelId).place(zoom, at && { x, y, width: Math.round((at.x + at.width) * zoom) - x, height: Math.round((at.y + at.height) * zoom) - y, radius: Math.round((at.radius ?? 0) * zoom) });
       return {};
     },
     focus: ({ panelId }) => {
@@ -117,6 +120,11 @@ export class Panels {
       return {};
     },
     keys: ({ taken }) => ((this.taken = taken), {}),
+    look: (look) => {
+      this.look = look;
+      for (const one of this.panels.values()) one.show(look);
+      return {};
+    },
     still: async ({ panelId }) => ({ picture: await this.panel(panelId).still() }),
     close: ({ panelId }) => (this.close(panelId), {}),
   };
@@ -151,7 +159,7 @@ export class Panels {
     own.protocol.handle(SCHEME, ({ url, method }) => {
       const { host, pathname } = new URL(url);
       const path = decoded(pathname.slice(1));
-      const bytes = method === 'GET' && host === pluginId && path !== null ? files.get(path) : undefined;
+      const bytes = method === 'GET' && host === pluginId && path !== null ? (files.get(path) ?? kitFile(path)) : undefined;
       if (!bytes) return new Response(null, { status: 404 });
       const type = TYPES[/\.(\w+)$/.exec(path!)?.[1]?.toLowerCase() ?? ''] ?? 'application/octet-stream';
       // Without an origin of its own, a panel loads modules and fonts as if from elsewhere.

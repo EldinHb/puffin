@@ -1,5 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { ProblemError } from '../protocol/index.ts';
+import { page, script } from './app-size/files.ts';
 import { licence, slab } from './moss/files.ts';
 
 // Plays the git addresses of plugins with the fake agent. A folder on this computer is real there too.
@@ -17,7 +18,7 @@ const size = {
   commands: [{ id: 'show', name: 'Show the app size', icon: 'bar_chart', opens: 'size' }],
 };
 /** Of app-size. */
-const SCREEN: [string, Buffer][] = [['size.html', Buffer.from('<!doctype html><meta charset="utf-8"><title>App size</title><h1>App size</h1><p>The app is 412 kB.</p>')]];
+const SCREEN: [string, Buffer][] = [['size.html', Buffer.from(page)], ['size.js', Buffer.from(script)]];
 /** By address, one after another. An update wants nothing more, the one after it does, and then there is no newer one. */
 const PLACES: Record<string, object[]> = {
   'https://example.com/moss': [moss, { ...moss, version: '1.1', theme: { ...moss.theme, seed: '#4c7a2a' } }],

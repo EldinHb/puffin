@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { PanelAnswer, Problem } from '../../protocol/index.ts';
+import type { PanelAnswer, PanelLook, Problem } from '../../protocol/index.ts';
 
 // The only code of Puffin beside a panel, in a world of its own that the panel cannot reach. It passes questions
 // on, and who asks is known by the view itself. A panel that does not let this answer is stuck.
@@ -47,7 +47,42 @@ function chosen(): string {
 }
 ipcRenderer.on('chosen', () => ipcRenderer.send('chosen', chosen()));
 
+// The look of the window: on the page before anything of it is drawn, and again at every change.
+
+let look = ipcRenderer.sendSync('look') as PanelLook | null;
+let fonts: FontFace[] = [];
+let shown = '';
+function show() {
+  const root = document.documentElement;
+  if (!look || !root) return;
+  for (const [token, value] of Object.entries(look.tokens)) root.style.setProperty(`--${token}`, value);
+  root.style.colorScheme = look.isDark ? 'dark' : 'light';
+  const next = JSON.stringify(look.fonts);
+  if (next !== shown) {
+    shown = next;
+    for (const one of fonts) document.fonts.delete(one);
+    fonts = look.fonts.map(({ name, data, weight }) => new FontFace(name, Uint8Array.from(atob(data), (one) => one.charCodeAt(0)), { weight }));
+    for (const one of fonts) document.fonts.add(one);
+  }
+  document.dispatchEvent(new Event('puffin-look'));
+}
+if (document.documentElement) show();
+else {
+  const waiting = new MutationObserver(() => {
+    if (!document.documentElement) return;
+    waiting.disconnect();
+    show();
+  });
+  waiting.observe(document, { childList: true });
+}
+ipcRenderer.on('look', (_, next: PanelLook) => {
+  look = next;
+  show();
+});
+
 if (process.isMainFrame) contextBridge.exposeInMainWorld('puffin', {
+  /** The path of an icon by its name, for an SVG with the box "0 -960 960 960". Null when there is none. */
+  icon: (name: string, isFilled = false) => (look && Object.hasOwn(look.icons, name) ? look.icons[name]![isFilled ? 1 : 0] : null),
   /** Never throws: `{ ok: true, value }` or `{ ok: false, problem }`. */
   call: (pluginId: string, name: string, params: unknown = {}) => ask('call', String(pluginId), String(name), params),
   /** Returns what ends it. `onEnd` hears why it ended by itself, or could not begin. */

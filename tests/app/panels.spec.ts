@@ -150,7 +150,7 @@ test('nothing gets out of a panel, and it keeps nothing', async ({ web, box }) =
       node: typeof require + typeof process + Object.keys(puffin), origin,
     };
   })()`);
-  expect(kept).toEqual({ local: false, cookie: false, database: false, caches: false, service: false, camera: false, clipboard: false, node: 'undefinedundefinedcall,watch', origin: 'null' });
+  expect(kept).toEqual({ local: false, cookie: false, database: false, caches: false, service: false, camera: false, clipboard: false, node: 'undefinedundefinedicon,call,watch', origin: 'null' });
 });
 
 test('only the files that the user agreed to are loaded', async ({ web, box }) => {

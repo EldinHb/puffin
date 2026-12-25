@@ -90,6 +90,16 @@ export class Box {
   told = () => this.web.window.evaluate(() => (globalThis as Told).panels);
 }
 
+/** One of the played plugins, as the user adds it, with its panel in view. */
+export async function openPlayed(box: Box, name: string, file: string, size = { width: 520, height: 420 }) {
+  const { proposal } = await box.engine('lookAtPlugin', { from: `https://example.com/${name}` });
+  await box.engine('installPlugin', { proposalId: proposal.id });
+  const { panelId } = await box.ask('open', { pluginId: name, hash: proposal.hash, file, projectId: box.web.p, chatId: null });
+  await box.ask('place', { panelId, at: { x: 0, y: 0, ...size } });
+  await expect.poll(() => box.inside(name, 'document.readyState').catch(() => '')).toBe('complete');
+  return panelId;
+}
+
 export const test = base.extend<{ box: Box }>({
   box: async ({ web }, use) => {
     await web.window.evaluate(() => {

@@ -11,6 +11,18 @@ const nothing = z.object({});
 /** In characters, of a code block that a panel opens with. */
 export const MOST_TEXT = 200_000;
 
+/** How the window looks now, for the panels to look the same. */
+export const PanelLook = z.strictObject({
+  isDark: z.boolean(),
+  /** Every token by its name, as in `var(--r-pane)`. */
+  tokens: z.record(z.string().regex(/^[a-z][a-z0-9-]*$/), z.string().max(20_000)),
+  /** The path of each icon, plain and filled. */
+  icons: z.record(z.string(), z.tuple([z.string(), z.string()])),
+  /** That the theme brings, in base64. */
+  fonts: z.array(z.strictObject({ name: z.string(), data: z.string(), weight: z.string() })).max(6),
+});
+export type PanelLook = z.infer<typeof PanelLook>;
+
 /** What the window can ask of the app about panels. */
 export const panelRequests = {
   /** Not on the screen before `place`. `file` is one of the plugin, of exactly this version. */
@@ -21,6 +33,8 @@ export const panelRequests = {
   focus: { params: panel, result: nothing },
   /** The keys that are of the window, also while a panel has the keyboard. As with the browser. */
   keys: { params: z.strictObject({ taken: z.array(Key).max(100) }), result: nothing },
+  /** At the start, and when the theme or mode is another one. All panels follow it at once. */
+  look: { params: PanelLook, result: nothing },
   /** A picture of what it shows now, to put in its place while something floats there. */
   still: { params: panel, result: z.object({ picture: z.string().nullable() }) },
   close: { params: panel, result: nothing },

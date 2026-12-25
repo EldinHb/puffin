@@ -1,7 +1,7 @@
 import { app, clipboard, WebContentsView, type Input, type Rectangle, type Session, type WebContents } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import { CORE, MOST_ASKED, MOST_CALLS, PRODUCT, ProblemError, toProblem, type From, type PanelAnswer, type Problem } from '../../protocol/index.ts';
+import { CORE, MOST_ASKED, MOST_CALLS, PRODUCT, ProblemError, toProblem, type From, type PanelAnswer, type PanelLook, type Problem } from '../../protocol/index.ts';
 import type { EngineLink } from '../engine-link.ts';
 
 /** How often it is asked whether it is still there, in milliseconds, and how many times without an answer it gets. */
@@ -29,6 +29,8 @@ export interface AroundPanel {
   /** It has the keyboard, and the user did not bring it there. */
   giveBack(): void;
   ended(problem: Problem): void;
+  /** How the window looks now. Null before it said so. */
+  look(): PanelLook | null;
   /** Something that the engine allowed and the window shows. */
   tell(event: { type: 'draft'; chatId: string | null; text: string } | { type: 'notice'; text: string } | { type: 'copied' }): void;
 }
@@ -74,8 +76,13 @@ export class Panel {
     void this.page.loadURL(address).catch(() => {}); // `did-fail-load` says it too.
   }
 
-  place(at: (Rectangle & { radius: number }) | null) {
+  show(look: PanelLook) {
+    if (!this.page.isDestroyed()) this.page.send('look', look);
+  }
+
+  place(zoom: number, at: (Rectangle & { radius: number }) | null) {
     if (at) {
+      if (this.page.getZoomFactor() !== zoom) this.page.setZoomFactor(zoom);
       const { radius, ...bounds } = at;
       this.view.setBounds(bounds);
       this.view.setBorderRadius(radius);
@@ -200,6 +207,9 @@ export class Panel {
     const { ipc } = page;
     ipc.handle('call', (_, pluginId: string, name: string, params: unknown) => this.answer((engine) => this.call(engine, pluginId, name, params), [pluginId, name, params]));
     ipc.handle('watch', (_, number: number, pluginId: string, topic: string, params: unknown) => this.answer((engine) => this.start(engine, number, pluginId, topic, params), [number, pluginId, topic, params]));
+    ipc.on('look', (event) => {
+      event.returnValue = this.around.look();
+    });
     ipc.on('unwatch', (_, number: number) => {
       const stop = this.followed.get(number);
       this.followed.delete(number);
