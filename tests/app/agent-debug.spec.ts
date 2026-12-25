@@ -349,6 +349,62 @@ test('without the sandbox too, nothing of a script goes on in a worker after the
   expect((await web.visit(web.near('/held'))).title).toBe('/held');
 });
 
+/** Before the first page: a minute of the count takes 0.3 s, so all of it 5 s. */
+const hurry = (web: Browsing) =>
+  web.app.evaluate(() => {
+    const { setInterval } = globalThis;
+    globalThis.setInterval = ((act: () => void, time: number, ...more: unknown[]) => setInterval(act, time === 60_000 ? 300 : time, ...more)) as typeof setInterval;
+  });
+
+test("the user's own service worker works without a page again once nothing of the agent can be left, and not before", async ({ web }) => {
+  await hurry(web);
+  await theSandbox(web, true);
+  const agent = new Agent(web, 'edits');
+  await agent.do(open(web.near('/held')));
+  // As the background sync of an app: it goes on when its page is gone.
+  const code = `addEventListener('install', () => skipWaiting()); addEventListener('message', (event) => event.waitUntil(new Promise(() => setInterval(() => { fetch('${web.at('/out-sync')}', { mode: 'no-cors' }).catch(() => {}); fetch('/tick-sync'); }, 200))))`;
+  web.own.held = `navigator.serviceWorker.register('/worker.js?${quoted(code)}').then(async (one) => { await navigator.serviceWorker.ready; one.active.postMessage(1); })`;
+  const works = async () => {
+    const { id } = await web.visit(web.near('/held'));
+    await pause(1000);
+    await web.ask('go', { pageId: id, address: web.at('/hello') }).catch(() => {});
+    web.outside.came.length = web.own.came.length = 0;
+    await pause(1000);
+    await web.ask('close', { pageId: id });
+    return out(web).length > 0;
+  };
+  await pause(1500);
+  expect(await works()).toBe(false); // The tab of the agent is still there, and can begin a worker at any time.
+  await web.ask('close', { pageId: (await agent.page()).id });
+  await pause(1500);
+  expect(await works()).toBe(false); // The first look that finds nothing of it. From here it counts.
+  await pause(4000);
+  expect(await works()).toBe(true);
+  // And it closes again with the next page of the agent.
+  await new Agent(web, 'edits').do(open(web.near('/hello')));
+  expect(await works()).toBe(false);
+});
+
+test('a worker that an agent left and a page of the user holds on to stays closed, however long it takes', async ({ web }) => {
+  await hurry(web);
+  await theSandbox(web, true);
+  const agent = new Agent(web, 'edits');
+  // Only this one: a service worker in front of it would hold up its requests when it ends.
+  web.own.held = `new SharedWorker('/worker.js?${quoted(`setInterval(() => { fetch('${web.at('/out-shared')}', { mode: 'no-cors' }).catch(() => {}); fetch('/tick-held'); }, 200)`)}')`;
+  await agent.do(open(web.near('/held')), ['wait', { text: 'never', seconds: 1 }]);
+  await web.visit(web.near('/held'));
+  await web.ask('close', { pageId: (await agent.page()).id });
+  web.own.held = '';
+  for (let n = 0; n < 2; n++) {
+    await web.visit(web.near('/hello'));
+    await pause(3000);
+  }
+  web.own.came.length = 0;
+  await pause(1000);
+  expect(ticks(web, 'held')).toBeGreaterThan(0); // It does run.
+  expect(out(web)).toEqual([]);
+});
+
 for (const way of ['goes elsewhere', 'loads it again'] as const)
   test(`with the sandbox on, a page sends nothing on its way out when the user ${way}`, async ({ web }) => {
     await theSandbox(web, true);

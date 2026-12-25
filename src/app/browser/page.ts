@@ -219,13 +219,25 @@ export class Page implements Owner {
     if (isNew && !this.isClosed) await this.renew();
   }
 
-  /** One that is busy goes on for minutes after it was removed. */
-  private async stopWorkers(origins: string[]) {
+  /** Whether nothing runs any more of what an agent in the sandbox can have left. */
+  isWithoutWorkers(): Promise<boolean> {
+    const origins = this.profile.withTouched([]);
+    // One that a page of the user holds too goes on, with the code that it began with.
+    if (this.page.getAllSharedWorkers().some(({ url }) => !URL.canParse(url) || [...origins, 'null'].includes(new URL(url).origin))) return Promise.resolve(false);
+    return Promise.race([this.stopWorkers(origins).then(() => this.stopWorkers(origins)), sleep(ENDS).then(() => false)]);
+  }
+
+  /** One that is busy goes on for minutes after it was removed. Says whether there was none. */
+  private async stopWorkers(origins: string[]): Promise<boolean> {
+    let isNone = true;
     const { debugger: devtools } = this.page;
     const hear = (_: unknown, name: string, { versions = [] }: { versions?: { versionId: string; scriptURL: string; runningStatus: string }[] }) => {
       if (name !== 'ServiceWorker.workerVersionUpdated') return;
       for (const { versionId, scriptURL, runningStatus } of versions) {
-        if (runningStatus !== 'stopped' && URL.canParse(scriptURL) && origins.includes(new URL(scriptURL).origin)) void this.ask('ServiceWorker.stopWorker', { versionId }).catch(() => {});
+        if (runningStatus !== 'stopped' && URL.canParse(scriptURL) && origins.includes(new URL(scriptURL).origin)) {
+          isNone = false;
+          void this.ask('ServiceWorker.stopWorker', { versionId }).catch(() => {});
+        }
       }
     };
     devtools.on('message', hear);
@@ -233,8 +245,9 @@ export class Page implements Owner {
       await this.ask('ServiceWorker.enable');
       await sleep(200); // It tells of each one by itself, and one that was just starting a moment later.
       await this.ask('ServiceWorker.disable');
+      return isNone;
     } catch {
-      // The page is gone.
+      return false; // The page is gone.
     } finally {
       devtools.off('message', hear);
     }
@@ -268,6 +281,10 @@ export class Page implements Owner {
     const address = this.page.getURL();
     return this.isConfined && !(isPage && this.isByUser) && /^https?:/.test(address) && (await this.profile.originOf(hostOf(new URL(address)))) === 'computer';
   };
+
+  get isInSandbox() {
+    return this.isConfined;
+  }
 
   isTouched = (isPage: boolean) => this.isConfined && !(isPage && this.isByUser);
 
