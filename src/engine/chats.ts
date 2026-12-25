@@ -59,6 +59,10 @@ type AskId = Pick<Params<'answerApproval'>, 'chatId' | 'turnId' | 'itemId'>;
 type RepositoryAnswer = RepositoryItem['answer'];
 type AnyAnswer = boolean | Answer | PlanAnswer | RepositoryAnswer;
 
+/** How often in a row an agent has to say that nobody is signed in, and the milliseconds in between. */
+const SIGNED_OUT = { times: 3, askAgain: 1500 };
+const isSignedOut = ({ problem }: Agent) => problem?.code === 'agent-not-signed-in';
+
 interface RunningTurn {
   stop: AbortController;
   /** Hands the user's answer to the agent, per open item. */
@@ -209,9 +213,7 @@ export class Chats {
       const asked = this.adapters.map(async (adapter) => {
         const before = [...this.agents.values()].find((one) => one.adapter === adapter);
         if (before && !only(before.agent)) return null;
-        const processes: ProcessTree[] = [];
-        const agent = await adapter.describe((pid) => processes.push(new ProcessTree(this.store, pid)));
-        await Promise.all(processes.map((one) => one.end()));
+        const agent = await this.describe(adapter, before?.agent);
         return isDeepStrictEqual(before?.agent, agent) ? null : { adapter, agent };
       });
       // Always in the same order, whoever answers first: the window starts with the first that works.
@@ -224,6 +226,21 @@ export class Chats {
       }
     } finally {
       this.isFinding = false;
+    }
+  }
+
+  /**
+   * An agent can say wrongly that nobody is signed in: `claude` does when macOS does not give it the key for
+   * a moment. So it has to say so a few times in a row. Until then what was known stays, and a turn shows a real fault.
+   */
+  private async describe(adapter: AgentAdapter, before: Agent | undefined): Promise<Agent> {
+    for (let times = 1; ; times++) {
+      const processes: ProcessTree[] = [];
+      const agent = await adapter.describe((pid) => processes.push(new ProcessTree(this.store, pid)));
+      await Promise.all(processes.map((one) => one.end()));
+      const isNews = isSignedOut(agent) && !(before && isSignedOut(before));
+      if (!isNews || times === SIGNED_OUT.times || !this.store.isOpen) return agent;
+      await sleep(SIGNED_OUT.askAgain);
     }
   }
 
