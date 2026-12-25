@@ -41,11 +41,22 @@ export class Browsing {
     await expect.poll(() => this.window.evaluate(() => (globalThis as Global).puffin.request('takeBackMessage', { chatId: 'x', messageId: 'x' }).then((reply) => !reply.ok && reply.problem.code))).toBe('not-found');
     this.p = await this.project('p');
     if (hasSecond) this.q = await this.project('q');
-    await this.window.evaluate(() => {
+    await this.hear();
+  }
+
+  private hear() {
+    return this.window.evaluate(() => {
       const all = globalThis as Global;
       all.told = [];
       all.puffin.onBrowser((event) => all.told.push(event));
     });
+  }
+
+  /** Leaves only the bridge in the window, for a test that listens to the engine in its place: there is one listener. */
+  async withoutPuffin() {
+    await this.window.route(/\.js$/, (route) => route.abort());
+    await this.window.reload();
+    await this.hear();
   }
 
   async project(name: string) {

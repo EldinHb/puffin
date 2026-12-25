@@ -32,10 +32,12 @@ const PULLS: { number: number; title: string; isMine: boolean; says: { id: strin
   },
   {
     number: 44, title: 'Read the soil data', isMine: true, says: [{ id: 'c4', author: 'noor', text: 'Test this with the real soil data.', path: 'src/soil.ts' }],
-    stops: { why: 'tests-fail', text: 'The tests still fail after the agent tried to solve it. They asked for something that is closed. Nothing was pushed or answered.', note: 'Error: EPERM: operation not permitted, open \'/data/soil.csv\'\n1 failed, 11 passed', asksFor: ['/data/soil.csv', 'localhost:5432'] },
+    stops: { why: 'tests-fail', text: 'The tests still fail after the agent tried to solve it. They ask for something of yours that is closed when an agent works by itself. The sandbox refused them /data/soil.csv. The tests say that they need localhost:5432. Puffin cannot tell whether that is so. You can open it for this pull request. Then the agent can read it too.', note: 'Error: EPERM: operation not permitted, open \'/data/soil.csv\'\n1 failed, 11 passed', asksFor: ['/data/soil.csv', 'localhost:5432'] },
   },
   { number: 38, title: 'Read the forecast in parts', isMine: false, stops: null, says: [] },
 ];
+
+const file = (path: string, change: GitFile['change'], staged: GitFile['staged'] = 'no'): GitFile => ({ path, from: null, change, staged, version: '1' });
 
 /** Plays git and GitHub in memory. No program runs, and nothing is sent. */
 export const fakeGit = (pace = 15) => ({
@@ -56,7 +58,6 @@ export const fakeGit = (pace = 15) => ({
     const of = (id: string) => {
       let one = repositories.get(id);
       if (!one) {
-        const file = (path: string, change: GitFile['change'], staged: GitFile['staged'] = 'no'): GitFile => ({ path, from: null, change, staged, version: '1' });
         const newest = commit('Warn for frost at night');
         const log = [newest, ...Array.from({ length: 249 }, (_, at) => ({ id: `${(at + 1).toString().padStart(3, '0')}beef`, title: `Look after plant ${249 - at}`, author: at % 3 ? 'Sam' : 'Noor', at: newest.at - (at + 1) * 5 * HOUR }))];
         one = {
@@ -187,6 +188,16 @@ export const fakeGit = (pace = 15) => ({
           const { upstream, unpushed } = of(repositoryId).state;
           of(repositoryId).log.unshift(made);
           change(repositoryId, { head: made.id, files: files.filter(({ staged }) => staged !== 'yes').map((file) => ({ ...file, staged: 'no' })), unpushed: [made, ...unpushed], upstream: upstream && { ...upstream, ahead: upstream.ahead + 1 } });
+          // What git or Puffin itself left behind, for the window.
+          const { files: left } = of(repositoryId).state;
+          if (message.includes('stash')) change(repositoryId, { busyWith: 'clash', files: [...left, file('src/beds.ts', 'conflict')] });
+          if (message.includes('half a rebase')) change(repositoryId, { busyWith: 'rebase', files: [...left, file('src/beds.ts', 'conflict')] });
+          if (message.includes('cut off')) {
+            const undo = String(++count);
+            const gone = ['src/a.ts', 'src/b.ts', 'src/c.ts', 'src/d.ts'].map((path) => file(path, 'changed'));
+            of(repositoryId).undo.set(undo, gone);
+            change(repositoryId, { discarded: { undo, files: gone.map(({ path }) => path) } });
+          }
           return { commit: made.id };
         },
         discard: ({ repositoryId, paths }) => {
@@ -206,7 +217,7 @@ export const fakeGit = (pace = 15) => ({
           const files = one.undo.get(undo);
           if (!files) throw new ProblemError('too-late', 'Puffin does not have this any more.');
           one.undo.delete(undo);
-          change(repositoryId, { files: [...one.state.files, ...files] });
+          change(repositoryId, { files: [...one.state.files, ...files], ...(one.state.discarded?.undo === undo && { discarded: null }) });
           return { saved: [] };
         },
         forgetSaved: ({ repositoryId }) => change(repositoryId, { saved: [], discarded: null }),
@@ -246,11 +257,12 @@ export const fakeGit = (pace = 15) => ({
           for (let left = one.remote; left > 0; left--) one.log.unshift(commit(`Water plant ${left}`));
           one.remote = 0;
           change(repositoryId, { head: one.log[0]!.id, upstream: { ...upstream, ahead: upstream.ahead + (how === 'merge' ? 1 : 0), behind: 0, fetchedAt: Date.now() } });
-          return { saved: [], leftOut: [] };
+          return { saved: [], leftOut: how === 'rebase' ? one.state.unpushed.filter(({ title }) => title.includes('twice')).map(({ id, title }) => ({ id, title })) : [] };
         },
         giveUp: ({ repositoryId }) => {
+          const isRebase = of(repositoryId).state.busyWith === 'rebase';
           change(repositoryId, { busyWith: null, files: of(repositoryId).state.files.filter((file) => file.change !== 'conflict') });
-          return { commits: [] };
+          return { commits: isRebase ? [{ id: '7d1e5ed07d1e5ed0', title: 'Sort the beds' }, { id: '7d1e5ed17d1e5ed1', title: 'Name the beds' }] : [] };
         },
         planPush: ({ repositoryId }) => {
           const one = of(repositoryId);

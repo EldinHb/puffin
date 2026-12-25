@@ -6,17 +6,17 @@ import { limitChoices, limitName, whyNoLimit } from '../chat/limit.ts';
 import { MODE_ICONS } from '../chat/modes.ts';
 import { addRepositoryIn, placeOfTab } from '../chat/repositories.ts';
 import { choices, choose, lastChoice, resolve } from '../chat/drafts.ts';
-import { isWorking, totalUse } from '../chat/turns.ts';
+import { isAtWork, totalUse } from '../chat/turns.ts';
 import { focusBack, focusInside, isWritingInTab } from '../lib/focus.ts';
 import type { IconName } from '../icons/icons.ts';
+import { addPlugin } from '../manage/manage.ts';
 import { even, focusedPane, toggleZoom, turnTab } from '../panes/tree.ts';
 import { activeTab, canSplit, currentLayout, paneCount, setLayout, splitFocused, type Tab } from '../panes/workspace.ts';
 import { remember, renaming, showSide, side, showSnack, toggleSide, undo, undos } from '../shell/state.ts';
 import { closeTab } from '../tabs/kinds.tsx';
 import { iconNamed, nameIn, pluginsOn } from '../plugins/registry.ts';
 import { canZoom, zoom, zoomBy } from '../shell/zoom.ts';
-import { appearance, MODES, SEEDS, setAppearance, type Mode } from '../theme/theme.ts';
-import { THEMES, type ThemeId } from '../theme/tokens.ts';
+import { appearance, chooseSeed, chooseTheme, MODES, SEEDS, seedOf, setMode, themeNow, themesOf, type Mode } from '../theme/theme.ts';
 
 // Everything that can be done by name. The palette, the pane keys, menus and buttons all read this
 // list, so a shortcut or a name that is shown somewhere is always the real one.
@@ -51,8 +51,8 @@ export function chatCommands(chatId: string): Command[] {
   const chat = engineState().chats.get(chatId);
   if (!chat) return [];
   return [
-    ...(isWorking(chat)
-      ? [{ id: 'stop', name: 'Stop the agent', also: 'cancel interrupt', icon: 'stop', run: () => void stopTurn(chatId) } satisfies Command]
+    ...(isAtWork(chat)
+      ? [{ id: 'stop', name: chat.chat.team?.state === 'working' ? 'Stop all agents' : 'Stop the agent', also: 'cancel interrupt', icon: 'stop', run: () => void stopTurn(chatId) } satisfies Command]
       : []),
     {
       id: 'rename',
@@ -165,6 +165,7 @@ export function allCommands(): Command[] {
     ...(last ? [{ id: 'undo', name: last.name, also: 'undo restore', icon: 'undo', leaves: true, run: () => undo(last) } satisfies Command] : []),
     { id: 'chat', name: 'New chat', icon: 'add', key: 'C', leaves: true, run: newChat },
     { id: 'folder', name: 'Open a folder', also: 'project add', icon: 'folder_open', leaves: true, run: () => void openFolderInNewChat() },
+    { id: 'add-plugin', name: 'Add a plugin', also: 'install extension theme', icon: 'extension', leaves: true, run: addPlugin },
     { id: 'right', cannot: !canSplit('right') && TOO_SMALL, name: 'Split right', also: 'pane vertical', icon: 'splitscreen_right', key: '|', run: () => splitFocused('right') },
     { id: 'down', cannot: !canSplit('bottom') && TOO_SMALL, name: 'Split down', also: 'pane horizontal bottom', icon: 'splitscreen_bottom', key: '-', run: () => splitFocused('bottom') },
     {
@@ -191,13 +192,13 @@ export function allCommands(): Command[] {
     { id: 'zoom-out', cannot: !canZoom(-1) && 'This is as small as it goes.', name: 'Zoom out', also: 'smaller text size', icon: 'search', run: () => zoomBy(-1) },
     { id: 'actual-size', cannot: zoom.get() === 1 && 'This is the actual size.', name: 'Actual size', also: 'zoom reset 100%', icon: 'search', run: () => zoom.set(1) },
     ...MODES.filter((mode) => mode !== look.mode).map(
-      (mode): Command => ({ id: `mode-${mode}`, ...MODE_COMMANDS[mode], also: 'change theme appearance night day', run: () => setAppearance({ mode }) }),
+      (mode): Command => ({ id: `mode-${mode}`, ...MODE_COMMANDS[mode], also: 'change theme appearance night day', run: () => setMode(mode) }),
     ),
-    ...(Object.keys(THEMES) as ThemeId[])
-      .filter((theme) => theme !== look.theme)
-      .map((theme): Command => ({ id: `theme-${theme}`, name: `Use the ${THEMES[theme].name} theme`, also: 'change appearance', icon: 'palette', run: () => setAppearance({ theme }) })),
-    ...SEEDS.filter(({ seed }) => seed !== look.seed).map(
-      ({ name, seed }): Command => ({ id: `colour-${name}`, name: `Use the colour ${name}`, also: 'change theme color appearance', icon: 'palette', run: () => setAppearance({ seed }) }),
+    ...themesOf(engineState().plugins)
+      .filter(({ id }) => id !== look.theme)
+      .map(({ id, name }): Command => ({ id: `theme-${id}`, name: `Use the ${name} theme`, also: 'change appearance', icon: 'palette', run: () => chooseTheme(id) })),
+    ...SEEDS.filter(({ seed }) => seed !== seedOf(look, themeNow.get())).map(
+      ({ name, seed }): Command => ({ id: `colour-${name}`, name: `Use the colour ${name}`, also: 'change theme color appearance', icon: 'palette', run: () => chooseSeed(seed) }),
     ),
   ];
 }

@@ -4,6 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { z } from 'zod';
 import { ProblemError, type Agent, type AgentMode } from '../../protocol/index.ts';
 import type { ScriptedCopies } from '../scripted-copies.ts';
+import { FakeTeam, withoutMarks } from './fake-team.ts';
 import { ADDRESS_REASON, MODES, SENDS_REASON, type AgentAdapter, type Step, type TurnEvents, type TurnInput } from './agent.ts';
 
 /** While a file with this name is in the data folder, where the engine runs, nobody is signed in. */
@@ -70,6 +71,8 @@ const KINDS = {
  * A word in the message chooses what it does; docs/development.md lists them.
  */
 export class FakeAgent implements AgentAdapter {
+  private readonly team = new FakeTeam();
+
   /** The time between two words, in milliseconds. */
   constructor(
     private readonly pace = 15,
@@ -80,6 +83,10 @@ export class FakeAgent implements AgentAdapter {
   /** As the real one, Fake Antigravity cannot. */
   get worksAlone() {
     return this.id !== 'antigravity';
+  }
+
+  get mixesVoices() {
+    return this.id === 'antigravity';
   }
 
   async describe(): Promise<Agent> {
@@ -104,12 +111,13 @@ export class FakeAgent implements AgentAdapter {
     ]);
   }
 
-  async run({ prompt, repositories, tools = [], modelId, effortId, modeId, signal }: TurnInput, events: TurnEvents) {
+  async run({ prompt: given, repositories, tools = [], modelId, effortId, modeId, team, signal }: TurnInput, events: TurnEvents) {
     const [{ folder, sandbox, allowRules }] = repositories;
     const { models, modes, takesMessages } = KINDS[this.id];
+    let prompt = given;
     const hasPrice = models.find((model) => model.id === modelId)?.hasPrice;
     let spent = 0;
-    this.copies?.heard(folder, prompt ?? '');
+    this.copies?.heard(folder, withoutMarks(given ?? ''));
     let mode = modeId;
     events.onMode((next) => {
       const chosen: AgentMode | undefined = modes.find(({ id }) => id === next);
@@ -147,11 +155,14 @@ export class FakeAgent implements AgentAdapter {
       events.step(key, { ...doing, output: null, state: 'working' });
       await sleep(this.pace * 30, undefined, { signal });
       events.step(key, { ...doing, output, state: ok ? 'done' : 'failed' });
-      for (const message of takesMessages ? events.takeMessages() : []) await say(`You also wrote: “${message}”. I take that along.`);
+      for (const message of takesMessages ? events.takeMessages() : []) await say(message.startsWith('<teammate-message>') ? `I take along what ${withoutMarks(message)}` : `You also wrote: “${message}”. I take that along.`);
     };
 
+    if (prompt === null && team?.role === 'worker') prompt = 'Go on with your task.';
     if (prompt === null) return say('I picked up where I was. Everything is finished now.');
     const asks = (word: string) => prompt.toLowerCase().includes(word);
+
+    if (team && (await this.team.play(folder, withoutMarks(prompt), team, { say, step, approve, ask: (question) => events.ask(question) }))) return;
 
     // "browser: click 3" and other lines use the tools of the browser; without them it looks at a page and clicks.
     if (asks('browser')) {
@@ -160,11 +171,11 @@ export class FakeAgent implements AgentAdapter {
       for (let at = 0; at < asked.length; at += 2) {
         const tool = tools.find(({ name }) => name === `browser_${asked[at]}`);
         if (!tool) return say('There is no browser here.');
-        const given = await tool.call(z.object(tool.input).parse(JSON.parse(asked[at + 1] || '{}')) as never).catch((error: unknown) => {
+        const answer = await tool.call(z.object(tool.input).parse(JSON.parse(asked[at + 1] || '{}')) as never).catch((error: unknown) => {
           signal.throwIfAborted();
           return (error as Error).message;
         });
-        events.text(`browser ${at}`, `${typeof given === 'string' ? given : given.text}${typeof given !== 'string' && given.picture ? '\n(with a picture)' : ''}`);
+        events.text(`browser ${at}`, `${typeof answer === 'string' ? answer : answer.text}${typeof answer !== 'string' && answer.picture ? '\n(with a picture)' : ''}`);
       }
       return;
     }

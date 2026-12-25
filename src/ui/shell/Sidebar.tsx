@@ -6,6 +6,7 @@ import { focusedPane } from '../panes/tree.ts';
 import { openTab, workspace } from '../panes/workspace.ts';
 import { useStore } from '../lib/store.ts';
 import { cx } from '../lib/text.ts';
+import { PluginList } from '../manage/PluginList.tsx';
 import { pluginsOn } from '../plugins/registry.ts';
 import { SETTINGS } from '../settings/pages.ts';
 import { ChatList } from './ChatList.tsx';
@@ -15,6 +16,7 @@ import { remember, useCategories } from './state.ts';
 function listOf(category: string): ComponentType {
   if (category === 'chats') return ChatList;
   if (category === 'settings') return SettingsList;
+  if (category === 'plugins') return PluginList;
   const [pluginId, id] = category.split('.') as [string, string];
   return pluginsOn().find((one) => one.id === pluginId)?.half.sidebars[id] ?? ChatList;
 }

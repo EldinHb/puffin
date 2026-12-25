@@ -4,7 +4,10 @@ import { expect, pause, quoted, test, type Browsing } from './browsing.ts';
 // What an agent sees of how a page works, and the scripts that it runs there. Only on the own server, which
 // the played plugin says is the user's folder. What counts is what arrived at a server.
 
-test.beforeEach(({ web }) => Agent.follow(web));
+test.beforeEach(async ({ web }) => {
+  await web.withoutPuffin();
+  await Agent.follow(web);
+});
 
 const own = (web: Browsing, script: string) => web.near(`/run?${quoted(script)}`);
 const say = (answer: object) => `/say?${quoted(JSON.stringify(answer))}`;

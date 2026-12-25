@@ -28,7 +28,7 @@ async function atWork() {
 
 test('a plugin that is off is gone: its calls are refused, what it sent ends, what ran in it stops, also after a restart', async () => {
   let client = await online();
-  expect(client.state.plugins.map(({ id, isOn }) => [id, isOn])).toEqual([['files', true], ['search', true], ['git', true], ['terminal', true], ['schedules', true], ['browser', true], ['ledger', true]]);
+  expect(client.state.plugins.map(({ id, isOn }) => [id, isOn])).toEqual([['files', true], ['search', true], ['git', true], ['terminal', true], ['board', true], ['schedules', true], ['browser', true], ['ledger', true]]);
   const { id: terminalId } = await client.call(terminal, 'open', { place: own, columns: 80, rows: 24 });
   const all = await client.watch(terminal, 'all', {});
   await client.call(terminal, 'write', { terminalId, text: 'serve\r' });

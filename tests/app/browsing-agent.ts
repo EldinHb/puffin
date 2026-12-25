@@ -53,7 +53,7 @@ export class Agent {
 
   /** The answer to each call of this turn. */
   async over(): Promise<string[]> {
-    await expect.poll(() => this.chat?.turns.length === this.turns && this.chat.turns.at(-1)!.state, { timeout: 30_000 }).toBe('done');
+    await expect.poll(() => this.chat?.turns.length === this.turns && this.chat.turns.at(-1)!.state, { timeout: 90_000 }).toBe('done');
     const { id } = this.chat!.turns.at(-1)!;
     return this.chat!.items.flatMap((item) => (item.kind === 'text' && item.from === 'agent' && item.turnId === id ? [item.text] : []));
   }

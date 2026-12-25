@@ -7,7 +7,7 @@ import { files as contract, manifest, type Entry, type FileText } from './contra
 
 const versionOf = (text: string | null) => createHash('sha256').update(text ?? 'binary').digest('hex').slice(0, 12);
 
-/** Plays files in memory. A text with "somebody else" in it is changed on the disk a moment after it was written. */
+/** Plays files in memory. A text with "somebody else" in it is changed on the disk a moment after it was written, and one with "all at once" or "half a character" in it cannot be. */
 export const fakeFiles = (all: FakeFiles, pace = 15) => ({
   manifest,
   contract,
@@ -55,6 +55,9 @@ export const fakeFiles = (all: FakeFiles, pace = 15) => ({
           const files = ownOnly(place);
           const now = files.get(path);
           if (version === null ? now !== undefined : now === undefined || versionOf(now) !== version) throw new ProblemError('file-changed', `${path} changed on the disk while you were working on it.`, 'Choose which of the two stays.');
+          // In the words of engine.ts.
+          if (text.includes('all at once')) throw new ProblemError('invalid', `${path} has more than one kind of line end, and too much changed in it at once to see which line had which. Nothing was changed.`, 'Change less between two saves, or first give the whole file one kind of line end with another program.');
+          if (text.includes('half a character')) throw new ProblemError('invalid', `${path} would not read back as the text you have. Nothing was changed.`, 'Take out the characters you added last, or save the file as UTF-8 with another program.');
           files.set(path, text);
           changed();
           if (text.includes('somebody else')) {

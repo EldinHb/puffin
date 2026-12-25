@@ -1,6 +1,6 @@
 import { writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { afterEach, beforeEach, expect } from 'vitest';
+import { delimiter, join } from 'node:path';
+import { afterEach, beforeEach, expect, vi } from 'vitest';
 import type { AgentAdapter, TurnInput } from '../src/engine/agents/agent.ts';
 import { gitWith } from '../src/plugins/git/engine.ts';
 import type { PullRequestItem } from '../src/protocol/index.ts';
@@ -35,8 +35,14 @@ export async function connected() {
   return client;
 }
 
+export async function gitHubOnPath(): Promise<GitHubStandIn> {
+  const bin = join(home, 'stand-ins');
+  vi.stubEnv('PATH', [bin, process.env.PATH].join(delimiter));
+  return GitHubStandIn.start(bin);
+}
+
 beforeEach(async () => {
-  github = await GitHubStandIn.start(home);
+  github = await gitHubOnPath();
   repo = github.add(home, AT);
   git('remote', 'add', 'origin', `git@github.com:${AT}.git`);
   git('push', '-q', 'origin', 'main');

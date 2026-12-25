@@ -138,7 +138,7 @@ export function openDiff(repositoryId: string, path?: string) {
 // ---- Commit ----
 
 /** What the user wrote for the next commit, by repository. */
-export const messages = savedStore<Record<string, string>>('commit-messages', {}, (saved) =>
+export const messages = savedStore<Record<string, string>>('git-messages', {}, (saved) =>
   isRecord(saved) ? Object.fromEntries(Object.entries(saved).filter((one): one is [string, string] => typeof one[1] === 'string')) : null,
 );
 export const write = (repositoryId: string, text: string) => messages.set((all) => ({ ...all, [repositoryId]: text }));

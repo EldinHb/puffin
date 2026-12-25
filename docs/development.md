@@ -72,8 +72,9 @@ A copy is `<copies>/<10 letters>/<name of the repository>`, with a git repositor
 | In a real project | What the user sees |
 | --- | --- |
 | `node_modules` or `.env` missing | The chat names what the copy lacks, and the agent knows it too. With a setup command and a list of files to copy they are there. A setup that fails stops the turn, with its output; Continue tries again |
+| Links by full path into the project | In the copy they lead to the same place in the copy, and in a result to that in the user's folder, also those that the agent makes. A link into another repository of the chat stays as the user has it, so it leads to the user's own folder |
 | Submodules | The folder is empty in the copy and is named as missing; `git submodule update --init` can be the setup. A changed submodule is not accepted, and the result says so |
-| The setup changes files that git has, such as a lock file | They stay in the copy and are named with the step. They are not in the result, unless the agent changes them further |
+| The setup changes files that git has, such as a lock file | They stay in the copy and are named with the step. They are not in the result, unless the agent changes them further, and the result names them (`notes`). Newer commits win from them. In a file where the copy got something else since, by an Accept or newer commits, being as the setup made it is a change like any other |
 | A listed file is a link | The copy gets its content, not the link, so nothing leads back to the user's file. A link that leads out of the project is not copied and is named as missing |
 | LFS | Works with `git-lfs` installed. The lines of such a file are not shown. Without the program no copy can be made, and the step says that a filter failed |
 | A large repository | With 50,000 files (400 MB) the first message took 17 seconds, each later turn about 3 more, and Accept 4.5. Writing all files anew would take 11 instead of 17, and 400 MB for each chat. The step “Make a copy to work in” shows meanwhile, and Stop ends it at once. On APFS a copy takes no room for its history and for files that are the same as the user's; on another disk they are copied whole |
@@ -89,6 +90,7 @@ A copy is `<copies>/<10 letters>/<name of the repository>`, with a git repositor
 | The branch moved on | Accept merges beside the newer commits and says how many there were. When both changed the same lines, nothing changes and the agent can solve it |
 | The branch was rewritten since the work began (amend, rebase, reset, squash) | Accept is refused with `outdated`. `solveConflict` puts the work on the branch as it is now. Without a clash no agent is needed, and the same result shows what is left. The same goes when newer commits moved a file that the work changes, so that Accept would write a path that is not on the card. A branch whose files are the same (a reworded message) needs nothing |
 | Files still clash after newer commits came into the copy: the agent did not solve it, or was stopped | The result has them in `clashes`, has the problem `conflict`, and Accept refuses it. What the merge reported counts, and not what a file looks like. One with conflict markers is open until those lines are gone, also under another name. One without (binary, deleted or renamed on one side, a link, a large file) is open until its content or mode changes, it is deleted, or the user says that it is solved (`lookAgain`); saving it unchanged is not enough. Once solved, it stays solved, unless its lines with `<<<<<<<` or `>>>>>>>` come back, such as from a stash. Lines that look like markers in other files, and lines of `=======` that a file has of itself, do not count. Every one of them is in `files`, also when the copy has no difference there. No tests run meanwhile |
+| An Accept is half done after a crash, and the next start could not finish it, such as when a disk is away | Everything else that changes the result or the copies is refused until it is finished: `Results.change` asks `checkFinished`, and `tests/half-done.test.ts` lists the actions. A message finishes it first. |
 | Puffin could not look at what a turn changed (a file or folder that cannot be read, a git that fails), or the engine went down in it | The turn has `isUnseen` and a `problem`, also when it was stopped. An older open result has the problem `outdated` and Accept refuses it, until Puffin could look: at the next turn, at `lookAgain`, or at `solveConflict`, which then starts no turn. A look that fails marks it too. One accepted in part gets the same mark, and only a next turn replaces it. Throwing away always works: a copy that Puffin cannot read whole moves to the kept folder, and the chat says where |
 | The repository of a copy is broken | It gets a new one around the same files, a step in the chat says so, and the old one is kept. Only what git itself says counts as broken. When a check fails for another reason, the turn fails and the repository stays |
 | The agent began a merge itself and did not finish it | The same. What has no markers is open until `git add` |
@@ -157,11 +159,11 @@ const { chatId } = await request('startChat', { projectId, agentId, modelId, eff
 - **After Bring back or undoing a rewind:** the answer has `saved`: files in the copy that someone changed by hand since, each with the `place` of that version. Name them when there are any.
 - **Before removing a chat:** `worktree.kept` names what the agent committed on other branches (`name`, such as `feature`, `tag v2` or `stash`) and where it stays (`ref`). `worktree.identity` is not for the window.
 - **Commit message:** `result.repositories[].message` has the proposal, a first line and sometimes more below an empty line. Let the user change it, and give only what they changed: `acceptResult({ ...ids, messages: [{ repositoryId, message }] })`. An empty one is refused. It stays with the result, also when Accept is refused.
-- **Rewind:** `rewind({ chatId, turnId })` takes that turn and later ones away in all copies, and returns the text for the draft. While `chat.rewoundAt` is set, `undoRewind` brings them back. What someone changed by hand in the copy before a rewind is kept in `listKept` too. After a rewind, its undo and Bring back, Puffin looks at the copies again, so the card has what the copy has. When that look fails, what you asked is done all the same and the card says that it is not whole; without a card the chat says so.
+- **Rewind:** `rewind({ chatId, turnId })` takes that turn and later ones away in all copies, and returns the text for the draft. While `chat.rewoundAt` is set, `undoRewind` brings them back. What someone changed by hand in the copy before a rewind is kept in `listKept` too. After a rewind, its undo and Bring back, Puffin looks at the copies again, so the card has what the copy has. When that look fails, what you asked is done all the same and the card says that it is not whole; without a card the chat says so. The same when Puffin could not put the files in the copy: the card has the problem `outdated`, and the next message, the button or the next start does it first.
 - **A card "tests-fail" with `asksFor`:** the tests of a watch asked for these files, folders or ports (`localhost:5432`), which are closed. Offer to open each, none chosen beforehand, and say that the agent can read them too. `text` says which of them were really refused, which only the tests name, and which program listens on a port. Give what the user chose as `open` in `answerWatch`; it can refuse one, with a reason.
 - **Limit:** `chat.limit` in dollars. `usedBy(chatState)` is what the chat used, with the turn that is going on. A `limit` item waits for `answerLimit`: another limit, `none` to go on without one, or null to stop. `updateChat({ chatId, limit })` changes it at any time, also while the agent works.
 - **What agents can do:** `agent.takesMessages` is false when a message waits for the end of the turn. `agent.warnings` are for the user to read once.
-- **Notifications of the system:** `src/ui/shell/news.ts` decides what one says and when it is over, `notices.ts` beside it follows the window, and the app only shows it (`window.puffin.notify`). With `PUFFIN_HIDDEN=1` nothing is shown. macOS shows them only for a signed app; without a certificate, as with `npm start`, the app is called Electron in System Settings, and macOS may refuse.
+- **Notifications of the system:** `src/ui/shell/news.ts` decides what one says and when it is over, `notices.ts` beside it follows the window, and the app only shows it (`window.puffin.notify`). A plugin adds its own with `news` of its window half. With `PUFFIN_HIDDEN=1` nothing is shown. macOS shows them only for a signed app; without a certificate, as with `npm start`, the app is called Electron in System Settings, and macOS may refuse.
 - **Folder dialog:** `window.puffin.chooseFolder()`, then `request('addProject', { folder })`.
 - **Trust:** while `repository.trustedAt` is null nothing runs in the folder, and starting or continuing a chat is refused with `not-trusted`. Ask one question that names what is in `repository.brings`, then `request('trustRepository', { repositoryId, brings })` with the same list. `folder-changed` means the list is new: show it and ask again. `trustedAt` can become null again, when the project's Claude settings changed. A message that is refused for this was not sent, so keep it in the draft.
 - **Answers** name `chatId`, `turnId` and `itemId`, taken from the item.
@@ -192,8 +194,8 @@ const { chatId } = await request('startChat', { projectId, agentId, modelId, eff
 - **Themes** are data in the manifest of a plugin: `state.plugins` with `manifest.theme`, of those that are on. All shapes and the functions to CSS are in `src/protocol/look.ts`:
   - `sizesCss(theme)` gives the tokens that are no colours; what is left out stays as in the standard theme. `shapes` go through `theme/shapes.ts` (degrees to radians).
   - A theme with `colours` of its own: put those of the mode over what `coloursFrom` gives, and pass the whole palette through `readable`. It moves the texts that could not be read, also for who asks the system for more contrast. A palette from a seed alone needs nothing.
-  - `partsCss(theme)` gives one style sheet. It works on what has `data-part="<name>"`; the names are `BOXES` and `LEAVES`. What is chosen has `aria-selected`, `aria-pressed`, `aria-current` or `data-selected`. Put **`data-own`** on what is only of Puffin: approvals and trust, the review before something is sent, the card of Accept, and the bar with the name of a plugin. No rule reaches it or anything in it. Approvals, commands and changes in code never use a font from `theme.fonts`, nor icons from `theme.paths`.
-  - Ledger is `src/plugins/ledger/plugin.json`, and is in `state.plugins` like any other. `THEMES.ledger` can go once Appearance reads it from there; `tests/look.test.ts` keeps the two the same until then.
+  - `partsCss(theme)` gives one style sheet. The window matches the names (`BOXES` and `LEAVES`) to its own classes in `src/ui/theme/parts.ts`, so that nothing has to be marked in the screens; `OWN` there is what no rule reaches: approvals and trust, the window with rights, the review before something is sent, and the card of Accept. Who changes the class of such a part changes it there too. Approvals, commands and changes in code never use a font from `theme.fonts`, nor icons from `theme.paths`.
+  - Ledger is `src/plugins/ledger/plugin.json`, and is in `state.plugins` like any other.
 - **The checker** of a folder is `readPlugin` in `src/engine/plugin-folder.ts`. It returns what it read, so what is installed is what was checked.
 - **Plugins from outside** have `outside` in `state.plugins`; what comes with Puffin has `null` there.
   - **Look:** `lookAtPlugin` with a folder or an address, or `lookForUpdate`, gives a `proposal`. `findings` say what is wrong, by place. With `isSame` there is nothing to do; without `mayInstall` there is no button. With `needsYes` show the window with rights, and otherwise one click will do.
@@ -217,6 +219,8 @@ With the fake agent these play in memory, and nothing is sent:
 | Do | Shows |
 | --- | --- |
 | Write a file with “somebody else” in it | It changes on the disk a moment later |
+| Save a file with “all at once” in it | A refusal, as of a file with mixed line ends in which too much changed |
+| Save a file with “half a character” in it | A refusal, as when the file would not read back as the text in the editor |
 | `serve`, `flood`, `exit` in a terminal | A program that goes on, 3 MB of output, the end |
 | Commit with “hook” in the message | A hook that says no |
 | Fetch, then pull | Both sides have new commits |
@@ -241,7 +245,7 @@ With the real agents files, search, terminal, git and GitHub are real, watching 
 
 `src/engine/agents/claude.ts` runs the `claude` you installed, through the Agent SDK. Nothing else imports the SDK, and `overrides` in `package.json` keeps npm from downloading the SDK's own copy of `claude`. Each turn is one process that resumes the session. Tested with Claude Code 2.1.358 and SDK 0.3.358; it needs 2.1.327 or later. After a rewind it goes on in a fork at the last message that still counts. The cost is asked after each step, with a function of the SDK that is still marked as experimental, so that a limit stops a turn halfway; without it the limit counts from the end of the turn.
 
-**Sign-in** happens in `claude` itself. Puffin only asks it whether somebody is signed in, and passes the environment of your shell on, as a terminal does. While something is wrong it looks again every five seconds.
+**Sign-in** happens in `claude` itself. Puffin only asks it whether somebody is signed in, and passes the environment of your shell on, as a terminal does. While something is wrong it looks again every five seconds. That nobody is signed in counts after three answers in a row: `claude` also says so when macOS refuses it the key for a moment.
 
 **The environment** of the agent is that of your terminal, with your GitHub tokens and SSH agent, because signing in, projects and `gh` need it. With the sandbox on, those two are taken out. Puffin's own git commands get only a few variables, such as `PATH` and `HOME`.
 
@@ -441,12 +445,16 @@ A word in the message chooses what it does:
 | `long` | About eight seconds of Markdown: headings, code, a table, many paragraphs |
 | `job` in the first message | Work in copies, with an open result. Of a repository with commands, the setup and tests run; one with `fail` in it fails |
 | `clash`, `editing`, `unplugged`, `halfway` in that same message | The first Accept is refused by newer commits, by a file you are editing, because the repository is away, or is done in part (with two repositories) |
-| `torn` in that same message | The first Accept is broken off before any repository has the work |
+| `torn` in that same message | The first Accept is broken off before any repository has the work. With another commit message the next one is refused, as one that is half done |
+| `unfinished` in that same message | The first Accept is half done. Throwing away and rewinding are refused until Accept, or a message, finishes it |
+| `jammed` in that same message | Puffin cannot put the files in the copy after a rewind or after throwing away. “Bring it up to date” or a message does it |
 | `clash` and `unsolved` in that same message | After “Let the agent solve it” a file still clashes (`clashes`), until the agent goes on or you say that you solved it (`lookAgain`). With `stubborn` too: the first time that you say so it still clashes. With `photo` too: what clashes is a picture that is no change |
+| `unreadable` | Puffin cannot look at what that turn changed, until “Bring it up to date” |
 | `rewritten` in the first message | The first Accept is refused, because the branch was rewritten (`outdated`). Bringing it up to date starts no turn |
 | `program`, `picture`, later too | A file that can now be run as a program (`canRun`); one that is not text (`isBinary`) |
 | `both`, `submodule`, `hook`, `why`, later too | Changes in every repository; a gap; a commit hook that Accept does not run (`skippedHooks`); a turn that changes nothing |
 | `other branch` | Commits on `feature` in the copy, which are not in the result (`worktree.kept`), for removing the chat |
+| `take the rest back`, `leave out`, later too | The agent takes back what is not accepted yet; Puffin leaves changes out and says so in the chat (`about` of a step) |
 | `large` | A changed file of 20,000 lines |
 | `newer` in the first message | Accept finds three newer commits on the branch and takes the work in beside them (`accepted.newer`) |
 | `elsewhere`, `saving` in the first message | Accept only moves the branch (`accepted.isElsewhere`); a file was saved during it (`accepted.saved`) |
@@ -456,11 +464,24 @@ A word in the message chooses what it does:
 | `low room` in the first message | The disk is nearly full (`state.lowRoom`), until you delete something of `listKept` |
 | `unnamed`, `own message` | The agent proposes no commit message, so it is made from yours; the other repositories get a message of their own |
 | `repository` | Asks for the folder `greenhouse-api` beside yours. With `only read` too: to read it |
+| `team`, best in the first message | Proposes a team; see below |
 | `expensive` | Two dollars for each of four steps, to reach a limit |
 | anything, in the mode Plan | A plan that waits for you. After your yes the rest of this table |
 | anything, in the mode Ask | The same as below, with a question before the edit and one before the tests |
 | anything else | Text, four steps, an answer and a result with changed files |
 
 It takes a message you send during a turn after its next step. During `long` there are no steps, so the message waits for the end. There are three: Fake agent, Fake Codex with modes of its own and no known price, and Fake Antigravity, which takes no messages during a turn, has warnings, and goes to Auto only between two turns. A chat with several repositories always works in copies. The fake agent has one model with efforts and a price, others without either, and one that is older than another. Fake Small has no Auto. In Auto and Full access the words above ask nothing, except `push` in Auto. New behaviour goes in `src/engine/agents/fake.ts`.
+
+**A team.** With `team` in the message the agent proposes three tasks for Backend and Frontend, and Puffin adds a reviewer. After your yes the whole team is played, up to one result. These words in the same message change what happens to the first task, and can be used together:
+
+| Word | Shows |
+| --- | --- |
+| `approval` | A worker asks for approval, in the chat of the lead |
+| `asks the lead`, `asks the user` | A question that the lead answers, or that it asks you |
+| `message` | A message from one worker to another |
+| `overlap`, `red tests`, `finding` | The task comes back once: a clash, failed tests (the repository needs a test command), or the reviewer found something |
+| `forgets`, `breaks` | The worker ends twice without handing in, or its turn fails; both end with the lead |
+| `slow` | Ten more steps, to try Stop and Continue. With `limit` on the card: reaching it |
+| `chain` | The engine refuses the plan, because nothing in it could be done at the same time |
 
 One more thing to try: a file named `signed-out` in the data folder makes it report that nobody is signed in, until you delete it. With a file named `late`, Fake Codex does not answer until you delete it. A file named `hold` there makes it stop writing after the words in the file, until you change or delete it.

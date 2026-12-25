@@ -9,6 +9,7 @@ import {
   hiddenIn,
   moveTo,
   neighbour,
+  paneById,
   paneOfTab,
   panesOf,
   readLayout,
@@ -126,10 +127,12 @@ interface Opening {
   isIt?: (tab: Tab) => boolean;
   /** Next to the focused pane, for what belongs to something in it. */
   isBeside?: boolean;
+  /** In the pane of this tab, for what came from it. */
+  beside?: string;
 }
 
 /** Opens something in the focused pane, or shows the tab that already has it. Nothing is ever open twice. */
-export function openTab(kind: string, about: string | null, { isIt = (tab) => tab.about === about, isBeside = false }: Opening = {}): Tab {
+export function openTab(kind: string, about: string | null, { isIt = (tab) => tab.about === about, isBeside = false, beside }: Opening = {}): Tab {
   const { layout, tabs } = workspace.get();
   const open = tabs.find((tab) => tab.kind === kind && isIt(tab));
   if (open) {
@@ -139,7 +142,7 @@ export function openTab(kind: string, about: string | null, { isIt = (tab) => ta
     return open;
   }
   const tab = newTab(kind, about);
-  const from = focusedPane(layout);
+  const from = (beside && paneOfTab(layout, beside)) || focusedPane(layout);
   const { layout: next, paneId } = isBeside ? putBeside(layout, tab.id) : { layout: moveTo(layout, from.id, tab.id), paneId: from.id };
   const pane = panesOf(layout.root).find(({ id }) => id === paneId);
   const blank = tabs.find((one) => pane?.tabs.includes(one.id) && isBlank(one));
@@ -156,6 +159,23 @@ function putBeside(zoomed: Layout, tabId: string): { layout: Layout; paneId: str
   if (!right && place && fits(place, 'right')) return { layout: splitAt(layout, id, 'right', tabId), paneId: null };
   const paneId = right ?? panesOf(layout.root).find((pane) => pane.id !== id)?.id ?? id;
   return { layout: moveTo(layout, paneId, tabId), paneId };
+}
+
+/**
+ * Opens something that the user did not ask for just now, next to the tab that it belongs to. What is in
+ * view stays there, and so does the focus: without room for a pane of its own it goes behind another tab.
+ */
+export function openQuietly(kind: string, about: string, besideId: string) {
+  const { layout, tabs } = workspace.get();
+  const pane = paneOfTab(layout, besideId);
+  if (!pane || findTab(kind, about)) return;
+  const tab = newTab(kind, about);
+  const place = isTabInView(besideId) && !layout.zoomId ? shownIn(layout, area.get()).panes.get(pane.id) : undefined;
+  const right = place && neighbour(layout, pane.id, 'right', area.get());
+  const to = (right && paneById(layout, right)) || pane;
+  const isSplit = place && !right && fits(place, 'right');
+  const next = isSplit ? splitAt(layout, pane.id, 'right', tab.id) : showTab(moveTo(layout, to.id, tab.id), to.active);
+  update({ layout: { ...focusPane(next, layout.focusId), zoomId: layout.zoomId }, tabs: [...tabs, tab] }, true);
 }
 
 /** Closes a tab. The working area is never empty: after the last tab a new chat opens. */

@@ -2,6 +2,7 @@ import { memo, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } f
 import { chatStatus, needsYou, resultStatus, toProblem, type Chat, type NeedsYouItem } from '../../protocol/index.ts';
 import { hasResultProblem } from '../chat/results.ts';
 import { goToAsk, newChat, openChat, removeChat } from '../chat/actions.ts';
+import { withoutOldRuns } from '../chat/runs.ts';
 import { request, useEngine } from '../client.ts';
 import { chatCommands, run } from '../commands/commands.ts';
 import { Icon } from '../components/Icon.tsx';
@@ -36,7 +37,7 @@ export function ChatList() {
   );
 }
 
-const ASK_ICONS: Record<Exclude<NeedsYouItem['kind'], 'result'>, IconName> = { question: 'help', approval: 'shield', plan: 'checklist', limit: 'pause_circle', repository: 'folder', 'pull-request': 'arrow_upward', review: 'checklist', watch: 'error' };
+const ASK_ICONS: Record<Exclude<NeedsYouItem['kind'], 'result'>, IconName> = { question: 'help', approval: 'shield', plan: 'checklist', limit: 'pause_circle', repository: 'folder', 'pull-request': 'arrow_upward', review: 'checklist', watch: 'error', team: 'checklist' };
 const iconOf = (item: NeedsYouItem) => (item.kind !== 'result' ? ASK_ICONS[item.kind] : resultStatus(item).icon === 'problem' ? 'error' : 'check_circle');
 
 /** Everything that waits for you. Answers are given in the chat; a row only takes you there. */
@@ -64,6 +65,7 @@ function nameOf(item: NeedsYouItem): string {
   if (item.kind === 'limit') return 'Stopped at its limit';
   if (item.kind === 'result') return resultStatus(item).text;
   if (item.kind === 'repository') return 'Asks for a repository';
+  if (item.kind === 'team') return 'Proposes a team';
   if (item.kind === 'plan') return 'A plan is ready';
   if (item.kind === 'pull-request') return 'Pull request to open';
   if (item.kind === 'review') return 'Review to post';
@@ -78,8 +80,7 @@ function ProjectChats({ id, name, place }: { id: string; name: string; place: st
   // The ids as one text, so that streaming does not draw the list again.
   const ids = useMemo(
     () =>
-      [...chats.values()]
-        .filter(({ chat }) => chat.projectId === id)
+      withoutOldRuns([...chats.values()].filter(({ chat }) => chat.projectId === id))
         .sort((a, b) => b.chat.updatedAt - a.chat.updatedAt)
         .map(({ chat }) => chat.id),
     [chats, id],
@@ -130,8 +131,9 @@ const ChatRow = memo(function ChatRow({ chatId }: { chatId: string }) {
       void removeChat(chatId, () => next?.focus());
     }
   };
-  // Done says nothing, and what needs you is at the top of the list already.
-  const isQuiet = state === 'done' || state === 'new' || state === 'needs-you';
+  // Done says nothing, and what needs you is at the top of the list already. A team that got stuck asks nothing there.
+  const isStuck = chat.team?.state === 'stopped' && chat.team.problem !== null;
+  const isQuiet = state === 'done' || state === 'new' || (state === 'needs-you' && !isStuck);
 
   return (
     <div

@@ -17,11 +17,13 @@ import { limitChoices, limitItems, limitName, money, whyNoLimit } from './limit.
 import { splitModels } from './models.ts';
 import { MODE_ICONS, modeItems, nextMode } from './modes.ts';
 import { Notice } from './Notice.tsx';
+import { nameOfPointed, points, setPoint } from './pointed.ts';
+import { PointedNote } from './PointedNote.tsx';
 import { addItem, nameOf, openRepositories, placeOfTab } from './repositories.ts';
 import { sending } from './sending.ts';
 import { SourceLink } from './SourceLink.tsx';
 import { Trust } from './Trust.tsx';
-import { isWorking, totalUse } from './turns.ts';
+import { isAtWork, isWorking, totalUse } from './turns.ts';
 import { describeUse } from './Work.tsx';
 
 /** The message box of a chat, with everything that belongs to it. A chat without `chat` has not started. */
@@ -29,7 +31,8 @@ export function Composer({ tabId, chat, onSend }: { tabId: string; chat: ChatSta
   const key = chat?.chat.id ?? tabId;
   const text = useStore(drafts, (all) => all[key] ?? '');
   const box = useRef<HTMLTextAreaElement>(null);
-  const isBusy = chat !== undefined && isWorking(chat);
+  const isBusy = chat !== undefined && isAtWork(chat);
+  const hasTeam = chat?.chat.team?.state === 'working';
   const hasModes = useEngine((state) => state.agents.some(({ modes }) => modes.length > 0));
 
   const submit = (event?: FormEvent) => {
@@ -68,13 +71,14 @@ export function Composer({ tabId, chat, onSend }: { tabId: string; chat: ChatSta
   return (
     <form className={cx('composer', chat && chat.chat.repositories.length > 1 && 'stacked')} onSubmit={submit}>
       {!chat && <About tabId={tabId} />}
+      <PointsAt tabId={tabId} draftKey={key} />
       <textarea
         ref={box}
         rows={1}
         data-first
         data-mode-keys={hasModes || undefined}
         aria-label="Message"
-        placeholder={!chat ? 'Say what you want to make or fix' : isBusy ? 'Add something while it works' : 'Reply'}
+        placeholder={!chat ? 'Say what you want to make or fix' : isBusy ? `Add something while ${hasTeam ? 'they work' : 'it works'}` : 'Reply'}
         value={text}
         onChange={(event) => setDraft(key, event.target.value)}
         onKeyDown={onKeyDown}
@@ -86,7 +90,7 @@ export function Composer({ tabId, chat, onSend }: { tabId: string; chat: ChatSta
         </div>
         <span className="grow" />
         {isBusy && (
-          <button type="button" className="send" aria-label="Stop" data-tip="Stop the agent" onClick={() => void stopTurn(key)}>
+          <button type="button" className="send" aria-label="Stop" data-tip={hasTeam ? 'Stop all agents' : 'Stop the agent'} onClick={() => void stopTurn(key)}>
             <Icon name="stop" filled />
           </button>
         )}
@@ -120,6 +124,28 @@ function About({ tabId }: { tabId: string }) {
         <Icon name="close" />
       </button>
     </div>
+  );
+}
+
+/** What the message points at in the browser. */
+function PointsAt({ tabId, draftKey }: { tabId: string; draftKey: string }) {
+  const pointed = useStore(points, (all) => all[draftKey]);
+  if (!pointed) return null;
+  return (
+    <PointedNote pointed={pointed}>
+      <button
+        type="button"
+        className="icon"
+        aria-label={`Leave out ${nameOfPointed(pointed)}`}
+        data-tip="Leave it out"
+        onClick={() => {
+          setPoint(draftKey, null);
+          focusInside(tabId);
+        }}
+      >
+        <Icon name="close" />
+      </button>
+    </PointedNote>
   );
 }
 
@@ -196,6 +222,11 @@ function Waiting({ chat: state }: { chat: ChatState }) {
       {chat.waiting.map((message) => (
         <li key={message.id}>
           <span data-tip={message.text}>{message.text}</span>
+          {message.pointed && (
+            <small className="dim" data-tip={`Points at ${nameOfPointed(message.pointed)}`}>
+              <Icon name="ads_click" />
+            </small>
+          )}
           <small className="dim">{!isBusy ? 'Not sent' : takesMessages ? 'Waits for the agent' : 'Waits until the agent is done'}</small>
           <button type="button" className="icon" aria-label="Take back" data-tip="Take back" onClick={() => void takeBack(chat.id, message.id)}>
             <Icon name="undo" />

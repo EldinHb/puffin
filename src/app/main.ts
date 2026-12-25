@@ -233,16 +233,19 @@ ipcMain.handle('opens-at-login', (event, isOn: unknown) => {
 // Without the standard menu, whose Reload and Close Window keys would throw work away by accident.
 function setMenu() {
   // The page has a command with each of these ids. It gets the keys first, so nothing happens twice.
-  const command = (id: string, label: string, accelerator: string): MenuItemConstructorOptions => ({
+  const command = (id: string, label: string, accelerator?: string): MenuItemConstructorOptions => ({
     id,
     label,
-    accelerator,
+    ...(accelerator && { accelerator }),
     click: () => window?.webContents.send('menu', id),
   });
   const view = [
     command('zoom-in', 'Zoom In', 'CommandOrControl+Plus'),
     command('zoom-out', 'Zoom Out', 'CommandOrControl+-'),
     command('actual-size', 'Actual Size', 'CommandOrControl+0'),
+    { type: 'separator' as const },
+    // A way out of a theme that makes the window hard to use.
+    command('theme-standard', `Use ${PRODUCT}’s Own Look`),
   ];
   const forDevelopment: MenuItemConstructorOptions[] = isDevelopment ? [{ type: 'separator' }, { role: 'reload' }, { role: 'toggleDevTools' }] : [];
   Menu.setApplicationMenu(

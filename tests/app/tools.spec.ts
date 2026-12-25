@@ -19,7 +19,7 @@ async function openFile(garden: Puffin, ...path: string[]) {
 
 test('the rail, tabs, commands and keys come from the plugins, and go when one is turned off', async ({ garden }) => {
   const { page } = garden;
-  await expect(page.locator('#rail button')).toHaveCount(5); // Chats, files, search, git, settings.
+  await expect(page.locator('#rail button')).toHaveCount(8); // Chats, files, search, git, board, schedules, plugins, settings.
   await openFile(garden, 'src', 'frost', 'warning.ts');
   await expect(garden.tab('warning.ts')).toBeVisible();
   await garden.paneKey('t');
@@ -27,9 +27,11 @@ test('the rail, tabs, commands and keys come from the plugins, and go when one i
   await page.keyboard.type('serve\n');
   await expect(garden.tab('serve')).toBeVisible();
 
+  const turn = (name: string) => garden.turnPlugin(name);
   await garden.palette('plugins');
-  const turn = (name: string) => garden.view.getByRole('switch', { name }).click();
-  await turn('Files');
+  await row(page, 'Files').click();
+  await category(page, 'Files').click();
+  await garden.view.getByRole('switch', { name: 'Files' }).click();
   await expect(category(page, 'Files')).toHaveCount(0);
   await expect(garden.tab('warning.ts')).toHaveCount(0);
   // The list that was open is gone too, so the chats are back.
@@ -38,6 +40,8 @@ test('the rail, tabs, commands and keys come from the plugins, and go when one i
   await expect(page.getByRole('dialog')).toContainText('a program in a terminal');
   await page.getByRole('dialog').getByRole('button', { name: 'Turn off' }).click();
   await expect(garden.tab('serve')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Open in this pane' })).toBeVisible(); // The browser is still there.
+  await turn('Browser');
   await expect(page.getByRole('button', { name: 'Open in this pane' })).toHaveCount(0);
   await page.keyboard.press('Meta+k');
   await page.keyboard.type('new terminal');
@@ -47,6 +51,62 @@ test('the rail, tabs, commands and keys come from the plugins, and go when one i
   await turn('Files');
   await expect(category(page, 'Files')).toBeVisible();
   await openFile(garden, 'warning.ts');
+});
+
+test('a save that is refused says why and what to do, and what was typed stays', async ({ garden }) => {
+  const { page } = garden;
+  await openFile(garden, 'src', 'frost', 'warning.ts');
+  await editor(garden).click();
+  await page.keyboard.press('Meta+ArrowDown');
+  await page.keyboard.type('// all at once');
+  await page.keyboard.press('Meta+s');
+  const refused = garden.view.getByRole('alert');
+  await expect(refused).toContainText('src/frost/warning.ts has more than one kind of line end, and too much changed in it at once to see which line had which. Nothing was changed. Change less between two saves');
+  await expect(editor(garden)).toContainText('// all at once');
+  await expect(editor(garden)).toBeFocused();
+  await expect(mark(garden, 'warning.ts')).toBeVisible();
+  await expect(garden.view.getByRole('button', { name: 'Save' })).toBeEnabled();
+  for (const theme of ['light mode', 'dark mode', 'ledger']) {
+    await garden.palette(theme);
+    await garden.settled();
+    expect.soft((await weakText(page)).weak, theme).toEqual([]);
+  }
+  await page.waitForTimeout(400); // It is kept a moment after the last key.
+  await page.reload();
+  await expect(editor(garden)).toContainText('// all at once');
+  await expect(mark(garden, 'warning.ts')).toBeVisible();
+
+  await editor(garden).click();
+  await page.keyboard.press('Meta+s');
+  await expect(refused).toBeVisible();
+  await page.keyboard.press('Meta+ArrowDown');
+  for (let left = '// all at once'.length; left; left--) await page.keyboard.press('Backspace');
+  await expect(refused).toHaveCount(0); // There is nothing to save any more.
+  await page.keyboard.type('// less');
+  await page.keyboard.press('Meta+s');
+  await expect(mark(garden, 'warning.ts')).toHaveCount(0);
+});
+
+test('a file that is not on the disk any more: what you typed can be saved again, and a refusal takes none of it', async ({ garden }) => {
+  const { page } = garden;
+  await openFile(garden, 'src', 'frost', 'warning.ts');
+  await editor(garden).click();
+  await page.keyboard.press('Meta+ArrowDown');
+  await page.keyboard.type('// half a character');
+  await garden.ask('callPlugin', { pluginId: 'files', name: 'remove', params: { place: { kind: 'own', repositoryId: await garden.repository() }, path: 'src/frost/warning.ts' } });
+  const again = garden.view.getByRole('button', { name: 'Save it again' });
+  await again.click();
+  await expect(garden.view.getByRole('alert').filter({ hasText: 'would not read back as the text you have. Nothing was changed. Take out the characters you added last' })).toBeVisible();
+  await expect(editor(garden)).toContainText('// half a character');
+  await garden.settled();
+  if (process.env.PUFFIN_SHOTS) await page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/gone-refused.png` });
+  expect((await weakText(page)).weak).toEqual([]);
+  await editor(garden).click();
+  await page.keyboard.press('Meta+ArrowDown');
+  for (let left = 'a character'.length; left; left--) await page.keyboard.press('Backspace');
+  await again.click();
+  await expect(garden.view.getByRole('alert')).toHaveCount(0);
+  await expect(mark(garden, 'warning.ts')).toHaveCount(0);
 });
 
 test('a file: change it, save it, and what is not saved is still there after a restart', async ({ garden }) => {

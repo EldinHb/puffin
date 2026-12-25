@@ -14,6 +14,23 @@
 .filled { background: var(--primary); color: var(--on-primary); }
 .tonal { background: var(--secondary-container); color: var(--on-secondary-container); }
 .text { color: var(--primary); padding: 0 10px; }
+.toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  min-height: 30px;
+  padding: 0 12px 0 10px;
+  border-radius: var(--r-full);
+  background: var(--surface-container-highest);
+  font-weight: 560;
+  white-space: nowrap;
+  position: relative;
+  transition: border-radius var(--fast) var(--spring), background-color .15s;
+}
+.toggle .ic { width: 18px; height: 18px; }
+.toggle[aria-pressed=true] { background: var(--primary); color: var(--on-primary); border-radius: var(--r-s); }
+.toggle:disabled { opacity: .5; }
 .chip {
   background: var(--surface-container-highest);
   color: var(--on-surface);
@@ -32,7 +49,7 @@
 .send:hover { border-radius: var(--r-m); }
 
 /* Hover and press are a veil in the colour of the text. */
-.filled::after, .tonal::after, .text::after, .chip::after, .icon::after, .item::after, .send::after, .option::after, .rowbtn:is(button)::after {
+.filled::after, .tonal::after, .text::after, .chip::after, .icon::after, .item::after, .send::after, .toggle::after, .option::after, .tcard::after, .rowbtn:is(button)::after {
   content: '';
   position: absolute;
   inset: 0;
@@ -42,9 +59,9 @@
   transition: opacity .15s;
   pointer-events: none;
 }
-:is(.filled, .tonal, .text, .chip, .icon, .item, .send, .option, button.rowbtn):hover:not(:disabled)::after { opacity: .08; }
-:is(.filled, .tonal, .text, .chip, .icon, .send, .option):active:not(:disabled) { border-radius: var(--r-press); }
-:is(.filled, .tonal, .text, .chip, .icon, .item, .send, .option):active:not(:disabled)::after { opacity: .13; }
+:is(.filled, .tonal, .text, .chip, .icon, .item, .send, .toggle, .option, .tcard, button.rowbtn):hover:not(:disabled)::after { opacity: .08; }
+:is(.filled, .tonal, .text, .chip, .icon, .send, .toggle, .option):active:not(:disabled) { border-radius: var(--r-press); }
+:is(.filled, .tonal, .text, .chip, .icon, .item, .send, .toggle, .option):active:not(:disabled)::after { opacity: .13; }
 :disabled { cursor: default; }
 .filled:disabled { background: var(--surface-container-highest); color: var(--on-surface-variant); }
 

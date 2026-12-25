@@ -14,6 +14,7 @@ import { rescue } from './rescue.ts';
 import { fakeFetch } from '../plugins/fake-outside.ts';
 import { fakePlugins } from '../plugins/fakes.ts';
 import { browserPlugin } from '../plugins/browser/engine.ts';
+import { boardPlugin } from '../plugins/board/engine.ts';
 import { filesPlugin } from '../plugins/files/engine.ts';
 import { gitPlugin } from '../plugins/git/engine.ts';
 import { ledger } from '../plugins/ledger/engine.ts';
@@ -83,7 +84,7 @@ const engine = await startEngine({
   key: connectionKey(folder),
   build: __BUILD__,
   agents: scripted ? (['fake', 'codex', 'antigravity'] as const).map((id) => new FakeAgent(undefined, id, scripted)) : [new ClaudeAgent(folder), new CodexAgent(folder), new AntigravityAgent(folder)],
-  plugins: scripted ? fakePlugins() : [filesPlugin, searchPlugin, terminalPlugin, gitPlugin, schedulesPlugin(), browserPlugin, ledger],
+  plugins: scripted ? fakePlugins() : [filesPlugin, searchPlugin, terminalPlugin, gitPlugin, boardPlugin, schedulesPlugin(), browserPlugin, ledger],
   ...(scripted && { fetchPlugin: fakeFetch() }),
   copies: scripted ?? ((store, queue, kept) => new Worktrees(store, copiesFolder(folder), kept, queue)),
   onDamaged: stop,

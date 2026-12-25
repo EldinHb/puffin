@@ -4,7 +4,7 @@ import { toProblem, type Problem } from '../../../protocol/index.ts';
 import { Notice } from '../../chat/Notice.tsx';
 import { useStore } from '../../lib/store.ts';
 import { activeTab, retarget, workspace } from '../../panes/workspace.ts';
-import { appearance } from '../../theme/theme.ts';
+import { lookNow } from '../../theme/theme.ts';
 import { PlaceMark } from '../PlaceHead.tsx';
 import { keepFor } from '../kept.ts';
 import { isPlaceThere, placeKey } from '../where.ts';
@@ -61,16 +61,12 @@ export function TerminalTab({ about, isInView }: TabProps) {
     });
     const sizes = new ResizeObserver(fit);
     sizes.observe(parent.current!);
-    const looks = appearance.subscribe(() => own.look());
-    const systems = [matchMedia('(prefers-color-scheme: dark)'), matchMedia('(prefers-contrast: more)')];
-    const look = () => own.look();
-    systems.forEach((one) => one.addEventListener('change', look));
+    const looks = lookNow.subscribe(() => own.look());
     void document.fonts.ready.then(fit);
     return () => {
       stop();
       sizes.disconnect();
       looks();
-      systems.forEach((one) => one.removeEventListener('change', look));
       own.dispose();
       screen.current = null;
     };

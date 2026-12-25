@@ -1,0 +1,308 @@
+import type { Bridge } from '../../src/protocol/index.ts';
+import { weakText } from './contrast.ts';
+import { expect, test, type Puffin } from './driver.ts';
+
+// The tab of the browser, whose pages are played. Where a real page lies in the window is in browser-view.spec.ts.
+
+const address = (garden: Puffin) => garden.view.getByRole('textbox', { name: 'Address' });
+const note = (garden: Puffin) => garden.view.locator('.webnote');
+const body = (garden: Puffin) => garden.view.locator('.webbody');
+const button = (garden: Puffin, name: string) => garden.view.getByRole('button', { name, exact: true });
+
+/** How many there are in the app, with a tab or without. */
+const count = ({ page }: Puffin) =>
+  page.evaluate(async () => {
+    const reply = await (window as unknown as { puffin: Bridge }).puffin.browse('pages', {});
+    return reply.ok ? reply.value.pages.length : -1;
+  });
+
+async function go(garden: Puffin, to: string) {
+  await address(garden).fill(to);
+  await address(garden).press('Enter');
+}
+
+async function openBrowser(garden: Puffin, to?: string) {
+  await garden.palette('open a browser');
+  await expect(address(garden)).toBeFocused();
+  if (to) await go(garden, to);
+}
+
+test('a page: go somewhere, back, forward, stop, and what cannot be opened says why', async ({ garden }) => {
+  await openBrowser(garden);
+  await expect(garden.view).toContainText('No page yet');
+  await go(garden, 'localhost:3000/garden');
+  await expect(garden.tab('garden at localhost:3000')).toBeVisible();
+  await expect(body(garden)).toBeFocused();
+  await expect(body(garden).locator('.still')).toHaveAttribute('src', /^data:/);
+  await expect(button(garden, 'Back')).toBeDisabled();
+  await go(garden, 'localhost:3000/plants');
+  await expect(garden.tab('plants at localhost:3000')).toBeVisible();
+  await button(garden, 'Back').click();
+  await expect(garden.tab('garden at localhost:3000')).toBeVisible();
+  await button(garden, 'Forward').click();
+  await expect(garden.tab('plants at localhost:3000')).toBeVisible();
+
+  await go(garden, 'file:///etc/hosts');
+  await expect(garden.view.getByRole('alert')).toContainText('This browser only opens web pages');
+  await expect(address(garden)).toHaveValue('file:///etc/hosts'); // What was typed stays.
+  await address(garden).press('Escape');
+  await expect(address(garden)).toHaveValue(/localhost:3000\/plants/);
+
+  await go(garden, 'localhost:3000/slow');
+  await button(garden, 'Stop loading').click();
+  await expect(button(garden, 'Load again')).toBeEnabled();
+  await go(garden, 'localhost:4000/offline');
+  await expect(body(garden)).toContainText('Nothing listens on localhost:4000.');
+  await expect(garden.view.getByRole('alert')).toHaveCount(1);
+});
+
+test('what a page says stands in its own bar with its name, and what Puffin stopped can be allowed', async ({ garden }) => {
+  await openBrowser(garden, 'example.com/confirm');
+  await expect(note(garden)).toContainText('example.com says');
+  await expect(note(garden)).toContainText('Remove this garden?');
+  await expect(garden.page.getByRole('dialog')).toHaveCount(0);
+  await button(garden, 'Cancel').click();
+  await expect(garden.tab('You said no')).toBeVisible();
+  await expect(note(garden)).toHaveCount(0);
+  await go(garden, 'example.com/alert');
+  await expect(note(garden)).toContainText('The roses need water.');
+  await expect(button(garden, 'Cancel')).toHaveCount(0);
+  await button(garden, 'OK').click();
+  await go(garden, 'example.com/leave');
+  await expect(note(garden)).toContainText('Leave example.com?');
+  await button(garden, 'Stay').click();
+  await go(garden, 'example.com/private');
+  await expect(note(garden)).toContainText('which is on this computer');
+  for (const theme of ['light mode', 'dark mode', 'ledger']) {
+    await garden.palette(theme);
+    await garden.settled();
+    expect.soft((await weakText(garden.page)).weak, theme).toEqual([]);
+  }
+  await button(garden, 'Open it').click();
+  await expect(address(garden)).toHaveValue(/localhost:3000/);
+  await go(garden, 'example.com/download');
+  await expect(note(garden)).toContainText('garden.zip');
+  await button(garden, 'OK').click();
+  await expect(note(garden)).toHaveCount(0);
+});
+
+test('a page of the agent comes beside its chat without taking anything from you, and can be taken over', async ({ garden }) => {
+  const { page } = garden;
+  await garden.say('Hello');
+  await garden.send('browser: open {"address":"localhost:3000/garden"}\nbrowser: open {"address":"example.com"}');
+  await garden.box.fill('half a thought');
+  await expect(garden.tab('garden at localhost:3000')).toBeVisible();
+  await expect(page.locator('.pane:not(.away)')).toHaveCount(2);
+  await expect(garden.box).toBeFocused();
+  await expect(garden.box).toHaveValue('half a thought');
+
+  // The agent asks before it goes to another site, and has the page meanwhile.
+  await expect(garden.view.getByRole('button', { name: 'Allow once' })).toBeVisible();
+  const bar = page.locator('.webnote');
+  await expect(bar).toContainText('is using this page.');
+  await bar.getByRole('button', { name: 'Take over' }).click();
+  await expect(bar).toContainText('You have this page.');
+  await bar.getByRole('button', { name: 'Give back' }).click();
+  await expect(bar).toContainText('is using this page.');
+  await bar.getByRole('button', { name: 'Stop' }).click();
+  await expect(bar).toHaveCount(0);
+
+  // The chat has one page, so this is the same one.
+  await garden.tab('Hello').click();
+  await garden.palette('open a browser');
+  await expect(garden.view.locator('.webbody')).toBeFocused();
+  await expect(page.locator('.webview')).toHaveCount(1);
+});
+
+test('a page that opens another one gives it a tab beside it, and both are back after a restart', async ({ garden }) => {
+  await openBrowser(garden, 'localhost:3000/new-tab');
+  await expect(garden.tab('opened at localhost:3000')).toHaveAttribute('aria-selected', 'true');
+  await expect(garden.tab('new-tab at localhost:3000')).toBeVisible();
+  await garden.page.waitForTimeout(400); // It is kept a moment later.
+  await garden.close();
+  await garden.open();
+  // The one behind is not loaded before the user looks at it.
+  await expect(garden.tab('opened at localhost:3000')).toHaveAttribute('aria-selected', 'true');
+  await expect(address(garden)).toHaveValue(/localhost:3000\/opened/);
+  await expect.poll(() => count(garden)).toBe(1);
+  await garden.tab('new-tab at localhost:3000').click();
+  await expect.poll(() => count(garden)).toBeGreaterThan(1);
+});
+
+test('the pages of a chat go when it cannot come back any more, and all go when the browser is turned off', async ({ garden }) => {
+  await garden.say('Hello');
+  await openBrowser(garden, 'localhost:3000/garden');
+  await expect(garden.tab('garden at localhost:3000')).toBeVisible();
+  await garden.newChat();
+  await openBrowser(garden, 'localhost:3000/own');
+  await expect(garden.tab('own at localhost:3000')).toBeVisible();
+  expect(await count(garden)).toBe(2);
+
+  // Its chat can still be brought back, and then the page is as it was.
+  const row = garden.page.locator('#side .chatrow').filter({ hasText: 'Hello' }).locator('.item');
+  await row.press('Delete');
+  await expect(garden.tab('garden at localhost:3000')).toHaveCount(0);
+  expect(await count(garden)).toBe(2);
+  await garden.page.getByRole('button', { name: 'Undo' }).click();
+  await garden.tab('Hello').click();
+  await garden.palette('open a browser');
+  await expect(address(garden)).toHaveValue(/garden/);
+
+  await garden.turnPlugin('Browser');
+  await expect(garden.tab('garden at localhost:3000')).toHaveCount(0);
+  await expect.poll(() => count(garden)).toBe(0);
+});
+
+const pin = (garden: Puffin) => garden.page.locator('.pin');
+
+test('point at something: what you say goes to the chat of the page with what it is about, and what you typed there stays', async ({ garden }) => {
+  await garden.say('Hello');
+  await garden.box.fill('half a thought');
+  await openBrowser(garden, 'localhost:3000/garden');
+  await expect(garden.tab('garden at localhost:3000')).toBeVisible();
+  await button(garden, 'Point').click();
+  await expect(pin(garden)).toContainText('button “Share garden”');
+  await expect(pin(garden)).toContainText('Goes to “Hello”');
+  await expect(garden.view.getByRole('textbox', { name: 'What should change?' })).toBeFocused();
+  for (const theme of ['dark mode', 'ledger', 'light mode']) {
+    await garden.palette(theme);
+    await garden.settled();
+    expect.soft((await weakText(garden.page)).weak, theme).toEqual([]);
+  }
+
+  // Escape goes on without it.
+  await garden.view.getByRole('textbox', { name: 'What should change?' }).press('Escape');
+  await expect(pin(garden)).toHaveCount(0);
+  await expect(body(garden)).toBeFocused();
+  await expect(button(garden, 'Point')).toHaveAttribute('aria-pressed', 'false');
+
+  await button(garden, 'Point').click();
+  await expect(pin(garden)).toBeVisible();
+  await garden.view.getByRole('textbox', { name: 'What should change?' }).fill('Put it at the left');
+  await garden.page.keyboard.press('Enter');
+  await expect(pin(garden)).toHaveCount(0);
+  await garden.tab('Hello').click();
+  const message = garden.view.locator('.bubbles').last();
+  await expect(message).toContainText('Put it at the left');
+  await expect(garden.box).toHaveValue('half a thought');
+  await message.getByRole('button', { name: 'Share garden' }).click();
+  await expect(message).toContainText('main > button.share');
+  await expect(message).toContainText('ShareButton');
+  await garden.finished();
+});
+
+test('point in a page of your own starts a new chat, and a message that is taken back still points', async ({ garden }) => {
+  await openBrowser(garden, 'localhost:3000/plain');
+  await expect(garden.tab('plain at localhost:3000')).toBeVisible();
+  await button(garden, 'Point').click();
+  await expect(pin(garden)).toContainText('Goes to a new chat');
+  await pin(garden).getByRole('button', { name: 'Make it blue' }).click();
+  await expect(garden.view.locator('.bubbles')).toContainText('Make it blue');
+  await expect(garden.view.locator('.bubbles')).toContainText('Share garden');
+  await garden.finished();
+
+  const chatId = await garden.page.evaluate(() => (JSON.parse(localStorage.getItem('workspace')!) as { tabs: { kind: string; about: string }[] }).tabs.find(({ kind, about }) => kind === 'chat' && about)!.about);
+  garden.holdAfter('I');
+  await garden.send('Give me a long reply');
+  await expect(garden.view.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
+  const pointed = { address: 'http://localhost:3000/garden', title: 'Garden', window: { width: 800, height: 500 }, role: 'link', name: 'Beds', tag: 'a', selector: 'nav > a', text: 'Beds', html: '<a>Beds</a>', size: { width: 40, height: 20 }, color: 'red', background: 'white', font: '16px serif', component: null, source: null, picture: null };
+  await garden.ask('sendMessage', { chatId, text: 'Make this larger', pointed });
+  await expect(garden.view.locator('.waiting')).toContainText('Make this larger');
+  await garden.view.getByRole('button', { name: 'Take back' }).click();
+  await expect(garden.box).toHaveValue('Make this larger');
+  await expect(garden.view.locator('.composer')).toContainText('link “Beds”');
+  await garden.page.waitForTimeout(400); // It is kept a moment later.
+  await garden.page.reload();
+  await expect(garden.view.locator('.composer')).toContainText('link “Beds”');
+  await garden.view.getByRole('button', { name: 'Leave out link “Beds”' }).click();
+  await expect(garden.view.locator('.composer')).not.toContainText('Beds');
+  garden.goOn();
+});
+
+test('while you point, the address makes place for what to do, and Escape stops', async ({ garden }) => {
+  await openBrowser(garden, 'localhost:3000/slow');
+  await button(garden, 'Point').click();
+  await expect(garden.view.locator('.webbar .hint')).toHaveText('Click what you want to change. Escape stops.');
+  await garden.page.keyboard.press('Escape');
+  await expect(garden.view.locator('.webbar .hint')).toHaveCount(0);
+});
+
+test('a step of the agent in the browser shows what the page looked like', async ({ garden }) => {
+  await garden.say('Hello');
+  await garden.send('browser: open {"address":"localhost:3000/garden"}\nbrowser: click {"number":1}');
+  const worked = garden.view.getByRole('button', { name: /^Worked for/ });
+  await expect(worked).toHaveCount(2);
+  await worked.last().click();
+  await garden.view.locator('.steps .step').last().click();
+  const picture = garden.view.getByRole('img', { name: 'The page after this step' });
+  await expect(picture).toBeVisible();
+  expect(await picture.evaluate((one: HTMLImageElement) => one.naturalWidth)).toBeGreaterThan(0);
+});
+
+test('the settings of a project say which sites its agents may use, and can forget what the browser keeps', async ({ garden }) => {
+  await garden.say('Hello');
+  await garden.send('browser: open {"address":"example.com"}');
+  await garden.view.getByRole('button', { name: 'Always allow' }).click();
+  await garden.finished();
+  await garden.page.keyboard.press('Meta+k');
+  await garden.page.keyboard.type('projects');
+  await garden.page.getByRole('option', { name: /^Projects/ }).first().click();
+  const site = garden.view.getByRole('listitem').filter({ hasText: 'example.com' });
+  await expect(site).toBeVisible();
+  await site.getByRole('button', { name: 'Take back' }).click();
+  await expect(site).toHaveCount(0);
+  await button(garden, 'Forget everything that the browser keeps of garden-planner').click();
+  await expect(garden.view).toContainText('You will be signed out of all sites');
+  await button(garden, 'Forget everything').press('Enter');
+  await expect(garden.page.locator('.snack')).toContainText('The browser forgot everything of garden-planner.');
+});
+
+test('in a page the pane keys are still those of Puffin, also when they were changed and after the window was loaded again', async ({ garden }) => {
+  const { page } = garden;
+  const strip = page.locator('.keystrip');
+  await openBrowser(garden, 'localhost:3000/key');
+  await expect(strip).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(strip).toHaveCount(0);
+  await expect(body(garden)).toBeFocused(); // Enter goes back into the page.
+
+  await garden.palette('keyboard');
+  await garden.view.getByRole('button', { name: /^Change/ }).click();
+  await page.keyboard.press('Control+g');
+  await expect(garden.view).toContainText('Control G');
+  await page.reload();
+  await garden.tab('key at localhost:3000').click();
+  await go(garden, 'localhost:3000/key-again');
+  await expect(strip).toBeVisible();
+});
+
+test('the script that an agent wants to run in a page can be read in full before a yes, and afterwards in its step', async ({ garden }) => {
+  const { page } = garden;
+  const code = `const all = [...document.querySelectorAll('.plant')];\n${'const wet = all.filter((one) => one.dataset.water > 3);\n'.repeat(40)}all.length`;
+  await garden.say('Hello');
+  await garden.palette('mode ask');
+  await garden.send(`browser: open {"address":"localhost:3000/garden"}\nbrowser: script ${JSON.stringify({ code })}`);
+  const card = garden.view.locator('.approval');
+  await expect(card).toContainText('Run a script in the page of localhost:3000');
+  await expect(card).toContainText('There is more below. Scroll to read all of it.');
+  const all = card.getByRole('group', { name: 'What will happen' });
+  expect(await all.innerText()).toBe(code);
+  await all.focus();
+  await page.keyboard.press('End');
+  await expect(card).not.toContainText('There is more below.');
+  await card.getByRole('button', { name: 'Allow', exact: true }).click();
+  const worked = garden.view.getByRole('button', { name: /^Worked for/ });
+  await expect(worked).toHaveCount(2);
+  await worked.last().click();
+  const step = garden.view.getByRole('button', { name: /^Run a script in the page/ });
+  expect((await step.boundingBox())!.height).toBeLessThan(40);
+  await step.click();
+  const steps = garden.view.locator('.steps').last();
+  expect(await steps.getByRole('group', { name: 'What it was' }).innerText()).toBe(code);
+  await expect(steps.getByRole('group', { name: 'Output' })).toContainText('"Garden"');
+  for (const theme of ['light mode', 'dark mode', 'ledger']) {
+    await garden.palette(theme);
+    await garden.settled();
+    expect.soft((await weakText(page)).weak, theme).toEqual([]);
+  }
+});

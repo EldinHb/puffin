@@ -7,6 +7,8 @@ import type { Access, Agent, AgentMode, PlanItem, QuestionItem, ChangedFile, Ste
 export interface AgentAdapter {
   /** It can hold to `TurnInput.isAlone`. Without it no chat that Puffin runs by itself gets this agent. */
   worksAlone?: boolean;
+  /** Nobody knows whether it takes the words of other agents for those of the user when it judges by itself. */
+  mixesVoices?: boolean;
   /** What is on this computer: the models, or the problem that makes it unusable. */
   describe(process: (pid: number) => void): Promise<Agent>;
   /**
@@ -91,7 +93,7 @@ export interface TurnInput {
   isAlone?: boolean;
   /** Then: what the user opened for it, to read. Ports of this computer in it are not for the agent. */
   opened?: string[];
-  /** Tools for this turn from elsewhere in Puffin. They only propose something to the user, or ask by themselves. */
+  /** Tools for this turn from elsewhere in Puffin, also those of `team`. They only propose something, speak in the team, or ask by themselves. */
   tools?: AgentTool[];
   modelId: string;
   effortId: string | null;
@@ -105,6 +107,35 @@ export interface TurnInput {
    */
   isRewound: boolean;
   signal: AbortSignal;
+  /** What the tools for a team do. They are in `tools` already; the fake agent has no tools and calls this. Null when this chat cannot have one, or when it makes no sense there. */
+  team: TeamCalls | null;
+}
+
+/** A team as an agent proposes it. Tasks and workers go by their titles and names. */
+export interface Plan {
+  /** For the user: why more than one agent. */
+  reason: string;
+  /** Without an agent it is the same as the lead. */
+  workers: { name: string; agent: string | null }[];
+  /** None at all means: only a review of the work that this chat has. */
+  tasks: { title: string; text: string; worker: string; after: string[] }[];
+  /** The user asked for a team in so many words, so that it is not refused because one agent is enough. */
+  userAsked: boolean;
+}
+
+/**
+ * What an agent can do with a team. Each answers in words for the agent, and throws a ProblemError
+ * that says what is wrong. Give a role only its own: "none" proposes, "lead" writes messages, "worker"
+ * writes messages, hands in and asks the lead, "reviewer" writes messages, asks the lead and gives its review.
+ */
+export interface TeamCalls {
+  role: 'none' | 'lead' | 'worker' | 'reviewer';
+  /** Waits for the user. */
+  propose(plan: Plan): Promise<string>;
+  message(message: { to: string[]; text: string; needsAnswer: boolean }): string;
+  handIn(summary: string): string;
+  askLead(question: string): string;
+  review(findings: { task: string; text: string }[]): string;
 }
 
 /** What the user can allow for good with an approval. */

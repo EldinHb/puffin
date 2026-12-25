@@ -1,5 +1,7 @@
 import type * as childProcess from 'node:child_process';
 import type * as fsPromises from 'node:fs/promises';
+import { PassThrough } from 'node:stream';
+import { promisify } from 'node:util';
 import { vi } from 'vitest';
 
 // Breaks work off at every step of it. Import this before the code that is tested.
@@ -15,8 +17,12 @@ interface Faults {
   /** From then on it says so to every step of that kind. */
   isAlways: boolean;
   kind?: string;
+  /** Also what only reads: every call of git is a step. */
+  isEveryGit?: boolean;
   /** What someone else does before a step and after it, or a crash right there. */
   onStep?: (name: string) => void | 'die';
+  /** The step waits for this first. */
+  meanwhile?: (name: string) => Promise<void>;
 }
 /** Of each run its own, so that they can go side by side. */
 const run = await vi.hoisted(async () => new (await import('node:async_hooks')).AsyncLocalStorage<Faults>());
@@ -39,16 +45,15 @@ vi.mock('node:fs/promises', async (original) => {
   const writing = ['chmod', 'copyFile', 'cp', 'link', 'mkdir', 'open', 'rename', 'rm', 'rmdir', 'symlink', 'unlink', 'utimes', 'writeFile'] as const;
   const counted = writing.map((name) => [
     name,
-    (...args: unknown[]) => {
+    async (...args: unknown[]) => {
       if (!String(args[0]).includes('/puffin-index-')) {
-        try {
-          step(name);
-        } catch (error) {
-          return Promise.reject(error as Error);
-        }
+        const waiting = run.getStore()?.meanwhile?.(name);
+        if (waiting) await waiting;
+        step(name);
       }
-      const done = (real[name] as (...given: unknown[]) => Promise<unknown>)(...args);
-      return done.then((value) => (look(run.getStore(), `after ${name}`), value));
+      const value = await (real[name] as (...given: unknown[]) => Promise<unknown>)(...args);
+      look(run.getStore(), `after ${name}`);
+      return value;
     },
   ]);
   return { ...real, ...(Object.fromEntries(counted) as object) };
@@ -56,9 +61,11 @@ vi.mock('node:fs/promises', async (original) => {
 vi.mock('node:child_process', async (original) => {
   const real = await original<typeof childProcess>();
   const execFile = (program: string, args: string[], options: object, done: (error: Error | null, stdout: string, stderr: string) => void) => {
-    if (['update-ref', 'update-index', 'checkout-index'].includes(args[0]!)) {
+    // Its settings can stand before the command.
+    const command = run.getStore()?.isEveryGit ? args.find((one, index) => !one.startsWith('-') && !['-c', '-C'].includes(args[index - 1]!))! : args[0]!;
+    if (run.getStore()?.isEveryGit || ['update-ref', 'update-index', 'checkout-index'].includes(command)) {
       try {
-        step(`git ${args[0]}`);
+        step(`git ${command}`);
       } catch (error) {
         setImmediate(() => done(error as Error, '', ''));
         return { stdin: { on: () => {}, end: () => {} } };
@@ -67,9 +74,16 @@ vi.mock('node:child_process', async (original) => {
       setImmediate(() => done(new Error('crashed'), '', ''));
       return { stdin: { on: () => {}, end: () => {} } };
     }
+    const waiting = run.getStore()?.meanwhile?.(`git ${command}`);
+    if (waiting) {
+      const stdin = new PassThrough();
+      void waiting.then(() => stdin.pipe(real.execFile(program, args, options, done as never).stdin!));
+      return { stdin };
+    }
     return real.execFile(program, args, options, done as never);
   };
-  return { ...real, execFile };
+  // What is no work with git asks for it with `promisify`, and that is no step.
+  return { ...real, execFile: Object.assign(execFile, { [promisify.custom]: (real.execFile as unknown as Record<symbol, unknown>)[promisify.custom] }) };
 });
 
 /** After a crash nothing is written, in a database neither. */

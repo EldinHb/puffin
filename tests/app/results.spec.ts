@@ -7,13 +7,14 @@ const line = (view: Locator, text: string) => view.locator('.ln', { hasText: tex
 
 test('a result says what changed and what is not covered, and Accept makes one line of it', async ({ garden }) => {
   const { view } = garden;
-  await garden.say('A job with a hook and a submodule');
+  await garden.say('A job with a hook, a lock file and a submodule');
   await expect(card(view).getByRole('heading', { name: 'Ready to accept' })).toBeVisible();
   await expect(card(view).getByRole('button', { name: /warning\.ts/ })).toContainText('+2 −1');
   await expect(card(view).locator('.gaps li')).toHaveText([
     'The agent worked without your 2 uncommitted changes.',
     'No tests ran, because this project has no test command.',
     'Accept leaves out changes inside submodules.',
+    'Left out, because only the setup changed it: package-lock.json.',
     'Accept does not run your pre-commit hook. A test command can do that check.',
     'The agent worked without .env and node_modules/, because git leaves them out of a copy.',
   ]);
@@ -279,6 +280,143 @@ test('an Accept that was broken off before any repository has the work does not 
   await expect(garden.view.locator('.accepted .repository')).toHaveCount(2);
 });
 
+test('a message for a commit that is made already is not used, and the user still sees it', async ({ puffin: garden }) => {
+  await garden.chooseTwo();
+  await garden.say('A job for both, torn');
+  const own = card(garden.view);
+  await own.getByRole('button', { name: 'Accept into main' }).click();
+  await expect(own.getByRole('button', { name: 'Accept again' })).toBeVisible();
+  const fold = own.getByRole('button', { name: /^Commit message/ });
+  await fold.click();
+  await own.getByRole('textbox', { name: 'Commit message' }).fill('My own words\n\nSee #12.');
+  await own.getByRole('button', { name: 'Accept again' }).click();
+  await expect(own.getByRole('alert')).toContainText('its commit has the message that you gave then');
+  await expect(own.getByRole('textbox', { name: 'Commit message' })).toHaveValue(/^Warn about frost/);
+  await expect(own.getByRole('status').filter({ hasText: 'was not used' })).toContainText('My own words');
+  // It is there after a restart, and Accept finishes what began.
+  await garden.page.reload();
+  await expect(own.locator('.unused')).toContainText('See #12.');
+  await expect(own.locator('.unused').getByRole('button', { name: 'Copy message' })).toBeVisible();
+  for (const look of ['light mode', 'dark mode', 'ledger']) {
+    await garden.palette(look);
+    await garden.settled();
+    expect.soft((await weakText(garden.page)).weak, look).toEqual([]);
+  }
+  await own.getByRole('button', { name: 'Accept again' }).click();
+  await expect(garden.view.locator('.accepted .repository')).toHaveCount(2);
+  await expect(garden.view.locator('.unused')).toHaveCount(0);
+});
+
+test('while an Accept is half done nothing else changes the work, and Accept finishes it', async ({ garden }) => {
+  await garden.say('A job, unfinished');
+  const { view } = garden;
+  await card(view).getByRole('button', { name: 'Accept into main' }).click();
+  await expect(card(view).getByRole('alert')).toContainText('it is half done. Connect the disk that it is on, then accept again.');
+  await card(view).getByRole('button', { name: 'Throw away' }).click();
+  await expect(card(view).getByRole('alert')).toContainText('An Accept of this is not finished yet, so a part of it can be in your folder. Nothing was changed. Accept it again. That finishes it.');
+  await view.getByRole('button', { name: 'Rewind to before this message' }).press('Enter');
+  const refused = view.getByRole('alert').filter({ hasText: 'An Accept of this is not finished yet' });
+  await expect(refused).toHaveCount(2); // On the card, and at the reply box.
+  await expect(view.locator('.bubble')).toHaveCount(1);
+  await garden.settled();
+  if (process.env.PUFFIN_SHOTS) await garden.page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/half-done.png` });
+  await card(view).getByRole('button', { name: 'Accept into main' }).click();
+  await expect(view).toContainText('Accepted into main');
+  await expect(refused).toHaveCount(0);
+});
+
+test('a message first finishes an Accept that is half done, and the chat says that it is accepted', async ({ garden }) => {
+  await garden.say('A job, unfinished');
+  const { view } = garden;
+  await card(view).getByRole('button', { name: 'Accept into main' }).click();
+  await expect(card(view).getByRole('alert')).toContainText('it is half done');
+  await garden.say('And another note');
+  await expect(view.locator('.accepted')).toContainText('Accepted into main on this computer.');
+  await expect(card(view)).toHaveCount(1);
+  await expect(card(view).getByRole('heading', { name: 'Ready to accept' })).toBeVisible();
+  await expect(view.getByRole('alert')).toHaveCount(0);
+});
+
+test('a copy that did not follow a rewind or throwing away yet: the card or the chat says it, with what to do', async ({ garden }) => {
+  await garden.say('A job, jammed');
+  await garden.say('And another note');
+  const { view, page } = garden;
+  await view.getByRole('button', { name: 'Rewind to before this message' }).last().press('Enter');
+  await expect(card(view).getByRole('heading', { name: 'Cannot be accepted yet' })).toBeVisible();
+  await expect(card(view).getByRole('alert')).toContainText('The copy of this chat is not as this result says yet, because Puffin could not put its files in place. Bring the result up to date. Then look at it again.');
+  await saysEverywhere(garden, 'Cannot be accepted yet');
+  await card(view).getByRole('button', { name: 'Bring it up to date' }).click();
+  await expect(card(view).getByRole('heading', { name: 'Ready to accept' })).toBeVisible();
+
+  await card(view).getByRole('button', { name: 'Throw away' }).click();
+  await expect(view.getByRole('alert')).toContainText('Puffin could not put the files in the copy as they belong with this chat now. Your next message does that first.');
+  await garden.settled();
+  if (process.env.PUFFIN_SHOTS) await page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/jammed.png` });
+  expect((await weakText(page)).weak).toEqual([]);
+  await garden.say('A last note');
+  await expect(card(view).getByRole('heading', { name: 'Ready to accept' })).toBeVisible();
+  await expect(view.getByRole('alert')).toHaveCount(0);
+});
+
+test('the rest of a result that was accepted in part and misses newer work comes with the next message', async ({ puffin: garden }) => {
+  await garden.chooseTwo();
+  await garden.say('A job for both, halfway');
+  const { view } = garden;
+  await card(view).getByRole('button', { name: 'Accept into main' }).click();
+  await expect(card(view).getByRole('button', { name: 'Accept the rest' })).toBeVisible();
+  await garden.say('And an unreadable note');
+  await expect(card(view).getByRole('heading', { name: 'Accepted in part' })).toBeVisible();
+  await expect(card(view).getByRole('alert')).toContainText('Send a message. The next result has the rest of the work.');
+  // Neither of these would work now.
+  await expect(card(view).getByRole('button', { name: /^(Accept|Bring it up to date)/ })).toHaveCount(0);
+  await garden.settled();
+  if (process.env.PUFFIN_SHOTS) await garden.page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/part-unseen.png` });
+  await garden.say('Go on');
+  await expect(card(view).getByRole('heading', { name: 'Ready to accept' })).toBeVisible();
+});
+
+test('when the agent takes the rest back, a result that was accepted in part offers nothing more', async ({ puffin: garden }) => {
+  await garden.chooseTwo();
+  await garden.say('A job for both, halfway');
+  const { view } = garden;
+  await card(view).getByRole('button', { name: 'Accept into main' }).click();
+  await expect(card(view).getByRole('button', { name: 'Accept the rest' })).toBeVisible();
+  await garden.say('Take the rest back');
+  await expect(view.locator('.accepted')).toContainText('The chat went on since then, and nothing is left to accept.');
+  await expect(view.locator('.accepted .repository')).toHaveCount(1);
+  await expect(card(view)).toHaveCount(0);
+  await expect(view.getByRole('button', { name: /^(Accept|Throw away)/ })).toHaveCount(0);
+  await garden.settled();
+  if (process.env.PUFFIN_SHOTS) await garden.page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/taken-back.png` });
+});
+
+test('what Puffin left out or put away is said in the chat, also when the steps are folded', async ({ garden }) => {
+  await garden.say('A job, leave out the notes');
+  const { view, page } = garden;
+  await expect(view.locator('.told')).toContainText('Leave out what changed in');
+  await expect(view.locator('.told')).toContainText('This chat may only read it, so this is not in the result: notes/');
+  expect((await weakText(page)).weak).toEqual([]);
+  await view.getByRole('button', { name: /^Worked for/ }).click();
+  await expect(view.getByText('Leave out what changed in')).toHaveCount(1);
+  await garden.settled();
+  if (process.env.PUFFIN_SHOTS) await page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/told.png` });
+});
+
+test('the first message is rewound while the files cannot be put back yet: it says so, and your words are in the message box', async ({ garden }) => {
+  await garden.say('A job, jammed');
+  const { view, page } = garden;
+  await view.getByRole('button', { name: 'Rewind to before this message' }).press('Enter');
+  await expect(view.getByRole('alert')).toContainText('The chat is rewound, but Puffin could not put the files in its copy back yet. Send a message. Puffin tries it again first.');
+  await expect(view.locator('.bubble')).toHaveCount(0);
+  await expect(view.getByText('The chat is back to before that message')).toBeVisible();
+  await expect(garden.box).toHaveValue('A job, jammed');
+  await garden.settled();
+  if (process.env.PUFFIN_SHOTS) await page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/rewound-first.png` });
+  await garden.box.press('Enter');
+  await expect(card(view).getByRole('heading', { name: 'Ready to accept' })).toBeVisible();
+  await expect(view.getByRole('alert')).toHaveCount(0);
+});
+
 test('that there was no connection goes from the card and the message box once it is back', async ({ garden }) => {
   await garden.say('A job that will clash');
   const { view } = garden;
@@ -331,7 +469,7 @@ test('Accept shows that it is working, and what was accepted in part stays true 
   await garden.say('Something more for both');
   const before = garden.view.locator('.accepted');
   await expect(before).toContainText('Accepted into main');
-  await expect(before).toContainText('The rest is in the newer result below.');
+  await expect(before).toContainText('What is left to accept is in the newer result below.');
   await expect(before.locator('.repository')).toHaveCount(1);
   await expect(garden.view.getByText('also in the newer result below')).toHaveCount(0);
 });
@@ -583,4 +721,40 @@ test('all of it can be read: light, dark and Ledger, both sizes, in a narrow pan
   await garden.size(1440, 900);
   for (let step = 0; step < 12; step++) await page.keyboard.press('Meta+=');
   await look('as large as it goes');
+});
+
+test('a result that does not have the newest work says so, and Accept waits until it does', async ({ garden }) => {
+  const { view, page } = garden;
+  await garden.say('A job for the frost warning');
+  await expect(card(view).getByRole('heading', { name: 'Ready to accept' })).toBeVisible();
+  await garden.say('And an unreadable note');
+  await expect(view).toContainText('The work is done, but Puffin could not look at what changed.');
+  await expect(card(view)).toHaveCount(1);
+  await expect(card(view).getByRole('heading', { name: 'Cannot be accepted yet' })).toBeVisible();
+  await expect(card(view)).toContainText('There is newer work in the copy of this chat that this result does not show');
+  await expect(card(view).getByRole('button', { name: /^Accept/ })).toHaveCount(0);
+  await expect(page.locator('#side')).toContainText('Failed');
+  await garden.settled();
+  if (process.env.PUFFIN_SHOTS) await page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/unseen.png` });
+  await card(view).getByRole('button', { name: 'Bring it up to date' }).click();
+  await expect(card(view).getByRole('heading', { name: 'Ready to accept' })).toBeVisible();
+  await expect(card(view).locator('.files li')).toHaveCount(2);
+  await expect(view).toContainText('Puffin has looked since then. The result has all of the work.');
+  await expect(page.getByRole('region', { name: 'Needs you' })).toContainText('Ready to accept');
+  await expect(page.locator('#side')).not.toContainText('Failed');
+  await garden.settled();
+  if (process.env.PUFFIN_SHOTS) await page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/unseen-solved.png` });
+  await card(view).getByRole('button', { name: 'Accept into main' }).click();
+  await expect(card(view)).toHaveCount(0);
+});
+
+test('a stopped turn that Puffin could not look at says so, also without an older result', async ({ garden }) => {
+  const { view, page } = garden;
+  await garden.send('A long job with an unreadable note');
+  await view.getByRole('button', { name: 'Stop' }).click();
+  await expect(view).toContainText('You stopped this.');
+  await expect(view.locator('.notice')).toContainText('Puffin could not look at what changed.');
+  await expect(view.locator('.notice')).toContainText('Nothing is lost: the work is in the copy of this chat.');
+  await garden.settled();
+  if (process.env.PUFFIN_SHOTS) await page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/unseen-stopped.png` });
 });

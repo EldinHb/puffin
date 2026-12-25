@@ -3,7 +3,8 @@ import type { ChangedRepository } from '../../protocol/index.ts';
 import { Icon } from '../components/Icon.tsx';
 import { drawNow } from '../lib/focus.ts';
 import { useStore } from '../lib/store.ts';
-import { messageOf, writeMessage, written } from './messages.ts';
+import { useCopy } from '../shell/copy.ts';
+import { messageOf, unusedOf, writeMessage, written } from './messages.ts';
 
 /**
  * What the commit of Accept will say: one line, which opens to all of it, to change it. It stays open
@@ -11,6 +12,7 @@ import { messageOf, writeMessage, written } from './messages.ts';
  */
 export function CommitMessage({ chatId, repositories, of, isWaiting }: { chatId: string; repositories: ChangedRepository[]; of: string | null; isWaiting: boolean }) {
   const text = useStore(written, (all) => messageOf(all, chatId, repositories[0]!));
+  const unused = useStore(written, (all) => unusedOf(all, chatId, repositories[0]!));
   const [isOpen, setOpen] = useState(false);
   const fold = useRef<HTMLButtonElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
@@ -48,6 +50,22 @@ export function CommitMessage({ chatId, repositories, of, isWaiting }: { chatId:
           }}
         />
       )}
+      {unused !== null && <Unused text={unused} />}
+    </div>
+  );
+}
+
+/** Not lost, and not in the way. */
+function Unused({ text }: { text: string }) {
+  const [isCopied, copy] = useCopy(text);
+  return (
+    <div className="unused" role="status">
+      <p className="dim">
+        The message that you wrote was not used: <span>{text}</span>
+      </p>
+      <button type="button" className="text" onClick={copy}>
+        {isCopied ? 'Copied' : 'Copy message'}
+      </button>
     </div>
   );
 }

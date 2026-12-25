@@ -26,7 +26,7 @@ Open `prototype/index.html` and press send to play a small job. The dashed butto
 
 - **A tick is what goes in the next commit**, the same as `git add`. With no tick the button says “Commit all”. Enter commits, Shift + Enter makes a new line, the space bar ticks the chosen file and Delete discards it.
 - **Discard has no question, but Undo.** Push has a question, because it cannot be taken back: it shows the address, the branch and the commits, and does exactly that.
-- **When both sides have new commits** you choose merge or rebase in the list. What a hook or git says is shown there as it is, and what you wrote stays.
+- **When both sides have new commits** you choose merge or rebase in the list. What a hook or git says is shown there as it is, and what you wrote stays. A discard that a crash cut off can be brought back there, and commits that a rebase left out or that no branch has any more are named.
 - **A click on a file** opens your changes in one tab per repository, at that file. It follows the disk. A click on a line number opens the file there.
 - **Several repositories** stand below each other, each with its own branch and commit. Command K finds branches by name.
 
@@ -96,8 +96,14 @@ One task has one stage: **Plan, Build, Check, Finish**. Finish holds both work t
 | Accepted, thrown away or stopped by you | No |
 
 - **Work is folded** into one line under each reply, “Worked for 48 s”, which opens to the steps. When another model than the chosen one worked, it stands beside it: “Planned with Sonnet 5.6”.
+- **What Puffin itself did** with files, such as leaving some out or putting yours away, stands under that work and is never folded.
 - **What a chat cost** stands in the reply box. When the price of a turn is not known, it says “at least”, and nothing when there is no amount.
-- **Agents talk in their own tab.** The lead's chat shows only a status per task and a message count.
+- **A plan for a team** is a card in the chat: the tasks, who does each, and per agent a chip with its model. How much they ask, the review and the limit stand below. A mode that one agent does not have names who works in another one. No limit is chosen when the chat has none; else it is what is left. After the yes it is one line that opens. Nobody in a team gets Auto: a chat in Auto proposes Accept edits, and the card says why.
+- **A team at work** is one card with a status per task and a message count, and one line once it is done. A click on a task opens it beside the chat: what has to be done, what the agent did, what it changed and what the reviewer found. An agent can be stopped there alone; Stop in the reply box stops all. Turns of an agent that changed nothing are counted beside its use, because they cost too. After it was stopped, the chat goes back to before the whole team, not to halfway in it.
+- **Agents talk in their own tab**, with the names above each message, a filter per agent, and what each agent used.
+- **What an agent of the team asks** is asked in the chat of the lead, with its name. What the team tells the lead is a line that opens, and never looks like something you wrote.
+- **A result of a team that stopped** says which tasks are not in it, and that Accept ends the team. When the tests also fail without the work of the team, the card says that they held nothing back, or that they maybe fail in a new way now. A task whose tests wait for those of another team says whose.
+- **On the board** a purple card needs you, and a click goes to the question or the result. Any other card opens its task.
 - **A result** is one card for as long as there is something to decide: the files, the tests, what is good to know, Throw away and Accept. After that it is one line. When work goes on, the newer card holds everything and the older one becomes a line. With several repositories the card is grouped by repository, still with one Accept.
 - **The changes** open beside the chat at the file you chose, one tab per chat, which goes along with newer results. Long lines wrap, so no pane is too narrow. A line number puts that line in the reply box, for you to say something about.
 - **When Accept cannot be done**, the card says which file or repository is in the way and what to do. When newer commits change the same lines, its button lets the agent solve that. After an Accept in part it says for each repository whether it has the work.
@@ -105,7 +111,7 @@ One task has one stage: **Plan, Build, Check, Finish**. Finish holds both work t
 - **A file without lines to count** says what it is instead: “Can now be run as a program”, “Not text”.
 - **A notification of the system** comes when an agent needs you, is done or has failed, only while you are not looking at that chat. It has the name of the chat and what is needed, never a question, a command or code, and no sound. There is one at most: several chats share it. A click opens the chat; opening or answering takes it away. Settings → Notifications has one switch. On a Mac closing the window leaves Puffin running, so that it can still tell you.
 - **An answered approval** is one line, cut off at the end, that opens to all of it. Several that you allowed in a row are one line together. What you refused stays on its own.
-- **The commit message** is one line in the card: what the agent proposes, or else what you asked. It opens to all of it, to change it. It is there once for all repositories, and once for each when they differ. What you wrote stays through a restart and a refused Accept, until the agent proposes something new.
+- **The commit message** is one line in the card: what the agent proposes, or else what you asked. It opens to all of it, to change it. It is there once for all repositories, and once for each when they differ. What you wrote stays through a restart and a refused Accept, until the agent proposes something new. When an Accept is half done and its commit has another message already, the card shows that one again, with what you wrote below it as not used, to copy.
 - **After Accept**, one more sentence only when it matters: your folder is on another branch, so its files did not change; or you saved a file while Accept replaced it, with the place where Puffin keeps your version for 14 days that you use it, and a button to copy that path.
 - **What Puffin keeps** is one list: Settings → Kept files. Each line says what it is, from where, since when, for how many more days that you use Puffin, and how large, with Show in Finder and Delete. Delete asks first, with the focus on Cancel. There is no “Delete all”: each is something of yours.
 - **A disk that is nearly full** is said once, in the title bar, with the way to that list. It comes back only after there was room again.
@@ -121,16 +127,40 @@ One task has one stage: **Plan, Build, Check, Finish**. Finish holds both work t
 - **A chat that works in the folder itself**, from before there were copies or without git, says once that there is nothing to accept.
 - **Rewind** is on each of your messages. It takes chat and code back together.
 - **Approval windows** (push, install a plugin) use a fixed look that themes cannot reach.
+- **Plugins** is a category of its own, not a page of Settings: what was added, what comes with Puffin, and what was removed. A click opens the page of one, with its switch, what it may do and its versions. “Add” takes a folder or a git address. An update that wants nothing more is one click; one that wants more asks in the window with rights, with what is new marked. The menu View has “Use Puffin’s Own Look”, for when a theme makes the window hard to use.
 
 ## GitHub
 
-- **In the Git list**, below the commits, are two folds: Pull requests and Issues. They are closed at first, and nothing is asked of GitHub until you open one. A repository that is not on GitHub has none. Each line says in a word or two what matters most, such as “Checks failed” or “To review”.
+- **In the Git list**, below what is not pushed yet, are folds: Pull requests, Issues and All commits. They are closed at first, and nothing is asked until you open one. A repository that is not on GitHub has only the commits. Those stand last, because older ones keep coming while you scroll; in a project with several repositories you ask for them with a button, so that the next repository stays within reach. Each line says in a word or two what matters most, such as “Checks failed” or “To review”.
 - **An issue or pull request** is a tab with what others wrote. “Start a chat about this” opens a new chat with it above the message; you say what should happen and send it. A link pasted in a new chat does the same, and in the palette it opens the tab.
 - **What others wrote never looks like yours.** In the chat it is a line below your message that opens the tab.
 - **Accept into a new branch** is behind the arrow next to Accept. Your own branch and files stay as they are. After it there is one button, “Make a pull request”.
 - **A pull request to open and a review to post** are a short card in the chat, with the rest in a tab beside it, as a result has its changes. You change the texts, and leave out comments of a review. The tab says to which repository it goes and as whom, and nothing is sent before you press the button. What you wrote stays, also after a restart.
 - **Watching** starts in the tab of your own pull request. First it says what Puffin then does without asking. Its chat has a strip where the message box is in others: you read along, and stop it there. Comments of others stand in boxes with their name, each round is one line that opens to all that went to GitHub, and when it stops a card says why and how to go on. What the tests ask for is opened only when you tick it.
 - **Without a login** one line says what to do, and everything else in Git keeps working.
+
+## Schedules
+
+A schedule starts an ordinary chat at a set time.
+
+- **New** makes one at once, and it is off. An empty one that you close is gone again. What you change counts after **Save**, so a run never gets half a sentence; until then the tab has a dot and the draft survives a restart. Turning it on saves too.
+- **When** is one of four: days, hours, a day of the month, or once. Below it stands what that comes down to, with the next three times.
+- **Project** begins at one that can have copies, as a schedule only works in a copy. The menu says which cannot, and saving says what to do about it.
+- **Mode** begins at Accept edits, whatever your last chat had. Full access asks for one yes, under a sentence that says what can happen while nobody looks. Another project or agent asks for it again. Without the sandbox the page says that it will probably wait for you.
+- **After saving, Run now** stands where Save was, and has the focus, to try it while you are there.
+- **The page lists the runs** with the status of their chat. A run that changed nothing says so. The list of chats has only the last run of each schedule, and older ones that work or need you.
+- **The number at Schedules** counts those that cannot start, and those whose last run waits for you past its next time. The page says why, and what to do.
+- **A notification** comes once when a schedule cannot start. A run that changed nothing is silent.
+
+## Browser
+- **A tab, no category.** `+` offers the page of the chat, shared with its agent, or one that is only yours; **Open a browser** in the palette puts it beside the chat. After a restart the tab is back, and loads once you look at it.
+- **The address bar** says at its end whose code a server on this computer runs: “Your folder” or “Copy of “…””.
+- **An agent's page opens beside its chat** without taking the focus, or behind another tab when there is no room. When the chat is not in view, it comes behind the tab in front. A bar says who uses the page, with **Stop** and **Take over**, then **Give back**.
+- **What a page says stands in a bar** between the address and the page, with the name of its site. It is never a dialog, so it cannot pass for Puffin's.
+- **A page is a view of the system on top of the window.** It makes way for a menu, a dialog, a drag or a glide, with a picture of it in its place, and comes back once everything stands still.
+- **Keys:** Tab reaches the page as one thing, and Enter goes into it. In a page, Command K, the pane keys and F6 still belong to Puffin; every other key goes to the page. After Escape, Enter goes back into it. A click in a page makes its pane the active one.
+- **Point** stops the page and asks “What should change?” beside what you clicked. Your words go to the chat of the page, or to a new one, and leave what you were typing there alone. A fold shows all that goes along.
+- **In the settings of a project:** the sites that its agents may always use, and **Forget everything**, which asks first.
 
 ## Panes
 
@@ -170,5 +200,5 @@ One seed colour sets every colour. Focus is a lighter or darker pane, not a bord
 - Needs you stays at the top of the chats sidebar.
 - Control B starts the pane keys and can be changed in Settings, Keyboard (not in the prototype).
 - Small jobs get no second reviewer, unless you ask for one in the chat.
-- The lead may spend up to the limit of the chat without asking. For a team Puffin proposes $10.
+- The lead may spend up to the limit of the chat without asking. A team gets no limit of its own when the chat has none.
 - Accepted work leaves the board after a week. The word is Accept, not Land.

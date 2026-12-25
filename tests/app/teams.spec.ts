@@ -1,0 +1,267 @@
+import { weakText } from './contrast.ts';
+import { expect, test, type Puffin } from './driver.ts';
+
+// A team from the plan in the chat to one result, played by the fake agent.
+
+const plan = ({ page }: Puffin) => page.getByRole('region', { name: 'Plan for a team' });
+const card = ({ page }: Puffin) => page.getByRole('region', { name: 'The team' });
+const row = (puffin: Puffin, title: string) => card(puffin).locator('.task', { has: puffin.page.getByText(title, { exact: true }) });
+/** The tasks are found a moment after the commands. */
+async function find({ page }: Puffin, title: string) {
+  await page.keyboard.press('Meta+k');
+  await page.keyboard.type(title);
+  await page.getByRole('option', { name: new RegExp(`^${title}`) }).click();
+}
+
+async function propose(garden: Puffin, text = 'Share a garden with a team') {
+  await garden.send(text);
+  await expect(plan(garden)).toBeVisible({ timeout: 20_000 });
+}
+
+async function begin(garden: Puffin, text?: string) {
+  await propose(garden, text);
+  await plan(garden).getByRole('button', { name: 'Approve and start' }).click();
+}
+
+const isOver = ({ page }: Puffin) => expect(page.getByText('The team finished 4 tasks')).toBeVisible({ timeout: 40_000 });
+
+test('the plan: who does what, how much they ask and the limit can be chosen, and all of it can be refused', async ({ garden }) => {
+  const { page } = garden;
+  await propose(garden);
+  const pick = async (button: string | RegExp, choice: string | RegExp) => {
+    await plan(garden).getByRole('button', { name: button }).click();
+    await page.getByRole('menuitemradio', { name: choice }).click();
+  };
+  await expect(page.locator('#side').getByRole('button', { name: /Proposes a team/ })).toBeVisible();
+  // The chat has no limit, so none is chosen.
+  await expect(plan(garden).getByRole('button', { name: 'Limit: No limit' })).toBeVisible();
+  await expect(plan(garden)).toContainText('3 agents work, each in a copy of its own.');
+
+  await plan(garden).getByRole('button', { name: /^Make the links/ }).click();
+  await expect(plan(garden)).toContainText('Give every garden a link that shows it to others.');
+  await pick(/^Backend:/, 'Fake Codex');
+  await expect(plan(garden).getByRole('button', { name: 'Backend: Fake Codex, Fake Codex Model' })).toBeVisible();
+  await pick(/^Limit/, '$10');
+  await expect(plan(garden)).toContainText('The limit does not count Backend and Frontend, because Puffin does not know what those models cost.');
+  await plan(garden).getByRole('button', { name: /^How much they ask/ }).click();
+  await expect(page.getByRole('menuitemradio')).toHaveText([/^Ask/, /^Accept edits/]);
+  await page.keyboard.press('Escape');
+  await pick(/^How much they ask/, /^Ask/);
+  await plan(garden).getByRole('switch', { name: 'Review the work' }).click();
+  await expect(plan(garden)).toContainText('2 agents work');
+  await expect(plan(garden).getByRole('button', { name: /^Reviewer:/ })).toHaveCount(0);
+
+  await plan(garden).getByRole('button', { name: 'Approve and start' }).click();
+  await page.getByRole('button', { name: 'You approved the plan: 3 tasks, 2 agents' }).click();
+  await expect(page.getByText('Backend: Fake Codex, Fake Codex Model')).toBeVisible();
+  await expect(page.getByText('The team finished 3 tasks')).toBeVisible({ timeout: 40_000 });
+  await expect(page.locator('.composer:visible .use')).toContainText('of $10');
+
+  await propose(garden, 'Another team');
+  await expect(plan(garden).getByRole('button', { name: /^Limit: Stop at \$9\.\d\d/ })).toBeVisible();
+  await plan(garden).getByRole('textbox', { name: 'What should be different' }).fill('Only one agent');
+  await plan(garden).getByRole('button', { name: 'Change the plan' }).click();
+  await expect(page.getByText('You wanted another plan: “Only one agent”.')).toBeVisible();
+  await garden.wrote('I keep in mind what you said.');
+});
+
+test('a team to its end, by keyboard: what agents say, one task, one result, and the board', async ({ garden }) => {
+  const { page } = garden;
+  await propose(garden, 'Share a garden with a team: message, finding, asks the lead');
+  await plan(garden).getByRole('button', { name: 'Approve and start' }).press('Enter');
+  await expect(garden.box).toBeFocused();
+  await expect(card(garden).getByRole('progressbar')).toHaveAttribute('aria-valuemax', '4');
+
+  await card(garden).getByRole('button', { name: /^Read what the agents say/ }).press('Enter');
+  const talk = page.getByRole('region', { name: 'What the agents say' });
+  await expect(talk).toBeFocused();
+  await expect(talk.locator('.say', { hasText: 'The function is called linkTo(garden).' })).toContainText('Backend to Frontend');
+  await isOver(garden);
+  await expect(talk.locator('.say', { hasText: 'A link of a garden that was removed still works.' })).toContainText('Reviewer found something in “Make the links”, to Backend');
+  await talk.getByRole('button', { name: 'Reviewer', exact: true }).press('Enter');
+  await expect(talk.locator('.say', { hasText: 'Backend to Frontend' })).toHaveCount(0);
+  await talk.getByRole('button', { name: 'What each agent used' }).press('Enter');
+  await expect(talk.locator('.tasks li')).toHaveCount(4);
+  await expect(talk.locator('.tasks li').first()).toContainText(/Lead.*tokens read/);
+
+  // Words of the team are not words of the user.
+  await expect(page.locator('.bubble')).toHaveCount(1);
+  await expect(page.getByRole('button', { name: 'The lead heard from the team' })).toHaveCount(2);
+
+  await garden.palette('open the board');
+  const board = page.getByRole('region', { name: 'Board' });
+  await expect(board.getByRole('region', { name: 'Finish' }).locator('.tcard')).toHaveCount(4);
+  await expect(board.locator('.tcard.need')).toHaveCount(3);
+  await expect(board.locator('.tcard.need').first()).toContainText('Ready to accept');
+  await find(garden, 'Review the work');
+  await expect(page.getByRole('tabpanel', { name: 'Review the work' }).getByRole('heading', { name: 'Review the work' })).toBeVisible();
+  await garden.palette('share a garden');
+  await page.getByRole('button', { name: 'The team finished 4 tasks' }).press('Enter');
+  await page.locator('.fold-body .task', { has: page.getByText('Make the links', { exact: true }) }).press('Enter');
+  const task = page.getByRole('tabpanel', { name: 'Make the links' });
+  await expect(task).toContainText('A link of a garden that was removed still works.Solved');
+  await expect(task.getByRole('region', { name: 'src/make-the-links.ts' })).toContainText('Make the links');
+  await expect(task).toContainText('I look at the code first.');
+  await task.getByRole('button', { name: 'Go to the result' }).press('Enter');
+  await page.getByRole('button', { name: 'Accept into main' }).click();
+  await expect(page.getByText(/Accepted into main/)).toBeVisible();
+  await garden.palette('open the board');
+  await expect(board.locator('.tcard.need')).toHaveCount(0);
+  await expect(board.locator('.tcard').first()).toContainText('Accepted');
+
+  // Off, it leaves nothing, and what teams do stays in the chat.
+  await garden.ask('setPlugin', { pluginId: 'board', isOn: false });
+  await expect(board).toHaveCount(0);
+  await expect(page.locator('#rail').getByRole('button', { name: 'Board' })).toHaveCount(0);
+  await expect(page.getByRole('tab', { name: 'Make the links' })).toBeVisible();
+});
+
+test('what a worker may do is asked in the chat of the lead, by name, and the board leads to it', async ({ garden }) => {
+  const { page } = garden;
+  await begin(garden, 'Share it with a team, approval');
+  const asked = page.getByRole('region', { name: 'Approval' });
+  await expect(asked).toContainText('Puffin asks for your approval, for Backend', { timeout: 20_000 });
+  await expect(asked).toContainText('npm install nanoid');
+  await expect(row(garden, 'Make the links')).toContainText('Asks for approval');
+  await page.locator('#rail').getByRole('button', { name: 'Board' }).click();
+  await page.locator('#side').getByRole('button', { name: /^Share it with a team/ }).click();
+  const waiting = page.locator('.tcard.need');
+  await expect(waiting).toHaveCount(1);
+  await waiting.click();
+  await expect(asked.getByRole('button', { name: 'Don’t allow' })).toBeFocused();
+  await asked.getByRole('button', { name: 'Allow', exact: true }).click();
+  await expect(asked).toHaveCount(0);
+  await expect(garden.box).toBeFocused();
+  await isOver(garden);
+});
+
+test('Stop stops all of them, the result names what is missing, and Continue goes on', async ({ garden }) => {
+  const { page } = garden;
+  await begin(garden, 'Share it with a team, slow');
+  await expect(row(garden, 'Draw the button')).toContainText('Waits for the review', { timeout: 20_000 });
+  await expect(page.locator('#side')).toContainText('The team is working');
+  await expect(garden.box).toHaveAttribute('placeholder', 'Add something while they work');
+  await expect(page.getByRole('button', { name: 'Rewind to before this message' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Stop', exact: true }).click();
+  await expect(row(garden, 'Make the links')).toContainText('Stopped');
+  const result = page.getByRole('region', { name: 'Result' });
+  await expect(result).toContainText('Not in here yet: “Make the links” and “Connect the two”. Accept ends the team, so those will not be done.');
+  await expect(result).toContainText('No other agent has reviewed all of this.');
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await expect(page.getByText('The team stopped.')).toHaveCount(0);
+  await isOver(garden);
+  await expect(result.last()).not.toContainText('Not in here yet');
+});
+
+test('a stopped team goes back as a whole, and comes back stopped; what is accepted of it names what is not in it', async ({ garden }) => {
+  const { page } = garden;
+  await garden.say('A job, but first why it warns');
+  await begin(garden, 'Share it with a team, slow');
+  await expect(row(garden, 'Draw the button')).toContainText('Waits for the review', { timeout: 20_000 });
+  await row(garden, 'Draw the button').click();
+  await garden.palette('open the board');
+  await garden.palette('first why it warns');
+  await page.getByRole('button', { name: 'Stop', exact: true }).click();
+  const back = page.getByRole('button', { name: 'Rewind to before this message' });
+  await expect(back).toHaveCount(2);
+  await back.last().press('Enter');
+  await expect(card(garden)).toHaveCount(0);
+  await expect(page.locator('.tcard')).toHaveCount(0);
+  await expect(page.getByRole('tab', { name: 'Draw the button' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Undo the rewind' }).click();
+  await expect(row(garden, 'Make the links')).toContainText('Stopped');
+  await expect(page.getByRole('button', { name: 'Continue' })).toBeVisible();
+  await page.getByRole('button', { name: 'Accept into main' }).click();
+  await expect(page.locator('.accepted')).toContainText('Not in it: “Make the links” and “Connect the two”. The team ended before that was done.');
+  await expect(page.getByRole('button', { name: 'Continue' })).toHaveCount(0);
+});
+
+test('tests that also fail without the team hold nothing back, and that is said', async ({ garden }) => {
+  const { page } = garden;
+  await garden.ask('updateRepository', { repositoryId: await garden.repository(), test: 'npm run fail' });
+  await begin(garden, 'Share it with a team');
+  await isOver(garden);
+  await expect(page.getByRole('region', { name: 'Result' })).toContainText('The tests also fail without the work of the team, so they held no task back.');
+});
+
+test('one worker can be stopped and go on, while the others work', async ({ garden }) => {
+  const { page } = garden;
+  await begin(garden, 'Share it with a team, slow');
+  await row(garden, 'Make the links').click();
+  const task = page.getByRole('region', { name: 'Task' });
+  await task.getByRole('button', { name: 'Stop Backend' }).click({ timeout: 20_000 });
+  await expect(task).toContainText('Backend · Stopped');
+  await expect(card(garden)).toBeVisible();
+  await task.getByRole('button', { name: 'Let Backend go on' }).click();
+  await isOver(garden);
+});
+
+test('while a team works, nothing that is open is made again, moves the reader or loses typed text', async ({ garden }) => {
+  const { page } = garden;
+  await begin(garden, 'Share it with a team, message, finding');
+  await card(garden).getByRole('button', { name: /^Read what the agents say/ }).click({ timeout: 20_000 });
+  await garden.palette('open the board');
+  await page.evaluate(() => {
+    const kept = [...document.querySelectorAll('.content, .content .scroll, .composer textarea, .board, .board > section, .bubble')];
+    const entered: string[] = [];
+    Object.assign(window, { kept, entered });
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- called with its element below
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (frames, options) {
+      const id = this.getAttribute('data-item') ?? this.getAttribute('data-card');
+      if (id && typeof options === 'object' && options?.id) entered.push(id);
+      return animate.call(this, frames, options);
+    };
+  });
+  await garden.palette('share it');
+  await garden.box.fill('Half a sent');
+  await garden.palette('agents: share');
+  await garden.palette('open the board');
+  await isOver(garden);
+  await garden.palette('share it');
+  await expect(garden.box).toHaveValue('Half a sent');
+  const { lost, twice } = await page.evaluate(() => {
+    const { kept, entered } = window as unknown as { kept: Element[]; entered: string[] };
+    return { lost: kept.filter((one) => !one.isConnected).length, twice: entered.filter((id, at) => entered.indexOf(id) !== at) };
+  });
+  expect({ lost, twice }).toEqual({ lost: 0, twice: [] });
+});
+
+for (const part of ['plan', 'light mode', 'dark mode', 'ledger']) {
+  test(`all of it can be read, and nothing is cut off, wide, narrow and at 200%: ${part}`, async ({ garden }) => {
+    test.setTimeout(90_000);
+    const { page } = garden;
+    const look = async (name: string) => {
+      await garden.settled();
+      expect.soft((await weakText(page)).weak, name).toEqual([]);
+      const wide = await page.evaluate(() =>
+        [...document.querySelectorAll('.content .scroll, .teamplan, .teamplan .row, .board, .tcard, .taskpage, .taskpage > .row')]
+          .filter((one) => one.checkVisibility() && one.scrollWidth > one.clientWidth + 1)
+          .map((one) => one.className),
+      );
+      expect.soft(wide, name).toEqual([]);
+    };
+    const everywhere = async (theme: string, see: (name: string) => Promise<void>) => {
+      await garden.palette(theme);
+      for (const [width, height, zoom] of [[1440, 900, 1], [1100, 700, 1], [660, 700, 1], [1440, 900, 2]] as const) {
+        await garden.app.evaluate(({ BrowserWindow }, to) => BrowserWindow.getAllWindows()[0]!.webContents.setZoomFactor(to), zoom);
+        await garden.size(width, height);
+        await see(`${theme}, ${width}, ${zoom * 100}%`);
+      }
+      await garden.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.setZoomFactor(1));
+    };
+    await propose(garden, 'Share it with a team, approval, message');
+    if (part === 'plan') {
+      for (const theme of ['light mode', 'dark mode', 'ledger']) await everywhere(theme, look);
+      return;
+    }
+    await plan(garden).getByRole('button', { name: 'Approve and start' }).click();
+    await expect(page.getByRole('region', { name: 'Approval' })).toBeVisible({ timeout: 20_000 });
+    await card(garden).getByRole('button', { name: /^Read what the agents say/ }).click();
+    await page.getByRole('button', { name: 'What each agent used' }).click();
+    await garden.palette('share it');
+    await row(garden, 'Make the links').click();
+    await garden.palette('open the board');
+    await everywhere(part, (name) => garden.eachTab((at) => look(`${name}, tab ${at}`)));
+  });
+}

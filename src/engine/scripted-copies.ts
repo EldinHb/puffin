@@ -1,7 +1,8 @@
 import { basename, dirname } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { ProblemError, type ChangedFile, type Chat, type FileDiff, type Kept, type Repository, type ResultItem, type Turn, type Worktree } from '../protocol/index.ts';
-import type { Accepted, Copies, Finished } from './copies.ts';
+import { ProblemError, type ChangedFile, type Chat, type FileDiff, type Kept, type Repository, type ResultItem, type Task, type Turn, type Worktree } from '../protocol/index.ts';
+import { HalfDoneError, type Accepted, type Copies, type Finished } from './copies.ts';
+import { GitError } from './git.ts';
 
 /** What a chat changes, one more file after each turn. */
 const WORK: ChangedFile[] = [
@@ -48,7 +49,11 @@ const KEPT: Kept[] = [
   keptOf({ id: 'two', kind: 'removed-chat', chatTitle: 'Water the tomatoes', from: '/tmp/puffin-fake/copies/two/garden', size: 48_000_000, leftOut: ['node_modules/'] }, 3),
   keptOf({ id: 'four', kind: 'brought-back', chatTitle: 'Plan the beds', from: '/tmp/puffin-fake/copies/four/garden', size: 2_400, files: ['src/beds.ts'], fileCount: 1 }, 5),
   keptOf({ id: 'three', kind: 'unused-copy', chatTitle: 'Sort the seeds', from: '/tmp/puffin-fake/copies/three/garden', size: 1_900_000_000 }, 12),
+  keptOf({ id: 'five', kind: 'replaced-by-git', chatTitle: null, from: '/tmp/puffin-fake/garden', size: 0, commits: [{ id: '7d1e5ed07d1e5ed0', title: 'Sort the beds' }] }, 13),
 ];
+
+/** The engine tries it twice before it says so. */
+const jamOf = ({ title }: Chat) => (title.toLowerCase().includes('jammed') ? 2 : 0);
 
 type Files = Record<string, ChangedFile[]>;
 
@@ -65,13 +70,22 @@ interface Copy {
   shown: string;
   /** The first Accept did not work, for a chat that plays that. */
   wasRefused: boolean;
+  /** An Accept that has to be finished first. */
+  halfDone: { itemId: string; messages: Record<string, string>; accepted: Accepted[] } | null;
+  /** How many times the files cannot be put in the copy. */
+  failsToPut: number;
   /** How many times more a file still clashes when it is looked at. */
   clashesFor: number;
+  /** Of a worker in a team: its task, and what went wrong with it already. */
+  task: string;
+  wrong: Set<string>;
+  /** The message after which Puffin could not look, and whether it did since. */
+  unseen: { text: string; isSeen: boolean } | null;
 }
 
 /**
  * Plays copies for the fake agent, in memory only: no file is touched and no command is run. A chat
- * gets them when the word "job" is in its first message, when it watches a pull request, or when it has several repositories;
+ * gets them when the word "job" or "team" is in its first message, when it watches a pull request, or when it has several repositories;
  * docs/development.md lists the other words.
  */
 export class ScriptedCopies implements Copies {
@@ -83,11 +97,15 @@ export class ScriptedCopies implements Copies {
 
   /** The fake agent tells what it was asked. */
   heard(folder: string, text: string) {
-    this.copy(basename(dirname(folder))).text = text.toLowerCase();
+    const copy = this.copy(basename(dirname(folder)));
+    copy.text = text.toLowerCase();
+    if (!copy.text.includes('your task: ')) return;
+    copy.task = copy.text.split('your task: ')[1]!;
+    copy.wrong = new Set();
   }
 
   areFor(chat: Chat, repositories: Repository[]) {
-    return repositories.length > 1 || /job|^watch pull request/i.test(chat.title);
+    return repositories.length > 1 || /job|\bteam\b|^watch pull request/i.test(chat.title);
   }
 
   /** Its folders have no git, and nothing in them changes. */
@@ -156,37 +174,50 @@ export class ScriptedCopies implements Copies {
     return Promise.resolve('c0ffee1'.repeat(6).slice(0, 40));
   }
 
-  async run(_: Worktree, command: string, __: boolean | { opened: string[] }, signal: AbortSignal) {
+  async run({ folder }: Worktree, command: string, __: boolean | { opened: string[] }, signal: AbortSignal) {
     await sleep(this.pace * 60, undefined, { signal });
-    const hasWorked = !command.includes('fail');
+    const hasWorked = !command.includes('fail') && !this.goesWrong(this.copy(basename(dirname(folder))), 'red tests');
     return { hasWorked, output: hasWorked ? '43 passed in 1.8 s' : '✗ uses the day of the garden\n42 passed, 1 failed' };
+  }
+
+  isBusy() {
+    return false;
   }
 
   checkOpen = () => Promise.resolve();
 
   finish(chat: Chat, turn: Turn, by: 'turn' | 'engine' | 'user' = 'turn'): Promise<Finished> {
     const copy = this.copy(chat.id);
-    const isNew = !copy.text.includes('why');
+    if (copy.text.includes('unreadable') && copy.unseen?.text !== copy.text) {
+      copy.unseen = { text: copy.text, isSeen: false };
+      return Promise.reject(new GitError('add', 128, 'error: open("notes/secret.md"): Permission denied'));
+    }
+    // The work of a team comes from its workers.
+    const isOfTeam = chat.lead !== undefined || chat.team?.state === 'working' || chat.team?.state === 'stopped' || copy.text.startsWith('you lead a team');
+    const isNew = isOfTeam ? JSON.stringify(copy.files) !== JSON.stringify(copy.history.at(-1)?.files ?? {}) : !copy.text.includes('why');
+    const isLate = copy.unseen?.isSeen === false;
+    if (copy.unseen) copy.unseen.isSeen = true;
     const [first, ...others] = chat.repositories.filter(({ access }) => access === 'change').map(({ repositoryId }) => repositoryId);
     const files = { ...copy.files };
-    // Only a turn makes something.
-    if (by === 'turn' && isNew && first && copy.history.at(-1)?.turn !== turn.number) {
+    // Only a turn makes something, or the look that comes instead of the one that failed after it.
+    if (isNew && !isOfTeam && first && (by === 'turn' ? copy.history.at(-1)?.turn !== turn.number : isLate)) {
       const known = files[first] ?? [];
       const next = copy.text.includes('large') ? LARGE : copy.text.includes('program') ? RUNNABLE : copy.text.includes('picture') ? PICTURE : WORK[known.length];
       files[first] = [...known, next ?? { path: `notes/${turn.number}.md`, added: 1, removed: 0, change: 'added' }];
     }
-    if (by === 'turn' && isNew && copy.text.includes('both')) for (const id of others) files[id] = OTHER_WORK;
+    if (by === 'turn' && isNew && !isOfTeam && copy.text.includes('both')) for (const id of others) files[id] = OTHER_WORK;
+    if (by === 'turn' && copy.text.includes('take the rest back')) for (const id of Object.keys(files)) files[id] = [];
     this.set(copy, turn.number, files);
     const changed = chat.repositories.filter(({ repositoryId, access }) => access === 'change' && files[repositoryId]?.length);
     const gaps: Finished['repositories'][number]['gaps'] = copy.text.includes('submodule') ? ['submodules'] : [];
     const clashes = copy.clashesFor > 0 ? { clashes: [chat.title.includes('photo') ? 'assets/leek.png' : 'src/frost/warning.ts'] } : {};
     const isSame = copy.shown === JSON.stringify([files, clashes]);
     copy.shown = JSON.stringify([files, clashes]);
-    copy.clashesFor = Math.max(0, copy.clashesFor - 1);
+    if (by !== 'engine') copy.clashesFor = Math.max(0, copy.clashesFor - 1);
     // Commits on a branch that is not in the result.
     const here = first !== undefined && copy.text.includes('other branch') ? [first] : [];
     const kept = here.map((repositoryId) => ({ repositoryId, kept: [{ name: 'feature', ref: `refs/puffin/kept/${chat.id.slice(0, 8)}/heads/feature` }] }));
-    return Promise.resolve({ repositories: changed.map(({ repositoryId }) => ({ repositoryId, files: withClashing(files[repositoryId]!, repositoryId === first ? clashes.clashes : []), gaps, ...(repositoryId === first && clashes), skippedHooks: copy.text.includes('hook') ? ['pre-commit'] : [], message: copy.text.includes('unnamed') ? null : repositoryId !== first && copy.text.includes('own message') ? 'Give each garden its time zone' : PROPOSED })), isNew: by === 'turn' ? isNew : !isSame, leftOut: [], branches: here.map((repositoryId) => ({ repositoryId, names: ['feature'] })), kept });
+    return Promise.resolve({ repositories: changed.map(({ repositoryId }) => ({ repositoryId, files: withClashing(files[repositoryId]!, repositoryId === first ? clashes.clashes : []), gaps, ...(repositoryId === first && clashes), skippedHooks: copy.text.includes('hook') ? ['pre-commit'] : [], ...(copy.text.includes('lock file') && { notes: ['Left out, because only the setup changed it: package-lock.json.'] }), message: copy.text.includes('unnamed') ? null : repositoryId !== first && copy.text.includes('own message') ? 'Give each garden its time zone' : PROPOSED })), isNew: by === 'turn' ? isNew : !isSame, leftOut: first && copy.text.includes('leave out') ? [{ repositoryId: first, paths: ['notes/'] }] : [], branches: here.map((repositoryId) => ({ repositoryId, names: ['feature'] })), kept });
   }
 
   diff(_: Chat, __: ResultItem, ___: string, path: string): Promise<FileDiff> {
@@ -227,57 +258,142 @@ export class ScriptedCopies implements Copies {
       return Promise.reject(new ProblemError('cannot-accept', 'You are changing src/frost/warning.ts yourself. Nothing was changed.', 'Commit or undo your change in that file, then accept again.'));
     }
     const accepted: Accepted[] = result.repositories.map(({ repositoryId }) => ({ repositoryId, commit: 'c0ffee1c0ffee1c0ffee1c0ffee1c0ffee1c0ffe', branch: newBranch ?? 'main', isNewBranch: !!newBranch, newer: title.includes('newer') ? 3 : 0, isElsewhere: title.includes('elsewhere'), saved: title.includes('saving') ? [{ path: 'src/frost/warning.ts', place: '/tmp/puffin-fake/kept/now/was/old/src/frost/warning.ts' }] : [] }));
+    const messages = Object.fromEntries(result.repositories.map(({ repositoryId, message }) => [repositoryId, message]));
+    const other = Object.entries(copy.halfDone?.messages ?? {}).find(([id, message]) => messages[id] !== message);
+    if (other) {
+      return Promise.reject(new HalfDoneError('cannot-accept', 'An earlier Accept is half done, and its commit has the message that you gave then. So this one did not begin.', `Accept again with that message: “${other[1]}”`));
+    }
+    if (isFirst && title.includes('unfinished')) {
+      copy.halfDone = { itemId: result.id, messages, accepted };
+      return Promise.reject(new ProblemError('cannot-accept', 'Your folder went away while Puffin accepted this, so it is half done.', 'Connect the disk that it is on, then accept again.'));
+    }
     if (isFirst && title.includes('torn')) {
+      copy.halfDone = { itemId: result.id, messages, accepted };
       return Promise.resolve({ accepted: [], problem: { code: 'cannot-accept' as const, message: 'Accept was broken off, because src/zones.ts changed since then.', fix: 'Commit or undo your change in src/zones.ts, then accept again.' } });
     }
     if (isFirst && title.includes('halfway') && accepted.length > 1) {
       return Promise.resolve({ accepted: accepted.slice(0, 1), problem: { code: 'cannot-accept' as const, message: `Puffin was cut off, and src/zones.ts changed since then. Only ${basename(chat.repositories[0]!.worktree!.folder)} has the work.`, fix: 'Commit or undo your change in that file, then accept the rest.' } });
     }
+    copy.halfDone = null;
     this.set(copy, copy.history.at(-1)?.turn ?? 1, {});
     return Promise.resolve({ accepted, problem: null });
+  }
+
+  beforeTests() {
+    return Promise.resolve();
+  }
+
+  withoutTask() {
+    return Promise.resolve();
+  }
+
+  finishJoins() {
+    return Promise.resolve();
+  }
+
+  startTask() {
+    return Promise.resolve();
+  }
+
+  async bringUp(worker: Chat, lead: Chat) {
+    await sleep(this.pace * 30);
+    const copy = this.copy(worker.id);
+    const title = copy.task.split('\n')[0]!;
+    const { repositoryId } = lead.repositories.find(({ access }) => access === 'change')!;
+    const path = `src/${title.replaceAll(/\W+/g, '-')}.ts`;
+    const changes: Task['changes'] = [{ repositoryId, files: [{ path, added: 12, removed: 0, change: 'added' }] }];
+    copy.files = { [repositoryId]: changes[0]!.files };
+    return { clashes: this.goesWrong(copy, 'overlap') ? [path] : [], changes };
+  }
+
+  takeIn(lead: Chat, worker: Chat) {
+    const { files } = this.copy(lead.id);
+    const next = { ...files };
+    for (const [id, theirs] of Object.entries(this.copy(worker.id).files)) next[id] = [...(files[id] ?? []).filter(({ path }) => !theirs.some((one) => one.path === path)), ...theirs];
+    this.copy(lead.id).files = next;
+    return Promise.resolve({ isTaken: true, changed: [] });
+  }
+
+  taskDiff(_: Chat, { title }: Task): Promise<FileDiff> {
+    return Promise.resolve({ before: null, after: `// ${title}\nexport const linkTo = (garden: Garden) => new URL(garden.id, "https://garden.example");\n`, omitted: null });
+  }
+
+  /** Once for a task that plays it. */
+  private goesWrong({ task, wrong }: Copy, word: string) {
+    if (!task.includes(`play: ${word}`) || wrong.has(word)) return false;
+    wrong.add(word);
+    return true;
   }
 
   lateSaves() {
     return Promise.resolve();
   }
 
-  update(chat: Chat) {
+  checkFinished({ id }: Chat) {
+    // In the words of worktrees.ts.
+    return this.copy(id).halfDone ? Promise.reject(new ProblemError('cannot-accept', 'An Accept of this is not finished yet, so a part of it can be in your folder. Nothing was changed.', 'Accept it again. That finishes it.')) : Promise.resolve();
+  }
+
+  finishAccepts({ id }: Chat) {
+    const copy = this.copy(id);
+    const { halfDone } = copy;
+    if (!halfDone) return Promise.resolve([]);
+    copy.halfDone = null;
+    this.set(copy, copy.history.at(-1)?.turn ?? 1, {});
+    return Promise.resolve([{ chatId: id, itemId: halfDone.itemId, accepted: halfDone.accepted, problem: null }]);
+  }
+
+  finishPut({ id }: Chat) {
+    const copy = this.copy(id);
+    if (!copy.failsToPut) return Promise.resolve([]);
+    copy.failsToPut -= 1;
+    return Promise.reject(new GitError('read-tree', 128, 'fatal: something holds the files'));
+  }
+
+  update(chat: Chat, decide: () => void) {
     const copy = this.copy(chat.id);
     const title = chat.title.toLowerCase();
     copy.clashesFor = copy.wasRefused || !title.includes('unsolved') ? 0 : title.includes('stubborn') ? 2 : 1;
     copy.wasRefused = true;
+    decide();
     if (!title.includes('rewritten')) return Promise.resolve([{ path: 'src/frost/warning.ts', hasMarkers: true }]);
     // The rewritten branch has a part of it already.
     copy.files = Object.fromEntries(Object.entries(copy.files).map(([id, files]) => [id, files.map((file) => (file.path === WORK[0]!.path ? { ...file, added: 1 } : file))]));
     return Promise.resolve([]);
   }
 
-  throwAway(chat: Chat) {
+  throwAway(chat: Chat, _: ResultItem, decide: (isWhole: boolean) => void) {
     const copy = this.copy(chat.id);
     copy.before = copy.files;
     this.set(copy, copy.history.at(-1)?.turn ?? 1, {});
-    return Promise.resolve(false);
+    copy.failsToPut = jamOf(chat);
+    decide(false);
+    return Promise.resolve();
   }
 
-  bringBack(chat: Chat, result: ResultItem) {
+  bringBack(chat: Chat, result: ResultItem, decide: () => void) {
     const copy = this.copy(chat.id);
     this.set(copy, copy.history.at(-1)?.turn ?? 1, Object.fromEntries(result.repositories.map(({ repositoryId, files }) => [repositoryId, files])));
     copy.shown = JSON.stringify([copy.files, {}]);
+    decide();
     return Promise.resolve(this.changedByHand(chat));
   }
 
-  rewind(chat: Chat, turn: Turn) {
+  rewind(chat: Chat, turn: Turn, _: number, decide: () => void) {
     const copy = this.copy(chat.id);
     copy.before = copy.files;
     copy.files = copy.history.findLast((one) => one.turn < turn.number)?.files ?? {};
     copy.shown = JSON.stringify([copy.files, {}]);
+    copy.failsToPut = jamOf(chat);
+    decide();
     return Promise.resolve();
   }
 
-  undoRewind(chat: Chat) {
+  undoRewind(chat: Chat, decide: () => void) {
     const copy = this.copy(chat.id);
     copy.files = copy.before;
     copy.shown = JSON.stringify([copy.files, {}]);
+    decide();
     return Promise.resolve(this.changedByHand(chat));
   }
 
@@ -293,7 +409,7 @@ export class ScriptedCopies implements Copies {
 
   private copy(chatId: string): Copy {
     let copy = this.copies.get(chatId);
-    if (!copy) this.copies.set(chatId, (copy = { text: '', files: {}, history: [], before: {}, shown: '', wasRefused: false, clashesFor: 0 }));
+    if (!copy) this.copies.set(chatId, (copy = { text: '', files: {}, history: [], before: {}, shown: '', wasRefused: false, halfDone: null, failsToPut: 0, clashesFor: 0, unseen: null, task: '', wrong: new Set() }));
     return copy;
   }
 }

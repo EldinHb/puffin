@@ -1,4 +1,4 @@
-import { toProblem, type ProjectRepository, type Source } from '../../protocol/index.ts';
+import { Pointed, toProblem, type ProjectRepository, type Source } from '../../protocol/index.ts';
 import { engineState, request, subscribe } from '../client.ts';
 import { isRecord } from '../lib/check.ts';
 import { savedStore } from '../lib/saved.ts';
@@ -27,6 +27,8 @@ export interface Sending {
   text: string;
   /** Null for a message in a chat that exists. */
   start: ChatStart | null;
+  /** What it points at in the browser. */
+  pointed: Pointed | null;
 }
 
 const isStart = (one: unknown): one is ChatStart =>
@@ -35,12 +37,17 @@ const isStart = (one: unknown): one is ChatStart =>
 const isSending = (one: unknown): one is Sending =>
   isRecord(one) && [one.id, one.key, one.text].every((part) => typeof part === 'string') && (one.start === null || isStart(one.start));
 
-export const sending = savedStore<Sending[]>('sending', [], (saved) => (Array.isArray(saved) ? saved.filter(isSending) : null));
+export const sending = savedStore<Sending[]>('sending', [], (saved) =>
+  // One of an older version points at nothing.
+  Array.isArray(saved) ? saved.filter(isSending).map((one) => ({ ...one, pointed: Pointed.safeParse(one.pointed).data ?? null })) : null,
+  // The agent does not get the picture, so without it nothing is lost when the app quits just then.
+  (all) => all.map((one) => (one.pointed?.picture?.startsWith('data:') ? { ...one, pointed: { ...one.pointed, picture: null } } : one)),
+);
 
 export const isStarting = (tabId: string) => sending.get().some(({ key }) => key === tabId);
 
-export function putOnItsWay(key: string, text: string, start: ChatStart | null): Sending {
-  const message = { id: crypto.randomUUID(), key, text, start };
+export function putOnItsWay(key: string, text: string, start: ChatStart | null, pointed: Pointed | null = null): Sending {
+  const message = { id: crypto.randomUUID(), key, text, start, pointed };
   sending.set((now) => [...now, message]);
   return message;
 }
@@ -61,15 +68,16 @@ const isOnline = () => engineState().connection === 'online';
  * After a lost connection nobody knows whether it arrived, so it goes again when the engine is back.
  * They wait in the order in which they were written, and so they go.
  */
-export async function carryOut({ id, key, text, start }: Sending): Promise<string> {
+export async function carryOut({ id, key, text, start, pointed }: Sending): Promise<string> {
+  const words = { text, messageId: id, ...(pointed && { pointed }) };
   try {
     for (;;) {
       try {
         if (start) {
           const { modeId, repositories, source, ...rest } = start;
-          return (await request('startChat', { ...rest, ...(modeId && { modeId }), ...(repositories && { repositories }), ...(source && { source }), text, messageId: id })).chatId;
+          return (await request('startChat', { ...rest, ...(modeId && { modeId }), ...(repositories && { repositories }), ...(source && { source }), ...words })).chatId;
         }
-        await request('sendMessage', { chatId: key, text, messageId: id });
+        await request('sendMessage', { chatId: key, ...words });
         return key;
       } catch (error) {
         if (toProblem(error).code !== 'offline') throw error;

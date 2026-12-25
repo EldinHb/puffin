@@ -10,7 +10,7 @@ import { DRAFT, drop, openProposal, REVIEW, useCall, waitingDrafts } from './pro
 
 // In the chat: short, with the rest in a tab beside it, as a result does with its changes.
 
-const OFF = 'The plugin Git is off. Turn it on in Settings, Plugins to go on with this.';
+const OFF = 'The plugin Git is off. Turn it on under Plugins to go on with this.';
 
 function Buttons({ item, kind }: { item: PullRequestItem | ReviewItem; kind: typeof DRAFT | typeof REVIEW }) {
   const { isBusy } = useCall(item.id);

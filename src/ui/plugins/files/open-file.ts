@@ -156,7 +156,8 @@ export class OpenFile {
     const isUnsaved = doc !== null && (this.saved === null || !doc.eq(this.saved));
     if (isUnsaved) this.draft.unsaved = { doc, base: this.base };
     else delete this.draft.unsaved;
-    if (isUnsaved !== this.state.get().isUnsaved) this.set({ isUnsaved });
+    // With nothing to save there is nothing that could not be saved either.
+    if (isUnsaved !== this.state.get().isUnsaved) this.set(isUnsaved ? { isUnsaved } : { isUnsaved, problem: null });
     this.keep({ ...this.draft });
   }
 

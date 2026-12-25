@@ -1,12 +1,15 @@
 import { memo, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
 import type { ChatState, Item, Problem, StepItem, TextItem, Turn } from '../../protocol/index.ts';
-import { waitsForUser } from '../../protocol/index.ts';
+import { teamAsks, waitsForUser, workerOf } from '../../protocol/index.ts';
 import { request } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import { markSeen } from '../lib/motion.ts';
+import { useStore } from '../lib/store.ts';
 import { PullRequestCard, ReviewCard } from '../plugins/git/Cards.tsx';
 import { CameIn, Round, WatchCard } from '../plugins/git/WatchCards.tsx';
-import { attempt } from './actions.ts';
+import { FromTeam, TeamStopped } from '../team/AtWork.tsx';
+import { TeamProposal } from '../team/Proposal.tsx';
+import { attempt, problems } from './actions.ts';
 import { Allowed, Approval, AskedRepository, Limit, Plan, Question } from './Ask.tsx';
 import { Entering } from './Entering.tsx';
 import { Markdown } from './markdown/Markdown.tsx';
@@ -15,8 +18,9 @@ import { Result } from './Result.tsx';
 import { useReplaced } from './replaced.ts';
 import { rewind, undoRewind } from './results.ts';
 import { Saved } from './Saved.tsx';
+import { PointedNote } from './PointedNote.tsx';
 import { SourceLink } from './SourceLink.tsx';
-import { isAfter, isWorking, otherModels, saidIn, turnsOf, whyUnanswered, type TurnView } from './turns.ts';
+import { isAfter, isAtWork, otherModels, saidIn, turnsOf, whyUnanswered, type TurnView } from './turns.ts';
 import { useStickyScroll } from './useStickyScroll.ts';
 import { Work } from './Work.tsx';
 
@@ -32,14 +36,20 @@ export interface ConversationHandle {
  * `isAllNew`: the chat began in front of the user, so its first message enters too.
  */
 export function Conversation({ chat, isAllNew, ref }: { chat: ChatState; isAllNew: boolean; ref: Ref<ConversationHandle> }) {
-  const { scroller, content, toEnd, holdPlace, hasNew } = useStickyScroll(isWorking(chat));
+  const { scroller, content, toEnd, holdPlace, hasNew } = useStickyScroll(isAtWork(chat));
   useImperativeHandle(ref, () => ({ toEnd }));
   const views = turnsOf(chat);
   const isAlone = chat.chat.byItself !== undefined;
-  const canRewind = !isAlone && !isWorking(chat) && chat.chat.repositories.some(({ worktree }) => worktree);
+  // The copies of a team cannot go back together to a moment within it. One that has to go on goes as a whole.
+  const { team } = chat.chat;
+  const teamTurn = team?.state === 'stopped' && chat.items.find(({ id }) => id === team.itemId)?.turnId;
+  const lastBefore = teamTurn ? chat.turns.find(({ id }) => id === teamTurn)?.number : undefined;
+  const asked = teamAsks(chat);
+  const isAtLimit = chat.items.some((item) => item.kind === 'limit' && item.state === 'open');
+  const canRewind = !isAlone && !isAtWork(chat) && chat.chat.repositories.some(({ worktree }) => worktree);
   const [hidden, setHidden] = useState(() => {
     // What is here already does not enter; only what comes after this does.
-    if (!isAllNew) markSeen(keysOf(views));
+    if (!isAllNew) markSeen([...keysOf(views), ...asked.map(({ id }) => id)]);
     return Math.max(0, views.length - TURNS_AT_ONCE);
   });
 
@@ -80,8 +90,12 @@ export function Conversation({ chat, isAllNew, ref }: { chat: ChatState; isAllNe
         <div className="col" ref={content}>
           <div ref={top} />
           {views.slice(hidden).map((view, index, shown) => (
-            <TurnBlock key={view.turn.id} view={view} canContinue={!isAlone && index === shown.length - 1} canRewind={canRewind} />
+            <TurnBlock key={view.turn.id} view={view} canContinue={!isAlone && index === shown.length - 1} canRewind={canRewind && (lastBefore === undefined || view.turn.number <= lastBefore)} />
           ))}
+          {asked.map((item) => (
+            <Approval key={item.id} item={item} unanswered="" from={{ chatId: chat.chat.id, name: workerOf(chat, item)!.title }} />
+          ))}
+          {team?.state === 'stopped' && chat.turns.at(-1)?.state === 'done' && !isAtLimit && <TeamStopped chatId={chat.chat.id} />}
           {rewoundAt !== null && <Rewound key={rewoundAt} chatId={chat.chat.id} at={rewoundAt} />}
           {replaced && (
             <div className="msg">
@@ -111,21 +125,26 @@ export function Conversation({ chat, isAllNew, ref }: { chat: ChatState; isAllNe
 }
 
 const keysOf = (views: TurnView[]) =>
-  views.flatMap(({ turn, items }) => [`${turn.id}-work`, `${turn.id}-end`, ...items.flatMap((item) => (isOpen(item) ? [item.id] : [item.id, `${item.id}-answer`]))]);
+  views.flatMap(({ turn, items }) => [`${turn.id}-work`, `${turn.id}-end`, ...items.flatMap((item) => (isOpen(item) ? [item.id] : [item.id, `${item.id}-answer`, `${item.id}-team`, `${item.id}-done`]))]);
 
 /** What the user decides about it is still to come, and enters then. */
 const isOpen = (item: Item) => waitsForUser(item) || ((item.kind === 'limit' || item.kind === 'pull-request' || item.kind === 'review' || item.kind === 'watch') && item.state === 'open') || (item.kind === 'result' && (item.state === 'open' || item.state === 'partly-accepted'));
 
 const TurnBlock = memo(function TurnBlock({ view: { turn, items }, canContinue, canRewind }: { view: TurnView; canContinue: boolean; canRewind: boolean }) {
-  const steps = items.filter((item): item is StepItem => item.kind === 'step');
-  const first = canRewind && items.find((item) => item.kind === 'text' && item.from === 'user');
+  const all = items.filter((item): item is StepItem => item.kind === 'step');
+  const doings = all.filter(isTold);
+  const steps = all.filter((step) => !isTold(step));
+  const first = canRewind && turn.startedBy !== 'team' && items.find((item) => item.kind === 'text' && item.from === 'user');
   const isWatched = turn.startedBy === 'watch';
+  const isOfTeam = turn.startedBy === 'team';
+  const told = isOfTeam && items.find((item) => item.kind === 'text' && item.from === 'user');
   const round = items.find((item) => item.kind === 'round');
   const writing = turn.state === 'working' ? items.at(-1)?.id : undefined;
   return (
     <div className="turn">
       {isWatched && <CameIn items={items} />}
-      {saidIn(isWatched ? items.filter((item) => item.kind !== 'text' || item.from !== 'user') : items).map((said) =>
+      {told && told.kind === 'text' && <FromTeam item={told} />}
+      {saidIn(isWatched || isOfTeam ? items.filter((item) => item.kind !== 'text' || item.from !== 'user') : items).map((said) =>
         Array.isArray(said) ? (
           <Allowed key={said[0]!.id} items={said} />
         ) : (
@@ -137,7 +156,11 @@ const TurnBlock = memo(function TurnBlock({ view: { turn, items }, canContinue, 
       </Entering>
       {round && <Round item={round} result={items.find((item) => item.kind === 'result')} />}
       {items.map((item) => isAfter(item) && !(round && item.kind === 'result') && <Said key={item.id} item={item} isStreaming={false} unanswered="" canRewind={false} />)}
-      {(turn.state === 'failed' || (turn.state === 'stopped' && turn.stoppedBy !== 'limit')) && <Ending turn={turn} canContinue={canContinue} />}
+      {doings.map((step) => (
+        <Told key={step.id} step={step} />
+      ))}
+      {(turn.state === 'failed' || (turn.state === 'stopped' && turn.stoppedBy !== 'limit') || unseenIn(turn)) && <Ending turn={turn} canContinue={canContinue} />}
+      {turn.state === 'done' && turn.isUnseen && <Unseen steps={steps} />}
     </div>
   );
 });
@@ -163,6 +186,8 @@ const Said = memo(function Said({ item, isStreaming, unanswered, canRewind }: { 
       return <Question item={item} unanswered={unanswered} />;
     case 'repository':
       return <AskedRepository item={item} unanswered={unanswered} />;
+    case 'team':
+      return <TeamProposal item={item} unanswered={unanswered} />;
     case 'limit':
       return <Limit item={item} />;
     case 'result':
@@ -178,12 +203,13 @@ const Said = memo(function Said({ item, isStreaming, unanswered, canRewind }: { 
   }
 });
 
-/** What Puffin gave along from GitHub stands apart from the words of the user. */
-const UserText = ({ item: { text, source } }: { item: TextItem }) =>
-  source ? (
+/** What went along from GitHub or from a page stands apart from the words of the user. */
+const UserText = ({ item: { text, source, pointed } }: { item: TextItem }) =>
+  source || pointed ? (
     <div className="bubbles">
       <div className="bubble">{text}</div>
-      <SourceLink source={source} />
+      {source && <SourceLink source={source} />}
+      {pointed && <PointedNote pointed={pointed} />}
     </div>
   ) : (
     <div className="bubble">{text}</div>
@@ -191,17 +217,44 @@ const UserText = ({ item: { text, source } }: { item: TextItem }) =>
 
 const ENGINE_STOPPED = 'Puffin’s engine stopped while the agent was working.';
 
+/** Why Puffin does not know what a stopped turn changed, for as long as it does not. */
+const unseenIn = ({ state, isUnseen, problem }: Turn): Problem | null => (state === 'stopped' && isUnseen ? problem : null);
+
+/** Why Puffin could not look has its own place, for as long as that is so. Removing the chat asks about commits that it keeps, and the plan of a team says that nobody in it gets Auto. */
+const HAS_OWN_PLACE = /^(Look at what|Keep commits on|Work in) /;
+/** What Puffin itself did or left out, such as putting files of the user away: that must not stay folded. */
+const isTold = ({ about, title }: StepItem) => about !== undefined && !HAS_OWN_PLACE.test(title);
+
+const Told = ({ step }: { step: StepItem }) => (
+  <Entering as="div" kind="rise" className="msg told" id={step.id}>
+    <Icon name="settings" />
+    <p>
+      <b>{step.title}.</b> {step.about}
+    </p>
+  </Entering>
+);
+
+/** Without a card there is no other place that says it, and a step alone would stay folded. */
+function Unseen({ steps }: { steps: StepItem[] }) {
+  const said = steps.findLast(({ about }) => about);
+  return said?.about ? <Notice problem={{ code: 'outdated', message: said.about, fix: null }} /> : null;
+}
+
 /** How a turn ended that did not finish, with the way to go on. */
 function Ending({ turn, canContinue }: { turn: Turn; canContinue: boolean }) {
-  const problem: Problem | null = turn.state === 'failed' ? turn.problem : null;
+  const problem = turn.state === 'failed' ? turn.problem : unseenIn(turn);
   const goOn = () => attempt(turn.chatId, () => request('continueChat', { chatId: turn.chatId }));
   return (
     <Entering as="div" kind="rise" className="msg" id={`${turn.id}-end`}>
-      {problem ? (
-        <Notice problem={problem} />
-      ) : (
+      {turn.state === 'stopped' && turn.stoppedBy !== 'limit' && (
         <p className="dim">
           <Icon name="pause_circle" /> {turn.stoppedBy === 'engine' ? ENGINE_STOPPED : 'You stopped this.'}
+        </p>
+      )}
+      {problem && <Notice problem={problem} />}
+      {turn.state === 'failed' && turn.isUnseen === false && (
+        <p className="dim">
+          <Icon name="check" /> Puffin has looked since then. The result has all of the work.
         </p>
       )}
       {canContinue && (
@@ -215,10 +268,12 @@ function Ending({ turn, canContinue }: { turn: Turn; canContinue: boolean }) {
 
 /** Until the next message, a rewind can be undone. */
 function Rewound({ chatId, at }: { chatId: string; at: number }) {
+  // Then the message box says that the files are not back yet.
+  const isChatOnly = useStore(problems, (all) => all[chatId]?.code === 'outdated');
   return (
     <Entering as="div" kind="rise" className="msg" id={`rewound-${at}`}>
       <p className="dim">
-        <Icon name="history" /> Chat and code are back to before that message, and its text is in the reply box. What you accepted stays accepted, and so does what commands did outside the project.
+        <Icon name="history" /> {isChatOnly ? 'The chat is' : 'Chat and code are'} back to before that message, and its text is in the reply box. What you accepted stays accepted, and so does what commands did outside the project.
       </p>
       <button type="button" className="tonal" onClick={() => void undoRewind(chatId)}>
         Undo the rewind

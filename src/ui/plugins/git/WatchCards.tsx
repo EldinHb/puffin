@@ -169,12 +169,12 @@ export function WatchCard({ item }: { item: WatchItem }) {
           </div>
         ))}
       {!canRead() ? (
-        <p className="dim">The plugin Git is off. Turn it on in Settings, Plugins to go on with this.</p>
+        <p className="dim">The plugin Git is off. Turn it on under Plugins to go on with this.</p>
       ) : (
         <form onSubmit={submit}>
           {asksFor.length > 0 && (
             <fieldset>
-              <legend>The tests asked for this, and it is closed. What you open the agent can read too, and it can end up in the pull request.</legend>
+              <legend>What do you want to open? It can end up in the pull request.</legend>
               {asksFor.map((place) => (
                 <label key={place} className="tickline">
                   <input type="checkbox" checked={open.includes(place)} onChange={() => setOpen((all) => (all.includes(place) ? all.filter((one) => one !== place) : [...all, place]))} />

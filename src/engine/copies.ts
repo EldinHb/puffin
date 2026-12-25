@@ -1,13 +1,26 @@
 import type { Closed, Ran } from './run-command.ts';
-import { ProblemError, type ChangedRepository, type Chat, type FileDiff, type Kept, type Problem, type Repository, type ResultItem, type Turn, type Worktree } from '../protocol/index.ts';
+import { ProblemError, type ChangedRepository, type Chat, type FileDiff, type Kept, type Problem, type Repository, type ResultItem, type Task, type Turn, type Worktree } from '../protocol/index.ts';
 
 /** An Accept that is half done is only finished as it was asked for. */
 export class HalfDoneError extends ProblemError {}
+
+/** For a command of a team. Everything else on the computer goes first, and they run one at a time. */
+export interface Quiet {
+  /** The chat with the team. */
+  chatId: string;
+  what: 'tests' | 'setup';
+  /** Called with the one that it waits for, again when that is another one, and with null when it waits no longer. */
+  waitsFor(other: Quiet | null): void;
+}
 
 /**
  * What happens to the files of a chat that has its own copies. The engine decides when, and keeps the
  * records; one of these does the work, for all repositories of the chat together. A ProblemError
  * reaches the user as it is, and then nothing has changed in any of them.
+ *
+ * What puts something else in the copies calls `decide` once, when nothing can refuse it any more. What that stores
+ * and what is to be done are written down in one step. From there it only goes forward: call `finishPut` right after
+ * it, and whatever needs the copies next does the same, also in the next engine.
  */
 export interface Copies {
   /** False when this new chat has to work in the folder itself. */
@@ -27,7 +40,9 @@ export interface Copies {
   /** Whether the copy that the chat had is still there. */
   isThere(copy: Worktree): boolean;
   /** Runs a setup or test command in a copy. Rejects when `signal` aborts. In a sandbox it writes only in the copy, and reaches only this computer. With `opened` it finds nothing of the user either, but this: see `private.ts`. */
-  run(copy: Worktree, command: string, inSandbox: boolean | Omit<Closed, 'hidden'>, signal: AbortSignal): Promise<Ran>;
+  run(copy: Worktree, command: string, inSandbox: boolean | Omit<Closed, 'hidden'>, signal: AbortSignal, quiet?: Quiet): Promise<Ran>;
+  /** Whether the computer has more to do than it can, so that teams take less of it. */
+  isBusy(): boolean;
   /** Rejects when the user cannot open this place or port for a chat that Puffin runs by itself. */
   checkOpen(path: string): Promise<void>;
   /** Makes the copy a clean one of this commit, which is in the repository of the user. From here on only what changes after it is work of the agent. */
@@ -45,20 +60,48 @@ export interface Copies {
   diff(chat: Chat, result: ResultItem, repositoryId: string, path: string): Promise<FileDiff>;
   /** With the `message` of each as its commit message. Throws when one of them cannot take it, and a HalfDoneError when an earlier try is half done and was asked for in another way. With a problem it was done in part, and could not be undone. `newBranch` makes that one, and the branch and files of the user stay as they are. */
   accept(chat: Chat, result: ResultItem, newBranch?: string): Promise<{ accepted: Accepted[]; problem: Problem | null }>;
+  /** Throws when an Accept of this chat is half done. Only the same Accept finishes it, and before that nothing else may change its result or the copies. */
+  checkFinished(chat: Chat): Promise<void>;
+  /** For when the chat goes on: finishes an Accept that a crash broke off. */
+  finishAccepts(chat: Chat): Promise<Recovered[]>;
   /** Call it a moment after an Accept, and after a crash: what someone still saved in a file while it was replaced. */
   lateSaves(itemId: string, tell: TellSaved): Promise<void>;
+  /** Does what was decided for the copies and is not done yet. Returns the same as `bringBack`. When it rejects, the copies are not as the chat says, and nothing works in them. */
+  finishPut(chat: Chat): Promise<Accepted['saved']>;
   /** Puts the work in the copies on the branch as it is now. Returns the files that clash, as the agent finds them. Not all of them can have conflict markers. */
-  update(chat: Chat): Promise<{ path: string; hasMarkers: boolean }[]>;
-  /** Returns true when a copy could not be read, so that it went away as a whole and only what was seen before can be brought back. */
-  throwAway(chat: Chat, result: ResultItem): Promise<boolean>;
+  update(chat: Chat, decide: () => void): Promise<{ path: string; hasMarkers: boolean }[]>;
+  /** `isWhole` when a copy could not be read, so that it went away as a whole and only what was seen before can be brought back. */
+  throwAway(chat: Chat, result: ResultItem, decide: (isWhole: boolean) => void): Promise<void>;
   /** Returns what someone changed in the copies since then, and where that is now. */
-  bringBack(chat: Chat, result: ResultItem): Promise<Accepted['saved']>;
-  /** Puts the copies back to how they were before this turn, and keeps how they are now. Tells whether files clashed at that moment. */
-  rewind(chat: Chat, turn: Turn): Promise<void>;
+  bringBack(chat: Chat, result: ResultItem, decide: () => void): Promise<Accepted['saved']>;
+  /** Puts the copies back to how they were before this turn, and keeps how they are now under `at`, which becomes the `rewoundAt` of the chat. */
+  rewind(chat: Chat, turn: Turn, at: number, decide: () => void): Promise<void>;
   /** Returns the same as `bringBack`. */
-  undoRewind(chat: Chat): Promise<Accepted['saved']>;
+  undoRewind(chat: Chat, decide: () => void): Promise<Accepted['saved']>;
   /** Makes branches of the user of what is `kept`, and never moves one that is there. */
   keepBranches(chat: Chat): Promise<{ repositoryId: string; name: string; as: string }[]>;
+  /** For a team: before a turn of a worker. A new task, and every review, begins with all that the lead has. */
+  startTask(worker: Chat, lead: Chat, task: Task): Promise<void>;
+  /**
+   * Brings the work of the lead into the copies of a worker that handed in, and returns what clashes there
+   * and what the worker itself changed. With `isRight` it heard of the clashes before, and handed in again:
+   * then a file without conflict markers is as it should be.
+   */
+  bringUp(worker: Chat, lead: Chat, task: Task, isRight: boolean): Promise<{ clashes: string[]; changes: Task['changes'] }>;
+  /** Call it before the tests run in the copies of a worker. What they leave behind goes before anyone works there or looks at them, also after a crash; what git does not ignore of it is kept, because someone can have made it. */
+  beforeTests(worker: Chat, task: Task): Promise<void>;
+  /**
+   * Gives the copies of the lead exactly what `bringUp` kept, whatever the tests left behind since. Not taken,
+   * and nothing changed, when the lead has something else by now, in the files that are `changed`. When it fails halfway, the next turn, or
+   * the next start, finishes it first. The job stays until the caller stored that the task is in.
+   */
+  takeIn(lead: Chat, worker: Chat, task: Task): Promise<{ isTaken: boolean; changed: string[] }>;
+  /** Only after `beforeTests`, which also puts this right again: the copy of the worker holds what the lead had at the last `bringUp`, without the task. */
+  withoutTask(worker: Chat, lead: Chat, task: Task): Promise<void>;
+  /** Finishes a `takeIn` that broke off halfway, in the copies of this chat. */
+  finishJoins(chatId: string): Promise<void>;
+  /** A changed file of a task, as it was handed in. */
+  taskDiff(worker: Chat, task: Task, repositoryId: string, path: string): Promise<FileDiff>;
   /** Deletes the copies of a chat that does not exist any more. */
   remove(chat: Chat): Promise<void>;
   /** Makes room by deleting copies that nobody used for a long time. They come back when they are needed. */
@@ -87,11 +130,13 @@ export interface Recovered {
 
 export interface Accepted extends NonNullable<ChangedRepository['accepted']> {
   repositoryId: string;
+  /** Files in the copy where what the agent did after its result clashes with what came in. */
+  clashing?: string[];
 }
 
 export interface Finished {
   /** Only those that differ from the user's. `message` is that of the agent's own commit, when it made one for all of it. */
-  repositories: (Pick<ChangedRepository, 'repositoryId' | 'files' | 'clashes' | 'gaps' | 'skippedHooks'> & { message: string | null })[];
+  repositories: (Pick<ChangedRepository, 'repositoryId' | 'files' | 'clashes' | 'gaps' | 'skippedHooks' | 'notes'> & { message: string | null })[];
   /** False when nothing changed since the last time. */
   isNew: boolean;
   /** What changed in this turn in the copies that the chat may only read. It is not in the result. */

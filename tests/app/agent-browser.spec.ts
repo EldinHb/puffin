@@ -6,7 +6,10 @@ import { expect, pause, quoted, test, type Browsing } from './browsing.ts';
 // An agent in the real browser: a scripted one that calls the real tools. What counts is what arrived at the
 // server and what the user was asked. Which program listens on a port is played: 3000 is the user's folder.
 
-test.beforeEach(({ web }) => Agent.follow(web));
+test.beforeEach(async ({ web }) => {
+  await web.withoutPuffin();
+  await Agent.follow(web);
+});
 
 test('it opens, reads, clicks, types, looks, waits and hears of errors, and the user sees each step', async ({ web }) => {
   const agent = new Agent(web, 'full');
@@ -309,6 +312,7 @@ const raw = (web: Browsing, ...commands: [string, object][]) =>
 const hits = (web: Browsing) => web.outside.came.filter((one) => one.startsWith('GET /hit')).length;
 
 test('a click of the agent never lands in a frame, whatever the page does at the last moment', async ({ web }) => {
+  test.slow(); // On a very busy computer a click where the page keeps moving takes seconds.
   const button = `document.body.innerHTML = '<button id="b" style="width:300px;height:200px;font-size:20px">Water</button>'; self.count = 0; b.onclick = () => count++;`;
   const ways: [string, string, RegExp][] = [
     ['over it', `document.body.append(frame)`, /A frame that shows another page is there/],

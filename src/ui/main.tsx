@@ -9,6 +9,7 @@ import './styles/chat.css';
 import './styles/changes.css';
 import './styles/approval.css';
 import './styles/tools.css';
+import './styles/team.css';
 import './styles/settings.css';
 import './styles/palette.css';
 import { engineState, subscribe } from './client.ts';
@@ -16,9 +17,15 @@ import { resumeSending } from './chat/actions.ts';
 import { listenToKeys } from './commands/keys.ts';
 import { focusInside } from './lib/focus.ts';
 import { activeTab } from './panes/workspace.ts';
+import { boardWindow } from './plugins/board/index.ts';
+import { browserWindow } from './plugins/browser/index.ts';
+import { followBrowser } from './plugins/browser/pages.ts';
+import { followKeys, takeKeys } from './plugins/browser/keys.ts';
+import { followPoint } from './plugins/browser/point.ts';
 import { filesWindow } from './plugins/files/index.ts';
 import { gitWindow } from './plugins/git/index.ts';
 import { addPlugins } from './plugins/registry.ts';
+import { schedulesWindow } from './plugins/schedules/index.ts';
 import { searchWindow } from './plugins/search/index.ts';
 import { terminalWindow } from './plugins/terminal/index.ts';
 import { WorkArea } from './panes/WorkArea.tsx';
@@ -33,7 +40,7 @@ import { followAppearance } from './theme/theme.ts';
 const root = (id: string) => createRoot(document.getElementById(id)!);
 const draw = (id: string, node: ReactNode) => root(id).render(<StrictMode>{node}</StrictMode>);
 
-addPlugins(filesWindow, searchWindow, terminalWindow, gitWindow);
+addPlugins(filesWindow, searchWindow, terminalWindow, gitWindow, boardWindow, browserWindow, schedulesWindow);
 followAppearance();
 followZoom();
 const over = root('over');
@@ -43,6 +50,11 @@ over.render(<Starting />);
 // cannot draw the work again, and nothing that happens in the work can touch the sidebar.
 const start = () => {
   if (engineState().connection !== 'online') return false;
+  followBrowser((event) => {
+    followPoint(event);
+    followKeys(event);
+  });
+  takeKeys();
   followEngine();
   followNotices();
   listenToKeys();

@@ -21,7 +21,7 @@ import { LinePeer, PeerEnded, RpcError } from './line-peer.ts';
 import { inParts } from './parts.ts';
 import { placesOf, withoutFollowing, type TurnPlaces } from './places.ts';
 import type { AgentProgram } from './program.ts';
-import { askTool, gitTools, messageTool, ONLY_MAIN, repositoryTool } from './puffin-tools.ts';
+import { askTool, copyTools, gitTools, isMember, ONLY_MAIN } from './puffin-tools.ts';
 import { codexSubscription, type CodexUse, type Subscription } from './subscription.ts';
 import { startTurnServer, type TurnServer } from './turn-server.ts';
 
@@ -31,12 +31,14 @@ import { startTurnServer, type TurnServer } from './turn-server.ts';
 const NAME = 'Codex';
 // Codex itself tells the model that they may still run.
 const CONTINUE = 'Your last turn was broken off, and the commands that were still running were ended. The user wants you to finish that work now. Look at what is already done, run again what was cut off, and answer only when it is finished.';
-const RULES = 'You work inside Puffin, an app in which the user reads along. For your own edits, prefer the tool apply_patch over a script, because then the user sees the change itself. Other commands are fine, also when they write files. To ask the user something, use the tool ask_user of the MCP server puffin.';
-const MESSAGE_RULE = 'Before you end a turn in which you changed files, propose a commit message with the tool propose_commit_message of that server. That commits nothing: when the user asks for a commit, make it with git first.';
+const RULES = 'You work inside Puffin, an app in which the user reads along. For your own edits, prefer the tool apply_patch over a script, because then the user sees the change itself. Other commands are fine, also when they write files.';
+const ASK_RULE = 'To ask the user something, use the tool ask_user of the MCP server puffin.';
+const MESSAGE_RULE = 'Before you end a turn in which you changed files, propose a commit message with the tool propose_commit_message of the MCP server puffin. That commits nothing: when the user asks for a commit, make it with git first.';
 /** A small model sometimes writes its plan as ordinary text, and then the user gets nothing to agree with. */
 const PLAN_RULE = 'A plan only reaches the user in a <proposed_plan> block. So always end with the whole plan in one, also when it is very short.';
 const SANDBOX_RULES =
   'Commands run in a sandbox: they can write in the project and have no network. To push, use the tool push of the MCP server puffin. Commands cannot change git’s settings: use the tool git of that server, also to add a worktree. For another command that needs the network or a place outside the project, set sandbox_permissions to require_escalated, and the user is asked.';
+const MEMBER_RULES = 'Commands run in a sandbox: they can write in the project and have no network. For a command that needs the network or a place outside the project, set sandbox_permissions to require_escalated, and the user is asked.';
 const ALONE_RULES = 'You work inside Puffin. For your own edits, prefer the tool apply_patch over a script.';
 /** What Codex has beside files and commands. Without these it cannot reach anything outside the copy while it works by itself. */
 const LEFT_OUT = 'apps auth_elicitation browser_annotation_api browser_use browser_use_external browser_use_full_cdp_access computer_use enable_mcp_apps goals image_generation in_app_browser in_app_chat in_app_local_automation memories multi_agent multi_agent_v2 plugins recommended_plugins remote_plugin skill_mcp_dependency_install tool_suggest view_image'.split(' ');
@@ -51,7 +53,8 @@ const DESCRIPTIONS: Record<string, string> = {
   auto: 'Commands work in the project, without network. When one needs more, another model of Codex judges it, and not you. A push, a post and what no checkpoint has still ask you.',
   full: 'Asks nothing, also not before a push or a change to your own folder. With the sandbox on, leaving it still asks, and the browser asks once for each site where you signed in. Use it only where nothing can be lost.',
 };
-const CODEX_MODES: AgentMode[] = MODES.map((mode) => ({ ...mode, description: DESCRIPTIONS[mode.id]!, onlyBetweenTurns: mode.id === 'auto' }));
+/** What judges in Auto is told to trust all that comes as a message of the user, and so do the words of a lead come. */
+const CODEX_MODES: AgentMode[] = MODES.map((mode) => ({ ...mode, description: DESCRIPTIONS[mode.id]!, onlyBetweenTurns: mode.id === 'auto', ...(mode.id === 'auto' && { notForWorkers: 'Codex would judge by what the lead says as if you said it.' }) }));
 
 /** Gives our hook what Codex says about a tool, and Codex what it answers. When that fails, the tool does not run. */
 const HOOK_COMMAND = '/usr/bin/curl -sS --fail --noproxy "*" --data-binary @- "$PUFFIN_HOOK"';
@@ -259,15 +262,15 @@ class CodexTurn {
     const { folder, sandbox } = this;
     const { isAlone } = this.turn;
     const tools = [
-      ...(isAlone ? [] : [askTool(this.events)]),
+      ...(isAlone || isMember(this.turn) ? [] : [askTool(this.events)]),
       ...(this.turn.tools ?? []),
-      ...(sandbox && !isAlone ? gitTools(this.events, (path) => Promise.resolve(this.guard.addWorktree(path)), [...repositories]) : []),
+      ...(sandbox && !isAlone && !isMember(this.turn) ? gitTools(this.events, (path) => Promise.resolve(this.guard.addWorktree(path)), [...repositories]) : []),
       ...(!this.hasCopy
         ? []
-        : [messageTool(this.events, this.turn), ...(isAlone ? [] : [repositoryTool(this.events, this.turn, ({ name, folder: copy, access }) => {
+        : copyTools(this.events, this.turn, ({ name, folder: copy, access }) => {
             this.added = `The user added the repository ${name}, and Puffin started you again with it. The user did not stop you. Your copy of it is ${copy}${access === 'read' ? ', only to read' : ''}. Go on with what you were doing.`;
             return `The user agreed. Your copy is ${copy}.`;
-          })])]),
+          })),
     ];
     this.server = await startTurnServer(tools, (input) => this.onHook(input as unknown as HookCall));
     const own = sandbox || this.guard.modeId === 'auto' ? withoutFollowing(this.program.env) : this.program.env;
@@ -290,7 +293,7 @@ class CodexTurn {
       await greet(this.peer);
       const { config } = await this.peer.call<{ config: UserConfig }>('config/read', { includeLayers: false });
       await this.open(Object.keys(config.mcp_servers ?? {}));
-      const rules = [isAlone ? ALONE_RULES : RULES, ...(this.hasCopy ? [MESSAGE_RULE] : []), ...(sandbox && !isAlone ? [SANDBOX_RULES] : [])].join(' ');
+      const rules = [isAlone ? ALONE_RULES : RULES, ...(isAlone || isMember(this.turn) ? [] : [ASK_RULE]), ...(this.hasCopy && !isMember(this.turn) ? [MESSAGE_RULE] : []), ...(sandbox && !isAlone ? [isMember(this.turn) ? MEMBER_RULES : SANDBOX_RULES] : [])].join(' ');
       await this.talk(instructionsFor(this.turn, rules, { names: config.project_doc_fallback_filenames ?? [], most: config.project_doc_max_bytes ?? undefined }));
       await this.events.findStarted();
       // Then it writes the last of its memory, and exits.
@@ -415,7 +418,7 @@ class CodexTurn {
 
   private async talk(instructions: string) {
     const { signal } = this.turn;
-    let text = this.turn.prompt ?? CONTINUE;
+    let text = this.turn.prompt ?? CONTINUE; // With what other agents said in marks: see `apart`.
     for (;;) {
       const end = await this.say(text, instructions);
       if (this.added !== null && !signal.aborted) return;
@@ -438,20 +441,21 @@ class CodexTurn {
   }
 
   /** One turn of Codex. Resolves when it ended. */
-  private async say(text: string, instructions: string): Promise<CodexEnd> {
+  private async say(given: string, instructions: string): Promise<CodexEnd> {
+    const { own, others } = apart(given);
     const { modelId, effortId } = this.turn;
     const { approvalPolicy, approvalsReviewer } = this.policy();
     const settings = { model: modelId, reasoning_effort: effortId, developer_instructions: null };
     const end = new Promise<CodexEnd>((resolve) => (this.ended = resolve));
     const { turn } = await this.peer.call<{ turn: { id: string } }>('turn/start', {
       threadId: this.threadId,
-      input: [asInput(text)],
+      input: [asInput(own || READ_TEAM)],
       ...(effortId && { effort: effortId }),
       approvalPolicy,
       approvalsReviewer,
       ...(this.guard.wall ? { permissions: PROFILE } : { sandboxPolicy: { type: 'dangerFullAccess' } }),
       collaborationMode: { mode: this.guard.modeId === 'plan' ? 'plan' : 'default', settings },
-      additionalContext: { puffin: { value: this.guard.modeId === 'plan' ? `${instructions} ${PLAN_RULE}` : instructions, kind: 'application' } },
+      additionalContext: { puffin: { value: this.guard.modeId === 'plan' ? `${instructions} ${PLAN_RULE}` : instructions, kind: 'application' }, ...others },
     });
     this.turnId = turn.id;
     this.events.session(`${this.threadId}@${turn.id}`);
@@ -493,7 +497,10 @@ class CodexTurn {
   }
 
   private async giveMessages() {
-    const messages = this.turnId ? this.events.takeMessages() : [];
+    const all = this.turnId ? this.events.takeMessages() : [];
+    // During a turn Codex takes only words of the user. What other agents say goes with the next one.
+    const messages = all.filter((one) => !apart(one).count);
+    this.left.push(...all.filter((one) => !messages.includes(one)));
     if (!messages.length) return;
     await this.peer.call('turn/steer', { threadId: this.threadId, expectedTurnId: this.turnId, input: messages.map(asInput) }).catch(() => this.left.push(...messages));
   }
@@ -537,6 +544,21 @@ class CodexTurn {
 /** Our name for the files that commands may write. */
 const PROFILE = 'puffin';
 const isOurs = ({ source, command }: HookInfo) => source === 'sessionFlags' && command === HOOK_COMMAND;
+/**
+ * What other agents say, apart from what the user says. The model that judges in Auto trusts all words of the
+ * user, and does not know our marks. As “untrusted” Codex gives it to the agent as the output of a tool.
+ */
+function apart(text: string) {
+  const others: Record<string, { value: string; kind: 'untrusted'; name: string }> = {};
+  let count = 0;
+  const own = text.replaceAll(/<teammate-message>\n([\s\S]*?)\n<\/teammate-message>/g, (_, value: string) => {
+    others[`team-${++count}`] = { value, kind: 'untrusted', name: 'messages_of_your_team' };
+    return '';
+  });
+  return { own: own.trim(), others, count };
+}
+const READ_TEAM = 'There are messages of your team. Read them, and go on with your work.';
+
 const asInput = (text: string) => ({ type: 'text', text, text_elements: [] });
 
 interface Started {

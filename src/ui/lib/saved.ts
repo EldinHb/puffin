@@ -54,11 +54,11 @@ function load<T>(name: string, read: (saved: unknown) => T | null): T | null {
 
 /**
  * A store that comes back after a restart. `read` checks what was saved, because it can come from an
- * older version; it returns null for something it cannot use.
+ * older version; it returns null for something it cannot use. `toSave` leaves out what is too large to keep.
  */
-export function savedStore<T>(name: string, initial: T, read: (saved: unknown) => T | null): Store<T> {
+export function savedStore<T>(name: string, initial: T, read: (saved: unknown) => T | null, toSave: (value: T) => unknown = (value) => value): Store<T> {
   const store = createStore(load(name, read) ?? initial);
-  store.subscribe(() => saveSoon(name, store.get));
+  store.subscribe(() => saveSoon(name, () => toSave(store.get())));
   return store;
 }
 

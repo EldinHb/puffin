@@ -10,6 +10,7 @@ import {
   type Change,
   type Chat,
   type ClientState,
+  type ResultItem,
   type Snapshot,
   type TextItem,
   type Turn,
@@ -26,7 +27,7 @@ const approval = (state: ApprovalItem['state'], number = 5): ApprovalItem => ({
   kind: 'approval', title: 'Run', detail: 'ls', note: null, reason: null, helper: null, address: null, repositoryId: null, always: null, forProject: false, state, allowed: null,
 });
 const snapshot = (extra: Partial<Snapshot> = {}): Snapshot => ({
-  projects: [], repositories: [], agents: [], chats: [chat('a'), chat('b')], turns: [], items: [], plugins: [], prompts: [], lowRoom: null, ...extra,
+  projects: [], repositories: [], agents: [], chats: [chat('a'), chat('b')], turns: [], items: [], workers: [], tasks: [], plugins: [], prompts: [], lowRoom: null, ...extra,
 });
 const start = (extra?: Partial<Snapshot>) => nextState(emptyState, { type: 'welcome', seq: 0, snapshot: snapshot(extra) });
 const change = (state: ClientState, ...changes: Change[]) =>
@@ -73,6 +74,23 @@ test('the status follows the last turn', () => {
   expect(statusAfter()).toBe('New');
   expect(statusAfter({ type: 'turn', turn: turn('failed') })).toBe('Failed');
   expect(statusAfter({ type: 'turn', turn: turn('failed') }, { type: 'turn', turn: turn('working', 2) })).toBe('Working');
+});
+
+test('a turn that Puffin looked at later does not hide its result, and one that really failed stays failed', () => {
+  const result = (state: ResultItem['state'], problem: ResultItem['problem'] = null): ResultItem => ({ id: 'result', chatId: 'a', turnId: 'turn-1', number: 1, createdAt: 1, kind: 'result', repositories: [], state, problem, canBringBack: false });
+  const after = (last: Turn, item: ResultItem) => {
+    const state = change(start(), { type: 'turn', turn: turn('done') }, { type: 'item', item }, { type: 'turn', turn: last });
+    return [chatStatus(state.chats.get('a')!).text, needsYou(state).length];
+  };
+  const seen = { ...turn('failed', 2), isUnseen: false };
+  const problem = { code: 'outdated' as const, message: 'There is newer work.', fix: null };
+  expect(after(seen, result('open'))).toEqual(['Ready to accept', 1]);
+  expect(after(seen, result('open', problem))).toEqual(['Cannot be accepted yet', 1]);
+  expect(after(seen, result('accepted'))).toEqual(['Accepted', 0]);
+  expect(after(seen, result('thrown-away'))).toEqual(['Thrown away', 0]);
+  expect(after({ ...seen, isUnseen: true }, result('open', problem))).toEqual(['Failed', 0]);
+  expect(after(turn('failed', 2), result('open'))).toEqual(['Failed', 0]);
+  expect(after(turn('stopped', 2), result('open'))).toEqual(['Stopped', 0]);
 });
 
 test('a lost connection keeps what is on screen, and reconnecting goes on from there', () => {

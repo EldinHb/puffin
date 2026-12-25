@@ -1,5 +1,5 @@
 import { useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { resultStatus, type ChangedFile, type ChangedRepository, type ResultItem, type StatusIcon, type TestRun } from '../../protocol/index.ts';
+import { resultStatus, type ChangedFile, type ChangedRepository, type Problem, type ResultItem, type StatusIcon, type TestRun } from '../../protocol/index.ts';
 import { openChanges } from '../changes/open.ts';
 import { useEngine } from '../client.ts';
 import { Delta } from '../components/Delta.tsx';
@@ -16,6 +16,8 @@ import { draftPulls, useCall } from '../plugins/git/proposals.ts';
 import { openRepositorySettings } from '../settings/open.ts';
 import { openMenu } from '../shell/state.ts';
 import { CommitMessage } from './CommitMessage.tsx';
+import { useMade } from '../team/follow.ts';
+import { notDone, redBefore, teamNotes } from '../team/notes.ts';
 import { Entering } from './Entering.tsx';
 import { messageGroups } from './messages.ts';
 import { notesOn, withoutTests } from './notes.ts';
@@ -23,7 +25,10 @@ import { Notice } from './Notice.tsx';
 import { nameOf } from './repositories.ts';
 import { accept, bringBack, dealings, lookAgain, solve, targetOf, throwAway } from './results.ts';
 import { Saved } from './Saved.tsx';
-import { isWorking } from './turns.ts';
+import { isAtWork } from './turns.ts';
+
+/** The work and the branch do not fit now. What brings them together only takes an open result; the rest of another one comes in the next result. */
+const isBehind = (problem: Problem | null) => problem?.code === 'conflict' || problem?.code === 'outdated';
 
 const filesOf = ({ repositories }: ResultItem) => repositories.flatMap(({ files }) => files);
 
@@ -47,6 +52,7 @@ export function Result({ item }: { item: ResultItem }) {
           <p className="dim">
             <Icon name="delete" /> You threw {count} away.
           </p>
+          <NotDone item={item} />
           {item.canBringBack && (
             <button type="button" className="tonal" onClick={() => void bringBack(item)}>
               Bring back
@@ -58,10 +64,11 @@ export function Result({ item }: { item: ResultItem }) {
   }
 }
 
-/** In a chat that works in the folder itself. The changes are there already, which is said once. */
+/** Where nothing can be accepted. In a chat that works in the folder itself the changes are there already, which is said once. */
 function Shown({ item, count }: { item: ResultItem; count: string }) {
   const why = useEngine((state) => state.repositories.find(({ id }) => id === item.repositories[0]?.repositoryId)?.noWorktrees?.message);
-  const saysWhy = useSaidOnce(`in-folder:${item.chatId}`, item.id, true);
+  const isInFolder = useEngine((state) => state.chats.get(item.chatId)?.chat.byItself === undefined); // A watch has its copy, and pushes from it.
+  const saysWhy = useSaidOnce(`in-folder:${item.chatId}`, item.id, isInFolder);
   return (
     <Entering as="section" kind="grow" className="card result" id={item.id} label="Changed files">
       <h3>
@@ -78,12 +85,16 @@ function Shown({ item, count }: { item: ResultItem; count: string }) {
   );
 }
 
+/** Whether no newer result follows. While the agent works, one can still come. */
+const useIsLast = (item: ResultItem) =>
+  useEngine((state) => {
+    const chat = state.chats.get(item.chatId);
+    return chat !== undefined && !isAtWork(chat) && chat.items.findLast(({ kind }) => kind === 'result')?.id === item.id;
+  });
+
 /** The newer result holds everything, but not what lies in a repository that the agent may only read since. */
 function Replaced({ item, count }: { item: ResultItem; count: string }) {
-  const isLast = useEngine((state) => {
-    const chat = state.chats.get(item.chatId);
-    return chat !== undefined && !isWorking(chat) && chat.items.findLast(({ kind }) => kind === 'result')?.id === item.id;
-  });
+  const isLast = useIsLast(item);
   const left = useEngine((state) => {
     const chat = state.chats.get(item.chatId);
     const newest = chat?.items.findLast((one) => one.kind === 'result' && one.state !== 'replaced');
@@ -108,17 +119,21 @@ function OpenResult({ item }: { item: ResultItem }) {
   const repositories = useEngine((state) => state.repositories);
   const isBusy = useEngine((state) => {
     const chat = state.chats.get(item.chatId);
-    return chat !== undefined && isWorking(chat);
+    return chat !== undefined && isAtWork(chat);
   });
   const dealing = useStore(dealings, (all) => all[item.id]);
   const isUntested = withoutTests(item, repositories).length > 0;
   const saysNoTests = useSaidOnce(`no-tests:${chat?.projectId}`, item.id, isUntested && !isBusy);
+  const ofTeam = useMade((state) => {
+    const lead = state.chats.get(item.chatId);
+    return lead?.items.findLast(({ kind }) => kind === 'result')?.id === item.id ? [notDone(item), ...teamNotes(lead), redBefore(lead, state.repositories)].filter((one) => one !== null) : [];
+  });
   const notes = chat && notesOn(item, chat, repositories, saysNoTests);
   const { text, icon } = resultStatus(item);
   const isPart = item.state === 'partly-accepted';
   const target = targetOf(chat, item);
   const isWaiting = dealing?.isBusy ?? false;
-  const needsUpdate = item.problem?.code === 'conflict' || item.problem?.code === 'outdated';
+  const needsUpdate = isBehind(item.problem);
   const clashing = item.repositories.find(({ clashes, accepted }) => clashes?.length && !accepted);
   const copy = clashing && chat?.repositories.find(({ repositoryId }) => repositoryId === clashing.repositoryId)?.worktree?.folder;
   const groups = messageGroups(item);
@@ -153,7 +168,7 @@ function OpenResult({ item }: { item: ResultItem }) {
       </Repositories>
       {groups.length === 1 && messageFor(groups[0]!, null)}
       {!isPart && notes && (
-        <Notes title="Good to know" texts={notes.common}>
+        <Notes title="Good to know" texts={[...ofTeam, ...notes.common]}>
           {notes.settingsOf && (
             <button type="button" className="text" onClick={() => openRepositorySettings(notes.settingsOf!)}>
               Project settings
@@ -183,7 +198,7 @@ function OpenResult({ item }: { item: ResultItem }) {
             </button>
           )}
           {copy && <ByHand key={item.id} item={item} copy={copy} isWaiting={isWaiting} />}
-          {needsUpdate ? (
+          {isPart && isBehind(dealing?.problem ?? item.problem) ? null : needsUpdate ? (
             <button type="button" className="filled" aria-disabled={isWaiting || undefined} onClick={() => void solve(item)}>
               {clashing ? 'Let the agent go on' : item.problem?.code === 'outdated' ? 'Bring it up to date' : 'Let the agent solve it'}
             </button>
@@ -270,7 +285,8 @@ function ResultIcon({ icon }: { icon: StatusIcon }) {
 /** What went wrong last. A refused Accept stays with the result; the rest is only of this moment. */
 function Trouble({ item }: { item: ResultItem }) {
   const problem = useStore(dealings, (all) => all[item.id]?.problem) ?? item.problem;
-  return problem ? <Notice problem={problem} /> : null;
+  if (!problem) return null;
+  return <Notice problem={item.state === 'partly-accepted' && isBehind(problem) ? { ...problem, fix: 'Send a message. The next result has the rest of the work.' } : problem} />;
 }
 
 /** The repositories of a result. Their names only show when the chat has more than one. */
@@ -410,19 +426,22 @@ const WhereItWent = ({ accepted }: ChangedRepository) =>
   );
 
 /** Work went on after an Accept in part. The newer result only has what was left. */
-const AcceptedInPart = ({ item }: { item: ResultItem }) => (
-  <div className="msg accepted">
-    <Repositories result={{ ...item, repositories: item.repositories.filter(({ accepted }) => accepted) }}>{WhereItWent}</Repositories>
-    <p className="dim">The rest is in the newer result below.</p>
-  </div>
-);
+function AcceptedInPart({ item }: { item: ResultItem }) {
+  const isLast = useIsLast(item);
+  return (
+    <div className="msg accepted">
+      <Repositories result={{ ...item, repositories: item.repositories.filter(({ accepted }) => accepted) }}>{WhereItWent}</Repositories>
+      <p className="dim">{isLast ? 'The chat went on since then, and nothing is left to accept.' : 'What is left to accept is in the newer result below.'}</p>
+    </div>
+  );
+}
 
 /** Only from a new branch, and until there is one. */
 function ToPullRequest({ item }: { item: ResultItem }) {
   const { isBusy, problem } = useCall(item.id);
   const isThere = useEngine((state) => {
     const chat = state.chats.get(item.chatId);
-    return chat === undefined || isWorking(chat) || chat.items.some((one) => one.kind === 'pull-request' && one.state !== 'dropped' && one.createdAt > item.createdAt);
+    return chat === undefined || isAtWork(chat) || chat.items.some((one) => one.kind === 'pull-request' && one.state !== 'dropped' && one.createdAt > item.createdAt);
   });
   if (isThere || !canRead() || !item.repositories.some(({ accepted }) => accepted?.isNewBranch)) return null;
   return (
@@ -436,10 +455,16 @@ function ToPullRequest({ item }: { item: ResultItem }) {
   );
 }
 
+const NotDone = ({ item }: { item: ResultItem }) => {
+  const text = notDone(item);
+  return text && <p className="dim">{text}</p>;
+};
+
 function Accepted({ item, count }: { item: ResultItem; count: string }) {
   return (
     <Entering as="div" kind="rise" className="msg accepted" id={`${item.id}-answer`}>
       <Repositories result={item}>{WhereItWent}</Repositories>
+      <NotDone item={item} />
       <div className="row">
         <button type="button" className="text" onClick={() => openChanges(item)}>
           {count}

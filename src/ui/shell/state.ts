@@ -9,7 +9,7 @@ import { iconNamed, nameIn, pluginsOn } from '../plugins/registry.ts';
 
 // Small pieces of state that belong to the window as a whole.
 
-interface Category {
+export interface Category {
   id: string;
   name: string;
   icon: IconName;
@@ -18,6 +18,7 @@ interface Category {
 }
 
 const CHATS: Category = { id: 'chats', name: 'Projects and chats', icon: 'forum' };
+const PLUGINS: Category = { id: 'plugins', name: 'Plugins', icon: 'extension' };
 const SETTINGS: Category = { id: 'settings', name: 'Settings', icon: 'settings', isLast: true };
 
 /** What is in the rail now, from the top. */
@@ -26,6 +27,7 @@ export const categoriesOf = (state: Pick<ClientState, 'plugins'>): Category[] =>
   ...pluginsOn(state)
     .flatMap(({ id, manifest }) => manifest.categories.map((one) => ({ ...one, id: nameIn(id, one.id), icon: iconNamed(one.icon) })))
     .sort((a, b) => a.order - b.order),
+  PLUGINS,
   SETTINGS,
 ];
 
@@ -139,6 +141,8 @@ export interface Undo {
   /** As a command: "Bring back “Fix the date”". */
   name: string;
   run: () => void;
+  /** A chat that can come back this way. What belongs to it stays until then. */
+  chatId?: string;
 }
 
 /** The last things that can still be taken back, newest last. */

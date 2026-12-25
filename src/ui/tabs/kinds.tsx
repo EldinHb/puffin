@@ -9,6 +9,8 @@ import { hasResultProblem, resultOf } from '../chat/results.ts';
 import { engineState, subscribe } from '../client.ts';
 import type { IconName } from '../icons/icons.ts';
 import { focusInside } from '../lib/focus.ts';
+import { ADD } from '../manage/manage.ts';
+import { PluginPage } from '../manage/PluginPage.tsx';
 import { close, openTab, type Tab } from '../panes/workspace.ts';
 import { keepFor, keptOf } from '../plugins/kept.ts';
 import { PluginTab } from '../plugins/PluginTab.tsx';
@@ -16,6 +18,9 @@ import { tabTypeOf } from '../plugins/registry.ts';
 import { SETTINGS } from '../settings/pages.ts';
 import { SettingsTab } from '../settings/SettingsTab.tsx';
 import { showSnack } from '../shell/state.ts';
+import { AgentsTab } from '../team/AgentsTab.tsx';
+import { taskOf } from '../team/open.ts';
+import { TaskTab } from '../team/TaskTab.tsx';
 
 /** A type of tab. Adding one here is all it takes: panes, palette and restarts know nothing about types. Those of plugins come from plugins/registry.ts. */
 export interface TabKind {
@@ -58,11 +63,29 @@ const KINDS: Record<string, TabKind> = {
     },
     View: ChangesTab,
   },
+  agents: {
+    icon: 'groups',
+    title: (about, state) => `Agents: ${state.chats.get(about ?? '')?.chat.title ?? ''}`,
+    exists: (about, state) => state.chats.get(about ?? '')?.chat.team !== undefined,
+    View: AgentsTab,
+  },
+  task: {
+    icon: 'checklist',
+    title: (about, state) => taskOf(about, state)?.task.title ?? '',
+    exists: (about, state) => taskOf(about, state) !== undefined,
+    View: TaskTab,
+  },
   settings: {
     icon: 'settings',
     title: (about) => SETTINGS.find((page) => page.id === about)?.name ?? 'Settings',
     exists: (about) => SETTINGS.some((page) => page.id === about),
     View: SettingsTab,
+  },
+  plugin: {
+    icon: 'extension',
+    title: (about, state) => (about === ADD ? 'Add a plugin' : (state.plugins.find(({ id }) => id === about)?.manifest.name ?? '')),
+    exists: (about, state) => about === ADD || state.plugins.some(({ id }) => id === about),
+    View: PluginPage,
   },
 };
 

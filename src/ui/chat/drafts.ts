@@ -2,6 +2,7 @@ import { Access, Source, type Agent, type AgentModel, type ClientState, type Pro
 import { isRecord } from '../lib/check.ts';
 import { savedStore } from '../lib/saved.ts';
 import { startingMode } from './modes.ts';
+import { setPoint } from './pointed.ts';
 
 // What the user typed but did not send, and what a new chat will start with. Kept over a restart.
 
@@ -37,7 +38,7 @@ export interface Choice {
   source: Source | null;
 }
 
-const NO_CHOICE: Choice = { projectId: null, agentId: null, modelId: null, effortId: null, modeId: null, repositories: null, stop: null, source: null };
+export const NO_CHOICE: Choice = { projectId: null, agentId: null, modelId: null, effortId: null, modeId: null, repositories: null, stop: null, source: null };
 
 const isLimit = (one: unknown) => typeof one === 'number' && Number.isFinite(one) && one > 0;
 
@@ -81,6 +82,7 @@ export function choose(tabId: string, change: Partial<Choice>) {
 /** Forgets a tab that is gone. */
 export function forgetDraft(key: string) {
   setDraft(key, '');
+  setPoint(key, null);
   choices.set((now) => without(now, key));
 }
 

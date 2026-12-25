@@ -7,6 +7,8 @@ import { enter } from '../lib/motion.ts';
 import { useStore } from '../lib/store.ts';
 import { cx, dollars, dollarsAtLeast, duration, plainOutput, plural, shortNumber } from '../lib/text.ts';
 import { stopping } from './actions.ts';
+import { Exact } from './Exact.tsx';
+import { Picture } from './PointedNote.tsx';
 
 const STEP_ICONS: Record<StepItem['action'], IconName> = {
   read: 'folder',
@@ -74,7 +76,7 @@ function Steps({ steps, turn: { usage, checkpointGaps } }: { steps: StepItem[]; 
 
 /** One line, because an agent takes many steps with a lot of output. Opens to all of it. */
 function Step({ step }: { step: StepItem }) {
-  const { action, title, detail, note, about: ours, output, helper, state } = step;
+  const { action, title, detail, note, about: ours, output, picture, helper, state } = step;
   const [isOpen, setOpen] = useState(false);
   const words = ours ?? (note && `“${note}”`);
   const about = words ?? detail;
@@ -93,7 +95,7 @@ function Step({ step }: { step: StepItem }) {
     <li className={cx(state === 'failed' && 'failed', helper !== null && 'helped')}>
       <Icon name={state === 'failed' ? 'error' : STEP_ICONS[action]} />
       <div>
-        {detail || output ? (
+        {detail || output || picture ? (
           <button type="button" className="step" aria-expanded={isOpen} onClick={() => setOpen(!isOpen)}>
             {line}
             <Icon name="chevron_right" />
@@ -101,23 +103,28 @@ function Step({ step }: { step: StepItem }) {
         ) : (
           <span className="step">{line}</span>
         )}
-        {isOpen && <StepBody detail={detail} output={output && plainOutput(output)} />}
+        {isOpen && <StepBody detail={detail} output={output && plainOutput(output)} picture={picture} />}
       </div>
     </li>
   );
 }
 
-function StepBody({ detail, output }: { detail: string | null; output: string | null }) {
+function StepBody({ detail, output, picture }: { detail: string | null; output: string | null; picture: string | undefined }) {
   const body = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => enter(body.current!, 'open'), []);
   return (
     <div ref={body}>
-      {detail && <pre>{detail}</pre>}
+      {detail && (
+        <pre tabIndex={0} role="group" aria-label="What it was">
+          <Exact text={detail} />
+        </pre>
+      )}
       {output && (
         <pre className="output" tabIndex={0} role="group" aria-label="Output">
           {output}
         </pre>
       )}
+      {picture && <Picture of={picture} what="The page after this step" />}
     </div>
   );
 }

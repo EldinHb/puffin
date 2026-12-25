@@ -11,5 +11,6 @@ export * from './records.ts';
 export * from './rights.ts';
 export * from './state.ts';
 export * from './status.ts';
+export * from './team.ts';
 export * from './visible.ts';
 export * from './browser.ts';

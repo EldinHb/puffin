@@ -1,11 +1,12 @@
+import type { Notice } from '../../protocol/index.ts';
 import { goToAsk, openChat } from '../chat/actions.ts';
 import { engineState, subscribe } from '../client.ts';
 import { isRecord } from '../lib/check.ts';
 import { savedStore } from '../lib/saved.ts';
 import { createStore } from '../lib/store.ts';
 import { isInView, openTab, workspace } from '../panes/workspace.ts';
-import { nameIn } from '../plugins/registry.ts';
-import { firstNeed, Teller } from './news.ts';
+import { drawable, nameIn, pluginsOn } from '../plugins/registry.ts';
+import { firstNeed, newsOfChats, Teller, type News } from './news.ts';
 
 // A notification of the system when an agent needs the user or is done, while the user looks elsewhere.
 
@@ -19,24 +20,45 @@ const TOGETHER = 700;
 
 let isFront = false;
 
-const isSeen = (chatId: string) => isFront && isInView('chat', chatId);
+const isSeen = (opens: Notice['opens']) => isFront && ('chatId' in opens ? isInView('chat', opens.chatId) : isInView(nameIn(opens.pluginId, opens.tabId), opens.about));
+
+/** What the plugins that are on have to tell. Null for one that does not know yet. */
+const newsOfPlugins = () =>
+  pluginsOn().flatMap(({ id: pluginId, half }) => {
+    if (!half.news) return [];
+    const now = half.news.now();
+    return [{ pluginId, now: now && now.map(({ tabId, about, ...news }): News => ({ ...news, id: `${pluginId}.${tabId} ${about}`, needsYou: true, opens: { pluginId, tabId, about } })) }];
+  });
 
 export function followNotices() {
-  const teller = new Teller(engineState().chats);
+  const teller = new Teller(newsOfChats(engineState().chats));
+  /** Of these the first news came. What was there by then is not new. */
+  const heard = new Set<string>();
   let timer: ReturnType<typeof setTimeout> | undefined;
 
+  const newsNow = () => {
+    const all = newsOfChats(engineState().chats);
+    for (const { pluginId, now } of newsOfPlugins()) {
+      if (!now) continue;
+      if (!heard.has(pluginId)) teller.knows(now);
+      heard.add(pluginId);
+      all.push(...now);
+    }
+    return all;
+  };
   const tell = () => {
     timer = undefined;
-    const notice = teller.tell(engineState().chats, isSeen);
+    const notice = teller.tell(newsNow(), isSeen);
     if (notice && notices.get().isOn) window.puffin.notify(notice);
   };
   const follow = () => {
-    const { chats, connection } = engineState();
-    if (connection !== 'online') return;
-    if (teller.isOver(chats, isSeen)) window.puffin.notify(null);
-    if (teller.hasNews(chats, isSeen)) timer ??= setTimeout(tell, TOGETHER);
+    if (engineState().connection !== 'online') return;
+    const now = newsNow();
+    if (teller.isOver(now, isSeen)) window.puffin.notify(null);
+    if (teller.hasNews(now, isSeen)) timer ??= setTimeout(tell, TOGETHER);
   };
 
+  for (const { news } of drawable()) news?.subscribe(follow);
   subscribe(follow);
   workspace.subscribe(follow);
   notices.subscribe(() => {

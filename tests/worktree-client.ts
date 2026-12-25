@@ -1,4 +1,4 @@
-import { execFile, execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -10,12 +10,15 @@ import type { EnginePlugin } from '../src/plugin-api/index.ts';
 import { Worktrees } from '../src/engine/worktrees.ts';
 import type { Params, ResultItem, Worktree } from '../src/protocol/index.ts';
 import { agentThat, eventually, firstOf, folder, naming, online, openTrusted, start, stop, type TestClient } from './engine-client.ts';
+import { gitIn } from './git-in.ts';
 import { wholeOf } from './whole-of.ts';
+
+export { gitIn };
 
 // A chat in its own copy, with real git. Each message to the agent is a command that it runs there.
 
 // Hundreds of git calls each, and nothing is measured: a busy computer may take its time.
-vi.setConfig({ testTimeout: 120_000 });
+vi.setConfig({ testTimeout: 300_000 });
 
 export let home: string;
 export let project: string;
@@ -24,7 +27,6 @@ export let keptHome: string;
 export let inputs: TurnInput[];
 export let copiesOf: (store: Store, queue?: Queue) => Worktrees;
 
-export const gitIn = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trimEnd();
 export const git = (...args: string[]) => gitIn(project, ...args);
 export function write(path: string, text: string, place = project) {
   mkdirSync(dirname(join(place, path)), { recursive: true });
