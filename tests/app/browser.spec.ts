@@ -1,4 +1,4 @@
-import { cpSync, existsSync, readdirSync, readFileSync, rmSync, statSync, watch, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { createSocket } from 'node:dgram';
 import { networkInterfaces } from 'node:os';
@@ -208,13 +208,14 @@ test('a download after a click goes where the user says, and the system knows th
   const marksOf = (path: string) => execFileSync('/usr/bin/xattr', [path], { encoding: 'utf8' });
   // At the first moment that it is there, it is whole and marked.
   const first: string[] = [];
-  const watching = watch(web.home, (_, name) => name === 'garden.command' && !first.length && existsSync(place) && first.push(readFileSync(place, 'utf8'), marksOf(place)));
+  // macOS itself can tell of a new file seconds later, so this looks.
+  const looking = setInterval(() => !first.length && existsSync(place) && first.push(readFileSync(place, 'utf8'), marksOf(place)), 1);
   await answer(place);
   const page = await web.run(`onmousedown = () => { location.href = '/file' }`);
   await web.click(page.id);
   await expect.poll(() => existsSync(place)).toBe(true);
   await expect.poll(() => first).toEqual(['echo hello', expect.stringContaining('com.apple.quarantine')]);
-  watching.close();
+  clearInterval(looking);
   expect(statSync(place).mode & 0o111).toBe(0);
 
   // On another disk too.
