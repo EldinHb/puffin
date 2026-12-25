@@ -418,7 +418,7 @@ class CodexTurn {
 
   private async talk(instructions: string) {
     const { signal } = this.turn;
-    let text = this.turn.prompt ?? CONTINUE;
+    let text = this.turn.prompt ?? CONTINUE; // With what other agents said in marks: see `apart`.
     for (;;) {
       const end = await this.say(text, instructions);
       if (this.added !== null && !signal.aborted) return;
@@ -441,20 +441,21 @@ class CodexTurn {
   }
 
   /** One turn of Codex. Resolves when it ended. */
-  private async say(text: string, instructions: string): Promise<CodexEnd> {
+  private async say(given: string, instructions: string): Promise<CodexEnd> {
+    const { own, others } = apart(given);
     const { modelId, effortId } = this.turn;
     const { approvalPolicy, approvalsReviewer } = this.policy();
     const settings = { model: modelId, reasoning_effort: effortId, developer_instructions: null };
     const end = new Promise<CodexEnd>((resolve) => (this.ended = resolve));
     const { turn } = await this.peer.call<{ turn: { id: string } }>('turn/start', {
       threadId: this.threadId,
-      input: [asInput(text)],
+      input: [asInput(own || READ_TEAM)],
       ...(effortId && { effort: effortId }),
       approvalPolicy,
       approvalsReviewer,
       ...(this.guard.wall ? { permissions: PROFILE } : { sandboxPolicy: { type: 'dangerFullAccess' } }),
       collaborationMode: { mode: this.guard.modeId === 'plan' ? 'plan' : 'default', settings },
-      additionalContext: { puffin: { value: this.guard.modeId === 'plan' ? `${instructions} ${PLAN_RULE}` : instructions, kind: 'application' } },
+      additionalContext: { puffin: { value: this.guard.modeId === 'plan' ? `${instructions} ${PLAN_RULE}` : instructions, kind: 'application' }, ...others },
     });
     this.turnId = turn.id;
     this.events.session(`${this.threadId}@${turn.id}`);
@@ -496,7 +497,10 @@ class CodexTurn {
   }
 
   private async giveMessages() {
-    const messages = this.turnId ? this.events.takeMessages() : [];
+    const all = this.turnId ? this.events.takeMessages() : [];
+    // During a turn Codex takes only words of the user. What other agents say goes with the next one.
+    const messages = all.filter((one) => !apart(one).count);
+    this.left.push(...all.filter((one) => !messages.includes(one)));
     if (!messages.length) return;
     await this.peer.call('turn/steer', { threadId: this.threadId, expectedTurnId: this.turnId, input: messages.map(asInput) }).catch(() => this.left.push(...messages));
   }
@@ -540,6 +544,21 @@ class CodexTurn {
 /** Our name for the files that commands may write. */
 const PROFILE = 'puffin';
 const isOurs = ({ source, command }: HookInfo) => source === 'sessionFlags' && command === HOOK_COMMAND;
+/**
+ * What other agents say, apart from what the user says. The model that judges in Auto trusts all words of the
+ * user, and does not know our marks. As “untrusted” Codex gives it to the agent as the output of a tool.
+ */
+function apart(text: string) {
+  const others: Record<string, { value: string; kind: 'untrusted'; name: string }> = {};
+  let count = 0;
+  const own = text.replaceAll(/<teammate-message>\n([\s\S]*?)\n<\/teammate-message>/g, (_, value: string) => {
+    others[`team-${++count}`] = { value, kind: 'untrusted', name: 'messages_of_your_team' };
+    return '';
+  });
+  return { own: own.trim(), others, count };
+}
+const READ_TEAM = 'There are messages of your team. Read them, and go on with your work.';
+
 const asInput = (text: string) => ({ type: 'text', text, text_elements: [] });
 
 interface Started {

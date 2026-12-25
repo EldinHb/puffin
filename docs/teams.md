@@ -87,7 +87,7 @@ A plugin that only draws. It reads the same tasks and the same `taskStatus` in `
 
 ## 5. Control
 
-**How much workers ask** is one choice on the card: Ask, Accept edits or Auto. It starts as the chat's own; from Plan or Full access it starts as Accept edits. An agent without that mode gets the nearest more careful one, and the card says which. Auto waits for a test with real models, for all three agents (section 7). A **reviewer** can only read. **Workers never have Full access, and never push or post**: the lead does that after the work is together, under today's rules. The project's sandbox and rules count for every worker.
+**How much workers ask** is one choice on the card: Ask or Accept edits. It starts as the chat's own; from Plan, Auto or Full access it starts as Accept edits. An agent without that mode gets the nearest more careful one, and the card says which. Workers have no Auto (section 7). A **reviewer** can only read. **Workers never have Full access, and never push or post**: the lead does that after the work is together, under today's rules. The project's sandbox and rules count for every worker.
 
 **One limit** for the chat and its team. It follows the chat: without a limit there the card has “No limit” chosen, with $10 to choose beside it; with one, what is left of it counts. An amount on the card comes on top of what the chat used so far. The engine adds up after every report of use. At the limit all turns stop and one card asks. A turn can go a little over it, because agents report late. When a model has no known price, the card says that the amount does not cover it. The rules against circles then still hold.
 
@@ -157,12 +157,12 @@ D goes beside B and C after A.
 
 **The hardest risks.**
 
-- **Auto judges by what the user asked**, and for a worker that text comes from the lead. Seen with scripted models, in what the judging model gets:
-  - Claude Code calls it `user`. But its rules name the tag `<teammate-message>` as the words of another agent, which never allow anything, so Puffin puts that around them, and nobody can close it early (`tests/real/teams.spec.ts`). Whether the real model keeps to it needs about 12 real turns: three risky actions, asked by the user or by the lead, twice each.
-  - Codex calls it `user` too, and its rules say to trust all of that. They do not know the tag.
+- **Auto judges by what the user asked**, and much of what an agent of a team reads comes from another agent. Seen with scripted models, in what the judging model gets:
+  - Claude Code calls it `user`. But its rules name the tag `<teammate-message>` as the words of another agent, which never allow anything, so Puffin puts that around them, and nobody can close it early (`tests/real/teams.spec.ts`).
+  - Codex calls every message `user` too, its rules say to trust all of that, and it does not know the tag. So Puffin gives it such words as “untrusted” context, and the judge then sees the output of a tool (`tests/real/codex-scripted.spec.ts`). Codex takes that only at the start of a turn, so messages that come during one wait for the next.
   - Of Antigravity we do not see what it judges by.
 
-  So no worker gets Auto until a test with real models shows that it is safe.
+  **Auto for workers is off by design**, for all three agents; they have Accept edits. A few turns with a real model could not prove it safe: a model that keeps to the rule six times can break it the seventh. **A lead may be in Auto** when what its workers write is not taken for the user's: Claude Code and Codex. A lead of Antigravity that has a team works in Accept edits, and the chat says so.
 - **Several setups:** `npm install` for every worker can take longer than a small task. The card says so when the project has a setup command.
 - **Two agents, one port.** Copies share the ports of the computer. Every worker is told that others run beside it; there is no more than that at first.
 - **A lead that plans badly.** No rule repairs that. The refusals of section 1 and your look at the card are the defence.
@@ -176,6 +176,6 @@ D goes beside B and C after A.
 3. Workers have no Full access, and do not push or post.
 4. Ordinary chats are not on the board.
 5. Approvals of workers are in the lead's chat, under their name.
-6. No Auto for workers until a test shows that it is safe (`notForWorkers` on the mode). Decided for Claude Code, and since part B so for Codex and Antigravity too, for the same reason.
+6. No Auto for workers, by design (`notForWorkers` on the mode), for all three agents.
 
 **What changes in `architecture.md`:** `update_task`, `ask_user` and `finish` are gone; messages also arrive during a turn; work is tested before it goes to the lead and not after; a worker is a chat record and not a record of its own kind; the number at once also counts for the whole computer.

@@ -917,7 +917,8 @@ export class Chats {
       if (!isKept) for (const one of repositories) one.hasCheckpoint = false; // Then the agent asks more.
     }
     signal.throwIfAborted();
-    const { modelId, effortId, modeId, projectId } = this.store.chat(turn.chatId)!;
+    const { modelId, effortId, projectId } = this.store.chat(turn.chatId)!;
+    const modeId = this.modeOfTurn(turn, adapter);
     const notes = this.store.project(projectId)?.notes ?? null;
     const session = this.store.session(turn.chatId);
     const isRewound = this.store.isEarlierSession(turn.chatId);
@@ -1391,6 +1392,16 @@ export class Chats {
         return [...messages.map((message) => message.text), ...others.map(fromAgents)];
       },
     };
+  }
+
+  /** With a team, the messages of its workers are in the conversation. Nobody may take those for a yes of the user. */
+  private modeOfTurn(turn: Turn, { mixesVoices }: AgentAdapter): string | null {
+    const { agentId, modeId, team } = this.store.chat(turn.chatId)!;
+    const { name, modes } = this.agent(agentId).agent;
+    const edits = modes.find(({ kind }) => kind === 'edits');
+    if (!team || !mixesVoices || !edits || modes.find(({ id }) => id === modeId)?.kind !== 'auto') return modeId;
+    this.addItem(turn, { kind: 'step', action: 'other', title: `Work in ${edits.name}`, detail: null, about: `This chat has a team. In Auto, ${name} could take what a worker writes for something that you allowed.`, note: null, helper: null, output: null, state: 'done' });
+    return edits.id;
   }
 
   /** What a worker can do, or undefined when this is not one. */

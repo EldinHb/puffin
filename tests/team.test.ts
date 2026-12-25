@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { progressOf, repositoriesOf, taskStatus, teamAsks, workerOf, type ResultItem, type Task, type TeamItem } from '../src/protocol/index.ts';
-import { eventually, firstOf, naming, online, start, startChat, stop, TestClient, until } from './engine-client.ts';
+import { eventually, firstOf, folder, naming, online, openTrusted, start, startChat, stop, TestClient, until } from './engine-client.ts';
 
 // A whole team, played by the fake agents and the scripted copies.
 
@@ -387,4 +387,20 @@ test('turns that gave nothing are counted', async () => {
   await eventually(() => expect(client.chat(id).team!.workers.map(({ chat }) => [chat.title, chat.lead!.turns])).toEqual([
     ['Backend', { all: 3, idle: 2 }], ['Frontend', { all: 2, idle: 0 }], ['Reviewer', { all: 1, idle: 0 }],
   ]));
+});
+
+test('a lead that could take its workers for the user does not judge by itself, and says so', async () => {
+  const client = await online();
+  await eventually(() => expect(client.state.agents).toHaveLength(3));
+  const projectId = client.state.projects[0]?.id ?? (await openTrusted(client, folder));
+  const { models, modes } = client.state.agents.find(({ id: one }) => one === 'antigravity')!;
+  expect(modes.some(({ id: one }) => one === 'auto')).toBe(true);
+  const { chatId: id } = await client.ask('startChat', { projectId, agentId: 'antigravity', modelId: models[0]!.id, effortId: null, modeId: 'auto', text: 'Share a garden, with a team' });
+  const said = () => client.chat(id).items.filter((item) => item.kind === 'step' && item.title === 'Work in Accept edits').length;
+  await until(client, id, 'Proposes a team');
+  expect(said()).toBe(0);
+  await client.ask('answerTeam', yes(cardOf(client, id)));
+  await isDone(client, id);
+  expect(said()).toBeGreaterThan(0);
+  expect(client.chat(id).chat.modeId).toBe('auto');
 });

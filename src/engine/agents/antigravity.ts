@@ -61,6 +61,7 @@ interface HookInput {
 }
 
 export class AntigravityAgent implements AgentAdapter {
+  readonly mixesVoices = true;
   private modelNames = new Map<string, string>();
   /** With our hook, a folder for each turn. */
   private readonly hooksFolder: string;

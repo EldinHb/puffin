@@ -84,6 +84,10 @@ export class FakeAgent implements AgentAdapter {
     return this.id !== 'antigravity';
   }
 
+  get mixesVoices() {
+    return this.id === 'antigravity';
+  }
+
   async describe(): Promise<Agent> {
     const { models, subscription } = KINDS[this.id];
     const now = Date.now();
