@@ -82,6 +82,7 @@ test('when nobody is signed in to the agent, the card says that, and Go on is al
   const card = garden.view.getByRole('region', { name: 'Nobody is signed in to the agent' });
   await expect(card).toContainText('Sign in in a terminal. Then choose Go on. Nothing was pushed or answered.', { timeout: 20_000 });
   await expect(card.getByRole('textbox')).toHaveCount(0);
+  await expect(garden.view).not.toContainText('Continue'); // That button is not here.
   if (process.env.PUFFIN_SHOTS) {
     for (const mode of ['dark', 'light']) {
       await garden.palette(`${mode} mode`);
