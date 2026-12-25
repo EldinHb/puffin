@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { When } from '../src/plugins/schedules/contract.ts';
-import type { Agent, AgentMode, ChatState, ResultItem } from '../src/protocol/index.ts';
+import type { Agent, AgentMode, ChatState, Repository, ResultItem } from '../src/protocol/index.ts';
 import { isQuietRun, runStatus, withoutOldRuns } from '../src/ui/chat/runs.ts';
 import type { Written } from '../src/ui/plugins/schedules/draft.ts';
 import { meantFor, nameOf, shortMoment } from '../src/ui/plugins/schedules/words.ts';
@@ -8,13 +8,14 @@ import { aChat, aTurn } from './records.ts';
 
 vi.stubGlobal('addEventListener', () => {}); // What is saved listens to the page.
 const { NO_CHOICE } = await import('../src/ui/chat/drafts.ts');
-const { newSchedule, readDraft, toggleDay, whenAs, whenProblem, withAgent } = await import('../src/ui/plugins/schedules/draft.ts');
+const { hasAgreed, newSchedule, whyNoCopy, readDraft, toggleDay, whenAs, whenProblem, withAgent } = await import('../src/ui/plugins/schedules/draft.ts');
 
 const mode = (id: string, kind: AgentMode['kind']) => ({ id, kind, name: id, description: '' }) as AgentMode;
 const model = (id: string, withoutModes: { modeId: string; reason: string }[] = []) => ({ id, name: id, efforts: [], defaultEffortId: null, hasPrice: true, withoutModes });
 const agent = (id: string, modes: AgentMode[], defaultModeId: string) => ({ id, name: id, modes, defaultModeId, models: [model(`${id}-one`), model(`${id}-two`, [{ modeId: 'auto', reason: 'No.' }])], defaultModelId: `${id}-one`, problem: null }) as unknown as Agent;
 
 const has = {
+  repositories: [{ id: 'r', noWorktrees: null }, { id: 'bare', noWorktrees: { code: 'no-git', message: 'This folder is not in a git repository.', fix: null } }] as unknown as Repository[],
   projects: [{ id: 'p', name: 'Garden', createdAt: 1, repositories: [{ repositoryId: 'r', access: 'change' as const }], notes: null }],
   agents: [agent('a', [mode('ask', 'ask'), mode('edits', 'edits'), mode('auto', 'auto'), mode('full', 'full')], 'full'), agent('b', [mode('full', 'full'), mode('workspace', 'edits')], 'full')],
 };
@@ -24,6 +25,23 @@ test('a new schedule never takes over the mode or the limit of a chat', () => {
   expect(made()).toMatchObject({ modeId: 'edits', limit: null, projectId: 'p', agentId: 'a' });
   expect(newSchedule({ ...has, projects: [] }, NO_CHOICE)).toBeNull();
   expect(newSchedule({ ...has, agents: [] }, NO_CHOICE)).toBeNull();
+});
+
+test('a new schedule rather begins in a project that can have copies', () => {
+  const bare = { ...has.projects[0]!, id: 'q', repositories: [{ repositoryId: 'bare', access: 'change' as const }] };
+  expect(newSchedule({ ...has, projects: [...has.projects, bare] }, { ...NO_CHOICE, projectId: 'q' })).toMatchObject({ projectId: 'p' });
+  expect(whyNoCopy(has, bare)).toBe('Not in a git repository');
+  expect(whyNoCopy(has, has.projects[0]!)).toBeNull();
+  // The engine looks again, and says why not.
+  expect(newSchedule({ ...has, projects: [bare] }, NO_CHOICE)).toMatchObject({ projectId: 'q' });
+});
+
+test('a yes to full access is for one project and one agent', () => {
+  const saved = { ...made(), modeId: 'full' };
+  expect(hasAgreed(saved, { ...saved, modeId: 'edits', text: 'Other' }, 'full')).toBe(true);
+  expect(hasAgreed(saved, { ...saved, projectId: 'q' }, 'full')).toBe(false);
+  expect(hasAgreed(saved, { ...saved, agentId: 'b' }, 'full')).toBe(false);
+  expect(hasAgreed(made(), made(), 'full')).toBe(false);
 });
 
 test('another agent begins careful too, and another model keeps the mode when it has it', () => {

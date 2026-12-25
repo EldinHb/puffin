@@ -1,6 +1,6 @@
 import { schedules, When } from '../../../plugins/schedules/contract.ts';
 import type { CallParams } from '../../../plugin-api/index.ts';
-import type { Agent, ClientState } from '../../../protocol/index.ts';
+import { repositoriesOf, type Agent, type ClientState, type Project } from '../../../protocol/index.ts';
 import { NO_CHOICE, resolve, type Choice } from '../../chat/drafts.ts';
 import { modesFor } from '../../chat/modes.ts';
 import { isRecord } from '../../lib/check.ts';
@@ -52,10 +52,23 @@ export function carefulMode(agent: Agent, modelId: string): string | null {
 }
 
 type Has = Pick<ClientState, 'projects' | 'agents'>;
+type Repositories = Pick<ClientState, 'repositories'>;
 
-/** With what the user chose last for a chat, but not its mode and limit. Null when there is nothing to work with yet. */
-export function newSchedule(has: Has, last: Choice): Written | null {
-  const { project, agent, model, effortId } = resolve(has, { ...last, modeId: null, stop: null });
+/** Why a schedule cannot work in this project, as far as it was seen last. Saving looks again. */
+export function whyNoCopy(state: Repositories, project: Project): string | null {
+  const problem = repositoriesOf(state, project).find(({ noWorktrees }) => noWorktrees)?.noWorktrees;
+  if (!problem) return null;
+  return problem.code === 'no-commits' ? 'Has no commit yet' : 'Not in a git repository';
+}
+
+/**
+ * With what the user chose last for a chat, but not its mode and limit, and rather in a project that can
+ * have copies. Null when there is nothing to work with yet.
+ */
+export function newSchedule(has: Has & Repositories, last: Choice): Written | null {
+  const { project: lastProject, agent, model, effortId } = resolve(has, { ...last, modeId: null, stop: null });
+  const canCopy = (one: Project) => !whyNoCopy(has, one);
+  const project = lastProject && !canCopy(lastProject) ? (has.projects.findLast(canCopy) ?? lastProject) : lastProject;
   const modeId = agent && model && carefulMode(agent, model.id);
   if (!project || !modeId) return null;
   return { name: '', text: '', projectId: project.id, agentId: agent.id, modelId: model.id, effortId, modeId, limit: null, when: { kind: 'days', days: WEEKDAYS, time: '09:00' } };
@@ -69,6 +82,9 @@ export function withAgent(now: Written, has: Has, change: Partial<Pick<Written, 
   const keepsMode = agentId === now.agentId && modesFor(agent, model.id).some(({ id, cannot }) => id === now.modeId && !cannot);
   return { ...now, agentId, modelId: model.id, effortId, modeId: keepsMode ? now.modeId : (carefulMode(agent, model.id) ?? now.modeId) };
 }
+
+/** The yes to full access is for this project and this agent. With another one it is asked again. */
+export const hasAgreed = (saved: Written, now: Written, modeId: string) => saved.modeId === modeId && saved.projectId === now.projectId && saved.agentId === now.agentId;
 
 export interface Draft {
   written: Written;

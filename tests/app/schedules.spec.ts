@@ -1,6 +1,6 @@
 import { renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { weakText } from './contrast.ts';
 import { expect, test, type Puffin } from './driver.ts';
 
@@ -82,14 +82,14 @@ test('make one, save it, try it while you are there, and see how it went', async
 test('Full access only after its sentence, and what is not saved stays: after a restart, and after closing', async ({ garden }) => {
   await add(garden, 'Push', 'Hello');
   await menu(garden, /^Mode:/, 'Full access');
-  const ask = garden.view.getByRole('group', { name: 'Full access' });
+  const ask = () => garden.view.getByRole('group', { name: 'Full access' }); // The window is another one after the restart.
   await expect(garden.view.getByText('Nothing is accepted or pushed by itself.')).toBeVisible();
-  await expect(ask).toContainText('It will do anything without asking while nobody looks, also push, post under your name and change files outside its copy.');
-  await expect(ask.getByRole('button', { name: 'Leave it as it is' })).toBeFocused();
+  await expect(ask()).toContainText('It will do anything without asking while nobody looks, also push, post under your name and change files outside its copy.');
+  await expect(ask().getByRole('button', { name: 'Leave it as it is' })).toBeFocused();
   await garden.page.keyboard.press('Enter');
   await expect(garden.view.getByRole('button', { name: 'Mode: Accept edits' })).toBeFocused();
   await menu(garden, /^Mode:/, 'Full access');
-  await ask.getByRole('button', { name: 'Use Full access' }).click();
+  await ask().getByRole('button', { name: 'Use Full access' }).click();
   await expect(garden.view.getByRole('button', { name: 'Mode: Full access' })).toBeFocused();
 
   // It can push then.
@@ -104,6 +104,15 @@ test('Full access only after its sentence, and what is not saved stays: after a 
   await garden.page.locator('.snack button').click();
   await expect(field(garden, 'What to do')).toHaveValue('Hello');
   await button(garden, 'Save').click(); // The engine takes it only with the agreement.
+  await expect(button(garden, 'Run now')).toBeVisible();
+
+  // The yes was for this project.
+  await garden.ask('addProject', { folder: garden.home });
+  await menu(garden, /^Project:/, new RegExp(`^\\s*${basename(garden.home)}`)); // The folder of the other one is inside it.
+  await expect(ask()).toBeVisible();
+  await expect(garden.view.getByRole('button', { name: 'Mode: Accept edits' })).toBeVisible();
+  await ask().getByRole('button', { name: 'Use Full access' }).click();
+  await button(garden, 'Save').click();
   await expect(button(garden, 'Run now')).toBeVisible();
 
   await button(garden, 'Delete schedule').click();

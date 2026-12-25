@@ -36,7 +36,8 @@ export async function addSchedule() {
     const { scheduleId } = await link.call('save', written);
     focusInside(openSchedule(scheduleId).id);
   } catch (error) {
-    showSnack(toProblem(error).message);
+    const { message, fix } = toProblem(error); // Such as a folder without git, where there is no copy to work in.
+    showSnack([message, fix].filter(Boolean).join(' '));
   }
 }
 

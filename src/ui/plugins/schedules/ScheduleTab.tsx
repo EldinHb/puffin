@@ -18,7 +18,7 @@ import { useProblem } from '../../lib/problems.ts';
 import { cx, when as whenWas } from '../../lib/text.ts';
 import { openMenu } from '../../shell/state.ts';
 import { Refused, Slow } from '../Refused.tsx';
-import { isSame, readDraft, whenProblem, withAgent, writtenOf, type Draft, type Written } from './draft.ts';
+import { carefulMode, hasAgreed, isSame, readDraft, whenProblem, whyNoCopy, withAgent, writtenOf, type Draft, type Written } from './draft.ts';
 import { link, list, removeSchedule, runs } from './schedules.ts';
 import { WhenField } from './WhenField.tsx';
 import { atMoment, meantFor, nameOf } from './words.ts';
@@ -174,8 +174,9 @@ function Page({ schedule, kept, keep }: { schedule: Schedule } & Pick<TabProps, 
 }
 
 /** Whether it runs, and what holds it up. */
-function Now({ schedule: { isOn, next, due, offBecause } }: { schedule: Schedule }) {
-  if (!isOn) return offBecause ? <Notice problem={{ code: 'invalid', message: `Puffin turned it off. ${offBecause}`, fix: 'Choose another project, and turn it on again.' }} /> : <p className="dim">Off. It will not run.</p>;
+function Now({ schedule: { projectId, isOn, next, due, offBecause } }: { schedule: Schedule }) {
+  const hasProject = useEngine((state) => state.projects.some(({ id }) => id === projectId));
+  if (!isOn) return offBecause ? <Notice problem={{ code: 'invalid', message: `Puffin turned it off. ${offBecause}`, fix: `Choose another ${hasProject ? 'time' : 'project'}, and turn it on again.` }} /> : <p className="dim">Off. It will not run.</p>;
   if (!due) return <p className="dim">{next ? `It runs next ${atMoment(next)}.` : 'It has no next time.'}</p>;
   const { waits } = due;
   const meant = `Meant for ${due.meantFor.slice(11)}.`;
@@ -217,6 +218,12 @@ function With({ schedule, now, change }: { schedule: Schedule; now: Written; cha
     setAsksForFull(null);
     change(withAgent(now, engineState(), part), false);
   };
+  const chooseProject = (projectId: string) => {
+    const isFull = mode?.kind === 'full' && !hasAgreed(writtenOf(schedule), { ...now, projectId }, now.modeId);
+    const careful = isFull && agent ? carefulMode(agent, now.modelId) : null;
+    change({ projectId, ...(careful && { modeId: careful }) }, false);
+    setAsksForFull(careful && now.modeId);
+  };
   const closeAsk = () => {
     setAsksForFull(null);
     drawNow();
@@ -226,7 +233,7 @@ function With({ schedule, now, change }: { schedule: Schedule; now: Written; cha
   return (
     <>
       <Field label="Project">
-        <Chip icon="folder" label={`Project: ${project ? nameWithPlace(project) : 'not there any more'}`} onOpen={(anchor) => openMenu(anchor, 'Project', all.map((one) => ({ text: nameWithPlace(one), sub: one.folder, checked: one.id === now.projectId, run: () => change({ projectId: one.id }) })))}>
+        <Chip icon="folder" label={`Project: ${project ? nameWithPlace(project) : 'not there any more'}`} onOpen={(anchor) => openMenu(anchor, 'Project', all.map((one) => ({ text: nameWithPlace(one), sub: whyNoCopy({ repositories }, projects.find(({ id }) => id === one.id)!) ?? one.folder, checked: one.id === now.projectId, run: () => one.id !== now.projectId && chooseProject(one.id) })))}>
           {project ? nameWithPlace(project) : 'Choose a project'}
         </Chip>
       </Field>
@@ -260,7 +267,7 @@ function With({ schedule, now, change }: { schedule: Schedule; now: Written; cha
                   anchor,
                   'Mode',
                   modeItems(modes, now.modeId, ({ id, kind }) => {
-                    if (kind === 'full' && id !== now.modeId && id !== schedule.modeId) return setAsksForFull(id);
+                    if (kind === 'full' && id !== now.modeId && !hasAgreed(writtenOf(schedule), now, id)) return setAsksForFull(id);
                     setAsksForFull(null);
                     change({ modeId: id });
                   }),

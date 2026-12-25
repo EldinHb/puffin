@@ -139,7 +139,8 @@ A schedule starts an ordinary chat at a set time.
 
 - **New** makes one at once, and it is off. An empty one that you close is gone again. What you change counts after **Save**, so a run never gets half a sentence; until then the tab has a dot and the draft survives a restart. Turning it on saves too.
 - **When** is one of four: days, hours, a day of the month, or once. Below it stands what that comes down to, with the next three times.
-- **Mode** begins at Accept edits, whatever your last chat had. Full access asks for one yes, under a sentence that says what can happen while nobody looks. Without the sandbox the page says that it will probably wait for you.
+- **Project** begins at one that can have copies, as a schedule only works in a copy. The menu says which cannot, and saving says what to do about it.
+- **Mode** begins at Accept edits, whatever your last chat had. Full access asks for one yes, under a sentence that says what can happen while nobody looks. Another project or agent asks for it again. Without the sandbox the page says that it will probably wait for you.
 - **After saving, Run now** stands where Save was, and has the focus, to try it while you are there.
 - **The page lists the runs** with the status of their chat. A run that changed nothing says so. The list of chats has only the last run of each schedule, and older ones that work or need you.
 - **The number at Schedules** counts those that cannot start, and those whose last run waits for you past its next time. The page says why, and what to do.
