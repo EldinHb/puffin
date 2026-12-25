@@ -3,15 +3,16 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { ProblemError, type ChangedFile, type Chat, type FileDiff, type Kept, type Repository, type ResultItem, type Turn, type Worktree } from '../protocol/index.ts';
 import type { Accepted, Copies, Finished } from './copies.ts';
 
+const PLAIN = { canRun: null, isBinary: false };
 /** What a chat changes, one more file after each turn. */
 const WORK: ChangedFile[] = [
-  { path: 'src/frost/warning.ts', added: 2, removed: 1, change: 'changed' },
-  { path: 'src/frost/zones.ts', added: 2, removed: 0, change: 'added' },
-  { path: 'src/frost/old-day.ts', added: 0, removed: 2, change: 'deleted' },
+  { path: 'src/frost/warning.ts', added: 2, removed: 1, change: 'changed', ...PLAIN },
+  { path: 'src/frost/zones.ts', added: 2, removed: 0, change: 'added', ...PLAIN },
+  { path: 'src/frost/old-day.ts', added: 0, removed: 2, change: 'deleted', ...PLAIN },
 ];
 
 /** What it changes in every other repository, when the message says so. */
-const OTHER_WORK: ChangedFile[] = [{ path: 'src/zones.ts', added: 3, removed: 1, change: 'changed' }];
+const OTHER_WORK: ChangedFile[] = [{ path: 'src/zones.ts', added: 3, removed: 1, change: 'changed', ...PLAIN }];
 
 const DIFFS: Record<string, FileDiff> = {
   'src/frost/warning.ts': {
@@ -24,7 +25,7 @@ const DIFFS: Record<string, FileDiff> = {
 };
 
 /** Twenty thousand lines, of which one in five hundred changed. */
-const LARGE: ChangedFile = { path: 'src/plants.ts', added: 40, removed: 40, change: 'changed' };
+const LARGE: ChangedFile = { path: 'src/plants.ts', added: 40, removed: 40, change: 'changed', ...PLAIN };
 const plants = (change: string) => Array.from({ length: 20_000 }, (_, line) => `export const plant${line} = { row: ${line}, name: "${line % 500 === 250 ? change : 'Bean'}" };\n`).join('');
 
 /** The commit message that it proposes. */
@@ -146,7 +147,7 @@ export class ScriptedCopies implements Copies {
     if (isNew && first) {
       const known = files[first] ?? [];
       const next = copy.text.includes('large') ? LARGE : WORK[known.length];
-      files[first] = [...known, next ?? { path: `notes/${turn.number}.md`, added: 1, removed: 0, change: 'added' }];
+      files[first] = [...known, next ?? { path: `notes/${turn.number}.md`, added: 1, removed: 0, change: 'added', ...PLAIN }];
     }
     if (isNew && copy.text.includes('both')) for (const id of others) files[id] = OTHER_WORK;
     this.set(copy, turn.number, files);
@@ -155,7 +156,7 @@ export class ScriptedCopies implements Copies {
     // Commits on a branch that is not in the result.
     const here = first !== undefined && copy.text.includes('other branch') ? [first] : [];
     const kept = here.map((repositoryId) => ({ repositoryId, kept: [{ name: 'feature', ref: `refs/puffin/kept/${chat.id.slice(0, 8)}/heads/feature` }] }));
-    return Promise.resolve({ repositories: changed.map(({ repositoryId }) => ({ repositoryId, files: files[repositoryId]!, gaps, skippedHooks: copy.text.includes('hook') ? ['pre-commit'] : [], message: copy.text.includes('unnamed') ? null : repositoryId !== first && copy.text.includes('own message') ? 'Give each garden its time zone' : PROPOSED })), isNew, leftOut: [], branches: here.map((repositoryId) => ({ repositoryId, names: ['feature'] })), kept });
+    return Promise.resolve({ repositories: changed.map(({ repositoryId }) => ({ repositoryId, files: files[repositoryId]!, clashes: [], gaps, skippedHooks: copy.text.includes('hook') ? ['pre-commit'] : [], message: copy.text.includes('unnamed') ? null : repositoryId !== first && copy.text.includes('own message') ? 'Give each garden its time zone' : PROPOSED })), isNew, leftOut: [], branches: here.map((repositoryId) => ({ repositoryId, names: ['feature'] })), kept });
   }
 
   diff(_: Chat, __: ResultItem, ___: string, path: string): Promise<FileDiff> {
@@ -198,7 +199,7 @@ export class ScriptedCopies implements Copies {
 
   update(chat: Chat) {
     this.copy(chat.id).wasRefused = true;
-    return Promise.resolve(['src/frost/warning.ts']);
+    return Promise.resolve([{ path: 'src/frost/warning.ts', hasMarkers: true }]);
   }
 
   throwAway(chat: Chat) {
@@ -218,7 +219,7 @@ export class ScriptedCopies implements Copies {
     const copy = this.copy(chat.id);
     copy.before = copy.files;
     copy.files = copy.history.findLast((one) => one.turn < turn.number)?.files ?? {};
-    return Promise.resolve();
+    return Promise.resolve({ hasClashes: false });
   }
 
   undoRewind(chat: Chat) {

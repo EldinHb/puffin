@@ -1,5 +1,5 @@
 import { ProblemError } from '../protocol/index.ts';
-import { git, GitError, settingsOf, withOwnSettings } from './git.ts';
+import { git, GitError, settingsOf, withOwnSettings, type Entry } from './git.ts';
 import { shellEnv } from './shell-env.ts';
 
 // Commits that the engine makes without touching a file.
@@ -9,7 +9,7 @@ const SIGN_TIME = 120_000;
 
 /** A commit that only Puffin uses, to keep something. */
 export const hiddenCommit = (repository: string, tree: string, parents: string[], message = 'Puffin') =>
-  git(repository, ['commit-tree', tree, ...[...new Set(parents)].flatMap((one) => ['-p', one]), '-m', message]);
+  git(repository, ['commit-tree', tree, ...[...new Set(parents)].flatMap((one) => ['-p', one])], { input: message });
 
 /** A commit in the user's name, signed when they do that for their own. */
 export async function commitAsUser(repository: string, tree: string, parent: string, message: string): Promise<string> {
@@ -38,15 +38,34 @@ export async function commitAsUser(repository: string, tree: string, parent: str
 
 const isTrue = (value: string | undefined) => value !== undefined && ['', 'true', 'yes', 'on', '1'].includes(value.toLowerCase());
 
-/** Brings two commits together without touching a file. With conflicts, the tree has markers in those files. */
-export async function mergeCommits(repository: string, ours: string, theirs: string): Promise<{ tree: string; conflicts: string[] }> {
-  const output = await withOwnSettings(repository, { filters: false }, (run) => run(['merge-tree', '--write-tree', '-z', '--name-only', '--no-messages', ours, theirs])).catch((error: unknown) => {
+/** What each side has at a path that clashes. Without one, that side does not have it. */
+export type Sides = Map<string, { ours?: Entry; theirs?: Entry }>;
+export interface Merged {
+  /** With conflict markers in the files that clash, as far as git could put any. */
+  tree: string;
+  sides: Sides;
+}
+
+/** Reads lines such as "100644 <oid> 2<tab>path": 2 is ours, 3 theirs, and 1 where both came from. */
+export function sidesOf(lines: string[]): Sides {
+  const sides: Sides = new Map();
+  for (const line of lines) {
+    const [mode, oid, stage] = line.slice(0, line.indexOf('\t')).split(' ') as [string, string, string];
+    const path = line.slice(line.indexOf('\t') + 1);
+    sides.set(path, { ...sides.get(path), ...(stage === '2' && { ours: { mode, oid } }), ...(stage === '3' && { theirs: { mode, oid } }) });
+  }
+  return sides;
+}
+
+/** Brings two commits together without touching a file. */
+export async function mergeCommits(repository: string, ours: string, theirs: string): Promise<Merged> {
+  const output = await withOwnSettings(repository, { filters: false }, (run) => run(['merge-tree', '--write-tree', '-z', '--no-messages', ours, theirs])).catch((error: unknown) => {
     if (error instanceof GitError && error.exitCode === 1 && error.output) return error.output;
     if (error instanceof GitError && error.exitCode === 129) throw new ProblemError('cannot-accept', 'Your git is too old for this. Nothing was changed.', 'Install git 2.38 or newer, then try again.');
     throw error;
   });
-  const [tree, ...conflicts] = output.split('\0').filter(Boolean);
-  return { tree: tree!, conflicts: [...new Set(conflicts)] };
+  const [tree, ...lines] = output.split('\0').filter(Boolean);
+  return { tree: tree!, sides: sidesOf(lines) };
 }
 
 /** The same, with what both came from given instead of looked up. */

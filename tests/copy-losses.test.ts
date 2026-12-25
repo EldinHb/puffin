@@ -175,7 +175,7 @@ test('what someone writes by hand in a copy after Throw away is kept and named b
   expect([read('x.txt', top), existsSync(join(top, 'sub'))]).toEqual(['x\n', false]);
   // And it is in the list of what is kept.
   const { kept: listed } = await begun.client.ask('listKept', {});
-  expect(listed).toMatchObject([{ kind: 'replaced', files: ['a.txt', 'sub/new.txt'], fileCount: 2, chatTitle: expect.any(String) as unknown }]);
+  expect(listed).toMatchObject([{ kind: 'brought-back', files: ['a.txt', 'sub/new.txt'], fileCount: 2, chatTitle: expect.any(String) as unknown }]);
   // Without such changes there is nothing to name.
   await begun.client.ask('throwAwayResult', naming(result(begun)));
   expect(await begun.client.ask('bringBackResult', naming(result(begun)))).toEqual({ saved: [] });

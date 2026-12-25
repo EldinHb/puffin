@@ -161,6 +161,7 @@ export const Kept = z.object({
   id,
   kind: z.enum([
     'replaced', // files in the user's own folder that an Accept replaced
+    'brought-back', // files changed by hand in a chat's copy, that bringBackResult or undoRewind replaced
     'removed-chat', // the copy that a removed chat worked in
     'unused-copy', // the copy of a chat that lay still; the chat makes a new one with the same work in it
     'repository', // the .git of a copy that an agent broke
@@ -177,7 +178,7 @@ export const Kept = z.object({
   until: z.number().nullable(),
   /** The folder where it is now. */
   place: z.string(),
-  /** For "replaced": which files, seen from `from` and from `place`. At most 200; `fileCount` counts all. */
+  /** For "replaced" and "brought-back": which files, seen from `from` and from `place`. At most 200; `fileCount` counts all. */
   files: z.array(z.string()),
   fileCount: z.number().int(),
   /** Folders such as `node_modules/` that did not stay as a whole: what the setup command made there and nobody changed is left out. */
@@ -405,6 +406,10 @@ export const ChangedFile = z.object({
   added: z.number().int(),
   removed: z.number().int(),
   change: z.enum(['added', 'changed', 'deleted']).default('changed'),
+  /** Only set when that changed, with `chmod`: whether it can be run as a program now. */
+  canRun: z.boolean().nullable().default(null),
+  /** It has no lines to count or show. */
+  isBinary: z.boolean().default(false),
 });
 export type ChangedFile = z.infer<typeof ChangedFile>;
 
@@ -423,6 +428,13 @@ export const ChangedRepository = z.object({
   repositoryId: id,
   /** In a chat with its own copies: everything that Accept would bring in. Otherwise what this turn changed. */
   files: z.array(ChangedFile),
+  /**
+   * Files in the copy that still clash with newer commits, as nobody dealt with them yet. Not all have
+   * conflict markers: one can be binary, or deleted on one side. With any, the result has a `problem`
+   * with the code "conflict" and cannot be accepted. The agent can go on with them (solveConflict), or the user
+   * solves them in the copy and lets Puffin look again (lookAgain).
+   */
+  clashes: z.array(z.string()).default([]),
   /** Null when the repository has no test command, or when the turn did not finish. */
   tests: TestRun.nullable(),
   /** Work in the copy that Accept does not bring along. The same words as in `turn.checkpointGaps`. */
@@ -458,8 +470,9 @@ export const ResultItem = z.object({
    * "open": the user can accept it or throw it away, all of it. "replaced": a later result holds everything.
    * "partly-accepted": Puffin was cut off during Accept and could not finish or undo it later;
    * `problem` says why. acceptResult tries the rest again.
-   * An open one has a `problem` after an Accept that could not be done, with the code "conflict" or
-   * "cannot-accept". It stays until Accept works, or until there is a newer result.
+   * An open one has a `problem` when files in the copy still clash ("conflict"), or after an Accept that
+   * could not be done, for example with "conflict", "outdated" or "cannot-accept". It stays until Accept
+   * works, or until there is a newer result.
    */
   state: z.enum(['shown', 'open', 'replaced', 'accepted', 'partly-accepted', 'thrown-away']),
   problem: Problem.nullable(),

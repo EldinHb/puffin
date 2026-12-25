@@ -243,8 +243,8 @@ export class FakeAgent implements AgentAdapter {
       `Fixed. The warning used the date of the server; it now uses the time zone of the garden.\n\nYou asked: “${prompt}”. This was ${modelId}${effortId ? `, effort ${effortId}` : ''}.`,
     );
     events.result([
-      { path: 'src/frost/warning.ts', added: 6, removed: 1, change: 'changed' },
-      { path: 'src/frost/warning.test.ts', added: 7, removed: 1, change: 'changed' },
+      { path: 'src/frost/warning.ts', added: 6, removed: 1, change: 'changed', canRun: null, isBinary: false },
+      { path: 'src/frost/warning.test.ts', added: 7, removed: 1, change: 'changed', canRun: null, isBinary: false },
     ]);
   }
 }

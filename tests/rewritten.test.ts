@@ -23,7 +23,7 @@ for (const [how, rewrite] of Object.entries({
     rewrite();
     const before = git('rev-parse', 'main');
     expect(filesIn(begun)).toEqual(['added w.txt']);
-    expect(await accept(begun)).toMatchObject({ ok: false, problem: { code: 'conflict', message: REWRITTEN } });
+    expect(await accept(begun)).toMatchObject({ ok: false, problem: { code: 'outdated', message: REWRITTEN } });
     expect([git('rev-parse', 'main'), clean()]).toEqual([before, '']);
     // The next turn does not make the secret look like its own work either.
     await begun.say('echo v > v.txt');
@@ -69,7 +69,7 @@ test('Accept never changes a path that the card does not show', async () => {
   git('mv', 'lib', 'src');
   git('commit', '-qm', 'moved');
   const before = git('rev-parse', 'main');
-  expect(await accept(begun)).toMatchObject({ ok: false, problem: { code: 'conflict', message: expect.stringContaining('does not show: src/one.txt') as unknown } });
+  expect(await accept(begun)).toMatchObject({ ok: false, problem: { code: 'outdated', message: expect.stringContaining('does not show: src/one.txt') as unknown } });
   expect([git('rev-parse', 'main'), clean()]).toEqual([before, '']);
   await begun.client.ask('solveConflict', naming(result(begun)));
   expect(filesIn(begun)).toEqual(['changed src/one.txt']);
@@ -83,7 +83,7 @@ test('when one of several repositories was rewritten, none changes, and all are 
   gitIn(shop, 'rm', '-q', 'b.txt');
   gitIn(shop, 'commit', '-q', '--amend', '--allow-empty', '-m', 'without b');
   const before = heads(begun.folders);
-  expect(await accept(begun)).toMatchObject({ ok: false, problem: { code: 'conflict', message: `shop: ${REWRITTEN}` } });
+  expect(await accept(begun)).toMatchObject({ ok: false, problem: { code: 'outdated', message: `shop: ${REWRITTEN}` } });
   expect([heads(begun.folders), existsSync(join(garden, 'x.txt'))]).toEqual([before, false]);
   await begun.client.ask('solveConflict', naming(result(begun)));
   expect(grouped(begun)).toEqual({ garden: ['added x.txt'], shop: ['added y.txt'] });

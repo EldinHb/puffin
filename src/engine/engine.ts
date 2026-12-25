@@ -142,6 +142,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, copi
         await chats.solveConflict(result);
         return {};
       },
+      lookAgain: (result) => chats.lookAgain(result),
       keepBranches: async ({ chatId }) => ({ kept: await chats.keepBranches(chatId) }),
       throwAwayResult: async (result) => {
         await chats.throwAwayResult(result);

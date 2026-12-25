@@ -1,13 +1,15 @@
 import { isDeepStrictEqual } from 'node:util';
-import { ProblemError, toProblem, type ChangedRepository, type FileDiff, type Item, type Params, type Problem, type ResultItem, type TestRun, type Turn, testsOf } from '../protocol/index.ts';
+import { ProblemError, toProblem, type ChangedRepository, type Chat, type FileDiff, type Item, type Params, type Problem, type ResultItem, type TestRun, type Turn, testsOf } from '../protocol/index.ts';
 import type { Accepted, Copies, Finished, TellSaved } from './copies.ts';
+import { stillClashing } from './clashes.ts';
 import { logFault } from './log.ts';
+import { repository } from './repositories.ts';
 import type { Store } from './store.ts';
 import type { Saved } from './take.ts';
 import { visible } from './visible.ts';
 
 /** Why an Accept was refused, when that is still so until the user does something. */
-const LASTING = new Set<Problem['code']>(['conflict', 'cannot-accept', 'folder-missing', 'disk-full']);
+const LASTING = new Set<Problem['code']>(['conflict', 'outdated', 'cannot-accept', 'folder-missing', 'disk-full']);
 /** How much of what the tests print is kept, in characters. */
 const KEPT_OUTPUT = 20_000;
 const MOST_NAMED = 10;
@@ -51,9 +53,7 @@ export class Results {
       add({ kind: 'step', action: 'other', title, detail: null, about: visible(about), note: null, helper: null, output: null, state: 'done' });
     }
     const chat = this.store.chat(turn.chatId)!;
-    const keptIn = (id: string) => made.kept.find(({ repositoryId }) => repositoryId === id)?.kept;
-    const repositoriesNow = chat.repositories.map((one) => (one.worktree && keptIn(one.repositoryId) ? { ...one, worktree: { ...one.worktree, kept: keptIn(one.repositoryId)! } } : one));
-    if (!isDeepStrictEqual(repositoriesNow, chat.repositories)) this.store.putChat({ ...chat, repositories: repositoriesNow });
+    this.putKept(chat, made);
     for (const { repositoryId, names } of made.branches) {
       const title = `Keep commits on ${names.join(', ')} in the copy`;
       const about = `The agent made them in its copy of ${this.store.repository(repositoryId)!.name}. Your own ${names.length === 1 ? 'branch did' : 'branches did'} not change, and Accept does not bring them. Ask the agent to push or merge them when you want them. Puffin keeps them, also when this chat is removed.`;
@@ -71,8 +71,21 @@ export class Results {
     this.store.write(() => {
       if (before) this.store.putItem({ ...before, state: 'replaced', problem: null });
       if (before?.state === 'partly-accepted') this.store.removeJob(before.id); // The new one has the rest.
-      if (repositories.length) add({ kind: 'result', repositories, state: 'open', problem: null, canBringBack: false });
+      if (repositories.length) add({ kind: 'result', repositories, state: 'open', problem: this.clashIn(repositories), canBringBack: false });
     });
+  }
+
+  /** Names the other branches of the copies with the chat. */
+  private putKept(chat: Chat, { kept }: Finished) {
+    const keptIn = (id: string) => kept.find(({ repositoryId }) => repositoryId === id)?.kept;
+    const repositories = chat.repositories.map((one) => (one.worktree && keptIn(one.repositoryId) ? { ...one, worktree: { ...one.worktree, kept: keptIn(one.repositoryId)! } } : one));
+    if (!isDeepStrictEqual(repositories, chat.repositories)) this.store.putChat({ ...chat, repositories });
+  }
+
+  /** Why these cannot be accepted yet, before anyone tries. */
+  private clashIn(repositories: Pick<ChangedRepository, 'repositoryId' | 'clashes'>[]): Problem | null {
+    const paths = repositories.flatMap(({ repositoryId, clashes }) => clashes.map((path) => (repositories.length > 1 ? `${repository(this.store, repositoryId).name}: ${path}` : path)));
+    return paths.length ? stillClashing(paths).problem : null;
   }
 
   /** For when the agent proposes no commit message: what the user asked. */
@@ -85,7 +98,7 @@ export class Results {
   test(chatId: string) {
     const result = this.open(chatId);
     const copies = this.store.chat(chatId)?.repositories;
-    if (!result || !copies) return;
+    if (!result || !copies || result.repositories.some(({ clashes }) => clashes.length)) return;
     const runs = result.repositories.flatMap(({ repositoryId, tests }) => {
       const command = this.store.repository(repositoryId)?.test;
       const copy = copies.find((one) => one.repositoryId === repositoryId)?.worktree;
@@ -190,19 +203,39 @@ export class Results {
 
   /** Puts the work on the branch as it is now. Returns what the agent has to solve; without that the result itself shows what it became. */
   async update(id: ResultId): Promise<string | null> {
-    const { turnId } = this.findOpen(id);
+    this.findOpen(id);
     this.endTests(id.chatId);
-    const files = await this.copies.update(this.store.chat(id.chatId)!);
-    if (!files.length) {
-      const { repositories } = await this.copies.finish(this.store.chat(id.chatId)!, this.store.turns(id.chatId).find((turn) => turn.id === turnId)!);
-      const result = this.find(id);
-      const messageOf = (repositoryId: string) => result.repositories.find((one) => one.repositoryId === repositoryId)?.message;
-      const now = repositories.map((one) => ({ ...one, message: messageOf(one.repositoryId) ?? one.message ?? '', tests: null, accepted: null }));
-      // With nothing left, the branch has all of it already.
-      this.store.putItem({ ...result, problem: null, ...(now.length ? { repositories: now } : { state: 'replaced' }) });
+    const clashes = await this.copies.update(this.store.chat(id.chatId)!);
+    if (!clashes.length) {
+      await this.refresh(id);
       return null;
     }
-    return `Newer commits change the same lines as your work, in ${files.join(', ')}. They are in your copy now, with conflict markers. Solve the conflicts so that both changes keep working.`;
+    const named = (hasMarkers: boolean) => clashes.filter((one) => one.hasMarkers === hasMarkers).map(({ path }) => path).join(', ');
+    const [marked, others] = [named(true), named(false)];
+    return [
+      marked && `Newer commits change the same lines as your work, in ${marked}. They are in your copy now, with conflict markers. Solve the conflicts so that both changes keep working.`,
+      others && `${marked ? 'These clash too' : 'Newer commits clash with your work'}, and cannot have conflict markers: ${others}. Such a file is binary, or one side deleted, renamed or added it. Look at what both sides did, then change or delete the file so that both keep working. When one is right as it is, run \`touch\` on it, so that it counts as solved.`,
+    ].filter(Boolean).join('\n\n');
+  }
+
+  /** Lets the open result show what is in the copies now. Returns what still clashes. */
+  private async refresh(id: ResultId): Promise<{ repositoryId: string; path: string }[]> {
+    const chat = this.store.chat(id.chatId)!;
+    const made = await this.copies.finish(chat, this.store.turns(id.chatId).find((turn) => turn.id === id.turnId)!);
+    const result = this.find(id);
+    const messageOf = (repositoryId: string) => result.repositories.find((one) => one.repositoryId === repositoryId)?.message;
+    const repositories = made.repositories.map((one) => ({ ...one, message: messageOf(one.repositoryId) ?? one.message ?? '', tests: null, accepted: null }));
+    this.putKept(chat, made);
+    // With nothing left, the branch has all of it already.
+    this.store.putItem({ ...result, problem: this.clashIn(repositories), ...(repositories.length ? { repositories } : { state: 'replaced' }) });
+    return repositories.flatMap(({ repositoryId, clashes }) => clashes.map((path) => ({ repositoryId, path })));
+  }
+
+  /** After someone changed the copies by hand. */
+  async lookAgain(id: ResultId) {
+    this.findOpen(id);
+    this.endTests(id.chatId);
+    return { clashes: await this.refresh(id) };
   }
 
   async throwAway(id: ResultId) {
@@ -216,13 +249,13 @@ export class Results {
     const result = this.find(id);
     if (!result.canBringBack) throw new ProblemError('too-late', 'Work went on after this was thrown away, so it cannot be brought back.');
     const saved = await this.copies.bringBack(this.store.chat(id.chatId)!, result);
-    this.store.putItem({ ...result, state: 'open', problem: null, canBringBack: false });
+    this.store.putItem({ ...result, state: 'open', problem: this.clashIn(result.repositories), canBringBack: false });
     return { saved };
   }
 
   async rewind(chatId: string, turn: Turn) {
     this.endTests(chatId);
-    await this.copies.rewind(this.store.chat(chatId)!, turn);
+    const { hasClashes } = await this.copies.rewind(this.store.chat(chatId)!, turn);
     const now = Date.now();
     this.store.write(() => {
       this.store.putChat({ ...this.store.chat(chatId)!, rewoundAt: now });
@@ -233,8 +266,11 @@ export class Results {
       if (before !== undefined) this.store.setSession(chatId, before, true);
       // The result before it holds everything again.
       const last = this.last(chatId);
-      if (last?.state === 'replaced') this.store.putItem({ ...last, state: 'open' });
+      if (last?.state === 'replaced') this.store.putItem({ ...last, state: 'open', problem: this.clashIn(last.repositories) });
     });
+    // Newer commits had come into the copy after that result.
+    const result = this.open(chatId);
+    if (hasClashes && result) await this.refresh({ chatId, turnId: result.turnId, itemId: result.id });
   }
 
   async undoRewind(chatId: string) {

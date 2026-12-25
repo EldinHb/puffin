@@ -118,15 +118,22 @@ export const requests = {
    * Brings an open result into all its repositories, on this computer only, with a commit in each.
    * When one of them cannot take it, none changes and the message names that one. Files the user is
    * changing stay as they are; if one of them is in the result, it is refused with "cannot-accept".
-   * "conflict" means that newer commits clash with it. `messages` has the commit messages that the
+   * "conflict" means that newer commits clash with it, "outdated" that it first has to go on the branch
+   * as it is now. `messages` has the commit messages that the
    * user changed; a repository without one gets the `message` of the result.
    */
   acceptResult: {
     params: z.strictObject({ ...ask, messages: z.array(z.strictObject({ repositoryId: id, message: z.string().trim().min(1, 'A commit needs a message.').max(20_000) })).default([]) }),
     result: nothing,
   },
-  /** After "conflict": puts the work in the chat's copies on the branch as it is now. When that clashes, the agent solves it and a new result follows; otherwise the same result shows what it became, and no turn starts. */
+  /** After "conflict" or "outdated": puts the work in the chat's copies on the branch as it is now. When that clashes, the agent solves it and a new result follows; otherwise the same result shows what it became, and no turn starts. */
   solveConflict: { params: z.strictObject(ask), result: nothing },
+  /**
+   * After the user changed something in the copy, such as files that clash: the same open result shows the
+   * copy as it is now, without a turn. Returns what still clashes. A file without conflict markers
+   * counts as solved when it was changed or deleted, or saved again as it is.
+   */
+  lookAgain: { params: z.strictObject(ask), result: z.object({ clashes: z.array(z.object({ repositoryId: id, path: z.string() })) }) },
   /** Puts all copies of the chat back to where the result began. */
   throwAwayResult: { params: z.strictObject(ask), result: nothing },
   /** Undoes throwAwayResult, as long as the result says `canBringBack`. */

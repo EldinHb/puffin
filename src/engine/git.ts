@@ -559,13 +559,13 @@ export async function saveCheckpoint(repository: string, id: string, captured: C
 }
 
 /** The commit alone, which nothing keeps yet. */
-export async function checkpointCommit(repository: string, { tree, staged }: Capture): Promise<string> {
+export async function checkpointCommit(repository: string, { tree, staged }: Capture, message = 'Puffin checkpoint'): Promise<string> {
   const head = await git(repository, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']).catch(() => '');
   const parents = head ? ['-p', head] : [];
   if (staged) {
     parents.push('-p', await git(repository, ['commit-tree', staged, ...parents, '-m', 'Puffin checkpoint: what was staged']));
   }
-  return git(repository, ['commit-tree', tree, ...parents, '-m', 'Puffin checkpoint']);
+  return git(repository, ['commit-tree', tree, ...parents], { input: message });
 }
 
 /** Keeps a commit under a name that no branch or tag shows. */
@@ -579,12 +579,12 @@ export async function deleteCheckpoint(repository: string, id: string, commit: s
   await git(repository, ['update-ref', '--no-deref', '-d', `${REFS}/${id}`, commit]);
 }
 
-interface Entry {
+export interface Entry {
   mode: string;
   oid: string;
 }
 
-async function entriesOf(repository: string, tree: string): Promise<Map<string, Entry>> {
+export async function entriesOf(repository: string, tree: string): Promise<Map<string, Entry>> {
   const lines = (await git(repository, ['ls-tree', '-r', '-z', '--full-tree', tree])).split('\0').filter(Boolean);
   return new Map(lines.map((line) => {
     const [mode, , oid] = line.slice(0, line.indexOf('\t')).split(' ') as [string, string, string];
@@ -598,9 +598,13 @@ export async function withEntriesOf(repository: string, tree: string, { from, be
   const [now, changed, old, base] = await Promise.all([tree, from, before, instead].map((one) => entriesOf(repository, one))) as [Map<string, Entry>, Map<string, Entry>, Map<string, Entry>, Map<string, Entry>];
   const same = (one?: Entry, other?: Entry) => one?.oid === other?.oid && one?.mode === other?.mode;
   const paths = [...new Set([...changed.keys(), ...old.keys()])].filter((path) => !same(changed.get(path), old.get(path)) && same(now.get(path), changed.get(path)) && !same(now.get(path), base.get(path)));
-  if (!paths.length) return tree;
+  return paths.length ? withEntries(repository, tree, new Map(paths.map((path) => [path, base.get(path)]))) : tree;
+}
+
+/** A tree with these at their paths instead, or nothing there. */
+export async function withEntries(repository: string, tree: string, entries: Map<string, Entry | undefined>): Promise<string> {
   const none = '0'.repeat(tree.length);
-  const lines = paths.map((path) => `${base.get(path)?.mode ?? '0'} ${base.get(path)?.oid ?? none}\t${path}\0`);
+  const lines = [...entries].map(([path, entry]) => `${entry?.mode ?? '0'} ${entry?.oid ?? none}\t${path}\0`);
   return withOwnSettings(repository, { filters: false }, async (run) => {
     await run(['read-tree', '--reset', tree]);
     // First what goes, because a file can have the name of a folder.
@@ -615,23 +619,53 @@ export async function changedFiles(repository: string, folder: string, before: s
   const output = await git(repository, ['diff-tree', '-r', '-z', '--raw', '--numstat', '--no-renames', '--no-ext-diff', '--no-textconv', before, after]);
   const parts = output.split('\0').filter(Boolean);
   // First ":100644 100644 <old> <new> M" and the path for each file, then the lines with numbers.
-  const kinds = new Map<string, string>();
+  const changes = new Map<string, Pick<ChangedFile, 'change' | 'canRun'>>();
   while (parts[0]?.startsWith(':')) {
     const [about, path] = parts.splice(0, 2);
-    kinds.set(path!, about!.at(-1)!);
+    const [was, now] = about!.slice(1).split(' ');
+    const kind = about!.at(-1);
+    const isOnlyRight = [was, now].sort().join() === '100644,100755';
+    changes.set(path!, { change: kind === 'A' ? 'added' : kind === 'D' ? 'deleted' : 'changed', canRun: isOnlyRight ? now === '100755' : null });
   }
-  return parts
-    .map((line) => {
-      const [added, removed, ...path] = line.split('\t');
-      // Git shows "-" for the lines of a binary file.
-      const kind = kinds.get(path.join('\t'));
-      return {
-        path: relative(folder, join(repository, path.join('\t'))),
-        added: Number(added) || 0,
-        removed: Number(removed) || 0,
-        change: kind === 'A' ? 'added' : kind === 'D' ? 'deleted' : 'changed',
-      };
+  const binary = new Set((await Promise.all([before, after].map((tree) => binaryIn(repository, tree, [...changes.keys()])))).flat());
+  return parts.map((line) => {
+    const [added, removed, ...rest] = line.split('\t');
+    const path = rest.join('\t');
+    // Git shows "-" for the lines of a binary file.
+    const isBinary = added === '-' || binary.has(path);
+    return { path: relative(folder, join(repository, path)), added: isBinary ? 0 : Number(added), removed: isBinary ? 0 : Number(removed), ...changes.get(path)!, isBinary };
+  });
+}
+
+/** What no text has: tabs, line ends, new pages, backspaces and the colours of a terminal can be in one. */
+const CONTROL = '\x01-\x07\x0e-\x1a\x1c-\x1f';
+const LARGE_FILE = 'version https://git-lfs.github.com/spec/v1\n';
+// eslint-disable-next-line no-control-regex -- That is what it looks for.
+export const isBinaryText = (text: string) => /[\x00-\x07\x0e-\x1a\x1c-\x1f]/.test(text) || isLargeFile(text);
+/** Git has only the number of a large file (LFS), and not its content. */
+export const isLargeFile = (text: string) => text.startsWith(LARGE_FILE);
+
+/** Those of the paths that are binary by the same rule. Git itself looks only for a zero, and only at the beginning. */
+async function binaryIn(repository: string, tree: string, paths: string[]): Promise<string[]> {
+  return filesWith(repository, tree, ['-E', '-e', `[${CONTROL}]`, '-e', `^${LARGE_FILE.trim().replaceAll('.', '\\.')}$`], paths);
+}
+
+/** At most so many paths go to one command. */
+const MOST_PATHS = 500;
+
+/** Files of a tree that have this, by the arguments for `git grep`. In all files, or only in these. */
+export async function filesWith(repository: string, tree: string, what: string[], paths?: string[]): Promise<string[]> {
+  const found: string[] = [];
+  for (let at = 0; at === 0 || at < (paths?.length ?? 0); at += MOST_PATHS) {
+    if (paths && !paths.length) break;
+    const only = paths ? ['--', ...paths.slice(at, at + MOST_PATHS)] : [];
+    const output = await git(repository, ['grep', '--files-with-matches', '-z', '--text', '--no-color', '--no-recurse-submodules', ...what, tree, ...only], { env: { GIT_LITERAL_PATHSPECS: '1' } }).catch((error: unknown) => {
+      if (error instanceof GitError && error.exitCode === 1 && !error.output) return ''; // Nothing has it.
+      throw error;
     });
+    found.push(...output.split('\0').filter(Boolean).map((line) => line.slice(tree.length + 1)));
+  }
+  return found;
 }
 
 const exists = (path: string) => access(path, constants.F_OK).then(() => true, () => false);
