@@ -106,7 +106,7 @@ Switched on per pull request, and only for the user's own. The engine does every
 ### Noticing
 - **One question for all.** One GraphQL query asks for the last change of all watched pull requests together. Only what changed is read in full.
 - **How often:** every minute while something happened in the last hour, every five minutes otherwise. That is at most 60 questions an hour, of the 5,000 points that GitHub gives.
-- **Slower on request:** it follows `Retry-After`, and doubles its pause after each error, up to 30 minutes.
+- **Slower after an error:** the pause doubles each time, up to 30 minutes. `gh` does not pass on `Retry-After`, so we cannot follow that.
 - **A full look** every 15 minutes, at the start of the engine and after sleep, in case the short question misses something.
 - **Two minutes of quiet** after the last comment before the agent starts, so that a review of ten comments is one round. A review that is not sent yet cannot be seen, which is right.
 
@@ -115,12 +115,13 @@ The database holds each comment by GitHub's own id, with what was decided and a 
 
 | Step | What it looks at | Then |
 | --- | --- | --- |
-| Push | The commit that the branch has now | Ours: done. The one we started from: push again, that exact commit to that one branch, without force. Another one: stop |
+| Push | The commit that the branch has now | Ours: done. The one we started from: push again, that exact commit to that one branch, and only while it still has the commit we started from. Another one: once the work begins again on what is there now, after that it stops |
 | Answer | Answers in that thread with the hidden mark of this round | Found: done. Not found, after looking twice with a pause: send. Cannot tell: stop with `unknown-send` |
 | Resolve, ask for a review again | Whether it is so already | Yes: done |
 
 - The order is fixed: push, check it, answer, resolve, ask again. So no answer claims what is not there.
 - Work that was cut off before the push starts over in a clean copy, at most twice.
+- `tests/watch-again.test.ts` breaks off each of these steps, before and after it arrived, and with an engine that stops.
 - The mark names the installation. When another Puffin works on the same pull request, this one stops.
 - **What stays possible:** GitHub has no key that refuses a second answer. If it shows an answer much later than it took it, a double one could follow. We rather stop and ask than send again.
 
@@ -134,7 +135,7 @@ The database holds each comment by GitHub's own id, with what was decided and a 
 It stops with a card in its chat, which is also in Needs you, and pushes and answers nothing of that round when:
 - the agent disagrees, does not understand, or is asked for much more than the pull request is about;
 - the tests still fail after two tries;
-- somebody else pushed something that clashes;
+- somebody else pushed while the agent worked, for the second time in a round;
 - the number of rounds (5) or the spending limit is reached;
 - the same thread was opened again twice;
 - the work or an answer holds something sensitive: a key, a change of a workflow, hook or setting.
@@ -142,22 +143,28 @@ It stops with a card in its chat, which is also in Needs you, and pushes and ans
 ### What the user sees of it
 - **Before switching on** (`means` and `notWith` in the topic `watches`): that Puffin will push and answer under their name without asking, that the agent works in the sandbox for it and what does not work there, and why Antigravity is not offered.
 - **Each round is in the chat** (item `round`): what came in, what changed, the tests, what was pushed, each answer in full with its link, and who was asked again. It grows during the round, so after a break it says how far that came.
+- **It is a chat of Puffin** (`byItself`). The user can read everything and stop it, but cannot write in it, change its mode or go back in it: their words would go along with those of others. What they want to say goes with the card on which it stopped.
+- **Someone who does not count** gets a card once, and the watch goes on meanwhile.
 - **Each answer ends with a line that an agent wrote it.** The user can change that line or switch it off.
 
 It ends by itself when the pull request is merged or closed. “Stop watching” works at once; what is being sent is finished first.
 
 ### Comments cannot steer the agent
 We assume that a comment can talk the agent into anything, so what it *can do* is what counts.
-- It has **no way to post or push**, and no `gh`. A command that sends something is refused, not asked.
-- It may read, change files in its copy, and run the project's test command. Anything else is refused with “stop and say that you need the user”.
-- **The sandbox is on**, without network except what the user allowed for this project. Antigravity cannot do that, so it is not offered for watching.
-- Files that git leaves out, such as `.env`, are not copied into this copy, unless the user says that the tests need them.
+- It has **no way to post or push**, and no `gh`. What would ask the user in another chat is refused, because nobody is there.
+- **The sandbox is on**, whatever the project says. In it commands run freely, but write only in the copy and temporary folders, and reach **no network at all**, also not an address that the user allowed for this project. Antigravity cannot do that, so it is not offered for watching.
+- **Its keys and own files are out of sight** (`src/engine/private.ts`): the user's folders, history, keychain, logins and the variables that can hold a key.
+- **Nothing of the user's setup goes along:** no MCP servers, hooks, skills, plugins, memory or allow rules. What the user forbids still counts, and so do the instructions in their own folder. `CLAUDE.md` and `AGENTS.md` from the pull request do not count as instructions.
+- **The tests** run what the agent wrote, so they run in the same way: no network but this computer itself, no keys, no own files.
+- Files that git leaves out, such as `.env`, are not copied into this copy, unless the user says that the tests need them (`withLeftOut`). The agent can read them then.
+- The setup of the project runs on the user's own commit, never on what others pushed.
 - Comments go along as data, each with its author and a limit in length. That helps; we do not rely on it.
-- **Answers** go through a tool that only takes the ids of this round. They are short and plain: no pictures, no links outside the repository.
-- Before the push, Puffin itself checks answers and changes for keys and for sensitive files.
+- **Answers** go through a tool that only takes the ids of this round. They are short and plain: no links, HTML, pictures, names with an @, or words that close an issue.
+- Before the push, Puffin itself checks the answers, the commit message and the changes for keys, and the changes for places that start something, such as workflows, hooks and install scripts (`src/plugins/git/sensitive.ts`). Then it stops, and the user can send it as it is.
+- The push starts no hook of the project.
 - Merging, force, another branch and another pull request do not exist in the code.
 
-**What is left:** someone with write access can ask for bad code, and the agent may write it. It lands on a branch that people still review, and never merges.
+**What is left:** someone with write access can ask for bad code, and the agent may write it. It lands on a branch that people still review, and never merges. The key check can be evaded by writing a key in another way; that the agent cannot see the user's keys is what we rely on. In the sandbox, programs still reach servers on this computer and can look up names, which can carry a few bytes out.
 
 It works while the engine runs, and a watch keeps the engine running. What came in meanwhile is picked up at the next start.
 

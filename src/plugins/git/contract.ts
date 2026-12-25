@@ -83,6 +83,16 @@ export type Watch = z.infer<typeof Watch>;
 /** Says that an agent wrote it. The user can change this line or switch it off, for each watch and each pull request. */
 export const SIGNATURE = '🤖 Written by an AI agent, through Puffin.';
 
+/** What the user agrees with when they turn watching on. */
+export const MEANS = [
+  'Puffin looks at this pull request while its engine runs. For comments of people who can write in the repository, the agent changes the code, and Puffin pushes and answers under your name without asking you.',
+  'The agent works in the sandbox for this, also when it is off for the project: it has no network, no login, and none of your keys, own files, MCP servers or allow rules. Commands that need those do not work there.',
+  'The tests of the project run in that sandbox too, and a hook that checks a push does not run.',
+  'It never merges and never uses force, and stops with a reason when it is not sure.',
+];
+/** Who cannot do that. */
+export const NOT_WITH = [{ agentId: 'antigravity', reason: 'Antigravity cannot work in the sandbox from Puffin, and watching needs it: comments of others could otherwise make it send something.' }];
+
 export const PullRequest = z.object({
   source: Source,
   ...one,
@@ -154,7 +164,7 @@ export const git = contract({
     /** For a new watch the agent is needed. `comments`: of those that are there already, the ones to work on. */
     watch: {
       permission: null,
-      params: z.strictObject({ ...one, number: z.number().int(), projectId: id, ...agent, mostRounds: z.number().int().min(1).max(20).default(5), limit: z.number().positive().nullable(), signature: z.string().max(200).nullable(), comments: z.array(id) }),
+      params: z.strictObject({ ...one, number: z.number().int(), projectId: id, ...agent, mostRounds: z.number().int().min(1).max(20).default(5), limit: z.number().positive().nullable(), signature: z.string().max(200).nullable(), comments: z.array(id), /** The files that the project copies along, such as `.env`, for when its tests need them. The agent can read what is in them. */ withLeftOut: z.boolean().optional() }),
       result: z.object({ chatId: id }),
     },
     /** At once. What is being sent is finished first, so that nothing is half. */

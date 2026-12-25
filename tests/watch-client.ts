@@ -1,0 +1,124 @@
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, beforeEach, expect } from 'vitest';
+import type { TurnEvents, TurnInput } from '../src/engine/agents/agent.ts';
+import type { RoundItem, WatchItem } from '../src/protocol/index.ts';
+import { gitWith } from '../src/plugins/git/engine.ts';
+import { agentThat, eventually, naming, online, start, stop, type TestClient } from './engine-client.ts';
+import { GitHubStandIn, type Pull, type Repo } from './github.ts';
+import { agentIds, AT, callTool, github as before, opened } from './github-client.ts';
+import { copiesOf, git, gitIn, home, project, write } from './worktree-client.ts';
+
+// Watching a pull request, with the stand-in for GitHub, real git and an agent that does what a test says.
+
+/** Fast enough for a test. */
+const paces = { look: 50, again: 50, pause: 1, watch: { tick: 20, short: 40, full: 200, quiet: 30 } };
+export const plugin = gitWith(paces);
+
+export let github: GitHubStandIn;
+export let repo: Repo;
+export let pull: Pull;
+export let turns: TurnInput[];
+type Works = (input: TurnInput, events: TurnEvents) => unknown;
+let work: Works;
+export const works = (next: Works) => (work = next);
+
+export const answers = (input: TurnInput, ...given: { comment?: number; kind?: string; text?: string }[]) =>
+  callTool(input, 'propose_answers', { answers: given.map(({ comment = 1, kind = 'done', text = 'I changed it.' }) => ({ comment, kind, text })) });
+/** Does what the comment asks, and says so. */
+export const fixes: Works = async (input) => {
+  write('a.txt', 'better\n', input.repositories[0].folder);
+  await answers(input, {});
+};
+
+const agent = { ...agentThat(async (input, events) => {
+  turns.push(input);
+  events.session('talk');
+  await work(input, events);
+  events.text('said', 'Done.');
+}), worksAlone: true };
+export const run = () => start(0, agent, undefined, (store, queue) => copiesOf(store, queue), [plugin]);
+
+/** Not in the temporary folder, where Puffin does not push. */
+let remotes: string;
+
+beforeEach(async () => {
+  stop();
+  before.stop();
+  const base = join(import.meta.dirname, '../.test-work');
+  mkdirSync(base, { recursive: true });
+  remotes = realpathSync.native(mkdtempSync(join(base, 'w-')));
+  github = await GitHubStandIn.start(home);
+  rmSync(join(home, 'garden-greenhouse.git'), { recursive: true });
+  gitIn(home, 'config', '--global', '--remove-section', `url.${join(home, 'garden-greenhouse.git')}`);
+  repo = github.add(home, AT, remotes);
+  repo.writers = ['noor', 'kim', 'sam'];
+  git('push', '-q', 'origin', 'main');
+  git('switch', '-q', '-c', 'warm');
+  write('warm.txt', 'warm\n');
+  git('add', '.');
+  git('commit', '-qm', 'Warm');
+  git('push', '-q', 'origin', 'warm');
+  git('switch', '-q', 'main');
+  pull = { number: 7, title: 'Keep it warm', body: '', state: 'OPEN', head: 'warm', headOid: git('rev-parse', 'warm'), base: 'main', from: AT, draft: false, author: 'sam', reviews: [], threads: [], comments: [], verdicts: [] };
+  repo.pulls.push(pull);
+  turns = [];
+  work = fixes;
+  await run();
+});
+afterEach(() => {
+  github.stop();
+  rmSync(remotes, { recursive: true, force: true });
+});
+
+let count = 100;
+/** A new thread, as from a review. */
+export function thread(body: string, author = 'noor', more: { editor?: string } = {}) {
+  const made = { id: `T${++count}`, resolved: false, path: 'a.txt', line: 1, comments: [{ id: `r${count}`, author, body, ...more }] };
+  pull.threads!.push(made);
+  return made;
+}
+export const comment = (body: string, author = 'noor') => pull.comments!.push({ id: `c${++count}`, author, body });
+
+export interface Watched {
+  client: TestClient;
+  chatId: string;
+  repositoryId: string;
+}
+export async function watched(more: object = {}): Promise<Watched> {
+  const { client, projectId, repositoryId } = await opened();
+  const { chatId } = await client.call(plugin, 'watch', { repositoryId, number: 7, projectId, ...agentIds, mostRounds: 5, limit: null, signature: 'Written by an AI agent.', comments: [], ...more });
+  await eventually(() => expect(client.state.chats.get(chatId)).toBeDefined());
+  return { client, chatId, repositoryId };
+}
+export const again = async (chatId: string): Promise<TestClient> => {
+  await run();
+  const client = await online();
+  await client.ask('loadChat', { chatId });
+  return client;
+};
+
+export const rounds = (client: TestClient, chatId: string) => client.chat(chatId).items.filter((item): item is RoundItem => item.kind === 'round');
+export const cards = (client: TestClient, chatId: string) => client.chat(chatId).items.filter((item): item is WatchItem => item.kind === 'watch');
+export const ended = (client: TestClient, chatId: string, times = 1) => eventually(() => expect(rounds(client, chatId).filter(({ state }) => state === 'done')).toHaveLength(times));
+export async function asked(client: TestClient, chatId: string, why: WatchItem['why']): Promise<WatchItem> {
+  await eventually(() => expect(cards(client, chatId).filter(({ state }) => state === 'open').map((one) => one.why)).toContain(why));
+  return cards(client, chatId).find((one) => one.why === why && one.state === 'open')!;
+}
+export const answerCard = (client: TestClient, item: WatchItem, more: { goOn?: boolean; text?: string | null; also?: string[] } = {}) => client.call(plugin, 'answerWatch', { ...naming(item), goOn: true, text: null, also: [], ...more });
+
+/** The branch of the pull request on the remote. */
+export const tip = () => gitIn(repo.git, 'rev-parse', 'warm');
+export const commits = () => Number(gitIn(repo.git, 'rev-list', '--count', 'main..warm'));
+/** What Puffin wrote there. */
+export const written = () => [...pull.threads!.flatMap(({ comments }) => comments), ...pull.comments!].filter(({ body }) => body.includes('<!-- puffin:')).map(({ body }) => body.replace(/\s*<!--.*-->/, ''));
+/** Somebody else pushes to the branch. */
+export function pushByOther(name = 'other.txt') {
+  const folder = join(home, `other-${++count}`);
+  gitIn(home, 'clone', '-q', '-b', 'warm', repo.git, folder);
+  writeFileSync(join(folder, name), 'x\n');
+  gitIn(folder, 'add', '.');
+  gitIn(folder, 'commit', '-qm', 'Other');
+  gitIn(folder, 'push', '-q', 'origin', 'warm');
+}
+export { project };

@@ -116,7 +116,7 @@ export async function askPulls(github: GitHub, at: Address, repositoryId: string
     review: one.reviewDecision === 'APPROVED' ? 'approved' as const : one.reviewDecision === 'CHANGES_REQUESTED' ? 'changes-asked' as const : one.reviewRequests?.totalCount ? 'asked' as const : 'none' as const,
     checks: CHECKS[one.commits.nodes[0]?.commit.statusCheckRollup?.state ?? ''] ?? 'none',
     openComments: one.reviewThreads.nodes.filter((thread) => thread && !thread.isResolved).length,
-    cannotWatch: 'Puffin cannot watch pull requests yet.',
+    cannotWatch: one.viewerDidAuthor ? null : 'Only your own pull requests can be watched.',
   }] : []));
 }
 

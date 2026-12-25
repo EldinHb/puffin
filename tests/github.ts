@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -7,6 +8,14 @@ import { gitIn } from './worktree-client.ts';
 
 // Plays GitHub behind a stand-in for `gh`. The answers have the shape of the real ones, as far as
 // tests/fixtures/github and the published schema show it. It refuses what it does not know.
+
+/** A comment, or what somebody wrote with a review. */
+export interface Remark {
+  id: string;
+  author: string;
+  body: string;
+  editor?: string;
+}
 
 export interface Pull {
   number: number;
@@ -19,6 +28,12 @@ export interface Pull {
   from: string;
   draft: boolean;
   author: string;
+  threads?: { id: string; resolved: boolean; path: string; line: number; comments: Remark[] }[];
+  comments?: Remark[];
+  verdicts?: Remark[];
+  /** Whom GitHub asks for a review. Each request is noted in `requests`. */
+  asked?: string[];
+  requests?: string[];
   reviews: { url: string; body: string; author: string; event: string; commit: string; comments: { path: string; line: number; side: string; body: string }[] }[];
 }
 
@@ -26,6 +41,8 @@ export interface Repo {
   /** The bare repository on this disk. */
   git: string;
   pulls: Pull[];
+  /** Who can write there, beside the user. */
+  writers: string[];
   issues: { number: number; title: string; body: string; author: string; comments: string[] }[];
 }
 
@@ -80,8 +97,8 @@ process.stdin.on('data', (piece) => (input += piece)).on('end', async () => {
   }
 
   /** With a bare repository on this disk, to which the address of GitHub leads in git. */
-  add(home: string, name: string): Repo {
-    const repo: Repo = { git: join(home, `${name.replace('/', '-')}.git`), pulls: [], issues: [] };
+  add(home: string, name: string, place = home): Repo {
+    const repo: Repo = { git: join(place, `${name.replace('/', '-')}.git`), pulls: [], writers: [], issues: [] };
     gitIn(home, 'init', '-q', '--bare', repo.git);
     gitIn(home, 'config', '--global', '--add', `url.${repo.git}.insteadOf`, `git@github.com:${name}.git`);
     this.repos.set(name, repo);
@@ -97,7 +114,7 @@ process.stdin.on('data', (piece) => (input += piece)).on('end', async () => {
     const option = (name: string) => args[args.indexOf(name) + 1];
     if (args[0] !== 'api' || option('--hostname') !== 'github.com' || option('--input') !== '-') return { code: 1, output: '', said: `The stand-in does not know ${args.join(' ')}.` };
     const isQuestion = args[1] === 'graphql';
-    const name = isQuestion ? /^query (\w+)/.exec(body.query as string)![1]! : `${option('--method')} ${args[5]}`;
+    const name = isQuestion ? /^(?:query|mutation) (\w+)/.exec(body.query as string)![1]! : `${option('--method')} ${args[5]}`;
     this.calls.push(name);
     const fault = this.faults.find(({ at }) => at.test(name));
     if (fault && --fault.times <= 0) this.faults.splice(this.faults.indexOf(fault), 1);
@@ -113,6 +130,19 @@ process.stdin.on('data', (piece) => (input += piece)).on('end', async () => {
     if (name === 'Search') {
       const [, at, words] = /^repo:(\S+) is:issue is:open in:title,body "(.*)"$/.exec(given.text)!;
       return done({ data: { search: { nodes: this.repos.get(at!)!.issues.filter(({ title }) => title.includes(words!)).map((one) => this.issue(at!, one)) } } });
+    }
+    if (name === 'Resolve') {
+      const { thread } = given as unknown as { thread: string };
+      const found = [...this.repos.values()].flatMap(({ pulls }) => pulls).flatMap(({ threads = [] }) => threads).find(({ id }) => id === thread)!;
+      this.resolved.push(thread);
+      found.resolved = true;
+      return done({ data: { resolveReviewThread: { thread: { id: thread, isResolved: true } } } });
+    }
+    if (name === 'Short') {
+      const some = given as unknown as Record<string, string | number>;
+      const count = Object.keys(some).length / 3;
+      const pulls = Array.from({ length: count }, (_, n) => this.repos.get(`${some[`owner${n}`]}/${some[`name${n}`]}`)?.pulls.find(({ number }) => number === some[`number${n}`]));
+      return done({ data: Object.fromEntries(pulls.map((one, n) => [`p${n}`, { pullRequest: one ? { updatedAt: this.changedAt(one), state: one.state, headRefOid: this.headOf(one) } : null }])) });
     }
     const at = `${given.owner}/${given.name}`;
     const repo = this.repos.get(at);
@@ -131,6 +161,11 @@ process.stdin.on('data', (piece) => (input += piece)).on('end', async () => {
         number: one.number, url: urlOf(at, one), title: one.title, isDraft: one.draft, state: one.state, updatedAt: AT, headRefName: one.head, baseRefName: one.base, viewerDidAuthor: one.author === this.me, reviewDecision: null,
         author: person(one.author), reviewRequests: { totalCount: 1 }, reviewThreads: { nodes: [{ isResolved: true }, { isResolved: false }] }, commits: { nodes: [{ commit: { statusCheckRollup: { state: 'FAILURE' } } }] },
       })) } });
+      case 'MayWrite': {
+        const { login } = given as unknown as { login: string };
+        return answer({ collaborators: { edges: repo.writers.filter((one) => one.startsWith(login)).map((one) => ({ permission: 'WRITE', node: { login: one } })) } });
+      }
+      case 'Full': return answer({ pullRequest: pull && this.whole(at, pull) }, { viewer: { login: this.me } });
       case 'Read': {
         const issue = repo.issues.find(({ number }) => number === given.number);
         if (issue) return answer({ issueOrPullRequest: { __typename: 'Issue', number: issue.number, url: `${URL_OF}/${at}/issues/${issue.number}`, title: issue.title, body: issue.body, author: person(issue.author), comments: { nodes: issue.comments.map((body, index) => ({ id: `c${index}`, createdAt: AT, body, author: null })) } } });
@@ -145,11 +180,50 @@ process.stdin.on('data', (piece) => (input += piece)).on('end', async () => {
     return { code: 1, output: '', said: `The stand-in does not know the question ${name}.` };
   }
 
+  readonly resolved: string[] = [];
+  private headOf = ({ from, head, headOid }: Pull) => gitIn(this.repos.get(from)!.git, 'for-each-ref', '--format=%(objectname)', `refs/heads/${head}`) || headOid;
+  /** Another one as soon as anything is different. */
+  private changedAt = (one: Pull) => createHash('sha256').update(JSON.stringify([one, this.headOf(one)])).digest('hex');
+
+  private whole(at: string, one: Pull) {
+    const page = (nodes: object[]) => ({ pageInfo: { hasNextPage: false, endCursor: null }, nodes });
+    const remark = ({ id, author, body, editor }: Remark) => ({ id, databaseId: Number(id.replace(/\D/g, '')), body, url: `${urlOf(at, one)}#${id}`, createdAt: AT, lastEditedAt: editor ? AT : null, viewerDidAuthor: author === this.me, author: person(author), editor: editor ? person(editor) : null });
+    return {
+      number: one.number, url: urlOf(at, one), title: one.title, state: one.state, updatedAt: this.changedAt(one), headRefName: one.head, headRefOid: this.headOf(one), baseRefName: one.base, viewerDidAuthor: one.author === this.me, headRepository: { nameWithOwner: one.from },
+      reviewRequests: { nodes: (one.asked ?? []).map((login) => ({ requestedReviewer: { login } })) },
+      reviewThreads: page((one.threads ?? []).map((thread) => ({ id: thread.id, isResolved: thread.resolved, viewerCanResolve: true, path: thread.path, line: thread.line, originalLine: thread.line, comments: { nodes: thread.comments.map((it) => ({ ...remark(it), state: 'SUBMITTED' })) } }))),
+      comments: page((one.comments ?? []).map(remark)),
+      reviews: page((one.verdicts ?? []).map((it) => ({ ...remark(it), state: 'COMMENTED', submittedAt: AT }))),
+    };
+  }
+
+  /** What Puffin can write in a pull request that it watches. */
+  private inPull(name: string, given: { body: string; reviewers: string[] }) {
+    const [, at, number, comment] = /^POST repos\/([^/]+\/[^/]+)\/(?:pulls|issues)\/(\d+)\/(?:comments(?:\/(\d+)\/replies)?|requested_reviewers)$/.exec(name) ?? [];
+    const pull = this.repos.get(at ?? '')?.pulls.find((one) => one.number === Number(number));
+    if (!pull) return null;
+    if (name.endsWith('requested_reviewers')) {
+      if (!given.reviewers.every((one) => this.repos.get(at!)!.writers.includes(one))) return refused(422, { message: 'Reviews may only be requested from collaborators.' });
+      (pull.requests ??= []).push(...given.reviewers);
+      pull.asked = [...new Set([...(pull.asked ?? []), ...given.reviewers])];
+      return done({ number: pull.number });
+    }
+    const made: Remark = { id: `c${++this.count}`, author: this.me, body: given.body };
+    if (comment) {
+      const thread = pull.threads?.find(({ comments }) => comments.some(({ id }) => id.replace(/\D/g, '') === comment));
+      if (!thread) return refused(404, { message: 'Not Found' });
+      thread.comments.push(made);
+    } else (pull.comments ??= []).push(made);
+    return done({ id: this.count, html_url: `${urlOf(at!, pull)}#${made.id}` });
+  }
+
   private issue = (at: string, one: Repo['issues'][number]) => ({
     number: one.number, url: `${URL_OF}/${at}/issues/${one.number}`, title: one.title, updatedAt: AT, author: person(one.author), labels: { nodes: [{ name: 'bug' }] }, comments: { totalCount: one.comments.length }, repository: { nameWithOwner: at },
   });
 
   private change(name: string, given: Record<string, never>) {
+    const written = this.inPull(name, given as never);
+    if (written) return written;
     const [, at, number, kind] = /^(?:POST|PATCH) repos\/([^/]+\/[^/]+)\/pulls(?:\/(\d+))?(?:\/(reviews))?$/.exec(name) ?? [];
     const repo = this.repos.get(at ?? '');
     if (!repo) return refused(404, { message: 'Not Found' });
