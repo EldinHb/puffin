@@ -82,6 +82,33 @@ test('a real page lies exactly in its tab, and makes way for everything that flo
   await isAway(web);
 });
 
+test('a real page has the corners of its place, also after another theme', async ({ web }) => {
+  const { window } = web;
+  await web.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1440, 900));
+  await command(web, 'open a browser');
+  await window.getByRole('textbox', { name: 'Address' }).fill(web.near("/run?document.title='Garden'"));
+  await window.keyboard.press('Enter');
+  await isInPlace(web);
+  // Electron does not tell which corners a view has.
+  await web.app.evaluate(({ BrowserWindow }) => {
+    const main = BrowserWindow.getAllWindows()[0]!;
+    const page = main.contentView.children.find((one) => (one as Electron.WebContentsView).webContents !== main.webContents && one.getVisible())!;
+    const set = page.setBorderRadius.bind(page);
+    page.setBorderRadius = (radius) => {
+      Object.assign(globalThis, { corners: radius });
+      set(radius);
+    };
+  });
+  const corners = () => web.app.evaluate(() => (globalThis as { corners?: number }).corners);
+  await command(web, 'zoom in');
+  await isInPlace(web);
+  const factor = await web.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.getZoomFactor());
+  await expect.poll(corners).toBe(Math.round(14 * factor));
+  await command(web, 'ledger');
+  await isInPlace(web);
+  await expect.poll(corners).toBe(0);
+});
+
 test('point in a real page: the outline is where the element is, also when the window is zoomed', async ({ web }) => {
   const { window } = web;
   await web.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1440, 900));
@@ -156,4 +183,22 @@ test('from inside a real page: a click makes its pane the active one, and Comman
   await press('F6');
   await expect(isPageActive).not.toBeFocused();
   expect(await web.inside(id, 'keys.join()')).toMatch(/^a$/i);
+
+  // With Option, a Mac makes another character of the key.
+  await command(web, 'keyboard');
+  await window.getByRole('button', { name: /^Change/ }).click();
+  await window.keyboard.press('Control+Alt+g');
+  await window.getByRole('tab', { name: 'Garden' }).click();
+  await isInPlace(web, '.webbody');
+  await web.click(id);
+  await expect(isPageActive).toBeFocused();
+  // No key that a test can send has another character than its place, so the app hears of it as from a Mac.
+  const isKept = await web.app.evaluate(({ webContents }) => {
+    const page = webContents.getAllWebContents().find((one) => one.getURL().includes('/run'))!;
+    let isKept = false;
+    page.emit('before-input-event', { preventDefault: () => (isKept = true) }, { type: 'keyDown', key: '©', code: 'KeyG', isAutoRepeat: false, shift: false, control: true, alt: true, meta: false });
+    return isKept;
+  });
+  expect(isKept).toBe(true);
+  await expect(strip).toBeVisible();
 });

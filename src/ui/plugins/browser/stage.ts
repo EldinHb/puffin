@@ -2,12 +2,13 @@ import { drag } from '../../panes/drag.ts';
 import { area, moving, workspace } from '../../panes/workspace.ts';
 import { side } from '../../shell/state.ts';
 import { zoom } from '../../shell/zoom.ts';
+import { appearance } from '../../theme/theme.ts';
 import { browse, tell } from './pages.ts';
 
 // A page is a native view that lies on top of everything in the window. So it is only there while
 // nothing moves and nothing of Puffin lies over it. At all other times a picture of it is in its place.
 
-/** Without a change of place or size for this long, it stands still. */
+/** Without a change of place, size or corners for this long, it stands still. */
 const REST = 120;
 /** A page that is busy can be slow with its picture. A menu does not wait longer for it. */
 const PATIENCE = 150;
@@ -49,7 +50,7 @@ export class Stage {
     sizes.observe(element);
     const floats = new MutationObserver(this.look);
     floats.observe(this.over, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style'] });
-    this.stops = [() => sizes.disconnect(), () => floats.disconnect(), ...[workspace, area, moving, drag, side, zoom].map((store) => store.subscribe(this.look))];
+    this.stops = [() => sizes.disconnect(), () => floats.disconnect(), ...[workspace, area, moving, drag, side, zoom, appearance].map((store) => store.subscribe(this.look))];
     this.pace = setInterval(() => !this.isShown && this.showing.isBusy && this.showing.isInView && void this.draw(), PACE);
   }
 
@@ -76,7 +77,8 @@ export class Stage {
   /** Puts it where it has to be now. */
   private readonly look = () => {
     const { x, y, width, height } = this.element.getBoundingClientRect();
-    const key = [x, y, width, height, zoom.get()].join();
+    const radius = parseFloat(getComputedStyle(this.element).borderTopLeftRadius);
+    const key = [x, y, width, height, radius, zoom.get()].join();
     if (key !== this.last) {
       this.last = key;
       this.isAtRest = false;
@@ -91,7 +93,7 @@ export class Stage {
     if (isWanted === this.isShown) return;
     this.isShown = isWanted;
     const round = ++this.round;
-    if (isWanted) tell('place', { pageId: this.pageId, at: { x, y, width, height } });
+    if (isWanted) tell('place', { pageId: this.pageId, at: { x, y, width, height, radius } });
     else void this.leave(round);
   };
 
