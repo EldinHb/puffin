@@ -4,7 +4,8 @@ import { waitsForUser } from '../../protocol/index.ts';
 import { request } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import { markSeen } from '../lib/motion.ts';
-import { attempt } from './actions.ts';
+import { useStore } from '../lib/store.ts';
+import { attempt, problems } from './actions.ts';
 import { Allowed, Approval, AskedRepository, Limit, Plan, Question } from './Ask.tsx';
 import { Entering } from './Entering.tsx';
 import { Markdown } from './markdown/Markdown.tsx';
@@ -113,7 +114,9 @@ const keysOf = (views: TurnView[]) =>
 const isOpen = (item: Item) => waitsForUser(item) || (item.kind === 'limit' && item.state === 'open') || (item.kind === 'result' && (item.state === 'open' || item.state === 'partly-accepted'));
 
 const TurnBlock = memo(function TurnBlock({ view: { turn, items }, isLast, canRewind }: { view: TurnView; isLast: boolean; canRewind: boolean }) {
-  const steps = items.filter((item): item is StepItem => item.kind === 'step');
+  const all = items.filter((item): item is StepItem => item.kind === 'step');
+  const told = all.filter(isTold);
+  const steps = all.filter((step) => !isTold(step));
   const first = canRewind && items.find((item) => item.kind === 'text' && item.from === 'user');
   const writing = turn.state === 'working' ? items.at(-1)?.id : undefined;
   return (
@@ -129,6 +132,9 @@ const TurnBlock = memo(function TurnBlock({ view: { turn, items }, isLast, canRe
         <Work turn={turn} steps={steps} others={otherModels(turn, items)} isWaiting={items.some(waitsForUser)} />
       </Entering>
       {items.map((item) => item.kind === 'result' && <Said key={item.id} item={item} isStreaming={false} unanswered="" canRewind={false} />)}
+      {told.map((step) => (
+        <Told key={step.id} step={step} />
+      ))}
       {(turn.state === 'failed' || (turn.state === 'stopped' && turn.stoppedBy !== 'limit') || unseenIn(turn)) && <Ending turn={turn} canContinue={isLast} />}
       {turn.state === 'done' && turn.isUnseen && <Unseen steps={steps} />}
     </div>
@@ -168,6 +174,21 @@ const ENGINE_STOPPED = 'Puffin’s engine stopped while the agent was working.';
 /** Why Puffin does not know what a stopped turn changed, for as long as it does not. */
 const unseenIn = ({ state, isUnseen, problem }: Turn): Problem | null => (state === 'stopped' && isUnseen ? problem : null);
 
+/**
+ * What Puffin itself did or left out, such as putting files of the user away: that must not stay folded.
+ * Why it could not look at the work has its own place, for as long as that is so.
+ */
+const isTold = ({ about, title }: StepItem) => about !== undefined && !title.startsWith('Look at what');
+
+const Told = ({ step }: { step: StepItem }) => (
+  <Entering as="div" kind="rise" className="msg told" id={step.id}>
+    <Icon name="settings" />
+    <p>
+      <b>{step.title}.</b> {step.about}
+    </p>
+  </Entering>
+);
+
 /** Without a card there is no other place that says it, and a step alone would stay folded. */
 function Unseen({ steps }: { steps: StepItem[] }) {
   const said = steps.findLast(({ about }) => about);
@@ -202,10 +223,12 @@ function Ending({ turn, canContinue }: { turn: Turn; canContinue: boolean }) {
 
 /** Until the next message, a rewind can be undone. */
 function Rewound({ chatId, at }: { chatId: string; at: number }) {
+  // Then the message box says that the files are not back yet.
+  const isChatOnly = useStore(problems, (all) => all[chatId]?.code === 'outdated');
   return (
     <Entering as="div" kind="rise" className="msg" id={`rewound-${at}`}>
       <p className="dim">
-        <Icon name="history" /> Chat and code are back to before that message, and its text is in the reply box. What you accepted stays accepted, and so does what commands did outside the project.
+        <Icon name="history" /> {isChatOnly ? 'The chat is' : 'Chat and code are'} back to before that message, and its text is in the reply box. What you accepted stays accepted, and so does what commands did outside the project.
       </p>
       <button type="button" className="tonal" onClick={() => void undoRewind(chatId)}>
         Undo the rewind
