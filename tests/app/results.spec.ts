@@ -309,7 +309,11 @@ test('what clashes and is no change is still on the card', async ({ garden }) =>
   await card(garden.view).getByRole('button', { name: 'Accept into main' }).click();
   await card(garden.view).getByRole('button', { name: 'Let the agent solve it' }).press('Enter');
   await expect(card(garden.view).getByRole('button', { name: 'Let the agent go on' })).toBeVisible();
-  await expect(card(garden.view).locator('.files li', { hasText: 'assets/leek.png' })).toContainText('Still clashes');
+  const photo = card(garden.view).locator('.files li', { hasText: 'assets/leek.png' });
+  await expect(photo).toContainText('Still clashes. Not text');
+  await expect(photo).toHaveCount(1);
+  await photo.getByRole('button').click();
+  await expect(garden.view.locator('.dfile', { hasText: 'assets/leek.png' })).toContainText('Not text');
 });
 
 test('Accept shows that it is working, and what was accepted in part stays true when work goes on', async ({ puffin: garden }) => {
