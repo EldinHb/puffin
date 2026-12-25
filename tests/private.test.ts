@@ -33,10 +33,10 @@ test('programs get a home of their own, with the tools in it', async () => {
 
 test('what a command asked for can be opened, but not everything, keys or what is not there', () => {
   const room = { folder: '/private/tmp/room', home: '/private/tmp/room/home' };
-  const wanted = (output: string) => wantedIn(output, sightOf({}, [], home), room, [5432], [at('Library')], home);
+  const wanted = (output: string) => wantedIn(output, sightOf({}, [], home), room, [5000], [at('Library')], home);
   expect(wanted(`Error: EPERM: operation not permitted, open '${at('data/set.json')}'`)).toEqual([at('data/set.json')]);
   expect(wanted(`cat: ${room.home}/data/set.json: No such file or directory\ncat: ${room.home}/data/other.json: No such file or directory`)).toEqual([at('data/set.json')]);
-  expect(wanted('connect EPERM 127.0.0.1:5432 - Local (0.0.0.0:0)\nconnect EPERM 127.0.0.1:81')).toEqual(['localhost:5432']);
+  expect(wanted('connect EPERM 127.0.0.1:5432 - Local (0.0.0.0:0)\nconnect EPERM 127.0.0.1:5000\nError: EPERM at file.js:57:12')).toEqual(['localhost:5432']);
   expect(wanted(`EPERM ${home}\nEPERM ${at('Library/x')}\nEPERM ${room.folder}/x\nEPERM /etc/hosts`)).toEqual([]);
   expect(cannotOpen('/Users', [], home)).toContain('everything');
   expect(cannotOpen(at('none'), [], home)).toContain('not there');

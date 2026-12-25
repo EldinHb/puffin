@@ -123,12 +123,12 @@ function developerTools(env: Env): Record<string, string> {
  * What was closed and this output asks for, for the user to open: places, and ports of other programs. It
  * is text of others, so nothing follows from it by itself.
  */
-export function wantedIn(output: string, { closed, open }: Sight, room: Pick<Room, 'folder' | 'home'>, ports: number[], hidden: string[], home = realPath(homedir())): string[] {
+export function wantedIn(output: string, { closed, open }: Sight, room: Pick<Room, 'folder' | 'home'>, openPorts: number[], hidden: string[], home = realPath(homedir())): string[] {
   const found = new Set<string>();
   for (const line of output.split('\n')) {
     const isRefused = /not permitted|EPERM|EACCES|permission denied/i.test(line);
     if (!isRefused && !/no such file|ENOENT/i.test(line)) continue;
-    for (const [, port] of isRefused ? line.matchAll(/(?::|port )(\d{2,5})\b/g) : []) if (ports.includes(Number(port))) found.add(`localhost:${port}`);
+    for (const [, port] of isRefused ? line.matchAll(/(?:127\.0\.0\.1:|localhost:|::1\]?:|\bport )(\d{1,5})\b/g) : []) if (Number(port) < 65536 && !openPorts.includes(Number(port))) found.add(`localhost:${port}`);
     for (const [, quoted, bare] of line.matchAll(/['"`](\/[^'"`]+)['"`]|(?<![\w.:/])(\/[^\s'"`:,;()]+)/g)) {
       const named = realPath((quoted ?? bare)!);
       const isOfHome = isInside(room.home, named);

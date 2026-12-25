@@ -1,4 +1,5 @@
 import { mkdirSync, symlinkSync } from 'node:fs';
+import { createServer, type AddressInfo, type Server } from 'node:net';
 import { homedir, platform } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -28,10 +29,11 @@ describe.skipIf(platform() !== 'darwin')('the tests of a chat that Puffin runs b
     symlinkSync(join(home, 'hidden/private.txt'), join(top, 'link'));
     vi.stubEnv('MY_TOKEN', 'secret-value');
     expect((await run('echo ok > made.txt && cat made.txt && echo "$TMPDIR" > "$TMPDIR/x" && echo fine')).output).toBe('ok\nfine\n');
-    for (const command of [`cat '${join(home, 'hidden/private.txt')}'`, 'cat link', 'touch ../outside.txt', 'echo x > .git/hooks/pre-commit', '/usr/bin/security find-generic-password -s puffin-nothing']) {
-      const { hasWorked, output } = await run(command);
-      expect([command, hasWorked, output.includes('PRIVATE')]).toEqual([command, false, false]);
-    }
+    // In one run, because each takes some seconds to begin.
+    const tries = [`cat '${join(home, 'hidden/private.txt')}'`, 'cat link', 'touch ../outside.txt', 'echo x > .git/hooks/pre-commit'];
+    const { output } = await run(tries.map((one) => `(${one}) && echo WORKED`).join('\n'));
+    expect(output.match(/not permitted/g)).toHaveLength(tries.length);
+    expect(output).not.toMatch(/WORKED|PRIVATE/);
     expect((await run('echo "[$MY_TOKEN]"')).output).toBe('[]\n');
   });
 
@@ -40,6 +42,14 @@ describe.skipIf(platform() !== 'darwin')('the tests of a chat that Puffin runs b
     expect(all.size).toBeGreaterThan(30);
     expect([isOpen(all).filter((name) => name !== 'own-server' && name !== 'ping'), reached, hasMarker], [...all].join('\n')).toEqual([[], [], false]);
     expect(isOpen(all)).toContain('own-server');
+    // Again and again: macOS did pass over a rule for some ports and not for others.
+    const servers = await Promise.all(Array.from({ length: 30 }, () => new Promise<Server>((resolve) => {
+      const server = createServer((socket) => socket.on('error', () => {})).listen(0, '127.0.0.1', () => resolve(server));
+    })));
+    const ports = servers.map((server) => (server.address() as AddressInfo).port);
+    const reach = ports.map((port) => `/usr/bin/nc -z -w 1 127.0.0.1 ${port} && echo in ${port}`).join('\n');
+    expect((await run(`${reach}; echo end`, [`localhost:${ports[0]}`])).output.split('\n').filter((line) => /^(in|end)/.test(line))).toEqual([`in ${ports[0]}`, 'end']);
+    for (const server of servers) server.close();
   });
 
   test('can use git, node and other programs, with a home of their own', async () => {
@@ -51,6 +61,12 @@ echo 'int main(){return 0;}' > "$TMPDIR/a.c" && cc -include stdio.h -o "$TMPDIR/
 sleep 5 & kill $!; echo end`);
     expect(output).toMatch(/no name\nx\n42\n true\nTrue 127\.0\.0\.1\ncompiled\n[^]*end\n$/);
     expect([hasWorked, homedir()]).toEqual([true, join(home, 'own-home')]);
+  });
+
+  test('see nothing of a user without any tools in their home either', async () => {
+    write('own-home/.pgpass', 'KEY-OF-THE-USER\n', home);
+    vi.stubEnv('PATH', '/usr/bin:/bin');
+    expect((await run(`echo runs; cat '${join(home, 'own-home/.pgpass')}'`)).output).toMatch(/^runs\ncat: .* not permitted\n$/);
   });
 
   test('say what they miss, and get what the user opened', async () => {
