@@ -82,15 +82,16 @@ export interface Copies {
   keepBranches(chat: Chat): Promise<{ repositoryId: string; name: string; as: string }[]>;
   /**
    * For a team: before a turn of a worker. A new task, and every review, begins with all that the lead has.
-   * With `isClean` it begins with nothing else, because the task before it was dropped.
+   * What the worker did for tasks that are `dropped` goes to what is kept, and all its other work stays. Returns
+   * the files in which that could not be told apart: those have both, as files that clash.
    */
-  startTask(worker: Chat, lead: Chat, task: Task, isClean: boolean): Promise<void>;
+  startTask(worker: Chat, lead: Chat, task: Task | null, dropped: string[]): Promise<string[]>;
   /**
    * Brings the work of the lead into the copies of a worker that handed in, and returns what clashes there
    * and what the worker itself changed. With `isRight` it heard of the clashes before, and handed in again:
-   * then a file without conflict markers is as it should be.
+   * then a file without conflict markers is as it should be. What is `dropped` goes as in `startTask`.
    */
-  bringUp(worker: Chat, lead: Chat, task: Task, isRight: boolean): Promise<{ clashes: string[]; changes: Task['changes'] }>;
+  bringUp(worker: Chat, lead: Chat, task: Task, isRight: boolean, dropped: string[]): Promise<{ clashes: string[]; changes: Task['changes'] }>;
   /** Call it before the tests run in the copies of a worker. What they leave behind goes before anyone works there or looks at them, also after a crash; what git does not ignore of it is kept, because someone can have made it. */
   beforeTests(worker: Chat, task: Task): Promise<void>;
   /**

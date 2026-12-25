@@ -110,13 +110,13 @@ After a Stop you can also accept or throw away what there is. That ends the team
 | Sign (first guesses, `MOST` and `TIMES` in `teams.ts`) | Then |
 | --- | --- |
 | A turn without any sign of life for 10 minutes, at no step, nobody asked | Ended and continued once, then the lead; a lead itself, then you |
-| A command that runs for 30 minutes | The lead hears it once, and nothing is stopped |
+| A command or another step that takes 30 minutes | The lead hears it once, and nothing is stopped |
 | 4 answers in a row between two workers, or 20 messages of one worker, without a change | The message wakes nobody, and the lead decides |
 | The same task fails its check 3 times | The lead decides |
 | The same task is tested 4 times for nothing, because the lead's copy keeps changing | The team stops, and names the files |
-| 3 turns of the lead without a change, or 10 in which no work came in or began | The team stops, and says where it is stuck |
+| 3 turns of the lead without a change, or 10 in which no task got further | The team stops, and says where it is stuck |
 
-For the lead, the first answer to a worker counts as a change, and the next only after that worker did something. What counts is forgotten when you write to the lead or choose Continue. A sign of life is anything that the agent's program reports, so also thinking.
+For the lead, the first answer to a worker counts as a change, and the next only after that worker did something. A task gets further when it begins, is handed in for the first time or for the first time after a finding, is reviewed or comes in, and with the first 3 such answers to its worker. Those are limited, so that no circle can live on them. What counts is forgotten when you write to the lead or choose Continue. A sign of life is anything that the agent's program reports, so also thinking.
 
 So every circle ends at the lead, and that of the lead ends at you.
 

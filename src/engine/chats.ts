@@ -117,7 +117,7 @@ interface RunningTurn {
   /** When the agent last gave a sign of life. */
   aliveAt: number;
   /** Steps that are going on, by the agent's own key, and since when. */
-  doing: Map<string, { command: string | null; since: number }>;
+  doing: Map<string, { command: string | null; title: string; since: number }>;
 }
 
 type NewStep = Omit<StepItem, 'id' | 'chatId' | 'turnId' | 'number' | 'createdAt'>;
@@ -144,6 +144,8 @@ export class Chats {
   private readonly changing = new Set<string>();
   /** Of those, where a message of the user waits instead of being refused. */
   private readonly held = new Set<string>();
+  /** Those of which the messages from that time go to the agent once their files were looked at. */
+  private readonly toSend = new Set<string>();
   /** Of those, where somebody has to look at the work afterwards. */
   private readonly toShow = new Set<string>();
   /** By chat: a copy that is made again because the user looks at it. */
@@ -216,9 +218,15 @@ export class Chats {
       this.held.delete(chatId);
       if (this.store.isOpen) {
         this.showLate(chatId);
-        this.sendHeld(chatId);
+        this.toSend.add(chatId);
+        this.sendLate(chatId);
       }
     }
+  }
+
+  /** What the user wrote while the copies were changing. Not while they are looked at: a turn cannot begin then, and this comes again after it. */
+  private sendLate(chatId: string) {
+    if (!this.changing.has(chatId) && this.toSend.delete(chatId)) this.sendHeld(chatId);
   }
 
   /** After a crash, or when a team stops while its lead does nothing. */
@@ -236,6 +244,7 @@ export class Chats {
     if (this.store.isOpen) {
       this.teams?.looked(id);
       this.showLate(id);
+      this.sendLate(id);
     }
     this.teams?.next(id); // It may be going on again.
   }
@@ -749,7 +758,9 @@ export class Chats {
   answerTeam(ask: AskId, answer: Params<'answerTeam'>['answer'], text: string | null) {
     const { item, resolve } = this.openItem(ask, 'team');
     if (answer) this.teams!.check(item, answer);
-    let said = `The user does not want this team.${text ? ` They say: ${text}` : ' Go on alone.'}`;
+    let said = item.isMore
+      ? [`The user does not want more workers. ${this.teams!.goesOn(item.chatId)}`, ...(text ? [`They say: ${text}`] : [])].join('\n')
+      : `The user does not want this team.${text ? ` They say: ${text}` : ' Go on alone.'}`;
     this.store.write(() => {
       this.store.putItem({ ...item, state: 'answered', answer: { isStarted: answer !== null, text } });
       if (!answer) return;
@@ -1469,7 +1480,7 @@ export class Chats {
         begun();
         flush();
         if (given.state !== 'working') running.doing.delete(key);
-        else if (!running.doing.has(key)) running.doing.set(key, { command: given.action === 'command' ? (given.detail ?? given.title) : null, since: Date.now() });
+        else if (!running.doing.has(key)) running.doing.set(key, { command: given.action === 'command' ? (given.detail ?? given.title) : null, title: visible(given.title), since: Date.now() });
         const step = { ...given, title: visible(given.title), detail: given.detail && visible(given.detail), note: given.note ? visible(given.note) : null, helper: given.helper ? visible(given.helper) : null };
         const before = store.item(itemIds.get(key) ?? '');
         if (before?.kind === 'step') store.putItem({ ...before, ...step });
