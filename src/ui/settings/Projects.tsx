@@ -11,6 +11,7 @@ import { focusInside } from '../lib/focus.ts';
 import { placeOf } from '../lib/places.ts';
 import { useStore } from '../lib/store.ts';
 import { activeTab } from '../panes/workspace.ts';
+import { ProjectBrowser } from '../plugins/browser/ProjectBrowser.tsx';
 import { showSnack } from '../shell/state.ts';
 import { wantedPart } from './open.ts';
 
@@ -111,6 +112,7 @@ function Several({ project }: { project: Project }) {
         isLong
         onSave={(text) => update({ notes: text || null })}
       />
+      <ProjectBrowser projectId={projectId} name={name} />
       <AddButton project={project} />
     </section>
   );
@@ -239,6 +241,7 @@ function RepositorySettings({ repository, place, alone }: { repository: Reposito
       ) : (
         sandbox && <p className="dim">No addresses. Puffin asks for each one, except in Full access.</p>
       )}
+      {alone && <ProjectBrowser projectId={alone.id} name={name} />}
       {alone && !noWorktrees && <AddButton project={alone} />}
     </section>
   );
