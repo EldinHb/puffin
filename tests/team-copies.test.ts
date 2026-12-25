@@ -505,3 +505,27 @@ test('nor under an earlier task of the same worker that the review sends back', 
   const { kept } = await client.ask('listKept', {});
   expect(kept.filter(({ kind }) => kind === 'brought-back').flatMap(({ place }) => readdirSync(place)).sort()).toEqual(['a.txt', 'first.txt', 'wrong.txt']);
 });
+
+test('what the user writes right after Stop, while a task comes in, goes to the lead by itself', async () => {
+  stop();
+  let atTake = () => Promise.resolve();
+  await start(0, teamAgent, undefined, (store) => {
+    const copies = Object.assign(copiesOf(store), { isBusy: () => false });
+    const takeIn = copies.takeIn.bind(copies);
+    copies.takeIn = async (...given) => {
+      await atTake();
+      return takeIn(...given);
+    };
+    return copies;
+  });
+  const { client, projectId } = await openProject();
+  const team = await together(client, projectId, { One: 'sleep 1; echo one > one.txt', Two: 'sleep 60' });
+  atTake = async () => {
+    await client.ask('stopTurn', { chatId: team.chatId });
+    await client.ask('sendMessage', { chatId: team.chatId, text: 'echo later > later.txt' });
+    expect(client.chat(team.chatId).chat.waiting).toHaveLength(1);
+  };
+  await eventually(() => expect(filesIn(team)).toEqual(['added later.txt', 'added one.txt']), 60_000);
+  expect(client.chat(team.chatId).chat.waiting).toEqual([]);
+  expect(client.chat(team.chatId).chat.team!.state).toBe('stopped');
+});

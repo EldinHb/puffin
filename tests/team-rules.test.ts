@@ -291,3 +291,76 @@ test('the lead can ask for one more worker, and the user decides', async () => {
   // The review waited for the new one too.
   expect(tasks().find(({ isReview }) => isReview)!.after).toHaveLength(3);
 });
+
+test('a step that is no command and never ends is told to the lead too', async () => {
+  plays = { Reviewer: allIsWell,
+    One: async (hands) => {
+      const step = { action: 'other' as const, title: 'Ask a server', detail: null, output: null };
+      hands.events.step('test', { ...step, state: 'working' });
+      await eventually(() => expect(heard.Lead).toHaveLength(1));
+      hands.events.step('test', { ...step, state: 'done' });
+      handIn(hands);
+    },
+    Two: handIn,
+  };
+  const { client, id, is } = await begin({ One: ['A'], Two: ['B'] });
+  await is('done');
+  expect((await messagesOf(client, id)).filter(({ text }) => text.includes('is at this step for')).map(({ text }) => text)).toEqual([expect.stringContaining('Ask a server')]);
+  expect(heard.One).toHaveLength(1);
+});
+
+test('a team in which every worker asks a lot before its long task is done is no circle', async () => {
+  const asked = new Map<string, number>();
+  const asks = ({ name, team, events }: Hands) => {
+    const count = (asked.get(name) ?? 0) + 1;
+    asked.set(name, count);
+    if (count > 3) return void team.handIn('It is done.');
+    // It did something with the last answer.
+    events.text('answer', `I go on with ${count}.`);
+    team.askLead(`Question ${count} of ${name}?`);
+  };
+  plays = { Reviewer: allIsWell, One: asks, Two: asks, Three: asks, Four: asks,
+    Lead: ({ text, team }) => {
+      for (const name of names) if (text.includes(`of ${name}?`)) team.message({ to: [name], text: 'The left one.', needsAnswer: true });
+    },
+  };
+  const { is } = await begin({ One: ['A'], Two: ['B'], Three: ['C'], Four: ['D'] });
+  await is('done');
+  expect([...asked.values()]).toEqual([4, 4, 4, 4]);
+});
+
+test('a lead of a stopped team hears that only the user lets it go on', async () => {
+  const said: string[] = [];
+  plays = { Reviewer: allIsWell, One: hang, Two: hang,
+    Lead: ({ text, team }) => {
+      said.push(text, team.changeTasks({ add: [{ title: 'C', text: 'Do C.', worker: 'One', after: [] }], drop: [], give: [] }), team.message({ to: ['One'], text: 'Do C too.', needsAnswer: false }));
+    },
+  };
+  Object.assign(TIMES, { silence: 60_000 });
+  const { client, id, is } = await begin({ One: ['A'], Two: ['B'] });
+  await eventually(() => expect([heard.One?.length, heard.Two?.length]).toEqual([1, 1]));
+  await client.ask('stopTurn', { chatId: id });
+  await is('stopped');
+  await eventually(async () => expect(await client.request('sendMessage', { chatId: id, text: 'Add C.' })).toMatchObject({ ok: true }));
+  await eventually(() => expect(said).toHaveLength(3));
+  for (const text of said) expect(text).toContain('only goes on when the user chooses Continue');
+  expect(said.join()).not.toContain('when your turn ends');
+});
+
+test('a no to one more worker leaves the team as it is', async () => {
+  let answer = '';
+  plays = { Reviewer: allIsWell,
+    One: (hands) => (answer ? handIn(hands) : hands.team.askLead('Who writes the texts?')),
+    Two: handIn,
+    Lead: async ({ team }) => {
+      answer = await team.propose({ reason: 'For the texts.', workers: [{ name: 'Three', agent: null }], tasks: [{ title: 'C', text: 'Do C.', worker: 'Three', after: [] }], userAsked: false });
+      team.message({ to: ['One'], text: 'You do.', needsAnswer: false });
+    },
+  };
+  const { client, id, is } = await begin({ One: ['A'], Two: ['B'] });
+  await eventually(() => expect(cards(client, id)).toHaveLength(2));
+  await client.ask('answerTeam', { ...naming(cards(client, id)[1]!), answer: null, text: 'Too many.' });
+  await is('done');
+  expect(answer).toBe('The user does not want more workers. The team goes on as it is now when your turn ends.\nThey say: Too many.');
+  expect(client.chat(id).team!.workers.map(({ chat }) => chat.title)).not.toContain('Three');
+});
