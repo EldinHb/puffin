@@ -3,8 +3,8 @@ import { writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { Contract, EngineHalf, EnginePlugin, Host, TopicValue } from '../plugin-api/index.ts';
 import { ProblemError, type Change, type Item, type Plugin, type Turn } from '../protocol/index.ts';
-import { git, withOwnSettings } from './git.ts';
-import { keptInGit, keptPlaceOf, moveAside } from './kept.ts';
+import { git, gitFoldersOf, withOwnSettings } from './git.ts';
+import { isWithin, keptInGit, keptPlaceOf, moveAside } from './kept.ts';
 import { logFault } from './log.ts';
 import type { Chats } from './chats.ts';
 import type { Moves } from './moves.ts';
@@ -223,10 +223,13 @@ const lookAtFiles = (top: string, args: string[], { input, signal }: { input?: s
   });
 
 /** Beside what Accept replaced. */
-async function takeAway(folder: string, path: string, name: string, kept: string): Promise<string> {
+export async function takeAway(folder: string, path: string, name: string, kept: string): Promise<string> {
   try {
-    const place = keptPlaceOf(kept, folder) ?? keptInGit(await git(folder, ['rev-parse', '--absolute-git-dir']));
-    return await moveAside(place, join(folder, path), { kind: 'other', what: `Removed by the user, in ${name}.` });
+    if (!(await isWithin(folder, path))) throw new ProblemError('no-access', `${path} leads out of this folder. Nothing was changed.`);
+    // The folder of git that all its worktrees share, because that is where the list of what is kept looks.
+    const place = keptPlaceOf(kept, folder) ?? (await gitFoldersOf(folder).then(({ common }) => keptInGit(common), () => null));
+    if (!place) throw new ProblemError('no-access', `Puffin has no place on this disk to keep ${path}. Nothing was changed.`, 'Remove it in the Finder or a terminal.');
+    return await moveAside(place, join(folder, path), { kind: 'removed-file', what: `Removed by the user, in ${name}.` });
   } catch (error) {
     const { code } = error as NodeJS.ErrnoException;
     if (code === 'EXDEV') throw new ProblemError('no-access', `${path} is on another disk than where Puffin keeps what is removed. Nothing was changed.`, 'Remove it in the Finder or a terminal.');

@@ -67,7 +67,7 @@ export async function linkNew(from: string, to: string): Promise<Stats> {
   return file;
 }
 
-export const KINDS = ['replaced', 'removed-chat', 'unused-copy', 'repository', 'other'] as const;
+export const KINDS = ['replaced', 'removed-chat', 'unused-copy', 'repository', 'removed-file', 'other'] as const;
 
 export interface About {
   /** In words, for someone who looks in the folder. */

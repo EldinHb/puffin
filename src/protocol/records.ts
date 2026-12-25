@@ -175,6 +175,7 @@ export const Kept = z.object({
     'removed-chat', // the copy that a removed chat worked in
     'unused-copy', // the copy of a chat that lay still; the chat makes a new one with the same work in it
     'repository', // the .git of a copy that an agent broke
+    'removed-file', // a file or folder that the user removed in Puffin
     'other',
   ]),
   /** The chat it belonged to. */

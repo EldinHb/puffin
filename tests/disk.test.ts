@@ -1,11 +1,12 @@
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { chmodSync, closeSync, lstatSync, mkdirSync, mkdtempSync, openSync, realpathSync, rmSync, statfsSync, writeFileSync, writeSync } from 'node:fs';
+import { chmodSync, closeSync, lstatSync, mkdirSync, mkdtempSync, openSync, realpathSync, rmSync, statfsSync, symlinkSync, writeFileSync, writeSync } from 'node:fs';
 import { platform, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeAll, describe, expect, test } from 'vitest';
 import { eventually, firstOf, stop } from './engine-client.ts';
 import { keptPlaceOf, otherKeptPlaces } from '../src/engine/kept.ts';
+import { takeAway } from '../src/engine/plugins.ts';
 import { Worktrees } from '../src/engine/worktrees.ts';
 import { accept, begin, changesNothing, copiesRoot, git, home, inputs, project, result, setCopies, settled, startReal, write } from './worktree-client.ts';
 
@@ -82,6 +83,16 @@ describe.skipIf(platform() !== 'darwin')('a small disk', () => {
     // Someone else's folder is not used for it.
     chmodSync(place, 0o755);
     expect(keptPlaceOf(join(other, 'kept'), project)).toBeNull();
+    // What the user removes then goes where the list looks, also from a linked worktree. Without git there is no place.
+    const linked = join(home, 'linked');
+    git('worktree', 'add', '-q', linked);
+    expect(await takeAway(linked, 'b.txt', 'Files', join(other, 'kept'))).toContain(`${join(project, '.git/puffin-kept')}/`);
+    expect((await begun.client.ask('listKept', {})).kept).toContainEqual(expect.objectContaining({ kind: 'removed-file', from: join(linked, 'b.txt') }));
+    write('x.txt', 'x', join(home, 'plain'));
+    const said = (path: string) => takeAway(join(home, 'plain'), path, 'Files', join(other, 'kept')).then(() => null, (error: Error) => error.message);
+    expect(await said('x.txt')).toBe('Puffin has no place on this disk to keep x.txt. Nothing was changed.');
+    symlinkSync(project, join(home, 'plain/out'));
+    expect(await said('out/a.txt')).toContain('leads out of this folder');
     rmSync(place, { recursive: true });
     rmSync(other, { recursive: true });
   });
