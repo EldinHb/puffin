@@ -98,7 +98,8 @@ export class RealApp {
       puffin.listen((event) => report(event));
     });
     await expect.poll(() => this.described?.models.length ?? 0, { timeout: 20_000 }).toBeGreaterThan(0);
-    expect(this.described!.problem).toBeNull();
+    // `claude` can say for some seconds that nobody is signed in, while somebody is. Puffin asks again by itself.
+    await expect.poll(() => this.described!.problem, { timeout: 20_000 }).toBeNull();
     if (this.chatId) await this.ask('loadChat', { chatId: this.chatId });
   }
 

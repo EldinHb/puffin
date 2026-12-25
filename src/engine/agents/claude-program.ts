@@ -32,8 +32,7 @@ export async function checkVersion(program: ClaudeProgram) {
   }
 }
 
-/** Asks `claude` itself. Only its yes or no is used. */
-/** It has said no once while it was signed in, so a no counts when it says it twice. */
+/** Asks `claude` itself, and uses only its yes or no. It has said no while somebody was signed in, so a no counts when it says it twice. */
 export const isSignedIn = async (program: ClaudeProgram) => (await saysSignedIn(program)) || (await sleep(1000), saysSignedIn(program));
 
 async function saysSignedIn({ path, env }: ClaudeProgram): Promise<boolean> {

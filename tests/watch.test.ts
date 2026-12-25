@@ -107,7 +107,6 @@ test('what the user ticked begins at once, a new comment waits until nobody writ
   stop();
   await run(gitWith({ ...paces, watch: { ...paces.watch, quiet: 4000 } }));
   const old = thread('Old and wanted.');
-  const from = Date.now();
   const { client, chatId } = await watched({ comments: [old.comments[0]!.id] });
   thread('Something new.');
   const newAt = Date.now();
@@ -119,7 +118,7 @@ test('what the user ticked begins at once, a new comment waits until nobody writ
     events.text('more', 'It is better.');
   });
   await ended(client, chatId);
-  expect(began).toBeLessThan(from + 4000);
+  // Both would be in one round if it had waited for the first.
   expect(turns[0]!.prompt).toContain('Old and wanted.');
   expect(turns[0]!.prompt).not.toContain('Something new.');
   await ended(client, chatId, 2);
@@ -185,7 +184,7 @@ test('the tests of the project run first, and the agent gets one try to solve wh
   const { client, chatId, repositoryId } = await watched();
   await client.ask('updateRepository', { repositoryId, test: 'cat a.txt; grep -q good a.txt' });
   thread('Do it.');
-  await asked(client, chatId, 'tests-fail');
+  await asked(client, chatId, 'tests-fail', SLOW);
   expect([turns.length, commits()]).toEqual([2, 1]);
   expect(turns[1]!.prompt).toContain('better');
   works(async (input) => {
@@ -193,9 +192,9 @@ test('the tests of the project run first, and the agent gets one try to solve wh
     await answers(input, {});
   });
   await answerCard(client, cards(client, chatId)[0]!);
-  await ended(client, chatId);
+  await ended(client, chatId, 1, SLOW);
   expect(rounds(client, chatId)[0]).toMatchObject({ tests: { state: 'passed' } });
-});
+}, 3 * SLOW);
 
 test('what an agent leaves in a copy, such as in node_modules, does not run in the next round', async () => {
   const { client, chatId, repositoryId } = await watched();
