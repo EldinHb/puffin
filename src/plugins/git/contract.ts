@@ -14,7 +14,8 @@ const id = z.string().min(1);
 const nothing = z.object({});
 const one = { repositoryId: id };
 /** What the user saved in the same moment and could not go back in its place, and where Puffin has it. Say so when there is any. */
-const saved = z.object({ saved: z.array(z.object({ path: z.string(), place: z.string() })) });
+const Saved = z.array(z.object({ path: z.string(), place: z.string() }));
+const saved = z.object({ saved: Saved });
 
 // ---- The user's own repository. Never the copy of a chat: the changes of an agent are in its chat. ----
 
@@ -41,6 +42,8 @@ export const GitState = z.object({
   /** The commits that a push would send, newest first, at most 30. */
   unpushed: z.array(Commit),
   files: z.array(GitFile),
+  /** What a program still wrote in a file a moment after a discard, a pull or another branch replaced it, and where Puffin has it. Say so until `forgetSaved`. */
+  saved: Saved.default([]),
 });
 export type GitState = z.infer<typeof GitState>;
 
@@ -115,6 +118,8 @@ export const git = contract({
     /** Back to the last commit. Puffin keeps what was there for 14 days, for `bringBack`. */
     discard: { permission: null, params: z.strictObject({ ...one, paths: z.array(z.string().min(1)).min(1) }), result: z.object({ undo: z.string(), ...saved.shape }) },
     bringBack: { permission: null, params: z.strictObject({ ...one, undo: z.string() }), result: saved },
+    /** The user has seen what is in `saved`. The files stay as long as others that Puffin keeps. */
+    forgetSaved: { permission: null, params: z.strictObject(one), result: nothing },
     /** Newest first. `isHere` is false for one that is only on the remote. */
     branches: { permission: 'git:read', params: z.strictObject(one), result: z.object({ branches: z.array(z.object({ name: z.string(), isHere: z.boolean(), isMerged: z.boolean(), at: z.number() })) }) },
     /** Refused when uncommitted changes are in the way; nothing is moved aside. A name as `branches` gives it: one that is only on the remote gets a branch here. */

@@ -173,6 +173,7 @@ export const Kept = z.object({
   id,
   kind: z.enum([
     'replaced', // files in the user's own folder that an Accept replaced
+    'replaced-by-git', // the same, by a discard, a pull or another branch in the Git view
     'removed-chat', // the copy that a removed chat worked in
     'unused-copy', // the copy of a chat that lay still; the chat makes a new one with the same work in it
     'brought-back', // files changed by hand in a copy, which Bring back or undoing a rewind replaced
@@ -191,7 +192,7 @@ export const Kept = z.object({
   until: z.number().nullable(),
   /** The folder where it is now. */
   place: z.string(),
-  /** For "replaced" and "brought-back": which files, seen from `from` and from `place`. At most 200; `fileCount` counts all. */
+  /** For "replaced", "replaced-by-git" and "brought-back": which files, seen from `from` and from `place`. At most 200; `fileCount` counts all. */
   files: z.array(z.string()),
   fileCount: z.number().int(),
   /** Folders such as `node_modules/` that did not stay as a whole: what the setup command made there and nobody changed is left out. */
@@ -457,7 +458,7 @@ export const ChangedRepository = z.object({
   tests: TestRun.nullable(),
   /** Work in the copy that Accept does not bring along. The same words as in `turn.checkpointGaps`. */
   gaps: z.array(z.enum(['submodules', 'changing-files'])),
-  /** Files in the copy that still clash with newer commits: with conflict markers, or not merged for git. While there are any the result has the problem "conflict" and Accept is refused. */
+  /** Files in the copy that still clash with newer commits. Not all have conflict markers: one can be binary, or deleted on one side. While there are any the result has the problem "conflict" and Accept is refused. */
   clashes: z.array(z.string()).optional(),
   /** The commit that Accept made, and the branch it is on. */
   accepted: z

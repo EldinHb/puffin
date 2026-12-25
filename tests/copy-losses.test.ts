@@ -51,7 +51,7 @@ test('a copy that was replaced by a link to the project, or by the project itsel
   await changesNothing(() => remove(begun));
 });
 
-test('a copy that goes is kept for two weeks, and only what is old enough is deleted', async () => {
+test('a copy that goes is kept for 14 days on which Puffin ran, and then deleted', async () => {
   const begun = await begin('echo x > x.txt; echo only here > .env');
   const { top } = copy(begun);
   await later(async (copies, store) => {
@@ -59,11 +59,20 @@ test('a copy that goes is kept for two weeks, and only what is old enough is del
     await copies.empty(() => {});
     const [was] = kept();
     expect(readFileSync(join(was!, '.env'), 'utf8')).toBe('only here\n');
-    const about = join(dirname(was!), 'about.json');
-    const known = JSON.parse(readFileSync(about, 'utf8')) as { from: string; keptAt: number };
-    expect(known.from).toBe(top);
-    writeFileSync(about, JSON.stringify({ ...known, keptAt: Date.now() - 15 * 24 * 60 * 60 * 1000 }));
+    expect(await copies.kept()).toMatchObject([{ from: top, daysLeft: 14 }]);
+    // The computer was off for three weeks, and that is one day.
+    const passes = (days: number) => {
+      const known = JSON.parse(store.setting('days')!) as { at: number };
+      store.setSetting('days', JSON.stringify({ ...known, boot: 'before', at: Date.now() - days * 24 * 60 * 60 * 1000 }));
+    };
+    passes(21);
     await copies.empty(() => {});
+    expect(await copies.kept()).toMatchObject([{ daysLeft: 13 }]);
+    for (let day = 0; day < 13; day++) {
+      expect(kept()).toHaveLength(1);
+      passes(1);
+      await copies.empty(() => {});
+    }
     expect(kept()).toEqual([]);
   });
 });
@@ -166,7 +175,7 @@ test('what someone writes by hand in a copy after Throw away is kept and named b
   expect([read('x.txt', top), existsSync(join(top, 'sub'))]).toEqual(['x\n', false]);
   // And it is in the list of what is kept.
   const { kept: listed } = await begun.client.ask('listKept', {});
-  expect(listed).toMatchObject([{ kind: 'replaced', files: ['a.txt', 'sub/new.txt'], fileCount: 2, chatTitle: expect.any(String) as unknown }]);
+  expect(listed).toMatchObject([{ kind: 'brought-back', files: ['a.txt', 'sub/new.txt'], fileCount: 2, chatTitle: expect.any(String) as unknown }]);
   // Without such changes there is nothing to name.
   await begun.client.ask('throwAwayResult', naming(result(begun)));
   expect(await begun.client.ask('bringBackResult', naming(result(begun)))).toEqual({ saved: [] });

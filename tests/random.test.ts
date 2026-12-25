@@ -1,5 +1,5 @@
 import { appendFileSync, closeSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync, writeSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { expect, test } from 'vitest';
 import { withFaults } from './steps.ts';
 import { forAll, git, idOf, NAMES, open, reset, resultIn, useHomes } from './two-homes.ts';
@@ -13,9 +13,25 @@ const FIRST = Number(process.env.PUFFIN_SEED ?? 1);
 const RUNS = Number(process.env.PUFFIN_RUNS ?? 48);
 /** These went wrong once. */
 const KNOWN = process.env.PUFFIN_SEED ? [] : [100618, 500042];
-const PATHS = ['a.txt', 'new.txt', 'gone.txt', 'mine.txt', 'staged.txt', 'notes/one.txt', 'new.txt/inside.txt'];
+const PATHS = ['a.txt', 'new.txt', 'gone.txt', 'mine.txt', 'staged.txt', 'notes/one.txt', 'new.txt/inside.txt', 'Src/Deep/one.txt', 'src/deep/two.txt', 'Src/Deep/mine.txt'];
 
-useHomes();
+/** The agent gives a folder and a file another name, that only differs in capitals and in how the accent is written. */
+const [CAFE, OTHER_CAFE] = ['Caf\u00e9', 'cafe\u0301'];
+useHomes(undefined, undefined, {
+  more: { 'Src/Deep/one.txt': 'x\n', 'Src/Deep/two.txt': 'y\n', [`${CAFE}.txt`]: 'z\n', 'secret.txt': 'key\n' },
+  work: (copy) => {
+    renameSync(join(copy, 'Src'), join(copy, 'passing'));
+    renameSync(join(copy, 'passing/Deep'), join(copy, 'passing/deep'));
+    renameSync(join(copy, 'passing'), join(copy, 'src'));
+    const text = readFileSync(join(copy, `${CAFE}.txt`));
+    rmSync(join(copy, `${CAFE}.txt`));
+    writeFileSync(join(copy, `${OTHER_CAFE}.txt`), text);
+    // By their own names in the index: where capitals do not count, git would keep the old ones.
+    git(copy, 'rm', '-q', '--cached', '-r', '.');
+    git(copy, 'add', '-A');
+    git(copy, 'commit', '-qm', 'other names');
+  },
+});
 
 /** Numbers that seem to be by chance, and are the same each time for one seed. */
 function chance(seed: number) {
@@ -34,6 +50,8 @@ type Chance = ReturnType<typeof chance>;
 class User {
   readonly wrote = new Map<string, string>();
   readonly did: string[] = [];
+  /** The projects in which they took a file out of a commit that the chat began on. */
+  readonly tookOut = new Set<string>();
   private count = 0;
   private readonly open: { file: number; path: string }[] = [];
 
@@ -90,6 +108,21 @@ class User {
       () => this.attempt(`commits in ${name}`, () => git(folder, 'commit', '-qm', 'mine')),
       () => this.attempt(`makes a branch in ${name}`, () => git(folder, 'switch', '-qc', `mine-${this.count}`)),
       () => this.attempt(`stashes in ${name}`, () => git(folder, 'stash', '-qu')),
+      () => this.attempt(`takes the secret out of the last commit in ${name}`, () => {
+        git(folder, 'rm', '-q', '--cached', '--ignore-unmatch', 'secret.txt');
+        git(folder, 'commit', '-q', '--amend', '--allow-empty', '-m', 'without the secret');
+        rmSync(join(folder, 'secret.txt'), { force: true });
+        this.tookOut.add(name);
+      }),
+      () => this.attempt(`resets ${name} to a commit without the past`, () => {
+        const made = git(folder, 'commit-tree', 'HEAD^{tree}', '-m', 'squashed');
+        git(folder, 'reset', '-q', '--soft', made);
+      }),
+      () => this.attempt(`marks ${path} in the index`, () => git(folder, 'update-index', this.by.one(['--skip-worktree', '--assume-unchanged']), '--', path.slice(name.length + 1))),
+      () => this.attempt(`deletes the lock of git in ${name}, and stages`, () => {
+        rmSync(join(folder, '.git/index.lock'));
+        git(folder, 'add', '--', path.slice(name.length + 1));
+      }),
       () => this.attempt(`moves notes of ${name} and links there`, () => {
         const elsewhere = join(this.home, `elsewhere-${this.count}`);
         renameSync(join(folder, 'notes'), elsewhere);
@@ -131,6 +164,18 @@ function inGit(folder: string): string {
   return [...blobs].map((oid) => `${git(folder, 'cat-file', 'blob', oid)}\n`).join('');
 }
 
+/** Where the folder, the index and the commit do not agree, but for what the user did there. */
+function differencesIn(folder: string, user: User): string[] {
+  const name = basename(folder);
+  const own = user.did.map((one) => one.toLowerCase().normalize('NFC'));
+  // What moves the whole folder or the index to something else says nothing about one file.
+  if (own.some((one) => one.includes(name) && /^(stashes|makes a branch|moves notes|resets|commits|takes the secret|deletes the lock)/.test(one))) return [];
+  git(folder, 'ls-files', '-z').split('\0').filter(Boolean).forEach((path) => git(folder, 'update-index', '--no-skip-worktree', '--', path));
+  git(folder, 'ls-files', '-z').split('\0').filter(Boolean).forEach((path) => git(folder, 'update-index', '--no-assume-unchanged', '--', path));
+  const changed = ['diff', 'diff --cached'].flatMap((one) => git(folder, '-c', 'core.precomposeUnicode=false', ...one.split(' '), '--name-only', '--no-renames', '-z').split('\0').filter(Boolean));
+  return [...new Set(changed)].filter((path) => !['mine.txt', 'staged.txt'].includes(path) && !own.some((one) => one.includes(`${name}/${path}`.toLowerCase().normalize('NFC')) || one.includes(`${name}/${path.split('/')[0]!}`.toLowerCase().normalize('NFC'))));
+}
+
 test('whatever happens at the same time, the last version of everything of the user is still there and told', { timeout: 600_000 }, async () => {
   const ends = await forAll(KNOWN.length + RUNS, async (home, index) => {
     const seed = KNOWN[index] ?? FIRST + index - KNOWN.length;
@@ -166,12 +211,14 @@ test('whatever happens at the same time, the last version of everything of the u
     if (faults.isDown) user.afterCrash();
     const lines = user.end();
 
+    let state = '';
     // The next engine, twice: what it brings in order the first time must be in order.
     for (let start = 0; start < 2; start++) {
       const { store, results, copies } = open(home);
       await results.start();
       if (what === 'accept') await copies.lateSaves(item.id, (_, __, saved) => void told.push(...saved.map(({ place }) => place)));
       const now = resultIn(store);
+      state = now.state;
       told.push(now.problem?.message ?? '', ...now.repositories.flatMap(({ accepted }) => accepted?.saved.map(({ place }) => place) ?? []));
       store.close();
     }
@@ -186,8 +233,11 @@ test('whatever happens at the same time, the last version of everything of the u
     const all = [inPlace, ...git2, ...kept.map((path) => readFileSync(path, 'utf8'))].join('\n');
     const deleted = user.did.some((one) => /^(deletes [aw]|stashes|the user)/.test(one));
     if (!deleted) for (const line of lines) expect(all.includes(line), `“${line.trim()}” is gone. ${story}`).toBe(true);
+    // Accept brings nothing back that they took out.
+    for (const name of user.tookOut) expect(git(join(home, name), 'ls-tree', '-r', '--name-only', 'HEAD').split('\n'), `${name}. ${story}`).not.toContain('secret.txt');
     // And git is in order.
     for (const name of NAMES) {
+      if (what === 'accept') expect(differencesIn(join(home, name), user), `${name} is not as git has it. ${story}`).toEqual([]);
       const own = join(home, name, '.git');
       // What git made for an Accept that never began can wait there for the next one.
       const left = [...readdirSync(own).filter((one) => one.startsWith('puffin-lock')), ...filesBelow(join(own, 'puffin-accept')).filter((one) => !/puffin-accept\/(new\/|index$)/.test(one))];
@@ -198,7 +248,10 @@ test('whatever happens at the same time, the last version of everything of the u
       const copies = [...filesBelow(join(home, 'copies')), ...filesBelow(join(home, 'moved')), ...kept].filter((path) => path.endsWith('/a.txt') && !path.includes('/.git/') && readFileSync(path, 'utf8').includes('only in the copy'));
       expect(copies.length, story).toBe(2);
     }
-    return `${what}${faults.isDown ? ' and a crash' : ''}`;
+    return `${what}${faults.isDown ? ' and a crash' : ''}: ${what === 'accept' ? state : 'done'}`;
   });
-  if (RUNS > 40) expect(new Set(ends).size).toBeGreaterThan(5);
+  if (RUNS <= 40) return;
+  expect(new Set(ends).size).toBeGreaterThan(5);
+  // If nearly all were refused, this would say nothing.
+  expect(ends.filter((one) => one.endsWith(': accepted')).length, ends.sort().join(', ')).toBeGreaterThan(RUNS / 8);
 });

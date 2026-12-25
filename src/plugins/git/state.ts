@@ -33,7 +33,7 @@ export function busyIn(own: string): GitState['busyWith'] {
   return files.find(([name]) => existsSync(join(own, name)))?.[1] ?? null;
 }
 
-export async function stateOf(host: Host, top: string): Promise<GitState> {
+export async function stateOf(host: Host, top: string): Promise<Omit<GitState, 'saved'>> {
   const git: Git = (...args) => host.git(top, args);
   const [branch, head, own, { changed }] = await Promise.all([ask(git, 'symbolic-ref', '--quiet', '--short', 'HEAD'), ask(git, 'rev-parse', '--verify', '--quiet', 'HEAD'), git('rev-parse', '--absolute-git-dir'), statusOf(host, top)]);
   const from = branch ? await upstreamOf(git, branch) : null;

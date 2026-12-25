@@ -14,6 +14,8 @@ function whatOf({ kind, chatTitle }: Kept): string {
   switch (kind) {
     case 'replaced':
       return chatTitle === null ? 'Files that an Accept replaced' : `Files that Accept of ${chat} replaced`;
+    case 'replaced-by-git':
+      return 'Files that you discarded, or that a pull or another branch replaced';
     case 'brought-back':
       return `What you changed in the copy of ${chat}, before it went back`;
     case 'removed-chat':
@@ -23,7 +25,7 @@ function whatOf({ kind, chatTitle }: Kept): string {
     case 'repository':
       return `A broken git repository from the copy of ${chat}`;
     case 'removed-file':
-      return 'Something that you removed';
+      return 'What you removed in Puffin';
     case 'other':
       return chatTitle === null ? 'Something that Puffin took away' : `Something that Puffin took away, from ${chat}`;
   }

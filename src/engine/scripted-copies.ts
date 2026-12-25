@@ -222,7 +222,7 @@ export class ScriptedCopies implements Copies {
     const title = chat.title.toLowerCase();
     copy.clashesFor = copy.wasRefused || !title.includes('unsolved') ? 0 : title.includes('stubborn') ? 2 : 1;
     copy.wasRefused = true;
-    if (!title.includes('rewritten')) return Promise.resolve(['src/frost/warning.ts']);
+    if (!title.includes('rewritten')) return Promise.resolve([{ path: 'src/frost/warning.ts', hasMarkers: true }]);
     // The rewritten branch has a part of it already.
     copy.files = Object.fromEntries(Object.entries(copy.files).map(([id, files]) => [id, files.map((file) => (file.path === WORK[0]!.path ? { ...file, added: 1 } : file))]));
     return Promise.resolve([]);
@@ -245,7 +245,7 @@ export class ScriptedCopies implements Copies {
     const copy = this.copy(chat.id);
     copy.before = copy.files;
     copy.files = copy.history.findLast((one) => one.turn < turn.number)?.files ?? {};
-    return Promise.resolve();
+    return Promise.resolve({ hasClashes: false });
   }
 
   undoRewind(chat: Chat) {

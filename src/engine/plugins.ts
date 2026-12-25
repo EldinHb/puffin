@@ -241,7 +241,7 @@ const lookAtFiles = (top: string, args: string[], { input, signal }: { input?: s
 /** Beside what Accept replaced. */
 export async function takeAway(folder: string, path: string, name: string, kept: string): Promise<string> {
   try {
-    if (!(await isWithin(folder, path))) throw new ProblemError('no-access', `${path} leads out of this folder. Nothing was changed.`);
+    if (!isWithin(folder, path)) throw new ProblemError('no-access', `${path} leads out of this folder. Nothing was changed.`);
     // The folder of git that all its worktrees share, because that is where the list of what is kept looks.
     const place = keptPlaceOf(kept, folder) ?? (await gitFoldersOf(folder).then(({ common }) => keptInGit(common), () => null));
     if (!place) throw new ProblemError('no-access', `Puffin has no place on this disk to keep ${path}. Nothing was changed.`, 'Remove it in the Finder or a terminal.');

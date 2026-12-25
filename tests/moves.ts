@@ -70,7 +70,7 @@ export function breakOffEverywhere(name: keyof typeof WORK) {
       copy(start, place);
       await withMoves(place, (moves, id) => withFaults({ at }, () => work(moves, id).catch(() => {})), home);
       const own = join(place, '.git');
-      const state = JSON.stringify([filesOf(place), Object.keys(filesOf(own)).filter((one) => /puffin|lock|HEAD/.test(one)), readFileSync(join(own, 'HEAD'), 'utf8'), readFileSync(join(own, 'index')).toString('latin1')]);
+      const state = JSON.stringify([filesOf(place), Object.keys(filesOf(own)).filter((one) => /puffin|lock|HEAD/.test(one)).map((one) => one.replace(/(prepared|lock)-[0-9a-f]{8}/, '$1')), readFileSync(join(own, 'HEAD'), 'utf8'), readFileSync(join(own, 'index')).toString('latin1')]);
       if (!seen.has(state)) {
         seen.add(state);
         // A crash leaves its lock with the number of a process that is gone. Here that is this one, and it holds none.
