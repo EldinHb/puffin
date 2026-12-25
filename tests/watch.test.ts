@@ -194,6 +194,34 @@ test('it stops after as many rounds as the user chose', async () => {
   expect(written().at(-1)).toContain('About https://github.com/garden/greenhouse/pull/7#c');
 });
 
+test('at the spending limit it stops and sends nothing, and goes on once the user allows more', async () => {
+  const costs = (dollars: number): Parameters<typeof works>[0] => async (input, events) => {
+    events.usage({ inputTokens: 1, cachedTokens: 0, outputTokens: 1, dollars });
+    input.signal.throwIfAborted();
+    await fixes(input, events);
+  };
+  works(costs(1));
+  const { client, chatId } = await watched({ limit: 0.5 });
+  thread('Do it.');
+  const card = await asked(client, chatId, 'limit');
+  await looks();
+  expect([turns.length, commits(), written(), github.resolved, pull.requests ?? []]).toEqual([1, 1, [], [], []]);
+  expect(await refusal(answerCard(client, card))).toContain('used what you allowed');
+  expect(cards(client, chatId)).toMatchObject([{ why: 'limit', state: 'open' }]);
+  works(costs(0.1));
+  await client.ask('updateChat', { chatId, limit: 5 });
+  await answerCard(client, card);
+  await ended(client, chatId);
+  expect([turns.length, commits(), written().length]).toEqual([2, 2, 1]);
+
+  // A limit that is reached already lets no turn begin.
+  await client.ask('updateChat', { chatId, limit: 1 });
+  comment('And this.');
+  await asked(client, chatId, 'limit');
+  await looks();
+  expect([turns.length, commits(), written().length]).toEqual([2, 2, 1]);
+});
+
 test('merging it ends the watch, and turning it off stops the agent at once', async () => {
   const { client, chatId } = await watched();
   let isStopped = false;

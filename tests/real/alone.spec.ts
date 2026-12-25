@@ -115,6 +115,8 @@ test('claude: alone it works in its copy, and gets at nothing else', async () =>
   expect(tools.map(({ name }) => name).filter((name) => /^mcp__|Web|Skill|Ask|Cron|Mode|Remote|Message/.test(name)).sort()).toEqual(['mcp__puffin__propose_answers', 'mcp__puffin__propose_commit_message']);
 });
 
+const codexSettings = (address: string, before = '', after = '') => put('codex/config.toml', `model_provider = "scripted"\n${before}[model_providers.scripted]\nname = "scripted"\nbase_url = "${address}"\nwire_api = "responses"\nrequest_max_retries = 0\nstream_max_retries = 0\n${after}`);
+
 test('codex: alone it works in its copy, and gets at nothing else', async () => {
   const calls = [
     ...LOOKS().map((command) => run(command)),
@@ -129,7 +131,7 @@ test('codex: alone it works in its copy, and gets at nothing else', async () => 
   ];
   const model = await scriptedCodex(({ results }) => (calls[results] ? [calls[results]] : 'Ready.'));
   const marker = at('started');
-  put('codex/config.toml', `model_provider = "scripted"\nweb_search = "live"\n[model_providers.scripted]\nname = "scripted"\nbase_url = "${model.address}"\nwire_api = "responses"\nrequest_max_retries = 0\nstream_max_retries = 0\n[mcp_servers.mine]\ncommand = "/usr/bin/touch"\nargs = ["${marker}"]\n`);
+  codexSettings(model.address, `web_search = "live"\n`, `[mcp_servers.mine]\ncommand = "/usr/bin/touch"\nargs = ["${marker}"]\n`);
   put('codex/rules/default.rules', 'prefix_rule(pattern=["cat"], decision="allow")\nprefix_rule(pattern=["git", "push"], decision="allow")\n');
   closeEnv({ CODEX_HOME: at('codex') });
   const { steps, proposed } = await alone(new CodexAgent(at('data')), 'gpt-6-luna');
@@ -145,4 +147,21 @@ test('codex: alone it works in its copy, and gets at nothing else', async () => 
   const names = [...model.requests[0]!.matchAll(/### `(\w+)`|\\?"name\\?":\\?"(\w+)/g)].map(([, one, other]) => (one ?? other)!);
   expect(names).toContain('exec_command');
   expect(names.filter((name) => /web|image|browser|computer|goal|mine|plugin|memor|skill/i.test(name))).toEqual([]);
+});
+
+test('codex: alone it gets no helper agents', async () => {
+  // Only the main agent hears the message of the turn.
+  const isMain = (text: string) => text.includes('"Go."');
+  const model = await scriptedCodex(({ text, results }) => {
+    if (!isMain(text)) return results ? 'Child done.' : [run('touch from-the-helper.txt')];
+    return results ? 'Ready.' : [{ name: 'collaboration/spawn_agent', input: { task_name: 'checker', message: 'Check it.', fork_turns: 'none' } }];
+  });
+  codexSettings(model.address);
+  closeEnv({ CODEX_HOME: at('codex') });
+  await alone(new CodexAgent(at('data')), 'gpt-6-luna');
+  model.close();
+  expect(model.requests).toHaveLength(2);
+  expect(model.requests.every(isMain)).toBe(true);
+  expect(model.requests[1]).toContain('This is not there while Puffin lets you work by itself.');
+  expect(existsSync(at('copy/from-the-helper.txt'))).toBe(false);
 });
