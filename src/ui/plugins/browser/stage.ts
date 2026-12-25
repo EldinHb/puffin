@@ -8,7 +8,7 @@ import { browse, tell } from './pages.ts';
 // A page is a native view that lies on top of everything in the window. So it is only there while
 // nothing moves and nothing of Puffin lies over it. At all other times a picture of it is in its place.
 
-/** Without a change of place or size for this long, it stands still. */
+/** Without a change of place, size or corners for this long, it stands still. */
 const REST = 120;
 /** A page that is busy can be slow with its picture. A menu does not wait longer for it. */
 const PATIENCE = 150;

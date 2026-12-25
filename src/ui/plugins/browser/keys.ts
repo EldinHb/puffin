@@ -1,5 +1,5 @@
 import type { BrowserEvent, Key } from '../../../protocol/index.ts';
-import { IS_MAC, prefix } from '../../commands/prefix.ts';
+import { codeOf, IS_MAC, prefix } from '../../commands/prefix.ts';
 import { panelElement } from '../../lib/focus.ts';
 import { findTab } from '../../panes/workspace.ts';
 import { PAGE, tell } from './pages.ts';
@@ -10,7 +10,7 @@ import { PAGE, tell } from './pages.ts';
 const key = (name: string, held: Partial<Key> = {}): Key => ({ shift: false, control: false, option: false, command: false, ...held, key: name });
 
 /** The ways out of a page: the pane keys, the palette, and the next or the previous part of the window. */
-const taken = (): Key[] => [prefix.get(), key('k', IS_MAC ? { command: true } : { control: true }), key('F6'), key('F6', { shift: true })];
+const taken = (): Key[] => [{ ...prefix.get(), code: codeOf(prefix.get()) }, key('k', IS_MAC ? { command: true } : { control: true }), key('F6'), key('F6', { shift: true })];
 
 /** Once, at the start. The app forgets them when the window is loaded again. */
 export function takeKeys() {
