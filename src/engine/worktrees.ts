@@ -687,17 +687,17 @@ export class Worktrees implements Copies {
     return null;
   }
 
-  /** The copy goes on from the new commit. What was changed in it since the result was made stays in it. */
+  /** The copy goes on from the new commit. What was changed in it since the result was made stays in it, and can clash with newer commits, as when it is brought up to date. */
   private async afterAccept(chat: Chat, repositoryId: string, result: string, head: string): Promise<Put> {
-    const { worktree } = this.mine(chat, repositoryId);
+    const one = this.mine(chat, repositoryId);
+    const { top, branch } = one.worktree;
     const repository = await this.repositoryOf(repositoryId);
-    const put: Put = { repositoryId, top: worktree.top, branch: worktree.branch, head, tree: await treeOf(repository, head), isOnto: true };
-    if (!this.hasWork(worktree)) return put;
-    const now = await this.keepNow(chat, this.mine(chat, repositoryId), `accept-${result.slice(0, 20)}`);
+    const put: Put = { repositoryId, top, branch, head, tree: await treeOf(repository, head), isOnto: true };
+    if (!this.hasWork(one.worktree) && !this.store.checkpointIn(repositoryId, chat.id)) return put;
+    const now = await this.keepAsItIs(chat, one, `accept-${result.slice(0, 20)}`);
     put.from = now.commit;
     if (now.tree === (await treeOf(repository, result))) return put;
-    const merged = await mergeFrom(repository, result, put.tree, now.tree);
-    return merged.sides.size ? put : { ...put, ...(await clashesOf(repository, merged, inNewCopy(now.clashes))) };
+    return { ...put, ...(await clashesOf(repository, await mergeFrom(repository, result, put.tree, now.tree), inNewCopy(now.clashes))) };
   }
 
   private carryOut(job: Extract<Job, { kind: 'accept' }>) {
