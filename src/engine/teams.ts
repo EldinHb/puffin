@@ -510,12 +510,13 @@ export class Teams {
       put({ check: { ...check, tests: [...check.tests, { ...run, state: 'running' }] } });
       const copy = this.store.chat(workerId)!.repositories.find((one) => one.repositoryId === repositoryId)!.worktree!;
       const runTests = () => this.copies.run(copy, test, sandbox, signal, this.quiet(this.store.chat(workerId)!, 'tests'));
-      const { hasWorked, output } = await runTests();
+      const ran = await runTests();
+      const { hasWorked, output } = ran;
       const without = hasWorked ? null : await this.withoutTask(leadId, workerId, id, runTests);
       signal.throwIfAborted();
       // What fails just as much without this task is not up to its worker.
       const failsAnyway = without !== null && !without.hasWorked;
-      const added = failsAnyway ? newIn(output, without.output) : [];
+      const added = failsAnyway ? newIn(ran, without) : [];
       const heard = this.store.task(id)!.heardOfNewFailures ?? [];
       const hasHeard = heard.includes(repositoryId);
       this.tellFailing(leadId, repositoryId, failsAnyway, added.length > 0 && hasHeard);
@@ -607,6 +608,11 @@ export class Teams {
       if (task?.chatId === leadId) this.tookIn(task);
       else if (!task) this.store.removeJob(job.id); // A rewind took it away.
     }
+  }
+
+  /** After someone looked in the copy of the lead: that also finishes a task that was half in. */
+  looked(leadId: string) {
+    if (this.store.chat(leadId)?.team) this.settle(leadId);
   }
 
   /** The lead works in its own copy as long as its turn lasts. */

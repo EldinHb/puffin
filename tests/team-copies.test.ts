@@ -434,3 +434,33 @@ test('a link by full path into the project leads into the copy of each agent, an
   expect(await accept(one)).toMatchObject({ ok: true });
   expect(['old', 'new'].map((path) => git('show', `main:${path}`))).toEqual([join(project, 'a.txt'), join(project, 'b.txt')]);
 });
+
+test('after Stop and a take that fails late, the board says that the task is in as soon as the card has it', async () => {
+  stop();
+  let stopNow = () => Promise.resolve();
+  await start(0, teamAgent, undefined, (store) => {
+    const copies = Object.assign(copiesOf(store), { isBusy: () => false });
+    const takeIn = copies.takeIn.bind(copies);
+    copies.takeIn = async (...given) => {
+      // The lead has it, and what the worker gets of it fails.
+      const { putOne } = copies as unknown as { putOne: (chatId: string, ...more: unknown[]) => Promise<unknown> };
+      Object.assign(copies, {
+        putOne: async (chatId: string, ...more: unknown[]) => {
+          if (chatId === given[0].id) return putOne.call(copies, chatId, ...more);
+          Object.assign(copies, { putOne });
+          await stopNow();
+          throw new Error('no room');
+        },
+      });
+      return takeIn(...given);
+    };
+    return copies;
+  });
+  const { client, projectId } = await openProject();
+  const team = await together(client, projectId, { One: 'echo one > one.txt', Two: 'sleep 60' });
+  stopNow = async () => void (await client.ask('stopTurn', { chatId: team.chatId }));
+  await eventually(() => expect(client.chat(team.chatId).chat.team!.state).toBe('stopped'), 60_000);
+  await eventually(() => expect(filesIn(team)).toEqual(['added one.txt']), 60_000);
+  await eventually(() => expect(team.tasks().One!.takenInAt).not.toBeNull());
+  expect(result(team).problem).toBeNull();
+});

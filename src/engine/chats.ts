@@ -214,7 +214,10 @@ export class Chats {
         if (this.store.isOpen) this.sayUnseen(turn, failed(error instanceof GitError ? notSeen(error, false) : error).problem);
       })
       .finally(() => this.changing.delete(id));
-    if (this.store.isOpen) this.showLate(id);
+    if (this.store.isOpen) {
+      this.teams?.looked(id);
+      this.showLate(id);
+    }
     this.teams?.next(id); // It may be going on again.
   }
 
