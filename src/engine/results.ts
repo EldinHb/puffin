@@ -21,6 +21,8 @@ type ResultId = Pick<Params<'acceptResult'>, 'chatId' | 'turnId' | 'itemId'>;
 
 /** On the card it looks like a branch that moved on, with the same button: Puffin looks at the copy again. */
 const UNSEEN = new ProblemError('outdated', 'There is newer work in the copy of this chat that this result does not show, because Puffin could not look at it.', 'Bring the result up to date. Then look at it again.');
+/** For one that was accepted in part, which only a new result can replace. */
+const UNSEEN_IN_PART = new ProblemError('outdated', UNSEEN.message, 'Send a message. The next result has the rest of the work.');
 const isAboutUnseen = (problem: Problem | null) => problem?.message === UNSEEN.problem.message;
 
 /** The results of chats that have their own copies: tests, Accept, throwing away, and what a rewind does to them. */
@@ -91,20 +93,20 @@ export class Results {
     return paths.length ? stillClashing(paths).problem : null;
   }
 
-  /** The last turn has work that Puffin could not look at. A later one that it did look at shows all of it. */
+  /** A turn has work that Puffin could not look at, and has not seen since. One look shows the work of all turns. */
   private isBehind(chatId: string): boolean {
-    return this.store.lastTurn(chatId)?.isUnseen ?? false;
+    return this.store.turns(chatId).some(({ isUnseen }) => isUnseen);
   }
 
   private setSeen(chatId: string) {
-    const last = this.store.lastTurn(chatId);
-    if (last?.isUnseen) this.store.putTurn({ ...last, isUnseen: false });
+    for (const turn of this.store.turns(chatId)) if (turn.isUnseen) this.store.putTurn({ ...turn, isUnseen: false });
   }
 
-  /** Lets an open result say that it does not have everything. */
+  /** Lets the last result say that it does not have everything. */
   tellUnseen(chatId: string) {
-    const result = this.open(chatId);
-    if (result) this.store.putItem({ ...result, problem: this.troubleOf(result) });
+    const result = this.last(chatId);
+    if (result?.state === 'open') this.store.putItem({ ...result, problem: this.troubleOf(result) });
+    if (result?.state === 'partly-accepted') this.store.putItem({ ...result, problem: UNSEEN_IN_PART.problem });
   }
 
   private troubleOf({ chatId, repositories }: Pick<ResultItem, 'chatId' | 'repositories'>): Problem | null {
@@ -180,7 +182,7 @@ export class Results {
     const before = this.find(id);
     const known = before.state === 'partly-accepted' ? before : this.findOpen(id);
     const result = { ...known, repositories: known.repositories.map((one) => (one.accepted ? one : { ...one, message: messages.find(({ repositoryId }) => repositoryId === one.repositoryId)?.message ?? one.message })) };
-    if (known.state === 'open' && this.isBehind(id.chatId)) throw UNSEEN;
+    if (this.isBehind(id.chatId) || isAboutUnseen(known.problem)) throw known.state === 'open' ? UNSEEN : UNSEEN_IN_PART;
     const clash = this.clashIn(known.repositories.filter(({ accepted }) => !accepted));
     if (clash) throw new ProblemError(clash.code, clash.message, clash.fix);
     if (messages.length) this.store.putItem(result); // What the user wrote stays, also when it cannot be accepted now.
@@ -229,10 +231,10 @@ export class Results {
 
   /** Puts the work on the branch as it is now. Returns what the agent has to solve; without that the result itself shows what it became. */
   async update(id: ResultId): Promise<string | null> {
-    this.findOpen(id);
+    const open = this.findOpen(id);
     this.endTests(id.chatId);
     // First the user sees what is in it.
-    if (this.isBehind(id.chatId)) {
+    if (this.isBehind(id.chatId) || isAboutUnseen(open.problem)) {
       await this.refresh(id, 'engine');
       this.test(id.chatId);
       return null;
@@ -253,7 +255,11 @@ export class Results {
   /** Lets the open result show what is in the copies now. */
   private async refresh(id: ResultId, by: 'engine' | 'user') {
     const chat = this.store.chat(id.chatId)!;
-    const made = await this.copies.finish(chat, this.store.turns(id.chatId).find((turn) => turn.id === id.turnId)!, by);
+    const made = await this.copies.finish(chat, this.store.turns(id.chatId).find((turn) => turn.id === id.turnId)!, by).catch((error: unknown) => {
+      // The copy can hold something else by now than the result shows.
+      if (!(error instanceof ProblemError) && this.store.isOpen) this.store.putItem({ ...this.find(id), problem: UNSEEN.problem });
+      throw error;
+    });
     this.setSeen(id.chatId);
     const result = this.find(id);
     const messageOf = (repositoryId: string) => result.repositories.find((one) => one.repositoryId === repositoryId)?.message;
@@ -276,8 +282,11 @@ export class Results {
   async throwAway(id: ResultId) {
     const result = this.findOpen(id);
     this.endTests(id.chatId);
-    await this.copies.throwAway(this.store.chat(id.chatId)!, result);
-    this.store.putItem({ ...this.find(id), state: 'thrown-away', canBringBack: true });
+    const isWhole = await this.copies.throwAway(this.store.chat(id.chatId)!, result);
+    this.store.write(() => {
+      if (isWhole) this.setSeen(id.chatId); // What nobody could see is not in the copy any more.
+      this.store.putItem({ ...this.find(id), state: 'thrown-away', canBringBack: true });
+    });
   }
 
   async bringBack(id: ResultId) {
