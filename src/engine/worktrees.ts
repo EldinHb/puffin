@@ -23,6 +23,7 @@ import { MADE_AGAIN } from './risks.ts';
 import { cannotOpenPort, listeners, portOf } from './ports.ts';
 import { cannotOpen } from './private.ts';
 import { runCommand, type Closed } from './run-command.ts';
+import { withWorkOfSetup } from './setup-notes.ts';
 import { newId, type Store } from './store.ts';
 import { AwayError, checkTake, clearLeft, doTake, findLate, InTheWay, isByGit, isLeftOut, keptPlacesIn, lateSaves, leaveAsChanges, markTold, stateOfTake, tidyAfter, tidyGuards, TornError, undoing, type Saved } from './take.ts';
 
@@ -587,7 +588,7 @@ export class Worktrees implements Copies {
       await this.keep(chat.id, repositoryId, resultName(turn.id), commit);
       const files = await this.withClashing(one, await this.changes(one, await treeOf(repository, base), tree), clashes, commit);
       const gaps = [...new Set([...now.gaps.filter((gap) => gap !== 'staged'), ...(hadSome ? ['submodules' as const] : [])])];
-      const notes = [...(await this.leftToSetup(one, own, ofAgent, base)), ...(await this.alsoOfSetup(chat, one, files, base))];
+      const notes = [...(await this.leftToSetup(one, own, ofAgent, base)), ...(await this.alsoOfSetup(chat, one, base, commit))];
       if (files.length || isOnlyThat || clashes.length) repositories.push({ repositoryId, files, ...(clashes.length && { clashes }), gaps, skippedHooks: await this.skippedHooks(repository), ...(notes.length && { notes }), message: await this.ownMessage(repository, commit, base) });
     }
     return { repositories, isNew, leftOut, branches, kept: others };
@@ -604,19 +605,16 @@ export class Worktrees implements Copies {
     return [visible(`Left out, because only the setup changed ${paths.length === 1 ? 'it' : 'them'}: ${someOf(paths)}.`)];
   }
 
-  /** Says which files in a result the setup had changed before the agent did: a file goes in as a whole. */
-  private async alsoOfSetup(chat: Chat, one: Mine, files: ChangedFile[], base: string): Promise<string[]> {
-    const [began, setup] = [`began-${chat.id}`, `setup-${chat.id}`].map((id) => this.store.checkpointIn(one.repositoryId, chat.id, id));
+  /** Says which files in a result have what the setup changed: a file goes in as a whole, also when the agent renamed or copied it. */
+  private async alsoOfSetup(chat: Chat, { repositoryId, worktree: { top, folder } }: Mine, base: string, result: string): Promise<string[]> {
+    const [began, setup] = [`began-${chat.id}`, `setup-${chat.id}`].map((id) => this.store.checkpointIn(repositoryId, chat.id, id));
     if (!began || !setup) return [];
-    const { repository } = setup;
-    // Not where the copy stands on something newer: that won from the setup.
-    const { top, folder } = one.worktree;
-    const newer = new Set((await pathsBetween(repository, began.commit, base)).map((path) => relative(folder, join(top, path))));
-    const known = await entriesOf(repository, base);
-    const ofSetup = new Set((await this.changes(one, await treeOf(repository, began.commit), await treeOf(repository, setup.commit))).map(({ path }) => path));
-    const paths = files.map(({ path }) => path).filter((path) => ofSetup.has(path) && !newer.has(path) && known.has(relative(top, join(folder, path))));
-    if (!paths.length) return [];
-    return [visible(`With what the setup changed in ${paths.length === 1 ? 'it' : 'them'}, because the agent changed ${paths.length === 1 ? 'it' : 'them'} too: ${someOf(paths)}.`)];
+    const { changed, copied } = await withWorkOfSetup(setup.repository, { began: began.commit, setup: setup.commit, base, result });
+    const named = (paths: string[]) => someOf(paths.map((path) => relative(folder, join(top, path))));
+    return [
+      ...(changed.length ? [`With what the setup changed in ${changed.length === 1 ? 'it' : 'them'}, because the agent changed ${changed.length === 1 ? 'it' : 'them'} too: ${named(changed)}.`] : []),
+      ...(copied.length ? [`With what the setup changed, because the agent made ${copied.length === 1 ? 'it' : 'them'} from a file that the setup had changed: ${named(copied)}.`] : []),
+    ].map((note) => visible(note));
   }
 
   /** Also files that clash and are now as the user has them: there is something to look at, and nothing changes in them. */
@@ -846,9 +844,9 @@ export class Worktrees implements Copies {
     const savedIn = ({ repositoryId }: { repositoryId: string }) => saved.get(repositoryId)!;
     let failed: { error: unknown } | null = null;
     for (const take of job.takes) {
-      failed = await doTake(take, savedIn(take)).then(() => null, (error: unknown) => ({ error }));
+      // With the rights of what it takes away: another try may have to undo it.
+      failed = await doTake(take, savedIn(take), () => this.store.putJob(job)).then(() => null, (error: unknown) => ({ error }));
       if (failed) break;
-      this.store.putJob(job); // With the rights of what it removed: another try may have to undo it.
     }
     if (!failed) return { accepted: await this.keepDone(job, job.takes, saved), problem: null };
     // None then, also not of those that an earlier try left half done. Whatever happens to one, all get their turn.
