@@ -38,6 +38,8 @@ test('the rail, tabs, commands and keys come from the plugins, and go when one i
   await expect(page.getByRole('dialog')).toContainText('a program in a terminal');
   await page.getByRole('dialog').getByRole('button', { name: 'Turn off' }).click();
   await expect(garden.tab('serve')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Open in this pane' })).toBeVisible(); // The browser is still there.
+  await turn('Browser');
   await expect(page.getByRole('button', { name: 'Open in this pane' })).toHaveCount(0);
   await page.keyboard.press('Meta+k');
   await page.keyboard.type('new terminal');
