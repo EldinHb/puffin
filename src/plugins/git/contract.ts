@@ -51,6 +51,7 @@ export type GitState = z.infer<typeof GitState>;
 
 /** What a push would do. The user says yes to exactly this, by its id. */
 export const PushPlan = z.object({ planId: id, address: z.string(), branch: z.string(), isNewBranch: z.boolean(), commits: z.array(Commit), more: z.number().int() });
+export type PushPlan = z.infer<typeof PushPlan>;
 
 // ---- GitHub ----
 

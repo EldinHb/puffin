@@ -47,6 +47,7 @@ export const WINDOW_KEYS: KeyHelp[] = [
   { keys: IS_MAC ? 'Command S' : 'Control S', does: 'Save a file' },
   { keys: IS_MAC ? 'Command F' : 'Control F', does: 'Find in the open file' },
   { keys: 'Escape, then Tab', does: 'Leave the editor of a file, where Tab indents' },
+  { keys: 'Space, Delete', does: 'In Git: tick a file for the next commit, or discard its changes' },
   { keys: 'F6', does: 'Next part of the window' },
   { keys: 'Enter', does: 'Send a message' },
   { keys: 'Shift + Enter', does: 'New line in a message' },

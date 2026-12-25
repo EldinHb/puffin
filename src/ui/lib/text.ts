@@ -54,6 +54,15 @@ export function size(bytes: number): string {
 export const day = (time: number) =>
   new Date(time).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', ...(new Date(time).getFullYear() !== new Date().getFullYear() && { year: 'numeric' }) });
 
+/** "Now", "5 min ago", "14:05" for today, and else the day. */
+export function when(time: number): string {
+  const minutes = Math.floor((Date.now() - time) / 60_000);
+  if (minutes < 1) return 'Now';
+  if (minutes < 60) return `${minutes} min ago`;
+  if (new Date(time).toDateString() === new Date().toDateString()) return new Date(time).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  return day(time);
+}
+
 export const dollars = (amount: number) => (amount > 0 && amount < 0.01 ? 'under $0.01' : `about $${amount.toFixed(2)}`);
 
 /** Of a sum in which a price is missing. Rounded down, or it could say too much. Null when that leaves nothing to say. */

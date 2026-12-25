@@ -1,18 +1,15 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import type { Entry } from '../../../plugins/files/contract.ts';
-import type { Place, Problem } from '../../../protocol/index.ts';
-import { openNewChat } from '../../chat/actions.ts';
-import { choose } from '../../chat/drafts.ts';
-import { Notice } from '../../chat/Notice.tsx';
+import type { Place } from '../../../protocol/index.ts';
 import { useEngine } from '../../client.ts';
 import { Icon } from '../../components/Icon.tsx';
-import { focusInside } from '../../lib/focus.ts';
 import { useStore } from '../../lib/store.ts';
 import { cx } from '../../lib/text.ts';
 import { SideScroll, useIsShown } from '../../shell/Sidebar.tsx';
 import { openMenu, type MenuItem } from '../../shell/state.ts';
 import { PlaceHead } from '../PlaceHead.tsx';
-import { placeKey, useWhere, whereNow } from '../where.ts';
+import { Refused, Slow } from '../Refused.tsx';
+import { placeKey, useWhere } from '../where.ts';
 import { aboutFile, FILE, finishNaming, focusRow, folderOf, folders, inFolder, nameOf, naming, openFile, openFolders, remove, startNaming, toggleFolder, type Naming } from './files.ts';
 
 const NEW: [what: 'file' | 'folder', text: string, icon: 'draft' | 'folder'][] = [
@@ -58,8 +55,6 @@ function Top({ place }: { place: Place }) {
   );
 }
 
-const TELL_AFTER = 700;
-
 /** What is in one folder. Each open one is followed by itself, so a large project costs only what is shown. */
 function Folder({ place, path, depth }: { place: Place; path: string; depth: number }) {
   const { value, state } = folders.use({ place, path });
@@ -69,7 +64,7 @@ function Folder({ place, path, depth }: { place: Place; path: string; depth: num
     <>
       {asked && <NameBox now={asked} depth={depth} />}
       {state?.is === 'refused' && <Refused problem={state.problem} />}
-      {!value && !state && <Slow isCopy={place.kind === 'copy'} />}
+      {!value && !state && <Slow text={place.kind === 'copy' ? 'Getting the copy ready…' : 'Reading the folder…'} />}
       {isEmpty && !asked && (
         <p className="dim empty-folder" style={{ '--d': depth }}>
           Nothing in here
@@ -77,34 +72,6 @@ function Folder({ place, path, depth }: { place: Place; path: string; depth: num
       )}
       {state?.is !== 'refused' && value?.entries.map((entry) => <EntryRow key={entry.name} place={place} path={inFolder(path, entry.name)} entry={entry} depth={depth} />)}
     </>
-  );
-}
-
-/** Only when it takes a while. A copy that was put away is made again first. */
-function Slow({ isCopy }: { isCopy: boolean }) {
-  const [isLate, setLate] = useState(false);
-  useEffect(() => {
-    const timer = setTimeout(() => setLate(true), TELL_AFTER);
-    return () => clearTimeout(timer);
-  }, []);
-  return isLate && <p className="dim pad" role="status">{isCopy ? 'Getting the copy ready…' : 'Reading the folder…'}</p>;
-}
-
-function Refused({ problem }: { problem: Problem }) {
-  const trust = () => {
-    const tab = openNewChat();
-    choose(tab.id, { projectId: whereNow().project?.id ?? null });
-    focusInside(tab.id);
-  };
-  return (
-    <div className="refused">
-      <Notice problem={problem} />
-      {problem.code === 'not-trusted' && (
-        <button type="button" className="tonal" onClick={trust}>
-          Look at the folder
-        </button>
-      )}
-    </div>
   );
 }
 

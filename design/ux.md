@@ -22,6 +22,14 @@ Open `prototype/index.html` and press send to play a small job. The dashed butto
 
 **Files and Search** say whose files they show, above the list and in each tab: your folder, or the copy of a chat, which is only for reading. A file with unsaved work has a dot in its tab, and the work is there after a restart. When the disk has something newer, a bar in the tab offers to show what differs, to take that one, or to save yours. Nothing is overwritten before you choose.
 
+**Git** is for your own repositories; what an agent changed is in its chat until you accept it.
+
+- **A tick is what goes in the next commit**, the same as `git add`. With no tick the button says “Commit all”. Enter commits, Shift + Enter makes a new line, the space bar ticks the chosen file and Delete discards it.
+- **Discard has no question, but Undo.** Push has a question, because it cannot be taken back: it shows the address, the branch and the commits, and does exactly that.
+- **When both sides have new commits** you choose merge or rebase in the list. What a hook or git says is shown there as it is, and what you wrote stays.
+- **A click on a file** opens your changes in one tab per repository, at that file. It follows the disk. A click on a line number opens the file there.
+- **Several repositories** stand below each other, each with its own branch and commit. Command K finds branches by name.
+
 Who was typing in a tab can go on typing after the palette or the pane keys, in the tab that then shows.
 
 **A terminal** gets every key, except Command K and the pane keys. A change of theme, pane or category leaves what runs in it alone.

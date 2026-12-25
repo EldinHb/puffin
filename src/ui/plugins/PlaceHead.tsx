@@ -30,6 +30,22 @@ function choosePlace(anchor: HTMLElement) {
   ]);
 }
 
+/** The top of a list of a project. */
+export function ProjectHead({ title, project, children }: { title: string; project: Where['project']; children?: ReactNode }) {
+  return (
+    <div className="sidehead">
+      <h2>{title}</h2>
+      {project && (
+        <button type="button" className="text projbtn" aria-haspopup="menu" aria-label={`Project: ${project.name}`} onClick={(event) => chooseProject(event.currentTarget)}>
+          <span>{project.name}</span>
+          <Icon name="keyboard_arrow_down" />
+        </button>
+      )}
+      {children}
+    </div>
+  );
+}
+
 /** The top of a list of files: which project, and whose files. A copy has its own surface, so that nobody takes it for their folder. */
 export function PlaceHead({ title, where: { project, chat }, children }: { title: string; where: Where; children?: ReactNode }) {
   const hasCopies = useEngine(() => copiesIn(project?.id).length > 0);
@@ -38,16 +54,9 @@ export function PlaceHead({ title, where: { project, chat }, children }: { title
   const icon = <Icon name={chat ? 'content_copy' : 'folder'} />;
   return (
     <>
-      <div className="sidehead">
-        <h2>{title}</h2>
-        {project && (
-          <button type="button" className="text projbtn" aria-haspopup="menu" aria-label={`Project: ${project.name}`} onClick={(event) => chooseProject(event.currentTarget)}>
-            <span>{project.name}</span>
-            <Icon name="keyboard_arrow_down" />
-          </button>
-        )}
+      <ProjectHead title={title} project={project}>
         {children}
-      </div>
+      </ProjectHead>
       {project &&
         (hasCopies || chat ? (
           <button type="button" className={cx('place', chat && 'copy')} aria-haspopup="menu" aria-label={`Whose files: ${name}`} data-tip={name} data-tip-if-cut onClick={(event) => choosePlace(event.currentTarget)}>

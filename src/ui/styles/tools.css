@@ -72,3 +72,37 @@ button.place.copy:hover { background: color-mix(in srgb, currentColor 8%, var(--
 .xterm-helper-textarea:focus-visible { outline: none; }
 .ended { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 14px 14px 18px; color: var(--on-surface-variant); }
 .ended .tonal { color: var(--on-secondary-container); }
+
+/* Git */
+.repo + .repo { margin-top: 10px; padding-top: 12px; border-top: 1px solid var(--outline-variant); }
+#side .repo-name { display: flex; align-items: center; gap: 8px; padding: 0 12px 6px; font: 600 var(--t-body) var(--font); overflow-wrap: anywhere; }
+.repo-name .ic { flex: none; color: var(--on-surface-variant); }
+.branch { display: flex; align-items: center; gap: 2px; margin-bottom: 4px; }
+.branch .place { flex: 1; margin: 0; font-weight: 560; color: var(--on-surface); }
+.branch .turning .ic { animation: turn 1s linear infinite; }
+.new-branch { padding: 0 0 8px; }
+#side section > h3.ticks { display: flex; align-items: center; min-height: var(--row); padding: 0 4px 0 0; }
+.ticks > span { flex: 1; }
+#side section > h3.ticks > .icon { margin: 0; }
+#side .ticks > .icon .ic { width: 18px; }
+.tick { flex: none; display: grid; place-items: center; width: 32px; min-height: 28px; }
+#side section > h3 > span:first-child { padding-left: 12px; }
+.tick input { width: 16px; height: 16px; margin: 0; accent-color: var(--primary); }
+.gitfile { display: flex; align-items: center; }
+.gitfile .item { flex: 1; min-width: 0; padding-left: 4px; }
+.chatrow.gitfile:is(:hover, :focus-within) .t small { display: inline; }
+.commit { position: sticky; bottom: -12px; z-index: 1; display: grid; justify-items: end; gap: 6px; padding: 8px 4px 12px; background: var(--surface-container); }
+.commit .input { background: var(--surface-container-lowest); max-height: 180px; overflow-wrap: anywhere; scrollbar-width: thin; }
+.repo [aria-disabled=true]:is(.filled, .tonal, .icon) { opacity: .65; cursor: default; }
+.gitask { display: grid; gap: 8px; margin: 4px 0 10px; padding: 10px 12px; border-radius: var(--r-l); background: var(--tertiary-container); color: var(--on-tertiary-container); font-size: var(--t-small); overflow-wrap: anywhere; }
+.gitask :is(.text, .saved .ic, .saved code) { color: inherit; }
+:is(.gitask, .fileask) .tonal { background: color-mix(in srgb, currentColor 13%, transparent); color: inherit; }
+.gitask pre { max-height: 180px; overflow: auto; margin: 0; padding: 8px 10px; border-radius: var(--r-s); background: color-mix(in srgb, currentColor 8%, transparent); font: 12px/1.5 var(--font-code); white-space: pre-wrap; }
+.log { list-style: none; }
+.log li { display: flex; gap: 10px; padding: 6px 12px; }
+.log li > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+.log b { display: block; font-weight: 500; line-height: 1.35; }
+.log small { color: var(--on-surface-variant); }
+.log .dot { flex: none; width: 9px; height: 9px; margin-top: 5px; border-radius: var(--r-full); box-shadow: inset 0 0 0 2px var(--primary); }
+.log.pushed { max-height: 220px; overflow: auto; }
+.log.pushed li { padding: 4px 2px; }

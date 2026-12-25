@@ -17,6 +17,7 @@ import { listenToKeys } from './commands/keys.ts';
 import { focusInside } from './lib/focus.ts';
 import { activeTab } from './panes/workspace.ts';
 import { filesWindow } from './plugins/files/index.ts';
+import { gitWindow } from './plugins/git/index.ts';
 import { addPlugins } from './plugins/registry.ts';
 import { searchWindow } from './plugins/search/index.ts';
 import { terminalWindow } from './plugins/terminal/index.ts';
@@ -32,7 +33,7 @@ import { followAppearance } from './theme/theme.ts';
 const root = (id: string) => createRoot(document.getElementById(id)!);
 const draw = (id: string, node: ReactNode) => root(id).render(<StrictMode>{node}</StrictMode>);
 
-addPlugins(filesWindow, searchWindow, terminalWindow);
+addPlugins(filesWindow, searchWindow, terminalWindow, gitWindow);
 followAppearance();
 followZoom();
 const over = root('over');
