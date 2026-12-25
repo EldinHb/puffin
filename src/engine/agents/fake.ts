@@ -1,12 +1,17 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { ProblemError, type Agent, type AgentMode } from '../../protocol/index.ts';
+import { ProblemError, toProblem, type Agent, type AgentMode } from '../../protocol/index.ts';
 import type { ScriptedCopies } from '../scripted-copies.ts';
 import { ADDRESS_REASON, MODES, SENDS_REASON, type AgentAdapter, type Step, type TurnEvents, type TurnInput } from './agent.ts';
 
 /** While a file with this name is in the data folder, where the engine runs, nobody is signed in. */
 const SIGNED_OUT = 'signed-out';
+/** With this one it only says so, and its turns work. */
+const SAYS_SIGNED_OUT = 'says-signed-out';
+const notSignedIn = () => new ProblemError('agent-not-signed-in', 'Nobody is signed in to the fake agent.', 'Sign in in a terminal. Then choose Continue.');
+/** While a file with this name is there, it is not installed. */
+const NOT_INSTALLED = 'not-installed';
 /** While a file with this name is there, Fake Codex does not answer, as an agent that takes long to start. */
 const LATE = 'late';
 
@@ -80,9 +85,9 @@ export class FakeAgent implements AgentAdapter {
       id: this.id,
       ...KINDS[this.id],
       defaultModelId: models[0]!.id,
-      problem: existsSync(SIGNED_OUT)
-        ? { code: 'agent-not-signed-in', message: 'Nobody is signed in to the fake agent.', fix: 'Sign in in a terminal. Puffin notices it by itself.' }
-        : null,
+      problem: existsSync(NOT_INSTALLED)
+        ? { code: 'agent-not-installed', message: 'The fake agent is not installed.', fix: 'Install it. Puffin notices it by itself.' }
+        : existsSync(SIGNED_OUT) || existsSync(SAYS_SIGNED_OUT) ? toProblem(notSignedIn()) : null,
     };
   }
 
@@ -91,6 +96,7 @@ export class FakeAgent implements AgentAdapter {
     const { models, modes, takesMessages } = KINDS[this.id];
     const hasPrice = models.find((model) => model.id === modelId)?.hasPrice;
     let spent = 0;
+    if (existsSync(SIGNED_OUT)) throw notSignedIn();
     this.copies?.heard(folder, prompt ?? '');
     let mode = modeId;
     events.onMode((next) => {

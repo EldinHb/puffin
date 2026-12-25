@@ -19,7 +19,7 @@ export const FAKE_TOKEN = 'from-the-terminal';
 /** With `more` over it. Throws when something real could still be reached. */
 export function closedEnv(home: string, more: Record<string, string> = {}): Record<string, string> {
   const place = placeFor(home);
-  const bin = join(place, 'stand-ins');
+  const bin = standInsOf(home);
   const calls = join(place, 'calls');
   const empty = join(home, 'no-login');
   const shell = join(place, 'shell');
@@ -91,6 +91,9 @@ function check(env: Record<string, string>, bin: string) {
     if (real.length) throw new Error(`Not started: in ${shell} ${how.join(' ')} not the stand-ins but another ${real.join(', ')} would run.`);
   }
 }
+
+/** The folder with the stand-ins, for a test that has a better one. Starting the app writes them again. */
+export const standInsOf = (home: string) => join(placeFor(home), 'stand-ins');
 
 /** How the stand-ins were called, one line for each time. */
 export function callsIn(home: string): string {

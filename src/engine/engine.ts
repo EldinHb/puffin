@@ -188,7 +188,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, copi
     }
     if (server.hasWindows() && now - agentsCheckedAt >= AGENT_CHECK) {
       agentsCheckedAt = now;
-      void chats.findAgents((agent) => agent.problem !== null);
+      void chats.findAgents('inTrouble');
     }
   }, 200);
 
