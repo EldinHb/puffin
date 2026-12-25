@@ -516,6 +516,12 @@ export class Store {
     return this.read(Item, `from item where chatId = ? and ${NOT_REWOUND} order by number`, chatId);
   }
 
+  /** The commits that Accept made of the work of a chat, also of turns that were rewound: a rewind does not take them back. */
+  acceptedCommits(chatId: string, repositoryId: string): string[] {
+    const results = this.read(Item, `from item where chatId = ? and body ->> 'kind' = 'result'`, chatId);
+    return results.flatMap((item) => (item.kind === 'result' ? item.repositories.flatMap((one) => (one.repositoryId === repositoryId && one.accepted ? [one.accepted.commit] : [])) : []));
+  }
+
   itemsOfTurn(turnId: string): Item[] {
     return this.read(Item, 'from item where turnId = ? order by number', turnId);
   }

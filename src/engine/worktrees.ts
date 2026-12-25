@@ -3,7 +3,7 @@ import { copyFile, lstat, mkdir, mkdtemp, readdir, readlink, rmdir, symlink, unl
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { ProblemError, type ChangedFile, type Chat, type ChatRepository, type FileDiff, type Item, type Kept, type Problem, type Repository, type ResultItem, type Turn, type Worktree } from '../protocol/index.ts';
-import { branchOf, commitAsUser, commitAt, hiddenCommit, isAncestor, mergeFrom, nullIfNone, parentsOf, treeOf, type Merged } from './commits.ts';
+import { branchOf, commitAsUser, commitAt, hiddenCommit, isAncestor, mergeFrom, nullIfNone, parentsOf, pathsBetween, treeOf, type Merged } from './commits.ts';
 import { cloneFiles, cloneFolder } from './clone.ts';
 import { clashesIn, clashesOf, inNewCopy, isOpen, namesOf, stillClashing, stillOpen, unfinishedIn, withClashes, withSolved, type Clash } from './clashes.ts';
 import { HalfDoneError, type Accepted, type Copies, type Finished, type Recovered, type TellSaved } from './copies.ts';
@@ -291,22 +291,35 @@ export class Worktrees implements Copies {
     return changedFiles(repository, join(repository, relative(worktree.top, worktree.folder)), before, after);
   }
 
-  /** The tree without what only the setup changed. */
-  private async withoutSetup(chat: Chat, repositoryId: string, tree: string, base: string) {
+  /**
+   * The tree without what only the setup changed. `head` is where the copy stands. A file that has accepted
+   * work of this chat and is as the setup made it, is that because the agent took its work back.
+   */
+  private async withoutSetup(chat: Chat, repositoryId: string, tree: string, base: string, head: string, accepting: string[] = []) {
     const [began, setup] = [`began-${chat.id}`, `setup-${chat.id}`].map((id) => this.store.checkpointIn(repositoryId, chat.id, id));
     if (!began || !setup) return tree;
     const { repository } = setup;
-    return withEntriesOf(repository, tree, { from: await treeOf(repository, setup.commit), before: await treeOf(repository, began.commit), instead: await treeOf(repository, base) });
+    return withEntriesOf(repository, tree, { from: await treeOf(repository, setup.commit), before: await treeOf(repository, began.commit), instead: await treeOf(repository, base), except: new Set([...accepting, ...(await this.acceptedPaths(chat, repository, repositoryId, head))]) });
+  }
+
+  /** The files that this chat changed in the commits that Accept made of its work, as far as the copy stands on them. */
+  private async acceptedPaths(chat: Chat, repository: string, repositoryId: string, head: string): Promise<string[]> {
+    const commits = this.store.acceptedCommits(chat.id, repositoryId);
+    const paths = await Promise.all(commits.map(async (commit) => {
+      const isIn = await isAncestor(repository, commit, head).catch(() => false); // The user can have removed it.
+      return isIn ? pathsBetween(repository, `${commit}^`, commit) : [];
+    }));
+    return paths.flat();
   }
 
   /** The tree where newer commits win from the setup: nobody wrote what only that changed, so it cannot clash with them. */
-  private async belowNewer(chat: Chat, repositoryId: string, tree: string, base: string, newer: string) {
+  private async belowNewer(chat: Chat, repositoryId: string, tree: string, base: string, newer: string, head: string, accepting?: string[]) {
     const setup = this.store.checkpointIn(repositoryId, chat.id, `setup-${chat.id}`);
     if (!setup) return tree;
     const { repository } = setup;
     const made = await treeOf(repository, setup.commit);
     // Where the newer commits changed nothing, it stays as the setup made it.
-    return this.withoutSetup(chat, repositoryId, tree, await withEntriesOf(repository, newer, { from: base, before: made, instead: made }));
+    return this.withoutSetup(chat, repositoryId, tree, await withEntriesOf(repository, newer, { from: base, before: made, instead: made }), head, accepting);
   }
 
   /** Keeps how a copy is now, with its commit as the first parent. */
@@ -445,7 +458,7 @@ export class Worktrees implements Copies {
         continue;
       }
       const base = await this.baseOf(chat, repositoryId, worktree, head);
-      const { tree, hadSome } = await withoutSubmodules(repository, await this.withoutSetup(chat, repositoryId, now.tree, base), base);
+      const { tree, hadSome } = await withoutSubmodules(repository, await this.withoutSetup(chat, repositoryId, now.tree, base, head), base);
       const known = before?.kind === 'result' ? await this.resultOf(chat, before, repositoryId).catch(() => null) : null;
       if (!known || known.base !== base || (await treeOf(repository, known.commit)) !== tree || hadSome !== wasLeftOut(before, repositoryId)) isNew = true;
       // Also when it is the only thing: otherwise nobody hears that Accept leaves it out.
@@ -672,7 +685,8 @@ export class Worktrees implements Copies {
     put.from = now.commit;
     const accepted = await treeOf(repository, result);
     if (now.tree === accepted) return put;
-    const tree = await this.belowNewer(chat, repositoryId, now.tree, accepted, put.tree);
+    const [work] = (await parentsOf(repository, result)).slice(1);
+    const tree = await this.belowNewer(chat, repositoryId, now.tree, accepted, put.tree, head, await pathsBetween(repository, work!, result));
     return { ...put, ...(await clashesOf(repository, await mergeFrom(repository, result, put.tree, tree), inNewCopy(now.clashes))) };
   }
 
@@ -827,7 +841,7 @@ export class Worktrees implements Copies {
       let clashes = now.clashes.filter(isOpen);
       if (head !== base) {
         const newer = await treeOf(repository, head);
-        const tree = await this.belowNewer(chat, repositoryId, now.tree, await treeOf(repository, base), newer);
+        const tree = await this.belowNewer(chat, repositoryId, now.tree, await treeOf(repository, base), newer, (await parentsOf(repository, now.commit))[0]!);
         const put = await clashesOf(repository, await mergeFrom(repository, base, newer, tree), inNewCopy(now.clashes));
         puts.push({ repositoryId, top, branch, head, ...put, isOnto: true, from: now.commit });
         clashes = put.clashes;

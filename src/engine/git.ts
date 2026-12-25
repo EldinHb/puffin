@@ -705,12 +705,12 @@ export async function entriesOf(repository: string, tree: string): Promise<Map<s
   }));
 }
 
-/** A tree where the files that became something else between `before` and `from`, and are still that, are as in `instead`. */
-export async function withEntriesOf(repository: string, tree: string, { from, before, instead }: { from: string; before: string; instead: string }): Promise<string> {
+/** A tree where the files that became something else between `before` and `from`, and are still that, are as in `instead`. Not those of `except`. */
+export async function withEntriesOf(repository: string, tree: string, { from, before, instead, except }: { from: string; before: string; instead: string; except?: Set<string> }): Promise<string> {
   if (from === before) return tree;
   const [now, changed, old, base] = await Promise.all([tree, from, before, instead].map((one) => entriesOf(repository, one))) as [Map<string, Entry>, Map<string, Entry>, Map<string, Entry>, Map<string, Entry>];
   const same = (one?: Entry, other?: Entry) => one?.oid === other?.oid && one?.mode === other?.mode;
-  const paths = [...new Set([...changed.keys(), ...old.keys()])].filter((path) => !same(changed.get(path), old.get(path)) && same(now.get(path), changed.get(path)) && !same(now.get(path), base.get(path)));
+  const paths = [...new Set([...changed.keys(), ...old.keys()])].filter((path) => !except?.has(path) && !same(changed.get(path), old.get(path)) && same(now.get(path), changed.get(path)) && !same(now.get(path), base.get(path)));
   return paths.length ? withEntries(repository, tree, new Map(paths.map((path) => [path, base.get(path)]))) : tree;
 }
 
