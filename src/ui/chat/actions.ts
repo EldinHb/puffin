@@ -1,5 +1,5 @@
 import { ProblemError, repositoriesOf, toProblem, type Agent, type Problem } from '../../protocol/index.ts';
-import { engineState, onBack, request } from '../client.ts';
+import { engineState, onBack, request, subscribe } from '../client.ts';
 import { drawNow, focusInside, panelElement } from '../lib/focus.ts';
 import { isTextList } from '../lib/check.ts';
 import { flash } from '../lib/motion.ts';
@@ -19,7 +19,13 @@ export const problems = createStore<Record<string, Problem | undefined>>({});
 
 export const setProblem = (key: string, problem: Problem | undefined) =>
   problems.set((now) => (now[key] === problem ? now : { ...now, [key]: problem }));
-onBack(() => problems.set((now) => Object.fromEntries(Object.entries(now).filter(([, problem]) => !isOver(problem)))));
+const forget = (isDone: (problem: Problem | undefined) => boolean) =>
+  problems.set((now) => (Object.values(now).some(isDone) ? Object.fromEntries(Object.entries(now).filter(([, problem]) => !isDone(problem))) : now));
+onBack(() => forget(isOver));
+
+/** Until the first one is found. What there is to say about that one then takes its place. */
+const LOOKING = new ProblemError('agent-unavailable', 'Puffin is still looking for agents.', 'Try again in a moment.');
+subscribe(() => engineState().agents.length > 0 && forget((problem) => problem === LOOKING.problem));
 
 /** The question whether to trust the folder of this chat, when it is on screen. */
 function trustCard(key: string) {
@@ -139,7 +145,7 @@ export async function startChat(tabId: string) {
   await attempt(tabId, async () => {
     needConnection();
     if (!project) throw new ProblemError('invalid', 'Choose a folder first.', 'The agent works in that folder.');
-    if (!agent) throw new ProblemError('agent-unavailable', 'Puffin is still looking for agents.', 'Try again in a moment.');
+    if (!agent) throw LOOKING;
     if (!model) throw new ProblemError('agent-unavailable', `${agent.name} has no models to choose from.`, 'Choose another agent, or start Puffin again.');
     await deliver(putOnItsWay(tabId, text, { projectId: project.id, agentId: agent.id, modelId: model.id, effortId, modeId, limit, repositories: repositories === project.repositories ? null : repositories, source: choice.source }));
     readWarnings(agent);
