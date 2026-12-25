@@ -105,8 +105,8 @@ export class Teams {
   /** A task of this team is coming in, or its tests run. */
   isChecking = (leadId: string) => this.checking.has(leadId);
 
-  /** Also a team in which nobody has a turn, because it waits for a place. */
-  isAnyAtWork = () => [...this.leads()].some((id) => this.store.chat(id)?.team?.state === 'working');
+  /** Chats with a team at work, also one in which nobody has a turn because it waits for a place. */
+  atWork = () => [...this.leads()].filter((id) => this.store.chat(id)?.team?.state === 'working');
 
   /** After a crash nothing goes on by itself. */
   start() {

@@ -157,6 +157,8 @@ export interface Host {
     of(messageId: string): string | undefined;
     /** Whether an agent or its team works in it now, or all who are at it wait for the user in the middle of their turn. */
     now(chatId: string): 'still' | 'working' | 'asking';
+    /** The same for all chats at once: those that are not in it are still. For who asks about many. */
+    atWork(): Map<string, 'working' | 'asking'>;
     /**
      * `said` is what others wrote, for the agent. With `ofOthers` its repositories hold that commit, which has to
      * be in the repository of the user. Such a chat starts in the mode that asks most. With a `messageId` that

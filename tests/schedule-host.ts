@@ -115,6 +115,7 @@ export class World {
         },
         cannotCopy: () => Promise.resolve(this.noCopy),
         now: (chatId: string) => this.doing.get(chatId) ?? 'still',
+        atWork: () => new Map(this.doing),
         start: async ({ messageId, text, modeId }: { messageId: string; text: string; modeId?: string }, { title, mayStart }: { title: string; mayStart?: () => boolean }) => {
           const { meanwhile } = this;
           this.meanwhile = null;

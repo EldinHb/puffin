@@ -274,6 +274,7 @@ export class Plugins {
         get: (chatId) => store.chat(chatId),
         of: (messageId) => store.received(messageId) ?? undefined,
         now: (chatId) => this.chats.now(chatId),
+        atWork: () => this.chats.atWork(),
         start: (params, { said, ofOthers, title, schedule, mayStart } = {}) => this.chats.startChat(params, { ofOthers, title, schedule, mayStart, ...(said !== undefined && { read: () => Promise.resolve(said) }) }),
         cannotCopy: (projectId) => this.chats.cannotCopy(projectId),
         open: (params, { alone } = {}) => this.chats.openChat(params, alone),

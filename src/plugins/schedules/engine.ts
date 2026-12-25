@@ -384,14 +384,16 @@ class Schedules {
   }
 
   /** The run that is not over. Not always the last one: the clock can have been set back since. */
-  private runningOf({ id }: Stored): Extract<Waits, { kind: 'run' }> | null {
-    const all = this.runsOf(id).map(({ chatId }) => ({ chatId, now: this.host.chats.now(chatId) }));
+  private runningOf({ id }: Stored, atWork = this.host.chats.atWork()): Extract<Waits, { kind: 'run' }> | null {
+    if (!atWork.size) return null;
+    const all = this.runsOf(id).map(({ chatId }) => ({ chatId, now: atWork.get(chatId) }));
     const run = all.find(({ now }) => now === 'working') ?? all.find(({ now }) => now === 'asking');
     return run ? { kind: 'run', chatId: run.chatId, isAsking: run.now === 'asking' } : null;
   }
 
   private working(): number {
-    return [...this.all.values()].filter((one) => this.runningOf(one)?.isAsking === false).length;
+    const atWork = this.host.chats.atWork();
+    return [...this.all.values()].filter((one) => this.runningOf(one, atWork)?.isAsking === false).length;
   }
 
   private runsOf(id: string): Run[] {

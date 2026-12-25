@@ -105,7 +105,7 @@ export class Reviews {
         if (wrong.length) throw new ProblemError('invalid', `GitHub takes comments only beside what changed. Nothing was proposed. These are not there:\n${wrong.join('\n')}`, 'Take another line, or say it in the text.');
         this.put(chatId, { ...this.of(chatId)!, proposed: { itemId: randomUUID(), text: visible(text).trim(), comments: found.map(({ one, at }) => ({ id: randomUUID(), path: one.path, line: one.line, side: one.side, code: visible(at!.text).slice(0, LONGEST_CODE), text: visible(one.text) })) } });
         this.showLater(chatId);
-        return 'The user sees this review after your turn, and decides what is posted. Do not repeat it in your answer. Nothing was sent.';
+        return 'The user sees this review after your turn, or when your team is done if you have one, and decides what is posted. Do not repeat it in your answer. Nothing was sent.';
       },
     }];
   }

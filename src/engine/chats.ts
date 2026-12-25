@@ -421,7 +421,7 @@ export class Chats {
 
   /** True when nothing is going on, also not a turn that waits for the user. */
   isIdle(): boolean {
-    return this.running.size === 0 && !this.isBusy() && !this.teams?.isAnyAtWork();
+    return this.running.size === 0 && !this.isBusy() && !this.teams?.atWork().length;
   }
 
   private isBusy(): boolean {
@@ -437,9 +437,18 @@ export class Chats {
     return isTeam ? 'working' : 'still';
   }
 
+  /** Looks only at chats in which something can go on, however many there are. */
+  atWork(): Map<string, 'working' | 'asking'> {
+    const busy = new Set([...[...this.running.keys()].map((id) => this.store.chat(id)?.lead?.chatId ?? id), ...(this.teams?.atWork() ?? [])]);
+    return new Map([...busy].flatMap((id) => {
+      const now = this.now(id);
+      return now === 'still' ? [] : [[id, now] as const];
+    }));
+  }
+
   /** True when something goes on that does not wait for the user. */
   isWorking(): boolean {
-    return this.isBusy() || [...this.running.values()].some((turn) => turn.waiting.size === 0) || (this.running.size === 0 && !!this.teams?.isAnyAtWork());
+    return this.isBusy() || [...this.running.values()].some((turn) => turn.waiting.size === 0) || (this.running.size === 0 && !!this.teams?.atWork().length);
   }
 
   /** `read` gives what others wrote about its source. When that does not work, there is no chat. */
