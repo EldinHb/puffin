@@ -879,6 +879,12 @@ export class Chats {
     const chat = this.store.chat(turn.chatId)!;
     const all = this.repositoriesOf(chat);
     for (const { folder } of all) checkFolder(folder, 'choose Continue');
+    if (!chat.worksInFolder) await this.results?.finishAccepts(chat.id);
+    await this.copies?.finishPut(chat).catch((error: unknown) => {
+      if (!(error instanceof GitError) || error.code) throw error;
+      logFault('putting files in the copies', error);
+      throw new ProblemError('internal', `Puffin could not put the files in the copy as they belong with this chat now, so the agent did not begin. ${error.reason}`, 'Solve that, then choose Continue.');
+    });
     const main = all[0]!;
     const before = chat.worksInFolder ? await this.checkpoint(turn, main, () => this.checkpointOfFolder(turn, main), running) : null;
     const repositories: TurnRepository[] = [];

@@ -6,7 +6,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { setImmediate as nextMoment } from 'node:timers/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { ProblemError } from '../protocol/index.ts';
-import { cloneExactly } from './clone.ts';
+import { cloneExactly, namedElsewhere } from './clone.ts';
 import { asInput, git, GitError, gitFoldersOf, inOneCase, LOCKED, seeAllFiles, withOwnSettings, type InCopy } from './git.ts';
 import { digestOf, flush, identityOf, ifMissing, isWithin, keptIn, keptInGit, linkNew, moveAside, retell, statOf, writeWhole, type KeptThing } from './kept.ts';
 import { identify, type AgentProcess } from './leftovers.ts';
@@ -84,6 +84,8 @@ export interface Entry {
   oid: string;
   /** The index only has the name, as `git add -N` does. */
   isOnlyNamed?: boolean;
+  /** The letter of `git ls-files -v`, for a mark that the user set: not to look at this file. */
+  mark?: string;
 }
 /** The mode of a repository inside this one. Git has no content for it. */
 export const A_REPOSITORY = '160000';
@@ -497,7 +499,9 @@ export async function findLate(place: string): Promise<Late[]> {
     if (!list) continue;
     const old = join(thing.folder, 'was/old');
     const known = thing.about.told ?? {};
-    const told = await digestsIn(old, await changedIn(old, list.steps));
+    const late = await changedIn(old, list.steps);
+    const elsewhere = await namedElsewhere(old, late); // Then it is still in a file of the user, which they are changing there.
+    const told = await digestsIn(old, late.filter((path) => !elsewhere.has(path)));
     const saved = Object.entries(told).flatMap(([path, digest]) => (known[path] === digest ? [] : [{ path, place: join(old, path) }]));
     if (saved.length) found.push({ thing, list, saved, told });
   }
@@ -1113,6 +1117,12 @@ async function makeFiles(folder: string, commit: string, changes: Change[], wait
     const skipped = marked.flatMap(({ mark, path }) => (mark.toUpperCase() === 'S' ? [path] : []));
     // One with that mark can be there all the same: then it is a file like the others.
     const left = new Set(skipped.filter((path) => !statOf(join(folder, path))));
+    // What comes back in the index gets the mark that it had.
+    const known = new Set(marked.map(({ path }) => path));
+    for (const { path, to } of changes) if (to?.mark && !known.has(path)) {
+      marked.push({ mark: to.mark, path });
+      if (to.mark.toUpperCase() === 'S') skipped.push(path);
+    }
     await changeIndex(run, changes);
     const isSparse = (await run(['config', '--type=bool', '--get', 'core.sparseCheckout']).catch(() => '')) === 'true';
     const added = isSparse ? changes.filter(({ from, to }) => !from && to).map(({ path }) => path) : [];
@@ -1121,7 +1131,7 @@ async function makeFiles(folder: string, commit: string, changes: Change[], wait
       for (const path of added) if (!inside.has(path) && !(await exists(join(folder, path)))) left.add(path);
     }
     const written = waiting.flatMap(({ path, to }) => ((source ? source.digests[path] !== null : fileOf(to)) && !left.has(path) ? [path] : []));
-    if (source) await cloneExactly(source.place, files, written);
+    if (source) await cloneExactly(source.place, files, written, { isSame: true });
     // The new attributes say how the new files are written.
     else if (written.length) await run(['checkout-index', '--force', '-z', '--stdin', `--prefix=${files}/`], asInput(written), { env: { GIT_ATTR_SOURCE: commit } });
     const named = changes.filter(({ to }) => to?.isOnlyNamed);

@@ -49,8 +49,10 @@ function hostOf(folder: string, data: Map<string, unknown>) {
 const OLD = 'the old text, line one\nand two\n';
 const NEW = 'THE NEW TEXT IS LONGER THAN WHAT WAS THERE\nand has more lines\nthan that\n';
 
+const nothing = () => {};
+
 test.each([['longer', OLD, NEW], ['shorter', NEW, OLD]].flatMap(([how, old, next]) => ([[1, true], [2, true], [1, false], [2, false]] as const).map(([names, isCrash]) => [how, names, isCrash, old, next] as const)))('a save that is %s, of a file with %i name(s), that breaks off (crash: %s) leaves no half file', async (_, names, isCrash, old, next) => {
-  const save = async (at: number, act: (path: string) => void = () => {}) => {
+  const save = async (at: number, act: (path: string) => void = nothing) => {
     const folder = join(room, `save-${names}-${isCrash}-${at}-${old!.length}`);
     mkdirSync(folder, { recursive: true });
     const path = join(folder, 'a.txt');
@@ -63,7 +65,7 @@ test.each([['longer', OLD, NEW], ['shorter', NEW, OLD]].flatMap(([how, old, next
       expect(isDown()).toBe(isCrash && at <= 1000 && !works ? true : isDown());
       return works;
     });
-    if (isCrash) {
+    if (isCrash || act !== nothing) {
       act(path);
       filesPlugin.start(hostOf(folder, data));
     }
@@ -79,6 +81,8 @@ test.each([['longer', OLD, NEW], ['shorter', NEW, OLD]].flatMap(([how, old, next
     const seen = await save(at);
     expect([old, next], `step ${at}`).toContain(seen.now);
     expect([seen.too, seen.files], `step ${at}`).toEqual([seen.now, names]);
+    // What the user puts back with another program before the next start is not written over.
+    if (!isCrash) expect((await save(at, (path) => writeFileSync(path, old!))).now, `step ${at}`).toBe(old);
     // What did not work changed nothing; a fault in clearing up at the end may leave a note for the next start.
     if (!isCrash && !seen.works) expect(seen.now, `step ${at}`).toBe(old);
     if (isCrash) expect(seen.left, `step ${at}`).toBe(0);
@@ -88,4 +92,42 @@ test.each([['longer', OLD, NEW], ['shorter', NEW, OLD]].flatMap(([how, old, next
   }
   expect(outcomes.size).toBe(isCrash ? 2 : outcomes.size);
   expect(existsSync(room)).toBe(true);
+});
+
+test('a save whose note could not be taken away stays done, also when a part of it is changed back much later', () => {
+  const folder = join(room, 'save-late');
+  mkdirSync(folder);
+  const path = join(folder, 'a.txt');
+  writeFileSync(path, 'a=0\nb=0\n');
+  linkSync(path, join(folder, 'b.txt'));
+  const data = new Map<string, unknown>([['writing:x', { full: path, old: Buffer.from('a=0\nb=0\n').toString('base64'), next: Buffer.from('a=1\nb=1\n').toString('base64'), at: Date.now() - 120_000 }]]);
+  writeFileSync(path, 'a=1\nb=0\n'); // As if it was cut off there, but of now.
+  filesPlugin.start(hostOf(folder, data));
+  expect([readFileSync(path, 'utf8'), data.size]).toEqual(['a=1\nb=0\n', 0]);
+});
+
+test('a note that could not be taken away goes a moment later', async () => {
+  vi.useFakeTimers();
+  try {
+    const folder = join(room, 'save-again');
+    mkdirSync(folder);
+    writeFileSync(join(folder, 'a.txt'), OLD);
+    linkSync(join(folder, 'a.txt'), join(folder, 'b.txt'));
+    const data = new Map<string, unknown>();
+    const host = hostOf(folder, data);
+    const write = host.store.write.bind(host.store);
+    let isFull = false;
+    host.store.write = (changes) => {
+      if (isFull && Object.values(changes).includes(undefined)) throw new Error('no room');
+      write(changes);
+    };
+    isFull = true;
+    await filesPlugin.start(host).calls.write({ place: { kind: 'own', repositoryId: 'r' }, path: 'a.txt', text: NEW, version: createHash('sha256').update(OLD).digest('hex') });
+    expect(data.size).toBe(1);
+    isFull = false;
+    vi.advanceTimersByTime(5000);
+    expect([data.size, readFileSync(join(folder, 'b.txt'), 'utf8')]).toEqual([0, NEW]);
+  } finally {
+    vi.useRealTimers();
+  }
 });

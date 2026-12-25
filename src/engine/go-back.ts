@@ -1,16 +1,14 @@
-import { randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp } from 'node:fs/promises';
+import { mkdir, mkdtemp, rmdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { KeptCommit } from '../protocol/index.ts';
 import { cloneExactly } from './clone.ts';
 import { git, withOwnSettings } from './git.ts';
-import { deleteKept, digestOf, isWithin, moveAside, statOf } from './kept.ts';
+import { logFault } from './log.ts';
+import { deleteKept, digestOf, isWithin, moveAside, newHeldRef, statOf } from './kept.ts';
 import { entriesIn, filesIn, keepStaged, same } from './take.ts';
 
 // Git itself goes back to before a merge or a rebase, and then writes over files and the index. What
 // only the user has is copied before that: files, what was staged and differs from the file, and commits.
-
-const REFS = 'refs/puffin/kept-commits';
 
 export interface GoingBack {
   /** The commit that git goes back to. */
@@ -30,13 +28,23 @@ export async function keepAndGoBack(top: string, place: string, { to, changed, w
   if (!inFolder.size && !staged.length && !commits.length) return work().then(() => []);
 
   await mkdir(place, { recursive: true, mode: 0o700 });
-  const held = commits.length ? { repository: top, ref: `${REFS}/${randomUUID()}`, commit: before, commits } : undefined;
+  const held = commits.length ? { repository: top, ref: newHeldRef(), commit: before, commits } : undefined;
   // First it is on the list, so that a crash halfway leaves nothing that nobody knows of.
-  const was = await moveAside(place, await mkdtemp(join(place, 'copies-')), { what, kind: 'replaced-by-git', from: top, held });
+  const empty = await mkdtemp(join(place, 'copies-'));
+  const was = await moveAside(place, empty, { what, kind: 'replaced-by-git', from: top, held }).catch(async (error: unknown) => {
+    await rmdir(empty).catch(() => {});
+    throw error;
+  });
   const folder = join(was, '..');
-  if (held) await git(top, ['update-ref', '--no-deref', held.ref, before, '']);
-  await cloneExactly(top, join(was, 'old'), [...inFolder]);
-  await keepStaged(top, staged, join(was, 'staged'));
+  try {
+    if (held) await git(top, ['update-ref', '--no-deref', held.ref, before, '']);
+    await cloneExactly(top, join(was, 'old'), [...inFolder]);
+    await keepStaged(top, staged, join(was, 'staged'));
+  } catch (error) {
+    // Nothing of the user went away yet, so these copies are of no use.
+    await deleteKept(place, folder).catch((second: unknown) => logFault('deleting copies that are not needed', second));
+    throw error;
+  }
 
   /** Then our copies are not needed. */
   const isAllThere = async () => {

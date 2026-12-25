@@ -8,6 +8,10 @@ export class HalfDoneError extends ProblemError {}
  * What happens to the files of a chat that has its own copies. The engine decides when, and keeps the
  * records; one of these does the work, for all repositories of the chat together. A ProblemError
  * reaches the user as it is, and then nothing has changed in any of them.
+ *
+ * What puts something else in the copies calls `decide` once, when nothing can refuse it any more. What that stores
+ * and what is to be done are written down in one step. From there it only goes forward: call `finishPut` right after
+ * it, and whatever needs the copies next does the same, also in the next engine.
  */
 export interface Copies {
   /** False when this new chat has to work in the folder itself. */
@@ -43,18 +47,24 @@ export interface Copies {
   diff(chat: Chat, result: ResultItem, repositoryId: string, path: string): Promise<FileDiff>;
   /** With the `message` of each as its commit message. Throws when one of them cannot take it, and a HalfDoneError when an earlier try is half done and was asked for in another way. With a problem it was done in part, and could not be undone. `newBranch` makes that one, and the branch and files of the user stay as they are. */
   accept(chat: Chat, result: ResultItem, newBranch?: string): Promise<{ accepted: Accepted[]; problem: Problem | null }>;
+  /** Throws when an Accept of this chat is half done. Only the same Accept finishes it, and before that nothing else may change its result or the copies. */
+  checkFinished(chat: Chat): Promise<void>;
+  /** For when the chat goes on: finishes an Accept that a crash broke off. */
+  finishAccepts(chat: Chat): Promise<Recovered[]>;
   /** Call it a moment after an Accept, and after a crash: what someone still saved in a file while it was replaced. */
   lateSaves(itemId: string, tell: TellSaved): Promise<void>;
+  /** Does what was decided for the copies and is not done yet. Returns the same as `bringBack`. When it rejects, the copies are not as the chat says, and nothing works in them. */
+  finishPut(chat: Chat): Promise<Accepted['saved']>;
   /** Puts the work in the copies on the branch as it is now. Returns the files that clash, as the agent finds them. Not all of them can have conflict markers. */
-  update(chat: Chat): Promise<{ path: string; hasMarkers: boolean }[]>;
-  /** Returns true when a copy could not be read, so that it went away as a whole and only what was seen before can be brought back. */
-  throwAway(chat: Chat, result: ResultItem): Promise<boolean>;
+  update(chat: Chat, decide: () => void): Promise<{ path: string; hasMarkers: boolean }[]>;
+  /** `isWhole` when a copy could not be read, so that it went away as a whole and only what was seen before can be brought back. */
+  throwAway(chat: Chat, result: ResultItem, decide: (isWhole: boolean) => void): Promise<void>;
   /** Returns what someone changed in the copies since then, and where that is now. */
-  bringBack(chat: Chat, result: ResultItem): Promise<Accepted['saved']>;
-  /** Puts the copies back to how they were before this turn, and keeps how they are now. Tells whether files clashed at that moment. */
-  rewind(chat: Chat, turn: Turn): Promise<void>;
+  bringBack(chat: Chat, result: ResultItem, decide: () => void): Promise<Accepted['saved']>;
+  /** Puts the copies back to how they were before this turn, and keeps how they are now under `at`, which becomes the `rewoundAt` of the chat. */
+  rewind(chat: Chat, turn: Turn, at: number, decide: () => void): Promise<void>;
   /** Returns the same as `bringBack`. */
-  undoRewind(chat: Chat): Promise<Accepted['saved']>;
+  undoRewind(chat: Chat, decide: () => void): Promise<Accepted['saved']>;
   /** Makes branches of the user of what is `kept`, and never moves one that is there. */
   keepBranches(chat: Chat): Promise<{ repositoryId: string; name: string; as: string }[]>;
   /** For a team: brings the work of the lead into the copies of a worker, and returns what clashes there and what the worker itself changed since its task began. */

@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { closeSync, existsSync, fsyncSync, ftruncateSync, lstatSync, openSync, readFileSync, renameSync, writeSync } from 'node:fs';
+import { closeSync, existsSync, fsyncSync, ftruncateSync, lstatSync, openSync, readFileSync, renameSync, statSync, writeSync } from 'node:fs';
 import { access, chmod, constants, copyFile, link, lstat, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { platform } from 'node:os';
 import { basename, dirname, join } from 'node:path';
@@ -37,6 +37,7 @@ export const filesPlugin = {
 
     for (const { key, value } of host.store.list('removed:')) if ((value as Removed).at < Date.now() - KEEP_TIME) host.store.write({ [key]: undefined });
 
+    const notes = new Notes(host);
     for (const { key, value } of host.store.list(WRITING)) {
       try {
         finishWriting(value as Written);
@@ -103,7 +104,7 @@ export const filesPlugin = {
           const { full } = await locateContent(folder, path).catch((error: unknown) => {
             throw isMissing(error) ? changed(path) : error;
           });
-          return { version: await replaceFile(host, full, path, text, version) };
+          return { version: await replaceFile(notes, full, path, text, version) };
         }),
         makeFolder: ({ place, path }) => change(place, path, async (folder) => {
           await mkdir((await locate(folder, path)).full);
@@ -149,6 +150,7 @@ export const filesPlugin = {
       stop() {
         for (const one of shown.values()) one.end();
         shown.clear();
+        notes.stop();
       },
     };
   },
@@ -240,13 +242,15 @@ async function makeFile(full: string, bytes: Buffer): Promise<string> {
   return versionOf(bytes);
 }
 
-async function replaceFile(host: Host, full: string, path: string, text: string, version: string): Promise<string> {
+async function replaceFile(notes: Notes, full: string, path: string, text: string, version: string): Promise<string> {
   await access(full, constants.W_OK);
   const old = await readFile(full);
   if (versionOf(old) !== version) throw changed(path);
   const was = decode(old);
   if (!was) throw new ProblemError('invalid', `${path} is not a text.`);
-  const bytes = encode(withEndsOf(was.text, withPlainEnds(text)), was.encoding);
+  const next = await withEndsOf(was.text, withPlainEnds(text));
+  if (next === null) throw new ProblemError('invalid', `${path} has more than one kind of line end, and too much changed in it at once to see which line had which. Nothing was changed.`, 'Change less between two saves, or first give the whole file one kind of line end with another program.');
+  const bytes = encode(next, was.encoding);
   if (!Buffer.isBuffer(bytes)) throw new ProblemError('invalid', `${path} is kept as ${was.encoding}, which has no “${bytes.misses}”. Nothing was changed.`, 'Leave that out, or save the file as UTF-8 with another program.');
   // In one go: nothing of Puffin can write in between, and another program hardly.
   const check = () => {
@@ -254,7 +258,7 @@ async function replaceFile(host: Host, full: string, path: string, text: string,
   };
   if ((await stat(full)).nlink > 1) {
     check();
-    writeInside(host, full, old, bytes);
+    writeInside(notes, full, old, bytes);
   } else await beside(full, bytes, full, (passing) => {
     check();
     renameSync(passing, full);
@@ -263,29 +267,62 @@ async function replaceFile(host: Host, full: string, path: string, text: string,
 }
 
 const WRITING = 'writing:';
+/** How often a note that could not be taken away is tried again, in milliseconds. */
+const FORGET_AGAIN = 5000;
+/** In milliseconds. No save takes this long, so what was written later is of someone else. */
+const LONGEST_SAVE = 60_000;
 /** A save into a file that has more names, as long as it is not done. In base64. */
 interface Written {
   full: string;
   old: string;
   next: string;
+  at: number;
+}
+
+/** The saves that are not done, for the next start. */
+class Notes {
+  /** Of saves that are done. The store could not take these away. */
+  private readonly over = new Set<string>();
+  private again: NodeJS.Timeout | undefined;
+
+  constructor(private readonly host: Host) {}
+
+  add(one: Written): string {
+    const key = `${WRITING}${randomUUID()}`;
+    this.host.store.write({ [key]: one });
+    return key;
+  }
+
+  /** The save is done, so this never throws. */
+  forget(key: string) {
+    this.over.add(key);
+    try {
+      this.host.store.write(Object.fromEntries([...this.over].map((one) => [one, undefined])));
+      this.over.clear();
+    } catch {
+      this.again ??= setTimeout(() => {
+        this.again = undefined;
+        this.forget(key);
+      }, FORGET_AGAIN).unref();
+    }
+  }
+
+  stop() {
+    clearTimeout(this.again);
+  }
 }
 
 /** Another file in its place would leave the other names with the old text. What it writes is stored first, so that the next start can finish it. */
-function writeInside(host: Host, full: string, old: Buffer, next: Buffer) {
-  const key = `${WRITING}${randomUUID()}`;
-  host.store.write({ [key]: { full, old: old.toString('base64'), next: next.toString('base64') } satisfies Written });
+function writeInside(notes: Notes, full: string, old: Buffer, next: Buffer) {
+  const key = notes.add({ full, old: old.toString('base64'), next: next.toString('base64'), at: Date.now() });
   try {
     fill(full, next);
   } catch (error) {
     fill(full, old); // The disk has that room already. When this fails too, the note stays for the next start.
-    host.store.write({ [key]: undefined });
+    notes.forget(key);
     throw error;
   }
-  try {
-    host.store.write({ [key]: undefined });
-  } catch {
-    // It is saved. The next start sees that.
-  }
+  notes.forget(key);
 }
 
 function fill(full: string, bytes: Buffer) {
@@ -299,12 +336,14 @@ function fill(full: string, bytes: Buffer) {
   }
 }
 
-/** After a crash. When someone wrote in it since, that stays. */
-function finishWriting({ full, ...given }: Written) {
+/** After a crash. Only a file that is new up to some place and old after it was cut off. Any other was not begun, is done, or is what someone wrote since. */
+function finishWriting({ full, at, ...given }: Written) {
   const [old, next] = [Buffer.from(given.old, 'base64'), Buffer.from(given.next, 'base64')];
   const now = readFileSync(full);
-  const isOurs = now.length >= Math.min(old.length, next.length) && now.length <= Math.max(old.length, next.length) && now.every((one, at) => one === old[at] || one === next[at]);
-  if (isOurs && !now.equals(next)) fill(full, next);
+  if (now.equals(old) || now.equals(next) || statSync(full).mtimeMs > at + LONGEST_SAVE) return;
+  let done = 0;
+  while (done < next.length && now[done] === next[done]) done++;
+  if (now.subarray(done).equals(old.subarray(done))) fill(full, next);
 }
 
 /** Without what git ignores. In a folder without git, everything but what never holds the user's own work. */

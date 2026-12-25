@@ -151,6 +151,7 @@ const TurnBlock = memo(function TurnBlock({ view: { turn, items }, canContinue, 
       {round && <Round item={round} result={items.find((item) => item.kind === 'result')} />}
       {items.map((item) => isAfter(item) && !(round && item.kind === 'result') && <Said key={item.id} item={item} isStreaming={false} unanswered="" canRewind={false} />)}
       {(turn.state === 'failed' || (turn.state === 'stopped' && turn.stoppedBy !== 'limit') || unseenIn(turn)) && <Ending turn={turn} canContinue={canContinue} />}
+      {turn.state === 'done' && turn.isUnseen && <Unseen steps={steps} />}
     </div>
   );
 });
@@ -208,6 +209,12 @@ const ENGINE_STOPPED = 'Puffin’s engine stopped while the agent was working.';
 
 /** Why Puffin does not know what a stopped turn changed, for as long as it does not. */
 const unseenIn = ({ state, isUnseen, problem }: Turn): Problem | null => (state === 'stopped' && isUnseen ? problem : null);
+
+/** Without a card there is no other place that says it, and a step alone would stay folded. */
+function Unseen({ steps }: { steps: StepItem[] }) {
+  const said = steps.findLast(({ about }) => about);
+  return said?.about ? <Notice problem={{ code: 'outdated', message: said.about, fix: null }} /> : null;
+}
 
 /** How a turn ended that did not finish, with the way to go on. */
 function Ending({ turn, canContinue }: { turn: Turn; canContinue: boolean }) {
