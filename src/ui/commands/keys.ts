@@ -75,10 +75,22 @@ function setPaneKeys(on: boolean) {
   say(on ? 'Pane keys on. Arrow keys move, Shift and arrow pushes the tab, Escape stops.' : 'Pane keys off');
 }
 
-function onPaneKey(event: KeyboardEvent) {
-  if (['Shift', 'Alt', 'Control', 'Meta'].includes(event.key)) return;
+/** The key that was pressed last: where, and whether it was for Puffin. */
+let pressed: { target: EventTarget | null; isOurs: boolean } = { target: null, isOurs: false };
+
+/** For Puffin alone. A terminal and an editor also listen to a key whose default is prevented. */
+function take(event: KeyboardEvent) {
   event.preventDefault();
   event.stopPropagation();
+  pressed.isOurs = true;
+}
+
+/** A key that is held does not go on in the text that it opened. Tab does go on from field to field. */
+const isLeftOver = ({ repeat, key, target }: KeyboardEvent) => repeat && (pressed.isOurs || (key !== 'Tab' && target !== pressed.target && isEditingText()));
+
+function onPaneKey(event: KeyboardEvent) {
+  take(event);
+  if (['Shift', 'Alt', 'Control', 'Meta'].includes(event.key)) return;
   if (event.key === 'Escape' || event.key === 'Enter') {
     setPaneKeys(false);
     return focusBack(wasWriting);
@@ -143,37 +155,43 @@ function onKeyDown(event: KeyboardEvent) {
   const own = ownKeys(event);
   const isLeaving = wasEscape;
   if (event.key !== 'Shift') wasEscape = event.key === 'Escape';
+  if (!event.repeat) pressed = { target: event.target, isOurs: false };
   const record = recorder.get();
   if (record) {
-    event.preventDefault();
-    event.stopPropagation();
+    take(event);
     return record.take(event);
   }
   const key = event.key.toLowerCase();
   const hasMainKey = IS_MAC ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
   const zoomCommand = hasMainKey && !event.altKey && ZOOM_KEYS[key];
   if (zoomCommand) {
-    event.preventDefault();
+    take(event);
     return runById(zoomCommand);
   }
+  const hasPrefix = isPrefix(event);
+  if (isLeftOver(event) && (hasPrefix || !paneKeys.get())) return take(event);
   if (key === 'k' && hasMainKey && !event.altKey && !event.shiftKey && !isDragging()) {
-    event.preventDefault();
+    take(event);
     if (paletteOpen.get()) return paletteOpen.set(false);
     closeMenu();
     paneKeys.set(false);
     return openPalette();
   }
   if (paletteOpen.get()) return;
-  if (event.key === 'Escape' && isDragging()) return cancelDrag();
+  if (event.key === 'Escape' && isDragging()) {
+    take(event);
+    return cancelDrag();
+  }
   if (key === 'z' && hasMainKey && !event.altKey && !event.shiftKey && !isEditingText() && undos.get().length) {
     event.preventDefault();
     return undo();
   }
-  if (isPrefix(event)) {
+  if (hasPrefix) {
     const isOn = paneKeys.get();
     setPaneKeys(!isOn);
-    if (isOn && own === 'all') return; // Twice sends it to the terminal.
-    return event.preventDefault();
+    if (!isOn || own !== 'all') return take(event);
+    pressed.isOurs = true; // Twice sends it to the terminal, once.
+    return;
   }
   if (paneKeys.get()) return onPaneKey(event);
   if (own === 'all') return;
