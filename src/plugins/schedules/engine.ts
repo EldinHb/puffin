@@ -92,7 +92,8 @@ class Schedules {
   private readonly waits = new Map<string, Waits>();
   private readonly endClock: () => void;
   private lookedAt = 0;
-  private notBefore = 0;
+  /** When a due run may start, by schedule. After sleep that is a moment later, once for each run. */
+  private readonly settles = new Map<string, { meantFor: Moment; at: number }>();
   private agentsAt = 0;
   private told = '';
   private isStopped = false;
@@ -125,10 +126,12 @@ class Schedules {
   /** In minutes. */
   wall = () => wallAt(this.clock.now(), this.clock.zone());
 
-  save({ scheduleId, agreesToFull, ...written }: CallParams<typeof contract, 'save'>) {
-    const before = scheduleId === undefined ? undefined : this.get(scheduleId);
+  async save({ scheduleId, agreesToFull, ...written }: CallParams<typeof contract, 'save'>) {
     this.check(written);
-    if (this.isFull(written) && !agreesToFull && !(before && this.isFull(before))) throw new ProblemError('invalid', FULL_ACCESS, 'Say that you agree, or choose another mode.');
+    await this.checkCopy(written);
+    const before = scheduleId === undefined ? undefined : this.get(scheduleId);
+    const hasAgreed = before && this.isFull(before) && before.projectId === written.projectId && before.agentId === written.agentId;
+    if (this.isFull(written) && !agreesToFull && !hasAgreed) throw new ProblemError('invalid', FULL_ACCESS, 'Say that you agree, or choose another mode.');
     if (before?.isOn) checkCanRun(written, this.wall());
     const hasOtherTimes = JSON.stringify(before?.when) !== JSON.stringify(written.when);
     const one: Stored = {
@@ -140,7 +143,8 @@ class Schedules {
     return { scheduleId: one.id };
   }
 
-  turn(scheduleId: string, isOn: boolean) {
+  async turn(scheduleId: string, isOn: boolean) {
+    if (isOn) await this.checkCopy(this.get(scheduleId));
     const one = this.get(scheduleId);
     if (isOn) checkCanRun(one, this.wall());
     if (isOn !== one.isOn) this.put({ ...one, isOn, offBecause: null, ...(isOn && { after: this.wall() }) });
@@ -152,7 +156,7 @@ class Schedules {
       this.finish(scheduleId);
       const one = this.get(scheduleId);
       if (!one.text.trim()) throw new ProblemError('invalid', 'First say what to do.');
-      const waits = this.lastRunOf(one);
+      const waits = this.runningOf(one);
       if (waits) throw new ProblemError('busy', waits.isAsking ? 'The last run waits for you.' : 'The last run is still working.', 'Open it, and answer or stop it first.');
       const problem = await this.problemOf(one, true);
       if (problem) throw new ProblemError(problem.code, problem.message, problem.fix);
@@ -163,7 +167,7 @@ class Schedules {
   setRemoved(scheduleId: string, isRemoved: boolean) {
     const one = this.all.get(scheduleId);
     if (!one) throw new ProblemError('not-found', 'This schedule is not there any more.');
-    if (isRemoved === isThere(one)) this.put({ ...one, removedAt: isRemoved ? this.clock.now() : null, ...(!isRemoved && { after: this.wall() }) });
+    if (isRemoved === isThere(one)) this.put({ ...one, removedAt: isRemoved ? this.clock.now() : null, ...(!isRemoved && { after: this.wall(), ...(one.isOn && this.isOver(one) && OVER) }) });
     return {};
   }
 
@@ -171,11 +175,15 @@ class Schedules {
   look(): Promise<void> {
     return this.inTurn(async () => {
       const now = this.clock.now();
-      if (now - this.lookedAt > ASLEEP) this.notBefore = now + SETTLE;
-      if (this.notBefore - now > SETTLE) this.notBefore = now; // The clock was set back.
+      const wasAsleep = now - this.lookedAt > ASLEEP;
       this.lookedAt = now;
       for (const id of this.all.keys()) this.finish(id);
       const due = [...this.all.values()].flatMap((one) => this.dueOf(one) ?? []);
+      for (const { id, meantFor } of due) {
+        const known = this.settles.get(id);
+        if (known?.meantFor !== meantFor) this.settles.set(id, { meantFor, at: wasAsleep ? now + SETTLE : now });
+        else if (known.at - now > SETTLE) known.at = now; // The clock was set back.
+      }
       // Who waited longest goes first.
       for (const { id, meantFor } of due.sort((a, b) => (a.meantFor < b.meantFor ? -1 : 1))) {
         if (this.isStopped) return;
@@ -188,10 +196,11 @@ class Schedules {
   }
 
   private async tryOne(id: string, meantFor: Moment) {
-    const one = this.all.get(id)!;
-    const run = this.lastRunOf(one);
+    const one = this.all.get(id);
+    if (!one || !this.isDue(one, meantFor)) return; // The user changed it while another one started.
+    const run = this.runningOf(one);
     if (run) return void this.waits.set(one.id, run);
-    if (this.clock.now() < this.notBefore || this.working() >= AT_ONCE) return void this.waits.set(one.id, { kind: 'soon' });
+    if (this.clock.now() < (this.settles.get(id)?.at ?? 0) || this.working() >= AT_ONCE) return void this.waits.set(one.id, { kind: 'soon' });
     if (!this.host.project(one.projectId)) {
       this.waits.delete(one.id);
       return this.put({ ...one, isOn: false, offBecause: 'Its project is not there any more.' });
@@ -199,14 +208,14 @@ class Schedules {
     const before = this.waits.get(one.id);
     const wait = (problem: Problem) => this.waits.set(one.id, { kind: 'problem', problem, since: before?.kind === 'problem' ? before.since : this.clock.now() });
     const problem = await this.problemOf(one, false);
-    if (this.isStopped || this.all.get(id) !== one) return; // The user changed it meanwhile, and that looks again.
+    if (this.isStopped || this.all.get(id) !== one || !this.isDue(one, meantFor)) return; // Changed again. The next look goes by that.
     if (problem === 'soon') return void this.waits.set(one.id, { kind: 'soon' });
     if (problem) return void wait(problem);
     try {
       await this.begin(one, { key: meantFor, meantFor });
       this.waits.delete(one.id);
     } catch (error) {
-      if (this.isStopped) return;
+      if (this.isStopped || !this.isDue(this.all.get(id)!, meantFor)) return;
       if (!(error instanceof ProblemError)) this.host.fault('starting a scheduled chat', error);
       wait(toProblem(error));
     }
@@ -234,8 +243,20 @@ class Schedules {
     if (now !== one.after) this.put({ ...one, after: now });
     if (time !== null && !hadIt) return { id, meantFor: momentOf(time) };
     this.waits.delete(id);
+    this.settles.delete(id);
+    if (this.isOver(one)) this.put({ ...one, after: now, ...OVER });
     return null;
   }
+
+  /** Whether exactly this run still has to start. */
+  private isDue(one: Stored, meantFor: Moment): boolean {
+    if (!one.isOn || !isThere(one)) return false;
+    const time = lastTime(one.when, one.after, this.wall());
+    return time !== null && momentOf(time) === meantFor;
+  }
+
+  /** It was for once, and that moment is behind us. */
+  private isOver = ({ when }: Stored) => when.kind === 'once' && !nextTimes(when, this.wall()).length;
 
   private async begin(one: Stored, starting: NonNullable<Stored['starting']>): Promise<string> {
     const { id, text, projectId, agentId, modelId, effortId, modeId, limit, when } = one;
@@ -247,6 +268,11 @@ class Schedules {
       await this.host.chats.start({ text, projectId, agentId, modelId, effortId, modeId, limit, messageId }, {
         title: `${name}, ${dateInWords(at)}${when.kind === 'hours' ? `, ${at.slice(11)}` : ''}`,
         schedule: { id, name },
+        // The user can have turned it off or written something else since. Then the next look sees what there is to do.
+        mayStart: () => {
+          const now = this.all.get(id);
+          return now !== undefined && isThere(now) && isSame(now, one) && (starting.meantFor === null || this.isDue(now, starting.meantFor));
+        },
       });
     } catch (error) {
       // It can go wrong after the chat is there. Then the chat says so itself.
@@ -260,7 +286,7 @@ class Schedules {
   private began(id: string, { key, meantFor }: NonNullable<Stored['starting']>, chatId: string) {
     const one = this.all.get(id)!; // The user may have changed it while it started.
     const run: Run = { id: key, meantFor, startedAt: this.clock.now(), chatId };
-    const old = this.runsOf(id).slice(MOST_RUNS - 1);
+    const old = this.runsOf(id).slice(MOST_RUNS - 1).filter((each) => this.host.chats.now(each.chatId) === 'still');
     this.put({
       ...one,
       starting: null,
@@ -286,6 +312,8 @@ class Schedules {
       // Without trust the start says so, and names it.
       if (folder && !(await access(folder).then(() => true, () => false))) return { code: 'folder-missing', message: `${folder} is not there.`, fix: 'Is it on a disk that is not connected?' };
     }
+    const problem = await this.host.chats.cannotCopy(projectId);
+    if (problem) return problem;
     const agent = this.host.agents.get(agentId);
     if (agent && !agent.problem) return null;
     if (!isAsked && this.clock.now() - this.agentsAt < AGENT_AGAIN && this.clock.now() >= this.agentsAt) return agent?.problem ?? 'soon';
@@ -296,15 +324,15 @@ class Schedules {
     return isAsked ? { code: 'agent-unavailable', message: 'This agent is not available.', fix: 'If Puffin just started, try again in a moment.' } : 'soon';
   }
 
-  /** The last run, while it is not over. */
-  private lastRunOf({ id }: Stored): Extract<Waits, { kind: 'run' }> | null {
-    const chatId = this.runsOf(id)[0]?.chatId;
-    const now = chatId ? this.host.chats.now(chatId) : 'still';
-    return now === 'still' ? null : { kind: 'run', chatId: chatId!, isAsking: now === 'asking' };
+  /** The run that is not over. Not always the last one: the clock can have been set back since. */
+  private runningOf({ id }: Stored): Extract<Waits, { kind: 'run' }> | null {
+    const all = this.runsOf(id).map(({ chatId }) => ({ chatId, now: this.host.chats.now(chatId) }));
+    const run = all.find(({ now }) => now === 'working') ?? all.find(({ now }) => now === 'asking');
+    return run ? { kind: 'run', chatId: run.chatId, isAsking: run.now === 'asking' } : null;
   }
 
   private working(): number {
-    return [...this.all.values()].filter((one) => this.lastRunOf(one)?.isAsking === false).length;
+    return [...this.all.values()].filter((one) => this.runningOf(one)?.isAsking === false).length;
   }
 
   private runsOf(id: string): Run[] {
@@ -334,6 +362,12 @@ class Schedules {
     if (!model) throw new ProblemError('invalid', `${agent.name} does not have this model.`, 'Choose another model.');
     const without = model.withoutModes.find((each) => each.modeId === modeId);
     if (without || !agent.modes.some((each) => each.id === modeId)) throw new ProblemError('invalid', without?.reason ?? `${agent.name} does not have this mode.`, 'Choose another mode.');
+  }
+
+  /** It works while nobody looks, so never in the user's own folder: there is no result, Accept or way back there. */
+  private async checkCopy({ projectId }: Written) {
+    const problem = await this.host.chats.cannotCopy(projectId);
+    if (problem) throw new ProblemError(problem.code, problem.message, problem.fix);
   }
 
   private isFull({ agentId, modeId }: Pick<Stored, 'agentId' | 'modeId'>): boolean {
@@ -374,6 +408,9 @@ class Schedules {
 }
 
 const isThere = ({ removedAt }: Stored) => removedAt === null;
+const OVER = { isOn: false, offBecause: 'Its time has passed.' };
+/** What a chat is started with. */
+const isSame = (one: Stored, other: Stored) => (['name', 'text', 'projectId', 'agentId', 'modelId', 'effortId', 'modeId', 'limit'] as const).every((key) => one[key] === other[key]);
 const messageOf = (id: string, key: string) => `schedule-${id}-${key}`;
 const runKey = (id: string, key: string) => `run:${id}:${key}`;
 const nameOf = ({ name, text }: Written) => name || text.trim().split('\n')[0]!.slice(0, 60);

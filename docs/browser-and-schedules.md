@@ -100,7 +100,7 @@ When a menu, dialog or card of Puffin would touch it, a still picture takes its 
 | It holds | |
 | --- | --- |
 | **Message, project, agent, model, effort** | As in a chat. When the model is gone, it says so and does not choose another |
-| **Mode** | Accept edits at first, never what the project or the last chat had. **Full access** only after one sentence that says what can happen while nobody looks, such as a push or a post. The question for sites where you signed in stays |
+| **Mode** | Accept edits at first, never what the project or the last chat had. **Full access** only after one sentence that says what can happen while nobody looks, such as a push or a post. The question for sites where you signed in stays. Another project or agent asks for that sentence again |
 | **When** | On chosen days of the week at a time; every so many hours on chosen days, all day or between two times; every month on a day (or its last day, when it has no such day); or once |
 | **Limit** | None at first. An amount per run, if you want |
 
@@ -118,12 +118,15 @@ Only you make or change one; an agent has no tool for it. **A run is an ordinary
 | --- | --- |
 | Asleep, off, or Puffin not running at the time | Due, and starts once afterwards; the page says “Meant for 09:00”. Three missed days are one run |
 | The last run still works, or waits for you | Due, and starts when that turn ends. Two never overlap. A result that you did not accept holds nothing up |
+| No copy possible: a folder without git, or a repository without a commit | Refused when it is saved or turned on. When it happens later: due, with the reason and the way out. A run never works in your own folder |
 | Agent missing or signed out, no trust, folder away | Due, with the reason and the way out. Starts when it is solved; an agent is looked at again every 5 minutes |
 | The project is gone | The schedule turns itself off and says why |
 | You change the time, or turn it on | Counts from now. Earlier times are not made up for |
+| You turn it off, remove it or change it while it starts | Counts until the moment that its chat is made |
+| It was for once, and comes back with Undo after its time | Turned off, and says “Its time has passed.” |
 | Summer time | A 02:30 that does not exist runs at 03:00, when the clock is past it. When it comes twice, only the first counts |
 | Another time zone, or a clock set back | 09:00 is 09:00 where you are; the engine asks the system for the zone each time. What ran for a date and time does not run again |
-| Many due at once | Two scheduled runs work at a time, and who waits for you does not count; after sleep they begin 30 seconds later, when the network is back |
+| Many due at once | Two scheduled runs work at a time, and who waits for you does not count; after sleep each begins 30 seconds later, when the network is back |
 
 **Never twice.** A run has a key of its schedule and the date and time it was *meant* for, as on the wall clock. It is stored before the chat starts, and is also the message id of the first message, for which the engine already gives back the same chat instead of a second one. It looks at the clock every 15 seconds and sets no timers, so sleep needs no signal.
 

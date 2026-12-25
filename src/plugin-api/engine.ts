@@ -1,5 +1,5 @@
 import type { z } from 'zod';
-import type { Agent, ChangedFile, Chat, ChatRepository, Item, KeptCommit, Manifest, Params, Place, Project, Source, TestRun, Turn } from '../protocol/index.ts';
+import type { Agent, ChangedFile, Chat, ChatRepository, Item, KeptCommit, Manifest, Params, Place, Problem, Project, Source, TestRun, Turn } from '../protocol/index.ts';
 import type { CallParams, CallResult, Contract, TopicParams, TopicValue } from './contract.ts';
 
 /** The part of a plugin that runs in the engine. */
@@ -123,7 +123,9 @@ export interface Host {
      * be in the repository of the user. Such a chat starts in the mode that asks most. With a `messageId` that
      * came before, also before a crash, it gives that chat back and starts nothing.
      */
-    start(params: Params<'startChat'>, more?: { said?: string; ofOthers?: NonNullable<ChatRepository['ofOthers']>; title?: string; schedule?: Chat['schedule'] }): Promise<string>;
+    start(params: Params<'startChat'>, more?: { said?: string; ofOthers?: NonNullable<ChatRepository['ofOthers']>; title?: string; /** Also refuses a chat without a copy. */ schedule?: Chat['schedule']; /** Asked right before the chat is made. False refuses it. */ mayStart?: () => boolean }): Promise<string>;
+    /** Why a new chat in this project would work in the user's own folder. Null when each repository can have a copy. */
+    cannotCopy(projectId: string): Promise<Problem | null>;
     /** A chat that begins without its agent, with this as its first message. For what the user follows and may never need an agent. */
     open(params: Params<'startChat'>, more?: { /** Only `goOn` lets the agent work in it, always in the sandbox and with nobody to ask. Refused for an agent that cannot. */ alone?: Chat['byItself'] }): string;
     /**
