@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { expect, test } from 'vitest';
 import type { TurnInput } from '../src/engine/agents/agent.ts';
 import { FakeAgent } from '../src/engine/agents/fake.ts';
@@ -217,6 +218,64 @@ test('an agent with a problem is noticed again when the problem is gone', async 
   problem = null;
   await eventually(() => expect(client.state.agents[0]?.problem).toBeNull());
 }, 10_000);
+
+test('one no is not enough to say that nobody is signed in, and a wrong one is soon gone', async () => {
+  stop();
+  const no: Agent['problem'] = { code: 'agent-not-signed-in', message: 'Nobody is signed in.', fix: null };
+  const ready = await new FakeAgent().describe();
+  let asked = 0;
+  let says = [true]; // The last one stays: whether it is a no.
+  const describe = () => {
+    asked++;
+    return Promise.resolve({ ...ready, problem: (says.length > 1 ? says.shift() : says[0]) ? no : null });
+  };
+  const problemNow = (client: TestClient) => client.state.agents[0]?.problem;
+
+  // Right at the start.
+  says = [true, false];
+  await start(0, agentThat(() => Promise.resolve(), describe));
+  let client = await online();
+  // Puffin asks all agents again when a window opens after a while without one.
+  const openAgain = async () => {
+    client.close();
+    await sleep(5500);
+    client = await online(new TestClient());
+  };
+  await eventually(() => expect(client.state.agents).toHaveLength(1));
+  expect([problemNow(client), asked]).toEqual([null, 2]);
+
+  // It worked, and says no once.
+  says = [true, false];
+  let hasSaidNo = false;
+  await openAgain();
+  const look = setInterval(() => (hasSaidNo ||= problemNow(client) !== null), 5);
+  await eventually(() => expect(asked).toBe(4));
+  await sleep(200);
+  clearInterval(look);
+  expect(hasSaidNo).toBe(false);
+
+  // Three in a row are believed, and after that one yes is enough.
+  says = [true, true, true, false];
+  await openAgain();
+  await eventually(() => expect(problemNow(client)).toMatchObject({ code: 'agent-not-signed-in' }));
+  expect(asked).toBe(7);
+  await eventually(() => expect(problemNow(client)).toBeNull());
+  expect(asked).toBe(8);
+}, 60_000);
+
+test('an agent that may be signed out does not hold up the others', async () => {
+  stop();
+  const says = async (id: 'codex' | 'antigravity' | 'fake', isOut: boolean): Promise<Agent> => ({ ...(await new FakeAgent(0, id).describe()), ...(isOut && { problem: { code: 'agent-not-signed-in', message: 'Nobody is signed in.', fix: null } }) });
+  await start(0, [agentThat(() => Promise.resolve(), () => says('fake', true)), agentThat(() => Promise.resolve(), () => says('codex', false)), agentThat(() => Promise.resolve(), () => says('antigravity', false))]);
+  const client = await online();
+  const ids = (one: TestClient) => one.state.agents.map(({ id }) => id);
+  // Asking again takes seconds, so the first is not there yet.
+  await eventually(() => expect(ids(client)).toEqual(['codex', 'antigravity']));
+  await eventually(() => expect(ids(client)).toHaveLength(3));
+  expect(client.state.agents.find(({ id }) => id === 'fake')?.problem).toMatchObject({ code: 'agent-not-signed-in' });
+  client.close();
+  expect(ids(await online(new TestClient()))).toEqual(['fake', 'codex', 'antigravity']);
+}, 30_000);
 
 test('a turn in a folder that is gone says so, and goes on with the same message when it is back', async () => {
   stop();

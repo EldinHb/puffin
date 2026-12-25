@@ -438,3 +438,18 @@ test('what clashes without lines is not said to change the same lines', async ()
   commit('of the user', () => write('b.txt', 'b\nmore\n'));
   expect(await accept(begun)).toMatchObject({ problem: { message: 'Newer commits on main clash with this work: b.txt. Nothing was changed.' } });
 });
+
+test.each(['Accept', 'bringing it up to date'])('what only the setup changed gives way to newer commits with %s, and stays where there are none', async (how) => {
+  const begun = await begin('echo 1 > n.txt', { setup: 'echo by the setup >> a.txt; echo by the setup >> b.txt' });
+  expect(filesIn(begun)).toEqual(['added n.txt']);
+  commit('of the user', () => write('a.txt', 'of the user\n'));
+  if (how === 'Accept') {
+    expect(await accept(begun)).toMatchObject({ ok: true });
+    expect(begun.client.chat(begun.chatId).items.some((item) => item.kind === 'step' && item.about?.includes('clashes'))).toBe(false);
+  } else await begun.client.ask('solveConflict', naming(result(begun)));
+  await eventually(() => expect(readFileSync(inCopy(begun, 'a.txt'), 'utf8')).toBe('of the user\n'));
+  expect(readFileSync(inCopy(begun, 'b.txt'), 'utf8')).toBe('b\nby the setup\n');
+  await begun.say('echo 2 > m.txt');
+  expect(clashesOf(begun)).toEqual([]);
+  expect(filesIn(begun)).toEqual(how === 'Accept' ? ['added m.txt'] : ['added m.txt', 'added n.txt']);
+});

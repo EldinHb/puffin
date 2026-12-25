@@ -97,11 +97,13 @@ export interface Recovered {
 
 export interface Accepted extends NonNullable<ChangedRepository['accepted']> {
   repositoryId: string;
+  /** Files in the copy where what the agent did after its result clashes with what came in. */
+  clashing?: string[];
 }
 
 export interface Finished {
   /** Only those that differ from the user's. `message` is that of the agent's own commit, when it made one for all of it. */
-  repositories: (Pick<ChangedRepository, 'repositoryId' | 'files' | 'clashes' | 'gaps' | 'skippedHooks'> & { message: string | null })[];
+  repositories: (Pick<ChangedRepository, 'repositoryId' | 'files' | 'clashes' | 'gaps' | 'skippedHooks' | 'notes'> & { message: string | null })[];
   /** False when nothing changed since the last time. */
   isNew: boolean;
   /** What changed in this turn in the copies that the chat may only read. It is not in the result. */

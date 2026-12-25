@@ -72,6 +72,10 @@ type AskId = Pick<Params<'answerApproval'>, 'chatId' | 'turnId' | 'itemId'>;
 type RepositoryAnswer = RepositoryItem['answer'];
 type AnyAnswer = boolean | Answer | PlanAnswer | RepositoryAnswer;
 
+/** How often in a row an agent has to say that nobody is signed in, and the milliseconds in between. */
+const SIGNED_OUT = { times: 3, askAgain: 1500 };
+const isSignedOut = ({ problem }: Agent) => problem?.code === 'agent-not-signed-in';
+
 interface RunningTurn {
   stop: AbortController;
   /** Hands the user's answer to the agent, per open item. */
@@ -234,22 +238,29 @@ export class Chats {
     if (this.isFinding) return;
     this.isFinding = true;
     try {
-      const asked = this.adapters.map(async (adapter) => {
-        const before = [...this.agents.values()].find((one) => one.adapter === adapter);
-        if (before && !only(before.agent)) return null;
-        const processes: ProcessTree[] = [];
-        const agent = await adapter.describe((pid) => processes.push(new ProcessTree(this.store, pid)));
-        await Promise.all(processes.map((one) => one.end()));
-        return isDeepStrictEqual(before?.agent, agent) ? null : { adapter, agent };
+      const asked = this.adapters.map((adapter) => {
+        const doubt = Promise.withResolvers<void>();
+        const answer = (async () => {
+          const before = [...this.agents.values()].find((one) => one.adapter === adapter);
+          if (before && !only(before.agent)) return null;
+          const agent = await this.describe(adapter, before?.agent, doubt.resolve);
+          return isDeepStrictEqual(before?.agent, agent) ? null : { adapter, agent };
+        })();
+        return { answer, first: Promise.race([answer, doubt.promise.then(() => 'in doubt' as const)]) };
       });
-      // Always in the same order, whoever answers first: the window starts with the first that works.
-      for (const waiting of asked) {
-        const one = await waiting;
-        if (!this.store.isOpen) return;
-        if (!one) continue;
+      const show = (one: Awaited<(typeof asked)[number]['answer']>) => {
+        if (!one || !this.store.isOpen) return;
         this.agents.set(one.agent.id, one);
         this.store.announce({ type: 'agent', agent: this.shown(one.agent) });
+      };
+      // Always in the same order, whoever answers first: the window starts with the first that works. Only one in doubt holds up nobody.
+      const inDoubt: (typeof asked)[number]['answer'][] = [];
+      for (const { answer, first } of asked) {
+        const one = await first;
+        if (one === 'in doubt') inDoubt.push(answer);
+        else show(one);
       }
+      await Promise.all(inDoubt.map(async (answer) => show(await answer)));
     } finally {
       this.isFinding = false;
     }
@@ -269,8 +280,25 @@ export class Chats {
     }
   }
 
+  /**
+   * An agent can say wrongly that nobody is signed in: `claude` does when macOS does not give it the key for
+   * a moment. So it has to say so a few times in a row. Until then what was known stays, and a turn shows a real fault.
+   */
+  private async describe(adapter: AgentAdapter, before: Agent | undefined, isInDoubt: () => void): Promise<Agent> {
+    for (let times = 1; ; times++) {
+      const processes: ProcessTree[] = [];
+      const agent = await adapter.describe((pid) => processes.push(new ProcessTree(this.store, pid)));
+      await Promise.all(processes.map((one) => one.end()));
+      const isNews = isSignedOut(agent) && !(before && isSignedOut(before));
+      if (!isNews || times === SIGNED_OUT.times || !this.store.isOpen) return agent;
+      isInDoubt();
+      await sleep(SIGNED_OUT.askAgain);
+    }
+  }
+
   agentList(): Agent[] {
-    return [...this.agents.values()].map(({ agent }) => this.shown(agent));
+    // In the order of the adapters, also when one of them came later.
+    return this.adapters.flatMap((adapter) => [...this.agents.values()].filter((one) => one.adapter === adapter)).map(({ agent }) => this.shown(agent));
   }
 
   /** With the mode for new chats that the user chose. */
@@ -945,7 +973,7 @@ export class Chats {
       const showSetup = show({ ...doing, output: null, state: 'working' });
       const { hasWorked, output } = await this.copies!.run(copy, setup, false, signal);
       const changed = hasWorked && (!known || chat.byItself) ? await this.copies!.afterSetup(this.store.chat(chatId)!, id) : [];
-      const about = changed.length ? visible(`This changed ${changed.slice(0, 5).join(', ')}${changed.length > 5 ? ` and ${changed.length - 5} more` : ''}. That stays in the copy: it is not in the result, unless the agent changes it further.`) : undefined;
+      const about = changed.length ? visible(`This changed ${changed.slice(0, 5).join(', ')}${changed.length > 5 ? ` and ${changed.length - 5} more` : ''}. ${chat.byItself ? 'The agent begins without that, with the files as they are in the pull request.' : 'That stays in the copy: it is not in the result, unless the agent changes it further.'}`) : undefined;
       showSetup({ ...doing, ...(about && { about }), output: visible(output), state: hasWorked ? 'done' : 'failed' });
       if (!hasWorked) throw new ProblemError('setup-failed', `The setup command of ${name} did not work, so the agent did not start with it.`, 'Look at what it printed, correct it, then choose Continue.');
     }

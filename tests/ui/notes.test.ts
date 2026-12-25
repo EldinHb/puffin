@@ -31,6 +31,15 @@ test('what differs stands with its repository, the rest is said once', () => {
   expect(settingsOf).toBe('web');
 });
 
+test('what the engine leaves out is said in its own words, with the repository it is about', () => {
+  const leftOut = 'Left out, because only the setup changed it: package-lock.json.';
+  const all = [repository('web', { test: 'x' }), repository('api', { test: 'x' })];
+  const of = (...notes: (string[] | undefined)[]) =>
+    notesOn({ repositories: notes.map((one, at) => changed(all[at]!.id, { tests: passed, notes: one })) }, chat({ id: 'web' }, { id: 'api' }), all, false);
+  expect(of([leftOut], undefined)).toMatchObject({ own: new Map([['web', [leftOut]], ['api', []]]), common: [] });
+  expect(of([leftOut], [leftOut])).toMatchObject({ own: new Map([['web', []], ['api', []]]), common: [leftOut] });
+});
+
 test('one uncommitted change is not counted', () => {
   const of = (uncommitted: number) => notesOn({ repositories: [changed('web', { tests: passed })] }, chat({ id: 'web', uncommitted }), [repository('web', { test: 'x' })], false).common;
   expect([1, 3].map(of)).toEqual([['The agent worked without your uncommitted change.'], ['The agent worked without your 3 uncommitted changes.']]);
