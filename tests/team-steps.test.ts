@@ -27,6 +27,7 @@ const OLD = Array(2).fill(['one\ntwo\n', null, 'x\n', 'lead\n', null]);
 const NEW = Array(2).fill(['one\ntwo\nwork\n', 'new\n', null, 'lead\n', null]);
 /** What the worker has before it gets the work of the lead. */
 const OWN = Array(2).fill(['one\ntwo\nwork\n', 'new\n', null, null, null]);
+const TAKEN = { isTaken: true, changed: [] };
 const users = (home: string) => NAMES.map((name) => wholeOf(join(home, name)));
 
 async function makeHome(home: string) {
@@ -111,7 +112,7 @@ beforeAll(async () => {
     const { faults, result } = await withFaults({}, (): Promise<unknown> => (what === 'bring' ? bring(all) : all.copies.takeIn(lead(all), worker(all), task(all))));
     steps[what] = faults.count;
     if (what === 'bring') expect(result).toMatchObject({ clashes: [], changes: [{ files: [{}, {}, {}] }, { files: [{}, {}, {}] }] });
-    else expect([result, filesOf(lead(all)), filesOf(worker(all))]).toEqual([true, NEW, NEW]);
+    else expect([result, filesOf(lead(all)), filesOf(worker(all))]).toEqual([TAKEN, NEW, NEW]);
     all.store.close();
   }
   expect(users(home)).toEqual(before);
@@ -153,7 +154,7 @@ for (const part of Array.from({ length: PARTS }, (_, index) => index)) for (cons
       const isDone = all.store.jobs().some((job) => job.kind === 'join' && job.taskId === 'task' && job.isDone);
       expect(filesOf(lead(all)), `step ${at}`).toEqual(isDone ? NEW : OLD);
       if (result) expect(isDone).toBe(true);
-      if (!isDone) expect(await all.copies.takeIn(lead(all), worker(all), task(all)), `step ${at}`).toBe(true);
+      if (!isDone) expect(await all.copies.takeIn(lead(all), worker(all), task(all)), `step ${at}`).toEqual(TAKEN);
       expect([filesOf(lead(all)), filesOf(worker(all))], `step ${at}`).toEqual([NEW, NEW]);
       expect(all.store.jobs().filter((job) => job.kind !== 'join' || !job.isDone)).toEqual([]);
       expect(users(home)).toEqual(before);
@@ -178,7 +179,7 @@ for (const part of Array.from({ length: PARTS }, (_, index) => index)) for (cons
       const now = filesOf(worker(all)).map((files) => files.slice(0, 3));
       expect(now, `step ${at}`).toEqual(OWN.map((files: unknown[]) => files.slice(0, 3)));
       expect(await bring(all), `step ${at}`).toMatchObject({ clashes: [], changes: [{ files: [{}, {}, {}] }, { files: [{}, {}, {}] }] });
-      expect(await all.copies.takeIn(lead(all), worker(all), task(all))).toBe(true);
+      expect(await all.copies.takeIn(lead(all), worker(all), task(all))).toEqual(TAKEN);
       expect(filesOf(lead(all)), `step ${at}`).toEqual(NEW);
       all.store.close();
       return '';
@@ -186,15 +187,15 @@ for (const part of Array.from({ length: PARTS }, (_, index) => index)) for (cons
   });
 }
 
-test('when the lead has something else by then, nothing is taken in, and the next time has both', async () => {
+test('when the lead has something else by then, nothing is taken in, and the next time has both', { timeout: 300_000 }, async () => {
   reset(homes[0]!, 'brought');
   const all = open(homes[0]!);
   const folder = lead(all).repositories[1]!.worktree!.folder;
   writeFileSync(join(folder, 'later.txt'), 'later\n');
-  expect(await all.copies.takeIn(lead(all), worker(all), task(all))).toBe(false);
+  expect(await all.copies.takeIn(lead(all), worker(all), task(all))).toEqual({ isTaken: false, changed: ['later.txt'] });
   expect(filesOf(lead(all))).toEqual(OLD);
   await bring(all);
-  expect(await all.copies.takeIn(lead(all), worker(all), task(all))).toBe(true);
+  expect(await all.copies.takeIn(lead(all), worker(all), task(all))).toEqual(TAKEN);
   expect([filesOf(lead(all)), read(folder, 'later.txt')]).toEqual([NEW, 'later\n']);
   all.store.close();
 });

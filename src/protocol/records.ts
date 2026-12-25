@@ -238,6 +238,8 @@ export const Team = z.object({
   messages: z.number().int(),
   /** Repositories of which the tests failed at the last check, and just as much without the task that was checked. So they hold no task back. Say so. */
   testsFailAlready: z.array(id).optional(),
+  /** Of those, where the tests said something else with a task than without it, also after its worker had looked at that. "The tests failed before, and maybe in a new way." */
+  testsMayFailAnew: z.array(id).optional(),
 });
 export type Team = z.infer<typeof Team>;
 
@@ -759,6 +761,10 @@ export const Task = z.object({
       tests: z.array(TestRun.extend({ repositoryId: id })),
     })
     .nullable(),
+  /** Its tests or the setup of its copy wait until those of this team are done, because they run one at a time on the whole computer. Null when nothing waits. */
+  waitsFor: z.object({ chatId: id, title: z.string(), what: z.enum(['tests', 'setup']) }).nullable().optional(),
+  /** Repositories of which its worker heard that the tests, which failed already, say something else with its work. It hears that once. */
+  heardOfNewFailures: z.array(id).optional(),
   /** What it changed, as it was handed in. */
   changes: z.array(z.object({ repositoryId: id, files: z.array(ChangedFile) })),
   /** When it came into the work of the lead. For a review: when it was over. */

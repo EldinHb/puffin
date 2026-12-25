@@ -7,7 +7,7 @@ import { ProblemError, visible, type ChangedFile, type Chat, type ChatRepository
 import { branchOf, commitAsUser, commitAt, hiddenCommit, isAncestor, mergeFrom, nullIfNone, parentsOf, treeOf, type Merged } from './commits.ts';
 import { cloneFiles, cloneFolder } from './clone.ts';
 import { clashesIn, clashesOf, inNewCopy, isOpen, namesOf, stillClashing, stillOpen, unfinishedIn, withClashes, withSolved, type Clash } from './clashes.ts';
-import { HalfDoneError, type Accepted, type Copies, type Finished, type Recovered, type TellSaved } from './copies.ts';
+import { HalfDoneError, type Accepted, type Copies, type Finished, type Quiet, type Recovered, type TellSaved } from './copies.ts';
 import { gitPlacesOf, runsOwnHook } from './folder.ts';
 import { capture, changedFiles, checkpointCommit, deleteCheckpoint, fillWorktree, git, GitError, isBinaryText, putWorktree, replaceKept, repositoryOf, uncommittedIn, withEntriesOf, withoutSubmodules } from './git.ts';
 import type { Job, Put, TeamPut, SetUp } from './jobs.ts';
@@ -58,6 +58,8 @@ export class Worktrees implements Copies {
   private readonly began = new Map<string, Set<string>>();
   /** Setup commands and tests of teams are the heavy part, so on the whole computer they run one after another. */
   private quietly: Promise<void> = Promise.resolve();
+  private quietNow: Quiet | null = null;
+  private readonly waiting = new Set<Quiet>();
 
   constructor(
     private readonly store: Store,
@@ -284,11 +286,24 @@ export class Worktrees implements Copies {
     await this.withoutOwnMerge(chat, repositoryId, last);
   }
 
-  run(copy: Worktree, command: string, inSandbox: boolean | Omit<Closed, 'hidden'>, signal: AbortSignal, isQuiet = false) {
-    const start = () => runCommand(this.store, copy, command, typeof inSandbox === 'object' ? { ...inSandbox, hidden: this.hidden() } : inSandbox, signal, isQuiet);
-    if (!isQuiet) return start();
+  run(copy: Worktree, command: string, inSandbox: boolean | Omit<Closed, 'hidden'>, signal: AbortSignal, quiet?: Quiet) {
+    const start = () => runCommand(this.store, copy, command, typeof inSandbox === 'object' ? { ...inSandbox, hidden: this.hidden() } : inSandbox, signal, quiet !== undefined);
+    if (!quiet) return start();
     // Who is stopped while it waits for another one does not wait any longer.
-    const ran = Promise.race([this.quietly, stopped(signal)]).then(start);
+    const ran = Promise.race([this.quietly, stopped(signal)])
+      .then(() => {
+        this.waiting.delete(quiet);
+        this.quietNow = quiet;
+        quiet.waitsFor(null);
+        for (const one of this.waiting) one.waitsFor(quiet);
+        return start();
+      })
+      .finally(() => {
+        if (this.waiting.delete(quiet)) quiet.waitsFor(null);
+        if (this.quietNow === quiet) this.quietNow = null;
+      });
+    this.waiting.add(quiet);
+    if (this.quietNow) quiet.waitsFor(this.quietNow);
     this.quietly = Promise.allSettled([this.quietly, ran]).then(() => {});
     return ran;
   }
@@ -870,7 +885,9 @@ export class Worktrees implements Copies {
     await this.join({ kind: 'join', id: `bring-${worker.id}`, puts });
   }
 
-  async withoutTask(worker: Chat, lead: Chat) {
+  async withoutTask(worker: Chat, lead: Chat, task: Task) {
+    await this.finishJoins(worker.id); // Keeps what changed in the test before this one.
+    await this.afterTests(worker, task, true);
     for (const { repositoryId, worktree: { top, branch } } of this.shared(worker, lead)) {
       const { repository, commit } = this.store.checkpointIn(repositoryId, worker.id, `team-${worker.id}`)!;
       await putWorktree(top, { branch, head: commit, tree: await treeOf(repository, commit) });
@@ -898,21 +915,29 @@ export class Worktrees implements Copies {
   }
 
   async beforeTests(worker: Chat, task: Task) {
+    await this.afterTests(worker, task);
+    await this.finishJoins(worker.id); // What someone changed since it was handed in is kept, and the tests get exactly the task.
+    await this.afterTests(worker, task);
+  }
+
+  /** The copy becomes what was handed in again. What else is in it then, of the tests or of someone, is kept. With `isWithout` the tests run without the task. */
+  private async afterTests(worker: Chat, task: Task, isWithout = false) {
     const puts: TeamPut[] = [];
     for (const { repositoryId, worktree: { top, branch } } of this.all(worker)) {
       const handed = this.store.checkpointIn(repositoryId, worker.id, handedIn(task));
       if (!handed) continue;
       const [head] = await parentsOf(handed.repository, handed.commit);
-      puts.push({ chatId: worker.id, repositoryId, top, branch, head: head!, tree: await treeOf(handed.repository, handed.commit) });
+      puts.push({ chatId: worker.id, repositoryId, top, branch, head: head!, tree: await treeOf(handed.repository, handed.commit), from: isWithout ? this.store.checkpointIn(repositoryId, worker.id, `team-${worker.id}`)?.commit : handed.commit });
     }
     // Not done now, but by the first who needs these copies.
     this.store.putJob({ kind: 'join', id: `tested-${worker.id}`, puts });
   }
 
-  async takeIn(lead: Chat, worker: Chat, task: Task): Promise<boolean> {
+  async takeIn(lead: Chat, worker: Chat, task: Task): Promise<{ isTaken: boolean; changed: string[] }> {
     await this.finishJoins(worker.id);
     const puts: TeamPut[] = [];
-    let isAsSeen = true;
+    let isTaken = true;
+    const changed: string[] = [];
     for (const one of this.shared(worker, lead)) {
       const { repositoryId, worktree } = one;
       const repository = await this.repositoryOf(repositoryId);
@@ -921,7 +946,8 @@ export class Worktrees implements Copies {
       const now = this.hasWork(own.worktree) ? await this.keepNow(lead, own, `state-${lead.id}`) : await this.stateOf(lead, repositoryId);
       const [seen, handed] = [`team-${worker.id}`, handedIn(task)].map((id) => this.store.checkpointIn(repositoryId, worker.id, id));
       if (!seen || !handed || now.tree !== (await treeOf(repository, seen.commit))) {
-        isAsSeen = false;
+        isTaken = false;
+        if (seen) changed.push(...(await this.changes(own, await treeOf(repository, seen.commit), now.tree)).map(({ path }) => path));
         continue;
       }
       const tree = await treeOf(repository, handed.commit);
@@ -929,11 +955,11 @@ export class Worktrees implements Copies {
       const [head] = await parentsOf(repository, now.commit);
       puts.push(
         { chatId: lead.id, repositoryId, top: own.worktree.top, branch: own.worktree.branch, head: head!, tree, clashes: await stillOpen(repository, tree, inNewCopy(now.clashes)), from: now.commit },
-        { chatId: worker.id, repositoryId, top: worktree.top, branch: worktree.branch, head: await hiddenCommit(repository, tree, [head!], OF_TEAM), tree, bases: [`team-${worker.id}`] },
+        { chatId: worker.id, repositoryId, top: worktree.top, branch: worktree.branch, head: await hiddenCommit(repository, tree, [head!], OF_TEAM), tree, bases: [`team-${worker.id}`], from: handed.commit },
       );
     }
-    if (isAsSeen) await this.join({ kind: 'join', id: `take-${task.id}`, taskId: task.id, puts });
-    return isAsSeen;
+    if (isTaken) await this.join({ kind: 'join', id: `take-${task.id}`, taskId: task.id, puts });
+    return { isTaken, changed };
   }
 
   async taskDiff(worker: Chat, task: Task, repositoryId: string, path: string): Promise<FileDiff> {

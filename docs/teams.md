@@ -57,13 +57,17 @@ There is no `update_task` and no `finish`: the engine knows both.
 2. **`hand_in` puts the task in a queue**, one at a time per chat. The engine brings the lead's state into the worker's copy, the way “Bring it up to date” works for your branch now.
 3. **A clash** goes to that worker: it came second and knows its own intent. Whether it is solved is decided as for Accept, by the list of open files and the markers.
 4. **The project's test command** runs in the worker's copy. When it fails, the worker gets the output.
-5. **Then the lead's copy takes exactly that state,** once the lead has no turn. If the lead changed something meanwhile, step 2 runs again.
+5. **Then the lead's copy takes exactly that state,** once the lead has no turn. If the lead changed something meanwhile, step 2 runs again. When that happens 4 times without a turn of the lead, a program keeps writing there: the team stops and names the files.
+
+**What else changed in a worker's copy** after it handed in, by you or by the tests, does not go in. What git does not ignore of it is kept, as after “Bring back”.
+
+**Stop while a task goes in** does not break that off. Until Puffin has looked at the work afterwards, the card says that it is not whole and cannot be accepted or thrown away.
 
 This replaces “merge into the chat's branch, then test”, where one bad task stops everyone who starts after it.
 
 **Measured, with our own `mergeFrom`:** two tasks changed other lines of one file and both went in; then the first changed its own line again. With the point where it started as the base, git reports a clash that is none. With what it handed in last, or a copy that was brought up to date first, it merges cleanly. Step 2 does the latter every time. A merge took 0.14 s with 4,000 files.
 
-**Tests that failed before the team began** hold nobody back. When a task fails its tests, they run once more without it, on what the lead has. When they fail there too, the task is not sent back, and the team says that they fail (`team.testsFailAlready`). So nothing is spent when they pass. Without a test command, clashes are the only check, and the result says that too.
+**Tests that failed before the team began** hold nobody back. When a task fails its tests, they run once more without it, on what the lead has. When they fail there too, the task is not sent back, and the team says that they fail (`team.testsFailAlready`). What the two runs printed is compared, without times, places and what passed. When something is new, the worker hears it once, with the new lines; when it is still so after that, the task goes in, and the lead and the result say that the tests failed before, and maybe in a new way (`team.testsMayFailAnew`). So nothing is spent when they pass. Without a test command, clashes are the only check, and the result says that too.
 
 **The reviewer** did not write any of it: a new session, from another vendor than the builders when there is one, on a copy that it can only read. It gets the tasks, the whole difference and the outcome of the tests, not the reasoning of the builders. Findings go to the worker of that task, which hands in again. A review counts for exactly the files it saw: when they change, it is open again. After two rounds the lead tells you what is still open. The plan has a review unless you take it off.
 
@@ -115,7 +119,7 @@ So every circle ends at the lead, and that of the lead ends at you.
 
 **A notification** comes when the team needs you or is done, never per task. `needsYou` and `chatStatus` say exactly that.
 
-**At once:** 3 workers per chat and 6 on the whole computer; the rest wait for a free place. Your own chats and leads never wait. Setup and test commands of teams run one at a time, because those are the heavy part. Measured on this Mac (18 cores, 64 GB, load about 22): one copy of 4,000 files in 3.7 s, three at once in 4.9 s, six in 9.7 s, and the free room on the disk changed by less than 25 MB, which is within the noise. Of the agents that ran here, `claude` took 245 to 334 MB and `codex app-server` 134 MB, without the commands they start.
+**At once:** 3 workers per chat and 6 on the whole computer; the rest wait for a free place. Your own chats and leads never wait. Setup and test commands of teams run one at a time, because those are the heavy part. A task that waits for those of another team says so (`task.waitsFor`), and a command has its half hour from when it starts. Measured on this Mac (18 cores, 64 GB, load about 22): one copy of 4,000 files in 3.7 s, three at once in 4.9 s, six in 9.7 s, and the free room on the disk changed by less than 25 MB, which is within the noise. Of the agents that ran here, `claude` took 245 to 334 MB and `codex app-server` 134 MB, without the commands they start.
 
 ## 6. What stays, and what costs without giving
 

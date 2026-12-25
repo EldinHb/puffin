@@ -1,5 +1,7 @@
 import { logFault } from './log.ts';
-import type { Copies } from './copies.ts';
+import type { Copies, Quiet } from './copies.ts';
+import type { Ran } from './run-command.ts';
+import { newIn } from './test-output.ts';
 import type { Plan, TeamCalls } from './agents/agent.ts';
 import { newId, type Store } from './store.ts';
 import { ProblemError, toProblem, visible, workerMode, type Agent, type AgentMessage, type ChangedFile, type Chat, type Params, type Problem, type ProposedWorker, type Task, type TeamItem, type Turn } from '../protocol/index.ts';
@@ -21,6 +23,8 @@ const MOST = {
   /** Times that a task comes back from its check before the lead decides. */
   returns: 3,
   reviews: 2,
+  /** Times that a task is tested while something keeps changing the copy of the lead. */
+  rounds: 4,
 };
 /** In characters. */
 const LONGEST_SUMMARY = 1500;
@@ -52,6 +56,8 @@ export interface Host {
 export class Teams {
   /** By chat of the lead: the check that is going on. */
   private readonly checking = new Map<string, AbortController>();
+  /** How often a task was tested for nothing, by its id. */
+  private readonly rounds = new Map<string, { turnId: string; count: number }>();
   private readonly nudged = new Set<string>();
   /** By chat of a worker: its turn asked, answered or handed in something. */
   private readonly useful = new Set<string>();
@@ -70,6 +76,7 @@ export class Teams {
   /** After a crash nothing goes on by itself. */
   start() {
     for (const id of this.leads()) {
+      for (const one of this.store.tasks(id)) if (one.waitsFor) this.store.putTask({ ...one, waitsFor: null });
       this.settle(id);
       this.pause(id, null);
       const last = this.store.lastItems(id).findLast((item) => item.kind === 'result');
@@ -502,25 +509,66 @@ export class Teams {
       const run = { repositoryId, command: test, output: '' };
       put({ check: { ...check, tests: [...check.tests, { ...run, state: 'running' }] } });
       const copy = this.store.chat(workerId)!.repositories.find((one) => one.repositoryId === repositoryId)!.worktree!;
-      const { hasWorked, output } = await this.copies.run(copy, test, sandbox, signal, true);
-      // What fails just as much without this task is not up to its worker.
-      const failsAnyway = !hasWorked && (await this.failsWithout(leadId, workerId, id, () => this.copies.run(copy, test, sandbox, signal, true)));
+      const runTests = () => this.copies.run(copy, test, sandbox, signal, this.quiet(this.store.chat(workerId)!, 'tests'));
+      const { hasWorked, output } = await runTests();
+      const without = hasWorked ? null : await this.withoutTask(leadId, workerId, id, runTests);
       signal.throwIfAborted();
-      this.tellFailing(leadId, repositoryId, failsAnyway);
+      // What fails just as much without this task is not up to its worker.
+      const failsAnyway = without !== null && !without.hasWorked;
+      const added = failsAnyway ? newIn(output, without.output) : [];
+      const heard = this.store.task(id)!.heardOfNewFailures ?? [];
+      const hasHeard = heard.includes(repositoryId);
+      this.tellFailing(leadId, repositoryId, failsAnyway, added.length > 0 && hasHeard);
       check.tests.push({ ...run, state: hasWorked ? 'passed' : 'failed', output: output.slice(-KEPT_OUTPUT) });
+      if (added.length && !hasHeard) {
+        put({ heardOfNewFailures: [...heard, repositoryId] });
+        return this.returned(id, check, `The tests failed before your work too, and that is not up to you. But with your work they say something that they did not say without it. When your work breaks something more, repair that. Then hand it in again, also when there was nothing to repair.\n\nNew is:\n${added.join('\n').slice(0, LONGEST_SUMMARY)}`);
+      }
       if (!hasWorked && !failsAnyway) return this.returned(id, check, `The tests failed with your work and that of the others together. Repair it, and hand it in again.\n\n${output.slice(-LONGEST_SUMMARY)}`);
     }
     await this.untilFree(leadId, signal);
-    const isTaken = await this.host.hold(leadId, () => this.copies.takeIn(this.store.chat(leadId)!, this.store.chat(workerId)!, this.store.task(id)!));
-    if (!isTaken) return put({ check: { ...check, state: 'waiting', tests: [] } }); // The lead changed something meanwhile.
+    signal.throwIfAborted();
+    const { isTaken, changed } = await this.host.hold(leadId, () => this.copies.takeIn(this.store.chat(leadId)!, this.store.chat(workerId)!, this.store.task(id)!));
+    if (!isTaken) {
+      put({ check: { ...check, state: 'waiting', tests: [] } }); // The lead changed something meanwhile.
+      return this.countRound(leadId, id, changed);
+    }
+    this.rounds.delete(id);
     this.tookIn(this.store.task(id)!, check.tests);
   }
 
-  private async failsWithout(leadId: string, workerId: string, taskId: string, test: () => Promise<{ hasWorked: boolean }>): Promise<boolean> {
+  /** Without a turn of the lead in between, something else keeps changing its copy, and the task would be tested for ever. */
+  private countRound(leadId: string, id: string, changed: string[]) {
+    const turnId = this.store.lastTurn(leadId)!.id;
+    const before = this.rounds.get(id);
+    const count = before?.turnId === turnId ? before.count + 1 : 1;
+    this.rounds.set(id, { turnId, count });
+    if (count < MOST.rounds) return;
+    this.rounds.delete(id);
+    const files = `${changed.slice(0, 5).join(', ')}${changed.length > 5 ? ` and ${changed.length - 5} more` : ''}`;
+    this.pause(leadId, new ProblemError('busy', `“${this.store.task(id)!.title}” cannot come in, because something keeps changing files in the copy of this chat: ${files}.`, 'Stop the program that writes them, or let git ignore them. Then choose Continue.').problem);
+  }
+
+  /** For the tests or the setup in a copy of this worker: its task says what they wait for. */
+  quiet(worker: Chat, what: Quiet['what']): Quiet {
+    const { chatId } = worker.lead!;
+    return {
+      chatId,
+      what,
+      waitsFor: (other) => {
+        const task = this.store.isOpen && this.current(this.store.chat(worker.id)!);
+        if (!task) return;
+        const waitsFor = other && { chatId: other.chatId, title: this.store.chat(other.chatId)!.title, what: other.what };
+        if (waitsFor || task.waitsFor) this.store.putTask({ ...task, waitsFor });
+      },
+    };
+  }
+
+  private async withoutTask(leadId: string, workerId: string, taskId: string, test: () => Promise<Ran>): Promise<Ran> {
     const worker = this.store.chat(workerId)!;
-    await this.copies.withoutTask(worker, this.store.chat(leadId)!);
+    await this.copies.withoutTask(worker, this.store.chat(leadId)!, this.store.task(taskId)!);
     try {
-      return !(await test()).hasWorked;
+      return await test();
     } finally {
       // The next repository is tested with the task again.
       if (this.store.isOpen) {
@@ -530,11 +578,13 @@ export class Teams {
     }
   }
 
-  private tellFailing(leadId: string, repositoryId: string, isFailing: boolean) {
+  private tellFailing(leadId: string, repositoryId: string, isFailing: boolean, isMaybeNew: boolean) {
     const lead = this.store.chat(leadId)!;
-    const before = lead.team!.testsFailAlready ?? [];
-    if (before.includes(repositoryId) === isFailing) return;
-    this.store.putChat({ ...lead, team: { ...lead.team!, testsFailAlready: isFailing ? [...before, repositoryId] : before.filter((one) => one !== repositoryId) } });
+    const { testsFailAlready = [], testsMayFailAnew = [] } = lead.team!;
+    const withIt = (ids: string[], isIn: boolean) => (ids.includes(repositoryId) === isIn ? ids : isIn ? [...ids, repositoryId] : ids.filter((one) => one !== repositoryId));
+    // Once a task that failed in a new way is in, the tests fail like that without the next one too.
+    const now = { testsFailAlready: withIt(testsFailAlready, isFailing), testsMayFailAnew: withIt(testsMayFailAnew, isFailing && (isMaybeNew || testsMayFailAnew.includes(repositoryId))) };
+    if (now.testsFailAlready !== testsFailAlready || now.testsMayFailAnew !== testsMayFailAnew) this.store.putChat({ ...lead, team: { ...lead.team!, ...now } });
   }
 
   /** The lead has it. From here on it is so, whatever stops the team. */
@@ -610,9 +660,11 @@ export class Teams {
   /** All of it is in the copy of the lead. */
   private finish(lead: Chat) {
     const open = this.open(lead.id).flatMap(({ title, findings }) => findings.filter(({ isSolved }) => !isSolved).map(({ text }) => `- “${title}”: ${text}`));
-    const failing = (lead.team!.testsFailAlready ?? []).map((id) => this.store.repository(id)!.name);
+    const { testsFailAlready = [], testsMayFailAnew = [] } = lead.team!;
+    const namesOf = (ids: string[]) => ids.map((id) => this.store.repository(id)!.name).join(' and ');
+    const failing = testsFailAlready.filter((id) => !testsMayFailAnew.includes(id));
     this.store.write(() => {
-      const text = ['The team is done, and all of its work is in your copy. Tell the user in a few sentences what it does now, and what is good to know.', ...(open.length ? ['The reviewer found this, and it is still open. Say so:', ...open] : []), ...(failing.length ? [`The tests of ${failing.join(' and ')} fail, and they did so without the work of the team too. Say so.`] : [])].join('\n');
+      const text = ['The team is done, and all of its work is in your copy. Tell the user in a few sentences what it does now, and what is good to know.', ...(open.length ? ['The reviewer found this, and it is still open. Say so:', ...open] : []), ...(failing.length ? [`The tests of ${namesOf(failing)} fail, and they did so without the work of the team too. Say so.`] : []), ...(testsMayFailAnew.length ? [`The tests of ${namesOf(testsMayFailAnew)} failed before, and maybe in a new way now. Say so.`] : [])].join('\n');
       if (!this.inbox(lead).some((one) => one.from === null && one.text === text)) this.send({ chatId: lead.id, from: null, to: [lead.id], taskId: null, kind: 'message', text, needsAnswer: true });
       this.turn(this.store.chat(lead.id)!, null);
       const { team, ...now } = this.store.chat(lead.id)!;

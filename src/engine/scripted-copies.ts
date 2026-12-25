@@ -308,7 +308,7 @@ export class ScriptedCopies implements Copies {
     const next = { ...files };
     for (const [id, theirs] of Object.entries(this.copy(worker.id).files)) next[id] = [...(files[id] ?? []).filter(({ path }) => !theirs.some((one) => one.path === path)), ...theirs];
     this.copy(lead.id).files = next;
-    return Promise.resolve(true);
+    return Promise.resolve({ isTaken: true, changed: [] });
   }
 
   taskDiff(_: Chat, { title }: Task): Promise<FileDiff> {

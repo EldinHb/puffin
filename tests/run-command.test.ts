@@ -36,7 +36,7 @@ const noStore = { addProcess: () => {}, removeProcess: () => {}, isOpen: true } 
 test('what a team runs lets everything else go first, one after another', async () => {
   const copies = copiesOf(noStore);
   const copy = { top: home, folder: home } as Worktree;
-  const run = (command: string, signal = new AbortController().signal, isQuiet = true) => copies.run(copy, command, false, signal, isQuiet);
+  const run = (command: string, signal = new AbortController().signal, isQuiet = true) => copies.run(copy, command, false, signal, isQuiet ? { chatId: 'lead', what: 'tests', waitsFor: () => {} } : undefined);
   // Also what it starts itself.
   const own = getPriority();
   const priority = "node -e 'process.exitCode = require(\"os\").getPriority() === 10 ? 0 : 1'";

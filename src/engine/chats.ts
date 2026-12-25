@@ -126,6 +126,8 @@ export class Chats {
   private readonly changing = new Set<string>();
   /** Of those, where a message of the user waits instead of being refused. */
   private readonly held = new Set<string>();
+  /** Of those, where somebody has to look at the work afterwards. */
+  private readonly toShow = new Set<string>();
   /** By chat: a copy that is made again because the user looks at it. */
   private readonly returning = new Map<string, Promise<unknown>>();
   /** When the user last looked at the copies of a chat, by chat. */
@@ -151,7 +153,11 @@ export class Chats {
       hold: (chatId, work) => this.hold(chatId, work),
       showWork: (chatId) => {
         const turn = this.store.lastTurn(chatId);
-        if (turn && !this.running.has(chatId) && !this.changing.has(chatId)) void this.showWithoutTurn(this.results!, turn);
+        if (!turn || this.running.has(chatId)) return; // Its end shows it.
+        if (!this.changing.has(chatId)) return void this.showWithoutTurn(this.results!, turn);
+        // A task is just coming in, and that cannot be broken off. Until somebody looked after it, the card says that it is not whole, also after a crash.
+        this.toShow.add(chatId);
+        this.results!.markUnseen(chatId);
       },
     });
   }
@@ -185,7 +191,10 @@ export class Chats {
     } finally {
       this.changing.delete(chatId);
       this.held.delete(chatId);
-      if (this.store.isOpen) this.sendHeld(chatId);
+      if (this.store.isOpen) {
+        this.showLate(chatId);
+        this.sendHeld(chatId);
+      }
     }
   }
 
@@ -201,7 +210,14 @@ export class Chats {
         if (this.store.isOpen) this.sayUnseen(turn, failed(error instanceof GitError ? notSeen(error, false) : error).problem);
       })
       .finally(() => this.changing.delete(id));
+    if (this.store.isOpen) this.showLate(id);
     this.teams?.next(id); // It may be going on again.
+  }
+
+  /** For what was asked while the copies were changing. */
+  private showLate(chatId: string) {
+    const turn = this.toShow.delete(chatId) && this.store.lastTurn(chatId);
+    if (turn && !this.running.has(chatId) && !this.changing.has(chatId)) void this.showWithoutTurn(this.results!, turn);
   }
 
   /** Deletes chats that were removed long ago. A checkpoint that cannot be deleted now is tried again later. */
@@ -1033,7 +1049,7 @@ export class Chats {
       const title = `Set up the copy${ofWhich}`;
       const doing = { kind: 'step' as const, action: 'command' as const, title, detail: setup, note: null, helper: null };
       const showSetup = show({ ...doing, output: null, state: 'working' });
-      const { hasWorked, output } = await this.copies!.run(copy, setup, false, signal, chat.lead !== undefined);
+      const { hasWorked, output } = await this.copies!.run(copy, setup, false, signal, chat.lead && this.teams!.quiet(chat, 'setup'));
       const changed = hasWorked && (!known || chat.byItself) ? await this.copies!.afterSetup(this.store.chat(chatId)!, id) : [];
       const about = changed.length ? visible(`This changed ${changed.slice(0, 5).join(', ')}${changed.length > 5 ? ` and ${changed.length - 5} more` : ''}. That stays in the copy: it is not in the result, unless the agent changes it further.`) : undefined;
       showSetup({ ...doing, ...(about && { about }), output: visible(output), state: hasWorked ? 'done' : 'failed' });

@@ -25,7 +25,7 @@ const REFUSED: Record<string, (results: Results, store: Store) => Promise<unknow
   },
 };
 /** What only looks, belongs to an Accept or to a turn, or is a part of the others. */
-const OTHERS = ['constructor', 'isTesting', 'start', 'show', 'putKept', 'clashIn', 'isBehind', 'setSeen', 'tellUnseen', 'troubleOf', 'subjectFor', 'test', 'putTests', 'finishAccepts', 'endTests', 'goOn', 'diff', 'accept', 'checkWish', 'saveLate', 'settle', 'refresh', 'change', 'toShow', 'putCard', 'isPut', 'carryOut', 'showAgain', 'hasHidden', 'tellHidden', 'addStep', 'last', 'open', 'find', 'findOpen'];
+const OTHERS = ['constructor', 'isTesting', 'start', 'show', 'putKept', 'clashIn', 'isBehind', 'setSeen', 'tellUnseen', 'markUnseen', 'troubleOf', 'subjectFor', 'test', 'putTests', 'finishAccepts', 'endTests', 'goOn', 'diff', 'accept', 'checkWish', 'saveLate', 'settle', 'refresh', 'change', 'toShow', 'putCard', 'isPut', 'carryOut', 'showAgain', 'hasHidden', 'tellHidden', 'addStep', 'last', 'open', 'find', 'findOpen'];
 
 useHomes(undefined, 4);
 
@@ -91,7 +91,7 @@ test('a message finishes it first, and the card says so', { timeout: 600_000 }, 
     store.close();
     return state;
   });
-  expect(ends).toContain('accepted');
+  expect(new Set(ends)).toEqual(new Set(['not begun', 'open', 'accepted']));
 });
 
 test('when the card made way for another, what is there is accepted, and nothing stays behind in git', { timeout: 600_000 }, async () => {

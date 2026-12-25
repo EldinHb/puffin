@@ -11,8 +11,8 @@ import { marked, Refusals } from './refusals.ts';
 import { shellEnv } from './shell-env.ts';
 import type { Store } from './store.ts';
 
-/** A command that never ends, such as tests that wait for changes, must not keep the engine alive. */
-const LONGEST = 30 * 60_000;
+/** A command that never ends, such as tests that wait for changes, must not keep the engine alive. Counted from when it starts, not while it waits for others. */
+export const LONGEST = { time: 30 * 60_000 };
 /** Only the end is kept, in characters. */
 const KEPT = 100_000;
 
@@ -94,7 +94,7 @@ async function run(store: Store, copy: Worktree, program: string, given: string[
       const late = setTimeout(() => {
         isLate = true;
         resolve(null);
-      }, LONGEST);
+      }, LONGEST.time);
       const end = (work: () => void) => {
         clearTimeout(late);
         signal.removeEventListener('abort', abort);
