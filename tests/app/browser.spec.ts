@@ -99,6 +99,17 @@ test('a page of the internet reaches nothing on this computer or the network, by
   await expect.poll(() => web.own.came).toEqual(['GET /hit-top']);
 });
 
+test('no page has Chromium look up a name, which could carry data past the door', async ({ web }) => {
+  const file = join(web.home, 'net.json');
+  await web.app.evaluate(({ session }, [partition, file]) => session.fromPartition(partition!).netLog.startLogging(file!, { captureMode: 'everything' }), [`persist:browser-${web.p}`, file]);
+  await web.run(`document.head.insertAdjacentHTML('beforeend', '<link rel="dns-prefetch" href="//secret.invalid"><link rel="preconnect" href="//early.invalid">'); document.title = 'here'`);
+  await pause(1500);
+  await web.app.evaluate(({ session }, partition) => session.fromPartition(partition).netLog.stopLogging(), `persist:browser-${web.p}`);
+  const { constants, events } = JSON.parse(readFileSync(file, 'utf8')) as { constants: { logEventTypes: Record<string, number> }; events: { type: number; params?: { host?: string } }[] };
+  expect(events.some((one) => one.type === constants.logEventTypes.URL_REQUEST_START_JOB)).toBe(true); // It did listen.
+  expect(events.flatMap(({ type, params }) => (type === constants.logEventTypes.HOST_RESOLVER_MANAGER_JOB && params?.host ? [params.host] : [])).filter((host) => !host.includes('127.0.0.1'))).toEqual([]);
+});
+
 test('a page of the user’s own reaches their own servers, and what it holds from elsewhere does not', async ({ web }) => {
   const own = (script: string) => web.visit(web.near(`/run?${quoted(script)}`));
   await own(`fetch('${web.near('/hit-other', '127.0.0.1')}'); new WebSocket('ws://localhost:${web.own.port}/hit-socket'); new Worker('/worker.js?' + encodeURIComponent("fetch('${web.near('/hit-worker')}')")); navigator.serviceWorker.register('/worker.js?' + encodeURIComponent("fetch('${web.near('/hit-service')}')"))`);

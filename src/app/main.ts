@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { PRODUCT, toProblem, type BrowserEvent, type BrowserMethod, type BrowserParams, type ClientMessage, type Notice, type SystemEvent } from '../protocol/index.ts';
 import { Browser, type AnyBrowser } from './browser/browser.ts';
 import { FakeBrowser } from './browser/fake.ts';
+import { lookupRule, proxySettings } from './browser/names.ts';
 import { testNames } from './browser/test-names.ts';
 import { EngineLink } from './engine-link.ts';
 import { recoverPage } from './recover.ts';
@@ -25,6 +26,7 @@ function homeOrQuit(): Home {
 const home = homeOrQuit();
 app.setPath('userData', home.folder);
 app.setName(PRODUCT);
+app.commandLine.appendSwitch('host-resolver-rules', lookupRule(proxySettings()));
 
 // Test runs set this, so that they do not take the screen or the keyboard.
 const isHidden = process.env.PUFFIN_HIDDEN === '1';
