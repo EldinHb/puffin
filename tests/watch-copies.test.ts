@@ -2,7 +2,7 @@ import { existsSync, rmSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeEach, expect, test, vi } from 'vitest';
 import { Worktrees } from '../src/engine/worktrees.ts';
-import { answers, ended, pull, repo, rounds, thread, turns, watched, works, type Watched } from './watch-client.ts';
+import { answerCard, answers, asked, ended, pull, repo, rounds, thread, turns, watched, works, type Watched } from './watch-client.ts';
 import { copiesRoot, copy, git, gitIn, project, read, write } from './worktree-client.ts';
 
 // Each round of a watch begins with a new copy, and the setup runs in it again. The work of earlier rounds
@@ -91,4 +91,22 @@ test('what the agent makes just as the setup did is its work, because a round be
   expect(filesOf(one, 0)).toEqual(['a.txt', 'made.txt']);
   // Nobody changed anything by hand.
   expect(one.client.chat(one.chatId).items.flatMap((item) => (item.kind === 'step' ? [item.title] : []))).toEqual(['Make a copy to work in', 'Set up the copy']);
+});
+
+test('a round pushes a link into the project as it is for the user, and not one that was there already', async () => {
+  const one = await begun();
+  works(async (input) => {
+    const { folder } = input.repositories[0];
+    symlinkSync(join(folder, 'b.txt'), join(folder, `link-${turns.length}`));
+    await answers(input, {});
+  });
+  thread('Make a link.');
+  // Puffin does not push a link by itself.
+  await answerCard(one.client, await asked(one.client, one.chatId, 'sensitive'));
+  await ended(one.client, one.chatId);
+  thread('And another.');
+  await answerCard(one.client, await asked(one.client, one.chatId, 'sensitive'));
+  await ended(one.client, one.chatId, 2);
+  expect([filesOf(one, 0), filesOf(one, 1)]).toEqual([['link-1'], ['link-2']]);
+  expect(['link', 'link-1', 'link-2'].map(there)).toEqual([join(project, 'a.txt'), join(project, 'b.txt'), join(project, 'b.txt')]);
 });

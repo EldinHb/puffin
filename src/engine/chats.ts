@@ -238,20 +238,29 @@ export class Chats {
     if (this.isFinding) return;
     this.isFinding = true;
     try {
-      const asked = this.adapters.map(async (adapter) => {
-        const before = [...this.agents.values()].find((one) => one.adapter === adapter);
-        if (before && !only(before.agent)) return null;
-        const agent = await this.describe(adapter, before?.agent);
-        return isDeepStrictEqual(before?.agent, agent) ? null : { adapter, agent };
+      const asked = this.adapters.map((adapter) => {
+        const doubt = Promise.withResolvers<void>();
+        const answer = (async () => {
+          const before = [...this.agents.values()].find((one) => one.adapter === adapter);
+          if (before && !only(before.agent)) return null;
+          const agent = await this.describe(adapter, before?.agent, doubt.resolve);
+          return isDeepStrictEqual(before?.agent, agent) ? null : { adapter, agent };
+        })();
+        return { answer, first: Promise.race([answer, doubt.promise.then(() => 'in doubt' as const)]) };
       });
-      // Always in the same order, whoever answers first: the window starts with the first that works.
-      for (const waiting of asked) {
-        const one = await waiting;
-        if (!this.store.isOpen) return;
-        if (!one) continue;
+      const show = (one: Awaited<(typeof asked)[number]['answer']>) => {
+        if (!one || !this.store.isOpen) return;
         this.agents.set(one.agent.id, one);
         this.store.announce({ type: 'agent', agent: this.shown(one.agent) });
+      };
+      // Always in the same order, whoever answers first: the window starts with the first that works. Only one in doubt holds up nobody.
+      const inDoubt: (typeof asked)[number]['answer'][] = [];
+      for (const { answer, first } of asked) {
+        const one = await first;
+        if (one === 'in doubt') inDoubt.push(answer);
+        else show(one);
       }
+      await Promise.all(inDoubt.map(async (answer) => show(await answer)));
     } finally {
       this.isFinding = false;
     }
@@ -275,19 +284,21 @@ export class Chats {
    * An agent can say wrongly that nobody is signed in: `claude` does when macOS does not give it the key for
    * a moment. So it has to say so a few times in a row. Until then what was known stays, and a turn shows a real fault.
    */
-  private async describe(adapter: AgentAdapter, before: Agent | undefined): Promise<Agent> {
+  private async describe(adapter: AgentAdapter, before: Agent | undefined, isInDoubt: () => void): Promise<Agent> {
     for (let times = 1; ; times++) {
       const processes: ProcessTree[] = [];
       const agent = await adapter.describe((pid) => processes.push(new ProcessTree(this.store, pid)));
       await Promise.all(processes.map((one) => one.end()));
       const isNews = isSignedOut(agent) && !(before && isSignedOut(before));
       if (!isNews || times === SIGNED_OUT.times || !this.store.isOpen) return agent;
+      isInDoubt();
       await sleep(SIGNED_OUT.askAgain);
     }
   }
 
   agentList(): Agent[] {
-    return [...this.agents.values()].map(({ agent }) => this.shown(agent));
+    // In the order of the adapters, also when one of them came later.
+    return this.adapters.flatMap((adapter) => [...this.agents.values()].filter((one) => one.adapter === adapter)).map(({ agent }) => this.shown(agent));
   }
 
   /** With the mode for new chats that the user chose. */
