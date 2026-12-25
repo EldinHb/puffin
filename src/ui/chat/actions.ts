@@ -277,7 +277,7 @@ export async function removeNow(chatId: string, leave: () => void, about = 'Your
       showSnack(toProblem(error).message);
     }
   };
-  showSnack(`“${title}” is removed. ${about}`, { name: `Bring back “${title}”`, run: () => void bringBack() });
+  showSnack(`“${title}” is removed. ${about}`, { name: `Bring back “${title}”`, run: () => void bringBack(), chatId });
 }
 
 /** Goes to something that waits for the user: opens its chat and focuses the first answer. */

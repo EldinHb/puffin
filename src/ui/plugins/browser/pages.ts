@@ -1,0 +1,170 @@
+import type { browser as contract } from '../../../plugins/browser/contract.ts';
+import { ProblemError, toProblem, type BrowserEvent, type BrowserMethod, type BrowserParams, type BrowserResult, type Page } from '../../../protocol/index.ts';
+import { engineState, subscribe } from '../../client.ts';
+import { isRecord } from '../../lib/check.ts';
+import { focusInside } from '../../lib/focus.ts';
+import { createStore } from '../../lib/store.ts';
+import { activeTab, close, findTab, openQuietly, openTab, retarget, tabById } from '../../panes/workspace.ts';
+import { showSnack, undos } from '../../shell/state.ts';
+import { keepFor, keptOf } from '../kept.ts';
+import { linkTo } from '../link.ts';
+import { pluginsOn } from '../registry.ts';
+import { whereNow } from '../where.ts';
+
+// The pages of the browser. They live in the app, and this follows them.
+
+export const link = linkTo<typeof contract>('browser');
+export const PAGE = 'browser.page';
+
+/** Null before the app told which there are. */
+export const pages = createStore<ReadonlyMap<string, Page> | null>(null);
+export const pageOf = (id: string) => pages.get()?.get(id);
+
+export async function browse<M extends BrowserMethod>(method: M, params: BrowserParams<M>): Promise<BrowserResult<M>> {
+  const reply = await window.puffin.browse(method, params);
+  if (reply.ok) return reply.value;
+  throw new ProblemError(reply.problem.code, reply.problem.message, reply.problem.fix);
+}
+
+/** For what cannot fail in a way that the user has to know, such as when the page is just gone. */
+export const tell = <M extends BrowserMethod>(method: M, params: BrowserParams<M>) => void browse(method, params).catch(() => {});
+
+// ---- What a tab keeps, for a new page after a restart ----
+
+export interface Origin {
+  projectId: string;
+  /** Null for a page of the user alone. */
+  chatId: string | null;
+}
+
+interface KeptPage extends Origin {
+  address: string;
+  /** What its tab says until the page is there again. */
+  title: string;
+}
+
+export function keptPage(id: string): KeptPage | null {
+  const kept = keptOf(PAGE, id);
+  if (!isRecord(kept) || typeof kept.projectId !== 'string' || typeof kept.address !== 'string') return null;
+  return { projectId: kept.projectId, chatId: typeof kept.chatId === 'string' ? kept.chatId : null, address: kept.address, title: typeof kept.title === 'string' ? kept.title : '' };
+}
+
+const keepPage = (id: string, { projectId, chatId, address, title }: KeptPage) => keepFor(PAGE, id, { projectId, chatId, address, title });
+
+/** Whether its project and its chat are still there. */
+export function isOriginThere({ projectId, chatId }: Origin) {
+  const { projects, chats } = engineState();
+  return projects.some(({ id }) => id === projectId) && (chatId === null || chats.has(chatId));
+}
+
+// ---- Opening ----
+
+const put = (page: Page) => pages.set((now) => new Map(now).set(page.id, page));
+
+export const pageOfChat = (chatId: string) => [...(pages.get()?.values() ?? [])].filter((page) => page.chatId === chatId).at(-1);
+
+/** What a new page can be of: the chat in view, whose agent then uses it too, or the user alone. */
+export function originsNearby(): Origin[] {
+  const { kind, about } = activeTab();
+  const id = kind === 'chat' ? about : kind === PAGE ? (pageOf(about!) ?? keptPage(about!))?.chatId : null;
+  const chat = engineState().chats.get(id ?? '')?.chat;
+  const projectId = chat?.projectId ?? whereNow().project?.id;
+  if (!projectId) return [];
+  return [...(chat ? [{ projectId, chatId: chat.id }] : []), { projectId, chatId: null }];
+}
+
+export const NO_PROJECT = 'Open a folder first.';
+
+/** A chat has one page that the user and its agent share, so that one is shown when it is there. */
+export async function openPage(origin: Origin, { isBeside = false } = {}) {
+  try {
+    const known = origin.chatId === null ? undefined : pageOfChat(origin.chatId);
+    const page = known ?? (await browse('open', origin)).page;
+    if (!known) {
+      put(page);
+      keepPage(page.id, page);
+    }
+    focusInside(openTab(PAGE, page.id, { isBeside }).id);
+  } catch (error) {
+    const { message, fix } = toProblem(error);
+    showSnack([message, fix].filter(Boolean).join(' '));
+  }
+}
+
+const reviving = new Set<string>();
+
+/** A tab of before the restart gets a page again, at the same address. */
+export async function revive(tabId: string, id: string) {
+  const kept = keptPage(id);
+  if (!kept || reviving.has(tabId)) return;
+  reviving.add(tabId);
+  try {
+    const { projectId, chatId, address } = kept;
+    const { page } = await browse('open', { projectId, chatId, ...(address && { address }) });
+    if (tabById(tabId)?.about !== id) return tell('close', { pageId: page.id }); // It was closed meanwhile.
+    if (!pageOf(page.id)) put(page);
+    keepPage(page.id, kept);
+    keepFor(PAGE, id, undefined);
+    retarget(tabId, page.id);
+  } finally {
+    reviving.delete(tabId);
+  }
+}
+
+// ---- Following ----
+
+function onEvent(event: BrowserEvent) {
+  if (event.type === 'page') {
+    const { page } = event;
+    put(page);
+    const kept = keptPage(page.id);
+    if (page.address && !page.isLoading && (page.address !== kept?.address || page.title !== kept.title)) keepPage(page.id, page);
+  } else if (event.type === 'opened') {
+    const { page, from } = event;
+    put(page);
+    keepPage(page.id, page);
+    if (from !== null) {
+      const tab = findTab(PAGE, from);
+      if (tab) openTab(PAGE, page.id, { beside: tab.id });
+    } else {
+      const tab = findTab('chat', page.chatId);
+      if (tab) openQuietly(PAGE, page.id, tab.id);
+    }
+  } else if (event.type === 'closed') {
+    const tab = findTab(PAGE, event.pageId);
+    pages.set((now) => new Map([...(now ?? [])].filter(([id]) => id !== event.pageId)));
+    keepFor(PAGE, event.pageId, undefined);
+    if (tab) close(tab.id);
+  }
+}
+
+/** Pages go with their chat, once that cannot be brought back, and all of them with the plugin. */
+function closeGone() {
+  const { connection, plugins } = engineState();
+  if (connection !== 'online' || !plugins.length) return;
+  const isOn = pluginsOn().some(({ id }) => id === 'browser');
+  const canComeBack = (chatId: string) => undos.get().some((undo) => undo.chatId === chatId);
+  for (const page of pages.get()?.values() ?? []) {
+    if (!isOn || (!isOriginThere(page) && !(page.chatId !== null && canComeBack(page.chatId)))) tell('close', { pageId: page.id });
+  }
+}
+
+/** Longer than it takes to offer Undo after a chat went. */
+const SETTLED = 2000;
+let settling: ReturnType<typeof setTimeout> | undefined;
+const closeSoon = () => {
+  settling ??= setTimeout(() => {
+    settling = undefined;
+    closeGone();
+  }, SETTLED);
+};
+
+/** Once, before the panes are drawn. */
+export function followBrowser() {
+  window.puffin.onBrowser(onEvent);
+  void browse('pages', {}).then(
+    ({ pages: all }) => pages.set((now) => new Map([...all.map((page) => [page.id, page] as const), ...(now ?? [])])),
+    () => pages.set((now) => now ?? new Map()),
+  );
+  for (const one of [{ subscribe }, undos, pages]) one.subscribe(closeSoon);
+}

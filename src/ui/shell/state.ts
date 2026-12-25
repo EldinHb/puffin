@@ -139,6 +139,8 @@ export interface Undo {
   /** As a command: "Bring back “Fix the date”". */
   name: string;
   run: () => void;
+  /** A chat that can come back this way. What belongs to it stays until then. */
+  chatId?: string;
 }
 
 /** The last things that can still be taken back, newest last. */

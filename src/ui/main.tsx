@@ -16,6 +16,8 @@ import { resumeSending } from './chat/actions.ts';
 import { listenToKeys } from './commands/keys.ts';
 import { focusInside } from './lib/focus.ts';
 import { activeTab } from './panes/workspace.ts';
+import { browserWindow } from './plugins/browser/index.ts';
+import { followBrowser } from './plugins/browser/pages.ts';
 import { filesWindow } from './plugins/files/index.ts';
 import { gitWindow } from './plugins/git/index.ts';
 import { addPlugins } from './plugins/registry.ts';
@@ -34,7 +36,7 @@ import { followAppearance } from './theme/theme.ts';
 const root = (id: string) => createRoot(document.getElementById(id)!);
 const draw = (id: string, node: ReactNode) => root(id).render(<StrictMode>{node}</StrictMode>);
 
-addPlugins(filesWindow, searchWindow, terminalWindow, gitWindow, schedulesWindow);
+addPlugins(filesWindow, searchWindow, terminalWindow, gitWindow, browserWindow, schedulesWindow);
 followAppearance();
 followZoom();
 const over = root('over');
@@ -44,6 +46,7 @@ over.render(<Starting />);
 // cannot draw the work again, and nothing that happens in the work can touch the sidebar.
 const start = () => {
   if (engineState().connection !== 'online') return false;
+  followBrowser();
   followEngine();
   followNotices();
   listenToKeys();
