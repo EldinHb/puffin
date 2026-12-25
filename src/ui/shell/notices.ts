@@ -1,5 +1,5 @@
 import { goToAsk, openChat } from '../chat/actions.ts';
-import { engineState, subscribe } from '../client.ts';
+import { engineState, request, subscribe } from '../client.ts';
 import { isRecord } from '../lib/check.ts';
 import { savedStore } from '../lib/saved.ts';
 import { createStore } from '../lib/store.ts';
@@ -41,9 +41,11 @@ export function followNotices() {
   notices.subscribe(() => {
     if (!notices.get().isOn) window.puffin.notify(null);
   });
+  document.addEventListener('visibilitychange', () => tellInView(!document.hidden));
   window.puffin.onSystem((event) => {
     switch (event.type) {
       case 'front':
+        if (event.isFront && !isFront) tellInView(true);
         isFront = event.isFront;
         return follow();
       case 'notice-shown':
@@ -52,6 +54,11 @@ export function followNotices() {
         return goToNews(event.chatId);
     }
   });
+}
+
+/** The engine follows the disk for what is on the screen. */
+function tellInView(isInView: boolean) {
+  if (engineState().connection === 'online') request('setInView', { isInView }).catch(() => {}); // It looks by itself too.
 }
 
 /** The question itself when it is still there, or else the chat. */

@@ -51,6 +51,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
   await chats.start(agents);
   const plugins = new Plugins(store, chats, moves, builtIn, kept);
   chats.toolsFor = (chatId) => plugins.tools(chatId);
+  queue.onDone = plugins.acted;
   plugins.start();
 
   let isReplaced = false;
@@ -201,6 +202,10 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
           if (!(error instanceof ProblemError)) logFault(`following ${what.pluginId}`, error);
           send({ type: 'plugin-ended', watchId, problem: toProblem(explained(error)) });
         });
+        return {};
+      },
+      setInView: ({ isInView }, { watches }) => {
+        plugins.setInView(watches, isInView);
         return {};
       },
       unwatchPlugin: ({ watchId }, { watches }) => {
