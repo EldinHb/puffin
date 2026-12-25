@@ -63,6 +63,10 @@ export class Panel {
       this.view.setBorderRadius(radius);
     }
     this.view.setVisible(at !== null);
+    if (at || !this.isOfUser) return;
+    // One that nobody sees would go on getting the keys.
+    this.left();
+    this.around.giveBack();
   }
 
   /** The user went there. */

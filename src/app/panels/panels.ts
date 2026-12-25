@@ -66,6 +66,7 @@ export class Panels {
         takes: (input) => {
           if (!isTaken(this.taken, input)) return false;
           if (input.type === 'keyDown' && !input.isAutoRepeat) {
+            panel.left();
             this.window.webContents.focus(); // First, so that the next key is of the window already.
             this.tell({ type: 'key', panelId: panel.id, ...keyOf(input) });
           }

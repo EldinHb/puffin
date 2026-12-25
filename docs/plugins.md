@@ -21,11 +21,11 @@ Decided. **Built so far:** what a theme may say, the checker of a folder, and Le
 
 **What stays Puffin's own:** approvals and trust, Accept with its card and changes, the review before a push or post, Needs you, spending, modes, the conversation (a plugin can add to it and restyle it, not replace it), the bar with a plugin's name on its tab, and Puffin's words. Whoever can rename “Reject” decides for you, so there are no translations in this round. All of this, and the window with rights, lies in a layer that no theme reaches (`data-own`): it can take the theme's colours, with the contrast kept, and nothing else.
 
-**A theme cannot make Puffin unreadable.** Each value has a type and a range. When text has less contrast than 4.5 to 1 (icons and lines 3 to 1), in light, dark or high contrast, Puffin moves its tone until it fits, and says so. A font file could draw other letters than there are, so approvals, commands and changes in code never use one of a plugin. **View → Use Puffin's own look** always works, because the menu bar is of the system.
+**A theme cannot make Puffin unreadable.** Each value has a type and a range. When text has less contrast than 4.5 to 1 (icons and lines 3 to 1), in light, dark or high contrast, Puffin moves its tone until it fits, and says so. A font file could draw other letters than there are, so approvals, commands and changes in code never use one of a plugin. **This rests on one premise:** a theme has only tokens, and its own fonts are barred on those cards. Whoever allows raw CSS or fonts there has to redo the proof (`tests/app/hostile-look.spec.ts`). **View → Use Puffin's own look** always works, because the menu bar is of the system.
 
 ## 2. How it runs
 
-**A panel** is a sandboxed frame with an origin per plugin. It has no network, storage, windows, camera or dialogs, and one message port. The port says which plugin asks, and not the message.
+**A panel** is a view of its own on top of the window, like a page of the browser, with a process per plugin and no origin. A frame in the window was the first plan, but it can take the keyboard at any time. The price: the window puts a picture in its place while a menu floats over it. It has no network, storage, windows, camera or dialogs, and one message port. The port says which plugin asks, and not the message.
 
 | Measured | |
 | --- | --- |
@@ -33,7 +33,7 @@ Decided. **Built so far:** what a theme may say, the checker of a folder, and Le
 | Memory | about 90 MB per plugin. Panels of one plugin share a process, two plugins do not |
 | Endless loop | The window goes on. The process ends 10 s after its frame is taken away, so Puffin ends it itself |
 | **A name lookup got out** | `dns-prefetch` can carry data in a name, past all earlier blocks. Letting Chromium look up nothing closes it. Puffin's browser had the same fault: fixed in `aec8ee7` |
-| **A panel can take the focus** | Also with the policy meant against it, and then it could catch what you type. So Puffin takes it back when no click or key of yours brought it there. This is proven first in P3, before anything is built on it: no key may reach a panel otherwise |
+| **A panel in a frame can take the focus** | Also with the policy meant against it, and then it could catch what you type. A view cannot: 17 ways to ask for it moved nothing. As a second lock, no key gets into a panel until you click in it or go there with a key, and that ends when you go elsewhere or it leaves the screen. Always tested in `tests/app/panels.spec.ts`, in a hidden window |
 
 **It looks native** through a kit that Puffin serves: the tokens as CSS variables, live, with the fonts, icons and some twelve elements (`<p-button>`, `<p-list>`, `<p-field>`, `<p-chart>` and so on). A plugin is plain JavaScript and CSS, with no build step and no `npm install`. Libraries have to be in its folder.
 
