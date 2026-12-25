@@ -135,7 +135,7 @@ export const requests = {
   /**
    * After the user solved `clashes` by hand in the copy: the same result shows the copy as it is now, with
    * what still clashes. No turn starts. A file without conflict markers counts as solved when it was
-   * changed or deleted, or saved again as it is.
+   * changed or deleted, and also as it is now: this is where the user says that it is right.
    */
   lookAgain: { params: z.strictObject(ask), result: nothing },
   /** Puts all copies of the chat back to where the result began. */

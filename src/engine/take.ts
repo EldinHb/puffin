@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { constants, lstatSync, type Stats } from 'node:fs';
+import { closeSync, constants, lstatSync, openSync, unlinkSync, type Stats } from 'node:fs';
 import { chmod, copyFile, lstat, mkdir, open, readdir, readFile, rename, rm, rmdir, stat, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
+import { setImmediate as nextMoment } from 'node:timers/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { ProblemError } from '../protocol/index.ts';
 import { asInput, git, GitError, LOCKED, seeAllFiles, withOwnSettings, type InCopy } from './git.ts';
@@ -130,6 +131,14 @@ export async function stateOfTake(take: Take): Promise<'before' | 'begun' | 'don
     return 'before';
   });
   return at === 'before' ? 'before' : 'done';
+}
+
+/** Whether a commit of the user that came right after it leaves the work out again: git made that from the index as it was before. */
+export async function isLeftOut(take: Take): Promise<boolean> {
+  const now = await commitOf(take.repository, take.branch);
+  if (!now || now === take.to || now === take.from) return false;
+  const since = new Set((await changesOf({ ...take, to: now })).map(({ path }) => path));
+  return (await changesOf(take)).some(({ path }) => !since.has(path));
 }
 
 /** The folder in which this is half done, also when the user has another branch there now. */
@@ -672,16 +681,71 @@ export interface Lock {
  * The system lets go of this when an engine dies.
  */
 async function takeOver(lock: string, work: () => Promise<void>) {
-  const guard = new DatabaseSync(join(realPath(tmpdir()), `puffin-lock-${createHash('sha256').update(lock).digest('hex').slice(0, 16)}`));
+  const place = join(realPath(tmpdir()), `puffin-lock-${createHash('sha256').update(lock).digest('hex').slice(0, 16)}`);
+  const letGo = holdGuard(place, 200);
+  if (!letGo) throw BUSY();
   try {
-    try {
-      guard.exec('pragma busy_timeout = 0; begin exclusive');
-    } catch {
-      throw BUSY();
-    }
     await work();
   } finally {
-    guard.close();
+    letGo();
+  }
+}
+
+const GUARD = /^puffin-lock-[0-9a-f]{16}(-journal)?$/;
+const JOURNAL = '-journal'; // SQLite's own, beside one that is held.
+/** Held by this process. */
+const ourGuards = new Set<string>();
+
+/** Returns what deletes it and lets go. Null when another one has it. */
+function holdGuard(place: string, wait: number): (() => void) | null {
+  if (ourGuards.has(place)) return null;
+  for (let tries = 0; tries < 5; tries++) {
+    try {
+      // Never open one that is there but with SQLite: closing it again would drop the lock that this process has on it.
+      closeSync(openSync(place, 'wx', 0o600));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    }
+    const before = statOf(place)?.ino;
+    const guard = new DatabaseSync(place);
+    try {
+      guard.exec(`pragma busy_timeout = ${wait}; begin exclusive`);
+    } catch {
+      guard.close();
+      return null;
+    }
+    // The one that had it before deletes it. Then this is not the one that others find there.
+    if (before === undefined || statOf(place)?.ino !== before) {
+      guard.close();
+      continue;
+    }
+    ourGuards.add(place);
+    return () => {
+      ourGuards.delete(place);
+      try {
+        unlinkSync(place); // Before it lets go, so that nobody holds one that is gone.
+      } catch (error) {
+        ifMissing(error);
+      } finally {
+        guard.close();
+      }
+    };
+  }
+  return null;
+}
+
+/** Deletes those that nobody holds, of engines that died or that did not do so yet. */
+export async function tidyGuards(folder = realPath(tmpdir())) {
+  for (const name of await readdir(folder)) {
+    const place = join(folder, name);
+    const stat = GUARD.test(name) ? statOf(place) : null;
+    if (stat?.isFile() && stat.uid === process.getuid!()) {
+      // A journal goes with its guard, unless an engine died in between.
+      if (name.endsWith(JOURNAL)) {
+        if (!statOf(place.slice(0, -JOURNAL.length))) await unlink(place).catch(ifMissing);
+      } else if (stat.size === 0) holdGuard(place, 0)?.(); // Puffin never writes anything in it.
+    }
+    if (stat) await nextMoment(); // There can be thousands, and others wait.
   }
 }
 

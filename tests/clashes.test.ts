@@ -1,6 +1,7 @@
 import { chmodSync, existsSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
+import type { ResultItem } from '../src/protocol/index.ts';
 import type { Store } from '../src/engine/store.ts';
 import { eventually, naming } from './engine-client.ts';
 import { beginIn, copies, heads } from './several-client.ts';
@@ -146,9 +147,8 @@ interface Case {
 }
 const WITHOUT_MARKERS: Record<string, Case> = {
   'a binary file': { before: () => write('p.bin', binary('0')), work: "printf '\\0binary\\001agent' > p.bin", user: () => write('p.bin', binary('mine')), clashes: ['p.bin'], solve: "printf '\\0binary\\001both' > p.bin" },
-  'a binary file that is right as it is': { before: () => write('p.bin', binary('0')), work: "printf '\\0binary\\001agent' > p.bin; echo w > w.txt", user: () => write('p.bin', binary('mine')), clashes: ['p.bin'], solve: 'touch p.bin' },
   'a file that the agent deleted': { work: 'rm b.txt; echo w > w.txt', user: () => write('b.txt', 'b\nmore\n'), clashes: ['b.txt'], solve: 'rm b.txt', gone: 'b.txt' },
-  'a file that the user deleted': { work: 'echo more >> b.txt', user: () => rmSync(join(project, 'b.txt')), clashes: ['b.txt'], solve: 'touch b.txt' },
+  'a file that the user deleted': { work: 'echo more >> b.txt', user: () => rmSync(join(project, 'b.txt')), clashes: ['b.txt'], solve: 'echo both > b.txt' },
   'a link that both added': { work: 'ln -s a.txt l', user: () => symlinkSync('b.txt', join(project, 'l')), clashes: ['l'], solve: 'ln -sf a.txt l' },
 };
 for (const [what, { before, work, user, clashes, solve, gone }] of Object.entries(WITHOUT_MARKERS)) {
@@ -157,7 +157,12 @@ for (const [what, { before, work, user, clashes, solve, gone }] of Object.entrie
     await letAgentSolve(begun);
     expect(inputs.at(-1)!.prompt).toContain(`cannot have conflict markers: ${clashes[0]}`);
     await expectOpen(begun, ...clashes);
-    await begun.say('echo other > other.txt; git status > /dev/null; git add -A; git reset -q');
+    // There is something to look at, although nothing may differ from what the user has.
+    const [{ files, repositoryId }] = result(begun).repositories as [ResultItem['repositories'][number]];
+    expect(files.map(({ path }) => path)).toContain(clashes[0]);
+    expect(await begun.client.request('loadDiff', { ...naming(result(begun)), repositoryId, path: clashes[0]! })).toMatchObject({ ok: true });
+    // That the same is written again says nothing.
+    await begun.say('echo other > other.txt; git stash -qu; git stash pop -q; touch *; git add -A; git reset -q');
     await expectOpen(begun, ...clashes);
     // In a copy that is made again too.
     rmSync(copiesRoot, { recursive: true, force: true });
@@ -178,7 +183,9 @@ test('both added the same file, or gave one two names', async () => {
   await expectOpen(begun, 'agent.txt', 'mine.txt', 'new.txt');
   await begun.say('echo both > new.txt');
   await expectOpen(begun, 'agent.txt', 'mine.txt');
-  await begun.say('rm agent.txt; touch mine.txt');
+  await begun.say('rm agent.txt');
+  await expectOpen(begun, 'mine.txt');
+  expect(await lookAgain(begun)).toEqual([]);
   await expectAccepted(begun);
   expect(git('ls-files').split('\n')).toEqual(['.gitignore', 'a.txt', 'mine.txt', 'new.txt']);
 });
@@ -318,4 +325,68 @@ test('Accept looks at the work itself, whatever the card says', async () => {
   const before = git('rev-parse', 'main');
   expect(await accept(begun)).toMatchObject({ ok: false, problem: { code: 'conflict', message: 'One file still clashes with the newer commits: a.txt.' } });
   expect([git('rev-parse', 'main'), git('status', '--porcelain')]).toEqual([before, '']);
+});
+
+test('a file without markers that is right as it is: only the user can say so, and it stays said', async () => {
+  const begun = await clashing("printf '\\0binary\\001agent' > p.bin; echo w > w.txt", () => write('p.bin', binary('mine')), () => write('p.bin', binary('0')));
+  await letAgentSolve(begun);
+  await expectOpen(begun, 'p.bin');
+  expect(result(begun).repositories[0]!.files).toEqual([{ path: 'p.bin', added: 0, removed: 0, change: 'changed', isBinary: true }, { path: 'w.txt', added: 1, removed: 0, change: 'added' }]);
+  expect(await lookAgain(begun)).toEqual([]);
+  expect(filesIn(begun)).toEqual(['added w.txt']);
+  await begun.say('echo more > more.txt');
+  expect(filesIn(begun)).toEqual(['added more.txt', 'added w.txt']);
+  await expectAccepted(begun);
+  expect(read('p.bin')).toBe(binary('mine'));
+});
+
+test('a line of its own that looks like the middle of a clash hides nothing, and opens nothing again', async () => {
+  const doc = (line: string) => `Title\n=======\n\nx\n${line}\ny\n`;
+  const begun = await clashing("sed -i '' 's/^one$/agent/' doc.md", () => write('doc.md', doc('mine')), () => write('doc.md', doc('one')));
+  await letAgentSolve(begun);
+  // Half solved.
+  await begun.say("sed -i '' '/^<<<<<<</d; /^>>>>>>>/d' doc.md");
+  await expectOpen(begun, 'doc.md');
+  await begun.say(`printf '%s' '${doc('both')}' > doc.md`);
+  expect(result(begun).problem).toBeNull();
+  await begun.say("printf 'More\n=======\nAnd\n=======\n' >> doc.md");
+  await expectAccepted(begun);
+});
+
+test('the user can mean a line that looks like the middle, and not the rest of the markers', async () => {
+  const begun = await clashing(AGENT, mine);
+  await letAgentSolve(begun);
+  writeFileSync(inCopy(begun, 'a.txt'), readFileSync(inCopy(begun, 'a.txt'), 'utf8').replace(/^<<<<<<<.*\n/m, ''));
+  expect(await lookAgain(begun)).toEqual(['a.txt']);
+  writeFileSync(inCopy(begun, 'a.txt'), 'one\nboth\n=======\nfive\n');
+  expect(await lookAgain(begun)).toEqual([]);
+  await expectAccepted(begun);
+});
+
+test('a merge of the agent itself that is right as it is, and one in a copy that is made again', async () => {
+  commit('before', () => write('p.bin', binary('0')));
+  const begun = await begin(["git checkout -q -b other", "printf '\\0other' > p.bin", 'git commit -qam other', 'git checkout -q -', "printf '\\0agent' > p.bin", 'git commit -qam agent', 'git merge other'].join('; '));
+  await expectOpen(begun, 'p.bin');
+  expect(await lookAgain(begun)).toEqual([]);
+  await begun.say('echo more > more.txt'); // Git still calls it a merge.
+  expect(result(begun).problem).toBeNull();
+  await begun.say("printf '\\0again' > p.bin; git commit -qam more; git checkout -q other; printf '\\0third' > p.bin; git commit -qam third; git checkout -q -; git merge other");
+  await begun.say('git merge --abort; git merge other');
+  await expectOpen(begun, 'p.bin');
+  rmSync(copiesRoot, { recursive: true, force: true });
+  await begun.say('true');
+  await expectOpen(begun, 'p.bin');
+});
+
+test('looking again does not hide why an Accept was refused', async () => {
+  const begun = await clashing(AGENT, mine);
+  expect(result(begun).problem).toMatchObject({ code: 'conflict' });
+  await lookAgain(begun);
+  expect(result(begun).problem).toMatchObject({ code: 'conflict' });
+});
+
+test('what clashes without lines is not said to change the same lines', async () => {
+  const begun = await begin('rm b.txt');
+  commit('of the user', () => write('b.txt', 'b\nmore\n'));
+  expect(await accept(begun)).toMatchObject({ problem: { message: 'Newer commits on main clash with this work: b.txt. Nothing was changed.' } });
 });
