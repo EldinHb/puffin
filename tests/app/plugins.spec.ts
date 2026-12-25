@@ -213,5 +213,5 @@ test('all of it can be read, and nothing is cut off: light, dark and Ledger, bot
   expect(await isWhole()).toEqual([]);
   // The answers can be reached, also when the window is higher than what is on the screen.
   await rights(garden).getByRole('button', { name: 'Update' }).scrollIntoViewIfNeeded();
-  await expect(rights(garden).getByRole('button', { name: 'Update' })).toBeInViewport({ ratio: 1 });
+  await expect(rights(garden).getByRole('button', { name: 'Update' })).toBeInViewport({ ratio: 0.99 }); // At 200% scrolling ends at a part of a pixel.
 });
