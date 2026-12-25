@@ -61,6 +61,8 @@ interface Copy {
   history: { turn: number; files: Files }[];
   /** For undoing. */
   before: Files;
+  /** What the last card shows. */
+  shown: string;
   /** The first Accept did not work, for a chat that plays that. */
   wasRefused: boolean;
   /** How many times more a file still clashes when it is looked at. */
@@ -159,27 +161,29 @@ export class ScriptedCopies implements Copies {
 
   checkOpen = () => Promise.resolve();
 
-  finish(chat: Chat, turn: Turn): Promise<Finished> {
+  finish(chat: Chat, turn: Turn, by: 'turn' | 'engine' | 'user' = 'turn'): Promise<Finished> {
     const copy = this.copy(chat.id);
     const isNew = !copy.text.includes('why');
     const [first, ...others] = chat.repositories.filter(({ access }) => access === 'change').map(({ repositoryId }) => repositoryId);
     const files = { ...copy.files };
-    // Looking again after the same turn finds the same.
-    if (isNew && first && copy.history.at(-1)?.turn !== turn.number) {
+    // Only a turn makes something.
+    if (by === 'turn' && isNew && first && copy.history.at(-1)?.turn !== turn.number) {
       const known = files[first] ?? [];
       const next = copy.text.includes('large') ? LARGE : copy.text.includes('program') ? RUNNABLE : copy.text.includes('picture') ? PICTURE : WORK[known.length];
       files[first] = [...known, next ?? { path: `notes/${turn.number}.md`, added: 1, removed: 0, change: 'added' }];
     }
-    if (isNew && copy.text.includes('both')) for (const id of others) files[id] = OTHER_WORK;
+    if (by === 'turn' && isNew && copy.text.includes('both')) for (const id of others) files[id] = OTHER_WORK;
     this.set(copy, turn.number, files);
     const changed = chat.repositories.filter(({ repositoryId, access }) => access === 'change' && files[repositoryId]?.length);
     const gaps: Finished['repositories'][number]['gaps'] = copy.text.includes('submodule') ? ['submodules'] : [];
     const clashes = copy.clashesFor > 0 ? { clashes: [chat.title.includes('photo') ? 'assets/leek.png' : 'src/frost/warning.ts'] } : {};
+    const isSame = copy.shown === JSON.stringify([files, clashes]);
+    copy.shown = JSON.stringify([files, clashes]);
     copy.clashesFor = Math.max(0, copy.clashesFor - 1);
     // Commits on a branch that is not in the result.
     const here = first !== undefined && copy.text.includes('other branch') ? [first] : [];
     const kept = here.map((repositoryId) => ({ repositoryId, kept: [{ name: 'feature', ref: `refs/puffin/kept/${chat.id.slice(0, 8)}/heads/feature` }] }));
-    return Promise.resolve({ repositories: changed.map(({ repositoryId }) => ({ repositoryId, files: withClashing(files[repositoryId]!, repositoryId === first ? clashes.clashes : []), gaps, ...(repositoryId === first && clashes), skippedHooks: copy.text.includes('hook') ? ['pre-commit'] : [], message: copy.text.includes('unnamed') ? null : repositoryId !== first && copy.text.includes('own message') ? 'Give each garden its time zone' : PROPOSED })), isNew, leftOut: [], branches: here.map((repositoryId) => ({ repositoryId, names: ['feature'] })), kept });
+    return Promise.resolve({ repositories: changed.map(({ repositoryId }) => ({ repositoryId, files: withClashing(files[repositoryId]!, repositoryId === first ? clashes.clashes : []), gaps, ...(repositoryId === first && clashes), skippedHooks: copy.text.includes('hook') ? ['pre-commit'] : [], message: copy.text.includes('unnamed') ? null : repositoryId !== first && copy.text.includes('own message') ? 'Give each garden its time zone' : PROPOSED })), isNew: by === 'turn' ? isNew : !isSame, leftOut: [], branches: here.map((repositoryId) => ({ repositoryId, names: ['feature'] })), kept });
   }
 
   diff(_: Chat, __: ResultItem, ___: string, path: string): Promise<FileDiff> {
@@ -249,12 +253,13 @@ export class ScriptedCopies implements Copies {
     const copy = this.copy(chat.id);
     copy.before = copy.files;
     this.set(copy, copy.history.at(-1)?.turn ?? 1, {});
-    return Promise.resolve();
+    return Promise.resolve(false);
   }
 
   bringBack(chat: Chat, result: ResultItem) {
     const copy = this.copy(chat.id);
     this.set(copy, copy.history.at(-1)?.turn ?? 1, Object.fromEntries(result.repositories.map(({ repositoryId, files }) => [repositoryId, files])));
+    copy.shown = JSON.stringify([copy.files, {}]);
     return Promise.resolve(this.changedByHand(chat));
   }
 
@@ -262,12 +267,14 @@ export class ScriptedCopies implements Copies {
     const copy = this.copy(chat.id);
     copy.before = copy.files;
     copy.files = copy.history.findLast((one) => one.turn < turn.number)?.files ?? {};
-    return Promise.resolve({ hasClashes: false });
+    copy.shown = JSON.stringify([copy.files, {}]);
+    return Promise.resolve();
   }
 
   undoRewind(chat: Chat) {
     const copy = this.copy(chat.id);
     copy.files = copy.before;
+    copy.shown = JSON.stringify([copy.files, {}]);
     return Promise.resolve(this.changedByHand(chat));
   }
 
@@ -283,7 +290,7 @@ export class ScriptedCopies implements Copies {
 
   private copy(chatId: string): Copy {
     let copy = this.copies.get(chatId);
-    if (!copy) this.copies.set(chatId, (copy = { text: '', files: {}, history: [], before: {}, wasRefused: false, clashesFor: 0 }));
+    if (!copy) this.copies.set(chatId, (copy = { text: '', files: {}, history: [], before: {}, shown: '', wasRefused: false, clashesFor: 0 }));
     return copy;
   }
 }
