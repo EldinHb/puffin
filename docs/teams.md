@@ -1,0 +1,169 @@
+# Agent teams and the board: the design of milestone 4
+
+Nothing here is built. It rests on what `engine` has (`a45950f`) and on the plugin API and the queue per repository of branch `tools`, which has to be merged in first.
+
+**In one paragraph.** A chat's agent may propose a team. After your yes it becomes the lead, and each worker is a hidden chat with its own agent, session and copy. A task that is handed in is first brought up to date and tested in the worker's copy, and only then goes into the lead's. So the lead's copy is always whole, and becomes one result with one Accept. Tasks move because the engine saw something happen, never because an agent says so.
+
+## 1. How a team starts
+
+You write in an ordinary chat. Its agent has one more tool, `propose_team`: tasks, what each waits for, who does it, and a reason. The proposal is a card in the chat, and nothing starts before your answer.
+
+**You approve** the tasks, the agent and model of each worker, how much the workers ask (section 5), and the limit. You can change all but the tasks on the card. For those you write to the lead, which proposes again. **Cost** is not predicted, because a guess would look like a promise: the card says how many agents work and where they stop.
+
+**When a team is not worth it.** Every worker reads the project anew, and the lead reads every outcome. So one agent stays the default, and the tool's description says so. The engine refuses a proposal, with the reason, when:
+
+- no two building tasks could run at the same time: a chain is quicker in one session;
+- it has more than 8 tasks or 4 workers;
+- the chat works in the folder itself, or is one that Puffin runs (`byItself`).
+
+There are two exceptions. **You asked for a team** in the chat: then the agent says why it advises against one, and you decide on the card. **You asked for a review only:** that is a team of one task, on the work that the chat has. Several quick searches side by side need no team, because Claude Code's own helper agents do that within a turn.
+
+## 2. Lead and workers
+
+**A worker is a chat record** with `lead` set. Copies, turns, checkpoints, approvals, use and recovery after a crash work for it as they are. It is not in the list of chats and has no result, and `sendMessage` refuses it. It does its tasks one at a time in one session, so it need not read the project again for each.
+
+**Tools.** Puffin gives them per turn already, so also per role.
+
+| Tool | Lead | Worker | Does |
+| --- | --- | --- | --- |
+| `propose_team` | yes | | The card. During a team it can only add a worker, and asks again |
+| `change_tasks` | yes | | Adds, drops or gives away tasks, within the workers and the limit you approved |
+| `message` | yes | yes | To one or more by name. `needs_answer` wakes the receiver |
+| `hand_in` | | yes | “Check my work”, with a summary of at most 1,500 characters |
+| `ask_lead` | | yes | A question. The turn ends, and the answer starts the next one |
+| `review` | | reviewer | A list of findings, each for one task. An empty list is a pass |
+
+There is no `update_task` and no `finish`: the engine knows both.
+
+**Only the lead speaks to you.** That is routing, not a line in a prompt. All that a worker does reaches the engine through `TurnEvents`, and for a worker the engine sends `ask`, `plan` and `repository` to the lead, also when they come from the agent's own question tool. The lead answers, or asks you with the question card of today. Other tasks go on. **One thing of a worker does reach you: an approval**, because no agent may approve for another. It is Puffin's question, in the lead's chat, with the worker's name and the exact command. You can read all that the agents write to each other, and to say something you write to the lead.
+
+**Messages** are stored first. A working agent gets them after its next tool call, which works for all three. An idle one gets them with its next turn, or at once with `needs_answer`. They are marked as the words of another agent and never count as your permission.
+
+**What a worker starts with:** its task, the names and tasks of the others, the summaries of what it waited for, and the project's own instructions. Not the conversation, which is long and mostly not about its task.
+
+**The lead's turn ends** once the team runs. The engine wakes it for a question, a task that is stuck, or the end, and gives it all that came meanwhile in one turn. You can write to it at any time.
+
+**Mixing agents.** The lead chooses from those that are installed, signed in and possible here. The card shows the others in grey with the reason.
+
+| | Lacks | So |
+| --- | --- | --- |
+| Codex, Antigravity | A price of their own | Their cost comes from a price list and is an estimate |
+| Antigravity | Cannot run when the project's sandbox is on, or when hooks or servers differ in the copy | Not offered there |
+| Codex, Antigravity | Go to or from Auto only between turns | A change of mode counts from the next turn |
+
+## 3. The work comes together
+
+1. **A worker's copy starts from the lead's**, as a commit, so its `git diff` shows only its own work. A task that waits for others starts when their work is in there.
+2. **`hand_in` puts the task in a queue**, one at a time per chat. The engine brings the lead's state into the worker's copy, the way “Bring it up to date” works for your branch now.
+3. **A clash** goes to that worker: it came second and knows its own intent. Whether it is solved is decided as for Accept, by the list of open files and the markers.
+4. **The project's test command** runs in the worker's copy. When it fails, the worker gets the output.
+5. **Then the lead's copy takes exactly that state,** once the lead has no turn. If the lead changed something meanwhile, step 2 runs again.
+
+This replaces “merge into the chat's branch, then test”, where one bad task stops everyone who starts after it.
+
+**Measured, with our own `mergeFrom`:** two tasks changed other lines of one file and both went in; then the first changed its own line again. With the point where it started as the base, git reports a clash that is none. With what it handed in last, or a copy that was brought up to date first, it merges cleanly. Step 2 does the latter every time. A merge took 0.14 s with 4,000 files.
+
+**Tests that failed before the team began** hold nobody back. They run once at the start, and the result says that they failed already. Without a test command, clashes are the only check, and the result says that too.
+
+**The reviewer** did not write any of it: a new session, from another vendor than the builders when there is one, on a copy that it can only read. It gets the tasks, the whole difference and the outcome of the tests, not the reasoning of the builders. Findings go to the worker of that task, which hands in again. A review counts for exactly the files it saw: when they change, it is open again. After two rounds the lead tells you what is still open. The plan has a review unless you take it off.
+
+**You get one result** in the lead's chat: one card, one Accept, one commit with the lead's message. After a Stop it holds the tasks that are in, and names those that are not. An incomplete result must say so.
+
+## 4. The board
+
+A plugin that only draws. It reads the same tasks and the same `taskStatus` in `src/protocol` as the chat. Turned off, it leaves no trace and teams still work. It shows tasks of teams only: an ordinary chat has its place in the sidebar.
+
+| Column | A card is here when the engine sees that | It says, for example |
+| --- | --- | --- |
+| **Plan** | the task had no turn yet | Waits for your yes · Waits for “Make the links” · Waits for a free place |
+| **Build** | it had a turn, and its files are not handed in, or changed since | Working · Waits for the lead · Needs your yes · Solves a clash · Tests failed, tries again · Stopped |
+| **Check** | it is handed in, and not yet both tested and reviewed | Waits its turn · Running the tests · Being reviewed · 2 findings |
+| **Finish** | it is in the lead's copy, tested, and reviewed as it is now | Waits for the others · Ready to accept · Accepted |
+
+- **A card can go back**, for example from Check to Build after a finding. That is the truth and not an error.
+- **An agent's words** never set a column or a status. `hand_in` only starts the check. The worker's own summary is in the task, marked as such.
+- **You can** choose a project or one chat, open a task (its text, changes, checks, messages and steps), stop its worker, and go to its chat. You cannot drag or add cards. A purple card needs you and opens the question in the chat.
+- Accepted cards leave after a week, and thrown away or dropped ones at once. The palette finds tasks.
+
+## 5. Control
+
+**How much workers ask** is one choice on the card: Ask, Accept edits or Auto. It starts as the chat's own; from Plan or Full access it starts as Accept edits. An agent without that mode gets the nearest more careful one, and the card says which. For Claude Code, Auto waits for a test (section 7). A **reviewer** can only read. **Workers never have Full access, and never push or post**: the lead does that after the work is together, under today's rules. The project's sandbox and rules count for every worker.
+
+**One limit** for the chat and its team: what the chat used so far, plus the amount on the card. The engine adds up after every report of use. At the limit all turns stop and one card asks. A turn can go a little over it, because agents report late. When a model has no known price, the card says that the amount does not cover it. The rules against circles then still hold.
+
+**Stop** in the chat stops the lead, all workers and the queue. Continue goes on with everything that was cut off. In the tab with the messages one worker can be stopped, and the lead hears that.
+
+**Rewind** to before the plan stops the team and takes its tasks along, and can be undone as now. Between the plan and the end there is none, and the message says why: many copies would have to go back to moments that do not match. After the end it works as in any chat.
+
+**After a crash** nothing goes on by itself, as now. The step from worker to lead is a job on the disk like Accept: before the lead's copy has the work it can be undone, after that it only goes forward. Continue resumes the sessions, and the queue runs again from step 2.
+
+**Hanging and circles.** What counts is change that the engine can see: other files, a task in another column, an answered question.
+
+| Sign (first guesses, in one place in the code) | Then |
+| --- | --- |
+| A turn without any sign of life for 10 minutes, no command running, nobody asked | Stopped and continued once, then the lead |
+| A command that runs for 30 minutes | The lead hears it, and nothing is stopped |
+| 4 answers in a row between two agents, or 20 messages for one task, without a change | No message wakes them any more; the lead decides |
+| The same task fails its check 3 times | The lead decides |
+| 3 turns of the lead without a change | The team stops, and one card says where it got stuck |
+
+So every circle ends at the lead, and that of the lead ends at you.
+
+**At once:** 3 workers per chat and 6 on the whole computer; the rest wait for a free place. Your own chats and leads never wait. Setup and test commands of teams run one at a time, because those are the heavy part. Measured on this Mac (18 cores, 64 GB, load about 22): one copy of 4,000 files in 3.7 s, three at once in 4.9 s, six in 9.7 s, and the free room on the disk changed by less than 25 MB, which is within the noise. Of the agents that ran here, `claude` took 245 to 334 MB and `codex app-server` 134 MB, without the commands they start.
+
+## 6. What stays, and what costs without giving
+
+**Stays:** tasks, messages and the steps of every worker, with the chat, for as long as the chat. When the result is accepted or thrown away the workers end and their copies are put away; the hidden commits stay, so a copy can come back. The board forgets after a week, the chat does not. A later message goes to the lead alone, and a new team is a new proposal.
+
+**Costs, and what is done about it:**
+
+- **Polite messages.** Without `needs_answer` nobody wakes. The answer of the tool says that no thanks are needed.
+- **“How far are you?”** The engine puts the facts at the start of every turn: who does what, what is in, what is open.
+- **Waking the lead**, whose session is the longest and so the dearest. News waits and comes in one turn.
+- **Waiting.** `ask_lead` ends the turn, so nothing runs meanwhile.
+- **Retelling.** Summaries are short, and the files are in the copy.
+
+The tab with the messages shows what each agent used, and how many turns changed nothing. That number tells whether the main risk, more talk than work, is real.
+
+## 7. Building it
+
+**Protocol**, only additions, so what is stored keeps loading:
+
+- `Chat.lead?: { chatId, name, role }` for a worker. `snapshot.workers` is apart from `chats`, so no list can show one by accident.
+- `Task`: `chatId`, `workerId`, `title`, `text`, `after[]`, `isReview`, `base`, `handedIn`, `checks` (clashes, tests, review, each with the state of the files it is about), `takenInAt`, `droppedAt`. No stage: `taskStatus(task, worker, result)` gives column, words and icon.
+- `AgentMessage`: `chatId`, `from`, `to[]`, `taskId`, `text`, `needsAnswer`, `deliveredAt`.
+- Item `team`: the proposal, your answer, and then the card with progress. Approvals get `workerId`.
+- Requests: `answerTeam` (start or not, workers, mode, limit, words), `stopWorker`, `loadMessages`. The existing `stopTurn`, `continueChat` and the request for the items of a chat do the rest.
+
+**Order.** Each part works by itself.
+
+| | In it | Works when |
+| --- | --- | --- |
+| **A** | Protocol, `taskStatus`, a scripted team in the fake agent | The window can build the cards, the messages and the board |
+| **B** | Workers, start from the lead's copy, queue, clash, tests, one result. Stop, crash and limit from the start | Two workers make one result, whatever breaks off |
+| **C** | Reviewer, messages, questions to the lead, rules against circles | A forced loop and a forced overspend both stop |
+| **D** | Card and tab in the chat; board as a plugin | The whole way without a terminal |
+| **E** | All three agents together, with real models | “Done when” of the milestone |
+
+D goes beside B and C after A.
+
+**Tests, without a model.** The scripted agent plays every role from a list of steps. (1) `taskStatus` for every combination of state, and that no text of an agent changes it. (2) Every way in which a worker can reach the user, for each adapter with its scripted model: nothing but an approval arrives. (3) A kill, and a failure of every file operation, at each step of the queue: the lead's copy is the old or the new state, and never between. (4) By chance: workers, clashes, stops and crashes together, with one check: what is handed in is in the lead's copy, in a hidden commit, or named. (5) The user's repository is the same before and after, as in all tests of copies. (6) A loop, a hang, an overspend. For E a real job in a throwaway repository: about 25 to 40 real turns, asked for beforehand.
+
+**The hardest risks.**
+
+- **Auto in Claude Code judges by what the user asked**, and for a worker that text comes from the lead. Whether it takes the lead's words for yours is not known. Until a test shows that it does not, Auto is not offered to workers of Claude Code.
+- **Several setups:** `npm install` for every worker can take longer than a small task. The card says so when the project has a setup command.
+- **Two agents, one port.** Copies share the ports of the computer. Every worker is told that others run beside it; there is no more than that at first.
+- **A lead that plans badly.** No rule repairs that. The refusals of section 1 and your look at the card are the defence.
+
+**Left out:** dragging and adding cards, a team in a team, teams that you save or start by a schedule, roles from plugins (milestone 6; a role is a name here), talking to a worker directly, rewind in the middle, a prediction of the cost, choosing repositories per task, and a message to “everyone”, for which the sender names them.
+
+**Open questions, with my advice.**
+
+1. **The limit that the card proposes.** You decided $10. Since then new chats got no limit, because $5 was reached too soon. *Advice: keep $10 with “No limit” beside it, because a team spends while nobody looks.*
+2. **A review in every plan?** *Advice: yes, and one click takes it off. Small jobs without a team keep none.*
+3. **No Full access for workers, also when the chat has it?** *Advice: yes. They work side by side in half-finished work, and the lead can still do all of it.*
+4. **Ordinary chats on the board?** *Advice: no. It would be a second list of chats.*
+5. **Approvals of workers in the lead's chat**, although only the lead talks to you? *Advice: yes. The other way is an agent that approves for an agent.*
+
+**What changes in `architecture.md`:** `update_task`, `ask_user` and `finish` are gone; messages also arrive during a turn; work is tested before it goes to the lead and not after; a worker is a chat record and not a record of its own kind; the number at once also counts for the whole computer.
