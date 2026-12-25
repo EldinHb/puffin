@@ -111,7 +111,7 @@ export class Moves {
         const isKnown = !was || (await isInGit(top, was, join(staged, path)));
         return { path, from: to, to: isKnown ? was : to };
       }));
-      const saved = await this.carryOut({ repositoryId, repository: top, branch: '', from, to: from, of: `${undo}-back`, files: { changes, now: expected, source } });
+      const saved = await this.carryOut({ repositoryId, repository: top, branch: '', from, to: from, of: `${undo}-back`, files: { changes, now: expected, source }, rights: list.rights });
       if (this.discarded(repositoryId)?.undo === undo) this.forgetDiscarded(repositoryId);
       return saved;
     });

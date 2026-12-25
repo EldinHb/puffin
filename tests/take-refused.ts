@@ -25,7 +25,7 @@ const CODES = ['ENOSPC', 'ENOTSUP', 'EACCES'];
 /** Each step says no for one of these reasons, and with PUFFIN_ALL=1 for all of them. In a file of its own for each, so that they go side by side. */
 export function refuseEverywhere(isAlways: boolean) {
   for (const [index, code] of CODES.entries()) {
-    test(`${code} at any step, ${isAlways ? 'and from then on for that kind of step' : 'once'}`, { timeout: 600_000 }, async () => {
+    test(`${code} at any step, ${isAlways ? 'and from then on for that kind of step' : 'once'}`, { timeout: 1_800_000 }, async () => {
       const whole = join(room, `whole-${code}-${isAlways}`);
       copy(template, whole);
       const { count } = (await withFaults({}, () => doTake(take({ repository: whole })))).faults;

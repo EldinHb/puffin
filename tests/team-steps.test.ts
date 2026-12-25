@@ -56,7 +56,7 @@ async function makeHome(home: string) {
       const chat = store.chat(id)!;
       store.putChat({ ...chat, repositories: chat.repositories.map((one) => (one.repositoryId === repositoryId ? { ...one, worktree } : one)) });
     }
-    if (id === 'worker') await copies.startTask(worker(all), lead(all), task(all));
+    if (id === 'worker') await copies.startTask(worker(all), lead(all), task(all), false);
     await copies.begin(store.chat(id)!, store.lastTurn(id)!);
   }
   for (const { worktree } of worker(all).repositories) {

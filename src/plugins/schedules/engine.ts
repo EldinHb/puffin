@@ -16,6 +16,10 @@ const ASLEEP = 60_000;
 const SETTLE = 30_000;
 /** How often it looks again for an agent with a problem. Each look starts that agent's program. */
 const AGENT_AGAIN = 5 * 60_000;
+/** Sooner when the user is there, but not at each click. */
+const AGENT_SOON = 10_000;
+/** What agents say after how to sign in. It is about a chat of the user: a schedule has no such button. */
+const THEN_CONTINUE = 'Then choose Continue.';
 /** More hours than there are between any two time zones. Who is further ahead had a wrong clock. */
 const FURTHEST = 27 * 60;
 /** So many runs in a row that fail because nobody is signed in, although the agent says that somebody is, and the next one waits for the user. */
@@ -95,6 +99,7 @@ class Schedules {
   /** Why a due run waits, by schedule. */
   private readonly waits = new Map<string, Waits>();
   private readonly endClock: () => void;
+  private readonly endUser: () => void;
   private lookedAt = 0;
   /** When a due run may start, by schedule. After sleep that is a moment later, once for each run. */
   private readonly settles = new Map<string, { meantFor: Moment; at: number }>();
@@ -117,11 +122,20 @@ class Schedules {
     }
     void this.look();
     this.endClock = clock.every(() => this.look());
+    this.endUser = host.onUser(() => this.userIsHere());
+  }
+
+  /** They can have signed in, so an agent that said no is asked again. */
+  private userIsHere() {
+    const waiting = [...this.signIns].filter(([, { at, problem }]) => problem && Math.abs(this.clock.now() - at) >= AGENT_SOON);
+    for (const [agentId] of waiting) this.signIns.delete(agentId);
+    if (waiting.length) void this.look();
   }
 
   stop() {
     this.isStopped = true;
     this.endClock();
+    this.endUser();
   }
 
   running(): string[] {
@@ -165,7 +179,7 @@ class Schedules {
       const waits = this.runningOf(one);
       if (waits) throw new ProblemError('busy', waits.isAsking ? 'The last run waits for you.' : 'The last run is still working.', 'Open it, and answer or stop it first.');
       const problem = await this.problemOf(one, true);
-      if (problem) throw new ProblemError(problem.code, problem.message, problem.fix);
+      if (problem) throw new ProblemError(problem.code, problem.message, problem.fix?.replace(THEN_CONTINUE, 'Then choose Run now.'));
       return { chatId: await this.begin(this.get(scheduleId), { key: `now-${randomUUID()}`, meantFor: null }) };
     });
   }
@@ -212,7 +226,7 @@ class Schedules {
       return this.put({ ...one, isOn: false, offBecause: 'Its project is not there any more.' });
     }
     const before = this.waits.get(one.id);
-    const wait = (problem: Problem) => this.waits.set(one.id, { kind: 'problem', problem, since: before?.kind === 'problem' ? before.since : this.clock.now() });
+    const wait = ({ fix, ...problem }: Problem) => this.waits.set(one.id, { kind: 'problem', problem: { ...problem, fix: fix?.replace(THEN_CONTINUE, 'The run starts by itself after that.') ?? null }, since: before?.kind === 'problem' ? before.since : this.clock.now() });
     const problem = await this.problemOf(one, false);
     if (this.isStopped || this.all.get(id) !== one || !this.isDue(one, meantFor)) return; // Changed again. The next look goes by that.
     if (problem === 'soon') return void this.waits.set(one.id, { kind: 'soon' });

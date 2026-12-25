@@ -103,6 +103,32 @@ test('while the agent itself says that nobody is signed in no run starts, howeve
   expect(one(world)).toMatchObject({ due: null, needsUser: false });
 });
 
+test('it says that it goes on by itself, and does so at once when the user comes back', async () => {
+  const world = morning();
+  await world.make({ kind: 'hours', every: 1, between: null, days: every });
+  world.saysNo = { code: 'agent-not-signed-in', message: 'Nobody is signed in.', fix: 'Sign in there. Then choose Continue.' };
+  await world.awake(61 * 60);
+  expect(one(world)).toMatchObject({ due: { waits: { problem: { fix: 'Sign in there. The run starts by itself after that.' } } } });
+  world.saysNo = null;
+  await world.awake(5 * 60); // Whenever it was asked last, it is asked again within this time.
+  expect(world.started()).toHaveLength(1);
+
+  world.end('chat-0');
+  world.saysNo = { code: 'agent-not-signed-in', message: 'Nobody is signed in.', fix: null };
+  await world.awake(61 * 60);
+  const { signInAsks } = world;
+  world.userIsHere();
+  await world.look();
+  world.userIsHere();
+  await world.look();
+  expect(world.signInAsks - signInAsks).toBeLessThan(2);
+  world.at += 11_000;
+  world.saysNo = null;
+  world.userIsHere();
+  await world.look();
+  expect(world.started()).toHaveLength(2);
+});
+
 test('after five runs in a row that failed on signing in it waits, until the user runs it or the agent said no and then yes', async () => {
   const problem = { code: 'agent-not-signed-in' as const, message: 'Nobody is signed in.', fix: null };
   const fail = (world: World) => {

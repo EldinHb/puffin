@@ -143,7 +143,7 @@ Only you make or change one; an agent has no tool for it. **A run is an ordinary
 | Asleep, off, or Puffin not running at the time | Due, and starts once afterwards; the page says “Meant for 09:00”. Three missed days are one run |
 | The last run still works, or waits for you | Due, and starts when that turn ends. Two never overlap. A result that you did not accept holds nothing up |
 | No copy possible: a folder without git, or a repository without a commit | Refused when it is saved or turned on. When it happens later: due, with the reason and the way out. A run never works in your own folder |
-| Agent missing or signed out, no trust, folder away | Due, with the reason and the way out. Starts when it is solved; an agent is looked at again every 5 minutes |
+| Agent missing or signed out, no trust, folder away | Due, with the reason and the way out. Starts when it is solved; an agent is looked at again every 5 minutes, and at once when you come back to the window or do something in a chat |
 | The project is gone | The schedule turns itself off and says why |
 | You change the time, or turn it on | Counts from now. Earlier times are not made up for |
 | You turn it off, remove it or change it while it starts | Counts until the moment that its chat is made |
@@ -151,6 +151,7 @@ Only you make or change one; an agent has no tool for it. **A run is an ordinary
 | Summer time | A 02:30 that does not exist runs at 03:00, when the clock is past it. When it comes twice, only the first counts |
 | Another time zone, or a clock set back | 09:00 is 09:00 where you are; the engine asks the system for the zone each time. What ran for a date and time does not run again |
 | Many due at once | Two scheduled runs work at a time, and who waits for you does not count; after sleep each begins 30 seconds later, when the network is back |
+| A run gets a team | It lasts until the team is done and the lead has said what came of it, or the team stops. It waits for you when all who are at it do |
 
 **Never twice.** A run has a key of its schedule and the date and time it was *meant* for, as on the wall clock. It is stored before the chat starts, and is also the message id of the first message, for which the engine already gives back the same chat instead of a second one. It looks at the clock every 15 seconds and sets no timers, so sleep needs no signal.
 

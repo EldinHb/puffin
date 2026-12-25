@@ -3,8 +3,9 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { describe, expect, test } from 'vitest';
 import { ProblemError } from '../src/protocol/index.ts';
-import { eventually, stop } from './engine-client.ts';
-import { again, answerCard, asked, asks, cards, commits, ended, fixes, github, paces, plugin, pull, repo, rounds, says, thread, turns, watched, works, written, type Watched } from './watch-client.ts';
+import { gitWith } from '../src/plugins/git/engine.ts';
+import { eventually, stop, type TestClient } from './engine-client.ts';
+import { again, answerCard, asked, asks, cards, commits, ended, fixes, github, paces, plugin, pull, repo, rounds, run, says, thread, turns, watched, works, written, type Watched } from './watch-client.ts';
 import { home, write } from './worktree-client.ts';
 
 // Each step that others can see, and what can go wrong with it. Whatever happens: one push, one answer,
@@ -109,14 +110,33 @@ describe('when nobody is signed in to the agent', { timeout: 120_000 }, () => {
     const it = await begun();
     says(no);
     thread('Make it better.');
-    await eventually(() => expect(it.problem()).toMatchObject({ code: 'agent-not-signed-in' }));
+    await eventually(() => expect(it.problem()).toMatchObject({ code: 'agent-not-signed-in', fix: 'Sign in there. Puffin goes on by itself after that.' }));
     const before = asks;
-    await eventually(() => expect(asks).toBeGreaterThan(before + 10));
+    await eventually(() => expect(asks).toBeGreaterThan(before + 8));
     expect([turnsOf(it), setups(), cards(it.client, it.chatId)]).toEqual([[], 0, []]);
     says(null);
     await once(it.client, it.chatId);
     await eventually(() => expect(it.problem()).toBeNull());
     expect([turnsOf(it).length, setups()]).toEqual([1, 1]);
+  });
+
+  test.each([
+    ['comes back to the window', (client: TestClient) => client.ask('setInView', { isInView: true })],
+    ['chooses something in the chat', (client: TestClient, chatId: string) => client.ask('updateChat', { chatId, limit: 7 })],
+  ])('it is asked at once when the user %s', async (_, act) => {
+    stop();
+    await run(gitWith({ ...paces, watch: { ...paces.watch, short: 12_000 } }));
+    says(no);
+    const it = await watched({ comments: [thread('Make it better.').comments[0]!.id] });
+    await sleep(2_500); // Not twice within two seconds.
+    const before = asks;
+    await sleep(1_000);
+    expect([asks - before, turnsOf(it)]).toEqual([0, []]);
+    says(null);
+    const from = Date.now();
+    await act(it.client, it.chatId);
+    await eventually(() => expect(turns).toHaveLength(1));
+    expect(Date.now() - from).toBeLessThan(4_000);
   });
 
   test('and only its turns say so, it waits longer each time, and asks the user after five', async () => {

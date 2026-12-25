@@ -103,7 +103,7 @@ function reader() {
   const said: string[] = [];
   const steps = new Map<string, Step>();
   const uses: Usage[] = [];
-  const events = { text: (_: string, piece: string) => said.push(piece), step: (key: string, step: Step) => steps.set(key, step), usage: (usage: Usage) => uses.push(usage), model: () => {}, chosenModel: () => {} };
+  const events = { text: (_: string, piece: string) => said.push(piece), step: (key: string, step: Step) => steps.set(key, step), usage: (usage: Usage) => uses.push(usage), model: () => {}, alive: () => {}, chosenModel: () => {} };
   return { reader: new AntigravityReader(folder, [], events as unknown as TurnEvents, 'gemini-4-neon', 'Neon', () => false), said, steps, uses };
 }
 const chunk = (text: string, messageId = 'step-1') => ({ sessionUpdate: 'agent_message_chunk', messageId, content: { type: 'text', text } });

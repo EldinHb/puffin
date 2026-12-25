@@ -90,6 +90,7 @@ export class AntigravityReader {
   }
 
   update({ sessionUpdate, messageId, content, toolCallId, status, rawOutput, _meta }: Update) {
+    this.events.alive();
     if (sessionUpdate === 'agent_message_chunk' && messageId && content?.text) this.text(messageId, content.text);
     if (sessionUpdate === 'usage_update' && _meta?.antigravity?.turnUsage) this.count(_meta.antigravity.turnUsage);
     if (!toolCallId || (status !== 'completed' && status !== 'failed')) return;

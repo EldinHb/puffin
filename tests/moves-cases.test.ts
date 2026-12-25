@@ -51,11 +51,11 @@ describe.runIf(isLoose)('names that only differ in capitals or accents', () => {
     await forEach(Math.ceil(count / 2), async (number) => {
       const [place, home] = [join(room, `moves-steps-${number}`), join(room, `moves-steps-home-${number}`)];
       copy(start.repository, place);
-      await withMoves(place, (moves, id) => withFaults({ at: number * 2 + 1 }, () => moves.switchTo(id, 'other').catch(() => {})), home);
+      await withMoves(place, (moves, id) => withFaults({ at: number * 2 - 1 }, () => moves.switchTo(id, 'other').catch(() => {})), home);
       await withMoves(place, () => Promise.resolve(), home);
       const branch = gitIn(place)('symbolic-ref', '--short', 'HEAD');
       const files = branch === 'other' ? after : before;
-      expect([contentsOf(place, files), gitIn(place)('status', '--porcelain')], `step ${number * 2 + 1}`).toEqual([files, '']);
+      expect([contentsOf(place, files), gitIn(place)('status', '--porcelain')], `step ${number * 2 - 1}`).toEqual([files, '']);
       ends.add(branch);
       for (const one of [place, home]) rmSync(one, { recursive: true, force: true });
     });

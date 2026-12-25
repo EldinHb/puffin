@@ -114,6 +114,10 @@ interface RunningTurn {
   hasShown: boolean;
   /** What broke off the turn from our side, such as a full disk. */
   fault: unknown;
+  /** When the agent last gave a sign of life. */
+  aliveAt: number;
+  /** Steps that are going on, by the agent's own key, and since when. */
+  doing: Map<string, { command: string | null; since: number }>;
 }
 
 type NewStep = Omit<StepItem, 'id' | 'chatId' | 'turnId' | 'number' | 'createdAt'>;
@@ -162,6 +166,11 @@ export class Chats {
       resume: (chat) => this.startTurn(chat, null, { startedBy: 'team' }),
       stop: (chatId) => this.stopTurn(chatId),
       isRunning: (chatId) => this.running.has(chatId) || this.changing.has(chatId),
+      silence: (chatId) => {
+        const running = this.running.get(chatId);
+        if (!running?.input || running.waiting.size) return null; // Its copies are being made, or the user has to answer.
+        return { since: running.aliveAt, doing: [...running.doing.values()] };
+      },
       hold: (chatId, work) => this.hold(chatId, work),
       showWork: (chatId) => {
         const turn = this.store.lastTurn(chatId);
@@ -222,7 +231,10 @@ export class Chats {
         if (this.store.isOpen) this.sayUnseen(turn, failed(error instanceof GitError ? notSeen(error, false) : error).problem);
       })
       .finally(() => this.changing.delete(id));
-    if (this.store.isOpen) this.showLate(id);
+    if (this.store.isOpen) {
+      this.teams?.looked(id);
+      this.showLate(id);
+    }
     this.teams?.next(id); // It may be going on again.
   }
 
@@ -285,7 +297,7 @@ export class Chats {
     const before = Date.now() - PARK_AFTER;
     for (const chat of this.store.snapshot().chats) {
       if (!this.store.isOpen) return;
-      if (Math.max(chat.updatedAt, this.lookedAt.get(chat.id) ?? 0) >= before || this.running.has(chat.id)) continue;
+      if (Math.max(chat.updatedAt, this.lookedAt.get(chat.id) ?? 0) >= before || this.now(chat.id) !== 'still') continue;
       await this.withCopies(chat, (copies) => copies.park(chat));
       await this.parkWorkers(chat);
     }
@@ -406,22 +418,25 @@ export class Chats {
 
   /** True when nothing is going on, also not a turn that waits for the user. */
   isIdle(): boolean {
-    return this.running.size === 0 && !this.isBusy();
+    return this.running.size === 0 && !this.isBusy() && !this.teams?.isAnyAtWork();
   }
 
   private isBusy(): boolean {
     return this.changing.size > 0 || this.returning.size > 0 || (this.results?.isTesting ?? false) || (this.teams?.isBusy ?? false);
   }
 
+  /** A team works in the chat of its lead, also between two turns. It waits for the user when all who are at it do. */
   now(chatId: string): 'still' | 'working' | 'asking' {
-    const turn = this.running.get(chatId);
-    if (!turn) return 'still';
-    return turn.waiting.size ? 'asking' : 'working';
+    const isTeam = this.store.chat(chatId)?.team?.state === 'working';
+    const turns = [chatId, ...this.store.workers(chatId).map(({ id }) => id)].flatMap((id) => this.running.get(id) ?? []);
+    if (turns.some(({ waiting }) => waiting.size === 0) || (isTeam && this.teams!.isChecking(chatId))) return 'working';
+    if (turns.length) return 'asking';
+    return isTeam ? 'working' : 'still';
   }
 
   /** True when something goes on that does not wait for the user. */
   isWorking(): boolean {
-    return this.isBusy() || [...this.running.values()].some((turn) => turn.waiting.size === 0);
+    return this.isBusy() || [...this.running.values()].some((turn) => turn.waiting.size === 0) || (this.running.size === 0 && !!this.teams?.isAnyAtWork());
   }
 
   /** `read` gives what others wrote about its source. When that does not work, there is no chat. */
@@ -942,7 +957,7 @@ export class Chats {
       if (messageId) this.store.setReceived(messageId, chat.id);
     });
 
-    const running: RunningTurn = { stop: new AbortController(), waiting: new Map(), setMode: null, addresses: new Set(), always: new Map(), messages: new Map(), subjects: new Map(), input: null, processes: [], isAtLimit: false, unseen: null, hasNews: false, hasShown: false, fault: null };
+    const running: RunningTurn = { stop: new AbortController(), waiting: new Map(), setMode: null, addresses: new Set(), always: new Map(), messages: new Map(), subjects: new Map(), input: null, processes: [], isAtLimit: false, unseen: null, hasNews: false, hasShown: false, fault: null, aliveAt: Date.now(), doing: new Map() };
     this.running.set(chat.id, running);
     const { signal } = running.stop;
     const events = this.eventsFor(turn, running);
@@ -1023,6 +1038,7 @@ export class Chats {
       for (let tries = 1, unsent = prompt; ; tries++) {
         const input: TurnInput = { ...givenNow(), prompt: unsent, session: this.store.session(turn.chatId), isRewound: this.store.isEarlierSession(turn.chatId) };
         running.input = input;
+        running.aliveAt = Date.now();
         try {
           await adapter.run(input, events);
           break;
@@ -1312,7 +1328,8 @@ export class Chats {
   }
 
   /** Adds something the user has to answer. Rejects when the turn is stopped. */
-  private waitForUser<T extends AnyAnswer>(turn: Turn, { stop: { signal }, waiting, always: offers }: RunningTurn, item: NewItem, always?: Always) {
+  private waitForUser<T extends AnyAnswer>(turn: Turn, running: RunningTurn, item: NewItem, always?: Always) {
+    const { stop: { signal }, waiting, always: offers } = running;
     signal.throwIfAborted();
     return new Promise<T>((resolve, reject) => {
       const { id } = this.addItem(turn, item);
@@ -1322,6 +1339,7 @@ export class Chats {
       waiting.set(id, (answer) => {
         signal.removeEventListener('abort', abort);
         waiting.delete(id);
+        running.aliveAt = Date.now();
         resolve(answer as T);
       });
     });
@@ -1405,6 +1423,7 @@ export class Chats {
     /** Now that the agent does something, it has the prompt. */
     let hasBegun = false;
     const begun = (isShown = true) => {
+      running.aliveAt = Date.now();
       if (!hasBegun) store.setPrompt(turn.chatId, null);
       hasBegun = true;
       running.hasShown ||= isShown;
@@ -1419,6 +1438,9 @@ export class Chats {
 
     return {
       flush,
+      alive: () => {
+        running.aliveAt = Date.now();
+      },
       text: (key, piece) => {
         begun();
         const itemId = itemIds.get(key);
@@ -1434,6 +1456,8 @@ export class Chats {
       step: (key, given) => {
         begun();
         flush();
+        if (given.state !== 'working') running.doing.delete(key);
+        else if (!running.doing.has(key)) running.doing.set(key, { command: given.action === 'command' ? (given.detail ?? given.title) : null, since: Date.now() });
         const step = { ...given, title: visible(given.title), detail: given.detail && visible(given.detail), note: given.note ? visible(given.note) : null, helper: given.helper ? visible(given.helper) : null };
         const before = store.item(itemIds.get(key) ?? '');
         if (before?.kind === 'step') store.putItem({ ...before, ...step });

@@ -29,6 +29,8 @@ export interface Closed {
 export interface Ran {
   hasWorked: boolean;
   output: string;
+  /** The exit code, or the signal that ended it. */
+  end?: string;
   /** What was closed and the command asked for. */
   wants?: Wanted;
 }
@@ -90,23 +92,23 @@ async function run(store: Store, copy: Worktree, program: string, given: string[
     });
     child.stdin.end();
     child.stdout.setEncoding('utf8').on('data', (text: string) => (output = (output + text).slice(-KEPT)));
-    const code = await new Promise<number | null>((resolve, reject) => {
+    const end = await new Promise<string>((resolve, reject) => {
       const late = setTimeout(() => {
         isLate = true;
-        resolve(null);
+        resolve('half an hour');
       }, LONGEST.time);
-      const end = (work: () => void) => {
+      const finish = (work: () => void) => {
         clearTimeout(late);
         signal.removeEventListener('abort', abort);
         work();
       };
-      const abort = () => end(() => reject(new Error('It was stopped.')));
+      const abort = () => finish(() => reject(new Error('It was stopped.')));
       signal.addEventListener('abort', abort, { once: true });
-      child.once('error', (error) => end(() => reject(error)));
+      child.once('error', (error) => finish(() => reject(error)));
       // Not "close": a server that was left behind would hold the output open.
-      child.once('exit', (exit) => setTimeout(() => end(() => resolve(exit)), 50));
+      child.once('exit', (exit, killedBy) => setTimeout(() => finish(() => resolve(killedBy ?? `exit code ${exit}`)), 50));
     });
-    return { hasWorked: code === 0, output: isLate ? `${output}\nPuffin stopped this after half an hour.` : output };
+    return { hasWorked: end === 'exit code 0', end, output: isLate ? `${output}\nPuffin stopped this after half an hour.` : output };
   } finally {
     await processes?.end();
   }
