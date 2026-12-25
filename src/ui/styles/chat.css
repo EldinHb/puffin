@@ -303,6 +303,21 @@ button.step:hover > b { text-decoration: underline; text-underline-offset: 3px; 
 .about { display: flex; align-items: center; margin: -4px 0 6px -8px; }
 .about .sourcelink { background: var(--tertiary-container); color: var(--on-tertiary-container); min-width: 0; }
 .about .icon { flex: none; }
+.sourcelink[aria-expanded] .ic:last-child { transition: transform var(--fast) var(--spring); }
+.sourcelink[aria-expanded=true] .ic:last-child { transform: rotate(90deg); }
+.pointed { min-width: 0; max-width: 100%; }
+.bubbles .pointed { display: flex; flex-direction: column; align-items: flex-end; }
+.bubbles .pointed .about { margin: 0; }
+.bubbles .pointed .sourcelink { background: none; color: var(--on-surface-variant); }
+.pointed-facts { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 10px 14px; border-radius: var(--r-m); background: var(--surface-container-highest); font-size: var(--t-small); }
+.composer .pointed-facts { max-height: 240px; overflow: auto; scrollbar-width: thin; margin-bottom: 8px; }
+.pointed-facts dl { display: grid; gap: 6px; margin: 0; }
+.pointed-facts dl > div { display: grid; grid-template-columns: 80px minmax(0, 1fr); gap: 8px; }
+.pointed-facts dt { color: var(--on-surface-variant); }
+.pointed-facts dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+:is(.pointed-facts, .steps) img { display: block; max-width: 100%; max-height: 320px; border-radius: var(--r-s); }
+.steps img { margin-top: 6px; }
+.waiting small .ic { width: 16px; height: 16px; }
 .bubbles { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; min-width: 0; max-width: 78%; }
 .bubbles .bubble { max-width: 100%; }
 .proposal > div:not(.row):not(.notice) { min-width: 0; overflow-wrap: anywhere; }

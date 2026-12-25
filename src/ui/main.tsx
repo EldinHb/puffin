@@ -18,6 +18,7 @@ import { focusInside } from './lib/focus.ts';
 import { activeTab } from './panes/workspace.ts';
 import { browserWindow } from './plugins/browser/index.ts';
 import { followBrowser } from './plugins/browser/pages.ts';
+import { followPoint } from './plugins/browser/point.ts';
 import { filesWindow } from './plugins/files/index.ts';
 import { gitWindow } from './plugins/git/index.ts';
 import { addPlugins } from './plugins/registry.ts';
@@ -46,7 +47,7 @@ over.render(<Starting />);
 // cannot draw the work again, and nothing that happens in the work can touch the sidebar.
 const start = () => {
   if (engineState().connection !== 'online') return false;
-  followBrowser();
+  followBrowser(followPoint);
   followEngine();
   followNotices();
   listenToKeys();

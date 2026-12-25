@@ -1,4 +1,4 @@
-import { expect, test, type Browsing } from './browsing.ts';
+import { expect, pause, quoted, test, type Browsing } from './browsing.ts';
 
 // Where a real page lies in the window: exactly in its tab, and never over something of Puffin.
 
@@ -80,4 +80,40 @@ test('a real page lies exactly in its tab, and makes way for everything that flo
 
   await window.getByRole('tab', { name: 'Garden' }).press('Delete');
   await isAway(web);
+});
+
+test('point in a real page: the outline is where the element is, also when the window is zoomed', async ({ web }) => {
+  const { window } = web;
+  await web.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1440, 900));
+  await command(web, 'open a browser');
+  await window.getByRole('textbox', { name: 'Address' }).fill(web.near(`/run?${quoted("document.title='Garden';document.body.innerHTML='<button style=\"position:fixed;left:120px;top:200px;width:160px;height:40px\">Share</button>'")}`));
+  await window.keyboard.press('Enter');
+  await expect(window.getByRole('tab', { name: 'Garden' })).toBeVisible();
+  for (const zoom of [1, 1.25]) {
+    if (zoom > 1) await command(web, 'zoom in');
+    await isInPlace(web);
+    const factor = await web.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.getZoomFactor());
+    await window.getByRole('button', { name: 'Point' }).click();
+    const [page] = (await web.ask('pages', {})).pages;
+    await expect.poll(async () => (await web.state(page!.id)).isPointing).toBe(true);
+    await isInPlace(web);
+    await web.app.evaluate(({ webContents }) => webContents.getAllWebContents().find((one) => one.getURL().includes('/run'))!.sendInputEvent({ type: 'mouseMove', x: 150, y: 220 }));
+    await pause(200);
+    await web.app.evaluate(({ webContents }) => {
+      const page = webContents.getAllWebContents().find((one) => one.getURL().includes('/run'))!;
+      for (const type of ['mouseDown', 'mouseUp'] as const) page.sendInputEvent({ type, x: 150, y: 220, button: 'left', clickCount: 1 });
+    });
+    await expect(window.locator('.pin')).toContainText('Share');
+    await isAway(web);
+    const at = await window.locator('.frozen').evaluate((one) => {
+      const [frame, mark, picture] = [one, one.querySelector('.outline')!, one.querySelector('img')!].map((each) => each.getBoundingClientRect());
+      return { left: mark!.left - frame!.left, top: mark!.top - frame!.top, width: mark!.width, fills: Math.abs(picture!.height - frame!.height) <= 2 };
+    });
+    expect(at.fills).toBe(true);
+    expect(Math.abs(at.left * factor - 120)).toBeLessThanOrEqual(1.5);
+    expect(Math.abs(at.top * factor - 200)).toBeLessThanOrEqual(1.5);
+    expect(Math.abs(at.width * factor - 160)).toBeLessThanOrEqual(1.5);
+    await window.keyboard.press('Escape');
+    await isInPlace(web);
+  }
 });

@@ -160,8 +160,11 @@ const closeSoon = () => {
 };
 
 /** Once, before the panes are drawn. */
-export function followBrowser() {
-  window.puffin.onBrowser(onEvent);
+export function followBrowser(onOther: (event: BrowserEvent) => void) {
+  window.puffin.onBrowser((event) => {
+    onEvent(event);
+    onOther(event);
+  });
   void browse('pages', {}).then(
     ({ pages: all }) => pages.set((now) => new Map([...all.map((page) => [page.id, page] as const), ...(now ?? [])])),
     () => pages.set((now) => now ?? new Map()),

@@ -1,4 +1,4 @@
-import { ProblemError, repositoriesOf, toProblem, type Agent, type Problem } from '../../protocol/index.ts';
+import { ProblemError, repositoriesOf, toProblem, type Agent, type Pointed, type Problem } from '../../protocol/index.ts';
 import { engineState, onBack, request } from '../client.ts';
 import { drawNow, focusInside, panelElement } from '../lib/focus.ts';
 import { isTextList } from '../lib/check.ts';
@@ -10,6 +10,7 @@ import { listed } from '../lib/text.ts';
 import { activeTab, close, findTab, openTab, retarget, tabById, workspace, type Tab } from '../panes/workspace.ts';
 import { remember, removal, say, side, showSnack } from '../shell/state.ts';
 import { modesFor, type ModeChoice } from './modes.ts';
+import { addPoint, points, setPoint } from './pointed.ts';
 import { isWorking } from './turns.ts';
 import { carryOut, isStarting, putOnItsWay, sending, type Sending } from './sending.ts';
 import { addToDraft, choices, choose, drafts, forgetDraft, lastChoice, resolve, setDraft, type Choice } from './drafts.ts';
@@ -71,26 +72,28 @@ export function newChat() {
   focusInside(tab.id);
 }
 
-export const isUntouched = (tab: Tab) => tab.kind === 'chat' && tab.about === null && !drafts.get()[tab.id];
+export const isUntouched = (tab: Tab) => tab.kind === 'chat' && tab.about === null && !drafts.get()[tab.id] && !points.get()[tab.id];
 
 /** Closes the tab of a chat. Text in one that never started would be lost, so that can be undone. */
 export function closeChat(tab: Tab) {
   const text = tab.about === null ? drafts.get()[tab.id] : undefined;
+  const pointed = points.get()[tab.id];
   const choice = choices.get()[tab.id];
   close(tab.id);
   if (tab.about !== null) return;
   forgetDraft(tab.id);
   // One that is being sent goes on, and its chat comes in the sidebar.
-  if (!text || isStarting(tab.id)) return;
+  if ((!text && !pointed) || isStarting(tab.id)) return;
   showSnack('You closed a message you had not sent.', {
     name: 'Bring back the message you closed',
-    run: () => focusInside(putInNewChat(text, choice).id),
+    run: () => focusInside(putInNewChat(text ?? '', pointed, choice).id),
   });
 }
 
-function putInNewChat(text: string, choice: Partial<Choice> | null | undefined) {
+function putInNewChat(text: string, pointed: Pointed | null | undefined, choice: Partial<Choice> | null | undefined) {
   const tab = openNewChat();
   addToDraft(tab.id, text);
+  addPoint(tab.id, pointed);
   if (choice) choose(tab.id, choice);
   return tab;
 }
@@ -141,7 +144,7 @@ export async function startChat(tabId: string) {
     if (!project) throw new ProblemError('invalid', 'Choose a folder first.', 'The agent works in that folder.');
     if (!agent) throw new ProblemError('agent-unavailable', 'Puffin is still looking for agents.', 'Try again in a moment.');
     if (!model) throw new ProblemError('agent-unavailable', `${agent.name} has no models to choose from.`, 'Choose another agent, or start Puffin again.');
-    await deliver(putOnItsWay(tabId, text, { projectId: project.id, agentId: agent.id, modelId: model.id, effortId, modeId, limit, repositories: repositories === project.repositories ? null : repositories, source: choice.source }));
+    await deliver(putOnItsWay(tabId, text, { projectId: project.id, agentId: agent.id, modelId: model.id, effortId, modeId, limit, repositories: repositories === project.repositories ? null : repositories, source: choice.source }, points.get()[tabId]));
     readWarnings(agent);
   });
 }
@@ -152,14 +155,38 @@ export async function sendDraft(chatId: string) {
   if (!text) return;
   await attempt(chatId, async () => {
     needConnection();
+    const pointed = points.get()[chatId];
     setDraft(chatId, '');
-    await deliver(putOnItsWay(chatId, text, null));
+    setPoint(chatId, null);
+    await deliver(putOnItsWay(chatId, text, null, pointed));
   });
+}
+
+/** Sends what the user said about something in a page, apart from what they typed in the chat. False when it is back in the box. */
+export const sendPointed = (chatId: string, text: string, pointed: Pointed) =>
+  attempt(chatId, async () => {
+    if (engineState().connection !== 'online') {
+      addToDraft(chatId, text);
+      addPoint(chatId, pointed);
+    }
+    needConnection();
+    await deliver(putOnItsWay(chatId, text, null, pointed));
+  });
+
+/** The same in a new chat, beside the page. With something typed there already, the user sends it. */
+export function startPointed(projectId: string, text: string, pointed: Pointed) {
+  const { id } = openTab('chat', null, { isIt: isNew, isBeside: true });
+  const isEmpty = !drafts.get()[id] && !points.get()[id];
+  if (isEmpty) choose(id, { projectId });
+  addToDraft(id, text);
+  addPoint(id, pointed);
+  focusInside(id);
+  if (isEmpty) void startChat(id);
 }
 
 /** Waits until the engine has the message, and does what follows from that. */
 async function deliver(message: Sending) {
-  const { key, text, start } = message;
+  const { key, text, start, pointed } = message;
   const isFirst = engineState().chats.size === 0;
   try {
     const chatId = await carryOut(message);
@@ -167,10 +194,11 @@ async function deliver(message: Sending) {
   } catch (error) {
     // The text of a new chat is still in its box. When its tab or its chat is gone, it gets a new one.
     if (start ? !tabById(key) : toProblem(error).code === 'not-found') {
-      putInNewChat(text, start);
+      putInNewChat(text, pointed, start);
       showSnack('A message could not be sent. It is in a new chat.');
     } else if (!start) {
       addToDraft(key, text);
+      addPoint(key, pointed);
     }
     throw error;
   }
@@ -212,7 +240,11 @@ export function modeOf(tab: Tab): { all: ModeChoice[]; nowId: string | null; has
 }
 
 export async function takeBack(chatId: string, messageId: string) {
-  await attempt(chatId, async () => addToDraft(chatId, (await request('takeBackMessage', { chatId, messageId })).text));
+  await attempt(chatId, async () => {
+    const { text, pointed } = await request('takeBackMessage', { chatId, messageId });
+    addToDraft(chatId, text);
+    addPoint(chatId, pointed);
+  });
 }
 
 /** Another limit, at any time. When the chat waits at its limit, this is the answer, and the agent goes on. */

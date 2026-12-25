@@ -9,12 +9,15 @@ import { useStore } from '../../lib/store.ts';
 import { findTab } from '../../panes/workspace.ts';
 import { placeName } from '../where.ts';
 import { browse, keptPage, link, PAGE, pages, revive, tell } from './pages.ts';
+import { chosen, letGo, type Chosen } from './point.ts';
+import { PointCard } from './PointCard.tsx';
 import { Stage } from './stage.ts';
 import { nameOfPage, portOf, siteOf } from './words.ts';
 
 /** A web page, which itself is a view of the app that lies over this tab. */
 export function BrowserTab({ about, isInView }: TabProps) {
   const page = useStore(pages, (all) => all?.get(about));
+  const frozen = useStore(chosen, (all) => all.get(about));
   const isKnown = useStore(pages, (all) => all !== null);
   const [problem, setProblem] = useState<Problem | null>(null);
 
@@ -35,27 +38,45 @@ export function BrowserTab({ about, isInView }: TabProps) {
     }
   };
 
+  /** Escape in the page itself ends it too. */
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key !== 'Escape' || !(frozen || page?.isPointing)) return;
+    event.preventDefault();
+    letGo(about);
+    if (page?.isPointing) tell('point', { pageId: about, isOn: false });
+    event.currentTarget.querySelector<HTMLElement>('.webbody')?.focus();
+  };
+
   return (
-    <div className="webview">
-      <Bar page={page} address={page?.address ?? keptPage(about)?.address ?? ''} attempt={attempt} />
+    <div className="webview" onKeyDown={onKeyDown}>
+      <Bar page={page} isFrozen={frozen !== undefined} address={page?.address ?? keptPage(about)?.address ?? ''} attempt={attempt} />
       {problem && <Notice problem={problem} />}
       {page && <Notes page={page} />}
-      <Body page={page} isInView={isInView} />
+      <Body page={page} chosen={frozen} isInView={isInView} />
     </div>
   );
 }
 
 interface BarProps {
+  /** The user chose something in it. */
+  isFrozen: boolean;
   page: Page | undefined;
   address: string;
   /** False when it was refused. The tab then says why. */
   attempt: (work: Promise<unknown>) => Promise<boolean>;
 }
 
-function Bar({ page, address, attempt }: BarProps) {
+function Bar({ page, isFrozen, address, attempt }: BarProps) {
   const [typed, setTyped] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const step = (to: 'back' | 'forward' | 'reload' | 'stop') => page && void attempt(browse('step', { pageId: page.id, to }));
+
+  const isPointing = isFrozen || page?.isPointing === true;
+  const point = () => {
+    if (!page) return;
+    letGo(page.id);
+    void attempt(browse('point', { pageId: page.id, isOn: !isPointing }));
+  };
 
   const go = async (event: FormEvent) => {
     event.preventDefault();
@@ -99,7 +120,16 @@ function Bar({ page, address, attempt }: BarProps) {
           onKeyDown={(event) => event.key === 'Escape' && setTyped(null)}
         />
         {page && typed === null && <Whose page={page} />}
+        {page?.isPointing && (
+          <p className="hint" role="status">
+            Click what you want to change. Escape stops.
+          </p>
+        )}
       </form>
+      <button type="button" className="toggle" aria-pressed={isPointing} data-tip="Point at something to change it" disabled={!page?.address || !!page.problem} onClick={point}>
+        <Icon name="ads_click" />
+        <span>Point</span>
+      </button>
     </div>
   );
 }
@@ -195,7 +225,7 @@ function Note({ from, text, isAlert = false, children }: { from?: string | undef
   );
 }
 
-function Body({ page, isInView }: { page: Page | undefined; isInView: boolean }) {
+function Body({ page, chosen, isInView }: { page: Page | undefined; chosen: Chosen | undefined; isInView: boolean }) {
   const element = useRef<HTMLDivElement>(null);
   const picture = useRef<HTMLImageElement>(null);
   const stage = useRef<Stage | null>(null);
@@ -211,7 +241,8 @@ function Body({ page, isInView }: { page: Page | undefined; isInView: boolean })
       stage.current = null;
     };
   }, [id]);
-  useLayoutEffect(() => stage.current?.set({ isInView, isThere, isBusy }), [id, isInView, isThere, isBusy]);
+  const isLive = isThere && !chosen;
+  useLayoutEffect(() => stage.current?.set({ isInView, isThere: isLive, isBusy }), [id, isInView, isLive, isBusy]);
   useEffect(() => stage.current?.changed(), [page, isInView]);
 
   const onKeyDown = (event: KeyboardEvent) => {
@@ -227,11 +258,12 @@ function Body({ page, isInView }: { page: Page | undefined; isInView: boolean })
       role="group"
       aria-label={isThere ? `Page: ${nameOfPage(page)}. Enter goes into it.` : 'Page'}
       aria-busy={page?.isLoading}
-      tabIndex={isThere ? 0 : -1}
-      data-first={isThere || undefined}
+      tabIndex={isLive ? 0 : -1}
+      data-first={isLive || undefined}
       onKeyDown={onKeyDown}
     >
-      <img ref={picture} className="still" alt="" hidden={!isThere} />
+      <img ref={picture} className="still" alt="" hidden={!isLive} />
+      {page && chosen && <PointCard page={page} chosen={chosen} />}
       {page?.problem && (
         <div className="empty" role="alert">
           <h2>{page.problem.message}</h2>
