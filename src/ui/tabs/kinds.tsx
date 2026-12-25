@@ -16,6 +16,9 @@ import { tabTypeOf } from '../plugins/registry.ts';
 import { SETTINGS } from '../settings/pages.ts';
 import { SettingsTab } from '../settings/SettingsTab.tsx';
 import { showSnack } from '../shell/state.ts';
+import { AgentsTab } from '../team/AgentsTab.tsx';
+import { taskOf } from '../team/open.ts';
+import { TaskTab } from '../team/TaskTab.tsx';
 
 /** A type of tab. Adding one here is all it takes: panes, palette and restarts know nothing about types. Those of plugins come from plugins/registry.ts. */
 export interface TabKind {
@@ -57,6 +60,18 @@ const KINDS: Record<string, TabKind> = {
       return state.chats.get(chatId)?.loaded === false || (result !== undefined && result.state !== 'thrown-away');
     },
     View: ChangesTab,
+  },
+  agents: {
+    icon: 'groups',
+    title: (about, state) => `Agents: ${state.chats.get(about ?? '')?.chat.title ?? ''}`,
+    exists: (about, state) => state.chats.get(about ?? '')?.chat.team !== undefined,
+    View: AgentsTab,
+  },
+  task: {
+    icon: 'checklist',
+    title: (about, state) => taskOf(about, state)?.task.title ?? '',
+    exists: (about, state) => taskOf(about, state) !== undefined,
+    View: TaskTab,
   },
   settings: {
     icon: 'settings',

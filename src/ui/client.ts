@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import {
+  chatOf,
   emptyState,
   nextState,
   ProblemError,
@@ -87,7 +88,7 @@ export function showItem(item: Item) {
   for (const listener of [...listeners]) listener();
 }
 
-/** Fetches all turns and items of a chat, unless they are here. They arrive in the state. */
+/** Fetches all turns and items of a chat, or of a worker in a team, unless they are here. They arrive in the state. */
 export async function loadChat(chatId: string) {
-  if (!state.chats.get(chatId)?.loaded) await request('loadChat', { chatId });
+  if (!chatOf(state, chatId)?.loaded) await request('loadChat', { chatId });
 }

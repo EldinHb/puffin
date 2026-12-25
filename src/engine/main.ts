@@ -12,6 +12,7 @@ import { logFault } from './log.ts';
 import { ScriptedCopies } from './scripted-copies.ts';
 import { rescue } from './rescue.ts';
 import { fakePlugins } from '../plugins/fakes.ts';
+import { boardPlugin } from '../plugins/board/engine.ts';
 import { filesPlugin } from '../plugins/files/engine.ts';
 import { gitPlugin } from '../plugins/git/engine.ts';
 import { searchPlugin } from '../plugins/search/engine.ts';
@@ -79,7 +80,7 @@ const engine = await startEngine({
   key: connectionKey(folder),
   build: __BUILD__,
   agents: scripted ? (['fake', 'codex', 'antigravity'] as const).map((id) => new FakeAgent(undefined, id, scripted)) : [new ClaudeAgent(folder), new CodexAgent(folder), new AntigravityAgent(folder)],
-  plugins: scripted ? fakePlugins() : [filesPlugin, searchPlugin, terminalPlugin, gitPlugin],
+  plugins: scripted ? fakePlugins() : [filesPlugin, searchPlugin, terminalPlugin, gitPlugin, boardPlugin],
   copies: scripted ?? ((store, queue, kept) => new Worktrees(store, copiesFolder(folder), kept, queue)),
   onDamaged: stop,
   onDone: stop,

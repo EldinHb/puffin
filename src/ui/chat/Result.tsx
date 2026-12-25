@@ -23,7 +23,7 @@ import { Notice } from './Notice.tsx';
 import { nameOf } from './repositories.ts';
 import { accept, bringBack, dealings, lookAgain, solve, targetOf, throwAway } from './results.ts';
 import { Saved } from './Saved.tsx';
-import { isWorking } from './turns.ts';
+import { isAtWork } from './turns.ts';
 
 const filesOf = ({ repositories }: ResultItem) => repositories.flatMap(({ files }) => files);
 
@@ -83,7 +83,7 @@ function Shown({ item, count }: { item: ResultItem; count: string }) {
 function Replaced({ item, count }: { item: ResultItem; count: string }) {
   const isLast = useEngine((state) => {
     const chat = state.chats.get(item.chatId);
-    return chat !== undefined && !isWorking(chat) && chat.items.findLast(({ kind }) => kind === 'result')?.id === item.id;
+    return chat !== undefined && !isAtWork(chat) && chat.items.findLast(({ kind }) => kind === 'result')?.id === item.id;
   });
   const left = useEngine((state) => {
     const chat = state.chats.get(item.chatId);
@@ -109,7 +109,7 @@ function OpenResult({ item }: { item: ResultItem }) {
   const repositories = useEngine((state) => state.repositories);
   const isBusy = useEngine((state) => {
     const chat = state.chats.get(item.chatId);
-    return chat !== undefined && isWorking(chat);
+    return chat !== undefined && isAtWork(chat);
   });
   const dealing = useStore(dealings, (all) => all[item.id]);
   const isUntested = withoutTests(item, repositories).length > 0;
@@ -423,7 +423,7 @@ function ToPullRequest({ item }: { item: ResultItem }) {
   const { isBusy, problem } = useCall(item.id);
   const isThere = useEngine((state) => {
     const chat = state.chats.get(item.chatId);
-    return chat === undefined || isWorking(chat) || chat.items.some((one) => one.kind === 'pull-request' && one.state !== 'dropped' && one.createdAt > item.createdAt);
+    return chat === undefined || isAtWork(chat) || chat.items.some((one) => one.kind === 'pull-request' && one.state !== 'dropped' && one.createdAt > item.createdAt);
   });
   if (isThere || !canRead() || !item.repositories.some(({ accepted }) => accepted?.isNewBranch)) return null;
   return (

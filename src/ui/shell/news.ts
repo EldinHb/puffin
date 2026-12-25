@@ -17,12 +17,14 @@ function newsOf(chat: ChatState): News | null {
   const turn = chat.turns.at(-1);
   const { state, text } = chatStatus(chat);
   if (!turn || !['needs-you', 'done', 'failed'].includes(state)) return null;
-  const item = state === 'needs-you' ? chat.items.find(({ id }) => id === firstNeed(chat)) : undefined;
+  const item = state === 'needs-you' ? needOf(chat) : undefined;
   return { chatId: chat.chat.id, key: item?.id ?? turn.id, at: item?.createdAt ?? turn.endedAt ?? turn.startedAt, title: chat.chat.title, text, needsYou: state === 'needs-you' };
 }
 
+const needOf = (chat: ChatState) => needsYou({ chats: new Map([[chat.chat.id, chat]]) })[0]?.item;
+
 /** What the chat waits for, when it does. */
-export const firstNeed = (chat: ChatState) => needsYou({ chats: new Map([[chat.chat.id, chat]]) })[0]?.item.id;
+export const firstNeed = (chat: ChatState) => needOf(chat)?.id;
 
 /** Remembers what was told, and says what the notification has to be now. */
 export class Teller {

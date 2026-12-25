@@ -1,11 +1,13 @@
 import { memo, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
 import type { ChatState, Item, Problem, StepItem, TextItem, Turn } from '../../protocol/index.ts';
-import { waitsForUser } from '../../protocol/index.ts';
+import { teamAsks, waitsForUser, workerOf } from '../../protocol/index.ts';
 import { request } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import { markSeen } from '../lib/motion.ts';
 import { PullRequestCard, ReviewCard } from '../plugins/git/Cards.tsx';
 import { CameIn, Round, WatchCard } from '../plugins/git/WatchCards.tsx';
+import { TeamStopped } from '../team/AtWork.tsx';
+import { TeamProposal } from '../team/Proposal.tsx';
 import { attempt } from './actions.ts';
 import { Allowed, Approval, AskedRepository, Limit, Plan, Question } from './Ask.tsx';
 import { Entering } from './Entering.tsx';
@@ -16,7 +18,7 @@ import { useReplaced } from './replaced.ts';
 import { rewind, undoRewind } from './results.ts';
 import { Saved } from './Saved.tsx';
 import { SourceLink } from './SourceLink.tsx';
-import { isAfter, isWorking, otherModels, saidIn, turnsOf, whyUnanswered, type TurnView } from './turns.ts';
+import { isAfter, isAtWork, otherModels, saidIn, turnsOf, whyUnanswered, type TurnView } from './turns.ts';
 import { useStickyScroll } from './useStickyScroll.ts';
 import { Work } from './Work.tsx';
 
@@ -32,14 +34,18 @@ export interface ConversationHandle {
  * `isAllNew`: the chat began in front of the user, so its first message enters too.
  */
 export function Conversation({ chat, isAllNew, ref }: { chat: ChatState; isAllNew: boolean; ref: Ref<ConversationHandle> }) {
-  const { scroller, content, toEnd, holdPlace, hasNew } = useStickyScroll(isWorking(chat));
+  const { scroller, content, toEnd, holdPlace, hasNew } = useStickyScroll(isAtWork(chat));
   useImperativeHandle(ref, () => ({ toEnd }));
   const views = turnsOf(chat);
   const isAlone = chat.chat.byItself !== undefined;
-  const canRewind = !isAlone && !isWorking(chat) && chat.chat.repositories.some(({ worktree }) => worktree);
+  const hasStopped = chat.chat.team?.state === 'stopped';
+  const asked = teamAsks(chat);
+  const isAtLimit = chat.items.some((item) => item.kind === 'limit' && item.state === 'open');
+  // Of a team, many copies would have to go back to moments that do not match.
+  const canRewind = !isAlone && !isAtWork(chat) && !hasStopped && chat.chat.repositories.some(({ worktree }) => worktree);
   const [hidden, setHidden] = useState(() => {
     // What is here already does not enter; only what comes after this does.
-    if (!isAllNew) markSeen(keysOf(views));
+    if (!isAllNew) markSeen([...keysOf(views), ...asked.map(({ id }) => id)]);
     return Math.max(0, views.length - TURNS_AT_ONCE);
   });
 
@@ -82,6 +88,10 @@ export function Conversation({ chat, isAllNew, ref }: { chat: ChatState; isAllNe
           {views.slice(hidden).map((view, index, shown) => (
             <TurnBlock key={view.turn.id} view={view} canContinue={!isAlone && index === shown.length - 1} canRewind={canRewind} />
           ))}
+          {asked.map((item) => (
+            <Approval key={item.id} item={item} unanswered="" from={{ chatId: chat.chat.id, name: workerOf(chat, item)!.title }} />
+          ))}
+          {hasStopped && chat.turns.at(-1)?.state === 'done' && !isAtLimit && <TeamStopped chatId={chat.chat.id} />}
           {rewoundAt !== null && <Rewound key={rewoundAt} chatId={chat.chat.id} at={rewoundAt} />}
           {replaced && (
             <div className="msg">
@@ -111,7 +121,7 @@ export function Conversation({ chat, isAllNew, ref }: { chat: ChatState; isAllNe
 }
 
 const keysOf = (views: TurnView[]) =>
-  views.flatMap(({ turn, items }) => [`${turn.id}-work`, `${turn.id}-end`, ...items.flatMap((item) => (isOpen(item) ? [item.id] : [item.id, `${item.id}-answer`]))]);
+  views.flatMap(({ turn, items }) => [`${turn.id}-work`, `${turn.id}-end`, ...items.flatMap((item) => (isOpen(item) ? [item.id] : [item.id, `${item.id}-answer`, `${item.id}-team`, `${item.id}-done`]))]);
 
 /** What the user decides about it is still to come, and enters then. */
 const isOpen = (item: Item) => waitsForUser(item) || ((item.kind === 'limit' || item.kind === 'pull-request' || item.kind === 'review' || item.kind === 'watch') && item.state === 'open') || (item.kind === 'result' && (item.state === 'open' || item.state === 'partly-accepted'));
@@ -163,6 +173,8 @@ const Said = memo(function Said({ item, isStreaming, unanswered, canRewind }: { 
       return <Question item={item} unanswered={unanswered} />;
     case 'repository':
       return <AskedRepository item={item} unanswered={unanswered} />;
+    case 'team':
+      return <TeamProposal item={item} unanswered={unanswered} />;
     case 'limit':
       return <Limit item={item} />;
     case 'result':
