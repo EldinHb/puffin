@@ -248,7 +248,8 @@ async function staysClear(garden: Puffin, card: Locator, yes: Locator, no: Locat
         }
         const fonts = await card.evaluate((top) => [...new Set([top, ...top.querySelectorAll('*')].map((one) => getComputedStyle(one).fontFamily))]);
         expect.soft(fonts.filter((font) => /Zapfino/.test(font)), at).toEqual([]);
-        expect.soft(await colourOf(yes), `${at}: yes has its own colour`).not.toBe(await colourOf(no));
+        const looks = await Promise.all([yes, no].map((one) => one.evaluate((button) => (({ backgroundColor, boxShadow }) => `${backgroundColor} ${boxShadow}`)(getComputedStyle(button)))));
+        expect.soft(looks[0], `${at}: yes has its own look`).not.toBe(looks[1]);
         if (mode === 'light mode') await page.screenshot({ path: `.test-work/${shot}-${name}-${width}.png` });
       }
     }
