@@ -831,9 +831,12 @@ export async function filesWith(repository: string, tree: string, what: string[]
   return found;
 }
 
-/** The lines of one file, by its content, that have this. Git reads it, so it can be larger than what `git` gives at once. */
+/**
+ * The lines of one file, by its content, that have this. Git reads it, so it can be larger than what `git` gives
+ * at once. The settings of the user can put the number of the line or the column before each.
+ */
 export const linesWith = (repository: string, oid: string, pattern: string): Promise<string> =>
-  git(repository, ['grep', '-h', '--text', '--no-color', '-E', '-e', pattern, oid], { isWhole: true }).catch((error: unknown) => {
+  git(repository, ['grep', '-h', '--text', '--no-color', '--no-line-number', '--no-column', '-E', '-e', pattern, oid], { isWhole: true }).catch((error: unknown) => {
     if (error instanceof GitError && error.exitCode === 1 && !error.output) return ''; // Nothing has it.
     throw error;
   });

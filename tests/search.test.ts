@@ -67,6 +67,8 @@ test('only in some files, and never outside the project', async () => {
 
   const part: Place = { kind: 'own', repositoryId: firstOf(client, await openTrusted(client, join(project, 'src'))).id };
   expect((await find('here', { places: [part] })).lines).toEqual(['a.ts:1 here', 'c.js:1 here', 'deep/b.ts:1 here']);
+  for (const name of ['column', 'fullName', 'lineNumber']) git('config', `grep.${name}`, 'true');
+  expect((await find('here', { places: [part] })).lines).toEqual(['a.ts:1 here', 'c.js:1 here', 'deep/b.ts:1 here']);
 });
 
 test('several places in their order, a folder without git, and the copy of a chat', async () => {

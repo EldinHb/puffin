@@ -78,6 +78,18 @@ test.each([null, '300000000'])('a merge by Puffin in a text is solved when all i
   expect(await isStillOpen()).toBe(false);
 });
 
+test('settings of the user for what git finds change nothing in this', async () => {
+  for (const name of ['lineNumber', 'column', 'fullName']) git('config', `grep.${name}`, 'true');
+  git('config', 'grep.patternType', 'fixed');
+  for (const name of ['ui', 'grep']) git('config', `color.${name}`, 'always');
+  mergeTexts();
+  size = '300000000';
+  const { clashes } = await clashesOf(place, { tree: await tree(), sides: sidesOf(git('ls-files', '--unmerged', '-z').split('\0').filter(Boolean)) });
+  expect(clashes).toMatchObject([{ path: 'big', markers: [['<<<<<<< HEAD', 0], ['>>>>>>> other', 0], ['=======', 1]] }]);
+  solveOne();
+  expect(await stillOpen(place, await tree(), clashes, false)).toHaveLength(1);
+});
+
 test('a merge that was left open in a file that is no text is open until git says that it is solved', async () => {
   merging('one\0', 'three\0', 'two\0');
   size = '300000000';
