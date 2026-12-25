@@ -10,21 +10,21 @@ interface Places {
   result: string;
 }
 
-/** Which files of a result have what the setup changed in files of the project, while the project does not have that yet. */
+/** Which files of a result have what the setup changed in files of the project. Not of a file that is newer in `base`: there the setup gave way, and what the agent wrote since is its own. */
 export async function withWorkOfSetup(repository: string, { began, setup, base, result }: Places): Promise<{ changed: string[]; copied: string[] }> {
   const [before, after, known, now] = (await Promise.all([began, setup, base, result].map((one) => entriesOf(repository, one)))) as [Entries, Entries, Entries, Entries];
-  const ofSetup = [...before].flatMap(([path, entry]) => (known.has(path) && after.has(path) && !isSame(entry, after.get(path)) ? [path] : []));
+  const ofSetup = [...before].flatMap(([path, entry]) => (isSame(known.get(path), entry) && after.has(path) && !isSame(entry, after.get(path)) ? [path] : []));
   if (!ofSetup.length) return { changed: [], copied: [] };
-  const work = (path: string) => new WorkOfSetup(repository, before.get(path)!, after.get(path)!);
+  const isIn = (path: string, entry: Entry, isOther = false) => new WorkOfSetup(repository, before.get(path)!, after.get(path)!).isIn(entry, isOther);
 
   const changed: string[] = [];
   for (const path of ofSetup) {
-    const [was, is] = [known.get(path)!, now.get(path)];
-    if (is && !isSame(was, is) && (await work(path).isIn(is)) && !(await work(path).isIn(was))) changed.push(path);
+    const is = now.get(path);
+    if (is && !isSame(known.get(path), is) && (await isIn(path, is))) changed.push(path);
   }
   const added = [...now.keys()].filter((path) => !known.has(path));
   const copied: string[] = [];
-  for (const [path, from] of await copiesOf(repository, only(after, ofSetup), only(now, added))) if (await work(from).isIn(now.get(path)!, true)) copied.push(path);
+  for (const [path, from] of await copiesOf(repository, only(after, ofSetup), only(now, added))) if (await isIn(from, now.get(path)!, true)) copied.push(path);
   return { changed, copied };
 }
 
