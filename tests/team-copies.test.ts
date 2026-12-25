@@ -1,9 +1,13 @@
 import { execFile } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { beforeEach, expect, test } from 'vitest';
+import { withFaults } from './steps.ts';
 import type { Plan } from '../src/engine/agents/agent.ts';
 import { withoutMarks } from '../src/engine/agents/fake-team.ts';
-import type { Task, TeamItem } from '../src/protocol/index.ts';
+import { LONGEST } from '../src/engine/run-command.ts';
+import { taskStatus, type Task, type TeamItem } from '../src/protocol/index.ts';
 import { agentThat, eventually, firstOf, naming, online, openTrusted, start, stop, TestClient } from './engine-client.ts';
 import { accept, copiesOf, filesIn, git, gitIn, home, project, read, result, write, type Begun } from './worktree-client.ts';
 import { grouped, make } from './several-client.ts';
@@ -79,7 +83,7 @@ const isDone = ({ client, chatId }: Team) =>
   eventually(() => {
     expect(client.chat(chatId).chat.team).toMatchObject({ state: 'done' });
     expect(client.chat(chatId).turns.at(-1)!.state).toBe('done');
-  }, 100_000); // Many turns, on a computer that can be busy.
+  }, 280_000); // Many turns, on a computer that can be busy.
 
 async function openProject(settings: { test?: string; setup?: string } = {}) {
   const client = await online();
@@ -258,4 +262,150 @@ test('an engine that dies while the tests run without a task loses nothing of it
   await isDone(again);
   expect(filesIn(again)).toEqual(['added one.txt']);
   expect(read('one.txt', copy)).toBe('one\n');
+});
+
+/** Every tenth step, and with PUFFIN_EVERY_STEP=1 all of them. */
+const EVERY = process.env.PUFFIN_EVERY_STEP ? 1 : 10;
+test('after Stop at any step of taking a task in, the card has that task too', { timeout: 3_600_000 }, async () => {
+  /** Does something at a step of taking in, while that waits. */
+  let atStep: { at: number; count: number; work: () => Promise<void> } | null = null;
+  stop();
+  await start(0, teamAgent, undefined, (store) => {
+    const copies = Object.assign(copiesOf(store), { isBusy: () => false });
+    const takeIn = copies.takeIn.bind(copies);
+    copies.takeIn = async (...given) => {
+      const now = atStep;
+      if (!now) return takeIn(...given);
+      const meanwhile = async () => {
+        if (++now.count === now.at) await now.work();
+      };
+      return (await withFaults({ isEveryGit: true, meanwhile }, () => takeIn(...given))).result;
+    };
+    return copies;
+  });
+  const { client, projectId } = await openProject();
+  for (let at = 1; ; at += EVERY) {
+    const marked: unknown[] = [];
+    const work = { One: 'echo one > one.txt', Two: 'sleep 60' };
+    const now = (atStep = { at, count: 0, work: () => Promise.resolve() });
+    const team = await together(client, projectId, work, { before: 'echo zero > zero.txt' });
+    now.work = async () => {
+      await client.ask('stopTurn', { chatId: team.chatId });
+      // Until somebody looked, nobody can accept what is there.
+      marked.push(await accept(team), await client.request('throwAwayResult', naming(result(team))));
+    };
+    await eventually(() => expect(team.tasks().One!.takenInAt, `step ${at}`).not.toBeNull(), 300_000);
+    if (now.count < at) {
+      await client.ask('stopTurn', { chatId: team.chatId });
+      break;
+    }
+    await eventually(() => expect([client.chat(team.chatId).chat.team!.state, result(team).problem, filesIn(team)], `step ${at}`).toEqual(['stopped', null, ['added one.txt', 'added zero.txt']]), 300_000);
+    expect(marked, `step ${at}`).toMatchObject([{ ok: false }, { ok: false }]);
+    expect(client.chat(team.chatId).turns.at(-1)!.isUnseen).toBe(false);
+    expect(await accept(team), `step ${at}`).toMatchObject({ ok: true });
+    expect(read('one.txt')).toBe('one\n');
+    git('reset', '-q', '--hard', 'HEAD~1');
+  }
+  expect((atStep as { at: number } | null)?.at).toBeGreaterThan(20);
+});
+
+test('a task that is tested for nothing again and again stops the team, which says what keeps changing', async () => {
+  const { client, projectId } = await openProject({ test: 'echo x >> ../tested; true' });
+  let count = 0;
+  stop();
+  await start(0, teamAgent, undefined, (store) => {
+    const copies = Object.assign(copiesOf(store), { isBusy: () => false });
+    const takeIn = copies.takeIn.bind(copies);
+    copies.takeIn = (lead, worker, task) => {
+      write('log.txt', `${++count}\n`, lead.repositories[0]!.worktree!.folder);
+      return takeIn(lead, worker, task);
+    };
+    return copies;
+  });
+  const again = await openProject();
+  const team = await together(again.client, projectId, { One: 'echo one > one.txt' });
+  const now = () => again.client.chat(team.chatId).chat.team!;
+  await eventually(() => expect(now().state).toBe('stopped'), 280_000);
+  expect(now().problem).toMatchObject({ message: expect.stringContaining('keeps changing files in the copy of this chat: log.txt.') as unknown });
+  expect(count).toBe(4);
+  void client;
+});
+
+test('what someone changes in the copy of a worker after it handed in is kept', async () => {
+  const { client, projectId } = await openProject({ test: 'echo tests > by-tests.txt; echo ignored > ignored.log; echo again > two.txt' });
+  write('.gitignore', '*.log\n');
+  git('add', '.gitignore');
+  git('commit', '-qm', 'ignore');
+  stop();
+  await start(0, teamAgent, undefined, (store) => {
+    const copies = Object.assign(copiesOf(store), { isBusy: () => false });
+    const [beforeTests, takeIn] = [copies.beforeTests.bind(copies), copies.takeIn.bind(copies)];
+    const folderOf = (worker: Parameters<typeof takeIn>[1]) => worker.repositories[0]!.worktree!.folder;
+    copies.beforeTests = (worker, task) => {
+      write('two.txt', 'by hand, before the tests\n', folderOf(worker));
+      return beforeTests(worker, task);
+    };
+    copies.takeIn = (lead, worker, task) => {
+      write('one.txt', 'by hand, after the tests\n', folderOf(worker));
+      return takeIn(lead, worker, task);
+    };
+    return copies;
+  });
+  void client;
+  const again = await openProject();
+  const team = await together(again.client, projectId, { One: 'echo one > one.txt' });
+  await isDone(team);
+  expect(filesIn(team)).toEqual(['added one.txt']);
+  const { kept } = await again.client.ask('listKept', {});
+  const texts = kept.filter(({ kind }) => kind === 'brought-back').flatMap(({ place }) => readdirSync(place).map((name) => `${name}: ${readFileSync(join(place, name), 'utf8').trim()}`));
+  expect(texts.sort()).toEqual(['by-tests.txt: tests', 'one.txt: by hand, after the tests', 'two.txt: again', 'two.txt: by hand, before the tests']);
+});
+
+test('tests that failed already and fail in another way with a task send it back once, and then the team says so', async () => {
+  // One of them fails from the start. With two.txt there is a second one, until fixed.txt is there.
+  const command = 'echo "× old"; [ ! -e two.txt ] || [ -e fixed.txt ] || echo "× new"; false';
+  const { client, projectId } = await openProject({ test: command });
+  const { id } = firstOf(client, projectId);
+  const fixes = await together(client, projectId, { One: 'echo one > one.txt', Two: 'echo two > two.txt THEN echo > fixed.txt' });
+  await isDone(fixes);
+  const told = () => heard.filter((text) => text.includes('The tests failed before your work too'));
+  expect(told()).toHaveLength(1);
+  expect(told()[0]).toMatch(/New is:\n× new$/);
+  expect(client.chat(fixes.chatId).chat.team).toMatchObject({ testsFailAlready: [id] });
+  expect(client.chat(fixes.chatId).chat.team!.testsMayFailAnew ?? []).toEqual([]);
+
+  heard = [];
+  const leaves = await together(client, projectId, { One: 'echo two > two.txt THEN true', Two: 'echo one > one.txt' }, { after: { Two: ['One'] } });
+  await isDone(leaves);
+  expect(told()).toHaveLength(1);
+  expect(client.chat(leaves.chatId).chat.team).toMatchObject({ testsFailAlready: [id], testsMayFailAnew: [id] });
+  expect(filesIn(leaves)).toEqual(['added one.txt', 'added two.txt']);
+  await client.ask('loadMessages', { chatId: leaves.chatId });
+  await eventually(() => expect(client.chat(leaves.chatId).team!.messages).not.toBeNull());
+  expect(client.chat(leaves.chatId).team!.messages!.at(-1)!.text).toContain('failed before, and maybe in a new way now');
+});
+
+test('a task that waits for the tests of another team says so, and that time is not of its own tests', async () => {
+  const before = LONGEST.time;
+  const go = join(home, 'go');
+  try {
+    // Those of the first team go on until the user does something.
+    const { client, projectId } = await openProject({ test: `[ ! -e long.txt ] || while [ ! -e '${go}' ]; do sleep 0.2; done` });
+    const first = await together(client, projectId, { One: 'echo > long.txt', Two: 'true' }, { after: { Two: ['One'] } });
+    await eventually(() => expect(first.tasks().One!.check?.tests[0]?.state).toBe('running'));
+    const second = await together(client, projectId, { Three: 'echo three > three.txt', Four: 'true' }, { after: { Four: ['Three'] } });
+    const three = () => second.tasks().Three!;
+    const { title } = client.chat(first.chatId).chat;
+    await eventually(() => expect(three().waitsFor).toEqual({ chatId: first.chatId, title, what: 'tests' }));
+    expect(taskStatus(client.chat(second.chatId), three())).toMatchObject({ column: 'check', state: 'new', text: `Waits for the tests of “${title}”` });
+    LONGEST.time = 20_000; // From here on, so not for those that run already.
+    await sleep(21_000);
+    expect(three().waitsFor).toMatchObject({ chatId: first.chatId });
+    writeFileSync(go, '');
+    await isDone(second);
+    expect(three()).toMatchObject({ waitsFor: null, check: { state: 'passed', tests: [{ state: 'passed' }] } });
+    await isDone(first);
+  } finally {
+    LONGEST.time = before;
+  }
 });

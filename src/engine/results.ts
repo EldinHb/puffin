@@ -137,6 +137,15 @@ export class Results {
     this.store.removeJob(`look-${chatId}`);
   }
 
+  /** Something comes into the copies that nobody looked at yet. */
+  markUnseen(chatId: string) {
+    this.store.write(() => {
+      this.store.putTurn({ ...this.store.lastTurn(chatId)!, isUnseen: true });
+      this.toShow(chatId);
+      this.tellUnseen(chatId);
+    });
+  }
+
   /** Lets the last result say that it does not have everything. */
   tellUnseen(chatId: string) {
     const result = this.last(chatId);

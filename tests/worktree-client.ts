@@ -15,7 +15,7 @@ import { wholeOf } from './whole-of.ts';
 // A chat in its own copy, with real git. Each message to the agent is a command that it runs there.
 
 // Hundreds of git calls each, and nothing is measured: a busy computer may take its time.
-vi.setConfig({ testTimeout: 120_000 });
+vi.setConfig({ testTimeout: 300_000 });
 
 export let home: string;
 export let project: string;

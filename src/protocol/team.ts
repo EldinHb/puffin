@@ -45,6 +45,11 @@ export function taskStatus(chat: ChatState, task: Task): TaskStatus {
   // A reviewer builds nothing.
   const column = task.isReview ? 'check' : 'build';
   if (isAtIt && teamAsks(chat).some(({ chatId }) => chatId === task.workerId)) return { column, state: 'needs-you', text: 'Asks for approval', icon: 'approval' };
+  if (task.waitsFor && !isStopped) {
+    const { chatId, title, what } = task.waitsFor;
+    const whose = `${what === 'tests' ? 'the tests' : 'the setup'} of ${chatId === chat.chat.id ? 'another task' : `“${title}”`}`;
+    return { column: task.handedInAt !== null ? 'check' : column, state: 'new', text: `Waits for ${whose}`, icon: 'new' };
+  }
   if (task.handedInAt !== null) {
     const isRunning = task.check?.state === 'running' && !isStopped;
     const isTesting = isRunning && task.check!.tests.some(({ state }) => state === 'running');
