@@ -555,19 +555,21 @@ export class Worktrees implements Copies {
   }
 
   async accept(chat: Chat, result: ResultItem, newBranch?: string) {
-    if (newBranch) throw cannot('Puffin cannot accept into a new branch yet. Nothing was changed.');
+    // The rest goes where the others went.
+    const before = result.repositories.find(({ accepted }) => accepted)?.accepted;
+    const name = before ? (before.isNewBranch ? before.branch : undefined) : newBranch;
     const left = this.store.jobs().find((job) => job.kind === 'accept' && job.id === result.id);
     // Something is half done. The same again finishes it, unless the user went on from there.
     if (left?.kind === 'accept') {
       const states = await Promise.all(left.takes.map(stateOfTake));
-      const places = await Promise.all(left.takes.map(async ({ repository, branch, from, to }) => [from, to].includes((await commitAt(repository, `refs/heads/${branch}`)) ?? '')));
+      const places = await Promise.all(left.takes.map(async ({ repository, branch, from, to, isNewBranch }) => [isNewBranch ? null : from, to].includes(await commitAt(repository, `refs/heads/${branch}`))));
       if (states.some((state) => state !== 'before') && places.every(Boolean)) {
         // The agent may have worked on since then.
         const puts = await Promise.all(left.takes.map(async ({ repositoryId, to }) => this.afterAccept(chat, repositoryId, (await this.resultOf(chat, result, repositoryId)).commit, to)));
         return this.carryOut({ ...left, puts });
       }
     }
-    const job = { ...(await this.planAccept(chat, result)), ...(left?.kind === 'accept' && left.done && { done: left.done }) };
+    const job = { ...(await this.planAccept(chat, result, name)), ...(left?.kind === 'accept' && left.done && { done: left.done }) };
     this.store.putJob(job);
     return this.carryOut(job);
   }
@@ -579,12 +581,12 @@ export class Worktrees implements Copies {
   }
 
   /** Looks at all repositories before anything changes. */
-  private async planAccept(chat: Chat, result: ResultItem): Promise<Extract<Job, { kind: 'accept' }>> {
+  private async planAccept(chat: Chat, result: ResultItem, newBranch?: string): Promise<Extract<Job, { kind: 'accept' }>> {
     const waiting = result.repositories.filter(({ accepted }) => !accepted);
     const parts = [];
     for (const { repositoryId } of waiting) {
       try {
-        parts.push(await this.planOne(chat, result, repositoryId));
+        parts.push(await this.planOne(chat, result, repositoryId, newBranch));
       } catch (error) {
         if (!(error instanceof ProblemError) || result.repositories.length < 2) throw error;
         const { code, message, fix } = error.problem;
@@ -594,7 +596,7 @@ export class Worktrees implements Copies {
     return { kind: 'accept', id: result.id, chatId: chat.id, takes: parts.map(({ take }) => take), puts: parts.map(({ put }) => put) };
   }
 
-  private async planOne(chat: Chat, result: ResultItem, repositoryId: string) {
+  private async planOne(chat: Chat, result: ResultItem, repositoryId: string, newBranch?: string) {
     const { worktree, access } = this.mine(chat, repositoryId);
     if (access === 'read') throw cannot('This chat may only read it now. Nothing was changed.', 'Allow changes in it, then accept again.');
     const { folder } = repositoryWith(this.store, repositoryId);
@@ -607,10 +609,12 @@ export class Worktrees implements Copies {
     const open = (await clashesIn(await this.repositoryOf(repositoryId), commit)).filter(isOpen);
     if (open.length) throw stillClashing(open.map(({ path }) => relative(worktree.folder, join(worktree.top, path))));
     const repository = await this.repositoryOf(repositoryId);
+    if (newBranch) await checkNewBranch(repository, newBranch);
     const branch = worktree.target ?? (await branchOf(repository));
-    if (!branch) throw cannot('Your folder is on no branch, so Puffin does not know where this belongs. Nothing was changed.', 'Go to a branch, for example with `git switch main`, then accept again.');
-    const from = await commitAt(repository, `refs/heads/${branch}`);
-    if (!from) throw cannot(`The branch ${branch} is not there any more. Nothing was changed.`, `Make it again, for example with \`git branch ${branch}\`, then accept again.`);
+    if (!branch && !newBranch) throw cannot('Your folder is on no branch, so Puffin does not know where this belongs. Nothing was changed.', 'Go to a branch, for example with `git switch main`, then accept again.');
+    // A new branch can also begin where this work began, such as after a pull request that was merged and whose branch is gone.
+    const from = (await commitAt(repository, `refs/heads/${branch}`)) ?? (newBranch ? base : null);
+    if (!from) throw cannot(`The branch ${branch} is not there any more. Nothing was changed.`, `Accept into a new branch, or make it again, for example with \`git branch ${branch}\`.`);
     // After another message for the same commit the files are the same, and that is all that counts.
     const isSame = (await treeOf(repository, from)) === (await treeOf(repository, base));
     if (!isSame && !(await isAncestor(repository, base, from))) throw new ProblemError('outdated', `${branch} was rewritten since this work began, for example by an amend, a rebase or a reset. Nothing was changed.`, 'Let Puffin put this work on the branch as it is now. Then look at the result again.');
@@ -621,7 +625,7 @@ export class Worktrees implements Copies {
     const others = (await this.changes(this.mine(chat, repositoryId), await treeOf(repository, from), tree)).map(({ path }) => path).filter((path) => !shown.has(path));
     if (others.length) throw new ProblemError('outdated', `Because of newer commits on ${branch}, this would also change what the result does not show: ${namesOf(others)}. Nothing was changed.`, 'Let Puffin put this work on the branch as it is now. Then look at the result again.');
     const to = tree === (await treeOf(repository, from)) ? from : await commitAsUser(repository, tree, from, message || chat.title);
-    const take = { repositoryId, repository, branch, from, to, newer: isSame ? 0 : Number(await git(repository, ['rev-list', '--count', `${base}..${from}`])) };
+    const take = { repositoryId, repository, branch: newBranch ?? branch!, isNewBranch: newBranch !== undefined, from, to, newer: isSame ? 0 : Number(await git(repository, ['rev-list', '--count', `${base}..${from}`])) };
     const at = await checkTake(take);
     const kept = keptPlaceOf(this.keptHome, repository) ?? undefined;
     return { take: { ...take, at, kept, of: result.id }, put: await this.afterAccept(chat, repositoryId, commit, to) };
@@ -697,13 +701,17 @@ export class Worktrees implements Copies {
   /** The copies of what is accepted follow it. What is not, stays in the job for the next try. */
   private async keepDone(job: Extract<Job, { kind: 'accept' }>, takes: typeof job.takes, saved: Map<string, Saved[]>): Promise<Accepted[]> {
     const isIn = ({ repositoryId }: { repositoryId: string }) => takes.some((one) => one.repositoryId === repositoryId);
-    const now = await Promise.all(takes.map(async ({ repositoryId, repository, branch, to, newer }): Promise<Accepted> => ({ repositoryId, commit: to, branch, newer, isElsewhere: (await branchOf(repository)) !== branch && (await commitAt(repository, 'HEAD')) !== to, saved: saved.get(repositoryId)! })));
+    const now = await Promise.all(takes.map(async ({ repositoryId, repository, branch, to, newer, isNewBranch }): Promise<Accepted> => ({ repositoryId, commit: to, branch, isNewBranch, newer, isElsewhere: !isNewBranch && (await branchOf(repository)) !== branch && (await commitAt(repository, 'HEAD')) !== to, saved: saved.get(repositoryId)! })));
     const done = [...(job.done ?? []), ...now];
-    const late = { kind: 'late' as const, id: `late-${job.id}`, itemId: job.id, places: takes.map(({ repositoryId, repository, branch }) => ({ repositoryId, repository, branch })) };
+    const late = { kind: 'late' as const, id: `late-${job.id}`, itemId: job.id, places: takes.filter(({ isNewBranch }) => !isNewBranch).map(({ repositoryId, repository, branch }) => ({ repositoryId, repository, branch })) };
     const after = { kind: 'put' as const, id: `after-${job.id}`, chatId: job.chatId, puts: job.puts.filter(isIn) };
     this.store.write(() => {
       if (after.puts.length) this.store.putJob(after);
-      if (takes.length) this.store.putJob(late);
+      if (late.places.length) this.store.putJob(late);
+      // What the chat does next belongs on the branch that it made.
+      const chat = this.store.chat(job.chatId);
+      const made = new Map(takes.flatMap(({ repositoryId, branch, isNewBranch }) => (isNewBranch ? [[repositoryId, branch]] : [])));
+      if (chat && made.size) this.store.putChat({ ...chat, repositories: chat.repositories.map((one) => (one.worktree && made.has(one.repositoryId) ? { ...one, worktree: { ...one.worktree, target: made.get(one.repositoryId)! } } : one)) });
       this.store.putJob({ ...job, takes: job.takes.filter((one) => !isIn(one)), puts: job.puts.filter((one) => !isIn(one)), done });
     });
     if (after.puts.length) await this.putAll(after).catch((error: unknown) => logFault('bringing a copy up to date', error)); // The next start does it.
@@ -1070,11 +1078,25 @@ async function turnLinks(at: string, from: string[], to: string) {
   }));
 }
 
+/** Which branch makes that there cannot be one with this name: `a` and `a/b` cannot both be there, and on most Macs neither can `a` and `A`. */
+async function branchesOf(repository: string): Promise<(name: string) => string | undefined> {
+  const taken = [...(await refsOf(repository, 'refs/heads')).keys()].map((ref) => ref.slice('refs/heads/'.length));
+  const below = (name: string) => `${name.toLowerCase()}/`;
+  return (name) => taken.find((other) => below(other).startsWith(below(name)) || below(name).startsWith(below(other)));
+}
+
+/** The name is that of the user, so another one is never chosen. */
+async function checkNewBranch(repository: string, name: string) {
+  const invalid = (message: string, fix: string) => new ProblemError('invalid', `${message} Nothing was changed.`, fix);
+  const isName = !name.startsWith('-') && name !== 'HEAD' && (await works(git(repository, ['check-ref-format', `refs/heads/${name}`])));
+  if (!isName) throw invalid(`Git cannot have a branch with the name “${visible(name)}”.`, 'Choose a name without spaces and special signs, such as fix-frost.');
+  const other = (await branchesOf(repository))(name);
+  if (other) throw invalid(other === name ? `There is a branch ${name} already.` : `There is a branch ${other} already, and git cannot have ${name} beside it.`, 'Choose another name.');
+}
+
 /** Under this name, or else under one like it. */
 async function makeBranch(repository: string, name: string, commit: string): Promise<string> {
-  const taken = [...(await refsOf(repository, 'refs/heads')).keys()].map((ref) => ref.slice('refs/heads/'.length).toLowerCase());
-  // `a` and `a/b` cannot both be there, and on most Macs neither can `a` and `A`.
-  const isTaken = (one: string) => taken.some((other) => `${other}/`.startsWith(`${one.toLowerCase()}/`) || `${one.toLowerCase()}/`.startsWith(`${other}/`));
+  const isTaken = ((other) => (one: string) => other(one) !== undefined)(await branchesOf(repository));
   const plain = name.replaceAll('/', '-');
   let as = isTaken(name) ? plain : name;
   for (let count = 2; isTaken(as); count++) as = `${plain}-${count}`;

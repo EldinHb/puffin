@@ -3,11 +3,10 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect } from 'vitest';
 import type { AgentAdapter, TurnInput } from '../src/engine/agents/agent.ts';
 import { gitWith } from '../src/plugins/git/engine.ts';
-import { Worktrees } from '../src/engine/worktrees.ts';
 import type { PullRequestItem } from '../src/protocol/index.ts';
 import { agentThat, eventually, firstOf, naming, online, openTrusted, start, stop, type TestClient } from './engine-client.ts';
 import { GitHubStandIn, type Repo } from './github.ts';
-import { copiesOf, copiesRoot, git, gitIn, home, keptHome, project, setCopies, settled, write } from './worktree-client.ts';
+import { copiesOf, git, gitIn, home, project, settled, write } from './worktree-client.ts';
 
 // GitHub as Puffin uses it, with a stand-in for `gh` and for GitHub behind it, and with real git.
 
@@ -28,17 +27,6 @@ export const agent: AgentAdapter = agentThat(async (input, events) => {
 });
 export const callTool = async (input: TurnInput, name: string, params: object) => input.tools!.find((one) => one.name === name)!.call(params as never);
 
-/** Accept on a new branch, as far as this plugin sees it. */
-export class IntoNewBranch extends Worktrees {
-  override async accept(...[chat, result, newBranch]: Parameters<Worktrees['accept']>) {
-    const { accepted, problem } = await super.accept(chat, result);
-    if (!newBranch) return { accepted, problem };
-    for (const { repositoryId, commit } of accepted) gitIn(this.placeOf(repositoryId), 'branch', newBranch, commit);
-    return { accepted: accepted.map((one) => ({ ...one, branch: newBranch, isNewBranch: true })), problem };
-  }
-  placeOf = (repositoryId: string) => places.get(repositoryId)!;
-}
-export const places = new Map<string, string>();
 
 export const run = () => start(0, agent, undefined, (store, queue) => copiesOf(store, queue), [plugin]);
 export async function connected() {
@@ -52,7 +40,6 @@ beforeEach(async () => {
   repo = github.add(home, AT);
   git('remote', 'add', 'origin', `git@github.com:${AT}.git`);
   git('push', '-q', 'origin', 'main');
-  setCopies((store, queue) => new IntoNewBranch(store, copiesRoot, keptHome, queue));
   inputs = [];
   work = () => {};
   stop();
@@ -64,7 +51,6 @@ export async function opened(at = project) {
   const client = await connected();
   const projectId = await openTrusted(client, at);
   const repositoryId = firstOf(client, projectId).id;
-  places.set(repositoryId, at);
   return { client, projectId, repositoryId };
 }
 export const last = <T>(values: T[]) => values.at(-1);
@@ -76,7 +62,6 @@ export async function accepted(folders = [project]) {
   const repositories = [{ repositoryId, access: 'change' as const }];
   for (const folder of folders.slice(1)) {
     const id = firstOf(client, await openTrusted(client, folder)).id;
-    places.set(id, folder);
     repositories.push({ repositoryId: id, access: 'change' });
   }
   work = (input) => input.repositories.forEach(({ folder }) => writeFileSync(join(folder, 'warm.txt'), 'warm\n'));

@@ -205,7 +205,7 @@ With the fake agent these play in memory, and nothing is sent:
 | `watch` 41, 42, 43, 44 | One that goes well until it is merged; one where the agent disagrees; one with a comment of a stranger; one whose tests ask for something that is closed |
 | A file `github-signed-out` in the data folder | Nobody is signed in to GitHub |
 
-With the real agents files, search, terminal, git and GitHub are real, watching too. Only `newBranch` is refused until Accept can do it. `agent.subscription` and `agentCommands` are real with them.
+With the real agents files, search, terminal, git and GitHub are real, watching too. `agent.subscription` and `agentCommands` are real with them.
 
 **A new engine half** gets all of the engine through `Host` in `src/plugin-api/engine.ts`. What changes a repository of the user goes through `host.inTurn`, or an Accept could come in between. What replaces files there goes through `host.moves`, what takes one away through `host.takeAway`. `host.git` starts no program that a repository names; only what the user asks for in the Git view runs their own git, with hooks (`src/plugins/git/own.ts`). `tests/host.test.ts` has a plugin for tests with real repositories. A plugin can give the agent of a chat tools (`tools`), but only ones that propose: their names begin with `propose_`, and they send nothing.
 

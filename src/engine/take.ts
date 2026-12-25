@@ -41,6 +41,8 @@ export interface Take {
   files?: Files;
   /** It brings back what an earlier one did. */
   isUndo?: boolean;
+  /** Makes this branch at `to`, instead of moving one. Then `from` is the commit below it. No file of the user changes. */
+  isNewBranch?: boolean;
   /** The result that this belongs to, `BY_GIT`, or a number for files to bring back. */
   of?: string;
   /** What the log of git says that moved the branch. */
@@ -195,6 +197,7 @@ export async function leaveAsChanges(take: Take, saved: Saved[] = []): Promise<b
  */
 export const doTake = (take: Take, saved: Saved[] = []) => inWords(async () => {
   checkPlace(take);
+  if (take.isNewBranch) return moveBranch(take);
   const there = await folderFor(take);
   const half = await halfDoneIn(take);
   // The user can have made another branch there since. When that is at the commit we go to, its files belong with that commit too.
@@ -706,7 +709,7 @@ const commitIn = (folder: string) => git(folder, ['rev-parse', '--verify', '--qu
 const commitOf = (repository: string, branch: string) => git(repository, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}^{commit}`]).catch(() => null);
 
 /** Whether the branch still has to move, is there already, or has newer commits on top of that. */
-async function checkBranch({ repository, branch, from, to, isUndo, switchTo, files }: Take): Promise<'before' | 'there' | 'further'> {
+async function checkBranch({ repository, branch, from, to, isUndo, isNewBranch, switchTo, files }: Take): Promise<'before' | 'there' | 'further'> {
   if (files || switchTo !== undefined) {
     const [open, commit] = await Promise.all([git(repository, ['symbolic-ref', '--quiet', 'HEAD']).catch(() => ''), commitIn(repository)]);
     const isOn = (name: string, at: string) => open === (name && `refs/heads/${name}`) && commit === at;
@@ -715,8 +718,8 @@ async function checkBranch({ repository, branch, from, to, isUndo, switchTo, fil
     throw refuse('Another branch or commit is open in your folder now. Nothing was changed.', 'Try again.');
   }
   const now = await commitOf(repository, branch);
-  if (now === from) return 'before';
-  if (now === to) return 'there';
+  if (now === (isNewBranch && !isUndo ? null : from)) return 'before';
+  if (now === (isNewBranch && isUndo ? null : to)) return 'there';
   if (now && !isUndo && (await git(repository, ['merge-base', '--is-ancestor', to, now]).then(() => true, () => false))) return 'further';
   throw refuse(now ? `${branch} just got another commit. Nothing was changed.` : `The branch ${branch} is not there any more. Nothing was changed.`, 'Try again.');
 }
@@ -730,7 +733,11 @@ async function moveBranch(take: Take) {
     await git(repository, switchTo ? ['symbolic-ref', ...note, 'HEAD', `refs/heads/${switchTo}`] : ['update-ref', ...note, '--no-deref', 'HEAD', to]);
     return;
   }
-  await git(take.repository, ['update-ref', '-m', take.note ?? 'puffin: accept', `refs/heads/${take.branch}`, take.to, take.from]).catch((error: unknown) => {
+  const ref = `refs/heads/${take.branch}`;
+  const isGoing = take.isNewBranch && take.isUndo;
+  if (isGoing && (await folderWith(take.repository, take.branch))) throw refuse(`You are on ${take.branch} already, so it stays.`, 'Accept the rest again.');
+  // Without a commit to come from, git makes a branch only when there is none.
+  await git(take.repository, isGoing ? ['update-ref', '-d', ref, take.from] : ['update-ref', '-m', take.note ?? 'puffin: accept', ref, take.to, take.isNewBranch ? '' : take.from]).catch((error: unknown) => {
     throw error instanceof GitError && error.reason === LOCKED ? BUSY() : error;
   });
 }

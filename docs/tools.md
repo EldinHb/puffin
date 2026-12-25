@@ -1,6 +1,6 @@
 # Daily tools: the design of milestone 3
 
-Files, search, terminal, git, GitHub, use of the subscription, and prompts. **Built so far:** the records and requests, the routing in the engine, all that the engine offers a plugin (`Host`), the use of the subscription, the agents' own commands, the real engine halves of files, search, terminal, git and GitHub with the watching, the screens, and fakes that play all of them (`npm run dev` with the fake agent). Accept into a new branch is not: its screen is there, and the engine refuses it. What each call does exactly stands in the contracts: `src/plugins/<id>/contract.ts`.
+Files, search, terminal, git, GitHub, use of the subscription, and prompts. **Built so far:** the records and requests, the routing in the engine, all that the engine offers a plugin (`Host`), the use of the subscription, the agents' own commands, the real engine halves of files, search, terminal, git and GitHub with the watching, the screens, Accept into a new branch, and fakes that play all of them (`npm run dev` with the fake agent). `tests/chain.test.ts` goes through all of it, from an issue to an answered review. What each call does exactly stands in the contracts: `src/plugins/<id>/contract.ts`.
 
 ## 1. The plugin API
 
