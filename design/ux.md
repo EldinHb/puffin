@@ -146,6 +146,16 @@ A schedule starts an ordinary chat at a set time.
 - **The number at Schedules** counts those that cannot start, and those whose last run waits for you past its next time. The page says why, and what to do.
 - **A notification** comes once when a schedule cannot start. A run that changed nothing is silent.
 
+## Browser
+- **A tab, no category.** `+` offers the page of the chat, shared with its agent, or one that is only yours; **Open a browser** in the palette puts it beside the chat. After a restart the tab is back, and loads once you look at it.
+- **The address bar** says at its end whose code a server on this computer runs: “Your folder” or “Copy of “…””.
+- **An agent's page opens beside its chat** without taking the focus, or behind another tab when there is no room. When the chat is not in view, it comes behind the tab in front. A bar says who uses the page, with **Stop** and **Take over**, then **Give back**.
+- **What a page says stands in a bar** between the address and the page, with the name of its site. It is never a dialog, so it cannot pass for Puffin's.
+- **A page is a view of the system on top of the window.** It makes way for a menu, a dialog, a drag or a glide, with a picture of it in its place, and comes back once everything stands still.
+- **Keys:** Tab reaches the page as one thing, and Enter goes into it.
+- **Point** stops the page and asks “What should change?” beside what you clicked. Your words go to the chat of the page, or to a new one, and leave what you were typing there alone. A fold shows all that goes along.
+- **In the settings of a project:** the sites that its agents may always use, and **Forget everything**, which asks first.
+
 ## Panes
 
 Drag a tab to a pane edge to split it, to the middle or the tab row to join it, or to the outer rim to split the whole area. A preview shows the result; Escape cancels.
