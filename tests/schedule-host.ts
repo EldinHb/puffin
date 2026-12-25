@@ -16,6 +16,11 @@ export class World {
   projects = new Set(['p']);
   folder = '/';
   problem: Problem | null = null;
+  noCopy: Problem | null = null;
+  /** Happens while the next start is under way, before its chat is there. */
+  meanwhile: (() => unknown) | null = null;
+  /** The same, while it looks for the agent of a schedule. */
+  whileLooking: (() => unknown) | null = null;
   isKnown = true;
   asked = 0;
   /** Thrown by the next start, before or after its chat is there. */
@@ -85,12 +90,21 @@ export class World {
       changed: () => {},
       repositories: () => [{ id: 'r', folder: this.folder }],
       project: (id: string) => (this.projects.has(id) ? { id, repositories: [{ repositoryId: 'r', access: 'change' }] } : undefined),
-      agents: { get: () => (this.isKnown ? agent() : undefined), lookAgain: () => (this.asked++, Promise.resolve()) },
+      agents: { get: () => (this.isKnown ? agent() : undefined), lookAgain: async () => {
+        this.asked++;
+        const act = this.whileLooking;
+        this.whileLooking = null;
+        await act?.();
+      } },
       chats: {
         of: (messageId: string) => this.chats.get(messageId)?.id,
+        cannotCopy: () => Promise.resolve(this.noCopy),
         now: (chatId: string) => this.doing.get(chatId) ?? 'still',
-        start: async ({ messageId, text, modeId }: { messageId: string; text: string; modeId?: string }, { title }: { title: string }) => {
-          await Promise.resolve();
+        start: async ({ messageId, text, modeId }: { messageId: string; text: string; modeId?: string }, { title, mayStart }: { title: string; mayStart?: () => boolean }) => {
+          const { meanwhile } = this;
+          this.meanwhile = null;
+          await meanwhile?.();
+          if (mayStart && !mayStart()) throw new ProblemError('busy', 'It is not wanted any more.');
           const { breaks } = this;
           this.breaks = null;
           if (breaks?.when === 'before') throw breaks.error;

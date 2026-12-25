@@ -1,0 +1,201 @@
+import type { BrowserWindow, WebContents } from 'electron';
+import { readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { browserRequests, ProblemError, type BrowserEvent, type BrowserMethod, type BrowserParams, type BrowserResult, type Reach } from '../../protocol/index.ts';
+import { hostOf, typedAddress } from './addresses.ts';
+import type { LookUp } from './door.ts';
+import { Page } from './page.ts';
+import { deleteProfile, keptProfiles, Profile } from './profile.ts';
+
+/** What the window asks of a browser, real or played. */
+export interface AnyBrowser {
+  ask<M extends BrowserMethod>(method: M, params: BrowserParams<M>): Promise<BrowserResult<M>>;
+  /** These are all projects that there are. What the browser kept of any other goes. */
+  keepOnly(projectIds: string[]): Promise<void>;
+  /** The page of the window is loaded again, and says anew where everything goes. */
+  hideAll(): void;
+  close(): void;
+}
+
+type Handlers = { [M in BrowserMethod]: (params: BrowserParams<M>) => BrowserResult<M> | Promise<BrowserResult<M>> };
+
+const MOST_PAGES = 50;
+
+/** The pages of all projects, on top of the one window. */
+export class Browser implements AnyBrowser {
+  private readonly pages = new Map<string, Page>();
+  private readonly profiles = new Map<string, Promise<Profile>>();
+  /** Hosts where the user clicked or typed, by project. */
+  private readonly used: Record<string, string[]>;
+  private readonly usedFile: string;
+
+  constructor(
+    private readonly window: BrowserWindow,
+    private readonly folder: string,
+    private readonly tell: (event: BrowserEvent) => void,
+    private readonly lookUp?: LookUp,
+  ) {
+    this.usedFile = join(folder, 'browser-used.json');
+    this.used = readUsed(this.usedFile);
+  }
+
+  ask<M extends BrowserMethod>(method: M, params: BrowserParams<M>): Promise<BrowserResult<M>> {
+    if (!Object.hasOwn(browserRequests, method)) throw new ProblemError('invalid', `The browser does not know “${method}”.`);
+    const checked = browserRequests[method].params.safeParse(params);
+    if (!checked.success) throw new ProblemError('invalid', checked.error.issues[0]!.message);
+    return Promise.resolve((this.handlers[method] as (params: unknown) => BrowserResult<M> | Promise<BrowserResult<M>>)(checked.data));
+  }
+
+  hideAll() {
+    for (const page of this.pages.values()) page.place(null);
+  }
+
+  /**
+   * The engine says it, and not the window, so nobody has to remember it. What a crash leaves behind goes
+   * the next time. Of a profile that is in use the contents go now, and its folder at the next start.
+   */
+  async keepOnly(projectIds: string[]) {
+    const here = new Set(projectIds.map((id) => id.toLowerCase()));
+    const isGone = (projectId: string) => !here.has(projectId.toLowerCase());
+    for (const page of [...this.pages.values()]) if (isGone(page.projectId)) page.close();
+    const gone = Object.keys(this.used).filter(isGone);
+    for (const projectId of gone) delete this.used[projectId];
+    if (gone.length) this.keepUsed();
+    for (const projectId of new Set([...(await keptProfiles(this.folder)), ...this.profiles.keys()].filter(isGone))) {
+      const open = this.profiles.get(projectId);
+      await (open ? open.then((profile) => profile.forget()) : deleteProfile(this.folder, projectId)).catch(() => {});
+    }
+  }
+
+  close() {
+    for (const page of [...this.pages.values()]) page.close();
+    for (const profile of this.profiles.values()) void profile.then((one) => one.close(), () => {});
+  }
+
+  private readonly handlers: Handlers = {
+    pages: async () => ({ pages: await Promise.all([...this.pages.values()].map((page) => page.state())) }),
+    open: async ({ projectId, chatId, address }) => {
+      const wanted = address === undefined ? null : typedAddress(address);
+      const page = await this.add(projectId, chatId);
+      if (wanted) page.go(wanted);
+      return { page: await page.state() };
+    },
+    go: ({ pageId, address }) => (this.page(pageId).go(typedAddress(address)), {}),
+    step: ({ pageId, to }) => (this.page(pageId).step(to), {}),
+    close: ({ pageId }) => (this.pages.get(pageId)?.close(), {}),
+    place: ({ pageId, at }) => (this.page(pageId).place(at && this.inWindow(at)), {}),
+    focus: ({ pageId }) => (this.page(pageId).focus(), {}),
+    still: async ({ pageId }) => ({ picture: await this.page(pageId).still() }),
+    answer: ({ pageId, isYes }) => (this.page(pageId).answer(isYes), {}),
+    allow: ({ pageId, refusedId }) => (this.page(pageId).allow(refusedId), {}),
+    dismiss: ({ pageId }) => (this.page(pageId).dismiss(), {}),
+    forget: async ({ projectId }) => {
+      const pages = [...this.pages.values()].filter((page) => page.projectId === projectId);
+      const profile = await this.profile(projectId);
+      delete this.used[projectId];
+      this.keepUsed();
+      await profile.forget();
+      for (const page of pages) page.step('reload');
+      return {};
+    },
+  };
+
+  private async add(projectId: string, chatId: string | null): Promise<Page> {
+    if (this.pages.size >= MOST_PAGES) throw new ProblemError('invalid', `There are ${MOST_PAGES} pages open.`, 'Close some first.');
+    const profile = await this.profile(projectId);
+    const page: Page = new Page(projectId, chatId, profile, {
+      changed: () => void this.changed(page),
+      opens: (address, from) => void this.openFrom(page, address, from),
+      closed: () => {
+        this.pages.delete(page.id);
+        if (!this.window.isDestroyed()) this.window.contentView.removeChildView(page.view);
+        this.tell({ type: 'closed', pageId: page.id });
+      },
+      used: (host) => this.use(projectId, host),
+      isSignedIn: (address) => this.isSignedIn(projectId, profile, address),
+    });
+    this.pages.set(page.id, page);
+    this.window.contentView.addChildView(page.view);
+    await page.prepare();
+    return page;
+  }
+
+  private async openFrom(page: Page, address: string, from: Reach) {
+    try {
+      const added = await this.add(page.projectId, page.chatId);
+      this.tell({ type: 'opened', page: await added.state(), from: page.id });
+      added.go(address, from);
+    } catch {
+      // Too many pages. The one that asked stays as it is.
+    }
+  }
+
+  private readonly telling = new Set<Page>();
+
+  /** Together what comes together, also from a page that never stops. */
+  private async changed(page: Page) {
+    if (this.telling.has(page)) return;
+    this.telling.add(page);
+    await new Promise((resolve) => setTimeout(resolve, 16));
+    this.telling.delete(page);
+    if (!this.pages.has(page.id)) return;
+    const state = await page.state();
+    if (this.pages.has(page.id)) this.tell({ type: 'page', page: state });
+  }
+
+  private page(pageId: string): Page {
+    const page = this.pages.get(pageId);
+    if (!page) throw new ProblemError('not-found', 'This page is not there any more.');
+    return page;
+  }
+
+  private profile(projectId: string): Promise<Profile> {
+    let profile = this.profiles.get(projectId);
+    if (!profile) {
+      profile = Profile.open(projectId, (contents: WebContents | undefined) => [...this.pages.values()].find((page) => page.isOf(contents)), this.lookUp);
+      this.profiles.set(projectId, profile);
+      profile.catch(() => this.profiles.delete(projectId));
+    }
+    return profile;
+  }
+
+  /** The window measures in its own pixels, which are larger when the user zoomed in. */
+  private inWindow({ x, y, width, height }: { x: number; y: number; width: number; height: number }) {
+    const zoom = this.window.webContents.getZoomFactor();
+    const [left, top] = [Math.round(x * zoom), Math.round(y * zoom)];
+    return { x: left, y: top, width: Math.round((x + width) * zoom) - left, height: Math.round((y + height) * zoom) - top };
+  }
+
+  private use(projectId: string, host: string) {
+    const known = (this.used[projectId] ??= []);
+    if (!host || known.includes(host)) return;
+    known.push(host);
+    this.keepUsed();
+  }
+
+  private keepUsed() {
+    writeFileSync(`${this.usedFile}.new`, JSON.stringify(this.used), { mode: 0o600 });
+    renameSync(`${this.usedFile}.new`, this.usedFile);
+  }
+
+  /** It has a cookie here from somewhere the user did something themselves. Many sites sign in by a redirect, so more cannot be known. */
+  private async isSignedIn(projectId: string, { session }: Profile, address: string): Promise<boolean> {
+    const hosts = this.used[projectId];
+    if (!hosts?.length || !/^https?:/.test(address)) return false;
+    const cookies = await session.cookies.get({ url: address }).catch(() => []);
+    const here = hostOf(new URL(address));
+    return cookies.some(({ domain = here }) => {
+      const site = domain.replace(/^\./, '');
+      return hosts.some((host) => host === site || host.endsWith(`.${site}`));
+    });
+  }
+}
+
+function readUsed(file: string): Record<string, string[]> {
+  try {
+    const all = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
+    return Object.fromEntries(Object.entries(all).filter((entry): entry is [string, string[]] => Array.isArray(entry[1])));
+  } catch {
+    return {}; // The first time. A damaged one is not worth a question.
+  }
+}

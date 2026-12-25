@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webFrame } from 'electron';
-import { PROTOCOL_VERSION, type Bridge, type BridgeEvent, type ClientMessage, type FreshStartReply, type Problem, type Reply, type SystemEvent } from '../protocol/index.ts';
+import { PROTOCOL_VERSION, type Bridge, type BridgeEvent, type BrowserEvent, type ClientMessage, type FreshStartReply, type Problem, type Reply, type SystemEvent } from '../protocol/index.ts';
 import type { LinkEvent } from './engine-link.ts';
 
 declare const __BUILD__: string;
@@ -84,6 +84,10 @@ const bridge: Bridge = {
   onSystem: (onEvent) => {
     ipcRenderer.on('system', (_, event: SystemEvent) => onEvent(event));
     ipcRenderer.send('system:listen');
+  },
+  browse: (method, params) => ipcRenderer.invoke('browse', method, params) as ReturnType<Bridge['browse']> as Promise<never>,
+  onBrowser: (onEvent) => {
+    ipcRenderer.on('browser', (_, event: BrowserEvent) => onEvent(event));
   },
   onMenu: (onCommand) => {
     ipcRenderer.on('menu', (_, commandId: string) => onCommand(commandId));

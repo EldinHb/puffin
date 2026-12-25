@@ -34,6 +34,12 @@ export async function listeners(): Promise<Map<number, Listener>> {
   return found;
 }
 
+/** The folder that a program works in now. Null when it is gone, or not of this user. */
+export const workingFolder = (pid: number): Promise<string | null> =>
+  new Promise((resolve) =>
+    execFile('/usr/sbin/lsof', ['-a', '-p', String(pid), '-d', 'cwd', '-Fn'], { timeout: 10_000 }, (error, out) => resolve(error ? null : (/^n(\/.*)$/m.exec(out)?.[1] ?? null))),
+  );
+
 /**
  * Of those for servers, the ones on which no program of the user listens now: such a program could pass
  * something on. One that starts later, or that another user runs, is not noticed.

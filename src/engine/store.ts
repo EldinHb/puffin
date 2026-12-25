@@ -305,6 +305,11 @@ export class Store {
     return this.read(Chat, 'from chat where id = ?', id)[0];
   }
 
+  /** Without removed ones. */
+  chats(): Chat[] {
+    return this.read(Chat, `from chat where body ->> 'removedAt' is null order by rowid`);
+  }
+
   /**
    * Deletes chats that were removed before this time, with everything in them. The history of changes
    * holds their text too, so it goes as a whole; a window that was away gets a snapshot. Their
@@ -558,7 +563,7 @@ export class Store {
     return {
       projects: this.projects(),
       repositories: this.repositories(),
-      chats: this.read(Chat, `from chat where body ->> 'removedAt' is null order by rowid`),
+      chats: this.chats(),
       turns: this.read(Turn, `from turn where (chatId, number) in (select chatId, max(number) from turn where ${NOT_REMOVED} group by chatId)`),
       items: this.read(Item, `from item where ${LAST_ITEMS} order by number`),
       prompts: this.prompts(),

@@ -58,8 +58,10 @@ export class Worktrees implements Copies {
   ) {}
 
   areFor(_: Chat, repositories: Repository[]) {
-    return repositories.every(({ noCheckpoints, noWorktrees }) => !noCheckpoints && !noWorktrees);
+    return repositories.every((one) => !this.problemOf(one));
   }
+
+  problemOf = ({ noCheckpoints, noWorktrees }: Repository) => noCheckpoints ?? noWorktrees;
 
   /**
    * Not when something else is at its place by now, such as a link to a folder of the user: then that is

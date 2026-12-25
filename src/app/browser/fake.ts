@@ -1,0 +1,164 @@
+import { randomUUID } from 'node:crypto';
+import { browserRequests, ProblemError, type BrowserEvent, type BrowserMethod, type BrowserParams, type BrowserResult, type Page } from '../../protocol/index.ts';
+import { hostOf, reachOfName, shownAddress, typedAddress } from './addresses.ts';
+import type { AnyBrowser } from './browser.ts';
+
+const PACE = 150;
+
+interface Played {
+  page: Page;
+  history: string[];
+  at: number;
+  onAllow: (() => void) | null;
+  timer?: NodeJS.Timeout;
+}
+
+type Handlers = { [M in BrowserMethod]: (params: BrowserParams<M>) => BrowserResult<M> };
+
+/** Plays the browser without a view: only `still` shows something. A word in the address says what happens. */
+export class FakeBrowser implements AnyBrowser {
+  private readonly pages = new Map<string, Played>();
+  private readonly signedIn = new Set<string>();
+
+  constructor(private readonly tell: (event: BrowserEvent) => void) {}
+
+  ask<M extends BrowserMethod>(method: M, params: BrowserParams<M>): Promise<BrowserResult<M>> {
+    if (!Object.hasOwn(browserRequests, method)) throw new ProblemError('invalid', `The browser does not know “${method}”.`);
+    const checked = browserRequests[method].params.safeParse(params);
+    if (!checked.success) throw new ProblemError('invalid', checked.error.issues[0]!.message);
+    return Promise.resolve((this.handlers[method] as (params: unknown) => BrowserResult<M>)(checked.data));
+  }
+
+  keepOnly = () => Promise.resolve();
+
+  hideAll() {}
+
+  close() {
+    for (const one of this.pages.values()) clearTimeout(one.timer);
+  }
+
+  private readonly handlers: Handlers = {
+    pages: () => ({ pages: [...this.pages.values()].map(({ page }) => page) }),
+    open: ({ projectId, chatId, address }) => {
+      const wanted = address === undefined ? null : typedAddress(address);
+      const one = this.add(projectId, chatId);
+      if (wanted) this.go(one, wanted);
+      return { page: one.page };
+    },
+    go: ({ pageId, address }) => (this.go(this.one(pageId), typedAddress(address)), {}),
+    step: ({ pageId, to }) => {
+      const one = this.one(pageId);
+      if (to === 'stop') {
+        clearTimeout(one.timer);
+        this.change(one, { isLoading: false });
+      } else if (to === 'reload') this.load(one);
+      else if (one.history[one.at + (to === 'back' ? -1 : 1)]) {
+        one.at += to === 'back' ? -1 : 1;
+        this.load(one);
+      }
+      return {};
+    },
+    close: ({ pageId }) => {
+      clearTimeout(this.pages.get(pageId)?.timer);
+      if (this.pages.delete(pageId)) this.tell({ type: 'closed', pageId });
+      return {};
+    },
+    place: ({ pageId }) => (this.one(pageId), {}),
+    focus: ({ pageId }) => (this.one(pageId), {}),
+    still: ({ pageId }) => ({ picture: picture(this.one(pageId).page) }),
+    answer: ({ pageId, isYes }) => {
+      const one = this.one(pageId);
+      const { dialog } = one.page;
+      if (dialog) this.change(one, { dialog: null, title: isYes ? 'You said yes' : 'You said no' });
+      return {};
+    },
+    allow: ({ pageId, refusedId }) => {
+      const one = this.one(pageId);
+      const act = one.page.refused?.id === refusedId ? one.onAllow : null;
+      this.change(one, { refused: null });
+      act?.();
+      return {};
+    },
+    dismiss: ({ pageId }) => (this.change(this.one(pageId), { refused: null }), {}),
+    forget: ({ projectId }) => {
+      for (const one of this.pages.values()) {
+        if (one.page.projectId !== projectId) continue;
+        this.signedIn.delete(this.site(one));
+        this.change(one, { isSignedIn: false });
+      }
+      return {};
+    },
+  };
+
+  private site = ({ page }: Played) => `${page.projectId} ${page.address && new URL(page.address).host}`;
+
+  private one(pageId: string): Played {
+    const one = this.pages.get(pageId);
+    if (!one) throw new ProblemError('not-found', 'This page is not there any more.');
+    return one;
+  }
+
+  private add(projectId: string, chatId: string | null): Played {
+    const page: Page = { id: randomUUID(), projectId, chatId, address: '', title: '', reach: 'computer', isLoading: false, canGoBack: false, canGoForward: false, isSignedIn: false, dialog: null, refused: null, problem: null };
+    const one = { page, history: [], at: -1, onAllow: null };
+    this.pages.set(page.id, one);
+    return one;
+  }
+
+  private change(one: Played, next: Partial<Page>) {
+    one.page = { ...one.page, ...next };
+    if (this.pages.has(one.page.id)) this.tell({ type: 'page', page: one.page });
+  }
+
+  private go(one: Played, address: string) {
+    one.history = [...one.history.slice(0, one.at + 1), address];
+    one.at = one.history.length - 1;
+    this.load(one);
+  }
+
+  private load(one: Played) {
+    clearTimeout(one.timer);
+    const address = one.history[one.at];
+    if (!address) return;
+    const url = new URL(address);
+    one.onAllow = null;
+    this.change(one, {
+      address: shownAddress(address), title: '', reach: reachOfName(hostOf(url)), isLoading: true, canGoBack: one.at > 0, canGoForward: one.at < one.history.length - 1, dialog: null, refused: null, problem: null,
+    });
+    if (address.includes('slow')) return; // Until it is stopped.
+    one.timer = setTimeout(() => this.arrive(one, url), PACE);
+  }
+
+  private arrive(one: Played, url: URL) {
+    const has = (word: string) => url.href.includes(word);
+    const refuse = (text: string, allow?: [string, () => void]) => {
+      one.onAllow = allow?.[1] ?? null;
+      return { refused: { id: randomUUID(), text, allow: allow?.[0] ?? null } };
+    };
+    const dialog = (kind: 'alert' | 'confirm' | 'leave', text: string) => ({ dialog: { kind, text } });
+    if (has('sign-in')) this.signedIn.add(this.site(one));
+    this.change(one, {
+      isLoading: false, title: `${url.pathname.slice(1) || 'Garden'} at ${url.host}`, isSignedIn: this.signedIn.has(this.site(one)),
+      ...(has('alert') && dialog('alert', 'The roses need water.')),
+      ...(has('confirm') && dialog('confirm', 'Remove this garden?')),
+      ...(has('leave') && dialog('leave', '')),
+      ...(has('offline') && { problem: { code: 'offline', message: `Nothing listens on ${url.host}.`, fix: null } }),
+      ...(has('crash') && { problem: { code: 'offline', message: 'This page crashed.', fix: 'Load it again.' } }),
+      ...(has('private') && refuse('A page from the internet wanted to open http://localhost:3000/, which is on this computer.', ['Open it', () => this.go(one, 'http://localhost:3000/')])),
+      ...(has('certificate') && refuse(`${url.host} does not prove that it is ${url.hostname} (ERR_CERT_AUTHORITY_INVALID). For a server of your own on this computer that is normal.`, ['Trust it until Puffin quits', () => this.go(one, `${url.origin}/trusted`)])),
+      ...(has('download') && refuse('This page wanted to save “garden.zip” on your computer without a click of you.')),
+    });
+    if (has('new-tab')) {
+      const other = this.add(one.page.projectId, one.page.chatId);
+      this.tell({ type: 'opened', page: other.page, from: one.page.id });
+      this.go(other, `${url.origin}/opened`);
+    }
+  }
+}
+
+function picture({ title, address, isLoading, problem }: Page): string | null {
+  if (!address || isLoading || problem) return null;
+  const text = (words: string) => words.replace(/[&<>]/g, (sign) => `&#${sign.charCodeAt(0)};`);
+  const drawing = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500"><rect width="800" height="500" fill="#f6f4ec"/><rect width="800" height="64" fill="#3f6b4f"/><text x="24" y="42" font-family="sans-serif" font-size="24" fill="#fff">${text(title)}</text><rect x="24" y="96" width="752" height="180" rx="12" fill="#dfe8d8"/><rect x="24" y="300" width="160" height="44" rx="22" fill="#3f6b4f"/><text x="60" y="328" font-family="sans-serif" font-size="16" fill="#fff">Share garden</text></svg>`;
+  return `data:image/svg+xml;base64,${Buffer.from(drawing).toString('base64')}`;
+}

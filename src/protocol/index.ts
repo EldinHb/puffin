@@ -8,3 +8,4 @@ export * from './records.ts';
 export * from './state.ts';
 export * from './status.ts';
 export * from './visible.ts';
+export * from './browser.ts';

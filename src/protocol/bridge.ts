@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { BrowserEvent, BrowserMethod, BrowserParams, BrowserReply } from './browser.ts';
 import type { EngineMessage, Method, Params, Reply } from './messages.ts';
 import type { Problem } from './problem.ts';
 
@@ -70,6 +71,10 @@ export interface Bridge {
   setOpensAtLogin(isOn: boolean): Promise<boolean | null>;
   /** Starts with whether the window is in front. Call it once. */
   onSystem(listener: (event: SystemEvent) => void): void;
+  /** Asks something of the browser, which is in the app. Never throws. `src/protocol/browser.ts` has what there is. */
+  browse<M extends BrowserMethod>(method: M, params: BrowserParams<M>): Promise<BrowserReply<M>>;
+  /** What changes in the browser. Call it once, and then ask for `pages`. */
+  onBrowser(listener: (event: BrowserEvent) => void): void;
   /** Ends an engine that hangs and starts a new one. Does nothing while the engine answers. */
   restartEngine(): Promise<void>;
   /** With the problem "data-damaged": keeps the damaged file under another name and saves the chats that can be read. */

@@ -2,12 +2,14 @@ import { randomUUID as newId } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { AgentTool, Contract, EngineHalf, EnginePlugin, Host, TopicValue } from '../plugin-api/index.ts';
-import { ProblemError, type Change, type Item, type Plugin, type Source, type Turn } from '../protocol/index.ts';
+import { ProblemError, type Change, type Item, type Place, type Plugin, type Source, type Turn } from '../protocol/index.ts';
 import { git, gitFoldersOf, repositoryOf, withOwnSettings } from './git.ts';
 import { isWithin, keptInGit, keptPlaceOf, moveAside } from './kept.ts';
 import { logFault } from './log.ts';
 import type { Chats } from './chats.ts';
 import type { Moves } from './moves.ts';
+import { isInside, realPath } from './paths.ts';
+import { listeners, workingFolder } from './ports.ts';
 import { fetchTip, pushCommit, tipOf } from './push.ts';
 import { shellEnv } from './shell-env.ts';
 import type { Store } from './store.ts';
@@ -149,6 +151,16 @@ export class Plugins {
     }
   }
 
+  /** Of a program that works in this folder. */
+  private placeOf(folder: string | null): Place | null {
+    if (folder === null) return null;
+    const isIn = (top: string) => isInside(realPath(top), folder);
+    for (const { id: chatId, repositories } of this.store.chats())
+      for (const { repositoryId, worktree } of repositories) if (worktree && isIn(worktree.folder)) return { kind: 'copy', chatId, repositoryId };
+    const own = this.store.repositories().filter((one) => one.trustedAt !== null && isIn(one.folder)).sort((a, b) => b.folder.length - a.folder.length)[0];
+    return own ? { kind: 'own', repositoryId: own.id } : null;
+  }
+
   private hostOf(one: EnginePlugin): Host {
     const { store } = this;
     /** What it is doing elsewhere ends with it. */
@@ -183,6 +195,10 @@ export class Plugins {
           }
         }),
       },
+      listener: async (port) => {
+        const found = (await listeners()).get(port);
+        return found ? { program: found.program, place: this.placeOf(await workingFolder(found.pid)) } : null;
+      },
       repositories: () => store.repositories().flatMap(({ id, folder, trustedAt }) => (trustedAt === null ? [] : [{ id, folder }])),
       project: (id) => store.project(id),
       agents: {
@@ -193,7 +209,8 @@ export class Plugins {
         get: (chatId) => store.chat(chatId),
         of: (messageId) => store.received(messageId) ?? undefined,
         now: (chatId) => this.chats.now(chatId),
-        start: (params, { said, ofOthers, title, schedule } = {}) => this.chats.startChat(params, { ofOthers, title, schedule, ...(said !== undefined && { read: () => Promise.resolve(said) }) }),
+        start: (params, { said, ofOthers, title, schedule, mayStart } = {}) => this.chats.startChat(params, { ofOthers, title, schedule, mayStart, ...(said !== undefined && { read: () => Promise.resolve(said) }) }),
+        cannotCopy: (projectId) => this.chats.cannotCopy(projectId),
         open: (params, { alone } = {}) => this.chats.openChat(params, alone),
         work: (chatId, message) => this.chats.workOf(chatId, message),
         runTests: (chatId, asksWhy) => this.chats.runTests(chatId, asksWhy),

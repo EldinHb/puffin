@@ -101,6 +101,9 @@ export class ScriptedCopies implements Copies {
     return repositories.length > 1 || /job|^watch pull request/i.test(chat.title);
   }
 
+  /** Its folders have no git, and nothing in them changes. */
+  problemOf = () => null;
+
   create(chat: Chat, { folder, name }: Repository): Promise<Worktree> {
     const copy = `${folder}-copies/${chat.id}/${name}`;
     return Promise.resolve({ folder: copy, top: copy, branch: `puffin/${chat.id.slice(0, 8)}`, target: 'main', uncommitted: 2, missing: ['.env', 'node_modules/'], kept: [], identity: '', isReady: false });

@@ -1,0 +1,338 @@
+import { WebContentsView, type AuthInfo, type DownloadItem, type Event, type Rectangle, type WebContents } from 'electron';
+import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { promisify } from 'node:util';
+import { PRODUCT, visible, type Page as Shown, type Reach, type Refused } from '../../protocol/index.ts';
+import { hostOf, shownAddress } from './addresses.ts';
+import type { Owner, Profile } from './profile.ts';
+
+/** How long after a click or key of the user a page may open or save something, in milliseconds. */
+const FRESH = 2000;
+const LONGEST_TEXT = 2000;
+const STILL_QUALITY = 85;
+
+/** So that macOS checks a program that came from the web before it runs, as with other browsers. Electron does not do it. */
+async function markDownloaded(path: string) {
+  if (process.platform !== 'darwin') return;
+  const time = Math.floor(Date.now() / 1000).toString(16);
+  await promisify(execFile)('/usr/bin/xattr', ['-w', 'com.apple.quarantine', `0081;${time};${PRODUCT};`, path]);
+}
+
+export interface Around {
+  /** Something of this page is different. */
+  changed(): void;
+  /** It wants another page, and a user who clicked. */
+  opens(address: string, from: Reach): void;
+  closed(): void;
+  /** The user clicked or typed on this host. */
+  used(host: string): void;
+  isSignedIn(address: string): Promise<boolean>;
+}
+
+/** One page: a view on the screen with a document from who knows where. All that it can do to the user passes here. */
+export class Page implements Owner {
+  readonly id = randomUUID();
+  readonly view: WebContentsView;
+  private readonly page: WebContents;
+  private readonly shown: Pick<Shown, 'isSignedIn' | 'dialog' | 'refused' | 'problem'> = { isSignedIn: false, dialog: null, refused: null, problem: null };
+  private onAllow: (() => void) | null = null;
+  /** Of the navigation that comes next. */
+  private startReach: Reach | null = null;
+  /** Where the user or the page wanted to go last. The address of the document only changes once it is there. */
+  private wanted: string | null = null;
+  private inputAt = 0;
+  private onAnswer: ((isYes: boolean) => void) | null = null;
+  /** The navigation of now once more, for when the page first asks whether the user wants to leave. */
+  private again: (() => void) | null = null;
+  private mayLeave = false;
+  private isNew = true;
+  private isClosed = false;
+
+  constructor(
+    readonly projectId: string,
+    readonly chatId: string | null,
+    private readonly profile: Profile,
+    private readonly around: Around,
+  ) {
+    this.view = new WebContentsView({
+      webPreferences: {
+        session: profile.session, sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, webviewTag: false, plugins: false, spellcheck: false,
+        navigateOnDragDrop: false, disableHtmlFullscreenWindowResize: true, autoplayPolicy: 'document-user-activation-required', backgroundThrottling: false, enableWebSQL: false,
+      },
+    });
+    this.view.setBackgroundColor('#ffffff');
+    this.view.setVisible(false);
+    this.view.setBounds({ x: 0, y: 0, width: 1280, height: 800 });
+    this.page = this.view.webContents;
+    this.page.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
+    this.follow();
+  }
+
+  /** Of the document that is there now. The empty page is of the user. */
+  reach: Reach = 'computer';
+
+  /** Before anything is opened in it. The debugger only answers when there is a document. */
+  async prepare() {
+    const { page } = this;
+    await page.loadURL('about:blank');
+    page.debugger.attach('1.3');
+    page.debugger.on('message', (_, name, { sessionId }: { sessionId?: string }) => {
+      if (name === 'Target.attachedToTarget' && sessionId) void this.noPrint(sessionId).catch(() => {}); // The frame can be gone.
+    });
+    await this.noPrint();
+  }
+
+  isOf = (contents: WebContents | undefined) => contents === this.page;
+
+  async state(): Promise<Shown> {
+    const { page } = this;
+    const address = this.shown.problem && this.wanted ? this.wanted : page.getURL();
+    return {
+      id: this.id, projectId: this.projectId, chatId: this.chatId,
+      address: shownAddress(address), title: visible(page.getTitle()).slice(0, 300), reach: this.reach,
+      isLoading: page.isLoadingMainFrame(), canGoBack: page.navigationHistory.canGoBack(), canGoForward: page.navigationHistory.canGoForward(),
+      ...this.shown, isSignedIn: await this.around.isSignedIn(address),
+    };
+  }
+
+  /** The user goes there, or a page that is this far away sends them. */
+  go(address: string, from: Reach = 'computer') {
+    this.answer(false);
+    this.again = () => this.go(address, from);
+    this.startReach = from;
+    this.begin(address);
+    void this.page.loadURL(address).catch(() => {}); // `did-fail-load` says it too.
+  }
+
+  step(to: 'back' | 'forward' | 'reload' | 'stop') {
+    const { page } = this;
+    if (to === 'stop') return page.stop();
+    this.answer(false); // It waits for an answer that nobody will give.
+    if (to === 'reload' && this.wanted && this.shown.problem) return this.go(this.wanted);
+    this.again = () => this.step(to);
+    this.startReach = 'computer';
+    this.begin(null);
+    if (to === 'back') page.navigationHistory.goBack();
+    else if (to === 'forward') page.navigationHistory.goForward();
+    else page.reload();
+  }
+
+  place(at: Rectangle | null) {
+    if (at) this.view.setBounds(at);
+    this.view.setVisible(at !== null);
+  }
+
+  focus() {
+    this.page.focus();
+  }
+
+  async still(): Promise<string | null> {
+    const picture = await this.page.capturePage().catch(() => null);
+    return !picture || picture.isEmpty() ? null : `data:image/jpeg;base64,${picture.toJPEG(STILL_QUALITY).toString('base64')}`;
+  }
+
+  answer(isYes: boolean) {
+    const { onAnswer } = this;
+    if (!onAnswer) return;
+    this.shown.dialog = this.onAnswer = null;
+    onAnswer(isYes);
+    this.around.changed();
+  }
+
+  allow(refusedId: string) {
+    const act = this.shown.refused?.id === refusedId ? this.onAllow : null;
+    this.dismiss();
+    act?.();
+  }
+
+  dismiss() {
+    this.shown.refused = this.onAllow = null;
+    this.around.changed();
+  }
+
+  close() {
+    if (this.isClosed) return;
+    this.isClosed = true;
+    this.page.close({ waitForBeforeUnload: false });
+  }
+
+  // What the profile asks.
+
+  startedFrom(): Reach | null {
+    const from = this.startReach;
+    this.startReach = null;
+    return from;
+  }
+
+  refusedRequest(url: URL, reach: Reach, isPage: boolean) {
+    const where = reach === 'computer' ? 'on this computer' : 'in your own network';
+    const who = this.reach === 'internet' || isPage ? 'A page from the internet' : 'This page';
+    if (isPage) this.refuse(`${who} wanted to open ${shownAddress(url.href)}, which is ${where}.`, { text: 'Open it', act: () => this.go(url.href) });
+    else this.refuse(`${who} wanted something from ${url.host}, which is ${where}. It did not get it.`);
+  }
+
+  download(event: Event, item: DownloadItem) {
+    const name = visible(item.getFilename()).slice(0, 200);
+    if (!this.isFresh()) {
+      event.preventDefault();
+      return this.refuse(`This page wanted to save “${name}” on your computer without a click of you.`);
+    }
+    this.inputAt = 0; // One click saves one file.
+    item.setSaveDialogOptions({ defaultPath: item.getFilename(), title: `Save “${name}”`, properties: ['showOverwriteConfirmation', 'createDirectory'] });
+    item.once('done', (_, state) => {
+      if (state === 'interrupted') this.refuse(`“${name}” could not be saved whole.`);
+      if (state === 'completed') markDownloaded(item.getSavePath()).catch(() => this.refuse(`“${name}” is saved, but Puffin could not mark it as a file from the web. macOS will not check it when you open it.`));
+    });
+  }
+
+  private isFresh = () => Date.now() - this.inputAt < FRESH;
+
+  private refuse(text: string, allow?: { text: string; act: () => void }) {
+    if (this.isClosed) return;
+    this.shown.refused = { id: randomUUID(), text, allow: allow?.text ?? null } satisfies Refused;
+    this.onAllow = allow?.act ?? null;
+    this.around.changed();
+  }
+
+  /** Something new begins, so what was said of the last one is over. */
+  private begin(address: string | null) {
+    this.wanted = address;
+    this.shown.refused = this.onAllow = this.shown.problem = null;
+    this.around.changed();
+  }
+
+  private follow() {
+    const { page } = this;
+    const changed = () => this.isClosed || this.around.changed();
+    for (const event of ['did-start-loading', 'did-stop-loading'] as const) page.on(event as 'did-start-loading', changed);
+    page.on('did-navigate-in-page', () => {
+      this.startReach = null;
+      changed();
+    });
+    page.on('page-title-updated', changed);
+
+    // Whoever navigates, only to a web page. Where to is looked at with the request itself.
+    page.on('will-frame-navigate', (event) => {
+      const { protocol } = new URL(event.url);
+      if (['http:', 'https:'].includes(protocol) || (!event.isMainFrame && ['about:', 'blob:', 'data:'].includes(protocol))) {
+        if (!event.isMainFrame) return;
+        this.wanted = event.url;
+        this.again = () => this.go(event.url, this.reach);
+        return;
+      }
+      event.preventDefault();
+      this.refuse(protocol === 'file:' ? 'This page wanted to open a file of your computer. The browser never does that.' : `This page wanted to open another program, with an address that begins with “${visible(protocol).slice(0, 40)}”.`);
+    });
+    page.setWindowOpenHandler(({ url }) => {
+      const isWeb = /^https?:/i.test(url);
+      if (isWeb && this.isFresh()) {
+        this.inputAt = 0;
+        this.around.opens(url, this.reach);
+      } else if (isWeb) this.refuse(`This page wanted to open ${shownAddress(url)} in a new page, without a click of you.`, { text: 'Open it', act: () => this.around.opens(url, this.reach) });
+      else this.refuse('This page wanted to open a new page that is not on the web.');
+      return { action: 'deny' };
+    });
+    page.on('did-navigate', (_, address, code) => {
+      this.mayLeave = false;
+      this.startReach = null; // Going back can need no request.
+      const url = URL.canParse(address) ? new URL(address) : null;
+      const isWeb = url?.protocol === 'http:' || url?.protocol === 'https:';
+      if (this.isNew && isWeb) {
+        this.isNew = false;
+        page.navigationHistory.clear(); // Nobody goes back to the empty page of the start.
+      }
+      // Until it is certain, it is far away.
+      if (isWeb) {
+        this.reach = 'internet';
+        void this.profile.originOf(hostOf(url)).then((reach) => {
+          if (page.getURL() !== address) return;
+          this.reach = reach;
+          changed();
+        });
+      }
+      const fault = isWeb && (code === 502 || code === 403) ? this.profile.faultOf(url) : null;
+      this.shown.problem = fault ? { code: 'offline', message: fault, fix: null } : null;
+      this.wanted = address;
+      changed();
+    });
+    page.on('did-fail-load', (_, code, name, address, isMainFrame) => {
+      if (!isMainFrame || code === -3 || code === -20) return; // Stopped, or refused and said already.
+      const url = URL.canParse(address) ? new URL(address) : null;
+      this.wanted = address;
+      this.shown.problem = { code: 'offline', message: (url && this.profile.faultOf(url)) ?? `This page could not be opened (${name}).`, fix: null };
+      changed();
+    });
+    page.on('certificate-error', (event, address, error, certificate, answer, isMainFrame) => {
+      event.preventDefault();
+      const url = new URL(address);
+      const isAccepted = this.profile.hasAccepted(url.hostname, certificate.fingerprint);
+      answer(isAccepted);
+      if (isAccepted || !isMainFrame) return;
+      // The answer of the page to who may accept it: only what runs on this computer.
+      void this.profile.originOf(hostOf(url)).then((reach) => {
+        const accept = { text: 'Trust it until Puffin quits', act: () => (this.profile.accept(url.hostname, certificate.fingerprint), this.go(address)) };
+        this.refuse(`${url.host} does not prove that it is ${url.hostname} (${error.replace('net::', '')}).${reach === 'computer' ? ' For a server of your own on this computer that is normal.' : ''}`, reach === 'computer' ? accept : undefined);
+      });
+    });
+    // The first one would be taken by itself, and with it a page would know who the user is.
+    page.on('select-client-certificate', (event, _address, _list, choose) => {
+      event.preventDefault();
+      (choose as () => void)();
+    });
+    page.on('login', (event, _request, about: AuthInfo, answer) => {
+      event.preventDefault();
+      if (this.profile.isDoor(about)) return answer(...this.profile.keys());
+      answer();
+      this.refuse(`${visible(about.host)} asks for a name and password in a way that this browser does not show.`);
+    });
+    page.on('input-event', (_, { type }) => {
+      if (type !== 'mouseDown' && type !== 'rawKeyDown' && type !== 'keyDown' && type !== 'touchStart' && type !== 'gestureTap') return;
+      this.inputAt = Date.now();
+      if (URL.canParse(page.getURL())) this.around.used(hostOf(new URL(page.getURL())));
+    });
+    page.on('render-process-gone', () => {
+      if (this.isClosed) return;
+      this.shown.dialog = this.onAnswer = null;
+      this.shown.problem = { code: 'offline', message: 'This page crashed.', fix: 'Load it again.' };
+      changed();
+    });
+    page.on('destroyed', () => {
+      this.isClosed = true;
+      this.around.closed();
+    });
+
+    // What Electron does by itself is a dialog of the system, over everything. `prompt` it does not have.
+    page.removeAllListeners('-run-dialog');
+    page.on('-run-dialog' as 'did-finish-load', ((about: { dialogType: string; messageText: string }, answer: (isYes: boolean, text: string) => void) => {
+      this.onAnswer?.(false);
+      this.onAnswer = (isYes) => answer(isYes, '');
+      this.shown.dialog = { kind: about.dialogType === 'confirm' ? 'confirm' : 'alert', text: visible(about.messageText).slice(0, LONGEST_TEXT) };
+      changed();
+    }) as never);
+    page.on('-cancel-dialogs' as 'did-finish-load', () => {
+      this.shown.dialog = this.onAnswer = null;
+      changed();
+    });
+    // Electron wants to hear at once whether it may leave. So it stays, and goes after a yes.
+    page.on('will-prevent-unload', (event) => {
+      if (this.mayLeave) return event.preventDefault();
+      const { again } = this;
+      this.onAnswer = (isYes) => {
+        if (!isYes) return;
+        this.mayLeave = true;
+        again?.();
+      };
+      this.shown.dialog = { kind: 'leave', text: '' };
+      changed();
+    });
+  }
+
+  /** `print` opens a dialog of the system without asking anybody, also from a frame. */
+  private async noPrint(sessionId?: string) {
+    const ask = (name: string, params: object) => this.page.debugger.sendCommand(name, params, sessionId);
+    await ask('Page.enable', {});
+    await ask('Page.addScriptToEvaluateOnNewDocument', { source: 'window.print = () => {};', runImmediately: true });
+    await ask('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{ type: 'iframe' }, { exclude: true }] });
+    if (sessionId) await ask('Runtime.runIfWaitingForDebugger', {});
+  }
+}

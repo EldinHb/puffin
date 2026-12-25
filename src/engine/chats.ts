@@ -307,19 +307,37 @@ export class Chats {
   }
 
   /** `read` gives what others wrote about its source. When that does not work, there is no chat. */
-  async startChat(params: Params<'startChat'>, { read, ofOthers, title, schedule }: { read?: () => Promise<string>; ofOthers?: ChatRepository['ofOthers'] } & Partial<Pick<Chat, 'title' | 'schedule'>> = {}): Promise<string> {
+  async startChat(params: Params<'startChat'>, { read, ofOthers, title, schedule, mayStart }: { read?: () => Promise<string>; ofOthers?: ChatRepository['ofOthers']; mayStart?: () => boolean } & Partial<Pick<Chat, 'title' | 'schedule'>> = {}): Promise<string> {
     const { text, source, messageId } = params;
     const list = this.listFor(params);
-    // Whether they can have a copy: git may have been set up, or its first commit made, since the last look.
-    for (const { repositoryId } of list) await findRepository(this.store, repository(this.store, repositoryId)).catch(() => null);
+    const noCopy = await this.noCopyFor(list);
     const before = messageId && this.store.received(messageId);
     if (before) return before;
     const said = source && read ? asOthers(source, await read()) : undefined;
     const known = messageId && this.store.received(messageId); // The same can have come again meanwhile.
     if (known) return known;
+    if (mayStart && !mayStart()) throw new ProblemError('busy', 'This changed while it started.', 'Try again.');
+    if (schedule && noCopy) throw new ProblemError(noCopy.code, noCopy.message, noCopy.fix);
     const chat = { ...this.newChat(params, ofOthers), ...(title && { title }), ...(schedule && { schedule }) };
     this.startTurn(chat, [{ ...newMessage(text), source }], { messageId, said });
     return chat.id;
+  }
+
+  async cannotCopy(projectId: string): Promise<Problem | null> {
+    const project = this.store.project(projectId);
+    return project ? this.noCopyFor(project.repositories) : null;
+  }
+
+  /** Whether all can have a copy: git may have been set up, or its first commit made, since the last look. */
+  private async noCopyFor(list: ProjectRepository[]): Promise<Problem | null> {
+    for (const { repositoryId } of list) await findRepository(this.store, repository(this.store, repositoryId)).catch(() => null);
+    for (const { repositoryId } of list) {
+      const one = repository(this.store, repositoryId);
+      const problem = this.copies ? this.copies.problemOf(one) : NO_COPIES;
+      const [why, fix] = problem?.code === 'no-commits' ? ['has no commit yet', 'Make a first commit.'] : ['is not in a git repository', 'Make it a git repository with a first commit.'];
+      if (problem) return { code: problem.code, message: `A schedule needs a copy to work in, and ${one.name} ${why}.`, fix };
+    }
+    return null;
   }
 
   /** A chat in which no agent worked yet: its first turn only holds this text. */
@@ -1417,6 +1435,8 @@ function canRead(folder: string) {
 
 /** A question for the user that has no answer yet. */
 const OPEN = { state: 'open' as const, allowed: null, forProject: false, helper: null, address: null, repositoryId: null, always: null };
+
+const NO_COPIES: Problem = { code: 'no-git', message: '', fix: null };
 
 const newMessage = (text: string, id: string = newId()): WaitingMessage => ({ id, text, createdAt: Date.now() });
 

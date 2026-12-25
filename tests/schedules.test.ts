@@ -217,7 +217,14 @@ test('Full access has to be agreed to, each time that it is chosen', async () =>
   const world = morning();
   expect(await refusal(() => world.make(daily(), false, { modeId: 'full' }))).toBe(FULL_ACCESS);
   const scheduleId = await world.make(daily(), false, { modeId: 'full', agreesToFull: true });
-  await world.make(daily(), false, { scheduleId, modeId: 'full', name: 'Other' });
+  await world.make(daily(), false, { scheduleId, modeId: 'full', name: 'Other', text: 'Something else' });
+  // Somewhere else, or by somebody else, it is another thing to agree to.
+  world.projects.add('q');
+  for (const more of [{ projectId: 'q' }, { agentId: 'codex' }]) {
+    expect(await refusal(() => world.make(daily(), false, { scheduleId, modeId: 'full', ...more }))).toBe(FULL_ACCESS);
+    await world.make(daily(), false, { scheduleId, modeId: 'full', agreesToFull: true, ...more });
+    await world.make(daily(), false, { scheduleId, modeId: 'full', agreesToFull: true });
+  }
   await world.make(daily(), false, { scheduleId });
   expect(await refusal(() => world.make(daily(), false, { scheduleId, modeId: 'full' }))).toBe(FULL_ACCESS);
 });
@@ -271,6 +278,100 @@ test('a start that breaks off before or after its chat is there, with or without
       expect(one(world).due).toBe(null);
     }
   }
+});
+
+test('without a copy to work in it cannot be saved or turned on, and one that was fine waits and says why', async () => {
+  const world = morning();
+  const scheduleId = await world.make(daily());
+  const off = await world.make(daily('10:00'), false);
+  world.noCopy = { code: 'no-commits', message: 'A schedule needs a copy to work in, and garden has no commit yet.', fix: 'Make a first commit.' };
+  expect(await refusal(() => world.make(daily(), false))).toBe(world.noCopy.message);
+  expect(await refusal(() => world.half.calls.turn({ scheduleId: off, isOn: true }))).toBe(world.noCopy.message);
+  expect(await refusal(() => world.half.calls.runNow({ scheduleId }))).toBe(world.noCopy.message);
+  await world.awake(61 * 60);
+  expect(world.started()).toEqual([]);
+  expect(one(world)).toMatchObject({ needsUser: true, due: { meantFor: '2026-12-25T09:00', waits: { kind: 'problem', problem: world.noCopy } } });
+  await world.half.calls.turn({ scheduleId, isOn: false }); // That always works.
+  await world.half.calls.turn({ scheduleId: off, isOn: false });
+  world.noCopy = null;
+  await world.half.calls.turn({ scheduleId, isOn: true });
+  await world.asleepUntil('2026-12-26T08:00:00Z');
+  expect(world.started()).toHaveLength(1);
+});
+
+test('what the user does while another one starts counts: off, removed, another time or another text', async () => {
+  const changes: [string, (world: World, scheduleId: string) => unknown][] = [
+    ['off', (world, scheduleId) => world.half.calls.turn({ scheduleId, isOn: false })],
+    ['removed', (world, scheduleId) => world.half.calls.remove({ scheduleId })],
+    ['another time', (world, scheduleId) => world.make(daily('21:00'), false, { scheduleId, name: 'second' })],
+  ];
+  const text = (world: World, scheduleId: string) => world.make(daily(), false, { scheduleId, name: 'second', text: 'Something else' });
+  /** Whether it changes while the first one starts, while Puffin looks for its agent, or while its own chat is being made. */
+  const at = async (moment: 'first' | 'agent' | 'own', change: (world: World, scheduleId: string) => unknown) => {
+    const world = morning();
+    if (moment === 'first') await world.make(daily(), true, { name: 'first' });
+    world.at += 1000;
+    const scheduleId = await world.make(daily(), true, { name: 'second' });
+    const act = () => change(world, scheduleId);
+    if (moment === 'agent') {
+      world.problem = { code: 'agent-not-signed-in', message: 'Nobody is signed in.', fix: null };
+      world.whileLooking = () => ((world.problem = null), act());
+    } else world.meanwhile = act;
+    await world.asleepUntil('2026-12-25T08:00:30Z');
+    await world.awake(60);
+    return [...world.chats.values()].filter(({ title }) => title.startsWith('second')).map((chat) => chat.text);
+  };
+  for (const moment of ['first', 'agent', 'own'] as const) {
+    for (const [name, change] of changes) expect([moment, name, await at(moment, change)]).toEqual([moment, name, []]);
+    expect([moment, await at(moment, text)]).toEqual([moment, ['Something else']]);
+  }
+});
+
+test('after the clock was set back, any run that still works holds up the next one', async () => {
+  const world = morning();
+  const scheduleId = await world.make({ kind: 'hours', every: 1, between: null, days: every });
+  await world.awake(61 * 60);
+  // An hour and a half back, and a run of the user that is over at once: it seems older than the one that works.
+  world.at -= 90 * 60 * 1000;
+  world.end('chat-0');
+  const { chatId } = await world.half.calls.runNow({ scheduleId });
+  world.end(chatId);
+  world.doing.set('chat-0', 'working');
+  expect(await refusal(() => world.half.calls.runNow({ scheduleId }))).toBe('The last run is still working.');
+  world.end('chat-0');
+  world.doing.set(chatId, 'working');
+  await world.asleepUntil('2026-12-25T11:00:00Z');
+  expect([...world.doing.keys()]).toEqual([chatId]);
+  expect(one(world).due?.waits).toEqual({ kind: 'run', chatId, isAsking: false });
+});
+
+test('it starts after one wait, also when the system lets it look only once in a while', async () => {
+  const world = morning();
+  await world.make(daily());
+  for (const at of ['08:00:10', '08:01:11']) {
+    expect(world.started()).toEqual([]);
+    world.at = Date.parse(`2026-12-25T${at}Z`);
+    await world.look();
+  }
+  expect(world.started()).toHaveLength(1);
+});
+
+test('one for once that comes back after its time is off and says so, so that it keeps nothing going', async () => {
+  const world = morning();
+  const scheduleId = await world.make({ kind: 'once', date: '2026-12-25', time: '09:00' });
+  await world.half.calls.remove({ scheduleId });
+  await world.asleepUntil('2026-12-25T12:00:00Z');
+  await world.half.calls.undoRemove({ scheduleId });
+  expect(one(world)).toMatchObject({ isOn: false, offBecause: 'Its time has passed.', needsUser: true, due: null, next: null });
+  expect(world.half.running!()).toEqual([]);
+  // One that an earlier Puffin left on.
+  world.data.set(`schedule:${scheduleId}`, JSON.stringify({ ...(JSON.parse(world.data.get(`schedule:${scheduleId}`)!) as object), isOn: true, offBecause: null }));
+  await world.half.stop();
+  world.begin();
+  await world.look();
+  expect(one(world)).toMatchObject({ isOn: false, offBecause: 'Its time has passed.' });
+  await world.make({ kind: 'once', date: '2026-12-26', time: '09:00' }, true, { scheduleId });
+  expect(one(world)).toMatchObject({ isOn: true, offBecause: null, next: '2026-12-26T09:00' });
 });
 
 test('a year of sleep, travel, wrong clocks, crashes and slow runs: each time at most once, never two at a time, and none forgotten', async () => {

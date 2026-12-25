@@ -194,6 +194,7 @@ const { chatId } = await request('startChat', { projectId, agentId, modelId, eff
 - **An item `round`** shows one round of a watch: what came in, changed, was pushed and answered. It waits for nobody, and grows until it is "done" or "stopped".
 - **Before switching a watch on**, show `means` and `notWith` of the topic `watches`.
 - **A schedule** starts ordinary chats, with `chat.schedule` (its id and name). `src/plugins/schedules/contract.ts` has all that the window needs: how a run goes is the status of its chat, `needsUser` is the mark, and `FULL_ACCESS` is the sentence before that mode. A notification opens a chat or a tab of a plugin (`Notice.opens`). `window.puffin.opensAtLogin()` is null when Puffin cannot open by itself; then do not offer it.
+- **The browser** is in the app and not in the engine: `window.puffin.browse(method, params)` and `onBrowser`, with all shapes in `src/protocol/browser.ts`. A page is a native view on top of everything, so say with `place` where it goes, again after each change of size or zoom, and `null` when something floats there; `still` gives a picture for that time. After a reload of the window all are hidden: ask for `pages`. `opened` wants a tab beside the page in `from`. Show `refused` with its button (`allow`), `dialog` (`answer`), and `problem` in the place of the page. Close the pages of a chat that is removed. What it kept of a project that is gone goes by itself.
 - **A turn with `startedBy: 'watch'`** begins with what others wrote on GitHub, and not with a message of the user. A text item with a `source` is about that issue or pull request.
 
 With the fake agent these play in memory, and nothing is sent:
@@ -212,8 +213,11 @@ With the fake agent these play in memory, and nothing is sent:
 | `watch` 41, 42, 43, 44 | One that goes well until it is merged; one where the agent disagrees; one with a comment of a stranger; one whose tests ask for something that is closed |
 | A file `github-signed-out` in the data folder | Nobody is signed in to GitHub |
 | A schedule, and milliseconds in the file that `PUFFIN_FAKE_CLOCK` names | The clock is that far ahead. A jump counts as sleep, so what is due starts after half a minute more. The runs are chats with the fake agent, so its words work (`approval`, `error`, `question`) |
+| Open a page in the browser whose address has `slow`, `alert`, `confirm`, `leave`, `offline`, `crash`, `private`, `certificate`, `download`, `new-tab` or `sign-in` in it | That state. Nothing is drawn: `still` has a picture to show in its place. Port 3000 is your folder, 5432 a database, and nothing else listens |
 
 With the real agents files, search, terminal, git and GitHub are real, watching too. `agent.subscription` and `agentCommands` are real with them.
+
+**The real browser in a test.** `PUFFIN_BROWSER=real` gives it beside the fake agent. `tests/app/browser.spec.ts` attacks it from a hidden window with the two servers of `tests/browser-servers.ts`, which play your own server and the internet on this computer. By hand: `node tests/browser-servers.ts` starts both, says how to start Puffin with them, and prints who comes. The names in its file count only in a hidden Puffin that runs from the source (`PUFFIN_TEST_NAMES`).
 
 **A new engine half** gets all of the engine through `Host` in `src/plugin-api/engine.ts`. What changes a repository of the user goes through `host.inTurn`, or an Accept could come in between. What replaces files there goes through `host.moves`, what takes one away through `host.takeAway`. `host.git` starts no program that a repository names; only what the user asks for in the Git view runs their own git, with hooks (`src/plugins/git/own.ts`). `tests/host.test.ts` has a plugin for tests with real repositories. A plugin can give the agent of a chat tools (`tools`), but only ones that propose: their names begin with `propose_`, and they send nothing.
 

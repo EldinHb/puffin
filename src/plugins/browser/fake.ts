@@ -1,0 +1,15 @@
+import type { EnginePlugin, Host } from '../../plugin-api/index.ts';
+import { browser, manifest, type Listens } from './contract.ts';
+
+/** Nothing really listens: 3000 is the first folder of the user, 5432 a database, and the rest is nobody. */
+const played = (host: Host, port: number): Listens | null => {
+  const [first] = host.repositories();
+  if (port === 3000) return { program: 'node', place: first ? { kind: 'own', repositoryId: first.id } : null };
+  return port === 5432 ? { program: 'postgres', place: null } : null;
+};
+
+export const fakeBrowser = (): EnginePlugin<typeof browser> => ({
+  manifest,
+  contract: browser,
+  start: (host) => ({ calls: { whose: ({ port }) => ({ listens: played(host, port) }) }, topics: {}, stop() {} }),
+});

@@ -16,6 +16,8 @@ export class HalfDoneError extends ProblemError {}
 export interface Copies {
   /** False when this new chat has to work in the folder itself. */
   areFor(chat: Chat, repositories: Repository[]): boolean;
+  /** Whether a repository can have a copy at all. Null when it can. */
+  problemOf(repository: Repository): Problem | null;
   /**
    * Makes the copy of one repository, beside the ones that are there. When the chat had one that is
    * gone, it comes back in the same place, and `refill` brings the work back after its setup. Rejects
