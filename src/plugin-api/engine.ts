@@ -1,5 +1,5 @@
 import type { z } from 'zod';
-import type { Chat, ChatRepository, Item, Manifest, Params, Place, Source, Turn } from '../protocol/index.ts';
+import type { ChangedFile, Chat, ChatRepository, Item, Manifest, Params, Place, Source, TestRun, Turn } from '../protocol/index.ts';
 import type { CallParams, CallResult, Contract, TopicParams, TopicValue } from './contract.ts';
 
 /** The part of a plugin that runs in the engine. */
@@ -72,6 +72,18 @@ export interface Host {
     /** Puts copies away, before git itself changes these files. Inside `inTurn`. */
     keepCopies(top: string, paths: string[], what: string): Promise<void>;
   };
+  /**
+   * A branch on a remote that the plugin follows by itself. Nothing of the repository starts, so also no
+   * pre-push hook. `remote` is a name in the user's repository, and what is asked is always the place to push to.
+   */
+  remote: {
+    /** The commit that it has there now, or null. */
+    tip(repositoryId: string, at: RemoteBranch): Promise<string | null>;
+    /** Brings its newest commit here under the name `as`, and no branch of the user moves. */
+    fetch(repositoryId: string, at: RemoteBranch, as: string): Promise<string>;
+    /** Exactly this commit, and only when the branch is still at `base`. Never with force. When it throws, it can have arrived all the same. */
+    push(repositoryId: string, at: RemoteBranch, commit: string, base: string): Promise<void>;
+  };
   /** The environment of the user's terminal. */
   env(): Promise<Record<string, string | undefined>>;
   /** Its own data, in the database of the engine. All of `write` is stored, or nothing. */
@@ -96,9 +108,20 @@ export interface Host {
      */
     start(params: Params<'startChat'>, more?: { said?: string; ofOthers?: NonNullable<ChatRepository['ofOthers']> }): Promise<string>;
     /** A chat that begins without its agent, with this as its first message. For what the user follows and may never need an agent. */
-    open(params: Params<'startChat'>): string;
-    /** Lets the agent go on with this text of others, which is not a message of the user. Refused while it works. */
-    goOn(chatId: string, message: { text: string; source: Source }): void;
+    open(params: Params<'startChat'>, more?: { /** Only `goOn` lets the agent work in it, always in the sandbox and with nobody to ask. Refused for an agent that cannot. */ alone?: Chat['byItself'] }): string;
+    /**
+     * Lets the agent go on with this text of others, which is not a message of the user. Refused while it
+     * works. `instructions` is what Puffin and the user say about it. With `commit`, which has to be in the
+     * repository of the user, it begins on a clean copy of that; without, on what is there.
+     */
+    goOn(chatId: string, message: { text: string; source: Source; instructions?: string; commit?: string }): void;
+    /** What the agent changed since that `commit`, as one commit in the name of the user, or null when nothing did. `message` makes the message of what the agent proposed. */
+    work(chatId: string, message: (proposed: string) => string): Promise<Work | null>;
+    /** The tests of the project on what is in the copy, in the sandbox and without the user's keys and own files. Null when there are none. */
+    runTests(chatId: string): Promise<TestRun | null>;
+    /** What the user opened for the agent and its tests in a chat that Puffin runs by itself. Throws a ProblemError for what cannot be, such as the whole home folder. */
+    openFor(chatId: string, places: string[]): void;
+    stop(chatId: string): void;
     /** Lets the agent do something that the user asked with a button. Refused while it works. */
     ask(chatId: string, text: string): void;
     /** The last turn, once no agent is working in the chat. Also after a restart. */
@@ -108,6 +131,18 @@ export interface Host {
     changeItem(itemId: string, change: Partial<Item>): void;
     item(itemId: string): Item | undefined;
   };
+}
+
+export interface RemoteBranch {
+  remote: string;
+  branch: string;
+}
+
+/** In the repository of the user, on no branch. */
+export interface Work {
+  commit: string;
+  message: string;
+  files: ChangedFile[];
 }
 
 /** A version of a file, and where Puffin has it now. */

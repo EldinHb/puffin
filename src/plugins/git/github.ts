@@ -46,12 +46,12 @@ export class GitHub {
   private hasStopped = false;
   constructor(private readonly host: Host) {}
 
-  /** Reads. Nothing in here changes something at GitHub. When a part of the answer is missing, it is null. */
-  async ask<T>({ host }: Pick<Address, 'host'>, query: string, variables: Record<string, unknown>): Promise<T> {
+  /** Reads. Nothing in here changes something at GitHub. When a part of the answer is missing, it is null, or with `isWhole` a fault. */
+  async ask<T>({ host }: Pick<Address, 'host'>, query: string, variables: Record<string, unknown>, isWhole = false): Promise<T> {
     const ended = await this.run(['api', 'graphql', '--hostname', host, '--input', '-'], JSON.stringify({ query, variables }));
     const answer = parsed(ended.output) as { data?: T | null; errors?: { type?: string; message?: string }[] } | null;
     // It ends with 1 when something in the answer is missing, but the rest is there.
-    if (answer?.data) return answer.data;
+    if (answer?.data && !(isWhole && answer.errors?.length)) return answer.data;
     const [error] = answer?.errors ?? [];
     if (error?.type === 'RATE_LIMITED') throw tooOften();
     if (error?.message) throw new NotDone('github-unavailable', `GitHub says: ${brief(error.message)}`, null, true);
@@ -63,6 +63,15 @@ export class GitHub {
     const ended = await this.run(['api', '--hostname', host, '--method', method, path, '--input', '-'], JSON.stringify(body));
     const answer = parsed(ended.output);
     if (ended.code === 0 && answer) return answer as T;
+    throw problemOf(ended, host, true);
+  }
+
+  /** The same for what only GraphQL can do. */
+  async change<T>({ host }: Pick<Address, 'host'>, query: string, variables: Record<string, unknown>): Promise<T> {
+    const ended = await this.run(['api', 'graphql', '--hostname', host, '--input', '-'], JSON.stringify({ query, variables }));
+    const answer = parsed(ended.output) as { data?: T | null; errors?: { message?: string }[] } | null;
+    if (ended.code === 0 && answer?.data && !answer.errors?.length) return answer.data;
+    if (answer?.errors?.[0]?.message) throw new NotDone('command-failed', `GitHub says: ${brief(answer.errors[0].message)}`, null, true);
     throw problemOf(ended, host, true);
   }
 

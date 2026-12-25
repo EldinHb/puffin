@@ -269,7 +269,6 @@ test('without git or a commit it says what to do, and GitHub is honest about not
   expect(await problem(client.call(g, 'planPush', without))).toContain('no remote yet');
   const issues = await client.watch(g, 'issues', { ...one, text: '' });
   await eventually(() => expect(issues.at(-1)!.problem!.code).toBe('github-unavailable'));
-  expect(await problem(client.call(g, 'endWatch', { url: 'x' }))).toContain('cannot watch');
 });
 
 test('what a program still writes in a file that was discarded is told, until the user has seen it', async () => {

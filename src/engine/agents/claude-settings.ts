@@ -74,16 +74,16 @@ export const besideInstructions = (origin: string, folder: string): string[] => 
 
 /**
  * Instructions that `claude` would read in the user's folder and cannot find from a copy of it: files
- * that git ignores, such as CLAUDE.local.md, and those in the folders above the repository.
+ * that git ignores, such as CLAUDE.local.md, and those in the folders above the repository. Without a copy: all of them.
  */
-export function leftOutInstructions(origin: string, folder: string): string[] {
+export function leftOutInstructions(origin: string, folder: string | null): string[] {
   if (origin === folder) return [];
   const found: string[] = [];
   const top = settingsFolders(origin)[0]!;
   for (let from = origin; ; from = dirname(from)) {
-    const inCopy = isInside(top, from) ? resolve(folder, relative(origin, from)) : null;
+    const inCopy = folder !== null && isInside(top, from) ? resolve(folder, relative(origin, from)) : null;
     // A folder above both is read all the same.
-    if (inCopy !== null || !isInside(from, folder)) {
+    if (inCopy !== null || folder === null || !isInside(from, folder)) {
       for (const name of ['CLAUDE.local.md', '.claude/CLAUDE.md', 'CLAUDE.md']) {
         const text = inCopy !== null && existsSync(join(inCopy, name)) ? '' : readFile(join(from, name));
         if (text) found.unshift(`From ${join(from, name)}:\n\n${text}`);

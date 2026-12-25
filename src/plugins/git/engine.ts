@@ -13,16 +13,12 @@ import { placesOf } from './address.ts';
 import { Pulls } from './pulls.ts';
 import { askAccount, askIssues, askOne, askPulls, asText, readLink } from './questions.ts';
 import { Reviews } from './review.ts';
+import { Watching, WATCH_PACES, type WatchPaces } from './watch.ts';
 import { doPush, idOf, planOf, shownPlan } from './push.ts';
 import { ask, busyIn, stateOf, upstreamOf, type Git } from './state.ts';
 
 /** In bytes, of one side of a diff. */
 const LARGEST = 1024 * 1024;
-
-const NOT_YET = new ProblemError('github-unavailable', 'Puffin cannot watch pull requests yet.', 'Look at it on the website.');
-const notYet = () => {
-  throw NOT_YET;
-};
 
 export interface Paces {
   /** Between two looks at GitHub for what is on the screen, in milliseconds. */
@@ -31,9 +27,10 @@ export interface Paces {
   again: number;
   /** For GitHub to show what it just took. */
   pause: number;
+  watch?: WatchPaces;
 }
 
-/** The user's own repositories, and their GitHub. What replaces files goes through `host.moves`. Watching pull requests comes later. */
+/** The user's own repositories, and their GitHub. What replaces files goes through `host.moves`. */
 export const gitWith = (paces: Paces) => ({
   manifest,
   contract,
@@ -74,6 +71,7 @@ export const gitWith = (paces: Paces) => ({
     };
     const pullRequests = new Pulls(tools);
     const reviews = new Reviews(tools);
+    const watching = new Watching(tools, paces.watch ?? WATCH_PACES);
 
     const baseOf = async (repositoryId: string) => (await placesOf(host, await topOf(repositoryId))).base.address;
     /** The user's own folder with this repository, when Puffin knows one. */
@@ -155,7 +153,7 @@ export const gitWith = (paces: Paces) => ({
         const { at, number } = readLink(url, null);
         return asText(await askOne(github, at, number));
       },
-      tools: (chatId) => [...pullRequests.toolsFor(chatId), ...reviews.toolsFor(chatId)],
+      tools: (chatId) => [...pullRequests.toolsFor(chatId), ...reviews.toolsFor(chatId), ...watching.toolsFor(chatId)],
       calls: {
         diff: async ({ repositoryId, path, part }) => {
           const top = await topOf(repositoryId);
@@ -303,18 +301,27 @@ export const gitWith = (paces: Paces) => ({
         startReview: (given) => reviews.start(given),
         postReview: (given) => reviews.post(given),
         drop: (id) => (host.chats.item(id.itemId)?.kind === 'review' ? reviews : pullRequests).drop(id),
-        watch: notYet, endWatch: notYet, answerWatch: notYet,
+        watch: (given) => during('starting to watch a pull request', () => watching.start(given)),
+        endWatch: ({ url }) => {
+          watching.end(url);
+          return {};
+        },
+        answerWatch: (given) => {
+          watching.answer(given);
+          return {};
+        },
       },
       topics: {
         state: ({ repositoryId }, send, refuse) => follow(repositoryId, send, refuse),
         account: ({ repositoryId }, send, refuse) => repeated<TopicValue<typeof contract, 'account'>>({ repository: null, login: null, problem: null }, async () => askAccount(github, await baseOf(repositoryId)))(send, refuse),
         issues: ({ repositoryId, text }, send, refuse) => repeated<TopicValue<typeof contract, 'issues'>>({ issues: [], problem: null }, async () => ({ issues: await askIssues(github, await baseOf(repositoryId), text) }))(send, refuse),
         pulls: ({ repositoryId }, send, refuse) => repeated<TopicValue<typeof contract, 'pulls'>>({ pulls: [], problem: null }, async () => ({ pulls: await askPulls(github, await baseOf(repositoryId), repositoryId) }))(send, refuse),
-        watches: (_, send) => (send({ watches: [], means: [], notWith: [] }), () => {}),
+        watches: (_, send) => watching.follow(send),
       },
-      running: () => [...new Set([...busy].map(({ what }) => what))],
+      running: () => [...new Set([...busy].map(({ what }) => what)), ...watching.running()],
       stop: () => {
         hasStopped = true;
+        watching.stop();
         github.stop();
         own.stop();
       },

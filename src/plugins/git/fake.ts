@@ -3,7 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import type { EngineHalf, Host } from '../../plugin-api/index.ts';
 import { ProblemError, type Problem, type PullRequestItem, type ReviewItem, type Source, type WatchItem } from '../../protocol/index.ts';
 import { Followers } from '../followers.ts';
-import { git as contract, manifest, type GitFile, type GitState, type PullRequest, type Watch, SIGNATURE } from './contract.ts';
+import { git as contract, manifest, type GitFile, type GitState, type PullRequest, MEANS, NOT_WITH, type Watch, SIGNATURE } from './contract.ts';
 
 /** While a file with this name is in the data folder, where the engine runs, nobody is signed in to GitHub. */
 const SIGNED_OUT = 'github-signed-out';
@@ -20,12 +20,6 @@ const ISSUES = [
 ];
 
 /** What each pull request plays when it is watched. */
-const MEANS = [
-  'Puffin looks at this pull request while its engine runs. For comments of people who can write in the repository, the agent changes the code, and Puffin pushes and answers under your name without asking you.',
-  'The agent works in the sandbox for this, also when it is off for the project: it reaches no network and no login. Commands that need those do not work there.',
-  'It never merges, and stops with a reason when it is not sure.',
-];
-const NOT_WITH = [{ agentId: 'antigravity', reason: 'Antigravity cannot work in the sandbox from Puffin, and watching needs it: comments of others could otherwise make it send something.' }];
 const PULLS: { number: number; title: string; isMine: boolean; says: { id: string; author: string; text: string; path: string | null }[]; stops: Pick<WatchItem, 'why' | 'text' | 'note'> | null }[] = [
   { number: 41, title: 'Use the time zone of the garden', isMine: true, stops: null, says: [{ id: 'c1', author: 'noor', text: 'Please add a test with a garden in Tokyo.', path: 'src/frost/warning.ts' }] },
   {
@@ -329,7 +323,7 @@ export const fakeGit = (pace = 15) => ({
           const source = sourceOf('pull-request', number, pull.title);
           const before = watchOf(source.url);
           if (before && before.state !== 'ended') return { chatId: before.chatId };
-          const chatId = host.chats.open({ projectId, agentId, modelId, effortId, limit: limit ?? undefined, repositories: [{ repositoryId, access: 'change' }], text: `Watch pull request ${number}`, source });
+          const chatId = host.chats.open({ projectId, agentId, modelId, effortId, limit: limit ?? undefined, repositories: [{ repositoryId, access: 'change' }], text: `Watch pull request ${number}`, source }, { alone: { withLeftOut: false } });
           const watch: Watch = { source, chatId, state: 'watching', problem: null, rounds: 0, mostRounds, lookedAt: Date.now(), alsoFrom: [], signature };
           setWatch(watch, watch);
           goOn(() => look(watch));
@@ -340,8 +334,9 @@ export const fakeGit = (pace = 15) => ({
           if (watch) setWatch(watch, { state: 'ended' });
           return {};
         },
-        answerWatch: ({ itemId, goOn: isOn, text, also }) => {
-          const { source } = openItem(itemId, 'watch');
+        answerWatch: ({ itemId, goOn: isOn, text, also, open = [] }) => {
+          const { source, chatId } = openItem(itemId, 'watch');
+          if (open.length) host.chats.openFor(chatId, open);
           host.chats.changeItem(itemId, { state: 'done' });
           const watch = watchOf(source.url);
           if (!watch) return {};

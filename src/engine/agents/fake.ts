@@ -76,6 +76,11 @@ export class FakeAgent implements AgentAdapter {
     private readonly copies?: ScriptedCopies,
   ) {}
 
+  /** As the real one, Fake Antigravity cannot. */
+  get worksAlone() {
+    return this.id !== 'antigravity';
+  }
+
   async describe(): Promise<Agent> {
     const { models, subscription } = KINDS[this.id];
     const now = Date.now();

@@ -5,6 +5,8 @@ import type { Access, Agent, AgentMode, PlanItem, QuestionItem, ChangedFile, Ste
 
 /** What the engine asks of an agent. There is one of these per kind of agent. */
 export interface AgentAdapter {
+  /** It can hold to `TurnInput.isAlone`. Without it no chat that Puffin runs by itself gets this agent. */
+  worksAlone?: boolean;
   /** What is on this computer: the models, or the problem that makes it unusable. */
   describe(process: (pid: number) => void): Promise<Agent>;
   /**
@@ -81,6 +83,14 @@ export interface TurnInput {
    * are trusted. This agent may not change how they work.
    */
   innerProjects: { folder: string; settings: string[] }[];
+  /**
+   * Puffin runs this turn by itself, on texts that others wrote, and nobody answers. So the agent gets no more
+   * than it needs for the files of its copy: commands without any network, no tools, servers, hooks, skills or
+   * allow rules of the user, and no sight of their keys and own files (see `private.ts`). What would ask in any other turn is refused.
+   */
+  isAlone?: boolean;
+  /** Then: what the user opened for it, to read. Ports of this computer in it are not for the agent. */
+  opened?: string[];
   /** Tools for this turn from elsewhere in Puffin. They only propose something to the user, so nothing asks about them. */
   tools?: AgentTool[];
   modelId: string;

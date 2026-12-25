@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { ProblemError } from '../../protocol/index.ts';
 import { shellEnv } from '../shell-env.ts';
@@ -32,7 +33,10 @@ export async function checkVersion(program: ClaudeProgram) {
 }
 
 /** Asks `claude` itself. Only its yes or no is used. */
-export async function isSignedIn({ path, env }: ClaudeProgram): Promise<boolean> {
+/** It has said no once while it was signed in, so a no counts when it says it twice. */
+export const isSignedIn = async (program: ClaudeProgram) => (await saysSignedIn(program)) || (await sleep(1000), saysSignedIn(program));
+
+async function saysSignedIn({ path, env }: ClaudeProgram): Promise<boolean> {
   // It also ends with an error when nobody is signed in.
   const { stdout } = await run(path, ['auth', 'status'], { env, timeout: 15_000 }).catch((error: { stdout?: string }) => ({ stdout: error.stdout ?? '' }));
   try {

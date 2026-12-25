@@ -52,9 +52,12 @@ function read(top: string, path: string): string | null {
   }
 }
 
+const ofUser = ({ folder, repository, origin }: TurnRepository) => ({ folder: origin, origin, repository: repository && join(origin, relative(folder, repository)) });
+
 /** Everything that the agent has to know beside the user's message. */
-export function instructionsFor({ about, notes, repositories }: Pick<TurnInput, 'about' | 'notes' | 'repositories'>, rules: string, options?: Options): string {
-  const files = repositories.map((one, index) => projectInstructions(one, { ...options, isOnlyLeftOut: options?.isOnlyLeftOut && index === 0 })).filter(Boolean);
+export function instructionsFor({ about, notes, repositories, isAlone }: Pick<TurnInput, 'about' | 'notes' | 'repositories' | 'isAlone'>, rules: string, options?: Options): string {
+  // Others can have written what is in the copy then, so only those in the user's own folder count.
+  const files = (isAlone ? repositories.map(ofUser) : repositories).map((one, index) => projectInstructions(one, { ...options, isOnlyLeftOut: options?.isOnlyLeftOut && index === 0 })).filter(Boolean);
   const title = repositories.length > 1 ? '# The instructions of the projects\n\nThose of a project count only for the work in its folder.' : '# The instructions of the project';
   return [rules, about, notes && `# How the repositories fit together, in the user's words\n\n${notes}`, files.length ? `${title}\n\n${files.join('\n\n')}` : null].filter(Boolean).join('\n\n');
 }

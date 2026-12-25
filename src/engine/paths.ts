@@ -22,7 +22,8 @@ function isLink(path: string): boolean {
     return lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() ?? false;
   } catch (error) {
     // Below a file there is nothing. In a linked worktree `.git` is one.
-    if ((error as NodeJS.ErrnoException).code === 'ENOTDIR') return false;
+    // Nor at a name that is too long: a text in a command can look like a path.
+    if (['ENOTDIR', 'ENAMETOOLONG'].includes((error as NodeJS.ErrnoException).code!)) return false;
     throw error;
   }
 }
