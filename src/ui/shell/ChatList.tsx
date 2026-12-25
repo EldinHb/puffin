@@ -12,7 +12,7 @@ import { placed, placeOf } from '../lib/places.ts';
 import { useStore } from '../lib/store.ts';
 import { cx } from '../lib/text.ts';
 import { pluginsOn } from '../plugins/registry.ts';
-import { openMenu, renaming, showSnack, side, toggleProject } from './state.ts';
+import { openMenu, renaming, showSnack, side, sideHeld, toggleProject } from './state.ts';
 import { SideScroll, useIsShown } from './Sidebar.tsx';
 
 export function ChatList() {
@@ -46,7 +46,10 @@ const iconOf = (item: NeedsYouItem) => (item.kind !== 'result' ? ASK_ICONS[item.
 /** Everything that waits for you. Answers are given in the chat; a row only takes you there. */
 function NeedsYou() {
   const chats = useEngine((state) => state.chats);
-  const waiting = useMemo(() => needsYou({ chats }), [chats]);
+  const now = useMemo(() => needsYou({ chats }), [chats]);
+  const isHeld = useStore(sideHeld);
+  const [waiting, setWaiting] = useState(now);
+  if (!isHeld && waiting !== now) setWaiting(now);
   if (!waiting.length) return null;
   return (
     <section className="needs" aria-label="Needs you">

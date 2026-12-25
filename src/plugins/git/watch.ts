@@ -287,7 +287,7 @@ export class Watching {
     }
     // Work that waited can be about something that changed meanwhile, so it begins again.
     const { id, itemId, units } = round;
-    const said = why === 'rounds' || why === 'limit' || why === 'clash' ? round.note : 'The user looked at this, and wants you to go on with all of these comments.';
+    const said = why === 'rounds' || why === 'limit' || why === 'clash' || why === 'signed-out' ? round.note : 'The user looked at this, and wants you to go on with all of these comments.';
     one.round = { ...newRound(units), id, itemId, note: text ? `The user says about it: ${text}` : said };
     for (const { talkId } of units) one.again[talkId] = 0;
   }
@@ -357,7 +357,7 @@ export class Watching {
     this.save(one);
     if (host.chats.get(one.chatId)) {
       this.show(one);
-      for (const id of [card?.id, ...Object.values(one.strangers)]) if (id && isOpen(host.chats.item(id))) host.chats.changeItem(id, { state: 'done' });
+      for (const id of [card?.id, ...Object.values(one.strangers)]) if (id && isOpen(host.chats.item(id))) host.chats.changeItem(id, { state: 'dropped' });
       if (isWorking) host.chats.stop(one.chatId);
     }
     // Only what is asked again when the user starts it once more has to stay.
@@ -449,7 +449,7 @@ export class Watching {
           Object.assign(one, { round: { ...newRound(units), id, itemId, note }, card: null, problem: null, troubles: 0, nextAt: 0 });
         }
         this.save(one);
-        if (isBack) chats.changeItem(card.id, { state: 'done' });
+        if (isBack) chats.changeItem(card.id, { state: 'dropped' });
         if (isBack) this.show(one);
       } catch (error) {
         one.nextAt = Date.now() + LONGEST_PAUSE;
@@ -657,7 +657,7 @@ export class Watching {
         round.phase = 'begin';
         round.signedOut = (round.signedOut ?? 0) + 1;
         if (round.signedOut >= MOST_SIGNED_OUT) {
-          this.ask(one, 'unclear', `The agent could not begin ${MOST_SIGNED_OUT} times. ${turn.problem.message} ${turn.problem.fix?.replace('Then choose Continue.', 'Then choose Go on.') ?? ''}`.trim(), null, round.units, undefined, { saidNo: false });
+          this.ask(one, 'signed-out', `The agent could not begin ${MOST_SIGNED_OUT} times. ${turn.problem.message} ${turn.problem.fix?.replace('Then choose Continue.', 'Then choose Go on.') ?? ''}`.trim(), null, round.units, undefined, { saidNo: false });
           return false;
         }
         throw new ProblemError(turn.problem.code, turn.problem.message, turn.problem.fix?.replace('Then choose Continue.', 'Puffin tries it again by itself.'));

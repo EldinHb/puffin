@@ -39,7 +39,7 @@ class Shell {
   private readonly writer = new serialize.SerializeAddon();
   private readonly gone: Promise<void>;
 
-  constructor(place: Terminal['place'], private readonly pty: IPty, private readonly shell: string, private readonly changed: () => void) {
+  constructor(place: Terminal['place'], private readonly pty: IPty, private readonly shell: string, private readonly changed: () => void, private readonly acted: () => void) {
     this.about = { id: randomUUID(), place, startedAt: Date.now(), program: null, endedWith: null };
     this.screen = new headless.Terminal({ cols: pty.cols, rows: pty.rows, scrollback: LINES, allowProposedApi: true });
     this.screen.loadAddon(this.writer);
@@ -64,6 +64,7 @@ class Shell {
 
   private show(text: string) {
     this.isUnsure = true;
+    this.acted(); // At the end of a command too: then the shell asks for the next one.
     this.unread += text.length;
     this.screen.write(text, () => {
       this.unread -= text.length;
@@ -134,6 +135,7 @@ class Shell {
     if (!this.isRunning || program === this.about.program) return;
     this.about = { ...this.about, program };
     this.changed();
+    this.acted();
   }
 
   private isInFront() {
@@ -188,7 +190,7 @@ export const terminalPlugin = {
           let one: Shell;
           try {
             await access(shell, constants.X_OK); // Otherwise it begins, and ends at once without a word.
-            one = new Shell(place, spawn(shell, ['-l'], { name: 'xterm-256color', cols: columns, rows, cwd: folder, env: forShell(env) }), shell, changed);
+            one = new Shell(place, spawn(shell, ['-l'], { name: 'xterm-256color', cols: columns, rows, cwd: folder, env: forShell(env) }), shell, changed, host.acted);
           } catch {
             throw new ProblemError('command-failed', `Your shell ${shell} does not start.`, 'Look at SHELL in the settings of your system.');
           }

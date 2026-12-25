@@ -125,7 +125,7 @@ describe('when nobody is signed in to the agent', { timeout: 120_000 }, () => {
       throw out();
     });
     thread('Make it better.');
-    const card = await asked(it.client, it.chatId, 'unclear', 100_000);
+    const card = await asked(it.client, it.chatId, 'signed-out', 100_000);
     expect(card.text).toBe('The agent could not begin 5 times. Nobody is signed in. Sign in there. Then choose Go on. Nothing was pushed or answered.');
     const all = turnsOf(it);
     expect(all.map(({ problem }) => problem?.code)).toEqual(Array(5).fill('agent-not-signed-in'));
@@ -146,7 +146,7 @@ describe('when nobody is signed in to the agent', { timeout: 120_000 }, () => {
       throw out();
     });
     thread('Make it better.');
-    await asked(it.client, it.chatId, 'unclear', 100_000);
+    await asked(it.client, it.chatId, 'signed-out', 100_000);
     works(fixes);
     says(no);
     const before = asks;
@@ -157,7 +157,7 @@ describe('when nobody is signed in to the agent', { timeout: 120_000 }, () => {
     expect(client.chat(it.chatId).turns).toHaveLength(6);
     says(null);
     await once(client, it.chatId);
-    expect(cards(client, it.chatId).map(({ state }) => state)).toEqual(['done']);
+    expect(cards(client, it.chatId).map(({ state }) => state)).toEqual(['dropped']);
   });
 
   test('after it did something, that is work that was broken off', async () => {

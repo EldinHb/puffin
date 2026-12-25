@@ -128,6 +128,12 @@ export interface Host {
   };
   /** Notes a fault of work that nobody waits for, without its message: that can hold a secret. */
   fault(during: string, error: unknown): void;
+  /** Something was done that can have changed files, such as a command in a terminal. Not needed after `inTurn` and `moves`. */
+  acted: () => void;
+  /** Tells when the user, an agent or a program in a terminal can have changed files, and when the user comes back to the window. Returns what ends it. */
+  onActed(tell: () => void): () => void;
+  /** False while every window that follows something is hidden. `onActed` tells when that ends. */
+  isInView(): boolean;
   /** `running` says something else now. After a call it is asked by itself. */
   changed(): void;
   /** The program that listens on this port of this computer, and whose code it runs, by the folder that it works in. */
