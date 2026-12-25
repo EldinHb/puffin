@@ -25,6 +25,8 @@ export const LIMITS = {
 export interface WorkOfSetup {
   changed: string[];
   copied: string[];
+  /** Made by the agent from a file that only the setup had made, such as with another name. */
+  moved: string[];
   /** Not all could be looked at, so new files can have it too. */
   isUnsure: boolean;
 }
@@ -36,21 +38,26 @@ export interface WorkOfSetup {
 export async function withWorkOfSetup(repository: string, { began, setup, base, result }: Places, limits = LIMITS): Promise<WorkOfSetup> {
   const [before, after, known, now] = (await Promise.all([began, setup, base, result].map((one) => entriesOf(repository, one)))) as [Entries, Entries, Entries, Entries];
   const ofSetup = [...before].flatMap(([path, entry]) => (isSame(known.get(path), entry) && after.has(path) && !isSame(entry, after.get(path)) ? [path] : []));
-  if (!ofSetup.length) return { changed: [], copied: [], isUnsure: false };
+  const madeBySetup = [...after.keys()].filter((path) => !before.has(path) && !known.has(path));
+  if (!ofSetup.length && !madeBySetup.length) return { changed: [], copied: [], moved: [], isUnsure: false };
   const works = new Map(ofSetup.map((path) => [path, { before: before.get(path)!, after: after.get(path)! }]));
 
   const changed = ofSetup.flatMap((path): Asked[] => {
     const is = now.get(path);
-    return is && !isSame(known.get(path), is) ? [{ path, is, work: works.get(path)!, isOther: false }] : [];
+    return is && !isSame(known.get(path), is) ? [{ path, is, work: works.get(path)! }] : [];
   });
   const isNew = ([path, { mode }]: [string, Entry]) => !known.has(path) && isFile(mode);
-  const copies = await copiesOf(repository, new Map([...only(after, ofSetup)].filter(([, { mode }]) => isFile(mode))), new Map([...now].filter(isNew)), limits)
+  const copies = await copiesOf(repository, new Map([...only(after, [...ofSetup, ...madeBySetup])].filter(([, { mode }]) => isFile(mode))), new Map([...now].filter(isNew)), limits)
     .catch(() => ({ found: [], isUnsure: true }));
-  const copied = copies.found.map(([path, from]): Asked => ({ path, is: now.get(path)!, work: works.get(from)!, isOther: true }));
+  const copied = copies.found.flatMap(([path, from]): Asked[] => {
+    const work = works.get(from);
+    return work ? [{ path, is: now.get(path)!, work }] : [];
+  });
+  const moved = copies.found.flatMap(([path, from]) => (works.has(from) ? [] : [path]));
 
   const having = await whichHaveIt(repository, [...changed, ...copied], limits);
   const paths = (all: Asked[]) => all.filter((one) => having.has(one)).map(({ path }) => path);
-  return { changed: paths(changed), copied: paths(copied), isUnsure: copies.isUnsure };
+  return { changed: paths(changed), copied: paths(copied), moved, isUnsure: copies.isUnsure };
 }
 
 type Entries = Map<string, Entry>;
@@ -64,20 +71,20 @@ interface Work {
   before: Entry;
   after: Entry;
 }
-/** Whether some of `work` is in this version. `isOther` is for another file, that was made from this one. */
+/** Whether some of `work` is in this version, of the same file or of one that was made from it. */
 interface Asked {
   path: string;
   is: Entry;
   work: Work;
-  isOther: boolean;
 }
 
 /** Without reading any file. Null when only the lines can tell. */
-function withoutLines({ is, work: { before, after }, isOther }: Asked): boolean | null {
-  if (is.oid === before.oid) return !isOther && is.mode !== before.mode && is.mode === after.mode;
-  if (before.oid === after.oid) return !isOther && is.mode === after.mode && is.mode !== before.mode;
+function withoutLines({ is, work: { before, after } }: Asked): boolean | null {
+  const areFiles = [is, before, after].every(({ mode }) => isFile(mode));
+  if (areFiles && after.mode !== before.mode && is.mode === after.mode) return true; // It may run, or not any more, whatever its lines are.
+  if (is.oid === before.oid || before.oid === after.oid) return false;
   if (is.oid === after.oid) return true;
-  if ([is, before, after].every(({ mode }) => isFile(mode))) return null;
+  if (areFiles) return null;
   return is.mode === '160000'; // Which commits are in that one is not looked up. A link has one place, and this is another.
 }
 
