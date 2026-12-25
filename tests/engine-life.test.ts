@@ -263,6 +263,20 @@ test('one no is not enough to say that nobody is signed in, and a wrong one is s
   expect(asked).toBe(8);
 }, 60_000);
 
+test('an agent that may be signed out does not hold up the others', async () => {
+  stop();
+  const says = async (id: 'codex' | 'antigravity' | 'fake', isOut: boolean): Promise<Agent> => ({ ...(await new FakeAgent(0, id).describe()), ...(isOut && { problem: { code: 'agent-not-signed-in', message: 'Nobody is signed in.', fix: null } }) });
+  await start(0, [agentThat(() => Promise.resolve(), () => says('fake', true)), agentThat(() => Promise.resolve(), () => says('codex', false)), agentThat(() => Promise.resolve(), () => says('antigravity', false))]);
+  const client = await online();
+  const ids = (one: TestClient) => one.state.agents.map(({ id }) => id);
+  // Asking again takes seconds, so the first is not there yet.
+  await eventually(() => expect(ids(client)).toEqual(['codex', 'antigravity']));
+  await eventually(() => expect(ids(client)).toHaveLength(3));
+  expect(client.state.agents.find(({ id }) => id === 'fake')?.problem).toMatchObject({ code: 'agent-not-signed-in' });
+  client.close();
+  expect(ids(await online(new TestClient()))).toEqual(['fake', 'codex', 'antigravity']);
+}, 30_000);
+
 test('a turn in a folder that is gone says so, and goes on with the same message when it is back', async () => {
   stop();
   const prompts: TurnInput['prompt'][] = [];
