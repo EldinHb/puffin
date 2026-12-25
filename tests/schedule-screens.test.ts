@@ -6,6 +6,7 @@ import type { Written } from '../src/ui/plugins/schedules/draft.ts';
 import { meantFor, nameOf, shortMoment } from '../src/ui/plugins/schedules/words.ts';
 import { aChat, aTurn } from './records.ts';
 
+vi.stubGlobal('window', { puffin: { listen: () => {} } });
 vi.stubGlobal('addEventListener', () => {}); // What is saved listens to the page.
 const { NO_CHOICE } = await import('../src/ui/chat/drafts.ts');
 const { hasAgreed, newSchedule, whyNoCopy, readDraft, toggleDay, whenAs, whenProblem, withAgent } = await import('../src/ui/plugins/schedules/draft.ts');
