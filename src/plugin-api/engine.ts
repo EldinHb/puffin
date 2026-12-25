@@ -105,6 +105,8 @@ export interface Host {
   onActed(tell: () => void): () => void;
   /** Tells when the user comes back to the window, or writes or chooses something in a chat. Returns what ends it. */
   onUser(tell: () => void): () => void;
+  /** Tells when an agent that said that nobody is signed in says that somebody is, such as after signing in in a terminal. Returns what ends it. */
+  onSignedIn(tell: (agentId: string) => void): () => void;
   /** False while every window that follows something is hidden. `onActed` tells when that ends. */
   isInView(): boolean;
   /** `running` says something else now. After a call it is asked by itself. */

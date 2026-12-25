@@ -179,12 +179,20 @@ export class Watching {
   private readonly signIns: SignIns;
   /** By address: what waits until somebody is signed in, without a card. */
   private readonly held = new Set<string>();
+  /** By address: when its last turn could not begin because nobody was signed in, although the agent says that somebody is. */
+  private readonly failedAt = new Map<string, number>();
+  /** By address: what tries it sooner because the user is there. That does not count for the card. */
+  private readonly hurried = new Set<string>();
 
   constructor(tools: Tools, paces: WatchPaces) {
     this.tools = tools;
     this.paces = paces;
     this.signIns = new SignIns((agentId) => tools.host.chats.signedOut(agentId), paces.short);
     this.stopping.signal.addEventListener('abort', tools.host.onUser(() => this.userIsHere()));
+    this.stopping.signal.addEventListener('abort', tools.host.onSignedIn((agentId) => {
+      this.signIns.forget(agentId);
+      this.goOnSooner();
+    }));
     const { store } = tools.host;
     const known = store.get('installation') as string | undefined;
     this.installation = known ?? randomUUID().slice(0, 13);
@@ -362,7 +370,7 @@ export class Watching {
     const { card, round } = one;
     const isWorking = round?.phase === 'agent' || round?.phase === 'check';
     one.hasEnded = true;
-    this.held.delete(one.source.url);
+    for (const some of [this.held, this.failedAt, this.hurried]) some.delete(one.source.url);
     this.save(one);
     if (host.chats.get(one.chatId)) {
       this.show(one);
@@ -447,6 +455,21 @@ export class Watching {
   /** They can have signed in, or chosen another agent. */
   private userIsHere() {
     this.signIns.hurry();
+    this.goOnSooner();
+    // The agent says that somebody is signed in, and its turns fail on that. Each try is a turn, so not one for each click.
+    for (const one of this.all.values()) {
+      const { url } = one.source;
+      if (one.hasEnded || one.card || this.held.has(url) || one.problem?.code !== 'agent-not-signed-in') continue;
+      const next = (this.failedAt.get(url) ?? 0) + this.paces.short / 6;
+      if (next >= one.nextAt) continue;
+      one.nextAt = next;
+      this.hurried.add(url);
+      if (next <= Date.now()) this.later(0);
+    }
+  }
+
+  /** What waits for a yes of its agent. */
+  private goOnSooner() {
     const waiting = [...this.all.values()].filter((one) => !one.hasEnded && (one.card ? one.card.signIn : this.held.has(one.source.url)));
     for (const one of waiting) {
       const chat = this.tools.host.chats.get(one.chatId);
@@ -681,7 +704,9 @@ export class Watching {
       // The agent did nothing, so this was no try.
       if (turn.problem?.code === 'agent-not-signed-in' && chats.didNothing(turn.id)) {
         round.phase = 'begin';
-        round.signedOut = (round.signedOut ?? 0) + 1;
+        const { url } = one.source;
+        this.failedAt.set(url, Date.now());
+        round.signedOut = Math.max(1, (round.signedOut ?? 0) + (this.hurried.delete(url) ? 0 : 1));
         if (round.signedOut >= MOST_SIGNED_OUT) {
           this.ask(one, 'signed-out', `The agent could not begin ${MOST_SIGNED_OUT} times. ${turn.problem.message} ${turn.problem.fix?.replace(THEN_CONTINUE, 'Then choose Go on.') ?? ''}`.trim(), null, round.units, undefined, { saidNo: false });
           return false;

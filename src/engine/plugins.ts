@@ -32,6 +32,7 @@ export class Plugins {
   private readonly told = new Map<string, string>();
   private readonly onActed = new Set<() => void>();
   private readonly onUser = new Set<() => void>();
+  private readonly onSignedIn = new Set<(agentId: string) => void>();
   private acting: NodeJS.Timeout | undefined;
   /** The windows that follow something. */
   private readonly windows = new Set<Watches>();
@@ -86,6 +87,10 @@ export class Plugins {
     this.acted();
     this.userActed();
   }
+
+  readonly signedIn = (agentId: string) => {
+    for (const tell of [...this.onSignedIn]) tell(agentId);
+  };
 
   /** The user is here, and did something. */
   userActed() {
@@ -217,6 +222,10 @@ export class Plugins {
       onUser: (tell) => {
         this.onUser.add(tell);
         return () => void this.onUser.delete(tell);
+      },
+      onSignedIn: (tell) => {
+        this.onSignedIn.add(tell);
+        return () => void this.onSignedIn.delete(tell);
       },
       changed: () => {
         if (this.halves.has(one.manifest.id)) this.tell(one); // Something of it can end after it was turned off.

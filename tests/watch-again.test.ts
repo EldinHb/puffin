@@ -139,6 +139,44 @@ describe('when nobody is signed in to the agent', { timeout: 120_000 }, () => {
     expect(Date.now() - from).toBeLessThan(8_000); // By itself it would ask after more than that, and the turn comes after the question.
   });
 
+  /** So long that nothing goes on by itself during a test. */
+  const slow = async (short: number) => {
+    stop();
+    await run(gitWith({ ...paces, watch: { ...paces.watch, short } }));
+  };
+
+  test('it goes on as soon as the agent says yes to the engine, such as after signing in in a terminal', async () => {
+    await slow(60_000);
+    says(no);
+    const it = await watched({ comments: [thread('Make it better.').comments[0]!.id] });
+    await eventually(() => expect(asks).toBeGreaterThan(0));
+    await sleep(500);
+    expect(turnsOf(it)).toEqual([]);
+    says(null);
+    const from = Date.now();
+    await eventually(() => expect(turns).toHaveLength(1), 30_000); // The engine asks every few seconds while something is wrong.
+    expect(Date.now() - from).toBeLessThan(30_000);
+  });
+
+  test('after a turn that failed on it, the user coming back lets it try again, not at each click, and that does not count for the card', async () => {
+    await slow(12_000);
+    let tries = 0;
+    works(() => {
+      tries++;
+      throw out();
+    });
+    const it = await watched({ comments: [thread('Make it better.').comments[0]!.id] });
+    await eventually(() => expect(tries).toBe(1));
+    for (let click = 0; click < 60; click++) {
+      await it.client.ask('setInView', { isInView: true });
+      await sleep(200);
+    }
+    expect(tries).toBeGreaterThan(3);
+    expect(tries).toBeLessThan(9); // Twelve seconds, with two between.
+    await sleep(2_500);
+    expect(cards(it.client, it.chatId)).toEqual([]);
+  });
+
   test('and only its turns say so, it waits longer each time, and asks the user after five', async () => {
     const it = await begun();
     works(() => {
