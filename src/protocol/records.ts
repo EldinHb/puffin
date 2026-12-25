@@ -455,6 +455,8 @@ export const ChangedRepository = z.object({
   message: z.string().default(''),
   /** Git hooks of the user or the project that do not run at Accept, such as "pre-commit". Say so with it. */
   skippedHooks: z.array(z.string()).default([]),
+  /** What else is good to know, in whole sentences. Show them as they are. */
+  notes: z.array(z.string()).optional(),
 });
 export type ChangedRepository = z.infer<typeof ChangedRepository>;
 

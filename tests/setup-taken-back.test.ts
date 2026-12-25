@@ -1,4 +1,4 @@
-import { rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
 import { eventually, naming } from './engine-client.ts';
@@ -124,4 +124,115 @@ test.each([true, false])('a copy that is made again has the work of the agent an
   rmSync(copiesRoot, { recursive: true, force: true });
   await begun.say('echo 4 > p.txt');
   expect([now(begun), inCopy(begun, 'a.txt')]).toEqual([['added o.txt', 'added p.txt'], 'of the user\n']);
+});
+
+const commitOfUser = () => {
+  write('c.txt', 'of the user\n');
+  git('add', 'c.txt');
+  git('commit', '-qm', 'mine');
+};
+/** What the user does to the commit that Accept made. */
+const REWRITES = {
+  amend: () => git('commit', '-q', '--amend', '-m', 'in my own words'),
+  squash: () => {
+    commitOfUser();
+    git('reset', '-q', '--soft', 'HEAD~2');
+    git('commit', '-qm', 'one commit of both');
+  },
+  rebase: () => {
+    const accepted = git('rev-parse', 'HEAD');
+    git('reset', '-q', '--hard', 'HEAD~1');
+    commitOfUser();
+    git('cherry-pick', accepted);
+  },
+};
+
+test.each((['amend', 'squash', 'rebase'] as const).flatMap((how) => [[how, 'an Accept'], [how, 'an update']] as const))('it is on the card after %s of the accepted commit and %s', async (how, next) => {
+  const begun = await added();
+  REWRITES[how]();
+  if (how === 'amend') commitOfUser();
+  await begun.say('echo more > more.txt');
+  await begun.client.ask('solveConflict', naming(result(begun)));
+  // The copy stands on the branch of the user now, and the commit that Accept made is on no branch.
+  await eventually(() => expect(inCopy(begun, 'c.txt')).toBe('of the user\n'));
+  if (next === 'an Accept') expect(await accept(begun)).toMatchObject({ ok: true });
+  await begun.say(TAKES_BACK);
+  expect(now(begun)).toEqual([...(next === 'an Accept' ? [] : ['added more.txt']), ...TAKEN]);
+  expect(result(begun).repositories[0]!.notes).toBeUndefined();
+});
+
+test('it is on the card after newer commits of someone else in the file, and stays after the next ones', async () => {
+  const begun = await begin('echo 1 > n.txt', { setup: SETUP });
+  write('a.txt', 'of the user\n');
+  git('commit', '-qam', 'mine');
+  await begun.client.ask('solveConflict', naming(result(begun)));
+  await eventually(() => expect(inCopy(begun, 'a.txt')).toBe('of the user\n'));
+  await begun.say("printf 'one\\ntwo\\nthree\\nfour\\nfive\\nsetup\\n' > a.txt");
+  expect([now(begun), inCopy(begun, 'a.txt')]).toEqual([['added n.txt', 'changed a.txt'], SET_UP]);
+  expect(result(begun).repositories[0]!.notes).toBeUndefined();
+  commitOfUser();
+  await begun.client.ask('solveConflict', naming(result(begun)));
+  await eventually(() => expect(inCopy(begun, 'c.txt')).toBe('of the user\n'));
+  expect(inCopy(begun, 'a.txt')).toBe(SET_UP);
+  await eventually(() => expect(now(begun)).toEqual(['added n.txt', 'changed a.txt']));
+
+  // Also in a copy that is made again on those commits, where the setup runs again.
+  rmSync(copiesRoot, { recursive: true, force: true });
+  await begun.say('echo 2 > m.txt');
+  expect([now(begun), inCopy(begun, 'a.txt')]).toEqual([['added m.txt', 'added n.txt', 'changed a.txt'], SET_UP]);
+  expect(await accept(begun)).toMatchObject({ ok: true });
+  expect(git('show', 'main:a.txt')).toBe(SET_UP.trim());
+});
+
+test.each([SETUP, undefined])('a link into the project that comes in with newer commits is no work of the agent, also in a copy that is made again (setup: %s)', async (setup) => {
+  const begun = await begin('echo 1 > n.txt', { setup });
+  symlinkSync(join(project, 'a.txt'), join(project, 'link'));
+  git('add', 'link');
+  git('commit', '-qm', 'a link');
+  await begun.client.ask('solveConflict', naming(result(begun)));
+  await eventually(() => expect(existsSync(join(copy(begun).folder, 'link'))).toBe(true));
+  await begun.say('echo 2 > m.txt');
+  expect(now(begun)).toEqual(['added m.txt', 'added n.txt']);
+  rmSync(copiesRoot, { recursive: true, force: true });
+  await begun.say('echo 3 > o.txt');
+  expect(now(begun)).toEqual(['added m.txt', 'added n.txt', 'added o.txt']);
+
+  // It leads elsewhere in newer commits again.
+  rmSync(join(project, 'link'));
+  symlinkSync(join(project, 'b.txt'), join(project, 'link'));
+  git('commit', '-qam', 'another link');
+  await begun.client.ask('solveConflict', naming(result(begun)));
+  await eventually(() => expect(now(begun)).toEqual(['added m.txt', 'added n.txt', 'added o.txt']));
+  expect(await accept(begun)).toMatchObject({ ok: true });
+  expect(git('show', 'main:link')).toBe(join(project, 'b.txt'));
+});
+
+test('when the user took the accepted commit away, what the setup did is no work of the agent again', async () => {
+  const begun = await added();
+  git('reset', '-q', '--hard', 'HEAD~1');
+  commitOfUser();
+  await begun.say('echo more > more.txt');
+  await begun.client.ask('solveConflict', naming(result(begun)));
+  await eventually(() => expect(inCopy(begun, 'c.txt')).toBe('of the user\n'));
+  await begun.say(TAKES_BACK);
+  expect(now(begun)).toEqual(['added more.txt']);
+});
+
+test('the card names the files of the project that it leaves out because only the setup changed them', async () => {
+  const begun = await begin('echo 1 > n.txt', { setup: SETUP });
+  const notes = () => result(begun).repositories[0]!.notes;
+  expect([now(begun), notes()]).toEqual([['added n.txt'], ['Left out, because only the setup changed it: a.txt.']]);
+  expect(await accept(begun)).toMatchObject({ ok: true });
+
+  // When the agent changes it too, it is on the card and not in the note.
+  await begun.say('echo package >> a.txt');
+  expect([now(begun), notes()]).toEqual([['changed a.txt'], undefined]);
+});
+
+test('it names a few of many, and counts the others', async () => {
+  for (const name of ['p1', 'p2', 'p3', 'p4', 'p5']) write(name, 'of the user\n');
+  git('add', '.');
+  git('commit', '-qm', 'more files');
+  const begun = await begin('echo 1 > n.txt', { setup: 'for f in p*; do echo setup >> $f; done' });
+  expect(result(begun).repositories[0]!.notes).toEqual(['Left out, because only the setup changed them: p1, p2, p3 and 2 more.']);
 });
