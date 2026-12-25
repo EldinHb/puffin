@@ -86,6 +86,7 @@ function withoutLines({ is, work: { before, after } }: Asked): boolean | null {
   if (is.oid === before.oid || before.oid === after.oid) return false;
   if (is.oid === after.oid) return true;
   if (areFiles) return null;
+  if (isFile(is.mode) && isFile(after.mode)) return true; // The setup made a file of something else, and there are no lines from before.
   return is.mode === '160000'; // Which commits are in that one is not looked up. A link has one place, and this is another.
 }
 

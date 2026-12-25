@@ -181,8 +181,11 @@ export class Watching {
   private readonly held = new Set<string>();
   /** By address: when its last turn could not begin because nobody was signed in, although the agent says that somebody is. */
   private readonly failedAt = new Map<string, number>();
-  /** By address: what tries it sooner because the user is there. That does not count for the card. */
-  private readonly hurried = new Set<string>();
+  /**
+   * By address: what tries it sooner because the user is there. That does not count for the card, so it is done once
+   * for each time that counts: otherwise somebody who keeps working in Puffin would never get the card.
+   */
+  private readonly hurried = new Map<string, 'waits' | 'tried'>();
 
   constructor(tools: Tools, paces: WatchPaces) {
     this.tools = tools;
@@ -459,11 +462,11 @@ export class Watching {
     // The agent says that somebody is signed in, and its turns fail on that. Each try is a turn, so not one for each click.
     for (const one of this.all.values()) {
       const { url } = one.source;
-      if (one.hasEnded || one.card || this.held.has(url) || one.problem?.code !== 'agent-not-signed-in') continue;
+      if (one.hasEnded || one.card || this.held.has(url) || this.hurried.has(url) || one.problem?.code !== 'agent-not-signed-in') continue;
       const next = (this.failedAt.get(url) ?? 0) + this.paces.short / 6;
       if (next >= one.nextAt) continue;
       one.nextAt = next;
-      this.hurried.add(url);
+      this.hurried.set(url, 'waits');
       if (next <= Date.now()) this.later(0);
     }
   }
@@ -706,7 +709,12 @@ export class Watching {
         round.phase = 'begin';
         const { url } = one.source;
         this.failedAt.set(url, Date.now());
-        round.signedOut = Math.max(1, (round.signedOut ?? 0) + (this.hurried.delete(url) ? 0 : 1));
+        const counted = round.signedOut ?? 0;
+        const isHurried = counted > 0 && this.hurried.get(url) === 'waits';
+        if (isHurried) this.hurried.set(url, 'tried');
+        else this.hurried.delete(url);
+        round.signedOut = isHurried ? counted : counted + 1;
+        one.troubles = round.signedOut - 1; // The pauses go by the times that count as well.
         if (round.signedOut >= MOST_SIGNED_OUT) {
           this.ask(one, 'signed-out', `The agent could not begin ${MOST_SIGNED_OUT} times. ${turn.problem.message} ${turn.problem.fix?.replace(THEN_CONTINUE, 'Then choose Go on.') ?? ''}`.trim(), null, round.units, undefined, { saidNo: false });
           return false;
