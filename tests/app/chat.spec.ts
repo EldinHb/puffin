@@ -161,6 +161,13 @@ test('text streams without jumping, stays at the end, and never pulls the reader
   await garden.finished();
   const left = await view.locator('.scroll').evaluate((element) => element.scrollHeight - element.scrollTop - element.clientHeight);
   expect(left).toBeLessThanOrEqual(1);
+
+  // One step up counts too, as from a key or the scrollbar, also right after the marks of a busy agent went away.
+  await view.locator('.scroll').evaluate((element) => (element.scrollTop -= 300));
+  const reading = await top();
+  await garden.size(1440, 800);
+  await garden.size(1440, 900);
+  expect(await top()).toBe(reading);
 });
 
 test('agent text never becomes HTML, and a link opens only after a click, in the browser', async ({ garden }) => {
