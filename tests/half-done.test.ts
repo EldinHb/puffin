@@ -1,10 +1,10 @@
 import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { expect, test } from 'vitest';
+import { withFaults } from './steps.ts';
 import { Results } from '../src/engine/results.ts';
 import type { Store } from '../src/engine/store.ts';
 import { acceptIn, AFTER, BEFORE, forAll, homes, idOf, NAMES, open, placesIn, reset, resultIn, useHomes } from './two-homes.ts';
-import { withFaults } from './steps.ts';
 
 // An Accept for two repositories that a crash broke off, and that the next engine could not finish yet. The user goes on with something else.
 
