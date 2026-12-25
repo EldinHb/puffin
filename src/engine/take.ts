@@ -1105,7 +1105,9 @@ async function dropEmpty(folder: string, gone: { path: string }[]) {
 async function dropEmptyFolders(folder: string, path: string) {
   for (let up = path; up !== '.'; up = dirname(up)) {
     if (!isWithin(folder, up)) return;
-    const isGone = await rmdir(join(folder, up)).then(() => true, (error: NodeJS.ErrnoException) => error.code === 'ENOENT');
+    const place = join(folder, up);
+    // Once more when it fails, or the folder keeps its old name when only its capitals or accents change. This never deletes one with something in it.
+    const isGone = await rmdir(place).catch(() => rmdir(place)).then(() => true, (error: NodeJS.ErrnoException) => error.code === 'ENOENT');
     if (!isGone) return;
   }
 }
