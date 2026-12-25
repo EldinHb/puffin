@@ -323,12 +323,14 @@ export async function withOwnSettings<T>(worktree: string, { filters, isReadOnly
     await writeFile(join(scratch, 'config'), `${config}[core]\n\tbare = false\n${lines.join('')}`);
     const index = join(scratch, 'index');
     const shared = (await readdir(own)).filter((name) => name.startsWith('sharedindex.'));
-    await Promise.all([
+    const copied = await Promise.allSettled([
       copyIndex(join(own, 'index'), index),
       ...shared.map((name) => copyFile(join(own, name), join(scratch, name))),
       copyFile(join(common, 'shallow'), join(scratch, 'shallow')).catch(ifMissing), // Or its oldest commits seem to be broken.
       ...[join(common, 'info/exclude'), join(common, 'info/attributes'), join(own, 'info/sparse-checkout')].map((from) => copyFile(from, join(scratch, 'info', relative(dirname(from), from))).catch(ifMissing)),
     ]);
+    // After all of them, or one would still write here while the folder goes.
+    for (const one of copied) if (one.status === 'rejected') throw one.reason;
     const objects = join(common, 'objects');
     const env = {
       GIT_DIR: scratch,

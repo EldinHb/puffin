@@ -3,6 +3,7 @@ import { chmodSync, copyFileSync, linkSync, lstatSync, mkdirSync, mkdtempSync, r
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach } from 'vitest';
+import { withOwnSettings } from '../src/engine/git.ts';
 import type { InTheWay, Take } from '../src/engine/take.ts';
 
 // A project for each test of Accept, with a user who is in the middle of something.
@@ -97,11 +98,12 @@ export function copy(from: string, to: string, linked = new Map<number, string>(
 /** For the next `git` and `write`. */
 export const setFolder = (path: string) => (folder = path);
 
-beforeAll(() => {
+beforeAll(async () => {
   room = mkdtempSync(join(realpathSync.native(tmpdir()), 'puffin-take-'));
   folder = join(room, 'template');
   commits = makeProject();
   template = folder;
+  await withOwnSettings(template, { filters: false }, () => Promise.resolve()); // It asks git something once, and the steps are counted.
 });
 afterAll(() => rmSync(room, { recursive: true, force: true }));
 beforeEach(() => {
