@@ -457,5 +457,6 @@ test('a limit stops the agent in the middle of a turn, and a higher one lets it 
   expect(real.chat.items.some((one) => one.kind === 'result' && one.state === 'open')).toBe(true); // What it did until then.
   await real.ask('answerLimit', { chatId: real.chatId, turnId: item.turnId, itemId: item.id, limit: 1 });
   await real.until('Ready to accept');
-  expect(real.read('steps.txt').trim().split('\n').length).toBeGreaterThanOrEqual(12);
+  // This model does not do again what was cut off, which can be before the command wrote anything.
+  expect(real.read('steps.txt').trim().split('\n').length).toBeGreaterThanOrEqual(11);
 });

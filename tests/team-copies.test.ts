@@ -1,9 +1,11 @@
 import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { beforeEach, expect, test } from 'vitest';
 import type { Plan } from '../src/engine/agents/agent.ts';
+import { withoutMarks } from '../src/engine/agents/fake-team.ts';
 import type { Task, TeamItem } from '../src/protocol/index.ts';
-import { agentThat, eventually, firstOf, naming, online, openTrusted, start, stop, type TestClient } from './engine-client.ts';
-import { accept, copiesOf, filesIn, git, gitIn, project, read, result, write, type Begun } from './worktree-client.ts';
+import { agentThat, eventually, firstOf, naming, online, openTrusted, start, stop, TestClient } from './engine-client.ts';
+import { accept, copiesOf, filesIn, git, gitIn, home, project, read, result, write, type Begun } from './worktree-client.ts';
 import { grouped, make } from './several-client.ts';
 import { wholeOf } from './whole-of.ts';
 
@@ -17,7 +19,7 @@ const run = (command: string, cwd: string, signal: AbortSignal) =>
 let heard: string[] = [];
 const teamAgent = agentThat(async ({ prompt, repositories: [{ folder }], team, signal }, events) => {
   events.session('talk');
-  const text = prompt ?? '';
+  const text = withoutMarks(prompt ?? '');
   if (team?.role === 'reviewer') {
     events.text('seen', await run('cat *.txt', folder, signal));
     team.review([]);
@@ -39,7 +41,7 @@ beforeEach(async () => {
   heard = [];
   tasks.clear();
   stop();
-  await start(0, teamAgent, undefined, (store) => copiesOf(store));
+  await start(0, teamAgent, undefined, (store) => Object.assign(copiesOf(store), { isBusy: () => false })); // Not by how busy this one is now.
 });
 
 const planOf = (work: Record<string, string>, after: Record<string, string[]> = {}): string =>
@@ -168,4 +170,92 @@ test('several repositories come together, and what the lead or its user changed 
   expect(team.tasks().Two!.changes.flatMap(({ files }) => files.map(({ path }) => path))).toEqual(['two.txt']);
   expect(await accept(team)).toMatchObject({ ok: true });
   expect(gitIn(shop, 'show', '--stat', '--format=%s', 'main')).toContain('two.txt');
+});
+
+const turnWithPlan = ({ client, chatId }: Team) => client.chat(chatId).turns.find((turn) => client.chat(chatId).items.some((item) => item.turnId === turn.id && item.kind === 'team'))!;
+
+test('a rewind to before the plan gives the lead the files of that moment, and its undo all of the work', async () => {
+  const { client, projectId } = await openProject();
+  const before = wholeOf(project);
+  const team = await together(client, projectId, { One: 'echo one > one.txt', Two: 'echo two >> a.txt' }, { before: 'echo lead > lead.txt' });
+  await isDone(team);
+  const files = filesIn(team);
+  await client.ask('rewind', { chatId: team.chatId, turnId: turnWithPlan(team).id });
+  expect(filesIn(team)).toEqual(['added lead.txt']);
+  expect(existsSync(`${team.copy('Lead')}/one.txt`)).toBe(false);
+  expect(client.chat(team.chatId).chat.team).toBeUndefined();
+  await client.ask('undoRewind', { chatId: team.chatId });
+  expect(filesIn(team)).toEqual(files);
+  expect(read('one.txt', team.copy('Lead'))).toBe('one\n');
+  await client.ask('rewind', { chatId: team.chatId, turnId: turnWithPlan(team).id });
+
+  // Another team begins with what is there now, and not with what was taken away.
+  await client.ask('sendMessage', { chatId: team.chatId, text: planOf({ Three: 'ls > seen.txt', Four: 'echo four > four.txt' }) });
+  const card = () => client.chat(team.chatId).items.findLast((item): item is TeamItem => item.kind === 'team' && item.state === 'open')!;
+  await eventually(() => expect(card()).toBeDefined());
+  await client.ask('answerTeam', { ...naming(card()), answer: { workers: card().workers.map(({ name, agentId, modelId, effortId }) => ({ name, agentId, modelId, effortId })), mode: card().mode, withReview: false }, text: null });
+  await eventually(() => expect(client.chat(team.chatId).chat.team).toBeDefined());
+  await isDone(team);
+  expect(filesIn(team)).toEqual(['added four.txt', 'added lead.txt', 'added seen.txt']);
+  expect(read('seen.txt', team.copy('Lead'))).not.toContain('one.txt');
+  expect(wholeOf(project)).toEqual(before);
+}, 200_000);
+
+test('tests that fail without a task as well do not send it back, and what they did is gone after it', async () => {
+  // They fail from the start, and leave something behind each time.
+  const { client, projectId } = await openProject({ test: 'ls > seen-by-tests.txt; echo x >> a.txt; false' });
+  const team = await together(client, projectId, { One: 'echo one > one.txt', Two: 'echo two > two.txt' });
+  await isDone(team);
+  expect(heard.filter((text) => text.includes('The tests failed'))).toEqual([]);
+  expect(client.chat(team.chatId).chat.team!.testsFailAlready).toEqual([firstOf(client, projectId).id]);
+  expect(filesIn(team)).toEqual(['added one.txt', 'added two.txt']);
+});
+
+test('the copies of workers go when the result is accepted, and what they did can still be seen', async () => {
+  const { client, projectId } = await openProject();
+  const team = await together(client, projectId, { One: 'echo one > one.txt', Two: 'echo two > two.txt' });
+  await isDone(team);
+  const [copy, one] = [team.copy('One'), team.tasks().One!];
+  expect(existsSync(copy)).toBe(true);
+  expect(await accept(team)).toMatchObject({ ok: true });
+  await eventually(() => expect([existsSync(copy), existsSync(team.copy('Two'))]).toEqual([false, false]));
+  expect(existsSync(team.copy('Lead'))).toBe(true);
+  expect(await client.ask('loadTaskDiff', { taskId: one.id, repositoryId: one.changes[0]!.repositoryId, path: 'one.txt' })).toMatchObject({ after: 'one\n' });
+});
+
+test('on a busy computer the workers go one at a time', async () => {
+  let most = 0;
+  stop();
+  await start(0, teamAgent, undefined, (store) => {
+    const copies = copiesOf(store);
+    copies.isBusy = () => {
+      most = Math.max(most, store.allWorkers().filter(({ id }) => store.lastTurn(id)?.state === 'working').length);
+      return true;
+    };
+    return copies;
+  });
+  const { client, projectId } = await openProject();
+  const team = await together(client, projectId, { One: 'sleep 0.5; echo one > one.txt', Two: 'echo two > two.txt', Three: 'echo three > three.txt' });
+  await isDone(team);
+  expect(most).toBe(1);
+  expect(filesIn(team)).toHaveLength(3);
+});
+
+test('an engine that dies while the tests run without a task loses nothing of it', async () => {
+  const at = (name: string) => `${home}/${name}`;
+  const { client, projectId } = await openProject({ test: `test -e '${at('fine')}' && exit 0; test -e one.txt && exit 1; touch '${at('without')}'; sleep 100` });
+  const team = await together(client, projectId, { One: 'echo one > one.txt' });
+  await eventually(() => expect(existsSync(at('without'))).toBe(true), 100_000);
+  const copy = team.copy('One');
+  expect(existsSync(`${copy}/one.txt`)).toBe(false);
+  stop();
+  write('../fine', '');
+  await start(0, teamAgent, undefined, (store) => copiesOf(store));
+  const later = await online(new TestClient());
+  await eventually(() => expect(later.state.agents).toHaveLength(1));
+  await later.ask('continueChat', { chatId: team.chatId });
+  const again = { ...team, client: later };
+  await isDone(again);
+  expect(filesIn(again)).toEqual(['added one.txt']);
+  expect(read('one.txt', copy)).toBe('one\n');
 });

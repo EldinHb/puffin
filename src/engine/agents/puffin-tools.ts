@@ -5,7 +5,7 @@ import { ProblemError, toProblem } from '../../protocol/index.ts';
 import { GIT_ACTIONS } from '../git-tool.ts';
 import { logFault } from '../log.ts';
 import { isInside } from '../paths.ts';
-import type { TurnEvents, TurnInput, TurnRepository } from './agent.ts';
+import type { TeamCalls, TurnEvents, TurnInput, TurnRepository } from './agent.ts';
 
 export type PuffinTool = AgentTool;
 
@@ -100,6 +100,73 @@ export const messageTool = (events: TurnEvents, { repositories }: Pick<TurnInput
       return Promise.resolve('The user sees this proposal with your work, and can change it. Do not repeat it in your answer. Nothing was committed.');
     },
   );
+
+/** In a chat with copies. Someone in a team needs neither: only the lead speaks to the user, and its work is one result. */
+export const copyTools = (events: TurnEvents, input: TurnInput, onAdded: (repository: TurnRepository) => string | Promise<string>): PuffinTool[] =>
+  isMember(input) ? [] : [messageTool(events, input), ...(input.isAlone ? [] : [repositoryTool(events, input, onAdded)])];
+
+/** A worker or reviewer in a team. */
+export const isMember = ({ team }: Pick<TurnInput, 'team'>) => team?.role === 'worker' || team?.role === 'reviewer';
+
+const TEXT = z.string().trim().min(1);
+
+/** What the agent of this turn can do with a team, by its role. All names begin with "team_", but for the one that asks the user. */
+export function teamTools(team: TeamCalls | null): PuffinTool[] {
+  if (!team) return [];
+  const say = (work: () => string) => Promise.resolve().then(work);
+  const message = define(
+    'team_message',
+    'Writes to others in your team, by their names. Only write what they need for their work, such as an interface that changed. Never ask how far someone is, and do not thank: Puffin tells everyone what is done.',
+    {
+      to: z.array(TEXT).min(1).describe('Names in the team. The lead is “Lead”.'),
+      text: TEXT,
+      needs_answer: z.boolean().default(false).describe('Wakes them. Without it they read it when they work again, which is usually enough.'),
+    },
+    ({ to, text, needs_answer: needsAnswer }) => say(() => team.message({ to, text, needsAnswer })),
+  );
+  const askLead = define('team_ask_lead', 'Asks the lead something that you cannot go on without and cannot find out yourself. End your turn after it: the answer begins the next one.', { question: TEXT }, ({ question }) => say(() => team.askLead(question)));
+  switch (team.role) {
+    case 'none':
+      return [define(
+        'propose_team',
+        `Proposes to the user that several agents do this work together, each in a copy of its own, with you as their lead. Usually do NOT use it: every agent has to read the project again, so a team costs several times as much, and one agent is the better choice for nearly everything. It only makes sense when the user asks for a team, or when the work is large and has parts of an hour or so that touch different files and need nothing of each other. The user sees the plan and says yes or no. You can also ask only for a review by another agent, when the user wants that: then give no workers and no tasks.`,
+        {
+          reason: TEXT.describe('For the user, in one or two sentences: why more than one agent is worth it here. When it is not and they asked for it, say that.'),
+          workers: z.array(z.object({
+            name: TEXT.describe('What it is called in the team, such as Backend.'),
+            agent: TEXT.nullable().default(null).describe('claude, codex or antigravity. Leave out for the same as you.'),
+          })).default([]).describe('At most 4. A worker does its tasks one by one and remembers them, so give it those that belong together. Puffin adds a reviewer.'),
+          tasks: z.array(z.object({
+            title: TEXT.describe('A few words, and different for each.'),
+            text: TEXT.describe('Everything the worker has to know. It does not see this conversation: name the files, the interfaces with the other tasks, what the user wants, and when it is done.'),
+            worker: TEXT.describe('The name of the worker.'),
+            after: z.array(TEXT).default([]).describe('Titles of the tasks that have to be done before it can begin. As few as possible.'),
+          })).default([]).describe('At most 8. Tasks at the same time should not change the same files.'),
+          user_asked: z.boolean().describe('The user asked for a team, or for a review by another agent, in so many words.'),
+        },
+        ({ user_asked: userAsked, ...plan }) => team.propose({ ...plan, userAsked }),
+      )];
+    case 'lead':
+      return [message];
+    case 'worker':
+      return [
+        define('team_hand_in', 'Hands in your task when it is done. Puffin then brings your work together with that of the others and runs the tests, so do not wait for them. End your turn after it.', { summary: TEXT.describe('For the lead and for tasks that wait for this one: what is there now and how to use it, in at most 1,500 characters. Nothing about how you got there.') }, ({ summary }) => say(() => team.handIn(summary))),
+        askLead,
+        message,
+      ];
+    case 'reviewer':
+      return [
+        define(
+          'team_review',
+          'Gives your review, once, when you looked at everything. Only name what is wrong or missing in the work and matters to the user: what does not work, gets lost, or was asked and is not there. No matters of taste. Each finding goes back to its worker.',
+          { findings: z.array(z.object({ task: TEXT.describe('The title of the task that it is about.'), text: TEXT.describe('What is wrong, where (file and line), and how you know.') })).describe('Empty when all is well.') },
+          ({ findings }) => say(() => team.review(findings)),
+        ),
+        askLead,
+        message,
+      ];
+  }
+}
 
 /** For agents without a tool of their own for it. */
 export const askTool = (events: TurnEvents): PuffinTool =>

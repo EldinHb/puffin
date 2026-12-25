@@ -1,14 +1,15 @@
 import { execFile } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync } from 'node:fs';
-import { platform } from 'node:os';
+import { getPriority, platform } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { expect, test } from 'vitest';
 import { runCommand } from '../src/engine/run-command.ts';
+import { makeQuiet, spawnRecorded } from '../src/engine/leftovers.ts';
 import type { Store } from '../src/engine/store.ts';
 import type { Worktree } from '../src/protocol/index.ts';
-import { gitIn, home, write } from './worktree-client.ts';
+import { copiesOf, gitIn, home, write } from './worktree-client.ts';
 
 test.skipIf(platform() !== 'darwin')('tests in the sandbox cannot let macOS start a program outside it', async () => {
   const top = join(home, 'one-copy');
@@ -28,4 +29,32 @@ test.skipIf(platform() !== 'darwin')('tests in the sandbox cannot let macOS star
   } finally {
     await promisify(execFile)('/bin/launchctl', ['remove', label]).catch(() => {}); // It is not there, as it should be.
   }
+});
+
+const noStore = { addProcess: () => {}, removeProcess: () => {}, isOpen: true } as unknown as Store;
+
+test('what a team runs lets everything else go first, one after another', async () => {
+  const copies = copiesOf(noStore);
+  const copy = { top: home, folder: home } as Worktree;
+  const run = (command: string, signal = new AbortController().signal, isQuiet = true) => copies.run(copy, command, false, signal, isQuiet);
+  // Also what it starts itself.
+  const own = getPriority();
+  const priority = "node -e 'process.exitCode = require(\"os\").getPriority() === 10 ? 0 : 1'";
+  expect([(await run(priority)).hasWorked, (await run(priority, undefined, false)).hasWorked]).toEqual([true, false]);
+  expect(getPriority()).toBe(own);
+
+  const alone = 'test ! -e busy && touch busy && sleep 0.3 && rm busy';
+  const stop = new AbortController();
+  const [first, second, stopped] = [run(alone), run(alone), run('touch never', stop.signal)];
+  stop.abort();
+  await expect(stopped).rejects.toThrow('It was stopped.');
+  expect((await Promise.all([first, second])).map(({ hasWorked }) => hasWorked)).toEqual([true, true]);
+  expect((await run('test ! -e never')).hasWorked).toBe(true);
+});
+
+test('an agent of a team gets its priority before it begins', async () => {
+  const child = spawnRecorded('node', ['-e', 'console.log(require("os").getPriority())'], {}, makeQuiet);
+  let said = '';
+  for await (const piece of child.stdout) said += String(piece);
+  expect(said.trim()).toBe('10');
 });

@@ -1,6 +1,6 @@
 import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { platform } from 'node:os';
+import { constants, platform, setPriority } from 'node:os';
 import type { Readable, Writable } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
@@ -88,6 +88,15 @@ export function spawnRecorded(command: string, args: string[], options: { cwd?: 
   }
   gate.end('go\n');
   return child as typeof child & { stdin: Writable; stdout: Readable };
+}
+
+/** Lets everything else on the computer go first. What it starts after this gets the same. Call it from `record`. */
+export function makeQuiet(pid: number) {
+  try {
+    setPriority(pid, constants.priority.PRIORITY_BELOW_NORMAL);
+  } catch (error) {
+    logFault('lowering the priority of a program', error); // Then it only is less quiet.
+  }
 }
 
 /**

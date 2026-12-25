@@ -29,7 +29,9 @@ export interface Copies {
   /** Whether the copy that the chat had is still there. */
   isThere(copy: Worktree): boolean;
   /** Runs a setup or test command in a copy. Rejects when `signal` aborts. In a sandbox it writes only in the copy, and reaches only this computer. With `opened` it finds nothing of the user either, but this: see `private.ts`. */
-  run(copy: Worktree, command: string, inSandbox: boolean | Omit<Closed, 'hidden'>, signal: AbortSignal): Promise<Ran>;
+  run(copy: Worktree, command: string, inSandbox: boolean | Omit<Closed, 'hidden'>, signal: AbortSignal, isQuiet?: boolean): Promise<Ran>;
+  /** Whether the computer has more to do than it can, so that teams take less of it. */
+  isBusy(): boolean;
   /** Rejects when the user cannot open this place or port for a chat that Puffin runs by itself. */
   checkOpen(path: string): Promise<void>;
   /** Makes the copy a clean one of this commit, which is in the repository of the user. From here on only what changes after it is work of the agent. */
@@ -83,6 +85,8 @@ export interface Copies {
    * the next start, finishes it first. The job stays until the caller stored that the task is in.
    */
   takeIn(lead: Chat, worker: Chat, task: Task): Promise<boolean>;
+  /** Only after `beforeTests`, which also puts this right again: the copy of the worker holds what the lead had at the last `bringUp`, without the task. */
+  withoutTask(worker: Chat, lead: Chat): Promise<void>;
   /** Finishes a `takeIn` that broke off halfway, in the copies of this chat. */
   finishJoins(chatId: string): Promise<void>;
   /** A changed file of a task, as it was handed in. */

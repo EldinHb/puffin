@@ -273,12 +273,12 @@ export class Store {
   }
 
   task(id: string): Task | undefined {
-    return this.read(Task, 'from task where id = ?', id)[0];
+    return this.read(Task, `from task where id = ? and ${NOT_REMOVED}`, id)[0];
   }
 
   /** Of all teams that this chat had, in their order. */
   tasks(chatId: string): Task[] {
-    return this.read(Task, `from task where chatId = ? order by body ->> 'number'`, chatId);
+    return this.read(Task, `from task where chatId = ? and ${NOT_REMOVED} order by body ->> 'number'`, chatId);
   }
 
   putMessage(message: AgentMessage) {
@@ -286,11 +286,28 @@ export class Store {
   }
 
   messages(chatId: string): AgentMessage[] {
-    return this.read(AgentMessage, `from agentMessage where chatId = ? order by body ->> 'number'`, chatId);
+    return this.read(AgentMessage, `from agentMessage where chatId = ? and ${NOT_REMOVED} order by body ->> 'number'`, chatId);
   }
 
   nextMessageNumber(chatId: string): number {
     return Number(this.db.prepare(`select coalesce(max(body ->> 'number'), 0) + 1 as next from agentMessage where chatId = ?`).get(chatId)!.next);
+  }
+
+  /** Takes away what a team did after this moment. */
+  removeTeamWork(chatId: string, since: number, removedAt: number) {
+    const isLater = (...times: (number | null)[]) => times.some((time) => time !== null && time > since);
+    this.write(() => {
+      for (const one of this.tasks(chatId)) if (isLater(one.createdAt, one.takenInAt)) this.putTask({ ...one, removedAt });
+      for (const one of this.messages(chatId)) if (isLater(one.createdAt)) this.putMessage({ ...one, removedAt });
+    });
+  }
+
+  restoreTeamWork(chatId: string, removedAt: number) {
+    const isIt = `where chatId = ? and body ->> 'removedAt' = ?`;
+    this.write(() => {
+      for (const one of this.read(Task, `from task ${isIt}`, chatId, removedAt)) this.putTask({ ...one, removedAt: null });
+      for (const one of this.read(AgentMessage, `from agentMessage ${isIt}`, chatId, removedAt)) this.putMessage({ ...one, removedAt: null });
+    });
   }
 
   /** Takes the turns from this number on away, with everything in them. */
@@ -616,7 +633,7 @@ export class Store {
       repositories: this.repositories(),
       chats: this.read(Chat, `from chat where ${NOT_REMOVED} and ${IS_WORKER} is null order by rowid`),
       workers: this.allWorkers(),
-      tasks: this.read(Task, `from task where body ->> 'droppedAt' is null order by body ->> 'number'`),
+      tasks: this.read(Task, `from task where body ->> 'droppedAt' is null and ${NOT_REMOVED} order by body ->> 'number'`),
       turns: this.read(Turn, `from turn where (chatId, number) in (select chatId, max(number) from turn where ${NOT_REMOVED} group by chatId)`),
       items: this.read(Item, `from item where ${LAST_ITEMS} order by number`),
       prompts: this.prompts(),

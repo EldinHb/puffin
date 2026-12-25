@@ -1,5 +1,6 @@
 import { constants, existsSync, lstatSync, statfsSync } from 'node:fs';
 import { copyFile, lstat, mkdir, mkdtemp, readdir, readlink, rm, rmdir, symlink, unlink } from 'node:fs/promises';
+import { availableParallelism, loadavg } from 'node:os';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { ProblemError, visible, type ChangedFile, type Chat, type ChatRepository, type FileDiff, type Item, type Kept, type Problem, type Repository, type ResultItem, type Task, type Turn, type Worktree } from '../protocol/index.ts';
@@ -36,6 +37,13 @@ const COMMIT_HOOKS = ['pre-commit', 'prepare-commit-msg', 'commit-msg', 'post-co
 
 type Mine = ChatRepository & { worktree: Worktree };
 
+const stopped = (signal: AbortSignal) =>
+  new Promise<never>((_, reject) => {
+    const stop = () => reject(new Error('It was stopped.'));
+    if (signal.aborted) stop();
+    else signal.addEventListener('abort', stop, { once: true });
+  });
+
 const cannot = (message: string, fix: string | null = null) => new ProblemError('cannot-accept', message, fix);
 
 /**
@@ -48,6 +56,9 @@ const cannot = (message: string, fix: string | null = null) => new ProblemError(
 export class Worktrees implements Copies {
   /** Where the branches in each copy were when the turn began, by the top of the copy. */
   private readonly began = new Map<string, Set<string>>();
+  /** Setup commands and tests of teams are the heavy part, so on the whole computer they run one after another. */
+  private quietly: Promise<void> = Promise.resolve();
+
   constructor(
     private readonly store: Store,
     /** Holds a folder for each chat. Outside Puffin's data folder, which no agent may see. */
@@ -268,8 +279,17 @@ export class Worktrees implements Copies {
     await this.withoutOwnMerge(chat, repositoryId, last);
   }
 
-  run(copy: Worktree, command: string, inSandbox: boolean | Omit<Closed, 'hidden'>, signal: AbortSignal) {
-    return runCommand(this.store, copy, command, typeof inSandbox === 'object' ? { ...inSandbox, hidden: this.hidden() } : inSandbox, signal);
+  run(copy: Worktree, command: string, inSandbox: boolean | Omit<Closed, 'hidden'>, signal: AbortSignal, isQuiet = false) {
+    const start = () => runCommand(this.store, copy, command, typeof inSandbox === 'object' ? { ...inSandbox, hidden: this.hidden() } : inSandbox, signal, isQuiet);
+    if (!isQuiet) return start();
+    // Who is stopped while it waits for another one does not wait any longer.
+    const ran = Promise.race([this.quietly, stopped(signal)]).then(start);
+    this.quietly = Promise.allSettled([this.quietly, ran]).then(() => {});
+    return ran;
+  }
+
+  isBusy() {
+    return loadavg()[0]! > availableParallelism();
   }
 
   async checkOpen(path: string) {
@@ -843,6 +863,14 @@ export class Worktrees implements Copies {
       puts.push({ ...put, bases: [...put.bases!, begun] });
     }
     await this.join({ kind: 'join', id: `bring-${worker.id}`, puts });
+  }
+
+  async withoutTask(worker: Chat, lead: Chat) {
+    for (const { repositoryId, worktree: { top, branch } } of this.shared(worker, lead)) {
+      const { repository, commit } = this.store.checkpointIn(repositoryId, worker.id, `team-${worker.id}`)!;
+      await putWorktree(top, { branch, head: commit, tree: await treeOf(repository, commit) });
+      await turnTracked(top, [repository, realPath(repository)]);
+    }
   }
 
   async bringUp(worker: Chat, lead: Chat, task: Task, isRight: boolean) {

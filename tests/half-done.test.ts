@@ -18,10 +18,10 @@ const REFUSED: Record<string, (results: Results, store: Store) => Promise<unknow
     store.putItem({ ...resultIn(store), canBringBack: true });
     return results.bringBack(idOf(resultIn(store)));
   },
-  rewind: (results, store) => results.rewind('c', turnOf(store)),
+  rewind: (results, store) => results.rewind('c', turnOf(store), () => {}),
   undoRewind: (results, store) => {
     store.putChat({ ...store.chat('c')!, rewoundAt: 5 });
-    return results.undoRewind('c');
+    return results.undoRewind('c', () => {});
   },
 };
 /** What only looks, belongs to an Accept or to a turn, or is a part of the others. */

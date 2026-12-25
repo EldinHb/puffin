@@ -20,8 +20,8 @@ export const PUSH_TOOL = 'mcp__puffin__push';
 export const ADD_TOOL = 'mcp__puffin__add_repository';
 export const GIT_TOOL = 'mcp__puffin__git';
 export const MESSAGE_TOOL = 'mcp__puffin__propose_commit_message';
-/** One that only proposes something. It changes nothing, and the user sees the proposal elsewhere. */
-export const isProposal = (tool: string) => tool.startsWith('mcp__puffin__propose_');
+/** One that only proposes something, or belongs to a team. It changes nothing, and the user sees elsewhere what it did. */
+export const isProposal = (tool: string) => tool.startsWith('mcp__puffin__propose_') || tool.startsWith('mcp__puffin__team_');
 const MAX_OUTPUT = 20_000;
 const HIDDEN = new Set(['AskUserQuestion', 'ExitPlanMode', 'TodoWrite', 'ToolSearch', 'TaskCreate', 'TaskGet', 'TaskList', 'TaskUpdate']);
 

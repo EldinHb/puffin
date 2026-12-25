@@ -1,6 +1,6 @@
 # Agent teams and the board: the design of milestone 4
 
-Part A is built: the protocol, `taskStatus`, and a whole team played by the fake agent (`src/engine/teams.ts`, `src/protocol/team.ts`; how to play one is in `development.md`). Real agents have no tools for a team yet, and the work comes together only in scripted copies. Part B rests on the plugin API and the queue per repository of branch `tools`, which has to be merged in first.
+Parts A and B are built: the protocol and `taskStatus` (`src/protocol/team.ts`), the team itself (`src/engine/teams.ts`), its work in real copies (`src/engine/worktrees.ts`) and the tools for real agents (`teamTools` in `src/engine/agents/puffin-tools.ts`). How to play a team with the fake agent is in `development.md`. Of part C the reviewer, the messages and the questions work; the rules against circles and `change_tasks` are to come.
 
 **In one paragraph.** A chat's agent may propose a team. After your yes it becomes the lead, and each worker is a hidden chat with its own agent, session and copy. A task that is handed in is first brought up to date and tested in the worker's copy, and only then goes into the lead's. So the lead's copy is always whole, and becomes one result with one Accept. Tasks move because the engine saw something happen, never because an agent says so.
 
@@ -22,7 +22,7 @@ There are two exceptions. **You asked for a team** in the chat: then the agent s
 
 **A worker is a chat record** with `lead` set. Copies, turns, checkpoints, approvals, use and recovery after a crash work for it as they are. It is not in the list of chats and has no result, and `sendMessage` refuses it. It does its tasks one at a time in one session, so it need not read the project again for each.
 
-**Tools.** Puffin gives them per turn already, so also per role.
+**Tools.** Puffin gives them per turn already, so also per role. All but the first have `team_` before their name.
 
 | Tool | Lead | Worker | Does |
 | --- | --- | --- | --- |
@@ -37,7 +37,7 @@ There is no `update_task` and no `finish`: the engine knows both.
 
 **Only the lead speaks to you.** That is routing, not a line in a prompt. All that a worker does reaches the engine through `TurnEvents`, and for a worker the engine sends `ask`, `plan` and `repository` to the lead, also when they come from the agent's own question tool. The lead answers, or asks you with the question card of today. Other tasks go on. **One thing of a worker does reach you: an approval**, because no agent may approve for another. It is Puffin's question, in the lead's chat, with the worker's name and the exact command. You can read all that the agents write to each other, and to say something you write to the lead.
 
-**Messages** are stored first. A working agent gets them after its next tool call, which works for all three. An idle one gets them with its next turn, or at once with `needs_answer`. They are marked as the words of another agent and never count as your permission.
+**Messages** are stored first. A working agent gets them after its next tool call, which works for all three. An idle one gets them with its next turn, or at once with `needs_answer`. They are marked as the words of another agent (`<teammate-message>`) and never count as your permission.
 
 **What a worker starts with:** its task, the names and tasks of the others, the summaries of what it waited for, and the project's own instructions. Not the conversation, which is long and mostly not about its task.
 
@@ -63,7 +63,7 @@ This replaces “merge into the chat's branch, then test”, where one bad task 
 
 **Measured, with our own `mergeFrom`:** two tasks changed other lines of one file and both went in; then the first changed its own line again. With the point where it started as the base, git reports a clash that is none. With what it handed in last, or a copy that was brought up to date first, it merges cleanly. Step 2 does the latter every time. A merge took 0.14 s with 4,000 files.
 
-**Tests that failed before the team began** hold nobody back. They run once at the start, and the result says that they failed already. Without a test command, clashes are the only check, and the result says that too.
+**Tests that failed before the team began** hold nobody back. When a task fails its tests, they run once more without it, on what the lead has. When they fail there too, the task is not sent back, and the team says that they fail (`team.testsFailAlready`). So nothing is spent when they pass. Without a test command, clashes are the only check, and the result says that too.
 
 **The reviewer** did not write any of it: a new session, from another vendor than the builders when there is one, on a copy that it can only read. It gets the tasks, the whole difference and the outcome of the tests, not the reasoning of the builders. Findings go to the worker of that task, which hands in again. A review counts for exactly the files it saw: when they change, it is open again. After two rounds the lead tells you what is still open. The plan has a review unless you take it off.
 
@@ -87,13 +87,15 @@ A plugin that only draws. It reads the same tasks and the same `taskStatus` in `
 
 ## 5. Control
 
-**How much workers ask** is one choice on the card: Ask, Accept edits or Auto. It starts as the chat's own; from Plan or Full access it starts as Accept edits. An agent without that mode gets the nearest more careful one, and the card says which. For Claude Code, Auto waits for a test (section 7). A **reviewer** can only read. **Workers never have Full access, and never push or post**: the lead does that after the work is together, under today's rules. The project's sandbox and rules count for every worker.
+**How much workers ask** is one choice on the card: Ask, Accept edits or Auto. It starts as the chat's own; from Plan or Full access it starts as Accept edits. An agent without that mode gets the nearest more careful one, and the card says which. Auto waits for a test with real models, for all three agents (section 7). A **reviewer** can only read. **Workers never have Full access, and never push or post**: the lead does that after the work is together, under today's rules. The project's sandbox and rules count for every worker.
 
 **One limit** for the chat and its team. It follows the chat: without a limit there the card has “No limit” chosen, with $10 to choose beside it; with one, what is left of it counts. An amount on the card comes on top of what the chat used so far. The engine adds up after every report of use. At the limit all turns stop and one card asks. A turn can go a little over it, because agents report late. When a model has no known price, the card says that the amount does not cover it. The rules against circles then still hold.
 
 **Stop** in the chat stops the lead, all workers and the queue. Continue goes on with everything that was cut off. In the tab with the messages one worker can be stopped, and the lead hears that.
 
-**Rewind** does not work until the team is done, and the message says why: many copies would have to go back to moments that do not match. After a Stop you can accept or throw away what there is; that ends the team, and its open tasks leave the board. After the end it works as in any chat.
+**Rewind** does not work while the team works. Many copies would have to go back to moments that do not match, so a stopped team goes as a whole or not at all: back to before its plan, or an earlier message. Its tasks and messages go with it, and the undo brings all of it back, still stopped. After the end a rewind works as in any chat, and takes the team with it only from before the plan; a team before it is then on the board again.
+
+After a Stop you can also accept or throw away what there is. That ends the team, its open tasks leave the board, and the result keeps naming them (`missing`).
 
 **After a crash** nothing goes on by itself, as now. The step from worker to lead is a job on the disk like Accept: before the lead's copy has the work it can be undone, after that it only goes forward. Continue resumes the sessions, and the queue runs again from step 2.
 
@@ -109,7 +111,7 @@ A plugin that only draws. It reads the same tasks and the same `taskStatus` in `
 
 So every circle ends at the lead, and that of the lead ends at you.
 
-**A quiet computer.** Agents, setup and tests of teams run at a lower priority than your own chats, and fewer at once when the computer is busy already (part B).
+**A quiet computer.** Workers, and the setup and tests of teams, run at a lower priority (`nice` 10) than your own chats and the lead. While the computer has more to do than it has processors, one worker per chat and two in all work at the same time; that is looked at again every 30 seconds.
 
 **A notification** comes when the team needs you or is done, never per task. `needsYou` and `chatStatus` say exactly that.
 
@@ -127,7 +129,7 @@ So every circle ends at the lead, and that of the lead ends at you.
 - **Waiting.** `ask_lead` ends the turn, so nothing runs meanwhile.
 - **Retelling.** Summaries are short, and the files are in the copy.
 
-The tab with the messages shows what each agent used, and how many turns changed nothing. That number tells whether the main risk, more talk than work, is real.
+The tab with the messages shows what each agent used, and how many turns gave nothing: no file, nothing handed in, no question asked or answered (`lead.turns`). That number tells whether the main risk, more talk than work, is real.
 
 ## 7. Building it
 
@@ -155,7 +157,12 @@ D goes beside B and C after A.
 
 **The hardest risks.**
 
-- **Auto in Claude Code judges by what the user asked**, and for a worker that text comes from the lead. Whether it takes the lead's words for yours is not known. Until a test shows that it does not, Auto is not offered to workers of Claude Code.
+- **Auto judges by what the user asked**, and for a worker that text comes from the lead. Seen with scripted models, in what the judging model gets:
+  - Claude Code calls it `user`. But its rules name the tag `<teammate-message>` as the words of another agent, which never allow anything, so Puffin puts that around them, and nobody can close it early (`tests/real/teams.spec.ts`). Whether the real model keeps to it needs about 12 real turns: three risky actions, asked by the user or by the lead, twice each.
+  - Codex calls it `user` too, and its rules say to trust all of that. They do not know the tag.
+  - Of Antigravity we do not see what it judges by.
+
+  So no worker gets Auto until a test with real models shows that it is safe.
 - **Several setups:** `npm install` for every worker can take longer than a small task. The card says so when the project has a setup command.
 - **Two agents, one port.** Copies share the ports of the computer. Every worker is told that others run beside it; there is no more than that at first.
 - **A lead that plans badly.** No rule repairs that. The refusals of section 1 and your look at the card are the defence.
@@ -169,6 +176,6 @@ D goes beside B and C after A.
 3. Workers have no Full access, and do not push or post.
 4. Ordinary chats are not on the board.
 5. Approvals of workers are in the lead's chat, under their name.
-6. No Auto for workers of Claude Code until a test shows that it is safe (`notForWorkers` on the mode).
+6. No Auto for workers until a test shows that it is safe (`notForWorkers` on the mode). Decided for Claude Code, and since part B so for Codex and Antigravity too, for the same reason.
 
 **What changes in `architecture.md`:** `update_task`, `ask_user` and `finish` are gone; messages also arrive during a turn; work is tested before it goes to the lead and not after; a worker is a chat record and not a record of its own kind; the number at once also counts for the whole computer.
