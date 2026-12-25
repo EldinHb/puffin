@@ -17,7 +17,7 @@ const KEPT = 100_000;
  * Runs a command that the user wrote, in a copy, with the environment of their terminal. What it
  * starts ends with it. In a sandbox, because the tests run code that the agent wrote, it writes only in
  * the copy and a temporary folder, not in the settings and hooks of git, which can start programs, and
- * reaches only this computer.
+ * reaches only this computer. It cannot have macOS start another program outside the sandbox either.
  */
 export async function runCommand(store: Store, copy: Worktree, command: string, inSandbox: boolean, signal: AbortSignal): Promise<{ hasWorked: boolean; output: string }> {
   signal.throwIfAborted();
@@ -65,4 +65,7 @@ const sandbox = (folders: string[], closed: string[]) => `(version 1)
 (deny file-write* ${closed.map((one) => `(subpath ${JSON.stringify(one)})`).join(' ')})
 (deny network-outbound)
 (allow network-outbound (remote ip "localhost:*") (literal "/private/var/run/mDNSResponder"))
+(deny lsopen)
+(deny appleevent-send)
+(deny job-creation)
 `;
