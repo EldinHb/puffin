@@ -11,13 +11,22 @@ export interface Owner {
   startedFrom(): Reach | null;
   /** The document that it has now. */
   readonly reach: Reach;
+  /** Whether what it goes to now is sent for with a form. */
+  isForm: boolean;
   refusedRequest(url: URL, reach: Reach, isPage: boolean): void;
   /** Whether its agent may be there. */
   mayVisit(url: URL): Promise<boolean>;
   /** The same for a frame in the page. */
   mayFrame(url: URL): Promise<boolean>;
+  /** Its document is on this computer, and may ask nothing of others without a yes, because the agent has no network either. Not for a page that the user wants to go to. */
+  isBound(isPage: boolean): Promise<boolean>;
+  /** Whether there is one, and otherwise it says so. For a document that is bound. Before any name is looked up. */
+  mayAsk(url: URL, isPage: boolean): Promise<boolean>;
   download(event: Electron.Event, item: Electron.DownloadItem): void;
 }
+
+/** `origin` is for a worker, which is of no page: then one that is bound and has a document from there. */
+export type OwnerOf = (page: WebContents | undefined, origin?: string) => Owner | undefined;
 
 const PREFIX = 'browser-';
 /** Where Electron keeps them, in the data folder. */
@@ -34,20 +43,20 @@ export const deleteProfile = (folder: string, projectId: string) => rm(join(fold
 export class Profile {
   readonly session: Session;
   /** From where each request came until now, over its redirects. */
-  private readonly routes = new Map<number, Reach>();
+  private readonly routes = new Map<number, { from: Reach; isBound: boolean }>();
   /** Certificates of servers on this computer that the user accepted, until Puffin quits. */
   private readonly accepted = new Set<string>();
 
   private constructor(
     projectId: string,
     private readonly door: Door,
-    private readonly ownerOf: (page: WebContents | undefined) => Owner | undefined,
+    private readonly ownerOf: OwnerOf,
   ) {
     if (!/^[\w-]+$/.test(projectId)) throw new Error('This cannot be the id of a project.');
     this.session = session.fromPartition(`persist:${PREFIX}${projectId}`);
   }
 
-  static async open(projectId: string, ownerOf: (page: WebContents | undefined) => Owner | undefined, lookUp?: LookUp): Promise<Profile> {
+  static async open(projectId: string, ownerOf: OwnerOf, lookUp?: LookUp): Promise<Profile> {
     // The proxy of the system, as Chromium itself finds it.
     const upstream = async (url: string) => {
       const [first] = (await session.defaultSession.resolveProxy(url)).split(';');
@@ -89,7 +98,7 @@ export class Profile {
   }
 
   /** The one place that decides whether a request may be made. What the door sees has been here first. */
-  private async mayGo({ id, url: address, resourceType, webContents, initiatorOrigin }: OnBeforeRequestListenerDetails): Promise<boolean> {
+  private async mayGo({ id, url: address, resourceType, method, webContents, initiatorOrigin }: OnBeforeRequestListenerDetails): Promise<boolean> {
     const url = new URL(address);
     if (['data:', 'blob:', 'about:'].includes(url.protocol)) return true;
     if (!['http:', 'https:', 'ws:', 'wss:'].includes(url.protocol)) return false;
@@ -99,12 +108,19 @@ export class Profile {
     const document = owner?.reach ?? 'internet';
     // Only what Puffin itself began has nobody who asked for it.
     const started = isPage && initiatorOrigin === undefined ? (owner?.startedFrom() ?? null) : null;
-    let from = this.routes.get(id);
-    if (!from) {
+    const keeper = owner ?? this.ownerOf(undefined, initiatorOrigin);
+    let route = this.routes.get(id);
+    if (!route) {
+      let from: Reach;
       if (initiatorOrigin === undefined) from = started ?? document;
       else if (URL.canParse(initiatorOrigin)) from = await this.door.originOf(hostOf(new URL(initiatorOrigin)));
       else from = 'internet'; // A sandboxed frame or a `data:` page, which can hold anything.
+      // A frame of a site that the user allowed is not bound, but one without a name is.
+      const isBound = (from === 'computer' || initiatorOrigin === undefined || !URL.canParse(initiatorOrigin)) && ((await keeper?.isBound(isPage)) ?? false);
+      route = { from, isBound };
     }
+    const { from, isBound } = route;
+    if (isBound && keeper && this.door.knownOf(hostOf(url)) !== 'computer' && !(await keeper.mayAsk(url, isPage))) return false;
     const to = await this.door.reachOf(hostOf(url));
     if (isNearer(to, from)) {
       owner?.refusedRequest(url, to, isPage);
@@ -113,13 +129,16 @@ export class Profile {
     if (isPage && owner && !(await owner.mayVisit(url))) return false;
     if ((resourceType === 'subFrame' || resourceType === 'object') && owner && !(await owner.mayFrame(url))) return false;
     // After a redirect, who sent it there asks.
-    this.routes.set(id, farthest([from, to]));
+    this.routes.set(id, { from: farthest([from, to]), isBound });
     this.door.admit(url, to);
+    if (isPage && owner) owner.isForm = method !== 'GET';
     return true;
   }
 
   reachOf = (host: string) => this.door.reachOf(host);
   originOf = (host: string) => this.door.originOf(host);
+  /** Without looking it up. */
+  knownOf = (host: string) => this.door.knownOf(host);
   faultOf = (url: URL) => this.door.faultOf(url);
   /** Of its own door, for the question that the door asks. */
   isDoor = ({ isProxy, host, port }: Electron.AuthInfo) => isProxy && host === '127.0.0.1' && port === this.door.port;

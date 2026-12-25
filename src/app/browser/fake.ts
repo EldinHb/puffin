@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { browserRequests, ProblemError, type BrowserEvent, type BrowserMethod, type BrowserParams, type BrowserResult, type Did, type Key, type Page, type PageWork, type Pointed, type Wanted } from '../../protocol/index.ts';
+import { browserRequests, ProblemError, type BrowserEvent, type BrowserMethod, type BrowserParams, type BrowserResult, type Did, type Key, type Page, type PageWork, type Pointed } from '../../protocol/index.ts';
 import { hostOf, reachOfName, shownAddress, typedAddress } from './addresses.ts';
 import type { AnyBrowser } from './browser.ts';
+import { whatOf } from './hand.ts';
 
 const PACE = 150;
 
@@ -41,9 +42,9 @@ export class FakeBrowser implements AnyBrowser {
     if (!mine && job.do !== 'open') return tell(id, { type: 'failed', message: 'No page is open. Use browser_open first.' });
     const address = job.do === 'open' ? typedAddress(job.address) : mine!.page.address;
     const { host: site } = new URL(address);
-    const what: Wanted['what'] = job.do === 'click' || job.do === 'type' ? 'act' : 'look';
+    const what = whatOf(job);
     const isSignedIn = this.signedIn.has(`${projectId} ${site}`) || address.includes('sign-in');
-    const isAllowed = (what === 'act' ? may.act : may.look).some((one) => one.site === site && (one.signedIn || !isSignedIn)) || (!isSignedIn && ['act', what].includes(may.others));
+    const isAllowed = what === 'debug' || what === 'script' ? may[what].includes(site) : (what === 'act' ? may.act : may.look).some((one) => one.site === site && (one.signedIn || !isSignedIn)) || (!isSignedIn && ['act', what].includes(may.others));
     if (!isAllowed) return tell(id, { type: 'wants', wanted: { what, address, site, reach: reachOfName(hostOf(new URL(address))) ?? 'internet', isSignedIn } });
     const one = mine ?? this.add(projectId, chatId);
     if (!mine) this.tell({ type: 'opened', page: one.page, from: null });
@@ -58,6 +59,9 @@ export class FakeBrowser implements AnyBrowser {
       }
       const small = picture(one.page);
       if (what === 'act') return did({ about: 'button “Share garden”', page: `Address: ${address}\n\nNew on it:\n[2] text "Shared"`, small });
+      if (job.do === 'errors' && !job.all) return did({ said: ['No errors since the last look.'] });
+      if (what === 'script') return did({ page: '"Garden"', small });
+      if (what === 'debug') return did({ page: job.do === 'styles' ? 'Element: button “Share garden”\nBox: 160 x 44 at 24, 300' : job.do === 'errors' ? 'log: The roses are ready.' : `[1] GET ${address} 200 (document, text/html, 12 ms, 420 bytes)` });
       did({ page: `Address: ${address}\nTitle: ${one.page.title}\n\n[1] button "Share garden"`, small });
     }, PACE * 2);
   }

@@ -2,10 +2,10 @@ import type { EnginePlugin, Host } from '../../plugin-api/index.ts';
 import { agentsHalf } from './engine.ts';
 import { browser, manifest, type Listens } from './contract.ts';
 
-/** Nothing really listens: 3000 is the first folder of the user, 5432 a database, and the rest is nobody. */
+/** Nothing really listens, but for a server that a test started: 3000 is the first folder of the user, 5432 a database, and the rest is nobody. */
 const played = (host: Host, port: number): Listens | null => {
   const [first] = host.repositories();
-  if (port === 3000) return { program: 'node', place: first ? { kind: 'own', repositoryId: first.id } : null };
+  if (port === 3000 || port === Number(process.env.PUFFIN_TEST_OWN)) return { program: 'node', place: first ? { kind: 'own', repositoryId: first.id } : null };
   return port === 5432 ? { program: 'postgres', place: null } : null;
 };
 

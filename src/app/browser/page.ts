@@ -1,5 +1,6 @@
 import { WebContentsView, type AuthInfo, type DownloadItem, type Event, type Input, type Rectangle, type WebContents } from 'electron';
 import { randomUUID } from 'node:crypto';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { visible, type BrowserEvent, type Page as Shown, type Reach, type Refused } from '../../protocol/index.ts';
 import { hostOf, shownAddress } from './addresses.ts';
 import { fileName } from './file-name.ts';
@@ -9,6 +10,8 @@ import type { Owner, Profile } from './profile.ts';
 
 /** How long after a click or key of the user a page may open or save something, in milliseconds. */
 const FRESH = 2000;
+/** How long a page may take to leave after a script of an agent ran in it, in milliseconds. */
+const ENDS = 3000;
 const LONGEST_TEXT = 2000;
 const STILL_QUALITY = 85;
 
@@ -48,6 +51,10 @@ export class Page implements Owner {
   /** The navigation of now once more, for when the page first asks whether the user wants to leave. */
   private again: (() => void) | null = null;
   private mayLeave = false;
+  /** The sandbox of its chat is on, and what an agent made or ran can be in this document. */
+  private isConfined = false;
+  /** The document that comes next is one that the user asked for. */
+  private isByUser = false;
   private isNew = true;
   private isClosed = false;
 
@@ -70,6 +77,9 @@ export class Page implements Owner {
     this.page.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
     this.follow();
   }
+
+  /** The document that it has now, or that comes, was sent for with a form. */
+  isForm = false;
 
   /** Of the document that is there now. The empty page is of the user. */
   reach: Reach = 'computer';
@@ -116,6 +126,8 @@ export class Page implements Owner {
     if (to === 'stop') return page.stop();
     this.answer(false); // It waits for an answer that nobody will give.
     if (to === 'reload' && this.wanted && this.shown.problem) return this.go(this.wanted);
+    // Chromium wants to ask first whether it may send the form once more. Electron cannot ask that, and the page would hang.
+    if (to === 'reload' && this.isForm) return this.go(page.getURL().split('#')[0]!);
     this.again = () => this.step(to);
     this.startReach = 'computer';
     this.begin(null);
@@ -171,7 +183,9 @@ export class Page implements Owner {
       state: () => this.state(),
       go: (address) => this.go(address),
       isSignedIn: (address) => this.around.isSignedIn(address),
-      reachOf: (url) => this.profile.reachOf(hostOf(url)),
+      reachOf: (url) => (this.isConfined ? Promise.resolve(this.profile.knownOf(hostOf(url))) : this.profile.reachOf(hostOf(url))),
+      confine: (isConfined) => (this.isConfined = isConfined),
+      renew: () => void this.renew(),
       forgetInput: () => (this.inputAt = 0),
       changed: () => this.isClosed || this.around.changed(),
     }));
@@ -186,9 +200,24 @@ export class Page implements Owner {
     this.hand?.giveBack();
   }
 
-  /** What the user does with the bar around the page, and not in it. */
-  take() {
+  /** What the user does with the bar around the page, and not in it. `isNext`: with it comes another document, which is theirs. */
+  take(isNext = false) {
     this.hand?.take();
+    this.isByUser = isNext;
+  }
+
+  /** The same address as a new document, so that nothing of a script goes on. */
+  private async renew() {
+    const { page } = this;
+    const address = page.getURL();
+    let isThere = false;
+    page.once('did-navigate', () => (isThere = true));
+    this.mayLeave = true;
+    this.step('reload');
+    await sleep(ENDS);
+    if (isThere || this.isClosed || page.getURL() !== address) return;
+    page.forcefullyCrashRenderer(); // It is so busy that it does not even leave.
+    this.go(address);
   }
 
   // What the profile asks.
@@ -196,6 +225,28 @@ export class Page implements Owner {
   mayVisit = (url: URL): Promise<boolean> => this.hand?.mayVisit(url) ?? Promise.resolve(true);
 
   mayFrame = (url: URL): Promise<boolean> => this.hand?.mayFrame(url) ?? Promise.resolve(true);
+
+  isBound = async (isPage: boolean) => {
+    const address = this.page.getURL();
+    return this.isConfined && !(isPage && this.isByUser) && /^https?:/.test(address) && (await this.profile.originOf(hostOf(new URL(address)))) === 'computer';
+  };
+
+  /** For a worker, which can belong to several pages. */
+  isBoundAt = (origin: string) => this.isConfined && URL.canParse(this.page.getURL()) && new URL(this.page.getURL()).origin === origin;
+
+  mayAsk = async (url: URL, isPage: boolean): Promise<boolean> => {
+    if (isPage && this.hand?.holds) return this.hand.mayVisit(url);
+    if (await this.hand?.isAllowed(url)) return true;
+    if (this.stopped.has(url.host)) return false;
+    this.stopped.add(url.host);
+    const text = `This page wanted ${isPage ? 'to open' : 'something from'} ${url.host}. An agent worked on it with the sandbox on, so it did not get there.`;
+    const allow = isPage ? { text: 'Open it', act: () => this.go(url.href) } : { text: 'Load the page with that', act: () => this.step('reload') };
+    this.refuse(text, allow, `The page wanted something from ${url.host}, and did not get it: the sandbox is on, and the user did not allow that site. If it matters, open that site with browser_open once, which asks the user, and then load the page again.`);
+    return false;
+  };
+
+  /** Hosts that it did not reach, each said once. */
+  private readonly stopped = new Set<string>();
 
   startedFrom(): Reach | null {
     const from = this.startReach;
@@ -222,9 +273,9 @@ export class Page implements Owner {
 
   private isFresh = () => Date.now() - this.inputAt < FRESH;
 
-  private refuse(text: string, allow?: { text: string; act: () => void }) {
+  private refuse(text: string, allow?: { text: string; act: () => void }, forAgent = text) {
     if (this.isClosed) return;
-    this.hand?.note(text);
+    this.hand?.note(forAgent);
     this.shown.refused = { id: randomUUID(), text, allow: allow?.text ?? null } satisfies Refused;
     this.onAllow = allow?.act ?? null;
     this.around.changed();
@@ -243,6 +294,7 @@ export class Page implements Owner {
     for (const event of ['did-start-loading', 'did-stop-loading'] as const) page.on(event as 'did-start-loading', changed);
     page.on('did-navigate-in-page', () => {
       this.startReach = null;
+      this.isByUser = false;
       changed();
     });
     page.on('page-title-updated', changed);
@@ -250,6 +302,7 @@ export class Page implements Owner {
     // Whoever navigates, only to a web page. Where to is looked at with the request itself.
     page.on('will-frame-navigate', (event) => {
       const { protocol } = new URL(event.url);
+      if (event.isMainFrame) this.isByUser = false;
       if (['http:', 'https:'].includes(protocol) || (!event.isMainFrame && ['about:', 'blob:', 'data:'].includes(protocol))) {
         if (!event.isMainFrame) return;
         this.wanted = event.url;
@@ -261,18 +314,20 @@ export class Page implements Owner {
     });
     page.setWindowOpenHandler(({ url }) => {
       const isWeb = /^https?:/i.test(url);
-      if (isWeb && this.isFresh()) {
+      if (isWeb && this.isFresh() && !(this.isConfined && this.profile.knownOf(hostOf(new URL(url))) !== 'computer')) {
         this.inputAt = 0;
         this.around.opens(url, this.reach);
       } else if (isWeb && this.hand?.holds && this.hand.isWarm) {
         this.hand.note('The page opened a new page. It opens in the place of this one.');
         this.go(url, this.reach);
-      } else if (isWeb) this.refuse(`This page wanted to open ${shownAddress(url)} in a new page, without a click of you.`, { text: 'Open it', act: () => this.around.opens(url, this.reach) });
+      } else if (isWeb) this.refuse(`This page wanted to open ${shownAddress(url)} in a new page${this.isFresh() ? '. An agent worked on it with the sandbox on, so Puffin asks you first' : ', without a click of you'}.`, { text: 'Open it', act: () => this.around.opens(url, this.reach) });
       else this.refuse('This page wanted to open a new page that is not on the web.');
       return { action: 'deny' };
     });
     page.on('did-navigate', (_, address, code) => {
       this.mayLeave = false;
+      if (this.isByUser) this.isConfined = this.isByUser = false;
+      this.stopped.clear();
       this.startReach = null; // Going back can need no request.
       void this.point(false);
       const url = URL.canParse(address) ? new URL(address) : null;

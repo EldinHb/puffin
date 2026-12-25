@@ -8,6 +8,8 @@ import { filesInPatch, isPatchCommand, ruleFor, whatItDoes } from '../src/engine
 import { CodexGuard, type HookCall } from '../src/engine/agents/codex-guard.ts';
 import { instructionsFor, projectInstructions } from '../src/engine/agents/codex-instructions.ts';
 import { dollarsFor } from '../src/engine/agents/codex-program.ts';
+import { CodexReader } from '../src/engine/agents/codex-reader.ts';
+import type { TurnEvents } from '../src/engine/agents/agent.ts';
 import { startTurnServer } from '../src/engine/agents/turn-server.ts';
 import { whatFolderBrings } from '../src/engine/folder.ts';
 
@@ -241,4 +243,25 @@ test('only who has the secret of the turn reaches the tools and the hook, and wr
   expect(await call({ word: 'hi' })).toMatchObject({ result: { content: [{ text: 'said hi' }] } });
   expect(await call({})).toMatchObject({ result: { isError: true } });
   server.close();
+});
+
+test('a patch that does not fit fails as a step when Codex goes on, because Codex says nothing of it', () => {
+  const steps = new Map<string, string>();
+  const events = { chosenModel: () => {}, text: () => {}, step: (id: string, { state }: { state: string }) => steps.set(id, state) } as unknown as TurnEvents;
+  const reader = new CodexReader(folder, [], events, 'gpt-6-luna', (model) => model);
+  const patch = (id: string) => reader.before({ tool_use_id: id, tool_name: 'apply_patch', tool_input: { command: '*** Update File: a.css' } } as unknown as HookCall);
+  const item = (id: string, status: string) => ({ item: { id, type: 'fileChange', status, changes: [{ path: 'a.css', kind: { type: 'update' } }] } }) as never;
+  patch('one');
+  expect(steps.get('one')).toBe('working');
+  patch('two');
+  expect(steps.get('one')).toBe('failed');
+  reader.note('item/started', item('two', 'inProgress'));
+  reader.note('item/agentMessage/delta', { itemId: 'said', delta: 'x' });
+  expect(steps.get('two')).toBe('working'); // Codex told of this one, and will say how it ended.
+  reader.note('item/completed', item('two', 'completed'));
+  patch('three');
+  reader.note('item/agentMessage/delta', { itemId: 'said', delta: 'y' });
+  patch('four');
+  reader.result({ status: 'completed' } as never, false);
+  expect([...steps]).toEqual([['one', 'failed'], ['two', 'done'], ['three', 'failed'], ['four', 'failed']]);
 });

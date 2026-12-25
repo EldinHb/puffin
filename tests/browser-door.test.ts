@@ -16,9 +16,10 @@ async function atDoor(names: Record<string, Reach> = {}, upstream: string | null
     looked.push(host);
     return names[host] ? Promise.resolve([{ address: '127.0.0.1', reach: names[host] }]) : Promise.reject(new Error('ENOTFOUND'));
   };
-  const door = new Door(() => Promise.resolve(upstream), lookUp);
+  const door = new Door(() => Promise.resolve(upstream), lookUp, 100);
   await door.listen();
   const server = await serve();
+  for (const [name, reach] of Object.entries(names)) if (reach === 'internet') door.admit(new URL(`http://${name}:${server.port}/`), reach);
   closing.push(() => door.close(), () => server.close());
   const key = (password = door.password) => ({ 'proxy-authorization': `Basic ${Buffer.from(`${door.user}:${password}`).toString('base64')}` });
   const get = (address: string, headers: Record<string, string> = key(), method = 'GET') =>
@@ -68,12 +69,14 @@ test('nobody passes without its password', async () => {
 });
 
 test('nothing near is reached unless somebody near asked for exactly that port', async () => {
-  const { door, get, tunnel, server } = await atDoor({ 'inside.test': 'network' });
+  const { door, get, tunnel, server, looked } = await atDoor({ 'inside.test': 'network' });
   const near = ['localhost', '127.0.0.1', '[::1]', 'inside.test'].map((host) => `${host}:${server.port}`);
-  for (const host of near) {
-    expect(await get(`http://${host}/`)).toMatchObject({ code: 403, body: '' });
-    expect(await tunnel(host)).toBe(403);
-  }
+  for (const isAsked of [false, true])
+    for (const host of near) {
+      if (isAsked) door.admit(new URL(`http://${host}/`), 'internet'); // By a page from there.
+      expect(await get(`http://${host}/`)).toMatchObject({ code: 403, body: '' });
+      expect(await tunnel(host)).toBe(403);
+    }
   expect(server.came).toEqual([]);
   expect(door.faultOf(new URL(`http://${near[0]}/`))).toContain('on this computer');
 
@@ -82,6 +85,16 @@ test('nothing near is reached unless somebody near asked for exactly that port',
   expect(await tunnel(near[0]!)).toBe(200);
   expect((await get(`http://${near[1]}/`)).code).toBe(403);
   expect((await get('http://localhost:1/')).code).toBe(403);
+
+  // A page can have the browser connect to a name without a request that anybody judged. Then not even the name goes out.
+  looked.length = 0;
+  expect(await tunnel('secret.outside.test:443')).toBe(403);
+  expect((await get('http://secret.outside.test/')).code).toBe(403);
+  expect(looked).toEqual([]);
+  // The browser can be early with one that is allowed.
+  const early = tunnel(`app.localhost:${server.port}`);
+  setTimeout(() => door.admit(new URL(`http://app.localhost:${server.port}/`), 'computer'), 30);
+  expect(await early).toBe(200);
 });
 
 test('a name that moves to this computer is not followed there, and its page does not come nearer', async () => {
@@ -118,6 +131,7 @@ test('it passes on what comes, without what is between the browser and itself', 
   expect((await get(at('/post'), key(), 'POST')).body).toBe('hello');
   // An answer that would make the browser give the password of the door to somebody else.
   expect((await get(at('/proxy'))).code).toBe(502);
+  door.admit(new URL('http://nowhere.test/'), 'internet');
   expect((await get('http://nowhere.test/')).code).toBe(502);
   expect(door.faultOf(new URL('http://nowhere.test/'))).toBe('Puffin cannot find nowhere.test.');
 });
@@ -132,6 +146,7 @@ test('behind the proxy of a company it goes through that, and never for what is 
   await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve));
   closing.push(() => proxy.close());
   const { get, tunnel, door, server } = await atDoor({}, `127.0.0.1:${(proxy.address() as AddressInfo).port}`);
+  for (const one of ['http://example.com', 'https://example.com', 'https://no.example.com', 'http://printer']) door.admit(new URL(one), 'internet');
   expect((await get('http://example.com/a?b')).body).toBe('by the proxy');
   expect(await tunnel('example.com:443')).toBe(200);
   expect(await tunnel('no.example.com:443')).toBe(502);

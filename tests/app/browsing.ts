@@ -1,5 +1,5 @@
 import { _electron, expect, test as base, type ElectronApplication, type Page as Window } from '@playwright/test';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Bridge, BrowserEvent, BrowserMethod, BrowserParams, BrowserReply, BrowserResult, Page, Reach } from '../../src/protocol/index.ts';
 import { serve, type Server } from '../browser-servers.ts';
@@ -28,7 +28,7 @@ export class Browsing {
     this.name({});
     this.app = await _electron.launch({
       args: ['.', '--use-mock-keychain', `--unsafely-treat-insecure-origin-as-secure=${this.at('')}`],
-      env: { ...process.env, PUFFIN_HOME: this.home, PUFFIN_HIDDEN: '1', PUFFIN_BROWSER: 'real', PUFFIN_TEST_NAMES: join(this.home, 'names.json') },
+      env: { ...process.env, PUFFIN_HOME: this.home, PUFFIN_HIDDEN: '1', PUFFIN_BROWSER: 'real', PUFFIN_TEST_NAMES: join(this.home, 'names.json'), PUFFIN_TEST_OWN: `${this.own.port}` },
     });
     this.app.context().on('dialog', () => {}); // Otherwise Playwright answers them.
     this.window = await this.app.firstWindow();
@@ -135,6 +135,9 @@ export class Browsing {
       for (const type of ['mouseDown', 'mouseUp'] as const) page.sendInputEvent({ type, x: x, y: y, button: 'left', clickCount: 1 });
     }, [address, x, y] as const);
   }
+
+  /** The names that somebody asked the system for. */
+  looked = () => (existsSync(join(this.home, 'names.json.looked')) ? readFileSync(join(this.home, 'names.json.looked'), 'utf8').split('\n').filter(Boolean) : []);
 
   seen = () => this.app.evaluate(() => (globalThis as { seen?: string[] }).seen);
   told = () => this.window.evaluate(() => (globalThis as Global).told);

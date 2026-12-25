@@ -3,7 +3,10 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { visible, type BrowserJob, type Did, type May, type Page as Shown, type Reach, type Wanted } from '../../protocol/index.ts';
 import { shownAddress, typedAddress } from './addresses.ts';
 import { newIn, outlineOf, partOf, type AxNode } from './outline.ts';
-import { besideFrames, drawn, FRAMES, pictureForAgent, pictureOf, SECRET, within, type Ask } from './point.ts';
+import { besideFrames, drawn, FRAMES, pictureForAgent, pictureOf, readIn, SECRET, within, type Ask } from './point.ts';
+import { PageRecord } from './record.ts';
+import { runIn } from './script.ts';
+import { stylesOf, type Sheet } from './styles.ts';
 
 // The hand of an agent on a page: it does what the engine sent, and only where the user said yes. The user has
 // the same page, and to Electron both look the same. So what comes while the hand moves is counted, and what is
@@ -16,7 +19,7 @@ const FILE_AFTER = 6000;
 const LOADS_AT_MOST = 15_000;
 const LONGEST_PART = 20_000;
 const LONGEST_NEWS = 4000;
-const MOST_FAULTS = 50;
+const MOST_NOTES = 50;
 const WIDEST_SMALL = 480;
 const WIDEST = 1280;
 
@@ -28,6 +31,10 @@ export interface Body {
   go(address: string): void;
   isSignedIn(address: string): Promise<boolean>;
   reachOf(url: URL): Promise<Reach>;
+  /** Whether this document may ask nothing of other computers without a yes. */
+  confine(isConfined: boolean): void;
+  /** The same page as a new document. */
+  renew(): void;
   /** Forgets that the user clicked a moment ago. */
   forgetInput(): void;
   changed(): void;
@@ -42,7 +49,7 @@ export class Hand {
   private isOn = false;
   private isTaken = false;
   private round = '';
-  private may: May = { look: [], act: [], others: 'none' };
+  private may: May = { look: [], act: [], others: 'none', debug: [], script: [], isInSandbox: false };
   private isBusy = false;
   private isMoving = false;
   /** Inputs of the hand that Electron still has to tell of. */
@@ -52,19 +59,28 @@ export class Hand {
   private nodes = new Map<number, number>();
   private count = 0;
   private notes: string[] = [];
-  private faults: string[] = [];
+  private readonly record: PageRecord;
+  private readonly sheets = new Map<string, Sheet>();
+  /** A script of the agent ran in this document, so something of it can go on there. */
+  private isScripted = false;
+  private script: AbortController | null = null;
   private leads: Wanted | null = null;
   private last: Promise<unknown> = Promise.resolve();
   private files?: NodeJS.Timeout;
 
   constructor(private readonly body: Body) {
     const { contents } = body;
+    this.record = new PageRecord(body.ask, () => {
+      const { mainFrame } = contents;
+      return { site: hostIn(contents.getURL()), isAlone: mainFrame.framesInSubtree.length === 1 };
+    });
     contents.debugger.on('message', (_, name, params: object, session?: string) => {
       if (!session) this.hear(name, params);
     });
     contents.on('did-navigate', () => {
       this.numbers.clear();
       this.nodes.clear();
+      this.isScripted = false;
     });
   }
 
@@ -97,6 +113,7 @@ export class Hand {
   take() {
     if (!this.holds) return;
     this.isTaken = true;
+    this.script?.abort();
     this.body.changed();
   }
 
@@ -108,7 +125,7 @@ export class Hand {
 
   /** For the agent to hear with its next answer. */
   note(text: string) {
-    if (this.holds && this.notes.length < MOST_FAULTS) this.notes.push(text);
+    if (this.holds && this.notes.length < MOST_NOTES) this.notes.push(text);
   }
 
   /** Whether the page may go there. Said for every request for a page, so also for a redirect. */
@@ -120,6 +137,9 @@ export class Hand {
     if (!this.isBusy) this.note(`The page wanted to go to ${wanted.site} by itself, and stayed where it was.`);
     return false;
   }
+
+  /** Without a question. */
+  isAllowed = async (url: URL) => !(await this.wants('look', url));
 
   /** The same for what a frame in the page wants to show, but only where the user is signed in: the agent would be there with their name. */
   async mayFrame(url: URL): Promise<boolean> {
@@ -140,9 +160,11 @@ export class Hand {
 
   over() {
     if (!this.isOn) return;
-    this.isOn = this.isTaken = false;
+    // What the user goes on with is theirs, with all that they typed in it.
+    if (this.isScripted && !this.isTaken) this.body.renew();
+    this.isOn = this.isTaken = this.isScripted = false;
     this.notes = [];
-    this.faults = [];
+    this.record.end();
     this.leads = null;
     clearTimeout(this.files);
     this.files = setTimeout(() => void this.quiet('Page.setInterceptFileChooserDialog', { enabled: false }), Math.max(0, this.movedAt + FILE_AFTER - Date.now()));
@@ -157,18 +179,21 @@ export class Hand {
       if (round !== this.round) this.isTaken = false; // The user wrote since then.
       this.round = round;
       this.may = may;
+      this.body.confine(may.isInSandbox && may.others !== 'act');
       if (!this.isOn) await this.begin();
       this.check(signal);
       const address = job.do === 'open' ? typedAddress(job.address) : body.contents.getURL();
       if (!/^https?:/.test(address)) throw new Refusal(job.do === 'open' ? 'The browser only opens web pages.' : 'No page is open. Use browser_open first.');
-      const wanted = await this.wants(job.do === 'click' || job.do === 'type' ? 'act' : 'look', new URL(address));
+      const what = whatOf(job);
+      const wanted = await this.wants(what, new URL(address));
       if (wanted) return { type: 'wants', wanted };
       this.check(signal);
       this.leads = null;
       const done = await this.do(job, address, signal);
       // It can have gone elsewhere meanwhile, where the agent may not look.
       const now = body.contents.getURL();
-      if (/^https?:/.test(now) && (await this.wants('look', new URL(now)))) Object.assign(done, { page: '', picture: null, small: null, about: null, leads: this.leads ?? (await this.wants('look', new URL(now))) });
+      if ((what === 'debug' || what === 'script') && hostIn(now) !== hostIn(address)) Object.assign(done, { page: '', small: null, about: null, said: ['The page went to another site meanwhile, so nothing of it comes back.'] });
+      else if (/^https?:/.test(now) && (await this.wants('look', new URL(now)))) Object.assign(done, { page: '', picture: null, small: null, about: null, leads: this.leads ?? (await this.wants('look', new URL(now))) });
       return { type: 'done', page: '', about: null, small: null, picture: null, leads: this.leads, ...done, said: [...this.notes.splice(0), ...(done.said ?? [])] };
     } catch (error) {
       if (error instanceof Taken) return { type: 'taken' };
@@ -184,6 +209,7 @@ export class Hand {
     clearTimeout(this.files);
     this.body.changed();
     for (const name of ['DOM.enable', 'Runtime.enable', 'Log.enable', 'Page.enable']) await within(this.body.ask(name));
+    await this.record.begin();
     await within(this.body.ask('Page.setInterceptFileChooserDialog', { enabled: true }));
   }
 
@@ -195,6 +221,7 @@ export class Hand {
   private async wants(what: Wanted['what'], url: URL): Promise<Wanted | null> {
     const site = url.host;
     const isSignedIn = await this.body.isSignedIn(url.href);
+    if (what === 'debug' || what === 'script') return this.may[what].includes(site) ? null : { what, address: shownAddress(url.href), site, reach: await this.body.reachOf(url), isSignedIn };
     const list = what === 'act' ? this.may.act : this.may.look;
     const isFree = !isSignedIn && (this.may.others === 'act' || this.may.others === what);
     if (isFree || list.some((one) => one.site === site && (one.signedIn || !isSignedIn))) return null;
@@ -232,9 +259,41 @@ export class Hand {
         return { page: await this.where(), picture, small: await this.small() };
       }
       case 'errors': {
-        const faults = this.faults.splice(0);
-        return faults.length ? { page: faults.join('\n') } : { said: ['No errors since the last look.'] };
+        const { lines, left, lost } = this.record.taken(job.all && job.all.filter, LONGEST_PART);
+        const said = [...(lost ? [`There were ${lost} older messages, which are gone.`] : []), ...(left ? [`There are ${left} more: ask again.`] : [])];
+        return lines.length ? { page: lines.join('\n'), said } : { said: [...said, job.all ? 'No such messages since the last look.' : 'No errors since the last look.'] };
       }
+      case 'requests': {
+        if (job.number !== null) {
+          const details = await this.record.details(job.number);
+          if (details === null) throw new Refusal(`There is no request ${job.number} of this page. Look at the list first.`);
+          return { page: details };
+        }
+        const all = this.record.list(job.filter);
+        let room = LONGEST_PART;
+        const last = all.slice(all.findLastIndex((line) => (room -= line.length + 1) < 0) + 1);
+        const said = last.length < all.length ? [`These are the last ${last.length} of ${all.length}. Use a filter for older ones.`] : [];
+        return last.length ? { page: last.join('\n'), said } : { said: ['No such requests since you began to use the page in this turn. Open it again to see how it loads.'] };
+      }
+      case 'styles': {
+        const { objectId, about } = await this.element(job.number ?? (await this.found(job.selector!)));
+        await within(body.ask('CSS.enable'));
+        try {
+          const contextId = await this.world();
+          const own = new URL(address).origin;
+          const read = (one: string) => {
+            if (new URL(one).origin !== own) return Promise.resolve('');
+            this.record.ours.add(one);
+            return readIn(body.ask, contextId, one);
+          };
+          return { about, page: await stylesOf(body.ask, objectId, about || job.selector || '', this.sheets, read, address) };
+        } finally {
+          await this.quiet('CSS.disable');
+          this.sheets.clear();
+        }
+      }
+      case 'script':
+        return this.runs(job.code, job.seconds * 1000, address, signal);
       case 'wait': {
         const until = Date.now() + job.seconds * 1000;
         for (;;) {
@@ -417,11 +476,54 @@ export class Hand {
     return about;
   }
 
+  /** The number of the first element that fits. */
+  private async found(selector: string): Promise<number> {
+    const { result, exceptionDetails } = (await within(this.body.ask('Runtime.evaluate', { expression: `document.querySelector(${JSON.stringify(selector)})`, contextId: await this.world() }))) as { result: { objectId?: string }; exceptionDetails?: unknown };
+    if (exceptionDetails) throw new Refusal('This is not a CSS selector.');
+    if (!result.objectId) throw new Refusal('Nothing on the page fits this selector.');
+    const { node } = (await within(this.body.ask('DOM.describeNode', { objectId: result.objectId }))) as { node: { backendNodeId: number } };
+    return this.numberOf(node.backendNodeId);
+  }
+
+  /** In the document that is there now and in no other, not even when the page goes elsewhere this very moment. */
+  private async runs(code: string, time: number, address: string, signal: AbortSignal) {
+    const { body } = this;
+    const { frameTree } = (await within(body.ask('Page.getFrameTree'))) as { frameTree: { frame: { id: string } } };
+    const world = this.record.worldOf(frameTree.frame.id, hostIn(address));
+    if (!world) throw new Refusal('The page is not ready for a script. Try it again.');
+    this.check(signal);
+    const stop = (this.script = new AbortController());
+    body.forgetInput();
+    this.isMoving = this.isScripted = true; // What it does is not a click of the user.
+    let ran: Awaited<ReturnType<typeof runIn>> | null = null;
+    try {
+      ran = await runIn(body.ask, world, code, time, AbortSignal.any([signal, stop.signal]));
+    } catch (error) {
+      this.check(signal);
+      if (!/context|navigated|closed|find/i.test((error as Error).message)) throw error; // Otherwise the document is gone.
+    } finally {
+      this.script = null;
+      this.isMoving = false;
+      this.movedAt = Date.now();
+      body.forgetInput();
+    }
+    await this.settle(signal);
+    this.check(signal);
+    this.wasElsewhere = false;
+    const small = await this.small();
+    if (!ran) return { said: ['The page went to another address before the script gave an answer.'], small };
+    if (ran.isLate) return { said: [`The script was not ready after ${time / 1000} seconds. Puffin stopped it, but what it waits for can still come. Open the page again to be rid of it.`], small };
+    return { page: ran.text, small };
+  }
+
   private hear(name: string, params: object) {
     if (!this.isOn) return;
+    if (name === 'CSS.styleSheetAdded') {
+      const { header } = params as { header: Sheet };
+      return void this.sheets.set(header.styleSheetId, header);
+    }
     if (name === 'Page.fileChooserOpened') return this.note('The page asked for a file from the computer of the user. Agents cannot give one: ask the user to do it.');
-    const text = faultOf(name, params);
-    if (text !== null && this.faults.length < MOST_FAULTS) this.faults.push(visible(text).slice(0, 500));
+    this.record.hear(name, params);
   }
 
   /** For what may fail because the page is gone. */
@@ -513,20 +615,5 @@ const ENTER = `function () {
   key('keyup');
 }`;
 
-function faultOf(name: string, params: object): string | null {
-  if (name === 'Runtime.exceptionThrown') {
-    const { exceptionDetails: one } = params as { exceptionDetails: { text: string; url?: string; lineNumber: number; exception?: { description?: string } } };
-    return `Error: ${one.exception?.description ?? one.text}${one.url ? ` (${withoutQuery(one.url)}:${one.lineNumber + 1})` : ''}`;
-  }
-  if (name === 'Runtime.consoleAPICalled') {
-    const { type, args } = params as { type: string; args: { value?: unknown; description?: string }[] };
-    return type === 'error' || type === 'assert' ? `Console: ${args.map(({ value, description }) => (typeof value === 'string' ? value : (description ?? JSON.stringify(value)))).join(' ')}` : null;
-  }
-  if (name === 'Log.entryAdded') {
-    const { entry } = params as { entry: { level: string; text: string; url?: string } };
-    return entry.level === 'error' ? `${entry.text}${entry.url ? ` (${withoutQuery(entry.url)})` : ''}` : null;
-  }
-  return null;
-}
-
-const withoutQuery = (address: string) => address.split(/[?#]/)[0]!;
+export const whatOf = (job: BrowserJob): Wanted['what'] => (job.do === 'click' || job.do === 'type' ? 'act' : job.do === 'script' ? 'script' : job.do === 'requests' || job.do === 'styles' || (job.do === 'errors' && job.all) ? 'debug' : 'look');
+const hostIn = (address: string) => (URL.canParse(address) ? new URL(address).host : '');

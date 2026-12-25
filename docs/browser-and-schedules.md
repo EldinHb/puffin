@@ -1,6 +1,6 @@
 # The browser and scheduled tasks: the design of milestone 5
 
-Decided. **Built so far:** schedules without their screens (S1 and S2), the browser for you (W1) and for agents (W3), without its tab, and what Point needs of the app and the engine (half of W4). **Measured** means tried in a hidden Electron 45.8.2 on a page of our own on localhost. Both are built-in plugins like the others (`docs/tools.md`).
+Decided. **Built so far:** schedules without their screens (S1 and S2), the browser for you (W1) and for agents (W3), with tools to find out how a page works, without its tab, and what Point needs of the app and the engine (half of W4). **Measured** means tried in a hidden Electron 45.8.2 on a page of our own on localhost. Both are built-in plugins like the others (`docs/tools.md`).
 
 # Browser
 
@@ -36,10 +36,26 @@ The same for all three agents, through Puffin's own tools. Each answers with wha
 | `browser_click`, `browser_type` | On such a number. Type can also press Enter or choose in a list. A click on a list that opens a menu is refused and says so: the menu is of the system, and no agent can click there |
 | `browser_picture` | The visible part, or one element |
 | `browser_errors`, `browser_wait` | Errors of the console and failed requests since the last look. Waits until a text is there or gone, at most 30 seconds |
+| `browser_errors` with `all`, **own server only** | All messages of the console since the last look, with level, text and place, and a filter |
+| `browser_requests`, **own server only** | What the page asked since the agent has it: method, address, status, kind, time and size. One in full: headers, what was sent and what was answered. Of another site only the address and how it ended |
+| `browser_styles`, **own server only** | Of one element: its box and place, the computed values that are not the usual ones, and each rule with what counts and what loses, with file and line through the source map |
+| `browser_script`, **own server only** | Runs JavaScript in the page, as in its console, and gives the answer or the error with its stack. At most 30 seconds and 20,000 characters |
 
-No tool runs a script in the page, or gives cookies, storage or the value of a field for a password, a code or a card; in the agent's pictures such a field is empty. Puffin goes by what the page says that the field is for. A click does not happen when something else lies on top of the element.
+Those for every site give no cookies, storage or value of a field for a password, a code or a card; in the agent's pictures such a field is empty. Puffin goes by what the page says that the field is for. A click does not happen when something else lies on top of the element.
 
 **Frames.** An approved page can hold a frame of a site that you did not allow, also an invisible one over a button. So the agent never clicks or types in a frame: it hears that one is there. While its click is on its way, every frame lets clicks through to the page itself, so a page cannot slide one in at the last moment. Typing and Enter do not use the keyboard but go straight to the field, because a page can hand the keyboard to a frame. A frame of a site where you signed in stays empty while the agent has the page, unless you allowed that site with your sign-in. In the agent's pictures all frames are hidden as soon as one shows another site. An image that a page takes from such a site is not a frame, and can be in a picture.
+
+**How a page works** is only shown on the chat's own server (below), in no mode anywhere else, and no question changes that: not on another port, a server in Docker or an outside site. The host is checked when a tool begins and again when its answer comes. When the page went to another site meanwhile, nothing of it comes back. Each message and request is kept with the site that it came from, so those of a frame of another site or port are left out. Cookies, `authorization` and what looks like a key or a password by its name or shape read “(hidden)”, in addresses, headers, bodies and messages, also in the answer of a script. That keeps out what is there by accident. It is no wall: a script can turn a value around first.
+
+**What a script can reach** is what the page itself can:
+
+- everything in the page, also what you typed there, and its storage;
+- cookies that scripts may read. **All servers on `localhost` share their cookies**, whatever their port, so also those that another program of this project set. Not cookies marked `HttpOnly`;
+- the network as the page: with the sandbox off anywhere, as commands can. It can send to another port of this computer, but not read the answer unless that server allows it.
+
+It cannot reach a frame of another site or port, Puffin, files, or your sign-ins elsewhere. It is tied to the one document that was there when it began. If that is gone, it runs nowhere. Nothing that it does counts as a click of yours: no download, no new tab, no sign-in. A script that sends the page elsewhere asks as a link does.
+
+**After the turn nothing of it goes on.** When its time is over or you stop the turn, Puffin ends what runs. When the turn is over, a page in which a script ran is loaded again, also when it is too busy to leave; then its process is ended. What you took over stays as it is, with what the script left there, until you load it again. Kept things stay too: storage, cookies and a service worker, which the page could make as well.
 
 **What each mode allows.** The engine decides this, so no agent's own Auto judges it. “Click” is typing too, and “once” is once per site.
 
@@ -52,6 +68,8 @@ No tool runs a script in the page, or gives cookies, storage or the value of a f
 | **A team's worker** | No browser at first | No browser at first | No browser at first |
 | **A scheduled run** | As its mode | As its mode; a question waits for you | The same |
 | **A watch, alone** | No browser | No browser | No browser |
+
+**How a page works, on the own server:** all modes look at messages, requests and styles freely. A script: Plan never; Ask asks for each one and shows the code; Accept edits, Auto and Full access run it without a question. The step in the chat shows the code and the answer.
 
 - **A team's worker** gets no tools of the browser, because its questions go through the chat of its lead, who can look at a page itself. As a second lock, the engine would let a worker only look at other sites, after a question, and never where you signed in.
 - **Own server**: an address of this computer where the program that listens works in the chat's copy or the project's folder. Another port asks once and names the program: it can be your database. So does Docker, which hides the folder.
@@ -76,7 +94,8 @@ No tool runs a script in the page, or gives cookies, storage or the value of a f
 | `alert`, `confirm` and “leave this page?” | Shown to you in the bar. Electron has no `prompt`. The agent hears the text; the careful answer is given |
 | A wrong certificate | Refused, except for a server on this computer, after your yes and until Puffin quits |
 | A site that asks for a name and password in a dialog of the browser, or for a certificate of yours | Gets none, and you hear it |
-| With the project's sandbox on | The agent's pages reach an outside address only as commands may: it asks, except in Full access |
+| With the project's sandbox on | The agent's pages reach an outside address only as commands may: it asks, except in Full access. **A page on this computer sends nothing to any other computer**, whether a script, the page's own code or a worker tries, because the agent can have written all of that. A site that you allowed in this chat is open to it. The agent hears once per site what did not work, and you see it above the page with a button. This lasts until you load the page again or go elsewhere, so it also holds after the turn. Other ports of this computer stay open, as they are for commands in the sandbox |
+| A page has the browser connect somewhere without a request (`preconnect`) | The door waits for a request that was judged. Without one it connects nowhere and does not look up the name |
 
 A download, a new window, an upload dialog, an `alert`, location, the clipboard and a step to `file:` were each stopped before anything appeared (measured).
 

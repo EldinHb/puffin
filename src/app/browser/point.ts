@@ -102,6 +102,13 @@ export const within = <T>(work: Promise<T>): Promise<T> => {
 const words = (value: unknown, longest: number) => visible(typeof value === 'string' ? value : '').slice(0, longest);
 const size = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? Math.round(value) : 0);
 
+/** Asked by the page, so that it is as near as that and never gets what the page would not. */
+export async function readIn(ask: Ask, contextId: number, address: string): Promise<string> {
+  const expression = `fetch(${JSON.stringify(address)}).then((one) => (one.ok ? one.text() : '')).then((text) => (text.length > ${LONGEST_SCRIPT} ? '' : text))`;
+  const { result } = (await within(ask('Runtime.evaluate', { expression, contextId, awaitPromise: true, returnByValue: true }))) as { result: { value?: unknown } };
+  return typeof result.value === 'string' ? result.value : '';
+}
+
 /** Rejects when the element is not in the page itself but in a frame, or when it is gone. */
 export async function lookAt(page: WebContents, asks: Ask, backendNodeId: number): Promise<Found> {
   const ask = (name: string, params?: object) => within(asks(name, params));
@@ -113,11 +120,7 @@ export async function lookAt(page: WebContents, asks: Ask, backendNodeId: number
     if (exceptionDetails) throw new Error('The page gave no answer.');
     return result.value;
   };
-  const read = async (address: string): Promise<string> => {
-    const expression = `fetch(${JSON.stringify(address)}).then((one) => (one.ok ? one.text() : '')).then((text) => (text.length > ${LONGEST_SCRIPT} ? '' : text))`;
-    const { result } = (await ask('Runtime.evaluate', { expression, contextId: executionContextId, awaitPromise: true, returnByValue: true })) as { result: { value?: unknown } };
-    return typeof result.value === 'string' ? result.value : '';
-  };
+  const read = (address: string) => readIn(asks, executionContextId, address);
 
   const about = (await call(ABOUT, executionContextId)) as About;
   const { nodes } = (await ask('Accessibility.getPartialAXTree', { backendNodeId, fetchRelatives: false }).catch(() => ({ nodes: [] }))) as { nodes: { role?: { value?: unknown }; name?: { value?: unknown } }[] };
@@ -203,10 +206,8 @@ export async function sourceOf(stack: string, read: (address: string) => Promise
   for (const [, address, line, column] of places) {
     if (/\/node_modules\/|react[\w.-]*jsx/.test(address!)) continue;
     const map = await mapOf(address!, read);
-    const entry = map?.findEntry(Number(line) - 1, Number(column) - 1);
-    if (!entry || !('originalSource' in entry) || !entry.originalSource) continue;
-    const file = fileOf(entry.originalSource, address!);
-    if (!file.includes('/node_modules/')) return { file: words(file, 2000), line: entry.originalLine + 1 };
+    const written = map && writtenAt(map, Number(line) - 1, Number(column) - 1, address!);
+    if (written && !written.file.includes('/node_modules/')) return written;
   }
   return null;
 }
@@ -214,12 +215,22 @@ export async function sourceOf(stack: string, read: (address: string) => Promise
 async function mapOf(address: string, read: (address: string) => Promise<string>): Promise<SourceMap | null> {
   const script = await read(address);
   const named = [...script.matchAll(/^[ \t]*\/\/[#@] sourceMappingURL=(\S+)[ \t]*$/gm)].at(-1)?.[1];
-  if (!named) return null;
+  return named ? mapNamed(named, address, read) : null;
+}
+
+/** `named` is what a script or a style sheet says of its map. */
+export async function mapNamed(named: string, address: string, read: (address: string) => Promise<string>): Promise<SourceMap> {
   const inside = /^data:application\/json[^,]*?(;base64)?,(.*)$/s.exec(named);
   const text = inside ? (inside[1] ? Buffer.from(inside[2]!, 'base64').toString('utf8') : decodeURIComponent(inside[2]!)) : await read(new URL(named, address).href);
   const payload = JSON.parse(text) as SourceMapPayload;
   const root = payload.sourceRoot ? `${payload.sourceRoot.replace(/\/$/, '')}/` : '';
   return new SourceMap({ ...payload, sourceRoot: '', sources: payload.sources.map((one) => (!one || /^[a-z][\w+.-]*:|^\//i.test(one) ? (one ?? '') : root + one)) });
+}
+
+/** Where the line and column of what the browser got are written, both from 0. Null when the map does not know. */
+export function writtenAt(map: SourceMap, line: number, column: number, address: string): { file: string; line: number } | null {
+  const entry = map.findEntry(line, column);
+  return 'originalSource' in entry && entry.originalSource ? { file: words(fileOf(entry.originalSource, address), 2000), line: entry.originalLine + 1 } : null;
 }
 
 /** The path in it, whatever the tool that made the map puts before that. */

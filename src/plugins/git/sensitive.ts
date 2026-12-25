@@ -1,4 +1,5 @@
 import type { Host } from '../../plugin-api/index.ts';
+import { KEYS } from '../../protocol/index.ts';
 
 // What Puffin does not send by itself. An agent that worked on the texts of others can have been talked
 // into anything, and nobody sees this before it is there. So it rather stops once too often.
@@ -17,10 +18,6 @@ const PLACES: [RegExp, string][] = [
   [/\.(pem|key|p12|pfx|jks|keystore|kdbx|ppk|asc|gpg)$|(^|\/)id_(rsa|dsa|ecdsa|ed25519)[^/]*$|(^|\/)(credentials|secrets?)(\.[^/]*)?$/i, 'a file for keys'],
 ];
 
-const KEYS: RegExp[] = [
-  /-----BEGIN [A-Z ]*PRIVATE KEY/, /\b(gh[pousr]_|github_pat_)\w{20,}/, /\bglpat-[\w-]{20,}/, /\b(AKIA|ASIA)[A-Z0-9]{16}\b/, /\bxox[abeoprs]-[\w-]{10,}/, /\bsk-[\w-]{20,}/, /\bAIza[\w-]{35}/, /\bnpm_\w{36}/, /\bpypi-[\w-]{50,}/,
-  /\beyJ[\w-]{10,}\.eyJ[\w-]{10,}\./, /\b[rs]k_(live|test)_\w{16,}/, /\bhf_\w{30,}/, /:\/\/[^\s/:@]+:[^\s/@]{6,}@/, /\bAGE-SECRET-KEY-1\w+/, /AccountKey=[\w+/=]{20,}/,
-];
 /** Scripts that run when somebody only installs. */
 const BY_ITSELF = /^[+-]\s*"(pre|post)?(install|prepare|publish|pack|prepublishOnly|dependencies)"\s*:/;
 const SECRET_NAME = /TOKEN|SECRET|PASSW|CREDENTIAL|PRIVATE|KEY|COOKIE|_DSN|CONNECTION_STRING|DATABASE_URL|(^|_)PAT$/i;
