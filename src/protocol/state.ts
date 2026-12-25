@@ -20,7 +20,7 @@ export interface ChatState {
 export interface TeamState {
   /** As chats of their own, with `chat.lead`. Use loadChat for all that one did. */
   workers: ChatState[];
-  /** In the order of the plan, without what was dropped. */
+  /** In the order of the plan, without what was dropped or rewound. */
   tasks: Task[];
   /** Null until loadMessages. */
   messages: AgentMessage[] | null;
@@ -208,7 +208,7 @@ function applyChange(state: ClientState, change: Change): ClientState {
     case 'task':
       return updateTeam(state, change.task.chatId, (team) => ({ ...team, tasks: insertTask(team.tasks, change.task) }));
     case 'agent-message':
-      return updateTeam(state, change.message.chatId, (team) => (team.messages ? { ...team, messages: insert(team.messages, change.message) } : team));
+      return updateTeam(state, change.message.chatId, (team) => (team.messages ? { ...team, messages: withMessage(team.messages, change.message) } : team));
     case 'turns-removed':
       return updateChat(state, change.chatId, (chat) => {
         const gone = new Set(chat.turns.filter((turn) => turn.number >= change.from).map((turn) => turn.id));
@@ -258,8 +258,10 @@ function updateTeam(state: ClientState, chatId: string, update: (team: TeamState
 
 function insertTask(list: Task[], task: Task): Task[] {
   const others = list.filter(({ id }) => id !== task.id);
-  return task.droppedAt === null ? [...others, task].sort((a, b) => a.number - b.number) : others;
+  return task.droppedAt === null && !task.removedAt ? [...others, task].sort((a, b) => a.number - b.number) : others;
 }
+
+const withMessage = (list: AgentMessage[], message: AgentMessage) => (message.removedAt ? list.filter(({ id }) => id !== message.id) : insert(list, message));
 
 function replace<T extends { id: string }>(list: T[], record: T): T[] {
   const index = list.findIndex((one) => one.id === record.id);

@@ -91,7 +91,7 @@ export interface TurnInput {
   isAlone?: boolean;
   /** Then: what the user opened for it, to read. Ports of this computer in it are not for the agent. */
   opened?: string[];
-  /** Tools for this turn from elsewhere in Puffin. They only propose something to the user, so nothing asks about them. */
+  /** Tools for this turn from elsewhere in Puffin, also those of `team`. They only propose something or speak in the team, so nothing asks about them. */
   tools?: AgentTool[];
   modelId: string;
   effortId: string | null;
@@ -105,7 +105,7 @@ export interface TurnInput {
    */
   isRewound: boolean;
   signal: AbortSignal;
-  /** For the tools that go with a team. Null when this chat cannot have one, or when it makes no sense there. */
+  /** What the tools for a team do. They are in `tools` already; the fake agent has no tools and calls this. Null when this chat cannot have one, or when it makes no sense there. */
   team: TeamCalls | null;
 }
 

@@ -9,6 +9,9 @@ export interface Hands {
   ask: (question: Parameters<TurnEvents['ask']>[0]) => ReturnType<TurnEvents['ask']>;
 }
 
+/** The words that the engine marks as those of other agents. */
+export const withoutMarks = (text: string) => text.replaceAll(/<\/?teammate-message>\n?/g, '').trim();
+
 /** What the workers do, by a word in the message of the user. docs/development.md lists them. */
 const PLAYS = ['asks the lead', 'asks the user', 'approval', 'overlap', 'red tests', 'message', 'forgets', 'breaks', 'finding', 'slow'];
 

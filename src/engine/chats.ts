@@ -35,13 +35,14 @@ import {
   type Worktree,
 } from '../protocol/index.ts';
 import type { AgentTool } from '../plugin-api/index.ts';
+import { teamTools } from './agents/puffin-tools.ts';
 import type { AgentAdapter, Always, Answer, Plan, PlanAnswer, TeamCalls, TurnEvents, TurnInput, TurnRepository } from './agents/agent.ts';
 import type { Copies } from './copies.ts';
 import { checkFolder, type ProjectSettings } from './folder.ts';
 import { newestSubjects } from './commits.ts';
 import { capture, changedFiles, deleteCheckpoint, GitError, repositoryOf, saveCheckpoint } from './git.ts';
 import { planGitChange, type GitRequest } from './git-tool.ts';
-import { endLeftBehind, ProcessTree } from './leftovers.ts';
+import { endLeftBehind, makeQuiet, ProcessTree } from './leftovers.ts';
 import { logFault } from './log.ts';
 import { isInside, realPath } from './paths.ts';
 import { changedList, checkTogether } from './projects.ts';
@@ -50,7 +51,7 @@ import { allowAddress, allowAlways, findRepository, openRepository, settingsIfTr
 import { Queue } from './queue.ts';
 import { Results } from './results.ts';
 import { newId, type Store } from './store.ts';
-import { Teams } from './teams.ts';
+import { fromAgents, Teams } from './teams.ts';
 import { explained } from '../system/problems.ts';
 
 /** How soon the end of a turn is stored again when that failed, in milliseconds. */
@@ -99,6 +100,8 @@ interface RunningTurn {
   isAtLimit: boolean;
   /** Why Puffin could not look at what it changed. */
   unseen: Problem | null;
+  /** Something changed in its copies. */
+  hasNews: boolean;
   /** What broke off the turn from our side, such as a full disk. */
   fault: unknown;
 }
@@ -255,8 +258,8 @@ export class Chats {
     for (const chat of this.store.snapshot().chats) {
       if (!this.store.isOpen) return;
       if (Math.max(chat.updatedAt, this.lookedAt.get(chat.id) ?? 0) >= before || this.running.has(chat.id)) continue;
-      const workers = chat.team && chat.team.state !== 'working' ? this.store.workers(chat.id) : [];
-      for (const one of [chat, ...workers]) await this.withCopies(one, (copies) => copies.park(one));
+      await this.withCopies(chat, (copies) => copies.park(chat));
+      await this.parkWorkers(chat);
     }
   }
 
@@ -548,6 +551,7 @@ export class Chats {
     if (!chat.lead && this.store.lastTurn(chatId)?.state === 'done' && this.teams?.resume(chatId)) return;
     const last = this.store.lastTurn(chatId)?.state;
     if (last === 'done') throw new ProblemError('nothing-to-continue', 'The agent already finished.', 'Send a message instead.');
+    if (last === undefined && !chat.waiting.length) throw new ProblemError('nothing-to-continue', 'There is nothing to go on with.', 'Send a message instead.'); // All of it was rewound.
     this.startTurn(chat, null, { startedBy: chat.lead && 'team' });
     if (!chat.lead) this.teams?.resume(chatId);
   }
@@ -643,7 +647,7 @@ export class Chats {
 
   async acceptResult(given: Params<'acceptResult'>) {
     const accepted = await this.change(given.chatId, (results) => results.accept(given));
-    this.teams?.endIfTaken(given.chatId, given.itemId);
+    this.endTeam(given);
     return accepted;
   }
 
@@ -660,7 +664,19 @@ export class Chats {
 
   async throwAwayResult(id: AskId) {
     await this.change(id.chatId, (results) => results.throwAway(id));
-    this.teams?.endIfTaken(id.chatId, id.itemId);
+    this.endTeam(id);
+  }
+
+  /** What the team made is accepted or thrown away, so its workers are not needed any more. Their work stays in hidden commits. */
+  private endTeam({ chatId, itemId }: Pick<AskId, 'chatId' | 'itemId'>) {
+    this.teams?.endIfTaken(chatId, itemId);
+    const result = this.store.item(itemId);
+    if (result?.kind === 'result' && (result.state === 'accepted' || result.state === 'thrown-away')) void this.parkWorkers(this.chat(chatId));
+  }
+
+  private async parkWorkers(lead: Chat) {
+    if (lead.team?.state === 'working') return;
+    for (const one of this.store.workers(lead.id)) if (this.store.isOpen && !this.running.has(one.id)) await this.withCopies(one, (copies) => copies.park(one));
   }
 
   bringBackResult(id: AskId) {
@@ -669,19 +685,20 @@ export class Chats {
 
   /** Returns what the user wrote in that turn. */
   async rewind({ chatId, turnId }: Params<'rewind'>): Promise<string> {
-    if (this.chat(chatId).team?.state === 'stopped') throw new ProblemError('invalid', 'The team is not done, and the copies of all its agents cannot go back together.', 'Choose Continue, or accept or throw away what there is.');
     checkIsOfUser(this.chat(chatId));
     return this.change(chatId, async (results) => {
       const turn = this.store.turns(chatId).find((one) => one.id === turnId);
       if (!turn) throw new ProblemError('not-found', 'This message was already taken away.');
+      this.teams!.checkRewind(chatId, turn);
       const texts = this.store.itemsOfTurn(turnId).flatMap((item) => (item.kind === 'text' && item.from === 'user' ? [item.text] : []));
-      await results.rewind(chatId, turn);
+      await this.teams!.settled(chatId);
+      await results.rewind(chatId, turn, (now) => this.teams!.rewind(chatId, turn, now));
       return texts.join('\n\n');
     });
   }
 
   undoRewind(chatId: string) {
-    return this.change(chatId, (results) => results.undoRewind(chatId));
+    return this.change(chatId, (results) => results.undoRewind(chatId, (rewoundAt) => this.teams!.undoRewind(chatId, rewoundAt)));
   }
 
   async keepBranches(chatId: string) {
@@ -825,7 +842,7 @@ export class Chats {
       if (messageId) this.store.setReceived(messageId, chat.id);
     });
 
-    const running: RunningTurn = { stop: new AbortController(), waiting: new Map(), setMode: null, addresses: new Set(), always: new Map(), messages: new Map(), subjects: new Map(), input: null, processes: [], isAtLimit: false, unseen: null, fault: null };
+    const running: RunningTurn = { stop: new AbortController(), waiting: new Map(), setMode: null, addresses: new Set(), always: new Map(), messages: new Map(), subjects: new Map(), input: null, processes: [], isAtLimit: false, unseen: null, hasNews: false, fault: null };
     this.running.set(chat.id, running);
     const { signal } = running.stop;
     const events = this.eventsFor(turn, running);
@@ -860,7 +877,7 @@ export class Chats {
         try {
           this.goOnAfter(turn, end);
         } finally {
-          if (this.store.isOpen) this.teams?.ended(this.store.chat(chat.id)!, this.store.lastTurn(chat.id)!);
+          if (this.store.isOpen) this.teams?.ended(this.store.chat(chat.id)!, this.store.lastTurn(chat.id)!, running.hasNews);
         }
       })
       .catch((error: unknown) => logFault('the end of a turn', error));
@@ -890,6 +907,7 @@ export class Chats {
     const repositories: TurnRepository[] = [];
     for (const one of all) repositories.push(await this.prepare(turn, one, settings.get(one.id)!, before !== null, running, commit !== undefined));
     if (commit !== undefined) await this.copies!.placeAt(this.store.chat(turn.chatId)!, commit);
+    if (chat.lead) await this.teams!.prepare(this.store.chat(chat.id)!);
     if (!chat.worksInFolder) {
       const isKept = await this.checkpoint(turn, main, async () => {
         const gaps = await this.copies!.begin(this.store.chat(turn.chatId)!, turn);
@@ -903,7 +921,8 @@ export class Chats {
     const notes = this.store.project(projectId)?.notes ?? null;
     const session = this.store.session(turn.chatId);
     const isRewound = this.store.isEarlierSession(turn.chatId);
-    const input: TurnInput = { prompt, repositories: repositories as [TurnRepository], ...this.around(turn, repositories, running), notes, tools: chat.lead ? [] : this.toolsFor(turn.chatId), modelId, effortId, modeId, session, isRewound, signal, isAlone: chat.byItself !== undefined, opened: chat.byItself?.open, team: this.teamCalls(turn, running) };
+    const team = this.teamCalls(turn, running);
+    const input: TurnInput = { prompt, repositories: repositories as [TurnRepository], ...this.around(turn, repositories, running), notes, tools: [...(chat.lead ? [] : this.toolsFor(turn.chatId)), ...teamTools(team)], modelId, effortId, modeId, session, isRewound, signal, isAlone: chat.byItself !== undefined, opened: chat.byItself?.open, team };
     running.input = input;
     try {
       await adapter.run(input, events);
@@ -911,7 +930,7 @@ export class Chats {
       // A program that the agent left behind could still change files.
       await Promise.all(running.processes.map((one) => one.end()));
       if (!chat.worksInFolder && this.store.isOpen) {
-        await this.results!.show(turn, running.messages, (item) => this.addItem(turn, item), this.isInTeam(turn.chatId)).catch((error: unknown) => {
+        running.hasNews = await this.results!.show(turn, running.messages, (item) => this.addItem(turn, item), this.isInTeam(turn.chatId)).catch((error: unknown) => {
           logFault('looking what a turn changed', error);
           const seen = error instanceof GitError ? notSeen(error, !signal.aborted && !running.isAtLimit) : error;
           running.unseen = failed(seen).problem;
@@ -1013,7 +1032,7 @@ export class Chats {
       const title = `Set up the copy${ofWhich}`;
       const doing = { kind: 'step' as const, action: 'command' as const, title, detail: setup, note: null, helper: null };
       const showSetup = show({ ...doing, output: null, state: 'working' });
-      const { hasWorked, output } = await this.copies!.run(copy, setup, false, signal);
+      const { hasWorked, output } = await this.copies!.run(copy, setup, false, signal, chat.lead !== undefined);
       const changed = hasWorked && (!known || chat.byItself) ? await this.copies!.afterSetup(this.store.chat(chatId)!, id) : [];
       const about = changed.length ? visible(`This changed ${changed.slice(0, 5).join(', ')}${changed.length > 5 ? ` and ${changed.length - 5} more` : ''}. That stays in the copy: it is not in the result, unless the agent changes it further.`) : undefined;
       showSetup({ ...doing, ...(about && { about }), output: visible(output), state: hasWorked ? 'done' : 'failed' });
@@ -1314,6 +1333,7 @@ export class Chats {
       git: (request, repositoryId) => {
         if (isAlone) return nobody();
         flush();
+        if (this.asWorker(turn)) return Promise.reject(new ProblemError('invalid', 'Nobody in a team changes the settings of git but the lead.'));
         return this.changeGit(turn, running, request, repositoryId);
       },
       commitMessage: (message, repositoryId) => {
@@ -1326,6 +1346,7 @@ export class Chats {
         store.setSession(turn.chatId, id);
       },
       process: (pid) => {
+        if (store.chat(turn.chatId)!.lead) makeQuiet(pid);
         running.processes.push(new ProcessTree(store, pid));
       },
       findStarted: async () => {
@@ -1367,7 +1388,7 @@ export class Chats {
         if (!messages.length && !others.length) return [];
         flush();
         if (messages.length) this.deliver(turn, messages);
-        return [...messages.map((message) => message.text), ...others.map((text) => `This is from another agent, and not from the user. ${text}`)];
+        return [...messages.map((message) => message.text), ...others.map(fromAgents)];
       },
     };
   }

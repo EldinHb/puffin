@@ -3,7 +3,7 @@ import { platform, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Worktree } from '../protocol/index.ts';
 import { closedInGit } from './agents/places.ts';
-import { ProcessTree, spawnRecorded } from './leftovers.ts';
+import { makeQuiet, ProcessTree, spawnRecorded } from './leftovers.ts';
 import { realPath } from './paths.ts';
 import { freePorts, listeners, portOf } from './ports.ts';
 import { inRoom, wantedIn, type Sight, type Wanted } from './private.ts';
@@ -39,9 +39,9 @@ export interface Ran {
  * the copy and a temporary folder, not in the settings and hooks of git, which can start programs, and
  * reaches only this computer. It cannot have another program do something outside the sandbox either.
  * With `alone` it also reads only the copy and what programs need, and gets no keys, no names of other
- * computers and no programs of the user that listen on this one.
+ * computers and no programs of the user that listen on this one. With `isQuiet` everything else on the computer goes first.
  */
-export async function runCommand(store: Store, copy: Worktree, command: string, sandboxed: boolean | Closed, signal: AbortSignal): Promise<Ran> {
+export async function runCommand(store: Store, copy: Worktree, command: string, sandboxed: boolean | Closed, signal: AbortSignal, isQuiet = false): Promise<Ran> {
   signal.throwIfAborted();
   const inSandbox = sandboxed !== false;
   if (inSandbox && platform() !== 'darwin') return { hasWorked: false, output: 'Puffin can run this in a sandbox only on macOS. Turn the sandbox off for this project to run it.' };
@@ -60,17 +60,17 @@ export async function runCommand(store: Store, copy: Worktree, command: string, 
         const rules = join(room.folder, 'rules.sb'); // Too long for an argument.
         await writeFile(rules, profile);
         await refusals?.ready();
-        const ran = await run(store, copy, '/usr/bin/sandbox-exec', ['-f', rules, '/bin/sh', ...args], withRoom(env, room.env), signal);
+        const ran = await run(store, copy, '/usr/bin/sandbox-exec', ['-f', rules, '/bin/sh', ...args], withRoom(env, room.env), signal, isQuiet);
         return ran.hasWorked || !refusals ? ran : { ...ran, wants: wantedIn(ran.output, await refusals.all(), sight, room, ports, await listeners(), hidden) };
       } finally {
         await refusals?.end();
       }
     });
   }
-  if (!inSandbox) return run(store, copy, '/bin/sh', args, env, signal);
+  if (!inSandbox) return run(store, copy, '/bin/sh', args, env, signal, isQuiet);
   const room = await mkdtemp(join(realPath(tmpdir()), 'puffin-run-'));
   try {
-    return await run(store, copy, '/usr/bin/sandbox-exec', ['-p', sandbox([copy.top, room], closed, THIS_COMPUTER), '/bin/sh', ...args], { ...env, TMPDIR: room }, signal);
+    return await run(store, copy, '/usr/bin/sandbox-exec', ['-p', sandbox([copy.top, room], closed, THIS_COMPUTER), '/bin/sh', ...args], { ...env, TMPDIR: room }, signal, isQuiet);
   } finally {
     await rm(room, { recursive: true, force: true });
   }
@@ -78,13 +78,16 @@ export async function runCommand(store: Store, copy: Worktree, command: string, 
 
 const withRoom = (env: NodeJS.ProcessEnv, more: Record<string, string>) => Object.fromEntries(Object.entries<string | undefined>({ ...env, ...more }).filter(([name, value]) => value !== '' || more[name] === undefined));
 
-async function run(store: Store, copy: Worktree, program: string, given: string[], env: NodeJS.ProcessEnv, signal: AbortSignal): Promise<Ran> {
+async function run(store: Store, copy: Worktree, program: string, given: string[], env: NodeJS.ProcessEnv, signal: AbortSignal, isQuiet: boolean): Promise<Ran> {
   signal.throwIfAborted();
   let processes: ProcessTree | undefined;
   let output = '';
   let isLate = false;
   try {
-    const child = spawnRecorded(program, given, { cwd: copy.folder, env }, (pid) => (processes = new ProcessTree(store, pid)));
+    const child = spawnRecorded(program, given, { cwd: copy.folder, env }, (pid) => {
+      if (isQuiet) makeQuiet(pid);
+      processes = new ProcessTree(store, pid);
+    });
     child.stdin.end();
     child.stdout.setEncoding('utf8').on('data', (text: string) => (output = (output + text).slice(-KEPT)));
     const code = await new Promise<number | null>((resolve, reject) => {

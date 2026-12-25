@@ -40,7 +40,7 @@ import {
 } from './claude-tools.ts';
 import { inParts } from './parts.ts';
 import { gitPlaces, withoutFollowing, type GitPlaces } from './places.ts';
-import { ONLY_MAIN, answer, gitTools, messageTool, repositoryTool, type PuffinTool } from './puffin-tools.ts';
+import { ONLY_MAIN, answer, copyTools, gitTools, isMember, type PuffinTool } from './puffin-tools.ts';
 import { claudeSubscription, type Subscription } from './subscription.ts';
 
 // Claude Code through the Agent SDK, which runs the `claude` the user installed and signed in to.
@@ -73,7 +73,7 @@ const ALONE_RULES = 'You work inside Puffin.';
 /** Puffin's modes by the name that `claude` has for them. */
 const CLAUDE_MODES: Record<string, PermissionMode> = { ask: 'default', edits: 'acceptEdits', plan: 'plan', auto: 'auto', full: 'bypassPermissions' };
 /** An unknown one is the careful one. */
-/** In Auto it goes by what the user asked. Nothing proved yet that it does not take the words of a lead for those. */
+/** In Auto it goes by what the user asked. The words of a lead are marked, but no real model showed yet that it minds. */
 const OWN_MODES = MODES.map((mode) => (mode.kind === 'auto' ? { ...mode, notForWorkers: 'Claude Code would judge by what the lead says as if you said it.' } : mode));
 const claudeMode = (id: string): PermissionMode => CLAUDE_MODES[id] ?? 'default';
 const modeNamed = (name: PermissionMode | undefined) => Object.keys(CLAUDE_MODES).find((id) => CLAUDE_MODES[id] === name);
@@ -181,13 +181,13 @@ export class ClaudeAgent implements AgentAdapter {
     const tools = [
       ...(input.tools ?? []),
       // Without the sandbox commands can do all this by themselves.
-      ...(input.sandbox && !input.isAlone ? gitTools(events, addWorktree, input.repositories) : []),
+      ...(input.sandbox && !input.isAlone && !isMember(input) ? gitTools(events, addWorktree, input.repositories) : []),
       ...(input.folder === input.origin
         ? []
-        : [messageTool(events, input), ...(input.isAlone ? [] : [repositoryTool(events, input, ({ name, folder, access }) => {
+        : copyTools(events, input, ({ name, folder, access }) => {
             added = `The user added the repository ${name}. Your copy of it is ${folder}${access === 'read' ? ', only to read' : ''}. Go on with what you were doing.`;
             return `The user agreed. Your copy is ${folder}.`;
-          })])]),
+          })),
     ];
     // The session, and the last message in it that still counts.
     const [session, lastMessage] = input.session?.split('@') ?? [];

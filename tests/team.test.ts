@@ -216,6 +216,9 @@ test('a result that is accepted after Stop ends the team', async () => {
   await client.ask('acceptResult', { ...naming(resultOf(client, id)!) });
   expect(teamOf(client, id)?.state).toBe('done');
   expect(client.chat(id).team!.tasks.map(({ title }) => title)).toEqual(['Draw the button']);
+  // An accepted result keeps saying what it does not have.
+  expect(resultOf(client, id)).toMatchObject({ state: 'accepted', missing: ['Make the links', 'Connect the two'] });
+  expect(Date.now() - resultOf(client, id)!.acceptedAt!).toBeLessThan(60_000);
 });
 
 test('one worker can be stopped and go on, and the lead hears it', async () => {
@@ -274,4 +277,114 @@ test('a chat that is removed takes its team along, and comes back with it', asyn
   await client.ask('restoreChat', { chatId: id });
   expect(client.chat(id).team).toMatchObject({ workers: [{}, {}, {}], tasks: [{}, {}, {}, {}] });
   expect(repositoriesOf(client.state, client.chat(id).chat)).toHaveLength(1);
+});
+
+const titles = (client: TestClient, id: string) => client.chat(id).team?.tasks.map(({ title }) => title);
+const rewind = (client: TestClient, id: string, turn: number) => client.ask('rewind', { chatId: id, turnId: client.chat(id).turns[turn]!.id });
+const send = async (client: TestClient, id: string, text: string) => {
+  const { length } = client.chat(id).turns;
+  await client.ask('sendMessage', { chatId: id, text });
+  await eventually(() => expect(client.chat(id).turns.length).toBeGreaterThan(length));
+};
+
+test('a rewind to before the plan takes a team that is done away as a whole, and its undo brings it back', async () => {
+  const client = await online();
+  const id = await begin(client, 'Share a garden, with a team');
+  await isDone(client, id);
+  await until(client, id, 'Ready to accept');
+  const messages = await messagesOf(client, id);
+  const [team, tasks, result] = [teamOf(client, id), client.chat(id).team!.tasks, resultOf(client, id)];
+  await rewind(client, id, 0);
+  const isGone = (one: TestClient) => {
+    expect(teamOf(one, id)).toBeUndefined();
+    expect(titles(one, id) ?? []).toEqual([]);
+    expect(resultOf(one, id)).toBeUndefined();
+  };
+  isGone(client);
+  expect(client.chat(id).team!.messages).toEqual([]);
+  isGone(await online(new TestClient())); // Also for a window that comes later.
+  await client.ask('undoRewind', { chatId: id });
+  expect(teamOf(client, id)).toMatchObject({ itemId: team!.itemId, state: 'done', problem: null, messages: team!.messages });
+  expect(client.chat(id).team!.tasks).toEqual(tasks.map((one) => ({ ...one, removedAt: null })));
+  expect(client.chat(id).team!.messages).toHaveLength(messages.length);
+  expect(resultOf(client, id)).toMatchObject({ id: result!.id, state: 'open' });
+
+  // What came after the team goes away without it.
+  await send(client, id, 'Why is the button green?');
+  await until(client, id, 'Ready to accept');
+  await rewind(client, id, client.chat(id).turns.length - 1);
+  expect(teamOf(client, id)?.state).toBe('done');
+  expect(titles(client, id)).toHaveLength(4);
+});
+
+test('of a team that was stopped a rewind takes everything or is refused', async () => {
+  stop();
+  await start(5);
+  const client = await online();
+  const id = await begin(client, 'Share a garden, with a team: slow');
+  await eventually(() => expect(taskOf(client, id, 'Draw the button').takenInAt).not.toBeNull());
+  await client.ask('stopTurn', { chatId: id });
+  await eventually(() => expect(running(client, id)).toHaveLength(0));
+  await send(client, id, 'Why is that?');
+  await eventually(() => expect(client.chat(id).turns.at(-1)!.state).toBe('done'));
+  await expect(rewind(client, id, 1)).rejects.toThrow('cannot go back together to this moment');
+  await rewind(client, id, 0);
+  expect(teamOf(client, id)).toBeUndefined();
+  await expect(client.ask('continueChat', { chatId: id })).rejects.toThrow('nothing to go on with');
+  await client.ask('undoRewind', { chatId: id });
+  expect(teamOf(client, id)?.state).toBe('stopped');
+  // It goes on as if nothing happened.
+  await client.ask('continueChat', { chatId: id });
+  await isDone(client, id);
+  await eventually(() => expect(resultOf(client, id)!.repositories[0]!.files).toHaveLength(3));
+});
+
+test('a rewind of the second team brings the first one back, and a new one hears nothing of what was taken away', async () => {
+  const client = await online();
+  const id = await begin(client, 'Share a garden, with a team');
+  await isDone(client, id);
+  await until(client, id, 'Ready to accept');
+  const first = teamOf(client, id)!.itemId;
+  const second = client.chat(id).turns.length;
+  const again = async () => {
+    await send(client, id, 'Now with a team again');
+    await until(client, id, 'Proposes a team');
+    await client.ask('answerTeam', yes(client.chat(id).items.findLast((item): item is TeamItem => item.kind === 'team')!));
+    await eventually(() => expect(teamOf(client, id)?.itemId).not.toBe(first));
+    expect(titles(client, id)).toHaveLength(4);
+    await isDone(client, id);
+    await until(client, id, 'Ready to accept');
+  };
+  await again();
+  await rewind(client, id, second);
+  expect(teamOf(client, id)).toMatchObject({ itemId: first, state: 'done' });
+  expect(titles(client, id)).toHaveLength(4);
+  await again();
+  const lead = client.chat(id).turns.slice(second).flatMap((turn) => client.chat(id).items.filter((item) => item.turnId === turn.id && item.kind === 'text'));
+  expect(lead.filter((item) => item.kind === 'text' && item.text.includes('The team is done')).length).toBeLessThanOrEqual(1);
+  // Each task is there once, also after a reload.
+  expect((await online(new TestClient())).chat(id).team!.tasks.map(({ number }) => number)).toHaveLength(4);
+});
+
+test('tests that fail without the task as well hold nobody back, and the team says so', async () => {
+  const client = await online();
+  const id = await startChat(client, 'Share a garden, with a team');
+  const { repositoryId } = client.chat(id).chat.repositories[0]!;
+  await client.ask('updateRepository', { repositoryId, test: 'npm run fail' });
+  await until(client, id, 'Proposes a team');
+  await client.ask('answerTeam', yes(cardOf(client, id)));
+  await isDone(client, id);
+  expect(teamOf(client, id)?.testsFailAlready).toEqual([repositoryId]);
+  expect(taskOf(client, id, 'Make the links').check).toMatchObject({ state: 'passed', tests: [{ state: 'failed' }] });
+  expect((await messagesOf(client, id)).some(({ text }) => text.includes('The tests failed with your work'))).toBe(false);
+  expect((await messagesOf(client, id)).at(-1)!.text).toContain('fail, and they did so without the work of the team too');
+});
+
+test('turns that gave nothing are counted', async () => {
+  const client = await online();
+  const id = await begin(client, 'Share a garden, with a team: forgets');
+  await isDone(client, id);
+  await eventually(() => expect(client.chat(id).team!.workers.map(({ chat }) => [chat.title, chat.lead!.turns])).toEqual([
+    ['Backend', { all: 3, idle: 2 }], ['Frontend', { all: 2, idle: 0 }], ['Reviewer', { all: 1, idle: 0 }],
+  ]));
 });

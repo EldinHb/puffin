@@ -178,7 +178,8 @@ export const requests = {
   bringBackResult: { params: z.strictObject(ask), result: savedFiles },
   /**
    * Takes this turn and all after it away, with what they changed in all copies of the chat. The agent
-   * forgets them too. What was accepted stays. Returns what the user wrote, for the draft.
+   * forgets them too. What was accepted stays. With a team only when it does not work, and one that was
+   * stopped only as a whole: from the message with which it began, or an earlier one. Its tasks go too. Returns what the user wrote, for the draft.
    */
   rewind: { params: z.strictObject({ chatId: id, turnId: id }), result: z.object({ text: z.string() }) },
   /** Possible while `chat.rewoundAt` is set. */

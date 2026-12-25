@@ -29,7 +29,9 @@ export interface Copies {
   /** Whether the copy that the chat had is still there. */
   isThere(copy: Worktree): boolean;
   /** Runs a setup or test command in a copy. Rejects when `signal` aborts. In a sandbox it writes only in the copy, and reaches only this computer. With `opened` it finds nothing of the user either, but this: see `private.ts`. */
-  run(copy: Worktree, command: string, inSandbox: boolean | Omit<Closed, 'hidden'>, signal: AbortSignal): Promise<Ran>;
+  run(copy: Worktree, command: string, inSandbox: boolean | Omit<Closed, 'hidden'>, signal: AbortSignal, isQuiet?: boolean): Promise<Ran>;
+  /** Whether the computer has more to do than it can, so that teams take less of it. */
+  isBusy(): boolean;
   /** Rejects when the user cannot open this place or port for a chat that Puffin runs by itself. */
   checkOpen(path: string): Promise<void>;
   /** Makes the copy a clean one of this commit, which is in the repository of the user. From here on only what changes after it is work of the agent. */
@@ -67,10 +69,26 @@ export interface Copies {
   undoRewind(chat: Chat, decide: () => void): Promise<Accepted['saved']>;
   /** Makes branches of the user of what is `kept`, and never moves one that is there. */
   keepBranches(chat: Chat): Promise<{ repositoryId: string; name: string; as: string }[]>;
-  /** For a team: brings the work of the lead into the copies of a worker, and returns what clashes there and what the worker itself changed since its task began. */
-  bringUp(worker: Chat, lead: Chat): Promise<{ clashes: string[]; changes: Task['changes'] }>;
-  /** Gives the copies of the lead exactly what those of the worker have. False, and nothing changed, when the lead has something else by now than `bringUp` saw. */
-  takeIn(lead: Chat, worker: Chat): Promise<boolean>;
+  /** For a team: before a turn of a worker. A new task, and every review, begins with all that the lead has. */
+  startTask(worker: Chat, lead: Chat, task: Task): Promise<void>;
+  /**
+   * Brings the work of the lead into the copies of a worker that handed in, and returns what clashes there
+   * and what the worker itself changed. With `isRight` it heard of the clashes before, and handed in again:
+   * then a file without conflict markers is as it should be.
+   */
+  bringUp(worker: Chat, lead: Chat, task: Task, isRight: boolean): Promise<{ clashes: string[]; changes: Task['changes'] }>;
+  /** Call it before the tests run in the copies of a worker. What they leave behind goes before anyone works there or looks at them, also after a crash. */
+  beforeTests(worker: Chat, task: Task): Promise<void>;
+  /**
+   * Gives the copies of the lead exactly what `bringUp` kept, whatever the tests left behind since. False,
+   * and nothing changed, when the lead has something else by now. When it fails halfway, the next turn, or
+   * the next start, finishes it first. The job stays until the caller stored that the task is in.
+   */
+  takeIn(lead: Chat, worker: Chat, task: Task): Promise<boolean>;
+  /** Only after `beforeTests`, which also puts this right again: the copy of the worker holds what the lead had at the last `bringUp`, without the task. */
+  withoutTask(worker: Chat, lead: Chat): Promise<void>;
+  /** Finishes a `takeIn` that broke off halfway, in the copies of this chat. */
+  finishJoins(chatId: string): Promise<void>;
   /** A changed file of a task, as it was handed in. */
   taskDiff(worker: Chat, task: Task, repositoryId: string, path: string): Promise<FileDiff>;
   /** Deletes the copies of a chat that does not exist any more. */
