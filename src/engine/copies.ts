@@ -1,5 +1,8 @@
 import type { Closed, Ran } from './run-command.ts';
-import type { ChangedRepository, Chat, FileDiff, Kept, Problem, Repository, ResultItem, Task, Turn, Worktree } from '../protocol/index.ts';
+import { ProblemError, type ChangedRepository, type Chat, type FileDiff, type Kept, type Problem, type Repository, type ResultItem, type Task, type Turn, type Worktree } from '../protocol/index.ts';
+
+/** An Accept that is half done is only finished as it was asked for. */
+export class HalfDoneError extends ProblemError {}
 
 /**
  * What happens to the files of a chat that has its own copies. The engine decides when, and keeps the
@@ -38,7 +41,7 @@ export interface Copies {
   finish(chat: Chat, turn: Turn, by?: 'turn' | 'engine' | 'user'): Promise<Finished>;
   /** The file as it was in the repository and as it is in this result. */
   diff(chat: Chat, result: ResultItem, repositoryId: string, path: string): Promise<FileDiff>;
-  /** With the `message` of each as its commit message. Throws when one of them cannot take it. With a problem it was done in part, and could not be undone. `newBranch` makes that one, and the branch and files of the user stay as they are. */
+  /** With the `message` of each as its commit message. Throws when one of them cannot take it, and a HalfDoneError when an earlier try is half done and was asked for in another way. With a problem it was done in part, and could not be undone. `newBranch` makes that one, and the branch and files of the user stay as they are. */
   accept(chat: Chat, result: ResultItem, newBranch?: string): Promise<{ accepted: Accepted[]; problem: Problem | null }>;
   /** Call it a moment after an Accept, and after a crash: what someone still saved in a file while it was replaced. */
   lateSaves(itemId: string, tell: TellSaved): Promise<void>;
@@ -49,7 +52,7 @@ export interface Copies {
   /** Returns what someone changed in the copies since then, and where that is now. */
   bringBack(chat: Chat, result: ResultItem): Promise<Accepted['saved']>;
   /** Puts the copies back to how they were before this turn, and keeps how they are now. Tells whether files clashed at that moment. */
-  rewind(chat: Chat, turn: Turn): Promise<{ hasClashes: boolean }>;
+  rewind(chat: Chat, turn: Turn): Promise<void>;
   /** Returns the same as `bringBack`. */
   undoRewind(chat: Chat): Promise<Accepted['saved']>;
   /** Makes branches of the user of what is `kept`, and never moves one that is there. */

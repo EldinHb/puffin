@@ -421,7 +421,7 @@ export class Chats {
     const choice: Partial<Chat> =
       modelId === undefined && effortId === undefined
         ? {}
-        : this.choice(chat.agentId, modelId ?? chat.modelId, effortId === undefined ? chat.effortId : effortId);
+        : this.choice(chat.agentId, modelId ?? chat.modelId, effortId === undefined ? chat.effortId : effortId, effortId !== undefined);
     if (modelId !== undefined || modeId !== undefined) choice.modeId = this.mode(chat.agentId, modelId ?? chat.modelId, modeId, chat.modeId);
     if (title !== undefined) choice.title = title;
     if (repositories) {
@@ -767,7 +767,8 @@ export class Chats {
     const { item } = this.openItem(ask, 'repository');
     const { projectId } = this.chat(item.chatId);
     const added = answer && { repositoryId: item.repositoryId, access: answer.access };
-    const withIt = (list: ProjectRepository[]) => (added && !list.some((one) => one.repositoryId === added.repositoryId) ? [...list, added] : list);
+    // One that came in meanwhile gets the access that the user gives it now.
+    const withIt = (list: ProjectRepository[]) => (!added ? list : list.some((one) => one.repositoryId === added.repositoryId) ? list.map((one) => (one.repositoryId === added.repositoryId ? { ...one, access: added.access } : one)) : [...list, added]);
     const project = answer?.forProject ? this.store.project(projectId) : undefined;
     if (project) checkTogether(this.store, withIt(project.repositories));
     if (answer && repository(this.store, item.repositoryId).trustedAt === null) {
@@ -1449,12 +1450,13 @@ export class Chats {
     return { item: item as Extract<AskItem, { kind: K }>, resolve };
   }
 
-  /** Checks a choice of model and effort. A model that does not know the effort gets its own default. */
-  private choice(agentId: string, modelId: string, effortId: string | null) {
+  /** Checks a choice of model and effort. A model that does not know the effort gets its own default, unless the user chose the effort now. */
+  private choice(agentId: string, modelId: string, effortId: string | null, isChosen = false) {
     const { agent } = this.agent(agentId);
     const model = agent.models.find((one) => one.id === modelId);
     if (!model) throw new ProblemError('invalid', `${agent.name} does not have this model.`, 'Choose another model.');
     const known = model.efforts.some((effort) => effort.id === effortId);
+    if (!known && isChosen && effortId !== null) throw new ProblemError('invalid', `${model.name} does not have this effort.`, 'Choose another effort.');
     return { modelId, effortId: known ? effortId : model.defaultEffortId };
   }
 

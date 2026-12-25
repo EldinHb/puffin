@@ -176,6 +176,20 @@ test('the agent asks for a repository, and one yes trusts it, gives access and c
   expect(client.chat(chatId).chat.repositories).toMatchObject(list);
 });
 
+test('a yes for the project also changes the access that the project had for it', async () => {
+  const client = await online();
+  const web = await open(client, make('web'));
+  const api = await open(client, make('greenhouse-api'));
+  const { projectId } = await client.ask('addProject', { folder: join(folder, 'web') });
+  const { chatId } = await client.ask('startChat', { projectId, ...agent, text: 'A job in another repository' });
+  await until(client, chatId, 'Asks for a repository');
+  // Meanwhile the user adds it in the settings, only to read.
+  await client.ask('updateProject', { projectId, repositories: [{ repositoryId: web, access: 'change' }, { repositoryId: api, access: 'read' }] });
+  await client.ask('answerRepository', { ...naming(asked(client, chatId)), answer: { access: 'change', forProject: true, trusts: null } });
+  expect(client.state.projects[0]!.repositories).toEqual([{ repositoryId: web, access: 'change' }, { repositoryId: api, access: 'change' }]);
+  await until(client, chatId, 'Ready to accept');
+});
+
 test('a no, and a stop during the question, leave everything as it was', async () => {
   const client = await online();
   await open(client, make('web'));

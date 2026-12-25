@@ -35,7 +35,7 @@ export interface SetUp {
 /** What the engine is changing. Written down first, so that the next engine can finish it. */
 export type Job =
   /** An Accept. Its id is that of the result. First all takes, then all puts. */
-  | { kind: 'accept'; id: string; chatId: string; takes: (Take & { newer: number })[]; puts: Put[]; /** What an earlier try finished. */ done?: Accepted[] }
+  | { kind: 'accept'; id: string; chatId: string; takes: (Take & { newer: number })[]; puts: Put[]; /** By repository, as they are in the commits. */ messages?: Record<string, string>; /** What an earlier try finished. */ done?: Accepted[] }
   | { kind: 'put'; id: string; chatId: string; puts: Put[] }
   /**
    * Work goes between the copies of a team. From the moment that this is stored it only goes forward, and
@@ -45,5 +45,7 @@ export type Job =
   | { kind: 'join'; id: string; taskId?: string; puts: TeamPut[]; isDone?: boolean }
   /** After an Accept: looking a moment later whether something was still saved in what it replaced. */
   | { kind: 'late'; id: string; itemId: string; places: { repositoryId: string; repository: string; branch: string }[] }
+  /** After a rewind, its undo or Bring back: the card still has to show what is in the copies now. */
+  | { kind: 'look'; id: string; chatId: string }
   /** A copy that goes, or that is still being made. */
   | { kind: 'remove'; id: string; top: string; identity: string; about?: Partial<About>; setUp?: SetUp };
