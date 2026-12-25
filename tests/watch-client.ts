@@ -2,7 +2,8 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect } from 'vitest';
 import type { TurnEvents, TurnInput } from '../src/engine/agents/agent.ts';
-import type { RoundItem, WatchItem } from '../src/protocol/index.ts';
+import { FakeAgent } from '../src/engine/agents/fake.ts';
+import type { Problem, RoundItem, WatchItem } from '../src/protocol/index.ts';
 import { gitWith } from '../src/plugins/git/engine.ts';
 import { agentThat, eventually, naming, online, start, stop, type TestClient } from './engine-client.ts';
 import type { GitHubStandIn, Pull, Repo } from './github.ts';
@@ -31,11 +32,20 @@ export const fixes: Works = async (input) => {
   await answers(input, {});
 };
 
+/** What the agent itself says about signing in. */
+export let saysNo: Problem | null = null;
+export const says = (problem: Problem | null) => (saysNo = problem);
+/** How often it was asked. */
+export let asks = 0;
+
 const agent = { ...agentThat(async (input, events) => {
   turns.push(input);
   events.session('talk');
   await work(input, events);
   events.text('said', 'Done.');
+}, async () => {
+  asks++;
+  return { ...(await new FakeAgent().describe()), problem: saysNo };
 }), worksAlone: true };
 export const run = (made = plugin) => start(0, agent, undefined, (store, queue) => copiesOf(store, queue), [made]);
 
@@ -64,6 +74,7 @@ beforeEach(async () => {
   repo.pulls.push(pull);
   turns = [];
   work = fixes;
+  saysNo = null;
   await run();
 });
 afterEach(() => {

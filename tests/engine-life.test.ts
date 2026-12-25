@@ -279,6 +279,41 @@ describe('an agent that says that nobody is signed in', () => {
     }
   }, 30_000);
 
+  test('what the user chooses before the next try counts for that one, and the chat shows what is used', async () => {
+    stop();
+    const got: TurnInput[] = [];
+    const usedModes: (string | null)[] = [];
+    await start(0, agentThat((turn, events) => {
+      // As an agent does: what the user chooses goes to the try that runs.
+      let { modeId } = turn;
+      events.onMode((id) => {
+        modeId = id;
+        return Promise.resolve();
+      });
+      got.push(turn);
+      if (got.length === 1) return fails();
+      usedModes.push(modeId);
+      events.text('a', 'ok');
+      return Promise.resolve();
+    }));
+    const client = await online();
+    const chatId = await startChat(client, 'Hello');
+    await eventually(() => expect(got).toHaveLength(1));
+    const { chat } = client.chat(chatId);
+    const { modes, models } = agentNow(client)!;
+    const model = models.find(({ id }) => id !== chat.modelId)!;
+    const modeId = modes.find(({ id }) => id !== chat.modeId && id !== 'plan')!.id;
+    const { id: repositoryId, sandbox } = firstOf(client);
+    await client.ask('updateRepository', { repositoryId, sandbox: !sandbox });
+    await client.ask('updateProject', { projectId: chat.projectId, notes: 'Be quick.' });
+    await client.ask('updateChat', { chatId, modelId: model.id });
+    await client.ask('updateChat', { chatId, modeId });
+    await until(client, chatId, 'Done');
+    expect(usedModes).toEqual([modeId]);
+    expect(got[1]).toMatchObject({ prompt: 'Hello', modelId: model.id, modeId, notes: 'Be quick.', repositories: [{ sandbox: !sandbox }] });
+    expect(client.chat(chatId).chat).toMatchObject({ modelId: model.id, modeId, effortId: got[1]!.effortId });
+  }, 30_000);
+
   test('a turn that fails on it before the agent did anything is tried again by itself', async () => {
     stop();
     const got: Pick<TurnInput, 'prompt' | 'session'>[] = [];

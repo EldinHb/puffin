@@ -192,6 +192,8 @@ export class Plugins {
         runTests: (chatId, asksWhy) => this.chats.runTests(chatId, asksWhy),
         openFor: (chatId, places) => this.chats.openFor(chatId, places),
         stop: (chatId) => this.chats.stopTurn(chatId),
+        signedOut: (agentId) => this.chats.signedOut(agentId),
+        didNothing: (turnId) => this.chats.didNothing(turnId),
         afterTurn: (chatId) => {
           const turn = store.lastTurn(chatId);
           if (!turn) return Promise.reject(new ProblemError('not-found', 'This chat does not exist any more.'));

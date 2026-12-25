@@ -76,6 +76,8 @@ type AnyAnswer = boolean | Answer | PlanAnswer | RepositoryAnswer;
 const NOES = 3;
 /** A turn that fails on this before the agent did anything is tried again: so often in all, and after so many milliseconds. */
 const SIGN_IN = { tries: 3, pause: 3000 };
+
+const rulesFor = (allowed: Repository['allowed'], agentId: string) => allowed.filter((one) => one.agentId === agentId).flatMap((one) => one.rules);
 const isSignedOut = (problem: Problem | null | undefined) => problem?.code === 'agent-not-signed-in';
 
 interface RunningTurn {
@@ -115,6 +117,8 @@ const stillChanging = () => new ProblemError('busy', 'Puffin is still changing t
 /** Chats and their turns: starting, stopping, answering, and storing what agents do. */
 export class Chats {
   private adapters: AgentAdapter[] = [];
+  /** Turns in which nobody was signed in, before the agent did anything. */
+  private readonly empty = new Set<string>();
   private readonly agents = new Map<string, { adapter: AgentAdapter; agent: Agent; /** How often in a row it said that nobody is signed in. */ noes: number }>();
   lowRoom: LowRoom | null = null;
   /** What the agent of a chat gets from the plugins. */
@@ -245,26 +249,48 @@ export class Chats {
       const asked = this.adapters.map(async (adapter) => {
         const before = [...this.agents.values()].find((one) => one.adapter === adapter);
         if (before && which === 'inTrouble' && !before.agent.problem && !before.noes) return null;
-        const processes: ProcessTree[] = [];
-        const agent = await adapter.describe((pid) => processes.push(new ProcessTree(this.store, pid)));
-        await Promise.all(processes.map((one) => one.end()));
-        return { adapter, before, agent };
+        return { adapter, agent: await this.describe(adapter) };
       });
       // Always in the same order, whoever answers first: the window starts with the first that works.
       for (const answer of asked) {
         const one = await answer;
         if (!one || !this.store.isOpen) continue;
-        const { adapter, before } = one;
-        const noes = isSignedOut(one.agent.problem) ? (before?.noes ?? 0) + 1 : 0;
-        const agent = noes ? this.inDoubt(one.agent, noes) : one.agent;
-        if (!noes && !agent.problem) this.rememberModels(agent);
-        this.agents.set(agent.id, { adapter, agent, noes });
-        if (!isDeepStrictEqual(before?.agent, agent)) this.store.announce({ type: 'agent', agent: this.shown(agent) });
+        this.know(one.adapter, one.agent);
       }
     } finally {
       this.isFinding = false;
     }
   }
+
+  private async describe(adapter: AgentAdapter): Promise<Agent> {
+    const processes: ProcessTree[] = [];
+    const agent = await adapter.describe((pid) => processes.push(new ProcessTree(this.store, pid)));
+    await Promise.all(processes.map((one) => one.end()));
+    return agent;
+  }
+
+  private know(adapter: AgentAdapter, said: Agent) {
+    const before = this.agents.get(said.id);
+    const noes = isSignedOut(said.problem) ? (before?.noes ?? 0) + 1 : 0;
+    const agent = noes ? this.inDoubt(said, noes) : said;
+    if (!noes && !agent.problem) this.rememberModels(agent);
+    this.agents.set(agent.id, { adapter, agent, noes });
+    if (!isDeepStrictEqual(before?.agent, agent)) this.store.announce({ type: 'agent', agent: this.shown(agent) });
+  }
+
+  /**
+   * Asks the agent now whether somebody is signed in, and gives what it says when nobody is. A user who writes is
+   * not held up by a no, which can be wrong. What starts by itself waits for a yes, or it would fail all night.
+   */
+  async signedOut(agentId: string): Promise<Problem | null> {
+    const { adapter } = this.agent(agentId);
+    const said = await this.describe(adapter);
+    if (this.store.isOpen) this.know(adapter, said);
+    return isSignedOut(said.problem) ? said.problem : null;
+  }
+
+  /** The turn ended before the agent did anything that the chat shows. After a restart that is not known any more. */
+  didNothing = (turnId: string) => this.empty.has(turnId);
 
   /** What an agent can do by name in the folder where it starts for this project. */
   async agentCommands(agentId: string, projectId: string) {
@@ -821,20 +847,23 @@ export class Chats {
       if (!isKept) for (const one of repositories) one.hasCheckpoint = false; // Then the agent asks more.
     }
     signal.throwIfAborted();
-    const { modelId, effortId, modeId, projectId } = this.store.chat(turn.chatId)!;
-    const notes = this.store.project(projectId)?.notes ?? null;
-    const given = { repositories: repositories as [TurnRepository], ...this.around(turn, repositories, running), notes, tools: this.toolsFor(turn.chatId), modelId, effortId, modeId, signal, isAlone: chat.byItself !== undefined, opened: chat.byItself?.open };
     try {
       for (let tries = 1, unsent = prompt; ; tries++) {
-        const input: TurnInput = { ...given, prompt: unsent, session: this.store.session(turn.chatId), isRewound: this.store.isEarlierSession(turn.chatId) };
+        const input: TurnInput = { ...this.givenNow(turn, repositories, running), prompt: unsent, session: this.store.session(turn.chatId), isRewound: this.store.isEarlierSession(turn.chatId) };
         running.input = input;
         try {
           await adapter.run(input, events);
           break;
         } catch (error) {
-          if (!(error instanceof ProblemError) || !isSignedOut(error.problem) || running.hasShown || tries === SIGN_IN.tries) throw error;
+          if (!(error instanceof ProblemError) || !isSignedOut(error.problem) || running.hasShown) throw error;
+          if (tries === SIGN_IN.tries) {
+            this.empty.add(turn.id);
+            throw error;
+          }
           await sleep(SIGN_IN.pause, undefined, { signal });
           unsent = this.store.prompt(turn.chatId); // As with Continue: null when its session has it.
+        } finally {
+          running.setMode = null; // What the user chooses now is for the next try.
         }
       }
     } finally {
@@ -859,6 +888,17 @@ export class Chats {
         if (files.length && this.store.isOpen) events.result(files);
       }
     }
+  }
+
+  /** What the user can change while a turn goes on, as it is now. */
+  private givenNow(turn: Turn, repositories: TurnRepository[], running: RunningTurn): Omit<TurnInput, 'prompt' | 'session' | 'isRewound'> {
+    const { modelId, effortId, modeId, projectId, agentId, byItself, repositories: listed } = this.store.chat(turn.chatId)!;
+    const now = repositories.map((one) => {
+      const { sandbox, allowed } = repository(this.store, one.id);
+      const access = listed.find(({ repositoryId }) => repositoryId === one.id)?.access ?? 'read'; // Taken out of the chat.
+      return { ...one, access, sandbox: sandbox || byItself !== undefined, allowRules: one.isOfOthers || byItself ? [] : rulesFor(allowed, agentId) };
+    });
+    return { repositories: now as [TurnRepository], ...this.around(turn, now, running), notes: this.store.project(projectId)?.notes ?? null, tools: this.toolsFor(turn.chatId), modelId, effortId, modeId, signal: running.stop.signal, isAlone: byItself !== undefined, opened: byItself?.open };
   }
 
   /** What the agent has to know about these repositories together. */
@@ -894,7 +934,7 @@ export class Chats {
       // What the user trusted and allowed was for their own files. Those of others can do something else.
       settings: ofOthers ? [] : byItself ? settings.texts.map(onlyForbids) : settings.texts,
       servers: ofOthers || byItself ? [] : settings.servers,
-      allowRules: ofOthers || byItself ? [] : allowed.filter((one) => one.agentId === agentId).flatMap((one) => one.rules),
+      allowRules: ofOthers || byItself ? [] : rulesFor(allowed, agentId),
     };
   }
 
