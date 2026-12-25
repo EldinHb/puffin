@@ -101,9 +101,9 @@ const differsFromFolder = (top: string): Promise<Set<string>> =>
 async function onlyIn(top: string, to: string, head: string): Promise<KeptCommit[]> {
   const mine = (await git(top, ['log', '--no-show-signature', '--right-only', '--cherry-pick', '--format=%H%x00%s', `${to}...${head}`, '--'])).split('\n').filter(Boolean).map((line) => ({ id: line.split('\0')[0]!, title: line.split('\0')[1]! }));
   if (!mine.length) return [];
-  // The branch that is open goes back too.
+  // The branch that is open goes back too. Before `--branches`, `--exclude` takes its name without `refs/heads/`.
   const open = await git(top, ['symbolic-ref', '--quiet', 'HEAD']).catch(() => null);
-  return without(mine, await git(top, ['rev-list', head, '--not', to, ...(open ? [`--exclude=${open}`] : []), '--branches', '--tags', '--remotes']));
+  return without(mine, await git(top, ['rev-list', head, '--not', to, ...(open ? [`--exclude=${open.replace(/^refs\/heads\//, '')}`] : []), '--branches', '--tags', '--remotes']));
 }
 const onNoBranch = async (top: string, commits: KeptCommit[]) => without(commits, await git(top, ['rev-list', ...commits.map(({ id }) => id), '--not', 'HEAD', '--branches', '--tags', '--remotes']));
 const without = (commits: KeptCommit[], alone: string) => {
