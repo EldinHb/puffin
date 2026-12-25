@@ -25,7 +25,7 @@ const REFUSED: Record<string, (results: Results, store: Store) => Promise<unknow
   },
 };
 /** What only looks, belongs to an Accept or to a turn, or is a part of the others. */
-const OTHERS = ['constructor', 'isTesting', 'start', 'show', 'putKept', 'clashIn', 'isBehind', 'setSeen', 'tellUnseen', 'troubleOf', 'subjectFor', 'test', 'putTests', 'finishAccepts', 'endTests', 'goOn', 'diff', 'accept', 'checkWish', 'saveLate', 'settle', 'refresh', 'change', 'toShow', 'isPut', 'carryOut', 'showAgain', 'hasHidden', 'tellHidden', 'last', 'open', 'find', 'findOpen'];
+const OTHERS = ['constructor', 'isTesting', 'start', 'show', 'putKept', 'clashIn', 'isBehind', 'setSeen', 'tellUnseen', 'troubleOf', 'subjectFor', 'test', 'putTests', 'finishAccepts', 'endTests', 'goOn', 'diff', 'accept', 'checkWish', 'saveLate', 'settle', 'refresh', 'change', 'toShow', 'isPut', 'carryOut', 'showAgain', 'hasHidden', 'tellHidden', 'addStep', 'last', 'open', 'find', 'findOpen'];
 
 useHomes(undefined, 4);
 

@@ -57,7 +57,7 @@ export class Results {
 
   /** Shows what is in the copies after a turn. A turn that changed nothing leaves the result before it open. */
   async show(turn: Turn, proposed: Map<string, string>, add: (item: Added) => void) {
-    const made = await this.copies.finish(this.store.chat(turn.chatId)!, turn);
+    let made = await this.copies.finish(this.store.chat(turn.chatId)!, turn);
     if (!this.store.isOpen) return;
     this.setSeen(turn.chatId);
     for (const { repositoryId, paths } of made.leftOut) {
@@ -76,16 +76,26 @@ export class Results {
     const before = last?.state === 'open' || last?.state === 'partly-accepted' ? last : undefined;
     const messageOf = ({ repositoryId, message }: Finished['repositories'][number]) =>
       proposed.get(repositoryId) ?? message ?? (before?.repositories.find((one) => one.repositoryId === repositoryId && !one.accepted)?.message || this.subjectFor(turn));
-    const repositories = made.repositories.map((one) => ({ ...one, message: messageOf(one), tests: null, accepted: null }));
+    const toCards = () => made.repositories.map((one) => ({ ...one, message: messageOf(one), tests: null, accepted: null }));
+    let repositories = toCards();
     if (before?.state === 'open' && repositories.length && !made.isNew) {
       if (proposed.size || isAboutUnseen(before.problem)) this.store.putItem({ ...before, problem: isAboutUnseen(before.problem) ? this.troubleOf(before) : before.problem, repositories: before.repositories.map((one) => ({ ...one, message: proposed.get(one.repositoryId) ?? one.message })) });
       return;
     }
+    const hasAccept = before && this.store.jobs().some((job) => job.kind === 'accept' && job.id === before.id);
+    if (hasAccept) {
+      // An Accept of it that is not finished ends here: what is in stays in, and nothing more of it comes.
+      this.store.putItem({ ...before, state: 'replaced', problem: null });
+      if (await this.finishAccepts(turn.chatId)) {
+        // The copies went on from there, so there is less to accept, or something to take out again.
+        made = await this.copies.finish(this.store.chat(turn.chatId)!, turn);
+        this.setSeen(turn.chatId);
+        repositories = toCards();
+      }
+      if (!this.store.isOpen) return;
+    }
     this.store.write(() => {
-      // An Accept of it that is not finished yet still has to say what became of it.
-      if (before && !repositories.length && this.store.jobs().some((job) => job.kind === 'accept' && job.id === before.id)) return;
-      if (before) this.store.putItem({ ...before, state: 'replaced', problem: null });
-      if (before?.state === 'partly-accepted') this.store.removeJob(before.id); // The new one has the rest.
+      if (before && !hasAccept) this.store.putItem({ ...before, state: 'replaced', problem: null });
       if (repositories.length) add({ kind: 'result', repositories, state: 'open', problem: this.clashIn(repositories), canBringBack: false });
     });
   }
@@ -164,12 +174,15 @@ export class Results {
     if (now?.kind === 'result') this.store.putItem({ ...now, repositories: now.repositories.map((one) => (one.repositoryId === repositoryId ? { ...one, tests } : one)) });
   }
 
-  /** Before the chat goes on. When it does not work, the next result has all of the work, and the next start finishes or undoes the rest. */
-  async finishAccepts(chatId: string) {
+  /** Before the chat goes on. When it does not work, the next result has all of the work, and the next message or start finishes or undoes the rest. Returns whether there was any. */
+  async finishAccepts(chatId: string): Promise<boolean> {
     try {
-      for (const { itemId, ...outcome } of await this.copies.finishAccepts(this.store.chat(chatId)!)) this.settle(itemId, outcome);
+      const ended = await this.copies.finishAccepts(this.store.chat(chatId)!);
+      for (const { itemId, ...outcome } of ended) this.settle(itemId, outcome);
+      return ended.length > 0;
     } catch (error) {
       logFault('finishing an Accept', error);
+      return false;
     }
   }
 
@@ -260,13 +273,18 @@ export class Results {
     if (now?.kind !== 'result') return;
     const repositories = now.repositories.map((one) => {
       const done = accepted.find(({ repositoryId }) => repositoryId === one.repositoryId);
-      if (!done) return one;
+      if (!done || one.accepted) return one; // It can say more by now than the Accept knew.
       const { commit, branch, newer, isElsewhere, saved, isNewBranch } = done;
       return { ...one, accepted: { commit, branch, newer, isElsewhere, saved, isNewBranch } };
     });
     this.store.write(() => {
-      this.store.putItem({ ...now, repositories, problem, state: problem ? 'partly-accepted' : 'accepted' });
-      if (!problem) this.store.removeJob(itemId);
+      // The chat went on without it, so the rest of it is over.
+      if (now.state === 'replaced') {
+        this.store.putItem({ ...now, repositories, state: repositories.every(({ accepted }) => accepted) ? 'accepted' : 'replaced' });
+        if (problem) this.addStep(now.chatId, 'End an earlier Accept', `${problem.message} The chat went on since then, so the rest of that result does not come in any more.`);
+        if (this.store.chat(now.chatId)?.removedAt === null) this.toShow(now.chatId);
+      } else this.store.putItem({ ...now, repositories, problem, state: problem ? 'partly-accepted' : 'accepted' });
+      if (!problem || now.state === 'replaced') this.store.removeJob(itemId);
     });
   }
 
@@ -457,7 +475,13 @@ export class Results {
     if (!turn.isUnseen) this.store.putTurn({ ...turn, isUnseen: true });
     if (isAboutLook && turn.isUnseen && turn.problem) return; // It says it itself.
     if (this.store.itemsOfTurn(turn.id).some((item) => item.kind === 'step' && item.about === what)) return; // Each start tries it again.
-    this.store.putItem({ id: newId(), chatId, turnId: turn.id, number: this.store.nextItemNumber(chatId), createdAt: Date.now(), kind: 'step', action: 'other', title: 'Look at what is in the copy', detail: null, about: what, note: null, helper: null, output: null, state: 'done' });
+    this.addStep(chatId, 'Look at what is in the copy', what);
+  }
+
+  /** Says in the last turn what Puffin did by itself. */
+  private addStep(chatId: string, title: string, about: string) {
+    const turn = this.store.lastTurn(chatId);
+    if (turn) this.store.putItem({ id: newId(), chatId, turnId: turn.id, number: this.store.nextItemNumber(chatId), createdAt: Date.now(), kind: 'step', action: 'other', title, detail: null, about: visible(about), note: null, helper: null, output: null, state: 'done' });
   }
 
   private last(chatId: string): ResultItem | undefined {

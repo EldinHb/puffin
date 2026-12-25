@@ -563,8 +563,7 @@ export class Worktrees implements Copies {
     const found: Extract<Job, { kind: 'accept' }>[] = [];
     for (const job of this.store.jobs()) {
       if (job.kind !== 'accept' || job.chatId !== chatId) continue;
-      // What a result says that was accepted in part is no news.
-      if (!(await isUntouched(this.isWaiting(job) ? job : { ...job, done: [] }))) found.push(job);
+      if (!(await isUntouched({ ...job, done: this.untoldOf(job) }))) found.push(job);
       else if (!this.isKnown(job)) await this.dropUntouched(job).catch((error: unknown) => logFault('tidying after an Accept', error)); // The next start tries it again.
     }
     return found;
@@ -1027,21 +1026,45 @@ export class Worktrees implements Copies {
     });
   }
 
-  /** The chat went on while a repository was away, in which this is still half done. */
+  /** What is in a folder of the user, and no result says so. */
+  private untoldOf({ id, done = [] }: Extract<Job, { kind: 'accept' }>) {
+    const item = this.store.item(id);
+    const told = item?.kind === 'result' ? item.repositories.filter(({ accepted }) => accepted) : [];
+    return done.filter(({ repositoryId }) => !told.some((one) => one.repositoryId === repositoryId));
+  }
+
+  /** The chat went on while this was half done. What is all there stays, and the rest is taken out. */
   private undoLeft(job: Extract<Job, { kind: 'accept' }>): Promise<Recovered[]> {
     return this.alone(async () => {
       const states = await Promise.all(job.takes.map(stateOfTake));
-      if (states.every((state) => state === 'done')) {
-        for (const take of job.takes) await tidyAfter(take);
-        // It is all there, and the copy went on already.
-        const accepted = await this.keepDone({ ...job, puts: [] }, job.takes, new Map(job.takes.map(({ repositoryId }) => [repositoryId, []])));
-        return [{ chatId: job.chatId, itemId: job.id, accepted, problem: null }];
+      const done = job.takes.filter((_, index) => states[index] === 'done');
+      const isWhole = done.length === job.takes.length;
+      const saved: Saved[] = [];
+      let stuckIn: string | null = null;
+      for (const [index, take] of job.takes.entries()) {
+        if (states[index] !== 'begun') continue;
+        const isLeft = await doTake(undoing(take), saved).then(() => false, () => leaveAsChanges(take, saved));
+        if (isLeft) stuckIn = repositoryWith(this.store, take.repositoryId).folder;
       }
-      for (const [index, take] of job.takes.entries()) if (states[index] === 'begun') await doTake(undoing(take)).catch(() => leaveAsChanges(take));
       for (const take of job.takes) await tidyAfter(take); // Its lock can be there, also when nothing else is.
-      if (!this.isWaiting(job) && !this.isKnown(job)) this.store.removeJob(job.id);
-      return [];
+      const isNews = stuckIn !== null || saved.length > 0;
+      const isKnown = this.isKnown(job);
+      if (!isWhole && !isNews && (isKnown || (!done.length && !this.untoldOf(job).length))) {
+        if (!isKnown) this.store.removeJob(job.id);
+        return [];
+      }
+      const accepted = await this.keepDone({ ...job, puts: await this.putsAfter(job, done) }, done, new Map(done.map(({ repositoryId }) => [repositoryId, []])));
+      const names = accepted.map(({ repositoryId }) => repositoryWith(this.store, repositoryId).name);
+      return [{ chatId: job.chatId, itemId: job.id, accepted, problem: isWhole ? null : withSaved(new ProblemError(...halfDone(cannot('Puffin was closed or could not go on.'), names, stuckIn)), saved).problem }];
     });
+  }
+
+  /** The copies go on from what is in, with what the agent did since: taking it back is a change to it. */
+  private async putsAfter(job: Extract<Job, { kind: 'accept' }>, takes: typeof job.takes): Promise<Put[]> {
+    const chat = this.store.chat(job.chatId);
+    const result = this.store.item(job.id);
+    if (!chat || chat.removedAt !== null || result?.kind !== 'result') return [];
+    return Promise.all(takes.map(async ({ repositoryId, to }) => this.afterAccept(chat, repositoryId, (await this.resultOf(chat, result, repositoryId)).commit, to)));
   }
 
   /** Nobody heard yet how it ended. */
