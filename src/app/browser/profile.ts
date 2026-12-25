@@ -32,6 +32,12 @@ export interface Owner {
 /** `origin` is for a worker, which is of no page: then one that is bound and has a document from there. */
 export type OwnerOf = (page: WebContents | undefined, origin?: string) => Owner | undefined;
 
+/**
+ * So many minutes after it is certain that nothing of an agent in the sandbox runs, what it touched is open again.
+ * Chromium goes on sending reports of a page that is gone for a quarter of an hour.
+ */
+const QUIET = 17;
+
 const PREFIX = 'browser-';
 /** Where Electron keeps them, in the data folder. */
 const PARTITIONS = 'Partitions';
@@ -53,27 +59,36 @@ export class Profile {
 
   /**
    * Servers on this computer of which an agent in the sandbox had a page, by origin. What such a page leaves behind
-   * can go on without it, such as a service worker, so that stays as closed as the page was. Until Puffin quits:
-   * at the next start no worker is left.
+   * can go on without it, such as a service worker, so that stays as closed as the page was. Until nothing of it
+   * can be left (`isGone`), or until Puffin quits: at the next start no worker is left.
    */
   private readonly touched = new Set<string>();
+  /**
+   * Minutes since nothing of such a page ran any more, and null while that is not certain. A worker that began since then
+   * is of the user. Counted and not looked up, because Chromium's own time stands still while a Mac sleeps.
+   */
+  private quiet: number | null = null;
+  private readonly minutes: NodeJS.Timeout;
 
   private constructor(
     projectId: string,
     private readonly door: Door,
     private readonly ownerOf: OwnerOf,
+    /** Whether a page of an agent in the sandbox is open. */
+    private readonly hasConfined: () => boolean,
   ) {
     if (!/^[\w-]+$/.test(projectId)) throw new Error('This cannot be the id of a project.');
     this.session = session.fromPartition(`persist:${PREFIX}${projectId}`);
+    this.minutes = setInterval(() => this.count(), 60_000);
   }
 
-  static async open(projectId: string, ownerOf: OwnerOf, lookUp?: LookUp): Promise<Profile> {
+  static async open(projectId: string, ownerOf: OwnerOf, hasConfined: () => boolean, lookUp?: LookUp): Promise<Profile> {
     // The proxy of the system, as Chromium itself finds it.
     const upstream = async (url: string) => {
       const [first] = (await session.defaultSession.resolveProxy(url)).split(';');
       return /^\s*PROXY (\S+)/.exec(first ?? '')?.[1] ?? null;
     };
-    const profile = new Profile(projectId, new Door(upstream, lookUp), ownerOf);
+    const profile = new Profile(projectId, new Door(upstream, lookUp), ownerOf, hasConfined);
     await profile.prepare();
     return profile;
   }
@@ -143,7 +158,10 @@ export class Profile {
     if ((resourceType === 'subFrame' || resourceType === 'object') && owner && !(await owner.mayFrame(url))) return false;
     // After a redirect, who sent it there asks.
     this.routes.set(id, { from: farthest([from, to]), isBound });
-    if (to === 'computer' && (isBound || owner?.isTouched(isPage))) this.touched.add(url.origin);
+    if (to === 'computer' && (isBound || owner?.isTouched(isPage))) {
+      this.touched.add(url.origin);
+      if (keeper?.isTouched(isPage)) this.quiet = null; // And not for a worker of the user.
+    }
     this.door.admit(url, to);
     if (isPage && owner) owner.isForm = method !== 'GET';
     return true;
@@ -159,7 +177,27 @@ export class Profile {
   keys = (): [string, string] => [this.door.user, this.door.password];
 
   touch(origin: string) {
-    if (URL.canParse(origin) && this.door.knownOf(hostOf(new URL(origin))) === 'computer') this.touched.add(origin);
+    if (URL.canParse(origin) && this.door.knownOf(hostOf(new URL(origin))) === 'computer') {
+      this.touched.add(origin);
+      this.quiet = null;
+    }
+  }
+
+  /** Whether it is worth a look if anything that an agent began still runs. */
+  mayBeGone = () => this.touched.size > 0 && this.quiet === null && !this.hasConfined();
+
+  /** Nothing of it runs any more. */
+  isGone() {
+    if (this.mayBeGone()) this.quiet = 0;
+  }
+
+  private count() {
+    if (this.quiet === null) return;
+    if (this.hasConfined()) this.quiet = null;
+    else if (++this.quiet >= QUIET) {
+      this.touched.clear();
+      this.quiet = null;
+    }
   }
 
   /** Ends the workers of these servers and of all that an agent in the sandbox touched, with what they keep to answer in the place of the server. */
@@ -188,6 +226,7 @@ export class Profile {
   }
 
   close() {
+    clearInterval(this.minutes);
     this.door.close();
   }
 }

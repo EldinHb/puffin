@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { browserRequests, ProblemError, type BrowserEvent, type BrowserMethod, type BrowserParams, type BrowserResult, type Did, type Key, type Page, type PageWork, type Pointed } from '../../protocol/index.ts';
+import { browserRequests, ProblemError, type BrowserEvent, type BrowserMethod, type BrowserParams, type BrowserResult, type Did, type Key, type Page, type PageWork, type Pointed, type Refused } from '../../protocol/index.ts';
 import { hostOf, reachOfName, shownAddress, typedAddress } from './addresses.ts';
 import type { AnyBrowser } from './browser.ts';
 import { whatOf } from './hand.ts';
@@ -10,7 +10,8 @@ interface Played {
   page: Page;
   history: string[];
   at: number;
-  onAllow: (() => void) | null;
+  /** What each refusal does after all, by its id. */
+  acts: Map<string, () => void>;
   timer?: NodeJS.Timeout;
 }
 
@@ -133,12 +134,12 @@ export class FakeBrowser implements AnyBrowser {
     },
     allow: ({ pageId, refusedId }) => {
       const one = this.one(pageId);
-      const act = one.page.refused?.id === refusedId ? one.onAllow : null;
-      this.change(one, { refused: null });
+      const act = one.acts.get(refusedId);
+      this.dismiss(one, refusedId);
       act?.();
       return {};
     },
-    dismiss: ({ pageId }) => (this.change(this.one(pageId), { refused: null }), {}),
+    dismiss: ({ pageId, refusedId }) => (this.dismiss(this.one(pageId), refusedId), {}),
     forget: ({ projectId }) => {
       for (const one of this.pages.values()) {
         if (one.page.projectId !== projectId) continue;
@@ -158,10 +159,15 @@ export class FakeBrowser implements AnyBrowser {
   }
 
   private add(projectId: string, chatId: string | null): Played {
-    const page: Page = { id: randomUUID(), projectId, chatId, address: '', title: '', reach: 'computer', isLoading: false, canGoBack: false, canGoForward: false, isSignedIn: false, isPointing: false, agent: null, dialog: null, refused: null, problem: null };
-    const one = { page, history: [], at: -1, onAllow: null };
+    const page: Page = { id: randomUUID(), projectId, chatId, address: '', title: '', reach: 'computer', isLoading: false, canGoBack: false, canGoForward: false, isSignedIn: false, isPointing: false, agent: null, dialog: null, refused: null, alsoRefused: [], problem: null };
+    const one = { page, history: [], at: -1, acts: new Map<string, () => void>() };
     this.pages.set(page.id, one);
     return one;
+  }
+
+  private dismiss(one: Played, refusedId = one.page.refused?.id) {
+    const [refused = null, ...alsoRefused] = [one.page.refused, ...one.page.alsoRefused].filter((other) => other && other.id !== refusedId) as Refused[];
+    this.change(one, { refused, alsoRefused });
   }
 
   private change(one: Played, next: Partial<Page>) {
@@ -180,9 +186,9 @@ export class FakeBrowser implements AnyBrowser {
     const address = one.history[one.at];
     if (!address) return;
     const url = new URL(address);
-    one.onAllow = null;
+    one.acts.clear();
     this.change(one, {
-      address: shownAddress(address), title: '', reach: reachOfName(hostOf(url)), isLoading: true, canGoBack: one.at > 0, canGoForward: one.at < one.history.length - 1, dialog: null, refused: null, problem: null,
+      address: shownAddress(address), title: '', reach: reachOfName(hostOf(url)), isLoading: true, canGoBack: one.at > 0, canGoForward: one.at < one.history.length - 1, dialog: null, refused: null, alsoRefused: [], problem: null,
     });
     if (address.includes('slow')) return; // Until it is stopped.
     one.timer = setTimeout(() => this.arrive(one, url), PACE);
@@ -190,11 +196,16 @@ export class FakeBrowser implements AnyBrowser {
 
   private arrive(one: Played, url: URL) {
     const has = (word: string) => url.href.includes(word);
+    const refusals: Refused[] = [];
     const refuse = (text: string, allow?: [string, () => void]) => {
-      one.onAllow = allow?.[1] ?? null;
-      return { refused: { id: randomUUID(), text, allow: allow?.[0] ?? null } };
+      const id = randomUUID();
+      if (allow) one.acts.set(id, allow[1]);
+      refusals.push({ id, text, allow: allow?.[0] ?? null });
     };
     const dialog = (kind: 'alert' | 'confirm' | 'leave', text: string) => ({ dialog: { kind, text } });
+    if (has('private')) refuse('A page from the internet wanted to open http://localhost:3000/, which is on this computer.', ['Open it', () => this.go(one, 'http://localhost:3000/')]);
+    if (has('certificate')) refuse(`${url.host} does not prove that it is ${url.hostname} (ERR_CERT_AUTHORITY_INVALID). For a server of your own on this computer that is normal.`, ['Trust it until Puffin quits', () => this.go(one, `${url.origin}/trusted`)]);
+    if (has('download')) refuse('This page wanted to save “garden.zip” on your computer without a click of you.');
     if (has('sign-in')) this.signedIn.add(this.site(one));
     this.change(one, {
       isLoading: false, title: `${url.pathname.slice(1) || 'Garden'} at ${url.host}`, isSignedIn: this.signedIn.has(this.site(one)),
@@ -203,9 +214,7 @@ export class FakeBrowser implements AnyBrowser {
       ...(has('leave') && dialog('leave', '')),
       ...(has('offline') && { problem: { code: 'offline', message: `Nothing listens on ${url.host}.`, fix: null } }),
       ...(has('crash') && { problem: { code: 'offline', message: 'This page crashed.', fix: 'Load it again.' } }),
-      ...(has('private') && refuse('A page from the internet wanted to open http://localhost:3000/, which is on this computer.', ['Open it', () => this.go(one, 'http://localhost:3000/')])),
-      ...(has('certificate') && refuse(`${url.host} does not prove that it is ${url.hostname} (ERR_CERT_AUTHORITY_INVALID). For a server of your own on this computer that is normal.`, ['Trust it until Puffin quits', () => this.go(one, `${url.origin}/trusted`)])),
-      ...(has('download') && refuse('This page wanted to save “garden.zip” on your computer without a click of you.')),
+      refused: refusals[0] ?? null, alsoRefused: refusals.slice(1),
     });
     if (has('focus') || has('key')) this.tell({ type: 'focused', pageId: one.page.id });
     if (has('key') && this.taken[0]) this.tell({ type: 'key', pageId: one.page.id, code: '', ...this.taken[0] });
