@@ -36,7 +36,8 @@ export interface Copies {
   lateSaves(itemId: string, tell: TellSaved): Promise<void>;
   /** Puts the work in the copies on the branch as it is now. Returns the files that clash, as the agent finds them. Not all of them can have conflict markers. */
   update(chat: Chat): Promise<{ path: string; hasMarkers: boolean }[]>;
-  throwAway(chat: Chat, result: ResultItem): Promise<void>;
+  /** Returns true when a copy could not be read, so that it went away as a whole and only what was seen before can be brought back. */
+  throwAway(chat: Chat, result: ResultItem): Promise<boolean>;
   /** Returns what someone changed in the copies since then, and where that is now. */
   bringBack(chat: Chat, result: ResultItem): Promise<Accepted['saved']>;
   /** Puts the copies back to how they were before this turn, and keeps how they are now. Tells whether files clashed at that moment. */

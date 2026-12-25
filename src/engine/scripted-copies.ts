@@ -271,7 +271,7 @@ export class ScriptedCopies implements Copies {
     const copy = this.copy(chat.id);
     copy.before = copy.files;
     this.set(copy, copy.history.at(-1)?.turn ?? 1, {});
-    return Promise.resolve();
+    return Promise.resolve(false);
   }
 
   bringBack(chat: Chat, result: ResultItem) {

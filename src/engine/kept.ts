@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, lstatSync, readFileSync, readlinkSync, mkdirSync, readdirSync, statSync, type Stats } from 'node:fs';
-import { link, lstat, mkdir, open, readdir, readFile, readlink, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, link, lstat, mkdir, open, readdir, readFile, readlink, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { A_DAY, type Days } from './days.ts';
 import { logFault } from './log.ts';
@@ -221,9 +221,19 @@ export async function deleteKept(place: string, folder: string): Promise<boolean
     return false;
   }
   // The list goes last: after a crash halfway the next time finishes it.
-  await rm(join(going, 'was'), { recursive: true, force: true, maxRetries: 3 });
+  const old = join(going, 'was');
+  await openFolders(old);
+  await rm(old, { recursive: true, force: true, maxRetries: 3 });
   await rm(going, { recursive: true, force: true, maxRetries: 3 });
   return true;
+}
+
+/** Lets us into every folder, also those that an agent closed. */
+async function openFolders(path: string): Promise<void> {
+  const stat = statOf(path);
+  if (!stat?.isDirectory()) return;
+  if ((stat.mode & 0o700) !== 0o700) await chmod(path, 0o700);
+  for (const name of await readdir(path)) await openFolders(join(path, name));
 }
 
 /** Whether every folder between `top` and this file is a real one. A link could lead out of the project. */

@@ -559,6 +559,10 @@ export class Chats {
     this.changing.add(chatId);
     try {
       return await work(this.results);
+    } catch (error) {
+      if (!(error instanceof GitError) || error.code) throw error;
+      logFault('changing the files of a chat', error);
+      throw new ProblemError(error.closed === null ? 'internal' : 'no-access', `Puffin could not look at all the files of this chat. ${error.reason}`, 'Solve that, then try again.');
     } finally {
       this.changing.delete(chatId);
     }
