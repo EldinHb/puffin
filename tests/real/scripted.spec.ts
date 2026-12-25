@@ -458,7 +458,8 @@ test('a limit stops the agent in the middle of a turn, and a higher one lets it 
   expect(real.chat.items.some((one) => one.kind === 'result' && one.state === 'open')).toBe(true); // What it did until then.
   await real.ask('answerLimit', { chatId: real.chatId, turnId: item.turnId, itemId: item.id, limit: 1 });
   await real.until('Ready to accept');
-  expect(real.read('steps.txt').trim().split('\n').length).toBeGreaterThanOrEqual(12);
+  // To its last step. The one that the limit stopped may not have written its line.
+  expect(real.read('steps.txt').trim().split('\n').at(-1)).toBe('11');
 });
 
 /** What Puffin says is wrong. An empty settings folder: the user's own sign-in is not touched. */
