@@ -125,6 +125,16 @@ export function teamTools(team: TeamCalls | null): PuffinTool[] {
     ({ to, text, needs_answer: needsAnswer }) => say(() => team.message({ to, text, needsAnswer })),
   );
   const askLead = define('team_ask_lead', 'Asks the lead something that you cannot go on without and cannot find out yourself. End your turn after it: the answer begins the next one.', { question: TEXT }, ({ question }) => say(() => team.askLead(question)));
+  const TASKS = z.array(z.object({
+    title: TEXT.describe('A few words, and different for each.'),
+    text: TEXT.describe('Everything the worker has to know. It does not see this conversation: name the files, the interfaces with the other tasks, what the user wants, and when it is done.'),
+    worker: TEXT.describe('The name of the worker.'),
+    after: z.array(TEXT).default([]).describe('Titles of the tasks that have to be done before it can begin. As few as possible.'),
+  })).default([]);
+  const WORKERS = z.array(z.object({
+    name: TEXT.describe('What it is called in the team, such as Backend.'),
+    agent: TEXT.nullable().default(null).describe('claude, codex or antigravity. Leave out for the same as you.'),
+  })).default([]);
   switch (team.role) {
     case 'none':
       return [define(
@@ -132,22 +142,36 @@ export function teamTools(team: TeamCalls | null): PuffinTool[] {
         `Proposes to the user that several agents do this work together, each in a copy of its own, with you as their lead. Usually do NOT use it: every agent has to read the project again, so a team costs several times as much, and one agent is the better choice for nearly everything. It only makes sense when the user asks for a team, or when the work is large and has parts of an hour or so that touch different files and need nothing of each other. The user sees the plan and says yes or no. You can also ask only for a review by another agent, when the user wants that: then give no workers and no tasks.`,
         {
           reason: TEXT.describe('For the user, in one or two sentences: why more than one agent is worth it here. When it is not and they asked for it, say that.'),
-          workers: z.array(z.object({
-            name: TEXT.describe('What it is called in the team, such as Backend.'),
-            agent: TEXT.nullable().default(null).describe('claude, codex or antigravity. Leave out for the same as you.'),
-          })).default([]).describe('At most 4. A worker does its tasks one by one and remembers them, so give it those that belong together. Puffin adds a reviewer.'),
-          tasks: z.array(z.object({
-            title: TEXT.describe('A few words, and different for each.'),
-            text: TEXT.describe('Everything the worker has to know. It does not see this conversation: name the files, the interfaces with the other tasks, what the user wants, and when it is done.'),
-            worker: TEXT.describe('The name of the worker.'),
-            after: z.array(TEXT).default([]).describe('Titles of the tasks that have to be done before it can begin. As few as possible.'),
-          })).default([]).describe('At most 8. Tasks at the same time should not change the same files.'),
+          workers: WORKERS.describe('At most 4. A worker does its tasks one by one and remembers them, so give it those that belong together. Puffin adds a reviewer.'),
+          tasks: TASKS.describe('At most 8. Tasks at the same time should not change the same files.'),
           user_asked: z.boolean().describe('The user asked for a team, or for a review by another agent, in so many words.'),
         },
         ({ user_asked: userAsked, ...plan }) => team.propose({ ...plan, userAsked }),
       )];
     case 'lead':
-      return [message];
+      return [
+        message,
+        define(
+          'team_change_tasks',
+          'Changes what your team has to do, when the plan turns out wrong. Only within the workers that the user agreed to. Work that is in your copy already stays: for that, add a task that changes it.',
+          {
+            add: TASKS.describe('New tasks. They can wait for tasks that are there already.'),
+            drop: z.array(TEXT).default([]).describe('Titles of tasks that nobody has to do any more. Their worker is stopped, and what it did for them is not used.'),
+            give: z.array(z.object({ task: TEXT.describe('Its title.'), worker: TEXT.describe('Who does it now.') })).default([]).describe('Tasks that have not begun, for another worker.'),
+          },
+          (change) => say(() => team.changeTasks(change)),
+        ),
+        define(
+          'propose_team',
+          'Asks the user for more workers in your team. Only when the work cannot go on well with those that are there: every agent costs about as much as you do. Until the user answers, nothing comes into your copy.',
+          {
+            reason: TEXT.describe('For the user, in one or two sentences: why the team needs them.'),
+            workers: WORKERS.describe('Only the new ones. With those that are there, at most 4.'),
+            tasks: TASKS.describe('At least one for each new worker.'),
+          },
+          (plan) => team.propose({ ...plan, userAsked: false }),
+        ),
+      ];
     case 'worker':
       return [
         define('team_hand_in', 'Hands in your task when it is done. Puffin then brings your work together with that of the others and runs the tests, so do not wait for them. End your turn after it.', { summary: TEXT.describe('For the lead and for tasks that wait for this one: what is there now and how to use it, in at most 1,500 characters. Nothing about how you got there.') }, ({ summary }) => say(() => team.handIn(summary))),

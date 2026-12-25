@@ -451,6 +451,8 @@ It takes a message you send during a turn after its next step. During `long` the
 | `asks the lead`, `asks the user` | A question that the lead answers, or that it asks you |
 | `message` | A message from one worker to another |
 | `overlap`, `red tests`, `finding` | The task comes back once: a clash, failed tests (the repository needs a test command), or the reviewer found something |
+| `new task`, `more hands` | The lead adds a task, or asks you for one more worker |
+| `circle` | A worker keeps asking and does nothing, until Puffin stops the team |
 | `forgets`, `breaks` | The worker ends twice without handing in, or its turn fails; both end with the lead |
 | `slow` | Ten more steps, to try Stop and Continue. With `limit` on the card: reaching it |
 | `chain` | The engine refuses the plan, because nothing in it could be done at the same time |

@@ -33,7 +33,10 @@ const teamAgent = agentThat(async ({ prompt, repositories: [{ folder }], team, s
     if (given !== undefined) tasks.set(folder, given);
     const [first, then] = tasks.get(folder)!.split(' THEN ');
     events.text('output', (await run(given === undefined ? then! : first!, folder, signal)) || 'done');
-    team.handIn('It is done.');
+    if (tasks.get(folder)!.includes('is not needed')) team.askLead('This is not needed. What now?');
+    else team.handIn('It is done.');
+  } else if (/asks: This is not needed/.test(text)) {
+    team!.changeTasks({ add: [], drop: ['Ones task'], give: [] });
   } else if (text.startsWith('{')) {
     events.text('answer', await team!.propose(JSON.parse(text) as Plan));
   } else if (text.startsWith('You lead a team')) events.text('told', 'It is together.');
@@ -48,7 +51,7 @@ beforeEach(async () => {
   await start(0, teamAgent, undefined, (store) => Object.assign(copiesOf(store), { isBusy: () => false })); // Not by how busy this one is now.
 });
 
-const planOf = (work: Record<string, string>, after: Record<string, string[]> = {}): string =>
+const planOf = (work: Record<string, string> | string, after: Record<string, string[]> = {}): string => typeof work === 'string' ? work :
   JSON.stringify({ reason: 'Side by side.', userAsked: true, workers: Object.keys(work).map((name) => ({ name, agent: null })), tasks: Object.entries(work).map(([name, text]) => ({ title: `${name}s task`, text, worker: name, after: (after[name] ?? []).map((one) => `${one}s task`) })) });
 
 interface Team extends Begun {
@@ -57,7 +60,7 @@ interface Team extends Begun {
 }
 
 /** Lets a team do this work, each named worker a command. */
-async function together(client: TestClient, projectId: string, work: Record<string, string>, { after, withReview = false, before }: { after?: Record<string, string[]>; withReview?: boolean; before?: string } = {}): Promise<Team> {
+async function together(client: TestClient, projectId: string, work: Record<string, string> | string, { after, withReview = false, before }: { after?: Record<string, string[]>; withReview?: boolean; before?: string } = {}): Promise<Team> {
   const { chatId } = await client.ask('startChat', { projectId, agentId: 'fake', modelId: 'fake-large', effortId: 'high', text: before ?? planOf(work, after) });
   const ended = () => eventually(() => expect(client.chat(chatId).turns.at(-1)!.state).not.toBe('working'));
   const say = async (text: string) => {
@@ -207,7 +210,7 @@ test('a rewind to before the plan gives the lead the files of that moment, and i
 
 test('tests that fail without a task as well do not send it back, and what they did is gone after it', async () => {
   // They fail from the start, and leave something behind each time.
-  const { client, projectId } = await openProject({ test: 'ls > seen-by-tests.txt; echo x >> a.txt; false' });
+  const { client, projectId } = await openProject({ test: 'ls > seen-by-tests.txt; echo x >> a.txt; echo it does not work; false' });
   const team = await together(client, projectId, { One: 'echo one > one.txt', Two: 'echo two > two.txt' });
   await isDone(team);
   expect(heard.filter((text) => text.includes('The tests failed'))).toEqual([]);
@@ -370,7 +373,7 @@ test('tests that failed already and fail in another way with a task send it back
   await isDone(fixes);
   const told = () => heard.filter((text) => text.includes('The tests failed before your work too'));
   expect(told()).toHaveLength(1);
-  expect(told()[0]).toMatch(/New is:\n× new$/);
+  expect(told()[0]).toMatch(/or cannot be compared:\n\n× new\n\nWhen/);
   expect(client.chat(fixes.chatId).chat.team).toMatchObject({ testsFailAlready: [id] });
   expect(client.chat(fixes.chatId).chat.team!.testsMayFailAnew ?? []).toEqual([]);
 
@@ -463,4 +466,24 @@ test('after Stop and a take that fails late, the board says that the task is in 
   await eventually(() => expect(filesIn(team)).toEqual(['added one.txt']), 60_000);
   await eventually(() => expect(team.tasks().One!.takenInAt).not.toBeNull());
   expect(result(team).problem).toBeNull();
+});
+
+test('what a worker did for a task that is dropped does not come in with its next one', async () => {
+  const { client, projectId } = await openProject();
+  const plan = JSON.parse(planOf({ One: 'echo is not needed > wrong.txt; echo wrong >> a.txt', Two: 'echo two > two.txt' })) as Plan;
+  plan.tasks.push({ title: 'The next', text: 'echo right > right.txt; ls', worker: 'One', after: [] });
+  const team = await together(client, projectId, JSON.stringify(plan));
+  await isDone(team);
+  expect(filesIn(team)).toEqual(['added right.txt', 'added two.txt']);
+  expect(existsSync(`${team.copy('One')}/wrong.txt`)).toBe(false);
+  // It is not lost, and the chat of the worker says where it is.
+  const { kept } = await client.ask('listKept', {});
+  const [place] = kept.filter(({ kind }) => kind === 'brought-back').map((one) => one.place);
+  expect(readdirSync(place!).sort()).toEqual(['a.txt', 'wrong.txt']);
+  expect(readFileSync(join(place!, 'wrong.txt'), 'utf8')).toBe('is not needed\n');
+  const { chat } = client.chat(team.chatId).team!.workers.find((one) => one.chat.title === 'One')!;
+  await client.ask('loadChat', { chatId: chat.id });
+  const items = () => client.chat(team.chatId).team!.workers.find((one) => one.chat.title === 'One')!.items;
+  await eventually(() => expect(items().length).toBeGreaterThan(0));
+  expect(items()).toContainEqual(expect.objectContaining({ kind: 'step', title: 'Keep what was done for the dropped task', about: expect.stringContaining('wrong.txt') as string }));
 });

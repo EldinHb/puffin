@@ -922,7 +922,7 @@ export class Worktrees implements Copies {
   }
 
   /** Before it puts something else in a copy, it saves what someone changed there. */
-  private async putOne(chatId: string, { repositoryId, top, clashes = [], bases = [], from, ...put }: Put & Partial<TeamPut>, mayHaveOthers = from !== undefined): Promise<Saved[]> {
+  private async putOne(chatId: string, { repositoryId, top, clashes = [], bases = [], from, dropped, ...put }: Put & Partial<TeamPut>, mayHaveOthers = from !== undefined): Promise<Saved[]> {
     let saved: Saved[] = [];
     const repository = await this.repositoryOf(repositoryId);
     const last = this.store.checkpointIn(repositoryId, chatId);
@@ -933,12 +933,13 @@ export class Worktrees implements Copies {
     // One that is gone gets this when it is made again, for the next message.
     if (one && this.hasWork(one.worktree)) {
       await this.mend(chat, one);
-      await bring(repository, top, [commit, ...(from ? [from] : [])]);
+      await bring(repository, top, [commit, ...(from ? [from] : []), ...(dropped ?? [])]);
       if (mayHaveOthers) {
-        const [now, ...known] = await Promise.all([(await capture(top)).tree, put.tree, ...(from ? [await treeOf(top, from)] : [])].map((tree) => this.withLinksBack(chat, repositoryId, tree, { base: put.head, others: true, at: top })));
-        saved = await this.saveFiles(chat, one, top, now!, known);
+        const [now, ...known] = await Promise.all([(await capture(top)).tree, put.tree, ...(await Promise.all((dropped ?? (from ? [from] : [])).map((id) => treeOf(top, id))))].map((tree) => this.withLinksBack(chat, repositoryId, tree, { base: put.head, others: true, at: top })));
+        saved = await this.saveFiles(chat, one, top, now!, known, dropped && 'What an agent of a team did for a task that was dropped.');
       }
-      this.tellKept(chat, saved, 'Someone changed them in the copy before Puffin put its files there');
+      if (dropped) this.tellKept(chat, saved, 'They were for a task that the lead dropped', 'Keep what was done for the dropped task');
+      else this.tellKept(chat, saved, 'Someone changed them in the copy before Puffin put its files there');
       await putWorktree(top, put);
       await turnTracked(top, await this.placesOf(chat), put.tree);
     }
@@ -955,7 +956,7 @@ export class Worktrees implements Copies {
   // it. So what the worker itself did is the difference with that, and the same work is never merged twice.
   // Links into the project lead into the copy of each agent, so what goes from one to another has them as the user has.
 
-  async startTask(worker: Chat, lead: Chat, task: Task) {
+  async startTask(worker: Chat, lead: Chat, task: Task, isClean: boolean) {
     await this.finishJoins(worker.id);
     const { isReviewer } = worker.lead!;
     const all = this.shared(worker, lead);
@@ -963,8 +964,10 @@ export class Worktrees implements Copies {
     if (!isReviewer && all.every(({ repositoryId }) => this.store.checkpointIn(repositoryId, worker.id, begun))) return;
     const puts: TeamPut[] = [];
     for (const one of all) {
-      const { put } = await this.withWorkOfLead(worker, one, lead, isReviewer ? 'instead' : 'merged');
-      puts.push({ ...put, bases: [...put.bases!, begun] });
+      const isDropped = isClean && !isReviewer && !this.store.checkpointIn(one.repositoryId, worker.id, begun);
+      const had = [`team-${worker.id}`, `setup-${worker.id}`, `began-${worker.id}`].flatMap((id) => this.store.checkpointIn(one.repositoryId, worker.id, id)?.commit ?? []);
+      const { put } = await this.withWorkOfLead(worker, one, lead, isReviewer || isDropped ? 'instead' : 'merged');
+      puts.push({ ...put, bases: [...put.bases!, begun], ...(isDropped && { dropped: had }) });
     }
     await this.join({ kind: 'join', id: `bring-${worker.id}`, puts });
   }
@@ -1195,8 +1198,8 @@ export class Worktrees implements Copies {
     if (turn) this.store.putItem({ id: newId(), chatId: chat.id, turnId: turn.id, number: this.store.nextItemNumber(chat.id), createdAt: Date.now(), kind: 'step', action: 'other', title, detail: null, about: visible(about), note: null, helper: null, output: null, state: 'done' });
   }
 
-  private tellKept(chat: Chat, saved: Saved[], why: string) {
-    if (saved.length) this.tell(chat, 'Keep files that were changed by hand', `${why}. ${saved.slice(0, MOST_TOLD).map(({ path, place }) => `${path} is in “${place}”`).join(', ')}${saved.length > MOST_TOLD ? `, and ${saved.length - MOST_TOLD} more are beside it` : ''}.`);
+  private tellKept(chat: Chat, saved: Saved[], why: string, title = 'Keep files that were changed by hand') {
+    if (saved.length) this.tell(chat, title, `${why}. ${saved.slice(0, MOST_TOLD).map(({ path, place }) => `${path} is in “${place}”`).join(', ')}${saved.length > MOST_TOLD ? `, and ${saved.length - MOST_TOLD} more are beside it` : ''}.`);
   }
 
   async bringBack(chat: Chat, result: ResultItem, decide: () => void) {
@@ -1235,7 +1238,7 @@ export class Worktrees implements Copies {
   }
 
   /** The files of a copy, which has this tree now, that are different in each of the `known` ones. */
-  private async saveFiles(chat: Chat, { worktree: { top } }: Mine, repository: string, tree: string, known: string[]): Promise<Saved[]> {
+  private async saveFiles(chat: Chat, { worktree: { top } }: Mine, repository: string, tree: string, known: string[], what = 'Files that were changed by hand in a copy, before it went back to an earlier state.'): Promise<Saved[]> {
     const saved: Saved[] = [];
     const each = await Promise.all(known.map(async (one) => (await changedFiles(repository, repository, one, tree)).filter(({ change }) => change !== 'deleted').map(({ path }) => path)));
     const paths = each[0]!.filter((path) => each.every((others) => others.includes(path)));
@@ -1252,7 +1255,7 @@ export class Worktrees implements Copies {
       else continue;
       saved.push({ path, place: to });
     }
-    const at = await moveAside(this.keptPlace, room, { what: 'Files that were changed by hand in a copy, before it went back to an earlier state.', kind: 'brought-back', from: top, chatTitle: chat.title });
+    const at = await moveAside(this.keptPlace, room, { what, kind: 'brought-back', from: top, chatTitle: chat.title });
     return saved.map(({ path, place }) => ({ path, place: join(at, relative(room, place)) }));
   }
 

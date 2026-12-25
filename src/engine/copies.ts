@@ -78,8 +78,11 @@ export interface Copies {
   undoRewind(chat: Chat, decide: () => void): Promise<Accepted['saved']>;
   /** Makes branches of the user of what is `kept`, and never moves one that is there. */
   keepBranches(chat: Chat): Promise<{ repositoryId: string; name: string; as: string }[]>;
-  /** For a team: before a turn of a worker. A new task, and every review, begins with all that the lead has. */
-  startTask(worker: Chat, lead: Chat, task: Task): Promise<void>;
+  /**
+   * For a team: before a turn of a worker. A new task, and every review, begins with all that the lead has.
+   * With `isClean` it begins with nothing else, because the task before it was dropped.
+   */
+  startTask(worker: Chat, lead: Chat, task: Task, isClean: boolean): Promise<void>;
   /**
    * Brings the work of the lead into the copies of a worker that handed in, and returns what clashes there
    * and what the worker itself changed. With `isRight` it heard of the clashes before, and handed in again:

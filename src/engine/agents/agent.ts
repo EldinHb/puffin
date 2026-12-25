@@ -123,9 +123,17 @@ export interface Plan {
   userAsked: boolean;
 }
 
+/** What a lead changes in the plan while the team works. Tasks and workers go by their titles and names. */
+export interface TaskChange {
+  add: Plan['tasks'];
+  drop: string[];
+  give: { task: string; worker: string }[];
+}
+
 /**
  * What an agent can do with a team. Each answers in words for the agent, and throws a ProblemError
- * that says what is wrong. Give a role only its own: "none" proposes, "lead" writes messages, "worker"
+ * that says what is wrong. Give a role only its own: "none" proposes, "lead" writes messages,
+ * changes tasks and proposes more workers, "worker"
  * writes messages, hands in and asks the lead, "reviewer" writes messages, asks the lead and gives its review.
  */
 export interface TeamCalls {
@@ -133,6 +141,8 @@ export interface TeamCalls {
   /** Waits for the user. */
   propose(plan: Plan): Promise<string>;
   message(message: { to: string[]; text: string; needsAnswer: boolean }): string;
+  /** Only the lead. Everything of it, or nothing. */
+  changeTasks(change: TaskChange): string;
   handIn(summary: string): string;
   askLead(question: string): string;
   review(findings: { task: string; text: string }[]): string;
@@ -155,6 +165,8 @@ export type Answer = NonNullable<QuestionItem['answer']>;
 
 /** What an agent tells the engine during a turn. Keys are the agent's own, and only need to be unique in the turn. */
 export interface TurnEvents {
+  /** The agent is at work, also when it has nothing to show, as while it thinks. Of a worker that gives no sign of life the turn is ended. */
+  alive(): void;
   /** Adds to the text with this key. A new key starts a new text. */
   text(key: string, piece: string): void;
   /** Shows a step, or replaces it when the key was used before. */

@@ -108,6 +108,10 @@ interface RunningTurn {
   hasNews: boolean;
   /** What broke off the turn from our side, such as a full disk. */
   fault: unknown;
+  /** When the agent last gave a sign of life. */
+  aliveAt: number;
+  /** Steps that are going on, by the agent's own key, and since when. */
+  doing: Map<string, { command: string | null; since: number }>;
 }
 
 type NewStep = Omit<StepItem, 'id' | 'chatId' | 'turnId' | 'number' | 'createdAt'>;
@@ -154,6 +158,11 @@ export class Chats {
       resume: (chat) => this.startTurn(chat, null, { startedBy: 'team' }),
       stop: (chatId) => this.stopTurn(chatId),
       isRunning: (chatId) => this.running.has(chatId) || this.changing.has(chatId),
+      silence: (chatId) => {
+        const running = this.running.get(chatId);
+        if (!running?.input || running.waiting.size) return null; // Its copies are being made, or the user has to answer.
+        return { since: running.aliveAt, doing: [...running.doing.values()] };
+      },
       hold: (chatId, work) => this.hold(chatId, work),
       showWork: (chatId) => {
         const turn = this.store.lastTurn(chatId);
@@ -889,7 +898,7 @@ export class Chats {
       if (messageId) this.store.setReceived(messageId, chat.id);
     });
 
-    const running: RunningTurn = { stop: new AbortController(), waiting: new Map(), setMode: null, addresses: new Set(), always: new Map(), messages: new Map(), subjects: new Map(), input: null, processes: [], isAtLimit: false, unseen: null, hasNews: false, fault: null };
+    const running: RunningTurn = { stop: new AbortController(), waiting: new Map(), setMode: null, addresses: new Set(), always: new Map(), messages: new Map(), subjects: new Map(), input: null, processes: [], isAtLimit: false, unseen: null, hasNews: false, fault: null, aliveAt: Date.now(), doing: new Map() };
     this.running.set(chat.id, running);
     const { signal } = running.stop;
     const events = this.eventsFor(turn, running);
@@ -972,6 +981,7 @@ export class Chats {
     const team = this.teamCalls(turn, running);
     const input: TurnInput = { prompt, repositories: repositories as [TurnRepository], ...this.around(turn, repositories, running), notes, tools: [...(chat.lead ? [] : this.toolsFor(turn.chatId)), ...teamTools(team)], modelId, effortId, modeId, session, isRewound, signal, isAlone: chat.byItself !== undefined, opened: chat.byItself?.open, team };
     running.input = input;
+    running.aliveAt = Date.now();
     try {
       await adapter.run(input, events);
     } finally {
@@ -1206,7 +1216,8 @@ export class Chats {
   }
 
   /** Adds something the user has to answer. Rejects when the turn is stopped. */
-  private waitForUser<T extends AnyAnswer>(turn: Turn, { stop: { signal }, waiting, always: offers }: RunningTurn, item: NewItem, always?: Always) {
+  private waitForUser<T extends AnyAnswer>(turn: Turn, running: RunningTurn, item: NewItem, always?: Always) {
+    const { stop: { signal }, waiting, always: offers } = running;
     signal.throwIfAborted();
     return new Promise<T>((resolve, reject) => {
       const { id } = this.addItem(turn, item);
@@ -1216,6 +1227,7 @@ export class Chats {
       waiting.set(id, (answer) => {
         signal.removeEventListener('abort', abort);
         waiting.delete(id);
+        running.aliveAt = Date.now();
         resolve(answer as T);
       });
     });
@@ -1295,6 +1307,7 @@ export class Chats {
     /** Now that the agent does something, it has the prompt. */
     let hasBegun = false;
     const begun = () => {
+      running.aliveAt = Date.now();
       if (!hasBegun) store.setPrompt(turn.chatId, null);
       hasBegun = true;
     };
@@ -1308,6 +1321,9 @@ export class Chats {
 
     return {
       flush,
+      alive: () => {
+        running.aliveAt = Date.now();
+      },
       text: (key, piece) => {
         begun();
         const itemId = itemIds.get(key);
@@ -1323,6 +1339,8 @@ export class Chats {
       step: (key, given) => {
         begun();
         flush();
+        if (given.state !== 'working') running.doing.delete(key);
+        else if (!running.doing.has(key)) running.doing.set(key, { command: given.action === 'command' ? (given.detail ?? given.title) : null, since: Date.now() });
         const step = { ...given, title: visible(given.title), detail: given.detail && visible(given.detail), note: given.note ? visible(given.note) : null, helper: given.helper ? visible(given.helper) : null };
         const before = store.item(itemIds.get(key) ?? '');
         if (before?.kind === 'step') store.putItem({ ...before, ...step });
