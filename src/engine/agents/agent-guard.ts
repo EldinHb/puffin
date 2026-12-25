@@ -4,7 +4,7 @@ import { sendsSomething } from '../guard.ts';
 import { logFault } from '../log.ts';
 import { isInside, realPath } from '../paths.ts';
 import { changesIn, changesOneOf, changesSomething, destroys, destroysFiles, needsGitTool, worksIn } from '../risks.ts';
-import { SENDS_REASON, THEIRS_REASON, type Always, type TurnEvents, type TurnRepository } from './agent.ts';
+import { OTHERS_REASON, SENDS_REASON, THEIRS_REASON, type Always, type TurnEvents, type TurnRepository } from './agent.ts';
 import { placeOf } from './claude-rules.ts';
 import { approvalDetail, describeTool, type ToolInput } from './claude-tools.ts';
 import { namesKeptPlace } from '../kept.ts';
@@ -49,7 +49,7 @@ export interface Known {
   at?: GuardRepository;
 }
 
-export type GuardRepository = Pick<TurnRepository, 'id' | 'name' | 'folder' | 'origin' | 'repository' | 'access' | 'hasCheckpoint' | 'allowRules'>;
+export type GuardRepository = Pick<TurnRepository, 'id' | 'name' | 'folder' | 'origin' | 'repository' | 'access' | 'hasCheckpoint' | 'allowRules' | 'isOfOthers'>;
 
 export interface GuardTurn {
   /** The agent starts in the first. One that is added later comes in here too. */
@@ -170,7 +170,7 @@ export abstract class AgentGuard {
     const sending = this.turn.sandbox ? null : sendsSomething(command);
     const sends = sending !== null && sending.kind !== 'unclear';
     const isTheirs = !this.turn.sandbox && this.turn.repositories.some(({ folder, origin }) => folder !== origin && worksIn(command, call.cwd, origin));
-    const reason = sends ? `${sending.reason} ${SENDS_REASON}` : isTheirs ? THEIRS_REASON : changesOneOf(this.turn.hookScripts, command, call.cwd) ? HOOK_REASON : await this.losesWork(call, command);
+    const reason = sends ? `${sending.reason} ${SENDS_REASON}` : isTheirs ? THEIRS_REASON : changesOneOf(this.turn.hookScripts, command, call.cwd) ? HOOK_REASON : this.runsOthers(call, command) ? OTHERS_REASON : await this.losesWork(call, command);
     if (reason) {
       await this.ask(call, command, reason);
       if (!(sends || isTheirs) || this.wall !== 'auto') return run;
@@ -199,6 +199,8 @@ export abstract class AgentGuard {
     if (this.turn.hasToken && /(^|[\s;&|(/])gh\s/.test(command)) return NO_TOKEN;
     return sendsSomething(command)?.kind === 'push' ? NO_PUSH : needsGitTool(command);
   }
+
+  private runsOthers = ({ cwd }: Known, command: string) => this.turn.repositories.some(({ isOfOthers }) => isOfOthers) && whatItDoes(command, cwd, []) !== 'reads';
 
   /** Why the user cannot get back what this command changes in the project. */
   private async losesWork({ cwd }: Known, command: string): Promise<string | null> {

@@ -251,6 +251,7 @@ class CodexTurn {
     const { folder, sandbox } = this;
     const tools = [
       askTool(this.events),
+      ...(this.turn.tools ?? []),
       ...(sandbox ? gitTools(this.events, (path) => Promise.resolve(this.guard.addWorktree(path)), [...repositories]) : []),
       ...(!this.hasCopy
         ? []

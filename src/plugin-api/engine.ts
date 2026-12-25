@@ -1,4 +1,5 @@
-import type { Chat, Item, Manifest, Params, Place, Source, Turn } from '../protocol/index.ts';
+import type { z } from 'zod';
+import type { Chat, ChatRepository, Item, Manifest, Params, Place, Source, Turn } from '../protocol/index.ts';
 import type { CallParams, CallResult, Contract, TopicParams, TopicValue } from './contract.ts';
 
 /** The part of a plugin that runs in the engine. */
@@ -15,8 +16,23 @@ export interface EngineHalf<C extends Contract> {
   topics: { [K in keyof C['topics']]: (params: TopicParams<C, K>, send: (value: TopicValue<C, K>) => void, refuse: (error: unknown) => void) => (() => void) | Promise<() => void> };
   /** What would stop now that the user would miss, in words. While there is any, the engine stays when all windows are closed. */
   running?(): string[];
+  /** The text of something on GitHub, for a chat that is about it. The agent gets it as what others wrote. */
+  read?(source: Source): Promise<string>;
+  /**
+   * What the agent of this chat gets beside its own tools, asked when a turn begins. They only propose
+   * something to the user and change nothing, so no mode asks about them. Each name begins with "propose_".
+   */
+  tools?(chatId: string): AgentTool[];
   /** When it is turned off, or the engine ends. Nothing of it runs after this. */
   stop(): void | Promise<void>;
+}
+
+/** A tool that an agent gets from Puffin. `call` may trust that its request fits `input`, and returns what the agent hears. A ProblemError reaches it too. */
+export interface AgentTool {
+  name: string;
+  description: string;
+  input: z.ZodRawShape;
+  call: (request: never) => Promise<string>;
 }
 
 /** All of the engine that a plugin can reach. */
@@ -63,17 +79,25 @@ export interface Host {
   };
   /** `running` says something else now. After a call it is asked by itself. */
   changed(): void;
+  /** The folders of the user that they trust. */
+  repositories(): { id: string; folder: string }[];
   chats: {
     get(chatId: string): Chat | undefined;
-    start(params: Params<'startChat'>): Promise<string>;
+    /**
+     * `said` is what others wrote, for the agent. With `ofOthers` its repositories hold that commit, which has to
+     * be in the repository of the user. Such a chat starts in the mode that asks most.
+     */
+    start(params: Params<'startChat'>, more?: { said?: string; ofOthers?: NonNullable<ChatRepository['ofOthers']> }): Promise<string>;
     /** A chat that begins without its agent, with this as its first message. For what the user follows and may never need an agent. */
     open(params: Params<'startChat'>): string;
     /** Lets the agent go on with this text of others, which is not a message of the user. Refused while it works. */
     goOn(chatId: string, message: { text: string; source: Source }): void;
+    /** Lets the agent do something that the user asked with a button. Refused while it works. */
+    ask(chatId: string, text: string): void;
     /** The last turn, once no agent is working in the chat. Also after a restart. */
     afterTurn(chatId: string): Promise<Turn>;
-    /** An item in the last turn of the chat, such as a draft that waits for the user. Returns its id. */
-    addItem(chatId: string, item: NewItem): string;
+    /** An item in the last turn of the chat, such as a draft that waits for the user. Returns its id. With an `id` that is there already, nothing happens. */
+    addItem(chatId: string, item: NewItem, id?: string): string;
     changeItem(itemId: string, change: Partial<Item>): void;
     item(itemId: string): Item | undefined;
   };

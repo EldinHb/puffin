@@ -50,6 +50,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
   await moves.start();
   await chats.start(agents);
   const plugins = new Plugins(store, chats, moves, builtIn, kept);
+  chats.toolsFor = (chatId) => plugins.tools(chatId);
   plugins.start();
 
   let isReplaced = false;
@@ -87,8 +88,8 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
         return {};
       },
       startChat: async (params) => {
-        if (params.source && !plugins.list().some(({ id, isOn }) => id === 'git' && isOn)) throw new ProblemError('plugin-off', 'Git is turned off, so Puffin cannot read this.', 'Turn it on in Settings, or paste the text yourself.');
-        return { chatId: await chats.startChat(params) };
+        const { source } = params;
+        return { chatId: await chats.startChat(params, source && { read: () => plugins.read(source) }) };
       },
       updateChat: async (params) => {
         await chats.updateChat(params);

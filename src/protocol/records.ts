@@ -202,6 +202,11 @@ export const LowRoom = z.object({ free: z.number(), /** At most this much comes 
 export type LowRoom = z.infer<typeof LowRoom>;
 
 export const ChatRepository = ProjectRepository.extend({
+  /**
+   * Its copy holds this commit of someone else, such as of a pull request, and not the work of the user.
+   * `base` is where that work began. Nothing of the project starts in it: no setup command, settings or hooks.
+   */
+  ofOthers: z.object({ commit: z.string(), base: z.string() }).optional(),
   /** Null until the first turn with this repository has made the copy, and always when `chat.worksInFolder`. */
   worktree: Worktree.nullable(),
 });
@@ -261,8 +266,11 @@ export const Turn = z.object({
   problem: Problem.nullable(),
   startedAt: time,
   endedAt: time.nullable(),
-  /** "watch": comments on a pull request that the user lets Puffin watch, and not a message of the user. */
-  startedBy: z.enum(['user', 'watch']).optional(),
+  /**
+   * "watch": comments on a pull request that the user lets Puffin watch, and not a message of the user.
+   * "puffin": something that the user asked with a button, in the words of Puffin.
+   */
+  startedBy: z.enum(['user', 'watch', 'puffin']).optional(),
   /** The code as it was before this turn. */
   checkpointId: id.nullable(),
   /**

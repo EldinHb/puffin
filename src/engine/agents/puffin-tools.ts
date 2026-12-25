@@ -1,18 +1,13 @@
 import { z } from 'zod';
 import { homedir } from 'node:os';
+import type { AgentTool } from '../../plugin-api/index.ts';
 import { ProblemError, toProblem } from '../../protocol/index.ts';
 import { GIT_ACTIONS } from '../git-tool.ts';
 import { logFault } from '../log.ts';
 import { isInside } from '../paths.ts';
 import type { TurnEvents, TurnInput, TurnRepository } from './agent.ts';
 
-/** A tool that an agent gets from Puffin. `call` may trust that its request fits `input`. */
-export interface PuffinTool {
-  name: string;
-  description: string;
-  input: z.ZodRawShape;
-  call: (request: never) => Promise<string>;
-}
+export type PuffinTool = AgentTool;
 
 const define = <Shape extends z.ZodRawShape>(name: string, description: string, input: Shape, call: (request: z.infer<z.ZodObject<Shape>>) => Promise<string>): PuffinTool => ({
   name,

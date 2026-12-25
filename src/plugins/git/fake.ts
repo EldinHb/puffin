@@ -167,6 +167,10 @@ export const fakeGit = (pace = 15) => ({
     };
 
     return {
+      read: ({ number }) => {
+        signedIn();
+        return Promise.resolve(ISSUES.find((one) => one.source.number === number)?.text ?? 'The warning used the date of the server.');
+      },
       calls: {
         diff: ({ path }) => ({ before: path === 'notes.txt' ? null : 'const today = now.toISOString();\n', after: 'const today = dayIn(garden.timeZone, now);\n', omitted: null }),
         stage: ({ repositoryId, paths, isStaged }) => change(repositoryId, { files: of(repositoryId).state.files.map((file) => (paths.includes(file.path) ? { ...file, staged: isStaged ? 'yes' : 'no' } : file)) }),

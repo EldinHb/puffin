@@ -26,14 +26,15 @@ import { logFault } from '../log.ts';
 import { namesKeptPlace, otherKeptPlaces } from '../kept.ts';
 import { isInside, realPath } from '../paths.ts';
 import { changesIn, changesOneOf, changesSomething, destroys, destroysFiles, needsGitTool, worksIn } from '../risks.ts';
-import { ADDRESS_REASON, MODES, SENDS_REASON, THEIRS_REASON, type AgentAdapter, type TurnEvents, type TurnInput, type TurnRepository } from './agent.ts';
+import { ADDRESS_REASON, MODES, OTHERS_REASON, SENDS_REASON, THEIRS_REASON, type AgentAdapter, type TurnEvents, type TurnInput, type TurnRepository } from './agent.ts';
+import { whatItDoes } from './codex-commands.ts';
 import { gatherExtras, removeOldExtras, type Extras } from './claude-extras.ts';
 import { checkVersion, findClaude, isSignedIn, notSignedIn, withoutPushKeys, type ClaudeProgram } from './claude-program.ts';
 import { hookScripts, hooksIn } from './claude-hooks.ts';
 import { isAllowed, placedRules, placeOf } from './claude-rules.ts';
 import { besideInstructions, checkedSettings, leftOutInstructions, modesTurnedOff, ownInstructions, ownServers, projectSettings, serversIn, settingsFolder } from './claude-settings.ts';
 import {
-  ADD_TOOL, approvalDetail, changedFile, describeTool, GIT_TOOL, helperName, hostOf, leavesFolder, MESSAGE_TOOL, outputOf, PUSH_TOOL, ruleInWords, ruleText, reaches, readsKeys, type ToolInput,
+  ADD_TOOL, approvalDetail, changedFile, describeTool, GIT_TOOL, helperName, hostOf, isProposal, leavesFolder, MESSAGE_TOOL, outputOf, PUSH_TOOL, ruleInWords, ruleText, reaches, readsKeys, type ToolInput,
 } from './claude-tools.ts';
 import { inParts } from './parts.ts';
 import { gitPlaces, withoutFollowing, type GitPlaces } from './places.ts';
@@ -167,6 +168,7 @@ export class ClaudeAgent implements AgentAdapter {
       await turn.applyFlagSettings({ permissions: { ...permissions, additionalDirectories: [...beside, ...places.worktrees] } });
     };
     const tools = [
+      ...(input.tools ?? []),
       // Without the sandbox commands can do all this by themselves.
       ...(input.sandbox ? gitTools(events, addWorktree, input.repositories) : []),
       ...(input.folder === input.origin
@@ -640,7 +642,7 @@ class Guard {
     });
     this.asked.get(hook.tool_use_id)!.reason = reason;
     if (reason) return decide('ask', reason);
-    if (OURS.has(name)) return decide('allow');
+    if (isOurs(name)) return decide('allow');
     if (['ask', 'edits'].includes(this.mode.id) && this.isAllowed(name, input, hook.cwd)) return decide('allow');
     if (!this.turn.sandbox) return {};
     // The user may have gone to a stricter mode since the sandbox was told to let commands run.
@@ -671,7 +673,7 @@ class Guard {
       const { reason, helper, cwd } = this.asked.get(toolUseID) ?? { reason: null, helper: null, cwd: this.lastFolder };
       const where = this.repositoryFor(name, input, cwd);
       if (name === 'ExitPlanMode') return await this.showPlan(input, helper);
-      if (this.mode.id === 'full' || OURS.has(name)) return { behavior: 'allow', updatedInput: input }; // Those ask by themselves, with what they really do.
+      if (this.mode.id === 'full' || isOurs(name)) return { behavior: 'allow', updatedInput: input }; // Those ask by themselves, with what they really do.
       const isPlanning = this.mode.id === 'plan';
       if (isPlanning && changedFile(folder, name, input) !== null) return { behavior: 'deny', message: 'You are planning: change no files. Write the plan in the plan file, and use ExitPlanMode when it is ready.' };
       const { title, note } = describeTool(folder, name, input, beside);
@@ -733,17 +735,19 @@ class Guard {
     const file = changedFile(folder, name, input);
     if (file && hookScripts.some((path) => isInside(path, file))) return HOOK_REASON;
     const command = typeof input.command === 'string' ? input.command : null;
+    const isOfOthers = command !== null && repositories.some((one) => one.isOfOthers) && whatItDoes(command, cwd, []) !== 'reads';
     if (!sandbox) {
       const sending = command === null ? null : sendsSomething(command);
       if (sending && sending.kind !== 'unclear') return `${sending.reason} ${SENDS_REASON}`;
       if (command !== null && changesOneOf(hookScripts, command, cwd)) return HOOK_REASON;
       if (this.isTheirs(command, file, cwd)) return THEIRS_REASON;
+      if (isOfOthers) return OTHERS_REASON;
       return this.mode.id === 'auto' ? null : this.losesWork(command, file, cwd);
     }
 
     if (name === 'WebFetch' || name === 'SandboxNetworkAccess') return ADDRESS_REASON;
     const agreed = [...this.agreed];
-    if (command !== null) return sendsSomething(command)?.reason ?? (hasCheckpoint ? await firstOf(repositories, (repository) => destroys(command, cwd, repository, agreed)) : null);
+    if (command !== null) return sendsSomething(command)?.reason ?? (isOfOthers ? OTHERS_REASON : null) ?? (hasCheckpoint ? await firstOf(repositories, (repository) => destroys(command, cwd, repository, agreed)) : null);
     if (file && this.mode.id === 'plan' && isInside(this.extra.plans, file)) return null;
     const reason = inAny((one) => leavesFolder(one, name, input)) ?? inAny((one) => readsKeys(one, name, input));
     if (reason) return reason;
@@ -776,8 +780,9 @@ class Guard {
   }
 }
 
-/** These ask the user by themselves, with what they really do. The last one changes nothing. */
-const OURS = new Set([PUSH_TOOL, GIT_TOOL, ADD_TOOL, MESSAGE_TOOL]);
+/** These ask the user by themselves, with what they really do. */
+const OURS = new Set([PUSH_TOOL, GIT_TOOL, ADD_TOOL]);
+const isOurs = (tool: string) => OURS.has(tool) || isProposal(tool);
 
 /** The first reason that one of the repositories gives. */
 async function firstOf(repositories: TurnRepository[], reasonFor: (repository: string) => Promise<string | null>): Promise<string | null> {

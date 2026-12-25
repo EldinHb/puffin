@@ -1,8 +1,8 @@
 import { randomUUID as newId } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import type { Contract, EngineHalf, EnginePlugin, Host, TopicValue } from '../plugin-api/index.ts';
-import { ProblemError, type Change, type Item, type Plugin, type Turn } from '../protocol/index.ts';
+import type { AgentTool, Contract, EngineHalf, EnginePlugin, Host, TopicValue } from '../plugin-api/index.ts';
+import { ProblemError, type Change, type Item, type Plugin, type Source, type Turn } from '../protocol/index.ts';
 import { git, gitFoldersOf, withOwnSettings } from './git.ts';
 import { isWithin, keptInGit, keptPlaceOf, moveAside } from './kept.ts';
 import { logFault } from './log.ts';
@@ -54,6 +54,18 @@ export class Plugins {
     const waiting = this.waiting.get(change.turn.chatId) ?? [];
     this.waiting.delete(change.turn.chatId);
     for (const go of waiting) go(change.turn);
+  }
+
+  /** What stands behind something that a chat is about. */
+  read(source: Source): Promise<string> {
+    const half = [...this.halves.values()].find((one) => 'read' in one);
+    if (!half) throw new ProblemError('plugin-off', 'Git is turned off, so Puffin cannot read this.', 'Turn it on in Settings, or paste the text yourself.');
+    return half.read!(source);
+  }
+
+  /** What the agent of this chat gets from all of them. */
+  tools(chatId: string): AgentTool[] {
+    return [...this.halves.values()].flatMap((half) => half.tools?.(chatId) ?? []).filter(({ name }) => name.startsWith('propose_'));
   }
 
   async set(id: string, isOn: boolean) {
@@ -155,9 +167,10 @@ export class Plugins {
           }
         }),
       },
+      repositories: () => store.repositories().flatMap(({ id, folder, trustedAt }) => (trustedAt === null ? [] : [{ id, folder }])),
       chats: {
         get: (chatId) => store.chat(chatId),
-        start: (params) => this.chats.startChat(params),
+        start: (params, { said, ofOthers } = {}) => this.chats.startChat(params, { ofOthers, ...(said !== undefined && { read: () => Promise.resolve(said) }) }),
         open: (params) => this.chats.openChat(params),
         afterTurn: (chatId) => {
           const turn = store.lastTurn(chatId);
@@ -166,11 +179,13 @@ export class Plugins {
           return new Promise((resolve) => this.waiting.set(chatId, [...(this.waiting.get(chatId) ?? []), resolve]));
         },
         goOn: (chatId, message) => this.chats.goOn(chatId, message),
+        ask: (chatId, text) => this.chats.askFor(chatId, text),
         item: (itemId) => store.item(itemId),
-        addItem: (chatId, item) => {
+        addItem: (chatId, item, id = newId()) => {
+          if (store.item(id)) return id;
           const turn = store.lastTurn(chatId);
           if (!turn) throw new ProblemError('not-found', 'This chat does not exist any more.');
-          const added = { id: newId(), chatId, turnId: turn.id, number: store.nextItemNumber(chatId), createdAt: Date.now(), ...item } as Item;
+          const added: Item = { id, chatId, turnId: turn.id, number: store.nextItemNumber(chatId), createdAt: Date.now(), ...item };
           store.putItem(added);
           return added.id;
         },

@@ -1,5 +1,6 @@
 import type { GitRequest } from '../git-tool.ts';
 import type { PushRequest } from '../push.ts';
+import type { AgentTool } from '../../plugin-api/index.ts';
 import type { Access, Agent, AgentMode, PlanItem, QuestionItem, ChangedFile, StepItem, Usage } from '../../protocol/index.ts';
 
 /** What the engine asks of an agent. There is one of these per kind of agent. */
@@ -22,6 +23,8 @@ export const ADDRESS_REASON =
 
 /** Said when a command goes to the folder of the user, past the copy that the chat has. */
 export const THEIRS_REASON = 'This changes your own folder or git repository, not the copy of this chat. Puffin cannot undo it.';
+/** Said when a command may run something from a copy with the work of someone else. */
+export const OTHERS_REASON = 'The code in this copy is from someone else, and this may run it.';
 /** Said with every question about a push or a post. */
 export const SENDS_REASON = 'After a yes it goes out under your name.';
 
@@ -50,6 +53,8 @@ export interface TurnRepository {
   origin: string;
   /** With "read" the agent may change nothing in it. The engine leaves out what changed all the same. */
   access: Access;
+  /** The copy holds the work of someone else, such as a pull request. Then every command asks that does more than read. */
+  isOfOthers?: boolean;
   /** False when what the agent changes in this turn cannot be got back, so that it has to ask more. */
   hasCheckpoint: boolean;
   /** Commands have to run in a sandbox. When that is not possible, the turn must fail. */
@@ -76,6 +81,8 @@ export interface TurnInput {
    * are trusted. This agent may not change how they work.
    */
   innerProjects: { folder: string; settings: string[] }[];
+  /** Tools for this turn from elsewhere in Puffin. They only propose something to the user, so nothing asks about them. */
+  tools?: AgentTool[];
   modelId: string;
   effortId: string | null;
   /** The mode to begin in, of the ones the agent named. `events.onMode` tells of another one. */
