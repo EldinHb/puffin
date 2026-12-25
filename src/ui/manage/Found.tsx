@@ -7,7 +7,7 @@ import { useProblem } from '../lib/problems.ts';
 import { Rights } from './Rights.tsx';
 
 /** What Puffin found where a plugin comes from, and the way to take it. What wants more than you agreed to asks at once. */
-export function Found({ proposal, onDone }: { proposal: PluginProposal; onDone: (pluginId: string) => void }) {
+export function Found({ proposal, isKept = false, onDone }: { proposal: PluginProposal; /** The user goes to a version that Puffin still has. */ isKept?: boolean; onDone: (pluginId: string) => void }) {
   const { manifest, findings, isSame, mayInstall, needsYes, before } = proposal;
   const [isAsking, setAsking] = useState(mayInstall && needsYes);
   const [isBusy, setBusy] = useState(false);
@@ -32,7 +32,7 @@ export function Found({ proposal, onDone }: { proposal: PluginProposal; onDone: 
         <p role="status">You have the newest version.</p>
       ) : (
         <p role="status">
-          {manifest && <b>{`${manifest.name} ${manifest.version}`}</b>} {mayInstall ? (before ? `is there. You have ${before.version}.` : 'can be added.') : manifest ? 'cannot be added.' : 'This cannot be added.'}
+          {manifest && <b>{`${manifest.name} ${manifest.version}`}</b>} {mayInstall ? (isKept && before ? `may do more than ${before.version}, which you use now.` : before ? `is there. You have ${before.version}.` : 'can be added.') : manifest ? 'cannot be added.' : 'This cannot be added.'}
         </p>
       )}
       {findings.length > 0 && !isSame && (
@@ -54,7 +54,7 @@ export function Found({ proposal, onDone }: { proposal: PluginProposal; onDone: 
           {needsYes ? 'See what it wants' : 'Update'}
         </button>
       )}
-      {isAsking && manifest && <Rights proposal={proposal} manifest={manifest} isBusy={isBusy} problem={problem} onYes={() => void install()} onClose={() => setAsking(false)} />}
+      {isAsking && manifest && <Rights proposal={proposal} isKept={isKept} manifest={manifest} isBusy={isBusy} problem={problem} onYes={() => void install()} onClose={() => setAsking(false)} />}
     </div>
   );
 }

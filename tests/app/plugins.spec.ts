@@ -8,7 +8,7 @@ import { expect, test, type Puffin } from './driver.ts';
 
 const side = (garden: Puffin) => garden.page.locator('#side');
 const group = (garden: Puffin, name: string) => side(garden).getByRole('region', { name, exact: true });
-const rights = (garden: Puffin) => garden.page.getByRole('dialog', { name: /^(Add|Update) / });
+const rights = (garden: Puffin) => garden.page.getByRole('dialog', { name: /^(Add|Update|Change) / });
 
 async function look(garden: Puffin, address: string) {
   await garden.palette('add a plugin');
@@ -67,6 +67,16 @@ test('a plugin is looked at, agreed to, updated, set back, removed and brought b
   await expect(view.getByRole('listitem').filter({ hasText: 'In use' })).toContainText('2.0');
   await view.getByRole('button', { name: 'Use version 1.0' }).click();
   await expect(view.getByRole('listitem').filter({ hasText: 'In use' })).toContainText('1.0');
+  // The other way it may do more again, so nothing changes without a yes.
+  await view.getByRole('button', { name: 'Use version 2.0' }).click();
+  await expect(asks).toHaveAccessibleName('Change “App size” to version 2.0?');
+  await expect(asks.locator('.marked')).toContainText('files of your project to api.example.com');
+  await page.keyboard.press('Escape');
+  await expect(view).toContainText('App size 2.0 may do more than 1.0, which you use now.');
+  await expect(view.getByRole('listitem').filter({ hasText: 'In use' })).toContainText('1.0');
+  await view.getByRole('button', { name: 'See what it wants' }).click();
+  await asks.getByRole('button', { name: 'Change' }).click();
+  await expect(view.getByRole('listitem').filter({ hasText: 'In use' })).toContainText('2.0');
 
   await view.getByRole('button', { name: 'Remove', exact: true }).click();
   await expect(view).toContainText('Puffin keeps it, with its data, for');
@@ -139,6 +149,30 @@ test('a theme from a folder is chosen in Appearance, and gone when it is off; th
   // And there is always a way out, from the menu of the system.
   await garden.app.evaluate(({ Menu }) => (Menu.getApplicationMenu()!.getMenuItemById('theme-standard')!.click as () => void)());
   await expect.poll(() => token('--r-pane')).toBe(round);
+});
+
+test('a theme brings its own font: for titles, not for what has to be read as it is, and gone with the theme', async ({ garden }) => {
+  const { page } = garden;
+  const there = () => page.evaluate(() => [...document.fonts].filter(({ family }) => family.includes('Moss')).map(({ status }) => status));
+  const title = () => garden.view.getByRole('heading', { level: 2 }).evaluate((one) => getComputedStyle(one).fontFamily);
+  await add(garden, 'https://example.com/moss');
+  expect(await there()).toEqual([]);
+  await garden.view.getByRole('button', { name: 'Choose it in Appearance' }).click();
+  await page.locator('.theme').filter({ hasText: 'Moss' }).click();
+  await expect.poll(there).toEqual(['loaded']);
+  expect(await title()).toContain('Moss Slab');
+  await look(garden, 'https://example.com/app-size');
+  for (const one of await rights(garden).locator('h3, button, code').all()) expect(await one.evaluate((each) => getComputedStyle(each).fontFamily)).not.toContain('Moss Slab');
+  await page.keyboard.press('Escape');
+  await page.reload();
+  await expect.poll(there).toEqual(['loaded']);
+  if (process.env.PUFFIN_SHOTS) {
+    await garden.palette('appearance');
+    await garden.settled();
+    await page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/moss.png` });
+  }
+  await garden.turnPlugin('Moss');
+  await expect.poll(there).toEqual([]);
 });
 
 test('a plugin whose files changed in the folder of Puffin does not run, says so, and can be removed', async ({ garden }) => {

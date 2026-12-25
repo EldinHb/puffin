@@ -6,7 +6,7 @@ import { enter } from '../lib/motion.ts';
 import { doesMore, NOT_YET } from './manage.ts';
 
 /** The window that asks whether a plugin may do what it wants. It has the look of an approval, which no theme reaches. */
-export function Rights({ proposal, manifest, isBusy, problem, onYes, onClose }: { proposal: PluginProposal; manifest: Manifest; isBusy: boolean; problem: Problem | null; onYes: () => void; onClose: () => void }) {
+export function Rights({ proposal, isKept, manifest, isBusy, problem, onYes, onClose }: { proposal: PluginProposal; isKept: boolean; manifest: Manifest; isBusy: boolean; problem: Problem | null; onYes: () => void; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const no = useRef<HTMLButtonElement>(null);
   const { before, origin, commit } = proposal;
@@ -32,7 +32,7 @@ export function Rights({ proposal, manifest, isBusy, problem, onYes, onClose }: 
         <FixedIcon name="shield" /> {PRODUCT} asks for your approval
       </p>
       <h3 id="rights-title">
-        {before ? 'Update' : 'Add'} “<Exact text={manifest.name} />”{before && <> to version <Exact text={manifest.version} /></>}?
+        {isKept ? 'Change' : before ? 'Update' : 'Add'} “<Exact text={manifest.name} />”{before && <> to version <Exact text={manifest.version} /></>}?
       </h3>
       <p>
         From{' '}
@@ -87,7 +87,7 @@ export function Rights({ proposal, manifest, isBusy, problem, onYes, onClose }: 
           Not now
         </button>
         <button type="button" className="yes" aria-disabled={isBusy || undefined} onClick={() => isBusy || onYes()}>
-          {before ? 'Update' : 'Add'}
+          {isKept ? 'Change' : before ? 'Update' : 'Add'}
         </button>
       </div>
     </dialog>
