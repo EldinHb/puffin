@@ -1,6 +1,8 @@
 import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
 import { platform } from 'node:os';
+import { createInterface } from 'node:readline';
 import type { Readable, Writable } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
@@ -50,8 +52,14 @@ function readList(output: string): Listed[] {
  */
 async function markedWith(wanted: string[]): Promise<AgentProcess[]> {
   if (!wanted.length || platform() !== 'darwin') return [];
-  const { stdout } = await promisify(execFile)('ps', ['-axwwE', '-o', 'pid=,command='], PS);
-  const found = new Set(stdout.split('\n').filter((line) => wanted.some((mark) => line.includes(`${MARK}=${mark}`))).map((line) => Number.parseInt(line, 10)));
+  // It has the environment of every program, so it can be very large, just when very many run.
+  const ps = spawn('ps', ['-axwwE', '-o', 'pid=,command='], { env: PS.env, stdio: ['ignore', 'pipe', 'ignore'] });
+  const found = new Set<number>();
+  const read = async () => {
+    for await (const line of createInterface({ input: ps.stdout.setEncoding('latin1') })) if (wanted.some((mark) => line.includes(`${MARK}=${mark}`))) found.add(Number.parseInt(line, 10));
+  };
+  const [[code]] = await Promise.all([once(ps, 'close') as Promise<[number | null]>, read()]);
+  if (code !== 0) throw new Error('The list of processes was cut off.');
   return found.size ? (await listAll()).filter(({ pid }) => found.has(pid)).map(withoutParent) : [];
 }
 
