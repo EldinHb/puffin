@@ -1,7 +1,6 @@
-import { ICONS, type IconName } from '../icons/icons.ts';
+import { ICONS, type IconName, type IconStyle } from '../icons/icons.ts';
 import { useStore } from '../lib/store.ts';
-import { appearance } from '../theme/theme.ts';
-import { THEMES } from '../theme/tokens.ts';
+import { themeNow } from '../theme/theme.ts';
 
 interface IconProps {
   name: IconName;
@@ -9,16 +8,16 @@ interface IconProps {
   className?: string;
 }
 
-const draw = (style: keyof typeof ICONS, { name, filled = false, className = '' }: IconProps) => (
+const draw = ({ className = '' }: IconProps, path: string) => (
   <svg className={`ic ${className}`} viewBox="0 -960 960 960" aria-hidden="true">
-    <path d={ICONS[style][name][filled ? 1 : 0]} />
+    <path d={path} />
   </svg>
 );
+const own = (style: IconStyle, { name, filled = false }: IconProps) => ICONS[style][name][filled ? 1 : 0];
 
 export function Icon(props: IconProps) {
-  const style = useStore(appearance, ({ theme }) => THEMES[theme].icons);
-  return draw(style, props);
+  return draw(props, useStore(themeNow, (theme) => theme?.paths?.[props.name] ?? own(theme?.icons ?? 'rounded', props)));
 }
 
 /** For approvals, which look the same in every theme. */
-export const FixedIcon = (props: IconProps) => draw('rounded', { ...props, filled: true });
+export const FixedIcon = (props: IconProps) => draw(props, own('rounded', { ...props, filled: true }));

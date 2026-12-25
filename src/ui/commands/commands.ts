@@ -15,8 +15,7 @@ import { remember, renaming, showSide, side, showSnack, toggleSide, undo, undos 
 import { closeTab } from '../tabs/kinds.tsx';
 import { iconNamed, nameIn, pluginsOn } from '../plugins/registry.ts';
 import { canZoom, zoom, zoomBy } from '../shell/zoom.ts';
-import { appearance, MODES, SEEDS, setAppearance, type Mode } from '../theme/theme.ts';
-import { THEMES, type ThemeId } from '../theme/tokens.ts';
+import { appearance, chooseSeed, chooseTheme, MODES, SEEDS, seedOf, setMode, themeNow, themesOf, type Mode } from '../theme/theme.ts';
 
 // Everything that can be done by name. The palette, the pane keys, menus and buttons all read this
 // list, so a shortcut or a name that is shown somewhere is always the real one.
@@ -191,13 +190,13 @@ export function allCommands(): Command[] {
     { id: 'zoom-out', cannot: !canZoom(-1) && 'This is as small as it goes.', name: 'Zoom out', also: 'smaller text size', icon: 'search', run: () => zoomBy(-1) },
     { id: 'actual-size', cannot: zoom.get() === 1 && 'This is the actual size.', name: 'Actual size', also: 'zoom reset 100%', icon: 'search', run: () => zoom.set(1) },
     ...MODES.filter((mode) => mode !== look.mode).map(
-      (mode): Command => ({ id: `mode-${mode}`, ...MODE_COMMANDS[mode], also: 'change theme appearance night day', run: () => setAppearance({ mode }) }),
+      (mode): Command => ({ id: `mode-${mode}`, ...MODE_COMMANDS[mode], also: 'change theme appearance night day', run: () => setMode(mode) }),
     ),
-    ...(Object.keys(THEMES) as ThemeId[])
-      .filter((theme) => theme !== look.theme)
-      .map((theme): Command => ({ id: `theme-${theme}`, name: `Use the ${THEMES[theme].name} theme`, also: 'change appearance', icon: 'palette', run: () => setAppearance({ theme }) })),
-    ...SEEDS.filter(({ seed }) => seed !== look.seed).map(
-      ({ name, seed }): Command => ({ id: `colour-${name}`, name: `Use the colour ${name}`, also: 'change theme color appearance', icon: 'palette', run: () => setAppearance({ seed }) }),
+    ...themesOf(engineState().plugins)
+      .filter(({ id }) => id !== look.theme)
+      .map(({ id, name }): Command => ({ id: `theme-${id}`, name: `Use the ${name} theme`, also: 'change appearance', icon: 'palette', run: () => chooseTheme(id) })),
+    ...SEEDS.filter(({ seed }) => seed !== seedOf(look, themeNow.get())).map(
+      ({ name, seed }): Command => ({ id: `colour-${name}`, name: `Use the colour ${name}`, also: 'change theme color appearance', icon: 'palette', run: () => chooseSeed(seed) }),
     ),
   ];
 }

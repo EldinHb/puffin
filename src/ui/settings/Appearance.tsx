@@ -1,13 +1,15 @@
 import type { ChangeEvent } from 'react';
+import { useEngine } from '../client.ts';
 import { Field } from '../components/Field.tsx';
 import { Icon } from '../components/Icon.tsx';
 import { AgentMark } from '../components/Mark.tsx';
 import type { IconName } from '../icons/icons.ts';
 import { useStore } from '../lib/store.ts';
+import { plural } from '../lib/text.ts';
 import { showSnack } from '../shell/state.ts';
 import { hueOf, seedFromHue, seedFromPicture } from '../theme/colour.ts';
-import { appearance, SEEDS, setAppearance, type Mode } from '../theme/theme.ts';
-import { THEMES, type ThemeId } from '../theme/tokens.ts';
+import { appearance, chooseSeed, chooseTheme, lookNow, SEEDS, seedOf, setMode, STANDARD, themeNow, themesOf, type Mode, type ThemeChoice } from '../theme/theme.ts';
+import { tokensOf } from '../theme/tokens.ts';
 import { highlight } from '../chat/markdown/highlight.ts';
 
 const MODE_CHOICES: { mode: Mode; name: string; icon: IconName }[] = [
@@ -17,14 +19,19 @@ const MODE_CHOICES: { mode: Mode; name: string; icon: IconName }[] = [
 ];
 
 export function Appearance() {
-  const { mode, seed, theme } = useStore(appearance);
+  const now = useStore(appearance);
+  const { mode } = now;
+  const seed = seedOf(now, useStore(themeNow));
+  const themes = themesOf(useEngine((state) => state.plugins));
+  const inUse = themes.some(({ id }) => id === now.theme) ? now.theme : STANDARD;
+  const { moved } = useStore(lookNow);
 
   const takeFromPicture = async (event: ChangeEvent<HTMLInputElement>) => {
     const input = event.target;
     const [file] = input.files ?? [];
     if (!file) return;
     try {
-      setAppearance({ seed: await seedFromPicture(file) });
+      chooseSeed(await seedFromPicture(file));
     } catch {
       showSnack('That file is not a picture this app can read.');
     }
@@ -37,7 +44,7 @@ export function Appearance() {
       <Field label="Mode">
         <div className="seg" role="group" aria-label="Mode">
           {MODE_CHOICES.map((choice) => (
-            <button key={choice.mode} type="button" aria-pressed={choice.mode === mode} onClick={() => setAppearance({ mode: choice.mode })}>
+            <button key={choice.mode} type="button" aria-pressed={choice.mode === mode} onClick={() => setMode(choice.mode)}>
               <Icon name={choice.icon} />
               {choice.name}
             </button>
@@ -55,7 +62,7 @@ export function Appearance() {
               aria-pressed={one.seed === seed}
               aria-label={one.name}
               data-tip={one.name}
-              onClick={() => setAppearance({ seed: one.seed })}
+              onClick={() => chooseSeed(one.seed)}
             >
               <Icon name="check" />
             </button>
@@ -63,7 +70,7 @@ export function Appearance() {
         </div>
         <label className="hue">
           <span>Any colour</span>
-          <input type="range" min={0} max={359} value={hueOf(seed) % 360} onChange={(event) => setAppearance({ seed: seedFromHue(Number(event.target.value)) })} />
+          <input type="range" min={0} max={359} value={hueOf(seed) % 360} onChange={(event) => chooseSeed(seedFromHue(Number(event.target.value)))} />
         </label>
         <label className="tonal filebtn">
           <Icon name="image" />
@@ -73,10 +80,15 @@ export function Appearance() {
       </Field>
       <Field label="Theme" hint="A theme can change shape, type, spacing, motion and icons too. Approvals always look the same.">
         <div className="themes" role="group" aria-label="Theme">
-          {(Object.keys(THEMES) as ThemeId[]).map((id) => (
-            <ThemeChoice key={id} id={id} isChosen={id === theme} />
+          {themes.map((one) => (
+            <ThemeButton key={one.id} choice={one} isChosen={one.id === inUse} />
           ))}
         </div>
+        {moved > 0 && (
+          <p className="dim" role="status">
+            {plural(moved, 'colour')} of this theme got another tone, so that you can read every text.
+          </p>
+        )}
       </Field>
       <h3>How it looks</h3>
       <Demo />
@@ -85,12 +97,12 @@ export function Appearance() {
 }
 
 /** Shows a theme with its own type and shape, whichever theme is in use. */
-function ThemeChoice({ id, isChosen }: { id: ThemeId; isChosen: boolean }) {
-  const { name, about, tokens } = THEMES[id];
+function ThemeButton({ choice: { id, name, about, theme }, isChosen }: { choice: ThemeChoice; isChosen: boolean }) {
+  const tokens = tokensOf(theme);
   const type = { fontFamily: tokens['font-display'], fontVariationSettings: `"ROND" ${tokens.rond}` };
   return (
-    <button type="button" className="theme" aria-pressed={isChosen} onClick={() => setAppearance({ theme: id })}>
-      <span className="sample" style={{ borderRadius: id === 'ledger' ? 0 : 16 }}>
+    <button type="button" className="theme" aria-pressed={isChosen} onClick={() => chooseTheme(id)}>
+      <span className="sample" style={{ borderRadius: `min(16px, ${tokens['r-l']})` }}>
         <b style={type}>Aa</b>
         {[1, 2, 3].map((line) => (
           <i key={line} style={{ borderRadius: tokens['r-s'] }} />

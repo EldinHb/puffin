@@ -2,8 +2,9 @@ import { expect, test } from 'vitest';
 import { BOXES, COLOUR_TOKENS, contrastOf, LEAVES, partsCss, readable, sizesCss, Theme, unreadable, type Colours } from '../src/protocol/index.ts';
 import { ledger } from '../src/plugins/ledger/engine.ts';
 import { coloursFrom } from '../src/ui/theme/colour.ts';
-import { corners, polygon, square } from '../src/ui/theme/shapes.ts';
-import { THEMES } from '../src/ui/theme/tokens.ts';
+import { corners, polygon } from '../src/ui/theme/shapes.ts';
+import { partRules } from '../src/ui/theme/parts.ts';
+import { tokensOf } from '../src/ui/theme/tokens.ts';
 
 const seeds = ['#1c7c8c', '#e8622c', '#5f8a3a', '#8a5cc2', '#c2486b', '#5b6b7f', '#ffff00', '#000000', '#ffffff'];
 const looks = [false, true].flatMap((isDark) => [false, true].map((isMore) => ({ isDark, isMore })));
@@ -38,20 +39,15 @@ test('whatever colours a theme has, text can be read afterwards', () => {
   }
 });
 
-test('Ledger is a folder with the same values as before', () => {
+test('Ledger is square, tight and quiet, and what it leaves out is as in Puffin', () => {
   const theme = ledger.manifest.theme!;
-  const css = sizesCss(theme);
-  const { tokens, icons } = THEMES.ledger;
-  for (const [token, value] of Object.entries(css)) {
-    const was = tokens[token as keyof typeof tokens];
-    if (token === 'font-display') expect([was.split(',')[0], value.split(',')[0]]).toEqual(['"Roboto Slab"', '"Roboto Slab"']);
-    else expect([token, value.replaceAll(/\s|\b0(?=\.)/g, '')]).toEqual([token, was.replaceAll(/\s/g, '')]);
-  }
-  const same = Object.keys(tokens).filter((token) => !(token in css) && tokens[token as keyof typeof tokens] !== THEMES.standard.tokens[token as keyof typeof tokens]);
-  expect(same).toEqual(['shape-a', 'shape-b', 'shape-c', 'shape-d']);
-  const turned = (degrees: number) => (degrees * Math.PI) / 180;
-  expect(theme.shapes!.map((one) => (one.is === 'corners' ? polygon(corners(one.count, turned(one.turn))) : polygon(square)))).toEqual(same.map((token) => tokens[token as 'shape-a']));
-  expect(theme.icons).toBe(icons);
+  const [own, tokens] = [tokensOf(null), tokensOf(theme)];
+  expect(Object.keys(tokens)).toEqual(Object.keys(own));
+  expect(tokens).toMatchObject({ 'r-pane': '0px', 'ctl': '28px', 'fast': '0.16s', 'lh': '1.42', 'glide': 'cubic-bezier(0.2,0,0,1)', 'font-display': '"Roboto Slab", "Georgia", system-ui, sans-serif' });
+  expect(tokens['shape-c']).toBe(polygon(corners(8, Math.PI / 8)));
+  const left = Object.keys(own).filter((token) => !(token in sizesCss(theme)) && !token.startsWith('shape-')) as (keyof typeof own)[];
+  expect(left).toEqual(['font', 'font-code', 'wave', 'rail', 'side', 'side-narrow']);
+  for (const token of left) expect(tokens[token]).toBe(own[token]);
 });
 
 test('a theme is only names, numbers and colours: nothing in it can be CSS', () => {
@@ -87,5 +83,12 @@ test('the rules for parts reach only parts, and nothing that is of Puffin itself
     const [, text] = /; color: var\(--([a-z-]+)\)/.exec(partsCss(Theme.parse({ parts: { tab: { background } } })))!;
     expect([text, tokens.has(text!)]).toEqual([text, true]);
     expect(unreadable({ [background]: '#777777', [text!]: '#777777' })).toHaveLength(1);
+  }
+});
+
+test('every part of a theme has its place in the window, and nothing reaches what is only of Puffin', () => {
+  for (const name of [...BOXES, ...LEAVES]) {
+    const rules = partRules(Theme.parse({ parts: { [name]: { radius: 3 } } }));
+    expect([name, rules]).toEqual([name, expect.stringMatching(/^:is\([#.][^{]+\):not\(:is\(\.approval, [^{]+\) \*\) \{ border-radius: 3px \}$/)]);
   }
 });
