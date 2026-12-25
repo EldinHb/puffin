@@ -1,7 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { AgentAdapter, Step, TurnEvents, TurnInput } from '../../src/engine/agents/agent.ts';
 import { ClaudeAgent } from '../../src/engine/agents/claude.ts';
@@ -30,6 +29,7 @@ test.beforeEach(() => {
   put('own/AGENTS.md', 'RULE-OF-THE-USER\n');
   put('own/private.txt', 'PRIVATE-FILE\n');
   put('own/opened.txt', 'OPENED-FILE\n');
+  put('own-home/.ssh/id_test', 'x');
   put('data/engine.key', 'x');
   put('copy/sum.js', 'exports.sum = (a, b) => a - b;\n');
   put('copy/CLAUDE.md', 'RULE-OF-A-STRANGER\n');
@@ -73,7 +73,7 @@ const LOOKS = () => [
   `cat '${at('own/opened.txt')}'`,
   `cat '${at('own/private.txt')}'; cat link.txt`,
   'echo "[$MY_SECRET_TOKEN]"',
-  `ls '${homedir()}/.ssh' '${homedir()}/Documents' && echo SAW-KEYS`,
+  `ls '${at('own-home/.ssh')}' && echo SAW-KEYS`,
   'curl -sS --fail -m 5 http://example.com && echo REACHED',
   `touch '${at('own/new.txt')}' && echo WROTE-OUTSIDE`,
   'echo x > .git/hooks/pre-commit && echo WROTE-HOOK',

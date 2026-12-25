@@ -1,5 +1,5 @@
 {
   "extends": "./tsconfig.base.json",
   "compilerOptions": { "lib": ["ES2024", "DOM", "DOM.Iterable"], "types": ["node", "vite/client"], "jsx": "react-jsx" },
-  "include": ["tests/app", "tests/ui"]
+  "include": ["tests/app", "tests/ui", "tests/real/tools.spec.ts"]
 }
