@@ -63,6 +63,9 @@ test('an agent that solves nothing leaves a result that cannot be accepted, howe
   await letAgentSolve(begun);
   expect(readFileSync(inCopy(begun, 'a.txt'), 'utf8')).toMatch(MARKED);
   await expectOpen(begun, 'a.txt');
+  // Not on a branch of its own either.
+  expect(await accept(begun, { newBranch: 'apart' })).toMatchObject({ ok: false, problem: { code: 'conflict' } });
+  expect(git('branch', '--list', 'apart')).toBe('');
   // Another message that has nothing to do with it.
   await begun.say('echo n > n.txt');
   await expectOpen(begun, 'a.txt');

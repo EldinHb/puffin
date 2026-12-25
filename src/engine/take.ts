@@ -37,6 +37,8 @@ export interface Take {
   to: string;
   /** It brings back what an earlier one did. */
   isUndo?: boolean;
+  /** Makes this branch at `to`, instead of moving one. Then `from` is the commit below it. No file of the user changes. */
+  isNewBranch?: boolean;
   /** The result that this belongs to. */
   of?: string;
   /** Where to keep what this replaces. Without it: in git's own folder. */
@@ -174,6 +176,7 @@ export async function leaveAsChanges(take: Take, saved: Saved[] = []): Promise<b
  */
 export const doTake = (take: Take, saved: Saved[] = []) => inWords(async () => {
   checkPlace(take);
+  if (take.isNewBranch) return moveBranch(take);
   const there = await folderWith(take.repository, take.branch);
   const half = await halfDoneIn(take);
   // The user can have made another branch there since. When that is at the commit we go to, its files belong with that commit too.
@@ -209,52 +212,52 @@ interface Moment {
 }
 
 async function replaceAll(take: Take, folder: string, saved: Saved[], { places: { own, room }, wasBroken, still, lock, isOnOther, prepared }: Moment) {
-    checkPlace(take); // Now that nobody else can change it.
-    // Someone could have switched branches just before the lock.
-    if (!isOnOther && (await folderWith(take.repository, take.branch)) !== folder) throw BUSY();
-    const at = await checkBranch(take);
-    if (at !== 'before' && !wasBroken) return; // It was finished, so the files are the user's.
-    let plan = prepared;
-    if (plan && at === 'before' && isStillSo(plan)) {
-      await rmdir(join(room, 'new'));
-      for (const name of ['new', 'index']) await rename(join(plan.place, name), join(room, name));
-    } else plan = await prepare(take, folder, room, at === 'further', still);
-    const { changes, steps, left } = plan;
-    const index = indexIn(room);
-    if (steps.length) await tryLinks(folder, room);
-    const { from, to, branch, repository, repositoryId, of } = take;
-    // From here until the end this says that something is half done.
-    await writeWhole(listIn(room), JSON.stringify({ repository, repositoryId, of, from, to, branch, steps } satisfies List));
+  checkPlace(take); // Now that nobody else can change it.
+  // Someone could have switched branches just before the lock.
+  if (!isOnOther && (await folderWith(take.repository, take.branch)) !== folder) throw BUSY();
+  const at = await checkBranch(take);
+  if (at !== 'before' && !wasBroken) return; // It was finished, so the files are the user's.
+  let plan = prepared;
+  if (plan && at === 'before' && isStillSo(plan)) {
+    await rmdir(join(room, 'new'));
+    for (const name of ['new', 'index']) await rename(join(plan.place, name), join(room, name));
+  } else plan = await prepare(take, folder, room, at === 'further', still);
+  const { changes, steps, left } = plan;
+  const index = indexIn(room);
+  if (steps.length) await tryLinks(folder, room);
+  const { from, to, branch, repository, repositoryId, of } = take;
+  // From here until the end this says that something is half done.
+  await writeWhole(listIn(room), JSON.stringify({ repository, repositoryId, of, from, to, branch, steps } satisfies List));
+  try {
+    await moveBranch(take);
+    // A new branch needs no lock of git. One that was made before our commit came must not get its files.
+    if (at !== 'further' && (await commitIn(folder)) !== to) throw refuse(`You switched to another branch in ${folder} at the same moment. Nothing was changed.`, 'Accept again.');
+    const goes = (one: Step) => one.new === null;
+    for (const one of steps.filter(goes)) await replaceFile(folder, room, one);
+    // Then a folder can come back under a name that only differs in capitals.
+    await dropEmpty(folder, steps.filter(goes));
+    for (const one of steps.filter((one) => !goes(one))) await replaceFile(folder, room, one);
+    // A program can have written in a file after it moved away.
+    const late = await changedIn(join(room, 'old'), steps);
+    if (late.length) throw inTheirWay(late, new Set(late));
+    // Before the end, because after a crash there nobody would look at them again. Undoing makes them again.
+    await dropEmpty(folder, changes.filter(({ to }) => !to));
+    checkPlaced(folder, changes, left);
+    await finishIndex(folder, index, join(own, 'index'), () => {
+      if (!lock.isOurs() || signOf(join(own, 'index')) !== plan.index) throw refuse('Something else used git here at the same moment, or deleted its lock. Nothing was changed.', 'Accept again.');
+    });
+  } catch (error) {
     try {
-      await moveBranch(take);
-      // A new branch needs no lock of git. One that was made before our commit came must not get its files.
-      if (at !== 'further' && (await commitIn(folder)) !== to) throw refuse(`You switched to another branch in ${folder} at the same moment. Nothing was changed.`, 'Accept again.');
-      const goes = (one: Step) => one.new === null;
-      for (const one of steps.filter(goes)) await replaceFile(folder, room, one);
-      // Then a folder can come back under a name that only differs in capitals.
-      await dropEmpty(folder, steps.filter(goes));
-      for (const one of steps.filter((one) => !goes(one))) await replaceFile(folder, room, one);
-      // A program can have written in a file after it moved away.
-      const late = await changedIn(join(room, 'old'), steps);
-      if (late.length) throw inTheirWay(late, new Set(late));
-      // Before the end, because after a crash there nobody would look at them again. Undoing makes them again.
-      await dropEmpty(folder, changes.filter(({ to }) => !to));
-      checkPlaced(folder, changes, left);
-      await finishIndex(folder, index, join(own, 'index'), () => {
-        if (!lock.isOurs() || signOf(join(own, 'index')) !== plan.index) throw refuse('Something else used git here at the same moment, or deleted its lock. Nothing was changed.', 'Accept again.');
-      });
-    } catch (error) {
-      try {
-        await putBack(folder, room, steps);
-        await moveBranch(undoing(take));
-      } catch (second) {
-        // Say where their files are, as long as they are not back.
-        for (const { path } of hadOld(steps)) if ((await exists(join(room, 'old', path))) && !(await exists(join(folder, path)))) saved.push({ path, place: join(room, 'old', path) });
-        const why = inOurWords(error);
-        throw new TornError(why instanceof ProblemError ? why : refuse(`Puffin could not write in ${folder}.`, 'See whether the disk is full, then accept again.'), { cause: second });
-      }
-      throw error;
+      await putBack(folder, room, steps);
+      await moveBranch(undoing(take));
+    } catch (second) {
+      // Say where their files are, as long as they are not back.
+      for (const { path } of hadOld(steps)) if ((await exists(join(room, 'old', path))) && !(await exists(join(folder, path)))) saved.push({ path, place: join(room, 'old', path) });
+      const why = inOurWords(error);
+      throw new TornError(why instanceof ProblemError ? why : refuse(`Puffin could not write in ${folder}.`, 'See whether the disk is full, then accept again.'), { cause: second });
     }
+    throw error;
+  }
 }
 
 /** What an Accept will do, and what that is based on. */
@@ -646,17 +649,31 @@ const commitIn = (folder: string) => git(folder, ['rev-parse', '--verify', '--qu
 const commitOf = (repository: string, branch: string) => git(repository, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}^{commit}`]).catch(() => null);
 
 /** Whether the branch still has to move, is there already, or has newer commits on top of that. */
-async function checkBranch({ repository, branch, from, to, isUndo }: Take): Promise<'before' | 'there' | 'further'> {
+async function checkBranch({ repository, branch, from, to, isUndo, isNewBranch }: Take): Promise<'before' | 'there' | 'further'> {
   const now = await commitOf(repository, branch);
-  if (now === from) return 'before';
-  if (now === to) return 'there';
+  if (isNewBranch && now) await checkIsOurs(repository, branch, isUndo ? from : to, now);
+  if (now === (isNewBranch && !isUndo ? null : from)) return 'before';
+  if (now === (isNewBranch && isUndo ? null : to)) return 'there';
   if (now && !isUndo && (await git(repository, ['merge-base', '--is-ancestor', to, now]).then(() => true, () => false))) return 'further';
   throw refuse(now ? `${branch} just got another commit. Nothing was changed.` : `The branch ${branch} is not there any more. Nothing was changed.`, 'Try again.');
 }
 
+/** What git writes down beside each move of a branch. By it we know a branch that we made from one of the user, who can make the same at the same commit. */
+const MARK = 'puffin: accept';
+
+/** Throws when a new branch is not the one that we made. At another commit than ours it can be ours with commits of the user on top. */
+async function checkIsOurs(repository: string, branch: string, made: string, now: string) {
+  const moves = (await git(repository, ['reflog', 'show', '--format=%gs', `refs/heads/${branch}`, '--']).catch(() => '')).split('\n');
+  if (now === made ? moves[0] !== MARK : !moves.includes(MARK)) throw refuse(`There is a branch ${branch} already. Nothing was changed.`, 'Choose another name.');
+}
+
 async function moveBranch(take: Take) {
   if ((await checkBranch(take)) !== 'before') return;
-  await git(take.repository, ['update-ref', '-m', 'puffin: accept', `refs/heads/${take.branch}`, take.to, take.from]).catch((error: unknown) => {
+  const ref = `refs/heads/${take.branch}`;
+  const isGoing = take.isNewBranch && take.isUndo;
+  if (isGoing && (await folderWith(take.repository, take.branch))) throw refuse(`You are on ${take.branch} already, so it stays.`, 'Accept the rest again.');
+  // Without a commit to come from, git makes a branch only when there is none.
+  await git(take.repository, isGoing ? ['update-ref', '-d', ref, take.from] : ['update-ref', ...(take.isNewBranch ? ['--create-reflog'] : []), '-m', MARK, ref, take.to, take.isNewBranch ? '' : take.from]).catch((error: unknown) => {
     throw error instanceof GitError && error.reason === LOCKED ? BUSY() : error;
   });
 }

@@ -284,3 +284,16 @@ test('when the place of the copies is behind a link, the agent gets the real one
   expect(inputs[0]!.repositories[0]).toMatchObject({ folder: realpathSync.native(place), repository: realpathSync.native(top) });
   expect(await accept(begun)).toMatchObject({ ok: true });
 });
+
+test('after an Accept into a new branch the chat goes on there, and only what is new is in the next result', async () => {
+  const begun = await begin('echo six >> a.txt');
+  const main = git('rev-parse', 'main');
+  await begun.client.ask('acceptResult', { ...naming(result(begun)), newBranch: 'time-zone' });
+  const first = git('rev-parse', 'time-zone');
+  expect([git('rev-parse', 'time-zone~1'), git('status', '--porcelain'), copy(begun).target]).toEqual([main, '', 'time-zone']);
+  await begun.say('echo c > c.txt');
+  expect(filesIn(begun)).toEqual(['added c.txt']);
+  expect(await accept(begun)).toMatchObject({ ok: true });
+  expect(result(begun).repositories[0]!.accepted).toMatchObject({ branch: 'time-zone', isElsewhere: true });
+  expect([git('rev-parse', 'time-zone~1'), git('rev-parse', 'main'), git('status', '--porcelain')]).toEqual([first, main, '']);
+});

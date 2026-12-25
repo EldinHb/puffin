@@ -161,6 +161,10 @@ test('model and effort can change, and a model without that effort gets its own 
   await client.ask('updateChat', { chatId, modelId: 'fake-large' });
   expect(client.chat(chatId).chat).toMatchObject({ modelId: 'fake-large', effortId: 'medium' });
   expect(await client.request('updateChat', { chatId, modelId: 'other' })).toMatchObject({ problem: { code: 'invalid' } });
+  // One that the user chose is not changed for another without a word.
+  expect(await client.request('updateChat', { chatId, modelId: 'fake-small', effortId: 'high' })).toMatchObject({ problem: { code: 'invalid' } });
+  expect(await client.request('updateChat', { chatId, effortId: 'other' })).toMatchObject({ problem: { code: 'invalid' } });
+  expect(client.chat(chatId).chat).toMatchObject({ modelId: 'fake-large', effortId: 'medium' });
 });
 
 test('requests that make no sense are refused with a reason', async () => {

@@ -300,7 +300,7 @@ export class Chats {
     const choice: Partial<Chat> =
       modelId === undefined && effortId === undefined
         ? {}
-        : this.choice(chat.agentId, modelId ?? chat.modelId, effortId === undefined ? chat.effortId : effortId);
+        : this.choice(chat.agentId, modelId ?? chat.modelId, effortId === undefined ? chat.effortId : effortId, effortId !== undefined);
     if (modelId !== undefined || modeId !== undefined) choice.modeId = this.mode(chat.agentId, modelId ?? chat.modelId, modeId, chat.modeId);
     if (title !== undefined) choice.title = title;
     if (repositories) {
@@ -462,6 +462,10 @@ export class Chats {
     this.changing.add(chatId);
     try {
       return await work(this.results);
+    } catch (error) {
+      if (!(error instanceof GitError) || error.code) throw error;
+      logFault('changing the files of a chat', error);
+      throw new ProblemError(error.closed === null ? 'internal' : 'no-access', `Puffin could not look at all the files of this chat. ${error.reason}`, 'Solve that, then try again.');
     } finally {
       this.changing.delete(chatId);
     }
@@ -522,7 +526,8 @@ export class Chats {
     const { item } = this.openItem(ask, 'repository');
     const { projectId } = this.chat(item.chatId);
     const added = answer && { repositoryId: item.repositoryId, access: answer.access };
-    const withIt = (list: ProjectRepository[]) => (added && !list.some((one) => one.repositoryId === added.repositoryId) ? [...list, added] : list);
+    // One that came in meanwhile gets the access that the user gives it now.
+    const withIt = (list: ProjectRepository[]) => (!added ? list : list.some((one) => one.repositoryId === added.repositoryId) ? list.map((one) => (one.repositoryId === added.repositoryId ? { ...one, access: added.access } : one)) : [...list, added]);
     const project = answer?.forProject ? this.store.project(projectId) : undefined;
     if (project) checkTogether(this.store, withIt(project.repositories));
     if (answer && repository(this.store, item.repositoryId).trustedAt === null) {
@@ -633,6 +638,12 @@ export class Chats {
     const chat = this.store.chat(turn.chatId)!;
     const all = this.repositoriesOf(chat);
     for (const { folder } of all) checkFolder(folder, 'choose Continue');
+    if (!chat.worksInFolder) await this.results?.finishAccepts(chat.id);
+    await this.copies?.finishPut(chat).catch((error: unknown) => {
+      if (!(error instanceof GitError) || error.code) throw error;
+      logFault('putting files in the copies', error);
+      throw new ProblemError('internal', `Puffin could not put the files in the copy as they belong with this chat now, so the agent did not begin. ${error.reason}`, 'Solve that, then choose Continue.');
+    });
     const main = all[0]!;
     const before = chat.worksInFolder ? await this.checkpoint(turn, main, () => this.checkpointOfFolder(turn, main), running) : null;
     const repositories: TurnRepository[] = [];
@@ -1110,12 +1121,13 @@ export class Chats {
     return { item: item as Extract<AskItem, { kind: K }>, resolve };
   }
 
-  /** Checks a choice of model and effort. A model that does not know the effort gets its own default. */
-  private choice(agentId: string, modelId: string, effortId: string | null) {
+  /** Checks a choice of model and effort. A model that does not know the effort gets its own default, unless the user chose the effort now. */
+  private choice(agentId: string, modelId: string, effortId: string | null, isChosen = false) {
     const { agent } = this.agent(agentId);
     const model = agent.models.find((one) => one.id === modelId);
     if (!model) throw new ProblemError('invalid', `${agent.name} does not have this model.`, 'Choose another model.');
     const known = model.efforts.some((effort) => effort.id === effortId);
+    if (!known && isChosen && effortId !== null) throw new ProblemError('invalid', `${model.name} does not have this effort.`, 'Choose another effort.');
     return { modelId, effortId: known ? effortId : model.defaultEffortId };
   }
 

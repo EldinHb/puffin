@@ -139,9 +139,14 @@ export async function acceptIn(home: string, at = Infinity, onStep?: (store: Sto
 /** Does this for 0 up to the count, on all homes at once. */
 export async function forAll(count: number, work: (home: string, one: number) => Promise<string>) {
   const ends: string[] = [];
-  await Promise.all(homes.map(async (home, first) => {
-    for (let one = first; one < count; one += homes.length) ends.push(await work(home, one));
+  let hasFailed = false; // Then the others stop too, before the next test takes their homes.
+  const all = await Promise.allSettled(homes.map(async (home, first) => {
+    for (let one = first; one < count && !hasFailed; one += homes.length) ends.push(await work(home, one).catch((error: unknown) => {
+      hasFailed = true;
+      throw error;
+    }));
   }));
+  for (const one of all) if (one.status === 'rejected') throw one.reason;
   return ends;
 }
 

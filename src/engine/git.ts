@@ -9,6 +9,7 @@ import { ProblemError, type ChangedFile, type Turn } from '../protocol/index.ts'
 import { cloneFiles } from './clone.ts';
 import { isInside, realPath } from './paths.ts';
 import { safePath, shellEnv } from './shell-env.ts';
+import { visible } from './visible.ts';
 
 const REFS = 'refs/puffin/checkpoints';
 /** How long to wait between two looks at files that change, in milliseconds. A build or a formatter is often done by then. */
@@ -18,10 +19,10 @@ const PAUSES = [0, 50, 100, 200, 400, 800];
 const CHANGED_MEANWHILE = /short read while indexing|file changed before we could read it|No such file or directory|Stale (NFS )?file handle|unable to (stat|index file)/i;
 
 /** What git says of a repository or an object that is not there, or that something wrote rubbish in. */
-const BROKEN = /not a git repository|must be run in a work tree|cannot use bare repository|not a valid object name|is corrupt|bad config|unknown repository extension/i;
+const BROKEN = /not a git repository|must be run in a work tree|cannot use bare repository|not a valid object name|is corrupt|bad config|unknown repository extension|unexpected line in/i;
 const FAILED_TO_LOOK = /Permission denied|Too many open files|Cannot allocate memory|out of memory|Input\/output error|temporarily unavailable|Interrupted|timed out|Device not configured|Stale/i;
 /** Only a warning of git, which then leaves out what is in there. */
-const CLOSED_FOLDER = /could not open directory/;
+const CLOSED_FOLDER = /could not open directory '(.+?)\/?'/;
 
 /** Settings that make git start programs of the repository, or do more than was asked. */
 const QUIET: [string, string][] = [
@@ -43,11 +44,13 @@ const QUIET: [string, string][] = [
 /** What a person can be told about a fault. What git itself said may hold a password or a piece of a file. */
 export const LOCKED = 'Another git command is busy in this repository.';
 const FULL = 'The disk is full.';
+const UNREADABLE = 'Git could not read one of the files.';
 const REASONS: [RegExp, string][] = [
   [/not a git repository|must be run in a work tree|cannot use bare repository/i, 'This is not a git repository.'],
   [/\.lock'?: File exists|Another git process|cannot lock ref .* but expected/i, LOCKED],
   [/stale info|fetch first|non-fast-forward/i, 'The remote has other commits than this computer knows. Fetch them first.'],
   [/Authentication failed|could not read (Username|Password)|Permission denied \(|terminal prompts disabled/i, 'Git is not signed in to this remote.'],
+  [/unable to access '[^\n]*': Permission denied/i, UNREADABLE],
   [/Could not resolve host|unable to access|Connection (refused|timed out)|Could not read from remote/i, 'The remote could not be reached.'],
   [/remote rejected|protected branch|hook declined/i, 'The remote refused it.'],
   [/transport '.*' not allowed/i, 'Puffin does not push to this kind of address.'],
@@ -56,7 +59,7 @@ const REASONS: [RegExp, string][] = [
   [/No space left/i, FULL],
   // Git does not say why. Most often it is this.
   [/unable to (write|create|append)|write error|failed to write/i, 'Git could not write a file. The disk may be full.'],
-  [/Permission denied|unable to (read|open|index)/i, 'Git could not read one of the files.'],
+  [/Permission denied|unable to (read|open|index)/i, UNREADABLE],
   [/is already (used by|checked out)/i, 'This branch is open in another worktree.'],
   [/dubious ownership/i, 'The repository belongs to another user.'],
 ];
@@ -82,6 +85,8 @@ export class GitError extends Error {
   readonly isPassing: boolean;
   /** Git looked, and says that the repository or the object is not there or not whole. It did not just fail to look. */
   readonly isBroken: boolean;
+  /** A folder that git could not open, as seen from the top. */
+  readonly closed: string | null;
   /** As the system says it, so that everyone who knows that one knows this one. */
   readonly code?: 'ENOSPC';
 
@@ -102,7 +107,8 @@ export class GitError extends Error {
     this.isBroken = BROKEN.test(stderr) && !FAILED_TO_LOOK.test(stderr);
     if (isFull && (!known || UNSURE.test(known[1]))) this.code = 'ENOSPC';
     if (known?.[1] === FULL) this.code = 'ENOSPC';
-    this.reason = this.code ? FULL : known?.[1] ?? (this.isPassing ? 'Files kept changing while git read them.' : `“git ${command}” failed.`);
+    this.closed = CLOSED_FOLDER.exec(stderr)?.[1] ?? null;
+    this.reason = this.code ? FULL : this.closed !== null ? `The folder “${visible(this.closed)}” cannot be opened.` : known?.[1] ?? (this.isPassing ? 'Files kept changing while git read them.' : `“git ${command}” failed.`);
   }
 }
 
