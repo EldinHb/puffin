@@ -231,6 +231,8 @@ test('a program in a terminal goes on without its tab and without the window, is
   const list = page.locator('#side').getByRole('region', { name: 'Terminals without a tab' });
   await expect(list).toContainText('sleep');
   await list.getByRole('button', { name: 'Stop sleep' }).click();
-  await expect(list).toHaveCount(0);
   await expect.poll(isRunning).toBe(false);
+  await expect(list).toContainText('Ended'); // It keeps its place while the pointer is there.
+  await page.mouse.move(700, 400);
+  await expect(list).toHaveCount(0);
 });
