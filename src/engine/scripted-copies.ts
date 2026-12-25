@@ -59,8 +59,8 @@ interface Copy {
   before: Files;
   /** The first Accept did not work, for a chat that plays that. */
   wasRefused: boolean;
-  /** The next result still has a clash. */
-  isClashing: boolean;
+  /** How many times more a file still clashes when it is looked at. */
+  clashesFor: number;
 }
 
 /**
@@ -160,8 +160,8 @@ export class ScriptedCopies implements Copies {
     this.set(copy, turn.number, files);
     const changed = chat.repositories.filter(({ repositoryId, access }) => access === 'change' && files[repositoryId]?.length);
     const gaps: Finished['repositories'][number]['gaps'] = copy.text.includes('submodule') ? ['submodules'] : [];
-    const clashes = copy.isClashing ? { clashes: ['src/frost/warning.ts'] } : {};
-    copy.isClashing = false;
+    const clashes = copy.clashesFor > 0 ? { clashes: ['src/frost/warning.ts'] } : {};
+    copy.clashesFor = Math.max(0, copy.clashesFor - 1);
     // Commits on a branch that is not in the result.
     const here = first !== undefined && copy.text.includes('other branch') ? [first] : [];
     const kept = here.map((repositoryId) => ({ repositoryId, kept: [{ name: 'feature', ref: `refs/puffin/kept/${chat.id.slice(0, 8)}/heads/feature` }] }));
@@ -220,7 +220,7 @@ export class ScriptedCopies implements Copies {
   update(chat: Chat) {
     const copy = this.copy(chat.id);
     const title = chat.title.toLowerCase();
-    copy.isClashing = !copy.wasRefused && title.includes('unsolved');
+    copy.clashesFor = copy.wasRefused || !title.includes('unsolved') ? 0 : title.includes('stubborn') ? 2 : 1;
     copy.wasRefused = true;
     if (!title.includes('rewritten')) return Promise.resolve(['src/frost/warning.ts']);
     // The rewritten branch has a part of it already.
@@ -266,7 +266,7 @@ export class ScriptedCopies implements Copies {
 
   private copy(chatId: string): Copy {
     let copy = this.copies.get(chatId);
-    if (!copy) this.copies.set(chatId, (copy = { text: '', files: {}, history: [], before: {}, wasRefused: false, isClashing: false }));
+    if (!copy) this.copies.set(chatId, (copy = { text: '', files: {}, history: [], before: {}, wasRefused: false, clashesFor: 0 }));
     return copy;
   }
 }

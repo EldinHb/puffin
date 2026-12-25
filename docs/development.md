@@ -360,7 +360,7 @@ A word in the message chooses what it does:
 | `long` | About eight seconds of Markdown: headings, code, a table, many paragraphs |
 | `job` in the first message | Work in copies, with an open result. Of a repository with commands, the setup and tests run; one with `fail` in it fails |
 | `clash`, `editing`, `unplugged`, `halfway` in that same message | The first Accept is refused by newer commits, by a file you are editing, because the repository is away, or is done in part (with two repositories) |
-| `clash` and `unsolved` in that same message | After “Let the agent solve it” a file still clashes (`clashes`), until the agent goes on or you say that you solved it (`lookAgain`) |
+| `clash` and `unsolved` in that same message | After “Let the agent solve it” a file still clashes (`clashes`), until the agent goes on or you say that you solved it (`lookAgain`). With `stubborn` too: the first time that you say so it still clashes |
 | `rewritten` in the first message | The first Accept is refused, because the branch was rewritten (`outdated`). Bringing it up to date starts no turn |
 | `program`, `picture`, later too | A file that can now be run as a program (`canRun`); one that is not text (`isBinary`) |
 | `both`, `submodule`, `hook`, `why`, later too | Changes in every repository; a gap; a commit hook that Accept does not run (`skippedHooks`); a turn that changes nothing |

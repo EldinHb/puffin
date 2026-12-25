@@ -89,8 +89,10 @@ export const lookAgain = (result: ResultItem) =>
   deal(result, 'Looking at the copy', null, async () => {
     await request('lookAgain', naming(result));
     renew(result);
-    const now = resultOf(engineState().chats.get(result.chatId), result.id);
-    if (now) say(now.problem?.message ?? 'Nothing clashes any more');
+    const problem = resultOf(engineState().chats.get(result.chatId), result.id)?.problem;
+    // The same words as before would look as if nothing happened.
+    if (problem) throw new ProblemError(problem.code, `Puffin looked again. ${problem.message}`, problem.fix);
+    say('Nothing clashes any more');
   });
 
 export const bringBack = (result: ResultItem) => deal(result, 'Bringing the changes back', 'The changes are back', () => askBack(result));

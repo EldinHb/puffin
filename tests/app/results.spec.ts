@@ -165,7 +165,7 @@ test('a clash that the agent did not solve cannot be accepted, and the agent goe
   await garden.size(1100, 700);
   for (const way of ['agent', 'hand']) {
     await garden.newChat();
-    await garden.say(`A job that will clash, unsolved, for the ${way}`);
+    await garden.say(`A job that will clash, unsolved${way === 'hand' ? ' and stubborn' : ''}, for the ${way}`);
     const { view } = garden;
     const button = (name: string) => card(view).getByRole('button', { name });
     await button('Accept into main').click();
@@ -181,6 +181,12 @@ test('a clash that the agent did not solve cannot be accepted, and the agent goe
       const turns = await view.locator('.bubble').count();
       await button('Solve it yourself').press('Enter');
       await expect.poll(() => garden.app.evaluate(() => (globalThis as { shown?: string }).shown)).toMatch(/-copies\//);
+      await button('I solved it').press('Enter');
+      // Not all of it can be seen by markers, so something can still be open.
+      await expect(card(view).getByRole('alert')).toContainText('Puffin looked again. One file still clashes with the newer commits: src/frost/warning.ts.');
+      await expect(card(view).getByRole('heading', { level: 3 })).toHaveText('Cannot be accepted yet');
+      await expect(button('Solve it yourself')).toBeFocused();
+      await button('Solve it yourself').press('Enter');
       await button('I solved it').press('Enter');
       await expect(button('Accept into main')).toBeVisible();
       await expect(view.locator('.bubble')).toHaveCount(turns); // No turn of the agent.
