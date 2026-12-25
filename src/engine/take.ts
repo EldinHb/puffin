@@ -52,6 +52,8 @@ export interface Take {
   kept?: string;
   /** Where the branch was checked out when this was planned, and which folders these are. */
   at?: Place;
+  /** The rights of the files that it removed, by path, for undoing it. */
+  rights?: Record<string, number>;
 }
 
 /** What the user asked in the Git view, and no Accept. */
@@ -278,6 +280,8 @@ async function replaceAll(take: Take, folder: string, saved: Saved[], { places: 
       await finishIndex(folder, index, join(own, 'index'), () => {
         if (!lock.isOurs() || signOf(join(own, 'index')) !== plan.index) throw refuse('Something else used git here at the same moment, or deleted its lock. Nothing was changed.', 'Accept again.');
       });
+      const removed = changes.flatMap((one) => (hasFileAfter(one, take.files) ? [] : [{ path: one.path, file: statOf(join(room, 'old', one.path)) }]));
+      take.rights = Object.fromEntries(removed.flatMap(({ path, file }) => (file?.isFile() ? [[path, file.mode & 0o777]] : [])));
     } catch (error) {
       try {
         const back = changes.map(({ path, from, to }) => ({ path, from: to, to: from }));
@@ -344,11 +348,21 @@ async function prepare(take: Take, folder: string, place: string, isFurther = fa
   const waiting = changes.filter(({ path }) => seen.get(path)!.isOld);
   const { written, left } = await makeFiles(folder, take.to, changes, waiting, join(place, 'new'), indexIn(place), take.files?.source);
   const digests = new Map<string, Pick<Step, 'old' | 'new'>>();
-  await forAll(waiting, async ({ path }) => {
+  await forAll(waiting, async ({ path, from, to }) => {
     const file = seen.get(path)!.stat;
+    if (written.has(path) && to && !take.files?.source) await giveRights(join(place, 'new', path), take.files ? null : from, to, file ?? statOf(join(place, 'old', path)), take.rights?.[path]);
     digests.set(path, { old: file && !file.isDirectory() && isWithin(folder, path) ? await digestOf(join(folder, path)) : null, new: written.has(path) ? await digestOf(join(place, 'new', path)) : null });
   });
   return { place, changes, steps: waiting.map(({ path }) => ({ path, ...digests.get(path)! })), left, folder, own, signs, index };
+}
+
+/** A new version has the rights that the file had. Only whether it can be executed changes, when `from` and `to` differ in that, or without `from` when the file has it otherwise. */
+async function giveRights(made: string, from: Entry | null, to: Entry, old: Stats | null, removed: number | undefined) {
+  const had = old?.isFile() ? old.mode & 0o777 : old ? undefined : removed;
+  if (had === undefined || !to.mode.startsWith('100')) return;
+  const before = from?.mode ?? (had & 0o100 ? '100755' : '100644');
+  const runs = (had & 0o444) >> 2;
+  await chmod(made, before === to.mode ? had : to.mode === '100755' ? had | runs : had & ~0o111);
 }
 
 const PREPARED = /^puffin-prepared-[0-9a-f]{8}$/;
@@ -1188,7 +1202,7 @@ async function onlyName(run: InCopy, place: string, changes: Change[]) {
   for (const { path, to } of changes) {
     await mkdir(dirname(join(place, path)), { recursive: true });
     if (to!.mode === '120000') await symlink('nothing', join(place, path));
-    else await writeFile(join(place, path), '', { mode: to!.mode === '100755' ? 0o755 : 0o644 });
+    else await writeFile(join(place, path), '', { mode: to!.mode === '100755' ? 0o777 : 0o666 });
   }
   const paths = asInput(changes.map(({ path }) => path));
   await run(['update-index', '--force-remove', '-z', '--stdin'], paths, { settings: WHOLE });
@@ -1306,6 +1320,7 @@ async function copyNew(from: string, to: string) {
     if (!IN_THE_WAY.has((error as NodeJS.ErrnoException).code ?? '') && (await isBeginningOf(to, from))) await unlink(to);
     throw error;
   });
+  await chmod(to, file.mode & 0o777); // Some systems take the umask off.
   await flush(to);
 }
 

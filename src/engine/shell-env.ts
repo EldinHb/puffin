@@ -6,18 +6,26 @@ import { logFault } from './log.ts';
 const run = promisify(execFile);
 let found: Promise<NodeJS.ProcessEnv> | undefined;
 
-/** The environment of the user's terminal. An app that was opened from the Dock lacks PATH and more. */
+/**
+ * The environment of the user's terminal. An app that was opened from the Dock lacks PATH and more. From then on
+ * the engine and all that it starts also give new files the rights that they get there. Every git command waits for this.
+ */
 export function shellEnv(): Promise<NodeJS.ProcessEnv> {
   return (found ??= readShellEnv());
 }
 
 async function readShellEnv(): Promise<NodeJS.ProcessEnv> {
-  if (process.env.SHLVL) return process.env; // Started from a terminal.
+  if (process.env.SHLVL) return process.env; // Started from a terminal, with its umask.
   const mark = '__PUFFIN_ENV__';
   try {
     const shell = process.env.SHELL ?? '/bin/zsh';
-    const { stdout } = await run(shell, ['-ilc', `printf ${mark}; /usr/bin/env -0`], { timeout: 10_000 });
-    const pairs = stdout.slice(stdout.indexOf(mark) + mark.length).split('\0').filter(Boolean);
+    const { stdout } = await run(shell, ['-ilc', `printf ${mark}; umask; /usr/bin/env -0`], { timeout: 10_000 });
+    const said = stdout.slice(stdout.indexOf(mark) + mark.length);
+    const end = said.indexOf('\n');
+    const umask = said.slice(0, end).trim();
+    // One that would close our own files to ourselves is not used.
+    if (/^[0-7]{1,4}$/.test(umask) && !(parseInt(umask, 8) & 0o700)) process.umask(parseInt(umask, 8));
+    const pairs = said.slice(end + 1).split('\0').filter(Boolean);
     return Object.fromEntries(pairs.map((pair) => [pair.slice(0, pair.indexOf('=')), pair.slice(pair.indexOf('=') + 1)]));
   } catch (error) {
     logFault('reading the environment of the shell', error);
