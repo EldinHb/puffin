@@ -17,6 +17,13 @@ export interface Put {
   clashes?: Clash[];
 }
 
+/** A copy in a team gets work of the others. */
+export interface TeamPut extends Put {
+  chatId: string;
+  /** Names under which `head` is kept: what the lead had, on which this worker goes on. */
+  bases?: string[];
+}
+
 /** What a setup command did in a copy. */
 export interface SetUp {
   /** When it was done. */
@@ -30,6 +37,12 @@ export type Job =
   /** An Accept. Its id is that of the result. First all takes, then all puts. */
   | { kind: 'accept'; id: string; chatId: string; takes: (Take & { newer: number })[]; puts: Put[]; /** What an earlier try finished. */ done?: Accepted[] }
   | { kind: 'put'; id: string; chatId: string; puts: Put[] }
+  /**
+   * Work goes between the copies of a team. From the moment that this is stored it only goes forward, and
+   * nobody works in these copies before all of it is there. With a task it brings that to the lead, and
+   * stays until the task says so too.
+   */
+  | { kind: 'join'; id: string; taskId?: string; puts: TeamPut[]; isDone?: boolean }
   /** After an Accept: looking a moment later whether something was still saved in what it replaced. */
   | { kind: 'late'; id: string; itemId: string; places: { repositoryId: string; repository: string; branch: string }[] }
   /** A copy that goes, or that is still being made. */

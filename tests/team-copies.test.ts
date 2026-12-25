@@ -1,0 +1,171 @@
+import { execFile } from 'node:child_process';
+import { beforeEach, expect, test } from 'vitest';
+import type { Plan } from '../src/engine/agents/agent.ts';
+import type { Task, TeamItem } from '../src/protocol/index.ts';
+import { agentThat, eventually, firstOf, naming, online, openTrusted, start, stop, type TestClient } from './engine-client.ts';
+import { accept, copiesOf, filesIn, git, gitIn, project, read, result, write, type Begun } from './worktree-client.ts';
+import { grouped, make } from './several-client.ts';
+import { wholeOf } from './whole-of.ts';
+
+// The work of a team in real copies, with real git. The task of a worker is a command that it runs there.
+// What comes after "THEN" it runs when the task comes back.
+
+const run = (command: string, cwd: string, signal: AbortSignal) =>
+  new Promise<string>((done) => execFile('/bin/sh', ['-c', command], { cwd, signal }, (_, stdout, stderr) => done(stdout + stderr)));
+
+/** What the workers were told, in order. */
+let heard: string[] = [];
+const teamAgent = agentThat(async ({ prompt, repositories: [{ folder }], team, signal }, events) => {
+  events.session('talk');
+  const text = prompt ?? '';
+  if (team?.role === 'reviewer') {
+    events.text('seen', await run('cat *.txt', folder, signal));
+    team.review([]);
+  } else if (team?.role === 'worker') {
+    heard.push(text);
+    const given = /Your task: .*?\n\n(.*)$/s.exec(text)?.[1];
+    if (given !== undefined) tasks.set(folder, given);
+    const [first, then] = tasks.get(folder)!.split(' THEN ');
+    events.text('output', (await run(given === undefined ? then! : first!, folder, signal)) || 'done');
+    team.handIn('It is done.');
+  } else if (text.startsWith('{')) {
+    events.text('answer', await team!.propose(JSON.parse(text) as Plan));
+  } else if (text.startsWith('You lead a team')) events.text('told', 'It is together.');
+  else events.text('output', (await run(text, folder, signal)) || 'done');
+});
+const tasks = new Map<string, string>();
+
+beforeEach(async () => {
+  heard = [];
+  tasks.clear();
+  stop();
+  await start(0, teamAgent, undefined, (store) => copiesOf(store));
+});
+
+const planOf = (work: Record<string, string>, after: Record<string, string[]> = {}): string =>
+  JSON.stringify({ reason: 'Side by side.', userAsked: true, workers: Object.keys(work).map((name) => ({ name, agent: null })), tasks: Object.entries(work).map(([name, text]) => ({ title: `${name}s task`, text, worker: name, after: (after[name] ?? []).map((one) => `${one}s task`) })) });
+
+interface Team extends Begun {
+  tasks: () => Record<string, Task>;
+  copy: (name: string, index?: number) => string;
+}
+
+/** Lets a team do this work, each named worker a command. */
+async function together(client: TestClient, projectId: string, work: Record<string, string>, { after, withReview = false, before }: { after?: Record<string, string[]>; withReview?: boolean; before?: string } = {}): Promise<Team> {
+  const { chatId } = await client.ask('startChat', { projectId, agentId: 'fake', modelId: 'fake-large', effortId: 'high', text: before ?? planOf(work, after) });
+  const ended = () => eventually(() => expect(client.chat(chatId).turns.at(-1)!.state).not.toBe('working'));
+  const say = async (text: string) => {
+    await client.ask('sendMessage', { chatId, text });
+    await ended();
+  };
+  if (before !== undefined) {
+    await ended();
+    await client.ask('sendMessage', { chatId, text: planOf(work, after) });
+  }
+  const card = () => client.chat(chatId).items.findLast((item): item is TeamItem => item.kind === 'team');
+  await eventually(() => expect(card()?.state).toBe('open'));
+  const { workers, mode } = card()!;
+  await client.ask('answerTeam', { ...naming(card()!), answer: { workers: workers.map(({ name, agentId, modelId, effortId }) => ({ name, agentId, modelId, effortId })), mode, withReview }, text: null });
+  const team = () => client.chat(chatId).team!;
+  return {
+    client, chatId, say,
+    tasks: () => Object.fromEntries(team().tasks.map((task) => [team().workers.find(({ chat }) => chat.id === task.workerId)!.chat.title, task])),
+    copy: (name, index = 0) => (name === 'Lead' ? client.chat(chatId).chat : (team().workers.find(({ chat }) => chat.title === name)!.chat)).repositories[index]!.worktree!.folder,
+  };
+}
+const isDone = ({ client, chatId }: Team) =>
+  eventually(() => {
+    expect(client.chat(chatId).chat.team).toMatchObject({ state: 'done' });
+    expect(client.chat(chatId).turns.at(-1)!.state).toBe('done');
+  }, 100_000); // Many turns, on a computer that can be busy.
+
+async function openProject(settings: { test?: string; setup?: string } = {}) {
+  const client = await online();
+  await eventually(() => expect(client.state.agents).toHaveLength(1));
+  const projectId = await openTrusted(client, project);
+  if (Object.keys(settings).length) await client.ask('updateRepository', { repositoryId: firstOf(client, projectId).id, ...settings });
+  return { client, projectId };
+}
+
+test('two workers in their own copies make one result, on top of what the chat had, and nothing of the user changes', async () => {
+  const { client, projectId } = await openProject();
+  const before = wholeOf(project);
+  const team = await together(client, projectId, {
+    One: 'echo one > one.txt; echo changed >> a.txt; git mv b.txt moved.txt; ls',
+    Two: 'echo two > two.txt; rm -f nothing',
+    Three: 'cat lead.txt one.txt two.txt moved.txt > three.txt',
+  }, { after: { Three: ['One', 'Two'] }, before: 'echo lead > lead.txt', withReview: true });
+  await isDone(team);
+  expect(wholeOf(project)).toEqual(before);
+  expect(filesIn(team)).toEqual(['changed a.txt', 'deleted b.txt', 'added lead.txt', 'added moved.txt', 'added one.txt', 'added three.txt', 'added two.txt']);
+  expect(read('three.txt', team.copy('Lead'))).toBe('lead\none\ntwo\nb\n');
+  // Each task has only what its own worker did.
+  const { One, Two, Three } = team.tasks();
+  expect(One!.changes[0]!.files.map(({ path }) => path)).toEqual(expect.arrayContaining(['a.txt', 'moved.txt', 'one.txt']));
+  expect(One!.changes[0]!.files.some(({ path }) => path === 'lead.txt' || path === 'two.txt')).toBe(false);
+  expect(Two!.changes[0]!.files).toEqual([expect.objectContaining({ path: 'two.txt', change: 'added' })]);
+  expect(Three!.changes[0]!.files.map(({ path }) => path)).toEqual(['three.txt']);
+  const { repositoryId } = One!.changes[0]!;
+  expect(await client.ask('loadTaskDiff', { taskId: One!.id, repositoryId, path: 'one.txt' })).toMatchObject({ before: null, after: 'one\n' });
+  // The reviewer saw all of it.
+  const reviewer = client.chat(team.chatId).team!.workers.find(({ chat }) => chat.title === 'Reviewer')!;
+  expect(reviewer.items.some((item) => item.kind === 'text' && item.text.includes('lead\none\ntwo'))).toBe(true);
+
+  expect(await accept(team)).toMatchObject({ ok: true });
+  expect([read('three.txt'), git('log', '--format=%s').split('\n').length]).toEqual(['lead\none\ntwo\nb\n', 2]);
+});
+
+test('what clashes comes back to the one who was later, with markers, and is not taken in with them', async () => {
+  const { client, projectId } = await openProject();
+  const team = await together(client, projectId, {
+    First: 'echo first > a.txt',
+    Later: 'sleep 1; echo later > a.txt THEN cat a.txt; printf "first\\nlater\\n" > a.txt',
+  });
+  await isDone(team);
+  const later = heard.filter((text) => text.includes('You are Later'));
+  expect(later).toHaveLength(2);
+  expect(later[1]).toContain('Others changed the same lines meanwhile');
+  expect(later[1]).toContain('a.txt');
+  const worker = client.chat(team.chatId).team!.workers.find(({ chat }) => chat.title === 'Later')!;
+  expect(worker.items.some((item) => item.kind === 'text' && item.text.includes('<<<<<<<') && item.text.includes('first'))).toBe(true);
+  expect(read('a.txt', team.copy('Lead'))).toBe('first\nlater\n');
+  expect(await accept(team)).toMatchObject({ ok: true });
+  expect(read('a.txt')).toBe('first\nlater\n');
+});
+
+test('each task is tested with what is there already, and what the tests leave behind is not taken in', async () => {
+  const { client, projectId } = await openProject({ test: 'echo x > left-behind.txt; test ! -e one.txt || test ! -e two.txt || test -e both.txt', setup: 'echo set > set-up.txt; echo set >> a.txt' });
+  const team = await together(client, projectId, {
+    One: 'cat set-up.txt; echo one > one.txt',
+    Two: 'sleep 1; echo two > two.txt THEN echo both > both.txt',
+  });
+  await isDone(team);
+  // Each alone passes; together they do not.
+  expect(heard.filter((text) => text.includes('The tests failed with your work and that of the others together'))).toHaveLength(1);
+  expect(team.tasks().One!.check).toMatchObject({ state: 'passed', tests: [{ state: 'passed' }] });
+  // Neither the setup nor the tests are work of the team.
+  await eventually(() => expect(result(team).repositories[0]!.tests?.state).not.toBe('running'));
+  expect(filesIn(team)).toEqual(['added both.txt', 'added one.txt', 'added two.txt']);
+});
+
+test('several repositories come together, and what the lead or its user changed meanwhile stays', async () => {
+  const { client, projectId } = await openProject();
+  const shop = make('shop');
+  const { id: shopId } = firstOf(client, await openTrusted(client, shop));
+  await client.ask('updateProject', { projectId, repositories: [{ repositoryId: firstOf(client, projectId).id, access: 'change' }, { repositoryId: shopId, access: 'change' }] });
+  const before = [project, shop].map(wholeOf);
+  const team = await together(client, projectId, {
+    One: 'echo one > ../shop/one.txt; echo one >> b.txt',
+    Two: 'sleep 3; echo two > ../shop/two.txt',
+  }, { before: 'true' });
+  // By hand in the copy of the lead, while the others work.
+  await eventually(() => expect(team.tasks().One!.takenInAt).not.toBeNull());
+  write('by-hand.txt', 'mine\n', team.copy('Lead'));
+  await isDone(team);
+  expect([project, shop].map(wholeOf)).toEqual(before);
+  expect(grouped(team)).toEqual({ garden: ['changed b.txt', 'added by-hand.txt'], shop: ['added one.txt', 'added two.txt'] });
+  // It is not work of the second.
+  expect(team.tasks().Two!.changes.flatMap(({ files }) => files.map(({ path }) => path))).toEqual(['two.txt']);
+  expect(await accept(team)).toMatchObject({ ok: true });
+  expect(gitIn(shop, 'show', '--stat', '--format=%s', 'main')).toContain('two.txt');
+});

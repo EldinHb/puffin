@@ -883,6 +883,7 @@ export class Chats {
     const repositories: TurnRepository[] = [];
     for (const one of all) repositories.push(await this.prepare(turn, one, settings.get(one.id)!, before !== null, running, commit !== undefined));
     if (commit !== undefined) await this.copies!.placeAt(this.store.chat(turn.chatId)!, commit);
+    if (chat.lead) await this.teams!.prepare(this.store.chat(chat.id)!);
     if (!chat.worksInFolder) {
       const isKept = await this.checkpoint(turn, main, async () => {
         const gaps = await this.copies!.begin(this.store.chat(turn.chatId)!, turn);

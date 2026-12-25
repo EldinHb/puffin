@@ -239,6 +239,18 @@ export class ScriptedCopies implements Copies {
     return Promise.resolve({ accepted, problem: null });
   }
 
+  beforeTests() {
+    return Promise.resolve();
+  }
+
+  finishJoins() {
+    return Promise.resolve();
+  }
+
+  startTask() {
+    return Promise.resolve();
+  }
+
   async bringUp(worker: Chat, lead: Chat) {
     await sleep(this.pace * 30);
     const copy = this.copy(worker.id);

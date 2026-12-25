@@ -2,7 +2,7 @@ import { logFault } from './log.ts';
 import type { Copies } from './copies.ts';
 import type { Plan, TeamCalls } from './agents/agent.ts';
 import { newId, type Store } from './store.ts';
-import { ProblemError, toProblem, visible, workerMode, type Agent, type AgentMessage, type Chat, type Params, type Problem, type ProposedWorker, type Task, type TeamItem, type Turn } from '../protocol/index.ts';
+import { ProblemError, toProblem, visible, workerMode, type Agent, type AgentMessage, type ChangedFile, type Chat, type Params, type Problem, type ProposedWorker, type Task, type TeamItem, type Turn } from '../protocol/index.ts';
 
 // A chat with a team. The agent of the chat is the lead, and each worker is a hidden chat with an agent,
 // a session and copies of its own. Everything here goes by what the engine saw: a turn that ended, a
@@ -61,7 +61,10 @@ export class Teams {
 
   /** After a crash nothing goes on by itself. */
   start() {
-    for (const id of this.leads()) this.pause(id, null);
+    for (const id of this.leads()) {
+      this.settle(id);
+      this.pause(id, null);
+    }
   }
 
   /** Chats with a team that is, or was, at work. */
@@ -214,7 +217,7 @@ export class Teams {
       handIn: (summary) => {
         const task = this.current(chat);
         if (!task) throw new ProblemError('invalid', 'You have no task to hand in.');
-        this.store.putTask({ ...task, summary: visible(summary).slice(0, LONGEST_SUMMARY), question: null, handedInAt: Date.now(), check: { state: 'waiting', clashes: [], tests: [] } });
+        this.store.putTask({ ...task, summary: visible(summary).slice(0, LONGEST_SUMMARY), question: null, handedInAt: Date.now(), check: { state: 'waiting', clashes: task.check?.clashes ?? [], tests: [] } });
         return 'Puffin checks it when your turn ends, so end it now. When something is wrong, you hear it.';
       },
       askLead: (question) => {
@@ -297,8 +300,10 @@ export class Teams {
 
   /** Looks what can go on in the team of this chat. Call it after anything that changed. */
   next(leadId: string) {
+    if (!this.store.isOpen) return;
     const lead = this.store.chat(leadId);
-    if (!this.store.isOpen || lead?.team?.state !== 'working' || lead.removedAt !== null) return;
+    if (lead?.team?.state !== 'working' || lead.removedAt !== null) return;
+    this.settle(leadId);
     const tasks = this.open(leadId);
     const isLeadFree = !this.host.isRunning(leadId);
     if (tasks.every(({ takenInAt }) => takenInAt !== null)) {
@@ -342,7 +347,7 @@ export class Teams {
       if (task) {
         this.store.write(() => {
           this.store.putTask({ ...task, startedAt: task.startedAt ?? Date.now() });
-          this.store.putChat({ ...this.store.chat(chat.id)!, lead: { ...chat.lead!, taskId: task.id } });
+          this.store.putChat({ ...this.store.chat(chat.id)!, lead: { ...chat.lead!, taskId: task.id }, repositories: this.repositoriesFor(chat) });
         });
       }
       const text = [...given, ...words].join('\n\n');
@@ -352,6 +357,12 @@ export class Teams {
       if (!(error instanceof ProblemError)) logFault('a turn of a team', error);
       this.pause(leadId, toProblem(error));
     }
+  }
+
+  /** With those that the lead got since then. */
+  private repositoriesFor({ repositories, lead }: Chat): Chat['repositories'] {
+    const added = this.store.chat(lead!.chatId)!.repositories.filter(({ repositoryId }) => !repositories.some((one) => one.repositoryId === repositoryId));
+    return [...repositories, ...added.map(({ repositoryId, access }) => ({ repositoryId, access: lead!.isReviewer ? 'read' as const : access, worktree: null }))];
   }
 
   private toReview(task: Task): string {
@@ -430,16 +441,26 @@ export class Teams {
     }
   }
 
-  private async checkOne(leadId: string, { id, workerId }: Task, signal: AbortSignal) {
+  /** Before a turn of a worker, when its copies are there. */
+  async prepare(worker: Chat) {
+    const task = this.current(worker);
+    if (task) await this.copies.startTask(worker, this.store.chat(worker.lead!.chatId)!, task);
+  }
+
+  private async checkOne(leadId: string, { id, workerId, check: before }: Task, signal: AbortSignal) {
+    await this.copies.finishJoins(leadId);
+    this.settle(leadId);
+    if (this.store.task(id)!.takenInAt !== null) return;
     const put = (change: Partial<Task>) => {
       signal.throwIfAborted();
       this.store.putTask({ ...this.store.task(id)!, ...change });
     };
     const check = { state: 'running' as const, clashes: [], tests: [] as NonNullable<Task['check']>['tests'] };
     put({ check });
-    const { clashes, changes } = await this.copies.bringUp(this.store.chat(workerId)!, this.store.chat(leadId)!);
-    put({ changes });
-    if (clashes.length) return this.returned(id, { ...check, clashes }, `Others changed the same lines meanwhile, and their work is in your copy now. Solve what clashes, so that both keep working, and hand it in again: ${clashes.join(', ')}.`);
+    const { clashes, changes } = await this.copies.bringUp(this.store.chat(workerId)!, this.store.chat(leadId)!, this.store.task(id)!, before!.clashes.length > 0);
+    put({ changes: withChanges(this.store.task(id)!, changes) });
+    if (clashes.length) return this.returned(id, { ...check, clashes }, `Others changed the same lines meanwhile, and their work is in your copy now. Solve what clashes, so that both keep working, and hand it in again: ${clashes.join(', ')}. A file without conflict markers has their version now; when that is right, leave it.`);
+    if (changes.some(({ repositoryId }) => this.store.repository(repositoryId)!.test !== null)) await this.copies.beforeTests(this.store.chat(workerId)!, this.store.task(id)!);
     for (const { repositoryId } of changes) {
       const { test, sandbox } = this.store.repository(repositoryId)!;
       if (test === null) continue;
@@ -451,14 +472,30 @@ export class Teams {
       if (!hasWorked) return this.returned(id, check, `The tests failed with your work and that of the others together. Repair it, and hand it in again.\n\n${output.slice(-LONGEST_SUMMARY)}`);
     }
     await this.untilFree(leadId, signal);
-    const isTaken = await this.host.hold(leadId, () => this.copies.takeIn(this.store.chat(leadId)!, this.store.chat(workerId)!));
+    const isTaken = await this.host.hold(leadId, () => this.copies.takeIn(this.store.chat(leadId)!, this.store.chat(workerId)!, this.store.task(id)!));
     if (!isTaken) return put({ check: { ...check, state: 'waiting', tests: [] } }); // The lead changed something meanwhile.
+    this.tookIn(this.store.task(id)!, check.tests);
+  }
+
+  /** The lead has it. From here on it is so, whatever stops the team. */
+  private tookIn(task: Task, tests = task.check?.tests ?? []) {
+    const { id, chatId, workerId, summary, findings } = task;
     this.store.write(() => {
-      const now = this.store.task(id)!;
-      this.store.putTask({ ...now, takenInAt: Date.now(), check: { ...check, state: 'passed' }, findings: now.findings.map((one) => ({ ...one, isSolved: true })) });
-      for (const one of this.open(leadId)) if (one.reviewedAt !== null) this.store.putTask({ ...one, reviewedAt: null });
-      this.send({ chatId: leadId, from: workerId, to: [leadId], taskId: id, kind: 'handed-in', text: now.summary ?? '', needsAnswer: false });
+      this.store.removeJob(`take-${id}`);
+      if (task.takenInAt !== null) return;
+      this.store.putTask({ ...task, takenInAt: Date.now(), check: { state: 'passed', clashes: [], tests }, findings: findings.map((one) => ({ ...one, isSolved: true })) });
+      for (const one of this.open(chatId)) if (one.reviewedAt !== null) this.store.putTask({ ...one, reviewedAt: null });
+      this.send({ chatId, from: workerId, to: [chatId], taskId: id, kind: 'handed-in', text: summary ?? '', needsAnswer: false });
     });
+  }
+
+  /** Work that the lead got just before something broke off, and of which the task does not say so yet. */
+  private settle(leadId: string) {
+    for (const job of this.store.jobs()) {
+      if (job.kind !== 'join' || !job.taskId || !job.isDone) continue;
+      const task = this.store.task(job.taskId);
+      if (task?.chatId === leadId) this.tookIn(task);
+    }
   }
 
   /** The lead works in its own copy as long as its turn lasts. */
@@ -550,6 +587,7 @@ export class Teams {
   endIfTaken(leadId: string, resultId: string) {
     const lead = this.store.chat(leadId);
     const result = this.store.item(resultId);
+    if (lead?.team?.state === 'stopped') this.settle(leadId);
     if (lead?.team?.state !== 'stopped' || result?.kind !== 'result' || (result.state !== 'accepted' && result.state !== 'thrown-away')) return;
     this.store.write(() => {
       this.store.putChat({ ...lead, team: { ...lead.team!, state: 'done', problem: null } });
@@ -590,6 +628,16 @@ export class Teams {
     return this.copies.taskDiff(this.store.chat(task.workerId)!, task, repositoryId, path);
   }
 }
+
+/** With what it changed before a review sent it back. */
+const withChanges = ({ changes, findings }: Task, now: Task['changes']): Task['changes'] => {
+  if (!findings.length) return now;
+  const ids = new Set([...changes, ...now].map(({ repositoryId }) => repositoryId));
+  return [...ids].map((repositoryId) => {
+    const [before, after] = [changes, now].map((all) => all.find((one) => one.repositoryId === repositoryId)?.files ?? []) as [ChangedFile[], ChangedFile[]];
+    return { repositoryId, files: [...before.filter(({ path }) => !after.some((one) => one.path === path)), ...after].sort((a, b) => (a.path < b.path ? -1 : 1)) };
+  });
+};
 
 type Waits = Map<string, Set<string>>;
 
