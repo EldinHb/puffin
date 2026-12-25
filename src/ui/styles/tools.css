@@ -192,6 +192,7 @@ button.place.copy:hover { background: color-mix(in srgb, currentColor 8%, var(--
 }
 .webnote p { flex: 1 1 200px; min-width: 0; max-height: 120px; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; }
 .webnote b { display: block; font-size: var(--t-small); font-weight: 620; }
+.webnote small { display: block; font-size: var(--t-small); }
 .webnote .text { color: inherit; }
 .webnote .tonal { background: color-mix(in srgb, currentColor 13%, transparent); color: inherit; }
 .webbody { flex: 1; min-height: 0; position: relative; display: flex; margin: 0 8px 8px; border-radius: calc(var(--r-pane) - 6px); overflow: hidden; }

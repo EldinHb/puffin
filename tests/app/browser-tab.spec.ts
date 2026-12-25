@@ -10,10 +10,12 @@ const body = (garden: Puffin) => garden.view.locator('.webbody');
 const button = (garden: Puffin, name: string) => garden.view.getByRole('button', { name, exact: true });
 
 /** How many there are in the app, with a tab or without. */
-const count = ({ page }: Puffin) =>
+const count = async (garden: Puffin) => (await pagesOf(garden)).length;
+const pagesOf = ({ page }: Puffin) =>
   page.evaluate(async () => {
     const reply = await (window as unknown as { puffin: Bridge }).puffin.browse('pages', {});
-    return reply.ok ? reply.value.pages.length : -1;
+    if (!reply.ok) throw new Error(reply.problem.message);
+    return reply.value.pages;
   });
 
 async function go(garden: Puffin, to: string) {
@@ -84,6 +86,30 @@ test('what a page says stands in its own bar with its name, and what Puffin stop
   await expect(note(garden)).toContainText('garden.zip');
   await button(garden, 'OK').click();
   await expect(note(garden)).toHaveCount(0);
+});
+
+test('what was refused at once is told one after the other, by keyboard too, and a newer one does not take the place of what you read', async ({ garden }) => {
+  await openBrowser(garden, 'example.com/private-download');
+  await expect(note(garden)).toHaveCount(1);
+  await expect(note(garden)).toContainText('1 more after this');
+  const first = await note(garden).locator('span').innerText();
+  await garden.settled();
+  if (process.env.PUFFIN_SHOTS) await garden.page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/refusals.png` });
+  expect((await weakText(garden.page)).weak).toEqual([]);
+
+  const newer = { id: 'newer', text: 'This page wanted something else.', allow: 'Open it' };
+  const [page] = await pagesOf(garden);
+  await garden.app.evaluate(({ BrowserWindow }, page) => BrowserWindow.getAllWindows()[0]!.webContents.send('browser', { type: 'page', page }), { ...page!, refused: newer, alsoRefused: [page!.refused!, ...page!.alsoRefused] });
+  await expect(note(garden)).toContainText('2 more after this');
+  await expect(note(garden).locator('span')).toHaveText(first);
+
+  await note(garden).getByRole('button').last().press('Enter');
+  await expect(note(garden).locator('span')).not.toHaveText(first);
+  await expect(note(garden)).not.toContainText('more after this');
+  await expect(note(garden).getByRole('button').last()).toBeFocused();
+  await garden.page.keyboard.press('Enter');
+  await expect(note(garden)).toHaveCount(0);
+  await expect(body(garden)).toBeFocused();
 });
 
 test('a page of the agent comes beside its chat without taking anything from you, and can be taken over', async ({ garden }) => {
