@@ -1,6 +1,6 @@
-import { existsSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import type { ResultItem, Turn } from '../src/protocol/index.ts';
 import type { Results } from '../src/engine/results.ts';
 import type { Store } from '../src/engine/store.ts';
@@ -10,7 +10,9 @@ import { withFaults } from './steps.ts';
 
 // After an Accept that did not get everything in, the agent takes work back. Nothing that it took back comes in after that.
 
-useHomes(undefined, 4);
+/** Of the projects, and nothing that the agent changes in its first turn. */
+const LINES = '1\n2\n3\n';
+useHomes(undefined, 4, { more: { 'lines.txt': LINES, 'picture.bin': 'x\0\n' }, work: () => {} });
 
 interface Engine { store: Store; copies: Worktrees; results: Results }
 const cardsIn = (store: Store) => store.lastItems('c').filter((item): item is ResultItem => item.kind === 'result');
@@ -140,4 +142,68 @@ test.each([
     return `${isIn.join()}${hasHeard ? ' heard' : ''}`;
   });
   if (!isEvery) expect(ends.some((end) => end.includes('true')) && ends.includes('false,false')).toBe(true);
+});
+
+// The user changed a line before the Accept, and the agent the same one after it.
+const ofUser = (home: string, name = 'api') => {
+  const folder = join(home, name);
+  writeFileSync(join(folder, 'lines.txt'), LINES.replace('2', 'two of the user'));
+  writeFileSync(join(folder, 'picture.bin'), 'user\0\n');
+  git(folder, 'commit', '-qm', 'mine', '--', 'lines.txt', 'picture.bin');
+};
+const ofAgent = (copy: string) => {
+  writeFileSync(join(copy, 'lines.txt'), LINES.replace('2', 'two of the agent'));
+  writeFileSync(join(copy, 'picture.bin'), 'agent\0\n');
+  writeFileSync(join(copy, 'extra.txt'), 'extra\n');
+};
+const copyIn = (store: Store, name: string) => store.chat('c')!.repositories.find(({ repositoryId }) => nameOf(store, repositoryId) === name)!.worktree!.folder;
+/** All of the work of both is there, or stands in a clash that the card names. */
+function checkClash({ store }: Engine, where: string) {
+  const copy = copyIn(store, 'api');
+  const read = (file: string) => (existsSync(join(copy, file)) ? readFileSync(join(copy, file), 'utf8') : null);
+  expect([read('extra.txt'), read('lines.txt')], where).toEqual(['extra\n', expect.stringMatching(/<<<<<<<[^]*two of the user[^]*=======[^]*two of the agent[^]*>>>>>>>/)]);
+  const last = lastIn(store);
+  const api = last.repositories.find(({ repositoryId }) => nameOf(store, repositoryId) === 'api')!;
+  expect([last.state, last.problem?.code, api.clashes, api.files.map(({ path }) => path)], where).toEqual(['open', 'conflict', ['lines.txt', 'picture.bin'], expect.arrayContaining(['extra.txt', 'lines.txt', 'picture.bin'])]);
+}
+
+test('what the agent does after a half done Accept is on the card, also when it clashes with what came in', { timeout: 600_000 }, async () => {
+  const home = homes[0]!;
+  reset(home);
+  ofUser(home);
+  const engine = open(home);
+  // It dies as soon as "api" has the work.
+  await withFaults({ onStep: () => (git(join(home, 'api'), 'rev-list', '--count', 'main') === '3' && !existsSync(join(home, 'api/.git/index.lock')) ? 'die' : undefined) }, () => engine.results.accept(idOf(resultIn(engine.store))).catch(() => {}));
+  engine.store.close();
+  const next = open(home);
+  expect([lastIn(next.store).state, acceptsIn(next.store).length]).toEqual(['open', 1]);
+  // As when "web" is away before the turn: nobody can say yet how it ended.
+  vi.spyOn(next.results, 'finishAccepts').mockResolvedValueOnce(false);
+  await turn(next, 2, (copy, name) => name === 'api' && ofAgent(copy));
+  checkClash(next, 'after the turn');
+  next.store.close();
+});
+
+test.each([['is there', false], ['is gone', true]])('what changed in a copy after its result stays in it with Accept, also when it clashes, and the copy %s', { timeout: 200_000 }, async (_, isGone) => {
+  const home = homes[1]!;
+  reset(home);
+  ofUser(home);
+  const engine = open(home);
+  const chat = () => engine.store.chat('c')!;
+  const copy = copyIn(engine.store, 'api');
+  ofAgent(copy);
+  if (isGone) {
+    await engine.copies.park(chat());
+    expect(existsSync(copy)).toBe(false);
+  }
+  await engine.results.accept(idOf(resultIn(engine.store)));
+  expect([lastIn(engine.store).state, git(join(home, 'api'), 'show', 'main:lines.txt')]).toEqual(['accepted', '1\ntwo of the user\n3']);
+  if (isGone) for (const { repositoryId } of chat().repositories) {
+    const worktree = { ...(await engine.copies.create(chat(), engine.store.repository(repositoryId)!, new AbortController().signal)), isReady: true };
+    engine.store.putChat({ ...chat(), repositories: chat().repositories.map((one) => (one.repositoryId === repositoryId ? { ...one, worktree } : one)) });
+    await engine.copies.refill(chat(), repositoryId);
+  }
+  await turn(engine, 2, () => {});
+  checkClash(engine, 'after the next turn');
+  engine.store.close();
 });
