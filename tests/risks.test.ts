@@ -248,6 +248,12 @@ test('below a file there is nothing to lose, as with `.git` in a linked worktree
   expect(realPath(join(folder, 'a.txt/hooks/x'))).toBe(join(folder, 'a.txt/hooks/x'));
 });
 
+test('a long text in a command is no path, and no fault either', async () => {
+  const long = 'why this changed '.repeat(80);
+  expect(await destroys(`git commit -m '${long}'`, folder, folder)).toBeNull();
+  expect(realPath(join(folder, long))).toBe(join(folder, long));
+});
+
 test('a command that goes from a copy to the folder of the user is told from one that stays in the copy', () => {
   const theirs = join(folder, 'garden');
   const copy = join(folder, 'copies/x');
