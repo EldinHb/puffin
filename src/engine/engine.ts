@@ -215,10 +215,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
       lookAtPlugin: async ({ from, branch = null }) => ({ proposal: await outside.look({ from, branch }) }),
       lookForUpdate: async ({ pluginId }) => ({ proposal: await outside.lookAgain(pluginId) }),
       installPlugin: async ({ proposalId }) => ({ pluginId: await outside.install(proposalId) }),
-      usePluginVersion: async ({ pluginId, hash }) => {
-        await outside.useVersion(pluginId, hash);
-        return {};
-      },
+      usePluginVersion: async ({ pluginId, hash }) => ({ proposal: await outside.useVersion(pluginId, hash) }),
       removePlugin: async ({ pluginId, isForGood = false }) => {
         await outside.remove(pluginId, isForGood);
         return {};
@@ -227,6 +224,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
         await outside.undoRemove(pluginId);
         return {};
       },
+      loadPluginFont: async ({ pluginId, hash, file }) => ({ data: await outside.font(pluginId, hash, file) }),
       callPlugin: async ({ pluginId, name, params }) => ({ value: await plugins.call(pluginId, name, params) }),
       watchPlugin: async ({ watchId, ...what }, { send, watches }) => {
         await plugins.watch(watches, watchId, what, (value) => send({ type: 'plugin', watchId, value }), (error) => {

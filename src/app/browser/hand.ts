@@ -33,8 +33,8 @@ export interface Body {
   reachOf(url: URL): Promise<Reach>;
   /** Whether this document may ask nothing of other computers without a yes. */
   confine(isConfined: boolean): void;
-  /** The same page as a new document. */
-  renew(): void;
+  /** Ends what goes on without a page, of these servers too. With `isNew` the page becomes a new document. */
+  sweep(origins: string[], isNew: boolean): void;
   /** Forgets that the user clicked a moment ago. */
   forgetInput(): void;
   changed(): void;
@@ -63,6 +63,8 @@ export class Hand {
   private readonly sheets = new Map<string, Sheet>();
   /** A script of the agent ran in this document, so something of it can go on there. */
   private isScripted = false;
+  /** Where the scripts of this turn ran. */
+  private readonly scripted = new Set<string>();
   private script: AbortController | null = null;
   /** What the agent heard in this turn of how it can look further: the last failed request in an answer and in the errors, and whether it knows the tools. */
   private hinted = { failed: 0, inErrors: 0, tools: false };
@@ -163,7 +165,8 @@ export class Hand {
   over() {
     if (!this.isOn) return;
     // What the user goes on with is theirs, with all that they typed in it.
-    if (this.isScripted && !this.isTaken) this.body.renew();
+    if (this.may.isInSandbox || this.scripted.size) this.body.sweep([...this.scripted], this.isScripted && !this.isTaken);
+    this.scripted.clear();
     this.isOn = this.isTaken = this.isScripted = false;
     this.notes = [];
     this.record.end();
@@ -211,6 +214,8 @@ export class Hand {
     this.hinted = { failed: 0, inErrors: 0, tools: false };
     clearTimeout(this.files);
     this.body.changed();
+    // Off first. A page that crashed meanwhile never heard that it had to stop, and then it does not tell what is there already.
+    await this.quiet('Runtime.disable');
     for (const name of ['DOM.enable', 'Runtime.enable', 'Log.enable', 'Page.enable']) await within(this.body.ask(name));
     await this.record.begin();
     await within(this.body.ask('Page.setInterceptFileChooserDialog', { enabled: true }));
@@ -518,6 +523,7 @@ export class Hand {
     const stop = (this.script = new AbortController());
     body.forgetInput();
     this.isMoving = this.isScripted = true; // What it does is not a click of the user.
+    this.scripted.add(new URL(address).origin);
     let ran: Awaited<ReturnType<typeof runIn>> | null = null;
     try {
       ran = await runIn(body.ask, world, code, time, AbortSignal.any([signal, stop.signal]));

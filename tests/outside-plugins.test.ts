@@ -100,11 +100,46 @@ test('an update that wants more asks again, and one that does not takes one clic
 
   // Going back brings the data of then, and going forward again that of the newest.
   const [now, before] = engine.one()!.outside!.versions;
-  await engine.outside.useVersion('app-size', before!.hash);
+  expect(await engine.outside.useVersion('app-size', before!.hash)).toBeNull();
   expect([engine.one()!.manifest.version, engine.kept()]).toEqual(['1.1', '"of 1.1"']);
-  await engine.outside.useVersion('app-size', now!.hash);
+  // It may do more than the one in use, so that is a new yes.
+  const more = (await engine.outside.useVersion('app-size', now!.hash))!;
+  expect(more).toMatchObject({ needsYes: true, mayInstall: true, hash: now!.hash, manifest: { version: '2.0' }, before: { version: '1.1' } });
+  expect([engine.one()!.manifest.version, engine.kept()]).toEqual(['1.1', '"of 1.1"']);
+  await engine.outside.install(more.id);
   expect([engine.one()!.manifest.version, engine.kept()]).toEqual(['2.0', '"of 2.0"']);
   expect(engine.one()!.outside!.versions.map(({ version }) => version)).toEqual(['2.0', '1.1', '1.0']);
+});
+
+test('the yes for going to a version with more rights is refused when another version is in use by then', async () => {
+  const engine = await start();
+  for (let count = 0; count < 3; count++) await engine.outside.install((await (count ? engine.outside.lookAgain('app-size') : engine.outside.look({ from: SIZE, branch: null }))).id);
+  const [third, second, first] = engine.one()!.outside!.versions;
+  await engine.outside.useVersion('app-size', second!.hash);
+  const more = (await engine.outside.useVersion('app-size', third!.hash))!;
+  await engine.outside.useVersion('app-size', first!.hash);
+  expect(await refusal(engine.outside.install(more.id))).toContain('changed while you were deciding');
+  expect(engine.one()!.manifest.version).toBe('1.0');
+});
+
+test('a font comes from the version in use or one that is looked at, only by its name in the theme, and only when nobody changed it', async () => {
+  const engine = await start();
+  const FONT = 'fonts/slab.woff2';
+  const seen = await engine.outside.look({ from: 'https://example.com/moss', branch: null });
+  const data = await engine.outside.font('moss', seen.hash, FONT);
+  expect(Buffer.from(data, 'base64').subarray(0, 4).toString()).toBe('wOF2');
+  await engine.outside.install(seen.id);
+  expect(await engine.outside.font('moss', seen.hash, FONT)).toBe(data);
+  for (const file of ['plugin.json', 'fonts/LICENSE.txt', `../${seen.hash}/${FONT}`, `./${FONT}`, '/etc/hosts', '']) expect(await refusal(engine.outside.font('moss', seen.hash, file))).toContain('no such font');
+  expect(await refusal(engine.outside.font('moss', 'a'.repeat(64), FONT))).toContain('no such font');
+  expect(await refusal(engine.outside.font('git', seen.hash, FONT))).toContain('comes with Puffin');
+  await engine.outside.install((await engine.outside.lookAgain('moss')).id);
+  expect(await refusal(engine.outside.font('moss', seen.hash, FONT))).toContain('no such font'); // Not in use any more.
+  const { hash } = engine.one('moss')!.outside!;
+  writeFileSync(join(engine.top, 'plugins/moss', hash, FONT), 'wOF2 but another one');
+  expect(await refusal(engine.outside.font('moss', hash, FONT))).toContain('not as you agreed');
+  await engine.outside.remove('moss', false);
+  expect(await refusal(engine.outside.font('moss', hash, FONT))).toContain('removed');
 });
 
 test('three versions stay, and what was compared with another version than the one in use is refused', async () => {

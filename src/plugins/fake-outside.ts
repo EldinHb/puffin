@@ -1,12 +1,16 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { ProblemError } from '../protocol/index.ts';
+import licence from './moss/LICENSE.txt?raw';
+import slab from './moss/slab.woff2?inline';
 
 // Plays the git addresses of plugins with the fake agent. A folder on this computer is real there too.
 
 const moss = {
   id: 'moss', name: 'Moss', description: 'Green and calm.', version: '1.0', api: 1,
-  theme: { seed: '#5f8a3a', sizes: { 'r-l': 10 } },
+  theme: { seed: '#5f8a3a', sizes: { 'r-l': 10, 'font-display': ['Moss Slab', 'Roboto Slab'] }, fonts: [{ name: 'Moss Slab', file: 'fonts/slab.woff2' }] },
 };
+/** Of moss. */
+const FONT: [string, Buffer][] = [['fonts/slab.woff2', Buffer.from(slab.slice(slab.indexOf(',') + 1), 'base64')], ['fonts/LICENSE.txt', Buffer.from(licence)]];
 const size = {
   id: 'app-size', name: 'App size', description: 'Shows how large your app is, and what grew.', version: '1.0', api: 1,
   permissions: [{ right: 'files:read', paths: ['dist/stats.json'] }],
@@ -15,7 +19,7 @@ const size = {
 };
 /** By address, one after another. An update wants nothing more, the one after it does, and then there is no newer one. */
 const PLACES: Record<string, object[]> = {
-  'https://example.com/moss': [moss, { ...moss, version: '1.1', theme: { seed: '#4c7a2a' } }],
+  'https://example.com/moss': [moss, { ...moss, version: '1.1', theme: { ...moss.theme, seed: '#4c7a2a' } }],
   'https://example.com/app-size': [
     size,
     { ...size, version: '1.1', description: 'Shows how large your app is, and what grew since last week.' },
@@ -31,5 +35,5 @@ export const fakeFetch = (pace = 15) => async ({ address, commit }: { address: s
   const all = PLACES[address.replace(/\/slow$/, '/moss').replace(/\.git$/, '')];
   if (!all) throw new ProblemError('command-failed', 'Puffin could not get this. The remote could not be reached.', 'Look whether you are online, and whether the address is right.');
   const next = Math.min(commit === null ? 0 : Number(commit[0]), all.length - 1);
-  return { commit: String(next + 1).repeat(40), files: new Map([['plugin.json', Buffer.from(JSON.stringify(all[next], null, 2))]]), fault: null };
+  return { commit: String(next + 1).repeat(40), files: new Map([['plugin.json', Buffer.from(JSON.stringify(all[next], null, 2))], ...(all === PLACES['https://example.com/moss'] ? FONT : [])]), fault: null };
 };

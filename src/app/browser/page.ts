@@ -188,8 +188,11 @@ export class Page implements Owner {
       go: (address) => this.go(address),
       isSignedIn: (address) => this.around.isSignedIn(address),
       reachOf: (url) => (this.isConfined ? Promise.resolve(this.profile.knownOf(hostOf(url))) : this.profile.reachOf(hostOf(url))),
-      confine: (isConfined) => (this.isConfined = isConfined),
-      renew: () => void this.renew(),
+      confine: (isConfined) => {
+        this.isConfined = isConfined;
+        if (isConfined) for (const { origin } of this.page.mainFrame.framesInSubtree) this.profile.touch(origin);
+      },
+      sweep: (origins, isNew) => void this.sweep(origins, isNew),
       forgetInput: () => (this.inputAt = 0),
       changed: () => this.isClosed || this.around.changed(),
     }));
@@ -210,6 +213,33 @@ export class Page implements Owner {
     this.isByUser = isNext;
   }
 
+  /** After a turn: nothing that an agent began goes on by itself. With `isNew` the page is loaded again too, and then the server answers and no worker. */
+  private async sweep(origins: string[], isNew: boolean) {
+    await Promise.race([this.profile.sweep(origins).then(() => this.stopWorkers(this.profile.withTouched(origins))), sleep(ENDS)]);
+    if (isNew && !this.isClosed) await this.renew();
+  }
+
+  /** One that is busy goes on for minutes after it was removed. */
+  private async stopWorkers(origins: string[]) {
+    const { debugger: devtools } = this.page;
+    const hear = (_: unknown, name: string, { versions = [] }: { versions?: { versionId: string; scriptURL: string; runningStatus: string }[] }) => {
+      if (name !== 'ServiceWorker.workerVersionUpdated') return;
+      for (const { versionId, scriptURL, runningStatus } of versions) {
+        if (runningStatus !== 'stopped' && URL.canParse(scriptURL) && origins.includes(new URL(scriptURL).origin)) void this.ask('ServiceWorker.stopWorker', { versionId }).catch(() => {});
+      }
+    };
+    devtools.on('message', hear);
+    try {
+      await this.ask('ServiceWorker.enable');
+      await sleep(200); // It tells of each one by itself, and one that was just starting a moment later.
+      await this.ask('ServiceWorker.disable');
+    } catch {
+      // The page is gone.
+    } finally {
+      devtools.off('message', hear);
+    }
+  }
+
   /** The same address as a new document, so that nothing of a script goes on. */
   private async renew() {
     const { page } = this;
@@ -220,7 +250,11 @@ export class Page implements Owner {
     this.step('reload');
     await sleep(ENDS);
     if (isThere || this.isClosed || page.getURL() !== address) return;
-    page.forcefullyCrashRenderer(); // It is so busy that it does not even leave.
+    // It is so busy that it does not even leave. Only once it is gone, Electron can load it again.
+    const gone = new Promise<void>((go) => page.once('render-process-gone', () => setImmediate(go)));
+    page.forcefullyCrashRenderer();
+    await Promise.race([gone, sleep(ENDS)]);
+    if (this.isClosed) return;
     this.go(address);
   }
 
@@ -235,8 +269,12 @@ export class Page implements Owner {
     return this.isConfined && !(isPage && this.isByUser) && /^https?:/.test(address) && (await this.profile.originOf(hostOf(new URL(address)))) === 'computer';
   };
 
+  isTouched = (isPage: boolean) => this.isConfined && !(isPage && this.isByUser);
+
+  isAt = (origin: string | undefined) => URL.canParse(this.page.getURL()) && new URL(this.page.getURL()).origin === origin;
+
   /** For a worker, which can belong to several pages. */
-  isBoundAt = (origin: string) => this.isConfined && URL.canParse(this.page.getURL()) && new URL(this.page.getURL()).origin === origin;
+  isBoundAt = (origin: string) => this.isConfined && this.isAt(origin);
 
   mayAsk = async (url: URL, isPage: boolean): Promise<boolean> => {
     if (isPage && this.hand?.holds) return this.hand.mayVisit(url);
@@ -437,7 +475,8 @@ export class Page implements Owner {
     });
   }
 
-  private readonly ask: Ask = (name, params = {}) => this.page.debugger.sendCommand(name, params);
+  /** Async, so that a page that is gone is an answer too. Electron throws, and from a timer that would be a crash. */
+  private readonly ask: Ask = async (name, params = {}) => (await this.page.debugger.sendCommand(name, params)) as unknown;
 
   /** Chromium draws the outline and takes the click, so the page notices nothing of it. */
   async point(isOn: boolean) {
