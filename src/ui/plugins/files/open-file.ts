@@ -19,6 +19,8 @@ const textOf = (file: FileText) => Text.of(file.text!.split('\n'));
 export interface FileState {
   seen: 'nothing' | 'text' | 'binary' | 'too-large' | 'gone';
   canWrite: boolean;
+  /** The user tried to type in it while that is not possible. */
+  hasTried: boolean;
   isUnsaved: boolean;
   isSaving: boolean;
   /** The disk has something else than what the user began from. */
@@ -35,7 +37,7 @@ export interface FileState {
  * follows the disk; with them, the user chooses which of the two stays.
  */
 export class OpenFile {
-  readonly state = createStore<FileState>({ seen: 'nothing', canWrite: false, isUnsaved: false, isSaving: false, hasClash: false, isComparing: false, problem: null, refusal: null });
+  readonly state = createStore<FileState>({ seen: 'nothing', canWrite: false, hasTried: false, isUnsaved: false, isSaving: false, hasClash: false, isComparing: false, problem: null, refusal: null });
   private readonly draft: FileDraft;
   private keep: (draft: FileDraft) => void = () => {};
   private parent!: HTMLElement;
@@ -99,7 +101,7 @@ export class OpenFile {
     this.disk = file;
     const { canWrite } = file;
     if (file.text === null) return this.set({ seen: file.omitted ?? 'binary', canWrite, refusal: null });
-    this.set({ seen: 'text', canWrite, refusal: null });
+    this.set({ seen: 'text', canWrite, refusal: null, ...(canWrite && { hasTried: false }) });
     const text = textOf(file);
     if (!this.editor) {
       const { unsaved } = this.draft;
@@ -142,6 +144,7 @@ export class OpenFile {
         this.keep({ ...this.draft });
       },
       onSave: () => this.save(),
+      onRefused: () => this.set({ hasTried: true }),
       onLine: place.kind === 'copy' ? (line, text) => this.talkAbout(line, text) : undefined,
     });
     this.editor = editor;

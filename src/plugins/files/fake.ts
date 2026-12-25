@@ -7,7 +7,7 @@ import { files as contract, manifest, type Entry, type FileText } from './contra
 
 const versionOf = (text: string | null) => createHash('sha256').update(text ?? 'binary').digest('hex').slice(0, 12);
 
-/** Plays files in memory. A text with "somebody else" in it is changed on the disk a moment after it was written, and one with "all at once" or "half a character" in it cannot be. */
+/** Plays files in memory. A text with "somebody else" in it is changed on the disk a moment after it was written, one with "read-only" in it is that from then on, and one with "all at once" or "half a character" in it cannot be. */
 export const fakeFiles = (all: FakeFiles, pace = 15) => ({
   manifest,
   contract,
@@ -32,7 +32,7 @@ export const fakeFiles = (all: FakeFiles, pace = 15) => ({
     });
     const file = new Followers(({ place, path }: { place: Place; path: string }): FileText | null => {
       const text = all.in(place).get(path);
-      return text === undefined ? null : { text, omitted: text === null ? 'binary' : null, version: versionOf(text), canWrite: place.kind === 'own' };
+      return text === undefined ? null : { text, omitted: text === null ? 'binary' : null, version: versionOf(text), canWrite: place.kind === 'own' && !text?.includes('read-only') };
     });
     const changed = () => {
       folder.changed();
