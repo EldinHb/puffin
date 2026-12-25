@@ -83,6 +83,7 @@ export const nullIfNone = (error: unknown) => {
 
 export const isAncestor = async (repository: string, one: string, of: string) => (await git(repository, ['merge-base', '--is-ancestor', one, of]).catch(nullIfNone)) !== null;
 
+export const pathsBetween = async (repository: string, one: string, other: string) => (await git(repository, ['diff-tree', '-r', '-z', '--name-only', '--no-renames', one, other])).split('\0').filter(Boolean);
 export const treeOf = (repository: string, commit: string) => git(repository, ['rev-parse', '--verify', `${commit}^{tree}`]);
 export const parentsOf = async (repository: string, commit: string) => (await git(repository, ['rev-list', '--no-walk', '--parents', commit])).split(' ').slice(1);
 export const commitAt = (repository: string, name: string) => git(repository, ['rev-parse', '--verify', '--quiet', `${name}^{commit}`]).catch(nullIfNone);

@@ -474,11 +474,14 @@ export class Store {
       .run(checkpoint.id, checkpoint.chatId, repositoryId, repository, JSON.stringify(checkpoint));
   }
 
-  /** The commit of a checkpoint in one repository. Without an id it is the last one that the chat made there. */
+  /**
+   * The commit of a checkpoint in one repository. Without an id it is the last one that the chat made there. What
+   * the setup made comes after all others then: that is kept again when a copy is made again, and has no work in it.
+   */
   checkpointIn(repositoryId: string, chatId: string, id?: string): { id: string; commit: string; repository: string; createdAt: number } | null {
     const row = this.db
-      .prepare(`select id, repository, body ->> 'commit' as "commit", body ->> 'createdAt' as createdAt from checkpoint where repositoryId = ? and chatId = ? and (id = ? or ? is null) order by rowid desc limit 1`)
-      .get(repositoryId, chatId, id ?? null, id ?? null);
+      .prepare(`select id, repository, body ->> 'commit' as "commit", body ->> 'createdAt' as createdAt from checkpoint where repositoryId = ? and chatId = ? and (id = ? or ? is null) order by id in (?, ?), rowid desc limit 1`)
+      .get(repositoryId, chatId, id ?? null, id ?? null, `began-${chatId}`, `setup-${chatId}`);
     return row ? { id: String(row.id), repository: String(row.repository), commit: String(row.commit), createdAt: Number(row.createdAt) } : null;
   }
 
@@ -543,6 +546,12 @@ export class Store {
 
   items(chatId: string): Item[] {
     return this.read(Item, `from item where chatId = ? and ${NOT_REWOUND} order by number`, chatId);
+  }
+
+  /** The commits that Accept made of the work of a chat, also of turns that were rewound: a rewind does not take them back. */
+  acceptedCommits(chatId: string, repositoryId: string): string[] {
+    const results = this.read(Item, `from item where chatId = ? and body ->> 'kind' = 'result'`, chatId);
+    return results.flatMap((item) => (item.kind === 'result' ? item.repositories.flatMap((one) => (one.repositoryId === repositoryId && one.accepted ? [one.accepted.commit] : [])) : []));
   }
 
   itemsOfTurn(turnId: string): Item[] {

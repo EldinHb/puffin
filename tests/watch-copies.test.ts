@@ -1,0 +1,84 @@
+import { existsSync, rmSync, symlinkSync } from 'node:fs';
+import { join } from 'node:path';
+import { beforeEach, expect, test, vi } from 'vitest';
+import { Worktrees } from '../src/engine/worktrees.ts';
+import { answers, ended, pull, repo, rounds, thread, turns, watched, works, type Watched } from './watch-client.ts';
+import { copiesRoot, copy, git, gitIn, project, read, write } from './worktree-client.ts';
+
+// Each round of a watch begins with a new copy, and the setup runs in it again. The work of earlier rounds
+// comes from the pull request. Within a round, a copy that is made again has the work of that round.
+
+const SETUP = 'echo setup >> a.txt; echo setup > made.txt';
+const SET_UP = 'one\ntwo\nthree\nfour\nfive\nsetup\n';
+
+const there = (path: string) => gitIn(repo.git, 'show', `warm:${path}`);
+const filesOf = ({ client, chatId }: Watched, round: number) => rounds(client, chatId)[round]!.files.map(({ path }) => path).sort();
+const removeCopy = () => rmSync(copiesRoot, { recursive: true, force: true });
+
+/** Writes these files, each time the next ones. */
+const makes = (...each: Record<string, string>[]) => {
+  let count = 0;
+  works(async (input) => {
+    for (const [path, text] of Object.entries(each[count++]!)) write(path, text, input.repositories[0].folder);
+    await answers(input, {});
+  });
+};
+
+// Such a link is turned to the copy, and that is kept as what the setup made before the setup itself runs.
+beforeEach(() => {
+  symlinkSync(join(project, 'a.txt'), join(project, 'link'));
+  git('add', 'link');
+  git('commit', '-qm', 'a link');
+  git('switch', '-q', 'warm');
+  git('merge', '-q', '--no-edit', 'main');
+  git('push', '-q', 'origin', 'warm');
+  pull.headOid = git('rev-parse', 'warm');
+  git('switch', '-q', 'main');
+});
+
+async function begun(test?: string) {
+  const one = await watched();
+  await one.client.ask('updateRepository', { repositoryId: one.repositoryId, setup: SETUP, ...(test && { test }) });
+  return one;
+}
+
+test('after a copy is deleted, the next round has the work of the earlier one', async () => {
+  const one = await begun();
+  makes({ 'n.txt': '1\n' }, { 'm.txt': '2\n' });
+  thread('Do it.');
+  await ended(one.client, one.chatId);
+  removeCopy();
+  thread('And this.');
+  await ended(one.client, one.chatId, 2);
+  expect([filesOf(one, 0), filesOf(one, 1)]).toEqual([['n.txt'], ['m.txt']]);
+  expect([there('n.txt'), there('m.txt'), read('n.txt', copy(one as never).folder)]).toEqual(['1', '2', '1\n']);
+});
+
+test('a copy that is deleted within a round comes back with the work of that round and the earlier one', async () => {
+  const one = await begun('test ! -e bad.txt');
+  makes({ 'n.txt': '1\n' });
+  thread('Do it.');
+  await ended(one.client, one.chatId);
+  const real = Worktrees.prototype.run;
+  // Gone as soon as the tests failed in it.
+  const run = vi.spyOn(Worktrees.prototype, 'run').mockImplementation(async function (this: Worktrees, ...given) {
+    const did = await real.apply(this, given);
+    if (!did.hasWorked) removeCopy();
+    return did;
+  });
+  const seen: boolean[] = [];
+  works(async (input) => {
+    const { folder } = input.repositories[0];
+    if (turns.length === 2) for (const path of ['m.txt', 'bad.txt']) write(path, '2\n', folder);
+    else {
+      seen.push(...['n.txt', 'm.txt', 'bad.txt'].map((path) => existsSync(join(folder, path))));
+      rmSync(join(folder, 'bad.txt'), { force: true });
+    }
+    await answers(input, {});
+  });
+  thread('And this.');
+  await ended(one.client, one.chatId, 2, 45_000);
+  run.mockRestore();
+  expect([turns.length, seen]).toEqual([3, [true, true, true]]);
+  expect([filesOf(one, 1), there('n.txt'), there('m.txt')]).toEqual([['m.txt'], '1', '2']);
+}, 120_000);
