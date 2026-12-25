@@ -21,7 +21,33 @@ const ask = async (channel: string, ...question: unknown[]): Promise<PanelAnswer
 let count = 0;
 const followed = new Map<number, { onValue: (value: unknown) => void; onEnd: (problem: Problem) => void }>();
 
-contextBridge.exposeInMainWorld('puffin', {
+// A page may write to the clipboard after any click, and could swap a command that the user copied. So nothing here can:
+// this hears of it before the page does, in every frame, and what would take this listener away is gone. What the user
+// copies, the app reads from here and writes itself. Proven in tests/app/panel-copy.spec.ts.
+for (const type of ['copy', 'cut'] as const) {
+  addEventListener(type, (event) => {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, true);
+}
+contextBridge.executeInMainWorld({
+  func: () => {
+    for (const name of ['open', 'write', 'writeln']) Reflect.deleteProperty(Document.prototype, name);
+  },
+});
+
+/** What the user has chosen, also in a field. */
+function chosen(): string {
+  const field = document.activeElement;
+  if ((field instanceof HTMLInputElement && field.type !== 'password') || field instanceof HTMLTextAreaElement) {
+    const { selectionStart: from, selectionEnd: to } = field;
+    if (from !== null && to !== null && from !== to) return field.value.slice(from, to);
+  }
+  return getSelection()?.toString() ?? '';
+}
+ipcRenderer.on('chosen', () => ipcRenderer.send('chosen', chosen()));
+
+if (process.isMainFrame) contextBridge.exposeInMainWorld('puffin', {
   /** Never throws: `{ ok: true, value }` or `{ ok: false, problem }`. */
   call: (pluginId: string, name: string, params: unknown = {}) => ask('call', String(pluginId), String(name), params),
   /** Returns what ends it. `onEnd` hears why it ended by itself, or could not begin. */

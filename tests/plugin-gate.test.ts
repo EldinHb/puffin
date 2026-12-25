@@ -2,12 +2,13 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
-import { openToOthers, patternOf } from '../src/engine/plugin-gate.ts';
+import { Gate, openToOthers, patternOf } from '../src/engine/plugin-gate.ts';
 import { core } from '../src/plugin-api/index.ts';
 import { filesPlugin } from '../src/plugins/files/engine.ts';
 import { gitPlugin } from '../src/plugins/git/engine.ts';
 import { searchPlugin } from '../src/plugins/search/engine.ts';
 import { fakePlugins } from '../src/plugins/fakes.ts';
+import type { Store } from '../src/engine/store.ts';
 import { Manifest, type From, type Place, type Right } from '../src/protocol/index.ts';
 import { eventually, firstOf, online, openTrusted, stop, type TestClient } from './engine-client.ts';
 import { begin, git, keptHome, project, read, startReal, write } from './worktree-client.ts';
@@ -174,6 +175,17 @@ test('git shows no file for keys, and GitHub only by a number', async () => {
   expect(await guest.call('git.read', { repositoryId: null, link: '1' })).toContain('in which repository');
   write('a.txt', 'changed\n');
   expect(JSON.stringify(await guest.call('git.diff', { repositoryId: own.repositoryId, path: 'a.txt', part: 'rest' }))).toContain('changed');
+});
+
+test('the gate itself lets nobody change the copy of a chat', async () => {
+  write('a.txt', 'one\n');
+  const repositories = [{ repositoryId: 'r', access: 'change' }];
+  const store = { project: () => ({ id: 'p', repositories }), chat: () => ({ id: 'c', projectId: 'p' }) } as unknown as Store;
+  const manifest = Manifest.parse({ ...CORE.manifest, permissions: [{ right: 'files:write', paths: ['a.txt'] }] });
+  const gate = new Gate(store, () => Promise.resolve({ folder: project } as never), manifest, { pluginId: 'guest', hash: 'x', projectId: 'p', chatId: 'c' });
+  const change = (place: object) => refusal(gate.open('files', 'write', filesPlugin.contract.calls.write, { place, path: 'a.txt', text: '', version: null }));
+  expect(await change({ kind: 'own', repositoryId: 'r' })).toBe('It worked.');
+  expect(await change({ kind: 'copy', repositoryId: 'r', chatId: 'c' })).toBe('These are the files of a chat. Only its agent changes them.');
 });
 
 test('it keeps things of its own, sees the chats of its project with a right, and sends five notifications in an hour', async () => {

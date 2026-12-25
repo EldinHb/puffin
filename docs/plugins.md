@@ -36,7 +36,7 @@ Decided. **Built so far of P3:** the manifest, panels in their box, the port, th
 | First panel, next panel | 87 ms, 69 ms |
 | Memory | about 90 MB per plugin. Panels of one plugin share a process, two plugins do not |
 | Endless loop | The window goes on. The process ends 10 s after its frame is taken away, so Puffin ends it itself |
-| **A name lookup got out** | `dns-prefetch` can carry data in a name, past all earlier blocks. Letting Chromium look up nothing closes it. Puffin's browser had the same fault: fixed in `aec8ee7` |
+| **A name lookup got out** (Chromium's own log now shows none from a panel) | `dns-prefetch` can carry data in a name, past all earlier blocks. Letting Chromium look up nothing closes it. Puffin's browser had the same fault: fixed in `aec8ee7` |
 | **A panel in a frame can take the focus** | Also with the policy meant against it, and then it could catch what you type. A view cannot: 17 ways to ask for it moved nothing. As a second lock, no key gets into a panel until you click in it or go there with a key, and that ends when you go elsewhere or it leaves the screen. Always tested in `tests/app/panels.spec.ts`, in a hidden window |
 
 **It looks native** through a kit that Puffin serves: the tokens as CSS variables, live, with the fonts, icons and some twelve elements (`<p-button>`, `<p-list>`, `<p-field>`, `<p-chart>` and so on). A plugin is plain JavaScript and CSS, with no build step and no `npm install`. Libraries have to be in its folder.
@@ -72,6 +72,7 @@ Asked in the fixed window of the prototype, answered over a channel that no plug
 - **Checked in the engine at every call,** by the `permission` in the contract. `null` stays never. **What is open is one list** (`src/engine/plugin-gate.ts`): a call that is not in it is refused, also when its contract names a right, and a test fails until somebody decided. The list says which paths a call reads, changes or lists; those are checked as asked and at the end of all links, and again with every value that is sent. Answers lose the names that were not agreed to. A link to GitHub is refused, only a number of the project's own repository counts.
 - **What Puffin itself offers** is in `src/plugin-api/core.ts`: where the panel is open, what the plugin keeps (5 MB), its project's chats, their texts without what looks like a key, a draft, a notification. A draft only counts while the user is in the panel.
 - **Never, and so without a name:** sign-ins and keys, approving, accepting, sending a message, committing, pushing, posting, the terminal, the pages of the browser, modes, spending, other plugins and their data.
+- **The clipboard.** A page can write there after any click, and could swap a command that you copied. A panel cannot: Puffin's own script in it, in every frame, stops each such try before the page hears of it (`src/app/panels/preload.ts`). What you copy with Command C or the menu, the app takes from the panel and writes itself. A plugin has the call `copy` of Puffin, up to 5 s after you clicked or typed in its panel, and Puffin says “Copied by <plugin>”.
 - **What is left:** in its own box a panel can draw anything, also something that looks like an approval. The bar above it is Puffin's and names the plugin, no real approval is ever in a plugin's tab, and Puffin never asks for a password. A plugin can also misuse a right that it has.
 
 ## 4. Agents
@@ -88,6 +89,7 @@ Asked in the fixed window of the prototype, answered over a channel that no plug
 | Full access | Free | Free |
 | A worker, a watch | None at first | None at first |
 
+- **To do in P5: Puffin without added plugins.** After two crashes or with Shift that now counts for the window only, and the engine still has them on. Once agents have tools and words of plugins, it has to count there too.
 - **Words of a plugin never widen a mode**, and its roles and workflows only choose among what the user could choose, never Full access.
 
 ## 5. Install, update, go back

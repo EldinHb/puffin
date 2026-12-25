@@ -59,6 +59,9 @@ export class Panels {
     for (const [id, { from }] of [...this.panels]) if (from.pluginId === pluginId && from.hash !== hash) this.end(id, { code: 'plugin-off', message: hash === null ? 'This plugin was turned off.' : 'Another version of this plugin is in use now.', fix: hash === null ? null : 'Open it again.' });
   }
 
+  /** The menu, for the panel in which the user is. False when there is none. */
+  copy = (isCut: boolean) => [...this.panels.values()].some((one) => one.copy(isCut));
+
   private end(panelId: string, problem: Problem) {
     this.close(panelId);
     this.tell({ type: 'ended', panelId, problem });

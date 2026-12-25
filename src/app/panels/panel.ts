@@ -1,4 +1,4 @@
-import { app, WebContentsView, type Input, type Rectangle, type Session, type WebContents } from 'electron';
+import { app, clipboard, WebContentsView, type Input, type Rectangle, type Session, type WebContents } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { CORE, MOST_ASKED, MOST_CALLS, PRODUCT, ProblemError, toProblem, type From, type PanelAnswer, type Problem } from '../../protocol/index.ts';
@@ -14,6 +14,8 @@ const MOST_MEMORY = 500 * 1024;
 /** After it got the keyboard, for the click that brought it there to come in, in milliseconds. */
 const SOON = 150;
 const STILL_QUALITY = 85;
+/** How long a click or key of the user lets it write to the clipboard, as in any browser, in milliseconds. */
+const USED = 5000;
 const MOST_FOLLOWED = 50;
 /** Questions that it can ask at once, and how many more each second. */
 const BURST = 200;
@@ -28,7 +30,7 @@ export interface AroundPanel {
   giveBack(): void;
   ended(problem: Problem): void;
   /** Something that the engine allowed and the window shows. */
-  tell(event: { type: 'draft'; chatId: string | null; text: string } | { type: 'notice'; text: string }): void;
+  tell(event: { type: 'draft'; chatId: string | null; text: string } | { type: 'notice'; text: string } | { type: 'copied' }): void;
 }
 
 /**
@@ -42,6 +44,10 @@ export class Panel {
   private readonly page: WebContents;
   /** The user brought the keyboard here, and did not take it elsewhere since. */
   private isOfUser = false;
+  /** When it last got a click or key of the user. */
+  private usedAt = 0;
+  /** The user copies or cuts, and it has to say what. */
+  private copying: 'copy' | 'cut' | null = null;
   private asked = 0;
   private answered = 0;
   private readonly asking: NodeJS.Timeout;
@@ -55,7 +61,8 @@ export class Panel {
     this.view = new WebContentsView({
       webPreferences: {
         session, preload: join(import.meta.dirname, '../preload/panel.cjs'),
-        sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, webviewTag: false, plugins: false, spellcheck: false, enableWebSQL: false,
+        sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInSubFrames: true, // Only the preload, also in a frame.
+        webSecurity: true, webviewTag: false, plugins: false, spellcheck: false, enableWebSQL: false,
         focusOnNavigation: false, disableDialogs: true, navigateOnDragDrop: false, disableHtmlFullscreenWindowResize: true, autoplayPolicy: 'document-user-activation-required',
       },
     });
@@ -89,6 +96,18 @@ export class Panel {
   /** The user went elsewhere. */
   gone() {
     this.isOfUser = false;
+  }
+
+  /** From the menu, when the user is in it. */
+  copy(isCut: boolean): boolean {
+    if (!this.isOfUser || !this.page.isFocused()) return false;
+    this.take(isCut);
+    return true;
+  }
+
+  private take(isCut: boolean) {
+    this.copying = isCut ? 'cut' : 'copy';
+    this.page.send('chosen');
   }
 
   async still(): Promise<string | null> {
@@ -144,7 +163,13 @@ export class Panel {
   private async call(engine: EngineLink, pluginId: string, name: string, params: unknown): Promise<unknown> {
     const isDraft = pluginId === CORE && name === 'draft';
     if (isDraft && !this.isOfUser) throw new ProblemError('no-access', 'A plugin can only put text in your reply box while you use its panel.');
+    const isCopy = pluginId === CORE && name === 'copy';
+    if (isCopy && (!this.isOfUser || Date.now() - this.usedAt > USED)) throw new ProblemError('no-access', 'A plugin can only copy something right after you clicked or typed in its panel.');
     const { value } = await engine.ask('callPlugin', { pluginId, name, params, from: this.from });
+    if (isCopy) {
+      await clipboard.writeText((params as { text: string }).text);
+      this.around.tell({ type: 'copied' });
+    }
     if (isDraft) this.around.tell({ type: 'draft', ...(params as { chatId: string | null; text: string }) });
     if (pluginId === CORE && name === 'notify') this.around.tell({ type: 'notice', ...(params as { text: string }) });
     return pluginId === CORE && name === 'about' ? { ...(value as object), ...this.opened } : value;
@@ -183,16 +208,31 @@ export class Panel {
     page.ipc.on('here', (_, count: unknown) => {
       if (typeof count === 'number' && count <= this.asked) this.answered = Math.max(this.answered, count);
     });
+    ipc.on('chosen', (event, text: unknown) => {
+      const { copying } = this;
+      if (event.senderFrame !== page.mainFrame || !copying) return;
+      this.copying = null;
+      if (typeof text !== 'string' || !text) return;
+      void clipboard.writeText(text);
+      if (copying === 'cut') page.delete();
+    });
     page.setWindowOpenHandler(() => ({ action: 'deny' }));
     for (const name of ['will-frame-navigate', 'will-redirect', 'will-attach-webview'] as const) page.on(name as 'will-redirect', (event) => event.preventDefault());
     page.on('will-prevent-unload', (event) => event.preventDefault()); // It has no say in that.
     page.on('before-mouse-event', (_, { type }) => {
       if (type !== 'mouseDown') return;
       this.isOfUser = true;
+      this.usedAt = Date.now();
       this.around.focused();
     });
     page.on('before-input-event', (event, input) => {
-      if (!this.isOfUser || this.around.takes(input)) event.preventDefault();
+      if (!this.isOfUser || this.around.takes(input)) return event.preventDefault();
+      if (input.type !== 'keyDown') return;
+      this.usedAt = Date.now();
+      const key = input.key.toLowerCase();
+      if (!['c', 'x'].includes(key) || input.alt || input.shift || !(process.platform === 'darwin' ? input.meta && !input.control : input.control)) return;
+      event.preventDefault(); // Otherwise the menu does it a second time.
+      this.take(key === 'x');
     });
     // The system can say that it has the keyboard before the click comes in that brought it there.
     page.on('focus', () => {

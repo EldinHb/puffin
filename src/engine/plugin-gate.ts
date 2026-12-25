@@ -124,6 +124,7 @@ export class Gate {
       const known = project?.repositories.find((other) => other.repositoryId === one.repositoryId);
       const isHere = one.kind === 'own' ? known !== undefined : this.chat(one.chatId) !== undefined;
       if (!isHere) throw no(`${this.manifest.name} is not open in the project of these files.`, 'Open it there.');
+      if (isChange && one.kind === 'copy') throw no('These are the files of a chat. Only its agent changes them.', 'Ask it in the chat.');
       if (isChange && known?.access !== 'change') throw no('Nothing may change in this repository, in this project.', 'You can allow that in the settings of the project.');
     }
     if (!all.length) throw no(`${this.manifest.name} has to say in which repository.`, 'Its author has to repair this.');

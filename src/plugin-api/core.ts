@@ -36,6 +36,8 @@ export const core = contract({
     messages: { permission: 'chats:read', params: z.strictObject({ chatId: id }), result: z.object({ messages: z.array(z.object({ from: z.enum(['user', 'agent']), text: z.string(), at: z.number() })) }) },
     /** Adds text to the reply box of a chat, or of a new one. The user sends it. Only from a panel in which the user is. */
     draft: { permission: 'chats:draft', params: z.strictObject({ chatId: id.nullable(), text: z.string().trim().min(1).max(20_000) }), result: nothing },
+    /** Puts text on the clipboard, right after a click or key of the user in the panel. Puffin says that this plugin did it. There is no other way to write there. */
+    copy: { permission: null, params: z.strictObject({ text: z.string().min(1).max(1_000_000) }), result: nothing },
     /** At most five in an hour. The name of the plugin comes first. */
     notify: { permission: 'notify', params: z.strictObject({ text: z.string().trim().min(1).max(200) }), result: nothing },
   },

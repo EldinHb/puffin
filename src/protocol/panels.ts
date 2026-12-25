@@ -46,6 +46,8 @@ export type PanelEvent =
   | ({ type: 'key'; panelId: string; code: string } & Key)
   /** The user has to see that this is text of a plugin. Add it to the reply box of this chat, or of a new one, and send nothing. */
   | { type: 'draft'; panelId: string; pluginId: string; chatId: string | null; text: string }
+  /** The plugin put something on the clipboard. Say so, with its name. */
+  | { type: 'copied'; panelId: string; pluginId: string }
   /** Show a notification with the name of the plugin in front. */
   | { type: 'notice'; panelId: string; pluginId: string; text: string }
   /** Puffin ended it. Say so in its place, with a way to open it again. */

@@ -108,7 +108,8 @@ export class PluginCore {
       const texts = this.store.items(chatId).flatMap((item) => (item.kind === 'text' ? [{ from: item.from, text: withoutKeys(item.text), at: item.createdAt }] : []));
       return { messages: texts.slice(-MOST_MESSAGES) };
     },
-    // The app has the window show these two, once they are allowed here.
+    // The app does these three, once they are allowed here.
+    copy: () => ({}),
     draft: ({ chatId }, asker) => {
       if (chatId !== null) this.chatOf(chatId, asker);
       return {};

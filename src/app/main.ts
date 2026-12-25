@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, powerMonitor, session, shell, type IpcMainEvent, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, powerMonitor, session, shell, webContents, type IpcMainEvent, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from 'electron';
 import { existsSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -257,9 +257,25 @@ function setMenu() {
     // A way out of a theme that makes the window hard to use.
     command('theme-standard', `Use ${PRODUCT}’s Own Look`),
   ];
+  // The standard one, but for a panel, in which only the app can copy.
+  const copies = (isCut: boolean): MenuItemConstructorOptions => ({
+    label: isCut ? 'Cut' : 'Copy',
+    accelerator: `CommandOrControl+${isCut ? 'X' : 'C'}`,
+    click: () => {
+      if (panels?.copy(isCut)) return;
+      if (process.platform === 'darwin') Menu.sendActionToFirstResponder(isCut ? 'cut:' : 'copy:');
+      else if (isCut) webContents.getFocusedWebContents()?.cut();
+      else webContents.getFocusedWebContents()?.copy();
+    },
+  });
+  const edit: MenuItemConstructorOptions[] = [
+    { role: 'undo' }, { role: 'redo' }, { type: 'separator' },
+    copies(true), copies(false), { role: 'paste' }, { role: 'pasteAndMatchStyle' }, { role: 'delete' }, { role: 'selectAll' }, { type: 'separator' },
+    { label: 'Speech', submenu: [{ role: 'startSpeaking' }, { role: 'stopSpeaking' }] },
+  ];
   const forDevelopment: MenuItemConstructorOptions[] = isDevelopment ? [{ type: 'separator' }, { role: 'reload' }, { role: 'toggleDevTools' }] : [];
   Menu.setApplicationMenu(
-    Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { label: 'View', submenu: [...view, ...forDevelopment] }, { role: 'windowMenu' }]),
+    Menu.buildFromTemplate([{ role: 'appMenu' }, { label: 'Edit', submenu: edit }, { label: 'View', submenu: [...view, ...forDevelopment] }, { role: 'windowMenu' }]),
   );
 }
 
