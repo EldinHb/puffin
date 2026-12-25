@@ -1,6 +1,6 @@
 # Agent teams and the board: the design of milestone 4
 
-Parts A and B are built: the protocol and `taskStatus` (`src/protocol/team.ts`), the team itself (`src/engine/teams.ts`), its work in real copies (`src/engine/worktrees.ts`) and the tools for real agents (`teamTools` in `src/engine/agents/puffin-tools.ts`). How to play a team with the fake agent is in `development.md`. Of part C the reviewer, the messages and the questions work; the rules against circles and `change_tasks` are to come.
+Parts A, B and C are built: the protocol and `taskStatus` (`src/protocol/team.ts`), the team itself (`src/engine/teams.ts`), its work in real copies (`src/engine/worktrees.ts`) and the tools for real agents (`teamTools` in `src/engine/agents/puffin-tools.ts`). How to play a team with the fake agent is in `development.md`.
 
 **In one paragraph.** A chat's agent may propose a team. After your yes it becomes the lead, and each worker is a hidden chat with its own agent, session and copy. A task that is handed in is first brought up to date and tested in the worker's copy, and only then goes into the lead's. So the lead's copy is always whole, and becomes one result with one Accept. Tasks move because the engine saw something happen, never because an agent says so.
 
@@ -26,18 +26,20 @@ There are two exceptions. **You asked for a team** in the chat: then the agent s
 
 | Tool | Lead | Worker | Does |
 | --- | --- | --- | --- |
-| `propose_team` | yes | | The card. During a team it can only add a worker, and asks again |
+| `propose_team` | yes | | The card. During a team it can only add workers with tasks (`isMore` on the card), and asks again |
 | `change_tasks` | yes | | Adds, drops or gives away tasks, within the workers and the limit you approved |
 | `message` | yes | yes | To one or more by name. `needs_answer` wakes the receiver |
 | `hand_in` | | yes | “Check my work”, with a summary of at most 1,500 characters |
 | `ask_lead` | | yes | A question. The turn ends, and the answer starts the next one |
 | `review` | | reviewer | A list of findings, each for one task. An empty list is a pass |
 
+**Changing the tasks.** Dropping ends the turn of the worker that is at it, and nothing of what it did goes into its next task: that lies with what Puffin keeps, and the chat of the worker says where. What is in the lead's copy cannot be dropped, and what waits for a dropped task has to go too. Only a task that has not begun can go to another worker. A new task is reviewed as well, also when the review was over. A team has 16 tasks at most in all.
+
 There is no `update_task` and no `finish`: the engine knows both.
 
 **Only the lead speaks to you.** That is routing, not a line in a prompt. All that a worker does reaches the engine through `TurnEvents`, and for a worker the engine sends `ask`, `plan` and `repository` to the lead, also when they come from the agent's own question tool. The lead answers, or asks you with the question card of today. Other tasks go on. **One thing of a worker does reach you: an approval**, because no agent may approve for another. It is Puffin's question, in the lead's chat, with the worker's name and the exact command. You can read all that the agents write to each other, and to say something you write to the lead.
 
-**Messages** are stored first. A working agent gets them after its next tool call, which works for all three. An idle one gets them with its next turn, or at once with `needs_answer`. They are marked as the words of another agent (`<teammate-message>`) and never count as your permission.
+**Messages** are stored first. A working agent gets them after its next tool call, which works for all three. An idle one gets them with its next turn, or at once with `needs_answer`. An answer to such a message wakes too (`isAnswer`), and so does any word of the lead to a worker with an open task. Who asks and gets no answer hears that when the other's turn ends. They are marked as the words of another agent (`<teammate-message>`) and never count as your permission.
 
 **What a worker starts with:** its task, the names and tasks of the others, the summaries of what it waited for, and the project's own instructions. Not the conversation, which is long and mostly not about its task.
 
@@ -105,13 +107,16 @@ After a Stop you can also accept or throw away what there is. That ends the team
 
 **Hanging and circles.** What counts is change that the engine can see: other files, a task in another column, an answered question.
 
-| Sign (first guesses, in one place in the code) | Then |
+| Sign (first guesses, `MOST` and `TIMES` in `teams.ts`) | Then |
 | --- | --- |
-| A turn without any sign of life for 10 minutes, no command running, nobody asked | Stopped and continued once, then the lead |
-| A command that runs for 30 minutes | The lead hears it, and nothing is stopped |
-| 4 answers in a row between two agents, or 20 messages for one task, without a change | No message wakes them any more; the lead decides |
+| A turn without any sign of life for 10 minutes, at no step, nobody asked | Ended and continued once, then the lead; a lead itself, then you |
+| A command that runs for 30 minutes | The lead hears it once, and nothing is stopped |
+| 4 answers in a row between two workers, or 20 messages of one worker, without a change | The message wakes nobody, and the lead decides |
 | The same task fails its check 3 times | The lead decides |
-| 3 turns of the lead without a change | The team stops, and one card says where it got stuck |
+| The same task is tested 4 times for nothing, because the lead's copy keeps changing | The team stops, and names the files |
+| 3 turns of the lead without a change, or 10 in which no work came in or began | The team stops, and says where it is stuck |
+
+For the lead, the first answer to a worker counts as a change, and the next only after that worker did something. What counts is forgotten when you write to the lead or choose Continue. A sign of life is anything that the agent's program reports, so also thinking.
 
 So every circle ends at the lead, and that of the lead ends at you.
 
@@ -141,7 +146,7 @@ The tab with the messages shows what each agent used, and how many turns gave no
 
 - `Chat.team?` for how a team does, and `Chat.lead?` for a worker. `snapshot.workers` is apart from `chats`, so no list can show one by accident.
 - `Task`: what the engine saw of it, such as `startedAt`, `handedInAt`, `check` (clashes and tests), `takenInAt` and `reviewedAt`, and the words of agents (`text`, `summary`, `question`, `findings`). No stage: `taskStatus(chat, task)` gives column, words and icon.
-- `AgentMessage`: `from` (null is Puffin), `to[]`, `taskId`, `kind`, `text`, `needsAnswer`, `waitingFor[]`.
+- `AgentMessage`: `from` (null is Puffin), `to[]`, `taskId`, `kind`, `text`, `needsAnswer`, `isAnswer?`, `waitingFor[]`.
 - Item `team`: the proposal and your answer. An approval stays an item of the worker's chat; `teamAsks` and `workerOf` find it.
 - Requests: `answerTeam`, `loadMessages`, `loadTaskDiff`. The existing `stopTurn`, `continueChat`, `loadChat` and `answerApproval` also take what belongs to a worker.
 

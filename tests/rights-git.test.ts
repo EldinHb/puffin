@@ -1,4 +1,4 @@
-import { chmodSync, lstatSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
 import { withMoves } from './moves.ts';
@@ -40,11 +40,14 @@ describe.each([0o022, 0o002])('with umask %s', (umask) => {
     rmSync(join(folder, 'becomes-link.txt'));
     write('mine-new.txt', 'mine\n');
     chmodSync(join(folder, 'mine-new.txt'), 0o600);
+    write('shut/deep/new.txt', 'mine\n');
+    for (const place of ['shut', 'shut/deep']) chmodSync(join(folder, place), 0o700);
     await withMoves(folder, async (moves, id) => {
-      const { undo } = await moves.discard(id, ['changed.txt', 'becomes-folder', 'becomes-link.txt', 'mine-new.txt']);
+      const { undo } = await moves.discard(id, ['changed.txt', 'becomes-folder', 'becomes-link.txt', 'mine-new.txt', 'shut/deep/new.txt']);
+      expect(existsSync(join(folder, 'shut'))).toBe(false);
       expect(of('changed.txt', 'becomes-folder', 'becomes-link.txt')).toEqual(['640', '640', file]);
       await moves.bringBack(id, undo);
-      expect(of('changed.txt', 'becomes-folder', 'mine-new.txt')).toEqual(['640', '750', '600']);
+      expect(of('changed.txt', 'becomes-folder', 'mine-new.txt', 'shut', 'shut/deep')).toEqual(['640', '750', '600', '700', '700']);
     });
   });
 });

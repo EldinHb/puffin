@@ -13,7 +13,7 @@ export interface Hands {
 export const withoutMarks = (text: string) => text.replaceAll(/<\/?teammate-message>\n?/g, '').trim();
 
 /** What the workers do, by a word in the message of the user. docs/development.md lists them. */
-const PLAYS = ['asks the lead', 'asks the user', 'approval', 'overlap', 'red tests', 'message', 'forgets', 'breaks', 'finding', 'slow'];
+const PLAYS = ['asks the lead', 'asks the user', 'approval', 'overlap', 'red tests', 'message', 'forgets', 'breaks', 'finding', 'slow', 'circle', 'new task', 'more hands'];
 
 const planFor = (prompt: string): Plan => {
   const plays = PLAYS.filter((word) => prompt.toLowerCase().includes(word));
@@ -67,6 +67,14 @@ export class FakeTeam {
     if (asked) {
       const [, name, question] = asked as unknown as [string, string, string];
       let text = 'Let a link work for one week.';
+      if (question.includes('Nobody has')) {
+        team.changeTasks({ add: [{ title: 'Explain it in the help', text: 'Write a page in the help about sharing.', worker: 'Frontend', after: [] }], drop: [], give: [] });
+        text = 'Frontend does it now.';
+      }
+      if (question.includes('more hands')) {
+        const answer = await team.propose({ reason: 'The texts are in five languages, and that is work for one more.', workers: [{ name: 'Writer', agent: null }], tasks: [{ title: 'Write the texts', text: 'Write the texts of the button in five languages.', worker: 'Writer', after: [] }], userAsked: false });
+        text = answer.startsWith('The user agreed') ? 'Writer does the texts.' : 'Do it alone.';
+      }
       if (question.includes('the user')) {
         const { choices, text: own } = await ask({ question: `${name} asks how long a link works.`, options: [{ label: 'One week', description: 'Safer.' }, { label: 'Always', description: 'Easier.' }], multiple: false });
         text = `The user says: ${[...choices, own].filter(Boolean).join(', ')}.`;
@@ -101,6 +109,18 @@ export class FakeTeam {
     }
     if (plays('asks the user')) {
       team.askLead('How long does a link work? Only the user can know this.');
+      return say('I wait for the answer.');
+    }
+    if (text.includes('play: circle')) {
+      team.askLead('Which way do you want it?');
+      return say('I wait for the answer.');
+    }
+    if (plays('new task')) {
+      team.askLead('Nobody has the page in the help. Who writes it?');
+      return say('I wait for the answer.');
+    }
+    if (plays('more hands')) {
+      team.askLead('I need more hands for the texts. Can someone help?');
       return say('I wait for the answer.');
     }
     if (plays('message')) {

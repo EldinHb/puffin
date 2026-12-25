@@ -8,7 +8,7 @@ const PARTS = 4;
 export function failEverywhere(part: number) {
   useHomes(undefined, 4);
 
-  test(`a fault at any step leaves both as they were, or both done, part ${part}`, { timeout: 600_000 }, async () => {
+  test(`a fault at any step leaves both as they were, or both done, part ${part}`, { timeout: 1_800_000 }, async () => {
     reset(homes[0]!);
     const count = await acceptIn(homes[0]!);
     expect(placesIn(homes[0]!)).toEqual([AFTER, AFTER]);

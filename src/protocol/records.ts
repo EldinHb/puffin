@@ -544,6 +544,8 @@ export const TeamItem = z.object({
   workers: z.array(ProposedWorker),
   /** Titles and texts are the agent's words. `after` has the titles of the tasks that it waits for. The review is not in here. */
   tasks: z.array(z.object({ title: z.string(), text: z.string(), worker: z.string(), after: z.array(z.string()) })),
+  /** The team is at work already, and the lead wants more workers in it. Then there is no reviewer in `workers`, and a yes changes nothing else. */
+  isMore: z.boolean().optional(),
   /** Agents that cannot work in this team, each with the reason in words. Show them, but do not offer them. */
   withoutAgents: z.array(z.object({ agentId: id, reason: z.string() })),
   /** What to choose first for how much they ask. */
@@ -834,6 +836,8 @@ export const AgentMessage = z.object({
   text: z.string(),
   /** It wakes who gets it. */
   needsAnswer: z.boolean(),
+  /** What who gets it waited for: the answer to a message that needed one, or a word of the lead about an open task. It wakes them too. */
+  isAnswer: z.boolean().optional(),
   createdAt: time,
   /** Who does not have it yet. */
   waitingFor: z.array(id),

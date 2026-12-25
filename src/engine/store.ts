@@ -103,8 +103,10 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
   `,
   // By which a process can be found when what started it is gone.
   'alter table process add column mark text;',
-  // Of the browser. The records only have their ids, because those go to every window.
-  'create table picture (id text primary key, chatId text not null, data text not null) strict;',
+  // Nothing is different in the tables. Records can hold what an older app does not know, such as a card of a watch, and with this it says so.
+  '',
+  // Of the browser. The records only have their ids, because those go to every window. The step is "if not exists", because data of a test version can have it.
+  'create table if not exists picture (id text primary key, chatId text not null, data text not null) strict;',
   // Teams. A worker is a chat with a lead.
   TEAMS,
   // Plugins from outside, and of each the versions that the user agreed to.
@@ -113,6 +115,9 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
   create table if not exists pluginVersion (pluginId text not null, hash text not null, body text not null, primary key (pluginId, hash)) strict;
   `,
 ];
+
+/** An app with a lower one does not open the database. See "What an older version can read" in docs/development.md. */
+export const DATA_VERSION = MIGRATIONS.length;
 
 /** A project was one folder, and becomes one with one repository. Windows get a new snapshot. */
 function splitProjects(db: DatabaseSync) {

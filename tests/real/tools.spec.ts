@@ -237,6 +237,57 @@ for (const umask of [0o022, 0o002]) {
   });
 }
 
+test('a program in a terminal hears nothing of the pane keys, and one Control B when it is pressed twice', async ({ real }) => {
+  await real.openScripted([]);
+  await real.ask('addProject', { folder: real.project });
+  const { id: repositoryId, brings } = real.repository();
+  await real.ask('trustRepository', { repositoryId, brings });
+  const page = await windowOf(real);
+  const { keyboard } = page;
+  const strip = page.locator('.keystrip');
+  const hold = async (key: string) => {
+    for (let count = 0; count < 4; count++) await keyboard.down(key);
+    await keyboard.up(key);
+  };
+  await keyboard.press('Control+b');
+  await keyboard.press('t');
+  await expect(page.locator('.content[data-focus] .xterm-screen')).toBeVisible();
+  await keyboard.type('cat -v > keys.txt; echo end > end.txt\n');
+  await expect(page.locator('.tab').filter({ hasText: 'cat' })).toBeVisible({ timeout: 15_000 });
+
+  await keyboard.type('a');
+  await keyboard.press('Control+b');
+  await keyboard.press('Escape');
+  await keyboard.type('b');
+  await keyboard.press('Control+b');
+  for (const key of ['q', 'Shift', 'Shift+Q', '1']) await keyboard.press(key); // Not one of these does something.
+  await expect(strip).toBeVisible();
+  await hold('Escape');
+  await expect(strip).toHaveCount(0);
+  await keyboard.type('c');
+  // Beside it, and back.
+  await keyboard.press('Control+b');
+  await keyboard.press('Shift+Backslash');
+  await expect(page.locator('.pane')).toHaveCount(2);
+  await keyboard.press('Escape');
+  await keyboard.press('Control+b');
+  await keyboard.press('ArrowLeft');
+  await keyboard.press('Escape');
+  await expect(page.locator('.content[data-focus] .xterm-helper-textarea')).toBeFocused();
+  await keyboard.type('d');
+  // Held it is one press, and twice is one for the program.
+  await keyboard.down('Control');
+  await hold('b');
+  await expect(strip).toBeVisible();
+  await hold('b');
+  await keyboard.up('Control');
+  await expect(strip).toHaveCount(0);
+  await keyboard.type('e\n');
+  await keyboard.press('Control+d');
+  await expect.poll(() => existsSync(join(real.project, 'end.txt'))).toBe(true);
+  expect(readFileSync(join(real.project, 'keys.txt'), 'utf8')).toBe('abcd^Be\n');
+});
+
 test('a program in a terminal goes on without its tab and without the window, is found again, and stops', async ({ real }) => {
   await real.openScripted([]);
   await real.ask('addProject', { folder: real.project });
@@ -266,6 +317,8 @@ test('a program in a terminal goes on without its tab and without the window, is
   const list = page.locator('#side').getByRole('region', { name: 'Terminals without a tab' });
   await expect(list).toContainText('sleep');
   await list.getByRole('button', { name: 'Stop sleep' }).click();
-  await expect(list).toHaveCount(0);
   await expect.poll(isRunning).toBe(false);
+  await expect(list).toContainText('Ended'); // It keeps its place while the pointer is there.
+  await page.mouse.move(700, 400);
+  await expect(list).toHaveCount(0);
 });

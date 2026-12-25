@@ -100,6 +100,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
       },
       updateChat: async (params) => {
         await chats.updateChat(params);
+        plugins.userActed();
         return {};
       },
       setDefaultMode: ({ agentId, modeId }) => {
@@ -112,6 +113,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
       },
       sendMessage: (params) => {
         chats.sendMessage(params);
+        plugins.userActed();
         return {};
       },
       loadPicture: ({ pictureId }) => ({ picture: store.picture(pictureId)?.data ?? null }),
@@ -130,6 +132,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
       },
       continueChat: ({ chatId }) => {
         chats.continueChat(chatId);
+        plugins.userActed();
         return {};
       },
       stopTurn: ({ chatId }) => {

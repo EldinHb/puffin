@@ -112,6 +112,7 @@ export class CodexReader {
   }
 
   note(method: string, { threadId = this.threadId, item, itemId = '', delta = '', tokenUsage, toModel, targetItemId, review, turn, turnId }: Note) {
+    this.events.alive();
     // While a thread is opened, its own reports can come before its number does.
     const isOwn = this.threadId === '' || threadId === this.threadId;
     switch (method) {

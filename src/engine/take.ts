@@ -28,6 +28,9 @@ import { realPath } from './paths.ts';
 // is that it becomes the index of the user. So the list is of something half done for exactly as long
 // as that index is there. After that moment nothing is undone any more, whatever else fails.
 
+/** By path in the folder, of files, and of the folders above them with a slash at the end: the same name can be both, one after the other. */
+type Rights = Record<string, number>;
+
 export interface Take {
   repositoryId: string;
   /** The top of the user's repository. */
@@ -52,8 +55,8 @@ export interface Take {
   kept?: string;
   /** Where the branch was checked out when this was planned, and which folders these are. */
   at?: Place;
-  /** The rights of the files that it removed, by path, for undoing it. */
-  rights?: Record<string, number>;
+  /** The rights of what it takes away, by path, for undoing it. */
+  rights?: Rights;
 }
 
 /** What the user asked in the Git view, and no Accept. */
@@ -202,9 +205,10 @@ export async function leaveAsChanges(take: Take, saved: Saved[] = []): Promise<b
 
 /**
  * Does it all, or throws and leaves everything as it was. Finishes what an earlier try left half done.
- * What the user saved in between, and could not go back in its place, is added to `saved`.
+ * What the user saved in between, and could not go back in its place, is added to `saved`. Before anything
+ * changes it calls `keep`, with in `take` what another try or undoing it needs.
  */
-export const doTake = (take: Take, saved: Saved[] = []) => inWords(async () => {
+export const doTake = (take: Take, saved: Saved[] = [], keep = () => {}) => inWords(async () => {
   checkPlace(take);
   if (take.isNewBranch) return moveBranch(take);
   const there = await folderFor(take);
@@ -219,7 +223,7 @@ export const doTake = (take: Take, saved: Saved[] = []) => inWords(async () => {
   // The long part, while others can still use git. It counts when nothing changed since. When it fails, the same fails under the lock, where the rest of a crash is tidied too.
   const prepared = half || (await checkBranch(take)) !== 'before' ? null : await prepareBeside(take, folder).catch(() => null);
   try {
-    await locked(take, folder, saved, (places, still, lock) => replaceAll(take, folder, saved, { places, wasBroken: still !== null, still, lock, isOnOther, prepared }));
+    await locked(take, folder, saved, (places, still, lock) => replaceAll(take, folder, saved, { places, wasBroken: still !== null, still, lock, isOnOther, prepared, keep }));
   } finally {
     if (prepared) await dropPrepared(prepared.place);
   }
@@ -229,6 +233,7 @@ export const doTake = (take: Take, saved: Saved[] = []) => inWords(async () => {
 interface Halfway {
   old: Set<string>;
   made: Set<string>;
+  rights: Rights;
 }
 
 interface Moment {
@@ -239,9 +244,10 @@ interface Moment {
   lock: Lock;
   isOnOther: boolean;
   prepared: Plan | null;
+  keep: () => void;
 }
 
-async function replaceAll(take: Take, folder: string, saved: Saved[], { places: { own, room }, wasBroken, still, lock, isOnOther, prepared }: Moment) {
+async function replaceAll(take: Take, folder: string, saved: Saved[], { places: { own, room }, wasBroken, still, lock, isOnOther, prepared, keep }: Moment) {
     checkPlace(take); // Now that nobody else can change it.
     // Someone could have switched branches just before the lock.
     if (!isOnOther && (await folderFor(take)) !== folder) throw BUSY();
@@ -258,17 +264,22 @@ async function replaceAll(take: Take, folder: string, saved: Saved[], { places: 
     const { from, to, branch, switchTo, repository, repositoryId, of } = take;
     const canComeBack = take.files !== undefined && !take.files.source;
     if (canComeBack) await keepStaged(folder, changes, stagedIn(room));
+    const had = { ...still?.rights, ...rightsNow(folder, room, take, changes) };
+    // A folder that goes and comes back at once is as it was a moment ago.
+    const rights = { ...take.rights, ...had };
+    take.rights = had;
+    keep();
     // From here until the end this says that something is half done.
-    await writeWhole(listIn(room), JSON.stringify({ repository, repositoryId, of, from, to, branch, switchTo, entries: take.files?.changes, canComeBack, steps } satisfies List));
+    await writeWhole(listIn(room), JSON.stringify({ repository, repositoryId, of, from, to, branch, switchTo, entries: take.files?.changes, canComeBack, steps, rights: had } satisfies List));
     try {
       await moveBranch(take);
       // A new branch needs no lock of git. One that was made before our commit came must not get its files.
       if (at !== 'further' && (await commitIn(folder)) !== to) throw refuse(`You switched to another branch in ${folder} at the same moment. Nothing was changed.`, 'Accept again.');
       const goes = (one: Step) => one.new === null;
-      for (const one of steps.filter(goes)) await replaceFile(folder, room, one);
+      for (const one of steps.filter(goes)) await replaceFile(folder, room, one, rights);
       // Then a folder can come back under a name that only differs in capitals.
       await dropEmpty(folder, steps.filter(goes));
-      for (const one of steps.filter((one) => !goes(one))) await replaceFile(folder, room, one);
+      for (const one of steps.filter((one) => !goes(one))) await replaceFile(folder, room, one, rights);
       // A program can have written in a file after it moved away.
       const late = await changedIn(join(room, 'old'), steps);
       if (late.length) throw inTheirWay(late, new Set(late));
@@ -280,13 +291,11 @@ async function replaceAll(take: Take, folder: string, saved: Saved[], { places: 
       await finishIndex(folder, index, join(own, 'index'), () => {
         if (!lock.isOurs() || signOf(join(own, 'index')) !== plan.index) throw refuse('Something else used git here at the same moment, or deleted its lock. Nothing was changed.', 'Accept again.');
       });
-      const removed = changes.flatMap((one) => (hasFileAfter(one, take.files) ? [] : [{ path: one.path, file: statOf(join(room, 'old', one.path)) }]));
-      take.rights = Object.fromEntries(removed.flatMap(({ path, file }) => (file?.isFile() ? [[path, file.mode & 0o777]] : [])));
     } catch (error) {
       try {
         const back = changes.map(({ path, from, to }) => ({ path, from: to, to: from }));
         await dropRepositories(folder, back);
-        await putBack(folder, room, steps);
+        await putBack(folder, room, steps, had);
         await dropEmpty(folder, back.filter(({ from, to }) => from && !fileOf(from) && !to));
         await makeRepositories(folder, back);
         await moveBranch(undoing(take));
@@ -358,11 +367,48 @@ async function prepare(take: Take, folder: string, place: string, isFurther = fa
 
 /** A new version has the rights that the file had. Only whether it can be executed changes, when `from` and `to` differ in that, or without `from` when the file has it otherwise. */
 async function giveRights(made: string, from: Entry | null, to: Entry, old: Stats | null, removed: number | undefined) {
-  const had = old?.isFile() ? old.mode & 0o777 : old ? undefined : removed;
+  const had = old?.isFile() ? old.mode & 0o777 : removed;
   if (had === undefined || !to.mode.startsWith('100')) return;
   const before = from?.mode ?? (had & 0o100 ? '100755' : '100644');
   const runs = (had & 0o444) >> 2;
   await chmod(made, before === to.mode ? had : to.mode === '100755' ? had | runs : had & ~0o111);
+}
+
+/** The rights of all that has to go for this: what stays no file, and the folders above it, because those go too when they are empty. */
+function rightsNow(folder: string, room: string, { files }: Take, changes: Change[]): Rights {
+  const rights: Rights = {};
+  const goes = changes.filter((one) => !hasFileAfter(one, files) || !one.to?.mode.startsWith('100')).map(({ path }) => path);
+  for (const path of goes) {
+    // It can have gone in an earlier try.
+    const file = isWithin(folder, path) ? (statOf(join(folder, path)) ?? statOf(join(room, 'old', path))) : null;
+    if (file?.isFile()) rights[path] = file.mode & 0o777;
+  }
+  for (const up of new Set(goes.flatMap(above))) {
+    const place = isWithin(folder, up) ? statOf(join(folder, up)) : null;
+    if (place?.isDirectory()) rights[`${up}/`] = place.mode & 0o777;
+  }
+  return rights;
+}
+
+/** The folders above it, the highest first. */
+function above(path: string): string[] {
+  const up = dirname(path);
+  return up === '.' ? [] : [...above(up), up];
+}
+
+/** The folders for this file. One that was there before gets the rights that it had. */
+async function makeAbove(folder: string, path: string, rights: Rights) {
+  for (const up of above(path)) {
+    const place = join(folder, up);
+    const mode = rights[`${up}/`];
+    // Without these nothing can come in it.
+    const isKnown = mode !== undefined && (mode & 0o700) === 0o700;
+    const isMade = await mkdir(place, isKnown ? { mode } : {}).then(() => true, (error: NodeJS.ErrnoException) => {
+      if (error.code === 'EEXIST') return false;
+      throw error;
+    });
+    if (isMade && isKnown) await chmod(place, mode); // Not less than it had, whatever the umask is.
+  }
 }
 
 const PREPARED = /^puffin-prepared-[0-9a-f]{8}$/;
@@ -461,6 +507,8 @@ interface List {
   /** The user can ask for it again, so it stays, also when no file moved away. */
   canComeBack?: boolean;
   steps: Step[];
+  /** Of what it takes away. */
+  rights?: Rights;
 }
 
 const isOf = (list: List, take: Take) =>
@@ -625,11 +673,11 @@ async function locked(take: Take, folder: string, saved: Saved[], work: (places:
     await dropOldPrepared(common);
     const half = await halfDoneList(room);
     const isOurs = half !== null && isOf(half, take);
-    if (half) await returnOld(folder, room, half.steps);
-    const still = isOurs ? { old: new Set(hadOld(half.steps).flatMap(({ path }) => (statOf(join(room, 'old', path)) ? [] : [path]))), made: new Set(half.steps.flatMap(({ path, new: made }) => (made === null ? [] : [path]))) } : null;
+    if (half) await returnOld(folder, room, half.steps, half.rights);
+    const still = isOurs ? { old: new Set(hadOld(half.steps).flatMap(({ path }) => (statOf(join(room, 'old', path)) ? [] : [path]))), made: new Set(half.steps.flatMap(({ path, new: made }) => (made === null ? [] : [path]))), rights: half.rights ?? {} } : null;
     if (half && !isOurs) {
       // Of an engine with other data, that was cut off. It can begin again.
-      await putBack(folder, room, half.steps);
+      await putBack(folder, room, half.steps, half.rights);
       if (!half.entries) await moveBranch(undoing({ ...half, repositoryId: '', repository: folder })).catch(() => {}); // It did not move yet, or went on.
       await writeWhole(listIn(room), JSON.stringify({ ...half, canComeBack: false } satisfies List)); // It is back already.
       await markOver(room);
@@ -1220,7 +1268,7 @@ export async function keepStaged(folder: string, changes: Change[], place: strin
 }
 
 /** One file: the old one goes away, the new one comes where nothing is. */
-async function replaceFile(folder: string, room: string, { path, old, new: made }: Step) {
+async function replaceFile(folder: string, room: string, { path, old, new: made }: Step, rights: Rights) {
   if (old === null && made === null) return; // A sparse checkout leaves it out.
   const place = join(folder, path);
   const theirs = () => inTheirWay([path], new Set(old === null ? [] : [path]));
@@ -1230,7 +1278,7 @@ async function replaceFile(folder: string, room: string, { path, old, new: made 
       if (!(await moveAway(folder, path, join(room, 'old')))) throw theirs();
     } else {
       if (!isWithin(folder, path)) throw theirs();
-      await mkdir(dirname(place), { recursive: true });
+      await makeAbove(folder, path, rights);
       if ((await lstat(place).catch(() => null))?.isDirectory()) await removeEmpty(place);
     }
     if (made !== null) await linkNew(join(room, 'new', path), place);
@@ -1265,7 +1313,7 @@ async function moveAway(folder: string, path: string, to: string): Promise<boole
 }
 
 /** Undoes as much as was done. What the user saved in the place of a new file stays there. */
-async function putBack(folder: string, room: string, steps: Step[]) {
+async function putBack(folder: string, room: string, steps: Step[], rights?: Rights) {
   // An old file that did not move yet can also be there under the name of a new one.
   const still = new Set(hadOld(steps).flatMap(({ path }) => {
     const stat = statOf(join(room, 'old', path)) ? null : statOf(join(folder, path));
@@ -1277,23 +1325,23 @@ async function putBack(folder: string, room: string, steps: Step[]) {
     const undone = join(room, 'undone');
     if ((await takeAway(folder, path, undone)) === made) continue;
     // Someone saved it in the same moment.
-    await giveBack(folder, path, undone);
+    await giveBack(folder, path, undone, rights);
   }
   await dropEmpty(folder, steps.filter(({ old }) => old === null));
-  await returnOld(folder, room, steps);
+  await returnOld(folder, room, steps, rights);
 }
 
 /** Every old file gets its place again, when nothing else is there. */
-async function returnOld(folder: string, room: string, steps: Step[]) {
-  for (const { path } of hadOld(steps)) if (await exists(join(room, 'old', path))) await giveBack(folder, path, join(room, 'old'));
+async function returnOld(folder: string, room: string, steps: Step[], rights?: Rights) {
+  for (const { path } of hadOld(steps)) if (await exists(join(room, 'old', path))) await giveBack(folder, path, join(room, 'old'), rights);
 }
 
-async function giveBack(folder: string, path: string, from: string) {
+async function giveBack(folder: string, path: string, from: string, rights: Rights = {}) {
   const place = join(folder, path);
   if (!isWithin(folder, path)) return; // It stays with us.
   if ((await lstat(place).catch(() => null))?.isDirectory()) await removeEmpty(place).catch(() => {});
   try {
-    await mkdir(dirname(place), { recursive: true });
+    await makeAbove(folder, path, rights);
     const isLinked = await linkNew(join(from, path), place).then(() => true, async (error: unknown) => {
       if (IN_THE_WAY.has((error as NodeJS.ErrnoException).code ?? '')) throw error;
       await copyNew(join(from, path), place); // Then a copy. Ours stays where it is.
