@@ -45,6 +45,49 @@ export type Right = z.infer<typeof Right>;
 /** They mean nothing without which. Only what comes with Puffin has the first two in full. */
 export const NEED_WHICH: Partial<Record<Permission, string>> = { 'files:read': 'paths', 'files:write': 'paths', network: 'hosts', commands: 'commands' };
 
+/** A screen of a plugin from outside: a page in its folder, drawn in a box of its own. `puffin/` there is what Puffin adds. */
+const Panel = z.string().max(200).regex(/^[\w-]+(\/[\w-]+)*\.html$/, 'an .html file in its folder');
+
+/** One that Puffin draws and keeps. The plugin only reads what the user chose. */
+const field = { id: z.string().regex(/^[a-z][a-zA-Z0-9]{0,39}$/, 'a name such as showAll'), name: z.string().min(1), about: z.string().optional() };
+export const PluginField = z.discriminatedUnion('type', [
+  z.strictObject({ ...field, type: z.literal('switch'), default: z.boolean() }),
+  z.strictObject({ ...field, type: z.literal('text'), default: z.string().max(1000).default('') }),
+  z.strictObject({ ...field, type: z.literal('number'), default: z.number(), min: z.number().optional(), max: z.number().optional() }),
+  z.strictObject({ ...field, type: z.literal('choice'), default: z.string(), choices: z.array(z.strictObject({ value: z.string().min(1).max(100), name: z.string().min(1) })).min(2).max(20) }),
+]);
+export type PluginField = z.infer<typeof PluginField>;
+export const FieldValue = z.union([z.boolean(), z.number(), z.string()]);
+export type FieldValue = z.infer<typeof FieldValue>;
+
+export function fitsField(field: PluginField, value: unknown): boolean {
+  if (field.type === 'switch') return typeof value === 'boolean';
+  if (field.type === 'number') return typeof value === 'number' && value >= (field.min ?? -Infinity) && value <= (field.max ?? Infinity);
+  if (field.type === 'choice') return field.choices.some((one) => one.value === value);
+  return typeof value === 'string' && value.length <= 1000 && visible(value) === value;
+}
+
+/** What counts now. What was chosen for a field that is another one in this version does not. */
+export const fieldValues = (fields: PluginField[], chosen: Record<string, unknown>): Record<string, FieldValue> =>
+  Object.fromEntries(fields.map((field) => [field.id, Object.hasOwn(chosen, field.id) && fitsField(field, chosen[field.id]) ? (chosen[field.id] as FieldValue) : field.default]));
+
+/** What of the window a plugin can stand in for, when the user chooses it. Never a place where the user agrees to something. */
+export const SCREENS = ['start', 'board', 'files', 'search', 'git'] as const;
+export type Screen = (typeof SCREENS)[number];
+
+/** They stay in reach, whatever a layout says. */
+export const ALWAYS_SHOWN = ['chats', 'plugins', 'settings'];
+const Category = z.string().regex(/^[a-z][a-z0-9-]*(\.[\w-]+)?$/, 'the name of a category such as files');
+/** Where things are. It counts when the user chooses the look of this plugin, and what they chose themselves comes first. */
+export const Layout = z.strictObject({
+  /** The categories in this order, and the others after them. */
+  rail: z.array(Category).max(30).optional(),
+  hidden: z.array(Category.refine((name) => !ALWAYS_SHOWN.includes(name), `a category that can be missed, so not ${ALWAYS_SHOWN.join(', ')}`)).max(30).optional(),
+  sidebar: z.enum(['left', 'right']).optional(),
+  density: z.enum(['compact', 'standard', 'roomy']).optional(),
+});
+export type Layout = z.infer<typeof Layout>;
+
 /** What a plugin says about itself. Only data, so it can be shown and checked before anything of it runs. */
 export const Manifest = z.strictObject({
   id: z.string().regex(/^[a-z][a-z0-9-]*$/),
@@ -58,14 +101,22 @@ export const Manifest = z.strictObject({
   needs: z.string().regex(/^1\.\d{1,3}$/, 'a version such as 1.2').optional(),
   permissions: z.array(Right).default([]),
   /** An icon in the rail, with a list in the sidebar. */
-  categories: z.array(z.strictObject({ id, name: z.string(), icon: z.string(), /** From the top. Chats are 0. */ order: z.number() })).default([]),
-  tabs: z.array(z.strictObject({ id, name: z.string(), icon: z.string(), /** It is in the `+` of a pane. For what has no category. */ isInPlus: z.boolean().default(false), /** Keys that it needs for itself while it has the focus, such as Control R. The key that starts the pane keys is never among them. */ keys: z.array(z.string()).default([]) })).default([]),
+  categories: z.array(z.strictObject({ id, name: z.string(), icon: z.string(), /** From the top. Chats are 0. */ order: z.number(), /** From outside: what the sidebar shows. */ panel: Panel.optional() })).default([]),
+  tabs: z.array(z.strictObject({ id, name: z.string(), icon: z.string(), /** It is in the `+` of a pane. For what has no category. */ isInPlus: z.boolean().default(false), /** Keys that it needs for itself while it has the focus, such as Control R. The key that starts the pane keys is never among them. */ keys: z.array(z.string()).default([]), /** From outside: what it shows. */ panel: Panel.optional() })).default([]),
   /** What it always offers by name. Its window half can add those that depend on what is in view. */
-  commands: z.array(z.strictObject({ id, name: z.string(), icon: z.string(), also: z.string().default(''), /** After the key that starts the pane keys. Puffin's own keys come first. */ paneKey: z.string().length(1).optional() })).default([]),
+  commands: z.array(z.strictObject({ id, name: z.string(), icon: z.string(), also: z.string().default(''), /** After the key that starts the pane keys. Puffin's own keys come first. */ paneKey: z.string().length(1).optional(), /** From outside: the tab that it opens, by its id. */ opens: id.optional() })).default([]),
   /** It has a page in Settings. */
   hasSettings: z.boolean().default(false),
+  /** On a page in Settings that Puffin draws. For what comes with Puffin, `hasSettings` is a page of its own. */
+  settings: z.array(PluginField).max(30).default([]),
   /** Offered in Settings, Appearance. It counts when the user chooses it. */
   theme: Theme.optional(),
+  /** The same, with the theme or alone. */
+  layout: Layout.optional(),
+  /** The user can put this panel in the place of a screen, and go back with one click. */
+  replaces: z.array(z.strictObject({ screen: z.enum(SCREENS), panel: Panel })).max(SCREENS.length).default([]),
+  /** A button on code blocks of these kinds, such as "mermaid", which opens the tab beside the chat with the text of that block. */
+  blocks: z.array(z.strictObject({ kinds: z.array(z.string().regex(/^[a-z0-9][a-z0-9+#._-]{0,29}$/, 'a kind of code such as mermaid')).min(1).max(20), opens: id })).max(20).default([]),
 });
 export type Manifest = z.infer<typeof Manifest>;
 
@@ -106,6 +157,8 @@ export const Outside = z.object({
   problem: Problem.nullable(),
   /** Why Puffin turned this version off, because it went wrong again and again. The user can turn it on. */
   stopped: Problem.nullable().default(null),
+  /** What the user chose in the fields of `manifest.settings`, by id. The default where there is none. */
+  settings: z.record(z.string(), FieldValue).default({}),
   /** The user removed it. `undoRemovePlugin` brings it back with its data, until no days are left. Days on which Puffin ran. */
   removed: z.object({ daysLeft: z.number() }).nullable(),
 });

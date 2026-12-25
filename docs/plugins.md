@@ -1,6 +1,6 @@
 # Plugins from outside and Plugin Studio: the design of milestone 6
 
-Decided. **Built so far of P3:** panels in their box, the port, the rights at each call, and what happens when it goes wrong. **Before that:** what a theme may say, the checker of a folder, and Ledger as a folder (P1); looking, installing, versions, going back and removing (P2). Both without their screens. **Measured** means tried in hidden Electron 45.8.2 with hostile code of our own. It builds on the plugin API in [tools.md](tools.md).
+Decided. **Built so far of P3:** the manifest, panels in their box, the port, the rights at each call, and what happens when it goes wrong. **Before that:** what a theme may say, the checker of a folder, and Ledger as a folder (P1); looking, installing, versions, going back and removing (P2). Both without their screens. **Measured** means tried in hidden Electron 45.8.2 with hostile code of our own. It builds on the plugin API in [tools.md](tools.md).
 
 **In one paragraph.** A plugin is a folder with a `plugin.json`. Small things (themes, commands, settings, badges, words for agents) are data, and Puffin draws them. Larger things are panels, in a process of their own. Its other code runs in a sealed process of the engine. Both can only ask Puffin, and get what you agreed to. In Orca, by its documentation, the workers of a plugin can do anything on the computer. Here no plugin can.
 
@@ -13,7 +13,7 @@ Decided. **Built so far of P3:** panels in their box, the port, the rights at ea
 | Where things are: order of the rail, side of the sidebar, what is hidden, density | **Layout**: a few choices, which you also have in Settings, Appearance, without any plugin. Yours win | Chats, Settings and Needs you stay reachable |
 | A new place: category, tab, `+` in a pane, page in Settings | Manifest and a **panel** | It has its own box |
 | Something small in an existing place: a line by the reply box, a message or a result, a badge, a button on a file | **Slots**: data (icon, text, progress, button), drawn by Puffin | At most two lines for each plugin, with its name |
-| How a block in an answer is shown, such as a diagram | **Block**: a panel for one kind of code block | The text stays one click away |
+| A better look at a block in an answer, such as a diagram | **Block**: a quiet button on code blocks of the kinds that the plugin names. It opens a tab beside the chat with that text | Only the block that you clicked |
 | Another start page, board, or files, search or git screen | **Replace**: a panel in its place, chosen by you | One click goes back |
 | What you can do: palette, pane keys, menus | **Commands** | Puffin's keys and yours come first |
 | What agents know and can do | **Agent tools, skills, roles, prompts, team workflows** | Section 4 |
@@ -22,6 +22,10 @@ Decided. **Built so far of P3:** panels in their box, the port, the rights at ea
 **What stays Puffin's own:** approvals and trust, Accept with its card and changes, the review before a push or post, Needs you, spending, modes, the conversation (a plugin can add to it and restyle it, not replace it), the bar with a plugin's name on its tab, and Puffin's words. Whoever can rename “Reject” decides for you, so there are no translations in this round. All of this, and the window with rights, lies in a layer that no theme reaches (`data-own`): it can take the theme's colours, with the contrast kept, and nothing else.
 
 **A theme cannot make Puffin unreadable.** Each value has a type and a range. When text has less contrast than 4.5 to 1 (icons and lines 3 to 1), in light, dark or high contrast, Puffin moves its tone until it fits, and says so. A font file could draw other letters than there are, so approvals, commands and changes in code never use one of a plugin. **This rests on one premise:** a theme has only tokens, and its own fonts are barred on those cards. Whoever allows raw CSS or fonts there has to redo the proof (`tests/app/hostile-look.spec.ts`). **View → Use Puffin's own look** always works, because the menu bar is of the system.
+
+**Not a panel inside an answer.** A panel is a view of the system on top of the window. In a conversation that scrolls it would lag behind, stick out at the edges, and cost 90 MB for each plugin. So a block gets a button.
+
+**Slots come with P4.** Only code without a screen can keep a badge or a line up to date; until then that would need a panel that is open. Puffin draws them itself: a text, an icon, a badge.
 
 ## 2. How it runs
 
@@ -116,7 +120,13 @@ Asked in the fixed window of the prototype, answered over a channel that no plug
 
 ## 8. Contract, tables, window
 
-- **Manifest**, all optional and with defaults, so the built-in ones stay valid: `theme`, `parts`, `layout`, `slots`, `blocks`, `replaces`, `settings` (fields that Puffin draws), `agent`, `code`, `needs`. `permissions` also takes a right with its paths, hosts or commands.
+- **Manifest** (`src/protocol/plugins.ts`), all optional and with defaults, so the built-in ones stay valid. Names lead to tabs of the same plugin, and the checker says so when one is not there:
+  - `categories` and `tabs` have a `panel`, an .html file in the folder. `commands` have `opens`, a tab.
+  - `replaces`: a `screen` (start, board, files, search or git) and the `panel` in its place.
+  - `blocks`: `kinds` of code blocks, and the tab that `opens` with the text.
+  - `settings`: fields that Puffin draws and keeps (switch, text, number, choice). The plugin follows the topic `settings`, and cannot write them.
+  - `theme` with its parts, and `layout`: the order of the rail, what is hidden, the side of the sidebar, density. Both count when the user chooses the look of this plugin in Appearance, and what they set there themselves comes first.
+  - `slots`, `agent` and `code` come with P4 and P5. `needs` is there. `permissions` also takes a right with its paths, hosts or commands.
 - **Requests:** `lookAtPlugin` (folder or address, gives a proposal with its hash), `installPlugin` (that hash, and what was agreed), `usePluginVersion`, `removePlugin` with undo, `lookForUpdates`, `startStudio`. `callPlugin` and `watchPlugin` get `from`, which the window fills in by the port. `Plugin` also tells origin, versions, rights and what is wrong.
 - **Tables:** `plugin_version` (id, hash, origin, commit, manifest, rights agreed, when) and `plugin_data` (version, copy of its data). Which version is in use, and a plugin's own data, stay where they are. `chat.studio` holds the id.
 - **From the window:** the panel host with name bar and focus guard; the list and page of Plugins; the window with rights; slots, parts and layout; the preview; Appearance from data. **From the app:** the address `puffin-panel:`, the blocks on network and lookups, and ending a process. The fake engine plays all of it.

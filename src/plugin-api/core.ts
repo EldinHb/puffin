@@ -1,9 +1,11 @@
 import { z } from 'zod';
-import { Place } from '../protocol/index.ts';
+import { FieldValue, Place } from '../protocol/index.ts';
 import { contract } from './contract.ts';
 
 const id = z.string().min(1);
 const nothing = z.object({});
+/** With `!` begins what Puffin itself keeps of a plugin, such as its settings. */
+const Key = z.string().min(1).max(100).refine((key) => !key.startsWith('!'), 'This name cannot begin with “!”.');
 
 export const SomeChat = z.object({
   id,
@@ -24,12 +26,12 @@ export const core = contract({
     about: {
       permission: null,
       params: z.strictObject({}),
-      result: z.object({ project: z.object({ id, name: z.string() }).nullable(), chatId: id.nullable(), places: z.array(z.object({ place: Place, name: z.string(), mayChange: z.boolean() })) }),
+      result: z.object({ project: z.object({ id, name: z.string() }).nullable(), chatId: id.nullable(), /** What this tab is about, and the text of the code block that it was opened with. */ about: z.string().nullable().default(null), text: z.string().nullable().default(null), places: z.array(z.object({ place: Place, name: z.string(), mayChange: z.boolean() })) }),
     },
     /** What the plugin keeps, on this computer and in all projects. Null when there is nothing under this name. */
-    kept: { permission: null, params: z.strictObject({ key: z.string().min(1).max(100) }), result: z.object({ value: z.unknown() }) },
+    kept: { permission: null, params: z.strictObject({ key: Key }), result: z.object({ value: z.unknown() }) },
     /** Null takes it away. All of a plugin together can be 5 MB. */
-    keep: { permission: null, params: z.strictObject({ key: z.string().min(1).max(100), value: z.unknown() }), result: nothing },
+    keep: { permission: null, params: z.strictObject({ key: Key, value: z.unknown() }), result: nothing },
     /** The newest 200 texts, oldest first. What looks like a key is hidden. */
     messages: { permission: 'chats:read', params: z.strictObject({ chatId: id }), result: z.object({ messages: z.array(z.object({ from: z.enum(['user', 'agent']), text: z.string(), at: z.number() })) }) },
     /** Adds text to the reply box of a chat, or of a new one. The user sends it. Only from a panel in which the user is. */
@@ -38,6 +40,8 @@ export const core = contract({
     notify: { permission: 'notify', params: z.strictObject({ text: z.string().trim().min(1).max(200) }), result: nothing },
   },
   topics: {
+    /** What the user chose in Settings, by the ids of `settings` in the manifest. Again at every change. */
+    settings: { permission: null, params: z.strictObject({}), value: z.object({ values: z.record(z.string(), FieldValue) }) },
     /** Of this project, the newest first. Again at every change. */
     chats: { permission: 'chats:status', params: z.strictObject({}), value: z.object({ chats: z.array(SomeChat) }) },
   },

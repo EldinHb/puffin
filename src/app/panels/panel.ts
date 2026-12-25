@@ -51,7 +51,7 @@ export class Panel {
   /** What ends each thing that it follows, by the number that its preload gave. Null while it is starting. */
   private readonly followed = new Map<number, (() => void) | null>();
 
-  constructor(session: Session, address: string, readonly from: From, private readonly engine: () => EngineLink | null, private readonly around: AroundPanel) {
+  constructor(session: Session, address: string, readonly from: From, private readonly opened: { about: string | null; text: string | null }, private readonly engine: () => EngineLink | null, private readonly around: AroundPanel) {
     this.view = new WebContentsView({
       webPreferences: {
         session, preload: join(import.meta.dirname, '../preload/panel.cjs'),
@@ -147,7 +147,7 @@ export class Panel {
     const { value } = await engine.ask('callPlugin', { pluginId, name, params, from: this.from });
     if (isDraft) this.around.tell({ type: 'draft', ...(params as { chatId: string | null; text: string }) });
     if (pluginId === CORE && name === 'notify') this.around.tell({ type: 'notice', ...(params as { text: string }) });
-    return value;
+    return pluginId === CORE && name === 'about' ? { ...(value as object), ...this.opened } : value;
   }
 
   private async start(engine: EngineLink, number: number, pluginId: string, topic: string, params: unknown) {

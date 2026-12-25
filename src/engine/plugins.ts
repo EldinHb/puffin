@@ -3,7 +3,7 @@ import { constants } from 'node:fs';
 import { copyFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { core, type AgentTool, type Contract, type EngineHalf, type EnginePlugin, type Host, type ToolTurn, type TopicValue } from '../plugin-api/index.ts';
-import { CORE, ProblemError, type Change, type From, type Item, type Manifest, type Outside, type Place, type Plugin, type Source, type Turn } from '../protocol/index.ts';
+import { CORE, fieldValues, fitsField, ProblemError, type Change, type FieldValue, type From, type Item, type Manifest, type Outside, type Place, type Plugin, type Source, type Turn } from '../protocol/index.ts';
 import { git, gitFoldersOf, repositoryOf, withOwnSettings } from './git.ts';
 import { isWithin, keptInGit, keptPlaceOf, moveAside } from './kept.ts';
 import { logFault } from './log.ts';
@@ -24,6 +24,8 @@ export type Watches = Map<string, () => void>;
 const OFF = 'plugins-off';
 /** And the one with why Puffin itself turned a version off, by plugin. */
 const STOPPED = 'plugins-stopped';
+/** Under which name what the user chose for a plugin is. A plugin cannot write there itself. */
+const FIELDS = '!settings';
 /** So many times within this time, in milliseconds, and Puffin turns it off. */
 const MOST_FAILURES = 3;
 const FAILURES_WITHIN = 10 * 60_000;
@@ -169,6 +171,22 @@ export class Plugins {
     this.tell(this.find(id));
   }
 
+  /** What the user chose in Settings for one from outside. */
+  setField(id: string, name: string, value: FieldValue | null) {
+    const one = this.find(id);
+    const field = this.outside.has(id) && one.manifest.settings.find((other) => other.id === name);
+    if (!field) throw new ProblemError('invalid', `${one.manifest.name} has no such setting.`);
+    if (value !== null && !fitsField(field, value)) throw new ProblemError('invalid', `This cannot be the value of “${field.name}”.`);
+    const chosen = this.fieldsOf(id);
+    if (value === null) delete chosen[name];
+    else chosen[name] = value;
+    this.store.setSetting(ownKey(id, FIELDS), JSON.stringify(chosen));
+    this.core.sawFields();
+    this.tell(one);
+  }
+
+  private fieldsOf = (id: string) => (json(this.store.setting(ownKey(id, FIELDS))) ?? {}) as Record<string, unknown>;
+
   private stopped = () => (json(this.store.setting(STOPPED)) ?? {}) as Record<string, { hash: string; message: string }>;
 
   private setStopped(id: string, why: { hash: string; message: string } | null) {
@@ -309,9 +327,9 @@ export class Plugins {
     if (pluginId === CORE) {
       if (!Object.hasOwn(core.topics, topic)) throw unknown(CORE, topic);
       const { params: takes, permission } = core.topics[topic as keyof typeof core.topics];
-      asker.gate.has(permission);
+      if (permission) asker.gate.has(permission);
       checked(takes, params);
-      return this.follow(watches, watchId, [from.pluginId], (next) => this.core.chats(asker, next), send, ended);
+      return this.follow(watches, watchId, [from.pluginId], (next) => (topic === 'settings' ? this.core.settings(() => fieldValues(asker.manifest.settings, this.fieldsOf(from.pluginId)), next) : this.core.chats(asker, next)), send, ended);
     }
     const { one, half } = this.on(pluginId);
     if (this.outside.has(pluginId) || !Object.hasOwn(one.contract.topics, topic)) throw unknown(pluginId, topic);
@@ -480,8 +498,11 @@ export class Plugins {
   }
 
   private outsideOf(id: string): Outside | null {
-    const outside = this.outside.get(id);
-    if (!outside) return null;
+    const known = this.outside.get(id);
+    if (!known) return null;
+    const { settings: fields } = this.find(id).manifest;
+    const chosen = this.fieldsOf(id);
+    const outside = { ...known, settings: Object.fromEntries(Object.entries(chosen).filter(([name, value]) => fields.some((field) => field.id === name && fitsField(field, value)))) as Record<string, FieldValue> };
     const why = this.stopped()[id];
     if (why?.hash !== outside.hash) return outside; // Another version has a new chance.
     return { ...outside, stopped: { code: 'command-failed', message: `Puffin turned this plugin off, because it went wrong three times in ten minutes. The last time: ${why.message}`, fix: 'Turn it on to try it again, or look for an update.' } };

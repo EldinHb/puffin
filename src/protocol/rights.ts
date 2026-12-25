@@ -1,4 +1,4 @@
-import type { Manifest, Permission, Right } from './plugins.ts';
+import type { Manifest, Permission, Right, Screen } from './plugins.ts';
 import { PRODUCT } from './product.ts';
 
 // What a plugin wants, in plain words. The window shows it before the user agrees, and the engine uses
@@ -78,21 +78,26 @@ export function rightsOf({ permissions }: Pick<Manifest, 'permissions'>, before:
 
 const inWords = (path: string) => (path === '**' ? 'every file, but none that often hold keys' : HOLDS_KEYS.test(path) && !path.includes('*') ? `${path}, which often holds keys` : path);
 
+export const SCREEN_NAMES: Record<Screen, string> = { start: 'the start page', board: 'the board', files: 'Files', search: 'Search', git: 'Git' };
+
 export interface AddedLine {
-  kind: 'name' | 'theme' | 'category' | 'tab' | 'command' | 'settings';
+  kind: 'name' | 'theme' | 'layout' | 'category' | 'tab' | 'replaces' | 'block' | 'command' | 'settings';
   text: string;
   isNew: boolean;
 }
 
 /** What you will see of it in the app. */
 export function addsOf(manifest: Manifest, before: Manifest | null): AddedLine[] {
-  const linesOf = ({ name, theme, categories, tabs, commands, hasSettings }: Manifest): Omit<AddedLine, 'isNew'>[] => [
+  const linesOf = ({ name, theme, layout, categories, tabs, replaces, blocks, commands, settings, hasSettings }: Manifest): Omit<AddedLine, 'isNew'>[] => [
     { kind: 'name', text: `Its name in ${PRODUCT} is “${name}”` },
     ...(theme ? [{ kind: 'theme' as const, text: 'A theme that you can choose in Appearance' }] : []),
+    ...(layout ? [{ kind: 'layout' as const, text: 'Another layout, with its look or alone, that you can choose in Appearance' }] : []),
     ...categories.map((one) => ({ kind: 'category' as const, text: `“${one.name}” at the side` })),
     ...tabs.map((one) => ({ kind: 'tab' as const, text: `A tab “${one.name}”` })),
+    ...replaces.map((one) => ({ kind: 'replaces' as const, text: `A screen that you can put in the place of ${SCREEN_NAMES[one.screen]}` })),
+    ...blocks.flatMap(({ kinds, opens }) => kinds.map((kind) => ({ kind: 'block' as const, text: `A button on ${kind} blocks in answers. A click gives “${tabs.find(({ id }) => id === opens)?.name ?? opens}” the text of that block` }))),
     ...commands.map((one) => ({ kind: 'command' as const, text: `A command “${one.name}”` })),
-    ...(hasSettings ? [{ kind: 'settings' as const, text: 'A page in Settings' }] : []),
+    ...(hasSettings || settings.length ? [{ kind: 'settings' as const, text: 'A page in Settings' }] : []),
   ];
   const had = before && new Set(linesOf(before).map(({ kind, text }) => `${kind} ${text}`));
   return linesOf(manifest).map((one) => ({ ...one, isNew: had !== null && !had.has(`${one.kind} ${one.text}`) }));

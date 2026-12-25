@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { From, Plugin, PluginProposal } from './plugins.ts';
+import { FieldValue, From, Plugin, PluginProposal } from './plugins.ts';
 import { Problem } from './problem.ts';
 import { Access, Agent, AgentMessage, Brought, Chat, FileDiff, Item, Kept, LowRoom, Pointed, Project, ProjectRepository, Prompt, Repository, Source, Task, Turn, WorkerMode } from './records.ts';
 
@@ -214,6 +214,8 @@ export const requests = {
   agentCommands: { params: z.strictObject({ agentId: id, projectId: id }), result: z.object({ commands: z.array(z.object({ name: z.string(), description: z.string(), text: z.string() })) }) },
   /** Off: everything of it stops, and nothing of it is on the screen. What it kept is there when it is on again. */
   setPlugin: { params: z.strictObject({ pluginId: id, isOn: z.boolean() }), result: nothing },
+  /** One of `manifest.settings` of a plugin from outside. Null goes back to the default. */
+  setPluginField: { params: z.strictObject({ pluginId: id, field: id, value: FieldValue.nullable() }), result: nothing },
   /** Something of this version ended that should not. The app says it. Three times in ten minutes and it is turned off, with the reason in `outside.stopped`. */
   pluginFailed: { params: z.strictObject({ pluginId: id, hash: id, message: z.string().max(500) }), result: nothing },
   /**

@@ -1,6 +1,6 @@
 import type { z } from 'zod';
-import { Manifest, NEED_WHICH, PLUGIN_API, PRODUCT, unreadable, visible, type Finding } from '../protocol/index.ts';
-import { hashOf, isPlain, readFolder, type PluginFiles } from '../system/plugin-files.ts';
+import { fitsField, Manifest, NEED_WHICH, PLUGIN_API, PRODUCT, unreadable, visible, type Finding } from '../protocol/index.ts';
+import { hashOf, isPlain, readFolder, shown, type PluginFiles } from '../system/plugin-files.ts';
 
 const MOST_MANIFEST = 256 * 1024;
 const MOST_FONT = 2 * 1024 * 1024;
@@ -32,6 +32,7 @@ export function checkPlugin({ files, fault }: PluginFiles, reserved: { id: strin
   if (manifest) {
     checkName(manifest, reserved, (where, message) => say('error', where, message));
     checkTheme(manifest, files, say);
+    checkAdds(manifest, files, say);
     checkRights(manifest, (where, message) => say('error', where, message));
   }
   return { manifest, findings, files, hash };
@@ -104,6 +105,48 @@ function checkName({ id, name, version }: Manifest, reserved: { id: string; name
   else if (looksLike.some((one) => glance(one.name) === glance(name)) || glance(name).includes(glance(PRODUCT))) fault('plugin.json: name', `“${name}” is, or looks like, the name of something of ${PRODUCT} itself. Choose another.`);
   else if (/\p{sc=Latin}[\p{sc=Cyrillic}\p{sc=Greek}\p{sc=Cherokee}\p{sc=Armenian}]|[\p{sc=Cyrillic}\p{sc=Greek}\p{sc=Cherokee}\p{sc=Armenian}]\p{sc=Latin}/u.test(name)) fault('plugin.json: name', 'A word in this mixes letters of two alphabets, so it can look like another word.');
   if (!/^\d{1,5}(\.\d{1,5}){0,2}$/.test(version)) fault('plugin.json: version', 'This has to be a version such as 1.0 or 2.1.3.');
+}
+
+/** What is drawn of it in the window: names that can be read, and screens that are there. */
+function checkAdds({ description, categories, tabs, commands, settings, hasSettings, replaces, blocks }: Manifest, files: Map<string, Buffer>, say: (level: Finding['level'], where: string, message: string) => void) {
+  const fault = (where: string, message: string) => say('error', `plugin.json: ${where}`, message);
+  const name = (where: string, text: string, most = 60) => {
+    if (!isPlain(text) || text.trim() !== text || text.length > most) fault(where, `This has to be one line of ${most} characters at most, without characters that cannot be seen.`);
+  };
+  const panel = (where: string, file: string | undefined) => {
+    if (file === undefined) fault(where, 'Say which page it shows, such as "panel": "main.html".');
+    else if (!files.has(file)) fault(where, `There is no file ${file}.`);
+  };
+  const opens = (where: string, tab: string) => {
+    if (!tabs.some(({ id }) => id === tab)) fault(where, `There is no tab “${shown(tab)}” in this plugin.`);
+  };
+  name('description', description, 300);
+  for (const [kind, all, most] of [['categories', categories, 3], ['tabs', tabs, 10], ['commands', commands, 30], ['settings', settings, 30]] as const) {
+    if (all.length > most) fault(kind, `This can be ${most} of them at most.`);
+    for (const [index, one] of all.entries()) {
+      name(`${kind}.${index}.name`, one.name);
+      if (!/^[a-zA-Z][\w-]{0,39}$/.test(one.id)) fault(`${kind}.${index}.id`, 'This has to be a name of letters, digits and - only, 40 at most.');
+      if (all.findIndex(({ id }) => id === one.id) !== index) fault(`${kind}.${index}.id`, `There are two with the name “${shown(one.id)}”.`);
+    }
+  }
+  for (const [index, one] of categories.entries()) panel(`categories.${index}`, one.panel);
+  for (const [index, one] of tabs.entries()) panel(`tabs.${index}`, one.panel);
+  for (const [index, one] of replaces.entries()) {
+    panel(`replaces.${index}`, one.panel);
+    if (replaces.findIndex(({ screen }) => screen === one.screen) !== index) fault(`replaces.${index}`, 'There are two for this screen.');
+  }
+  for (const [index, one] of blocks.entries()) opens(`blocks.${index}.opens`, one.opens);
+  for (const [index, one] of commands.entries()) {
+    if (one.opens !== undefined) opens(`commands.${index}.opens`, one.opens);
+    else say('warning', `plugin.json: commands.${index}`, 'This command does nothing. Say which tab it opens: "opens": "main".');
+  }
+  if (hasSettings) say('warning', 'plugin.json: hasSettings', 'This is only for what comes with Puffin. Name what the user can choose in “settings”.');
+  for (const [index, field] of settings.entries()) {
+    if (field.about !== undefined) name(`settings.${index}.about`, field.about, 200);
+    if (field.type === 'choice') for (const [at, choice] of field.choices.entries()) name(`settings.${index}.choices.${at}.name`, choice.name);
+    if (!fitsField(field, field.default)) fault(`settings.${index}.default`, 'This is no value that the user could choose here.');
+  }
+  for (const path of files.keys()) if (path.toLowerCase().startsWith('puffin/')) return say('error', shown(path), `The folder “puffin” is for what ${PRODUCT} adds. Choose another name.`);
 }
 
 function checkRights({ permissions }: Manifest, fault: Fault) {

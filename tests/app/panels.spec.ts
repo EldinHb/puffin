@@ -286,6 +286,15 @@ test('a panel asks Puffin through its own port, gets what the user agreed to, an
   expect(await ask('gardener', 'files.write', { place, path: 'src/plants.ts', text: '', version: null })).toMatchObject({ ok: false, problem: { code: 'no-access' } });
   expect(await ask('gardener', 'terminal.open', { place, columns: 80, rows: 24 })).toMatchObject({ ok: false, problem: { code: 'no-access' } });
 
+  // What the window opened it with is only in the panel.
+  const { panelId: withText } = await box.ask('open', { pluginId: 'gardener', hash: readdirSync(join(web.home, 'plugins/gardener')).find((name) => !name.startsWith('.'))!, file: 'panel.html', projectId: null, chatId: null, about: 'beds', text: 'graph TD' });
+  const seen = () => web.app.evaluate(async ({ webContents }) => {
+    const all = webContents.getAllWebContents().filter((one) => one.getURL().startsWith('puffin-panel://gardener/') && !one.isLoading());
+    return Promise.all(all.map((one) => one.executeJavaScript(`puffin.call('puffin', 'about').then(({ value }) => [value.about, value.text])`) as Promise<unknown>));
+  });
+  await expect.poll(seen).toEqual(expect.arrayContaining([[null, null], ['beds', 'graph TD']]));
+  await box.ask('close', { panelId: withText });
+
   // What it follows comes by itself, and ends when it says so.
   await box.inside('gardener', `self.values = []; self.stop = puffin.watch('files', 'file', ${JSON.stringify({ place, path: 'src/plants.ts' })}, (value) => values.push(value)); self.wrong = new Promise((end) => puffin.watch('files', 'file', ${JSON.stringify({ place, path: 'README.md' })}, () => {}, end)); 0`);
   await expect.poll(() => box.inside('gardener', 'values.length')).toBe(1);

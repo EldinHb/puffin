@@ -1,6 +1,6 @@
 import type { CallParams, CallResult, SomeChat } from '../plugin-api/index.ts';
 import type { core } from '../plugin-api/index.ts';
-import { ProblemError, waitsForUser, withoutKeys, type Chat, type From, type Manifest, type Place } from '../protocol/index.ts';
+import { ProblemError, waitsForUser, withoutKeys, type Chat, type FieldValue, type From, type Manifest, type Place } from '../protocol/index.ts';
 import type { Gate } from './plugin-gate.ts';
 import type { Store } from './store.ts';
 
@@ -20,6 +20,7 @@ export class PluginCore {
   /** When each plugin sent its last notifications. */
   private readonly noticed = new Map<string, number[]>();
   private readonly onChats = new Set<() => void>();
+  private readonly onFields = new Set<() => void>();
   private telling: NodeJS.Timeout | undefined;
 
   constructor(
@@ -34,6 +35,24 @@ export class PluginCore {
       this.telling = undefined;
       for (const tell of [...this.onChats]) tell();
     }, TOGETHER);
+  }
+
+  /** The user chose something for a plugin in Settings. */
+  sawFields() {
+    for (const tell of [...this.onFields]) tell();
+  }
+
+  settings(now: () => Record<string, FieldValue>, send: (value: { values: Record<string, FieldValue> }) => void): () => void {
+    let last = '';
+    const tell = () => {
+      const values = now();
+      if (JSON.stringify(values) === last) return;
+      last = JSON.stringify(values);
+      send({ values });
+    };
+    this.onFields.add(tell);
+    tell();
+    return () => this.onFields.delete(tell);
   }
 
   call(name: string, given: unknown, asker: Asker): unknown {
@@ -66,7 +85,7 @@ export class PluginCore {
         const hasCopy = isHere && chat?.repositories.some((other) => other.repositoryId === repositoryId && other.worktree);
         return [one({ kind: 'own', repositoryId }, access === 'change'), ...(hasCopy ? [one({ kind: 'copy', chatId: chat!.id, repositoryId }, false)] : [])];
       });
-      return { project: project ? { id: project.id, name: project.name } : null, chatId: isHere ? (chat?.id ?? null) : null, places };
+      return { project: project ? { id: project.id, name: project.name } : null, chatId: isHere ? (chat?.id ?? null) : null, places, about: null, text: null }; // The app adds the last two.
     },
     kept: ({ key }, { from }) => {
       const text = this.store.setting(this.keyOf(from.pluginId, key));

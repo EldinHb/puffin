@@ -8,11 +8,13 @@ import type { Problem } from './problem.ts';
 const id = z.string().min(1);
 const panel = z.strictObject({ panelId: id });
 const nothing = z.object({});
+/** In characters, of a code block that a panel opens with. */
+export const MOST_TEXT = 200_000;
 
 /** What the window can ask of the app about panels. */
 export const panelRequests = {
   /** Not on the screen before `place`. `file` is one of the plugin, of exactly this version. */
-  open: { params: z.strictObject({ pluginId: z.string().regex(/^[a-z][a-z0-9-]*$/), hash: z.string().regex(/^[0-9a-f]{64}$/), file: z.string().min(1).max(200), /** Where the user has it open. All that it can ask is about this project. */ projectId: id.nullable(), chatId: id.nullable() }), result: panel },
+  open: { params: z.strictObject({ pluginId: z.string().regex(/^[a-z][a-z0-9-]*$/), hash: z.string().regex(/^[0-9a-f]{64}$/), file: z.string().min(1).max(200), /** Where the user has it open. All that it can ask is about this project. */ projectId: id.nullable(), chatId: id.nullable(), /** What the tab is about, as the panel itself named it. */ about: z.string().max(1000).nullable().default(null), /** The text of the code block whose button the user pressed. */ text: z.string().max(MOST_TEXT).nullable().default(null) }), result: panel },
   /** As with a page of the browser: in the pixels of the window, or null to take it away. */
   place: { params: panel.extend({ at: z.strictObject({ x: z.number(), y: z.number(), width: z.number().min(0), height: z.number().min(0), radius: z.number().min(0).max(200).optional() }).nullable() }), result: nothing },
   /** The user went there with a key. Only this and a click give a panel the keyboard. */

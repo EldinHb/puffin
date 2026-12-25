@@ -33,8 +33,8 @@ beforeEach(async () => {
 afterEach(() => rmSync(source, { recursive: true, force: true }));
 
 /** Installs it with these rights, and gives what its panel in this project can do. */
-async function plugin(permissions: Right[], change: Partial<From> = {}, id = 'guest') {
-  writeFileSync(join(source, 'plugin.json'), JSON.stringify({ id, name: 'Guest', description: '', version: '1', api: 1, permissions }));
+async function plugin(permissions: Right[], change: Partial<From> = {}, id = 'guest', more: object = {}) {
+  writeFileSync(join(source, 'plugin.json'), JSON.stringify({ id, name: 'Guest', description: '', version: '1', api: 1, permissions, ...more }));
   await client.ask('installPlugin', { proposalId: (await client.ask('lookAtPlugin', { from: source })).proposal.id });
   const { hash } = client.state.plugins.find((one) => one.id === id)!.outside!;
   const from: From = { pluginId: id, hash, projectId, chatId: null, ...change };
@@ -205,4 +205,27 @@ test('it keeps things of its own, sees the chats of its project with a right, an
   expect(said).not.toContain(KEY);
   expect(await reader.call('puffin.messages', { chatId: 'x' })).toContain('is not open in the project of this chat');
   expect(await reader.call('puffin.draft', { chatId: mine.id, text: 'x' })).toEqual({});
+});
+
+test('what the user chose in Settings reaches the plugin, which can only read it', async () => {
+  const settings = [{ id: 'unit', name: 'Unit', type: 'choice', default: 'kB', choices: [{ value: 'kB', name: 'Kilobytes' }, { value: 'MB', name: 'Megabytes' }] }, { id: 'most', name: 'At most', type: 'number', default: 3, max: 9 }];
+  const guest = await plugin([], {}, 'guest', { settings });
+  const values = await guest.watch(CORE, 'settings', {});
+  await eventually(() => expect(values).toEqual([{ values: { unit: 'kB', most: 3 } }]));
+  const choose = (field: string, value: string | number | null) => client.ask('setPluginField', { pluginId: 'guest', field, value });
+  await choose('unit', 'MB');
+  await eventually(() => expect(values.at(-1)).toEqual({ values: { unit: 'MB', most: 3 } }));
+  const chosen = () => client.state.plugins.find(({ id }) => id === 'guest')!.outside!.settings;
+  expect(chosen()).toEqual({ unit: 'MB' });
+  for (const [field, value] of [['unit', 'GB'], ['most', 10], ['most', '3'], ['other', 1], ['__proto__', 1]] as const) expect([field, value, await refusal(choose(field, value))]).toEqual([field, value, expect.not.stringContaining('It worked')]);
+  expect(await guest.call('puffin.keep', { key: '!settings', value: { most: 100 } })).toContain('cannot begin with');
+  expect(await guest.call('puffin.kept', { key: '!settings' })).toContain('cannot begin with');
+
+  // Another version has other fields, and what does not fit them does not count.
+  const next = await plugin([], {}, 'guest', { version: '2', settings: [settings[1], { id: 'unit', name: 'Unit', type: 'switch', default: true }] });
+  expect(chosen()).toEqual({});
+  expect((await firstIn(next.watch(CORE, 'settings', {}, 'again'))).values).toEqual({ most: 3, unit: true });
+  await choose('most', 7);
+  await choose('most', null);
+  expect(chosen()).toEqual({});
 });

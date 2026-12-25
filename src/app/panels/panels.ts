@@ -71,11 +71,11 @@ export class Panels {
   }
 
   private readonly handlers: Handlers = {
-    open: async ({ file, ...from }) => {
+    open: async ({ file, about = null, text = null, ...from }) => {
       const { pluginId, hash } = from;
       if (this.panels.size >= MOST_PANELS) throw new ProblemError('invalid', `There are ${MOST_PANELS} panels open.`, 'Close some first.');
       const own = await this.sessionOf(pluginId, hash);
-      const panel: Panel = new Panel(own, `${SCHEME}://${pluginId}/${file.split('/').map(encodeURIComponent).join('/')}`, from, this.engine, {
+      const panel: Panel = new Panel(own, `${SCHEME}://${pluginId}/${file.split('/').map(encodeURIComponent).join('/')}`, from, { about, text }, this.engine, {
         takes: (input) => {
           if (!isTaken(this.taken, input)) return false;
           if (input.type === 'keyDown' && !input.isAutoRepeat) {
