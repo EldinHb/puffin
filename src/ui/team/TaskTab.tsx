@@ -102,7 +102,7 @@ const Findings = ({ task: { findings } }: { task: Task }) => (
 );
 
 /** What Puffin saw when the task was handed in. */
-function Check({ task: { check } }: { task: Task }) {
+function Check({ task: { check, waitsFor } }: { task: Task }) {
   if (!check || (!check.clashes.length && !check.tests.length)) return null;
   return (
     <section>
@@ -119,7 +119,7 @@ function Check({ task: { check } }: { task: Task }) {
           .
         </p>
       )}
-      {check.tests.map(({ repositoryId, ...tests }) => (tests.state === 'running' ? <p key={repositoryId} className="dim">Running the tests</p> : <Tests key={repositoryId} tests={tests satisfies TestRun} />))}
+      {check.tests.map(({ repositoryId, ...tests }) => (tests.state === 'running' ? <p key={repositoryId} className="dim">{waitsFor ? 'The tests wait for their turn' : 'Running the tests'}</p> : <Tests key={repositoryId} tests={tests satisfies TestRun} />))}
     </section>
   );
 }

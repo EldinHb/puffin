@@ -1,7 +1,7 @@
 import { beforeAll, expect, test, vi } from 'vitest';
-import { Agent, emptyState, nextState, ResultItem, Task, type Item, type Team } from '../../src/protocol/index.ts';
+import { Agent, emptyState, nextState, ResultItem, Task, type ChatState, type Item, type Team } from '../../src/protocol/index.ts';
 import { lookOf } from '../../src/ui/team/members.ts';
-import { teamNotes } from '../../src/ui/team/notes.ts';
+import { redBefore, teamNotes } from '../../src/ui/team/notes.ts';
 import { otherwise, unpriced, whyNotMode, withAgent, type Choice } from '../../src/ui/team/plan.ts';
 import { aChat, aTurn } from '../records.ts';
 
@@ -60,6 +60,17 @@ test('the board: what waits to be accepted needs the user, accepted leaves after
   expect(at('accepted', 8 * DAY)).toEqual([]);
   expect(at('thrown-away', DAY)).toEqual([]);
   expect(boardOf(stateWith('done', tasks), 'another', DAY)).toEqual([]);
+});
+
+test('tests that failed before are named, and apart from those that maybe fail in a new way', () => {
+  const said = (repositories: string[], team: Partial<Team>) =>
+    redBefore({ chat: aChat('lead', 'p', { repositories: repositories.map((repositoryId) => ({ repositoryId, access: 'change', worktree: null })), team: { itemId: 'card', state: 'done', problem: null, messages: 0, ...team } }), team: null, turns: [], items: [] } as unknown as ChatState, [{ id: 'w', name: 'web' }, { id: 'a', name: 'api' }]);
+  expect(said(['w'], {})).toBeNull();
+  expect(said(['w'], { testsFailAlready: ['w'] })).toBe('The tests also fail without the work of the team, so they held no task back.');
+  expect(said(['w'], { testsFailAlready: ['w'], testsMayFailAnew: ['w'] })).toBe('The tests failed before the team began, and maybe fail in a new way now. Look at what they say.');
+  expect(said(['w', 'a'], { testsFailAlready: ['w', 'a'], testsMayFailAnew: ['a'] })).toBe(
+    'The tests of web also fail without the work of the team, so they held no task back. The tests of api failed before the team began, and maybe fail in a new way now. Look at what they say.',
+  );
 });
 
 test('a result of a team says what is not in it, not reviewed, and still open', () => {

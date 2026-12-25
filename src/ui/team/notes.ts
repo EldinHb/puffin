@@ -3,11 +3,20 @@ import { listed } from '../lib/text.ts';
 
 const quoted = (texts: string[]) => listed(texts.map((one) => `“${one}”`));
 
-/** The tests say nothing about the work then. */
+/** The tests say little about the work then. */
 export function redBefore({ chat }: ChatState, repositories: Pick<Repository, 'id' | 'name'>[]): string | null {
-  const names = (chat.team?.testsFailAlready ?? []).flatMap((id) => repositories.find((one) => one.id === id)?.name ?? []);
-  if (!names.length) return null;
-  return `The tests${chat.repositories.length > 1 ? ` of ${listed(names)}` : ''} also fail without the work of the team, so they held no task back.`;
+  const { testsFailAlready = [], testsMayFailAnew = [] } = chat.team ?? {};
+  const testsOf = (ids: string[]) => {
+    const names = ids.flatMap((id) => repositories.find((one) => one.id === id)?.name ?? []);
+    return names.length ? `The tests${chat.repositories.length > 1 ? ` of ${listed(names)}` : ''}` : null;
+  };
+  const asBefore = testsOf(testsFailAlready.filter((id) => !testsMayFailAnew.includes(id)));
+  const anew = testsOf(testsMayFailAnew);
+  const said = [
+    ...(asBefore ? [`${asBefore} also fail without the work of the team, so they held no task back.`] : []),
+    ...(anew ? [`${anew} failed before the team began, and maybe fail in a new way now. Look at what they say.`] : []),
+  ];
+  return said.join(' ') || null;
 }
 
 /** Of a team that ended before it was done. */
