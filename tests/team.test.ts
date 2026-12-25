@@ -404,3 +404,21 @@ test('a lead that could take its workers for the user does not judge by itself, 
   expect(said()).toBeGreaterThan(0);
   expect(client.chat(id).chat.modeId).toBe('auto');
 });
+
+test('the lead adds a task, and asks for one more worker', async () => {
+  const client = await online();
+  const { id, card } = await propose(client, 'Share a garden, with a team: new task, more hands');
+  await client.ask('answerTeam', yes(card));
+  const more = () => client.chat(id).items.findLast((item): item is TeamItem => item.kind === 'team')!;
+  await eventually(() => expect(more()).toMatchObject({ isMore: true, state: 'open' }));
+  await client.ask('answerTeam', yes(more()));
+  await isDone(client, id);
+  expect(client.chat(id).team!.tasks.map(({ title }) => title)).toEqual(['Make the links', 'Draw the button', 'Connect the two', 'Review the work', 'Explain it in the help', 'Write the texts']);
+  expect(client.chat(id).team!.tasks.every(({ takenInAt }) => takenInAt !== null)).toBe(true);
+});
+
+test('a circle ends with the user', async () => {
+  const client = await online();
+  const id = await begin(client, 'Share a garden, with a team: circle');
+  await eventually(() => expect(teamOf(client, id)).toMatchObject({ state: 'stopped', problem: { message: expect.stringContaining('goes round in circles') as unknown } }));
+});

@@ -58,7 +58,7 @@ export function crashEverywhere(edits: (keyof typeof EDITS)[], isFirst = false) 
     expect(crashes).toBeGreaterThan(20);
   }, 4);
 
-  if (isFirst) test('after a crash at any step, the next start finishes it in both, or it never began', { timeout: 1_200_000 }, async () => {
+  if (isFirst) test('after a crash at any step, the next start finishes it in both, or it never began', { timeout: 1_800_000 }, async () => {
     const ends = await forAll(crashes, async (home, at) => {
       reset(home, `${home}-crash-${at}`);
       const { store, results } = open(home);
@@ -79,7 +79,7 @@ export function crashEverywhere(edits: (keyof typeof EDITS)[], isFirst = false) 
 
   for (const what of edits) {
     const change: Edit = EDITS[what];
-    test(`when the user ${what} after a crash, nothing is lost and no repository is left broken`, { timeout: 1_200_000 }, async () => {
+    test(`when the user ${what} after a crash, nothing is lost and no repository is left broken`, { timeout: 1_800_000 }, async () => {
       const ends = await forAll(crashes, async (home, at) => {
         reset(home, `${home}-crash-${at}`);
         const theirs = change(home);

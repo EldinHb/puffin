@@ -1,0 +1,293 @@
+import { afterEach, beforeEach, expect, test } from 'vitest';
+import type { Plan, TeamCalls, TurnEvents, TurnInput } from '../src/engine/agents/agent.ts';
+import { withoutMarks } from '../src/engine/agents/fake-team.ts';
+import { ScriptedCopies } from '../src/engine/scripted-copies.ts';
+import { TIMES } from '../src/engine/teams.ts';
+import type { AgentMessage, TeamItem } from '../src/protocol/index.ts';
+import { agentThat, eventually, naming, online, start, startChat, stop, type TestClient } from './engine-client.ts';
+
+// What keeps a team from talking without end, from hanging, and from doing a plan that turned out wrong.
+
+interface Hands extends Pick<TurnInput, 'signal'> {
+  name: string;
+  text: string;
+  team: TeamCalls;
+  events: TurnEvents;
+}
+/** What each agent does in a turn, by its name. "Lead" is not asked for its last word. */
+let plays: Record<string, (hands: Hands) => unknown> = {};
+/** What each agent was told, turn by turn. */
+let heard: Record<string, string[]> = {};
+const names = ['One', 'Two', 'Three', 'Four'];
+
+const agent = agentThat(async ({ prompt, team, signal, repositories: [{ folder }] }, events) => {
+  events.session('talk');
+  const text = withoutMarks(prompt ?? '');
+  if (team!.role === 'none') {
+    if (text.startsWith('{')) events.text('answer', await team!.propose(JSON.parse(text) as Plan));
+    else events.text('answer', 'Fine.');
+    return;
+  }
+  const name = team!.role === 'lead' ? 'Lead' : team!.role === 'reviewer' ? 'Reviewer' : names.find((one) => text.includes(`You are ${one} `)) ?? known.get(folder)!;
+  known.set(folder, name);
+  (heard[name] ??= []).push(text);
+  if (text.includes('The team is done')) return events.text('answer', 'It is together.');
+  events.text('answer', 'I look.');
+  await plays[name]?.({ name, text, team: team!, events, signal });
+});
+/** By folder, for who goes on without a prompt. */
+const known = new Map<string, string>();
+
+const allIsWell = ({ team }: Hands) => void team.review([]);
+
+const TIMES_BEFORE = { ...TIMES };
+beforeEach(async () => {
+  [plays, heard] = [{ Reviewer: allIsWell }, {}];
+  stop();
+  Object.assign(TIMES, { silence: 600, command: 700, look: 50 });
+  await start(0, agent, undefined, () => new ScriptedCopies(0));
+});
+afterEach(() => void Object.assign(TIMES, TIMES_BEFORE));
+
+const planOf = (work: Record<string, string[]>): string =>
+  JSON.stringify({ reason: 'A team.', userAsked: true, workers: Object.keys(work).map((name) => ({ name, agent: null })), tasks: Object.entries(work).flatMap(([worker, titles]) => titles.map((title) => ({ title, text: `Do ${title}.`, worker, after: [] }))) } satisfies Plan);
+
+const cards = (client: TestClient, id: string) => client.chat(id).items.filter((item): item is TeamItem => item.kind === 'team');
+async function yes(client: TestClient, card: TeamItem, withReview = false) {
+  await client.ask('answerTeam', { ...naming(card), answer: { workers: card.workers.map(({ name, agentId, modelId, effortId }) => ({ name, agentId, modelId, effortId })), mode: card.mode, withReview }, text: null });
+}
+async function begin(work: Record<string, string[]>, withReview = false) {
+  const client = await online();
+  const id = await startChat(client, planOf(work));
+  await eventually(() => expect(cards(client, id)).toHaveLength(1));
+  await yes(client, cards(client, id)[0]!, withReview);
+  const team = () => client.chat(id).chat.team!;
+  return { client, id, team, tasks: () => client.chat(id).team!.tasks, is: (state: string) => eventually(() => expect([team().state, state === 'done' && team().problem]).toEqual([state, state === 'done' && null])) };
+}
+async function messagesOf(client: TestClient, chatId: string): Promise<AgentMessage[]> {
+  await client.ask('loadMessages', { chatId });
+  await eventually(() => expect(client.chat(chatId).team!.messages).not.toBeNull());
+  return client.chat(chatId).team!.messages!;
+}
+const handIn = ({ team }: Hands) => team.handIn('It is done.');
+const ask = (to: string, needsAnswer = true) => ({ team }: Hands) => void team.message({ to: [to], text: 'And you?', needsAnswer });
+
+test('two workers that only answer each other are stopped by the lead', async () => {
+  let isDecided = false;
+  plays = { Reviewer: allIsWell,
+    One: (hands) => (isDecided ? handIn(hands) : ask('Two')(hands)),
+    Two: (hands) => (isDecided ? handIn(hands) : ask('One')(hands)),
+    Lead: ({ team, text }) => {
+      expect(text).toContain('wrote each other many times, and nothing changed');
+      isDecided = true;
+      team.message({ to: ['One', 'Two'], text: 'Take the first one.', needsAnswer: false });
+    },
+  };
+  const { client, id, is } = await begin({ One: ['A'], Two: ['B'] });
+  await is('done');
+  expect(heard.Lead).toHaveLength(2);
+  expect((await messagesOf(client, id)).filter(({ text }) => text === 'And you?').length).toBeLessThan(9);
+});
+
+test('when the word of the lead does not help either, the team stops and says why', async () => {
+  plays = { Reviewer: allIsWell, One: ask('Two'), Two: ask('One'), Lead: ({ team }) => void team.message({ to: ['One', 'Two'], text: 'Go on.', needsAnswer: false }) };
+  const { client, id, team, is } = await begin({ One: ['A'], Two: ['B'] });
+  await is('stopped');
+  expect(team().problem).toMatchObject({ message: expect.stringContaining('The team goes round in circles') as unknown });
+  const count = client.chat(id).turns.length;
+  expect(count).toBeLessThan(7);
+  // Nobody goes on by itself after that, and Continue gives it another chance.
+  plays = { Reviewer: allIsWell, One: handIn, Two: handIn, Lead: plays.Lead! };
+  await client.ask('continueChat', { chatId: id });
+  await is('done');
+});
+
+test('a worker that keeps asking and does nothing stops the team, however often the lead answers', async () => {
+  plays = { Reviewer: allIsWell, One: ({ team }) => void team.askLead('Which way?'), Two: handIn, Lead: ({ team }) => void team.message({ to: ['One'], text: 'The left one.', needsAnswer: true }) };
+  const { team, is } = await begin({ One: ['A'], Two: ['B'] });
+  await is('stopped');
+  expect(team().problem!.message).toContain('It is stuck at “A”.');
+  expect(heard.Lead!.length).toBeLessThan(7);
+});
+
+test('an answer wakes who waited for it, also when nobody asked for one back', async () => {
+  let hasAsked = false;
+  plays = { Reviewer: allIsWell,
+    One: (hands) => {
+      if (hasAsked) return handIn(hands);
+      hasAsked = true;
+      ask('Two')(hands);
+    },
+    Two: (hands) => {
+      if (hands.text.includes('And you?')) hands.team.message({ to: ['One'], text: 'It is called linkTo.', needsAnswer: false });
+      handIn(hands);
+    },
+  };
+  const { client, id, is } = await begin({ One: ['A'], Two: ['B', 'C'] });
+  await is('done');
+  expect(heard.One).toHaveLength(2);
+  expect(heard.One![1]).toContain('It is called linkTo.');
+  // It waited, so nobody told it to hand in.
+  expect((await messagesOf(client, id)).some(({ text }) => text.startsWith('You did not hand in'))).toBe(false);
+});
+
+test('who gets no answer hears that, and goes on', async () => {
+  plays = { Reviewer: allIsWell, One: (hands) => (hands.text.includes('without an answer to you') ? handIn(hands) : ask('Two')(hands)), Two: handIn };
+  const { is } = await begin({ One: ['A'], Two: ['B', 'C'] });
+  await is('done');
+  expect(heard.One).toHaveLength(2);
+});
+
+const hang = ({ signal }: Hands) => new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('stopped')), { once: true }));
+
+test('an agent that is silent is ended and goes on once, and then the lead decides', async () => {
+  let isDecided = false;
+  plays = { Reviewer: allIsWell,
+    One: (hands) => (isDecided ? handIn(hands) : hang(hands)),
+    Two: handIn,
+    Lead: ({ text, team }) => {
+      expect(text).toContain('One gave no sign of life, twice');
+      isDecided = true;
+      team.message({ to: ['One'], text: 'Try again.', needsAnswer: false });
+    },
+  };
+  const { client, id, is } = await begin({ One: ['A'], Two: ['B'] });
+  await is('done');
+  expect(client.chat(id).team!.workers.find(({ chat }) => chat.title === 'One')!.chat.lead!.turns!.all).toBe(3);
+});
+
+test('who is at something, thinks or waits for the user is not silent', async () => {
+  plays = { Reviewer: allIsWell,
+    One: async (hands) => {
+      for (let count = 0; count < 12; count++) {
+        await new Promise((done) => setTimeout(done, 100));
+        hands.events.alive();
+      }
+      hands.events.step('test', { action: 'other', title: 'Ask a server', detail: null, output: null, state: 'working' });
+      await new Promise((done) => setTimeout(done, 1200));
+      hands.events.step('test', { action: 'other', title: 'Ask a server', detail: null, output: null, state: 'done' });
+      handIn(hands);
+    },
+    Two: async (hands) => {
+      await hands.events.approve({ title: 'Run a command', detail: 'npm install', reason: null });
+      handIn(hands);
+    },
+  };
+  const { client, id, is } = await begin({ One: ['A'], Two: ['B'] });
+  const two = () => client.chat(id).team!.workers.find(({ chat }) => chat.title === 'Two')!;
+  await eventually(() => expect(client.chat(id).team!.tasks.find(({ title }) => title === 'A')!.takenInAt).not.toBeNull());
+  const approval = two().items.find(({ kind }) => kind === 'approval')!;
+  await client.ask('answerApproval', { ...naming(approval), allowed: true });
+  await is('done');
+  expect([heard.One!.length, heard.Two!.length]).toEqual([1, 1]);
+});
+
+test('a command that runs very long is told to the lead once, and not stopped', async () => {
+  plays = { Reviewer: allIsWell,
+    One: async (hands) => {
+      hands.events.step('test', { action: 'command', title: 'Run the tests', detail: 'npm test', output: null, state: 'working' });
+      await eventually(() => expect(heard.Lead).toHaveLength(2));
+      await new Promise((done) => setTimeout(done, 300));
+      hands.events.step('test', { action: 'command', title: 'Run the tests', detail: 'npm test', output: '', state: 'done' });
+      handIn(hands);
+    },
+    Two: handIn,
+  };
+  heard.Lead = [];
+  const { client, id, is } = await begin({ One: ['A'], Two: ['B'] });
+  heard.Lead = ['the first'];
+  await is('done');
+  expect((await messagesOf(client, id)).filter(({ text }) => text.includes('runs this command for')).map(({ text }) => text)).toEqual([expect.stringContaining('npm test')]);
+  expect(heard.One).toHaveLength(1);
+});
+
+test('the lead changes the plan: a task goes, one comes, and another worker gets one', async () => {
+  let isChanged = false;
+  const refused: string[] = [];
+  plays = { Reviewer: allIsWell,
+    One: (hands) => {
+      if (hands.text.includes('Do A.')) return hands.team.askLead('A makes no sense. What now?');
+      handIn(hands);
+    },
+    Two: async (hands) => {
+      await eventually(() => expect(isChanged).toBe(true));
+      handIn(hands);
+    },
+    Lead: ({ team }) => {
+      const refuse = (change: Partial<Parameters<TeamCalls['changeTasks']>[0]>) => {
+        try {
+          team.changeTasks({ add: [], drop: [], give: [], ...change });
+        } catch (error) {
+          refused.push((error as Error).message);
+        }
+      };
+      const add = { title: 'D', text: 'Do D.', worker: 'One', after: ['B'] };
+      refuse({});
+      refuse({ drop: ['X'] });
+      refuse({ drop: ['A', 'A2', 'B', 'C'] });
+      refuse({ give: [{ task: 'B', worker: 'One' }] });
+      refuse({ give: [{ task: 'C', worker: 'Three' }] });
+      refuse({ add: [{ ...add, worker: 'Reviewer' }] });
+      refuse({ add: [{ ...add, after: ['A'] }], drop: ['A'] });
+      refuse({ add: [{ ...add, title: 'C' }] });
+      refuse({ add: [{ ...add, after: ['E'] }, { ...add, title: 'E', after: ['D'] }] });
+      refuse({ add: Array.from({ length: 13 }, (_, index) => ({ ...add, title: `D${index}` })) });
+      expect(team.changeTasks({ add: [add], drop: ['A'], give: [{ task: 'C', worker: 'One' }] })).toContain('are changed');
+      isChanged = true;
+    },
+  };
+  const { client, id, tasks, is } = await begin({ One: ['A', 'A2'], Two: ['B', 'C'] }, true);
+  await is('done');
+  expect(refused.map((text) => text.slice(0, 30))).toHaveLength(10);
+  const nameOf = (workerId: string) => client.chat(id).team!.workers.find(({ chat }) => chat.id === workerId)!.chat.title;
+  const now = tasks().filter(({ droppedAt }) => droppedAt === null);
+  expect(now.map(({ title, workerId, takenInAt, reviewedAt }) => [title, nameOf(workerId), takenInAt !== null, reviewedAt !== null])).toEqual(expect.arrayContaining([
+    ['A2', 'One', true, true], ['B', 'Two', true, true], ['C', 'One', true, true], ['D', 'One', true, true],
+  ]));
+  expect(now.some(({ title }) => title === 'A')).toBe(false);
+  // It hears why with its next task.
+  expect(heard.One!.some((text) => text.includes('The lead dropped “A”'))).toBe(true);
+});
+
+test('a task that is dropped while its worker is at it ends that turn, and the worker goes on with the next', async () => {
+  plays = { Reviewer: allIsWell,
+    One: (hands) => (hands.text.includes('Do A.') ? hang(hands) : handIn(hands)),
+    Two: (hands) => (hands.text.includes('Do B.') ? hands.team.askLead('Is A still wanted?') : handIn(hands)),
+    Lead: ({ team }) => {
+      team.changeTasks({ add: [], drop: ['A'], give: [] });
+      team.message({ to: ['Two'], text: 'No.', needsAnswer: false });
+    },
+  };
+  Object.assign(TIMES, { silence: 60_000 });
+  const { is, tasks } = await begin({ One: ['A', 'C'], Two: ['B'] });
+  await is('done');
+  expect(tasks().filter(({ droppedAt }) => droppedAt === null).map(({ title }) => title).sort()).toEqual(['B', 'C']);
+  expect(heard.One).toHaveLength(2);
+});
+
+test('the lead can ask for one more worker, and the user decides', async () => {
+  let answer = '';
+  plays = { Reviewer: allIsWell,
+    One: (hands) => (answer ? handIn(hands) : hands.team.askLead('Who writes the texts?')),
+    Two: handIn,
+    Three: handIn,
+    Lead: async ({ team }) => {
+      const propose = async (workers: Plan['workers']) => team.propose({ reason: 'x', workers, tasks: [], userAsked: false });
+      await expect(propose([{ name: 'Two', agent: null }])).rejects.toThrow('another name');
+      await expect(propose([])).rejects.toThrow('team_change_tasks');
+      answer = await team.propose({ reason: 'For the texts.', workers: [{ name: 'Three', agent: null }], tasks: [{ title: 'C', text: 'Do C.', worker: 'Three', after: ['B'] }], userAsked: false });
+      team.message({ to: ['One'], text: 'Three does.', needsAnswer: false });
+    },
+  };
+  const { client, id, is, tasks } = await begin({ One: ['A'], Two: ['B'] }, true);
+  await eventually(() => expect([cards(client, id).length, client.chat(id).turns.at(-1)!.problem]).toEqual([2, null]));
+  const card = cards(client, id)[1]!;
+  expect(card).toMatchObject({ isMore: true, workers: [{ name: 'Three', isReviewer: false }] });
+  await yes(client, card);
+  await is('done');
+  expect(answer).toContain('The user agreed');
+  expect(client.chat(id).team!.workers.map(({ chat }) => chat.title).sort()).toEqual(['One', 'Reviewer', 'Three', 'Two']);
+  expect(tasks().every(({ takenInAt }) => takenInAt !== null)).toBe(true);
+  // The review waited for the new one too.
+  expect(tasks().find(({ isReview }) => isReview)!.after).toHaveLength(3);
+});

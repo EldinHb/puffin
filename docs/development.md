@@ -72,7 +72,7 @@ A copy is `<copies>/<10 letters>/<name of the repository>`, with a git repositor
 | In a real project | What the user sees |
 | --- | --- |
 | `node_modules` or `.env` missing | The chat names what the copy lacks, and the agent knows it too. With a setup command and a list of files to copy they are there. A setup that fails stops the turn, with its output; Continue tries again |
-| Links by full path into the project | In the copy they lead to the same place in the copy, and in a result to that in the user's folder, also those that the agent makes. A link into another repository of the chat stays as the user has it, so it leads to the user's own folder |
+| Links by full path into the project | In the copy they lead to the same place in the copy, and in a result to that in the user's folder, also those that the agent makes. A link into another repository of the chat leads to its copy of that one. One into a repository that the chat has no copy of leads to the user's own folder, and there a write asks, like any other outside the copy |
 | Submodules | The folder is empty in the copy and is named as missing; `git submodule update --init` can be the setup. A changed submodule is not accepted, and the result says so |
 | The setup changes files that git has, such as a lock file | They stay in the copy and are named with the step. They are not in the result, and the result names them (`notes`). When the agent changes such a file too, the whole file goes in, with what the setup changed in it, and the result says that. Newer commits win from them. In a file where the copy got something else since, by an Accept or newer commits, being as the setup made it is a change like any other |
 | Rights of files | New files get those of the user's terminal: the engine takes the umask of the login shell, or of the terminal it was started from, and git, agents, setups and tests get it from the engine. A file that an Accept or undoing it replaces keeps its rights; only whether it can be executed follows the commit. So a file of Puffin's own must say itself that it is private (`privateFile`, `mode: 0o600`); at the start everything directly in the data folder and the folder with copies is closed to others |
@@ -467,6 +467,8 @@ It takes a message you send during a turn after its next step. During `long` the
 | `asks the lead`, `asks the user` | A question that the lead answers, or that it asks you |
 | `message` | A message from one worker to another |
 | `overlap`, `red tests`, `finding` | The task comes back once: a clash, failed tests (the repository needs a test command), or the reviewer found something |
+| `new task`, `more hands` | The lead adds a task, or asks you for one more worker |
+| `circle` | A worker keeps asking and does nothing, until Puffin stops the team |
 | `forgets`, `breaks` | The worker ends twice without handing in, or its turn fails; both end with the lead |
 | `slow` | Ten more steps, to try Stop and Continue. With `limit` on the card: reaching it |
 | `chain` | The engine refuses the plan, because nothing in it could be done at the same time |

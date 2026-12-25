@@ -258,6 +258,7 @@ export class ClaudeAgent implements AgentAdapter {
       if (chosen !== undefined) events.chosenModel(chosen);
       messages.add(input.prompt ?? CONTINUE);
       for await (const message of turn) {
+        events.alive();
         if (message.type === 'system' && message.subtype === 'init') events.session(message.session_id);
         // The mode it really has: it may not have given what we asked, or a finished plan changed it.
         const now = message.type === 'system' && (message.subtype === 'init' || message.subtype === 'status') ? modeNamed(message.permissionMode) : undefined;
