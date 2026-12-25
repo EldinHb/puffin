@@ -276,3 +276,34 @@ test('in a page the pane keys are still those of Puffin, also when they were cha
   await go(garden, 'localhost:3000/key-again');
   await expect(strip).toBeVisible();
 });
+
+test('the script that an agent wants to run in a page can be read in full before a yes, and afterwards in its step', async ({ garden }) => {
+  const { page } = garden;
+  const code = `const all = [...document.querySelectorAll('.plant')];\n${'const wet = all.filter((one) => one.dataset.water > 3);\n'.repeat(40)}all.length`;
+  await garden.say('Hello');
+  await garden.palette('mode ask');
+  await garden.send(`browser: open {"address":"localhost:3000/garden"}\nbrowser: script ${JSON.stringify({ code })}`);
+  const card = garden.view.locator('.approval');
+  await expect(card).toContainText('Run a script in the page of localhost:3000');
+  await expect(card).toContainText('There is more below. Scroll to read all of it.');
+  const all = card.getByRole('group', { name: 'What will happen' });
+  expect(await all.innerText()).toBe(code);
+  await all.focus();
+  await page.keyboard.press('End');
+  await expect(card).not.toContainText('There is more below.');
+  await card.getByRole('button', { name: 'Allow', exact: true }).click();
+  const worked = garden.view.getByRole('button', { name: /^Worked for/ });
+  await expect(worked).toHaveCount(2);
+  await worked.last().click();
+  const step = garden.view.getByRole('button', { name: /^Run a script in the page/ });
+  expect((await step.boundingBox())!.height).toBeLessThan(40);
+  await step.click();
+  const steps = garden.view.locator('.steps').last();
+  expect(await steps.getByRole('group', { name: 'What it was' }).innerText()).toBe(code);
+  await expect(steps.getByRole('group', { name: 'Output' })).toContainText('"Garden"');
+  for (const theme of ['light mode', 'dark mode', 'ledger']) {
+    await garden.palette(theme);
+    await garden.settled();
+    expect.soft((await weakText(page)).weak, theme).toEqual([]);
+  }
+});

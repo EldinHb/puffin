@@ -7,6 +7,7 @@ import { enter } from '../lib/motion.ts';
 import { useStore } from '../lib/store.ts';
 import { cx, dollars, dollarsAtLeast, duration, plainOutput, plural, shortNumber } from '../lib/text.ts';
 import { stopping } from './actions.ts';
+import { Exact } from './Exact.tsx';
 import { Picture } from './PointedNote.tsx';
 
 const STEP_ICONS: Record<StepItem['action'], IconName> = {
@@ -113,7 +114,11 @@ function StepBody({ detail, output, picture }: { detail: string | null; output: 
   useLayoutEffect(() => enter(body.current!, 'open'), []);
   return (
     <div ref={body}>
-      {detail && <pre>{detail}</pre>}
+      {detail && (
+        <pre tabIndex={0} role="group" aria-label="What it was">
+          <Exact text={detail} />
+        </pre>
+      )}
       {output && (
         <pre className="output" tabIndex={0} role="group" aria-label="Output">
           {output}
