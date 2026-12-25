@@ -42,7 +42,10 @@ const SENDS: [Permission, string][] = [
 ];
 
 /** Files that often hold keys or passwords. Only the exact name gives one of these to a plugin. */
-const KEYS = /(^|\/)(\.env[^/]*|\.npmrc|\.netrc|\.pgpass|id_[a-z0-9]+|[^/]*(secret|credential|password|token)[^/]*|[^/]*\.(pem|key|p12|pfx|keystore|jks))$/i;
+const HOLDS_KEYS = /(^|\/)(\.env[^/]*|\.npmrc|\.netrc|\.pgpass|id_[a-z0-9]+|[^/]*(secret|credential|password|token)[^/]*|[^/]*\.(pem|key|p12|pfx|keystore|jks))$/i;
+
+/** Whether a file with this name often holds keys or passwords. */
+export const holdsKeys = (path: string) => HOLDS_KEYS.test(path);
 
 /** What it may do, by name, with exactly which. An empty list is all of it. */
 export function askedBy(rights: Right[]): Map<Permission, Set<string>> {
@@ -64,7 +67,7 @@ export function rightsOf({ permissions }: Pick<Manifest, 'permissions'>, before:
     const which = now.get(id);
     if (!which) return [];
     const items = [...which].map((one) => ({ text: id.startsWith('files:') ? inWords(one) : one, isNew: isNew(id, one) }));
-    return [{ id, text, isNew: isNew(id) || items.some((one) => one.isNew), isMarked: id.startsWith('files:') && [...which].some((one) => KEYS.test(one)), items }];
+    return [{ id, text, isNew: isNew(id) || items.some((one) => one.isNew), isMarked: id.startsWith('files:') && [...which].some((one) => HOLDS_KEYS.test(one)), items }];
   });
   const sends = [...(now.get('network') ?? [])].flatMap((host) =>
     SENDS.filter(([name]) => now.has(name)).map(([name, what]) => ({ text: `${what} to ${host}`, isNew: isNew(name) || isNew('network', host) })),
@@ -73,7 +76,7 @@ export function rightsOf({ permissions }: Pick<Manifest, 'permissions'>, before:
   return [...marked, ...lines.filter((one) => one.isMarked), ...lines.filter((one) => !one.isMarked)];
 }
 
-const inWords = (path: string) => (path === '**' ? 'every file, but none that often hold keys' : KEYS.test(path) && !path.includes('*') ? `${path}, which often holds keys` : path);
+const inWords = (path: string) => (path === '**' ? 'every file, but none that often hold keys' : HOLDS_KEYS.test(path) && !path.includes('*') ? `${path}, which often holds keys` : path);
 
 export interface AddedLine {
   kind: 'name' | 'theme' | 'category' | 'tab' | 'command' | 'settings';

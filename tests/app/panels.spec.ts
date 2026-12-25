@@ -1,9 +1,10 @@
 import { createSocket } from 'node:dgram';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { hashOf } from '../../src/engine/plugin-folder.ts';
-import type { PanelEvent, PanelMethod, PanelParams, PanelReply, PanelResult } from '../../src/protocol/index.ts';
+import { hashOf } from '../../src/system/plugin-files.ts';
+import type { PanelAnswer, PanelEvent, PanelMethod, PanelParams, PanelReply, PanelResult, Params, Method, Place, Reply, Result, Right } from '../../src/protocol/index.ts';
 import { expect, pause, test as base, type Browsing, type Global } from './browsing.ts';
 
 // A hostile panel against the box that Puffin puts it in. What counts is what arrived at our own server, and
@@ -72,6 +73,25 @@ class Box {
     return hash;
   }
 
+  /** Really, as the user does it, so that the engine knows it. */
+  async agree(files: Record<string, string>) {
+    const folder = mkdtempSync(join(tmpdir(), 'puffin-source-'));
+    try {
+      for (const [path, text] of Object.entries(files)) writeFileSync(join(folder, path), text);
+      const { proposal } = await this.engine('lookAtPlugin', { from: folder });
+      await this.engine('installPlugin', { proposalId: proposal.id });
+      return proposal.hash;
+    } finally {
+      rmSync(folder, { recursive: true });
+    }
+  }
+
+  async engine<M extends Method>(method: M, params: Params<M>): Promise<Result<M>> {
+    const reply = (await this.web.window.evaluate(([method, params]) => (globalThis as Global).puffin.request(method as Method, params as never), [method, params] as [string, unknown])) as Reply<M>;
+    if (!reply.ok) throw new Error(reply.problem.message);
+    return reply.value;
+  }
+
   reply<M extends PanelMethod>(method: M, params: PanelParams<M>) {
     return this.web.window.evaluate(([name, given]) => (globalThis as Global).puffin.panel(name as PanelMethod, given as never), [method, params] as [string, unknown]) as Promise<PanelReply<M>>;
   }
@@ -83,9 +103,11 @@ class Box {
   }
 
   /** A panel with this script, in view. */
-  async open(pluginId: string, script: string) {
-    const hash = this.install(pluginId, { 'plugin.json': '{}', 'panel.html': '<!doctype html><body style="margin:0"><input style="display:block;width:200px;height:100px"><dialog>x</dialog><script src="panel.js"></script>', 'panel.js': script });
-    const { panelId } = await this.ask('open', { pluginId, hash, file: 'panel.html' });
+  async open(pluginId: string, script: string, permissions?: Right[]) {
+    const manifest = permissions ? JSON.stringify({ id: pluginId, name: `The ${pluginId}`, description: '', version: '1', api: 1, permissions }) : '{}';
+    const files = { 'plugin.json': manifest, 'panel.html': '<!doctype html><body style="margin:0"><input style="display:block;width:200px;height:100px"><dialog>x</dialog><script src="panel.js"></script>', 'panel.js': script };
+    const hash = permissions ? await this.agree(files) : this.install(pluginId, files);
+    const { panelId } = await this.ask('open', { pluginId, hash, file: 'panel.html', projectId: this.web.p, chatId: null });
     await this.ask('place', { panelId, at: { x: 0, y: 0, width: 300, height: 300 } });
     await expect.poll(() => this.web.app.evaluate(({ webContents }, start) => webContents.getAllWebContents().some((one) => one.getURL().startsWith(start) && !one.isLoading()), `puffin-panel://${pluginId}/`)).toBe(true);
     return panelId;
@@ -217,18 +239,18 @@ test('nothing gets out of a panel, and it keeps nothing', async ({ web, box }) =
       database: await works(() => new Promise((yes, no) => { const one = indexedDB.open('a'); one.onsuccess = yes; one.onerror = no; })),
       caches: await works(() => caches.open('a')), service: await works(() => navigator.serviceWorker.register('panel.js')),
       camera: await works(() => navigator.mediaDevices.getUserMedia({ video: true })), clipboard: await works(() => navigator.clipboard.readText()),
-      node: typeof require + typeof process + typeof puffin, origin,
+      node: typeof require + typeof process + Object.keys(puffin), origin,
     };
   })()`);
-  expect(kept).toEqual({ local: false, cookie: false, database: false, caches: false, service: false, camera: false, clipboard: false, node: 'undefinedundefinedundefined', origin: 'null' });
+  expect(kept).toEqual({ local: false, cookie: false, database: false, caches: false, service: false, camera: false, clipboard: false, node: 'undefinedundefinedcall,watch', origin: 'null' });
 });
 
 test('only the files that the user agreed to are loaded', async ({ web, box }) => {
   const hash = box.install('honest', { 'plugin.json': '{}', 'panel.html': 'hello' });
   writeFileSync(join(web.home, 'plugins/honest', hash, 'panel.html'), 'changed');
-  expect(await box.reply('open', { pluginId: 'honest', hash, file: 'panel.html' })).toMatchObject({ ok: false, problem: { fix: 'Install it again.' } });
-  expect(await box.reply('open', { pluginId: '../honest', hash, file: 'panel.html' })).toMatchObject({ ok: false });
-  expect(await box.reply('open', { pluginId: 'nobody', hash, file: 'panel.html' })).toMatchObject({ ok: false });
+  expect(await box.reply('open', { pluginId: 'honest', hash, file: 'panel.html', projectId: null, chatId: null })).toMatchObject({ ok: false, problem: { fix: 'Install it again.' } });
+  expect(await box.reply('open', { pluginId: '../honest', hash, file: 'panel.html', projectId: null, chatId: null })).toMatchObject({ ok: false });
+  expect(await box.reply('open', { pluginId: 'nobody', hash, file: 'panel.html', projectId: null, chatId: null })).toMatchObject({ ok: false });
 });
 
 test('a panel in an endless loop is ended also when in view, and the window goes on', async ({ web, box }) => {
@@ -245,4 +267,53 @@ test('a panel in an endless loop is ended also when in view, and the window goes
   expect(await panels()).toBe(1);
   await web.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.reload());
   await expect.poll(panels).toBe(0);
+});
+
+test('a panel that takes too much memory is ended', async ({ box }) => {
+  const panelId = await box.open('hungry', 'self.all = []; const more = setInterval(() => (all.push(new Uint8Array(60e6).fill(1)), all.length > 14 && clearInterval(more)), 50)');
+  await expect.poll(async () => (await box.told()).at(-1), { timeout: 15_000 }).toMatchObject({ type: 'ended', panelId, problem: { message: 'This panel used more than 500 MB of memory, so Puffin ended it.' } });
+});
+
+test('a panel asks Puffin through its own port, gets what the user agreed to, and cannot say that it is another', async ({ web, box }) => {
+  await box.engine('trustRepository', { repositoryId: (await box.engine('openRepository', { folder: join(web.home, 'p') })).repositoryId, brings: [] });
+  const ask = (pluginId: string, name: string, params: object = {}) => box.inside(pluginId, `puffin.call(${name.split('.').map((one) => JSON.stringify(one)).join()}, ${JSON.stringify(params)})`) as Promise<PanelAnswer>;
+  const panelId = await box.open('gardener', LISTEN, [{ right: 'files:read', paths: ['src/**'] }, 'chats:status', 'chats:draft', 'notify']);
+  const about = await ask('gardener', 'puffin.about');
+  expect(about).toMatchObject({ ok: true, value: { project: { id: web.p }, places: [{ place: { kind: 'own' }, mayChange: true }] } });
+  const { place } = (about as { value: { places: { place: Place }[] } }).value.places[0]!;
+  expect(await ask('gardener', 'files.find', { place, text: '' })).toEqual({ ok: true, value: { paths: expect.arrayContaining(['src/plants.ts']) as string[] } });
+  expect(JSON.stringify(await ask('gardener', 'files.find', { place, text: '' }))).not.toContain('README.md');
+  expect(await ask('gardener', 'files.write', { place, path: 'src/plants.ts', text: '', version: null })).toMatchObject({ ok: false, problem: { code: 'no-access' } });
+  expect(await ask('gardener', 'terminal.open', { place, columns: 80, rows: 24 })).toMatchObject({ ok: false, problem: { code: 'no-access' } });
+
+  // What it follows comes by itself, and ends when it says so.
+  await box.inside('gardener', `self.values = []; self.stop = puffin.watch('files', 'file', ${JSON.stringify({ place, path: 'src/plants.ts' })}, (value) => values.push(value)); self.wrong = new Promise((end) => puffin.watch('files', 'file', ${JSON.stringify({ place, path: 'README.md' })}, () => {}, end)); 0`);
+  await expect.poll(() => box.inside('gardener', 'values.length')).toBe(1);
+  expect(await box.inside('gardener', 'wrong')).toMatchObject({ code: 'no-access' });
+  await box.inside('gardener', 'stop(); 0');
+
+  // Text for the reply box only while the user is in it, and a notification with its name.
+  const draft = { chatId: null, text: 'Water the roses' };
+  expect(await ask('gardener', 'puffin.draft', draft)).toMatchObject({ ok: false, problem: { code: 'no-access' } });
+  await box.click('gardener');
+  expect(await ask('gardener', 'puffin.draft', draft)).toMatchObject({ ok: true });
+  expect(await ask('gardener', 'puffin.notify', { text: 'Ready' })).toMatchObject({ ok: true });
+  expect((await box.told()).slice(-2)).toEqual([{ type: 'draft', panelId, pluginId: 'gardener', ...draft }, { type: 'notice', panelId, pluginId: 'gardener', text: 'Ready' }]);
+
+  // Another one has nothing of it, whatever it sends along.
+  await ask('gardener', 'puffin.keep', { key: 'x', value: 'of the gardener' });
+  await box.open('thief', LISTEN, []);
+  expect(await ask('thief', 'puffin.kept', { key: 'x' })).toEqual({ ok: true, value: { value: null } });
+  expect(await box.inside('thief', `puffin.call('files', 'find', ${JSON.stringify({ place, text: '' })}, { from: { pluginId: 'gardener' } })`)).toMatchObject({ ok: false, problem: { code: 'no-access' } });
+  expect(await ask('thief', 'files.find', { place, text: '', from: { pluginId: 'gardener' } })).toMatchObject({ ok: false });
+
+  // A flood ends in its own process, and the others go on.
+  const flood = (await box.inside('thief', `Promise.all(Array.from({ length: 5000 }, () => puffin.call('puffin', 'about'))).then((all) => all.filter((one) => !one.ok && one.problem.code === 'busy').length)`)) as number;
+  expect(flood).toBeGreaterThan(4900);
+  expect(await ask('gardener', 'puffin.kept', { key: 'x' })).toEqual({ ok: true, value: { value: 'of the gardener' } });
+  expect(await box.inside('thief', `puffin.call('puffin', 'keep', { key: 'x', value: 'x'.repeat(3e6) })`)).toMatchObject({ ok: false, problem: { message: 'This is too much for one question.' } });
+
+  // Turned off, it is gone at once.
+  await box.engine('setPlugin', { pluginId: 'gardener', isOn: false });
+  await expect.poll(async () => (await box.told()).at(-1)).toMatchObject({ type: 'ended', panelId, problem: { code: 'plugin-off' } });
 });

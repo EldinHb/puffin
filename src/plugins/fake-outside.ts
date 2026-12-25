@@ -1,7 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { ProblemError } from '../protocol/index.ts';
-import licence from './moss/LICENSE.txt?raw';
-import slab from './moss/slab.woff2?inline';
+import { licence, slab } from './moss/files.ts';
 
 // Plays the git addresses of plugins with the fake agent. A folder on this computer is real there too.
 
@@ -10,7 +9,7 @@ const moss = {
   theme: { seed: '#5f8a3a', sizes: { 'r-l': 10, 'font-display': ['Moss Slab', 'Roboto Slab'] }, fonts: [{ name: 'Moss Slab', file: 'fonts/slab.woff2' }] },
 };
 /** Of moss. */
-const FONT: [string, Buffer][] = [['fonts/slab.woff2', Buffer.from(slab.slice(slab.indexOf(',') + 1), 'base64')], ['fonts/LICENSE.txt', Buffer.from(licence)]];
+const FONT: [string, Buffer][] = [['fonts/slab.woff2', Buffer.from(slab, 'base64')], ['fonts/LICENSE.txt', Buffer.from(licence)]];
 const size = {
   id: 'app-size', name: 'App size', description: 'Shows how large your app is, and what grew.', version: '1.0', api: 1,
   permissions: [{ right: 'files:read', paths: ['dist/stats.json'] }],

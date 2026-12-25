@@ -1,7 +1,8 @@
 import { app, WebContentsView, type Input, type Rectangle, type Session, type WebContents } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import { PRODUCT, type Problem } from '../../protocol/index.ts';
+import { CORE, MOST_ASKED, MOST_CALLS, PRODUCT, ProblemError, toProblem, type From, type PanelAnswer, type Problem } from '../../protocol/index.ts';
+import type { EngineLink } from '../engine-link.ts';
 
 /** How often it is asked whether it is still there, in milliseconds, and how many times without an answer it gets. */
 const ASK = 1000;
@@ -13,6 +14,10 @@ const MOST_MEMORY = 500 * 1024;
 /** After it got the keyboard, for the click that brought it there to come in, in milliseconds. */
 const SOON = 150;
 const STILL_QUALITY = 85;
+const MOST_FOLLOWED = 50;
+/** Questions that it can ask at once, and how many more each second. */
+const BURST = 200;
+const A_SECOND = 50;
 
 export interface AroundPanel {
   /** Whether the window takes this key, and then the panel does not see it. */
@@ -22,6 +27,8 @@ export interface AroundPanel {
   /** It has the keyboard, and the user did not bring it there. */
   giveBack(): void;
   ended(problem: Problem): void;
+  /** Something that the engine allowed and the window shows. */
+  tell(event: { type: 'draft'; chatId: string | null; text: string } | { type: 'notice'; text: string }): void;
 }
 
 /**
@@ -39,8 +46,12 @@ export class Panel {
   private answered = 0;
   private readonly asking: NodeJS.Timeout;
   private hasEnded = false;
+  private calls = 0;
+  private left = BURST;
+  /** What ends each thing that it follows, by the number that its preload gave. Null while it is starting. */
+  private readonly followed = new Map<number, (() => void) | null>();
 
-  constructor(session: Session, address: string, private readonly around: AroundPanel) {
+  constructor(session: Session, address: string, readonly from: From, private readonly engine: () => EngineLink | null, private readonly around: AroundPanel) {
     this.view = new WebContentsView({
       webPreferences: {
         session, preload: join(import.meta.dirname, '../preload/panel.cjs'),
@@ -65,7 +76,7 @@ export class Panel {
     this.view.setVisible(at !== null);
     if (at || !this.isOfUser) return;
     // One that nobody sees would go on getting the keys.
-    this.left();
+    this.gone();
     this.around.giveBack();
   }
 
@@ -76,7 +87,7 @@ export class Panel {
   }
 
   /** The user went elsewhere. */
-  left() {
+  gone() {
     this.isOfUser = false;
   }
 
@@ -89,6 +100,8 @@ export class Panel {
     if (this.hasEnded) return;
     this.hasEnded = true;
     clearInterval(this.asking);
+    for (const stop of this.followed.values()) stop?.();
+    this.followed.clear();
     if (this.page.isDestroyed()) return;
     // One that is busy without end would go on for seconds.
     this.page.forcefullyCrashRenderer();
@@ -103,6 +116,7 @@ export class Panel {
 
   /** Counted in questions and not in time, so that a Mac that slept does not end it. */
   private ask() {
+    this.left = Math.min(BURST, this.left + A_SECOND);
     if (this.asked - this.answered >= (this.answered ? MISSES : FIRST_MISSES)) return this.end(`This panel did not answer any more, so ${PRODUCT} ended it.`);
     this.page.send('there', ++this.asked);
     const pid = this.page.getOSProcessId();
@@ -110,8 +124,62 @@ export class Panel {
     if (memory > MOST_MEMORY) this.end(`This panel used more than ${MOST_MEMORY / 1024} MB of memory, so ${PRODUCT} ended it.`);
   }
 
+  /** One question. Whose it is, this view says and not the question. */
+  private async answer(work: (engine: EngineLink) => Promise<unknown>, question: unknown[]): Promise<PanelAnswer> {
+    const isLast = ++this.calls > MOST_CALLS || --this.left < 0;
+    try {
+      if (isLast) throw new ProblemError('busy', 'This plugin asks too much at once.', 'Its author has to repair this.');
+      if (JSON.stringify(question).length > MOST_ASKED) throw new ProblemError('invalid', 'This is too much for one question.');
+      const engine = this.engine();
+      if (!engine || this.hasEnded) throw new ProblemError('offline', 'Puffin’s engine is not there now.', 'Try again in a moment.');
+      return { ok: true, value: await work(engine) };
+    } catch (error) {
+      return { ok: false, problem: toProblem(error) };
+    } finally {
+      this.calls--;
+      this.left = Math.max(0, this.left);
+    }
+  }
+
+  private async call(engine: EngineLink, pluginId: string, name: string, params: unknown): Promise<unknown> {
+    const isDraft = pluginId === CORE && name === 'draft';
+    if (isDraft && !this.isOfUser) throw new ProblemError('no-access', 'A plugin can only put text in your reply box while you use its panel.');
+    const { value } = await engine.ask('callPlugin', { pluginId, name, params, from: this.from });
+    if (isDraft) this.around.tell({ type: 'draft', ...(params as { chatId: string | null; text: string }) });
+    if (pluginId === CORE && name === 'notify') this.around.tell({ type: 'notice', ...(params as { text: string }) });
+    return value;
+  }
+
+  private async start(engine: EngineLink, number: number, pluginId: string, topic: string, params: unknown) {
+    if (this.followed.size >= MOST_FOLLOWED || this.followed.has(number)) throw new ProblemError('busy', 'This plugin follows too much at once.', 'Its author has to repair this.');
+    this.followed.set(number, null);
+    const send = (name: string, value: unknown) => {
+      if (this.followed.has(number) && !this.page.isDestroyed()) this.page.send(name, number, value);
+    };
+    try {
+      const stop = await engine.watch({ pluginId, topic, params, from: this.from }, (value) => send('value', value), (problem) => {
+        send('over', problem);
+        this.followed.delete(number);
+      });
+      if (this.followed.has(number)) this.followed.set(number, stop);
+      else stop(); // It ended while it was starting.
+    } catch (error) {
+      this.followed.delete(number);
+      throw error;
+    }
+    return null;
+  }
+
   private follow() {
     const { page } = this;
+    const { ipc } = page;
+    ipc.handle('call', (_, pluginId: string, name: string, params: unknown) => this.answer((engine) => this.call(engine, pluginId, name, params), [pluginId, name, params]));
+    ipc.handle('watch', (_, number: number, pluginId: string, topic: string, params: unknown) => this.answer((engine) => this.start(engine, number, pluginId, topic, params), [number, pluginId, topic, params]));
+    ipc.on('unwatch', (_, number: number) => {
+      const stop = this.followed.get(number);
+      this.followed.delete(number);
+      stop?.();
+    });
     page.ipc.on('here', (_, count: unknown) => {
       if (typeof count === 'number' && count <= this.asked) this.answered = Math.max(this.answered, count);
     });

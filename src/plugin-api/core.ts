@@ -1,0 +1,44 @@
+import { z } from 'zod';
+import { Place } from '../protocol/index.ts';
+import { contract } from './contract.ts';
+
+const id = z.string().min(1);
+const nothing = z.object({});
+
+export const SomeChat = z.object({
+  id,
+  title: z.string(),
+  /** "needs-you": the agent waits for an answer of the user. */
+  state: z.enum(['working', 'needs-you', 'done', 'stopped', 'failed', 'new']),
+  updatedAt: z.number(),
+});
+export type SomeChat = z.infer<typeof SomeChat>;
+
+/**
+ * What Puffin itself offers to plugins from outside, under the name of `CORE`. Here null means that no right is needed. All of it is
+ * about the project in which the user opened the panel, and nothing else can be named.
+ */
+export const core = contract({
+  calls: {
+    /** Where it is. Without a project there are no places. */
+    about: {
+      permission: null,
+      params: z.strictObject({}),
+      result: z.object({ project: z.object({ id, name: z.string() }).nullable(), chatId: id.nullable(), places: z.array(z.object({ place: Place, name: z.string(), mayChange: z.boolean() })) }),
+    },
+    /** What the plugin keeps, on this computer and in all projects. Null when there is nothing under this name. */
+    kept: { permission: null, params: z.strictObject({ key: z.string().min(1).max(100) }), result: z.object({ value: z.unknown() }) },
+    /** Null takes it away. All of a plugin together can be 5 MB. */
+    keep: { permission: null, params: z.strictObject({ key: z.string().min(1).max(100), value: z.unknown() }), result: nothing },
+    /** The newest 200 texts, oldest first. What looks like a key is hidden. */
+    messages: { permission: 'chats:read', params: z.strictObject({ chatId: id }), result: z.object({ messages: z.array(z.object({ from: z.enum(['user', 'agent']), text: z.string(), at: z.number() })) }) },
+    /** Adds text to the reply box of a chat, or of a new one. The user sends it. Only from a panel in which the user is. */
+    draft: { permission: 'chats:draft', params: z.strictObject({ chatId: id.nullable(), text: z.string().trim().min(1).max(20_000) }), result: nothing },
+    /** At most five in an hour. The name of the plugin comes first. */
+    notify: { permission: 'notify', params: z.strictObject({ text: z.string().trim().min(1).max(200) }), result: nothing },
+  },
+  topics: {
+    /** Of this project, the newest first. Again at every change. */
+    chats: { permission: 'chats:status', params: z.strictObject({}), value: z.object({ chats: z.array(SomeChat) }) },
+  },
+});

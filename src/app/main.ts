@@ -101,7 +101,7 @@ function openWindow() {
   // With the fake agent it is played, unless a test wants the real one.
   if (home.agent === 'fake' && process.env.PUFFIN_BROWSER !== 'real') browser = new FakeBrowser(tellBrowser);
   else browser = new Browser(window, home.folder, tellBrowser, app.isPackaged || !isHidden ? undefined : testNames(process.env.PUFFIN_TEST_NAMES));
-  panels = new Panels(window, join(home.folder, 'plugins'), (event) => window?.webContents.send('panel', event));
+  panels = new Panels(window, join(home.folder, 'plugins'), () => link, (event) => window?.webContents.send('panel', event));
   // A page of the window that is not there cannot say where these go.
   const left = () => {
     browser?.hideAll();
@@ -168,7 +168,7 @@ ipcMain.on('engine:connect', (event, connection: number) => {
     onProjects: (projectIds) => void browser?.keepOnly(projectIds),
     onWork: (work, tell) => browser?.work(work, tell),
     onLeft: () => browser?.engineLeft(),
-  });
+  }, (id, hash) => panels?.keepOnly(id, hash));
 });
 
 ipcMain.on('engine:send', (event, connection: number, message: ClientMessage) => {

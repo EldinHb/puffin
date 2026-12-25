@@ -72,6 +72,16 @@ export type Manifest = z.infer<typeof Manifest>;
 /** Of what an outside plugin can use. The first number is `api`. Within it things are only added. */
 export const PLUGIN_API = '1.0';
 
+/**
+ * A plugin from outside that asks something of Puffin or of another plugin, with exactly which version, and the project
+ * and chat in which the user has it open. The app fills it in, which knows whose panel asks. The plugin has no say in it.
+ */
+export const From = z.strictObject({ pluginId: id, hash: id, projectId: id.nullable(), chatId: id.nullable() });
+export type From = z.infer<typeof From>;
+
+/** The name under which such a plugin asks what Puffin itself offers, as if that were a plugin too. */
+export const CORE = 'puffin';
+
 /** What Puffin found in the folder of a plugin. With an "error" it does not load. */
 export const Finding = z.object({
   level: z.enum(['error', 'warning']),

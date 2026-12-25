@@ -1,7 +1,8 @@
 import { protocol, session, type BrowserWindow, type Session } from 'electron';
 import { join } from 'node:path';
-import { hashOf, readFolder } from '../../engine/plugin-folder.ts';
-import { panelRequests, ProblemError, type Key, type PanelEvent, type PanelMethod, type PanelParams, type PanelResult } from '../../protocol/index.ts';
+import { hashOf, readFolder } from '../../system/plugin-files.ts';
+import { panelRequests, ProblemError, type Key, type Problem, type PanelEvent, type PanelMethod, type PanelParams, type PanelResult } from '../../protocol/index.ts';
+import type { EngineLink } from '../engine-link.ts';
 import { isTaken, keyOf } from '../taken-keys.ts';
 import { Panel } from './panel.ts';
 
@@ -38,10 +39,11 @@ export class Panels {
     private readonly window: BrowserWindow,
     /** Where the engine keeps the plugins that the user agreed to. */
     private readonly folder: string,
+    private readonly engine: () => EngineLink | null,
     private readonly tell: (event: PanelEvent) => void,
   ) {
     window.webContents.on('focus', () => {
-      for (const one of this.panels.values()) one.left();
+      for (const one of this.panels.values()) one.gone();
     });
   }
 
@@ -52,6 +54,16 @@ export class Panels {
     return Promise.resolve((this.handlers[method] as (params: unknown) => PanelResult<M> | Promise<PanelResult<M>>)(checked.data));
   }
 
+  /** A panel only lives as long as its plugin is on in this version. The window hears of it as of any plugin, and closes its place. */
+  keepOnly(pluginId: string, hash: string | null) {
+    for (const [id, { from }] of [...this.panels]) if (from.pluginId === pluginId && from.hash !== hash) this.end(id, { code: 'plugin-off', message: hash === null ? 'This plugin was turned off.' : 'Another version of this plugin is in use now.', fix: hash === null ? null : 'Open it again.' });
+  }
+
+  private end(panelId: string, problem: Problem) {
+    this.close(panelId);
+    this.tell({ type: 'ended', panelId, problem });
+  }
+
   /** The window is loaded again, and knows none of them. */
   closeAll() {
     this.taken = [];
@@ -59,28 +71,27 @@ export class Panels {
   }
 
   private readonly handlers: Handlers = {
-    open: async ({ pluginId, hash, file }) => {
+    open: async ({ file, ...from }) => {
+      const { pluginId, hash } = from;
       if (this.panels.size >= MOST_PANELS) throw new ProblemError('invalid', `There are ${MOST_PANELS} panels open.`, 'Close some first.');
       const own = await this.sessionOf(pluginId, hash);
-      const panel: Panel = new Panel(own, `${SCHEME}://${pluginId}/${file.split('/').map(encodeURIComponent).join('/')}`, {
+      const panel: Panel = new Panel(own, `${SCHEME}://${pluginId}/${file.split('/').map(encodeURIComponent).join('/')}`, from, this.engine, {
         takes: (input) => {
           if (!isTaken(this.taken, input)) return false;
           if (input.type === 'keyDown' && !input.isAutoRepeat) {
-            panel.left();
+            panel.gone();
             this.window.webContents.focus(); // First, so that the next key is of the window already.
             this.tell({ type: 'key', panelId: panel.id, ...keyOf(input) });
           }
           return true;
         },
         focused: () => {
-          for (const one of this.panels.values()) if (one !== panel) one.left();
+          for (const one of this.panels.values()) if (one !== panel) one.gone();
           this.tell({ type: 'focused', panelId: panel.id });
         },
         giveBack: () => this.window.webContents.focus(),
-        ended: (problem) => {
-          this.close(panel.id);
-          this.tell({ type: 'ended', panelId: panel.id, problem });
-        },
+        tell: (event) => this.tell({ ...event, panelId: panel.id, pluginId }),
+        ended: (problem) => this.end(panel.id, problem),
       });
       this.panels.set(panel.id, panel);
       this.window.contentView.addChildView(panel.view);
@@ -94,7 +105,7 @@ export class Panels {
     },
     focus: ({ panelId }) => {
       const panel = this.panel(panelId);
-      for (const one of this.panels.values()) one.left();
+      for (const one of this.panels.values()) one.gone();
       panel.focus();
       return {};
     },

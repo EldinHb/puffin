@@ -5,7 +5,8 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { hashOf, readPlugin } from '../src/engine/plugin-folder.ts';
+import { readPlugin } from '../src/engine/plugin-folder.ts';
+import { hashOf } from '../src/system/plugin-files.ts';
 import { fetchPlugin, gitAddress, isSameAddress } from '../src/engine/plugin-git.ts';
 
 // With real git and hostile repositories. Nothing leaves this computer.

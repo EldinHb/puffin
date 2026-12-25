@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { Plugin, PluginProposal } from './plugins.ts';
+import { From, Plugin, PluginProposal } from './plugins.ts';
 import { Problem } from './problem.ts';
 import { Access, Agent, AgentMessage, Brought, Chat, FileDiff, Item, Kept, LowRoom, Pointed, Project, ProjectRepository, Prompt, Repository, Source, Task, Turn, WorkerMode } from './records.ts';
 
@@ -234,12 +234,12 @@ export const requests = {
   removePlugin: { params: z.strictObject({ pluginId: id, isForGood: z.boolean().default(false) }), result: nothing },
   undoRemovePlugin: { params: z.strictObject({ pluginId: id }), result: nothing },
   /** What `name` takes and gives is in the contract of the plugin. Refused with "plugin-off" when it is not on. */
-  callPlugin: { params: z.strictObject({ pluginId: id, name: id, params: z.unknown() }), result: z.object({ value: z.unknown() }) },
+  callPlugin: { params: z.strictObject({ pluginId: id, name: id, params: z.unknown(), from: From.optional() }), result: z.object({ value: z.unknown() }) },
   /**
    * Follows a topic of a plugin; its values come as "plugin" messages with this `watchId`, made by the
    * window. It ends with the connection. After a new one, ask again: the first value is complete.
    */
-  watchPlugin: { params: z.strictObject({ watchId: id, pluginId: id, topic: id, params: z.unknown() }), result: nothing },
+  watchPlugin: { params: z.strictObject({ watchId: id, pluginId: id, topic: id, params: z.unknown(), from: From.optional() }), result: nothing },
   unwatchPlugin: { params: z.strictObject({ watchId: id }), result: nothing },
   /** Send true each time the user comes back to the window: what follows the disk looks again at once. While it is hidden, nothing looks by itself. */
   setInView: { params: z.strictObject({ isInView: z.boolean() }), result: nothing },

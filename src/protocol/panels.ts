@@ -12,7 +12,7 @@ const nothing = z.object({});
 /** What the window can ask of the app about panels. */
 export const panelRequests = {
   /** Not on the screen before `place`. `file` is one of the plugin, of exactly this version. */
-  open: { params: z.strictObject({ pluginId: z.string().regex(/^[a-z][a-z0-9-]*$/), hash: z.string().regex(/^[0-9a-f]{64}$/), file: z.string().min(1).max(200) }), result: panel },
+  open: { params: z.strictObject({ pluginId: z.string().regex(/^[a-z][a-z0-9-]*$/), hash: z.string().regex(/^[0-9a-f]{64}$/), file: z.string().min(1).max(200), /** Where the user has it open. All that it can ask is about this project. */ projectId: id.nullable(), chatId: id.nullable() }), result: panel },
   /** As with a page of the browser: in the pixels of the window, or null to take it away. */
   place: { params: panel.extend({ at: z.strictObject({ x: z.number(), y: z.number(), width: z.number().min(0), height: z.number().min(0), radius: z.number().min(0).max(200).optional() }).nullable() }), result: nothing },
   /** The user went there with a key. Only this and a click give a panel the keyboard. */
@@ -24,6 +24,14 @@ export const panelRequests = {
   close: { params: panel, result: nothing },
 } satisfies Record<string, { params: z.ZodType; result: z.ZodType }>;
 
+/** What a panel gets back. An error that it cannot read would be lost on its way there. */
+export type PanelAnswer = { ok: true; value: unknown } | { ok: false; problem: Problem };
+
+/** In characters, of one question of a panel. */
+export const MOST_ASKED = 2_000_000;
+/** At the same time. */
+export const MOST_CALLS = 50;
+
 export type PanelMethod = keyof typeof panelRequests;
 export type PanelParams<M extends PanelMethod> = z.input<(typeof panelRequests)[M]['params']>;
 export type PanelResult<M extends PanelMethod> = z.output<(typeof panelRequests)[M]['result']>;
@@ -34,5 +42,9 @@ export type PanelEvent =
   | { type: 'focused'; panelId: string }
   /** The user pressed one of `keys` there. The window has the keyboard by now. */
   | ({ type: 'key'; panelId: string; code: string } & Key)
+  /** The user has to see that this is text of a plugin. Add it to the reply box of this chat, or of a new one, and send nothing. */
+  | { type: 'draft'; panelId: string; pluginId: string; chatId: string | null; text: string }
+  /** Show a notification with the name of the plugin in front. */
+  | { type: 'notice'; panelId: string; pluginId: string; text: string }
   /** Puffin ended it. Say so in its place, with a way to open it again. */
   | { type: 'ended'; panelId: string; problem: Problem };

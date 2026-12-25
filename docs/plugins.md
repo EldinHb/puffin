@@ -1,6 +1,6 @@
 # Plugins from outside and Plugin Studio: the design of milestone 6
 
-Decided. **Built so far:** what a theme may say, the checker of a folder, and Ledger as a folder (P1); looking, installing, versions, going back and removing (P2). Both without their screens. **Measured** means tried in hidden Electron 45.8.2 with hostile code of our own. It builds on the plugin API in [tools.md](tools.md).
+Decided. **Built so far of P3:** panels in their box, the port, and the rights at each call. **Before that:** what a theme may say, the checker of a folder, and Ledger as a folder (P1); looking, installing, versions, going back and removing (P2). Both without their screens. **Measured** means tried in hidden Electron 45.8.2 with hostile code of our own. It builds on the plugin API in [tools.md](tools.md).
 
 **In one paragraph.** A plugin is a folder with a `plugin.json`. Small things (themes, commands, settings, badges, words for agents) are data, and Puffin draws them. Larger things are panels, in a process of their own. Its other code runs in a sealed process of the engine. Both can only ask Puffin, and get what you agreed to. In Orca, by its documentation, the workers of a plugin can do anything on the computer. Here no plugin can.
 
@@ -25,7 +25,7 @@ Decided. **Built so far:** what a theme may say, the checker of a folder, and Le
 
 ## 2. How it runs
 
-**A panel** is a view of its own on top of the window, like a page of the browser, with a process per plugin and no origin. A frame in the window was the first plan, but it can take the keyboard at any time. The price: the window puts a picture in its place while a menu floats over it. It has no network, storage, windows, camera or dialogs, and one message port. The port says which plugin asks, and not the message.
+**A panel** is a view of its own on top of the window, like a page of the browser, with a process per plugin and no origin. A frame in the window was the first plan, but it can take the keyboard at any time. The price: the window puts a picture in its place while a menu floats over it. It has no network, storage, windows, camera or dialogs. It asks through `puffin.call` and `puffin.watch`, and the app says which plugin that is, in which version and in which project it is open. The question cannot. At most 50 questions run at once, and a flood stays in the process of the plugin.
 
 | Measured | |
 | --- | --- |
@@ -65,7 +65,8 @@ Asked in the fixed window of the prototype, answered over a channel that no plug
 | `notify` | Send you notifications | |
 
 - **Together they can be more.** Reading files or chats with a host is a consent of its own, marked: “Can send files of your project to api.example.com”.
-- **Checked in the engine at every call,** by the `permission` in the contract. `null` stays never.
+- **Checked in the engine at every call,** by the `permission` in the contract. `null` stays never. **What is open is one list** (`src/engine/plugin-gate.ts`): a call that is not in it is refused, also when its contract names a right, and a test fails until somebody decided. The list says which paths a call reads, changes or lists; those are checked as asked and at the end of all links, and again with every value that is sent. Answers lose the names that were not agreed to. A link to GitHub is refused, only a number of the project's own repository counts.
+- **What Puffin itself offers** is in `src/plugin-api/core.ts`: where the panel is open, what the plugin keeps (5 MB), its project's chats, their texts without what looks like a key, a draft, a notification. A draft only counts while the user is in the panel.
 - **Never, and so without a name:** sign-ins and keys, approving, accepting, sending a message, committing, pushing, posting, the terminal, the pages of the browser, modes, spending, other plugins and their data.
 - **What is left:** in its own box a panel can draw anything, also something that looks like an approval. The bar above it is Puffin's and names the plugin, no real approval is ever in a plugin's tab, and Puffin never asks for a password. A plugin can also misuse a right that it has.
 

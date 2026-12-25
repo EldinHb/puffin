@@ -228,7 +228,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
         return {};
       },
       loadPluginFont: async ({ pluginId, hash, file }) => ({ data: await outside.font(pluginId, hash, file) }),
-      callPlugin: async ({ pluginId, name, params }) => ({ value: await plugins.call(pluginId, name, params) }),
+      callPlugin: async ({ pluginId, name, params, from }) => ({ value: await plugins.call(pluginId, name, params, from) }),
       watchPlugin: async ({ watchId, ...what }, { send, watches }) => {
         await plugins.watch(watches, watchId, what, (value) => send({ type: 'plugin', watchId, value }), (error) => {
           if (!(error instanceof ProblemError)) logFault(`following ${what.pluginId}`, error);
