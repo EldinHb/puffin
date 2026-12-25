@@ -3,9 +3,11 @@ import { resolve } from 'node:path';
 import type { EngineHalf, Host, TopicValue } from '../../plugin-api/index.ts';
 import { ProblemError, type FileDiff, type Problem } from '../../protocol/index.ts';
 import { decode, withPlainEnds } from '../files/text.ts';
+import { Glance } from '../glance.ts';
+import { looking, type Looking } from '../looking.ts';
 import { isMissing, locate } from '../paths.ts';
 import { statusOf } from '../status.ts';
-import { oneAtATime, watched } from '../watched.ts';
+import { watched } from '../watched.ts';
 import { git as contract, manifest, type GitState } from './contract.ts';
 import { OwnGit } from './own.ts';
 import { isSame, GitHub, type Address } from './github.ts';
@@ -40,6 +42,8 @@ export const gitWith = (paces: Paces) => ({
     let hasStopped = false;
     /** What goes on now, in words. Two repositories can do the same at once. */
     const busy = new Set<{ what: string }>();
+    /** Of the repositories on the screen. */
+    const shown = new Set<Looking>();
 
     async function topOf(repositoryId: string): Promise<string> {
       const { folder } = await host.folderOf({ kind: 'own', repositoryId });
@@ -59,6 +63,8 @@ export const gitWith = (paces: Paces) => ({
       } finally {
         busy.delete(one);
         host.changed();
+        for (const { again } of shown) again(); // It is known that something is different, so no event has to say it.
+        host.acted();
       }
     }
     const change = <T>(repositoryId: string, what: string, work: (top: string) => Promise<T>) => during(what, () => host.inTurn(repositoryId, async () => work(await topOf(repositoryId))));
@@ -130,27 +136,37 @@ export const gitWith = (paces: Paces) => ({
 
     async function follow(repositoryId: string, send: (state: GitState) => void, refuse: (error: unknown) => void) {
       const top = await topOf(repositoryId);
+      const folders = (await gitIn(top)('rev-parse', '--absolute-git-dir', '--git-common-dir')).trimEnd().split('\n').map((one) => resolve(top, one));
       let last = '';
       let hasEnded = false;
+      const glance = new Glance(host, top);
       const tell = async () => {
-        const began = Date.now();
+        await glance.begin();
         const state = { ...(await stateOf(host, top)), saved: host.moves.saved(repositoryId), discarded: host.moves.discarded(repositoryId) };
+        await glance.end(state.files.map(({ path }) => path));
         const text = JSON.stringify(state);
         if (text !== last && !hasEnded) send(state);
         last = text;
-        await new Promise((go) => setTimeout(go, Date.now() - began)); // In a very large repository, git gets no more than half of the time.
       };
-      const again = oneAtATime(tell, () => {
+      const look = looking(host, tell, () => {
         // Something else can be in the middle of a change. When the folder is gone there is nothing to wait for.
         topOf(repositoryId).then((now) => now === top && !hasEnded && setTimeout(again, 1000), refuse);
-      });
-      const folders = (await gitIn(top)('rev-parse', '--absolute-git-dir', '--git-common-dir')).trimEnd().split('\n').map((one) => resolve(top, one));
-      const stops = [host.moves.onSaved(again), watched(top, again), ...[...new Set(folders)].filter((one) => !one.startsWith(`${top}/`)).map((one) => watched(one, again))];
-      again();
-      return () => {
+      }, (isAsked) => glance.sees(isAsked));
+      const { again } = look;
+      shown.add(look);
+      const stops = [look.end, () => void shown.delete(look), host.moves.onSaved(again)];
+      const stop = () => {
         hasEnded = true;
-        for (const stop of stops) stop();
+        for (const one of stops) one();
       };
+      try {
+        for (const one of new Set([top, ...folders.filter((folder) => !folder.startsWith(`${top}/`))])) stops.push(watched(one, again));
+      } catch (error) {
+        stop();
+        throw error;
+      }
+      again();
+      return stop;
     }
 
     return {
