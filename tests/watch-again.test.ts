@@ -158,23 +158,39 @@ describe('when nobody is signed in to the agent', { timeout: 120_000 }, () => {
     expect(Date.now() - from).toBeLessThan(30_000);
   });
 
-  test('after a turn that failed on it, the user coming back lets it try again, not at each click, and that does not count for the card', async () => {
-    await slow(12_000);
-    let tries = 0;
+  /** Somebody who keeps working in Puffin. */
+  async function clicking(client: TestClient, until: () => boolean) {
+    await eventually(async () => {
+      await client.ask('setInView', { isInView: true });
+      expect(until()).toBe(true);
+    }, 100_000);
+  }
+
+  test('after a turn that failed on it, the user coming back lets it try again, once and not at each click', async () => {
+    await slow(30_000);
     works(() => {
-      tries++;
       throw out();
     });
     const it = await watched({ comments: [thread('Make it better.').comments[0]!.id] });
-    await eventually(() => expect(tries).toBe(1));
-    for (let click = 0; click < 60; click++) {
-      await it.client.ask('setInView', { isInView: true });
-      await sleep(200);
-    }
-    expect(tries).toBeGreaterThan(3);
-    expect(tries).toBeLessThan(9); // Twelve seconds, with two between.
-    await sleep(2_500);
+    await clicking(it.client, () => turnsOf(it).length === 2 && turnsOf(it)[1]!.state === 'failed');
+    const [first, second] = turnsOf(it);
+    expect(second!.startedAt - first!.endedAt!).toBeLessThan(30_000);
+    const until = Date.now() + 7_000; // One that came as soon would be there by then.
+    await clicking(it.client, () => Date.now() > until);
+    expect(turnsOf(it)).toHaveLength(2);
     expect(cards(it.client, it.chatId)).toEqual([]);
+  });
+
+  test('a user who keeps working gets the card too, after at most one more try for each time that counts', async () => {
+    const it = await begun();
+    works(() => {
+      throw out();
+    });
+    thread('Make it better.');
+    await clicking(it.client, () => cards(it.client, it.chatId).length > 0);
+    expect(cards(it.client, it.chatId)).toMatchObject([{ text: expect.stringContaining('could not begin 5 times') as unknown }]);
+    expect(turnsOf(it).length).toBeGreaterThan(5);
+    expect(turnsOf(it).length).toBeLessThan(10);
   });
 
   test('and only its turns say so, it waits longer each time, and asks the user after five', async () => {
