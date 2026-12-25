@@ -31,7 +31,12 @@ const stillSaid = (all: All, { chat, turns }: ChatState) => {
   return own && !turns.some(({ startedAt }) => startedAt > own.at) ? own : undefined;
 };
 
-export const useReplaced = (chat: ChatState) => stillSaid(useStore(replaced), chat);
+/** The files that the engine did not name in the chat itself. */
+export function useReplaced(chat: ChatState) {
+  const own = stillSaid(useStore(replaced), chat);
+  const files = own?.files.filter(({ place }) => !chat.items.some((item) => item.kind === 'step' && item.about?.includes(`“${place}”`)));
+  return own && files?.length ? { ...own, files } : undefined;
+}
 
 export function tellReplaced(chatId: string, files: SavedFile[]) {
   if (!files.length) return;

@@ -100,7 +100,7 @@ export const filesPlugin = {
           return { paths: bestOf(await namesIn(host, folder), text, (path) => existsSync(join(folder, path))) };
         },
         write: ({ place, path, text, version }) => change(place, path, async (folder) => {
-          if (version === null) return { version: await makeFile((await locate(folder, path)).full, Buffer.from(text)) };
+          if (version === null) return { version: await makeFile((await locate(folder, path)).full, path, text) };
           const { full } = await locateContent(folder, path).catch((error: unknown) => {
             throw isMissing(error) ? changed(path) : error;
           });
@@ -158,6 +158,9 @@ export const filesPlugin = {
 
 const parentOf = (path: string) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');
 const changed = (path: string) => new ProblemError('file-changed', `${path} changed on the disk while you were working on it.`, 'Choose which of the two stays.');
+
+/** Never another text than the one in the editor. */
+const notTheSame = (path: string) => new ProblemError('invalid', `${path} would not read back as the text you have. Nothing was changed.`, 'Take out the characters you added last, or save the file as UTF-8 with another program.');
 
 async function entriesOf({ folder, marks }: Shown, path: string): Promise<{ entries: Entry[] }> {
   const all = await locateContent(folder, path).then(({ full }) => readdir(full, { withFileTypes: true })).catch((error: unknown) => {
@@ -232,7 +235,9 @@ async function beside<T>(full: string, bytes: Buffer, from: string | null, work:
   }
 }
 
-async function makeFile(full: string, bytes: Buffer): Promise<string> {
+async function makeFile(full: string, path: string, text: string): Promise<string> {
+  const bytes = Buffer.from(text);
+  if (bytes.toString() !== text) throw notTheSame(path);
   if (await lstat(full).catch(() => null)) throw changed(basename(full));
   await beside(full, bytes, null, (passing) => link(passing, full).catch((error: NodeJS.ErrnoException) => {
     if (error.code === 'EEXIST') throw changed(basename(full));
@@ -252,6 +257,8 @@ async function replaceFile(notes: Notes, full: string, path: string, text: strin
   if (next === null) throw new ProblemError('invalid', `${path} has more than one kind of line end, and too much changed in it at once to see which line had which. Nothing was changed.`, 'Change less between two saves, or first give the whole file one kind of line end with another program.');
   const bytes = encode(next, was.encoding);
   if (!Buffer.isBuffer(bytes)) throw new ProblemError('invalid', `${path} is kept as ${was.encoding}, which has no “${bytes.misses}”. Nothing was changed.`, 'Leave that out, or save the file as UTF-8 with another program.');
+  const again = decode(bytes);
+  if (!again || withPlainEnds(again.text) !== withPlainEnds(text)) throw notTheSame(path);
   // In one go: nothing of Puffin can write in between, and another program hardly.
   const check = () => {
     if (!lstatSync(full, { throwIfNoEntry: false }) || versionOf(readFileSync(full)) !== version) throw changed(path);

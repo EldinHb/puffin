@@ -374,6 +374,48 @@ test('the rest of a result that was accepted in part and misses newer work comes
   await expect(card(view).getByRole('heading', { name: 'Ready to accept' })).toBeVisible();
 });
 
+test('when the agent takes the rest back, a result that was accepted in part offers nothing more', async ({ puffin: garden }) => {
+  await garden.chooseTwo();
+  await garden.say('A job for both, halfway');
+  const { view } = garden;
+  await card(view).getByRole('button', { name: 'Accept into main' }).click();
+  await expect(card(view).getByRole('button', { name: 'Accept the rest' })).toBeVisible();
+  await garden.say('Take the rest back');
+  await expect(view.locator('.accepted')).toContainText('The chat went on since then, and nothing is left to accept.');
+  await expect(view.locator('.accepted .repository')).toHaveCount(1);
+  await expect(card(view)).toHaveCount(0);
+  await expect(view.getByRole('button', { name: /^(Accept|Throw away)/ })).toHaveCount(0);
+  await garden.settled();
+  if (process.env.PUFFIN_SHOTS) await garden.page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/taken-back.png` });
+});
+
+test('what Puffin left out or put away is said in the chat, also when the steps are folded', async ({ garden }) => {
+  await garden.say('A job, leave out the notes');
+  const { view, page } = garden;
+  await expect(view.locator('.told')).toContainText('Leave out what changed in');
+  await expect(view.locator('.told')).toContainText('This chat may only read it, so this is not in the result: notes/');
+  expect((await weakText(page)).weak).toEqual([]);
+  await view.getByRole('button', { name: /^Worked for/ }).click();
+  await expect(view.getByText('Leave out what changed in')).toHaveCount(1);
+  await garden.settled();
+  if (process.env.PUFFIN_SHOTS) await page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/told.png` });
+});
+
+test('the first message is rewound while the files cannot be put back yet: it says so, and your words are in the message box', async ({ garden }) => {
+  await garden.say('A job, jammed');
+  const { view, page } = garden;
+  await view.getByRole('button', { name: 'Rewind to before this message' }).press('Enter');
+  await expect(view.getByRole('alert')).toContainText('The chat is rewound, but Puffin could not put the files in its copy back yet. Send a message. Puffin tries it again first.');
+  await expect(view.locator('.bubble')).toHaveCount(0);
+  await expect(view.getByText('The chat is back to before that message')).toBeVisible();
+  await expect(garden.box).toHaveValue('A job, jammed');
+  await garden.settled();
+  if (process.env.PUFFIN_SHOTS) await page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/rewound-first.png` });
+  await garden.box.press('Enter');
+  await expect(card(view).getByRole('heading', { name: 'Ready to accept' })).toBeVisible();
+  await expect(view.getByRole('alert')).toHaveCount(0);
+});
+
 test('that there was no connection goes from the card and the message box once it is back', async ({ garden }) => {
   await garden.say('A job that will clash');
   const { view } = garden;
@@ -426,7 +468,7 @@ test('Accept shows that it is working, and what was accepted in part stays true 
   await garden.say('Something more for both');
   const before = garden.view.locator('.accepted');
   await expect(before).toContainText('Accepted into main');
-  await expect(before).toContainText('The rest is in the newer result below.');
+  await expect(before).toContainText('What is left to accept is in the newer result below.');
   await expect(before.locator('.repository')).toHaveCount(1);
   await expect(garden.view.getByText('also in the newer result below')).toHaveCount(0);
 });

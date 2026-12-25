@@ -155,12 +155,12 @@ test('Stop stops all of them, the result names what is missing, and Continue goe
 
 test('a stopped team goes back as a whole, and comes back stopped; what is accepted of it names what is not in it', async ({ garden }) => {
   const { page } = garden;
-  await garden.say('Tell me about the garden');
+  await garden.say('A job, but first why it warns');
   await begin(garden, 'Share it with a team, slow');
   await expect(row(garden, 'Draw the button')).toContainText('Waits for the review', { timeout: 20_000 });
   await row(garden, 'Draw the button').click();
   await garden.palette('open the board');
-  await garden.palette('tell me about');
+  await garden.palette('first why it warns');
   await page.getByRole('button', { name: 'Stop', exact: true }).click();
   const back = page.getByRole('button', { name: 'Rewind to before this message' });
   await expect(back).toHaveCount(2);

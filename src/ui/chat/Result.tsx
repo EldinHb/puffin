@@ -85,12 +85,16 @@ function Shown({ item, count }: { item: ResultItem; count: string }) {
   );
 }
 
-/** The newer result holds everything, but not what lies in a repository that the agent may only read since. */
-function Replaced({ item, count }: { item: ResultItem; count: string }) {
-  const isLast = useEngine((state) => {
+/** Whether no newer result follows. While the agent works, one can still come. */
+const useIsLast = (item: ResultItem) =>
+  useEngine((state) => {
     const chat = state.chats.get(item.chatId);
     return chat !== undefined && !isAtWork(chat) && chat.items.findLast(({ kind }) => kind === 'result')?.id === item.id;
   });
+
+/** The newer result holds everything, but not what lies in a repository that the agent may only read since. */
+function Replaced({ item, count }: { item: ResultItem; count: string }) {
+  const isLast = useIsLast(item);
   const left = useEngine((state) => {
     const chat = state.chats.get(item.chatId);
     const newest = chat?.items.findLast((one) => one.kind === 'result' && one.state !== 'replaced');
@@ -422,12 +426,15 @@ const WhereItWent = ({ accepted }: ChangedRepository) =>
   );
 
 /** Work went on after an Accept in part. The newer result only has what was left. */
-const AcceptedInPart = ({ item }: { item: ResultItem }) => (
-  <div className="msg accepted">
-    <Repositories result={{ ...item, repositories: item.repositories.filter(({ accepted }) => accepted) }}>{WhereItWent}</Repositories>
-    <p className="dim">The rest is in the newer result below.</p>
-  </div>
-);
+function AcceptedInPart({ item }: { item: ResultItem }) {
+  const isLast = useIsLast(item);
+  return (
+    <div className="msg accepted">
+      <Repositories result={{ ...item, repositories: item.repositories.filter(({ accepted }) => accepted) }}>{WhereItWent}</Repositories>
+      <p className="dim">{isLast ? 'The chat went on since then, and nothing is left to accept.' : 'What is left to accept is in the newer result below.'}</p>
+    </div>
+  );
+}
 
 /** Only from a new branch, and until there is one. */
 function ToPullRequest({ item }: { item: ResultItem }) {

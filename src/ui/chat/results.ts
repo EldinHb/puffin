@@ -171,12 +171,23 @@ function forgetWhenGone({ chatId, id }: ResultItem, undo: Undo) {
 const taken = new Map<string, string>();
 
 export async function rewind(chatId: string, turnId: string) {
-  await attempt(chatId, async () => {
-    const { text } = await request('rewind', { chatId, turnId });
+  const before = engineState().chats.get(chatId);
+  const asked = before?.items.find((item) => item.turnId === turnId && item.kind === 'text' && item.from === 'user');
+  const giveBack = (text: string) => {
     taken.set(chatId, text);
     addToDraft(chatId, text);
-    say('Chat and code are back to before that message');
     focusInside(findTab('chat', chatId)?.id ?? activeTab().id);
+  };
+  await attempt(chatId, async () => {
+    try {
+      giveBack((await request('rewind', { chatId, turnId })).text);
+      say('Chat and code are back to before that message');
+    } catch (error) {
+      // The chat can be rewound although the files are not back yet. What the user wrote is not in it any more then.
+      const now = engineState().chats.get(chatId);
+      if (asked?.kind === 'text' && now && now.chat.rewoundAt !== before!.chat.rewoundAt) giveBack(asked.text);
+      throw error;
+    }
   });
 }
 
