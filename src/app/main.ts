@@ -152,7 +152,7 @@ function isOurPage(event: IpcMainEvent | IpcMainInvokeEvent) {
 ipcMain.on('engine:connect', (event, connection: number) => {
   if (!isOurPage(event)) return;
   link?.close(); // Of the page before a reload.
-  link = new EngineLink(event.sender, home, connection);
+  link = new EngineLink(event.sender, home, connection, (projectIds) => void browser?.keepOnly(projectIds));
 });
 
 ipcMain.on('engine:send', (event, connection: number, message: ClientMessage) => {

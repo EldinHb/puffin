@@ -33,6 +33,8 @@ export class EngineLink {
     private readonly home: Home,
     /** Chosen by the page. Goes with every event, so that it can tell its connections apart. */
     readonly connection: number,
+    /** All projects that there are, each time that the engine sends everything. */
+    private readonly onProjects: (projectIds: string[]) => void,
   ) {
     void this.keepConnected();
   }
@@ -111,6 +113,7 @@ export class EngineLink {
         const message = read(line);
         if (!message) giveUp();
         else if (message.type !== 'pong') this.tell(message);
+        if (message?.type === 'welcome' && message.snapshot && !this.stopped.signal.aborted) this.onProjects(message.snapshot.projects.map(({ id }) => id));
       }, LONGEST_MESSAGE, giveUp));
       socket.on('error', () => {}); // A close always follows.
       socket.on('close', () => {

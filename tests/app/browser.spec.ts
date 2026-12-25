@@ -1,14 +1,17 @@
 import { _electron, expect, test as base, type ElectronApplication, type Page as Window } from '@playwright/test';
-import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createSocket } from 'node:dgram';
 import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import type { Bridge, BrowserEvent, BrowserMethod, BrowserParams, BrowserReply, BrowserResult, Page, Reach } from '../../src/protocol/index.ts';
 import { selfSigned, serve, type Server } from '../browser-servers.ts';
 import { makeHome, removeHome } from './driver.ts';
 
 // The real browser of Puffin in a hidden window, with two servers of our own: every row of section 4 of
 // docs/browser-and-schedules.md as an attack. What counts is what arrived at the server.
+
+const pause = (time: number) => new Promise((resolve) => setTimeout(resolve, time));
 
 type Global = typeof globalThis & { puffin: Bridge; told: BrowserEvent[] };
 
@@ -18,9 +21,12 @@ class Browsing {
   own!: Server;
   outside!: Server;
   readonly home = makeHome();
+  /** Two real ones, because what belongs to no project is deleted. */
+  p = '';
+  q = '';
   readonly names: Record<string, Reach> = { 'outside.test': 'internet', 'other.test': 'internet', 'inside.test': 'network' };
 
-  async open() {
+  async open(hasSecond = true) {
     this.own ??= await serve();
     this.outside ??= await serve();
     this.name({});
@@ -36,11 +42,22 @@ class Browsing {
       for (const name of ['showOpenDialog', 'showSaveDialog', 'showMessageBox'] as const) dialog[name] = (() => (seen.push(name), Promise.resolve({ canceled: true, filePaths: [], response: 0 }))) as never;
       shell.openExternal = (address) => (seen.push(address), Promise.resolve());
     });
+    await expect.poll(() => this.window.evaluate(() => (globalThis as Global).puffin.request('takeBackMessage', { chatId: 'x', messageId: 'x' }).then((reply) => !reply.ok && reply.problem.code))).toBe('not-found');
+    this.p = await this.project('p');
+    if (hasSecond) this.q = await this.project('q');
     await this.window.evaluate(() => {
       const all = globalThis as Global;
       all.told = [];
       all.puffin.onBrowser((event) => all.told.push(event));
     });
+  }
+
+  async project(name: string) {
+    const folder = join(this.home, name);
+    mkdirSync(folder, { recursive: true });
+    const reply = await this.window.evaluate((folder) => (globalThis as Global).puffin.request('addProject', { folder }), folder);
+    if (!reply.ok) throw new Error(reply.problem.message);
+    return reply.value.projectId;
   }
 
   name(more: Record<string, Reach>) {
@@ -49,10 +66,19 @@ class Browsing {
 
   async close() {
     await this.app.close().catch(() => {});
+    await this.endEngine();
+  }
+
+  async endEngine() {
+    const pid = Number(readFileSync(join(this.home, 'engine.pid'), 'utf8'));
     try {
-      process.kill(Number(readFileSync(join(this.home, 'engine.pid'), 'utf8')), 'SIGTERM');
+      process.kill(pid, 'SIGTERM');
+      for (;;) {
+        process.kill(pid, 0);
+        await pause(20);
+      }
     } catch {
-      // It stopped by itself.
+      // It is gone.
     }
   }
 
@@ -70,7 +96,7 @@ class Browsing {
   near = (path: string, host = 'localhost') => `http://${host}:${this.own.port}${path}`;
 
   /** Opens it as the user, and waits until it is there. */
-  async visit(address: string, projectId = 'p') {
+  async visit(address: string, projectId = this.p) {
     const { page } = await this.ask('open', { projectId, chatId: null, address });
     return this.calm(page.id);
   }
@@ -124,7 +150,6 @@ const test = base.extend<{ web: Browsing }>({
 
 /** For inside a script between single quotes. */
 const quoted = (text: string) => encodeURIComponent(text).replaceAll("'", '%27');
-const pause = (time: number) => new Promise((resolve) => setTimeout(resolve, time));
 
 test('the user goes where they want, also to their own server', async ({ web }) => {
   const page = await web.visit(web.near('/first'));
@@ -196,7 +221,7 @@ test('a page of the internet reaches nothing on this computer or the network, by
     framed: `document.body.append(Object.assign(document.createElement('iframe'), { src: '${web.at(`/run?${quoted(`top.location.href = '${to('framed')}'`)}`, 'other.test')}' }))`,
     transport: `try { new WebTransport('https://localhost:${web.own.port}/hit-transport').closed.catch(() => {}) } catch {}`,
   };
-  for (const script of Object.values(ways)) await web.ask('open', { projectId: 'p', chatId: null, address: web.at(`/run?${quoted(script)}`) });
+  for (const script of Object.values(ways)) await web.ask('open', { projectId: web.p, chatId: null, address: web.at(`/run?${quoted(script)}`) });
   // The same from a service worker, which has no page.
   const worker = await web.run(`navigator.serviceWorker.register('/worker.js?${quoted(`addEventListener('install', () => skipWaiting()); addEventListener('activate', (e) => e.waitUntil(clients.claim())); addEventListener('message', (e) => e.waitUntil(Promise.all([fetch('${to('service')}', { mode: 'no-cors' }), fetch('/reached')].map((one) => one.catch(() => {})))))`)}').then(async () => (await navigator.serviceWorker.ready).active.postMessage(1), (error) => document.title = error.message)`);
   await expect.poll(() => web.outside.came).toContain('GET /reached');
@@ -304,7 +329,7 @@ test('after a click, a new page opens in a tab of its own, as far away as the fi
 
 test('a download after a click goes where the user says, and the system knows that it came from the web', async ({ web }) => {
   const place = join(web.home, 'garden.command');
-  await web.app.evaluate(({ session }, path) => session.fromPartition('persist:browser-p').on('will-download', (_, item) => item.setSavePath(path)), place);
+  await web.app.evaluate(({ session }, [path, projectId]) => session.fromPartition(`persist:browser-${projectId}`).on('will-download', (_, item) => item.setSavePath(path)), [place, web.p] as const);
   const page = await web.run(`onmousedown = () => { location.href = '/file' }`);
   await web.click(page.id);
   await expect.poll(() => existsSync(place) && readFileSync(place, 'utf8')).toBe('echo hello');
@@ -390,7 +415,7 @@ test('each project has its own sign-ins, which stay after a restart, and forgets
   expect(page.isSignedIn).toBe(false); // The user did nothing there yet.
   await web.click(page.id, 10, 150);
   await expect.poll(async () => (await web.state(page.id)).isSignedIn).toBe(true);
-  const other = await web.visit(web.at('/run?other'), 'q');
+  const other = await web.visit(web.at('/run?other'), web.q);
   expect([await cookies(other.id), other.isSignedIn, await web.inside(other.id, `localStorage.getItem('key')`)]).toEqual(['', false, null]);
   expect(await web.window.evaluate(() => document.cookie)).toBe('');
 
@@ -399,7 +424,48 @@ test('each project has its own sign-ins, which stay after a restart, and forgets
   await web.open();
   const back = await web.visit(web.at('/run?'));
   expect([await cookies(back.id), back.isSignedIn, await web.inside(back.id, `localStorage.getItem('key')`)]).toEqual(['kept=1', true, 'mine']);
-  await web.ask('forget', { projectId: 'p' });
+  await web.ask('forget', { projectId: web.p });
   await web.calm(back.id);
   expect([await cookies(back.id), (await web.state(back.id)).isSignedIn, await web.inside(back.id, `localStorage.getItem('key')`)]).toEqual(['', false, null]);
+});
+
+test('the sign-ins of a project that is gone go by themselves: at once, and what a crash left at the next start', async ({ web }) => {
+  const kept = () => readdirSync(join(web.home, 'Partitions')).filter((name) => name.startsWith('browser-')).sort();
+  const used = () => Object.keys(JSON.parse(readFileSync(join(web.home, 'browser-used.json'), 'utf8')) as object).sort();
+  const profile = (id: string) => join(web.home, 'Partitions', `browser-${id}`);
+  const both = [web.p, web.q].sort();
+  for (const id of both) {
+    const page = await web.visit(web.at('/cookie'), id);
+    await web.click(page.id, 10, 150);
+    await expect.poll(async () => (await web.state(page.id)).isSignedIn).toBe(true);
+  }
+  // A window that loads again is told of all projects. That takes nothing of one that is there.
+  await web.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.reload());
+  await pause(1500);
+  expect(used()).toEqual(both);
+  expect((await web.ask('pages', {})).pages.map(({ isSignedIn }) => isSignedIn)).toEqual([true, true]);
+
+  // No part of Puffin removes a project yet, so the test takes it from the engine's data. The app still runs, and only hears of it.
+  await web.endEngine();
+  const data = new DatabaseSync(join(web.home, 'puffin.db'));
+  data.prepare('delete from project where id = ?').run(web.q);
+  data.close();
+  await expect.poll(() => web.window.evaluate(() => (globalThis as Global).puffin.request('takeBackMessage', { chatId: 'x', messageId: 'x' }).then((reply) => !reply.ok && reply.problem.code))).toBe('not-found');
+  await web.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.reload());
+  await pause(1500);
+  await expect.poll(async () => (await web.ask('pages', {})).pages.map(({ projectId }) => projectId)).toEqual([web.p]);
+  await expect.poll(used).toEqual([web.p]);
+  await expect.poll(() => web.app.evaluate(({ session }, id) => session.fromPartition(`persist:browser-${id}`).cookies.get({}).then((all) => all.length), web.q)).toBe(0);
+  expect(await web.app.evaluate(({ session }, id) => session.fromPartition(`persist:browser-${id}`).cookies.get({}).then((all) => all.length), web.p)).toBe(2);
+
+  // A crash before it was done: the whole folder is there again at the next start, and one of an earlier time.
+  await web.close();
+  cpSync(profile(web.p), profile('left-behind'), { recursive: true });
+  expect(kept()).toEqual([...both, 'left-behind'].map((id) => `browser-${id}`).sort());
+  const gone = web.q;
+  await web.open(false);
+  await expect.poll(kept).toEqual([`browser-${web.p}`]);
+  expect(existsSync(profile(gone))).toBe(false);
+  const back = await web.visit(web.at('/run?'));
+  expect([await web.inside(back.id, 'document.cookie'), back.isSignedIn]).toEqual(['kept=1', true]);
 });

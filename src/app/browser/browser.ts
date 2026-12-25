@@ -5,11 +5,13 @@ import { browserRequests, ProblemError, type BrowserEvent, type BrowserMethod, t
 import { hostOf, typedAddress } from './addresses.ts';
 import type { LookUp } from './door.ts';
 import { Page } from './page.ts';
-import { Profile } from './profile.ts';
+import { deleteProfile, keptProfiles, Profile } from './profile.ts';
 
 /** What the window asks of a browser, real or played. */
 export interface AnyBrowser {
   ask<M extends BrowserMethod>(method: M, params: BrowserParams<M>): Promise<BrowserResult<M>>;
+  /** These are all projects that there are. What the browser kept of any other goes. */
+  keepOnly(projectIds: string[]): Promise<void>;
   /** The page of the window is loaded again, and says anew where everything goes. */
   hideAll(): void;
   close(): void;
@@ -29,7 +31,7 @@ export class Browser implements AnyBrowser {
 
   constructor(
     private readonly window: BrowserWindow,
-    folder: string,
+    private readonly folder: string,
     private readonly tell: (event: BrowserEvent) => void,
     private readonly lookUp?: LookUp,
   ) {
@@ -46,6 +48,23 @@ export class Browser implements AnyBrowser {
 
   hideAll() {
     for (const page of this.pages.values()) page.place(null);
+  }
+
+  /**
+   * The engine says it, and not the window, so nobody has to remember it. What a crash leaves behind goes
+   * the next time. Of a profile that is in use the contents go now, and its folder at the next start.
+   */
+  async keepOnly(projectIds: string[]) {
+    const here = new Set(projectIds.map((id) => id.toLowerCase()));
+    const isGone = (projectId: string) => !here.has(projectId.toLowerCase());
+    for (const page of [...this.pages.values()]) if (isGone(page.projectId)) page.close();
+    const gone = Object.keys(this.used).filter(isGone);
+    for (const projectId of gone) delete this.used[projectId];
+    if (gone.length) this.keepUsed();
+    for (const projectId of new Set([...(await keptProfiles(this.folder)), ...this.profiles.keys()].filter(isGone))) {
+      const open = this.profiles.get(projectId);
+      await (open ? open.then((profile) => profile.forget()) : deleteProfile(this.folder, projectId)).catch(() => {});
+    }
   }
 
   close() {

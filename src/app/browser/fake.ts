@@ -29,6 +29,8 @@ export class FakeBrowser implements AnyBrowser {
     return Promise.resolve((this.handlers[method] as (params: unknown) => BrowserResult<M>)(checked.data));
   }
 
+  keepOnly = () => Promise.resolve();
+
   hideAll() {}
 
   close() {

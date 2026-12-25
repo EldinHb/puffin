@@ -1,4 +1,6 @@
 import { session, type OnBeforeRequestListenerDetails, type Session, type WebContents } from 'electron';
+import { readdir, rm } from 'node:fs/promises';
+import { join } from 'node:path';
 import type { Reach } from '../../protocol/index.ts';
 import { farthest, hostOf, isNearer } from './addresses.ts';
 import { Door, type LookUp } from './door.ts';
@@ -12,6 +14,17 @@ export interface Owner {
   refusedRequest(url: URL, reach: Reach, isPage: boolean): void;
   download(event: Electron.Event, item: Electron.DownloadItem): void;
 }
+
+const PREFIX = 'browser-';
+/** Where Electron keeps them, in the data folder. */
+const PARTITIONS = 'Partitions';
+
+/** The projects of which something is kept in this data folder, also from before a crash. */
+export const keptProfiles = async (folder: string) =>
+  (await readdir(join(folder, PARTITIONS)).catch(() => [])).filter((name) => name.startsWith(PREFIX)).map((name) => name.slice(PREFIX.length));
+
+/** Only for one that was not opened since Puffin started. */
+export const deleteProfile = (folder: string, projectId: string) => rm(join(folder, PARTITIONS, PREFIX + projectId), { recursive: true, force: true, maxRetries: 3 });
 
 /** What one project keeps of its browser, on this computer and apart from everything else. */
 export class Profile {
@@ -27,7 +40,7 @@ export class Profile {
     private readonly ownerOf: (page: WebContents | undefined) => Owner | undefined,
   ) {
     if (!/^[\w-]+$/.test(projectId)) throw new Error('This cannot be the id of a project.');
-    this.session = session.fromPartition(`persist:browser-${projectId}`);
+    this.session = session.fromPartition(`persist:${PREFIX}${projectId}`);
   }
 
   static async open(projectId: string, ownerOf: (page: WebContents | undefined) => Owner | undefined, lookUp?: LookUp): Promise<Profile> {
