@@ -1,4 +1,7 @@
 import { z } from 'zod';
+import { Theme } from './look.ts';
+import { Problem } from './problem.ts';
+import { visible } from './visible.ts';
 
 const id = z.string().min(1);
 
@@ -18,8 +21,29 @@ export type Place = z.infer<typeof Place>;
  * checks them at every call. What an outside plugin can never get has no name here: approvals, Needs you,
  * spending, a terminal, a push, and anything that is posted.
  */
-export const Permission = z.enum(['files:read', 'files:write', 'git:read', 'git:write', 'github:read', 'chats:draft']);
+export const Permission = z.enum(['files:read', 'files:write', 'git:read', 'git:write', 'github:read', 'chats:status', 'chats:read', 'chats:draft', 'network', 'commands', 'agents:tools', 'agents:words', 'notify']);
 export type Permission = z.infer<typeof Permission>;
+
+/** On one line, and nothing in it that cannot be seen. */
+const isPlain = (text: string) => visible(text) === text && text.trim() === text && !/[\n\t]/.test(text);
+/** `*` is a part of one name, and `**` any folders. A folder of git is never part of it. */
+const isPath = (path: string) =>
+  isPlain(path) && !path.includes('\\') && !path.startsWith('~') && path.split('/').every((name) => !['', '.', '..', '.git'].includes(name.toLowerCase()) && (name === '**' || !name.includes('**')));
+/** A public name as others know it. An address in numbers or a name of this computer or network has no owner that a person can know. */
+const isHost = (host: string) =>
+  host.length <= 253 && /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])$/.test(host) && !/\.(local|localhost|internal|lan|home|arpa|test|invalid)$/.test(host);
+
+const listOf = (one: z.ZodType<string>) => z.array(one).min(1).max(20);
+/** A right as a plugin asks it: by its name, or with exactly which files, sites or commands. */
+export const Right = z.union([
+  Permission,
+  z.strictObject({ right: z.enum(['files:read', 'files:write']), paths: listOf(z.string().max(200).refine(isPath, 'a path in the project such as docs/*.md')) }),
+  z.strictObject({ right: z.literal('network'), hosts: listOf(z.string().refine(isHost, 'the exact name of a public site such as api.example.com')) }),
+  z.strictObject({ right: z.literal('commands'), commands: listOf(z.string().min(1).max(200).refine(isPlain, 'a command on one line')) }),
+]);
+export type Right = z.infer<typeof Right>;
+/** They mean nothing without which. Only what comes with Puffin has the first two in full. */
+export const NEED_WHICH: Partial<Record<Permission, string>> = { 'files:read': 'paths', 'files:write': 'paths', network: 'hosts', commands: 'commands' };
 
 /** What a plugin says about itself. Only data, so it can be shown and checked before anything of it runs. */
 export const Manifest = z.strictObject({
@@ -30,7 +54,9 @@ export const Manifest = z.strictObject({
   version: z.string(),
   /** Of this interface. A plugin for a newer one does not load. */
   api: z.literal(1),
-  permissions: z.array(Permission),
+  /** What it needs of this interface beyond 1.0, such as "1.2". */
+  needs: z.string().regex(/^1\.\d{1,3}$/, 'a version such as 1.2').optional(),
+  permissions: z.array(Right).default([]),
   /** An icon in the rail, with a list in the sidebar. */
   categories: z.array(z.strictObject({ id, name: z.string(), icon: z.string(), /** From the top. Chats are 0. */ order: z.number() })).default([]),
   tabs: z.array(z.strictObject({ id, name: z.string(), icon: z.string(), /** It is in the `+` of a pane. For what has no category. */ isInPlus: z.boolean().default(false), /** Keys that it needs for itself while it has the focus, such as Control R. The key that starts the pane keys is never among them. */ keys: z.array(z.string()).default([]) })).default([]),
@@ -38,8 +64,60 @@ export const Manifest = z.strictObject({
   commands: z.array(z.strictObject({ id, name: z.string(), icon: z.string(), also: z.string().default(''), /** After the key that starts the pane keys. Puffin's own keys come first. */ paneKey: z.string().length(1).optional() })).default([]),
   /** It has a page in Settings. */
   hasSettings: z.boolean().default(false),
+  /** Offered in Settings, Appearance. It counts when the user chooses it. */
+  theme: Theme.optional(),
 });
 export type Manifest = z.infer<typeof Manifest>;
+
+/** Of what an outside plugin can use. The first number is `api`. Within it things are only added. */
+export const PLUGIN_API = '1.0';
+
+/** What Puffin found in the folder of a plugin. With an "error" it does not load. */
+export const Finding = z.object({
+  level: z.enum(['error', 'warning']),
+  /** A file, and in `plugin.json` the place in it, such as "plugin.json: theme.sizes.lh". */
+  where: z.string(),
+  message: z.string(),
+});
+export type Finding = z.infer<typeof Finding>;
+
+/** Where a plugin from outside came from. Its id belongs to this place, so another place cannot replace it. */
+export const PluginOrigin = z.object({ kind: z.enum(['folder', 'git']), address: z.string(), /** Null for the one that the place itself calls the main one, and for a folder. */ branch: z.string().nullable() });
+export type PluginOrigin = z.infer<typeof PluginOrigin>;
+
+/** What only a plugin from outside has. */
+export const Outside = z.object({
+  origin: PluginOrigin,
+  /** The version in use: exactly the files that the user agreed to. */
+  hash: z.string(),
+  /** That Puffin still has, the one in use first. `usePluginVersion` goes to another one, with the data it had then. */
+  versions: z.array(z.object({ hash: z.string(), version: z.string(), commit: z.string().nullable(), installedAt: z.number() })),
+  /** Why it does not run. It is off then, and cannot be turned on. */
+  problem: Problem.nullable(),
+  /** The user removed it. `undoRemovePlugin` brings it back with its data, until no days are left. Days on which Puffin ran. */
+  removed: z.object({ daysLeft: z.number() }).nullable(),
+});
+export type Outside = z.infer<typeof Outside>;
+
+/** What Puffin found when the user let it look at a plugin. Nothing of it is installed, and nothing of it ran. */
+export const PluginProposal = z.object({
+  id,
+  origin: PluginOrigin,
+  commit: z.string().nullable(),
+  /** Null when it cannot be read; `findings` says why. */
+  manifest: Manifest.nullable(),
+  findings: z.array(Finding),
+  /** The version in use, for an update. `rightsOf` and `addsOf` take both and say what is new. */
+  before: Manifest.nullable(),
+  /** Exactly what is in use already. There is nothing to do. */
+  isSame: z.boolean(),
+  mayInstall: z.boolean(),
+  /** Show the window with rights. Otherwise it is an update that wants nothing more, and one click will do. */
+  needsYes: z.boolean(),
+  files: z.number(),
+  bytes: z.number(),
+});
+export type PluginProposal = z.infer<typeof PluginProposal>;
 
 export const Plugin = z.object({
   id,
@@ -47,5 +125,7 @@ export const Plugin = z.object({
   isOn: z.boolean(),
   /** What stops when it is turned off, in words, such as "a program in a terminal". Say it before. */
   running: z.array(z.string()).default([]),
+  /** Null for what comes with Puffin. */
+  outside: Outside.nullable().default(null),
 });
 export type Plugin = z.infer<typeof Plugin>;

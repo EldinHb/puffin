@@ -47,6 +47,8 @@ Those for every site give no cookies, storage or value of a field for a password
 
 **How a page works** is only shown on the chat's own server (below), in no mode anywhere else, and no question changes that: not on another port, a server in Docker or an outside site. The host is checked when a tool begins and again when its answer comes. When the page went to another site meanwhile, nothing of it comes back. Each message and request is kept with the site that it came from, so those of a frame of another site or port are left out. Cookies, `authorization` and what looks like a key or a password by its name or shape read “(hidden)”, in addresses, headers, bodies and messages, also in the answer of a script. That keeps out what is there by accident. It is no wall: a script can turn a value around first.
 
+**The answers point the way**, because agents did not think of these tools by themselves. On a page of this computer, an answer says how many errors the console has and which request failed, with the tool that shows more, and once in a turn what each tool is for. That is in the words of Puffin, with only numbers of the page in it.
+
 **What a script can reach** is what the page itself can:
 
 - everything in the page, also what you typed there, and its storage;

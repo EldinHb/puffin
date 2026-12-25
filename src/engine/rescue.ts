@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { Chat, Checkpoint, Item, Project, Repository, Turn, type FreshStart } from '../protocol/index.ts';
 import { DAMAGED } from '../system/data-folder.ts';
 import type { Job } from './jobs.ts';
+import { OutsidePlugin, PluginVersion } from './outside-plugins.ts';
 import { DATABASE, RESCUED, Store } from './store.ts';
 import { repositoryIn, upgradeChat, upgradeItem, upgradeProject, upgradeTurn } from './upgrade.ts';
 
@@ -97,6 +98,17 @@ function save(from: string, folder: string) {
       for (const row of rows.session) if (chats.has(String(row.chatId))) store.setSession(String(row.chatId), String(row.id), row.isEarlier === 1);
       for (const row of rows.sessionBefore) if (chats.has(String(row.chatId))) store.putKeptSession(String(row.id), String(row.chatId), typeof row.session === 'string' ? row.session : null);
       for (const { name, value } of rows.setting) store.setSetting(String(name), String(value));
+      // At the start their files are compared with the hash, so what is wrong in here cannot run something.
+      const versions = rows.pluginVersion.flatMap((row) => PluginVersion.safeParse(json(row.body)).data ?? []);
+      for (const row of rows.outsidePlugin) {
+        const plugin = OutsidePlugin.safeParse(json(row.body)).data;
+        if (!plugin || !versions.some((one) => one.pluginId === plugin.id && one.hash === plugin.hash)) {
+          onLoss();
+          continue;
+        }
+        store.putOutsidePlugin(plugin);
+        for (const one of versions) if (one.pluginId === plugin.id) store.putPluginVersion(one);
+      }
       // An Accept that broke off holds git's lock, and only this knows how to finish it.
       for (const row of rows.job) if (json(row.body)) store.putJob(json(row.body) as Job);
       for (const row of rows.prompt) if (chats.has(String(row.chatId))) store.setPrompt(String(row.chatId), String(row.text));
@@ -123,7 +135,7 @@ interface Parser<T> {
   safeParse(value: unknown): { data?: T };
 }
 
-const TABLES = ['project', 'repository', 'chat', 'turn', 'item', 'change', 'trust', 'session', 'prompt', 'received', 'checkpoint', 'process', 'setting', 'job', 'sessionBefore', 'picture'] as const;
+const TABLES = ['project', 'repository', 'chat', 'turn', 'item', 'change', 'trust', 'session', 'prompt', 'received', 'checkpoint', 'process', 'setting', 'job', 'sessionBefore', 'picture', 'outsidePlugin', 'pluginVersion'] as const;
 
 function readAll(path: string, onLoss: () => void): Record<(typeof TABLES)[number], Row[]> {
   const rows = Object.fromEntries(TABLES.map((table) => [table, [] as Row[]])) as Record<(typeof TABLES)[number], Row[]>;

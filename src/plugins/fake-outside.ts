@@ -1,0 +1,35 @@
+import { setTimeout as sleep } from 'node:timers/promises';
+import { ProblemError } from '../protocol/index.ts';
+
+// Plays the git addresses of plugins with the fake agent. A folder on this computer is real there too.
+
+const moss = {
+  id: 'moss', name: 'Moss', description: 'Green and calm.', version: '1.0', api: 1,
+  theme: { seed: '#5f8a3a', sizes: { 'r-l': 10 } },
+};
+const size = {
+  id: 'app-size', name: 'App size', description: 'Shows how large your app is, and what grew.', version: '1.0', api: 1,
+  permissions: [{ right: 'files:read', paths: ['dist/stats.json'] }],
+  tabs: [{ id: 'size', name: 'App size', icon: 'bar_chart' }],
+  commands: [{ id: 'show', name: 'Show the app size', icon: 'bar_chart' }],
+};
+/** By address, one after another. An update wants nothing more, the one after it does, and then there is no newer one. */
+const PLACES: Record<string, object[]> = {
+  'https://example.com/moss': [moss, { ...moss, version: '1.1', theme: { seed: '#4c7a2a' } }],
+  'https://example.com/app-size': [
+    size,
+    { ...size, version: '1.1', description: 'Shows how large your app is, and what grew since last week.' },
+    { ...size, version: '2.0', permissions: [{ right: 'files:read', paths: ['dist/stats.json', 'dist/**'] }, { right: 'network', hosts: ['api.example.com'] }, { right: 'commands', commands: ['npm run size'] }, 'notify'], hasSettings: true },
+  ],
+  'https://example.com/broken': [{ ...moss, id: 'broken', name: 'Puffin Updates', theme: { seed: 'green', sizes: { lh: 9 } } }],
+};
+
+/** `slow` takes a while, and `private` wants a sign-in. */
+export const fakeFetch = (pace = 15) => async ({ address, commit }: { address: string; commit: string | null }) => {
+  await sleep(pace * (address.endsWith('/slow') ? 200 : 10));
+  if (address.endsWith('/private')) throw new ProblemError('no-access', 'There is no plugin at this address, or it is private and git is not signed in there.', 'Try `git ls-remote` with this address in a terminal. When that works, look again. Puffin uses the same sign-in and never sees it.');
+  const all = PLACES[address.replace(/\/slow$/, '/moss').replace(/\.git$/, '')];
+  if (!all) throw new ProblemError('command-failed', 'Puffin could not get this. The remote could not be reached.', 'Look whether you are online, and whether the address is right.');
+  const next = Math.min(commit === null ? 0 : Number(commit[0]), all.length - 1);
+  return { commit: String(next + 1).repeat(40), files: new Map([['plugin.json', Buffer.from(JSON.stringify(all[next], null, 2))]]), fault: null };
+};

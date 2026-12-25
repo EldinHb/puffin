@@ -9,6 +9,8 @@ import type { Copies } from './copies.ts';
 import { addProject, updateProject } from './projects.ts';
 import { forgetAddress, forgetAllowed, openRepository, refreshUntrusted, trustRepository, updateRepository } from './repositories.ts';
 import { Moves } from './moves.ts';
+import { OutsidePlugins } from './outside-plugins.ts';
+import { fetchPlugin as fetchWithGit, type FetchPlugin } from './plugin-git.ts';
 import { Plugins } from './plugins.ts';
 import { Queue } from './queue.ts';
 import { logFault } from './log.ts';
@@ -32,6 +34,8 @@ export interface EngineOptions {
   build: string;
   agents: AgentAdapter[];
   plugins?: EnginePlugin[];
+  /** Gets a plugin from a git address. */
+  fetchPlugin?: FetchPlugin;
   copies?: Copies | ((store: Store, queue: Queue, kept: string) => Copies);
   /** How long it stays when no window is open and nothing runs, in milliseconds. */
   idleTime?: number;
@@ -41,7 +45,7 @@ export interface EngineOptions {
   onDone: () => void;
 }
 
-export async function startEngine({ folder, socketPath, key, build, agents, plugins: builtIn = [], copies, idleTime = 10_000, onDamaged = () => {}, onDone }: EngineOptions) {
+export async function startEngine({ folder, socketPath, key, build, agents, plugins: builtIn = [], fetchPlugin = (source, place) => fetchWithGit(source, place), copies, idleTime = 10_000, onDamaged = () => {}, onDone }: EngineOptions) {
   const store = new Store(folder);
   const queue = new Queue();
   const kept = join(folder, 'kept');
@@ -52,6 +56,8 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
   const plugins = new Plugins(store, chats, moves, builtIn, kept);
   chats.toolsFor = (chatId, turn) => plugins.tools(chatId, turn);
   plugins.start();
+  const outside = new OutsidePlugins(store, plugins, join(folder, 'plugins'), fetchPlugin, builtIn.map(({ manifest: { id, name } }) => ({ id, name })));
+  await outside.start();
 
   let isReplaced = false;
   let idleSince = Date.now();
@@ -205,6 +211,21 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
         await plugins.set(pluginId, isOn);
         return {};
       },
+      lookAtPlugin: async ({ from, branch = null }) => ({ proposal: await outside.look({ from, branch }) }),
+      lookForUpdate: async ({ pluginId }) => ({ proposal: await outside.lookAgain(pluginId) }),
+      installPlugin: async ({ proposalId }) => ({ pluginId: await outside.install(proposalId) }),
+      usePluginVersion: async ({ pluginId, hash }) => {
+        await outside.useVersion(pluginId, hash);
+        return {};
+      },
+      removePlugin: async ({ pluginId, isForGood = false }) => {
+        await outside.remove(pluginId, isForGood);
+        return {};
+      },
+      undoRemovePlugin: async ({ pluginId }) => {
+        await outside.undoRemove(pluginId);
+        return {};
+      },
       callPlugin: async ({ pluginId, name, params }) => ({ value: await plugins.call(pluginId, name, params) }),
       watchPlugin: async ({ watchId, ...what }, { send, watches }) => {
         await plugins.watch(watches, watchId, what, (value) => send({ type: 'plugin', watchId, value }), (error) => {
@@ -239,6 +260,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
     if (now - purgedAt >= PURGE_CHECK) {
       purgedAt = now;
       void chats.purge().then(() => chats.parkOld());
+      void outside.purge().catch((error: unknown) => logFault('emptying removed plugins', error));
     }
     if (server.hasWindows() && now - roomAt >= ROOM_CHECK) {
       roomAt = now;

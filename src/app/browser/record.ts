@@ -186,6 +186,18 @@ export class PageRecord {
     if (this.requests.length > MOST_REQUESTS) this.requests.shift();
   }
 
+  /** Requests of the page after this number that went wrong. */
+  failedAfter(number: number): number[] {
+    const { site } = this.now();
+    return this.requests.filter((one) => one.number > number && one.site === site && !one.isRedirected && (one.fault !== '' || (one.status ?? 0) >= 400)).map((one) => one.number);
+  }
+
+  /** How many errors nobody has asked for yet. */
+  get errors(): number {
+    const { site } = this.now();
+    return this.messages.filter((one) => one.site === site && one.level === 'error').length;
+  }
+
   /** What the document of the page asked, the oldest first. Of another site only where and how it ended. */
   list(filter: string): string[] {
     const { site } = this.now();

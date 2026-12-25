@@ -203,9 +203,11 @@ A folder with `plugin.json`: id, version, API version, permissions, contribution
 | Sandboxed panel | Draw, and use the calls it was granted | Own process, no network |
 | Trusted code | Anything the user can; the review says exactly that | Own Node process, never in the window |
 
-**Panel, proven.** A hostile panel tried almost 30 ways out: requests, sockets, WebRTC, forms, files, Node, the host page, another plugin's data. Nothing reached our server or the other data. A policy header alone leaked through WebRTC and navigation, so we also block network and navigation in the window. An endless loop did not slow the window, killing the panel did not close it, and theme colours arrived within 2 ms.
+**Panel, proven.** A hostile panel tried almost 30 ways out: requests, sockets, WebRTC, forms, files, Node, the host page, another plugin's data. Nothing reached our server or the other data. A policy header alone leaked through WebRTC and navigation, so we also block network and navigation in the window. Name lookups (`dns-prefetch`) were not covered then and did get out; they are closed by letting Chromium look up nothing. An endless loop did not slow the window, killing the panel did not close it, and theme colours arrived within 2 ms.
 
 **Built-in categories** use the same manifest, registry and calls, so turning one off leaves no trace. One difference: they draw with our React components inside the window, and outside plugins cannot. Chats and Settings are core.
+
+**Proposed for milestone 6** in [plugins.md](plugins.md): it would replace the level “Trusted code” and what this section says about Plugin Studio.
 
 **Designed for milestone 3** in [tools.md](tools.md): manifest, calls and topics, permissions per call, and turning off. The terminal is a plugin too.
 

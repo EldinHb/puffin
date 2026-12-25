@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { Job } from './jobs.ts';
 import type { AgentProcess } from './leftovers.ts';
+import { PluginVersion, type OutsidePlugin } from './outside-plugins.ts';
 import { AgentMessage, Change, Chat, Item, Project, Prompt, Repository, Task, Turn, type Checkpoint, type NumberedChange, type Snapshot, ProblemError } from '../protocol/index.ts';
 import { damaged, explained } from '../system/problems.ts';
 import { repositoryIn, upgradeChat, upgradeItem, upgradeProject, upgradeTurn } from './upgrade.ts';
@@ -18,6 +19,15 @@ const BEFORE = /^puffin-before-v\d+-[\d-]+\.db$/;
 
 /** How many changes are kept for a window that lost its connection. Past that it gets a snapshot. */
 const KEPT_CHANGES = 10_000;
+
+/** Each was made beside the other two, so data that one of them made alone lacks the rest, at the same number. That is why these steps make what is missing. */
+const TEAMS = `
+  create table if not exists picture (id text primary key, chatId text not null, data text not null) strict;
+  create table if not exists task (id text primary key, body text not null, chatId text not null generated always as (body ->> 'chatId') stored) strict;
+  create index if not exists taskOfChat on task (chatId);
+  create table if not exists agentMessage (id text primary key, body text not null, chatId text not null generated always as (body ->> 'chatId') stored) strict;
+  create index if not exists messageOfChat on agentMessage (chatId);
+  create index if not exists workerOfChat on chat (body ->> '$.lead.chatId') where body ->> '$.lead.chatId' is not null;`;
 
 // Each step brings the database one version further. Never edit a step that was released; add one.
 // Records are JSON, checked by the schemas in the protocol, with columns only for what we search by.
@@ -94,14 +104,12 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
   'alter table process add column mark text;',
   // Of the browser. The records only have their ids, because those go to every window.
   'create table picture (id text primary key, chatId text not null, data text not null) strict;',
-  // Teams. A worker is a chat with a lead. Data that was only used with teams before has these, and lacks the pictures.
-  `
-  create table if not exists picture (id text primary key, chatId text not null, data text not null) strict;
-  create table if not exists task (id text primary key, body text not null, chatId text not null generated always as (body ->> 'chatId') stored) strict;
-  create index if not exists taskOfChat on task (chatId);
-  create table if not exists agentMessage (id text primary key, body text not null, chatId text not null generated always as (body ->> 'chatId') stored) strict;
-  create index if not exists messageOfChat on agentMessage (chatId);
-  create index if not exists workerOfChat on chat (body ->> '$.lead.chatId') where body ->> '$.lead.chatId' is not null;
+  // Teams. A worker is a chat with a lead.
+  TEAMS,
+  // Plugins from outside, and of each the versions that the user agreed to.
+  `${TEAMS}
+  create table if not exists outsidePlugin (id text primary key, body text not null) strict;
+  create table if not exists pluginVersion (pluginId text not null, hash text not null, body text not null, primary key (pluginId, hash)) strict;
   `,
 ];
 
@@ -459,6 +467,36 @@ export class Store {
 
   putPicture(id: string, chatId: string, data: string) {
     this.db.prepare('insert or replace into picture (id, chatId, data) values (?, ?, ?)').run(id, chatId, data);
+  }
+
+  outsidePlugins(): OutsidePlugin[] {
+    return this.db.prepare('select body from outsidePlugin order by rowid').all().map(({ body }) => JSON.parse(String(body)) as OutsidePlugin);
+  }
+
+  putOutsidePlugin(plugin: OutsidePlugin) {
+    this.db.prepare('insert into outsidePlugin (id, body) values (?, ?) on conflict (id) do update set body = excluded.body').run(plugin.id, JSON.stringify(plugin));
+  }
+
+  /** With all its versions. */
+  removeOutsidePlugin(id: string) {
+    this.db.prepare('delete from pluginVersion where pluginId = ?').run(id);
+    this.db.prepare('delete from outsidePlugin where id = ?').run(id);
+  }
+
+  /** The one that was in use last comes first. */
+  pluginVersions(pluginId: string): PluginVersion[] {
+    return this.db
+      .prepare(`select body from pluginVersion where pluginId = ? order by body ->> 'order' desc`)
+      .all(pluginId)
+      .map(({ body }) => PluginVersion.parse(JSON.parse(String(body)))); // The manifest with what was added to it since.
+  }
+
+  putPluginVersion(version: PluginVersion) {
+    this.db.prepare('insert or replace into pluginVersion (pluginId, hash, body) values (?, ?, ?)').run(version.pluginId, version.hash, JSON.stringify(version));
+  }
+
+  removePluginVersion(pluginId: string, hash: string) {
+    this.db.prepare('delete from pluginVersion where pluginId = ? and hash = ?').run(pluginId, hash);
   }
 
   prompts(): Prompt[] {

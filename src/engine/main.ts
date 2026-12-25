@@ -11,11 +11,13 @@ import { exitCodeFor } from '../system/problems.ts';
 import { logFault } from './log.ts';
 import { ScriptedCopies } from './scripted-copies.ts';
 import { rescue } from './rescue.ts';
+import { fakeFetch } from '../plugins/fake-outside.ts';
 import { fakePlugins } from '../plugins/fakes.ts';
 import { browserPlugin } from '../plugins/browser/engine.ts';
 import { boardPlugin } from '../plugins/board/engine.ts';
 import { filesPlugin } from '../plugins/files/engine.ts';
 import { gitPlugin } from '../plugins/git/engine.ts';
+import { ledger } from '../plugins/ledger/engine.ts';
 import { schedulesPlugin } from '../plugins/schedules/engine.ts';
 import { searchPlugin } from '../plugins/search/engine.ts';
 import { terminalPlugin } from '../plugins/terminal/engine.ts';
@@ -82,7 +84,8 @@ const engine = await startEngine({
   key: connectionKey(folder),
   build: __BUILD__,
   agents: scripted ? (['fake', 'codex', 'antigravity'] as const).map((id) => new FakeAgent(undefined, id, scripted)) : [new ClaudeAgent(folder), new CodexAgent(folder), new AntigravityAgent(folder)],
-  plugins: scripted ? fakePlugins() : [filesPlugin, searchPlugin, terminalPlugin, gitPlugin, boardPlugin, schedulesPlugin(), browserPlugin],
+  plugins: scripted ? fakePlugins() : [filesPlugin, searchPlugin, terminalPlugin, gitPlugin, boardPlugin, schedulesPlugin(), browserPlugin, ledger],
+  ...(scripted && { fetchPlugin: fakeFetch() }),
   copies: scripted ?? ((store, queue, kept) => new Worktrees(store, copiesFolder(folder), kept, queue)),
   onDamaged: stop,
   onDone: stop,
