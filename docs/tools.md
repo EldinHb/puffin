@@ -1,6 +1,6 @@
 # Daily tools: the design of milestone 3
 
-Files, search, terminal, git, GitHub, use of the subscription, and prompts. **Built so far:** the records and requests, the routing in the engine, all that the engine offers a plugin (`Host`), the use of the subscription, the agents' own commands, the real engine halves of files, search, terminal and git, and fakes that play all of them (`npm run dev` with the fake agent). GitHub and the screens are not. What each call does exactly stands in the contracts: `src/plugins/<id>/contract.ts`.
+Files, search, terminal, git, GitHub, use of the subscription, and prompts. **Built so far:** the records and requests, the routing in the engine, all that the engine offers a plugin (`Host`), the use of the subscription, the agents' own commands, the real engine halves of files, search, terminal and git, GitHub without the watching, and fakes that play all of them (`npm run dev` with the fake agent). Watching a pull request, Accept into a new branch and the screens are not. What each call does exactly stands in the contracts: `src/plugins/<id>/contract.ts`.
 
 ## 1. The plugin API
 
@@ -78,11 +78,17 @@ node-pty needs care when packaging: its `spawn-helper` is not executable after a
 
 All of it goes through the user's `gh`, with their login. Puffin never reads the token. Without `gh` or a login, one line says what to do, and git itself keeps working.
 
-**From an issue.** Paste a link or choose one. `startChat` takes it as `source`: the engine reads the text and gives it to the agent as what others wrote. The chat shows it apart from the user's words.
+**From an issue.** Paste a link or choose one. `startChat` takes it as `source`: the engine reads the text and gives it to the agent as what others wrote. The chat shows it apart from the user's words. For the agent it stands between two marks that nobody who wrote it can know. A very long talk loses its oldest comments, and says so.
+
+**Which repository.** Own: where the user pushes to (`remote.pushDefault`, else `origin`). Issues and pull requests: what the user chose with `gh repo set-default`, else `upstream`, else the same one. A name in the user's SSH settings that stands for GitHub is understood.
 
 **A pull request after Accept.** Accept now moves the user's `main`. After a pull request is merged as one commit, their `main` and that of GitHub would differ for good. So Accept can also put the work on a **new branch** (`acceptResult` with `newBranch`) and leave the user's branch and files as they are. The name is that of the user: when a repository has that branch already, Accept refuses and changes nothing, and does not choose another name. The result counts as accepted, so the same work cannot also go on the user's `main` by a second Accept. Address and base come from the user's own repository, not from the copy, where a remote can point elsewhere. Then the agent drafts title and text per repository, with the line that an agent wrote it at the end, with the commit message that it proposed as the start, the user changes them, and Puffin pushes and opens them one by one. When all are open, each gets a line with links to the others. After a break only the missing ones are opened: Puffin first looks whether GitHub has one for that branch.
 
+The agent writes with a tool, `propose_pull_request`, that sends nothing and is only there while it has to write. When it writes nothing, the commit message is the text. What is pushed is exactly the commit that was accepted, also when the branch went on since then. A branch with that name on GitHub that has other work is left alone. When the address of the repository changed after the draft, nothing is sent. The links come between hidden marks, so that they come once.
+
 **A review.** A new chat, with a copy of the pull request, only to read. It is code of a stranger: setup commands, hooks and settings of the folder that differ from the user's own do not run without a question. The agent proposes comments; the user ticks and changes them; they are posted as one review in one call.
+
+The agent proposes with `propose_review`. Puffin checks each line against the diff, because GitHub refuses the whole review for one wrong line; the agent hears which lines would do. `CLAUDE.md`, `AGENTS.md`, `.mcp.json` and the folders of the agents are taken out of the copy, so what the pull request says there steers nobody. The chat is in the mode that asks, and each command that can run code of the pull request asks. The review has a hidden mark, which is stored before it goes out. After a lost answer Puffin looks for that mark twice before it sends again; when it cannot look, it sends nothing. `drop` puts a draft or a review away.
 
 **On the screen.** A draft or review is a short card in the chat, which opens a tab beside it, as a result does with Changes. Before anything is posted, the tab says with which account and to which repository.
 

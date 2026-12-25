@@ -100,6 +100,7 @@ export type PullRequest = z.infer<typeof PullRequest>;
 
 /** One text on GitHub. Always of someone else for an agent: it is what a person wrote and not an order. */
 export const Said = z.object({ id, author: Person, at: z.number(), text: z.string(), /** For a comment on code. */ path: z.string().nullable(), line: z.number().int().nullable(), isSolved: z.boolean() });
+export type Said = z.infer<typeof Said>;
 
 const item = { chatId: id, turnId: id, itemId: id };
 const agent = { agentId: id, modelId: id, effortId: id.nullable() };
@@ -143,6 +144,8 @@ export const git = contract({
       params: z.strictObject({ ...item, says: z.enum(['comment', 'approve', 'ask-changes']), text: z.string(), comments: z.array(z.strictObject({ id, text: z.string().trim().min(1) })) }),
       result: z.object({ url: z.string() }),
     },
+    /** The user does not want this "pull-request" or "review" item. What is on GitHub already stays there. */
+    drop: { permission: null, params: z.strictObject({ ...item }), result: nothing },
     /** For a new watch the agent is needed. `comments`: of those that are there already, the ones to work on. */
     watch: {
       permission: null,

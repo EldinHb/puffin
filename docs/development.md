@@ -14,6 +14,8 @@ Needs Node 22.13 or later on macOS. `npm install`, then:
 
 These can run beside each other, also on a busy computer. Tests that need a folder outside the system's temporary one use `.test-work`. The tests with the real `git-lfs` are skipped when that program is not on your `PATH`.
 
+`npm test` starts each file with `tests/no-posting.ts`: `gh`, `glab`, `ssh` and others like them refuse, git only knows remotes on this disk, no token is there, and without that no test runs. `tests/github.ts` plays GitHub behind a stand-in for `gh`.
+
 The tests with real agents run in the environment of `tests/real/closed.ts` and in no other. `gh`, `glab`, `ssh`, `docker` and others like them are stand-ins there, git only knows remotes on this disk, and no token of yours is in it. When a real one is still in reach, the test does not start. A new program that can post goes in that list.
 
 ## Data and the engine
@@ -191,9 +193,9 @@ With the fake agent these play in memory, and nothing is sent:
 | `watch` 41, 42, 43 | One that goes well until it is merged; one where the agent disagrees; one with a comment of a stranger |
 | A file `github-signed-out` in the data folder | Nobody is signed in to GitHub |
 
-With the real agents files, search, terminal and git are real, except all that needs GitHub: those calls fail with `github-unavailable`, and `newBranch` is refused. `agent.subscription` and `agentCommands` are real with them.
+With the real agents files, search, terminal, git and GitHub are real. Only `watch`, `endWatch` and `answerWatch` fail with `github-unavailable`, and `newBranch` is refused until Accept can do it. `agent.subscription` and `agentCommands` are real with them.
 
-**A new engine half** gets all of the engine through `Host` in `src/plugin-api/engine.ts`. What changes a repository of the user goes through `host.inTurn`, or an Accept could come in between. What replaces files there goes through `host.moves`, what takes one away through `host.takeAway`. `host.git` starts no program that a repository names; only what the user asks for in the Git view runs their own git, with hooks (`src/plugins/git/own.ts`). `tests/host.test.ts` has a plugin for tests with real repositories.
+**A new engine half** gets all of the engine through `Host` in `src/plugin-api/engine.ts`. What changes a repository of the user goes through `host.inTurn`, or an Accept could come in between. What replaces files there goes through `host.moves`, what takes one away through `host.takeAway`. `host.git` starts no program that a repository names; only what the user asks for in the Git view runs their own git, with hooks (`src/plugins/git/own.ts`). `tests/host.test.ts` has a plugin for tests with real repositories. A plugin can give the agent of a chat tools (`tools`), but only ones that propose: their names begin with `propose_`, and they send nothing.
 
 ## Claude Code
 

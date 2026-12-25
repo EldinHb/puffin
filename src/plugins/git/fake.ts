@@ -311,6 +311,11 @@ export const fakeGit = (pace = 15) => ({
           host.chats.changeItem(itemId, { posted: { url, comments: comments.map(({ id }) => id) }, state: 'done' });
           return { url };
         },
+        drop: ({ itemId }) => {
+          openItem(itemId, host.chats.item(itemId)?.kind === 'review' ? 'review' : 'pull-request');
+          host.chats.changeItem(itemId, { state: 'dropped' });
+          return {};
+        },
         watch: ({ repositoryId, projectId, number, agentId, modelId, effortId, mostRounds, limit, signature }) => {
           signedIn();
           const pull = pullOf(number);

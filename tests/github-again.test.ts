@@ -1,0 +1,50 @@
+import { expect, test } from 'vitest';
+import { eventually, stop } from './engine-client.ts';
+import { gitIn, project } from './worktree-client.ts';
+import { github, repo, run, connected, pullItems, drafted, open, second } from './github-client.ts';
+
+// Every request that opening two takes, and what can go wrong with it.
+const STEPS = ['POST repos/garden/greenhouse/pulls', 'POST repos/garden/shed/pulls', 'OfBranch', 'Body', /PATCH/];
+const hows = ['lost', 'away', 'the engine stops'] as const;
+test.each(STEPS.flatMap((step) => hows.map((how) => [step, how] as const)))('at %s, when it is "%s", trying again makes nothing twice', async (step, how) => {
+  const { folder, shed } = second();
+  const { client, chatId, item } = await drafted([project, folder]);
+  const at = typeof step === 'string' ? new RegExp(step) : step;
+  let now = client;
+  if (how === 'the engine stops') {
+    let hasStopped = false;
+    github.after = (name) => {
+      if (hasStopped || !at.test(name)) return;
+      hasStopped = true;
+      stop();
+    };
+    void open(client, item).catch(() => {});
+    await eventually(() => expect(hasStopped).toBe(true));
+    await run();
+    now = await connected();
+    await now.ask('loadChat', { chatId });
+  } else {
+    github.fail(at, how);
+    await open(client, item);
+  }
+  const between = pullItems(now, chatId)[0]!;
+  if (between.state === 'open') await open(now, between);
+  expect(pullItems(now, chatId)[0]).toMatchObject({ state: 'done', problem: null });
+  expect([repo.pulls.length, shed.pulls.length]).toEqual([1, 1]);
+  for (const { body } of [...repo.pulls, ...shed.pulls]) expect(body.split('Belongs together with').length).toBe(2);
+});
+
+test('a pull request that was merged before Puffin heard of it is not opened or pushed again', async () => {
+  const { client, chatId, item } = await drafted();
+  github.fail(/POST/, 'lost');
+  github.after = (name) => {
+    if (name.startsWith('POST')) github.fail(/OfBranch/, 'away');
+  };
+  await open(client, item);
+  expect(pullItems(client, chatId)[0]).toMatchObject({ state: 'open', problem: { code: 'github-unavailable' } });
+  repo.pulls[0]!.state = 'MERGED';
+  gitIn(repo.git, 'branch', '-D', 'warm');
+  await open(client, item);
+  expect(pullItems(client, chatId)[0]).toMatchObject({ state: 'done' });
+  expect([repo.pulls.length, gitIn(repo.git, 'branch', '--list', 'warm')]).toEqual([1, '']);
+});

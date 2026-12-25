@@ -1,6 +1,6 @@
 import { lstat, readFile, readlink } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import type { EngineHalf, Host } from '../../plugin-api/index.ts';
+import type { EngineHalf, Host, TopicValue } from '../../plugin-api/index.ts';
 import { ProblemError, type FileDiff, type Problem } from '../../protocol/index.ts';
 import { decode, withPlainEnds } from '../files/text.ts';
 import { isMissing, locate } from '../paths.ts';
@@ -8,24 +8,39 @@ import { statusOf } from '../status.ts';
 import { oneAtATime, watched } from '../watched.ts';
 import { git as contract, manifest, type GitState } from './contract.ts';
 import { OwnGit } from './own.ts';
+import { isSame, GitHub, type Address } from './github.ts';
+import { placesOf } from './address.ts';
+import { Pulls } from './pulls.ts';
+import { askAccount, askIssues, askOne, askPulls, asText, readLink } from './questions.ts';
+import { Reviews } from './review.ts';
 import { doPush, idOf, planOf, shownPlan } from './push.ts';
 import { ask, busyIn, stateOf, upstreamOf, type Git } from './state.ts';
 
 /** In bytes, of one side of a diff. */
 const LARGEST = 1024 * 1024;
 
-const NOT_YET = new ProblemError('github-unavailable', 'Puffin cannot do this with GitHub yet.', 'Use the website, or `gh` in a terminal.');
+const NOT_YET = new ProblemError('github-unavailable', 'Puffin cannot watch pull requests yet.', 'Look at it on the website.');
 const notYet = () => {
   throw NOT_YET;
 };
-const problem: Problem = NOT_YET.problem;
 
-/** The user's own repositories. What replaces files goes through `host.moves`; GitHub comes later. */
-export const gitPlugin = {
+export interface Paces {
+  /** Between two looks at GitHub for what is on the screen, in milliseconds. */
+  look: number;
+  /** While something is wrong that the user can solve, such as a login. */
+  again: number;
+  /** For GitHub to show what it just took. */
+  pause: number;
+}
+
+/** The user's own repositories, and their GitHub. What replaces files goes through `host.moves`. Watching pull requests comes later. */
+export const gitWith = (paces: Paces) => ({
   manifest,
   contract,
   start(host: Host): EngineHalf<typeof contract> {
     const own = new OwnGit(host);
+    const github = new GitHub(host);
+    let hasStopped = false;
     /** What goes on now, in words. Two repositories can do the same at once. */
     const busy = new Set<{ what: string }>();
 
@@ -50,6 +65,50 @@ export const gitPlugin = {
       }
     }
     const change = <T>(repositoryId: string, what: string, work: (top: string) => Promise<T>) => during(what, () => host.inTurn(repositoryId, async () => work(await topOf(repositoryId))));
+
+    const tools = {
+      host, github, own, topOf, during, pause: paces.pause,
+      goOn: (work: Promise<void>) => void work.catch((error: unknown) => {
+        if (!hasStopped) host.fault('work of Git that goes on by itself', error);
+      }),
+    };
+    const pullRequests = new Pulls(tools);
+    const reviews = new Reviews(tools);
+
+    const baseOf = async (repositoryId: string) => (await placesOf(host, await topOf(repositoryId))).base.address;
+    /** The user's own folder with this repository, when Puffin knows one. */
+    async function knownAt(at: Address): Promise<string | null> {
+      for (const { id } of host.repositories()) if (await baseOf(id).then((one) => isSame(one, at), () => false)) return id;
+      return null;
+    }
+
+    /** Asks now, and again for as long as somebody looks. A problem goes along with what there was. */
+    function repeated<T extends { problem: Problem | null }>(none: T, look: () => Promise<Omit<T, 'problem'>>) {
+      return (send: (value: T) => void, refuse: (error: unknown) => void) => {
+        let hasEnded = false;
+        let timer: NodeJS.Timeout | undefined;
+        let last = none;
+        let told = '';
+        const go = async () => {
+          try {
+            last = { ...last, ...(await look()), problem: null };
+          } catch (error) {
+            if (!(error instanceof ProblemError)) return refuse(error);
+            last = { ...last, problem: error.problem };
+          }
+          if (hasEnded) return;
+          const text = JSON.stringify(last);
+          if (text !== told) send(last);
+          told = text;
+          timer = setTimeout(() => void go(), last.problem && !/fewer questions/.test(last.problem.message) ? paces.again : paces.look);
+        };
+        void go();
+        return () => {
+          hasEnded = true;
+          clearTimeout(timer);
+        };
+      };
+    }
 
     async function checkFinished(top: string) {
       const what = busyIn((await gitIn(top)('rev-parse', '--absolute-git-dir')).trimEnd());
@@ -92,6 +151,11 @@ export const gitPlugin = {
     }
 
     return {
+      read: async ({ url }) => {
+        const { at, number } = readLink(url, null);
+        return asText(await askOne(github, at, number));
+      },
+      tools: (chatId) => [...pullRequests.toolsFor(chatId), ...reviews.toolsFor(chatId)],
       calls: {
         diff: async ({ repositoryId, path, part }) => {
           const top = await topOf(repositoryId);
@@ -225,20 +289,36 @@ export const gitPlugin = {
           await doPush(own, host, top, plan);
           return {};
         }),
-        read: notYet, draftPulls: notYet, openPulls: notYet, startReview: notYet, postReview: notYet, watch: notYet, endWatch: notYet, answerWatch: notYet,
+        read: async ({ repositoryId, link }) => {
+          const { at, number } = readLink(link, repositoryId === null ? null : await baseOf(repositoryId));
+          const { source, text, said } = await askOne(github, at, number);
+          return { source, repositoryId: await knownAt(at), text, said };
+        },
+        draftPulls: (id) => pullRequests.draft(id),
+        openPulls: (given) => pullRequests.open(given),
+        startReview: (given) => reviews.start(given),
+        postReview: (given) => reviews.post(given),
+        drop: (id) => (host.chats.item(id.itemId)?.kind === 'review' ? reviews : pullRequests).drop(id),
+        watch: notYet, endWatch: notYet, answerWatch: notYet,
       },
       topics: {
         state: ({ repositoryId }, send, refuse) => follow(repositoryId, send, refuse),
-        account: (_, send) => (send({ repository: null, login: null, problem }), () => {}),
-        issues: (_, send) => (send({ issues: [], problem }), () => {}),
-        pulls: (_, send) => (send({ pulls: [], problem }), () => {}),
+        account: ({ repositoryId }, send, refuse) => repeated<TopicValue<typeof contract, 'account'>>({ repository: null, login: null, problem: null }, async () => askAccount(github, await baseOf(repositoryId)))(send, refuse),
+        issues: ({ repositoryId, text }, send, refuse) => repeated<TopicValue<typeof contract, 'issues'>>({ issues: [], problem: null }, async () => ({ issues: await askIssues(github, await baseOf(repositoryId), text) }))(send, refuse),
+        pulls: ({ repositoryId }, send, refuse) => repeated<TopicValue<typeof contract, 'pulls'>>({ pulls: [], problem: null }, async () => ({ pulls: await askPulls(github, await baseOf(repositoryId), repositoryId) }))(send, refuse),
         watches: (_, send) => (send({ watches: [], means: [], notWith: [] }), () => {}),
       },
       running: () => [...new Set([...busy].map(({ what }) => what))],
-      stop: () => own.stop(),
+      stop: () => {
+        hasStopped = true;
+        github.stop();
+        own.stop();
+      },
     };
   },
-};
+});
+
+export const gitPlugin = gitWith({ look: 2 * 60_000, again: 15_000, pause: 3000 });
 
 /** `origin/feature/x` is `feature/x` here. */
 const withoutRemote = (name: string) => name.slice(name.indexOf('/') + 1);
