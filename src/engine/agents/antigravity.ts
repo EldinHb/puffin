@@ -28,6 +28,8 @@ const CONTINUE = 'Your last turn was broken off, and the commands that were stil
 const RULES = 'You work inside Puffin, an app in which the user reads along. These instructions take the place of earlier ones from Puffin. For your own edits, prefer edit_file and write_file over a script, because then the user sees the change itself. To ask the user something, use ask_question. The user cannot use slash commands such as /artifact here: Puffin shows them your plan and asks what they think of it. The folder puffin-hooks in your workspace is not for you.';
 const MESSAGE_RULE = 'Before you end a turn in which you changed files, propose a commit message with the tool propose_commit_message of the MCP server puffin. That commits nothing: when the user asks for a commit, make it with git first.';
 const NOT_ALLOWED = `${REFUSED} Go on without it, or say what you need.`;
+/** What `agy acp` says with -32000 when nobody is signed in. It uses that number for other faults too. */
+const NO_LOGIN = /authentication required|not (signed|logged) in/i;
 /** How long Antigravity gets to stop. */
 const STOP_TIME = 3000;
 
@@ -142,6 +144,7 @@ class AntigravityTurn {
   private sessionId = '';
   /** Our hook was called in this turn, so it works. */
   private isGuarded = false;
+  private hasToldSession = false;
   private fault: ProblemError | null = null;
   /** The last message that went to Antigravity. One during its work takes the place of the one before. */
   private latest: Promise<{ stopReason: string }> | null = null;
@@ -219,7 +222,7 @@ class AntigravityTurn {
     } catch (error) {
       if (this.fault) throw this.fault;
       if (error instanceof ProblemError) throw error;
-      if (error instanceof RpcError) throw error.code === -32000 ? notSignedIn() : new ProblemError('agent-failed', `Antigravity stopped: ${error.message}`, 'Choose Continue to try again.');
+      if (error instanceof RpcError) throw error.code === -32000 && NO_LOGIN.test(error.message) ? notSignedIn() : new ProblemError('agent-failed', `Antigravity stopped: ${error.message}`, 'Choose Continue to try again.');
       if (signal.aborted || error instanceof PeerEnded) throw new ProblemError('agent-failed', 'Antigravity stopped in the middle of its work.', 'Choose Continue to go on.');
       throw error;
     } finally {
@@ -280,7 +283,6 @@ class AntigravityTurn {
     });
     this.sessionId = session.sessionId ?? before!;
     this.reader.messageId = isNew ? null : (messageId ?? null);
-    this.tellSession();
     const { modelId, effortId } = this.turn;
     await this.peer.call('session/set_config_option', { sessionId: this.sessionId, configId: 'model', value: modelId });
     if (effortId) await this.peer.call('session/set_config_option', { sessionId: this.sessionId, configId: 'thought_level', value: effortId });
@@ -289,6 +291,7 @@ class AntigravityTurn {
   }
 
   private tellSession() {
+    this.hasToldSession = true;
     const { messageId } = this.reader;
     this.events.session(messageId ? `${this.sessionId}@${messageId}` : this.sessionId);
   }
@@ -367,6 +370,8 @@ class AntigravityTurn {
 
   private async onHook({ hookEventName, conversationId, rootConversationId, artifactDirectoryPath, cwd, toolCall, result }: HookInput): Promise<object> {
     this.isGuarded = true;
+    // It works on our message, so its conversation has that. Told earlier, a refusal before this would lose the message.
+    if (!this.hasToldSession) this.tellSession();
     if (conversationId === rootConversationId && artifactDirectoryPath) this.guard.notesFolder = artifactDirectoryPath;
     if (!toolCall) return {};
     const call: AgyCall = { ...toolCall, id: bareId(toolCall.id), cwd: cwd ?? '', helper: conversationId === rootConversationId ? null : conversationId };

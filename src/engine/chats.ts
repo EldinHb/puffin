@@ -63,6 +63,8 @@ type AnyAnswer = boolean | Answer | PlanAnswer | RepositoryAnswer;
 const NOES = 3;
 /** A turn that fails on this before the agent did anything is tried again: so often in all, and after so many milliseconds. */
 const SIGN_IN = { tries: 3, pause: 3000 };
+
+const rulesFor = (allowed: Repository['allowed'], agentId: string) => allowed.filter((one) => one.agentId === agentId).flatMap((one) => one.rules);
 const isSignedOut = (problem: Problem | null | undefined) => problem?.code === 'agent-not-signed-in';
 
 interface RunningTurn {
@@ -691,12 +693,9 @@ export class Chats {
       if (!isKept) for (const one of repositories) one.hasCheckpoint = false; // Then the agent asks more.
     }
     signal.throwIfAborted();
-    const { modelId, effortId, modeId, projectId } = this.store.chat(turn.chatId)!;
-    const notes = this.store.project(projectId)?.notes ?? null;
-    const given = { repositories: repositories as [TurnRepository], ...this.around(turn, repositories, running), notes, modelId, effortId, modeId, signal };
     try {
       for (let tries = 1, unsent = prompt; ; tries++) {
-        const input: TurnInput = { ...given, prompt: unsent, session: this.store.session(turn.chatId), isRewound: this.store.isEarlierSession(turn.chatId) };
+        const input: TurnInput = { ...this.givenNow(turn, repositories, running), prompt: unsent, session: this.store.session(turn.chatId), isRewound: this.store.isEarlierSession(turn.chatId) };
         running.input = input;
         try {
           await adapter.run(input, events);
@@ -705,6 +704,8 @@ export class Chats {
           if (!(error instanceof ProblemError) || !isSignedOut(error.problem) || running.hasShown || tries === SIGN_IN.tries) throw error;
           await sleep(SIGN_IN.pause, undefined, { signal });
           unsent = this.store.prompt(turn.chatId); // As with Continue: null when its session has it.
+        } finally {
+          running.setMode = null; // What the user chooses now is for the next try.
         }
       }
     } finally {
@@ -729,6 +730,17 @@ export class Chats {
         if (files.length && this.store.isOpen) events.result(files);
       }
     }
+  }
+
+  /** What the user can change while a turn goes on, as it is now. */
+  private givenNow(turn: Turn, repositories: TurnRepository[], running: RunningTurn): Omit<TurnInput, 'prompt' | 'session' | 'isRewound'> {
+    const { modelId, effortId, modeId, projectId, agentId, repositories: listed } = this.store.chat(turn.chatId)!;
+    const now = repositories.map((one) => {
+      const { sandbox, allowed } = repository(this.store, one.id);
+      const access = listed.find(({ repositoryId }) => repositoryId === one.id)?.access ?? 'read'; // Taken out of the chat.
+      return { ...one, access, sandbox, allowRules: rulesFor(allowed, agentId) };
+    });
+    return { repositories: now as [TurnRepository], ...this.around(turn, now, running), notes: this.store.project(projectId)?.notes ?? null, modelId, effortId, modeId, signal: running.stop.signal };
   }
 
   /** What the agent has to know about these repositories together. */
@@ -761,7 +773,7 @@ export class Chats {
       sandbox,
       settings: settings.texts,
       servers: settings.servers,
-      allowRules: allowed.filter((one) => one.agentId === agentId).flatMap((one) => one.rules),
+      allowRules: rulesFor(allowed, agentId),
     };
   }
 
