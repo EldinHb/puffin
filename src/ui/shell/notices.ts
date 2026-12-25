@@ -1,5 +1,5 @@
 import { goToAsk, openChat } from '../chat/actions.ts';
-import { engineState, request, subscribe } from '../client.ts';
+import { engineState, onBack, request, subscribe } from '../client.ts';
 import { isRecord } from '../lib/check.ts';
 import { savedStore } from '../lib/saved.ts';
 import { createStore } from '../lib/store.ts';
@@ -42,6 +42,7 @@ export function followNotices() {
     if (!notices.get().isOn) window.puffin.notify(null);
   });
   document.addEventListener('visibilitychange', () => tellInView(!document.hidden));
+  onBack(() => tellInView(!document.hidden)); // Each connection is new to the engine.
   window.puffin.onSystem((event) => {
     switch (event.type) {
       case 'front':

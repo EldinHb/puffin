@@ -61,6 +61,25 @@ test('Files shows the copy of a chat: what the agent changed is there, only to r
   await expect(page.locator('#side')).toContainText('Nothing to commit.');
 });
 
+test('a window that connects while it is hidden follows nothing until it is shown', async ({ real }) => {
+  await real.openScripted([], {}, { PUFFIN_MISSED_CHANGES: '1' }); // So nothing but its own looks can find a change.
+  await real.start('Say hello');
+  await real.until('Done');
+  await real.app!.firstWindow().then((page) => page.addInitScript(() => Object.defineProperty(document, 'hidden', { get: () => !document.documentElement.dataset.shown })));
+  const page = await windowOf(real);
+  await open(page, 'Files');
+  await row(page, 'sum.js').click();
+  await expect(editor(page)).toContainText('a - b');
+  writeFileSync(join(real.project, 'sum.js'), 'exports.sum = (a, b) => b + a;\n');
+  await page.waitForTimeout(5000); // It would look every two seconds.
+  await expect(editor(page)).toContainText('a - b');
+  await page.evaluate(() => {
+    document.documentElement.dataset.shown = 'yes';
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await expect(editor(page)).toContainText('b + a');
+});
+
 test('Git: commit with a hook, push exactly what was shown, pull what is new, and take back a discard', async ({ real }) => {
   await real.openScripted([]);
   const { project, remote } = real;
