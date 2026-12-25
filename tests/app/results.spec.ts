@@ -602,6 +602,8 @@ test('a result that does not have the newest work says so, and Accept waits unti
   await expect(card(view).getByRole('heading', { name: 'Ready to accept' })).toBeVisible();
   await expect(card(view).locator('.files li')).toHaveCount(2);
   await expect(view).toContainText('Puffin has looked since then. The result has all of the work.');
+  await expect(page.getByRole('region', { name: 'Needs you' })).toContainText('Ready to accept');
+  await expect(page.locator('#side')).not.toContainText('Failed');
   await garden.settled();
   if (process.env.PUFFIN_SHOTS) await page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/unseen-solved.png` });
   await card(view).getByRole('button', { name: 'Accept into main' }).click();
