@@ -197,8 +197,13 @@ export const requests = {
   lookForUpdate: { params: z.strictObject({ pluginId: id }), result: z.object({ proposal: PluginProposal }) },
   /** The yes of the user, for exactly what was found and shown. Also for an update. A new one is on right away. */
   installPlugin: { params: z.strictObject({ proposalId: id }), result: z.object({ pluginId: id }) },
-  /** Goes to another one of `outside.versions`. Its data becomes what it was when that version was replaced. */
-  usePluginVersion: { params: z.strictObject({ pluginId: id, hash: id }), result: nothing },
+  /**
+   * Goes to another one of `outside.versions`. Its data becomes what it was when that version was replaced. When it may do
+   * more than the one in use, nothing changes yet: show the rights of `proposal`, and `installPlugin` goes there.
+   */
+  usePluginVersion: { params: z.strictObject({ pluginId: id, hash: id }), result: z.object({ proposal: PluginProposal.nullable() }) },
+  /** A font, by its `file` in `theme.fonts`, of the version in use or one that was just looked at. The .woff2 in base64. The hash of a proposal is `proposal.hash`. */
+  loadPluginFont: { params: z.strictObject({ pluginId: id, hash: id, file: id }), result: z.object({ data: z.string() }) },
   /** It stops at once, and can come back for 14 days. With `isForGood` it is gone now, with its data. */
   removePlugin: { params: z.strictObject({ pluginId: id, isForGood: z.boolean().default(false) }), result: nothing },
   undoRemovePlugin: { params: z.strictObject({ pluginId: id }), result: nothing },

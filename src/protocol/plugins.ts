@@ -102,6 +102,8 @@ export type Outside = z.infer<typeof Outside>;
 /** What Puffin found when the user let it look at a plugin. Nothing of it is installed, and nothing of it ran. */
 export const PluginProposal = z.object({
   id,
+  /** Of exactly these files, as in `outside.versions`. */
+  hash: z.string().default(''),
   origin: PluginOrigin,
   commit: z.string().nullable(),
   /** Null when it cannot be read; `findings` says why. */

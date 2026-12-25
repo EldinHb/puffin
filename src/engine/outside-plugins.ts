@@ -7,7 +7,7 @@ import { countDays } from './days.ts';
 import { flush, KEEP_DAYS } from './kept.ts';
 import { logFault } from './log.ts';
 import { isInside, realPath } from './paths.ts';
-import { checkPlugin, hashOf, mayLoad, NOT_READ, readFolder, readPlugin, type PluginFiles } from './plugin-folder.ts';
+import { checkPlugin, hashOf, mayLoad, NOT_READ, readFolder, readPlugin, type PluginFiles, type PluginFolder } from './plugin-folder.ts';
 import { gitAddress, isSameAddress, type FetchPlugin } from './plugin-git.ts';
 import type { Plugins } from './plugins.ts';
 import type { Store } from './store.ts';
@@ -57,6 +57,8 @@ interface Proposal {
   at: number;
   /** What was in use when the user looked. What is new was compared with this. */
   against: string | null;
+  /** It is a version that Puffin still has, and it comes back with the data that it had then. */
+  isBack: boolean;
 }
 
 export class OutsidePlugins {
@@ -112,14 +114,14 @@ export class OutsidePlugins {
     const isSame = current?.hash === found.hash && this.plugins.problemOf(current.pluginId) === null;
     const mayInstall = !isSame && mayLoad({ ...found, findings });
     const shown: PluginProposal = {
-      id: randomUUID(), origin, commit: got.commit, manifest, findings, before: current?.manifest ?? null, isSame, mayInstall,
+      id: randomUUID(), hash: found.hash, origin, commit: got.commit, manifest, findings, before: current?.manifest ?? null, isSame, mayInstall,
       needsYes: manifest !== null && wantsMore(manifest, current?.manifest ?? null),
-      files: got.files.size, bytes: [...got.files.values()].reduce((sum, { length }) => sum + length, 0),
+      files: got.files.size, bytes: bytesOf(got.files),
     };
     this.forgetOld();
     if (mayInstall) {
-      this.proposals.set(shown.id, { shown, files: got.files, hash: found.hash, at: Date.now(), against: current?.hash ?? null });
-      while (this.proposals.size > MOST_PROPOSALS) this.proposals.delete([...this.proposals.keys()][0]!);
+      this.proposals.set(shown.id, { shown, files: got.files, hash: found.hash, at: Date.now(), against: current?.hash ?? null, isBack: false });
+      this.dropMost();
     }
     return shown;
   }
@@ -139,7 +141,7 @@ export class OutsidePlugins {
       this.forgetOld();
       const proposal = this.proposals.get(proposalId);
       if (!proposal) throw new ProblemError('too-late', 'It was too long ago that Puffin looked at this plugin. Nothing was installed.', 'Look at it again.');
-      const { shown, files, hash, against } = proposal;
+      const { shown, files, hash, against, isBack } = proposal;
       const { origin, commit } = shown;
       const manifest = shown.manifest!;
       const { id } = manifest;
@@ -148,6 +150,11 @@ export class OutsidePlugins {
       if (current !== against || this.notOurs(id, origin).length) {
         this.proposals.delete(proposalId);
         throw new ProblemError('too-late', 'This plugin changed while you were deciding. Nothing was installed.', 'Look at it again, to see what is new now.');
+      }
+      if (isBack) {
+        await this.goTo(id, hash);
+        this.proposals.delete(proposalId);
+        return id;
       }
       await this.write(id, hash, files);
       await this.change(id, () => {
@@ -163,22 +170,46 @@ export class OutsidePlugins {
     });
   }
 
-  useVersion(id: string, hash: string): Promise<void> {
+  /** Goes to a version that Puffin still has. When it may do more than the one in use, nothing changes and the user gets to see what: `install` with that goes there. */
+  useVersion(id: string, hash: string): Promise<PluginProposal | null> {
     return this.one(async () => {
-      const { hash: current } = this.inUse(id);
-      const version = this.version(id, hash);
-      if (!version) throw new ProblemError('not-found', 'Puffin does not have this version any more.');
-      if (hash === current) return;
-      const problem = await this.problemWith(version);
-      if (problem) throw new ProblemError(problem.code, problem.message, 'The version in use stays. Install this one again when you want it.');
-      await this.change(id, () => {
-        const order = this.newest(id);
-        this.putAway(id, current);
-        if (version.data) this.plugins.replaceData(id, version.data);
-        this.store.putPluginVersion({ ...version, order: order + 1, data: null });
-        this.store.putOutsidePlugin({ ...this.inUse(id), hash });
-      });
+      const { hash: current, origin } = this.inUse(id);
+      const { manifest, commit } = this.kept(id, hash);
+      const before = this.version(id, current)?.manifest ?? null;
+      if (hash === current || !wantsMore(manifest, before)) return this.goTo(id, hash).then(() => null);
+      const { files, findings } = await this.filesOf(id, hash);
+      const shown: PluginProposal = { id: randomUUID(), hash, origin, commit, manifest, findings, before, isSame: false, mayInstall: true, needsYes: true, files: files.size, bytes: bytesOf(files) };
+      this.forgetOld();
+      this.proposals.set(shown.id, { shown, files, hash, at: Date.now(), against: current, isBack: true });
+      this.dropMost();
+      return shown;
     });
+  }
+
+  private async goTo(id: string, hash: string) {
+    const { hash: current } = this.inUse(id);
+    if (hash === current) return;
+    const version = this.kept(id, hash);
+    await this.filesOf(id, hash);
+    await this.change(id, () => {
+      const order = this.newest(id);
+      this.putAway(id, current);
+      if (version.data) this.plugins.replaceData(id, version.data);
+      this.store.putPluginVersion({ ...version, order: order + 1, data: null });
+      this.store.putOutsidePlugin({ ...this.inUse(id), hash });
+    });
+  }
+
+  /** A font that the theme of this version names, of the one in use or one that the user is looking at. */
+  async font(id: string, hash: string, file: string): Promise<string> {
+    this.forgetOld();
+    const seen = [...this.proposals.values()].find((one) => one.hash === hash && one.shown.manifest?.id === id);
+    const isInUse = !seen && this.inUse(id).hash === hash;
+    const manifest = seen?.shown.manifest ?? (isInUse ? this.version(id, hash)?.manifest : undefined);
+    // Only the name is taken from who asks, and only when the plugin itself has it.
+    if (!manifest?.theme?.fonts?.some((one) => one.file === file)) throw new ProblemError('not-found', 'This version of the plugin has no such font.');
+    const { files } = seen ?? (await this.filesOf(id, hash));
+    return files.get(file)!.toString('base64');
   }
 
   remove(id: string, isForGood: boolean): Promise<void> {
@@ -306,9 +337,24 @@ export class OutsidePlugins {
     await this.plugins.putOutside(version.manifest, outside);
   }
 
+  /** Of a version that Puffin has, checked again: still what the user agreed to, and good for this Puffin. */
+  private async filesOf(id: string, hash: string) {
+    const found = await readPlugin(this.at(id, hash), this.reserved);
+    const problem = this.problemIn(found, hash);
+    if (problem) throw new ProblemError(problem.code, problem.message, 'Install it again when you want it.');
+    return found;
+  }
+
+  private kept(id: string, hash: string): PluginVersion {
+    const version = this.version(id, hash);
+    if (!version) throw new ProblemError('not-found', 'Puffin does not have this version any more.');
+    return version;
+  }
+
   /** Why its files cannot be used. */
-  private async problemWith({ pluginId, hash }: PluginVersion): Promise<Problem | null> {
-    const found = await readPlugin(this.at(pluginId, hash), this.reserved);
+  private problemWith = async ({ pluginId, hash }: PluginVersion) => this.problemIn(await readPlugin(this.at(pluginId, hash), this.reserved), hash);
+
+  private problemIn(found: PluginFolder, hash: string): Problem | null {
     if (found.findings.some(({ message }) => message.startsWith(NOT_READ))) return { code: 'no-access', message: 'Puffin could not read its files just now, so it does not run.', fix: 'Start Puffin again. When it stays so, install it again.' };
     if (found.hash !== hash) return { code: 'invalid', message: 'Its files in Puffin’s own folder are not as you agreed to them, so it does not run.', fix: 'Install it again, or go to another version.' };
     const wrong = found.findings.find(({ level }) => level === 'error');
@@ -342,9 +388,14 @@ export class OutsidePlugins {
     return stored;
   }
 
+  private dropMost() {
+    while (this.proposals.size > MOST_PROPOSALS) this.proposals.delete([...this.proposals.keys()][0]!);
+  }
+
   private forgetOld() {
     for (const [id, { at }] of this.proposals) if (Date.now() - at > KEEP_PROPOSAL) this.proposals.delete(id);
   }
 }
 
+const bytesOf = (files: Map<string, Buffer>) => [...files.values()].reduce((sum, { length }) => sum + length, 0);
 const isSamePlace = (one: PluginOrigin, other: PluginOrigin) => one.kind === other.kind && (one.kind === 'folder' ? one.address === other.address : isSameAddress(one.address, other.address));
