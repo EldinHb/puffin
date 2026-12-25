@@ -50,7 +50,7 @@ export const Page = z.object({
 export type Page = z.infer<typeof Page>;
 
 /** Exactly with these held. Capitals make no difference in `key`, which is as in the `KeyboardEvent` of a page. */
-const Key = z.strictObject({ key: z.string().min(1).max(40), shift: z.boolean(), control: z.boolean(), option: z.boolean(), command: z.boolean() });
+const Key = z.strictObject({ key: z.string().min(1).max(40), /** The place on the keyboard, such as "KeyB". With Option a Mac makes another character of a key, so then this counts too. */ code: z.string().min(1).max(40).optional(), shift: z.boolean(), control: z.boolean(), option: z.boolean(), command: z.boolean() });
 export type Key = z.infer<typeof Key>;
 
 const page = z.strictObject({ pageId: id });
@@ -69,9 +69,9 @@ export const browserRequests = {
   close: { params: page, result: nothing },
   /**
    * Where it is in the window, in the pixels of the page of the window, or null to take it away. It lies
-   * on top of everything there. Out of sight it goes on.
+   * on top of everything there. Out of sight it goes on. `radius` makes its corners round, also in those pixels; without it they are square.
    */
-  place: { params: page.extend({ at: z.strictObject({ x: z.number(), y: z.number(), width: z.number().min(0), height: z.number().min(0) }).nullable() }), result: nothing },
+  place: { params: page.extend({ at: z.strictObject({ x: z.number(), y: z.number(), width: z.number().min(0), height: z.number().min(0), radius: z.number().min(0).max(200).optional() }).nullable() }), result: nothing },
   /** Gives it the keyboard. */
   focus: { params: page, result: nothing },
   /**
@@ -124,7 +124,7 @@ export type BrowserEvent =
   /** The user clicked in it, so it has the keyboard. Not for a click of the agent. */
   | { type: 'focused'; pageId: string }
   /** The user pressed one of `keys` there. The window has the keyboard by now. */
-  | ({ type: 'key'; pageId: string; /** The place on the keyboard, such as "KeyB". */ code: string } & Key)
+  | ({ type: 'key'; pageId: string; code: string } & Key)
   | { type: 'closed'; pageId: string };
 
 // What the engine and the app say to each other about the browser of an agent: the topic `work` of the plugin

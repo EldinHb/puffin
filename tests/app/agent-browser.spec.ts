@@ -138,6 +138,12 @@ test('the window hears of its keys and of a click of the user in a page, and of 
   expect((await heard()).slice(1)).toEqual([{ type: 'key', pageId: id, code: 'KeyB', ...b }]);
   expect(await web.app.evaluate(() => (globalThis as { order?: string[] }).order)).toEqual(['focus', 'key', 'focus', 'key']);
   expect(await web.inside(id, 'keys.filter((one) => /k$/i.test(one)).length')).toBe(0);
+  // With Option the character is another one in the window than in a page, so the place of the key counts too. Only then.
+  const [option, control] = [{ ...none, key: '∫', code: 'KeyB', option: true }, { ...none, key: '√', code: 'KeyV', control: true }];
+  await web.ask('keys', { taken: [option, control] });
+  await press('V', 'control');
+  await press('B', 'alt');
+  await expect.poll(async () => (await heard()).slice(2)).toEqual([expect.objectContaining({ type: 'key', code: 'KeyB', option: true })]);
   await web.click(id);
   await expect.poll(async () => (await heard()).at(-1)).toEqual({ type: 'focused', pageId: id });
 

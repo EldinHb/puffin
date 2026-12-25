@@ -33,8 +33,8 @@ export interface Body {
   reachOf(url: URL): Promise<Reach>;
   /** Whether this document may ask nothing of other computers without a yes. */
   confine(isConfined: boolean): void;
-  /** The same page as a new document. */
-  renew(): void;
+  /** Ends what goes on without a page, of these servers too. With `isNew` the page becomes a new document. */
+  sweep(origins: string[], isNew: boolean): void;
   /** Forgets that the user clicked a moment ago. */
   forgetInput(): void;
   changed(): void;
@@ -63,7 +63,11 @@ export class Hand {
   private readonly sheets = new Map<string, Sheet>();
   /** A script of the agent ran in this document, so something of it can go on there. */
   private isScripted = false;
+  /** Where the scripts of this turn ran. */
+  private readonly scripted = new Set<string>();
   private script: AbortController | null = null;
+  /** What the agent heard in this turn of how it can look further: the last failed request in an answer and in the errors, and whether it knows the tools. */
+  private hinted = { failed: 0, inErrors: 0, tools: false };
   private leads: Wanted | null = null;
   private last: Promise<unknown> = Promise.resolve();
   private files?: NodeJS.Timeout;
@@ -161,7 +165,8 @@ export class Hand {
   over() {
     if (!this.isOn) return;
     // What the user goes on with is theirs, with all that they typed in it.
-    if (this.isScripted && !this.isTaken) this.body.renew();
+    if (this.may.isInSandbox || this.scripted.size) this.body.sweep([...this.scripted], this.isScripted && !this.isTaken);
+    this.scripted.clear();
     this.isOn = this.isTaken = this.isScripted = false;
     this.notes = [];
     this.record.end();
@@ -206,8 +211,11 @@ export class Hand {
   private async begin() {
     this.isOn = true;
     this.isTaken = false;
+    this.hinted = { failed: 0, inErrors: 0, tools: false };
     clearTimeout(this.files);
     this.body.changed();
+    // Off first. A page that crashed meanwhile never heard that it had to stop, and then it does not tell what is there already.
+    await this.quiet('Runtime.disable');
     for (const name of ['DOM.enable', 'Runtime.enable', 'Log.enable', 'Page.enable']) await within(this.body.ask(name));
     await this.record.begin();
     await within(this.body.ask('Page.setInterceptFileChooserDialog', { enabled: true }));
@@ -261,6 +269,7 @@ export class Hand {
       case 'errors': {
         const { lines, left, lost } = this.record.taken(job.all && job.all.filter, LONGEST_PART);
         const said = [...(lost ? [`There were ${lost} older messages, which are gone.`] : []), ...(left ? [`There are ${left} more: ask again.`] : [])];
+        if (lines.length && (await this.isNear())) said.push(...this.failed('inErrors'), 'To look at a value in the page, use browser_script.');
         return lines.length ? { page: lines.join('\n'), said } : { said: [...said, job.all ? 'No such messages since the last look.' : 'No errors since the last look.'] };
       }
       case 'requests': {
@@ -349,8 +358,27 @@ export class Hand {
     const isNew = before === null || this.wasElsewhere;
     this.wasElsewhere = false;
     const { text, next } = partOf(isNew ? after : newIn(before, after), 0, LONGEST_NEWS);
-    const more = next === null ? [] : ['There is more: use browser_read.'];
+    const more = [...(next === null ? [] : ['There is more: use browser_read.']), ...(await this.hints())];
     return { page: [await this.where(), text && `${isNew ? '' : 'New on it:\n'}${text}`].filter(Boolean).join('\n\n'), said: [...(text || isNew ? [] : ['Nothing new is on the page.']), ...more], small: await this.small() };
+  }
+
+  private isNear = async () => (await this.body.reachOf(new URL(this.body.contents.getURL()))) === 'computer';
+
+  /** Agents do not think of the other tools by themselves. In the words of Puffin, with nothing of the page in it. */
+  private async hints(): Promise<string[]> {
+    if (!/^https?:/.test(this.body.contents.getURL()) || !(await this.isNear())) return [];
+    const { errors } = this.record;
+    const hints = [...(errors ? [`The console has ${errors === 1 ? 'an error' : `${errors} errors`}: look with browser_errors.`] : []), ...this.failed('failed')];
+    if (!this.hinted.tools) hints.push('When something is wrong on your own server, look in the page before you search the code: browser_requests for data that is missing or wrong, browser_styles for how an element looks or why it cannot be seen, browser_script for a value.');
+    this.hinted.tools = true;
+    return hints;
+  }
+
+  private failed(where: 'failed' | 'inErrors'): string[] {
+    const failed = this.record.failedAfter(this.hinted[where]);
+    if (!failed.length) return [];
+    this.hinted[where] = failed.at(-1)!;
+    return [`${failed.length === 1 ? 'Request' : 'Requests'} ${failed.slice(0, 5).join(', ')}${failed.length > 5 ? ' and more' : ''} of the page failed: browser_requests with that number shows what was asked and answered.`];
   }
 
   private wasElsewhere = false;
@@ -495,6 +523,7 @@ export class Hand {
     const stop = (this.script = new AbortController());
     body.forgetInput();
     this.isMoving = this.isScripted = true; // What it does is not a click of the user.
+    this.scripted.add(new URL(address).origin);
     let ran: Awaited<ReturnType<typeof runIn>> | null = null;
     try {
       ran = await runIn(body.ask, world, code, time, AbortSignal.any([signal, stop.signal]));
@@ -513,7 +542,7 @@ export class Hand {
     const small = await this.small();
     if (!ran) return { said: ['The page went to another address before the script gave an answer.'], small };
     if (ran.isLate) return { said: [`The script was not ready after ${time / 1000} seconds. Puffin stopped it, but what it waits for can still come. Open the page again to be rid of it.`], small };
-    return { page: ran.text, small };
+    return { page: ran.text, said: this.failed('failed'), small };
   }
 
   private hear(name: string, params: object) {

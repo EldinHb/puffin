@@ -21,6 +21,8 @@ const listed = (value: unknown) => (Array.isArray(value) ? (value as Yes[]) : []
 
 export class BrowserTools {
   private app: ((work: PageWork) => void) | null = null;
+  /** Chats in which the user read what a script can do. */
+  private readonly warned = new Set<string>();
   private readonly waiting = new Map<string, { resolve: (did: Did) => void; reject: (error: Error) => void }>();
 
   constructor(private readonly host: Host) {
@@ -145,7 +147,7 @@ export class BrowserTools {
       return null;
     };
 
-    const run = async (job: BrowserJob): Promise<{ answer: ToolAnswer; page: string; about: string | null; small: string | null; isDone: boolean }> => {
+    const run = async (job: BrowserJob): Promise<{ answer: ToolAnswer; page: string; about: string | null; small: string | null; isDone: boolean; wasAsked: boolean }> => {
       /** Looked up again for each call, because another program can listen there by now. */
       const own = new Set<string>();
       const scripted = new Set<string>();
@@ -185,7 +187,7 @@ export class BrowserTools {
       }
       const page = pages.at(-1);
       const text = [...said, ...(page ? [turn.asOthers('Between the two marks is what the page says.', page)] : [])].join('\n\n') || 'Done.';
-      return { answer: { text, picture }, page: page ?? '', about, small, isDone };
+      return { answer: { text, picture }, page: page ?? '', about, small, isDone, wasAsked: scripted.size > 0 };
     };
 
     let count = 0;
@@ -200,8 +202,11 @@ export class BrowserTools {
           turn.step(key, { action: 'web', title, detail: [more.about, detail].filter(Boolean).join(': ') || null, output: more.output ?? null, state, ...(more.small && { picture: more.small }) });
         show('working');
         try {
-          const { answer, page, about, small, isDone } = await run(job);
-          show(isDone ? 'done' : 'failed', { about, small, ...(!isDone ? { output: answer.text } : job.do === 'script' && { output: page.slice(0, 4000) }) });
+          const { answer, page, about, small, isDone, wasAsked } = await run(job);
+          const isScript = job.do === 'script' && isDone;
+          const warning = isScript && !wasAsked && !this.warned.has(chatId) ? 'From Puffin: scripts can also read the cookies that all servers on this computer share.\n\n' : '';
+          if (isScript) this.warned.add(chatId);
+          show(isDone ? 'done' : 'failed', { about, small, ...(!isDone ? { output: answer.text } : isScript && { output: warning + page.slice(0, 4000) }) });
           return answer;
         } catch (error) {
           if (!turn.signal.aborted) show('failed', { output: error instanceof ProblemError ? error.message : 'It did not work.' });
@@ -222,19 +227,19 @@ export class BrowserTools {
         { number: NUMBER, text: z.string().max(10_000), enter: z.boolean().default(false).describe('Press Enter after it.') },
         ({ number, text, enter }) => ({ job: { do: 'type', number, text, enter }, detail: text })),
       tool('picture', 'Look at the page', 'Gives a picture of what is in view, or of one element.', { number: NUMBER.nullable().default(null) }, ({ number }) => ({ job: { do: 'picture', number }, detail: null })),
-      tool('errors', 'Look in the console', 'Gives the errors in the console and the requests that failed since you last asked. On the own server of this chat it can also give all messages of the console.',
+      tool('errors', 'Look in the console', 'Use it when the page does not do what it should. Gives the errors in the console and the requests that failed since you last asked. On the own server of this chat it can also give all messages of the console.',
         { all: z.boolean().default(false).describe('All messages, also logs and warnings. Only on your own server.'), filter: z.string().max(200).default('').describe('With all: only messages with this in them.') },
         ({ all, filter }) => ({ job: { do: 'errors', all: all ? { filter } : null }, detail: all ? filter || 'All messages' : null })),
-      tool('requests', 'Look at the requests of the page', `Lists what the page asked of servers: method, address, status, kind, time and size, each with a number. With a number it gives the headers and what was sent and answered. ${ONLY_OWN}`,
+      tool('requests', 'Look at the requests of the page', `Use it when data on the page is missing, old or wrong, or after an error about a request. Lists what the page asked of servers: method, address, status, kind, time and size, each with a number. With a number it gives the headers and what was sent and answered. ${ONLY_OWN}`,
         { number: z.number().int().min(1).nullable().default(null).describe('The number of a request in the list, for its details.'), filter: z.string().max(200).default('').describe('For the list: only requests with this in their method, address, status or kind.') },
         ({ number, filter }) => ({ job: { do: 'requests', number, filter }, detail: number === null ? filter || null : `Request ${number}` })),
-      tool('styles', 'Look at the styles of an element', `Gives the box and place of an element, its computed styles, and the rules that apply and that lose, with their file and line. ${ONLY_OWN}`,
+      tool('styles', 'Look at the styles of an element', `Use it when an element looks wrong, is in the wrong place or cannot be seen: it says which rule does that. Gives the box and place of an element, its computed styles, and the rules that apply and that lose, with their file and line. ${ONLY_OWN}`,
         { number: NUMBER.nullable().default(null), selector: z.string().max(500).nullable().default(null).describe('Or a CSS selector, for an element that has no number.') },
         ({ number, selector }) => {
           if ((number === null) === (selector === null)) throw new ProblemError('invalid', 'Give a number or a selector, and not both.');
           return { job: { do: 'styles', number, selector }, detail: selector };
         }),
-      tool('script', 'Run a script in the page', `Runs JavaScript in the page, as in its console, and gives the value of the last expression or the error. You can use await. Use it to find out what is wrong, and change the code of the project to repair it: what a script does is gone when the page loads again, which it does at the end of your turn. ${ONLY_OWN}`,
+      tool('script', 'Run a script in the page', `Use it when a value on the page is wrong, to see what the page really has, or to check a repair. Runs JavaScript in the page, as in its console, and gives the value of the last expression or the error. You can use await. To repair something, change the code of the project to repair it: what a script does is gone when the page loads again, which it does at the end of your turn. ${ONLY_OWN}`,
         { code: z.string().min(1).max(20_000), seconds: z.number().min(1).max(30).default(5).describe('How long it may take.') },
         ({ code, seconds }) => ({ job: { do: 'script', code, seconds }, detail: visible(code) })),
       tool('wait', 'Wait for the page', 'Waits until a text is on the page, or is gone.',

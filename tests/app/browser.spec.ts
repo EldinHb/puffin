@@ -41,6 +41,16 @@ test('it is placed and drawn where the window says, also when zoomed, and hides 
   await web.window.evaluate(() => (globalThis as Global).puffin.zoom(1.5));
   await web.ask('place', { pageId: page.id, at: { x: 100, y: 50, width: 400, height: 300 } });
   expect((await views()).at(-1)).toMatchObject({ x: 150, y: 75, width: 600, height: 450 });
+  // Round corners, and square ones again.
+  const radii = () => web.app.evaluate(() => (globalThis as { radii?: number[] }).radii);
+  await web.app.evaluate(({ BrowserWindow }) => {
+    const view = BrowserWindow.getAllWindows()[0]!.contentView.children.at(-1)!;
+    const all = ((globalThis as { radii?: number[] }).radii = [] as number[]);
+    const set = view.setBorderRadius.bind(view);
+    view.setBorderRadius = (radius) => (all.push(radius), set(radius));
+  });
+  for (const radius of [8, undefined]) await web.ask('place', { pageId: page.id, at: { x: 100, y: 50, width: 400, height: 300, radius } });
+  expect(await radii()).toEqual([12, 0]);
   expect((await web.ask('still', { pageId: page.id })).picture).toMatch(/^data:image\/jpeg;base64,.{100}/);
   await web.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.reload());
   await expect.poll(async () => (await views()).at(-1)!.isVisible).toBe(false);
