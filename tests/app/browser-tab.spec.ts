@@ -231,8 +231,9 @@ test('while you point, the address makes place for what to do, and Escape stops'
 test('a step of the agent in the browser shows what the page looked like', async ({ garden }) => {
   await garden.say('Hello');
   await garden.send('browser: open {"address":"localhost:3000/garden"}\nbrowser: click {"number":1}');
-  await garden.finished();
-  await garden.view.getByRole('button', { name: /^Worked for/ }).last().click();
+  const worked = garden.view.getByRole('button', { name: /^Worked for/ });
+  await expect(worked).toHaveCount(2);
+  await worked.last().click();
   await garden.view.locator('.steps .step').last().click();
   const picture = garden.view.getByRole('img', { name: 'The page after this step' });
   await expect(picture).toBeVisible();
@@ -255,4 +256,23 @@ test('the settings of a project say which sites its agents may use, and can forg
   await expect(garden.view).toContainText('You will be signed out of all sites');
   await button(garden, 'Forget everything').press('Enter');
   await expect(garden.page.locator('.snack')).toContainText('The browser forgot everything of garden-planner.');
+});
+
+test('in a page the pane keys are still those of Puffin, also when they were changed and after the window was loaded again', async ({ garden }) => {
+  const { page } = garden;
+  const strip = page.locator('.keystrip');
+  await openBrowser(garden, 'localhost:3000/key');
+  await expect(strip).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(strip).toHaveCount(0);
+  await expect(body(garden)).toBeFocused(); // Enter goes back into the page.
+
+  await garden.palette('keyboard');
+  await garden.view.getByRole('button', { name: /^Change/ }).click();
+  await page.keyboard.press('Control+g');
+  await expect(garden.view).toContainText('Control G');
+  await page.reload();
+  await garden.tab('key at localhost:3000').click();
+  await go(garden, 'localhost:3000/key-again');
+  await expect(strip).toBeVisible();
 });

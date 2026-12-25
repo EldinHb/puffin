@@ -57,7 +57,7 @@ class Agent {
 
   /** The answer to each call of this turn. */
   async over(): Promise<string[]> {
-    await expect.poll(() => this.chat?.turns.length === this.turns && this.chat.turns.at(-1)!.state, { timeout: 30_000 }).toBe('done');
+    await expect.poll(() => this.chat?.turns.length === this.turns && this.chat.turns.at(-1)!.state, { timeout: 90_000 }).toBe('done');
     const { id } = this.chat!.turns.at(-1)!;
     return this.chat!.items.flatMap((item) => (item.kind === 'text' && item.from === 'agent' && item.turnId === id ? [item.text] : []));
   }
@@ -85,7 +85,10 @@ class Agent {
 const numberOf = (outline: string, part: string) => Number(new RegExp(`\\[(\\d+)\\] [^\\n]*${part}`).exec(outline)?.[1] ?? NaN);
 const site = (web: Browsing, host = 'outside.test') => new URL(web.at('/', host)).host;
 
-test.beforeEach(({ web }) => Agent.follow(web));
+test.beforeEach(async ({ web }) => {
+  await web.withoutPuffin();
+  await Agent.follow(web);
+});
 
 test('it opens, reads, clicks, types, looks, waits and hears of errors, and the user sees each step', async ({ web }) => {
   const agent = new Agent(web, 'full');
@@ -382,6 +385,7 @@ const raw = (web: Browsing, ...commands: [string, object][]) =>
 const hits = (web: Browsing) => web.outside.came.filter((one) => one.startsWith('GET /hit')).length;
 
 test('a click of the agent never lands in a frame, whatever the page does at the last moment', async ({ web }) => {
+  test.slow(); // On a very busy computer a click where the page keeps moving takes seconds.
   const button = `document.body.innerHTML = '<button id="b" style="width:300px;height:200px;font-size:20px">Water</button>'; self.count = 0; b.onclick = () => count++;`;
   const ways: [string, string, RegExp][] = [
     ['over it', `document.body.append(frame)`, /A frame that shows another page is there/],

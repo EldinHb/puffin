@@ -11,15 +11,15 @@ const views = (web: Browsing) =>
       .filter((one) => (one as Electron.WebContentsView).webContents !== window.webContents && one.getVisible())
       .map((one) => Object.values(one.getBounds()).map((value) => Math.round(value / factor)));
   });
-const place = (web: Browsing) =>
-  web.window.locator('.content[data-focus] .webbody').evaluate((one) => {
+const place = (web: Browsing, of = '.content[data-focus] .webbody') =>
+  web.window.locator(of).evaluate((one) => {
     const { x, y, width, height } = one.getBoundingClientRect();
     return [x, y, width, height].map(Math.round);
   });
-const isInPlace = (web: Browsing) =>
+const isInPlace = (web: Browsing, of?: string) =>
   expect
     .poll(async () => {
-      const [[shown], wanted] = [await views(web), await place(web)];
+      const [[shown], wanted] = [await views(web), await place(web, of)];
       return shown ? Math.max(...shown.map((value, at) => Math.abs(value - wanted[at]!))) : 'hidden';
     })
     .toBeLessThanOrEqual(1);
@@ -116,4 +116,44 @@ test('point in a real page: the outline is where the element is, also when the w
     await window.keyboard.press('Escape');
     await isInPlace(web);
   }
+});
+
+test('from inside a real page: a click makes its pane the active one, and Command K, the pane keys and F6 lead out of it', async ({ web }) => {
+  const { window } = web;
+  await web.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1440, 900));
+  await command(web, 'open a browser');
+  await window.getByRole('textbox', { name: 'Address' }).fill(web.near(`/run?${quoted("document.title='Garden';document.body.innerHTML='<input autofocus>';self.keys=[];addEventListener('keydown',(e)=>keys.push(e.key))")}`));
+  await window.keyboard.press('Enter');
+  await expect(window.getByRole('tab', { name: 'Garden' })).toBeVisible();
+  await isInPlace(web);
+  const { id } = (await web.ask('pages', {})).pages[0]!;
+  const press = (keyCode: string, ...modifiers: string[]) =>
+    web.app.evaluate(({ webContents }, [keyCode, modifiers]) => {
+      const page = webContents.getAllWebContents().find((one) => one.getURL().includes('/run'))!;
+      for (const type of ['keyDown', 'keyUp'] as const) page.sendInputEvent({ type, keyCode, modifiers: modifiers as never });
+    }, [keyCode, modifiers] as const);
+  const isPageActive = window.locator('.content[data-focus] .webbody');
+  const strip = window.locator('.keystrip');
+
+  await command(web, 'split right');
+  await expect(isPageActive).toHaveCount(0);
+  await isInPlace(web, '.webbody');
+  await window.keyboard.press('Control+b');
+  await expect(strip).toBeVisible();
+  await web.click(id);
+  await expect(isPageActive).toBeFocused();
+  await expect(strip).toHaveCount(0); // As after a click anywhere else.
+
+  await press('A');
+  await press('K', 'meta');
+  await expect(window.getByRole('combobox')).toBeFocused();
+  await window.keyboard.press('Escape');
+  await expect(isPageActive).toBeFocused();
+  await press('B', 'control');
+  await expect(strip).toBeVisible();
+  await window.keyboard.press('Escape');
+  await expect(isPageActive).toBeFocused();
+  await press('F6');
+  await expect(isPageActive).not.toBeFocused();
+  expect(await web.inside(id, 'keys.join()')).toMatch(/^a$/i);
 });
