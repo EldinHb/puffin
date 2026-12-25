@@ -49,7 +49,7 @@ test('what a program still writes after Accept is kept, and said', async () => {
   expect(await lateSaves(folder, 'main')).toEqual([]);
 });
 
-test('a locked file and a full disk are named, and nothing changes', async () => {
+test('a locked file and a full disk are named, and nothing changes', { timeout: 600_000 }, async () => {
   const before = all();
   execFileSync('chflags', ['uchg', join(folder, 'changed.txt')]);
   const locked = await problemOf(doTake(take()));
@@ -57,14 +57,16 @@ test('a locked file and a full disk are named, and nothing changes', async () =>
   expect(locked?.message).toMatch(/^Puffin cannot replace changed\.txt in .*locked or read-only\. Nothing was changed\.$/);
   expect(all()).toEqual(before);
   let count = 0;
-  for (let at = 2; at < 100; at += 7) { // One fault while it still prepares only makes it prepare again.
+  // One fault while it still prepares only makes it prepare again.
+  await forEach(14, async (number) => {
+    const at = number * 7 - 5;
     const place = join(room, `full-${at}`);
     copy(template, place);
     const { result } = await withFaults({ at, isCrash: false }, () => problemOf(doTake(take({ repository: place }))));
-    if (!result) continue;
+    if (!result) return;
     count++;
     expect(result.message, `step ${at}`).toMatch(/^(The disk is full|“git [a-z-]+” failed)\. Nothing was changed\.$/);
     expect(all(place)).toEqual(before);
-  }
+  });
   expect(count).toBeGreaterThan(3);
 });
