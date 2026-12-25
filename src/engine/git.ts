@@ -17,6 +17,12 @@ const PAUSES = [0, 50, 100, 200, 400, 800];
 /** What git says when a file changed or went away while git read it. */
 const CHANGED_MEANWHILE = /short read while indexing|file changed before we could read it|No such file or directory|Stale (NFS )?file handle|unable to (stat|index file)/i;
 
+/** What git says of a repository or an object that is not there, or that something wrote rubbish in. */
+const BROKEN = /not a git repository|must be run in a work tree|cannot use bare repository|not a valid object name|is corrupt|bad config|unknown repository extension/i;
+const FAILED_TO_LOOK = /Permission denied|Too many open files|Cannot allocate memory|out of memory|Input\/output error|temporarily unavailable|Interrupted|timed out|Device not configured|Stale/i;
+/** Only a warning of git, which then leaves out what is in there. */
+const CLOSED_FOLDER = /could not open directory/;
+
 /** Settings that make git start programs of the repository, or do more than was asked. */
 const QUIET: [string, string][] = [
   ['core.hooksPath', '/dev/null'],
@@ -74,6 +80,8 @@ export class GitError extends Error {
   readonly exitCode: number | null;
   /** Only because a file changed meanwhile, so trying again makes sense. */
   readonly isPassing: boolean;
+  /** Git looked, and says that the repository or the object is not there or not whole. It did not just fail to look. */
+  readonly isBroken: boolean;
   /** As the system says it, so that everyone who knows that one knows this one. */
   readonly code?: 'ENOSPC';
 
@@ -93,6 +101,7 @@ export class GitError extends Error {
     this.exitCode = exitCode;
     const known = REASONS.find(([pattern]) => pattern.test(stderr.replace(/unable to index file/gi, '')));
     this.isPassing = !known && CHANGED_MEANWHILE.test(stderr);
+    this.isBroken = BROKEN.test(stderr) && !FAILED_TO_LOOK.test(stderr);
     if (isFull && (!known || UNSURE.test(known[1]))) this.code = 'ENOSPC';
     if (known?.[1] === FULL) this.code = 'ENOSPC';
     this.reason = this.code ? FULL : known?.[1] ?? (this.isPassing ? 'Files kept changing while git read them.' : `“git ${command}” failed.`);
@@ -121,6 +130,8 @@ interface GitOptions {
   isBytes?: boolean;
   /** Each piece of what it prints, as it comes. */
   onText?: (text: string) => void;
+  /** A folder that git cannot open is an error, as a file is. */
+  seesAll?: boolean;
 }
 
 /**
@@ -141,7 +152,7 @@ async function hooksInSettings(folder: string, { env, isOurs, settings = [] }: G
   return [...new Set(hooks)].map((hook) => [`${hook}.enabled`, 'false']);
 }
 
-async function run(folder: string, args: string[], settings: [string, string][], { env, input, timeout, signal, isOurs, isWhole, isBytes, onText }: GitOptions): Promise<string> {
+async function run(folder: string, args: string[], settings: [string, string][], { env, input, timeout, signal, isOurs, isWhole, isBytes, onText, seesAll }: GitOptions): Promise<string> {
   const shell = await shellEnv();
   const kept = ['HOME', 'USER', 'LOGNAME', 'TMPDIR', 'XDG_CONFIG_HOME'].flatMap((name) => (shell[name] ? [[name, shell[name]]] : []));
   const given = settings.flatMap(([key, value], index) => [[`GIT_CONFIG_KEY_${index}`, key], [`GIT_CONFIG_VALUE_${index}`, value]]);
@@ -174,7 +185,8 @@ async function run(folder: string, args: string[], settings: [string, string][],
       },
       (error, stdout, stderr) => {
         // Only the line end that git adds: a name may itself end in a space or a line end.
-        if (!error) done(!isWhole && stdout.endsWith('\n') ? stdout.slice(0, -1) : stdout);
+        if (!error && seesAll && CLOSED_FOLDER.test(stderr)) fail(new GitError(args[0]!, 0, stderr, stdout));
+        else if (!error) done(!isWhole && stdout.endsWith('\n') ? stdout.slice(0, -1) : stdout);
         else {
           const end = () => fail(new GitError(args[0]!, typeof error.code === 'number' ? error.code : null, `${stderr}\n${args[0] === 'push' ? stdout : ''}`, stdout, hasNoRoom(folder), stderr));
           // After a stop it can still be writing for a moment.
@@ -462,7 +474,7 @@ export async function fillWorktree(worktree: string, repository: string, signal?
 }
 
 /** Git in a repository, with settings that Puffin wrote and a copy of the index. */
-export type InCopy = (args: string[], input?: string, more?: Pick<GitOptions, 'env' | 'settings' | 'timeout' | 'signal' | 'isWhole'>) => Promise<string>;
+export type InCopy = (args: string[], input?: string, more?: Pick<GitOptions, 'env' | 'settings' | 'timeout' | 'signal' | 'isWhole' | 'seesAll'>) => Promise<string>;
 
 /**
  * Git looks again at a file that is as new as the index, because it may have changed just after it was
@@ -494,7 +506,13 @@ export async function readFiles(repository: string, inCopy: InCopy): Promise<{ t
   const listed: Listed = new Map();
   // Not with `git add`: that looks inside nested repositories, with their settings.
   const add = async (canSkip = false) => {
-    const list = async (...which: string[]) => (await inCopy(['ls-files', '-z', ...which])).split('\0').filter(Boolean);
+    const list = async (...which: string[]) => {
+      const text = await inCopy(['ls-files', '-z', ...which], undefined, { seesAll: true }).catch((error: unknown) => {
+        if (canSkip && error instanceof GitError && error.isPassing && error.exitCode === 0) return error.output;
+        throw error;
+      });
+      return text.split('\0').filter(Boolean);
+    };
     const [known, others] = [await list('--cached'), await list('--others', '--exclude-standard')];
     // A file that is a folder with new files now.
     const folders = new Set<string>();
@@ -543,16 +561,19 @@ function ignoresCapitals(repository: string): boolean {
 const inOneCase = (name: string) => name.normalize().toLowerCase();
 
 /** What was in a folder, by each way to write a name. It holds for as long as the folder has the same time. */
-type Listed = Map<string, { changedAt: bigint | undefined; names: Map<string, string> }>;
+export type Listed = Map<string, { changedAt: number | undefined; isSure: boolean; names: Map<string, string> }>;
+/** On some disks a clock ticks only once in two seconds, and a change in the same tick would not show. */
+const TICK = 2000;
 
-async function listFolder(folder: string, listed: Listed): Promise<Map<string, string>> {
-  const changedAt = await stat(folder, { bigint: true }).then((one) => one.mtimeNs, () => undefined);
+export async function listFolder(folder: string, listed: Listed): Promise<Map<string, string>> {
+  const readAt = Date.now();
+  const changedAt = await stat(folder).then((one) => one.mtimeMs, () => undefined);
   const last = listed.get(folder);
-  if (last && last.changedAt === changedAt) return last.names;
+  if (last?.isSure && last.changedAt === changedAt) return last.names;
   const there = changedAt === undefined ? [] : await readdir(folder).catch(() => []);
   const names = new Map(there.map((name) => [inOneCase(name), name]));
   for (const name of there) names.set(name.normalize(), name);
-  listed.set(folder, { changedAt, names });
+  listed.set(folder, { changedAt, isSure: changedAt !== undefined && changedAt < readAt - TICK, names });
   return names;
 }
 

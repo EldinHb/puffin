@@ -100,9 +100,9 @@ export const again = async (chatId: string): Promise<TestClient> => {
 
 export const rounds = (client: TestClient, chatId: string) => client.chat(chatId).items.filter((item): item is RoundItem => item.kind === 'round');
 export const cards = (client: TestClient, chatId: string) => client.chat(chatId).items.filter((item): item is WatchItem => item.kind === 'watch');
-export const ended = (client: TestClient, chatId: string, times = 1) => eventually(() => expect(rounds(client, chatId).filter(({ state }) => state === 'done')).toHaveLength(times));
-export async function asked(client: TestClient, chatId: string, why: WatchItem['why']): Promise<WatchItem> {
-  await eventually(() => expect(cards(client, chatId).filter(({ state }) => state === 'open').map((one) => one.why)).toContain(why));
+export const ended = (client: TestClient, chatId: string, times = 1, timeout?: number) => eventually(() => expect(rounds(client, chatId).filter(({ state }) => state === 'done')).toHaveLength(times), timeout);
+export async function asked(client: TestClient, chatId: string, why: WatchItem['why'], timeout?: number): Promise<WatchItem> {
+  await eventually(() => expect(cards(client, chatId).filter(({ state }) => state === 'open').map((one) => one.why)).toContain(why), timeout);
   return cards(client, chatId).find((one) => one.why === why && one.state === 'open')!;
 }
 export const answerCard = (client: TestClient, item: WatchItem, more: { goOn?: boolean; text?: string | null; also?: string[]; open?: string[] } = {}) => client.call(plugin, 'answerWatch', { ...naming(item), goOn: true, text: null, also: [], ...more });

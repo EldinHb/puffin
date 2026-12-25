@@ -140,7 +140,7 @@ export function agentThat(run: AgentAdapter['run'], describe = () => new FakeAge
 }
 
 /** For what has to happen but is not measured: only the time limit of the test itself ends the wait, with the reason. */
-export const eventually = (check: () => unknown) => vi.waitFor(check, { timeout: 25_000, interval: 5 });
+export const eventually = (check: () => unknown, timeout = 25_000) => vi.waitFor(check, { timeout, interval: 5 });
 
 export async function online(client = new TestClient()) {
   await eventually(() => expect(client.state.connection).toBe('online'));

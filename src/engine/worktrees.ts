@@ -22,7 +22,7 @@ import { MADE_AGAIN } from './risks.ts';
 import { cannotOpenPort, listeners, portOf } from './ports.ts';
 import { cannotOpen } from './private.ts';
 import { runCommand, type Closed } from './run-command.ts';
-import type { Store } from './store.ts';
+import { newId, type Store } from './store.ts';
 import { AwayError, checkTake, doTake, findLate, InTheWay, isByGit, isLeftOut, keptPlacesIn, lateSaves, leaveAsChanges, markTold, stateOfTake, tidyAfter, tidyGuards, TornError, undoing, type Saved } from './take.ts';
 
 /** A larger file is not shown line by line, in bytes. */
@@ -384,11 +384,15 @@ export class Worktrees implements Copies {
     const last = this.store.checkpointIn(repositoryId, chat.id);
     if (!last) throw cannot('The copy of this chat has no repository any more.', 'Rewind the chat to an earlier message.');
     logFault('looking in a copy', new Error('Its repository is broken, so it gets a new one.'));
-    if (lstatSync(join(top, '.git'), { throwIfNoEntry: false })) await moveAside(this.keptPlace, join(top, '.git'), { what: 'A broken repository of a copy.', kind: 'repository', chatTitle: chat.title });
+    const isThere = lstatSync(join(top, '.git'), { throwIfNoEntry: false }) !== undefined;
+    const kept = isThere && await moveAside(this.keptPlace, join(top, '.git'), { what: 'A broken repository of a copy.', kind: 'repository', chatTitle: chat.title });
     await makeRepository(repository, top, { branch, head: (await parentsOf(repository, last.commit))[0]!, kept: keptOf(chat), isOfOthers: chat.repositories.some((one) => one.repositoryId === repositoryId && one.ofOthers) });
     await git(top, ['read-tree', 'HEAD']);
     await turnTracked(top, [repository, realPath(repository)]);
     await this.withoutOwnMerge(chat, repositoryId, last);
+    const turn = this.store.lastTurn(chat.id);
+    const about = `The one in the copy of ${repositoryWith(this.store, repositoryId).name} was broken. The files stayed as they are. ${kept ? `What the agent had only there, such as commits on other branches and its stash, is in “${kept}”, as far as it can still be read.` : 'It was gone.'}`;
+    if (turn) this.store.putItem({ id: newId(), chatId: chat.id, turnId: turn.id, number: this.store.nextItemNumber(chat.id), createdAt: Date.now(), kind: 'step', action: 'other', title: 'Give the copy a new git repository', detail: null, about: visible(about), note: null, helper: null, output: null, state: 'done' });
     return repository;
   }
 

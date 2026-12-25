@@ -58,6 +58,7 @@ export const shellAgent = agentThat(async (input, events) => {
   const output = await new Promise<string>((done) => {
     execFile('/bin/sh', ['-c', command], { cwd: input.repositories[0].folder, signal: input.signal }, (_, stdout, stderr) => done(stdout + stderr));
   });
+  if (command.startsWith(': spend;')) events.usage({ inputTokens: 1, cachedTokens: 0, outputTokens: 1, dollars: 9 });
   events.text('output', output || 'done');
 });
 

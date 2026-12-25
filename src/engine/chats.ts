@@ -20,6 +20,7 @@ import {
   type LowRoom,
   type Params,
   type Place,
+  type Problem,
   type ProjectRepository,
   type Repository,
   type Source,
@@ -91,6 +92,8 @@ interface RunningTurn {
   processes: ProcessTree[];
   /** The chat used up what the user allowed. */
   isAtLimit: boolean;
+  /** Why Puffin could not look at what it changed. */
+  unseen: Problem | null;
   /** What broke off the turn from our side, such as a full disk. */
   fault: unknown;
 }
@@ -134,7 +137,7 @@ export class Chats {
   async start(adapters: AgentAdapter[]) {
     await endLeftBehind(this.store);
     const brokenOff = this.store.workingTurns();
-    for (const turn of brokenOff) this.endTurn(turn, { state: 'stopped', stoppedBy: 'engine' });
+    for (const turn of brokenOff) this.endTurn(turn, { state: 'stopped', stoppedBy: 'engine', isUnseen: !this.store.chat(turn.chatId)!.worksInFolder });
     if (this.results) {
       await this.results.start().catch((error: unknown) => logFault('bringing results in order', error));
       // What the agent did until then is in its copy. Large ones take a while, and nobody waits for it.
@@ -154,7 +157,10 @@ export class Chats {
     this.changing.add(id);
     await results
       .show(turn, new Map(), (item) => this.addItem(turn, item))
-      .catch((error: unknown) => logFault('looking what a turn changed', error))
+      .catch((error: unknown) => {
+        logFault('looking what a turn changed', error);
+        if (this.store.isOpen) this.sayUnseen(turn, failed(error instanceof GitError ? notSeen(error, false) : error).problem);
+      })
       .finally(() => this.changing.delete(id));
   }
 
@@ -407,6 +413,7 @@ export class Chats {
     const chat = this.chat(chatId);
     if (!chat.byItself) throw new ProblemError('invalid', 'The user accepts the work of this chat themselves.');
     const turn = this.store.lastTurn(chatId)!;
+    if (turn.isUnseen) throw new ProblemError('outdated', 'Puffin could not look at all that the agent changed, so it sends nothing.');
     const result = this.store.itemsOfTurn(turn.id).findLast((item) => item.kind === 'result');
     if (!result) return null;
     return this.change(chatId, async () => {
@@ -710,7 +717,7 @@ export class Chats {
       if (messageId) this.store.setReceived(messageId, chat.id);
     });
 
-    const running: RunningTurn = { stop: new AbortController(), waiting: new Map(), setMode: null, addresses: new Set(), always: new Map(), messages: new Map(), subjects: new Map(), input: null, processes: [], isAtLimit: false, fault: null };
+    const running: RunningTurn = { stop: new AbortController(), waiting: new Map(), setMode: null, addresses: new Set(), always: new Map(), messages: new Map(), subjects: new Map(), input: null, processes: [], isAtLimit: false, unseen: null, fault: null };
     this.running.set(chat.id, running);
     const { signal } = running.stop;
     const events = this.eventsFor(turn, running);
@@ -726,12 +733,14 @@ export class Chats {
         let end: Pick<Turn, 'state'> & Partial<Turn> = outcome;
         if (signal.aborted) end = { state: 'stopped', stoppedBy: 'user' };
         if (running.isAtLimit) end = outcome.state === 'done' ? outcome : { state: 'stopped', stoppedBy: 'limit' };
+        const unseen = running.unseen && { problem: running.unseen, isUnseen: true };
+        end = { ...end, ...unseen };
         // When it cannot be stored now, because the disk is full, it is tried until it can.
         for (;;) {
           if (!this.store.isOpen) return; // The next engine marks this turn as stopped.
           try {
             events.flush();
-            if (running.fault) end = failed(running.fault);
+            if (running.fault) end = { ...unseen, ...failed(running.fault) };
             this.endTurn(turn, end);
             break;
           } catch (error) {
@@ -781,8 +790,9 @@ export class Chats {
       if (!chat.worksInFolder && this.store.isOpen) {
         await this.results!.show(turn, running.messages, (item) => this.addItem(turn, item)).catch((error: unknown) => {
           logFault('looking what a turn changed', error);
-          if (!(error instanceof GitError)) throw error;
-          throw new ProblemError('internal', `The work is done, but Puffin could not look at what changed. ${error.reason}`, 'Solve that, then send a message. Nothing is lost: the work is in the copy of this chat.');
+          const seen = error instanceof GitError ? notSeen(error, !signal.aborted && !running.isAtLimit) : error;
+          running.unseen = failed(seen).problem;
+          throw seen;
         });
       }
       if (before) {
@@ -790,6 +800,7 @@ export class Chats {
           .then((after) => changedFiles(before.repository, main.folder, before.tree, after.tree))
           .catch((error: unknown) => {
             logFault('looking what a turn changed', error);
+            if (this.store.isOpen) this.sayUnseen(turn, { code: 'internal', message: `Puffin could not look at what changed. ${error instanceof GitError ? error.reason : ''}`.trim(), fix: 'What the agent did is in the folder.' });
             return [];
           });
         if (files.length && this.store.isOpen) events.result(files);
@@ -1228,8 +1239,15 @@ export class Chats {
         const used = chat.used ? addUsage(chat.used, now.usage) : this.store.turns(chat.id).flatMap((one) => one.usage ?? []).reduce(addUsage);
         this.store.putChat({ ...chat, used });
       }
+      if (end.isUnseen) this.results?.tellUnseen(turn.chatId);
+      if (end.isUnseen && end.problem && end.state === 'stopped') this.sayUnseen(turn, end.problem);
       if (end.stoppedBy === 'limit' && !chat.byItself) this.askForMore(this.store.chat(turn.chatId)!);
     });
+  }
+
+  /** For a turn that does not show its problem itself. */
+  private sayUnseen(turn: Turn, { message, fix }: Problem) {
+    this.addItem(turn, { kind: 'step', action: 'other', title: 'Look at what changed', detail: null, about: [message, fix].filter(Boolean).join(' '), note: null, helper: null, output: null, state: 'failed' });
   }
 
   private openLimit(chatId: string) {
@@ -1363,6 +1381,9 @@ function onlyForbids(text: string): string {
 const NO_SETTINGS: ProjectSettings = { texts: [], servers: [], digest: '' };
 
 const failed = (error: unknown) => ({ state: 'failed' as const, problem: toProblem(explained(error)) });
+
+const notSeen = ({ reason }: GitError, isDone: boolean) =>
+  new ProblemError('internal', `${isDone ? 'The work is done, but ' : ''}Puffin could not look at what changed. ${reason}`, 'Solve that, then send a message. Nothing is lost: the work is in the copy of this chat.');
 
 /** The name under which the user's choice is stored. */
 const defaultModeOf = (agentId: string) => `default-mode-${agentId}`;

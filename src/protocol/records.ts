@@ -280,8 +280,10 @@ export const Turn = z.object({
   state: z.enum(['working', 'done', 'stopped', 'failed']),
   /** Who stopped it. "engine" means Puffin's engine itself went down during the turn, "limit" that the chat's limit was reached. */
   stoppedBy: z.enum(['user', 'engine', 'limit']).nullable(),
-  /** Why it failed. */
+  /** Why it failed. Also with a stopped one, when Puffin could not look at what it changed. */
   problem: Problem.nullable(),
+  /** Puffin did not see yet what it changed in the copies, so no result has that. */
+  isUnseen: z.boolean().optional(),
   startedAt: time,
   endedAt: time.nullable(),
   /**

@@ -1,4 +1,4 @@
-import { symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -11,6 +11,8 @@ import { wholeOf } from './whole-of.ts';
 
 /** Long enough for several looks. */
 const looks = () => sleep(600);
+/** For tests of a project that run more than once: with all ports by themselves, the sandbox takes seconds to begin. */
+const SLOW = 60_000;
 
 test('a comment is worked on, pushed, answered and solved, and the chat shows all of it', async () => {
   const { client, chatId } = await watched();
@@ -195,14 +197,31 @@ test('tests that need something of the user say what, and the user can open it f
   const { client, chatId, repositoryId } = await watched();
   await client.ask('updateRepository', { repositoryId, test: `cat '${data}'` });
   thread('Do it.');
-  const card = await asked(client, chatId, 'tests-fail');
+  const card = await asked(client, chatId, 'tests-fail', SLOW);
   expect(card).toMatchObject({ asksFor: [data], text: expect.stringContaining(`The sandbox refused them ${data}. You can open it`) as string });
   await expect(answerCard(client, card, { open: [homedir()] })).rejects.toThrow('It holds everything you have');
   await expect(answerCard(client, card, { open: ['localhost:22'] })).rejects.toThrow('A program can control this computer');
   await answerCard(client, card, { open: [data] });
-  await ended(client, chatId);
+  await ended(client, chatId, 1, SLOW);
   expect(rounds(client, chatId)[0]!.tests).toMatchObject({ state: 'passed', output: 'SET\n' });
   expect(turns.at(-1)!.opened).toEqual([data]);
+}, 4 * SLOW);
+
+test('nothing is sent of work that Puffin could not look at in full', async () => {
+  let isClosed = true;
+  works(async (input, events) => {
+    await fixes(input, events);
+    write('closed.txt', 'x\n', input.repositories[0].folder);
+    if (isClosed) chmodSync(join(input.repositories[0].folder, 'closed.txt'), 0);
+    isClosed = false;
+  });
+  const { client, chatId } = await watched();
+  const before = commits();
+  thread('Do it.');
+  await ended(client, chatId);
+  // It began again, in a new copy.
+  expect([turns.length, commits(), cards(client, chatId)]).toEqual([2, before + 1, []]);
+  expect(gitIn(repo.git, 'show', 'warm:closed.txt')).toBe('x');
 });
 
 test('a push of somebody else in between: once the work begins again, and then the user decides', async () => {
