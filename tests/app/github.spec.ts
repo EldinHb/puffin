@@ -1,0 +1,140 @@
+import { rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { Page } from '@playwright/test';
+import { weakText } from './contrast.ts';
+import { expect, test, type Puffin } from './driver.ts';
+
+// Issues and pull requests. GitHub is played here, and nothing is sent.
+
+const side = (garden: Puffin) => garden.page.locator('#side');
+const list = (garden: Puffin, name: string) => side(garden).getByRole('region', { name, exact: true });
+const box = (garden: Puffin) => garden.view.getByRole('textbox', { name: 'Message' });
+const fold = (garden: Puffin, name: string) => list(garden, name).getByRole('button', { name, exact: true });
+
+async function openList(garden: Puffin, name: string) {
+  const git = garden.page.locator('#rail').getByRole('button', { name: 'Git', exact: true });
+  if ((await git.getAttribute('aria-expanded')) !== 'true') await git.click();
+  if ((await fold(garden, name).getAttribute('aria-expanded')) !== 'true') await fold(garden, name).click();
+}
+
+const paste = (page: Page, text: string) =>
+  page.evaluate((text) => {
+    const data = new DataTransfer();
+    data.setData('text/plain', text);
+    if (document.activeElement!.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))) document.execCommand('insertText', false, text);
+  }, text);
+
+test('an issue is found, read, and given to an agent apart from the words of the user', async ({ garden }) => {
+  const { page } = garden;
+  await openList(garden, 'Issues');
+  const issues = list(garden, 'Issues');
+  await expect(issues.locator('.item')).toHaveCount(2);
+  await issues.getByRole('searchbox', { name: 'Find an issue' }).fill('frost');
+  await expect(issues.locator('.item')).toHaveCount(1);
+  await issues.locator('.item').press('Enter');
+  await expect(garden.tab('The frost warning shows the wrong day')).toBeVisible();
+  await expect(garden.view).toContainText('Issue 12 in garden/greenhouse');
+  await expect(garden.view).toContainText('In Tokyo the warning is a day late.');
+
+  await garden.view.getByRole('button', { name: 'Start a chat about this' }).click();
+  await expect(box(garden)).toBeFocused();
+  await expect(box(garden)).toHaveValue('Solve this issue.');
+  await expect(garden.view.locator('.about')).toContainText('Issue 12: The frost warning shows the wrong day');
+
+  // It is there after a restart, and goes along with the message.
+  await page.reload();
+  await expect(garden.view.locator('.about')).toContainText('Issue 12');
+  await box(garden).press('Enter');
+  const said = garden.view.locator('.msg.user');
+  await expect(said.locator('.bubble')).toHaveText('Solve this issue.');
+  await said.getByRole('button', { name: /^Issue 12: / }).click();
+  await expect(garden.view).toContainText('In Tokyo the warning is a day late.');
+
+  // The next chat is about nothing yet.
+  await garden.newChat();
+  await expect(garden.view.locator('.about')).toHaveCount(0);
+});
+
+test('a pasted link becomes the issue, and can be left out', async ({ garden }) => {
+  const { page } = garden;
+  await garden.newChat();
+  await box(garden).fill('Fix ');
+  await paste(page, 'https://example.com/garden/greenhouse/issues/9');
+  await expect(garden.view.locator('.about')).toContainText('Issue 9: Show the lowest temperature');
+  await expect(box(garden)).toHaveValue('Fix');
+  await garden.view.getByRole('button', { name: 'Leave out issue 9' }).click();
+  await expect(garden.view.locator('.about')).toHaveCount(0);
+  await expect(box(garden)).toBeFocused();
+  // Any other text is only text.
+  await paste(page, ' https://example.com/garden');
+  await expect(box(garden)).toHaveValue('Fix https://example.com/garden');
+
+  // And in the palette it opens.
+  await page.keyboard.press('Meta+K');
+  await page.getByRole('combobox').fill('https://example.com/garden/greenhouse/pull/41');
+  await expect(page.getByRole('option').first()).toContainText('Use the time zone of the garden');
+  await page.keyboard.press('Enter');
+  await expect(garden.tab('Use the time zone of the garden')).toBeVisible();
+});
+
+test('a pull request says how it stands', async ({ garden }) => {
+  await openList(garden, 'Issues');
+  await list(garden, 'Issues').locator('.item').first().click();
+  await openList(garden, 'Pull requests');
+  const pulls = list(garden, 'Pull requests');
+  await expect(pulls.locator('.item')).toHaveCount(4);
+  await expect(pulls.locator('.item').filter({ hasText: 'Read the forecast in parts' })).toContainText('To review');
+  await pulls.locator('.item').filter({ hasText: 'Use the time zone' }).click();
+  const drawn = (name: string) => garden.page.locator(name).first().getAttribute('d');
+  expect(await drawn('.tab[aria-selected=true] .ic path')).not.toBe(await drawn('.tab[aria-selected=false] .ic path'));
+  await expect(garden.view.locator('.facts')).toContainText('work-41 into main');
+  await expect(garden.view.locator('.facts')).toContainText('Changes are asked');
+  await expect(garden.view.getByRole('article', { name: 'Comment by noor' })).toContainText('Please add a test with a garden in Tokyo.');
+});
+
+test('without a login one line says what to do, and git goes on', async ({ garden }) => {
+  writeFileSync(join(garden.home, 'github-signed-out'), '');
+  await openList(garden, 'Pull requests');
+  await expect(list(garden, 'Pull requests')).toContainText('You are not signed in to GitHub. Run gh auth login in a terminal.');
+  await expect(side(garden)).toContainText('Your changes');
+  await garden.newChat();
+  await box(garden).fill('See ');
+  await paste(garden.page, 'https://example.com/garden/greenhouse/issues/9');
+  await expect(box(garden)).toHaveValue('See https://example.com/garden/greenhouse/issues/9');
+  rmSync(join(garden.home, 'github-signed-out'));
+});
+
+test('all of it can be read, and nothing is cut off: light, dark and Ledger, both sizes, and at 200%', async ({ garden }) => {
+  test.setTimeout(60_000);
+  const { page } = garden;
+  const shots = process.env.PUFFIN_SHOTS;
+  await openList(garden, 'Issues');
+  await openList(garden, 'Pull requests');
+  await list(garden, 'Issues').locator('.item').first().click();
+  await garden.view.getByRole('button', { name: 'Start a chat about this' }).click();
+  await expect(garden.view.locator('.about')).toBeVisible();
+  await list(garden, 'Pull requests').locator('.item').first().click();
+  await expect(garden.view.getByRole('article').first()).toBeVisible();
+  const cut = () => page.evaluate(() => [...document.querySelectorAll('#side .scroll, .content[data-focus] .scroll, .composer, .about')].filter((one) => one.scrollWidth > one.clientWidth + 1).map((one) => one.className));
+  const look = async (name: string) => {
+    // They lie beside each other. With the arrows, because at 200% the pointer of Playwright is not where it thinks.
+    for (const [tab, key] of [['New chat', 'ArrowLeft'], ['Use the time zone of the garden', 'ArrowRight']] as const) {
+      await page.getByRole('tab', { selected: true }).press(key);
+      await expect(garden.tab(tab)).toHaveAttribute('aria-selected', 'true');
+      await garden.settled();
+      expect.soft((await weakText(page)).weak, name).toEqual([]);
+      expect.soft(await cut(), name).toEqual([]);
+      if (shots) await page.screenshot({ path: `${shots}/${name} ${tab}.png` });
+    }
+  };
+  for (const theme of ['light mode', 'dark mode', 'ledger']) {
+    await garden.palette(theme);
+    for (const [width, height] of [[1440, 900], [1100, 700]] as const) {
+      await garden.size(width, height);
+      await look(`${theme} ${width}`);
+    }
+  }
+  await garden.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.setZoomFactor(2));
+  await expect.poll(() => page.evaluate(() => innerWidth)).toBeLessThan(700);
+  await look('200%');
+});

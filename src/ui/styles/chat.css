@@ -288,3 +288,14 @@ button.step:hover > b { text-decoration: underline; text-underline-offset: 3px; 
 .c-dim { color: var(--code-dim); }
 .c-add { background: var(--good-container); color: var(--on-good-container); }
 .c-del { background: var(--bad-container); color: var(--on-bad-container); }
+
+/* What a message is about, from GitHub. */
+.sourcelink { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-height: 28px; padding: 0 12px 0 8px; border-radius: var(--r-full); font-size: var(--t-small); color: var(--on-surface-variant); }
+.sourcelink:hover { background: var(--surface-container-highest); }
+.sourcelink .ic { width: 16px; height: 16px; flex: none; }
+.sourcelink > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.about { display: flex; align-items: center; margin: -4px 0 6px -8px; }
+.about .sourcelink { background: var(--tertiary-container); color: var(--on-tertiary-container); min-width: 0; }
+.about .icon { flex: none; }
+.bubbles { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; min-width: 0; max-width: 78%; }
+.bubbles .bubble { max-width: 100%; }

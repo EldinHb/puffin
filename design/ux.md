@@ -122,6 +122,13 @@ One task has one stage: **Plan, Build, Check, Finish**. Finish holds both work t
 - **Rewind** is on each of your messages. It takes chat and code back together.
 - **Approval windows** (push, install a plugin) use a fixed look that themes cannot reach.
 
+## GitHub
+
+- **In the Git list**, below the commits, are two folds: Pull requests and Issues. They are closed at first, and nothing is asked of GitHub until you open one. A repository that is not on GitHub has none. Each line says in a word or two what matters most, such as “Checks failed” or “To review”.
+- **An issue or pull request** is a tab with what others wrote. “Start a chat about this” opens a new chat with it above the message; you say what should happen and send it. A link pasted in a new chat does the same, and in the palette it opens the tab.
+- **What others wrote never looks like yours.** In the chat it is a line below your message that opens the tab.
+- **Without a login** one line says what to do, and everything else in Git keeps working.
+
 ## Panes
 
 Drag a tab to a pane edge to split it, to the middle or the tab row to join it, or to the outer rim to split the whole area. A preview shows the result; Escape cancels.

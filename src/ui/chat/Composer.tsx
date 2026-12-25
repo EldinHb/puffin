@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from 'react';
 import { repositoriesOf, type Agent, type AgentModel, type ChatState, type ProjectRepository, type WaitingMessage } from '../../protocol/index.ts';
 import { engineState, request, useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
@@ -12,12 +12,14 @@ import { tabById } from '../panes/workspace.ts';
 import { openMenu, type MenuItem } from '../shell/state.ts';
 import { attempt, modeOf, openFolder, problems, sendDraft, setLimit, setProblem, startChat, stopTurn, takeBack } from './actions.ts';
 import { choices, choose, drafts, lastChoice, newChatLimit, resolve, setDraft, type Start } from './drafts.ts';
+import { canRead, linkIn, nameOf as nameOfSource, takeAlong } from '../plugins/git/github.ts';
 import { limitChoices, limitItems, limitName, money, whyNoLimit } from './limit.ts';
 import { splitModels } from './models.ts';
 import { MODE_ICONS, modeItems, nextMode } from './modes.ts';
 import { Notice } from './Notice.tsx';
 import { addItem, nameOf, openRepositories, placeOfTab } from './repositories.ts';
 import { sending } from './sending.ts';
+import { SourceLink } from './SourceLink.tsx';
 import { Trust } from './Trust.tsx';
 import { isWorking, totalUse } from './turns.ts';
 import { describeUse } from './Work.tsx';
@@ -52,6 +54,12 @@ export function Composer({ tabId, chat, onSend }: { tabId: string; chat: ChatSta
     submit();
   };
 
+  /** The link lands in the box as text, and becomes what it is of a moment later. */
+  const onPaste = (event: ClipboardEvent) => {
+    const address = !chat && canRead() && linkIn(event.clipboardData.getData('text'));
+    if (address) void takeAlong(tabId, address);
+  };
+
   // The box is emptied by sending, not by typing, so its scroll place is of an older text.
   useLayoutEffect(() => {
     if (!text && box.current) box.current.scrollTop = 0;
@@ -59,6 +67,7 @@ export function Composer({ tabId, chat, onSend }: { tabId: string; chat: ChatSta
 
   return (
     <form className={cx('composer', chat && chat.chat.repositories.length > 1 && 'stacked')} onSubmit={submit}>
+      {!chat && <About tabId={tabId} />}
       <textarea
         ref={box}
         rows={1}
@@ -69,6 +78,7 @@ export function Composer({ tabId, chat, onSend }: { tabId: string; chat: ChatSta
         value={text}
         onChange={(event) => setDraft(key, event.target.value)}
         onKeyDown={onKeyDown}
+        onPaste={onPaste}
       />
       <div className="row">
         <div className="chips">
@@ -87,6 +97,29 @@ export function Composer({ tabId, chat, onSend }: { tabId: string; chat: ChatSta
         )}
       </div>
     </form>
+  );
+}
+
+/** What the first message takes along from GitHub. */
+function About({ tabId }: { tabId: string }) {
+  const source = useStore(choices, (all) => all[tabId]?.source);
+  if (!source) return null;
+  return (
+    <div className="about">
+      <SourceLink source={source} />
+      <button
+        type="button"
+        className="icon"
+        aria-label={`Leave out ${nameOfSource(source).toLowerCase()}`}
+        data-tip="Leave it out"
+        onClick={() => {
+          choose(tabId, { source: null });
+          focusInside(tabId);
+        }}
+      >
+        <Icon name="close" />
+      </button>
+    </div>
   );
 }
 

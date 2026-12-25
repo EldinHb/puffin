@@ -28,6 +28,8 @@ export interface Found {
   icon: string;
   /** What it is, in a word, such as "File". */
   kind: string;
+  /** It is exactly what was typed, such as the issue of a link. It comes first. */
+  isExact?: boolean;
   run: () => void;
 }
 

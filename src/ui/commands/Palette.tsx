@@ -147,7 +147,7 @@ function useFound(query: string, plugins: ClientState['plugins']) {
     let isOld = false;
     const timer = setTimeout(async () => {
       const all = await Promise.all(pluginsOn({ plugins }).map(({ half }) => (half.find ? half.find(text).catch(() => []) : Promise.resolve([]))));
-      if (!isOld) setLast({ text, rows: all.flat().map((one) => ({ found: { ...one, icon: iconNamed(one.icon) }, marks: [] })) });
+      if (!isOld) setLast({ text, rows: all.flat().sort((a, b) => Number(b.isExact ?? false) - Number(a.isExact ?? false)).map((one) => ({ found: { ...one, icon: iconNamed(one.icon) }, marks: [] })) });
     }, FIND_AFTER);
     return () => {
       isOld = true;

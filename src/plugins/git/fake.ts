@@ -246,8 +246,9 @@ export const fakeGit = (pace = 15) => ({
           return change(repositoryId, { unpushed: [], upstream: { name: `origin/${one.state.branch}`, ahead: 0, behind: 0, fetchedAt: Date.now() } });
         },
 
-        read: ({ repositoryId, link }) => {
+        read: ({ repositoryId: given, link }) => {
           signedIn();
+          const repositoryId = given ?? host.repositories()[0]?.id ?? null;
           const number = Number(/(\d+)\D*$/.exec(link)?.[1]);
           const issue = ISSUES.find((one) => one.source.number === number);
           if (issue) return { source: issue.source, repositoryId, text: issue.text, said: [] };

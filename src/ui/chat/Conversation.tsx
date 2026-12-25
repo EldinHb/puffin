@@ -1,5 +1,5 @@
 import { memo, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
-import type { ChatState, Item, Problem, StepItem, Turn } from '../../protocol/index.ts';
+import type { ChatState, Item, Problem, StepItem, TextItem, Turn } from '../../protocol/index.ts';
 import { waitsForUser } from '../../protocol/index.ts';
 import { request } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
@@ -13,6 +13,7 @@ import { Result } from './Result.tsx';
 import { useReplaced } from './replaced.ts';
 import { rewind, undoRewind } from './results.ts';
 import { Saved } from './Saved.tsx';
+import { SourceLink } from './SourceLink.tsx';
 import { isWorking, otherModels, saidIn, turnsOf, whyUnanswered, type TurnView } from './turns.ts';
 import { useStickyScroll } from './useStickyScroll.ts';
 import { Work } from './Work.tsx';
@@ -144,7 +145,7 @@ const Said = memo(function Said({ item, isStreaming, unanswered, canRewind }: { 
               <Icon name="history" />
             </button>
           )}
-          {item.from === 'user' ? <div className="bubble">{item.text}</div> : <Markdown text={item.text} isStreaming={isStreaming} />}
+          {item.from === 'user' ? <UserText item={item} /> : <Markdown text={item.text} isStreaming={isStreaming} />}
         </Entering>
       );
     case 'approval':
@@ -161,6 +162,17 @@ const Said = memo(function Said({ item, isStreaming, unanswered, canRewind }: { 
       return <Result item={item} />;
   }
 });
+
+/** What Puffin gave along from GitHub stands apart from the words of the user. */
+const UserText = ({ item: { text, source } }: { item: TextItem }) =>
+  source ? (
+    <div className="bubbles">
+      <div className="bubble">{text}</div>
+      <SourceLink source={source} />
+    </div>
+  ) : (
+    <div className="bubble">{text}</div>
+  );
 
 const ENGINE_STOPPED = 'Puffin’s engine stopped while the agent was working.';
 
