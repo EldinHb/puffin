@@ -149,7 +149,9 @@ test('work goes to a new branch and becomes a pull request, in the words of the 
   await page.reload();
   await expect(garden.view.getByRole('textbox', { name: 'Title' })).toHaveValue('The day of the garden');
   await garden.view.getByRole('button', { name: 'Open pull request' }).press('Enter');
-  await expect(garden.view).toContainText('The pull request is open');
+  const said = garden.view.getByText('The pull request is open');
+  await expect(said).toBeVisible();
+  expect((await said.boundingBox())!.height).toBeLessThan(32); // The sign stands in the line.
   await expect(garden.view.getByRole('button', { name: 'Pull request 50: The day of the garden' })).toBeVisible();
 });
 

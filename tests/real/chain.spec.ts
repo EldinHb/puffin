@@ -2,7 +2,7 @@ import { expect } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { GitHubStandIn } from '../github.ts';
+import { GitHubStandIn, type Pull } from '../github.ts';
 import { weakText } from '../app/contrast.ts';
 import { test } from './app.ts';
 import { standInsOf } from './closed.ts';
@@ -19,14 +19,14 @@ function script({ tools, text }: Asked): Call[] | string {
   const review = 'mcp__puffin__propose_review';
   const pull = 'mcp__puffin__propose_pull_request';
   const answers = 'mcp__puffin__propose_answers';
-  if (tools.includes(review)) return step(review, { name: review, input: { text: 'It is warm now.', comments: [{ path: 'heat.js', line: 1, text: 'Why 20?' }] } }) ?? 'Reviewed.';
+  if (tools.includes(review)) return step(review, { name: review, input: { text: 'Almost.', comments: [{ path: 'water.js', line: 1, text: 'Why 5?' }] } }) ?? 'Reviewed.';
   if (tools.includes(pull)) return step(pull, { name: pull, input: { title: 'Heat the plants', text: 'It was too cold for them.' } }) ?? 'Proposed.';
   if (tools.includes(answers)) return step('Bash', bash("echo 'exports.heat = 21;' > heat.js")) ?? step(answers, { name: answers, input: { answers: [{ comment: 1, kind: 'done', text: 'It is 21 now.' }] } }) ?? 'Answered.';
   return step('Bash', bash("echo 'exports.heat = 20;' > heat.js")) ?? 'It is warm.';
 }
 
 test('from an issue to an answered review, and your own branch and files are as they were', async ({ real }) => {
-  test.setTimeout(150_000);
+  test.setTimeout(330_000); // Puffin waits for two quiet minutes before a round, and looks once a minute.
   const { home, project } = real;
   const shots = process.env.PUFFIN_SHOTS;
   let count = 0;
@@ -43,6 +43,16 @@ test('from an issue to an answered review, and your own branch and files are as 
     repo.issues.push({ number: 1, title: 'Too cold for the plants', body: 'Heat it a bit.', author: 'noor', comments: [] });
     git(project, 'push', '-q', repo.git, 'main');
     git(project, 'remote', 'set-url', 'origin', `git@github.com:${AT}.git`);
+    // Someone else has one open already.
+    const other = join(home, 'other');
+    git(home, 'clone', '-q', '-b', 'main', repo.git, other);
+    writeFileSync(join(other, 'water.js'), 'exports.water = 5;\n');
+    git(other, 'switch', '-qc', 'water');
+    git(other, 'add', '.');
+    git(other, '-c', 'user.name=Noor', '-c', 'user.email=noor@localhost', 'commit', '-qm', 'Water');
+    git(other, 'push', '-q', 'origin', 'water', 'water:refs/pull/7/head');
+    const theirs: Pull = { number: 7, title: 'Water the plants', body: '', state: 'OPEN', head: 'water', headOid: git(other, 'rev-parse', 'HEAD'), base: 'main', from: AT, draft: false, author: 'noor', reviews: [] };
+    repo.pulls.push(theirs);
     writeFileSync(join(project, 'mine.txt'), 'not finished\n');
     const ofUser = () => [git(project, 'rev-parse', 'HEAD'), git(project, 'symbolic-ref', 'HEAD'), git(project, 'status', '--porcelain'), readFileSync(join(project, 'mine.txt'), 'utf8')];
     const before = ofUser();
@@ -56,7 +66,7 @@ test('from an issue to an answered review, and your own branch and files are as 
     const view = page.locator('.content[data-focus]');
     const press = (name: string | RegExp) => view.getByRole('button', { name, exact: typeof name === 'string' }).click();
     const look = async (name: string) => {
-      expect.soft((await weakText(page)).weak, name).toEqual([]);
+      await expect.soft.poll(async () => (await weakText(page)).weak, name).toEqual([]); // Once it has entered.
       if (shots) await page.screenshot({ path: `${shots}/chain ${++count} ${name}.png` });
     };
     const openList = async (name: string) => {
@@ -94,33 +104,33 @@ test('from an issue to an answered review, and your own branch and files are as 
     const pull = repo.pulls.at(-1)!;
     expect(pull).toMatchObject({ title: 'Heat the plants', head: 'fix-cold', base: 'main', headOid: accepted });
 
-    // A review by an agent, that the user posts.
-    await (await openList('Pull requests')).filter({ hasText: 'Heat the plants' }).click();
+    // A review by an agent of the work of someone else, that the user posts.
+    await (await openList('Pull requests')).filter({ hasText: 'Water the plants' }).click();
     await press(/^Review it with/);
     await expect(view.locator('.proposal')).toContainText('Review to post', { timeout: 30_000 });
     await view.locator('.proposal').getByRole('button', { name: 'Look at it' }).click();
     await look('review');
     await press(/^Post/);
     await expect(view).toContainText('The review is posted', { timeout: 20_000 });
-    expect(pull.reviews).toMatchObject([{ event: 'COMMENT', commit: accepted, comments: [{ path: 'heat.js', line: 1, body: expect.stringContaining('Why 20?') as unknown }] }]);
+    expect(theirs.reviews).toMatchObject([{ event: 'COMMENT', commit: theirs.headOid, comments: [{ path: 'water.js', line: 1, body: 'Why 5?' }] }]);
 
     // Somebody writes a comment, and Puffin has it solved, pushed and answered.
-    const thread = { id: 'T1', resolved: false, path: 'heat.js', line: 1, comments: [{ id: 'r1', author: 'noor', body: 'Make it 21.' }] };
+    const thread = { id: 'T1', resolved: false, path: 'heat.js', line: 1, comments: [{ id: 'r31', author: 'noor', body: 'Make it 21.' }] };
     pull.threads = [thread];
     await (await openList('Pull requests')).filter({ hasText: 'Heat the plants' }).click();
     await press('Look again');
     await expect(view).toContainText('Make it 21.');
     await press('Watch');
-    await view.getByRole('form', { name: 'Watch this pull request' }).getByRole('checkbox').first().click();
+    await view.getByRole('form', { name: 'Watch this pull request' }).getByRole('checkbox', { name: /Make it 21/ }).click();
     await look('watch');
     await press('Start watching');
-    await expect(view.getByRole('button', { name: 'Round 1: Pushed and answered 1 comment' })).toBeVisible({ timeout: 60_000 });
+    await expect(view.getByRole('button', { name: 'Round 1: Pushed and answered 1 comment' })).toBeVisible({ timeout: 180_000 });
     await press('Round 1: Pushed and answered 1 comment');
     await look('watched');
     expect(git(repo.git, 'show', 'fix-cold:heat.js')).toBe('exports.heat = 21;');
     expect(git(repo.git, 'rev-parse', 'fix-cold~1')).toBe(accepted);
     expect(thread.resolved).toBe(true);
-    expect(thread.comments.at(-1)).toMatchObject({ author: 'sam', body: expect.stringContaining('It is 21 now.') as unknown });
+    expect(thread.comments.at(-1)).toMatchObject({ author: 'sam', body: expect.stringContaining('It is 21 now.') });
 
     pull.state = 'MERGED';
     await expect(view).toContainText('does not watch this pull request any more', { timeout: 80_000 });

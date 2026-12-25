@@ -173,7 +173,8 @@ process.stdin.on('data', (piece) => (input += piece)).on('end', async () => {
         return answer({ issueOrPullRequest: {
           __typename: 'PullRequest', number: pull.number, url: urlOf(at, pull), title: pull.title, body: pull.body, state: pull.state, headRefOid: pull.headOid, baseRefName: pull.base, author: person(pull.author), comments: { nodes: [] },
           reviews: { nodes: [{ id: 'r1', submittedAt: AT, body: 'Looks fine.\r\n', author: person('robot[bot]') }, { id: 'r2', submittedAt: null, body: 'Not sent yet', author: person(this.me) }] },
-          reviewThreads: { nodes: [{ isResolved: true, path: 'a.txt', line: null, originalLine: 2, comments: { nodes: [{ id: 't1', createdAt: '2026-12-23T10:00:00Z', body: 'Why?', author: person('noor') }] } }] },
+          reviewThreads: { nodes: [{ isResolved: true, path: 'a.txt', line: null, originalLine: 2, comments: { nodes: [{ id: 't1', createdAt: '2026-12-23T10:00:00Z', body: 'Why?', author: person('noor') }] } },
+            ...(pull.threads ?? []).map((one) => ({ isResolved: one.resolved, path: one.path, line: one.line, originalLine: one.line, comments: { nodes: one.comments.map(({ id, body, author }) => ({ id, createdAt: AT, body, author: person(author) })) } }))] },
         } });
       }
     }

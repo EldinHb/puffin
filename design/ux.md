@@ -124,7 +124,7 @@ One task has one stage: **Plan, Build, Check, Finish**. Finish holds both work t
 
 ## GitHub
 
-- **In the Git list**, below the commits, are two folds: Pull requests and Issues. They are closed at first, and nothing is asked of GitHub until you open one. A repository that is not on GitHub has none. Each line says in a word or two what matters most, such as “Checks failed” or “To review”.
+- **In the Git list**, below what is not pushed yet, are folds: Pull requests, Issues and All commits. They are closed at first, and nothing is asked until you open one. A repository that is not on GitHub has only the commits. Those stand last, because older ones keep coming while you scroll; in a project with several repositories you ask for them with a button, so that the next repository stays within reach. Each line says in a word or two what matters most, such as “Checks failed” or “To review”.
 - **An issue or pull request** is a tab with what others wrote. “Start a chat about this” opens a new chat with it above the message; you say what should happen and send it. A link pasted in a new chat does the same, and in the palette it opens the tab.
 - **What others wrote never looks like yours.** In the chat it is a line below your message that opens the tab.
 - **Accept into a new branch** is behind the arrow next to Accept. Your own branch and files stay as they are. After it there is one button, “Make a pull request”.

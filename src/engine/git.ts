@@ -5,11 +5,10 @@ import { access, copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, 
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { ProblemError, type ChangedFile, type Turn } from '../protocol/index.ts';
+import { ProblemError, type ChangedFile, type Turn, visible } from '../protocol/index.ts';
 import { cloneFiles } from './clone.ts';
 import { isInside, realPath } from './paths.ts';
 import { safePath, shellEnv } from './shell-env.ts';
-import { visible } from './visible.ts';
 
 const REFS = 'refs/puffin/checkpoints';
 /** How long to wait between two looks at files that change, in milliseconds. A build or a formatter is often done by then. */
