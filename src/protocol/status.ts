@@ -31,7 +31,8 @@ export function testsOf({ repositories }: Pick<ResultItem, 'repositories'>): Tes
 
 /** What an open result says of itself, wherever it is shown: its card, Needs you, the sidebar and tabs. */
 export function resultStatus(result: ResultItem): Pick<Status, 'text' | 'icon'> {
-  if (result.state === 'partly-accepted') return { text: 'Accepted in part', icon: 'problem' };
+  // It can be cut off before any repository has the work.
+  if (result.state === 'partly-accepted') return { text: result.repositories.some(({ accepted }) => accepted) ? 'Accepted in part' : 'Accept was broken off', icon: 'problem' };
   const tests = testsOf(result);
   if (tests === 'running') return { text: 'Running the tests', icon: 'working' };
   if (result.problem) return { text: 'Cannot be accepted yet', icon: 'problem' };
@@ -46,11 +47,14 @@ export function statusOf({ turn, need, result, team }: Work): Status {
   if (need?.kind === 'repository') return { state: 'needs-you', text: 'Asks for a repository', icon: 'approval' };
   if (need?.kind === 'team') return { state: 'needs-you', text: 'Proposes a team', icon: 'question' };
   if (need?.kind === 'limit') return { state: 'needs-you', text: 'Stopped at its limit', icon: 'limit' };
+  if (need?.kind === 'watch') return { state: 'needs-you', text: 'Stopped watching', icon: 'problem' };
   if (turn?.state === 'working') return { state: 'working', text: 'Working', icon: 'working' };
   if (team?.state === 'working') return { state: 'working', text: 'The team is working', icon: 'working' };
   if (team?.state === 'stopped' && turn?.state !== 'failed') return team.problem ? { state: 'needs-you', text: 'The team got stuck', icon: 'problem' } : { state: 'stopped', text: 'Stopped', icon: 'stopped' };
   if (result && testsOf(result) === 'running') return { state: 'working', ...resultStatus(result) };
   if (need?.kind === 'result') return { state: 'needs-you', ...resultStatus(need) };
+  if (need?.kind === 'pull-request') return { state: 'needs-you', text: 'Pull request to open', icon: 'result' };
+  if (need?.kind === 'review') return { state: 'needs-you', text: 'Review to post', icon: 'result' };
   switch (turn?.state) {
     case undefined:
       return { state: 'new', text: 'New', icon: 'new' };

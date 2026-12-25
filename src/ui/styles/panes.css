@@ -14,6 +14,9 @@
   border-radius: 0 0 var(--r-pane) var(--r-pane);
   container-type: size;
 }
+/* The colour of the surface, for what has to be drawn on top of something else in it. */
+.content { --pane-now: var(--pane-2); }
+.content[data-focus] { --pane-now: var(--pane); }
 /* A tab behind another one keeps its place in the text, but costs no drawing. Not on .content itself: a
    container that is not drawn makes Chromium (156, in Electron 45) crash as soon as something reads its
    styles, such as a screen reader. */
@@ -67,6 +70,7 @@
 }
 .focus .tab[aria-selected=true] { background: var(--secondary-container); color: var(--on-secondary-container); font-weight: 640; }
 .tab:active { border-radius: var(--r-press); }
+.tab > .dot { width: 7px; height: 7px; border-radius: var(--r-full); background: currentColor; flex: none; }
 .x { width: 20px; height: 20px; display: grid; place-items: center; border-radius: var(--r-full); opacity: 0; flex: none; }
 .x .ic { width: 14px; height: 14px; }
 .tab[aria-selected=false] .x { position: absolute; right: 5px; background: var(--surface-container-high); }

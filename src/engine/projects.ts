@@ -45,6 +45,9 @@ export function changedList(store: Store, { repositories: before, worksInFolder 
   if (list.length > 1 && worksInFolder) {
     throw new ProblemError('invalid', 'This chat works in the folder itself, so no other repository can stand beside it.', 'Start a new chat.');
   }
+  const known = (id: string) => before.find(({ repositoryId }) => repositoryId === id);
+  const theirs = list.find(({ repositoryId, access }) => access === 'change' && known(repositoryId)?.ofOthers);
+  if (theirs) throw new ProblemError('invalid', `This chat looks at the work of someone else in ${repository(store, theirs.repositoryId).name}, so it can only read there.`, 'Start a new chat to change something.');
   checkTogether(store, list);
-  return list.map((one) => ({ ...one, worktree: before.find(({ repositoryId }) => repositoryId === one.repositoryId)?.worktree ?? null }));
+  return list.map((one) => ({ worktree: null, ...known(one.repositoryId), ...one }));
 }

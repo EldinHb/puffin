@@ -1,7 +1,8 @@
 import type { BridgeEvent } from './bridge.ts';
 import type { Change, Snapshot } from './messages.ts';
 import type { Problem } from './problem.ts';
-import type { Agent, AgentMessage, ApprovalItem, AskItem, Chat, Item, LimitItem, LowRoom, Project, Repository, ResultItem, Task, Turn, Usage } from './records.ts';
+import type { Plugin } from './plugins.ts';
+import type { Agent, AgentMessage, ApprovalItem, AskItem, Chat, Item, LimitItem, LowRoom, Project, Prompt, PullRequestItem, Repository, ResultItem, ReviewItem, Task, Turn, Usage, WatchItem } from './records.ts';
 import { statusOf, testsOf, type Status } from './status.ts';
 
 /** A chat as the window knows it. */
@@ -34,6 +35,8 @@ export interface ClientState {
   /** Of all projects and chats. Find one with repositoryOf. */
   repositories: Repository[];
   agents: Agent[];
+  plugins: Plugin[];
+  prompts: Prompt[];
   /** Without the workers of teams: those are in the chat of their lead. Find any with `chatOf`. */
   chats: ReadonlyMap<string, ChatState>;
   /** The disk is nearly full, and what Puffin keeps takes a part of it. Say it, and offer the list of `listKept`. */
@@ -46,6 +49,8 @@ export const emptyState: ClientState = {
   projects: [],
   repositories: [],
   agents: [],
+  plugins: [],
+  prompts: [],
   chats: new Map(),
   lowRoom: null,
 };
@@ -72,6 +77,9 @@ export function nextState(state: ClientState, event: BridgeEvent): ClientState {
       return updateTeam(state, event.chatId, (team) => ({ ...team, messages: event.messages }));
     case 'change':
       return applyChange(state, event.change);
+    case 'plugin':
+    case 'plugin-ended':
+      return state; // For who follows it, and not for all.
   }
 }
 
@@ -114,7 +122,7 @@ export function addUsage(one: Usage, other: Usage): Usage {
   };
 }
 
-export type NeedsYouItem = AskItem | LimitItem | ResultItem;
+export type NeedsYouItem = AskItem | LimitItem | ResultItem | PullRequestItem | ReviewItem | WatchItem;
 
 /** Everything that waits for the user, oldest first. What a worker of a team asks is with the chat of its lead; `workerOf` says who. */
 export function needsYou(state: Pick<ClientState, 'chats'>): { chat: Chat; item: NeedsYouItem }[] {
@@ -135,7 +143,7 @@ function needsOf(chat: ChatState): NeedsYouItem[] {
   const { turns, items } = chat;
   const isOver = turns.at(-1)?.state === 'done' && chat.chat.team?.state !== 'working';
   const own = items.filter((item): item is NeedsYouItem => {
-    if (item.kind === 'limit') return item.state === 'open';
+    if (item.kind === 'limit' || item.kind === 'pull-request' || item.kind === 'review' || item.kind === 'watch') return item.state === 'open';
     if (item.kind === 'result') return item.state === 'partly-accepted' || (item.state === 'open' && isOver && testsOf(item) !== 'running');
     return waitsForUser(item);
   });
@@ -149,7 +157,7 @@ export function waitsForUser(item: Item): item is AskItem {
 
 function fromSnapshot(snapshot: Snapshot): ClientState {
   const chats = new Map(snapshot.chats.map((chat) => [chat.id, withRecords(chat, snapshot)]));
-  return { ...emptyState, projects: snapshot.projects, repositories: snapshot.repositories, agents: snapshot.agents, chats, lowRoom: snapshot.lowRoom };
+  return { ...emptyState, projects: snapshot.projects, repositories: snapshot.repositories, agents: snapshot.agents, plugins: snapshot.plugins, prompts: snapshot.prompts, chats, lowRoom: snapshot.lowRoom };
 }
 
 /** A chat of which only the last things are known, with its team. */
@@ -168,6 +176,12 @@ function applyChange(state: ClientState, change: Change): ClientState {
       return { ...state, repositories: replace(state.repositories, change.repository) };
     case 'agent':
       return { ...state, agents: replace(state.agents, change.agent) };
+    case 'plugin':
+      return { ...state, plugins: replace(state.plugins, change.plugin) };
+    case 'prompt':
+      return { ...state, prompts: replace(state.prompts, change.prompt) };
+    case 'prompt-removed':
+      return { ...state, prompts: state.prompts.filter(({ id }) => id !== change.promptId) };
     case 'low-room':
       return { ...state, lowRoom: change.lowRoom };
     case 'chat': {

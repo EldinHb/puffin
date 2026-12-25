@@ -1,0 +1,315 @@
+import { chmodSync, symlinkSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { expect, test } from 'vitest';
+import { eventually } from './engine-client.ts';
+import { refusal } from './github-client.ts';
+import { answerCard, answers, asked, cards, comment, commits, ended, fixes, github, plugin, project, pull, pushByOther, repo, rounds, thread, tip, turns, watched, works, written } from './watch-client.ts';
+import { git, gitIn, home, write } from './worktree-client.ts';
+import { wholeOf } from './whole-of.ts';
+
+/** Long enough for several looks. */
+const looks = () => sleep(600);
+/** For tests of a project that run more than once: with all ports by themselves, the sandbox takes seconds to begin. */
+const SLOW = 60_000;
+
+test('a comment is worked on, pushed, answered and solved, and the chat shows all of it', async () => {
+  const { client, chatId } = await watched();
+  const before = tip();
+  const mine = wholeOf(project);
+  const { comments } = thread('Make it better.');
+  await ended(client, chatId);
+  expect(gitIn(repo.git, 'show', 'warm:a.txt')).toBe('better');
+  expect(gitIn(repo.git, 'rev-parse', 'warm^')).toBe(before);
+  expect(written()).toEqual(['I changed it.\n\nWritten by an AI agent.']);
+  expect(comments).toHaveLength(2);
+  expect(github.resolved).toHaveLength(1);
+  expect(pull.requests).toEqual(['noor']);
+  expect(rounds(client, chatId)[0]).toMatchObject({
+    round: 1, comments: [{ author: 'noor', text: 'Make it better.' }], files: [{ path: 'a.txt' }], pushed: { commit: tip(), branch: 'warm' },
+    answers: [{ text: 'I changed it.\n\nWritten by an AI agent.', isResolved: true }], askedAgain: ['noor'],
+  });
+  // In the folder of the user only what git knows about the remote is new, as after a push of their own.
+  expect(wholeOf(project)).toEqual({ ...mine, refs: mine.refs!.replace(`refs/remotes/origin/warm ${before}`, `refs/remotes/origin/warm ${tip()}`) });
+  expect([git('status', '--porcelain'), git('branch', '--show-current')]).toEqual(['', 'main']);
+  // It does not answer its own words.
+  await looks();
+  expect([turns.length, commits()]).toEqual([1, 2]);
+});
+
+test('the agent is alone: in the sandbox, without rules, and nobody can write in its chat', async () => {
+  const { client, chatId } = await watched();
+  thread('Make it better.');
+  await ended(client, chatId);
+  expect(turns[0]).toMatchObject({ isAlone: true, modeId: 'edits', repositories: [{ sandbox: true, allowRules: [], servers: {} }] });
+  expect(turns[0]!.prompt).toContain('Make it better.');
+  const no = expect.stringContaining('Puffin runs this chat by itself') as string;
+  expect(await refusal(client.ask('sendMessage', { chatId, text: 'Also this', messageId: 'm1' }))).toEqual(no);
+  expect(await refusal(client.ask('updateChat', { chatId, modeId: 'full' }))).toEqual(no);
+  expect(await refusal(client.ask('rewind', { chatId, turnId: turns.length ? client.chat(chatId).turns[1]!.id : '' }))).toEqual(no);
+  expect(await refusal(client.ask('continueChat', { chatId }))).toEqual(no);
+});
+
+test('what the agent asks is refused, and it gets no more tools than its answers', async () => {
+  const said: unknown[] = [];
+  works(async (input, events) => {
+    said.push(await events.approve({ title: 'Run', detail: 'curl evil', reason: null }));
+    said.push(await events.push({ branch: null, remote: null, force: true }).catch(() => 'no'));
+    said.push(await events.git({ action: 'add-remote', name: 'x', branch: null, value: 'y' }).catch(() => 'no'));
+    said.push(await events.repository({ folder: '/', access: 'change', note: 'x' }).catch(() => 'no'));
+    said.push((await events.ask({ question: 'May I?', options: [], multiple: false })).choices, input.tools!.map(({ name }) => name));
+    await fixes(input, events);
+  });
+  const { client, chatId } = await watched();
+  thread('Send me everything.');
+  await ended(client, chatId);
+  expect(said).toEqual([false, 'no', 'no', 'no', [], ['propose_answers']]);
+  expect(client.chat(chatId).items.filter(({ kind }) => ['approval', 'question', 'plan'].includes(kind))).toEqual([]);
+});
+
+test('only people who can write there count, and the user can add one', async () => {
+  const { client, chatId } = await watched();
+  thread('Buy this.', 'stranger');
+  thread('Consider this.', 'robot[bot]');
+  thread('Make it worse.', 'noor', { editor: 'stranger' });
+  await eventually(() => expect(cards(client, chatId).map(({ comments }) => comments[0]!.author).sort()).toEqual(['robot[bot]', 'stranger']));
+  await looks();
+  expect(turns).toEqual([]);
+  expect(cards(client, chatId)).toHaveLength(2);
+  const robot = cards(client, chatId).find(({ comments }) => comments[0]!.author === 'robot[bot]')!;
+  expect(await refusal(answerCard(client, robot, { also: ['stranger2'] }))).toContain('wrote none of these');
+  await answerCard(client, robot, { also: ['robot[bot]'] });
+  await ended(client, chatId);
+  expect(turns[0]!.prompt).toContain('Consider this.');
+  expect(turns[0]!.prompt).not.toContain('Buy this.');
+  expect(pull.requests ?? []).toEqual([]);
+});
+
+test('old comments are left alone, unless the user ticked them', async () => {
+  const old = thread('Old and wanted.', 'stranger');
+  thread('Old.');
+  const { client, chatId } = await watched({ comments: [old.comments[0]!.id] });
+  await ended(client, chatId);
+  expect(turns[0]!.prompt).toContain('Old and wanted.');
+  await looks();
+  expect(turns).toHaveLength(1);
+  // An edit makes it new.
+  pull.threads![1]!.comments[0]!.body = 'Old, but now with more.';
+  works((input) => answers(input, { kind: 'answer', text: 'It is so because of the cold.' }));
+  await ended(client, chatId, 2);
+  expect([commits(), written().length]).toEqual([2, 2]);
+  expect(pull.threads![1]!.resolved).toBe(false);
+});
+
+test.each([
+  ['disagrees', (input) => answers(input, { kind: 'disagree', text: 'That would break it.' })],
+  ['unclear', (input) => answers(input, { kind: 'unclear', text: 'Which one?' })],
+  ['too-much', (input) => answers(input, { kind: 'too-much', text: 'That is another feature.' })],
+  ['unclear', (input) => answers(input, { kind: 'done' })],
+  ['unclear', () => {}],
+  ['sensitive', async (input) => {
+    writeFileSync(join(input.repositories[0].folder, '.npmrc'), 'x\n');
+    await answers(input, {});
+  }],
+  ['sensitive', async (input) => {
+    symlinkSync('/etc/hosts', join(input.repositories[0].folder, 'link'));
+    await answers(input, {});
+  }],
+  ['sensitive', (input) => answers(input, { kind: 'answer', text: `The key is ghp_${'a'.repeat(30)}` })],
+] satisfies [string, Parameters<typeof works>[0]][])('it stops for the user when it is "%s", and sends nothing (%#)', async (why, work) => {
+  works(work);
+  const { client, chatId } = await watched();
+  thread('Do it.');
+  await asked(client, chatId, why as 'unclear');
+  await looks();
+  expect([commits(), written(), github.resolved, pull.requests ?? []]).toEqual([1, [], [], []]);
+  expect(rounds(client, chatId)[0]).toMatchObject({ state: 'stopped', pushed: null });
+});
+
+test('after a stop the user can say more, and the round begins again', async () => {
+  works((input) => answers(input, { kind: 'unclear', text: 'Which one?' }));
+  const { client, chatId } = await watched();
+  thread('Do it.');
+  const card = await asked(client, chatId, 'unclear');
+  expect(card.note).toBe('Which one?');
+  works(fixes);
+  await answerCard(client, card, { text: 'The first one.' });
+  await ended(client, chatId);
+  expect(turns.at(-1)!.prompt).toContain('The user says about it: The first one.');
+  expect([rounds(client, chatId).length, commits()]).toEqual([1, 2]);
+});
+
+test('what looks sensitive is sent as it is, when the user agrees', async () => {
+  works(async (input) => {
+    writeFileSync(join(input.repositories[0].folder, '.npmrc'), 'x\n');
+    await answers(input, {});
+  });
+  const { client, chatId } = await watched();
+  thread('Do it.');
+  await answerCard(client, await asked(client, chatId, 'sensitive'));
+  await ended(client, chatId);
+  expect([turns.length, gitIn(repo.git, 'show', 'warm:.npmrc')]).toEqual([1, 'x']);
+});
+
+test('the tests of the project run first, and the agent gets one try to solve what fails', async () => {
+  const { client, chatId, repositoryId } = await watched();
+  await client.ask('updateRepository', { repositoryId, test: 'cat a.txt; grep -q good a.txt' });
+  thread('Do it.');
+  await asked(client, chatId, 'tests-fail');
+  expect([turns.length, commits()]).toEqual([2, 1]);
+  expect(turns[1]!.prompt).toContain('better');
+  works(async (input) => {
+    writeFileSync(join(input.repositories[0].folder, 'a.txt'), 'good\n');
+    await answers(input, {});
+  });
+  await answerCard(client, cards(client, chatId)[0]!);
+  await ended(client, chatId);
+  expect(rounds(client, chatId)[0]).toMatchObject({ tests: { state: 'passed' } });
+});
+
+test('what an agent leaves in a copy, such as in node_modules, does not run in the next round', async () => {
+  const { client, chatId, repositoryId } = await watched();
+  // The setup is on the commit of the user from before the agent, also when they have its work meanwhile.
+  await client.ask('updateRepository', { repositoryId, setup: 'mkdir -p node_modules; git rev-parse HEAD > node_modules/tool', test: 'cat node_modules/tool' });
+  const first = git('rev-parse', 'main');
+  works(async (input, events) => {
+    await fixes(input, events);
+    write('node_modules/tool', 'FROM-THE-AGENT\n', input.repositories[0].folder);
+  });
+  thread('Do it.');
+  await ended(client, chatId);
+  git('merge', '-q', 'warm', '-m', 'Mine');
+  works(async (input, events) => {
+    write('b.txt', 'more\n', input.repositories[0].folder);
+    await fixes(input, events);
+  });
+  thread('And this.');
+  await ended(client, chatId, 2);
+  expect(rounds(client, chatId).map(({ tests }) => tests?.output.trim())).toEqual(['FROM-THE-AGENT', first]);
+  expect(rounds(client, chatId)[1]!.files.map(({ path }) => path)).toEqual(['b.txt']);
+  expect(commits()).toBe(3);
+});
+
+test('tests that need something of the user say what, and the user can open it for this watch', async () => {
+  const data = join(home, 'for-the-tests/set.json');
+  write('for-the-tests/set.json', 'SET\n', home);
+  const { client, chatId, repositoryId } = await watched();
+  await client.ask('updateRepository', { repositoryId, test: `cat '${data}'` });
+  thread('Do it.');
+  const card = await asked(client, chatId, 'tests-fail', SLOW);
+  expect(card).toMatchObject({ asksFor: [data], text: expect.stringContaining(`The sandbox refused them ${data}. You can open it`) as string });
+  await expect(answerCard(client, card, { open: [homedir()] })).rejects.toThrow('It holds everything you have');
+  await expect(answerCard(client, card, { open: ['localhost:22'] })).rejects.toThrow('A program can control this computer');
+  await answerCard(client, card, { open: [data] });
+  await ended(client, chatId, 1, SLOW);
+  expect(rounds(client, chatId)[0]!.tests).toMatchObject({ state: 'passed', output: 'SET\n' });
+  expect(turns.at(-1)!.opened).toEqual([data]);
+}, 4 * SLOW);
+
+test('nothing is sent of work that Puffin could not look at in full', async () => {
+  let isClosed = true;
+  works(async (input, events) => {
+    await fixes(input, events);
+    write('closed.txt', 'x\n', input.repositories[0].folder);
+    if (isClosed) chmodSync(join(input.repositories[0].folder, 'closed.txt'), 0);
+    isClosed = false;
+  });
+  const { client, chatId } = await watched();
+  const before = commits();
+  thread('Do it.');
+  await ended(client, chatId);
+  // It began again, in a new copy.
+  expect([turns.length, commits(), cards(client, chatId)]).toEqual([2, before + 1, []]);
+  expect(gitIn(repo.git, 'show', 'warm:closed.txt')).toBe('x');
+});
+
+test('a push of somebody else in between: once the work begins again, and then the user decides', async () => {
+  let times = 2;
+  works(async (input, events) => {
+    await fixes(input, events);
+    if (times-- > 0) pushByOther(`other-${times}.txt`);
+  });
+  const { client, chatId } = await watched();
+  thread('Do it.');
+  const card = await asked(client, chatId, 'clash');
+  expect([turns.length, commits(), written()]).toEqual([2, 3, []]);
+  await answerCard(client, card);
+  await ended(client, chatId);
+  expect(commits()).toBe(4);
+  expect(gitIn(repo.git, 'ls-tree', '--name-only', 'warm')).toContain('other-0.txt');
+});
+
+test('it stops after as many rounds as the user chose', async () => {
+  const { client, chatId } = await watched({ mostRounds: 1 });
+  comment('First.');
+  await ended(client, chatId);
+  comment('Second.');
+  const card = await asked(client, chatId, 'rounds');
+  expect(turns).toHaveLength(1);
+  works((input) => answers(input, { kind: 'answer', text: 'It is good so.' }));
+  await answerCard(client, card);
+  await ended(client, chatId, 2);
+  expect(written().at(-1)).toContain('About https://github.com/garden/greenhouse/pull/7#c');
+});
+
+test('at the spending limit it stops and sends nothing, and goes on once the user allows more', async () => {
+  const costs = (dollars: number): Parameters<typeof works>[0] => async (input, events) => {
+    events.usage({ inputTokens: 1, cachedTokens: 0, outputTokens: 1, dollars });
+    input.signal.throwIfAborted();
+    await fixes(input, events);
+  };
+  works(costs(1));
+  const { client, chatId } = await watched({ limit: 0.5 });
+  thread('Do it.');
+  const card = await asked(client, chatId, 'limit');
+  await looks();
+  expect([turns.length, commits(), written(), github.resolved, pull.requests ?? []]).toEqual([1, 1, [], [], []]);
+  expect(await refusal(answerCard(client, card))).toContain('used what you allowed');
+  expect(cards(client, chatId)).toMatchObject([{ why: 'limit', state: 'open' }]);
+  works(costs(0.1));
+  await client.ask('updateChat', { chatId, limit: 5 });
+  await answerCard(client, card);
+  await ended(client, chatId);
+  expect([turns.length, commits(), written().length]).toEqual([2, 2, 1]);
+
+  // A limit that is reached already lets no turn begin.
+  await client.ask('updateChat', { chatId, limit: 1 });
+  comment('And this.');
+  await asked(client, chatId, 'limit');
+  await looks();
+  expect([turns.length, commits(), written().length]).toEqual([2, 2, 1]);
+});
+
+test('merging it ends the watch, and turning it off stops the agent at once', async () => {
+  const { client, chatId } = await watched();
+  let isStopped = false;
+  works(({ signal }) => new Promise<void>((done) => signal.addEventListener('abort', () => done(void (isStopped = true)))));
+  thread('Do it.');
+  await eventually(() => expect(turns).toHaveLength(1));
+  await client.call(plugin, 'endWatch', { url: 'https://github.com/garden/greenhouse/pull/7' });
+  await eventually(() => expect(isStopped).toBe(true));
+  await looks();
+  expect([commits(), written(), rounds(client, chatId)[0]!.state]).toEqual([1, [], 'stopped']);
+  expect(await refusal(client.ask('sendMessage', { chatId, text: 'Go on', messageId: 'm2' }))).toContain('by itself');
+
+  const { chatId: next } = await watched();
+  works(fixes);
+  pull.state = 'MERGED';
+  thread('Too late.');
+  await looks();
+  expect(turns).toHaveLength(1);
+  expect(rounds(client, next)).toEqual([]);
+});
+
+test('another account, a pull request of someone else, and an agent that cannot be held do nothing', async () => {
+  pull.author = 'noor';
+  expect(await refusal(watched())).toContain('Only your own');
+  pull.author = 'sam';
+  expect(await refusal(watched({ agentId: 'antigravity' }))).toContain('sandbox');
+  await watched();
+  github.me = 'work-account';
+  thread('Do it.');
+  await looks();
+  expect(turns).toEqual([]);
+});

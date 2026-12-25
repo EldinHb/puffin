@@ -27,6 +27,10 @@ const DIFFS: Record<string, FileDiff> = {
 const RUNNABLE: ChangedFile = { path: 'scripts/water.sh', added: 0, removed: 0, change: 'changed', canRun: true };
 const PICTURE: ChangedFile = { path: 'assets/tomato.png', added: 0, removed: 0, change: 'added', isBinary: true };
 
+/** What clashes is on the list too when it is as it was on the branch. */
+const withClashing = (files: ChangedFile[], clashes: string[] = []): ChangedFile[] =>
+  [...files, ...clashes.filter((path) => !files.some((file) => file.path === path)).map((path) => ({ path, added: 0, removed: 0, change: 'changed' as const, isBinary: true }))];
+
 /** Twenty thousand lines, of which one in five hundred changed. */
 const LARGE: ChangedFile = { path: 'src/plants.ts', added: 40, removed: 40, change: 'changed' };
 const plants = (change: string) => Array.from({ length: 20_000 }, (_, line) => `export const plant${line} = { row: ${line}, name: "${line % 500 === 250 ? change : 'Bean'}" };\n`).join('');
@@ -59,8 +63,8 @@ interface Copy {
   before: Files;
   /** The first Accept did not work, for a chat that plays that. */
   wasRefused: boolean;
-  /** The next result still has a clash. */
-  isClashing: boolean;
+  /** How many times more a file still clashes when it is looked at. */
+  clashesFor: number;
   /** Of a worker in a team: its task, and what went wrong with it already. */
   task: string;
   wrong: Set<string>;
@@ -68,7 +72,7 @@ interface Copy {
 
 /**
  * Plays copies for the fake agent, in memory only: no file is touched and no command is run. A chat
- * gets them when the word "job" or "team" is in its first message, or when it has several repositories;
+ * gets them when the word "job" or "team" is in its first message, when it watches a pull request, or when it has several repositories;
  * docs/development.md lists the other words.
  */
 export class ScriptedCopies implements Copies {
@@ -88,7 +92,7 @@ export class ScriptedCopies implements Copies {
   }
 
   areFor(chat: Chat, repositories: Repository[]) {
-    return repositories.length > 1 || /\b(job|team)\b/.test(chat.title.toLowerCase());
+    return repositories.length > 1 || /job|\bteam\b|^watch pull request/i.test(chat.title);
   }
 
   create(chat: Chat, { folder, name }: Repository): Promise<Worktree> {
@@ -146,11 +150,21 @@ export class ScriptedCopies implements Copies {
     return Promise.resolve([]);
   }
 
-  async run({ folder }: Worktree, command: string, __: boolean, signal: AbortSignal) {
+  placeAt() {
+    return Promise.resolve();
+  }
+
+  commitWork() {
+    return Promise.resolve('c0ffee1'.repeat(6).slice(0, 40));
+  }
+
+  async run({ folder }: Worktree, command: string, __: boolean | { opened: string[] }, signal: AbortSignal) {
     await sleep(this.pace * 60, undefined, { signal });
     const hasWorked = !command.includes('fail') && !this.goesWrong(this.copy(basename(dirname(folder))), 'red tests');
     return { hasWorked, output: hasWorked ? '43 passed in 1.8 s' : '✗ uses the day of the garden\n42 passed, 1 failed' };
   }
+
+  checkOpen = () => Promise.resolve();
 
   finish(chat: Chat, turn: Turn): Promise<Finished> {
     const copy = this.copy(chat.id);
@@ -169,12 +183,12 @@ export class ScriptedCopies implements Copies {
     this.set(copy, turn.number, files);
     const changed = chat.repositories.filter(({ repositoryId, access }) => access === 'change' && files[repositoryId]?.length);
     const gaps: Finished['repositories'][number]['gaps'] = copy.text.includes('submodule') ? ['submodules'] : [];
-    const clashes = copy.isClashing ? { clashes: ['src/frost/warning.ts'] } : {};
-    copy.isClashing = false;
+    const clashes = copy.clashesFor > 0 ? { clashes: [chat.title.includes('photo') ? 'assets/leek.png' : 'src/frost/warning.ts'] } : {};
+    copy.clashesFor = Math.max(0, copy.clashesFor - 1);
     // Commits on a branch that is not in the result.
     const here = first !== undefined && copy.text.includes('other branch') ? [first] : [];
     const kept = here.map((repositoryId) => ({ repositoryId, kept: [{ name: 'feature', ref: `refs/puffin/kept/${chat.id.slice(0, 8)}/heads/feature` }] }));
-    return Promise.resolve({ repositories: changed.map(({ repositoryId }) => ({ repositoryId, files: files[repositoryId]!, gaps, ...(repositoryId === first && clashes), skippedHooks: copy.text.includes('hook') ? ['pre-commit'] : [], message: copy.text.includes('unnamed') ? null : repositoryId !== first && copy.text.includes('own message') ? 'Give each garden its time zone' : PROPOSED })), isNew, leftOut: [], branches: here.map((repositoryId) => ({ repositoryId, names: ['feature'] })), kept });
+    return Promise.resolve({ repositories: changed.map(({ repositoryId }) => ({ repositoryId, files: withClashing(files[repositoryId]!, repositoryId === first ? clashes.clashes : []), gaps, ...(repositoryId === first && clashes), skippedHooks: copy.text.includes('hook') ? ['pre-commit'] : [], message: copy.text.includes('unnamed') ? null : repositoryId !== first && copy.text.includes('own message') ? 'Give each garden its time zone' : PROPOSED })), isNew, leftOut: [], branches: here.map((repositoryId) => ({ repositoryId, names: ['feature'] })), kept });
   }
 
   diff(_: Chat, __: ResultItem, ___: string, path: string): Promise<FileDiff> {
@@ -215,6 +229,9 @@ export class ScriptedCopies implements Copies {
       return Promise.reject(new ProblemError('cannot-accept', 'You are changing src/frost/warning.ts yourself. Nothing was changed.', 'Commit or undo your change in that file, then accept again.'));
     }
     const accepted: Accepted[] = result.repositories.map(({ repositoryId }) => ({ repositoryId, commit: 'c0ffee1c0ffee1c0ffee1c0ffee1c0ffee1c0ffe', branch: newBranch ?? 'main', isNewBranch: !!newBranch, newer: title.includes('newer') ? 3 : 0, isElsewhere: title.includes('elsewhere'), saved: title.includes('saving') ? [{ path: 'src/frost/warning.ts', place: '/tmp/puffin-fake/kept/now/was/old/src/frost/warning.ts' }] : [] }));
+    if (isFirst && title.includes('torn')) {
+      return Promise.resolve({ accepted: [], problem: { code: 'cannot-accept' as const, message: 'Accept was broken off, because src/zones.ts changed since then.', fix: 'Commit or undo your change in src/zones.ts, then accept again.' } });
+    }
     if (isFirst && title.includes('halfway') && accepted.length > 1) {
       return Promise.resolve({ accepted: accepted.slice(0, 1), problem: { code: 'cannot-accept' as const, message: `Puffin was cut off, and src/zones.ts changed since then. Only ${basename(chat.repositories[0]!.worktree!.folder)} has the work.`, fix: 'Commit or undo your change in that file, then accept the rest.' } });
     }
@@ -259,7 +276,7 @@ export class ScriptedCopies implements Copies {
   update(chat: Chat) {
     const copy = this.copy(chat.id);
     const title = chat.title.toLowerCase();
-    copy.isClashing = !copy.wasRefused && title.includes('unsolved');
+    copy.clashesFor = copy.wasRefused || !title.includes('unsolved') ? 0 : title.includes('stubborn') ? 2 : 1;
     copy.wasRefused = true;
     if (!title.includes('rewritten')) return Promise.resolve([{ path: 'src/frost/warning.ts', hasMarkers: true }]);
     // The rewritten branch has a part of it already.
@@ -305,7 +322,7 @@ export class ScriptedCopies implements Copies {
 
   private copy(chatId: string): Copy {
     let copy = this.copies.get(chatId);
-    if (!copy) this.copies.set(chatId, (copy = { text: '', files: {}, history: [], before: {}, wasRefused: false, isClashing: false, task: '', wrong: new Set() }));
+    if (!copy) this.copies.set(chatId, (copy = { text: '', files: {}, history: [], before: {}, wasRefused: false, clashesFor: 0, task: '', wrong: new Set() }));
     return copy;
   }
 }

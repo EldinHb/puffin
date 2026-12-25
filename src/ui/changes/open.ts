@@ -1,6 +1,6 @@
 import type { ResultItem } from '../../protocol/index.ts';
 import { drafts, setDraft } from '../chat/drafts.ts';
-import { drawNow, focusInside, panelElement } from '../lib/focus.ts';
+import { writeOn } from '../chat/prompts.ts';
 import { createStore } from '../lib/store.ts';
 import { openTab, retarget } from '../panes/workspace.ts';
 
@@ -26,9 +26,5 @@ export function talkAbout(chatId: string, place: string) {
   const tab = openTab('chat', chatId, { isBeside: true });
   const draft = drafts.get()[chatId]?.trimEnd();
   setDraft(chatId, `${draft ? `${draft}\n\n` : ''}${place}: `);
-  drawNow();
-  focusInside(tab.id);
-  const box = panelElement(tab.id)?.querySelector('textarea');
-  box?.setSelectionRange(box.value.length, box.value.length);
-  if (box) box.scrollTop = box.scrollHeight;
+  writeOn(tab);
 }

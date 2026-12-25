@@ -4,7 +4,7 @@ import { sendsSomething } from '../guard.ts';
 import { logFault } from '../log.ts';
 import { isInside, realPath } from '../paths.ts';
 import { changesIn, changesOneOf, changesSomething, destroys, destroysFiles, needsGitTool, worksIn } from '../risks.ts';
-import { SENDS_REASON, THEIRS_REASON, type Always, type TurnEvents, type TurnRepository } from './agent.ts';
+import { OTHERS_REASON, SENDS_REASON, THEIRS_REASON, type Always, type TurnEvents, type TurnRepository } from './agent.ts';
 import { placeOf } from './claude-rules.ts';
 import { approvalDetail, describeTool, type ToolInput } from './claude-tools.ts';
 import { namesKeptPlace } from '../kept.ts';
@@ -23,6 +23,8 @@ export const PASS: Decision = { do: 'pass' };
 export const REFUSED = 'The user did not allow this. Do not try to do it another way.';
 const STOPPED = 'The user stopped the turn.';
 export const OWN_DATA = 'This is Puffin’s own data. It is not for agents.';
+/** Said to an agent that Puffin runs by itself. */
+export const NOT_ALONE = 'This is not there while Puffin lets you work by itself. Do it with the files and commands in your copy, or say what you could not do.';
 const NO_PUSH = 'Commands cannot push here. Use the tool push of the MCP server puffin: Puffin shows the user what goes where, and pushes after their yes.';
 const NO_TOKEN = 'In the sandbox `gh` cannot use the token in your environment (GH_TOKEN). Tell the user: run `gh auth login` in a terminal, or turn the sandbox off for this project.';
 export const ONLY_PLANNING = 'The agent is planning and should change nothing. This can change something.';
@@ -49,7 +51,7 @@ export interface Known {
   at?: GuardRepository;
 }
 
-export type GuardRepository = Pick<TurnRepository, 'id' | 'name' | 'folder' | 'origin' | 'repository' | 'access' | 'hasCheckpoint' | 'allowRules'>;
+export type GuardRepository = Pick<TurnRepository, 'id' | 'name' | 'folder' | 'origin' | 'repository' | 'access' | 'hasCheckpoint' | 'allowRules' | 'isOfOthers'>;
 
 export interface GuardTurn {
   /** The agent starts in the first. One that is added later comes in here too. */
@@ -61,6 +63,8 @@ export interface GuardTurn {
   hookScripts: string[];
   /** The user signs in to GitHub with a variable that the sandbox does not get. */
   hasToken: boolean;
+  /** As in `TurnInput`. */
+  isAlone?: boolean;
 }
 
 /**
@@ -170,7 +174,7 @@ export abstract class AgentGuard {
     const sending = this.turn.sandbox ? null : sendsSomething(command);
     const sends = sending !== null && sending.kind !== 'unclear';
     const isTheirs = !this.turn.sandbox && this.turn.repositories.some(({ folder, origin }) => folder !== origin && worksIn(command, call.cwd, origin));
-    const reason = sends ? `${sending.reason} ${SENDS_REASON}` : isTheirs ? THEIRS_REASON : changesOneOf(this.turn.hookScripts, command, call.cwd) ? HOOK_REASON : await this.losesWork(call, command);
+    const reason = sends ? `${sending.reason} ${SENDS_REASON}` : isTheirs ? THEIRS_REASON : changesOneOf(this.turn.hookScripts, command, call.cwd) ? HOOK_REASON : this.runsOthers(call, command) ? OTHERS_REASON : await this.losesWork(call, command);
     if (reason) {
       await this.ask(call, command, reason);
       if (!(sends || isTheirs) || this.wall !== 'auto') return run;
@@ -197,8 +201,11 @@ export abstract class AgentGuard {
     if (closed) return onlyRead(closed);
     if (!this.turn.sandbox) return null;
     if (this.turn.hasToken && /(^|[\s;&|(/])gh\s/.test(command)) return NO_TOKEN;
-    return sendsSomething(command)?.kind === 'push' ? NO_PUSH : needsGitTool(command);
+    const refused = sendsSomething(command)?.kind === 'push' ? NO_PUSH : needsGitTool(command);
+    return refused && this.turn.isAlone ? NOT_ALONE : refused; // It has no tool for it either.
   }
+
+  private runsOthers = ({ cwd }: Known, command: string) => this.turn.repositories.some(({ isOfOthers }) => isOfOthers) && whatItDoes(command, cwd, []) !== 'reads';
 
   /** Why the user cannot get back what this command changes in the project. */
   private async losesWork({ cwd }: Known, command: string): Promise<string | null> {

@@ -1,10 +1,13 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { platform, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Worktree } from '../protocol/index.ts';
 import { closedInGit } from './agents/places.ts';
 import { ProcessTree, spawnRecorded } from './leftovers.ts';
 import { realPath } from './paths.ts';
+import { freePorts, listeners, portOf } from './ports.ts';
+import { inRoom, wantedIn, type Sight, type Wanted } from './private.ts';
+import { marked, Refusals } from './refusals.ts';
 import { shellEnv } from './shell-env.ts';
 import type { Store } from './store.ts';
 
@@ -13,26 +16,75 @@ const LONGEST = 30 * 60_000;
 /** Only the end is kept, in characters. */
 const KEPT = 100_000;
 
+/** For work that Puffin starts by itself. */
+export interface Closed {
+  /** Of Puffin, also when it lies in something that is open. */
+  hidden: string[];
+  /** What the user opened for it: places, and ports such as `localhost:5432`. */
+  opened: string[];
+  /** Whether to find out what was refused. Without it there is no `wants`. */
+  asksWhy: boolean;
+}
+
+export interface Ran {
+  hasWorked: boolean;
+  output: string;
+  /** What was closed and the command asked for. */
+  wants?: Wanted;
+}
+
 /**
  * Runs a command that the user wrote, in a copy, with the environment of their terminal. What it
  * starts ends with it. In a sandbox, because the tests run code that the agent wrote, it writes only in
  * the copy and a temporary folder, not in the settings and hooks of git, which can start programs, and
- * reaches only this computer.
+ * reaches only this computer. It cannot have another program do something outside the sandbox either.
+ * With `alone` it also reads only the copy and what programs need, and gets no keys, no names of other
+ * computers and no programs of the user that listen on this one.
  */
-export async function runCommand(store: Store, copy: Worktree, command: string, inSandbox: boolean, signal: AbortSignal): Promise<{ hasWorked: boolean; output: string }> {
+export async function runCommand(store: Store, copy: Worktree, command: string, sandboxed: boolean | Closed, signal: AbortSignal): Promise<Ran> {
   signal.throwIfAborted();
+  const inSandbox = sandboxed !== false;
   if (inSandbox && platform() !== 'darwin') return { hasWorked: false, output: 'Puffin can run this in a sandbox only on macOS. Turn the sandbox off for this project to run it.' };
   const env = { ...(await shellEnv()) };
   delete env.ELECTRON_RUN_AS_NODE;
-  const room = await mkdtemp(join(realPath(tmpdir()), 'puffin-run-'));
   const args = ['-c', `exec 2>&1 </dev/null\n${command}`];
-  const [program, given] = inSandbox ? ['/usr/bin/sandbox-exec', ['-p', sandbox([copy.top, room], closedInGit(join(copy.top, '.git'))), '/bin/sh', ...args]] : ['/bin/sh', args];
+  const closed = closedInGit(join(copy.top, '.git'));
+  if (typeof sandboxed === 'object') {
+    const { hidden, opened, asksWhy } = sandboxed;
+    const ports = [...new Set([...freePorts(await listeners()), ...opened.flatMap((one) => portOf(one) ?? [])])];
+    return inRoom(env, opened, async ({ sight, room }) => {
+      const refusals = asksWhy ? new Refusals(store, room.folder) : null;
+      const mark = refusals ? marked(refusals.mark) : '';
+      try {
+        const profile = sandbox([copy.top, room.folder], closed, openPorts(ports), mark) + alone(sight, hidden, [copy.top, room.folder], mark);
+        const rules = join(room.folder, 'rules.sb'); // Too long for an argument.
+        await writeFile(rules, profile);
+        await refusals?.ready();
+        const ran = await run(store, copy, '/usr/bin/sandbox-exec', ['-f', rules, '/bin/sh', ...args], withRoom(env, room.env), signal);
+        return ran.hasWorked || !refusals ? ran : { ...ran, wants: wantedIn(ran.output, await refusals.all(), sight, room, ports, await listeners(), hidden) };
+      } finally {
+        await refusals?.end();
+      }
+    });
+  }
+  if (!inSandbox) return run(store, copy, '/bin/sh', args, env, signal);
+  const room = await mkdtemp(join(realPath(tmpdir()), 'puffin-run-'));
+  try {
+    return await run(store, copy, '/usr/bin/sandbox-exec', ['-p', sandbox([copy.top, room], closed, THIS_COMPUTER), '/bin/sh', ...args], { ...env, TMPDIR: room }, signal);
+  } finally {
+    await rm(room, { recursive: true, force: true });
+  }
+}
+
+const withRoom = (env: NodeJS.ProcessEnv, more: Record<string, string>) => Object.fromEntries(Object.entries<string | undefined>({ ...env, ...more }).filter(([name, value]) => value !== '' || more[name] === undefined));
+
+async function run(store: Store, copy: Worktree, program: string, given: string[], env: NodeJS.ProcessEnv, signal: AbortSignal): Promise<Ran> {
   signal.throwIfAborted();
   let processes: ProcessTree | undefined;
   let output = '';
   let isLate = false;
   try {
-    const child = spawnRecorded(program, given, { cwd: copy.folder, env: { ...env, ...(inSandbox && { TMPDIR: room }) } }, (pid) => (processes = new ProcessTree(store, pid)));
+    const child = spawnRecorded(program, given, { cwd: copy.folder, env }, (pid) => (processes = new ProcessTree(store, pid)));
     child.stdin.end();
     child.stdout.setEncoding('utf8').on('data', (text: string) => (output = (output + text).slice(-KEPT)));
     const code = await new Promise<number | null>((resolve, reject) => {
@@ -54,15 +106,49 @@ export async function runCommand(store: Store, copy: Worktree, command: string, 
     return { hasWorked: code === 0, output: isLate ? `${output}\nPuffin stopped this after half an hour.` : output };
   } finally {
     await processes?.end();
-    await rm(room, { recursive: true, force: true });
   }
 }
 
-const sandbox = (folders: string[], closed: string[]) => `(version 1)
+/** Without any place there is no rule: one that names nothing counts for everything. */
+const rule = (what: string, places: string[], mark = '') => (places.length ? `(${what} ${places.map((one) => `(subpath ${JSON.stringify(one)})`).join(' ')} ${mark})` : '');
+
+/** Programs outside the sandbox would start others there, or open an address, when they are asked. */
+const sandbox = (folders: string[], closed: string[], network: string, mark = '') => `(version 1)
 (allow default)
 (deny file-write*)
-(allow file-write* ${folders.map((one) => `(subpath ${JSON.stringify(one)})`).join(' ')} (subpath "/dev"))
-(deny file-write* ${closed.map((one) => `(subpath ${JSON.stringify(one)})`).join(' ')})
-(deny network-outbound)
-(allow network-outbound (remote ip "localhost:*") (literal "/private/var/run/mDNSResponder"))
+${rule('allow file-write*', [...folders, '/dev'])}
+${rule('deny file-write*', closed)}
+(deny network-outbound ${mark})
+${network}
+(deny lsopen)
+(deny appleevent-send)
+(deny job-creation)
+(deny signal)
+(allow signal (target same-sandbox))
+`;
+
+/** The services of macOS that programs cannot do without, and that send nothing and tell nothing of the user. */
+const SERVICES = [
+  'com.apple.system.opendirectoryd.libinfo', 'com.apple.system.opendirectoryd.membership', 'com.apple.system.logger', 'com.apple.logd', 'com.apple.diagnosticd', 'com.apple.system.notification_center', 'com.apple.bsd.dirhelper', 'com.apple.trustd.agent',
+];
+
+const THIS_COMPUTER = '(allow network-outbound (remote ip "localhost:*") (literal "/private/var/run/mDNSResponder"))';
+/**
+ * Each by itself, which takes some seconds to read. Everything on this computer with exceptions would be
+ * short, but macOS 27 passes over about half of the exceptions, always the same ports. A later rule that closes everything does not count after it either. And it does not take thousands in one rule.
+ */
+const openPorts = (ports: number[]) =>
+  Array.from({ length: Math.ceil(ports.length / 200) }, (_, index) => `(allow network-outbound ${ports.slice(index * 200, (index + 1) * 200).map((port) => `(remote ip "localhost:${port}")`).join(' ')})`).join('\n');
+
+/** What lies where stays visible: without that no program finds its own folder. */
+const alone = ({ closed, open }: Sight, hidden: string[], own: string[], mark: string) => `${rule('deny file-read*', closed, mark)}
+${rule('allow file-read*', open)}
+${rule('deny file-read*', hidden.flatMap((one) => [one, realPath(one)]))}
+${rule('allow file-read*', own)}
+(allow file-read-metadata)
+(deny mach-lookup)
+(allow mach-lookup ${SERVICES.map((one) => `(global-name "${one}")`).join(' ')})
+(deny process-info*)
+(allow process-info* (target same-sandbox))
+(deny sysctl-read (sysctl-name "kern.procargs2"))
 `;

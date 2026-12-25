@@ -167,3 +167,59 @@ test('nothing in an open tab loads, moves or enters again, whatever you do aroun
   expect(animations.filter((one) => one.startsWith('enter-'))).toHaveLength(5);
   for (const chat of chats) expect(await placeIn(page, chat)).toEqual(wanted[chat]);
 });
+
+test('an editor and a terminal stay as they are too: place, typed text and every element', async ({ garden }) => {
+  test.setTimeout(60_000);
+  const { page } = garden;
+  await page.locator('#rail').getByRole('button', { name: 'Files' }).click();
+  for (const name of ['src', 'plants.ts']) await page.locator('#side .item').filter({ has: page.locator('.t').getByText(name, { exact: true }) }).click();
+  const file = page.locator('.content', { has: page.locator('.fileview') });
+  const text = file.locator('.cm-content');
+  await expect(text).toContainText('plant3 ');
+  await text.click();
+  await page.keyboard.type('mine ');
+  await file.locator('.cm-scroller').evaluate((one) => (one.scrollTop = 4000));
+  await garden.paneKey('t');
+  const terminal = page.locator('.content', { has: page.locator('.termview') });
+  await expect(terminal.locator('.xterm-accessibility-tree')).toContainText('garden %');
+  await page.keyboard.type('hello');
+  await garden.paneKey('|');
+  await garden.settled();
+  await page.evaluate(() => {
+    for (const one of document.querySelectorAll('.fileview, .cm-editor, .cm-content, .termview, .xterm, .xterm-screen')) (one as HTMLElement & { mine?: boolean }).mine = true;
+  });
+  await installRecorder(page);
+  const state = () =>
+    page.evaluate(() => ({
+      same: [...document.querySelectorAll('.fileview, .cm-editor, .cm-content, .termview, .xterm, .xterm-screen')].map((one) => (one as HTMLElement & { mine?: boolean }).mine === true),
+      place: Math.round(document.querySelector('.cm-scroller')!.scrollTop),
+    }));
+  const before = await state();
+  expect(before.same).toEqual([true, true, true, true, true, true]);
+  const category = (name: string) => page.locator('#rail').getByRole('button', { name, exact: true }).click();
+  const actions: [string, () => Promise<unknown>, string[]?][] = [
+    ['choose Search', () => category('Search')],
+    ['choose Files', () => category('Files')],
+    ['hide the sidebar', () => category('Files')],
+    ['show it', () => category('Files')],
+    ['go to the other pane and back', () => garden.paneKey('ArrowLeft', 'ArrowRight'), ['enter-strip']],
+    ['zoom', () => garden.paneKey('z'), ['enter-strip']],
+    ['show all panes', () => garden.paneKey('z'), ['enter-strip']],
+    ['push the tab into the other pane', () => garden.paneKey('Shift+ArrowLeft'), ['enter-strip']],
+    ['and out of it', () => garden.paneKey('|'), ['enter-strip', 'enter-grow']],
+    ['dark', () => garden.palette('dark mode'), ['enter-quick']],
+    ['light', () => garden.palette('light mode'), ['enter-quick']],
+    ['make the window smaller', () => garden.size(1100, 700)],
+    ['and larger', () => garden.size(1440, 900)],
+  ];
+  for (const [what, act, entrances = []] of actions) {
+    await recorder(page, 'watch');
+    await act();
+    await garden.settled();
+    const { animations } = await recorder(page, 'take');
+    expect.soft(animations.filter((one) => !one.startsWith('tip ') && !entrances.some((id) => one.startsWith(`${id} on `))), what).toEqual([]);
+    expect.soft(await state(), what).toEqual(before);
+  }
+  await expect(garden.tab('plants.ts').locator('.dot')).toBeVisible();
+  await expect(terminal.locator('.xterm-accessibility-tree')).toContainText('garden % hello');
+});

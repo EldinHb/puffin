@@ -1,0 +1,171 @@
+{
+  "data": {
+    "rateLimit": {
+      "cost": "<number>",
+      "limit": "<number>",
+      "remaining": "<number>",
+      "nodeCount": "<number>"
+    },
+    "repository": {
+      "mergeCommitAllowed": true,
+      "squashMergeAllowed": true,
+      "isArchived": false,
+      "pullRequest": {
+        "id": "<text>",
+        "number": "<number>",
+        "url": "<url>",
+        "title": "<text>",
+        "state": "MERGED",
+        "isDraft": false,
+        "merged": true,
+        "closed": true,
+        "updatedAt": "<time>",
+        "headRefName": "<text>",
+        "headRefOid": "<text>",
+        "baseRefName": "<text>",
+        "baseRefOid": "<text>",
+        "isCrossRepository": false,
+        "maintainerCanModify": false,
+        "headRepository": {
+          "nameWithOwner": "<text>"
+        },
+        "reviewDecision": "APPROVED",
+        "mergeable": "UNKNOWN",
+        "viewerCanUpdate": false,
+        "viewerDidAuthor": false,
+        "author": {
+          "login": "<text>",
+          "__typename": "<text>"
+        },
+        "reviewRequests": {
+          "nodes": [
+            {
+              "requestedReviewer": {
+                "__typename": "<text>"
+              }
+            }
+          ]
+        },
+        "commits": {
+          "nodes": [
+            {
+              "commit": {
+                "oid": "<text>",
+                "statusCheckRollup": {
+                  "state": "SUCCESS",
+                  "contexts": {
+                    "nodes": [
+                      {
+                        "__typename": "<text>",
+                        "name": "<text>",
+                        "status": "COMPLETED",
+                        "conclusion": "SKIPPED"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "reviews": {
+          "totalCount": "<number>",
+          "pageInfo": {
+            "hasNextPage": false,
+            "endCursor": "<text>"
+          },
+          "nodes": [
+            {
+              "id": "<text>",
+              "databaseId": "<number>",
+              "state": "COMMENTED",
+              "submittedAt": "<time>",
+              "lastEditedAt": null,
+              "editor": null,
+              "authorAssociation": "CONTRIBUTOR",
+              "author": {
+                "login": "<text>",
+                "__typename": "<text>"
+              },
+              "body": "<text>",
+              "commit": {
+                "oid": "<text>"
+              }
+            }
+          ]
+        },
+        "reviewThreads": {
+          "totalCount": "<number>",
+          "pageInfo": {
+            "hasNextPage": false,
+            "endCursor": "<text>"
+          },
+          "nodes": [
+            {
+              "id": "<text>",
+              "isResolved": true,
+              "isOutdated": false,
+              "viewerCanReply": true,
+              "viewerCanResolve": false,
+              "path": "<text>",
+              "line": "<number>",
+              "startLine": "<number>",
+              "originalLine": "<number>",
+              "diffSide": "RIGHT",
+              "subjectType": "LINE",
+              "resolvedBy": {
+                "login": "<text>"
+              },
+              "comments": {
+                "totalCount": "<number>",
+                "nodes": [
+                  {
+                    "id": "<text>",
+                    "databaseId": "<number>",
+                    "url": "<url>",
+                    "body": "<text>",
+                    "createdAt": "<time>",
+                    "updatedAt": "<time>",
+                    "lastEditedAt": null,
+                    "editor": null,
+                    "includesCreatedEdit": false,
+                    "authorAssociation": "CONTRIBUTOR",
+                    "author": {
+                      "login": "<text>",
+                      "__typename": "<text>"
+                    },
+                    "state": "SUBMITTED",
+                    "isMinimized": false,
+                    "replyTo": null,
+                    "viewerDidAuthor": false
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "comments": {
+          "totalCount": "<number>",
+          "nodes": [
+            {
+              "id": "<text>",
+              "databaseId": "<number>",
+              "url": "<url>",
+              "body": "<text>",
+              "createdAt": "<time>",
+              "lastEditedAt": null,
+              "editor": null,
+              "authorAssociation": "CONTRIBUTOR",
+              "author": {
+                "login": "<text>",
+                "__typename": "<text>"
+              },
+              "isMinimized": false,
+              "viewerDidAuthor": false
+            }
+          ]
+        }
+      }
+    }
+  }
+}

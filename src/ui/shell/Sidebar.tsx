@@ -1,20 +1,27 @@
-import { useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { createElement, useLayoutEffect, useRef, type ComponentType, type KeyboardEvent, type ReactNode } from 'react';
+import { Boundary, Broken } from '../components/Boundary.tsx';
 import { Icon } from '../components/Icon.tsx';
 import type { IconName } from '../icons/icons.ts';
 import { focusedPane } from '../panes/tree.ts';
 import { openTab, workspace } from '../panes/workspace.ts';
 import { useStore } from '../lib/store.ts';
 import { cx } from '../lib/text.ts';
+import { pluginsOn } from '../plugins/registry.ts';
 import { SETTINGS } from '../settings/pages.ts';
 import { ChatList } from './ChatList.tsx';
-import { CATEGORIES, remember, side, type CategoryId } from './state.ts';
+import { remember, useCategories } from './state.ts';
 
-const LISTS: Record<CategoryId, () => ReactNode> = { chats: ChatList, settings: SettingsList };
+/** A plugin that was just turned off has none any more. */
+function listOf(category: string): ComponentType {
+  if (category === 'chats') return ChatList;
+  if (category === 'settings') return SettingsList;
+  const [pluginId, id] = category.split('.') as [string, string];
+  return pluginsOn().find((one) => one.id === pluginId)?.half.sidebars[id] ?? ChatList;
+}
 
 /** Lists what is in the chosen category. A click opens it in the working area. */
 export function Sidebar() {
-  const { category, isOpen } = useStore(side);
-  const List = LISTS[category];
+  const { shown, isOpen } = useCategories();
 
   useLayoutEffect(() => {
     document.body.classList.toggle('noside', !isOpen);
@@ -30,16 +37,18 @@ export function Sidebar() {
   };
 
   return (
-    <aside id="side" inert={!isOpen} aria-label={CATEGORIES.find(({ id }) => id === category)!.name} onKeyDown={onKeyDown}>
-      <List key={category} />
+    <aside id="side" inert={!isOpen} aria-label={shown.name} onKeyDown={onKeyDown}>
+      <Boundary key={shown.id} fallback={(again) => <Broken what="Something went wrong here." next="Your chats are still there." action="Try again" onAction={again} />}>
+        {createElement(listOf(shown.id))}
+      </Boundary>
     </aside>
   );
 }
 
-const scrollPlaces = new Map<CategoryId, number>();
+const scrollPlaces = new Map<string, number>();
 
 /** The part of a list that scrolls. It is where you left it when you come back to the category. */
-export function SideScroll({ category, children }: { category: CategoryId; children: ReactNode }) {
+export function SideScroll({ category, children }: { category: string; children: ReactNode }) {
   const element = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     element.current!.scrollTop = scrollPlaces.get(category) ?? 0;

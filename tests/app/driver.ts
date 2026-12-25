@@ -174,6 +174,34 @@ export class Puffin {
     await this.page.keyboard.press('Enter');
   }
 
+  /** Shows every tab of every pane in turn, by keyboard, because a click misses when the page is zoomed. */
+  async eachTab(look: (at: number) => Promise<void>) {
+    let at = 0;
+    const lists = this.page.getByRole('tablist');
+    for (let pane = 0; pane < (await lists.count()); pane++) {
+      const list = lists.nth(pane);
+      // Without room for all, the menu of the tabs has the others.
+      if (await list.evaluate((one) => one.closest('[inert]') !== null)) {
+        const name = await list.locator('[role=tab][aria-selected=true] .name').textContent();
+        await this.page.locator('.pane:not([inert])').getByRole('button', { name: 'All tabs' }).press('Enter');
+        await this.page.locator('.menu button').filter({ hasText: name! }).press('Enter');
+        await expect(this.page.locator('.menu')).toHaveCount(0);
+      }
+      const count = await list.getByRole('tab').count();
+      const seen = new Set<string>();
+      for (let turn = 0; turn < count; turn++) {
+        const now = list.getByRole('tab', { selected: true });
+        const id = (await now.getAttribute('id'))!;
+        await now.press('ArrowRight');
+        if (count > 1) await expect(this.page.locator(`#${id}`)).toHaveAttribute('aria-selected', 'false');
+        seen.add((await list.getByRole('tab', { selected: true }).getAttribute('id'))!);
+        await this.settled();
+        await look(at++);
+      }
+      expect(seen.size).toBe(count);
+    }
+  }
+
   tab(name: string): Locator {
     return this.page.getByRole('tab', { name });
   }

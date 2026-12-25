@@ -19,17 +19,18 @@ export interface ToolDescription {
 export const PUSH_TOOL = 'mcp__puffin__push';
 export const ADD_TOOL = 'mcp__puffin__add_repository';
 export const GIT_TOOL = 'mcp__puffin__git';
-/** The user sees it in the result. */
 export const MESSAGE_TOOL = 'mcp__puffin__propose_commit_message';
+/** One that only proposes something. It changes nothing, and the user sees the proposal elsewhere. */
+export const isProposal = (tool: string) => tool.startsWith('mcp__puffin__propose_');
 const MAX_OUTPUT = 20_000;
-const HIDDEN = new Set([MESSAGE_TOOL, 'AskUserQuestion', 'ExitPlanMode', 'TodoWrite', 'ToolSearch', 'TaskCreate', 'TaskGet', 'TaskList', 'TaskUpdate']);
+const HIDDEN = new Set(['AskUserQuestion', 'ExitPlanMode', 'TodoWrite', 'ToolSearch', 'TaskCreate', 'TaskGet', 'TaskList', 'TaskUpdate']);
 
 /** A tool call of Claude Code in words. The titles are ours: the agent does not write what the user decides on. */
 export function describeTool(folder: string, tool: string, input: ToolInput, beside: string[] = []): ToolDescription {
   const text = (name: string) => (typeof input[name] === 'string' ? input[name] : null);
   const path = shortPath(folder, text('file_path') ?? text('notebook_path') ?? text('path'), beside);
   const describe = (action: StepItem['action'], title: string, detail: string | null, note: string | null = null) => ({ action, title, detail, note });
-  if (HIDDEN.has(tool)) return { ...describe('other', tool, null), hidden: true };
+  if (HIDDEN.has(tool) || isProposal(tool)) return { ...describe('other', tool, null), hidden: true };
   switch (tool) {
     case 'Bash':
       return describe('command', 'Run a command', text('command'), text('description'));

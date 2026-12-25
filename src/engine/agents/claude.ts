@@ -14,7 +14,7 @@ import {
   type SDKResultMessage,
   type SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk';
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -25,19 +25,23 @@ import { spawnRecorded } from '../leftovers.ts';
 import { logFault } from '../log.ts';
 import { namesKeptPlace, otherKeptPlaces } from '../kept.ts';
 import { isInside, realPath } from '../paths.ts';
+import { inRoom, secretNames, type Alone } from '../private.ts';
 import { changesIn, changesOneOf, changesSomething, destroys, destroysFiles, needsGitTool, worksIn } from '../risks.ts';
-import { ADDRESS_REASON, MODES, SENDS_REASON, THEIRS_REASON, type AgentAdapter, type TurnEvents, type TurnInput, type TurnRepository } from './agent.ts';
-import { gatherExtras, removeOldExtras, type Extras } from './claude-extras.ts';
+import { ADDRESS_REASON, MODES, OTHERS_REASON, SENDS_REASON, THEIRS_REASON, type AgentAdapter, type TurnEvents, type TurnInput, type TurnRepository } from './agent.ts';
+import { NOT_ALONE } from './agent-guard.ts';
+import { whatItDoes } from './codex-commands.ts';
+import { gatherExtras, noExtras, removeOldExtras, type Extras } from './claude-extras.ts';
 import { checkVersion, findClaude, isSignedIn, notSignedIn, withoutPushKeys, type ClaudeProgram } from './claude-program.ts';
 import { hookScripts, hooksIn } from './claude-hooks.ts';
 import { isAllowed, placedRules, placeOf } from './claude-rules.ts';
 import { besideInstructions, checkedSettings, leftOutInstructions, modesTurnedOff, ownInstructions, ownServers, projectSettings, serversIn, settingsFolder } from './claude-settings.ts';
 import {
-  ADD_TOOL, approvalDetail, changedFile, describeTool, GIT_TOOL, helperName, hostOf, leavesFolder, MESSAGE_TOOL, outputOf, PUSH_TOOL, ruleInWords, ruleText, reaches, readsKeys, type ToolInput,
+  ADD_TOOL, approvalDetail, changedFile, describeTool, GIT_TOOL, helperName, hostOf, isProposal, leavesFolder, MESSAGE_TOOL, outputOf, PUSH_TOOL, ruleInWords, ruleText, reaches, readsKeys, type ToolInput,
 } from './claude-tools.ts';
 import { inParts } from './parts.ts';
 import { gitPlaces, withoutFollowing, type GitPlaces } from './places.ts';
 import { ONLY_MAIN, answer, gitTools, messageTool, repositoryTool, type PuffinTool } from './puffin-tools.ts';
+import { claudeSubscription, type Subscription } from './subscription.ts';
 
 // Claude Code through the Agent SDK, which runs the `claude` the user installed and signed in to.
 // Nothing outside this file knows the SDK. One turn is one process, which resumes the session.
@@ -62,6 +66,10 @@ const TOOLS = [
   'TaskCreate', 'TaskGet', 'TaskList', 'TaskUpdate', 'TodoWrite', 'ToolSearch', 'WebFetch', 'WebSearch', 'Write',
 ];
 
+/** For a turn that Puffin runs by itself. */
+const ALONE_TOOLS = ['Bash', 'Edit', 'Glob', 'Grep', 'NotebookEdit', 'Read', 'Task', 'TaskCreate', 'TaskGet', 'TaskList', 'TaskUpdate', 'TodoWrite', 'ToolSearch', 'Write'];
+const ALONE_RULES = 'You work inside Puffin.';
+
 /** Puffin's modes by the name that `claude` has for them. */
 const CLAUDE_MODES: Record<string, PermissionMode> = { ask: 'default', edits: 'acceptEdits', plan: 'plan', auto: 'auto', full: 'bypassPermissions' };
 /** An unknown one is the careful one. */
@@ -71,6 +79,7 @@ const claudeMode = (id: string): PermissionMode => CLAUDE_MODES[id] ?? 'default'
 const modeNamed = (name: PermissionMode | undefined) => Object.keys(CLAUDE_MODES).find((id) => CLAUDE_MODES[id] === name);
 
 export class ClaudeAgent implements AgentAdapter {
+  readonly worksAlone = true;
   /** What `claude` calls its models, by the name that the model has for itself and by the one to choose it with. */
   private modelNames = new Map<string, string>();
 
@@ -95,6 +104,7 @@ export class ClaudeAgent implements AgentAdapter {
       });
       agent.models = found?.models ?? [];
       if (found) this.modelNames = found.names;
+      agent.subscription = found?.subscription;
       agent.defaultModelId = agent.models[0]?.id ?? null;
       if (!signedIn) throw notSignedIn();
     } catch (error) {
@@ -105,6 +115,17 @@ export class ClaudeAgent implements AgentAdapter {
           : { code: 'agent-unavailable', message: 'Claude Code did not answer.', fix: 'Run `claude` in a terminal to see what is wrong.' };
     }
     return agent;
+  }
+
+  async commands(folder: string, settings: string[], process: (pid: number) => void) {
+    const program = await findClaude();
+    const extras = await gatherExtras(program, folder, settings, {});
+    try {
+      const found = await askClaude(program, this.dataFolder, process, (session) => session.supportedCommands(), extras);
+      return found.map(({ name, description }) => ({ name, description, text: `/${name}` }));
+    } finally {
+      extras.remove();
+    }
   }
 
   async run(turn: TurnInput, events: TurnEvents) {
@@ -121,22 +142,23 @@ export class ClaudeAgent implements AgentAdapter {
     const program = input.sandbox ? { ...found, env: withoutPushKeys(found.env) } : found;
     signal.throwIfAborted();
 
-    const extras = await gatherExtras(program, main.origin, isStarted(main) ? main.settings : [], serversOf(input.repositories), main.folder, others.map(({ origin }) => origin));
+    const extras = input.isAlone ? noExtras() : await gatherExtras(program, main.origin, isStarted(main) ? main.settings : [], serversOf(input.repositories), main.folder, others.map(({ origin }) => origin));
     try {
       signal.throwIfAborted();
       const places = await placesFor(program.env, input, extras);
-      return await this.runWith(program, extras, places, mode, input, events, Boolean(found.env.GH_TOKEN || found.env.GITHUB_TOKEN));
+      const work = (alone?: Alone) => this.runWith(program, extras, places, mode, input, events, Boolean(found.env.GH_TOKEN || found.env.GITHUB_TOKEN), alone);
+      return await (input.isAlone ? inRoom(program.env, input.opened, work) : work());
     } finally {
       extras.remove();
     }
   }
 
-  private async runWith(program: ClaudeProgram, extras: Extras, places: Places, mode: Mode, input: Work, events: TurnEvents, hasToken: boolean): Promise<string | null> {
+  private async runWith(program: ClaudeProgram, extras: Extras, places: Places, mode: Mode, input: Work, events: TurnEvents, hasToken: boolean, alone?: Alone): Promise<string | null> {
     const { signal } = input;
     const beside = besideOf(input);
     let added: string | null = null;
     const messages = new MessageQueue();
-    const options = optionsFor(program, this.dataFolder, (pid) => events.process(pid), { ...input, modeId: mode.id, extras, places });
+    const options = optionsFor(program, this.dataFolder, (pid) => events.process(pid), { ...input, modeId: mode.id, extras, places, alone });
     const guard = new Guard({ ...input, modeId: mode.id }, this.dataFolder, places, events, mode, {
       hasToken: hasToken && input.sandbox,
       plans: join(settingsFolder(program.env), 'plans'),
@@ -156,20 +178,25 @@ export class ClaudeAgent implements AgentAdapter {
       await turn.applyFlagSettings({ permissions: { ...permissions, additionalDirectories: [...beside, ...places.worktrees] } });
     };
     const tools = [
+      ...(input.tools ?? []),
       // Without the sandbox commands can do all this by themselves.
-      ...(input.sandbox ? gitTools(events, addWorktree, input.repositories) : []),
+      ...(input.sandbox && !input.isAlone ? gitTools(events, addWorktree, input.repositories) : []),
       ...(input.folder === input.origin
         ? []
-        : [messageTool(events, input), repositoryTool(events, input, ({ name, folder, access }) => {
+        : [messageTool(events, input), ...(input.isAlone ? [] : [repositoryTool(events, input, ({ name, folder, access }) => {
             added = `The user added the repository ${name}. Your copy of it is ${folder}${access === 'read' ? ', only to read' : ''}. Go on with what you were doing.`;
             return `The user agreed. Your copy is ${folder}.`;
-          })]),
+          })])]),
     ];
     // The session, and the last message in it that still counts.
     const [session, lastMessage] = input.session?.split('@') ?? [];
     let reader: TurnReader | undefined;
     const lookAtUse: HookCallback = () => {
-      void turn.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }).then(({ session: now }) => reader?.live(now.model_usage, now.total_cost_usd)).catch(() => {}); // Then the price comes at the end.
+      void turn.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }).then((now) => {
+        reader?.live(now.session.model_usage, now.session.total_cost_usd);
+        const subscription = claudeSubscription(now);
+        if (subscription) events.subscription(subscription);
+      }).catch(() => {}); // Then the price comes at the end.
       return Promise.resolve({});
     };
     const turn = query({
@@ -183,7 +210,7 @@ export class ClaudeAgent implements AgentAdapter {
         ...(input.isRewound && session && { forkSession: true, resumeSessionAt: lastMessage }),
         includePartialMessages: true,
         mcpServers: {
-          ...withoutNames(ownServers(program.env, input.origin), Object.keys(serversOf(input.repositories))),
+          ...(!input.isAlone && withoutNames(ownServers(program.env, input.origin), Object.keys(serversOf(input.repositories)))),
           ...(tools.length && { puffin: puffinServer(tools) }),
         },
         canUseTool: guard.askUser,
@@ -368,35 +395,38 @@ async function placesFor(env: Record<string, string>, input: Work, extras: Extra
   };
 }
 
-type OfTurn = Pick<Work, 'repositories' | 'folder' | 'origin' | 'about' | 'notes' | 'hasCheckpoint' | 'sandbox' | 'modeId'> & { extras: Extras; places: Places };
+type OfTurn = Pick<Work, 'repositories' | 'folder' | 'origin' | 'about' | 'notes' | 'hasCheckpoint' | 'sandbox' | 'modeId' | 'isAlone'> & { extras: Extras; places: Places; alone?: Alone };
 
-function optionsFor({ path, env }: ClaudeProgram, dataFolder: string, process: (pid: number) => void, turn?: OfTurn): Options {
+function optionsFor({ path, env }: ClaudeProgram, dataFolder: string, process: (pid: number) => void, turn?: OfTurn, extras = turn?.extras): Options {
   const [main, ...others] = turn?.repositories ?? [];
   const { permissions, sandbox, limits, ...settings } = checkedSettings(env, main?.settings ?? []);
   const beside = others.map((one) => ({ ...one, ...projectSettings(env, one.settings) }));
   // A yes for good is a rule like the ones in the settings. With several repositories the guard judges both.
-  const allow = beside.length ? checkedSettings(env, []).permissions.allow : [...permissions.allow, ...(main?.allowRules ?? [])];
+  const isAlone = turn?.isAlone ?? false;
+  const allow = isAlone ? [] : beside.length ? checkedSettings(env, []).permissions.allow : [...permissions.allow, ...(main?.allowRules ?? [])];
   const strict = (kind: 'deny' | 'ask') => [...permissions[kind], ...beside.flatMap((one) => placedRules(one.folder, one.permissions[kind]))];
   const placed = (kind: 'denyRead' | 'denyWrite') => [...limits.filesystem[kind], ...beside.flatMap((one) => one.limits.filesystem[kind].map((path) => (/^[/~]/.test(path) ? path : join(one.folder, path))))];
   const hasSandbox = turn?.sandbox ?? false;
   const modeId = turn?.modeId ?? 'ask';
   const instructions = [
-    ...(hasSandbox ? [RULES] : []),
+    ...(isAlone ? [ALONE_RULES] : hasSandbox ? [RULES] : []),
     ...(hasSandbox && turn?.places.hookScripts.length ? [HOOK_RULE(turn.places.hookScripts)] : []),
     ...(turn?.about ? [`# Where you work\n\n${turn.about}\n\nBefore you end a turn in which you changed files, propose a commit message with the tool ${MESSAGE_TOOL}. That commits nothing: when the user asks for a commit, make it with git.`] : []),
     ...(turn?.notes ? [`# What the user says about this project\n\n${turn.notes}`] : []),
     ...[ownInstructions(env)].flatMap((text) => (text ? [`# The user's own instructions, for all projects\n\n${text}`] : [])),
-    ...new Set([...(turn ? leftOutInstructions(turn.origin, turn.folder) : []), ...others.flatMap(({ origin, folder }) => besideInstructions(origin, folder))]),
+    ...new Set([...(turn ? leftOutInstructions(turn.origin, isAlone ? null : turn.folder) : []), ...others.flatMap(({ origin, folder }) => besideInstructions(origin, folder))]),
   ];
   // From here `claude` would read the project's settings and extensions. There are only our copies.
   const hidden = [dataFolder, ...(turn ? otherKeptPlaces(turn.repositories.map(({ origin }) => origin)) : [])];
-  const root = turn?.extras.root ?? join(dataFolder, 'no-settings');
+  const alone = turn?.alone;
+  const root = extras?.root ?? join(dataFolder, 'no-settings');
   mkdirSync(root, { recursive: true });
   return {
     pathToClaudeCodeExecutable: path,
-    env: hasSandbox ? withoutFollowing(env) : env,
-    tools: TOOLS,
-    plugins: turn?.extras.plugins.map((one) => ({ type: 'local' as const, path: one })),
+    // `claude` itself keeps the home of the user, for its login. Its commands get what this file says.
+    env: { ...(hasSandbox ? withoutFollowing(env) : env), ...(alone && { CLAUDE_ENV_FILE: roomFile(alone), CLAUDE_CODE_TMPDIR: alone.room.folder }) },
+    tools: isAlone ? ALONE_TOOLS : TOOLS,
+    plugins: extras?.plugins.map((one) => ({ type: 'local' as const, path: one })),
     systemPrompt: {
       type: 'preset',
       preset: 'claude_code',
@@ -404,17 +434,19 @@ function optionsFor({ path, env }: ClaudeProgram, dataFolder: string, process: (
       snapshot: false, // What it says can change between turns. As long as it does not, it stays in the cache.
     },
     permissionMode: claudeMode(modeId), // Whatever the settings say.
-    allowDangerouslySkipPermissions: true, // Or the user could not go to Full access during a turn.
+    allowDangerouslySkipPermissions: !isAlone, // Or the user could not go to Full access during a turn.
     askWhenAutoModeCannotCheck: true,
-    strictMcpConfig: !turn, // Asking for the models needs no servers.
+    strictMcpConfig: !turn || isAlone, // Asking for the models needs no servers.
     settingsDelivery: 'initialize',
-    // These two are needed for the project's CLAUDE.md. That comes from the folder itself.
-    settingSources: ['project', 'local'],
+    // These two are needed for the project's CLAUDE.md. That comes from the folder itself. A copy with the work of
+    // others can have another one, so by itself the agent only gets those in the user's own folder, from us.
+    settingSources: isAlone ? [] : ['project', 'local'],
     projectConfigRoot: root,
     settings: {
       ...settings,
       env: hasSandbox ? withoutPushKeys(settings.env) : settings.env,
-      hooks: turn ? allHooks(env, turn) : settings.hooks,
+      ...(isAlone && { autoMemoryEnabled: false }),
+      hooks: isAlone ? {} : turn ? allHooks(env, turn) : settings.hooks,
       ...(!hasSandbox && sandbox && { sandbox }),
       ...(turn?.places.hasFilters && { includeGitInstructions: false }),
       permissions: { ...permissions, allow: [...allow, ...(hasSandbox || !turn ? [] : readable(turn.folder, permissions.additionalDirectories))], ask: strict('ask'),
@@ -431,25 +463,42 @@ function optionsFor({ path, env }: ClaudeProgram, dataFolder: string, process: (
         autoAllowBashIfSandboxed: turn !== undefined && startsFree(turn),
         allowUnsandboxedCommands: false,
         // `gh` and other programs in Go check certificates through a service of macOS, which is closed otherwise.
-        enableWeakerNetworkIsolation: true,
+        enableWeakerNetworkIsolation: !isAlone,
         excludedCommands: [],
-        network: { deniedDomains: [limits, ...beside.map((one) => one.limits)].flatMap(({ network }) => network.deniedDomains), allowLocalBinding: true },
+        network: {
+          deniedDomains: [limits, ...beside.map((one) => one.limits)].flatMap(({ network }) => network.deniedDomains),
+          // This also opens every port of this computer, and what listens there could pass something on.
+          allowLocalBinding: !isAlone,
+          ...(isAlone && { allowedDomains: [], strictAllowlist: true, allowUnixSockets: [], allowMachLookup: [] }),
+        },
         filesystem: {
-          denyRead: [...placed('denyRead'), ...hidden],
+          denyRead: [...placed('denyRead'), ...hidden, ...(alone?.sight.closed ?? [])],
+          ...(turn && alone && { allowRead: [...alone.sight.open, turn.folder, ...turn.places.gitFolders, alone.room.folder] }),
           // Git's folder can be outside the project, for a part of a repository or a linked worktree.
-          allowWrite: turn?.places.gitFolders ?? [],
+          allowWrite: [...(turn?.places.gitFolders ?? []), ...(alone ? [alone.room.folder, CWD_FILES] : [])],
           // What git and `claude` would run later, outside the sandbox.
           denyWrite: [...placed('denyWrite'), ...hidden, root, '.git/hooks', '.git/config', '.claude', '.mcp.json', ...(turn?.places.closed ?? [])],
         },
         credentials: {
           ...limits.credentials,
           files: [limits, ...beside.map((one) => one.limits)].flatMap(({ credentials }) => credentials.files),
-          envVars: [limits, ...beside.map((one) => one.limits)].flatMap(({ credentials }) => credentials.envVars),
+          envVars: [...[limits, ...beside.map((one) => one.limits)].flatMap(({ credentials }) => credentials.envVars), ...(isAlone ? secretNames({ ...env, ...settings.env }).map((name) => ({ name, mode: 'deny' as const })) : [])],
         },
       },
     }),
     spawnClaudeCodeProcess: ({ command, args, cwd, env, signal }) => spawnRecorded(command, args, { cwd, env, signal }, process),
   };
+}
+
+/** After each command `claude` has it write there in which folder it ended, wherever its other files are. */
+const CWD_FILES = `/private/tmp/claude-${process.getuid?.() ?? 0}/cwd-*`;
+
+/** A script that `claude` runs before each command. */
+function roomFile({ room }: Alone): string {
+  const file = join(room.folder, 'env.sh');
+  const quoted = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+  writeFileSync(file, Object.entries(room.env).map(([name, value]) => (value ? `export ${name}=${quoted(value)}\n` : `unset ${name}\n`)).join(''));
+  return file;
 }
 
 /** The user's own hooks count everywhere, and those of a project for the work in it. */
@@ -472,13 +521,10 @@ const startsFree = ({ hasCheckpoint, modeId }: Pick<Work, 'hasCheckpoint' | 'mod
 /** In these modes every command asks, also in the sandbox. */
 const ASKS_COMMANDS = new Set(['ask', 'plan']);
 
-/** What `claude` offers this user. Starting it for this costs nothing, because no message is sent. */
-async function modelsOf(program: ClaudeProgram, dataFolder: string, process: (pid: number) => void): Promise<{ models: AgentModel[]; names: Map<string, string> }> {
-  const messages = new MessageQueue();
-  const session = query({ prompt: messages.stream(), options: { ...optionsFor(program, dataFolder, process), cwd: dataFolder, persistSession: false } });
-  const timer = setTimeout(() => session.close(), 20_000);
-  try {
-    const found = await session.supportedModels();
+/** What `claude` offers this user. */
+const modelsOf = (program: ClaudeProgram, dataFolder: string, process: (pid: number) => void) =>
+  askClaude(program, dataFolder, process, async (session): Promise<{ models: AgentModel[]; names: Map<string, string>; subscription: Subscription | undefined }> => {
+    const [found, subscription] = await Promise.all([session.supportedModels(), subscriptionOf(session)]);
     const off = modesTurnedOff(program.env).map((modeId) => ({ modeId, reason: 'You turned this off in your Claude settings.' }));
     const withoutAuto: AgentModel['withoutModes'] = off.some(({ modeId }) => modeId === 'auto') ? [] : [{ modeId: 'auto', reason: 'Claude Code does not offer Auto for this model.' }];
     const models = found.map((model) => ({
@@ -492,7 +538,25 @@ async function modelsOf(program: ClaudeProgram, dataFolder: string, process: (pi
     // “Default” comes first, and is the same model as one with a name.
     const names = new Map(found.map((model) => [model.resolvedModel ?? model.value, model.displayName]));
     for (const { value, resolvedModel } of found) names.set(value, names.get(resolvedModel ?? value)!);
-    return { models, names };
+    return { models, names, subscription };
+  });
+
+/** The name of this call may change. Then nothing is shown, and nobody waits long for it. */
+async function subscriptionOf(session: Query): Promise<Subscription | undefined> {
+  try {
+    return await Promise.race([session.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }).then(claudeSubscription), sleep(USED_TIME, undefined, { ref: false })]);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Starting `claude` for a question costs nothing, because no message is sent. */
+async function askClaude<T>(program: ClaudeProgram, dataFolder: string, process: (pid: number) => void, question: (session: Query) => Promise<T>, extras?: Extras): Promise<T> {
+  const messages = new MessageQueue();
+  const session = query({ prompt: messages.stream(), options: { ...optionsFor(program, dataFolder, process, undefined, extras), cwd: dataFolder, persistSession: false } });
+  const timer = setTimeout(() => session.close(), 20_000);
+  try {
+    return await question(session);
   } finally {
     clearTimeout(timer);
     messages.end();
@@ -570,7 +634,7 @@ class Guard {
   private readonly allowed = new Map<string, string[]>();
 
   constructor(
-    private readonly turn: Pick<Work, 'repositories' | 'folder' | 'hasCheckpoint' | 'sandbox' | 'modeId'>,
+    private readonly turn: Pick<Work, 'repositories' | 'folder' | 'hasCheckpoint' | 'sandbox' | 'modeId' | 'isAlone'>,
     private readonly dataFolder: string,
     private readonly places: Places,
     private readonly events: TurnEvents,
@@ -610,7 +674,7 @@ class Guard {
     });
     this.asked.get(hook.tool_use_id)!.reason = reason;
     if (reason) return decide('ask', reason);
-    if (OURS.has(name)) return decide('allow');
+    if (isOurs(name)) return decide('allow');
     if (['ask', 'edits'].includes(this.mode.id) && this.isAllowed(name, input, hook.cwd)) return decide('allow');
     if (!this.turn.sandbox) return {};
     // The user may have gone to a stricter mode since the sandbox was told to let commands run.
@@ -641,7 +705,7 @@ class Guard {
       const { reason, helper, cwd } = this.asked.get(toolUseID) ?? { reason: null, helper: null, cwd: this.lastFolder };
       const where = this.repositoryFor(name, input, cwd);
       if (name === 'ExitPlanMode') return await this.showPlan(input, helper);
-      if (this.mode.id === 'full' || OURS.has(name)) return { behavior: 'allow', updatedInput: input }; // Those ask by themselves, with what they really do.
+      if (this.mode.id === 'full' || isOurs(name)) return { behavior: 'allow', updatedInput: input }; // Those ask by themselves, with what they really do.
       const isPlanning = this.mode.id === 'plan';
       if (isPlanning && changedFile(folder, name, input) !== null) return { behavior: 'deny', message: 'You are planning: change no files. Write the plan in the plan file, and use ExitPlanMode when it is ready.' };
       const { title, note } = describeTool(folder, name, input, beside);
@@ -680,8 +744,18 @@ class Guard {
     return isAllowed(this.allowed.get(folder)!, folder, this.folders, name, input, cwd);
   }
 
+  /** What an agent does by itself stays in its copy, also what it reads: nobody sees it before it goes out. */
+  private refusalAlone(name: string, input: ToolInput): string | null {
+    if (!ALONE_TOOLS.includes(name) && name !== 'Agent' && name !== MESSAGE_TOOL && !isProposal(name)) return NOT_ALONE;
+    const { folder } = this.turn;
+    const isInCopy = [input.file_path, input.notebook_path, input.path].every((path) => typeof path !== 'string' || isInside(realPath(folder), realPath(resolve(folder, path.replace(/^~(?=\/|$)/, homedir())))));
+    return isInCopy && !(name === 'Glob' && typeof input.pattern === 'string' && /^[/~]|\.\./.test(input.pattern)) ? null : 'Puffin lets you work by itself, so you can only read and change what is in your copy.';
+  }
+
   /** What never happens, whatever the user would say, with what the agent can do instead. */
   private refusal(name: string, input: ToolInput, cwd: string): string | null {
+    const alone = this.turn.isAlone ? this.refusalAlone(name, input) : null;
+    if (alone) return alone;
     const file = changedFile(this.turn.folder, name, input);
     const command = typeof input.command === 'string' ? input.command : null;
     const changes = (place: string) => (file !== null && isInside(place, file)) || (command !== null && changesIn(command, cwd, place));
@@ -692,7 +766,8 @@ class Guard {
     if (!this.turn.sandbox || command === null) return null;
     if (input.dangerouslyDisableSandbox === true) return 'Commands cannot leave the sandbox here. Try it without that option.';
     if (this.extra.hasToken && /(^|[\s;&|(/])gh\s/.test(command)) return NO_TOKEN;
-    return sendsSomething(command)?.kind === 'push' ? NO_PUSH : needsGitTool(command);
+    const refused = sendsSomething(command)?.kind === 'push' ? NO_PUSH : needsGitTool(command);
+    return refused && this.turn.isAlone ? NOT_ALONE : refused; // It has no tool for it either.
   }
 
   /** Why a call has to be asked, whatever `claude` itself thinks of it. */
@@ -703,17 +778,19 @@ class Guard {
     const file = changedFile(folder, name, input);
     if (file && hookScripts.some((path) => isInside(path, file))) return HOOK_REASON;
     const command = typeof input.command === 'string' ? input.command : null;
+    const isOfOthers = command !== null && repositories.some((one) => one.isOfOthers) && whatItDoes(command, cwd, []) !== 'reads';
     if (!sandbox) {
       const sending = command === null ? null : sendsSomething(command);
       if (sending && sending.kind !== 'unclear') return `${sending.reason} ${SENDS_REASON}`;
       if (command !== null && changesOneOf(hookScripts, command, cwd)) return HOOK_REASON;
       if (this.isTheirs(command, file, cwd)) return THEIRS_REASON;
+      if (isOfOthers) return OTHERS_REASON;
       return this.mode.id === 'auto' ? null : this.losesWork(command, file, cwd);
     }
 
     if (name === 'WebFetch' || name === 'SandboxNetworkAccess') return ADDRESS_REASON;
     const agreed = [...this.agreed];
-    if (command !== null) return sendsSomething(command)?.reason ?? (hasCheckpoint ? await firstOf(repositories, (repository) => destroys(command, cwd, repository, agreed)) : null);
+    if (command !== null) return sendsSomething(command)?.reason ?? (isOfOthers ? OTHERS_REASON : null) ?? (hasCheckpoint ? await firstOf(repositories, (repository) => destroys(command, cwd, repository, agreed)) : null);
     if (file && this.mode.id === 'plan' && isInside(this.extra.plans, file)) return null;
     const reason = inAny((one) => leavesFolder(one, name, input)) ?? inAny((one) => readsKeys(one, name, input));
     if (reason) return reason;
@@ -746,8 +823,9 @@ class Guard {
   }
 }
 
-/** These ask the user by themselves, with what they really do. The last one changes nothing. */
-const OURS = new Set([PUSH_TOOL, GIT_TOOL, ADD_TOOL, MESSAGE_TOOL]);
+/** These ask the user by themselves, with what they really do. */
+const OURS = new Set([PUSH_TOOL, GIT_TOOL, ADD_TOOL]);
+const isOurs = (tool: string) => OURS.has(tool) || isProposal(tool);
 
 /** The first reason that one of the repositories gives. */
 async function firstOf(repositories: TurnRepository[], reasonFor: (repository: string) => Promise<string | null>): Promise<string | null> {

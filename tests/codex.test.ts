@@ -46,6 +46,8 @@ const answers = {
   ] },
   'config/read': { config: { model: 'small', model_reasoning_effort: 'xhigh' } },
   'account/read': { account: ${JSON.stringify(account)}, requiresOpenaiAuth: true },
+  'account/rateLimits/read': { rateLimits: { limitName: null, primary: { usedPercent: 62, windowDurationMins: 10080, resetsAt: 1798398935 }, secondary: null, planType: 'team' } },
+  'skills/list': { data: [{ skills: [{ name: 'frost', description: 'Long.', shortDescription: 'Notes', enabled: true }, { name: 'off', description: 'Off', enabled: false }] }] },
 };
 require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
   const { id, method } = JSON.parse(line);
@@ -62,6 +64,7 @@ test('models, efforts and prices come from Codex, with the choice of the user fi
   };
   expect(await describe('0.177.4', { type: 'chatgpt' })).toMatchObject({
     problem: null,
+    subscription: { name: 'Team', windows: [{ name: 'Week', usedPercent: 62, resetsAt: 1798398935000 }] },
     warnings: [],
     defaultModelId: 'small',
     models: [
@@ -72,6 +75,13 @@ test('models, efforts and prices come from Codex, with the choice of the user fi
   expect(await describe('0.180.0', { type: 'chatgpt' })).toMatchObject({ problem: null, warnings: [expect.stringContaining('0.180.0')] });
   expect(await describe('0.177.4', null)).toMatchObject({ problem: { code: 'agent-not-signed-in', fix: expect.stringContaining('codex login') as string } });
   expect(await describe('0.150.0', null)).toMatchObject({ problem: { code: 'agent-unavailable', fix: 'Run `codex update` in a terminal.' } });
+});
+
+test('its skills are offered by name, without those that are off', async () => {
+  vi.stubEnv('SHLVL', '1');
+  vi.stubEnv('PATH', `${folder}:/usr/bin:/bin`);
+  put('codex', standIn('0.177.4', null), 0o755);
+  expect(await new CodexAgent(folder).commands(folder, [], () => {})).toEqual([{ name: 'frost', description: 'Notes', text: '$frost' }]);
 });
 
 test('commands that only read, simple changes in the project, and the rest', () => {

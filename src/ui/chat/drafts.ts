@@ -1,4 +1,4 @@
-import { Access, type Agent, type AgentModel, type ClientState, type Project, type ProjectRepository } from '../../protocol/index.ts';
+import { Access, Source, type Agent, type AgentModel, type ClientState, type Project, type ProjectRepository } from '../../protocol/index.ts';
 import { isRecord } from '../lib/check.ts';
 import { savedStore } from '../lib/saved.ts';
 import { startingMode } from './modes.ts';
@@ -33,9 +33,11 @@ export interface Choice {
   repositories: ProjectRepository[] | null;
   /** Also only for this one. In dollars; `at` null is no limit. Null is what the settings say. */
   stop: { at: number | null } | null;
+  /** The issue or pull request that the first message is about. Of this one as well. */
+  source: Source | null;
 }
 
-const NO_CHOICE: Choice = { projectId: null, agentId: null, modelId: null, effortId: null, modeId: null, repositories: null, stop: null };
+const NO_CHOICE: Choice = { projectId: null, agentId: null, modelId: null, effortId: null, modeId: null, repositories: null, stop: null, source: null };
 
 const isLimit = (one: unknown) => typeof one === 'number' && Number.isFinite(one) && one > 0;
 
@@ -55,6 +57,7 @@ const readChoice = (saved: unknown): Choice | null => {
     modeId: read('modeId'),
     repositories: Array.isArray(saved.repositories) && saved.repositories.length > 0 && saved.repositories.every(isInList) ? saved.repositories : null,
     stop: isRecord(saved.stop) && (saved.stop.at === null || isLimit(saved.stop.at)) ? { at: saved.stop.at as number | null } : null,
+    source: Source.safeParse(saved.source).data ?? null,
   };
 };
 
@@ -72,7 +75,7 @@ export function choose(tabId: string, change: Partial<Choice>) {
   // Another project has repositories of its own.
   const next = { ...now, ...(change.projectId !== undefined && change.projectId !== now.projectId && { repositories: null }), ...change };
   choices.set((now) => ({ ...now, [tabId]: next }));
-  lastChoice.set({ ...next, modeId: null, repositories: null, stop: null });
+  lastChoice.set({ ...next, modeId: null, repositories: null, stop: null, source: null });
 }
 
 /** Forgets a tab that is gone. */

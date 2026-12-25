@@ -1,9 +1,11 @@
 import { memo, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
-import type { ChatState, Item, Problem, StepItem, Turn } from '../../protocol/index.ts';
+import type { ChatState, Item, Problem, StepItem, TextItem, Turn } from '../../protocol/index.ts';
 import { waitsForUser } from '../../protocol/index.ts';
 import { request } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import { markSeen } from '../lib/motion.ts';
+import { PullRequestCard, ReviewCard } from '../plugins/git/Cards.tsx';
+import { CameIn, Round, WatchCard } from '../plugins/git/WatchCards.tsx';
 import { attempt } from './actions.ts';
 import { Allowed, Approval, AskedRepository, Limit, Plan, Question } from './Ask.tsx';
 import { Entering } from './Entering.tsx';
@@ -13,7 +15,8 @@ import { Result } from './Result.tsx';
 import { useReplaced } from './replaced.ts';
 import { rewind, undoRewind } from './results.ts';
 import { Saved } from './Saved.tsx';
-import { isWorking, otherModels, saidIn, turnsOf, whyUnanswered, type TurnView } from './turns.ts';
+import { SourceLink } from './SourceLink.tsx';
+import { isAfter, isWorking, otherModels, saidIn, turnsOf, whyUnanswered, type TurnView } from './turns.ts';
 import { useStickyScroll } from './useStickyScroll.ts';
 import { Work } from './Work.tsx';
 
@@ -32,7 +35,8 @@ export function Conversation({ chat, isAllNew, ref }: { chat: ChatState; isAllNe
   const { scroller, content, toEnd, holdPlace, hasNew } = useStickyScroll(isWorking(chat));
   useImperativeHandle(ref, () => ({ toEnd }));
   const views = turnsOf(chat);
-  const canRewind = !isWorking(chat) && chat.chat.repositories.some(({ worktree }) => worktree);
+  const isAlone = chat.chat.byItself !== undefined;
+  const canRewind = !isAlone && !isWorking(chat) && chat.chat.repositories.some(({ worktree }) => worktree);
   const [hidden, setHidden] = useState(() => {
     // What is here already does not enter; only what comes after this does.
     if (!isAllNew) markSeen(keysOf(views));
@@ -76,7 +80,7 @@ export function Conversation({ chat, isAllNew, ref }: { chat: ChatState; isAllNe
         <div className="col" ref={content}>
           <div ref={top} />
           {views.slice(hidden).map((view, index, shown) => (
-            <TurnBlock key={view.turn.id} view={view} isLast={index === shown.length - 1} canRewind={canRewind} />
+            <TurnBlock key={view.turn.id} view={view} canContinue={!isAlone && index === shown.length - 1} canRewind={canRewind} />
           ))}
           {rewoundAt !== null && <Rewound key={rewoundAt} chatId={chat.chat.id} at={rewoundAt} />}
           {replaced && (
@@ -110,15 +114,18 @@ const keysOf = (views: TurnView[]) =>
   views.flatMap(({ turn, items }) => [`${turn.id}-work`, `${turn.id}-end`, ...items.flatMap((item) => (isOpen(item) ? [item.id] : [item.id, `${item.id}-answer`]))]);
 
 /** What the user decides about it is still to come, and enters then. */
-const isOpen = (item: Item) => waitsForUser(item) || (item.kind === 'limit' && item.state === 'open') || (item.kind === 'result' && (item.state === 'open' || item.state === 'partly-accepted'));
+const isOpen = (item: Item) => waitsForUser(item) || ((item.kind === 'limit' || item.kind === 'pull-request' || item.kind === 'review' || item.kind === 'watch') && item.state === 'open') || (item.kind === 'result' && (item.state === 'open' || item.state === 'partly-accepted'));
 
-const TurnBlock = memo(function TurnBlock({ view: { turn, items }, isLast, canRewind }: { view: TurnView; isLast: boolean; canRewind: boolean }) {
+const TurnBlock = memo(function TurnBlock({ view: { turn, items }, canContinue, canRewind }: { view: TurnView; canContinue: boolean; canRewind: boolean }) {
   const steps = items.filter((item): item is StepItem => item.kind === 'step');
   const first = canRewind && items.find((item) => item.kind === 'text' && item.from === 'user');
+  const isWatched = turn.startedBy === 'watch';
+  const round = items.find((item) => item.kind === 'round');
   const writing = turn.state === 'working' ? items.at(-1)?.id : undefined;
   return (
     <div className="turn">
-      {saidIn(items).map((said) =>
+      {isWatched && <CameIn items={items} />}
+      {saidIn(isWatched ? items.filter((item) => item.kind !== 'text' || item.from !== 'user') : items).map((said) =>
         Array.isArray(said) ? (
           <Allowed key={said[0]!.id} items={said} />
         ) : (
@@ -128,8 +135,9 @@ const TurnBlock = memo(function TurnBlock({ view: { turn, items }, isLast, canRe
       <Entering as="div" kind="rise" className="msg" id={`${turn.id}-work`}>
         <Work turn={turn} steps={steps} others={otherModels(turn, items)} isWaiting={items.some(waitsForUser)} />
       </Entering>
-      {items.map((item) => item.kind === 'result' && <Said key={item.id} item={item} isStreaming={false} unanswered="" canRewind={false} />)}
-      {(turn.state === 'failed' || (turn.state === 'stopped' && turn.stoppedBy !== 'limit')) && <Ending turn={turn} canContinue={isLast} />}
+      {round && <Round item={round} result={items.find((item) => item.kind === 'result')} />}
+      {items.map((item) => isAfter(item) && !(round && item.kind === 'result') && <Said key={item.id} item={item} isStreaming={false} unanswered="" canRewind={false} />)}
+      {(turn.state === 'failed' || (turn.state === 'stopped' && turn.stoppedBy !== 'limit')) && <Ending turn={turn} canContinue={canContinue} />}
     </div>
   );
 });
@@ -144,7 +152,7 @@ const Said = memo(function Said({ item, isStreaming, unanswered, canRewind }: { 
               <Icon name="history" />
             </button>
           )}
-          {item.from === 'user' ? <div className="bubble">{item.text}</div> : <Markdown text={item.text} isStreaming={isStreaming} />}
+          {item.from === 'user' ? <UserText item={item} /> : <Markdown text={item.text} isStreaming={isStreaming} />}
         </Entering>
       );
     case 'approval':
@@ -159,8 +167,27 @@ const Said = memo(function Said({ item, isStreaming, unanswered, canRewind }: { 
       return <Limit item={item} />;
     case 'result':
       return <Result item={item} />;
+    case 'pull-request':
+      return <PullRequestCard item={item} />;
+    case 'review':
+      return <ReviewCard item={item} />;
+    case 'watch':
+      return <WatchCard item={item} />;
+    case 'round':
+      return null; // Stands once below its turn.
   }
 });
+
+/** What Puffin gave along from GitHub stands apart from the words of the user. */
+const UserText = ({ item: { text, source } }: { item: TextItem }) =>
+  source ? (
+    <div className="bubbles">
+      <div className="bubble">{text}</div>
+      <SourceLink source={source} />
+    </div>
+  ) : (
+    <div className="bubble">{text}</div>
+  );
 
 const ENGINE_STOPPED = 'Puffin’s engine stopped while the agent was working.';
 

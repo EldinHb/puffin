@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from
 import type { LowRoom, Problem } from '../../protocol/index.ts';
 import { useEngine } from '../client.ts';
 import { Palette } from '../commands/Palette.tsx';
-import { PANE_KEYS } from '../commands/keys.ts';
+import { paneKeysOf } from '../commands/keys.ts';
 import { Boundary } from '../components/Boundary.tsx';
 import { Icon } from '../components/Icon.tsx';
 import { isDragging } from '../panes/drag.ts';
@@ -58,6 +58,9 @@ function All() {
     </>
   );
 }
+
+/** From here on a bar has the colour of a warning. The words say the same. */
+const NEARLY_ALL = 90;
 
 function Menu() {
   const element = useRef<HTMLDivElement>(null);
@@ -135,6 +138,14 @@ function Menu() {
             <span>
               {item.text}
               {(item.cannot ?? item.sub) && <small>{item.cannot ?? item.sub}</small>}
+              {item.uses?.map(({ text, percent }) => (
+                <small key={text} className={cx('used', percent >= NEARLY_ALL && 'high')}>
+                  {text}
+                  <i aria-hidden="true">
+                    <i style={{ width: `${percent}%` }} />
+                  </i>
+                </small>
+              ))}
             </span>
             {item.icon && item.checked && <Icon name="check" />}
           </button>
@@ -178,6 +189,8 @@ function Snack() {
 function KeyStrip() {
   const isCovered = useStore(snack, (now) => now !== null);
   const element = useRef<HTMLDivElement>(null);
+  const plugins = useEngine((state) => state.plugins);
+  const all = paneKeysOf({ plugins });
   useLayoutEffect(() => {
     enter(element.current!, 'strip');
     document.body.classList.add('panekeys');
@@ -186,7 +199,7 @@ function KeyStrip() {
   return (
     <div ref={element} className={cx('keystrip', isCovered && 'covered')}>
       <div>
-        {PANE_KEYS.slice(0, -1).map(({ keys, short }) => (
+        {all.slice(0, -1).map(({ keys, short }) => (
           <span key={keys}>
             <kbd>{keys}</kbd>
             {short}
@@ -194,8 +207,8 @@ function KeyStrip() {
         ))}
       </div>
       <span>
-        <kbd>{PANE_KEYS.at(-1)!.keys}</kbd>
-        {PANE_KEYS.at(-1)!.short}
+        <kbd>{all.at(-1)!.keys}</kbd>
+        {all.at(-1)!.short}
       </span>
     </div>
   );

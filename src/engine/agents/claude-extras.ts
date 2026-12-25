@@ -37,6 +37,12 @@ export interface Extras {
   remove(): void;
 }
 
+/** For a turn that Puffin runs by itself: nothing of the user or the project. */
+export function noExtras(): Extras {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), PREFIX)));
+  return { root, plugins: [], hooks: {}, remove: () => rmSync(root, { recursive: true, force: true, maxRetries: 3 }) };
+}
+
 export async function gatherExtras(program: ClaudeProgram, folder: string, projectSettings: string[], servers: Record<string, unknown>, workFolder = folder, beside: string[] = []): Promise<Extras> {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), PREFIX)));
   const remove = () => rmSync(root, { recursive: true, force: true, maxRetries: 3 });

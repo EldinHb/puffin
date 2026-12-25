@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { ClaudeAgent } from '../src/engine/agents/claude.ts';
 import { check, leftOutInstructions, notFromProject, ownServers } from '../src/engine/agents/claude-settings.ts';
 import { AGENT_FIELDS, cleaned, SKILL_FIELDS } from '../src/engine/agents/claude-extras.ts';
-import { visible } from '../src/engine/visible.ts';
+import { visible } from '../src/protocol/visible.ts';
 import { approvalDetail, describeTool, leavesFolder, outputOf, reaches, readsKeys, ruleInWords, ruleText } from '../src/engine/agents/claude-tools.ts';
 
 // What can be tested without the real `claude`. tests/real has the rest.

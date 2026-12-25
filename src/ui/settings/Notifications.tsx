@@ -1,4 +1,4 @@
-import { Icon } from '../components/Icon.tsx';
+import { Switch } from '../components/Switch.tsx';
 import { useStore } from '../lib/store.ts';
 import { areRefused, notices } from '../shell/notices.ts';
 
@@ -11,9 +11,7 @@ export function Notifications() {
       <p className="dim">When an agent needs you, is done or has failed, and you are not looking at that chat. It says only the name of the chat and what is needed, without a sound.</p>
       <div className="setting">
         <span>Show notifications</span>
-        <button type="button" role="switch" className="switch" aria-checked={isOn} aria-label="Show notifications" onClick={() => notices.set({ isOn: !isOn })}>
-          <i>{isOn && <Icon name="check" />}</i>
-        </button>
+        <Switch isOn={isOn} label="Show notifications" onChange={(next) => notices.set({ isOn: next })} />
       </div>
       {isOn && isRefused && (
         <p role="status">

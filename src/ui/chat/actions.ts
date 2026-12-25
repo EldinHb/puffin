@@ -1,8 +1,9 @@
 import { ProblemError, repositoriesOf, toProblem, type Agent, type Problem } from '../../protocol/index.ts';
-import { engineState, request } from '../client.ts';
+import { engineState, onBack, request } from '../client.ts';
 import { drawNow, focusInside, panelElement } from '../lib/focus.ts';
 import { isTextList } from '../lib/check.ts';
 import { flash } from '../lib/motion.ts';
+import { isOver } from '../lib/problems.ts';
 import { savedStore } from '../lib/saved.ts';
 import { createStore } from '../lib/store.ts';
 import { listed } from '../lib/text.ts';
@@ -18,6 +19,7 @@ export const problems = createStore<Record<string, Problem | undefined>>({});
 
 export const setProblem = (key: string, problem: Problem | undefined) =>
   problems.set((now) => (now[key] === problem ? now : { ...now, [key]: problem }));
+onBack(() => problems.set((now) => Object.fromEntries(Object.entries(now).filter(([, problem]) => !isOver(problem)))));
 
 /** The question whether to trust the folder of this chat, when it is on screen. */
 function trustCard(key: string) {
@@ -54,13 +56,16 @@ export function openChat(chatId: string) {
 /** A chat that can still become any chat. One whose first message is on its way cannot. */
 const isNew = (tab: Tab) => tab.kind === 'chat' && tab.about === null && !isStarting(tab.id);
 
+/** The tab that a new chat would open in, when it is there already. */
+export const newTabOf = () => workspace.get().tabs.find(isNew);
+
 export const openNewChat = () => openTab('chat', null, { isIt: isNew });
 
 /** Opens an empty chat, or goes to the one that is open. It starts in the project of the chat in view. */
 export function newChat() {
   const from = activeTab();
   const projectId = from.kind === 'chat' && from.about ? engineState().chats.get(from.about)?.chat.projectId : undefined;
-  const wasOpen = workspace.get().tabs.some(isNew);
+  const wasOpen = newTabOf() !== undefined;
   const tab = openNewChat();
   if (projectId && !wasOpen) choose(tab.id, { projectId });
   focusInside(tab.id);
@@ -68,8 +73,8 @@ export function newChat() {
 
 export const isUntouched = (tab: Tab) => tab.kind === 'chat' && tab.about === null && !drafts.get()[tab.id];
 
-/** Closes a tab. Text in a chat that never started would be lost, so that can be undone. */
-export function closeTab(tab: Tab) {
+/** Closes the tab of a chat. Text in one that never started would be lost, so that can be undone. */
+export function closeChat(tab: Tab) {
   const text = tab.about === null ? drafts.get()[tab.id] : undefined;
   const choice = choices.get()[tab.id];
   close(tab.id);
@@ -107,7 +112,7 @@ function pointAtProblem(key: string) {
 function needConnection() {
   const { connection, problem } = engineState();
   if (connection === 'online') return;
-  throw new ProblemError(problem?.code ?? 'offline', problem?.message ?? 'There is no connection to the engine.', problem?.fix ?? 'Try again in a moment.');
+  throw new ProblemError('offline', problem?.message ?? 'There is no connection to the engine.', problem?.fix ?? 'Try again in a moment.');
 }
 
 /** What there is to know about an agent, until a chat with it was started. By agent, as one text. */
@@ -136,7 +141,7 @@ export async function startChat(tabId: string) {
     if (!project) throw new ProblemError('invalid', 'Choose a folder first.', 'The agent works in that folder.');
     if (!agent) throw new ProblemError('agent-unavailable', 'Puffin is still looking for agents.', 'Try again in a moment.');
     if (!model) throw new ProblemError('agent-unavailable', `${agent.name} has no models to choose from.`, 'Choose another agent, or start Puffin again.');
-    await deliver(putOnItsWay(tabId, text, { projectId: project.id, agentId: agent.id, modelId: model.id, effortId, modeId, limit, repositories: repositories === project.repositories ? null : repositories }));
+    await deliver(putOnItsWay(tabId, text, { projectId: project.id, agentId: agent.id, modelId: model.id, effortId, modeId, limit, repositories: repositories === project.repositories ? null : repositories, source: choice.source }));
     readWarnings(agent);
   });
 }
@@ -196,7 +201,7 @@ export function modeOf(tab: Tab): { all: ModeChoice[]; nowId: string | null; has
   const start = resolve(state, choices.get()[tab.id] ?? lastChoice.get());
   const agent = chat ? state.agents.find(({ id }) => id === chat.agentId) : start.agent;
   const modelId = chat?.modelId ?? start.model?.id;
-  if (tab.kind !== 'chat' || !agent?.modes.length || !modelId) return null;
+  if (tab.kind !== 'chat' || !agent?.modes.length || !modelId || chat?.byItself) return null;
   const pick = async ({ id: modeId, name }: ModeChoice) => {
     if (!chat) choose(tab.id, { modeId });
     else if (!(await attempt(chat.id, () => request('updateChat', { chatId: chat.id, modeId })))) return;

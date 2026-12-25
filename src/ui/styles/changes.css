@@ -23,12 +23,13 @@
 .ln code { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; font: inherit; }
 .no { width: 46px; flex: none; display: flex; align-items: flex-start; justify-content: flex-end; padding: 0 8px 0 0; font: inherit; color: var(--on-surface-variant); user-select: none; border-radius: 0 var(--r-full) var(--r-full) 0; }
 .sg { width: 20px; flex: none; text-align: center; user-select: none; font-weight: 700; }
-.ln:hover .no, .no:focus-visible { background: var(--primary); color: var(--on-primary); }
+.ln:hover button.no, .no:focus-visible { background: var(--primary); color: var(--on-primary); }
 .no:focus-visible { outline-offset: 1px; position: relative; }
 .ln.added { background: var(--good-container); color: var(--on-good-container); }
 .ln.removed { background: var(--bad-container); color: var(--on-bad-container); }
 .ln:is(.added, .removed) :is([class^=c-]) { color: inherit; }
 .ln:is(.added, .removed):not(:hover) .no:not(:focus-visible) { color: inherit; }
+.ln:is(.added, .removed) span.no { color: inherit; }
 .ln mark { background: var(--tertiary-container); color: var(--on-tertiary-container); border-radius: 3px; padding: 0 3px; }
 .same-lines { display: block; padding: 2px 12px 2px 8px; margin: 1px 0 1px 58px; color: var(--on-surface-variant); font: var(--t-small) var(--font); border-radius: var(--r-full); }
 .same-lines:hover { background: var(--surface-container-high); }

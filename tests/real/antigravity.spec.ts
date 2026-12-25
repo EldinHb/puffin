@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test';
-import type { PlanItem } from '../../src/protocol/index.ts';
+import type { PlanItem, ResultItem } from '../../src/protocol/index.ts';
 import { test } from './app.ts';
 
 // The real `agy` with your own login and settings, on its cheapest model: about twelve short turns.
@@ -17,7 +17,12 @@ test('real antigravity: a small fix with a question for the tests, AGENTS.md is 
   expect(real.read('sum.js')).toContain('a + b');
   expect(real.output('npm test')).toContain('all fine');
   expect(real.text()).toContain('KIWI');
-  expect(real.chat.items.at(-1)).toMatchObject({ kind: 'result' });
+  const result = real.chat.items.at(-1);
+  expect(result).toMatchObject({ kind: 'result' });
+  // Of the agent itself, and not made from the message.
+  const [{ message }] = (result as ResultItem).repositories as [ResultItem['repositories'][0]];
+  console.log('commit message:', JSON.stringify(message));
+  expect(message).not.toMatch(/^The function in sum\.js should add/);
   expect(real.turn.usage!.dollars).toBeGreaterThan(0);
   expect(real.turn.models).toEqual([real.turn.chosenModel]);
 });

@@ -1,15 +1,14 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { constants, lstatSync, statfsSync } from 'node:fs';
-import { access, appendFile, copyFile, mkdir, mkdtemp, readdir, rename, rm, stat, utimes } from 'node:fs/promises';
+import { access, copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { ProblemError, type ChangedFile, type Turn } from '../protocol/index.ts';
+import { ProblemError, visible, type ChangedFile, type Turn } from '../protocol/index.ts';
 import { cloneFiles } from './clone.ts';
 import { isInside, realPath } from './paths.ts';
 import { safePath, shellEnv } from './shell-env.ts';
-import { visible } from './visible.ts';
 
 const REFS = 'refs/puffin/checkpoints';
 /** How long to wait between two looks at files that change, in milliseconds. A build or a formatter is often done by then. */
@@ -98,6 +97,8 @@ export class GitError extends Error {
     readonly output = '',
     /** Git often does not say that the disk is the reason. */
     isFull = false,
+    /** Its own words. Only for the user who asked for this very command. */
+    readonly said = '',
   ) {
     super(`git ${command} failed`);
     this.name = 'GitError';
@@ -114,6 +115,8 @@ export class GitError extends Error {
 
 /** Commands that no hook goes with, so that there is nothing to turn off. */
 const RUNS_NO_HOOK = new Set(['rev-parse', 'config', 'init', 'check-ref-format', 'ls-files', 'diff-tree', 'cat-file', 'merge-base', 'rev-list', 'commit-tree', 'for-each-ref', 'pack-objects', 'unpack-objects', 'index-pack']);
+/** These two write as well, and then a hook can go with them. */
+const onlyReads = ([command, ...args]: string[]) => (command === 'worktree' && args[0] === 'list') || (command === 'symbolic-ref' && args.filter((one) => !one.startsWith('-')).length === 1 && !args.includes('--delete') && !args.includes('-d'));
 
 interface GitOptions {
   env?: Record<string, string>;
@@ -128,6 +131,10 @@ interface GitOptions {
   isOurs?: boolean;
   /** Everything it prints, for the content of a file. Otherwise the last line end goes. */
   isWhole?: boolean;
+  /** Each character of the output is one byte. */
+  isBytes?: boolean;
+  /** Each piece of what it prints, as it comes. */
+  onText?: (text: string) => void;
   /** A folder that git cannot open is an error, as a file is. */
   seesAll?: boolean;
 }
@@ -138,7 +145,7 @@ interface GitOptions {
  * settings of a repository name. Those commands only go through `withOwnSettings`.
  */
 export async function git(folder: string, args: string[], options: GitOptions = {}): Promise<string> {
-  const reads = RUNS_NO_HOOK.has(args[0]!);
+  const reads = RUNS_NO_HOOK.has(args[0]!) || onlyReads(args);
   const settings = [...QUIET, ...(reads ? [] : (options.hooksOff ?? (await hooksInSettings(folder, options)))), ...(options.settings ?? [])];
   return run(folder, args, settings, options);
 }
@@ -150,7 +157,7 @@ async function hooksInSettings(folder: string, { env, isOurs, settings = [] }: G
   return [...new Set(hooks)].map((hook) => [`${hook}.enabled`, 'false']);
 }
 
-async function run(folder: string, args: string[], settings: [string, string][], { env, input, timeout, signal, isOurs, isWhole, seesAll }: GitOptions): Promise<string> {
+async function run(folder: string, args: string[], settings: [string, string][], { env, input, timeout, signal, isOurs, isWhole, isBytes, onText, seesAll }: GitOptions): Promise<string> {
   const shell = await shellEnv();
   const kept = ['HOME', 'USER', 'LOGNAME', 'TMPDIR', 'XDG_CONFIG_HOME'].flatMap((name) => (shell[name] ? [[name, shell[name]]] : []));
   const given = settings.flatMap(([key, value], index) => [[`GIT_CONFIG_KEY_${index}`, key], [`GIT_CONFIG_VALUE_${index}`, value]]);
@@ -161,6 +168,7 @@ async function run(folder: string, args: string[], settings: [string, string][],
       {
         cwd: folder,
         maxBuffer: 256 * 1024 * 1024,
+        encoding: isBytes ? 'latin1' : 'utf8',
         timeout,
         signal,
         env: {
@@ -185,13 +193,14 @@ async function run(folder: string, args: string[], settings: [string, string][],
         if (!error && seesAll && CLOSED_FOLDER.test(stderr)) fail(new GitError(args[0]!, 0, stderr, stdout));
         else if (!error) done(!isWhole && stdout.endsWith('\n') ? stdout.slice(0, -1) : stdout);
         else {
-          const end = () => fail(new GitError(args[0]!, typeof error.code === 'number' ? error.code : null, `${stderr}\n${args[0] === 'push' ? stdout : ''}`, stdout, hasNoRoom(folder)));
+          const end = () => fail(new GitError(args[0]!, typeof error.code === 'number' ? error.code : null, `${stderr}\n${args[0] === 'push' ? stdout : ''}`, stdout, hasNoRoom(folder), stderr));
           // After a stop it can still be writing for a moment.
           if (signal?.aborted && child.pid !== undefined && child.exitCode === null && child.signalCode === null) child.once('exit', end);
           else end();
         }
       },
     );
+    if (onText) child.stdout!.on('data', onText);
     child.stdin!.on('error', () => {}); // Git may stop before it read everything; its exit code tells.
     child.stdin!.end(input ?? '');
   });
@@ -284,6 +293,34 @@ export async function settingsFilesOf(repository: string): Promise<string[]> {
 export const hasOwnFilters = (settings: Setting[]) =>
   settings.some((one) => isOfRepository(one) && /^filter\..*\.(clean|smudge|process)$/.test(one.name) && !(one.name.startsWith('filter.lfs.') && LFS_WORDS.test(one.value)));
 
+/** The real paths of git's folders, asked at once because everything here wants them. `top` is null in a bare repository. */
+export async function gitFoldersOf(folder: string): Promise<{ format: string; own: string; common: string; top: string | null }> {
+  const ask = (...args: string[]) => git(folder, ['rev-parse', ...args]);
+  const lines = (await ask('--show-object-format', '--absolute-git-dir', '--git-common-dir', '--show-toplevel').catch(() => '')).split('\n');
+  // A name can have more than one line, and then nobody knows which is which.
+  const [format, own, common, top] = lines.length === 4 ? lines : await Promise.all([ask('--show-object-format'), ask('--absolute-git-dir'), ask('--git-common-dir'), ask('--show-toplevel').catch(() => null)]);
+  return { format: format, own: realPath(own), common: realPath(resolve(folder, common)), top: top ? realPath(top) : null };
+}
+
+const emptyConfigs = new Map<string, Promise<string>>();
+/** What git writes in the settings of a new repository on the disk for passing files. That stays the same, so it is asked once. */
+function emptyConfig(format: string): Promise<string> {
+  const known = emptyConfigs.get(format);
+  if (known) return known;
+  const made = (async () => {
+    const folder = await mkdtemp(join(tmpdir(), 'puffin-index-'));
+    try {
+      await git(folder, ['init', '--quiet', '--bare', '--template=', `--object-format=${format}`, folder], { env: { GIT_DEFAULT_REF_FORMAT: 'files' } });
+      return await readFile(join(folder, 'config'), 'utf8');
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
+  })();
+  emptyConfigs.set(format, made);
+  made.catch(() => emptyConfigs.delete(format));
+  return made;
+}
+
 /**
  * Lets git work on the files of a repository without reading its settings. An agent can write those
  * in a nested repository, or in a file that they include, and they can name any program. So git gets
@@ -291,31 +328,29 @@ export const hasOwnFilters = (settings: Setting[]) =>
  * do count. Without `filters` no filter of the repository runs, not even that of LFS.
  */
 export async function withOwnSettings<T>(worktree: string, { filters, isReadOnly = false }: { filters: boolean; isReadOnly?: boolean }, work: (run: InCopy, index: string) => Promise<T>): Promise<T> {
-  const [[format, own], common, settings] = await Promise.all([
-    // The folder comes last: its name can have more than one line.
-    git(worktree, ['rev-parse', '--show-object-format', '--absolute-git-dir']).then((text) => [text.slice(0, text.indexOf('\n')), text.slice(text.indexOf('\n') + 1)] as const),
-    git(worktree, ['rev-parse', '--git-common-dir']).then((path) => resolve(worktree, path)),
-    settingsOf(worktree),
-  ]);
+  const [{ format, own, common }, settings] = await Promise.all([gitFoldersOf(worktree), settingsOf(worktree)]);
   const scratch = await mkdtemp(join(tmpdir(), 'puffin-index-'));
   try {
-    await git(scratch, ['init', '--quiet', '--bare', '--template=', `--object-format=${format}`, scratch]);
+    const config = await emptyConfig(format);
     const lines = settings.filter((one) => isOfRepository(one) && ABOUT_FILES.has(one.name)).map(({ name, value }) => `[${name.split('.')[0]}]\n\t${name.split('.')[1]} = ${quoted(value)}\n`);
     // Git set this for the disk of the scratch folder.
     const capitals = settings.findLast(({ name }) => name === 'core.ignorecase');
     const ignoresCase = quoted(!capitals ? 'false' : capitals.hasValue ? capitals.value : 'true');
     const wantsLfs = filters && settings.some(({ name }) => /^filter\.lfs\.(clean|process)$/.test(name));
     if (wantsLfs) lines.push(LFS_FILTER, `[lfs]\n\tstorage = ${quoted(lfsStorage(worktree, common, settings))}\n\tskipdownloaderrors = true\n`);
-    await appendFile(join(scratch, 'config'), `[core]\n\tbare = false\n\tignorecase = ${ignoresCase}\n${lines.join('')}`);
-    await mkdir(join(scratch, 'info'), { recursive: true });
+    await Promise.all(['objects', 'refs', 'info'].map((name) => mkdir(join(scratch, name))));
+    await writeFile(join(scratch, 'HEAD'), 'ref: refs/heads/main\n');
+    await writeFile(join(scratch, 'config'), `${config}[core]\n\tbare = false\n\tignorecase = ${ignoresCase}\n${lines.join('')}`);
     const index = join(scratch, 'index');
     const shared = (await readdir(own)).filter((name) => name.startsWith('sharedindex.'));
-    await Promise.all([
+    const copied = await Promise.allSettled([
       copyIndex(join(own, 'index'), index),
       ...shared.map((name) => copyFile(join(own, name), join(scratch, name))),
       copyFile(join(common, 'shallow'), join(scratch, 'shallow')).catch(ifMissing), // Or its oldest commits seem to be broken.
       ...[join(common, 'info/exclude'), join(common, 'info/attributes'), join(own, 'info/sparse-checkout')].map((from) => copyFile(from, join(scratch, 'info', relative(dirname(from), from))).catch(ifMissing)),
     ]);
+    // After all of them, or one would still write here while the folder goes.
+    for (const one of copied) if (one.status === 'rejected') throw one.reason;
     const objects = join(common, 'objects');
     const env = {
       GIT_DIR: scratch,
@@ -444,7 +479,7 @@ export async function fillWorktree(worktree: string, repository: string, signal?
 }
 
 /** Git in a repository, with settings that Puffin wrote and a copy of the index. */
-export type InCopy = (args: string[], input?: string, more?: Pick<GitOptions, 'env' | 'settings' | 'timeout' | 'signal' | 'seesAll'>) => Promise<string>;
+export type InCopy = (args: string[], input?: string, more?: Pick<GitOptions, 'env' | 'settings' | 'timeout' | 'signal' | 'isWhole' | 'seesAll'>) => Promise<string>;
 
 /**
  * Git looks again at a file that is as new as the index, because it may have changed just after it was

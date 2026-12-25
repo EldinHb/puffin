@@ -202,6 +202,10 @@ textarea { resize: none; field-sizing: content; }
 .menu button:hover, .menu button:focus-visible { background: var(--secondary-container); color: var(--on-secondary-container); }
 .menu .ic { width: 18px; height: 18px; }
 .menu small { display: block; }
+.menu .used + .used { margin-top: 6px; }
+.menu .used > i { display: block; height: 4px; margin-top: 3px; border-radius: var(--r-full); background: var(--outline-variant); overflow: hidden; }
+.menu .used i i { display: block; height: 100%; border-radius: inherit; background: var(--primary); }
+.menu .used.high i i { background: var(--error); }
 .menu-head { font-size: var(--t-small); color: var(--on-surface-variant); padding: 6px 12px 4px; }
 
 /* There, but not to choose now. The line below it says why. */

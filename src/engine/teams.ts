@@ -2,8 +2,7 @@ import { logFault } from './log.ts';
 import type { Copies } from './copies.ts';
 import type { Plan, TeamCalls } from './agents/agent.ts';
 import { newId, type Store } from './store.ts';
-import { visible } from './visible.ts';
-import { ProblemError, toProblem, workerMode, type Agent, type AgentMessage, type Chat, type Params, type Problem, type ProposedWorker, type Task, type TeamItem, type Turn } from '../protocol/index.ts';
+import { ProblemError, toProblem, visible, workerMode, type Agent, type AgentMessage, type Chat, type Params, type Problem, type ProposedWorker, type Task, type TeamItem, type Turn } from '../protocol/index.ts';
 
 // A chat with a team. The agent of the chat is the lead, and each worker is a hidden chat with an agent,
 // a session and copies of its own. Everything here goes by what the engine saw: a turn that ended, a

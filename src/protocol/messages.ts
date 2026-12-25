@@ -1,6 +1,7 @@
 import { z } from 'zod';
+import { Plugin } from './plugins.ts';
 import { Problem } from './problem.ts';
-import { Access, Agent, AgentMessage, Brought, Chat, FileDiff, Item, Kept, LowRoom, Project, ProjectRepository, Repository, Task, Turn, WorkerMode } from './records.ts';
+import { Access, Agent, AgentMessage, Brought, Chat, FileDiff, Item, Kept, LowRoom, Project, ProjectRepository, Prompt, Repository, Source, Task, Turn, WorkerMode } from './records.ts';
 
 /** Raise this when messages change in a way an older client or engine cannot follow. */
 export const PROTOCOL_VERSION = 8;
@@ -52,7 +53,7 @@ export const requests = {
    * another mix than the project has. Refused with "not-trusted" when the user has to trust one first.
    */
   startChat: {
-    params: z.strictObject({ projectId: id, agentId: id, modelId: id, effortId: id.nullable(), /** Without it: the default of the agent. */ modeId: id.optional(), limit: limit.default(null), repositories: repositories.optional(), text, messageId }),
+    params: z.strictObject({ projectId: id, agentId: id, modelId: id, effortId: id.nullable(), /** Without it: the default of the agent. */ modeId: id.optional(), limit: limit.default(null), repositories: repositories.optional(), text, /** The engine reads the text of it, and gives it to the agent as what others wrote. */ source: Source.optional(), messageId }),
     result: z.object({ chatId: id }),
   },
   /** The mode that new chats with this agent start in. It comes back as `agent.defaultModeId`. */
@@ -200,6 +201,21 @@ export const requests = {
     params: z.strictObject({ ...ask, modeId: id.nullable(), text: z.string().trim().min(1).nullable() }),
     result: nothing,
   },
+  /** A new one without an id. */
+  savePrompt: { params: z.strictObject({ id: id.optional(), name: z.string().trim().min(1, 'A prompt needs a name.').max(100), text, projectId: id.nullable() }), result: z.object({ id }) },
+  removePrompt: { params: z.strictObject({ id }), result: nothing },
+  /** What the agent itself can do by name in this project, such as its skills. `text` is what to put in the reply box. */
+  agentCommands: { params: z.strictObject({ agentId: id, projectId: id }), result: z.object({ commands: z.array(z.object({ name: z.string(), description: z.string(), text: z.string() })) }) },
+  /** Off: everything of it stops, and nothing of it is on the screen. What it kept is there when it is on again. */
+  setPlugin: { params: z.strictObject({ pluginId: id, isOn: z.boolean() }), result: nothing },
+  /** What `name` takes and gives is in the contract of the plugin. Refused with "plugin-off" when it is not on. */
+  callPlugin: { params: z.strictObject({ pluginId: id, name: id, params: z.unknown() }), result: z.object({ value: z.unknown() }) },
+  /**
+   * Follows a topic of a plugin; its values come as "plugin" messages with this `watchId`, made by the
+   * window. It ends with the connection. After a new one, ask again: the first value is complete.
+   */
+  watchPlugin: { params: z.strictObject({ watchId: id, pluginId: id, topic: id, params: z.unknown() }), result: nothing },
+  unwatchPlugin: { params: z.strictObject({ watchId: id }), result: nothing },
 } as const;
 
 export type Method = keyof typeof requests;
@@ -247,6 +263,8 @@ export const Snapshot = z.object({
   /** Of all teams: the chats of the workers, whose turns and items are in here too, and the tasks. */
   workers: z.array(Chat).default([]),
   tasks: z.array(Task).default([]),
+  plugins: z.array(Plugin).default([]),
+  prompts: z.array(Prompt).default([]),
   /** Set while the disk is nearly full and things are kept. */
   lowRoom: LowRoom.nullable().default(null),
 });
@@ -256,6 +274,9 @@ export const Change = z.discriminatedUnion('type', [
   z.object({ type: z.literal('project'), project: Project }),
   z.object({ type: z.literal('repository'), repository: Repository }),
   z.object({ type: z.literal('agent'), agent: Agent }),
+  z.object({ type: z.literal('plugin'), plugin: Plugin }),
+  z.object({ type: z.literal('prompt'), prompt: Prompt }),
+  z.object({ type: z.literal('prompt-removed'), promptId: id }),
   z.object({ type: z.literal('low-room'), lowRoom: LowRoom.nullable() }),
   z.object({ type: z.literal('chat'), chat: Chat }),
   /** With its team. */
@@ -286,6 +307,10 @@ export const EngineMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('refused'), problem: Problem }),
   z.object({ type: z.literal('pong') }),
   z.object({ type: z.literal('change'), ...NumberedChange.shape }),
+  /** For a watchPlugin. Not numbered and not kept. */
+  z.object({ type: z.literal('plugin'), watchId: id, value: z.unknown() }),
+  /** Nothing more comes for this watchPlugin, such as when the copy it shows is gone. */
+  z.object({ type: z.literal('plugin-ended'), watchId: id, problem: Problem }),
   /** One whole chat, sent after loadChat. */
   z.object({ type: z.literal('chat'), chatId: id, turns: z.array(Turn), items: z.array(Item) }),
   /** Sent after loadMessages. */

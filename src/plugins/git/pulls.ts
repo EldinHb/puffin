@@ -1,0 +1,271 @@
+import { randomUUID } from 'node:crypto';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { z } from 'zod';
+import type { AgentTool } from '../../plugin-api/index.ts';
+import { ProblemError, toProblem, visible, type PullRequestItem } from '../../protocol/index.ts';
+import { placesOf } from './address.ts';
+import { SIGNATURE } from './contract.ts';
+import { isSame, named, NotDone, type Address } from './github.ts';
+import { doPush } from './push.ts';
+import { noRepository } from './questions.ts';
+import { findItem, OnePerItem, openItem, signed, type ItemId, type Tools } from './shared.ts';
+import { ask, type Git } from './state.ts';
+
+const LONGEST_TITLE = 200;
+const LONGEST_TEXT = 60_000;
+const LONGEST_TEMPLATE = 10_000;
+/** In a text on GitHub nobody sees it. By this Puffin knows that the links are there. */
+const LINKS = '<!-- puffin: links -->';
+
+export const QUERIES = {
+  target: `query Target($owner: String!, $name: String!, $ref: String!) { repository(owner: $owner, name: $name) { nameWithOwner isArchived defaultBranchRef { name } ref(qualifiedName: $ref) { name } } }`,
+  ofBranch: `query OfBranch($owner: String!, $name: String!, $branch: String!) { repository(owner: $owner, name: $name) { nameWithOwner
+    pullRequests(last: 20, headRefName: $branch) { nodes { number url title state headRefOid headRepository { nameWithOwner } } } } }`,
+  body: 'query Body($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { body } } }',
+};
+
+interface Part {
+  repositoryId: string;
+  own: Address;
+  remote: string;
+  at: Address;
+  /** As GitHub writes it. */
+  repository: string;
+  branch: string;
+  base: string;
+  commit: string;
+  /** What Puffin takes when the agent writes nothing. */
+  title: string;
+  text: string;
+  template: string | null;
+}
+
+interface Job {
+  chatId: string;
+  /** The result that was accepted. */
+  resultId: string;
+  /** The item with the drafts. It is there when `isShown`. */
+  itemId: string;
+  parts: Part[];
+  isShown: boolean;
+}
+
+type Drafts = PullRequestItem['drafts'];
+interface Found {
+  number: number;
+  url: string;
+  title: string;
+  state: 'OPEN' | 'MERGED' | 'CLOSED';
+  headRefOid: string;
+  headRepository: { nameWithOwner: string } | null;
+}
+
+/** Pull requests for work that was accepted into a new branch: the agent writes, the user decides, and Puffin pushes and opens. */
+export class Pulls {
+  private readonly turns = new OnePerItem();
+  private readonly tools: Tools;
+  constructor(tools: Tools) {
+    this.tools = tools;
+    // The agent was still writing when the engine ended.
+    for (const { key, value } of tools.host.store.list('draft:')) {
+      const job = value as Job;
+      if (!tools.host.chats.get(job.chatId)) tools.host.store.write({ [key]: undefined });
+      else if (!job.isShown) tools.goOn(this.show(job));
+    }
+  }
+
+  private jobs = () => this.tools.host.store.list('draft:').map(({ value }) => value as Job);
+  private put = (job: Job) => this.tools.host.store.write({ [`draft:${job.resultId}`]: job });
+
+  /** While the agent has to write one. */
+  toolsFor(chatId: string): AgentTool[] {
+    const job = this.jobs().find((one) => one.chatId === chatId && !one.isShown);
+    if (!job) return [];
+    const names = job.parts.map(({ repository }) => repository);
+    const templates = job.parts.flatMap(({ repository, template }) => (template ? [`${repository} has a template for the text. Fill it in:\n${template}`] : []));
+    return [{
+      name: 'propose_pull_request',
+      description: [
+        'Proposes the title and text of a pull request with your work, for people who did not see this chat. The user sees it, can change it, and opens it. Nothing is sent now. Call it once for each repository. Say what changes and why, how you know that it works, and what a reviewer should look at. Do not say who or what wrote it: Puffin adds that. When this chat is about an issue of the same repository and your work solves it, end with “Fixes #” and its number.',
+        ...templates,
+      ].join('\n\n'),
+      input: {
+        title: z.string().trim().min(1).max(LONGEST_TITLE).describe('One line that says what changes.'),
+        text: z.string().max(LONGEST_TEXT).describe('Markdown.'),
+        ...(names.length > 1 && { repository: z.enum(names) }),
+      },
+      call: ({ title, text, repository = names[0]! }: { title: string; text: string; repository?: string }) => {
+        const now = this.jobs().find((one) => one.itemId === job.itemId);
+        if (!now || now.isShown) throw new ProblemError('too-late', 'The user has the pull request already.');
+        this.put({ ...now, parts: now.parts.map((part) => (part.repository === repository ? { ...part, title: oneLine(title), text: visible(text).trim() } : part)) });
+        return Promise.resolve('The user sees this proposal, and can change it. Do not repeat it in your answer. Nothing was sent.');
+      },
+    }];
+  }
+
+  async draft(id: ItemId) {
+    const { host } = this.tools;
+    const result = findItem(host, id, 'result');
+    const accepted = result.repositories.flatMap((one) => (one.accepted?.isNewBranch ? [{ ...one, accepted: one.accepted }] : []));
+    if (!accepted.length) throw new ProblemError('invalid', 'There is no new branch to open a pull request from.', 'Accept into a new branch first.');
+    return this.turns.run(result.id, async () => {
+      const before = this.jobs().find(({ resultId }) => resultId === result.id);
+      const shown = before && host.chats.item(before.itemId);
+      if (before && (!before.isShown || (shown?.kind === 'pull-request' && shown.state === 'open'))) return {};
+      if (shown?.kind === 'pull-request' && shown.state === 'done') throw new ProblemError('already-answered', 'The pull request of this work is open already.');
+      const parts: Part[] = [];
+      for (const { repositoryId, accepted: { commit, branch }, message } of accepted) parts.push(await this.partFor(id.chatId, repositoryId, commit, branch, message));
+      const job: Job = { chatId: id.chatId, resultId: result.id, itemId: randomUUID(), parts, isShown: false };
+      this.put(job);
+      try {
+        host.chats.ask(id.chatId, parts.length > 1 ? 'Write a pull request for each repository.' : 'Write the pull request.');
+      } catch (error) {
+        host.store.write({ [`draft:${result.id}`]: before });
+        throw error;
+      }
+      this.tools.goOn(this.show(job));
+      return {};
+    });
+  }
+
+  private async partFor(chatId: string, repositoryId: string, commit: string, branch: string, message: string): Promise<Part> {
+    const { host, github, topOf } = this.tools;
+    const top = await topOf(repositoryId);
+    const git: Git = (...args) => host.git(top, args);
+    const { own, base: { address: at } } = await placesOf(host, top);
+    const target = host.chats.get(chatId)?.repositories.find((one) => one.repositoryId === repositoryId)?.worktree?.target;
+    const { repository } = await github.ask<{ repository: { nameWithOwner: string; isArchived: boolean; defaultBranchRef: { name: string } | null; ref: { name: string } | null } | null }>(at, QUERIES.target, { owner: at.owner, name: at.name, ref: `refs/heads/${target ?? ''}` });
+    if (!repository) throw noRepository(at);
+    if (repository.isArchived) throw new ProblemError('invalid', `${repository.nameWithOwner} is archived on GitHub, so it takes no pull requests.`);
+    const base = repository.ref && target && target !== branch ? target : repository.defaultBranchRef?.name;
+    if (!base) throw new ProblemError('no-commits', `${repository.nameWithOwner} has no branch on GitHub yet.`, 'Push the main branch first.');
+    const [title, ...rest] = message.trim().split('\n');
+    return { repositoryId, own: own.address, remote: own.remote, at, repository: repository.nameWithOwner, branch, base, commit, title: oneLine(title || branch).slice(0, LONGEST_TITLE), text: rest.join('\n').trim(), template: await templateIn(git, commit) };
+  }
+
+  /** After the agent wrote them, or did not. */
+  private async show({ chatId, resultId, itemId }: Job) {
+    const { host } = this.tools;
+    await host.chats.afterTurn(chatId);
+    const job = this.jobs().find((one) => one.resultId === resultId && one.itemId === itemId);
+    if (!job) return;
+    host.chats.addItem(chatId, {
+      kind: 'pull-request', problem: null, state: 'open',
+      drafts: job.parts.map(({ repositoryId, repository, branch, base, title, text }) => ({ repositoryId, repository, branch, base, title, text: signed(text, SIGNATURE), opened: null })),
+    }, itemId);
+    this.put({ ...job, isShown: true });
+  }
+
+  open({ drafts, ...id }: ItemId & { drafts: { repositoryId: string; title: string; text: string; isDraft: boolean }[] }) {
+    const { host, during } = this.tools;
+    return this.turns.run(id.itemId, () => during('opening a pull request', async () => {
+      openItem(host, id, 'pull-request');
+      const job = this.jobs().find(({ itemId }) => itemId === id.itemId);
+      if (!job) throw new ProblemError('not-found', 'Puffin does not know any more where this belongs.', 'Open it with `gh pr create` in a terminal.');
+      const change = (next: (drafts: Drafts) => Drafts) => host.chats.changeItem(id.itemId, { drafts: next(openItem(host, id, 'pull-request').drafts), problem: null });
+      // What the user wrote stays, also when it cannot go now.
+      change((all) => all.map((one) => ({ ...one, ...(!one.opened && pick(drafts.find(({ repositoryId }) => repositoryId === one.repositoryId))) })));
+      try {
+        for (const { repositoryId, title, text, isDraft } of drafts) {
+          const part = job.parts.find((one) => one.repositoryId === repositoryId);
+          const now = openItem(host, id, 'pull-request').drafts.find((one) => one.repositoryId === repositoryId);
+          if (!part || !now || now.opened) continue;
+          const { number, url, title: name } = await this.openOne(part, { title, body: text, draft: isDraft });
+          change((all) => all.map((one) => (one.repositoryId === repositoryId ? { ...one, opened: { kind: 'pull-request', url, repository: part.repository, number, title: oneLine(name) } } : one)));
+        }
+        const all = openItem(host, id, 'pull-request').drafts;
+        if (!all.every(({ opened }) => opened)) return {};
+        if (all.length > 1) for (const part of job.parts) await this.link(part, all);
+        host.chats.changeItem(id.itemId, { state: 'done' });
+      } catch (error) {
+        if (!(error instanceof ProblemError)) throw error;
+        host.chats.changeItem(id.itemId, { problem: toProblem(error) });
+      }
+      return {};
+    }));
+  }
+
+  /** What is there already, also from before a break, is not made again. */
+  private async openOne(part: Part, texts: { title: string; body: string; draft: boolean }): Promise<Pick<Found, 'number' | 'url' | 'title'>> {
+    const { github, host, topOf, pause } = this.tools;
+    const top = await topOf(part.repositoryId);
+    const { own, base } = await placesOf(host, top);
+    if (!isSame(own.address, part.own) || !isSame(base.address, part.at)) throw new ProblemError('too-late', `This repository belongs to another address now than when the pull request was written. Nothing was sent for ${part.repository}.`, 'Put the remote back, or open it with `gh pr create` in a terminal.');
+    const before = await this.find(part);
+    // Of exactly this work. It can be merged by now, and its branch gone, so it is not pushed again.
+    if (before?.headRefOid === part.commit) return before;
+    await this.push(top, { ...part, remote: own.remote });
+    if (before) return before;
+    const isFork = !isSame(part.own, part.at);
+    try {
+      const { number, html_url: url, title } = await github.send<{ number: number; html_url: string; title: string }>(part.at, 'POST', `repos/${named(part.at)}/pulls`, { ...texts, head: isFork ? `${part.own.owner}:${part.branch}` : part.branch, base: part.base });
+      return { number, url, title };
+    } catch (error) {
+      // GitHub refuses a second one for the same branch, so it can be there after all.
+      if (!(error instanceof NotDone) || (error.isCertain && error.status !== 422)) throw error;
+      if (!error.isCertain) await sleep(pause);
+      const made = await this.find(part).catch(() => null);
+      if (made) return made;
+      throw error;
+    }
+  }
+
+  /** The commit that was accepted, and nothing that came on that branch later. */
+  private async push(top: string, { repositoryId, remote, branch, commit, repository }: Part) {
+    const { host, own } = this.tools;
+    const git: Git = (...args) => host.git(top, args);
+    const target = `refs/heads/${branch}`;
+    await host.inTurn(repositoryId, async () => {
+      const there = (await own.run(top, ['ls-remote', '--quiet', remote, target])).split(/\s/)[0];
+      if (there === commit) return;
+      if (there) {
+        if ((await ask(git, 'merge-base', '--is-ancestor', commit, there)) !== null) return;
+        throw new ProblemError('diverged', `GitHub has a branch ${branch} already, with other work. Nothing was sent for ${repository}.`, 'Rename or remove that branch on GitHub, then try again.');
+      }
+      if ((await ask(git, 'cat-file', '-e', `${commit}^{commit}`)) === null) throw new ProblemError('not-found', `The commit of ${branch} is not in your repository any more.`);
+      await doPush(own, host, top, { remote, address: '', branch, commit, target, tracking: `refs/remotes/${remote}/${branch}`, known: null });
+    });
+  }
+
+  /** One from a fork can have a branch with the same name. An old one with the same name has other commits. */
+  private async find(part: Part): Promise<Found | null> {
+    const { github } = this.tools;
+    const { repository } = await github.ask<{ repository: { nameWithOwner: string; pullRequests: { nodes: (Found | null)[] } } | null }>(part.at, QUERIES.ofBranch, { owner: part.at.owner, name: part.at.name, branch: part.branch });
+    if (!repository) throw noRepository(part.at);
+    const from = isSame(part.own, part.at) ? repository.nameWithOwner : named(part.own);
+    const all = repository.pullRequests.nodes.filter((one): one is Found => one?.headRepository?.nameWithOwner.toLowerCase() === from.toLowerCase());
+    return all.find(({ state }) => state === 'OPEN') ?? all.find(({ headRefOid }) => headRefOid === part.commit) ?? null;
+  }
+
+  /** Each names the others. Once: what is there says so itself. */
+  private async link(part: Part, all: Drafts) {
+    const { github } = this.tools;
+    const { number } = all.find(({ repositoryId }) => repositoryId === part.repositoryId)!.opened!;
+    const { repository } = await github.ask<{ repository: { pullRequest: { body: string } | null } | null }>(part.at, QUERIES.body, { owner: part.at.owner, name: part.at.name, number });
+    const body = repository?.pullRequest?.body;
+    if (body === undefined || body.includes(LINKS)) return;
+    const others = all.filter(({ repositoryId }) => repositoryId !== part.repositoryId).map(({ opened }) => `- ${opened!.url}`).join('\n');
+    const isSigned = body.trimEnd().endsWith(SIGNATURE);
+    const text = isSigned ? body.trimEnd().slice(0, -SIGNATURE.length).trimEnd() : body.trimEnd();
+    await github.send(part.at, 'PATCH', `repos/${named(part.at)}/pulls/${number}`, { body: signed([text, `${LINKS}\nBelongs together with:\n${others}`].filter(Boolean).join('\n\n'), isSigned ? SIGNATURE : '') });
+  }
+
+  drop(id: ItemId) {
+    return this.turns.run(id.itemId, () => {
+      openItem(this.tools.host, id, 'pull-request');
+      this.tools.host.chats.changeItem(id.itemId, { state: 'dropped', problem: null });
+      return Promise.resolve({});
+    });
+  }
+}
+
+const oneLine = (text: string) => visible(text.replace(/\s+/g, ' ').trim());
+const pick = (one: { title: string; text: string } | undefined) => one && { title: one.title, text: one.text };
+
+/** The text that the repository wants to be filled in, where GitHub looks for it. */
+async function templateIn(git: Git, commit: string): Promise<string | null> {
+  const names = (await ask(git, 'ls-tree', '-z', '--name-only', commit, './', '.github/', 'docs/'))?.split('\0') ?? [];
+  const found = names.find((name) => /^(\.github\/|docs\/)?pull_request_template\.(md|txt)$/i.test(name));
+  const text = found && (await ask(git, 'cat-file', 'blob', `${commit}:${found}`));
+  return text ? visible(text).slice(0, LONGEST_TEMPLATE) : null;
+}

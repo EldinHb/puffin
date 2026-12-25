@@ -1,0 +1,152 @@
+/* The daily tools: files, search and terminals. */
+
+/* Whose files a list or a tab shows. A copy has its own colour, so that nobody takes it for their folder. */
+.projbtn { min-width: 0; font-size: var(--t-small); margin-left: auto; }
+.projbtn > span { overflow: hidden; text-overflow: ellipsis; }
+.sidehead:has(.projbtn) { justify-content: flex-start; }
+.place, .placemark { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: var(--t-small); color: var(--on-surface-variant); }
+.place { min-height: 28px; margin: 0 0 8px; padding: 0 12px; border-radius: var(--r-full); }
+#side > .place { flex: none; }
+.place .ic, .placemark .ic { width: 16px; height: 16px; }
+.place > span, .placemark > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.place > .ic:last-child:not(:first-child) { margin-left: auto; }
+button.place:hover { background: var(--surface-container-highest); }
+.place.copy { background: var(--secondary-container); color: var(--on-secondary-container); border-radius: var(--r-m); }
+button.place.copy:hover { background: color-mix(in srgb, currentColor 8%, var(--secondary-container)); }
+
+/* Files */
+.tree .item, .hits .item { padding-left: calc(12px + var(--d, 0) * 14px); }
+.tree .item:not(.dir) { padding-left: calc(32px + var(--d, 0) * 14px); }
+.item.dir { gap: 2px; }
+.item.dir > .ic { transition: transform var(--fast) var(--spring); }
+.item.dir[aria-expanded=true] > .ic { transform: rotate(90deg); }
+.item.ignored { color: var(--on-surface-variant); }
+.item > .dot { width: 6px; height: 6px; margin: 0 4px; border-radius: var(--r-full); background: var(--primary); flex: none; }
+.empty-folder { padding: 4px 12px 4px calc(32px + var(--d) * 14px); }
+.namebox { padding-left: calc(20px + var(--d) * 14px); }
+.refused { display: grid; justify-items: start; gap: 8px; padding: 4px 12px 8px; }
+
+.fileview, .termview { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.filebar { flex: none; display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 2px 10px 6px 18px; font-size: var(--t-small); }
+.filebar .placemark { flex: 0 1 auto; max-width: 45%; }
+.filebar .placemark.copy { padding: 3px 10px; border-radius: var(--r-s); background: var(--secondary-container); color: var(--on-secondary-container); }
+.filebar .path { flex: 1; }
+.filebar .tonal { min-height: 28px; padding: 0 12px; }
+.filebar .icon + .icon { margin-left: -8px; }
+.fileask { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin: 0 12px 8px; padding: 10px 14px; border-radius: var(--r-l); background: var(--tertiary-container); color: var(--on-tertiary-container); }
+.fileask .text { color: inherit; }
+.fileview > .notice, .termview > .notice { flex: none; padding: 4px 18px 10px; }
+.editor { flex: 1; min-height: 0; border-radius: 0 0 var(--r-pane) var(--r-pane); overflow: hidden; }
+/* The cursor shows the focus, as in every text. */
+.cm-content:focus-visible { outline: none; }
+
+/* Finding in a file. CodeMirror draws the panel, and this makes it ours. */
+.fileview .cm-editor .cm-panel.cm-search { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 40px 10px 18px; font: var(--t-small) var(--font); position: relative; }
+.fileview .cm-editor .cm-panel.cm-search br { display: none; }
+.fileview .cm-editor .cm-panel.cm-search .cm-textfield { width: auto; flex: 1 1 140px; min-width: 0; min-height: 30px; margin: 0; padding: 4px 12px; border: 0; border-radius: var(--r-m); background: var(--surface-container-lowest); color: inherit; font: inherit; }
+.fileview .cm-editor .cm-panel.cm-search .cm-button { min-height: 28px; margin: 0; padding: 0 12px; border: 0; border-radius: var(--r-full); background: var(--secondary-container); color: var(--on-secondary-container); font: inherit; font-weight: 560; }
+.fileview .cm-editor .cm-panel.cm-search label { display: inline-flex; align-items: center; gap: 4px; margin: 0 6px 0 0; font-size: inherit; }
+.fileview .cm-editor .cm-panel.cm-search input[type=checkbox] { accent-color: var(--primary); }
+.fileview .cm-editor .cm-panel.cm-search [name=close] { position: absolute; right: 10px; top: 4px; width: 28px; height: 28px; border-radius: var(--r-full); font-size: 18px; text-align: center; color: var(--on-surface-variant); }
+.fileview .cm-editor .cm-panel.cm-search [name=close]:hover { background: var(--surface-container-highest); }
+
+/* Search */
+.searchbox { flex: none; display: grid; gap: 6px; justify-items: start; padding-bottom: 8px; }
+.searchbox .input { background: var(--surface-container-lowest); }
+.find { position: relative; width: 100%; }
+.find .input { padding-right: 92px; }
+.find .way { position: absolute; top: 4px; right: 4px; width: 26px; min-height: 26px; }
+.find .way:nth-of-type(2) { right: 32px; }
+.find .way:nth-of-type(1) { right: 60px; }
+.way[aria-pressed=true] { background: var(--primary); color: var(--on-primary); }
+.searchbox .only { min-height: 26px; font-size: var(--t-small); font-weight: 480; }
+.hits .t > small { margin-left: 4px; }
+.hit > small { flex: none; min-width: 30px; text-align: right; font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.hit code { font-size: 12px; white-space: pre; }
+.hit mark { background: var(--tertiary-container); color: var(--on-tertiary-container); border-radius: 3px; }
+
+/* Terminals */
+.screen { flex: 1; min-height: 0; margin: 0 6px 14px 18px; overflow: hidden; }
+.screen .xterm { height: 100%; }
+.screen .xterm .xterm-viewport { background-color: transparent; }
+.xterm-helper-textarea:focus-visible { outline: none; }
+.ended { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 14px 14px 18px; color: var(--on-surface-variant); }
+.ended .tonal { color: var(--on-secondary-container); }
+
+/* Git */
+.repo + .repo { margin-top: 10px; padding-top: 12px; border-top: 1px solid var(--outline-variant); }
+#side .repo-name { display: flex; align-items: center; gap: 8px; padding: 0 12px 6px; font: 600 var(--t-body) var(--font); overflow-wrap: anywhere; }
+.repo-name .ic { flex: none; color: var(--on-surface-variant); }
+.branch { display: flex; align-items: center; gap: 2px; margin-bottom: 4px; }
+.branch .place { flex: 1; margin: 0; font-weight: 560; color: var(--on-surface); }
+.branch .turning .ic { animation: turn 1s linear infinite; }
+.new-branch { padding: 0 0 8px; }
+#side section > h3.ticks { display: flex; align-items: center; min-height: var(--row); padding: 0 4px 0 0; }
+.ticks > span { flex: 1; }
+#side section > h3.ticks > .icon { margin: 0; }
+#side .ticks > .icon .ic { width: 18px; }
+.tick { flex: none; display: grid; place-items: center; width: 32px; min-height: 28px; }
+#side section > h3 > span:first-child { padding-left: 12px; }
+.tick input { width: 16px; height: 16px; margin: 0; accent-color: var(--primary); }
+.gitfile { display: flex; align-items: center; }
+.gitfile .item { flex: 1; min-width: 0; padding-left: 4px; }
+.chatrow.gitfile:is(:hover, :focus-within) .t small { display: inline; }
+.commit { position: sticky; bottom: -12px; z-index: 1; display: grid; justify-items: end; gap: 6px; padding: 8px 4px 12px; background: var(--surface-container); }
+.commit .input { background: var(--surface-container-lowest); max-height: 180px; overflow-wrap: anywhere; scrollbar-width: thin; }
+.repo [aria-disabled=true]:is(.filled, .tonal, .icon) { opacity: .65; cursor: default; }
+.gitask { display: grid; gap: 8px; margin: 4px 0 10px; padding: 10px 12px; border-radius: var(--r-l); background: var(--tertiary-container); color: var(--on-tertiary-container); font-size: var(--t-small); overflow-wrap: anywhere; }
+.gitask :is(.text, .saved .ic, .saved code) { color: inherit; }
+:is(.gitask, .fileask) .tonal { background: color-mix(in srgb, currentColor 13%, transparent); color: inherit; }
+.gitask pre { max-height: 180px; overflow: auto; margin: 0; padding: 8px 10px; border-radius: var(--r-s); background: color-mix(in srgb, currentColor 8%, transparent); font: 12px/1.5 var(--font-code); white-space: pre-wrap; }
+.log { list-style: none; }
+.log li { display: flex; gap: 10px; padding: 6px 12px; }
+.log li > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+.log b { display: block; font-weight: 500; line-height: 1.35; }
+.log small { color: var(--on-surface-variant); }
+.log .dot { flex: none; width: 9px; height: 9px; margin-top: 5px; border-radius: var(--r-full); box-shadow: inset 0 0 0 2px var(--primary); }
+.log.pushed { max-height: 220px; overflow: auto; }
+.log.pushed li { padding: 4px 2px; }
+
+/* GitHub */
+.item .says { max-width: 45%; overflow: hidden; text-overflow: ellipsis; }
+.finder { margin: 2px 0 6px; background: var(--surface-container-lowest); }
+.source h2 { overflow-wrap: anywhere; }
+.source .turning .ic { animation: turn 1s linear infinite; }
+.facts { display: flex; flex-wrap: wrap; gap: 6px; }
+.facts > span { padding: 3px 12px; border-radius: var(--r-full); background: var(--surface-container-high); font-size: var(--t-small); overflow-wrap: anywhere; }
+.facts code, .said > code { font: 12px var(--font-code); overflow-wrap: anywhere; }
+.said { display: flex; flex-direction: column; gap: 6px; padding: 14px 18px; border-radius: var(--r-l); background: var(--card); min-width: 0; }
+.said b { font-weight: 600; color: var(--on-surface); }
+.source .promptform .setting { max-width: 320px; }
+.tickline { flex-direction: row !important; align-items: center; gap: 10px !important; cursor: pointer; }
+.tickline input { width: 16px; height: 16px; margin: 0; accent-color: var(--primary); flex: none; }
+.source .seg { flex-wrap: wrap; }
+.source .seg button { white-space: nowrap; }
+.comment pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 6px 12px; border-radius: var(--r-s); background: var(--surface-container-high); font: var(--t-code) / 1.6 var(--font-code); }
+.source .promptform textarea { min-height: 0; }
+.source code { font: var(--t-code) var(--font-code); overflow-wrap: anywhere; }
+.source .row.end { justify-content: flex-end; }
+
+/* Watching a pull request */
+.watchform h3 { font-weight: 560; outline: none; }
+.watchform .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.watchform ul { list-style: disc; margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; color: var(--on-surface-variant); }
+.promptform fieldset, .watchcard fieldset { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.promptform legend, .watchcard legend { padding: 0 0 6px; }
+.tickline { display: flex; min-width: 0; }
+.tickline > :not(input) { min-width: 0; overflow-wrap: anywhere; }
+.source .setting small { display: block; }
+.watchcard form { display: flex; flex-direction: column; align-items: stretch; gap: 12px; }
+.watchcard pre { max-height: 220px; overflow: auto; }
+.watchcard .said { background: color-mix(in srgb, currentColor 8%, transparent); }
+.watchcard :is(.said b, .dim, .link) { color: inherit; }
+.turn > .said { align-self: stretch; }
+.asis { white-space: pre-wrap; overflow-wrap: anywhere; }
+.link { color: var(--primary); text-decoration: underline; text-underline-offset: 2px; }
+.round { align-items: stretch; }
+.round .good { color: var(--good); }
+.round > .row { gap: 6px; }
+.round-body { display: flex; flex-direction: column; gap: 10px; }
+.watchfoot { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; }
+.watchfoot > div { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
+.watchfoot small { display: block; }

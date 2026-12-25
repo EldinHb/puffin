@@ -20,6 +20,20 @@ Open `prototype/index.html` and press send to play a small job. The dashed butto
 - Files, Search, Git, Board, Schedules and Browser are plugins. Turned off, their icon, tabs, buttons and commands go.
 - Plugin Studio is a chat with a preview pane beside it.
 
+**Files and Search** say whose files they show, above the list and in each tab: your folder, or the copy of a chat, which is only for reading. A file with unsaved work has a dot in its tab, and the work is there after a restart. When the disk has something newer, a bar in the tab offers to show what differs, to take that one, or to save yours. Nothing is overwritten before you choose.
+
+**Git** is for your own repositories; what an agent changed is in its chat until you accept it.
+
+- **A tick is what goes in the next commit**, the same as `git add`. With no tick the button says “Commit all”. Enter commits, Shift + Enter makes a new line, the space bar ticks the chosen file and Delete discards it.
+- **Discard has no question, but Undo.** Push has a question, because it cannot be taken back: it shows the address, the branch and the commits, and does exactly that.
+- **When both sides have new commits** you choose merge or rebase in the list. What a hook or git says is shown there as it is, and what you wrote stays.
+- **A click on a file** opens your changes in one tab per repository, at that file. It follows the disk. A click on a line number opens the file there.
+- **Several repositories** stand below each other, each with its own branch and commit. Command K finds branches by name.
+
+Who was typing in a tab can go on typing after the palette or the pane keys, in the tab that then shows.
+
+**A terminal** gets every key, except Command K and the pane keys. A change of theme, pane or category leaves what runs in it alone.
+
 ## Command palette
 
 **Command K** (Control K outside macOS) opens one box for chats, files, categories, tasks and commands. Each row runs the same code as the button, key or sidebar item it stands for. It has no settings, and approving a plan or accepting work stays in the chat, next to the reason.
@@ -29,6 +43,9 @@ Open `prototype/index.html` and press send to play a small job. The dashed butto
 - **Plugins** can add commands. They are named on the permission screen and show where they come from.
 - **Motion:** it springs in but takes typing from the first key. The highlight glides; results change at once.
 - **Finding out it exists:** no button. An empty new chat says “Command K finds chats, files and commands.” until you have used it, and Settings lists it under Keyboard. First launch stays silent: there is nothing to find yet.
+
+- **Prompts** are texts to use again, for all projects or one. Settings → Prompts makes, changes and removes them; removing can be undone. In the palette one goes in the reply box after what is there, with the cursor at the end, and you send it. Outside a chat it goes in a new one.
+- **What an agent can do by name** (its commands and skills) stands in the same list, with the agent beside it, only for the agent of the chat in view. It goes in front of what is there, because an agent only knows it at the start of a message.
 
 ## Needs you
 
@@ -84,7 +101,7 @@ One task has one stage: **Plan, Build, Check, Finish**. Finish holds both work t
 - **A result** is one card for as long as there is something to decide: the files, the tests, what is good to know, Throw away and Accept. After that it is one line. When work goes on, the newer card holds everything and the older one becomes a line. With several repositories the card is grouped by repository, still with one Accept.
 - **The changes** open beside the chat at the file you chose, one tab per chat, which goes along with newer results. Long lines wrap, so no pane is too narrow. A line number puts that line in the reply box, for you to say something about.
 - **When Accept cannot be done**, the card says which file or repository is in the way and what to do. When newer commits change the same lines, its button lets the agent solve that. After an Accept in part it says for each repository whether it has the work.
-- **A clash that is not solved** keeps the card at “Cannot be accepted yet”, with the files that still clash. Let the agent go on, or “Solve it yourself”: that opens the copy in the Finder, and then the button asks for “I solved it”. **A branch that was rewritten** has the button “Bring it up to date”. When nothing clashes no agent starts, and the same card shows what is left.
+- **A clash that is not solved** keeps the card at “Cannot be accepted yet”, with the files that still clash. Let the agent go on, or “Solve it yourself”: that opens the copy in the Finder, and then the button asks for “I solved it”. When something is still open after that, the card says that Puffin looked again, and what it is. **A branch that was rewritten** has the button “Bring it up to date”. When nothing clashes no agent starts, and the same card shows what is left.
 - **A file without lines to count** says what it is instead: “Can now be run as a program”, “Not text”.
 - **A notification of the system** comes when an agent needs you, is done or has failed, only while you are not looking at that chat. It has the name of the chat and what is needed, never a question, a command or code, and no sound. There is one at most: several chats share it. A click opens the chat; opening or answering takes it away. Settings → Notifications has one switch. On a Mac closing the window leaves Puffin running, so that it can still tell you.
 - **An answered approval** is one line, cut off at the end, that opens to all of it. Several that you allowed in a row are one line together. What you refused stays on its own.
@@ -96,13 +113,24 @@ One task has one stage: **Plan, Build, Check, Finish**. Finish holds both work t
 - **Removing a chat** happens at once and can be undone. Only when the agent has work on another branch, in a tag or in its stash, a small question names it first: make a branch of it and remove, remove, or cancel. Puffin keeps that work either way, but without the chat nothing shows it. The branches are in your own repository, under another name when yours is taken. No file changes.
 - **What Puffin says about a step** of its own, such as commits that stay in the copy, is plain text. Quotes are only for words of the agent, and the code font only for commands and files.
 - **Good to know** says only what can matter now: your uncommitted changes that the agent did not have, what Accept leaves out, and, when tests failed or could not run, the files that git leaves out of a copy. That there is no test command is said once per project, with a way to its settings. What is the same for all repositories is said once.
-- **One place decides what a result is called:** ready to accept, running the tests, tests failed, cannot be accepted yet, accepted in part. The card, Needs you, the sidebar and the tab use the same words and icon, also after a restart. While Accept is busy, the card says so. When work goes on after an Accept in part, the older card keeps saying where its part went.
+- **One place decides what a result is called:** ready to accept, running the tests, tests failed, cannot be accepted yet, accepted in part, and broken off when no repository has the work yet. The card, Needs you, the sidebar and the tab use the same words and icon, also after a restart. While Accept is busy, the card says so. When work goes on after an Accept in part, the older card keeps saying where its part went.
 - **Throwing away and rewinding** ask nothing first, because both can be undone until the next message. After a rewind, a line in the chat says what does not come back: what you accepted, and what commands did outside the project.
 - **Accept** puts work into main on this computer. **Push** is separate, in Git. A push by an agent asks first in every mode but Full access. Puffin reads the command, so it does not see a push inside a script.
+- **Use of a subscription** stands in the Agent menu, for each agent that reports it: “Week: 91% used, starts again on Mon at 18:00”, with a bar below it that gets the colour of a warning from 90%. An agent that does not say shows nothing, and neither does a limit that started again since it was read.
 - **The spending limit** is something you choose; at first there is none, because most people pay by subscription. Settings → New chats sets one for every new chat, and the cost in a chat sets it for that chat, at any time. Without a limit only the cost shows. At the limit the chat stops and one card asks: allow more, go on without a limit, or stop there. Changing the limit in the menu answers it too. For a model without a known price it says that a limit does not work.
 - **A chat that works in the folder itself**, from before there were copies or without git, says once that there is nothing to accept.
 - **Rewind** is on each of your messages. It takes chat and code back together.
 - **Approval windows** (push, install a plugin) use a fixed look that themes cannot reach.
+
+## GitHub
+
+- **In the Git list**, below the commits, are two folds: Pull requests and Issues. They are closed at first, and nothing is asked of GitHub until you open one. A repository that is not on GitHub has none. Each line says in a word or two what matters most, such as “Checks failed” or “To review”.
+- **An issue or pull request** is a tab with what others wrote. “Start a chat about this” opens a new chat with it above the message; you say what should happen and send it. A link pasted in a new chat does the same, and in the palette it opens the tab.
+- **What others wrote never looks like yours.** In the chat it is a line below your message that opens the tab.
+- **Accept into a new branch** is behind the arrow next to Accept. Your own branch and files stay as they are. After it there is one button, “Make a pull request”.
+- **A pull request to open and a review to post** are a short card in the chat, with the rest in a tab beside it, as a result has its changes. You change the texts, and leave out comments of a review. The tab says to which repository it goes and as whom, and nothing is sent before you press the button. What you wrote stays, also after a restart.
+- **Watching** starts in the tab of your own pull request. First it says what Puffin then does without asking. Its chat has a strip where the message box is in others: you read along, and stop it there. Comments of others stand in boxes with their name, each round is one line that opens to all that went to GitHub, and when it stops a card says why and how to go on. What the tests ask for is opened only when you tick it.
+- **Without a login** one line says what to do, and everything else in Git keeps working.
 
 ## Panes
 

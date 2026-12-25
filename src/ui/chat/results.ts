@@ -1,6 +1,7 @@
 import { chatStatus, ProblemError, toProblem, type ChatState, type Chat, type Problem, type ResultItem } from '../../protocol/index.ts';
-import { engineState, request, showItem, subscribe } from '../client.ts';
+import { engineState, onBack, request, showItem, subscribe } from '../client.ts';
 import { focusInside } from '../lib/focus.ts';
+import { isOver } from '../lib/problems.ts';
 import { createStore } from '../lib/store.ts';
 import { activeTab, findTab } from '../panes/workspace.ts';
 import { forgetUndo, say, showSnack, type Undo } from '../shell/state.ts';
@@ -21,6 +22,7 @@ interface Dealing {
 
 /** What goes on with a result, or went wrong with it. Shown in its card, by the id of the item. */
 export const dealings = createStore<Record<string, Dealing | undefined>>({});
+onBack(() => dealings.set((now) => Object.fromEntries(Object.entries(now).filter(([, dealing]) => !isOver(dealing?.problem)))));
 
 const SOON = 300;
 
@@ -61,9 +63,12 @@ async function deal(result: ResultItem, name: string, done: string | null, work:
 
 const naming = ({ chatId, turnId, id }: ResultItem) => ({ chatId, turnId, itemId: id });
 
-export const accept = (result: ResultItem) =>
+/** Into the branch where the work began, or into a new one, which leaves the branch and the files of the user as they are. */
+export const accept = (result: ResultItem, newBranch?: string) =>
   deal(result, 'Accepting', 'Accepted', async () => {
-    await request('acceptResult', { ...naming(result), messages: changedMessages(result) }).catch((error: unknown) => {
+    // The rest goes where the first part went.
+    const into = newBranch ?? result.repositories.find(({ accepted }) => accepted?.isNewBranch)?.accepted?.branch;
+    await request('acceptResult', { ...naming(result), messages: changedMessages(result), ...(into && { newBranch: into }) }).catch((error: unknown) => {
       // The engine keeps this with the result, unless the disk is too full for that as well. It has to show all the same.
       if (error instanceof ProblemError && error.problem.code === 'disk-full' && result.state === 'open') showItem({ ...result, problem: error.problem });
       throw error;
@@ -89,8 +94,10 @@ export const lookAgain = (result: ResultItem) =>
   deal(result, 'Looking at the copy', null, async () => {
     await request('lookAgain', naming(result));
     renew(result);
-    const now = resultOf(engineState().chats.get(result.chatId), result.id);
-    if (now) say(now.problem?.message ?? 'Nothing clashes any more');
+    const problem = resultOf(engineState().chats.get(result.chatId), result.id)?.problem;
+    // The same words as before would look as if nothing happened.
+    if (problem) throw new ProblemError(problem.code, `Puffin looked again. ${problem.message}`, problem.fix);
+    say('Nothing clashes any more');
   });
 
 export const bringBack = (result: ResultItem) => deal(result, 'Bringing the changes back', 'The changes are back', () => askBack(result));

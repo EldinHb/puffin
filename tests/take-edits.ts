@@ -19,6 +19,7 @@ export async function editAtEveryStep(edit: (at: string) => void) {
     const saved: Saved[] = [];
     const onStep = () => void (++step === at && edit(place));
     const { result } = await withFaults({ onStep }, () => problemOf(doTake(take({ repository: place }), saved)));
+    expect(step, 'the steps are the same each time, so the edit was made').toBeGreaterThanOrEqual(at);
     expect(result, `step ${at}`).not.toBeInstanceOf(TornError);
     saved.push(...(await lateSaves(place, 'main')));
     const versions = [join(place, 'changed.txt'), ...saved.map((one) => one.place)].map((path) => readFileSync(path, 'utf8'));

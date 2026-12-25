@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { Job } from './jobs.ts';
 import type { AgentProcess } from './leftovers.ts';
-import { AgentMessage, Change, Chat, Item, Project, Repository, Task, Turn, type Checkpoint, type NumberedChange, type Snapshot, ProblemError } from '../protocol/index.ts';
+import { AgentMessage, Change, Chat, Item, Project, Prompt, Repository, Task, Turn, type Checkpoint, type NumberedChange, type Snapshot, ProblemError } from '../protocol/index.ts';
 import { damaged, explained } from '../system/problems.ts';
 import { repositoryIn, upgradeChat, upgradeItem, upgradeProject, upgradeTurn } from './upgrade.ts';
 
@@ -416,6 +416,35 @@ export class Store {
     else this.db.prepare('insert or replace into prompt (chatId, text) values (?, ?)').run(chatId, text);
   }
 
+  /** All of which the name starts with this, by name. */
+  settings(start: string): { name: string; value: string }[] {
+    return this.db.prepare('select name, value from setting where substr(name, 1, length(?)) = ? order by name').all(start, start) as { name: string; value: string }[];
+  }
+
+  removeSetting(name: string) {
+    this.db.prepare('delete from setting where name = ?').run(name);
+  }
+
+  prompts(): Prompt[] {
+    return Prompt.array().parse(JSON.parse(this.setting('prompts') ?? '[]'));
+  }
+
+  putPrompt(prompt: Prompt) {
+    const all = this.prompts();
+    const index = all.findIndex(({ id }) => id === prompt.id);
+    this.write(() => {
+      this.setSetting('prompts', JSON.stringify(index === -1 ? [...all, prompt] : all.with(index, prompt)));
+      this.announce({ type: 'prompt', prompt });
+    });
+  }
+
+  removePrompt(promptId: string) {
+    this.write(() => {
+      this.setSetting('prompts', JSON.stringify(this.prompts().filter(({ id }) => id !== promptId)));
+      this.announce({ type: 'prompt-removed', promptId });
+    });
+  }
+
   setting(name: string): string | null {
     const row = this.db.prepare('select value from setting where name = ?').get(name);
     return row ? String(row.value) : null;
@@ -581,7 +610,7 @@ export class Store {
     return Number(row!.next);
   }
 
-  snapshot(): Omit<Snapshot, 'agents' | 'lowRoom'> {
+  snapshot(): Omit<Snapshot, 'agents' | 'plugins' | 'lowRoom'> {
     return {
       projects: this.projects(),
       repositories: this.repositories(),
@@ -590,6 +619,7 @@ export class Store {
       tasks: this.read(Task, `from task where body ->> 'droppedAt' is null order by body ->> 'number'`),
       turns: this.read(Turn, `from turn where (chatId, number) in (select chatId, max(number) from turn where ${NOT_REMOVED} group by chatId)`),
       items: this.read(Item, `from item where ${LAST_ITEMS} order by number`),
+      prompts: this.prompts(),
     };
   }
 

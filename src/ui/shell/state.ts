@@ -1,19 +1,37 @@
+import { useMemo } from 'react';
+import type { ClientState } from '../../protocol/index.ts';
+import { engineState, useEngine } from '../client.ts';
 import type { IconName } from '../icons/icons.ts';
 import { isRecord, isTextList } from '../lib/check.ts';
 import { savedStore } from '../lib/saved.ts';
-import { createStore } from '../lib/store.ts';
+import { createStore, useStore } from '../lib/store.ts';
+import { iconNamed, nameIn, pluginsOn } from '../plugins/registry.ts';
 
 // Small pieces of state that belong to the window as a whole.
 
-export const CATEGORIES = [
-  { id: 'chats', name: 'Projects and chats', icon: 'forum', isLast: false },
-  { id: 'settings', name: 'Settings', icon: 'settings', isLast: true },
-] as const satisfies { id: string; name: string; icon: IconName; isLast: boolean }[];
+interface Category {
+  id: string;
+  name: string;
+  icon: IconName;
+  /** At the bottom of the rail. */
+  isLast?: boolean;
+}
 
-export type CategoryId = (typeof CATEGORIES)[number]['id'];
+const CHATS: Category = { id: 'chats', name: 'Projects and chats', icon: 'forum' };
+const SETTINGS: Category = { id: 'settings', name: 'Settings', icon: 'settings', isLast: true };
+
+/** What is in the rail now, from the top. */
+export const categoriesOf = (state: Pick<ClientState, 'plugins'>): Category[] => [
+  CHATS,
+  ...pluginsOn(state)
+    .flatMap(({ id, manifest }) => manifest.categories.map((one) => ({ ...one, id: nameIn(id, one.id), icon: iconNamed(one.icon) })))
+    .sort((a, b) => a.order - b.order),
+  SETTINGS,
+];
 
 interface Side {
-  category: CategoryId;
+  /** Can be of a plugin that is off. Then the chats are shown. */
+  category: string;
   isOpen: boolean;
   /** Projects whose chats are folded away. */
   shut: string[];
@@ -22,17 +40,25 @@ interface Side {
 /** At first launch the sidebar is hidden, because there is nothing to choose yet. */
 export const side = savedStore<Side>('side', { category: 'chats', isOpen: false, shut: [] }, (saved) => {
   if (!isRecord(saved) || typeof saved.isOpen !== 'boolean' || !isTextList(saved.shut)) return null;
-  const category = CATEGORIES.find((one) => one.id === saved.category);
-  return category ? { category: category.id, isOpen: saved.isOpen, shut: saved.shut } : null;
+  return { category: typeof saved.category === 'string' ? saved.category : 'chats', isOpen: saved.isOpen, shut: saved.shut };
 });
 
+const shownOf = (all: Category[], id: string) => all.find((one) => one.id === id) ?? CHATS;
+
+export function useCategories() {
+  const plugins = useEngine((state) => state.plugins);
+  const { category, isOpen } = useStore(side);
+  const all = useMemo(() => categoriesOf({ plugins }), [plugins]);
+  return { all, shown: shownOf(all, category), isOpen };
+}
+
 /** Shows a category. Choosing the one that is shown hides the sidebar. */
-export const chooseCategory = (category: CategoryId) =>
-  side.set((now) => ({ ...now, category, isOpen: !now.isOpen || now.category !== category }));
+export const chooseCategory = (category: string) =>
+  side.set((now) => ({ ...now, category, isOpen: !now.isOpen || shownOf(categoriesOf(engineState()), now.category).id !== category }));
 
 export const toggleSide = () => side.set((now) => ({ ...now, isOpen: !now.isOpen }));
 
-export const showSide = (category: CategoryId) => side.set((now) => ({ ...now, category, isOpen: true }));
+export const showSide = (category: string) => side.set((now) => ({ ...now, category, isOpen: true }));
 
 export const toggleProject = (id: string) =>
   side.set((now) => ({ ...now, shut: now.shut.includes(id) ? now.shut.filter((one) => one !== id) : [...now.shut, id] }));
@@ -71,7 +97,7 @@ export const renaming = createStore<string | null>(null);
 export type MenuItem =
   | { head: string }
   /** `cannot` says why it is there but cannot be chosen now. */
-  | { text: string; sub?: string | null; icon?: IconName; checked?: boolean; cannot?: string | null; /** For a list that can grow while it is open. */ id?: string; run: () => void };
+  | { text: string; sub?: string | null; /** How much of something is used, each with a bar. */ uses?: { text: string; percent: number }[]; icon?: IconName; checked?: boolean; cannot?: string | null; /** For a list that can grow while it is open. */ id?: string; run: () => void };
 
 interface Menu {
   anchor: HTMLElement;
