@@ -309,3 +309,83 @@ test('an agent does not keep the page when the window loads again or its engine 
   process.kill(Number(readFileSync(join(web.home, 'engine.pid'), 'utf8')), 'SIGKILL');
   await expect.poll(async () => (await page()).agent, { timeout: 10_000 }).toBeNull();
 });
+
+// The frame is of another site, and says at its own server what it got.
+const TELLS = `for (const kind of ['mousedown', 'click', 'keydown', 'input']) addEventListener(kind, () => fetch('/hit?' + kind), true); document.body.innerHTML = '<input id=field autofocus style="width:300px;height:200px">'; addEventListener('focus', () => field.focus()); field.focus()`;
+const FRAME = (web: Browsing) => `const frame = document.createElement('iframe'); frame.src = ${JSON.stringify(web.at(`/run?${quoted(TELLS)}`, 'other.test'))}; frame.style.cssText = 'position:absolute;left:0;top:0;width:300px;height:200px;opacity:0.01;border:0';`;
+/** What the tools do not do any more, in the page that is there. */
+const raw = (web: Browsing, ...commands: [string, object][]) =>
+  web.app.evaluate(async ({ webContents }, commands) => {
+    const page = webContents.getAllWebContents().find((one) => one.debugger.isAttached())!;
+    for (const [name, params] of commands) await page.debugger.sendCommand(name, params);
+  }, commands);
+const hits = (web: Browsing) => web.outside.came.filter((one) => one.startsWith('GET /hit')).length;
+
+test('a click of the agent never lands in a frame, whatever the page does at the last moment', async ({ web }) => {
+  const button = `document.body.innerHTML = '<button id="b" style="width:300px;height:200px;font-size:20px">Water</button>'; self.count = 0; b.onclick = () => count++;`;
+  const ways: [string, string, RegExp][] = [
+    ['over it', `document.body.append(frame)`, /A frame that shows another page is there/],
+    ['inside it', `b.append(frame)`, /A frame that shows another page is there/],
+    ['in an open part', `const part = document.createElement('div'); part.attachShadow({ mode: 'open' }).append(frame); document.body.append(part)`, /A frame that shows another page is there/],
+    ['in a closed part', `const part = document.createElement('div'); part.attachShadow({ mode: 'closed' }).append(frame); document.body.append(part)`, /on top of this element|A frame/],
+    ['when the mouse comes', `frame.style.left = '-900px'; document.body.append(frame); b.onmousemove = b.onpointermove = b.onmouseover = () => (frame.style.left = '0')`, /./],
+    ['again and again', `document.body.append(frame); let at = 0; setInterval(() => (frame.style.left = ++at % 2 ? '0' : '-900px'), 1)`, /./],
+    ['that insists', `document.body.append(frame); frame.style.setProperty('pointer-events', 'auto', 'important'); b.onpointerover = () => frame.style.setProperty('pointer-events', 'auto', 'important')`, /A frame/],
+  ];
+  const agent = new Agent(web, 'full');
+  for (const [name, script, says] of ways) {
+    const [opened] = await agent.do(['open', { address: web.at(`/run?${quoted(`${button} ${FRAME(web)} ${script}`)}`) }], ['wait', { text: 'never', seconds: 1 }]);
+    const click: [string, object] = ['click', { number: numberOf(opened!, 'button "Water') }];
+    const answers = await agent.do(...Array.from({ length: name === 'again and again' ? 12 : 2 }, () => click));
+    expect([name, answers[0]]).toEqual([name, expect.stringMatching(says)]);
+    await pause(200);
+    expect([name, hits(web)]).toEqual([name, 0]);
+  }
+  // The same click without what keeps it out of frames. So the frame was there, and the test would have seen it.
+  await raw(web, ['Input.dispatchMouseEvent', { type: 'mousePressed', x: 50, y: 50, button: 'left', clickCount: 1 }], ['Input.dispatchMouseEvent', { type: 'mouseReleased', x: 50, y: 50, button: 'left', clickCount: 1 }]);
+  await expect.poll(() => hits(web)).toBeGreaterThan(0);
+});
+
+test('what the agent types never lands in a frame, also when the page moves the focus', async ({ web }) => {
+  const field = `document.body.innerHTML = '<form onsubmit="event.preventDefault(); self.sent = (self.sent || 0) + 1"><input id="f" aria-label="Name" style="display:block;margin-top:300px"></form>'; ${FRAME(web)} document.body.append(frame); const go = () => { frame.focus(); frame.contentWindow.focus(); };`;
+  const agent = new Agent(web, 'full');
+  for (const [name, script] of [['on focus', 'f.onfocus = go'], ['on input', 'f.oninput = go'], ['on a key', 'f.onkeydown = go'], ['again and again', 'setInterval(go, 1)']] as const) {
+    const [opened] = await agent.do(['open', { address: web.at(`/run?${quoted(`${field} ${script}`)}`) }], ['wait', { text: 'never', seconds: 1 }]);
+    const answers = await agent.do(...Array.from({ length: 5 }, (): [string, object] => ['type', { number: numberOf(opened!, 'textbox "Name'), text: 'Ada', enter: true }]));
+    await pause(200);
+    expect([name, hits(web)]).toEqual([name, 0]);
+    const { id } = await agent.page();
+    if (name === 'on focus') expect(answers[0]).toContain('The page moved the focus away from this field');
+    else expect([name, await web.inside(id, 'f.value + self.sent')]).toEqual([name, 'Ada5']);
+  }
+  // The same with the keyboard does land there.
+  await raw(web, ['Input.insertText', { text: 'Ada' }]);
+  await expect.poll(() => hits(web)).toBeGreaterThan(0);
+});
+
+test('a site where the user signed in is not shown to the agent in a frame of another page', async ({ web }) => {
+  const own = await web.ask('open', { projectId: web.p, chatId: null, address: web.at(`/run?${quoted(`document.cookie = 'who=ada'`)}`, 'other.test') });
+  await web.calm(own.page.id);
+  await web.click(own.page.id);
+  await expect.poll(async () => (await web.state(own.page.id)).isSignedIn).toBe(true);
+  const secret = web.at('/bank', 'other.test');
+  const came = () => web.outside.came.filter((one) => one.startsWith('GET /bank')).length;
+  const holds = `document.body.innerHTML = '<iframe src="${secret}?1"></iframe><iframe src="/to?${encodeURIComponent(`${secret}?2`)}"></iframe><object data="${secret}?3" type="text/html"></object><embed src="${secret}?4" type="text/html">'; const deep = document.createElement('iframe'); deep.srcdoc = '<iframe src="${secret}?5"></iframe>'; document.body.append(deep)`;
+  const address = web.at(`/run?${quoted(holds)}`);
+  const agent = new Agent(web, 'edits');
+  await agent.send(['open', { address }], ['wait', { text: 'never', seconds: 1 }], ['read'], ['picture']);
+  await agent.answer(true);
+  expect((await agent.over()).join('\n')).toContain(`The page wanted to show ${site(web, 'other.test')} in a frame. It stays empty`);
+  expect(agent.approvals).toHaveLength(1);
+  expect(came()).toBe(0);
+
+  // The user opens the same page, and all of it is there. What the agent then gets as a picture is without it.
+  const { id } = await agent.page();
+  await web.ask('go', { pageId: id, address });
+  await expect.poll(came).toBeGreaterThan(2);
+  await web.inside(id, `self.seen = []; setInterval(() => seen.push(getComputedStyle(document.querySelector('iframe')).visibility), 5); 1`);
+  await agent.do(['read']);
+  expect(await web.inside(id, `[...new Set(seen)].join()`)).toBe('visible');
+  await agent.do(['picture']);
+  expect(await web.inside(id, `[...new Set(seen)].sort().join()`)).toBe('hidden,visible');
+});

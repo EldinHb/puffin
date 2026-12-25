@@ -153,7 +153,21 @@ const TYPED = `input, textarea, select, [contenteditable], [contenteditable] * $
 export const SECRET = 'input[type=password], [autocomplete*=password], [autocomplete*=one-time-code], [autocomplete*=cc-]';
 
 const maskedPicture = (page: WebContents, box: Box) => without(page, TYPED, () => pictureOf(page, { box, widest: WIDEST, room: ROOM }));
-export const withoutSecrets = <T>(page: WebContents, work: () => Promise<T>) => without(page, `:is(${SECRET}) ${EMPTY}`, work);
+export const FRAMES = 'iframe, frame, object, embed, fencedframe';
+
+/** Whether a frame in it, at any depth, has something of another site. */
+export const hasOthers = ({ mainFrame }: WebContents) => mainFrame.framesInSubtree.some((one) => one !== mainFrame && one.origin !== mainFrame.origin);
+
+/** For an agent: a frame can show a site that nobody allowed it to see. */
+export async function pictureForAgent(page: WebContents, box: Box | null, widest: number): Promise<string | null> {
+  const take = (hides: boolean) => without(page, `:is(${SECRET}) ${EMPTY}${hides ? ` ${FRAMES} { visibility: hidden !important; }` : ''}`, () => pictureOf(page, { box, widest, room: 8 }));
+  const hides = hasOthers(page);
+  const picture = await take(hides);
+  return !hides && hasOthers(page) ? take(true) : picture; // One came meanwhile.
+}
+
+/** While this works, a click goes through every frame to what is under it. The page cannot put one in the way at the last moment. */
+export const besideFrames = <T>(page: WebContents, work: () => Promise<T>) => without(page, `${FRAMES} { pointer-events: none !important; }`, work);
 
 /** The page cannot undo it: it is a style of the user. */
 async function without<T>(page: WebContents, style: string, work: () => Promise<T>): Promise<T> {

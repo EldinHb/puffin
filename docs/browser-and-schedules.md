@@ -39,6 +39,8 @@ The same for all three agents, through Puffin's own tools. Each answers with wha
 
 No tool runs a script in the page, or gives cookies, storage or the value of a field for a password, a code or a card; in the agent's pictures such a field is empty. Puffin goes by what the page says that the field is for. A click does not happen when something else lies on top of the element.
 
+**Frames.** An approved page can hold a frame of a site that you did not allow, also an invisible one over a button. So the agent never clicks or types in a frame: it hears that one is there. While its click is on its way, every frame lets clicks through to the page itself, so a page cannot slide one in at the last moment. Typing and Enter do not use the keyboard but go straight to the field, because a page can hand the keyboard to a frame. A frame of a site where you signed in stays empty while the agent has the page, unless you allowed that site with your sign-in. In the agent's pictures all frames are hidden as soon as one shows another site. An image that a page takes from such a site is not a frame, and can be in a picture.
+
 **What each mode allows.** The engine decides this, so no agent's own Auto judges it. “Click” is typing too, and “once” is once per site.
 
 | | Own server | Another site | Where you signed in |
@@ -53,7 +55,7 @@ No tool runs a script in the page, or gives cookies, storage or the value of a f
 
 - **A team's worker** gets no tools of the browser, because its questions go through the chat of its lead, who can look at a page itself. As a second lock, the engine would let a worker only look at other sites, after a question, and never where you signed in.
 - **Own server**: an address of this computer where the program that listens works in the chat's copy or the project's folder. Another port asks once and names the program: it can be your database. So does Docker, which hides the folder.
-- **A yes** is for one site in one project, for this chat or for good. You can take it back in the project's settings. A “no” counts until the turn ends, so the agent cannot go on asking. It does not count for commands, nor the other way round.
+- **A yes** is for one site in one project, for this chat or for good. The question says when it also counts for clicking, typing and sending there. You can take it back in the project's settings. A “no” counts until the turn ends, so the agent cannot go on asking. It does not count for commands, nor the other way round.
 - **A click can send something under your name.** Puffin cannot tell “Post” from “Next”, so the question says that. This is weaker than for `git push`, where each asks.
 
 ## 4. Safety

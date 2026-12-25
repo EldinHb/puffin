@@ -3,7 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { visible, type BrowserJob, type Did, type May, type Page as Shown, type Reach, type Wanted } from '../../protocol/index.ts';
 import { shownAddress, typedAddress } from './addresses.ts';
 import { newIn, outlineOf, partOf, type AxNode } from './outline.ts';
-import { drawn, pictureOf, SECRET, within, withoutSecrets, type Ask } from './point.ts';
+import { besideFrames, drawn, FRAMES, pictureForAgent, pictureOf, SECRET, within, type Ask } from './point.ts';
 
 // The hand of an agent on a page: it does what the engine sent, and only where the user said yes. The user has
 // the same page, and to Electron both look the same. So what comes while the hand moves is counted, and what is
@@ -121,6 +121,13 @@ export class Hand {
     return false;
   }
 
+  /** The same for what a frame in the page wants to show, but only where the user is signed in: the agent would be there with their name. */
+  async mayFrame(url: URL): Promise<boolean> {
+    if (!this.holds || !(await this.body.isSignedIn(url.href)) || !(await this.wants('look', url)) || !this.holds) return true;
+    this.note(`The page wanted to show ${url.host} in a frame. It stays empty, because the user is signed in there and did not allow it.`);
+    return false;
+  }
+
   /** One at a time, also when the agent asks for more. */
   work(job: BrowserJob, may: May, round: string, signal: AbortSignal): Promise<Did> {
     const mine = this.last.then(async () => {
@@ -220,7 +227,7 @@ export class Hand {
       case 'picture': {
         const box = job.number === null ? null : await this.boxOf((await this.element(job.number)).objectId);
         this.check(signal);
-        const picture = await withoutSecrets(body.contents, () => pictureOf(body.contents, { box, widest: WIDEST, room: 8 }));
+        const picture = await pictureForAgent(body.contents, box, WIDEST);
         if (!picture) throw new Refusal('There is nothing to see there now.');
         return { page: await this.where(), picture, small: await this.small() };
       }
@@ -369,8 +376,7 @@ export class Hand {
     if (await this.on<boolean>(objectId, IS_FILE)) throw new Refusal('This chooses a file from the computer of the user. Agents cannot do that: ask the user to do it.');
     const { x, y, width, height } = await this.boxOf(objectId);
     const at = { x: x + width / 2, y: y + height / 2 };
-    const covered = await this.on<string | null>(objectId, COVERED, at.x, at.y);
-    if (covered !== null) throw new Refusal(`Something else is on top of this element${covered ? ` (${visible(covered).slice(0, 80)})` : ''}. Close that first, or scroll by looking at another element.`);
+    await this.isFree(objectId, at);
     // The user sees what is about to be clicked.
     const line = { r: 224, g: 120, b: 40 };
     await this.quiet('Overlay.enable');
@@ -378,32 +384,35 @@ export class Hand {
     await sleep(200);
     await this.quiet('Overlay.hideHighlight');
     await this.quiet('Overlay.disable');
-    // The page had that time to put something else there.
-    if ((await this.on<string | null>(objectId, COVERED, at.x, at.y)) !== null) throw new Refusal('The page put something else on top of this element. Look again with browser_read.');
+    await this.isFree(objectId, at); // The page had that time to put something else there.
     const mouse = { ...at, button: 'left', clickCount: 1 };
-    await this.move(1, signal, async () => {
-      await ask('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at });
-      await Promise.all([ask('Input.dispatchMouseEvent', { type: 'mousePressed', ...mouse }), ask('Input.dispatchMouseEvent', { type: 'mouseReleased', ...mouse })]);
+    await besideFrames(this.body.contents, async () => {
+      await this.move(0, signal, () => ask('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at }));
+      await drawn(this.body.contents);
+      await this.isFree(objectId, at); // It notices the mouse too.
+      await this.move(1, signal, () => Promise.all([ask('Input.dispatchMouseEvent', { type: 'mousePressed', ...mouse }), ask('Input.dispatchMouseEvent', { type: 'mouseReleased', ...mouse })]));
     });
     return about;
   }
 
+  /** Nothing else is where the click would land. */
+  private async isFree(objectId: string, { x, y }: { x: number; y: number }) {
+    const covered = await this.on<{ what: string; isFrame: boolean } | null>(objectId, COVERED, x, y);
+    if (!covered) return;
+    const what = covered.what && ` (${visible(covered.what).slice(0, 80)})`;
+    if (covered.isFrame) throw new Refusal(`A frame that shows another page is there${what}, and a click would go to that page. Agents cannot click in frames: open that page by itself, or ask the user to do it.`);
+    throw new Refusal(`Something else is on top of this element${what}. Close that first, or look again with browser_read.`);
+  }
+
+  /** Without the keyboard: a key goes to what has the focus, and a page can give that to a frame of another site just before. */
   private async type(number: number, text: string, enter: boolean, signal: AbortSignal): Promise<string> {
-    const { ask } = this.body;
     const { objectId, about } = await this.element(number);
-    this.check(signal);
-    this.body.forgetInput();
-    this.movedAt = Date.now();
-    const how = await this.on<string>(objectId, PREPARE, text);
-    if (how === 'option') return about;
-    if (how !== 'field') throw new Refusal(how === 'none' ? 'There is no such option in this list. Look at it with browser_read.' : 'This is not a field that takes text, or it is turned off.');
-    await this.move(0, signal, () => (text ? ask('Input.insertText', { text }) : this.on(objectId, "function () { document.execCommand('delete'); }")));
-    if (enter) {
-      const key = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 };
-      await this.move(1, signal, async () => {
-        await Promise.all([ask('Input.dispatchKeyEvent', { type: 'keyDown', ...key, text: '\r', unmodifiedText: '\r' }), ask('Input.dispatchKeyEvent', { type: 'keyUp', ...key })]);
-      });
-    }
+    let how = '';
+    await this.move(0, signal, async () => (how = await this.on<string>(objectId, WRITE, text)));
+    if (how === 'none') throw new Refusal('There is no such option in this list. Look at it with browser_read.');
+    if (how === 'moved') throw new Refusal('The page moved the focus away from this field, so nothing was typed.');
+    if (how === 'other') throw new Refusal('This is not a field that takes text, or it is turned off.');
+    if (enter && how === 'field') await this.move(0, signal, () => this.on(objectId, ENTER));
     return about;
   }
 
@@ -437,16 +446,25 @@ const IS_FILE = `function () {
   return !!field && field.type === 'file';
 }`;
 
-/** What is there instead of the element, or null. */
+/** What is there instead of the element, or null. A frame counts also inside the element. */
 const COVERED = `function (x, y) {
+  const said = (one) => one ? one.tagName.toLowerCase() + (one.id ? '#' + one.id : '') : '';
+  let top = document.elementFromPoint(x, y);
+  while (top && top.shadowRoot) {
+    const inner = top.shadowRoot.elementFromPoint(x, y);
+    if (!inner || inner === top) break;
+    top = inner;
+  }
+  const frame = [top, this].find((one) => one && one.matches('${FRAMES}'));
+  if (frame) return { what: said(frame), isFrame: true };
   const hit = this.getRootNode().elementFromPoint(x, y);
-  if (hit && (hit === this || this.contains(hit) || hit.contains(this))) return null;
-  if (hit && this.control === hit) return null;
-  return hit ? hit.tagName.toLowerCase() + (hit.id ? '#' + hit.id : '') : '';
+  if (hit && (hit === this || this.contains(hit) || hit.contains(this) || this.control === hit)) return null;
+  return { what: said(hit), isFrame: false };
 }`;
 
-const PREPARE = `function (text) {
-  if (this.disabled || this.readOnly) return 'off';
+/** In one go, so that the page cannot come in between. What it does when the field gets the focus has happened then. */
+const WRITE = `function (text) {
+  if (this.disabled || this.readOnly) return 'other';
   if (this.matches('select')) {
     const wanted = text.trim();
     const found = [...this.options].find((one) => one.label.trim() === wanted || one.text.trim() === wanted) || [...this.options].find((one) => one.value === wanted);
@@ -462,7 +480,30 @@ const PREPARE = `function (text) {
   this.focus();
   if (isText) this.select();
   else getSelection().selectAllChildren(this);
+  const active = this.getRootNode().activeElement;
+  if (!active || (active !== this && !active.contains(this))) return 'moved';
+  document.execCommand(text ? 'insertText' : 'delete', false, text);
   return 'field';
+}`;
+
+/** What the key Enter does in a field, for the page and by itself. */
+const ENTER = `function () {
+  const key = (name) => this.dispatchEvent(new KeyboardEvent(name, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, charCode: name === 'keypress' ? 13 : 0, bubbles: true, cancelable: true, composed: true }));
+  if (key('keydown') && key('keypress')) {
+    const { form } = this;
+    if (this.matches('textarea')) document.execCommand('insertLineBreak');
+    else if (!this.matches('input')) document.execCommand('insertParagraph');
+    else {
+      this.dispatchEvent(new Event('change', { bubbles: true }));
+      if (form) {
+        const button = [...form.elements].find((one) => one.matches('button, input') && ['submit', 'image'].includes(one.type));
+        const fields = [...form.elements].filter((one) => one.matches('input') && !['button', 'checkbox', 'color', 'file', 'hidden', 'image', 'radio', 'range', 'reset', 'submit'].includes(one.type));
+        if (button) button.click();
+        else if (fields.length === 1) form.requestSubmit();
+      }
+    }
+  }
+  key('keyup');
 }`;
 
 function faultOf(name: string, params: object): string | null {

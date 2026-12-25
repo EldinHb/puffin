@@ -14,6 +14,8 @@ export interface Owner {
   refusedRequest(url: URL, reach: Reach, isPage: boolean): void;
   /** Whether its agent may be there. */
   mayVisit(url: URL): Promise<boolean>;
+  /** The same for a frame in the page. */
+  mayFrame(url: URL): Promise<boolean>;
   download(event: Electron.Event, item: Electron.DownloadItem): void;
 }
 
@@ -109,6 +111,7 @@ export class Profile {
       return false;
     }
     if (isPage && owner && !(await owner.mayVisit(url))) return false;
+    if ((resourceType === 'subFrame' || resourceType === 'object') && owner && !(await owner.mayFrame(url))) return false;
     // After a redirect, who sent it there asks.
     this.routes.set(id, farthest([from, to]));
     this.door.admit(url, to);

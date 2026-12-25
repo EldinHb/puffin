@@ -59,7 +59,7 @@ export class BrowserTools {
   /** Of one turn. */
   toolsFor(chatId: string, turn: ToolTurn): AgentTool[] {
     const chat = this.host.chats.get(chatId);
-    if (!chat || chat.byItself) return [];
+    if (!chat || chat.byItself || turn.isWorker) return [];
     const { projectId } = chat;
     /** Where the user said in this turn that it may click. */
     const acted = new Set<string>();
@@ -106,11 +106,14 @@ export class BrowserTools {
       const no = verdict === 'site' ? `The user did not allow ${site}. ${NO_WAY}` : `The user did not allow clicking and typing on ${site}. ${NO_WAY}`;
       if (refused.has(`${verdict} ${site}`)) return no;
       if (verdict === 'site') {
+        const mode = turn.mode();
+        // As the table in decide.ts has it. Where the user signed in, clicking asks again, but not with Full access.
+        const acts = mode === 'full' || (!isSignedIn && (mode === 'edits' || mode === 'auto')) ? ', also for clicking, typing and sending there' : isSignedIn ? '' : ', and with Accept edits or Auto also for clicking, typing and sending there';
         const yes = { site, signedIn: isSignedIn };
         const always = { rule: `the page of ${site} in the browser${isSignedIn ? ', also where you signed in' : ''}, in this project`, onChosen: () => this.keep(PROJECT + projectId, yes) };
         const isAllowed = await turn.approve({
           title: `Use ${site} in the browser`, detail: address,
-          reason: [nearly, signed, `A yes counts for ${site} in this chat.`].filter(Boolean).join(' '), always,
+          reason: [nearly, signed, `A yes counts for ${site} in this chat${acts}.`].filter(Boolean).join(' '), always,
         });
         if (!isAllowed) return refused.add(`site ${site}`), no;
         this.keep(CHAT + chatId, yes);

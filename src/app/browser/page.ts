@@ -191,6 +191,8 @@ export class Page implements Owner {
 
   mayVisit = (url: URL): Promise<boolean> => this.hand?.mayVisit(url) ?? Promise.resolve(true);
 
+  mayFrame = (url: URL): Promise<boolean> => this.hand?.mayFrame(url) ?? Promise.resolve(true);
+
   startedFrom(): Reach | null {
     const from = this.startReach;
     this.startReach = null;
