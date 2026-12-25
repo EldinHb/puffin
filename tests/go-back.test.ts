@@ -136,6 +136,35 @@ test('a commit of a rebase that stopped is told, and stays as long as what is ke
   expect(() => git('cat-file', '-e', made)).toThrow();
 });
 
+const SERIES: [string, () => void][] = [
+  ['cherry-pick', () => {
+    git('switch', '-q', 'side');
+    commit('b.txt', 'side\n', 'side again');
+    git('switch', '-q', 'main');
+    commit('b.txt', 'main\n', 'main again');
+    stops('cherry-pick', 'side~1', 'side');
+  }],
+  ['revert', () => {
+    for (const text of ['one', 'two']) for (const path of ['a.txt', 'b.txt']) commit(path, `${text}\n`, `${path} ${text}`);
+    stops('revert', '--no-edit', 'HEAD~3', 'HEAD~2');
+  }],
+];
+test.each(SERIES)('a solution that was committed in a series of %s is told and stays', async (what, begin) => {
+  begin();
+  const branch = git('rev-parse', 'main');
+  write('a.txt', 'solved\n');
+  git('add', 'a.txt');
+  git('commit', '-qm', 'solved by hand');
+  const made = git('rev-parse', 'HEAD');
+  stops(what, '--continue');
+  const { commits } = await goBack();
+  expect(commits).toEqual([{ id: made, title: 'solved by hand' }]);
+  expect([git('rev-parse', 'main'), git('status', '--short')]).toEqual([branch, '']);
+  cleanUp();
+  expect(git('show', `${made}:a.txt`)).toBe('solved');
+  expect((await kept())[0]!.commits).toEqual(commits);
+});
+
 test('a stash that clashes is said as a clash, and going back keeps the stash and what was solved', async () => {
   const states = await client.watch(g, 'state', one);
   write('a.txt', 'stashed\n');

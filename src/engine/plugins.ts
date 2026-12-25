@@ -53,6 +53,8 @@ export class Plugins {
   /** Every change of the engine. */
   saw(change: Change) {
     if (change.type !== 'turn' || change.turn.state === 'working') return;
+    // An older turn changes too, such as when Puffin has seen its work after all. Nobody waits for that one.
+    if (this.store.lastTurn(change.turn.chatId)?.id !== change.turn.id) return;
     const waiting = this.waiting.get(change.turn.chatId) ?? [];
     this.waiting.delete(change.turn.chatId);
     for (const go of waiting) go(change.turn);
