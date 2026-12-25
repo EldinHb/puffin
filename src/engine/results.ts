@@ -31,6 +31,12 @@ const UNPUT = new ProblemError('outdated', 'The copy of this chat is not as this
 const UNPUT_IN_PART = new ProblemError('outdated', UNPUT.message, 'Send a message. Puffin tries it again first.');
 const isAboutUnseen = (problem: Problem | null) => problem?.message === UNSEEN.message || problem?.message === UNPUT.message;
 
+/** Whether the card has these files already. An engine that was cut off can have kept them without telling the card. */
+const isShown = (result: ResultItem, made: Finished) => {
+  const about = (all: Pick<ChangedRepository, 'repositoryId' | 'files' | 'gaps' | 'clashes'>[]) => all.map(({ repositoryId, files, gaps, clashes = [] }) => ({ repositoryId, files, gaps, clashes }));
+  return isDeepStrictEqual(about(result.repositories), about(made.repositories));
+};
+
 /** The results of chats that have their own copies: tests, Accept, throwing away, and what a rewind does to them. */
 export class Results {
   /** By chat. */
@@ -48,6 +54,8 @@ export class Results {
   /** After a crash. Finishes or undoes what the engine itself was changing; nothing else goes on by itself. */
   async start() {
     for (const item of this.store.snapshot().items) if (item.kind === 'result') this.endTests(item.chatId);
+    // One without the other was decided by an engine from before there was a look: then neither the chat nor the card knows of it.
+    for (const job of this.store.jobs()) if (job.kind === 'put' && job.id === `put-${job.chatId}` && !this.store.jobs().some((one) => one.id === `look-${job.chatId}`)) this.toShow(job.chatId);
     for (const { itemId, ...outcome } of await this.copies.recover()) this.settle(itemId, outcome);
     for (const job of this.store.jobs()) {
       if (job.kind === 'late') await this.saveLate(job.itemId);
@@ -59,7 +67,6 @@ export class Results {
   async show(turn: Turn, proposed: Map<string, string>, add: (item: Added) => void) {
     let made = await this.copies.finish(this.store.chat(turn.chatId)!, turn);
     if (!this.store.isOpen) return;
-    this.setSeen(turn.chatId);
     for (const { repositoryId, paths } of made.leftOut) {
       const title = `Leave out what changed in ${this.store.repository(repositoryId)!.name}`;
       const about = `This chat may only read it, so this is not in the result: ${paths.slice(0, MOST_NAMED).join(', ')}${paths.length > MOST_NAMED ? ` and ${paths.length - MOST_NAMED} more` : ''}`;
@@ -78,8 +85,12 @@ export class Results {
       proposed.get(repositoryId) ?? message ?? (before?.repositories.find((one) => one.repositoryId === repositoryId && !one.accepted)?.message || this.subjectFor(turn));
     const toCards = () => made.repositories.map((one) => ({ ...one, message: messageOf(one), tests: null, accepted: null }));
     let repositories = toCards();
-    if (before?.state === 'open' && repositories.length && !made.isNew) {
-      if (proposed.size || isAboutUnseen(before.problem)) this.store.putItem({ ...before, problem: isAboutUnseen(before.problem) ? this.troubleOf(before) : before.problem, repositories: before.repositories.map((one) => ({ ...one, message: proposed.get(one.repositoryId) ?? one.message })) });
+    // From here on nobody looks again, so that is stored in one step with what the card says.
+    if (before?.state === 'open' && repositories.length && !made.isNew && isShown(before, made)) {
+      this.store.write(() => {
+        this.setSeen(turn.chatId);
+        if (proposed.size || isAboutUnseen(before.problem)) this.store.putItem({ ...before, problem: isAboutUnseen(before.problem) ? this.troubleOf(before) : before.problem, repositories: before.repositories.map((one) => ({ ...one, message: proposed.get(one.repositoryId) ?? one.message })) });
+      });
       return;
     }
     const hasAccept = before && this.store.jobs().some((job) => job.kind === 'accept' && job.id === before.id);
@@ -89,12 +100,12 @@ export class Results {
       if (await this.finishAccepts(turn.chatId)) {
         // The copies went on from there, so there is less to accept, or something to take out again.
         made = await this.copies.finish(this.store.chat(turn.chatId)!, turn);
-        this.setSeen(turn.chatId);
         repositories = toCards();
       }
       if (!this.store.isOpen) return;
     }
     this.store.write(() => {
+      this.setSeen(turn.chatId);
       if (before && !hasAccept) this.store.putItem({ ...before, state: 'replaced', problem: null });
       if (repositories.length) add({ kind: 'result', repositories, state: 'open', problem: this.clashIn(repositories), canBringBack: false });
     });
@@ -217,7 +228,8 @@ export class Results {
     const known = before.state === 'partly-accepted' ? before : this.findOpen(id);
     this.checkWish(known, messages, newBranch);
     const result = { ...known, repositories: known.repositories.map((one) => (one.accepted ? one : { ...one, message: messages.find(({ repositoryId }) => repositoryId === one.repositoryId)?.message ?? one.message })) };
-    if (this.isBehind(id.chatId) || isAboutUnseen(known.problem) || this.store.jobs().some((job) => job.kind === 'look' && job.chatId === id.chatId)) throw known.state === 'open' ? UNSEEN : UNSEEN_IN_PART;
+    const isPut = this.isPut(id.chatId) && known.problem?.message !== UNPUT.message;
+    if (this.isBehind(id.chatId) || isAboutUnseen(known.problem) || this.store.jobs().some((job) => job.kind === 'look' && job.chatId === id.chatId)) throw known.state === 'open' ? (isPut ? UNSEEN : UNPUT) : isPut ? UNSEEN_IN_PART : UNPUT_IN_PART;
     const clash = this.clashIn(known.repositories.filter(({ accepted }) => !accepted));
     if (clash) throw new ProblemError(clash.code, clash.message, clash.fix);
     if (messages.length) this.store.putItem(result); // What the user wrote stays, also when it cannot be accepted now.
@@ -316,14 +328,20 @@ export class Results {
       if (!(error instanceof ProblemError) && this.store.isOpen) this.store.putItem({ ...this.find(id), problem: (this.isPut(id.chatId) ? UNSEEN : UNPUT).problem });
       throw error;
     });
-    this.setSeen(id.chatId);
-    const result = this.find(id);
-    const messageOf = (repositoryId: string) => result.repositories.find((one) => one.repositoryId === repositoryId)?.message;
-    this.putKept(chat, made);
-    if (!made.isNew && by === 'engine') {
+    // In one step: otherwise nobody looks again after a crash in between, and the card stays as it was.
+    this.store.write(() => {
+      this.setSeen(id.chatId);
+      this.putKept(chat, made);
+      this.putCard(this.find(id), made, by);
+    });
+  }
+
+  private putCard(result: ResultItem, made: Finished, by: 'engine' | 'user') {
+    if (!made.isNew && by === 'engine' && isShown(result, made)) {
       this.store.putItem({ ...result, problem: this.clashIn(result.repositories) }); // With its tests, which are still true.
       return;
     }
+    const messageOf = (repositoryId: string) => result.repositories.find((one) => one.repositoryId === repositoryId)?.message;
     const repositories = made.repositories.map((one) => ({ ...one, message: messageOf(one.repositoryId) ?? one.message ?? '', tests: null, accepted: null }));
     // Nothing changed in why an Accept was refused, when the copy only has what the user did.
     const before = by === 'user' && !this.clashIn(result.repositories) && !isAboutUnseen(result.problem) ? result.problem : null;
@@ -375,7 +393,9 @@ export class Results {
       if (last?.state === 'partly-accepted' && isAboutUnseen(last.problem) && !this.isBehind(chatId)) this.store.putItem({ ...last, problem: null });
       this.toShow(chatId);
     }));
-    await this.carryOut(chatId);
+    const { isPut } = await this.carryOut(chatId);
+    // Without a turn there is no place in the chat that can say it.
+    if (!isPut && this.store.isOpen && !this.store.lastTurn(chatId)) throw new ProblemError('outdated', 'The chat is rewound, but Puffin could not put the files in its copy back yet.', 'Send a message. Puffin tries it again first.');
   }
 
   async undoRewind(chatId: string) {

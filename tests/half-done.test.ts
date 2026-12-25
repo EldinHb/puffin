@@ -1,5 +1,5 @@
-import { readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { expect, test } from 'vitest';
 import { Results } from '../src/engine/results.ts';
 import type { Store } from '../src/engine/store.ts';
@@ -25,7 +25,7 @@ const REFUSED: Record<string, (results: Results, store: Store) => Promise<unknow
   },
 };
 /** What only looks, belongs to an Accept or to a turn, or is a part of the others. */
-const OTHERS = ['constructor', 'isTesting', 'start', 'show', 'putKept', 'clashIn', 'isBehind', 'setSeen', 'tellUnseen', 'troubleOf', 'subjectFor', 'test', 'putTests', 'finishAccepts', 'endTests', 'goOn', 'diff', 'accept', 'checkWish', 'saveLate', 'settle', 'refresh', 'change', 'toShow', 'isPut', 'carryOut', 'showAgain', 'hasHidden', 'tellHidden', 'addStep', 'last', 'open', 'find', 'findOpen'];
+const OTHERS = ['constructor', 'isTesting', 'start', 'show', 'putKept', 'clashIn', 'isBehind', 'setSeen', 'tellUnseen', 'troubleOf', 'subjectFor', 'test', 'putTests', 'finishAccepts', 'endTests', 'goOn', 'diff', 'accept', 'checkWish', 'saveLate', 'settle', 'refresh', 'change', 'toShow', 'putCard', 'isPut', 'carryOut', 'showAgain', 'hasHidden', 'tellHidden', 'addStep', 'last', 'open', 'find', 'findOpen'];
 
 useHomes(undefined, 4);
 
@@ -109,4 +109,35 @@ test('when the card made way for another, what is there is accepted, and nothing
     return state;
   });
   expect(ends).toContain('accepted');
+});
+
+test('a start clears what Accepts left in git, but not while git is busy, and nothing of others', { timeout: 60_000 }, async () => {
+  const home = homes[0]!;
+  reset(home);
+  const inGit = (...path: string[]) => join(home, 'api/.git', ...path);
+  const make = (path: string, text = '') => {
+    mkdirSync(dirname(inGit(path)), { recursive: true });
+    writeFileSync(inGit(path), text);
+  };
+  make('puffin-accept/new/a.txt', 'made by git\n');
+  make('puffin-prepared-0123abcd/by', JSON.stringify({ pid: 999_999, started: 'long ago' }));
+  make('puffin-prepared-0123abcd/new/a.txt');
+  make('puffin-notes/mine.txt', 'of the user\n');
+  // This one still says what is half done.
+  make('../../web/.git/puffin-accept/index', 'x');
+  make('../../web/.git/puffin-accept/list', JSON.stringify({ branch: 'main', from: 'a', to: 'b', steps: [] }));
+  const left = () => readdirSync(inGit()).filter((name) => name.startsWith('puffin-') || name === 'index.lock').sort();
+  const start = async () => {
+    const { store, results, copies } = open(home);
+    await results.start();
+    await copies.cleared;
+    store.close();
+  };
+  make('index.lock');
+  await start();
+  expect(left()).toEqual(['index.lock', 'puffin-accept', 'puffin-notes', 'puffin-prepared-0123abcd']);
+  rmSync(inGit('index.lock'));
+  await start();
+  expect(left()).toEqual(['puffin-notes']);
+  expect(readdirSync(join(home, 'web/.git/puffin-accept')).sort()).toEqual(['index', 'list']);
 });
