@@ -57,7 +57,7 @@ The engine is a process of its own. After the app quits it finishes its turns, a
 | `worktrees.ts` | Makes a copy, keeps how it is, works out the result, plans an Accept, puts a copy back, recovers after a crash |
 | `own-repository.ts` | Makes the git repository of a copy, and carries commits, branches and large files between it and that of the user |
 | `take.ts` | Moves a branch of the user with its files. **The only code that writes in the user's folder.** `tests/take-*.test.ts` break it off, save files and make branches at every step; `tests/losses.test.ts` has each way in which it once lost work |
-| `moves.ts` | Discards, switches and pulls in the user's own repository, for the Git view. All of it goes through `take.ts`. `tests/take-more.test.ts` breaks it off at every step |
+| `moves.ts` | Discards, switches and pulls in the user's own repository, for the Git view. All of it goes through `take.ts`. `tests/moves.ts` breaks it off at every step |
 | `kept.ts` | Moves away instead of deleting, proves that a folder is ours, and empties what is older than 14 days. **The only code that deletes what could be of the user** |
 | `clone.ts` | Copies that share their room on the disk |
 | `commits.ts` | Commits and merges without files |
@@ -86,7 +86,7 @@ A copy is `<copies>/<10 letters>/<name of the repository>`, with a git repositor
 | The branch moved on | Accept merges beside the newer commits and says how many there were. When both changed the same lines, nothing changes and the agent can solve it |
 | The user is changing a file of the work, or is in a merge or rebase | Nothing changes, and the message names the file or what to finish |
 
-**With several repositories** Accept is one job. All plans are made first, and when one cannot, nothing changes and the message names it. After a crash or a fault it is finished; when that is not possible, what was done is undone; when that is not possible either, the result is “Accepted in part”, and Accept does the rest. `tests/several-crash.test.ts` and `tests/several-fault.test.ts` break it off at every step in two repositories. What changed in a repository that is only read is left out of the result, and a step says so. Two folders of one git repository, or one inside the other, cannot stand beside each other; neither can a folder without a commit.
+**With several repositories** Accept is one job. All plans are made first, and when one cannot, nothing changes and the message names it. After a crash or a fault it is finished; when that is not possible, what was done is undone; when that is not possible either, the result is “Accepted in part”, and Accept does the rest. `tests/several-crash.ts` and `tests/several-fault.ts` break it off at every step in two repositories. What changed in a repository that is only read is left out of the result, and a step says so. Two folders of one git repository, or one inside the other, cannot stand beside each other; neither can a folder without a commit.
 
 **Nothing in a copy reaches the user's repository:** not the stash, branches, tags, settings, hooks or staged files, in any mode. `tests/own-repository.test.ts` runs the git commands that would, and `begin` and `say` in `tests/worktree-client.ts` compare the user's whole repository before and after every turn. What remains: without the sandbox a command can name the user's own folder (`git -C ~/garden stash pop`). That asks and says so, whatever the allow rules say, but not in Full access. A script that does it is not seen.
 

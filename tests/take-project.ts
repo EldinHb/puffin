@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach } from 'vitest';
@@ -78,12 +78,21 @@ function makeProject() {
 export let commits: { from: string; to: string };
 export const take = (more: Partial<Take> = {}): Take => ({ repositoryId: 'r', repository: folder, branch: 'main', ...commits, ...more });
 export let template: string;
-export function copy(from: string, to: string) {
-  mkdirSync(to);
-  // This keeps two names of one file as they are, which the lock depends on.
-  execFileSync('/bin/sh', ['-c', 'tar -cf - -C "$1" . | tar -xpf - -C "$2"', '-', from, to]);
+/** Two names of one file stay that, which the lock depends on. Without another program, because this happens hundreds of times. */
+export function copy(from: string, to: string, linked = new Map<number, string>()) {
+  const about = lstatSync(from);
+  if (about.isDirectory()) {
+    mkdirSync(to);
+    for (const name of readdirSync(from)) copy(join(from, name), join(to, name), linked);
+  } else if (about.isSymbolicLink()) return symlinkSync(readlinkSync(from), to);
+  else if (linked.has(about.ino)) return linkSync(linked.get(about.ino)!, to);
+  else {
+    copyFileSync(from, to);
+    if (about.nlink > 1) linked.set(about.ino, to);
+  }
+  chmodSync(to, about.mode);
+  utimesSync(to, about.atime, about.mtime);
 }
-
 
 /** For the next `git` and `write`. */
 export const setFolder = (path: string) => (folder = path);

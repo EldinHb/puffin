@@ -315,9 +315,12 @@ test('the commit has the message of the user, or of the agent, or a first line t
 for (const dies of [false, true]) {
   test(`what a program still writes in a file that Accept replaced is kept, and the result says where${dies ? ', also when the engine dies meanwhile' : ''}`, async () => {
     let begun = await begin('echo six >> a.txt');
-    // It holds the file open, as an editor or a server does, and writes just after Accept.
-    execFileSync('/bin/sh', ['-c', '(exec 3>>a.txt; n=0; while ! grep -q six a.txt && [ $n -lt 600 ]; do n=$((n+1)); sleep 0.05; done; echo late >&3) >/dev/null 2>&1 &'], { cwd: project });
-    expect(await accept(begun)).toMatchObject({ ok: true });
+    // It holds the file open, as an editor or a server does, and writes just after Accept. During an Accept it would be refused.
+    execFileSync('/bin/sh', ['-c', '(exec 3>>a.txt; echo > ../is-open; n=0; while [ ! -e ../is-accepted ] && [ $n -lt 600 ]; do n=$((n+1)); sleep 0.05; done; echo late >&3) >/dev/null 2>&1 &'], { cwd: project });
+    // Opening it halfway would make a new file, and that is a change of the user.
+    await eventually(() => expect(existsSync(join(home, 'is-open'))).toBe(true));
+    expect(await accept(begun)).toEqual({ ok: true, value: {} });
+    write('is-accepted', '', home);
     if (dies) {
       await eventually(() => expect(readdirSync(keptHome).map((name) => readFileSync(join(keptHome, name, 'was/old/a.txt'), 'utf8')).join('')).toMatch(/late$/m));
       begun = await restart(begun.chatId);
