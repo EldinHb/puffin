@@ -283,9 +283,12 @@ export async function withOwnSettings<T>(worktree: string, { filters, isReadOnly
   try {
     await git(scratch, ['init', '--quiet', '--bare', '--template=', `--object-format=${format}`, scratch]);
     const lines = settings.filter((one) => isOfRepository(one) && ABOUT_FILES.has(one.name)).map(({ name, value }) => `[${name.split('.')[0]}]\n\t${name.split('.')[1]} = ${quoted(value)}\n`);
+    // Git set this for the disk of the scratch folder.
+    const capitals = settings.findLast(({ name }) => name === 'core.ignorecase');
+    const ignoresCase = quoted(!capitals ? 'false' : capitals.hasValue ? capitals.value : 'true');
     const wantsLfs = filters && settings.some(({ name }) => /^filter\.lfs\.(clean|process)$/.test(name));
     if (wantsLfs) lines.push(LFS_FILTER, `[lfs]\n\tstorage = ${quoted(lfsStorage(worktree, common, settings))}\n\tskipdownloaderrors = true\n`);
-    await appendFile(join(scratch, 'config'), `[core]\n\tbare = false\n${lines.join('')}`);
+    await appendFile(join(scratch, 'config'), `[core]\n\tbare = false\n\tignorecase = ${ignoresCase}\n${lines.join('')}`);
     await mkdir(join(scratch, 'info'), { recursive: true });
     const index = join(scratch, 'index');
     const shared = (await readdir(own)).filter((name) => name.startsWith('sharedindex.'));
@@ -458,7 +461,7 @@ export async function readFiles(repository: string, inCopy: InCopy): Promise<{ t
     // A file that is a folder with new files now.
     const folders = new Set<string>();
     for (const name of others) for (let up = dirname(name); up !== '.' && !folders.has(up); up = dirname(up)) folders.add(up);
-    const renamed = await namesOnDisk(repository, known);
+    const renamed = ignoresCapitals(repository) ? await namesOnDisk(repository, known) : new Map<string, string>();
     if (renamed.size) {
       await inCopy(['update-index', '--force-remove', '-z', '--stdin'], asInput([...renamed.keys()]));
       for (const [index, path] of known.entries()) known[index] = renamed.get(path) ?? path;
@@ -491,6 +494,12 @@ export async function readFiles(repository: string, inCopy: InCopy): Promise<{ t
   }
   await add(true);
   return { tree: await inCopy(['write-tree', '--missing-ok']), isOneMoment: false, hasEmptyRepository };
+}
+
+/** Judged by the disk itself, because the setting of git can come from another one. */
+function ignoresCapitals(repository: string): boolean {
+  const [own, other] = ['.git', '.GIT'].map((name) => lstatSync(join(repository, name), { throwIfNoEntry: false }));
+  return own !== undefined && own.ino === other?.ino;
 }
 
 const inOneCase = (name: string) => name.normalize().toLowerCase();
