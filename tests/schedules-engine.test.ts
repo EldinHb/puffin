@@ -5,7 +5,7 @@ import { manifest, schedules as contract, type When } from '../src/plugins/sched
 import { schedulesPlugin } from '../src/plugins/schedules/engine.ts';
 import { ScriptedCopies } from '../src/engine/scripted-copies.ts';
 import type { AgentAdapter } from '../src/engine/agents/agent.ts';
-import type { Item } from '../src/protocol/index.ts';
+import type { Item, TeamItem } from '../src/protocol/index.ts';
 import { eventually, firstOf, folder, naming, online, openTrusted, replaced, start, stop, until, type TestClient } from './engine-client.ts';
 
 // Scheduled runs in a real engine, with a clock that the test sets.
@@ -28,10 +28,10 @@ async function later(time: number) {
   clock.ahead += 31_000;
 }
 
-async function again({ idleTime, plugin = schedulesPlugin(clock), agent }: { idleTime?: number; plugin?: ReturnType<typeof schedulesPlugin>; agent?: AgentAdapter } = {}) {
+async function again({ idleTime, pace = 0, plugin = schedulesPlugin(clock), agent }: { idleTime?: number; pace?: number; plugin?: ReturnType<typeof schedulesPlugin>; agent?: AgentAdapter } = {}) {
   stop();
   const copies = new ScriptedCopies(0);
-  await start(0, agent ?? new FakeAgent(0, 'fake', copies), idleTime, () => copies, [plugin]);
+  await start(0, agent ?? new FakeAgent(pace, 'fake', copies), idleTime, () => copies, [plugin]);
   const client = await online();
   await eventually(() => expect(client.state.agents.map(({ id }) => id)).toEqual(['fake']));
   return client;
@@ -75,6 +75,43 @@ test('a run is an ordinary chat that knows its schedule, and what is always allo
   await eventually(() => expect(client.chat(next).turns.at(-1)).toMatchObject({ state: 'done' }));
   expect(client.chat(next).items.map(({ kind }) => kind)).not.toContain('approval');
   expect(shown()).toMatchObject({ needsUser: false, due: null });
+});
+
+test('a run lasts until its team is done: no second run beside it, also not while it waits for the user', async () => {
+  let chats: Host['chats'];
+  const real = schedulesPlugin(clock);
+  const client = await again({ pace: 5, plugin: { ...real, start: (host) => ((chats = host.chats), real.start(host)) } });
+  const scheduleId = await make(client, 'Share a garden, with a team: approval');
+  const shown = await last(client);
+  const runs = () => [...client.state.chats.values()].filter(({ chat }) => chat.schedule);
+  const { chatId } = await client.call(part, 'runNow', { scheduleId });
+  await until(client, chatId, 'Proposes a team');
+  expect(chats!.now(chatId)).toBe('asking');
+  const said: string[] = [];
+  void chats!.afterTurn(chatId).then((turn) => said.push(`${chats.get(chatId)!.team!.state} ${turn.number}`));
+  const card = client.chat(chatId).items.find((item): item is TeamItem => item.kind === 'team')!;
+  await client.ask('answerTeam', { ...naming(card), answer: { workers: card.workers.map(({ name, agentId, modelId, effortId }) => ({ name, agentId, modelId, effortId })), mode: card.mode, withReview: true }, text: null });
+  await until(client, chatId, 'Asks for approval');
+
+  // The lead is done with its turn, and the next time comes.
+  await later(HOUR);
+  await eventually(() => expect(shown().due?.waits).toMatchObject({ kind: 'run', chatId, isAsking: false }));
+  // The others got as far as they can without the one that asks.
+  await eventually(() => expect(chats!.now(chatId)).toBe('asking'));
+  await eventually(() => expect(shown()).toMatchObject({ needsUser: true, due: { waits: { kind: 'run', chatId, isAsking: true } } }));
+  expect(client.chat(chatId).turns.at(-1)!.state).toBe('done');
+  expect([runs().length, said]).toEqual([1, []]);
+
+  const item = client.chat(chatId).team!.workers.flatMap(({ items }) => items).find((one) => one.kind === 'approval' && one.state === 'open')!;
+  await client.ask('answerApproval', { ...naming(item), allowed: true });
+  await eventually(() => expect(runs()).toHaveLength(2));
+  const [first, second] = runs().sort((a, b) => a.chat.createdAt - b.chat.createdAt);
+  expect(first!.chat.team!.state).toBe('done');
+  // The last turn of the lead, in which it says what the team did.
+  const end = first!.turns.at(-1)!;
+  expect(end.number).toBeGreaterThan(1);
+  expect(second!.chat.createdAt).toBeGreaterThanOrEqual(end.endedAt!);
+  expect(said).toEqual([`done ${end.number}`]);
 });
 
 test('the engine stays for a schedule that is on, starts its chat without any window, and ends when it is off', async () => {

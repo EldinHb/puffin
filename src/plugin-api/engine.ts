@@ -145,7 +145,7 @@ export interface Host {
     get(chatId: string): Chat | undefined;
     /** The chat that `start` made for this message, also when a crash came before it could say so. */
     of(messageId: string): string | undefined;
-    /** Whether an agent works in it now, or waits for the user in the middle of its turn. */
+    /** Whether an agent or its team works in it now, or all who are at it wait for the user in the middle of their turn. */
     now(chatId: string): 'still' | 'working' | 'asking';
     /**
      * `said` is what others wrote, for the agent. With `ofOthers` its repositories hold that commit, which has to
@@ -176,7 +176,7 @@ export interface Host {
     signedOut(agentId: string): Promise<Problem | null>;
     /** Whether this turn failed because nobody was signed in, before the agent did anything. False when that is not known. */
     didNothing(turnId: string): boolean;
-    /** The last turn, once no agent is working in the chat. Also after a restart. */
+    /** The last turn, once no agent is working in the chat, and its team is done or stopped. Also after a restart. */
     afterTurn(chatId: string): Promise<Turn>;
     /** An item in the last turn of the chat, such as a draft that waits for the user. Returns its id. With an `id` that is there already, nothing happens. */
     addItem(chatId: string, item: NewItem, id?: string): string;

@@ -297,7 +297,7 @@ export class Chats {
     const before = Date.now() - PARK_AFTER;
     for (const chat of this.store.snapshot().chats) {
       if (!this.store.isOpen) return;
-      if (Math.max(chat.updatedAt, this.lookedAt.get(chat.id) ?? 0) >= before || this.running.has(chat.id)) continue;
+      if (Math.max(chat.updatedAt, this.lookedAt.get(chat.id) ?? 0) >= before || this.now(chat.id) !== 'still') continue;
       await this.withCopies(chat, (copies) => copies.park(chat));
       await this.parkWorkers(chat);
     }
@@ -418,22 +418,25 @@ export class Chats {
 
   /** True when nothing is going on, also not a turn that waits for the user. */
   isIdle(): boolean {
-    return this.running.size === 0 && !this.isBusy();
+    return this.running.size === 0 && !this.isBusy() && !this.teams?.isAnyAtWork();
   }
 
   private isBusy(): boolean {
     return this.changing.size > 0 || this.returning.size > 0 || (this.results?.isTesting ?? false) || (this.teams?.isBusy ?? false);
   }
 
+  /** A team works in the chat of its lead, also between two turns. It waits for the user when all who are at it do. */
   now(chatId: string): 'still' | 'working' | 'asking' {
-    const turn = this.running.get(chatId);
-    if (!turn) return 'still';
-    return turn.waiting.size ? 'asking' : 'working';
+    const isTeam = this.store.chat(chatId)?.team?.state === 'working';
+    const turns = [chatId, ...this.store.workers(chatId).map(({ id }) => id)].flatMap((id) => this.running.get(id) ?? []);
+    if (turns.some(({ waiting }) => waiting.size === 0) || (isTeam && this.teams!.isChecking(chatId))) return 'working';
+    if (turns.length) return 'asking';
+    return isTeam ? 'working' : 'still';
   }
 
   /** True when something goes on that does not wait for the user. */
   isWorking(): boolean {
-    return this.isBusy() || [...this.running.values()].some((turn) => turn.waiting.size === 0);
+    return this.isBusy() || [...this.running.values()].some((turn) => turn.waiting.size === 0) || (this.running.size === 0 && !!this.teams?.isAnyAtWork());
   }
 
   /** `read` gives what others wrote about its source. When that does not work, there is no chat. */

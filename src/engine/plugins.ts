@@ -54,12 +54,20 @@ export class Plugins {
 
   /** Every change of the engine. */
   saw(change: Change) {
-    if (change.type !== 'turn' || change.turn.state === 'working') return;
-    // An older turn changes too, such as when Puffin has seen its work after all. Nobody waits for that one.
-    if (this.store.lastTurn(change.turn.chatId)?.id !== change.turn.id) return;
-    const waiting = this.waiting.get(change.turn.chatId) ?? [];
-    this.waiting.delete(change.turn.chatId);
-    for (const go of waiting) go(change.turn);
+    if (change.type !== 'turn' && change.type !== 'chat') return;
+    const chat = change.type === 'chat' ? change.chat : this.store.chat(change.turn.chatId);
+    const chatId = chat?.lead?.chatId ?? chat?.id;
+    const waiting = chatId !== undefined && this.waiting.get(chatId);
+    if (!waiting || this.isAtWork(chatId)) return;
+    this.waiting.delete(chatId);
+    const turn = this.store.lastTurn(chatId)!;
+    for (const go of waiting) go(turn);
+  }
+
+  /** The chat, or the team that it leads. When a team stops, its workers still need a moment. */
+  private isAtWork(chatId: string): boolean {
+    const isAtTurn = (id: string) => this.store.lastTurn(id)?.state === 'working';
+    return isAtTurn(chatId) || this.store.chat(chatId)?.team?.state === 'working' || this.store.workers(chatId).some(({ id }) => isAtTurn(id));
   }
 
   /** What stands behind something that a chat is about. */
@@ -221,7 +229,7 @@ export class Plugins {
         afterTurn: (chatId) => {
           const turn = store.lastTurn(chatId);
           if (!turn) return Promise.reject(new ProblemError('not-found', 'This chat does not exist any more.'));
-          if (turn.state !== 'working') return Promise.resolve(turn);
+          if (!this.isAtWork(chatId)) return Promise.resolve(turn);
           return new Promise((resolve) => this.waiting.set(chatId, [...(this.waiting.get(chatId) ?? []), resolve]));
         },
         goOn: (chatId, message) => this.chats.goOn(chatId, message),

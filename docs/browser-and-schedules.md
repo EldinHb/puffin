@@ -151,6 +151,7 @@ Only you make or change one; an agent has no tool for it. **A run is an ordinary
 | Summer time | A 02:30 that does not exist runs at 03:00, when the clock is past it. When it comes twice, only the first counts |
 | Another time zone, or a clock set back | 09:00 is 09:00 where you are; the engine asks the system for the zone each time. What ran for a date and time does not run again |
 | Many due at once | Two scheduled runs work at a time, and who waits for you does not count; after sleep each begins 30 seconds later, when the network is back |
+| A run gets a team | It lasts until the team is done and the lead has said what came of it, or the team stops. It waits for you when all who are at it do |
 
 **Never twice.** A run has a key of its schedule and the date and time it was *meant* for, as on the wall clock. It is stored before the chat starts, and is also the message id of the first message, for which the engine already gives back the same chat instead of a second one. It looks at the clock every 15 seconds and sets no timers, so sleep needs no signal.
 

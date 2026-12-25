@@ -102,6 +102,12 @@ export class Teams {
     return this.checking.size > 0;
   }
 
+  /** A task of this team is coming in, or its tests run. */
+  isChecking = (leadId: string) => this.checking.has(leadId);
+
+  /** Also a team in which nobody has a turn, because it waits for a place. */
+  isAnyAtWork = () => [...this.leads()].some((id) => this.store.chat(id)?.team?.state === 'working');
+
   /** After a crash nothing goes on by itself. */
   start() {
     const watch = setInterval(() => (this.store.isOpen ? this.watch() : clearInterval(watch)), TIMES.look).unref();
