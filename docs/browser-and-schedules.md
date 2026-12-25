@@ -69,7 +69,7 @@ No tool runs a script in the page, or gives cookies, storage or the value of a p
 | The agent's page goes to another site, by a link or redirect | Stops there, and asks as if it was opened |
 | `file:`, addresses that open another app, camera, location, notifications, clipboard, full screen, printing, USB and the like | Refused for all |
 | New windows | None. The address opens in the same page for the agent, in a new tab for you: one for each click, and without a click only after your yes |
-| Downloads, uploads | You choose the place or the file in the system's dialog. A download needs a click, and macOS hears that it came from the web (Electron does not do that by itself). For the agent both are refused, and it hears that |
+| Downloads, uploads | You choose the place or the file in the system's dialog. A download needs a click. It comes together in Puffin's own data folder and only goes to your place once it is whole and marked as from the web, so macOS checks a program before it runs (Electron does not do that by itself). On a disk that cannot hold the mark it is saved without, and you hear it. The site only proposes a plain name: no folders, nothing hidden, no characters that turn the text around. For the agent both are refused, and it hears that |
 | `alert`, `confirm` and “leave this page?” | Shown to you in the bar. Electron has no `prompt`. The agent hears the text; the careful answer is given |
 | A wrong certificate | Refused, except for a server on this computer, after your yes and until Puffin quits |
 | A site that asks for a name and password in a dialog of the browser, or for a certificate of yours | Gets none, and you hear it |

@@ -1,4 +1,5 @@
-import { cpSync, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { cpSync, existsSync, readdirSync, readFileSync, statSync, watch } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { createSocket } from 'node:dgram';
 import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
@@ -186,12 +187,46 @@ test('after a click, a new page opens in a tab of its own, as far away as the fi
 
 test('a download after a click goes where the user says, and the system knows that it came from the web', async ({ web }) => {
   const place = join(web.home, 'garden.command');
-  await web.app.evaluate(({ session }, [path, projectId]) => session.fromPartition(`persist:browser-${projectId}`).on('will-download', (_, item) => item.setSavePath(path)), [place, web.p] as const);
+  const answer = (filePath: string | null) =>
+    web.app.evaluate(({ dialog }, filePath) => {
+      const all = globalThis as { asked?: unknown[] };
+      all.asked ??= [];
+      dialog.showSaveDialog = ((_: unknown, options: unknown) => (all.asked!.push(options), Promise.resolve({ canceled: filePath === null, filePath: filePath ?? '' }))) as never;
+    }, filePath);
+  const asked = () => web.app.evaluate(() => (globalThis as { asked?: { defaultPath: string }[] }).asked!.map(({ defaultPath }) => defaultPath));
+  const marksOf = (path: string) => execFileSync('/usr/bin/xattr', [path], { encoding: 'utf8' });
+  // At the first moment that it is there, it is whole and marked.
+  const first: string[] = [];
+  const watching = watch(web.home, (_, name) => name === 'garden.command' && !first.length && existsSync(place) && first.push(readFileSync(place, 'utf8'), marksOf(place)));
+  await answer(place);
   const page = await web.run(`onmousedown = () => { location.href = '/file' }`);
   await web.click(page.id);
-  await expect.poll(() => existsSync(place) && readFileSync(place, 'utf8')).toBe('echo hello');
-  await expect.poll(async () => (await import('node:child_process')).execFileSync('/usr/bin/xattr', [place], { encoding: 'utf8' })).toContain('com.apple.quarantine');
+  await expect.poll(() => existsSync(place)).toBe(true);
+  await expect.poll(() => first).toEqual(['echo hello', expect.stringContaining('com.apple.quarantine')]);
+  watching.close();
   expect(statSync(place).mode & 0o111).toBe(0);
+
+  // On another disk too.
+  const image = join(web.home, 'disk.dmg');
+  const disk = join(web.home, 'disk');
+  execFileSync('/usr/bin/hdiutil', ['create', '-quiet', '-size', '5m', '-fs', 'HFS+', '-volname', 'puffin-test', image]);
+  execFileSync('/usr/bin/hdiutil', ['attach', '-quiet', '-nobrowse', '-mountpoint', disk, image]);
+  try {
+    await answer(join(disk, 'x.command'));
+    await web.click(page.id);
+    await expect.poll(() => existsSync(join(disk, 'x.command'))).toBe(true);
+    expect(marksOf(join(disk, 'x.command'))).toContain('com.apple.quarantine');
+    expect(readdirSync(disk).filter((name) => name.endsWith('.part'))).toEqual([]);
+  } finally {
+    execFileSync('/usr/bin/hdiutil', ['detach', '-quiet', '-force', disk]);
+  }
+
+  // A user who does not want it after all, and a name that lies.
+  await answer(null);
+  const other = await web.run(`onmousedown = () => { location.href = '/named?' + encodeURIComponent('../../.ssh/.gpj\\u202Eevil\\u0007.command') }`);
+  await web.click(other.id);
+  await expect.poll(asked).toEqual(['garden.command', 'garden.command', expect.stringMatching(/^[^./\\\p{C}][^/\\\p{C}]*\.command$/u)]);
+  await expect.poll(() => readdirSync(join(web.home, 'browser-downloads'))).toEqual([]);
 });
 
 test('what a page asks with alert and confirm is for the user, and never covers the window', async ({ web }) => {

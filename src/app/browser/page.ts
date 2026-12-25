@@ -1,9 +1,8 @@
 import { WebContentsView, type AuthInfo, type DownloadItem, type Event, type Rectangle, type WebContents } from 'electron';
-import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { promisify } from 'node:util';
-import { PRODUCT, visible, type BrowserEvent, type Page as Shown, type Reach, type Refused } from '../../protocol/index.ts';
+import { visible, type BrowserEvent, type Page as Shown, type Reach, type Refused } from '../../protocol/index.ts';
 import { hostOf, shownAddress } from './addresses.ts';
+import { fileName } from './file-name.ts';
 import { drawn, lookAt, type Ask } from './point.ts';
 import type { Owner, Profile } from './profile.ts';
 
@@ -12,17 +11,12 @@ const FRESH = 2000;
 const LONGEST_TEXT = 2000;
 const STILL_QUALITY = 85;
 
-/** So that macOS checks a program that came from the web before it runs, as with other browsers. Electron does not do it. */
-async function markDownloaded(path: string) {
-  if (process.platform !== 'darwin') return;
-  const time = Math.floor(Date.now() / 1000).toString(16);
-  await promisify(execFile)('/usr/bin/xattr', ['-w', 'com.apple.quarantine', `0081;${time};${PRODUCT};`, path]);
-}
-
 export interface Around {
   /** Something of this page is different. */
   changed(): void;
   pointed(found: Pick<Extract<BrowserEvent, { type: 'pointed' }>, 'still' | 'box' | 'pointed' | 'written'>): void;
+  /** Asks the user where to, and says what went wrong. */
+  saves(item: DownloadItem, name: string, say: (text: string) => void): void;
   /** It wants another page, and a user who clicked. */
   opens(address: string, from: Reach): void;
   closed(): void;
@@ -179,17 +173,13 @@ export class Page implements Owner {
   }
 
   download(event: Event, item: DownloadItem) {
-    const name = visible(item.getFilename()).slice(0, 200);
+    const name = fileName(item.getFilename());
     if (!this.isFresh()) {
       event.preventDefault();
       return this.refuse(`This page wanted to save “${name}” on your computer without a click of you.`);
     }
     this.inputAt = 0; // One click saves one file.
-    item.setSaveDialogOptions({ defaultPath: item.getFilename(), title: `Save “${name}”`, properties: ['showOverwriteConfirmation', 'createDirectory'] });
-    item.once('done', (_, state) => {
-      if (state === 'interrupted') this.refuse(`“${name}” could not be saved whole.`);
-      if (state === 'completed') markDownloaded(item.getSavePath()).catch(() => this.refuse(`“${name}” is saved, but Puffin could not mark it as a file from the web. macOS will not check it when you open it.`));
-    });
+    this.around.saves(item, name, (text) => this.refuse(text));
   }
 
   private isFresh = () => Date.now() - this.inputAt < FRESH;

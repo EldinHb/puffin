@@ -6,6 +6,7 @@ import { hostOf, typedAddress } from './addresses.ts';
 import type { LookUp } from './door.ts';
 import { Page } from './page.ts';
 import { deleteProfile, keptProfiles, Profile } from './profile.ts';
+import { Downloads } from './save.ts';
 
 /** What the window asks of a browser, real or played. */
 export interface AnyBrowser {
@@ -28,6 +29,7 @@ export class Browser implements AnyBrowser {
   /** Hosts where the user clicked or typed, by project. */
   private readonly used: Record<string, string[]>;
   private readonly usedFile: string;
+  private readonly downloads: Downloads;
 
   constructor(
     private readonly window: BrowserWindow,
@@ -37,6 +39,7 @@ export class Browser implements AnyBrowser {
   ) {
     this.usedFile = join(folder, 'browser-used.json');
     this.used = readUsed(this.usedFile);
+    this.downloads = new Downloads(window, folder);
   }
 
   ask<M extends BrowserMethod>(method: M, params: BrowserParams<M>): Promise<BrowserResult<M>> {
@@ -107,6 +110,7 @@ export class Browser implements AnyBrowser {
     const page: Page = new Page(projectId, chatId, profile, {
       changed: () => void this.changed(page),
       pointed: (found) => this.tell({ type: 'pointed', pageId: page.id, ...found }),
+      saves: (item, name, say) => void this.downloads.save(item, name, say),
       opens: (address, from) => void this.openFrom(page, address, from),
       closed: () => {
         this.pages.delete(page.id);
