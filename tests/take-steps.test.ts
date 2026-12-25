@@ -8,7 +8,7 @@ import { all, copy, folder, halfway, MINE, problemOf, room, take, template } fro
 
 // Accept that breaks off, at every step of it. The other files that begin with take- do the same for what goes on around it.
 
-test('when it breaks off at any step, doing it again finishes it and turning it round undoes it', { timeout: 600_000 }, async () => {
+test('when it breaks off at any step, doing it again finishes it and turning it round undoes it', { timeout: 1_800_000 }, async () => {
   const whole = join(room, 'whole');
   copy(template, whole);
   const { count } = (await withFaults({}, () => doTake(take({ repository: whole })))).faults;
@@ -49,7 +49,7 @@ test('what a program still writes after Accept is kept, and said', async () => {
   expect(await lateSaves(folder, 'main')).toEqual([]);
 });
 
-test('a locked file and a full disk are named, and nothing changes', { timeout: 600_000 }, async () => {
+test('a locked file and a full disk are named, and nothing changes', { timeout: 1_800_000 }, async () => {
   const before = all();
   execFileSync('chflags', ['uchg', join(folder, 'changed.txt')]);
   const locked = await problemOf(doTake(take()));

@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { beforeEach, expect, test } from 'vitest';
@@ -408,4 +408,29 @@ test('a task that waits for the tests of another team says so, and that time is 
   } finally {
     LONGEST.time = before;
   }
+});
+
+test('a link by full path into the project leads into the copy of each agent, and to the project in the result', async () => {
+  symlinkSync(join(project, 'a.txt'), join(project, 'old'));
+  git('add', 'old');
+  git('commit', '-qm', 'a link');
+  const { client, projectId } = await openProject();
+  const before = wholeOf(project);
+  const one = await together(client, projectId, { Ada: 'ln -s "$PWD/b.txt" new; echo ada >> old', Bo: 'readlink old new; echo bo >> new' }, { after: { Bo: ['Ada'] } });
+  await isDone(one);
+  const places = ['Lead', 'Ada', 'Bo'].map((name) => one.copy(name));
+  expect(places.map((place) => ['old', 'new'].map((path) => lstatSync(join(place, path), { throwIfNoEntry: false }) && readlinkSync(join(place, path))))).toEqual([
+    [join(places[0]!, 'a.txt'), join(places[0]!, 'b.txt')],
+    [join(places[1]!, 'a.txt'), join(places[1]!, 'b.txt')],
+    [join(places[2]!, 'a.txt'), join(places[2]!, 'b.txt')],
+  ]);
+  const changed = (name: string) => one.tasks()[name]!.changes.flatMap(({ files }) => files.map(({ path, change }) => `${change} ${path}`)).sort();
+  expect([changed('Ada'), changed('Bo')]).toEqual([['added new', 'changed a.txt'], ['changed b.txt']]);
+  expect(filesIn(one)!.sort()).toEqual(['added new', 'changed a.txt', 'changed b.txt']);
+  // Nobody changed anything by hand.
+  expect(client.chat(one.chatId).chat.repositories.flatMap(({ worktree }) => worktree!.kept)).toEqual([]);
+  expect(client.chat(one.chatId).items.filter((item) => item.kind === 'step' && item.title.startsWith('Keep'))).toEqual([]);
+  expect(wholeOf(project)).toEqual(before);
+  expect(await accept(one)).toMatchObject({ ok: true });
+  expect(['old', 'new'].map((path) => git('show', `main:${path}`))).toEqual([join(project, 'a.txt'), join(project, 'b.txt')]);
 });

@@ -2,9 +2,15 @@ import type * as childProcess from 'node:child_process';
 import type * as fsPromises from 'node:fs/promises';
 import { PassThrough } from 'node:stream';
 import { promisify } from 'node:util';
-import { vi } from 'vitest';
+import { onTestFinished, vi } from 'vitest';
 
 // Breaks work off at every step of it. Import this before the code that is tested.
+
+/** Code that has the real functions already would never break off, and its test would prove nothing. */
+const loaded = (globalThis as { __vitest_worker__?: { evaluatedModules?: { idToModuleMap: Map<string, { importers: Set<string> }> } } }).__vitest_worker__?.evaluatedModules?.idToModuleMap;
+if (!loaded) throw new Error('tests/steps.ts cannot see which modules are loaded. Vitest changed; repair this check.');
+const tooEarly = [...loaded].flatMap(([id, { importers }]) => (/^(node:)?(fs\/promises|child_process)$/.test(id) ? [...importers].filter((one) => one.includes('/src/')) : []));
+if (tooEarly.length) throw new Error(`Import tests/steps.ts before the code that is tested. These have the real functions already: ${tooEarly.join(', ')}`);
 
 /** Counts what writes something, and breaks off there: for good, as a crash does, or only that once. */
 interface Faults {
@@ -89,15 +95,38 @@ vi.mock('node:child_process', async (original) => {
 /** After a crash nothing is written, in a database neither. */
 export const isDown = () => run.getStore()?.isDown === true;
 
-export const withFaults = <T>(given: Partial<Faults>, work: () => Promise<T>) => {
+/** Throws when the planned step never came. `mayMiss` is for work of which the number of steps is not the same each time. */
+export const withFaults = <T>({ mayMiss = false, ...given }: Partial<Faults> & { mayMiss?: boolean }, work: () => Promise<T>) => {
   const faults = { count: 0, at: Infinity, isCrash: true, isDown: false, code: 'ENOSPC', isAlways: false, ...given };
-  return run.run(faults, async () => ({ faults, result: await work() }));
+  return run.run(faults, async () => {
+    const result = await work();
+    if (!faults.count && !mayMiss) throw new Error('Nothing in this work was a step, so nothing could break off.');
+    if (given.at !== undefined && Number.isFinite(given.at) && faults.count < given.at && !mayMiss) throw new Error(`Step ${given.at} was planned to break off, and there were only ${faults.count}.`);
+    return { faults, result };
+  });
 };
+
+/**
+ * Does several rows of work next to each other. When one fails, or the test runs out of time, the others stop at
+ * the end of what they are doing, and only then the next test begins: it can use the same folders.
+ */
+export async function sideBySide(rows: ((isOver: () => boolean) => Promise<void>)[]) {
+  let isOver = false;
+  const all = Promise.allSettled(rows.map((row) => row(() => isOver).catch((error: unknown) => {
+    isOver = true;
+    throw error;
+  })));
+  onTestFinished(async () => {
+    isOver = true;
+    await all;
+  }, 600_000);
+  for (const one of await all) if (one.status === 'rejected') throw one.reason;
+}
 
 /** Does this for each number, a few at a time. */
 export async function forEach(count: number, work: (number: number) => Promise<void>) {
   let next = 1;
-  await Promise.all(Array.from({ length: 4 }, async () => {
-    while (next <= count) await work(next++);
+  await sideBySide(Array.from({ length: 4 }, () => async (isOver) => {
+    while (next <= count && !isOver()) await work(next++);
   }));
 }
