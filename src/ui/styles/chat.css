@@ -14,12 +14,13 @@
 .chat > .scroll { flex: 1; min-height: 0; }
 .chat > .scroll:focus-visible { outline-offset: -2px; border-radius: 0 0 var(--r-pane) var(--r-pane); }
 
-.col { max-width: 720px; margin: 0 auto; padding: 12px var(--pad) 20px; display: flex; flex-direction: column; gap: 16px; }
+/* However little a theme wants beside it, the scroll bar must not lie over a button. */
+.col { max-width: 720px; margin: 0 auto; padding: 12px max(var(--pad), 12px) 20px; display: flex; flex-direction: column; gap: 16px; }
 .turn { display: flex; flex-direction: column; gap: 16px; }
 
 .foot { width: 100%; }
 .new .foot { max-width: 620px; }
-.chat:not(.new) .foot { padding: 6px var(--pad) 14px; flex: none; }
+.chat:not(.new) .foot { padding: 6px max(var(--pad), 12px) 14px; flex: none; }
 .chat:not(.new) .foot > * { max-width: 720px; margin-inline: auto; }
 
 /* Lies over the end of the chat, so that nothing moves when it comes. */
