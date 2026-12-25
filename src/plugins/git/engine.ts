@@ -26,8 +26,8 @@ export const gitPlugin = {
   contract,
   start(host: Host): EngineHalf<typeof contract> {
     const own = new OwnGit(host);
-    /** What goes on now, in words. */
-    const busy = new Set<string>();
+    /** What goes on now, in words. Two repositories can do the same at once. */
+    const busy = new Set<{ what: string }>();
 
     async function topOf(repositoryId: string): Promise<string> {
       const { folder } = await host.folderOf({ kind: 'own', repositoryId });
@@ -39,12 +39,13 @@ export const gitPlugin = {
 
     /** The engine stays for this, also when all windows are closed. */
     async function during<T>(what: string, work: () => Promise<T>): Promise<T> {
-      busy.add(what);
+      const one = { what };
+      busy.add(one);
       host.changed();
       try {
         return await work();
       } finally {
-        busy.delete(what);
+        busy.delete(one);
         host.changed();
       }
     }
@@ -233,7 +234,7 @@ export const gitPlugin = {
         pulls: (_, send) => (send({ pulls: [], problem }), () => {}),
         watches: (_, send) => (send({ watches: [], means: [], notWith: [] }), () => {}),
       },
-      running: () => [...busy],
+      running: () => [...new Set([...busy].map(({ what }) => what))],
       stop: () => own.stop(),
     };
   },
