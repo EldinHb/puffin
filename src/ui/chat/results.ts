@@ -63,9 +63,12 @@ async function deal(result: ResultItem, name: string, done: string | null, work:
 
 const naming = ({ chatId, turnId, id }: ResultItem) => ({ chatId, turnId, itemId: id });
 
-export const accept = (result: ResultItem) =>
+/** Into the branch where the work began, or into a new one, which leaves the branch and the files of the user as they are. */
+export const accept = (result: ResultItem, newBranch?: string) =>
   deal(result, 'Accepting', 'Accepted', async () => {
-    await request('acceptResult', { ...naming(result), messages: changedMessages(result) }).catch((error: unknown) => {
+    // The rest goes where the first part went.
+    const into = newBranch ?? result.repositories.find(({ accepted }) => accepted?.isNewBranch)?.accepted?.branch;
+    await request('acceptResult', { ...naming(result), messages: changedMessages(result), ...(into && { newBranch: into }) }).catch((error: unknown) => {
       // The engine keeps this with the result, unless the disk is too full for that as well. It has to show all the same.
       if (error instanceof ProblemError && error.problem.code === 'disk-full' && result.state === 'open') showItem({ ...result, problem: error.problem });
       throw error;

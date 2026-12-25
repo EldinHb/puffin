@@ -219,6 +219,22 @@ test('the commits of the copy stay whole when git tidies up, there and in the fo
   expect(read('n700.txt')).toBe('700\n');
 });
 
+test('a turn ends well while git packs the refs of the user, and after a crash between a ref and what the store says', async () => {
+  const begun = await begin('echo one > one.txt');
+  git('pack-refs', '--all');
+  const lock = join(project, '.git/packed-refs.lock');
+  writeFileSync(lock, ''); // Git holds it while it packs, and leaves it behind when it is killed.
+  const packed = read('.git/packed-refs');
+  await begun.say('echo two > two.txt');
+  expect(filesIn(begun)).toEqual(['added one.txt', 'added two.txt']);
+  expect(read('.git/packed-refs')).toBe(packed);
+  rmSync(lock);
+  const ref = `refs/puffin/checkpoints/ended-${begun.chatId}`;
+  git('update-ref', ref, git('rev-parse', `${ref}~1`));
+  await begun.say('echo three > three.txt');
+  expect(filesIn(begun)).toEqual(['added one.txt', 'added three.txt', 'added two.txt']);
+});
+
 test('a shallow repository, a partial one, one with objects elsewhere, one with other numbers, and a linked worktree have copies that work', async () => {
   const from = `file://${project}`;
   write('second.txt', '2\n');

@@ -122,6 +122,16 @@ One task has one stage: **Plan, Build, Check, Finish**. Finish holds both work t
 - **Rewind** is on each of your messages. It takes chat and code back together.
 - **Approval windows** (push, install a plugin) use a fixed look that themes cannot reach.
 
+## GitHub
+
+- **In the Git list**, below the commits, are two folds: Pull requests and Issues. They are closed at first, and nothing is asked of GitHub until you open one. A repository that is not on GitHub has none. Each line says in a word or two what matters most, such as “Checks failed” or “To review”.
+- **An issue or pull request** is a tab with what others wrote. “Start a chat about this” opens a new chat with it above the message; you say what should happen and send it. A link pasted in a new chat does the same, and in the palette it opens the tab.
+- **What others wrote never looks like yours.** In the chat it is a line below your message that opens the tab.
+- **Accept into a new branch** is behind the arrow next to Accept. Your own branch and files stay as they are. After it there is one button, “Make a pull request”.
+- **A pull request to open and a review to post** are a short card in the chat, with the rest in a tab beside it, as a result has its changes. You change the texts, and leave out comments of a review. The tab says to which repository it goes and as whom, and nothing is sent before you press the button. What you wrote stays, also after a restart.
+- **Watching** starts in the tab of your own pull request. First it says what Puffin then does without asking. Its chat has a strip where the message box is in others: you read along, and stop it there. Comments of others stand in boxes with their name, each round is one line that opens to all that went to GitHub, and when it stops a card says why and how to go on. What the tests ask for is opened only when you tick it.
+- **Without a login** one line says what to do, and everything else in Git keeps working.
+
 ## Panes
 
 Drag a tab to a pane edge to split it, to the middle or the tab row to join it, or to the outer rim to split the whole area. A preview shows the result; Escape cancels.

@@ -1,9 +1,12 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { expect, test } from 'vitest';
 import { forEach, withFaults } from './steps.ts';
-import { AwayError, checkTake, doTake, lateSaves, lockIndex, stateOfTake, TornError, undoing, type Saved, type Take } from '../src/engine/take.ts';
+import { AwayError, checkTake, doTake, lateSaves, lockIndex, stateOfTake, tidyGuards, TornError, undoing, type Saved, type Take } from '../src/engine/take.ts';
 import { all, commits, copy, filesOf, folder, git, gitIn, problemOf, room, take, template, write } from './take-project.ts';
 
 // Ways in which an Accept once lost work of the user. Each of these did, before Accept moved files aside.
@@ -399,4 +402,34 @@ test('a file is away only for as long as it takes to give the new one its name',
     isAway ||= now;
   } }, () => doTake(take()));
   expect([isAway, seen]).toEqual([true, ['after rename', 'link']]);
+});
+
+test('the file with which one engine takes over a lock goes, unless an engine holds it, and nothing else does', async () => {
+  const place = realpathSync.native(mkdtempSync(join(tmpdir(), 'puffin-guards-')));
+  const names = ['puffin-lock-0123456789abcdef', 'puffin-lock-fedcba9876543210', 'puffin-lock-00000000000000ff', 'puffin-lock-mine', 'other'];
+  for (const name of names) writeFileSync(join(place, name), '');
+  writeFileSync(join(place, 'puffin-lock-1111111111111111-journal'), 'of an engine that died between the two');
+  writeFileSync(join(place, names[2]!), 'something');
+  const holder = new DatabaseSync(join(place, names[1]!));
+  holder.exec('begin exclusive');
+  await tidyGuards(place);
+  expect(readdirSync(place).sort()).toEqual([...names.slice(1), `${names[1]!}-journal`].sort());
+  holder.close();
+  await tidyGuards(place);
+  expect(readdirSync(place).sort()).toEqual(names.slice(2).sort());
+  rmSync(place, { recursive: true });
+});
+
+test('two that take over the same lock at once never both have it, also when the guard goes in between', async () => {
+  const own = join(folder, '.git');
+  const lock = join(own, 'index.lock');
+  const guards = () => readdirSync(realpathSync.native(tmpdir())).filter((name) => /^puffin-lock-[0-9a-f]{16}$/.test(name));
+  const guard = `puffin-lock-${createHash('sha256').update(lock).digest('hex').slice(0, 16)}`;
+  for (let round = 0; round < 20; round++) {
+    writeFileSync(lock, JSON.stringify({ pid: 99_998, started: 'long ago', id: String(round) }));
+    const got = (await Promise.all([1, 2, 3].map(() => lockIndex(own).catch(() => null)))).filter((one) => one !== null);
+    expect(got).toHaveLength(1);
+    await got[0]!.open();
+  }
+  expect(guards()).not.toContain(guard);
 });

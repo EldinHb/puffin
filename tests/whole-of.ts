@@ -22,7 +22,9 @@ export function wholeOf(place: string): Record<string, string> {
   const own = gitIn(place, 'rev-parse', '--absolute-git-dir');
   const common = resolve(place, gitIn(place, 'rev-parse', '--git-common-dir'));
   look(join(common, 'hooks'), '.git/hooks/');
-  for (const name of ['config', 'config.worktree', 'packed-refs', 'shallow', 'info/exclude']) if (existsSync(join(common, name))) all[`.git/${name}`] = readFileSync(join(common, name), 'utf8');
+  // Git packs the refs of Puffin along with those of the user.
+  if (existsSync(join(common, 'packed-refs'))) all['.git/packed-refs'] = readFileSync(join(common, 'packed-refs'), 'utf8').split('\n').filter((line) => !/^[0-9a-f]+ refs\/puffin\//.test(line)).join('\n');
+  for (const name of ['config', 'config.worktree', 'shallow', 'info/exclude']) if (existsSync(join(common, name))) all[`.git/${name}`] = readFileSync(join(common, name), 'utf8');
   return {
     ...all,
     head: readFileSync(join(own, 'HEAD'), 'utf8'),

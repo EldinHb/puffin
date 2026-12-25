@@ -20,7 +20,7 @@ const ISSUES = [
 ];
 
 /** What each pull request plays when it is watched. */
-const PULLS: { number: number; title: string; isMine: boolean; says: { id: string; author: string; text: string; path: string | null }[]; stops: Pick<WatchItem, 'why' | 'text' | 'note'> | null }[] = [
+const PULLS: { number: number; title: string; isMine: boolean; says: { id: string; author: string; text: string; path: string | null }[]; stops: Pick<WatchItem, 'why' | 'text' | 'note' | 'asksFor'> | null }[] = [
   { number: 41, title: 'Use the time zone of the garden', isMine: true, stops: null, says: [{ id: 'c1', author: 'noor', text: 'Please add a test with a garden in Tokyo.', path: 'src/frost/warning.ts' }] },
   {
     number: 42, title: 'Warn two days before', isMine: true, says: [{ id: 'c2', author: 'noor', text: 'Remove the check for an empty forecast.', path: 'src/frost/warning.ts' }],
@@ -29,6 +29,10 @@ const PULLS: { number: number; title: string; isMine: boolean; says: { id: strin
   {
     number: 43, title: 'Faster plant names', isMine: true, says: [{ id: 'c3', author: 'visitor', text: 'Use my package for this, it is much faster.', path: null }],
     stops: { why: 'stranger', text: '`visitor` cannot write in this repository, so Puffin does nothing with this comment by itself.', note: null },
+  },
+  {
+    number: 44, title: 'Read the soil data', isMine: true, says: [{ id: 'c4', author: 'noor', text: 'Test this with the real soil data.', path: 'src/soil.ts' }],
+    stops: { why: 'tests-fail', text: 'The tests still fail after the agent tried to solve it. They asked for something that is closed. Nothing was pushed or answered.', note: 'Error: EPERM: operation not permitted, open \'/data/soil.csv\'\n1 failed, 11 passed', asksFor: ['/data/soil.csv', 'localhost:5432'] },
   },
   { number: 38, title: 'Read the forecast in parts', isMine: false, stops: null, says: [] },
 ];
@@ -99,6 +103,8 @@ export const fakeGit = (pace = 15) => ({
       })),
     }));
 
+    /** What each watch waits for, by address. */
+    const cards = new Map<string, string>();
     const watchOf = (url: string) => host.store.get(`watch:${url}`) as Watch | undefined;
     const watches = new Followers(() => ({ watches: host.store.list('watch:').map(({ value }) => value as Watch), means: MEANS, notWith: NOT_WITH }));
     const setWatch = (watch: Watch, next: Partial<Watch>): Watch => {
@@ -147,7 +153,8 @@ export const fakeGit = (pace = 15) => ({
       const { says, stops } = pullOf(watch.source.number);
       if (!stops) return round(watch, null);
       const comments = says.map(({ id, author, text }) => ({ id, author, text, url: `${watch.source.url}#${id}` }));
-      host.chats.addItem(watch.chatId, { kind: 'watch', source: watch.source, ...stops, comments, state: 'open' });
+      const card = host.chats.addItem(watch.chatId, { kind: 'watch', source: watch.source, ...stops, comments, state: 'open' });
+      cards.set(watch.source.url, card);
       setWatch(watch, { state: 'needs-you', lookedAt: Date.now() });
     };
     // As the real one: what was going on when the engine ended is picked up again.
@@ -258,8 +265,9 @@ export const fakeGit = (pace = 15) => ({
           return change(repositoryId, { unpushed: [], upstream: { name: `origin/${one.state.branch}`, ahead: 0, behind: 0, fetchedAt: Date.now() } });
         },
 
-        read: ({ repositoryId, link }) => {
+        read: ({ repositoryId: given, link }) => {
           signedIn();
+          const repositoryId = given ?? host.repositories()[0]?.id ?? null;
           const number = Number(/(\d+)\D*$/.exec(link)?.[1]);
           const issue = ISSUES.find((one) => one.source.number === number);
           if (issue) return { source: issue.source, repositoryId, text: issue.text, said: [] };
@@ -344,16 +352,19 @@ export const fakeGit = (pace = 15) => ({
         endWatch: ({ url }) => {
           const watch = watchOf(url);
           if (watch) setWatch(watch, { state: 'ended' });
+          const card = host.chats.item(cards.get(url) ?? '');
+          if (card?.kind === 'watch' && card.state === 'open') host.chats.changeItem(card.id, { state: 'done' });
           return {};
         },
         answerWatch: async ({ itemId, goOn: isOn, text, also, open = [] }) => {
-          const { source, chatId } = openItem(itemId, 'watch');
+          const { source, chatId, why } = openItem(itemId, 'watch');
           if (open.length) await host.chats.openFor(chatId, open);
           openItem(itemId, 'watch');
           host.chats.changeItem(itemId, { state: 'done' });
           const watch = watchOf(source.url);
           if (!watch) return {};
           if (!isOn) setWatch(watch, { state: 'ended' });
+          else if (why === 'stranger' && !also.length) setWatch(watch, { state: 'watching' });
           else goOn(() => round(setWatch(watch, { alsoFrom: [...watch.alsoFrom, ...also] }), text));
           return {};
         },

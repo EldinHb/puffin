@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, lstatSync, readFileSync, readlinkSync, mkdirSync, readdirSync, statSync, type Stats } from 'node:fs';
 import { link, lstat, mkdir, open, readdir, readFile, readlink, rename, rm, symlink, writeFile } from 'node:fs/promises';
-import { dirname, join, relative, sep } from 'node:path';
-import type { Days } from './days.ts';
+import { basename, dirname, join, relative, sep } from 'node:path';
+import { A_DAY, type Days } from './days.ts';
 import { logFault } from './log.ts';
 import { isInside, realPath } from './paths.ts';
 
@@ -177,11 +177,23 @@ export async function keptIn(place: string): Promise<KeptThing[]> {
   return all.flat();
 }
 
-/** How many days of Puffin it still stays. Null when it is never emptied. */
+/** How many more days Puffin has to count before it goes. Null when it is never emptied. */
 export function daysLeft({ isKnown, keptAt, seen }: About, { id, count }: Days): number | null {
   if (!isKnown) return null;
-  return keptAt === 0 ? 0 : Math.max(0, KEEP_DAYS - (count - (seen?.[id] ?? count)));
+  // The day on which it came counts too, but was not a whole one. So it goes one count later.
+  return keptAt === 0 ? 0 : Math.max(0, KEEP_DAYS + 1 - (count - (seen?.[id] ?? count)));
 }
+
+/** What to say: never more than what was promised. And the earliest moment on which it can go. */
+export function stays(about: About, days: Days): { daysLeft: number | null; until: number | null } {
+  const left = daysLeft(about, days);
+  if (left === null) return { daysLeft: null, until: null };
+  return { daysLeft: Math.min(KEEP_DAYS, left), until: Date.now() + Math.max(0, left * A_DAY - (days.passed ?? 0)) };
+}
+
+/** One that was being deleted, and that did not work until the end. */
+const GOING = 'going-';
+const isGoing = (folder: string) => basename(folder).startsWith(GOING);
 
 /** The only place where the engine deletes: what lies there long enough, and is certain to be its own. */
 export async function emptyKept(place: string, days: Days) {
@@ -189,7 +201,7 @@ export async function emptyKept(place: string, days: Days) {
   for (const { folder, about } of await keptIn(place)) {
     // One that cannot be deleted does not hold up the others.
     try {
-      if (daysLeft(about, days) === 0) await deleteKept(place, folder);
+      if (daysLeft(about, days) === 0 || isGoing(folder)) await deleteKept(place, folder);
       else if (about.isKnown && about.seen?.[days.id] === undefined && isProven(place, folder, about.identity ?? '')) await writeWhole(join(folder, 'about.json'), `${JSON.stringify({ ...about, seen: { ...about.seen, [days.id]: days.count } }, null, 2)}\n`);
     } catch (error) {
       logFault('emptying what was kept', error);
@@ -202,7 +214,7 @@ export async function deleteKept(place: string, folder: string): Promise<boolean
   const about = (await keptIn(place)).find((one) => one.folder === folder)?.about;
   if (!about || !isProven(place, folder, about.identity ?? '')) return false;
   // Under a new name nobody else is in it any more. A link in it is deleted, and not what it leads to.
-  const going = join(place, `going-${randomUUID().slice(0, 8)}`);
+  const going = join(place, `${GOING}${randomUUID().slice(0, 8)}`);
   await rename(folder, going);
   if (!isProven(place, going, about.identity!)) {
     await rename(going, folder);

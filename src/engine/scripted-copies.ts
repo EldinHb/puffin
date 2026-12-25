@@ -27,6 +27,10 @@ const DIFFS: Record<string, FileDiff> = {
 const RUNNABLE: ChangedFile = { path: 'scripts/water.sh', added: 0, removed: 0, change: 'changed', canRun: true };
 const PICTURE: ChangedFile = { path: 'assets/tomato.png', added: 0, removed: 0, change: 'added', isBinary: true };
 
+/** What clashes is on the list too when it is as it was on the branch. */
+const withClashing = (files: ChangedFile[], clashes: string[] = []): ChangedFile[] =>
+  [...files, ...clashes.filter((path) => !files.some((file) => file.path === path)).map((path) => ({ path, added: 0, removed: 0, change: 'changed' as const, isBinary: true }))];
+
 /** Twenty thousand lines, of which one in five hundred changed. */
 const LARGE: ChangedFile = { path: 'src/plants.ts', added: 40, removed: 40, change: 'changed' };
 const plants = (change: string) => Array.from({ length: 20_000 }, (_, line) => `export const plant${line} = { row: ${line}, name: "${line % 500 === 250 ? change : 'Bean'}" };\n`).join('');
@@ -175,7 +179,7 @@ export class ScriptedCopies implements Copies {
     // Commits on a branch that is not in the result.
     const here = first !== undefined && copy.text.includes('other branch') ? [first] : [];
     const kept = here.map((repositoryId) => ({ repositoryId, kept: [{ name: 'feature', ref: `refs/puffin/kept/${chat.id.slice(0, 8)}/heads/feature` }] }));
-    return Promise.resolve({ repositories: changed.map(({ repositoryId }) => ({ repositoryId, files: files[repositoryId]!, gaps, ...(repositoryId === first && clashes), skippedHooks: copy.text.includes('hook') ? ['pre-commit'] : [], message: copy.text.includes('unnamed') ? null : repositoryId !== first && copy.text.includes('own message') ? 'Give each garden its time zone' : PROPOSED })), isNew, leftOut: [], branches: here.map((repositoryId) => ({ repositoryId, names: ['feature'] })), kept });
+    return Promise.resolve({ repositories: changed.map(({ repositoryId }) => ({ repositoryId, files: withClashing(files[repositoryId]!, repositoryId === first ? clashes.clashes : []), gaps, ...(repositoryId === first && clashes), skippedHooks: copy.text.includes('hook') ? ['pre-commit'] : [], message: copy.text.includes('unnamed') ? null : repositoryId !== first && copy.text.includes('own message') ? 'Give each garden its time zone' : PROPOSED })), isNew, leftOut: [], branches: here.map((repositoryId) => ({ repositoryId, names: ['feature'] })), kept });
   }
 
   diff(_: Chat, __: ResultItem, ___: string, path: string): Promise<FileDiff> {

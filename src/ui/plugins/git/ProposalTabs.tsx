@@ -1,0 +1,213 @@
+import { useEffect, type ReactNode } from 'react';
+import type { TabProps } from '../../../plugin-api/index.ts';
+import { toProblem, type Item, type PullRequestItem, type ReviewItem } from '../../../protocol/index.ts';
+import { partsOf } from '../../changes/open.ts';
+import { Notice } from '../../chat/Notice.tsx';
+import { SourceLink } from '../../chat/SourceLink.tsx';
+import { engineState, loadChat, useEngine } from '../../client.ts';
+import { Switch } from '../../components/Switch.tsx';
+import { useProblem } from '../../lib/problems.ts';
+import { useStore } from '../../lib/store.ts';
+import { plural } from '../../lib/text.ts';
+import { accounts, nameOf } from './github.ts';
+import { drop, editPull, editReview, openPulls, postReview, pullEdits, pullKey, reviewEdits, reviewOf, useCall, waitingDrafts, type Says } from './proposals.ts';
+
+const itemOf = (about: string, state = engineState()): Item | undefined => {
+  const [chatId, itemId] = partsOf(about);
+  return state.chats.get(chatId)?.items.find(({ id }) => id === itemId);
+};
+
+/** What was put away is gone. Of a chat that is not here as a whole yet, nobody knows. */
+export function isProposalThere(about: string): boolean {
+  const chat = engineState().chats.get(partsOf(about)[0]);
+  const item = itemOf(about);
+  if (!item) return chat?.loaded === false;
+  return (item.kind === 'pull-request' || item.kind === 'review') && item.state !== 'dropped';
+}
+
+/** The whole chat has to be here before an item in it can be shown. */
+function useItem(about: string) {
+  const [chatId] = partsOf(about);
+  const item = useEngine((state) => itemOf(about, state));
+  const mustLoad = useEngine((state) => state.connection === 'online' && !item && state.chats.get(chatId)?.loaded === false);
+  const [problem, setProblem] = useProblem();
+  useEffect(() => {
+    if (!mustLoad) return;
+    loadChat(chatId).then(
+      () => setProblem(null),
+      (error: unknown) => setProblem(toProblem(error)),
+    );
+  }, [chatId, mustLoad, setProblem]);
+  return { item, problem };
+}
+
+const Page = ({ label, children }: { label: string; children: ReactNode }) => (
+  <div className="scroll" tabIndex={0} data-first role="region" aria-label={label}>
+    <div className="col page source">{children}</div>
+  </div>
+);
+
+/** Before anything is sent: as whom, and to where. */
+function Sender({ repositoryId, to }: { repositoryId: string; to: string }) {
+  const { value } = accounts.use({ repositoryId });
+  if (value?.problem) return <Notice problem={value.problem} />;
+  return (
+    <p className="dim">
+      Nothing is sent yet. It goes to <b>{to}</b>
+      {value?.login && (
+        <>
+          {' '}
+          as <b>{value.login}</b>
+        </>
+      )}
+      .
+    </p>
+  );
+}
+
+export function DraftTab({ about }: TabProps) {
+  const { item, problem } = useItem(about);
+  return (
+    <Page label="Pull request to open">
+      {problem && <Notice problem={problem} />}
+      {item?.kind === 'pull-request' && <Drafts item={item} />}
+    </Page>
+  );
+}
+
+function Drafts({ item }: { item: PullRequestItem }) {
+  const { isBusy, problem } = useCall(item.id);
+  const waiting = waitingDrafts(item);
+  const opened = item.drafts.flatMap(({ opened }) => opened ?? []);
+  const wrong = problem ?? item.problem;
+  return (
+    <>
+      <h2>{waiting.length > 1 ? `${waiting.length} pull requests to open` : waiting.length ? 'Pull request to open' : opened.length > 1 ? 'The pull requests are open' : 'The pull request is open'}</h2>
+      {opened.map((source) => (
+        <SourceLink key={source.url} source={source} />
+      ))}
+      {waiting.map((draft) => (
+        <Draft key={draft.repositoryId} itemId={item.id} draft={draft} isBusy={isBusy} />
+      ))}
+      {wrong && <Notice problem={wrong} />}
+      {waiting.length > 0 && (
+        <div className="row end">
+          <button type="button" className="text" aria-disabled={isBusy || undefined} onClick={() => void drop(item)}>
+            Put away
+          </button>
+          <button type="button" className="filled" aria-disabled={isBusy || undefined} onClick={() => void openPulls(item)}>
+            {isBusy ? 'Opening…' : waiting.length > 1 ? `Open ${waiting.length} pull requests` : 'Open pull request'}
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
+
+function Draft({ itemId, draft: { repositoryId, repository, branch, base, title, text }, isBusy }: { itemId: string; draft: PullRequestItem['drafts'][number]; isBusy: boolean }) {
+  const key = pullKey(itemId, repositoryId);
+  const own = useStore(pullEdits, (all) => all[key]);
+  return (
+    <section className="promptform" aria-label={`Pull request for ${repository}`}>
+      <Sender repositoryId={repositoryId} to={repository} />
+      <p className="dim">
+        <code>{branch}</code> into <code>{base}</code>
+      </p>
+      <label>
+        <span>Title</span>
+        <input className="input" readOnly={isBusy} value={own?.title ?? title} onChange={(event) => editPull(key, { title: event.target.value })} />
+      </label>
+      <label>
+        <span>Text</span>
+        <textarea className="input" rows={6} readOnly={isBusy} value={own?.text ?? text} onChange={(event) => editPull(key, { text: event.target.value })} />
+      </label>
+      <div className="setting">
+        <span>Open it as a draft</span>
+        <Switch isOn={own?.isDraft ?? false} label={`Open it as a draft, for ${repository}`} onChange={(isDraft) => editPull(key, { isDraft })} />
+      </div>
+    </section>
+  );
+}
+
+export function ReviewTab({ about }: TabProps) {
+  const { item, problem } = useItem(about);
+  return (
+    <Page label="Review to post">
+      {problem && <Notice problem={problem} />}
+      {item?.kind === 'review' && <Review item={item} />}
+    </Page>
+  );
+}
+
+const SAYS: Record<Says, string> = { comment: 'Only comment', approve: 'Approve', 'ask-changes': 'Ask for changes' };
+
+function Review({ item }: { item: ReviewItem }) {
+  const { isBusy, problem } = useCall(item.id);
+  const edit = useStore(reviewEdits, (all) => all[item.id]);
+  const chat = useEngine((state) => state.chats.get(item.chatId)?.chat);
+  const { source, posted } = item;
+  const { says, text, comments } = reviewOf(item, edit);
+  if (posted) {
+    return (
+      <>
+        <h2>The review is posted</h2>
+        <SourceLink source={source} />
+        <div className="row">
+          <button type="button" className="tonal" onClick={() => void window.puffin.openLink(posted.url)}>
+            Open on GitHub
+          </button>
+        </div>
+      </>
+    );
+  }
+  const count = comments.filter(({ isTicked }) => isTicked).length;
+  const wrong = problem ?? item.problem;
+  const tick = (id: string, isTicked: boolean) => editReview(item.id, { left: comments.filter((one) => (one.id === id ? !isTicked : !one.isTicked)).map((one) => one.id) });
+  return (
+    <>
+      <div>
+        <h2>{source.title}</h2>
+        <p className="dim">Review of {nameOf(source).toLowerCase()}</p>
+      </div>
+      {chat && <Sender repositoryId={chat.repositories[0]!.repositoryId} to={source.repository} />}
+      <div className="promptform">
+        <label>
+          <span>About the whole</span>
+          <textarea className="input" rows={2} readOnly={isBusy} value={text} onChange={(event) => editReview(item.id, { text: event.target.value })} />
+        </label>
+        <div className="seg" role="group" aria-label="What the review says">
+          {(Object.keys(SAYS) as Says[]).map((one) => (
+            <button key={one} type="button" aria-pressed={one === says} onClick={() => editReview(item.id, { says: one })}>
+              {SAYS[one]}
+            </button>
+          ))}
+        </div>
+      </div>
+      {comments.map(({ id, path, line, side, code, text, isTicked }) => {
+        const place = `${path}:${line}`;
+        return (
+          <section key={id} className="promptform comment" aria-label={`Comment on ${place}`}>
+            <label className="tickline">
+              <input type="checkbox" aria-label={`Post the comment on ${place}`} checked={isTicked} onChange={() => tick(id, !isTicked)} />
+              <code>{place}</code>
+              {side === 'old' && <small className="dim">A line that is gone</small>}
+            </label>
+            <pre>{code}</pre>
+            {isTicked && (
+              <textarea className="input" rows={1} aria-label={`What to say on ${place}`} readOnly={isBusy} value={text} onChange={(event) => editReview(item.id, { texts: { ...edit?.texts, [id]: event.target.value } })} />
+            )}
+          </section>
+        );
+      })}
+      {wrong && <Notice problem={wrong} />}
+      <div className="row end">
+        <button type="button" className="text" aria-disabled={isBusy || undefined} onClick={() => void drop(item)}>
+          Put away
+        </button>
+        <button type="button" className="filled" aria-disabled={isBusy || undefined} onClick={() => void postReview(item)}>
+          {isBusy ? 'Posting…' : count ? `Post with ${plural(count, 'comment')}` : 'Post'}
+        </button>
+      </div>
+    </>
+  );
+}

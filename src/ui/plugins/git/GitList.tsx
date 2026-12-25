@@ -18,6 +18,7 @@ import { Refused, Slow } from '../Refused.tsx';
 import { pluginsOn } from '../registry.ts';
 import { newTerminal } from '../terminal/terminals.ts';
 import { useWhere } from '../where.ts';
+import { GitHubLists } from './GitHubLists.tsx';
 import { CHANGES, FROM } from './names.ts';
 import { askPush, branchesOf, branchName, change, commit, discard, forgetSaved, giveUp, lookForNew, messages, nextCommit, openDiff, pull, push, removeBranch, states, switchTo, tick, ticked, useDoing, write } from './repository.ts';
 
@@ -69,6 +70,7 @@ function Shown({ repositoryId, state }: { repositoryId: string; state: GitState 
       {state.busyWith && <Unfinished repositoryId={repositoryId} what={state.busyWith} />}
       <Changes repositoryId={repositoryId} state={state} />
       <Commits repositoryId={repositoryId} state={state} />
+      <GitHubLists repositoryId={repositoryId} />
     </>
   );
 }

@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { constants, lstatSync, statfsSync } from 'node:fs';
 import { access, copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { dirname, join, relative, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { ProblemError, type ChangedFile, type Turn } from '../protocol/index.ts';
 import { cloneFiles } from './clone.ts';
@@ -316,11 +316,14 @@ export async function withOwnSettings<T>(worktree: string, { filters, isReadOnly
   try {
     const config = await emptyConfig(format);
     const lines = settings.filter((one) => isOfRepository(one) && ABOUT_FILES.has(one.name)).map(({ name, value }) => `[${name.split('.')[0]}]\n\t${name.split('.')[1]} = ${quoted(value)}\n`);
+    // Git set this for the disk of the scratch folder.
+    const capitals = settings.findLast(({ name }) => name === 'core.ignorecase');
+    const ignoresCase = quoted(!capitals ? 'false' : capitals.hasValue ? capitals.value : 'true');
     const wantsLfs = filters && settings.some(({ name }) => /^filter\.lfs\.(clean|process)$/.test(name));
     if (wantsLfs) lines.push(LFS_FILTER, `[lfs]\n\tstorage = ${quoted(lfsStorage(worktree, common, settings))}\n\tskipdownloaderrors = true\n`);
     await Promise.all(['objects', 'refs', 'info'].map((name) => mkdir(join(scratch, name))));
     await writeFile(join(scratch, 'HEAD'), 'ref: refs/heads/main\n');
-    await writeFile(join(scratch, 'config'), `${config}[core]\n\tbare = false\n${lines.join('')}`);
+    await writeFile(join(scratch, 'config'), `${config}[core]\n\tbare = false\n\tignorecase = ${ignoresCase}\n${lines.join('')}`);
     const index = join(scratch, 'index');
     const shared = (await readdir(own)).filter((name) => name.startsWith('sharedindex.'));
     const copied = await Promise.allSettled([
@@ -410,6 +413,7 @@ export async function putWorktree(top: string, { branch, head, tree }: { branch:
     await seeAllFiles(top, run);
     await readFiles(top, run); // Now git knows every file that is there, and removes what the tree does not have.
     await run(['read-tree', '--reset', '-u', tree]);
+    await putNamesBack(top, run);
     await run(['read-tree', '--reset', head]);
     await run(['update-index', '-q', '--refresh']).catch(() => {}); // It fails when the tree differs from the commit.
     await copyFile(index, made, constants.COPYFILE_EXCL);
@@ -487,6 +491,7 @@ export const quoted = (value: string) => `"${value.replace(/[\\"]/g, '\\$&').rep
 export async function readFiles(repository: string, inCopy: InCopy): Promise<{ tree: string; isOneMoment: boolean; hasEmptyRepository: boolean }> {
   let last = '';
   let hasEmptyRepository = false;
+  const listed: Listed = new Map();
   // Not with `git add`: that looks inside nested repositories, with their settings.
   const add = async (canSkip = false) => {
     const list = async (...which: string[]) => (await inCopy(['ls-files', '-z', ...which])).split('\0').filter(Boolean);
@@ -494,6 +499,11 @@ export async function readFiles(repository: string, inCopy: InCopy): Promise<{ t
     // A file that is a folder with new files now.
     const folders = new Set<string>();
     for (const name of others) for (let up = dirname(name); up !== '.' && !folders.has(up); up = dirname(up)) folders.add(up);
+    const renamed = await namesOnDisk(repository, known, inCopy, listed);
+    if (renamed.size) {
+      await inCopy(['update-index', '--force-remove', '-z', '--stdin'], asInput([...renamed.keys()]));
+      for (const [index, path] of known.entries()) known[index] = renamed.get(path) ?? path;
+    }
     const names = new Set([...known, ...others]);
     const paths: string[] = [];
     hasEmptyRepository = false;
@@ -522,6 +532,74 @@ export async function readFiles(repository: string, inCopy: InCopy): Promise<{ t
   }
   await add(true);
   return { tree: await inCopy(['write-tree', '--missing-ok']), isOneMoment: false, hasEmptyRepository };
+}
+
+/** Judged by the disk itself, because the setting of git can come from another one. */
+function ignoresCapitals(repository: string): boolean {
+  const [own, other] = ['.git', '.GIT'].map((name) => lstatSync(join(repository, name), { throwIfNoEntry: false }));
+  return own !== undefined && own.ino === other?.ino;
+}
+
+const inOneCase = (name: string) => name.normalize().toLowerCase();
+
+/** What was in a folder, by each way to write a name. It holds for as long as the folder has the same time. */
+type Listed = Map<string, { changedAt: bigint | undefined; names: Map<string, string> }>;
+
+async function listFolder(folder: string, listed: Listed): Promise<Map<string, string>> {
+  const changedAt = await stat(folder, { bigint: true }).then((one) => one.mtimeNs, () => undefined);
+  const last = listed.get(folder);
+  if (last && last.changedAt === changedAt) return last.names;
+  const there = changedAt === undefined ? [] : await readdir(folder).catch(() => []);
+  const names = new Map(there.map((name) => [inOneCase(name), name]));
+  for (const name of there) names.set(name.normalize(), name);
+  listed.set(folder, { changedAt, names });
+  return names;
+}
+
+/**
+ * Files that got other capitals, by the name that git has. Where capitals do not count, git itself does not
+ * see that. A name on the disk that git has too, in another path, says nothing: there both are one folder.
+ */
+async function namesOnDisk(repository: string, known: string[], inCopy: InCopy, listed: Listed = new Map()): Promise<Map<string, string>> {
+  if (!ignoresCapitals(repository)) return new Map();
+  const tracked = new Set(known);
+  for (const path of known) for (let up = dirname(path); up !== '.' && !tracked.has(up); up = dirname(up)) tracked.add(up);
+  const levels: string[][] = [];
+  for (const path of tracked) (levels[path.split('/').length] ??= []).push(path);
+  const now = new Map<string, string>([['.', '.']]);
+  let keepsAccents: Promise<boolean> | undefined;
+  for (const level of levels) {
+    if (!level) continue;
+    const folders = [...new Set(level.map((path) => dirname(path)))];
+    const lists = new Map(await Promise.all(folders.map(async (folder) => [folder, await listFolder(join(repository, now.get(folder)!), listed)] as const)));
+    for (const path of level) {
+      const [folder, name] = [dirname(path), basename(path)];
+      const names = lists.get(folder)!;
+      let found = names.get(name.normalize()) ?? names.get(inOneCase(name)) ?? name;
+      if (found.normalize() === name.normalize() || [found, found.normalize()].some((one) => tracked.has(join(folder, one)))) found = name;
+      // As git itself writes a name from the disk.
+      else if (found !== found.normalize() && !(await (keepsAccents ??= inCopy(['config', '--type=bool', 'core.precomposeUnicode']).then((value) => value !== 'true', () => true)))) found = found.normalize();
+      now.set(path, join(now.get(folder)!, found));
+    }
+  }
+  return new Map(known.flatMap((path) => (now.get(path) === path ? [] : [[path, now.get(path)!]])));
+}
+
+/** Git writes in a folder that is there under a name with other capitals, and leaves it that name. */
+async function putNamesBack(top: string, inCopy: InCopy) {
+  const known = (await inCopy(['ls-files', '-z'])).split('\0').filter(Boolean);
+  const done = new Set<string>();
+  for (const [path, now] of await namesOnDisk(top, known, inCopy)) {
+    const [names, others] = [path.split('/'), now.split('/')];
+    for (const [index, name] of names.entries()) {
+      const place = join(top, ...names.slice(0, index + 1));
+      if (name === others[index] || done.has(place)) continue;
+      done.add(place);
+      const from = join(dirname(place), others[index]!);
+      const [one, other] = [from, place].map((at) => lstatSync(at, { throwIfNoEntry: false }));
+      if (one && one.ino === other?.ino) await rename(from, place);
+    }
+  }
 }
 
 /** All at once. When one cannot be read and may be skipped, it looks for that one by halves. */
@@ -608,6 +686,14 @@ export async function checkpointCommit(repository: string, { tree, staged }: Cap
 export async function keepCommit(repository: string, id: string, commit: string) {
   // The empty last word means: only when there is no such ref yet.
   await git(repository, ['update-ref', '--no-deref', `${REFS}/${id}`, commit, '']);
+}
+
+/**
+ * The same for a name that is used again: in one step, so that there always is one. Deleting it first would also
+ * need the lock on the packed refs of the user, which another git can hold.
+ */
+export async function replaceKept(repository: string, id: string, commit: string) {
+  await git(repository, ['update-ref', '--no-deref', `${REFS}/${id}`, commit]);
 }
 
 /** Only when it still is the commit that we saved. A ref that points to a branch does not touch that branch. */

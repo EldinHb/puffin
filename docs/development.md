@@ -60,7 +60,7 @@ The engine is a process of its own. After the app quits it finishes its turns, a
 | `own-repository.ts` | Makes the git repository of a copy, and carries commits, branches and large files between it and that of the user |
 | `take.ts` | Moves a branch of the user with its files. **The only code that writes in the user's folder.** `tests/take-*.test.ts` break it off, save files and make branches at every step; `tests/losses.test.ts` has each way in which it once lost work |
 | `moves.ts` | Discards, switches and pulls in the user's own repository, for the Git view. All of it goes through `take.ts`. `tests/moves.ts` breaks it off at every step |
-| `kept.ts` | Moves away instead of deleting, proves that a folder is ours, and empties what was there for 14 days on which Puffin ran, which `days.ts` counts. **The only code that deletes what could be of the user** |
+| `kept.ts` | Moves away instead of deleting, proves that a folder is ours, and empties what was there for 14 whole days of 24 hours on which Puffin ran, which `days.ts` counts. **The only code that deletes what could be of the user** |
 | `clone.ts` | Copies that share their room on the disk |
 | `commits.ts` | Commits and merges without files |
 | `jobs.ts` | What the engine is doing, stored before it begins |
@@ -87,10 +87,11 @@ A copy is `<copies>/<10 letters>/<name of the repository>`, with a git repositor
 | Signed commits | The commit is signed with the user's own program, which may ask for a password. When that fails, nothing changes. Tested with SSH keys, not with GPG |
 | A project in a part of its repository | The agent works in that part. Files outside it are in the result with `../` |
 | The branch moved on | Accept merges beside the newer commits and says how many there were. When both changed the same lines, nothing changes and the agent can solve it |
-| The branch was rewritten since the work began (amend, rebase, reset, squash) | Accept is refused with `outdated`. `solveConflict` puts the work on the branch as it is now. Without a clash no agent is needed, and the same result shows what is left. The same goes when newer commits moved a file that the work changes, so that Accept would write a path that is not on the card |
-| Files still clash after newer commits came into the copy: the agent did not solve it, or was stopped | The result has them in `clashes`, has the problem `conflict`, and Accept refuses it. What the merge reported counts, and not what a file looks like. One with conflict markers is open until those lines are gone, also under another name. One without (binary, deleted or renamed on one side, a link, a large file) is open until someone changes, deletes or saves it again. Lines that look like markers in other files do not count. No tests run meanwhile |
+| The branch was rewritten since the work began (amend, rebase, reset, squash) | Accept is refused with `outdated`. `solveConflict` puts the work on the branch as it is now. Without a clash no agent is needed, and the same result shows what is left. The same goes when newer commits moved a file that the work changes, so that Accept would write a path that is not on the card. A branch whose files are the same (a reworded message) needs nothing |
+| Files still clash after newer commits came into the copy: the agent did not solve it, or was stopped | The result has them in `clashes`, has the problem `conflict`, and Accept refuses it. What the merge reported counts, and not what a file looks like. One with conflict markers is open until those lines are gone, also under another name. One without (binary, deleted or renamed on one side, a link, a large file) is open until its content or mode changes, it is deleted, or the user says that it is solved (`lookAgain`); saving it unchanged is not enough. Once solved, it stays solved, unless its lines with `<<<<<<<` or `>>>>>>>` come back, such as from a stash. Lines that look like markers in other files, and lines of `=======` that a file has of itself, do not count. Every one of them is in `files`, also when the copy has no difference there. No tests run meanwhile |
 | The agent began a merge itself and did not finish it | The same. What has no markers is open until `git add` |
-| A name that only changes in capitals or accents | Works, for files and for folders at any level |
+| A name that only changes in capitals or accents | Works, for files and for folders at any level, also after a plain `mv`: git does not see that on most Macs, so the names come from the disk of the copy. When the old folder in the user's project cannot be removed, also not at a second try, or has something else in it, it keeps its old name; no file is missing then |
+| Someone deletes git's lock during an Accept and commits | Their commit counts. When it leaves the accepted work out, the result stays open and says so, and Accept brings the work again |
 | Files marked `skip-worktree` or `assume-unchanged` | They get the work when they are there, and keep the mark. When the user changed one, Accept names it. One that a sparse checkout leaves out stays out |
 | The user is changing a file of the work, or is in a merge or rebase | Nothing changes, and the message names the file or what to finish |
 
@@ -108,7 +109,7 @@ The setup command runs outside the sandbox, before the work of the agent is in t
 
 **How far an Accept got.** `.git/puffin-accept/list` says what is going on, and `index` beside it is the new index of git. The one moment of success is when that index takes the place of git's own. Until then a try can be undone; after it, it only goes forward, and what fails from then on (such as moving old versions away on a full disk) is done later. An Accept that was cut off before it moved anything stays open, and is not carried out by itself. `tests/take-refused.ts` lets every single file operation fail: no room, not supported or not allowed in turn, and all three at each with `PUFFIN_ALL=1` (some minutes).
 
-**Where to look when something is missing.** Nothing that Puffin takes away is gone at once. `listKept` has all of it for the window. Each folder has an `about.json` that says what it is, when and where from, and `was` with the files. After 14 days on which Puffin ran it is emptied, when it is certain to be the very folder that Puffin made. Only the user can read these places, and agents are refused them; without the sandbox, a script that goes there is not seen.
+**Where to look when something is missing.** Nothing that Puffin takes away is gone at once. `listKept` has all of it for the window. Each folder has an `about.json` that says what it is, when and where from, and `was` with the files. After 14 whole days on which Puffin ran it is emptied, when it is certain to be the very folder that Puffin made; when that fails, the next time tries again. Only the user can read these places, and agents are refused them; without the sandbox, a script that goes there is not seen.
 
 | Place | Holds |
 | --- | --- |
@@ -151,7 +152,7 @@ const { chatId } = await request('startChat', { projectId, agentId, modelId, eff
 - **After Bring back or undoing a rewind:** the answer has `saved`: files in the copy that someone changed by hand since, each with the `place` of that version. Name them when there are any.
 - **Before removing a chat:** `worktree.kept` names what the agent committed on other branches (`name`, such as `feature`, `tag v2` or `stash`) and where it stays (`ref`). `worktree.identity` is not for the window.
 - **Commit message:** `result.repositories[].message` has the proposal, a first line and sometimes more below an empty line. Let the user change it, and give only what they changed: `acceptResult({ ...ids, messages: [{ repositoryId, message }] })`. An empty one is refused. It stays with the result, also when Accept is refused.
-- **Rewind:** `rewind({ chatId, turnId })` takes that turn and later ones away in all copies, and returns the text for the draft. While `chat.rewoundAt` is set, `undoRewind` brings them back.
+- **Rewind:** `rewind({ chatId, turnId })` takes that turn and later ones away in all copies, and returns the text for the draft. While `chat.rewoundAt` is set, `undoRewind` brings them back. What someone changed by hand in the copy before a rewind is kept in `listKept` too.
 - **A card "tests-fail" with `asksFor`:** the tests of a watch asked for these files, folders or ports (`localhost:5432`), which are closed. Offer to open each, none chosen beforehand, and say that the agent can read them too. `text` says which of them were really refused, which only the tests name, and which program listens on a port. Give what the user chose as `open` in `answerWatch`; it can refuse one, with a reason.
 - **Limit:** `chat.limit` in dollars. `usedBy(chatState)` is what the chat used, with the turn that is going on. A `limit` item waits for `answerLimit`: another limit, `none` to go on without one, or null to stop. `updateChat({ chatId, limit })` changes it at any time, also while the agent works.
 - **What agents can do:** `agent.takesMessages` is false when a message waits for the end of the turn. `agent.warnings` are for the user to read once.
@@ -183,8 +184,8 @@ const { chatId } = await request('startChat', { projectId, agentId, modelId, eff
 - **Ask:** `request('callPlugin', { pluginId, name, params })` gives `{ value }`. Names and shapes are in `src/plugins/<id>/contract.ts`.
 - **Follow:** `request('watchPlugin', { watchId, pluginId, topic, params })` with an id of your own. The values come as events of type `plugin` with that id, the first one often before the reply. Stop with `unwatchPlugin`. After a lost connection, follow again with a new id; the first value is complete. When a topic cannot go on, an event `plugin-ended` with that id says why.
 - **`src/plugin-api/window.ts`** has the types for the window half and for the link that hides these three requests.
-- **Items** of the kinds `pull-request`, `review` and `watch` wait for the user after a turn, in Needs you too. They are answered with calls of the plugin `git`. The chat does not draw them yet.
-- **An item `round`** shows one round of a watch: what came in, changed, was pushed and answered. It waits for nobody, and grows until it is "done" or "stopped". The chat does not draw it yet.
+- **Items** of the kinds `pull-request`, `review` and `watch` wait for the user after a turn, in Needs you too. They are answered with calls of the plugin `git`. The cards are in `src/ui/plugins/git/Cards.tsx` and `WatchCards.tsx`.
+- **An item `round`** shows one round of a watch: what came in, changed, was pushed and answered. It waits for nobody, and grows until it is "done" or "stopped".
 - **Before switching a watch on**, show `means` and `notWith` of the topic `watches`.
 - **A turn with `startedBy: 'watch'`** begins with what others wrote on GitHub, and not with a message of the user. A text item with a `source` is about that issue or pull request.
 
@@ -199,10 +200,10 @@ With the fake agent these play in memory, and nothing is sent:
 | Switch branch while `src/plants.ts` is changed | A refusal |
 | Accept with `newBranch`, then `draftPulls` | A pull request to open. With `halfway` in the chat's title and two repositories, the second fails once |
 | `startReview` of 38 | A review to post |
-| `watch` 41, 42, 43 | One that goes well until it is merged; one where the agent disagrees; one with a comment of a stranger |
+| `watch` 41, 42, 43, 44 | One that goes well until it is merged; one where the agent disagrees; one with a comment of a stranger; one whose tests ask for something that is closed |
 | A file `github-signed-out` in the data folder | Nobody is signed in to GitHub |
 
-With the real agents files, search, terminal, git and GitHub are real. Only `watch`, `endWatch` and `answerWatch` fail with `github-unavailable`, and `newBranch` is refused until Accept can do it. `agent.subscription` and `agentCommands` are real with them.
+With the real agents files, search, terminal, git and GitHub are real, watching too. Only `newBranch` is refused until Accept can do it. `agent.subscription` and `agentCommands` are real with them.
 
 **A new engine half** gets all of the engine through `Host` in `src/plugin-api/engine.ts`. What changes a repository of the user goes through `host.inTurn`, or an Accept could come in between. What replaces files there goes through `host.moves`, what takes one away through `host.takeAway`. `host.git` starts no program that a repository names; only what the user asks for in the Git view runs their own git, with hooks (`src/plugins/git/own.ts`). `tests/host.test.ts` has a plugin for tests with real repositories. A plugin can give the agent of a chat tools (`tools`), but only ones that propose: their names begin with `propose_`, and they send nothing.
 

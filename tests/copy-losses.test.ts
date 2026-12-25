@@ -67,8 +67,8 @@ test('a copy that goes is kept for 14 days on which Puffin ran, and then deleted
     };
     passes(21);
     await copies.empty(() => {});
-    expect(await copies.kept()).toMatchObject([{ daysLeft: 13 }]);
-    for (let day = 0; day < 13; day++) {
+    expect(await copies.kept()).toMatchObject([{ daysLeft: 14 }]);
+    for (let day = 0; day < 14; day++) {
       expect(kept()).toHaveLength(1);
       passes(1);
       await copies.empty(() => {});
@@ -200,4 +200,81 @@ test('a kept copy leaves out what the setup made and nobody changed, and nothing
   expect(below(join(was!, 'node_modules')).sort()).toEqual(['node_modules/lib/added.js', 'node_modules/lib/changed.js']);
   expect(read('x.txt', was)).toBe('x\n');
   expect(JSON.parse(readFileSync(join(dirname(was!), 'about.json'), 'utf8'))).toMatchObject({ kind: 'removed-chat', leftOut: ['node_modules/'] });
+});
+
+test('what someone writes by hand in a copy before a rewind is kept too, and not what the agent wrote', async () => {
+  const begun = await begin('echo x > x.txt');
+  await begun.say('echo agent > a.txt');
+  write('b.txt', 'by hand\n', copy(begun).top);
+  await begun.client.ask('rewind', { chatId: begun.chatId, turnId: begun.client.chat(begun.chatId).turns.at(-1)!.id });
+  expect(read('b.txt', copy(begun).top)).toBe('b\n');
+  const { kept: listed } = await begun.client.ask('listKept', {});
+  expect(listed).toMatchObject([{ kind: 'brought-back', files: ['b.txt'] }]);
+  expect(read('b.txt', listed[0]!.place)).toBe('by hand\n');
+});
+
+test('something that could not be deleted as a whole is tried again', async () => {
+  const begun = await begin('echo x > x.txt');
+  await remove(begun);
+  const [was] = kept();
+  renameSync(dirname(was!), join(keptHome, 'going-12345678'));
+  await later((copies) => copies.empty(() => {}));
+  expect(kept()).toEqual([]);
+});
+
+test('names that only got other capitals are in the result, and a rewind gives them back', async () => {
+  write('src/Foo/one.txt', '1\n');
+  write('src/Foo/two.txt', '2\n');
+  write('README.md', 'r\n');
+  git('add', '.');
+  git('commit', '-qm', 'more');
+  const begun = await begin('true');
+  await begun.say('mv src/Foo src/foo; mv README.md Readme.md; echo more >> src/foo/one.txt');
+  expect(filesIn(begun)).toEqual(['deleted README.md', 'added Readme.md', 'deleted src/Foo/one.txt', 'deleted src/Foo/two.txt', 'added src/foo/one.txt', 'added src/foo/two.txt']);
+  const names = () => [...readdirSync(join(copy(begun).top, 'src')), ...readdirSync(copy(begun).top).filter((name) => /readme/i.test(name))];
+  await begun.client.ask('rewind', { chatId: begun.chatId, turnId: begun.client.chat(begun.chatId).turns.at(-1)!.id });
+  expect(names()).toEqual(['Foo', 'README.md']);
+  await begun.client.ask('undoRewind', { chatId: begun.chatId });
+  expect(names()).toEqual(['foo', 'Readme.md']);
+  expect(await accept(begun)).toMatchObject({ ok: true });
+  expect([git('ls-files', 'src').split('\n'), readdirSync(join(project, 'src')), git('status', '--porcelain')]).toEqual([['src/foo/one.txt', 'src/foo/two.txt'], ['foo'], '']);
+});
+
+test('a folder gets its old capitals back with a rewind, also when something ignored is in it', async () => {
+  write('.gitignore', '*.log\n');
+  write('Src/Foo/one.txt', '1\n');
+  git('add', '.');
+  git('commit', '-qm', 'more');
+  const begun = await begin('echo l > Src/Foo/x.log; echo l > Src/y.log');
+  await begun.say('mv Src/Foo Src/foo; mv Src src');
+  await begun.client.ask('rewind', { chatId: begun.chatId, turnId: begun.client.chat(begun.chatId).turns.at(-1)!.id });
+  const { top } = copy(begun);
+  expect([readdirSync(top).filter((name) => /src/i.test(name)), readdirSync(join(top, 'Src'))]).toEqual([['Src'], ['Foo', 'y.log']]);
+  expect(readFileSync(join(top, 'Src/Foo/x.log'), 'utf8')).toBe('l\n');
+  await begun.say('echo n > n.txt');
+  expect(filesIn(begun)).toEqual(['added n.txt']);
+});
+
+for (const precompose of ['true', 'false']) {
+  test(`a name with an accent that gets other capitals is in the result once (precomposeUnicode ${precompose})`, async () => {
+    git('config', 'core.precomposeUnicode', precompose);
+    const [from, to] = [['E\u0301t.txt', 'Cafe\u0301.txt'], ['e\u0301t.txt', 'cafe\u0301.txt']] as const;
+    for (const name of from) write(name, `${name}\n`);
+    git('add', '.');
+    git('commit', '-qm', 'accents');
+    const begun = await begin(from.map((name, index) => `mv ${name} ${to[index]!}`).join('; '));
+    await begun.say('echo n > n.txt');
+    const inGit = (name: string) => (precompose === 'true' ? name.normalize() : name);
+    expect((filesIn(begun) ?? []).sort()).toEqual([...from.map((name) => `deleted ${inGit(name)}`), ...to.map((name) => `added ${inGit(name)}`), 'added n.txt'].sort());
+  });
+}
+
+test('two names in git for one folder on the disk are no rename', async () => {
+  write('src/Foo/one.txt', '1\n');
+  git('add', '.');
+  git('update-index', '--add', '--cacheinfo', `100644,${git('rev-parse', 'HEAD:b.txt')},src/foo/two.txt`);
+  git('commit', '-qm', 'both');
+  git('checkout', '-q', '--', '.');
+  const begun = await begin('echo x > x.txt');
+  expect(filesIn(begun)).toEqual(['added x.txt']);
 });

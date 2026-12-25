@@ -3,6 +3,7 @@ import { loadChat, useEngine } from '../client.ts';
 import { Words } from '../components/Words.tsx';
 import { useStore } from '../lib/store.ts';
 import { cx } from '../lib/text.ts';
+import { WatchFoot } from '../plugins/git/WatchPanel.tsx';
 import type { Tab } from '../panes/workspace.ts';
 import { memory } from '../shell/state.ts';
 import { attempt, warned, warningOf } from './actions.ts';
@@ -32,7 +33,7 @@ export function ChatTab({ tab }: { tab: Tab }) {
       )}
       <div key="foot" className="foot">
         {!isNew && <ComposerNews key="news" tabId={tab.id} chat={chat} />}
-        <Composer key="composer" tabId={tab.id} chat={chat} onSend={() => conversation.current?.toEnd()} />
+        {chat?.chat.byItself ? <WatchFoot key="watch" chatId={chat.chat.id} /> : <Composer key="composer" tabId={tab.id} chat={chat} onSend={() => conversation.current?.toEnd()} />}
         {isNew && <ComposerNews key="news" tabId={tab.id} chat={undefined} />}
       </div>
       {isNew && <Hint tabId={tab.id} />}

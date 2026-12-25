@@ -141,7 +141,7 @@ export async function startChat(tabId: string) {
     if (!project) throw new ProblemError('invalid', 'Choose a folder first.', 'The agent works in that folder.');
     if (!agent) throw new ProblemError('agent-unavailable', 'Puffin is still looking for agents.', 'Try again in a moment.');
     if (!model) throw new ProblemError('agent-unavailable', `${agent.name} has no models to choose from.`, 'Choose another agent, or start Puffin again.');
-    await deliver(putOnItsWay(tabId, text, { projectId: project.id, agentId: agent.id, modelId: model.id, effortId, modeId, limit, repositories: repositories === project.repositories ? null : repositories }));
+    await deliver(putOnItsWay(tabId, text, { projectId: project.id, agentId: agent.id, modelId: model.id, effortId, modeId, limit, repositories: repositories === project.repositories ? null : repositories, source: choice.source }));
     readWarnings(agent);
   });
 }
@@ -201,7 +201,7 @@ export function modeOf(tab: Tab): { all: ModeChoice[]; nowId: string | null; has
   const start = resolve(state, choices.get()[tab.id] ?? lastChoice.get());
   const agent = chat ? state.agents.find(({ id }) => id === chat.agentId) : start.agent;
   const modelId = chat?.modelId ?? start.model?.id;
-  if (tab.kind !== 'chat' || !agent?.modes.length || !modelId) return null;
+  if (tab.kind !== 'chat' || !agent?.modes.length || !modelId || chat?.byItself) return null;
   const pick = async ({ id: modeId, name }: ModeChoice) => {
     if (!chat) choose(tab.id, { modeId });
     else if (!(await attempt(chat.id, () => request('updateChat', { chatId: chat.id, modeId })))) return;
