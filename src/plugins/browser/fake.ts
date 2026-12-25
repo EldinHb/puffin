@@ -11,5 +11,5 @@ const played = (host: Host, port: number): Listens | null => {
 export const fakeBrowser = (): EnginePlugin<typeof browser> => ({
   manifest,
   contract: browser,
-  start: (host) => ({ calls: { whose: ({ port }) => ({ listens: played(host, port) }) }, topics: {}, stop() {} }),
+  start: (host) => ({ calls: { whose: ({ port }) => ({ listens: played(host, port) }), whereIs: ({ file }) => ({ found: file.endsWith('plants.ts') && host.repositories()[0] ? { repositoryId: host.repositories()[0]!.id, path: 'src/plants.ts' } : null }) }, topics: {}, stop() {} }),
 });

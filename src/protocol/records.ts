@@ -119,8 +119,37 @@ export const Source = z.object({
 });
 export type Source = z.infer<typeof Source>;
 
+/**
+ * An element that the user pointed at in the browser. All of it but `source` is what the page says, so show it as
+ * plain text; the agent gets it as words of others. What was typed in fields is never in it.
+ */
+export const Pointed = z.object({
+  /** Without its query. */
+  address: z.string().max(2000),
+  title: z.string().max(300),
+  window: z.object({ width: z.number(), height: z.number() }),
+  role: z.string().max(100),
+  /** As a screen reader says it. */
+  name: z.string().max(300),
+  tag: z.string().max(100),
+  selector: z.string().max(600),
+  text: z.string().max(500),
+  /** The start of it. */
+  html: z.string().max(1000),
+  size: z.object({ width: z.number(), height: z.number() }),
+  color: z.string().max(100),
+  background: z.string().max(100),
+  font: z.string().max(200),
+  component: z.string().max(200).nullable(),
+  /** A file that is there. The plugin `browser` finds it with `whereIs`. */
+  source: z.object({ repositoryId: id, /** In that repository. */ path: z.string().min(1).max(2000), line: z.number().int() }).nullable(),
+  /** With some room around it. Null when there is none. */
+  picture: z.string().max(600_000).regex(/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/).nullable(),
+});
+export type Pointed = z.infer<typeof Pointed>;
+
 /** A message the user sent while the agent was working, and that the agent does not have yet. */
-export const WaitingMessage = z.object({ id, text: z.string(), createdAt: time, source: Source.optional() });
+export const WaitingMessage = z.object({ id, text: z.string(), createdAt: time, source: Source.optional(), pointed: Pointed.optional() });
 export type WaitingMessage = z.infer<typeof WaitingMessage>;
 
 export const Usage = z.object({
@@ -340,6 +369,7 @@ export const TextItem = z.object({
   text: z.string(),
   /** Puffin gave its text to the agent with this message, as something that others wrote. */
   source: Source.optional(),
+  pointed: Pointed.optional(),
 });
 export type TextItem = z.infer<typeof TextItem>;
 

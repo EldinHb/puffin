@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { browserRequests, ProblemError, type BrowserEvent, type BrowserMethod, type BrowserParams, type BrowserResult, type Page } from '../../protocol/index.ts';
+import { browserRequests, ProblemError, type BrowserEvent, type BrowserMethod, type BrowserParams, type BrowserResult, type Page, type Pointed } from '../../protocol/index.ts';
 import { hostOf, reachOfName, shownAddress, typedAddress } from './addresses.ts';
 import type { AnyBrowser } from './browser.ts';
 
@@ -66,6 +66,17 @@ export class FakeBrowser implements AnyBrowser {
     place: ({ pageId }) => (this.one(pageId), {}),
     focus: ({ pageId }) => (this.one(pageId), {}),
     still: ({ pageId }) => ({ picture: picture(this.one(pageId).page) }),
+    // Nobody can click here, so after a moment the button of the picture is chosen.
+    point: ({ pageId, isOn }) => {
+      const one = this.one(pageId);
+      clearTimeout(one.timer);
+      this.change(one, { isPointing: isOn });
+      if (isOn && !one.page.address.includes('slow')) one.timer = setTimeout(() => {
+        this.change(one, { isPointing: false });
+        this.tell({ type: 'pointed', pageId, still: picture(one.page), box: { x: 24, y: 300, width: 160, height: 44 }, pointed: pointed(one.page), written: one.page.address.includes('plain') ? null : { file: '/src/plants.ts', line: 12 } });
+      }, PACE);
+      return {};
+    },
     answer: ({ pageId, isYes }) => {
       const one = this.one(pageId);
       const { dialog } = one.page;
@@ -99,7 +110,7 @@ export class FakeBrowser implements AnyBrowser {
   }
 
   private add(projectId: string, chatId: string | null): Played {
-    const page: Page = { id: randomUUID(), projectId, chatId, address: '', title: '', reach: 'computer', isLoading: false, canGoBack: false, canGoForward: false, isSignedIn: false, dialog: null, refused: null, problem: null };
+    const page: Page = { id: randomUUID(), projectId, chatId, address: '', title: '', reach: 'computer', isLoading: false, canGoBack: false, canGoForward: false, isSignedIn: false, isPointing: false, dialog: null, refused: null, problem: null };
     const one = { page, history: [], at: -1, onAllow: null };
     this.pages.set(page.id, one);
     return one;
@@ -155,6 +166,12 @@ export class FakeBrowser implements AnyBrowser {
     }
   }
 }
+
+const pointed = ({ address, title }: Page): Pointed => ({
+  address: address.split(/[?#]/)[0]!, title, window: { width: 800, height: 500 }, role: 'button', name: 'Share garden', tag: 'button', selector: 'main > button.share', text: 'Share garden',
+  html: '<button class="share">Share garden</button>', size: { width: 160, height: 44 }, color: 'rgb(255, 255, 255)', background: 'rgb(63, 107, 79)', font: '400 16px sans-serif',
+  component: address.includes('plain') ? null : 'ShareButton', source: null, picture: null,
+});
 
 function picture({ title, address, isLoading, problem }: Page): string | null {
   if (!address || isLoading || problem) return null;

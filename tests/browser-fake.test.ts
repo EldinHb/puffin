@@ -31,5 +31,12 @@ test('the played browser shows every state that a page can have, each by a word 
   await fake.ask('forget', { projectId: 'p' });
   expect(told.at(-1)).toMatchObject({ page: { isSignedIn: false } });
   expect((await fake.ask('still', { pageId: signed.id })).picture).toMatch(/^data:image\/svg/);
+  for (const [word, component] of [['garden', 'ShareButton'], ['plain', null]] as const) {
+    const { id } = await open(word);
+    await fake.ask('point', { pageId: id, isOn: true });
+    expect(told.at(-1)).toMatchObject({ page: { isPointing: true } });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(told.slice(-2)).toMatchObject([{ page: { isPointing: false } }, { type: 'pointed', pageId: id, pointed: { component, source: null }, written: component && { file: '/src/plants.ts', line: 12 } }]);
+  }
   fake.close();
 });

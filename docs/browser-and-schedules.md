@@ -1,6 +1,6 @@
 # The browser and scheduled tasks: the design of milestone 5
 
-Decided. **Built so far:** schedules without their screens (S1 and S2), and the browser for you alone, without its tab (W1). **Measured** means tried in a hidden Electron 45.8.2 on a page of our own on localhost. Both are built-in plugins like the others (`docs/tools.md`).
+Decided. **Built so far:** schedules without their screens (S1 and S2), the browser for you alone, without its tab (W1), and what Point needs of the app and the engine (half of W4). **Measured** means tried in a hidden Electron 45.8.2 on a page of our own on localhost. Both are built-in plugins like the others (`docs/tools.md`).
 
 # Browser
 
@@ -23,7 +23,7 @@ Click Point, then an element. The page freezes to a picture with the element out
 - **a picture** of it with some room around. You see it in the message, and the agent fetches it with `browser_picture`;
 - **the source**: component, file and line, when known.
 
-React 19 no longer gives a file. It gives the component's name and a place in the built script (measured), which the script's source map turns into a file and line. Puffin only names a file that exists in the copy. Otherwise the agent searches by text and selector. What was typed in fields never goes along. All of this comes from the page, so the agent gets it as words of others; only what you typed is your message.
+React 19 no longer gives a file. It gives the component's name and a place in the built script (measured), which the script's source map turns into a file and line. Puffin only names a file that exists in the copy, and none when two fit. Otherwise the agent searches by text and selector. What was typed in fields never goes along, also not in the picture; a frame is left out of it too, and Point does not work inside a frame that shows another site. The page notices nothing of Point: Chromium draws the outline and keeps the click. A page can still lie about its component and source, so these only help to search. All of this comes from the page, so the agent gets it as words of others; only what you typed is your message.
 
 ## 3. The agent's tools
 
@@ -89,7 +89,7 @@ When a menu, dialog or card of Puffin would touch it, a still picture takes its 
 
 **Where.** The view, the door and the debugger live in Electron's main process (`src/app/browser`), the agents in the engine. The window asks the app for pages with `window.puffin.browse`, without the engine between them (`src/protocol/browser.ts`). The app follows a topic `work` and answers with a call `did`, so the protocol needs no new route, and the engine asks you *before* it asks the app to act. When Puffin has quit or crashed, the page is gone and the tool says so; it does not wait.
 
-**Contract**, all with permission `null`: the call `whose` (whose code listens on a port); for the agents later `did`, `giveBack`, `point`, `sites`, `forgetSite` and the topic `work`. **Protocol:** `Pointed` on a message, a picture on a step. **Plugin API:** tools that do more than propose, which can ask with the chat's approval card and answer with a picture. Other plugins keep only `propose_`.
+**Contract**, all with permission `null`: the calls `whose` (whose code listens on a port) and `whereIs` (the file that a source map means); for the agents later `did`, `giveBack`, `sites`, `forgetSite` and the topic `work`. **Protocol:** `Pointed` on a message, a picture on a step. **Plugin API:** tools that do more than propose, which can ask with the chat's approval card and answer with a picture. Other plugins keep only `propose_`.
 
 **The window needs** a tab that tells where it is and when something floats, the two bars, the Point card and a page in settings. A fake browser plays all states without a native view.
 

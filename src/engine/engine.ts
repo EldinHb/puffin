@@ -107,7 +107,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
         chats.sendMessage(params);
         return {};
       },
-      takeBackMessage: ({ chatId, messageId }) => ({ text: chats.takeBackMessage(chatId, messageId) }),
+      takeBackMessage: ({ chatId, messageId }) => chats.takeBackMessage(chatId, messageId),
       sendWaiting: ({ chatId }) => {
         chats.sendWaiting(chatId);
         return {};

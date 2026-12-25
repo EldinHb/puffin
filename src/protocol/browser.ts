@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { Problem } from './problem.ts';
+import type { Pointed } from './records.ts';
 
 // The browser lives in the app and not in the engine: a page is a view on the user's screen. So the
 // window asks the app for it, with `window.puffin.browse`, in the same way as it asks the engine.
@@ -37,6 +38,8 @@ export const Page = z.object({
   isSignedIn: z.boolean(),
   /** The page waits for an answer to this, and does nothing else until then. `answer` gives it. */
   dialog: z.object({ /** "leave": it says that something there is not saved. Yes leaves it. */ kind: z.enum(['alert', 'confirm', 'leave']), /** Written by the page. Empty for "leave". */ text: z.string() }).nullable(),
+  /** The user chooses an element with the mouse, and their click does nothing in the page. */
+  isPointing: z.boolean(),
   /** The last one. Gone when the user goes elsewhere, or with `dismiss`. */
   refused: Refused.nullable(),
   /** Why there is no page to see. Show this in its place. */
@@ -67,6 +70,8 @@ export const browserRequests = {
   focus: { params: page, result: nothing },
   /** A picture of what it shows now, as a `data:` address, to put in its place while something floats there. Null when there is nothing. */
   still: { params: page, result: z.object({ picture: z.string().nullable() }) },
+  /** Lets the user choose an element, once: `pointed` says which. Escape in the page ends it too. */
+  point: { params: page.extend({ isOn: z.boolean() }), result: nothing },
   /** To `page.dialog`. */
   answer: { params: page.extend({ isYes: z.boolean() }), result: nothing },
   /** The user does what was refused, after all. */
@@ -83,9 +88,22 @@ export type BrowserResult<M extends BrowserMethod> = z.output<(typeof browserReq
 /** As `Reply` of the engine. */
 export type BrowserReply<M extends BrowserMethod> = { ok: true; value: BrowserResult<M> } | { ok: false; problem: Problem };
 
+/** In the pixels of the page, from the top left of its view. */
+export interface Box {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export type BrowserEvent =
   /** Something of it is different. */
   | { type: 'page'; page: Page }
   /** A page opened another one, after a click of the user. Give it a tab beside that one. */
   | { type: 'opened'; page: Page; from: string }
+  /**
+   * The user chose an element. `still` is the page at that moment, with everything in it: only for the screen. `pointed`
+   * goes with the message, after `whereIs` of the plugin `browser` turned `file` into its `source`.
+   */
+  | { type: 'pointed'; pageId: string; still: string | null; box: Box; pointed: Pointed; written: { file: string; line: number } | null }
   | { type: 'closed'; pageId: string };

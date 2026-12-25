@@ -2,8 +2,9 @@ import { WebContentsView, type AuthInfo, type DownloadItem, type Event, type Rec
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
-import { PRODUCT, visible, type Page as Shown, type Reach, type Refused } from '../../protocol/index.ts';
+import { PRODUCT, visible, type BrowserEvent, type Page as Shown, type Reach, type Refused } from '../../protocol/index.ts';
 import { hostOf, shownAddress } from './addresses.ts';
+import { drawn, lookAt, type Ask } from './point.ts';
 import type { Owner, Profile } from './profile.ts';
 
 /** How long after a click or key of the user a page may open or save something, in milliseconds. */
@@ -21,6 +22,7 @@ async function markDownloaded(path: string) {
 export interface Around {
   /** Something of this page is different. */
   changed(): void;
+  pointed(found: Pick<Extract<BrowserEvent, { type: 'pointed' }>, 'still' | 'box' | 'pointed' | 'written'>): void;
   /** It wants another page, and a user who clicked. */
   opens(address: string, from: Reach): void;
   closed(): void;
@@ -40,6 +42,7 @@ export class Page implements Owner {
   private startReach: Reach | null = null;
   /** Where the user or the page wanted to go last. The address of the document only changes once it is there. */
   private wanted: string | null = null;
+  private isPointing = false;
   private inputAt = 0;
   private onAnswer: ((isYes: boolean) => void) | null = null;
   /** The navigation of now once more, for when the page first asks whether the user wants to leave. */
@@ -79,6 +82,10 @@ export class Page implements Owner {
     page.debugger.on('message', (_, name, { sessionId }: { sessionId?: string }) => {
       if (name === 'Target.attachedToTarget' && sessionId) void this.noPrint(sessionId).catch(() => {}); // The frame can be gone.
     });
+    page.debugger.on('message', (_, name, { backendNodeId }: { backendNodeId: number }) => {
+      if (name === 'Overlay.inspectNodeRequested') void this.chosen(backendNodeId);
+      if (name === 'Overlay.inspectModeCanceled') void this.point(false);
+    });
     await this.noPrint();
   }
 
@@ -91,7 +98,7 @@ export class Page implements Owner {
       id: this.id, projectId: this.projectId, chatId: this.chatId,
       address: shownAddress(address), title: visible(page.getTitle()).slice(0, 300), reach: this.reach,
       isLoading: page.isLoadingMainFrame(), canGoBack: page.navigationHistory.canGoBack(), canGoForward: page.navigationHistory.canGoForward(),
-      ...this.shown, isSignedIn: await this.around.isSignedIn(address),
+      ...this.shown, isPointing: this.isPointing, isSignedIn: await this.around.isSignedIn(address),
     };
   }
 
@@ -235,6 +242,7 @@ export class Page implements Owner {
     page.on('did-navigate', (_, address, code) => {
       this.mayLeave = false;
       this.startReach = null; // Going back can need no request.
+      void this.point(false);
       const url = URL.canParse(address) ? new URL(address) : null;
       const isWeb = url?.protocol === 'http:' || url?.protocol === 'https:';
       if (this.isNew && isWeb) {
@@ -286,6 +294,7 @@ export class Page implements Owner {
       this.refuse(`${visible(about.host)} asks for a name and password in a way that this browser does not show.`);
     });
     page.on('input-event', (_, { type }) => {
+      if (this.isPointing) return; // Chromium keeps that click from the page.
       if (type !== 'mouseDown' && type !== 'rawKeyDown' && type !== 'keyDown' && type !== 'touchStart' && type !== 'gestureTap') return;
       this.inputAt = Date.now();
       if (URL.canParse(page.getURL())) this.around.used(hostOf(new URL(page.getURL())));
@@ -293,6 +302,7 @@ export class Page implements Owner {
     page.on('render-process-gone', () => {
       if (this.isClosed) return;
       this.shown.dialog = this.onAnswer = null;
+      this.isPointing = false;
       this.shown.problem = { code: 'offline', message: 'This page crashed.', fix: 'Load it again.' };
       changed();
     });
@@ -325,6 +335,46 @@ export class Page implements Owner {
       this.shown.dialog = { kind: 'leave', text: '' };
       changed();
     });
+  }
+
+  private readonly ask: Ask = (name, params = {}) => this.page.debugger.sendCommand(name, params);
+
+  /** Chromium draws the outline and takes the click, so the page notices nothing of it. */
+  async point(isOn: boolean) {
+    if (this.isClosed || isOn === this.isPointing) return;
+    this.isPointing = isOn;
+    this.around.changed();
+    try {
+      if (isOn) {
+        await this.ask('DOM.enable');
+        await this.ask('Overlay.enable');
+      }
+      const line = { r: 60, g: 110, b: 240 };
+      await this.ask('Overlay.setInspectMode', { mode: isOn ? 'searchForNode' : 'none', highlightConfig: { showInfo: false, contentColor: { ...line, a: 0.25 }, paddingColor: { ...line, a: 0.25 }, borderColor: { ...line, a: 0.9 } } });
+      if (!isOn) {
+        await this.ask('Overlay.disable');
+        await this.ask('DOM.disable');
+      }
+    } catch {
+      this.isPointing = false; // The page is gone.
+    }
+  }
+
+  private async chosen(node: number) {
+    if (!this.isPointing) return;
+    const address = this.page.getURL();
+    try {
+      await this.ask('Overlay.setInspectMode', { mode: 'none', highlightConfig: {} });
+      await this.ask('Overlay.hideHighlight');
+      await drawn(this.page); // Otherwise the outline is in both pictures.
+      const still = await this.still();
+      const { source: written, ...found } = await lookAt(this.page, this.ask, node);
+      if (this.isPointing && this.page.getURL() === address) this.around.pointed({ still, ...found, written });
+    } catch {
+      this.refuse('Puffin could not see what this is. It cannot point inside a frame that shows another page.');
+    } finally {
+      await this.point(false);
+    }
   }
 
   /** `print` opens a dialog of the system without asking anybody, also from a frame. */

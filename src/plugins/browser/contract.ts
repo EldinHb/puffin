@@ -23,6 +23,11 @@ export const browser = contract({
   calls: {
     /** For the address bar of a page on this computer. Null when nothing listens there, or it is of another user. */
     whose: { permission: null, params: z.strictObject({ port: z.number().int().min(1).max(65535) }), result: z.object({ listens: Listens.nullable() }) },
+    /**
+     * The one file of the project that the page means with `file`, a path as its source map has it. In the copy of the
+     * chat when it has one. Null when there is none, or more than one that it can be: then it is not guessed.
+     */
+    whereIs: { permission: null, params: z.strictObject({ projectId: z.string().min(1), chatId: z.string().min(1).nullable(), file: z.string().max(2000) }), result: z.object({ found: z.object({ repositoryId: z.string(), path: z.string() }).nullable() }) },
   },
   topics: {},
 });

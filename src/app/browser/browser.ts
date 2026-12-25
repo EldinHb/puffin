@@ -86,6 +86,7 @@ export class Browser implements AnyBrowser {
     place: ({ pageId, at }) => (this.page(pageId).place(at && this.inWindow(at)), {}),
     focus: ({ pageId }) => (this.page(pageId).focus(), {}),
     still: async ({ pageId }) => ({ picture: await this.page(pageId).still() }),
+    point: async ({ pageId, isOn }) => (await this.page(pageId).point(isOn), {}),
     answer: ({ pageId, isYes }) => (this.page(pageId).answer(isYes), {}),
     allow: ({ pageId, refusedId }) => (this.page(pageId).allow(refusedId), {}),
     dismiss: ({ pageId }) => (this.page(pageId).dismiss(), {}),
@@ -105,6 +106,7 @@ export class Browser implements AnyBrowser {
     const profile = await this.profile(projectId);
     const page: Page = new Page(projectId, chatId, profile, {
       changed: () => void this.changed(page),
+      pointed: (found) => this.tell({ type: 'pointed', pageId: page.id, ...found }),
       opens: (address, from) => void this.openFrom(page, address, from),
       closed: () => {
         this.pages.delete(page.id);

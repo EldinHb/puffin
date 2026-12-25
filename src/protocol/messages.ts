@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { Plugin } from './plugins.ts';
 import { Problem } from './problem.ts';
-import { Access, Agent, Brought, Chat, FileDiff, Item, Kept, LowRoom, Project, ProjectRepository, Prompt, Repository, Source, Turn } from './records.ts';
+import { Access, Agent, Brought, Chat, FileDiff, Item, Kept, LowRoom, Pointed, Project, ProjectRepository, Prompt, Repository, Source, Turn } from './records.ts';
 
 /** Raise this when messages change in a way an older client or engine cannot follow. */
 export const PROTOCOL_VERSION = 8;
@@ -53,7 +53,7 @@ export const requests = {
    * another mix than the project has. Refused with "not-trusted" when the user has to trust one first.
    */
   startChat: {
-    params: z.strictObject({ projectId: id, agentId: id, modelId: id, effortId: id.nullable(), /** Without it: the default of the agent. */ modeId: id.optional(), limit: limit.default(null), repositories: repositories.optional(), text, /** The engine reads the text of it, and gives it to the agent as what others wrote. */ source: Source.optional(), messageId }),
+    params: z.strictObject({ projectId: id, agentId: id, modelId: id, effortId: id.nullable(), /** Without it: the default of the agent. */ modeId: id.optional(), limit: limit.default(null), repositories: repositories.optional(), text, /** The engine reads the text of it, and gives it to the agent as what others wrote. */ source: Source.optional(), /** What the user pointed at in the browser. */ pointed: Pointed.optional(), messageId }),
     result: z.object({ chatId: id }),
   },
   /** The mode that new chats with this agent start in. It comes back as `agent.defaultModeId`. */
@@ -80,9 +80,9 @@ export const requests = {
   /** Makes the engine send a "chat" message with all turns and items of this chat. */
   loadChat: { params: z.strictObject({ chatId: id }), result: nothing },
   /** While the agent works, the message waits in `chat.waiting` until the agent can take it. */
-  sendMessage: { params: z.strictObject({ chatId: id, text, messageId }), result: nothing },
-  /** Takes a waiting message back and returns its text. Refused with "already-delivered" when it is too late. */
-  takeBackMessage: { params: z.strictObject({ chatId: id, messageId: id }), result: z.object({ text: z.string() }) },
+  sendMessage: { params: z.strictObject({ chatId: id, text, pointed: Pointed.optional(), messageId }), result: nothing },
+  /** Takes a waiting message back and returns its text, and what the user pointed at with it. Refused with "already-delivered" when it is too late. */
+  takeBackMessage: { params: z.strictObject({ chatId: id, messageId: id }), result: z.object({ text: z.string(), pointed: Pointed.optional() }) },
   /** Sends what is still waiting after a turn was stopped or failed. */
   sendWaiting: { params: z.strictObject({ chatId: id }), result: nothing },
   /** Goes on after a turn that was stopped or failed. */
