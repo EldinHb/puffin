@@ -3,7 +3,7 @@ import { Change, Chat, Item, Project, Prompt, Repository, Turn } from '../src/pr
 
 type Schema = { [key: string]: unknown; $ref?: string; const?: unknown; enum?: unknown[]; anyOf?: Schema[]; oneOf?: Schema[]; allOf?: Schema[]; items?: Schema; properties?: Record<string, Schema>; additionalProperties?: Schema | boolean };
 
-const constOf = (schema: Schema) => ['kind', 'type'].map((name) => schema.properties?.[name]?.const).find((value) => typeof value === 'string') as string | undefined;
+const constOf = (schema: Schema) => ['kind', 'type'].map((name) => schema.properties?.[name]?.const).find((value) => typeof value === 'string');
 
 /** By place in a stored record: the only words that it can hold, such as those of "Item(watch).why". */
 export function storedValues(): Record<string, string> {
@@ -17,7 +17,7 @@ export function storedValues(): Record<string, string> {
         const found = schema.$ref.split('/').slice(1).reduce<Schema>((at, key) => at[key] as Schema, root);
         return walk(found, path, [...within, schema.$ref]);
       }
-      for (const value of schema.enum ?? ('const' in schema ? [schema.const] : [])) all.set(path, (all.get(path) ?? new Set()).add(String(value)));
+      for (const value of schema.enum ?? ('const' in schema ? [schema.const] : [])) all.set(path, (all.get(path) ?? new Set<string>()).add(String(value)));
       for (const one of [...(schema.anyOf ?? []), ...(schema.oneOf ?? []), ...(schema.allOf ?? [])]) walk(one, constOf(one) ? `${path}(${constOf(one)})` : path, within);
       for (const [key, value] of Object.entries(schema.properties ?? {})) if (isOnce(`${path}.${key}`)) walk(value, `${path}.${key}`, within);
       if (schema.items) walk(schema.items, `${path}[]`, within);
