@@ -231,6 +231,8 @@ export const Team = z.object({
   problem: Problem.nullable(),
   /** How many messages the agents wrote to each other. */
   messages: z.number().int(),
+  /** Repositories of which the tests failed at the last check, and just as much without the task that was checked. So they hold no task back. Say so. */
+  testsFailAlready: z.array(id).optional(),
 });
 export type Team = z.infer<typeof Team>;
 
@@ -302,6 +304,8 @@ export const Chat = z.object({
       isReviewer: z.boolean(),
       /** The task that it is at. It does one at a time. */
       taskId: id.nullable(),
+      /** Of its turns that ended. "idle": those without a changed file, without something handed in, and without a question asked or answered. */
+      turns: z.object({ all: z.number().int(), idle: z.number().int() }).optional(),
     })
     .optional(),
 });
@@ -589,6 +593,13 @@ export const ResultItem = z.object({
   problem: Problem.nullable(),
   /** It was thrown away and no message was sent since, so bringBackResult still works. */
   canBringBack: z.boolean(),
+  /** Not there on what was accepted before Puffin wrote it down. */
+  acceptedAt: time.optional(),
+  /**
+   * The titles of tasks that were not in it when the team ended, because the user stopped it and then accepted this or
+   * threw it away. Say so, also when it is brought back. While the team is only stopped, its tasks say it themselves.
+   */
+  missing: z.array(z.string()).optional(),
 });
 export type ResultItem = z.infer<typeof ResultItem>;
 
@@ -751,8 +762,10 @@ export const Task = z.object({
   findings: z.array(z.object({ text: z.string(), round: z.number().int(), isSolved: z.boolean() })),
   /** A review saw the work as it is now. Null again when something in it changes, and always when the team has no review. */
   reviewedAt: time.nullable(),
-  /** The lead took it out of the plan. */
+  /** The lead took it out of the plan, or the team ended without it. */
   droppedAt: time.nullable(),
+  /** A rewind took it away. Windows get such a task only to forget it. */
+  removedAt: time.nullable().optional(),
 });
 export type Task = z.infer<typeof Task>;
 
@@ -776,6 +789,8 @@ export const AgentMessage = z.object({
   createdAt: time,
   /** Who does not have it yet. */
   waitingFor: z.array(id),
+  /** A rewind took it away, as with a task. */
+  removedAt: time.nullable().optional(),
 });
 export type AgentMessage = z.infer<typeof AgentMessage>;
 
