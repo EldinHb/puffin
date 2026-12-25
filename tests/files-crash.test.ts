@@ -74,7 +74,7 @@ test.each([['longer', OLD, NEW], ['shorter', NEW, OLD]].flatMap(([how, old, next
     rmSync(folder, { recursive: true });
     return seen;
   };
-  const { count, now } = await save(1_000_000);
+  const { count, now } = await save(Infinity);
   expect([now, count > (names === 2 ? 5 : 3)]).toEqual([next, true]);
   const outcomes = new Set<string>();
   for (let at = 1; at <= count; at++) {

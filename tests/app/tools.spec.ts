@@ -472,6 +472,59 @@ test('text that is dropped into a read-only file says why too', async ({ garden 
   expect(await editor(garden).textContent()).toBe(before);
 });
 
+test('pane keys type nothing and move no cursor: in a file, a message and a terminal, also when they are held', async ({ garden }) => {
+  const { page } = garden;
+  const { keyboard } = page;
+  const hold = async (key: string) => {
+    for (let count = 0; count < 4; count++) await keyboard.down(key);
+    await keyboard.up(key);
+  };
+  const paneKeys = async () => {
+    await keyboard.press('Control+b');
+    for (const key of ['q', 'Shift+Q', '1']) await keyboard.press(key);
+    await hold('Escape');
+    await keyboard.press('Control+b');
+    await keyboard.press('Control+b');
+    await keyboard.down('Control');
+    await hold('b');
+    await keyboard.up('Control');
+    await keyboard.press('Escape');
+    await expect(page.locator('.keystrip')).toHaveCount(0);
+  };
+  await garden.box.click();
+  await keyboard.type('ab');
+  await paneKeys();
+  await keyboard.type('X');
+  await expect(garden.box).toHaveValue('abX');
+
+  await openFile(garden, 'src', 'frost', 'warning.ts');
+  await editor(garden).click();
+  await keyboard.press('Meta+ArrowDown');
+  await keyboard.type('// ab');
+  await paneKeys();
+  await keyboard.type('X');
+  await expect(editor(garden)).toContainText('// abX');
+  const lines = await editor(garden).locator('.cm-line').count();
+
+  // What a held key opens does not get the rest of it.
+  await keyboard.press('Control+b');
+  await keyboard.press('t');
+  await expect(screen(garden)).toContainText('garden %');
+  await keyboard.press('Control+b');
+  await hold('c');
+  await expect(garden.box).toBeFocused();
+  await expect(garden.box).toHaveValue('abX');
+  await keyboard.press('Meta+k');
+  await keyboard.type('warning.ts');
+  await expect(page.getByRole('option').first()).toContainText('warning.ts');
+  await hold('Enter');
+  await expect(editor(garden)).toBeFocused();
+  await expect(editor(garden).locator('.cm-line')).toHaveCount(lines);
+  // Held where it is typed, it does go on.
+  await hold('t');
+  await expect(editor(garden)).toContainText('// abXtttt');
+});
+
 test('who types in a tab goes on typing after the palette and the pane keys', async ({ garden }) => {
   const { page } = garden;
   await garden.say('A chat beside it');
