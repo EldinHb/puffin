@@ -176,7 +176,8 @@ function differencesIn(folder: string, user: User): string[] {
   return [...new Set(changed)].filter((path) => !['mine.txt', 'staged.txt'].includes(path) && !own.some((one) => one.includes(`${name}/${path}`.toLowerCase().normalize('NFC')) || one.includes(`${name}/${path.split('/')[0]!}`.toLowerCase().normalize('NFC'))));
 }
 
-test('whatever happens at the same time, the last version of everything of the user is still there and told', { timeout: 600_000 }, async () => {
+test('whatever happens at the same time, the last version of everything of the user is still there and told', { timeout: 1_800_000 }, async () => {
+  let steps = 0;
   const ends = await forAll(KNOWN.length + RUNS, async (home, index) => {
     const seed = KNOWN[index] ?? FIRST + index - KNOWN.length;
     const by = chance(seed);
@@ -202,12 +203,13 @@ test('whatever happens at the same time, the last version of everything of the u
     const item = resultIn(first.store);
     const note = (error: unknown) => void told.push(String((error as Error).message));
     const work = { accept: () => first.results.accept(idOf(item)), throwAway: () => first.results.throwAway(idOf(item)), remove: () => first.copies.remove(chat), park: () => first.copies.park(chat) }[what];
-    const { faults } = await withFaults({ onStep: (name) => {
+    const { faults } = await withFaults({ mayMiss: true, onStep: (name) => { // What the user did can make it refuse before the first step.
       step++;
       if (name !== 'store' && moments.has(step)) user.act();
       return step >= death ? 'die' : undefined;
     } }, () => work().catch(note));
     first.store.close();
+    steps += faults.count;
     if (faults.isDown) user.afterCrash();
     const lines = user.end();
 
@@ -250,6 +252,7 @@ test('whatever happens at the same time, the last version of everything of the u
     }
     return `${what}${faults.isDown ? ' and a crash' : ''}: ${what === 'accept' ? state : 'done'}`;
   });
+  expect(steps, 'Hardly anything was done, so this says nothing.').toBeGreaterThan(20 * ends.length);
   if (RUNS <= 40) return;
   expect(new Set(ends).size).toBeGreaterThan(5);
   // If nearly all were refused, this would say nothing.

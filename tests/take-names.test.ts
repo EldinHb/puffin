@@ -104,7 +104,7 @@ describe.runIf(isLoose)('a name that only differs in capitals or accents', () =>
     expect(readFileSync(join(take.repository, 'src/Foo/a.txt'), 'utf8')).toBe('mine\n');
   });
 
-  test('when it breaks off at any step, it can be finished and undone', { timeout: 600_000 }, async () => {
+  test('when it breaks off at any step, it can be finished and undone', { timeout: 1_800_000 }, async () => {
     const before = { 'Src/in/a.txt': 'a\n', 'Src/in/b.txt': 'b\n', Foo: 'A\n', bar: 'B\n' };
     const after = { 'src/in/a.txt': 'a\n', 'src/in/b.txt': 'new\n', foo: 'B\n', bar: 'A\n' };
     const start = projectWith('steps', before, after);

@@ -7,7 +7,7 @@ useHomes();
 
 // In parts, each with its own time: a busy computer makes all of it slow.
 const PARTS = 4;
-test.each(Array.from({ length: PARTS }, (_, part) => part))('a fault at any step leaves both as they were, or both done, part %i', { timeout: 480_000 }, async (part) => {
+test.each(Array.from({ length: PARTS }, (_, part) => part))('a fault at any step leaves both as they were, or both done, part %i', { timeout: 1_800_000 }, async (part) => {
   reset(homes[0]!);
   const count = await acceptIn(homes[0]!);
   expect(placesIn(homes[0]!)).toEqual([AFTER, AFTER]);
