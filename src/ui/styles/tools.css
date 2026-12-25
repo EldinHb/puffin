@@ -43,6 +43,9 @@ button.place.copy:hover { background: color-mix(in srgb, currentColor 8%, var(--
 /* A terminal without a tab. What stops it is always in sight. */
 .termrow { display: flex; align-items: center; padding-right: 4px; }
 .termrow .item { flex: 1; min-width: 0; }
+/* It has ended, and keeps its place for as long as someone is in the list. */
+.termrow [aria-disabled] { color: var(--on-surface-variant); background: none; cursor: default; }
+.termrow [aria-disabled] .ic { opacity: .5; }
 .termrow small { max-width: 50%; overflow: hidden; text-overflow: ellipsis; }
 
 /* Finding in a file. CodeMirror draws the panel, and this makes it ours. */

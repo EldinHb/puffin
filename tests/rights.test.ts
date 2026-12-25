@@ -1,5 +1,5 @@
-import { spawn } from 'node:child_process';
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, test, vi } from 'vitest';
@@ -57,6 +57,69 @@ describe.each([
     await doTake(undoing(then));
     expect(of('changed.txt', 'tool.sh', 'deep/in/deleted.txt')).toEqual(['640', '640', '600']);
     expect(git('rev-parse', 'HEAD')).toBe(then.from);
+  });
+
+  /** `swap` becomes a folder, `linked` a link, and three closed folders go: one becomes a file, and one gets other files. */
+  function closed() {
+    for (const path of ['c/swap', 'c/linked', 'c/shut/deep/only.txt', 'c/turns/x.txt', 'c/fills/old.txt']) write(path, `${path}\n`);
+    const paths = ['c/swap', 'c/linked', 'c/shut', 'c/turns', 'c/fills'];
+    git('add', 'c');
+    git('commit', '-qm', 'before', '--', 'c');
+    const from = git('rev-parse', 'HEAD');
+      for (const path of paths) rmSync(join(folder, path), { recursive: true });
+      write('c/swap/inside.txt', 'now a folder\n');
+      symlinkSync('../changed.txt', join(folder, 'c/linked'));
+      write('c/turns', 'now a file\n');
+      write('c/fills/new.txt', 'new\n');
+    // Git cannot commit only a part of the index when a file becomes a folder in it.
+    const env = { ...process.env, GIT_INDEX_FILE: join(room, 'closed-index') };
+    const inIndex = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: folder, env, encoding: 'utf8' }).trim();
+    inIndex('read-tree', from);
+    inIndex('add', '-A', 'c');
+    const then = { from, to: inIndex('commit-tree', inIndex('write-tree'), '-p', from, '-m', 'more work'), repositoryId: 'r', repository: folder, branch: 'main' };
+    rmSync(join(folder, 'c'), { recursive: true });
+    git('checkout', '-q', from, '--', 'c');
+    for (const path of ['c/swap', 'c/linked', 'c/shut/deep/only.txt', 'c/turns/x.txt', 'c/fills/old.txt']) chmodSync(join(folder, path), 0o600);
+    for (const path of ['c/shut', 'c/shut/deep', 'c/turns', 'c/fills']) chmodSync(join(folder, path), 0o700);
+    return { then, now: () => of('c/swap', 'c/linked', 'c/shut/deep/only.txt', 'c/turns/x.txt', 'c/fills/old.txt', 'c/shut', 'c/shut/deep', 'c/turns', 'c/fills') };
+  }
+  const CLOSED = ['600', '600', '600', '600', '600', '700', '700', '700', '700'];
+
+  test('what an Accept takes away comes back as closed as it was: files, also from under a folder or a link, and folders', async () => {
+    process.umask(umask);
+    const { then, now } = closed();
+    await doTake(then);
+    // Its files all went, and others came.
+    expect(of('c/fills', 'c/fills/new.txt')).toEqual(['700', file]);
+    await doTake(undoing(then));
+    expect(now()).toEqual(CLOSED);
+  });
+
+  test('the rights are stored before the first change, so a crash right after the last one loses none', async () => {
+    process.umask(umask);
+    const { then, now } = closed();
+    const stored: string[] = [];
+    await doTake(then, [], () => {
+      expect([now(), git('rev-parse', 'HEAD')]).toEqual([CLOSED, then.from]);
+      stored.push(JSON.stringify(then));
+    });
+    expect(stored).toHaveLength(1);
+    // The next engine has only that.
+    await doTake(undoing(JSON.parse(stored[0]!) as typeof then));
+    expect(now()).toEqual(CLOSED);
+  });
+
+  test('when an Accept breaks off and puts everything back, that is as closed as it was', async () => {
+    process.umask(umask);
+    const { then, now } = closed();
+    // The last step before the index: git's lock is not ours any more.
+    const spoil = () => {
+      rmSync(join(folder, '.git/index.lock'), { force: true });
+      writeFileSync(join(folder, '.git/index.lock'), 'of someone else');
+    };
+    await expect(doTake(then, [], spoil)).rejects.toThrow();
+    rmSync(join(folder, '.git/index.lock'), { force: true });
+    expect([now(), git('rev-parse', 'HEAD')]).toEqual([CLOSED, then.from]);
   });
 
   test('a file that others may change, or only the user may read, stays so', async () => {
@@ -126,7 +189,7 @@ describe.each([
 
 test('a umask that closes our own files to ourselves is not used', async () => {
   const shell = join(room, 'odd-shell');
-  writeFileSync(shell, '#!/bin/sh\necho __PUFFIN_ENV__0777\nexec /usr/bin/env -0\n', { mode: 0o755 });
+  writeFileSync(shell, `#!/bin/sh\nexec /bin/sh -c "umask() { echo 0777; }; $2"\n`, { mode: 0o755 });
   process.umask(0o022);
   vi.stubEnv('SHLVL', undefined);
   vi.stubEnv('SHELL', shell);
@@ -140,4 +203,20 @@ test('the work of the template arrives with the rights that a terminal gives', a
   process.umask(0o022);
   await doTake(take(commits));
   expect(of('becomes-file', 'becomes-folder', 'becomes-folder/inside.txt')).toEqual(['644', '755', '644']);
+});
+
+test.each([
+  { says: 'nothing', does: ':' },
+  { says: 'something else', does: 'echo u=rwx,g=rx,o=rx' },
+])('a shell that prints $says for the umask keeps all its variables', async ({ does }) => {
+  const shell = join(room, 'no-umask-shell');
+  // The first variable has a line end, and what is before it would look like the umask.
+  writeFileSync(shell, `#!/bin/sh\nexec /usr/bin/env -i FIRST="$(printf 'one\ntwo')" PATH="$PATH" LAST=yes /bin/sh -c "umask() { ${does}; }; $2"\n`, { mode: 0o755 });
+  process.umask(0o022);
+  vi.stubEnv('SHLVL', undefined);
+  vi.stubEnv('SHELL', shell);
+  vi.resetModules();
+  const { shellEnv: fresh } = (await import('../src/engine/shell-env.ts')) as { shellEnv: typeof shellEnv };
+  expect(await fresh()).toMatchObject({ FIRST: 'one\ntwo', PATH: process.env.PATH, LAST: 'yes' });
+  expect(process.umask()).toBe(0o022);
 });
