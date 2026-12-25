@@ -178,7 +178,12 @@ export class Worktrees implements Copies {
       const about = known ?? { branch, target: await branchOf(repository), ...(await this.leftOut(repository, folder, place)), kept: [] };
       const made = { ...about, folder: place, top, identity, isReady: false };
       // It is no work of the agent, so it counts as what the setup changed.
-      if (await turnTracked(top, [repository, realPath(repository), folder, ...(known ? [known.top] : [])])) await this.keepNow(chat, { repositoryId: given.id, access: 'change', worktree: made }, `setup-${chat.id}`);
+      const setup = this.store.checkpointIn(given.id, chat.id, `setup-${chat.id}`);
+      if (await turnTracked(top, [repository, realPath(repository), folder, ...(known ? [known.top] : [])])) {
+        const now = await this.keepNow(chat, { repositoryId: given.id, access: 'change', worktree: made }, `setup-${chat.id}`);
+        // What the setup changed the first time still counts.
+        if (known && setup) await this.keep(chat.id, given.id, `setup-${chat.id}`, await hiddenCommit(repository, await withSetup(repository, now.tree, await treeOf(repository, from.head), setup), [from.head]));
+      }
       this.store.removeJob(making.id);
       return made;
     } catch (error) {
@@ -254,8 +259,14 @@ export class Worktrees implements Copies {
     const { worktree } = this.mine(chat, repositoryId);
     const last = this.store.checkpointIn(repositoryId, chat.id);
     if (!last) return;
-    await bring(last.repository, worktree.top, [last.commit]);
-    await putWorktree(worktree.top, { branch: worktree.branch, head: (await parentsOf(last.repository, last.commit))[0]!, tree: await treeOf(last.repository, last.commit) });
+    const [began, setup] = [`began-${chat.id}`, `setup-${chat.id}`].map((id) => this.store.checkpointIn(repositoryId, chat.id, id));
+    const kept = await treeOf(last.repository, last.commit);
+    const [, base] = await parentsOf(last.repository, last.commit);
+    // A result leaves out what only the setup changed, and the copy needs that. Not where newer commits have something else.
+    const isResult = began && setup && base && last.id.startsWith(RESULT);
+    const tree = isResult ? await withSetup(last.repository, kept, await treeOf(last.repository, base), setup, await pathsBetween(last.repository, began.commit, base)) : kept;
+    await bring(last.repository, worktree.top, [last.commit, ...(tree === kept ? [] : [await hiddenCommit(last.repository, tree, [])])]);
+    await putWorktree(worktree.top, { branch: worktree.branch, head: (await parentsOf(last.repository, last.commit))[0]!, tree });
     await turnTracked(worktree.top, [last.repository, realPath(last.repository)]);
     await this.withoutOwnMerge(chat, repositoryId, last);
   }
@@ -1151,7 +1162,8 @@ const shortOf = (chat: Chat) => chat.id.replaceAll('-', '').slice(0, 10);
 /** Where the repository of the user has the other branches of the copies of a chat. */
 const keptOf = (chat: Chat) => `refs/puffin/kept/${shortOf(chat)}`;
 const rewoundName = (chat: Chat, at: number) => `rewound-${chat.id}-${at}`;
-const resultName = (turnId: string) => `result-${turnId}`;
+const RESULT = 'result-';
+const resultName = (turnId: string) => `${RESULT}${turnId}`;
 const wasLeftOut = (result: Item | undefined, repositoryId: string) => result?.kind === 'result' && result.repositories.some((one) => one.repositoryId === repositoryId && one.gaps.includes('submodules'));
 /** The deepest folder that has all of these in it. */
 const folderAround = (folders: string[]) => folders.reduce((around, folder) => {
@@ -1200,6 +1212,12 @@ function withSaved(error: unknown, saved: Saved[]): ProblemError {
   const { code, message, fix } = error instanceof ProblemError ? error.problem : { code: 'internal' as const, message: 'Something went wrong inside Puffin.', fix: null };
   if (!saved.length) return error as ProblemError;
   return new ProblemError(code, `${message} What you saved at that moment is kept: ${saved.map(({ path, place }) => `${path} is in ${place}`).join(', ')}.`, fix);
+}
+
+/** The tree with the files as the setup made them, where they are still as they were `before` it. */
+async function withSetup(repository: string, tree: string, before: string, setup: { commit: string }, except: string[] = []): Promise<string> {
+  const made = await treeOf(repository, setup.commit);
+  return withEntriesOf(repository, tree, { from: before, before: made, instead: made, except: new Set(except) });
 }
 
 /** Links that git has in the repository can name a file in the user's own folder. In the copy they lead to the one of the copy. */

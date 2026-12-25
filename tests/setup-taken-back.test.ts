@@ -1,8 +1,8 @@
-import { writeFileSync } from 'node:fs';
+import { rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
 import { eventually, naming } from './engine-client.ts';
-import { accept, begin, copy, filesIn, git, read, result, write, type Begun } from './worktree-client.ts';
+import { accept, begin, copiesRoot, copy, filesIn, git, project, read, result, write, type Begun } from './worktree-client.ts';
 
 // The setup changes a file of the project and makes one, as `npm install` does with a lock file. The agent
 // changes both, that is accepted, and then it takes that back: both are again exactly as the setup made them.
@@ -100,4 +100,28 @@ test('what is taken back between the result and its Accept is on the next card',
   await eventually(() => expect([inCopy(begun, 'c.txt'), inCopy(begun, 'a.txt')]).toEqual(['of the user\n', SET_UP]));
   await begun.say('echo more > more.txt');
   expect(now(begun)).toEqual(['added more.txt', 'changed a.txt']);
+});
+
+test.each([true, false])('a copy that is made again has the work of the agent and what the setup changed (with a link into the project: %s)', async (hasLink) => {
+  if (hasLink) {
+    symlinkSync(join(project, 'a.txt'), join(project, 'link'));
+    git('add', 'link');
+    git('commit', '-qm', 'a link');
+  }
+  const begun = await begin('echo 1 > n.txt', { setup: SETUP });
+  rmSync(copiesRoot, { recursive: true, force: true });
+  await begun.say('echo 2 > m.txt');
+  expect([now(begun), inCopy(begun, 'n.txt'), inCopy(begun, 'a.txt'), inCopy(begun, 'made.txt')]).toEqual([['added m.txt', 'added n.txt'], '1\n', SET_UP, 'setup\n']);
+
+  // Newer commits of the user in the same file stay.
+  expect(await accept(begun)).toMatchObject({ ok: true });
+  write('a.txt', 'of the user\n');
+  git('commit', '-qam', 'mine');
+  await begun.say('echo 3 > o.txt');
+  await begun.client.ask('solveConflict', naming(result(begun)));
+  await eventually(() => expect(inCopy(begun, 'a.txt')).toBe('of the user\n'));
+  await eventually(() => expect(now(begun)).toEqual(['added o.txt']));
+  rmSync(copiesRoot, { recursive: true, force: true });
+  await begun.say('echo 4 > p.txt');
+  expect([now(begun), inCopy(begun, 'a.txt')]).toEqual([['added o.txt', 'added p.txt'], 'of the user\n']);
 });
