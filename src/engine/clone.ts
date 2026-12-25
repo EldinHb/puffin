@@ -49,21 +49,40 @@ async function isMissing(from: string, to: string): Promise<string[]> {
   return copyFile(from, to).then(() => [], (error: unknown) => (ifMissing(error), [from]));
 }
 
-/** These files as they are, with their rights and with what macOS keeps with them, such as tags. Two names of one file stay that. */
-export async function cloneExactly(from: string, to: string, paths: string[]) {
-  const names = new Map<string, string[]>();
+/** The names of each file, and whether it has more of them elsewhere. */
+async function namesOf(folder: string, paths: string[]) {
+  const names = new Map<string, { paths: string[]; hasMore: boolean }>();
   for (const path of paths) {
-    const { dev, ino } = await lstat(join(from, path));
-    names.set(`${dev} ${ino}`, [...(names.get(`${dev} ${ino}`) ?? []), path]);
+    const { dev, ino, nlink } = await lstat(join(folder, path));
+    const known = [...(names.get(`${dev} ${ino}`)?.paths ?? []), path];
+    names.set(`${dev} ${ino}`, { paths: known, hasMore: nlink > known.length });
   }
-  const folders = new Map<string, string[]>();
-  for (const [first] of names.values()) folders.set(dirname(first!), [...(folders.get(dirname(first!)) ?? []), join(from, first!)]);
+  return names;
+}
+
+/** Which of these files are also somewhere under a name that is not one of these. */
+export const namedElsewhere = async (folder: string, paths: string[]) => new Set([...(await namesOf(folder, paths)).values()].flatMap((one) => (one.hasMore ? one.paths : [])));
+
+/**
+ * These files as they are, with their rights and with what macOS keeps with them, such as tags. Two names
+ * of one file stay that. With `isSame` one that has another name elsewhere becomes one more name of it.
+ */
+export async function cloneExactly(from: string, to: string, paths: string[], { isSame = false } = {}) {
   for (const folder of new Set(paths.map((path) => dirname(path)))) await mkdir(join(to, folder), { recursive: true });
+  const folders = new Map<string, string[]>();
+  const names = [...(await namesOf(from, paths)).values()];
+  const linked = new Set<string>();
+  for (const { paths: [first], hasMore } of names) {
+    const file = join(from, first!);
+    // Where the disk cannot do that, it is a file of its own.
+    if (isSame && hasMore && !(await lstat(file)).isSymbolicLink() && (await link(file, join(to, first!)).then(() => true, () => false))) linked.add(first!);
+    else folders.set(dirname(first!), [...(folders.get(dirname(first!)) ?? []), file]);
+  }
   const missing = await cloneFiles(to, [...folders].map(([folder, files]) => ({ from: files, to: join(to, folder) })));
   if (missing.length) throw new Error(`${missing[0]} is gone.`);
-  for (const [first, ...others] of names.values()) {
+  for (const { paths: [first, ...others] } of names) {
     const [was, made] = await Promise.all([lstat(join(from, first!)), lstat(join(to, first!))]);
-    if (!was.isSymbolicLink()) {
+    if (!was.isSymbolicLink() && !linked.has(first!)) {
       if (made.mode !== was.mode) await chmod(join(to, first!), was.mode & 0o7777);
       await utimes(join(to, first!), new Date(), new Date()); // It is new here, and a build has to see that.
     }

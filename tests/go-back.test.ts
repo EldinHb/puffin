@@ -1,4 +1,4 @@
-import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeEach, expect, test } from 'vitest';
 import { gitPlugin } from '../src/plugins/git/engine.ts';
@@ -199,4 +199,51 @@ test('nothing is kept when nothing goes', async () => {
   await goBack();
   await eventually(() => expect(readFileSync(join(project, 'notes.txt'), 'utf8')).toBe('beside it\n'));
   expect(await kept()).toEqual([]);
+});
+
+test('what is kept can be deleted when its repository is gone, and takes no other ref with it', async () => {
+  const keep = async () => {
+    stops('rebase', 'side');
+    write('a.txt', 'solved\n');
+    git('add', 'a.txt');
+    git('commit', '-qm', 'solved by hand');
+    await goBack();
+    return (await kept())[0]!;
+  };
+  const about = (folder: string) => join(folder, 'about.json');
+  const main = git('rev-parse', 'main');
+  // Its list names something else.
+  for (const ref of ['refs/heads/side', 'refs/puffin/kept-commits/../../heads/side']) {
+    const one = await keep();
+    const list = JSON.parse(readFileSync(about(one.id), 'utf8')) as { held: { ref: string; commit: string } };
+    writeFileSync(about(one.id), JSON.stringify({ ...list, held: { ...list.held, ref, commit: git('rev-parse', 'side') } }));
+    await client.ask('deleteKept', { ids: [one.id] });
+    expect([git('rev-parse', 'main'), git('branch', '--list', 'side').trim()]).toEqual([main, 'side']);
+    git('update-ref', '-d', list.held.ref);
+  }
+  const { id } = await keep();
+  renameSync(join(project, '.git'), join(project, 'not-git'));
+  try {
+    await client.ask('deleteKept', { ids: [id] });
+    expect(await kept()).toEqual([]);
+  } finally {
+    renameSync(join(project, 'not-git'), join(project, '.git'));
+  }
+});
+
+test('going back that fails while it copies changes nothing and keeps nothing', async () => {
+  stops('rebase', 'side');
+  write('a.txt', 'solved\n');
+  git('add', 'a.txt');
+  git('commit', '-qm', 'solved by hand');
+  write('closed.txt', 'closed\n');
+  git('add', 'closed.txt');
+  chmodSync(join(project, 'closed.txt'), 0);
+  const before = git('rev-parse', 'HEAD');
+  expect(await problem(goBack())).not.toBeNull();
+  expect([git('rev-parse', 'HEAD'), await kept(), git('for-each-ref', 'refs/puffin/kept-commits')]).toEqual([before, [], '']);
+  chmodSync(join(project, 'closed.txt'), 0o644);
+  expect(read('closed.txt')).toBe('closed\n');
+  await goBack();
+  expect((await kept())[0]!.files).toEqual(['closed.txt']);
 });

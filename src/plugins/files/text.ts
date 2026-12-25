@@ -1,3 +1,5 @@
+import { setImmediate as others } from 'node:timers/promises';
+
 /** How the characters of a file are kept. `Windows-1252` is what is left when a text is not UTF. */
 type Encoding = 'UTF-8' | 'UTF-8 with BOM' | 'UTF-16 LE' | 'UTF-16 BE' | 'Windows-1252';
 
@@ -39,85 +41,199 @@ export function encode(text: string, encoding: Encoding): Buffer | { misses: str
 /** An editor has one kind of line end. */
 export const withPlainEnds = (text: string) => text.replace(/\r\n?/g, '\n');
 
-/** Lines that stayed keep the line end they had in `old`, and one in the place of another gets the end of that. New ones get the one that is there most. */
-export function withEndsOf(old: string, text: string): string {
+/**
+ * Lines that stayed keep the line end they had in `old`, and one in the place of another gets the end of that.
+ * New ones get the one that is there most. Null when that takes too long to find out.
+ */
+export async function withEndsOf(old: string, text: string): Promise<string | null> {
   const ends = old.match(new RegExp(LINE_END, 'g')) ?? [];
-  const count = (end: string) => ends.filter((one) => one === end).length;
-  const most = ['\n', '\r\n', '\r'].reduce((best, end) => (count(end) > count(best) ? end : best));
-  if (count(most) === ends.length) return most === '\n' ? text : text.replaceAll('\n', most);
-  const lines = text.split('\n');
-  const were = linesBefore(old.split(LINE_END), lines);
-  return lines.map((line, at) => (at === lines.length - 1 ? line : line + (ends[were[at]!] ?? most))).join('');
+  const counts = new Map([['\n', 0], ['\r\n', 0], ['\r', 0]]);
+  for (const end of ends) counts.set(end, counts.get(end)! + 1);
+  const [most, count] = [...counts].reduce((best, one) => (one[1] > best[1] ? one : best));
+  if (count === ends.length) return most === '\n' ? text : text.replaceAll('\n', most);
+  const turns = new Turns();
+  await turns.next();
+  const [were, lines] = [old.split(LINE_END), text.split('\n')];
+  const places = await linesBefore(were, lines, turns);
+  await turns.next();
+  return places && lines.map((line, at) => (at === lines.length - 1 ? line : line + (ends[places[at]!] ?? most))).join('');
 }
 
+/** So that a long search holds up nobody: everything else in the engine gets its turn in between. */
+class Turns {
+  /** Of all searches together. */
+  steps = 0;
+  private began = performance.now();
+  isOver = () => performance.now() - this.began > 20;
+  async next() {
+    await others();
+    this.began = performance.now();
+  }
+}
+
+/** Lines after which others get a turn. */
+const MANY = 100_000;
+
 /** Of each line which one it was in `old`, or -1 when it is new. */
-function linesBefore(old: string[], now: string[]): Int32Array {
+async function linesBefore(old: string[], now: string[], turns: Turns): Promise<Int32Array | null> {
   const found = new Int32Array(now.length).fill(-1);
-  const waiting: [number, number, number, number][] = [[0, old.length, 0, now.length]];
-  while (waiting.length) {
-    let [from, to, first, last] = waiting.pop()!;
-    while (from < to && first < last && old[from] === now[first]) found[first++] = from++;
-    while (from < to && first < last && old[to - 1] === now[last - 1]) found[--last] = --to;
-    if (from === to || first === last) continue;
-    const same = (to - from) * (last - first) <= MOST_COMPARED ? longest(old, now, from, to, first, last) : once(old, now, from, to, first, last);
-    if (!same.length) {
-      for (let at = 0; at < Math.min(to - from, last - first); at++) found[first + at] = from + at;
-      continue;
-    }
-    // Between two that are the same, the rest is looked at by itself.
-    let [was, at] = [from, first];
-    for (const [one, other] of [...same, [to, last] as const]) {
-      waiting.push([was, one, at, other]);
-      if (other < last) found[other] = one;
-      [was, at] = [one + 1, other + 1];
-    }
+  let [first, to, last] = [0, old.length, now.length];
+  while (first < to && first < last && old[first] === now[first]) found[first] = first++;
+  while (first < to && first < last && old[to - 1] === now[last - 1]) found[--last] = --to;
+
+  // A line that only one of the two has is in no pair. Without those a large change is mostly a small one.
+  const names = new Map<string, number>();
+  for (let at = first; at < to; at++) {
+    if (at % MANY === 0) await turns.next();
+    if (!names.has(old[at]!)) names.set(old[at]!, names.size);
+  }
+  const inBoth = new Uint8Array(names.size);
+  const are: number[] = [];
+  for (let at = first; at < last; at++) {
+    if (at % MANY === 0) await turns.next();
+    const name = names.get(now[at]!);
+    if (name === undefined) continue;
+    inBoth[name] = 1;
+    are.push(at);
+  }
+  await turns.next();
+  const were: number[] = [];
+  for (let at = first; at < to; at++) {
+    if (at % MANY === 0) await turns.next();
+    if (inBoth[names.get(old[at]!)!]) were.push(at);
+  }
+  const namesOf = (lines: string[], places: number[]) => Int32Array.from(places, (at) => names.get(lines[at]!)!);
+  const same = await bestRow(namesOf(old, were), namesOf(now, are), turns);
+  if (!same) return null;
+
+  // Between two that stayed, the others are in the place of each other, in turn.
+  let [was, at] = [first, first];
+  for (const [one, other] of [...same.map(([one, other]) => [were[one]!, are[other]!] as const), [to, last] as const]) {
+    while (was < one && at < other) found[at++] = was++;
+    if (other < last) found[other] = one;
+    [was, at] = [one + 1, other + 1];
   }
   return found;
 }
-/** Pairs of lines. More than this takes too long. */
-const MOST_COMPARED = 1_000_000;
 
-/** The longest row of lines that are in both, in the same order. */
-function longest(old: string[], now: string[], from: number, to: number, first: number, last: number): [number, number][] {
-  const width = last - first + 1;
-  const best = new Uint16Array((to - from + 1) * width);
-  for (let one = to - from - 1; one >= 0; one--) for (let other = width - 2; other >= 0; other--) {
-    const at = one * width + other;
-    best[at] = old[from + one] === now[first + other] ? best[at + width + 1]! + 1 : Math.max(best[at + width]!, best[at + 1]!);
-  }
-  const same: [number, number][] = [];
-  for (let one = 0, other = 0; one < to - from && other < width - 1; ) {
-    const at = one * width + other;
-    if (old[from + one] === now[first + other]) same.push([from + one++, first + other++]);
-    else if (best[at + width]! >= best[at + 1]!) one++;
-    else other++;
-  }
-  return same;
+/** Steps of each search below. This many take a fraction of a second. */
+const MOST_STEPS = 10_000_000;
+const MOST_IN_ALL = 3 * MOST_STEPS;
+/** More lines than this take too long to look for pieces in. Then a row in few pieces is good enough. */
+const MOST_LINES = 1_000_000;
+const FEW = 10;
+type Pair = readonly [number, number];
+
+/**
+ * With rows that are there many times, such as in a CSV, a block that went leaves many rows of the same
+ * length, most of them in small pieces. The user made few changes, so fewer pieces are better.
+ */
+async function bestRow(one: Int32Array, other: Int32Array, turns: Turns): Promise<Pair[] | null> {
+  const row = await longest(one, other, turns);
+  // How many pairs, less the pieces that they are in.
+  const valueOf = (pairs: Pair[]) => pairs.filter(([a, b], at) => pairs[at - 1]?.[0] === a - 1 && pairs[at - 1]![1] === b - 1).length;
+  if (row && valueOf(row) >= row.length - 1) return row;
+  const inPieces = one.length + other.length > MOST_LINES ? null : await byLongestPiece(one, other, turns);
+  if (!row || (inPieces && valueOf(inPieces) > valueOf(row))) return inPieces;
+  return inPieces || valueOf(row) >= row.length - FEW ? row : null;
 }
 
-/** For more: lines that are in each of the two exactly once, as many as are in the same order. */
-function once(old: string[], now: string[], from: number, to: number, first: number, last: number): [number, number][] {
-  const places = (lines: string[], begin: number, end: number) => {
-    const found = new Map<string, number>();
-    for (let at = begin; at < end; at++) found.set(lines[at]!, found.has(lines[at]!) ? -1 : at);
-    return found;
-  };
-  const [were, are] = [places(old, from, to), places(now, first, last)];
-  const pairs = [...are].flatMap(([line, at]): [number, number][] => (at >= 0 && (were.get(line) ?? -1) >= 0 ? [[were.get(line)!, at]] : [])).sort((a, b) => a[1] - b[1]);
-  // The longest row that goes up: of each length the one that ends lowest, and what came before each.
-  const ends: number[] = [];
-  const before = new Int32Array(pairs.length);
-  pairs.forEach(([was], index) => {
-    let [low, high] = [0, ends.length];
-    while (low < high) {
-      const middle = (low + high) >> 1;
-      if (pairs[ends[middle]!]![0] < was) low = middle + 1;
-      else high = middle;
+/** The longest piece that is in both comes first, and then the same before it and after it. */
+async function byLongestPiece(one: Int32Array, other: Int32Array, turns: Turns): Promise<Pair[] | null> {
+  // Each place by its next eight lines, which are there much less often than one line.
+  const LINES = 8;
+  let names = [one, other];
+  for (let lines = 1; lines < LINES; lines *= 2) {
+    await turns.next();
+    const known = new Map<number, number>();
+    names = names.map((all) => Int32Array.from({ length: Math.max(0, all.length - lines) }, (_, at) => {
+      const key = all[at]! * 0x4000000 + all[at + lines]!;
+      if (!known.has(key)) known.set(key, known.size);
+      return known.get(key)!;
+    }));
+  }
+  await turns.next();
+  const places = new Map<number, number[]>();
+  names[1]!.forEach((name, at) => (places.get(name) ?? places.set(name, []).get(name)!).push(at));
+
+  // Of each diagonal how long the piece is that ended there last, and where.
+  const size = new Int32Array(one.length + other.length + 1);
+  const end = new Int32Array(size.length).fill(-2);
+  let steps = 0;
+  const pairs: Pair[] = [];
+  const waiting: [number, number, number, number][] = [[0, one.length, 0, other.length]];
+  while (waiting.length) {
+    const [from, to, first, last] = waiting.pop()!;
+    let best = { size: 0, a: 0, b: 0 };
+    for (let a = from; a <= to - LINES; a++) {
+      if (turns.isOver()) await turns.next();
+      for (const b of places.get(names[0]![a]!) ?? []) {
+        if (++steps > MOST_STEPS) return null;
+        if (b < first || b > last - LINES) continue;
+        const diagonal = b - a + one.length;
+        size[diagonal] = end[diagonal] === a - 1 ? size[diagonal]! + 1 : 1;
+        end[diagonal] = a;
+        const inside = Math.min(size[diagonal], a - from + 1, b - first + 1);
+        if (inside > best.size) best = { size: inside, a, b };
+      }
     }
-    before[index] = low ? ends[low - 1]! : -1;
-    ends[low] = index;
-  });
-  const same: [number, number][] = [];
-  for (let at = ends.at(-1) ?? -1; at >= 0; at = before[at]!) same.push(pairs[at]!);
+    if (!best.size) {
+      const row = await longest(one.subarray(from, to), other.subarray(first, last), turns);
+      if (!row) return null;
+      for (const [a, b] of row) pairs.push([from + a, first + b]);
+      continue;
+    }
+    const [a, b] = [best.a - best.size + 1, best.b - best.size + 1];
+    const length = best.size + LINES - 1;
+    for (let at = 0; at < length; at++) pairs.push([a + at, b + at]);
+    waiting.push([from, a, first, b], [a + length, to, b + length, last]);
+  }
+  return pairs.sort((x, y) => x[0] - y[0]);
+}
+
+/**
+ * The longest row of lines that are in both, in the same order. As in "An O(NP) Sequence Comparison
+ * Algorithm" of Wu, Manber, Myers and Miller: fast as long as few lines went from the shorter of the two.
+ */
+async function longest(one: Int32Array, other: Int32Array, turns: Turns): Promise<Pair[] | null> {
+  const isTurned = one.length > other.length;
+  const [short, long] = isTurned ? [other, one] : [one, other];
+  const [zero, delta] = [short.length + 1, long.length - short.length];
+  // Of each diagonal how far it is in `long`, and the last row of the same lines on the way there.
+  const far = new Int32Array(short.length + long.length + 3).fill(-1);
+  const lastRow = new Int32Array(far.length).fill(-1);
+  const rows: { x: number[]; y: number[]; size: number[]; before: number[] } = { x: [], y: [], size: [], before: [] };
+  let steps = 0;
+  const go = (diagonal: number) => {
+    const at = diagonal + zero;
+    const isAdded = far[at - 1]! + 1 > far[at + 1]!;
+    const from = isAdded ? far[at - 1]! + 1 : far[at + 1]!;
+    let row = lastRow[isAdded ? at - 1 : at + 1]!;
+    let y = from;
+    while (y < long.length && y - diagonal < short.length && short[y - diagonal] === long[y]) y++;
+    if (y > from) {
+      rows.y.push(from);
+      rows.size.push(y - from);
+      rows.before.push(row);
+      row = rows.x.push(from - diagonal) - 1;
+    }
+    far[at] = y;
+    lastRow[at] = row;
+    steps += y - from + 1;
+  };
+  for (let gone = 0; far[delta + zero] !== long.length; gone++) {
+    for (let diagonal = -gone; diagonal < delta && steps < MOST_STEPS; diagonal++) go(diagonal);
+    for (let diagonal = delta + gone; diagonal >= delta && steps < MOST_STEPS; diagonal--) go(diagonal);
+    if (steps >= MOST_STEPS) return null;
+    if (turns.isOver()) await turns.next();
+  }
+  if ((turns.steps += steps) > MOST_IN_ALL) return null;
+  const same: Pair[] = [];
+  for (let row = lastRow[delta + zero]!; row >= 0; row = rows.before[row]!) {
+    for (let step = rows.size[row]! - 1; step >= 0; step--) {
+      const [x, y] = [rows.x[row]! + step, rows.y[row]! + step];
+      same.push(isTurned ? [y, x] : [x, y]);
+    }
+  }
   return same.reverse();
 }

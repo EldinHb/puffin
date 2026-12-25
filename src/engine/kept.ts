@@ -104,9 +104,25 @@ export interface About {
   /** What was left out, because a build or the setup command makes it again and nobody changed it. */
   leftOut: string[];
   /** Commits that no branch has. The ref holds them for git, and goes with this. */
-  held?: { repository: string; ref: string; commit: string; commits: KeptCommit[] };
+  held?: Held;
   /** For what an Accept replaced: later versions that the user was told of. */
   told?: Record<string, string>;
+}
+
+interface Held {
+  repository: string;
+  ref: string;
+  commit: string;
+  commits: KeptCommit[];
+}
+const REFS = 'refs/puffin/kept-commits/';
+export const newHeldRef = () => REFS + randomUUID();
+
+/** Only a ref that Puffin made for this. When the repository is not there any more, neither is the ref. */
+async function letGo({ repository, ref, commit }: Held) {
+  if (!ref.startsWith(REFS) || !/^[0-9a-f-]{36}$/.test(ref.slice(REFS.length))) return;
+  const now = await git(repository, ['rev-parse', '--verify', '--quiet', ref]).catch(() => null);
+  if (now === commit) await git(repository, ['update-ref', '--no-deref', '-d', ref, commit]);
 }
 
 const uid = process.getuid!();
@@ -218,7 +234,7 @@ export async function deleteKept(place: string, folder: string): Promise<boolean
   const about = (await keptIn(place)).find((one) => one.folder === folder)?.about;
   if (!about || !isProven(place, folder, about.identity ?? '')) return false;
   // Before the list, which is the only thing that knows of it.
-  if (about.held && statOf(about.held.repository)) await git(about.held.repository, ['update-ref', '--no-deref', '-d', about.held.ref]);
+  if (about.held) await letGo(about.held);
   // Under a new name nobody else is in it any more. A link in it is deleted, and not what it leads to.
   const going = join(place, `${GOING}${randomUUID().slice(0, 8)}`);
   await rename(folder, going);

@@ -83,8 +83,8 @@ export class Moves {
     return this.inTop(repositoryId, async (top) => {
       const from = await headOf(top);
       const [index, last] = await Promise.all([entriesIn(top, ['ls-files', '--stage', '-z'], paths), entriesIn(top, ['ls-tree', '-r', '-z', '--full-tree', from], paths)]);
-      const onlyNamed = await onlyNamedIn(top);
-      const changes = paths.map((path): Change => ({ path, from: index.has(path) ? { ...index.get(path)!, ...(onlyNamed.has(path) && { isOnlyNamed: true }) } : null, to: last.get(path) ?? null }));
+      const [onlyNamed, marks] = await Promise.all([onlyNamedIn(top), marksIn(top)]);
+      const changes = paths.map((path): Change => ({ path, from: index.has(path) ? { ...index.get(path)!, ...(onlyNamed.has(path) && { isOnlyNamed: true }), ...(marks.has(path) && { mark: marks.get(path)! }) } : null, to: last.get(path) ?? null }));
       const inside = changes.find(({ from, to }) => to?.mode === A_REPOSITORY && same(from, to));
       if (inside) throw new ProblemError('invalid', `${inside.path} is a repository of its own, and what changed is in there. Nothing was changed.`, 'Discard it there, in a terminal.');
       const undo = randomUUID();
@@ -260,6 +260,12 @@ async function onlyNamedIn(top: string): Promise<Set<string>> {
   // In turns what changed, and the path.
   const about = new Map(without!.flatMap((one, index) => (index % 2 ? [[one, without![index - 1]!]] : [])));
   return new Set(all!.filter((one, index) => index % 2 && about.get(one) !== all![index - 1]));
+}
+
+/** The files that the user told git not to look at. */
+async function marksIn(top: string): Promise<Map<string, string>> {
+  const lines = (await git(top, ['ls-files', '-v', '-z'])).split('\0').filter(Boolean);
+  return new Map(lines.flatMap((line) => (line[0] === 'S' || line[0] !== line[0]!.toUpperCase() ? [[line.slice(2), line[0]!]] : [])));
 }
 
 /** Git may have thrown away what was staged. Then it gets it again from the file that Puffin kept. */
