@@ -599,6 +599,7 @@ export const WatchItem = z.object({
     'sensitive', // the work or an answer holds something that Puffin does not send by itself, such as a key or a change of a workflow
     'rounds', // the set number is reached
     'limit',
+    'signed-out', // nobody is signed in to the agent
     'unknown-send', // Puffin cannot find out whether something was sent
   ]),
   /** For the user, in the words of Puffin. */

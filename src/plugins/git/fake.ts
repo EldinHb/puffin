@@ -134,7 +134,11 @@ export const fakeGit = (pace = 15) => ({
       if (isOver()) return host.chats.changeItem(itemId, { state: 'stopped' });
       if (turn.state !== 'done') {
         host.chats.changeItem(itemId, { state: 'stopped' });
-        host.chats.addItem(watch.chatId, { kind: 'watch', source: watch.source, why: 'tests-fail', text: 'The agent stopped before the work was finished. Nothing was pushed or answered.', note: null, comments: [], state: 'open' });
+        const isSignedOut = turn.problem?.code === 'agent-not-signed-in';
+        host.chats.addItem(watch.chatId, {
+          kind: 'watch', source: watch.source, why: isSignedOut ? 'signed-out' : 'tests-fail', note: null, comments: [], state: 'open',
+          text: `${isSignedOut ? 'The agent could not begin 5 times. Nobody is signed in to the fake agent. Sign in in a terminal. Then choose Go on.' : 'The agent stopped before the work was finished.'} Nothing was pushed or answered.`,
+        });
         return void setWatch(now, { state: 'needs-you' });
       }
       setWatch(now, { state: 'sending' });
