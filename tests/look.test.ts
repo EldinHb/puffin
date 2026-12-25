@@ -1,4 +1,6 @@
-import { expect, test } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect, test, vi } from 'vitest';
 import { BOXES, COLOUR_TOKENS, contrastOf, LEAVES, partsCss, readable, sizesCss, Theme, unreadable, type Colours } from '../src/protocol/index.ts';
 import { ledger } from '../src/plugins/ledger/engine.ts';
 import { coloursFrom } from '../src/ui/theme/colour.ts';
@@ -101,4 +103,16 @@ test('every part of a theme has its place in the window, and nothing reaches wha
     const rules = partRules(Theme.parse({ parts: { [name]: { radius: 3 } } }));
     expect([name, rules]).toEqual([name, expect.stringMatching(/^:is\([#.][^{]+\):not\(:is\(\.approval, [^{]+\) \*\) \{ border-radius: 3px \}$/)]);
   }
+});
+
+test('a font says itself whether it has every weight', async () => {
+  vi.stubGlobal('window', { puffin: { listen: () => {} } });
+  vi.stubGlobal('addEventListener', () => {});
+  vi.stubGlobal('matchMedia', () => ({ matches: false }));
+  vi.stubGlobal('CSSStyleSheet', class {});
+  const { hasAllWeights } = await import('../src/ui/theme/fonts.ts');
+  const font = (path: string) => hasAllWeights(readFileSync(join(import.meta.dirname, '../src', path)));
+  expect(['google-sans-flex-latin-rond', 'google-sans-code-latin-wght', 'roboto-slab-latin-wght'].map((name) => font(`ui/theme/fonts/${name}-normal.woff2`))).toEqual([true, true, true]);
+  expect([font('plugins/moss/slab.woff2'), hasAllWeights(new Uint8Array(20)), hasAllWeights(new Uint8Array())]).toEqual([false, false, false]);
+  vi.unstubAllGlobals();
 });

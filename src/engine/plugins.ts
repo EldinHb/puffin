@@ -20,6 +20,9 @@ export type Watches = Map<string, () => void>;
 /** The setting that holds the ids of the plugins that are off. */
 const OFF = 'plugins-off';
 
+/** What comes within this time counts as one, in milliseconds. */
+const TOGETHER = 50;
+
 /** Turns plugins on and off, checks what goes in and out, and passes it on. Knows nothing of any single one. */
 export class Plugins {
   private readonly halves = new Map<string, EngineHalf<Contract>>();
@@ -32,6 +35,11 @@ export class Plugins {
   private readonly plugins: EnginePlugin[];
   /** What is known of those from outside, by id. */
   private readonly outside = new Map<string, Outside>();
+  private readonly onActed = new Set<() => void>();
+  private readonly onUser = new Set<() => void>();
+  private acting: NodeJS.Timeout | undefined;
+  /** The windows that follow something, and whether each is hidden. */
+  private readonly windows = new Map<Watches, boolean>();
 
   constructor(
     private readonly store: Store,
@@ -59,12 +67,47 @@ export class Plugins {
 
   /** Every change of the engine. */
   saw(change: Change) {
-    if (change.type !== 'turn' || change.turn.state === 'working') return;
-    // An older turn changes too, such as when Puffin has seen its work after all. Nobody waits for that one.
-    if (this.store.lastTurn(change.turn.chatId)?.id !== change.turn.id) return;
-    const waiting = this.waiting.get(change.turn.chatId) ?? [];
-    this.waiting.delete(change.turn.chatId);
-    for (const go of waiting) go(change.turn);
+    if (change.type === 'turn' || (change.type === 'item' && change.item.kind === 'step' && change.item.state !== 'working')) this.acted();
+    if (change.type !== 'turn' && change.type !== 'chat') return;
+    const chat = change.type === 'chat' ? change.chat : this.store.chat(change.turn.chatId);
+    const chatId = chat?.lead?.chatId ?? chat?.id;
+    const waiting = chatId !== undefined && this.waiting.get(chatId);
+    if (!waiting || this.isAtWork(chatId)) return;
+    this.waiting.delete(chatId);
+    const turn = this.store.lastTurn(chatId)!;
+    for (const go of waiting) go(turn);
+  }
+
+  /** The chat, or the team that it leads. When a team stops, its workers still need a moment. */
+  private isAtWork(chatId: string): boolean {
+    const isAtTurn = (id: string) => this.store.lastTurn(id)?.state === 'working';
+    return isAtTurn(chatId) || this.store.chat(chatId)?.team?.state === 'working' || this.store.workers(chatId).some(({ id }) => isAtTurn(id));
+  }
+
+  /** Files can be different now, or the user comes back to the window. The system does not always say so. */
+  readonly acted = () => {
+    if (this.onActed.size) this.acting ??= setTimeout(() => {
+      this.acting = undefined;
+      for (const tell of [...this.onActed]) tell();
+    }, TOGETHER);
+  };
+
+  /** A window is hidden, or it is there again. That is said too each time the user comes back to it. */
+  setInView(watches: Watches, isInView: boolean) {
+    this.windows.set(watches, !isInView);
+    if (!isInView) return;
+    this.acted();
+    this.userActed();
+  }
+
+  /** The user is here, and did something. */
+  userActed() {
+    for (const tell of [...this.onUser]) tell();
+  }
+
+  private isInView(): boolean {
+    for (const watches of this.windows.keys()) if (!watches.size) this.windows.delete(watches); // It is closed, or follows nothing.
+    return [...this.windows.values()].some((isHidden) => !isHidden);
   }
 
   /** What stands behind something that a chat is about. */
@@ -165,6 +208,7 @@ export class Plugins {
       stop?.();
     };
     watches.set(watchId, end);
+    if (!this.windows.has(watches)) this.windows.set(watches, false);
     all.add(end);
     try {
       stop = await half.topics[topic]!(given, (next: TopicValue<Contract, string>) => {
@@ -235,6 +279,16 @@ export class Plugins {
       },
       env: shellEnv,
       fault: logFault,
+      acted: this.acted,
+      isInView: () => this.isInView(),
+      onActed: (tell) => {
+        this.onActed.add(tell);
+        return () => void this.onActed.delete(tell);
+      },
+      onUser: (tell) => {
+        this.onUser.add(tell);
+        return () => void this.onUser.delete(tell);
+      },
       changed: () => {
         if (this.halves.has(one.manifest.id)) this.tell(one); // Something of it can end after it was turned off.
       },
@@ -256,7 +310,7 @@ export class Plugins {
       project: (id) => store.project(id),
       agents: {
         get: (id) => this.chats.agentList().find((agent) => agent.id === id),
-        lookAgain: () => this.chats.findAgents((agent) => agent.problem !== null),
+        lookAgain: () => this.chats.findAgents('inTrouble'),
       },
       chats: {
         get: (chatId) => store.chat(chatId),
@@ -269,10 +323,12 @@ export class Plugins {
         runTests: (chatId, asksWhy) => this.chats.runTests(chatId, asksWhy),
         openFor: (chatId, places) => this.chats.openFor(chatId, places),
         stop: (chatId) => this.chats.stopTurn(chatId),
+        signedOut: (agentId) => this.chats.signedOut(agentId),
+        didNothing: (turnId) => this.chats.didNothing(turnId),
         afterTurn: (chatId) => {
           const turn = store.lastTurn(chatId);
           if (!turn) return Promise.reject(new ProblemError('not-found', 'This chat does not exist any more.'));
-          if (turn.state !== 'working') return Promise.resolve(turn);
+          if (!this.isAtWork(chatId)) return Promise.resolve(turn);
           return new Promise((resolve) => this.waiting.set(chatId, [...(this.waiting.get(chatId) ?? []), resolve]));
         },
         goOn: (chatId, message) => this.chats.goOn(chatId, message),

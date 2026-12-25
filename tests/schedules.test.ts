@@ -86,6 +86,84 @@ test('an agent that is signed out, a folder that is away and one without trust: 
   expect(world.faults).toEqual([]);
 });
 
+test('while the agent itself says that nobody is signed in no run starts, however often it is due, and the user can try it', async () => {
+  const world = morning();
+  const id = await world.make({ kind: 'hours', every: 1, between: null, days: every });
+  world.saysNo = { code: 'agent-not-signed-in', message: 'Nobody is signed in.', fix: null };
+  await world.awake(8 * 60 * 60);
+  expect(world.started()).toEqual([]);
+  expect(one(world)).toMatchObject({ due: { waits: { kind: 'problem', problem: { message: 'Nobody is signed in.' } } }, needsUser: true });
+  expect(world.signInAsks).toBeLessThan(8 * 12 + 2); // Each time starts the program of the agent.
+  await world.half.calls.runNow({ scheduleId: id });
+  expect(world.started()).toHaveLength(1);
+  world.end('chat-0');
+  world.saysNo = null;
+  await world.awake(6 * 60);
+  expect(world.started()).toHaveLength(2);
+  expect(one(world)).toMatchObject({ due: null, needsUser: false });
+});
+
+test('it says that it goes on by itself, and does so at once when the user comes back', async () => {
+  const world = morning();
+  await world.make({ kind: 'hours', every: 1, between: null, days: every });
+  world.saysNo = { code: 'agent-not-signed-in', message: 'Nobody is signed in.', fix: 'Sign in there. Then choose Continue.' };
+  await world.awake(61 * 60);
+  expect(one(world)).toMatchObject({ due: { waits: { problem: { fix: 'Sign in there. The run starts by itself after that.' } } } });
+  world.saysNo = null;
+  await world.awake(5 * 60); // Whenever it was asked last, it is asked again within this time.
+  expect(world.started()).toHaveLength(1);
+
+  world.end('chat-0');
+  world.saysNo = { code: 'agent-not-signed-in', message: 'Nobody is signed in.', fix: null };
+  await world.awake(61 * 60);
+  const { signInAsks } = world;
+  world.userIsHere();
+  await world.look();
+  world.userIsHere();
+  await world.look();
+  expect(world.signInAsks - signInAsks).toBeLessThan(2);
+  world.at += 11_000;
+  world.saysNo = null;
+  world.userIsHere();
+  await world.look();
+  expect(world.started()).toHaveLength(2);
+});
+
+test('after five runs in a row that failed on signing in it waits, until the user runs it or the agent said no and then yes', async () => {
+  const problem = { code: 'agent-not-signed-in' as const, message: 'Nobody is signed in.', fix: null };
+  const fail = (world: World) => {
+    for (const { id } of world.chats.values()) {
+      if (!world.doing.has(id)) continue;
+      world.failures.set(id, problem);
+      world.end(id);
+    }
+  };
+  const failing = async () => {
+    const world = morning();
+    const id = await world.make({ kind: 'hours', every: 1, between: null, days: every });
+    for (let minutes = 0; minutes < 8 * 60; minutes += 5) {
+      await world.awake(5 * 60);
+      fail(world);
+    }
+    expect(world.started()).toHaveLength(5);
+    expect(one(world)).toMatchObject({ due: { waits: { problem: { message: 'The last 5 runs could not begin, because nobody was signed in to Fake.', fix: 'Sign in there, then choose Run now.' } } }, needsUser: true });
+    return { world, id };
+  };
+  const byHand = await failing();
+  await byHand.world.half.calls.runNow({ scheduleId: byHand.id });
+  byHand.world.end('chat-5');
+  await byHand.world.awake(60 * 60);
+  expect(byHand.world.started().length).toBeGreaterThan(6);
+
+  const { world } = await failing();
+  world.saysNo = problem;
+  await world.awake(6 * 60);
+  world.begin(); // Also after a restart.
+  world.saysNo = null;
+  await world.awake(6 * 60);
+  expect(world.started()).toHaveLength(6);
+});
+
 test('agents that are not known yet, just after the start, are no problem to show', async () => {
   const world = morning();
   await world.make(daily());

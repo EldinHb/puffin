@@ -114,6 +114,12 @@ function FromOutside({ plugin: { id, manifest }, outside: { origin, versions, re
     setBusy(null);
   };
   const isBusy = busy !== null || undefined;
+  const goTo = (hash: string, version: string) =>
+    act('other', async () => {
+      const { proposal: wantsMore } = await request('usePluginVersion', { pluginId: id, hash });
+      if (wantsMore) setProposal(wantsMore);
+      else say(`${manifest.name} now uses version ${version}`);
+    });
 
   if (removed) {
     return (
@@ -186,7 +192,7 @@ function FromOutside({ plugin: { id, manifest }, outside: { origin, versions, re
             {at === 0 ? (
               <b>In use</b>
             ) : (
-              <button type="button" className="text" aria-label={`Use version ${version}`} aria-disabled={isBusy} onClick={() => void act('other', () => request('usePluginVersion', { pluginId: id, hash }), `${manifest.name} now uses version ${version}`)}>
+              <button type="button" className="text" aria-label={`Use version ${version}`} aria-disabled={isBusy} onClick={() => void goTo(hash, version)}>
                 Use this version
               </button>
             )}
@@ -203,6 +209,7 @@ function FromOutside({ plugin: { id, manifest }, outside: { origin, versions, re
         <Found
           key={proposal.id}
           proposal={proposal}
+          isKept={versions.some(({ hash }) => hash === proposal.hash)}
           onDone={() => {
             say(`${manifest.name} now uses version ${proposal.manifest!.version}`);
             setProposal(null);

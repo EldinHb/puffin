@@ -4,11 +4,11 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import {
   addUsage,
+  Agent,
   ProblemError,
   toProblem,
   visible,
   waitsForUser,
-  type Agent,
   type ChangedFile,
   type ChangedRepository,
   type TestRun,
@@ -78,9 +78,13 @@ type RepositoryAnswer = RepositoryItem['answer'];
 type TeamAnswer = Params<'answerTeam'>['answer'] | string;
 type AnyAnswer = boolean | Answer | PlanAnswer | RepositoryAnswer | TeamAnswer;
 
-/** How often in a row an agent has to say that nobody is signed in, and the milliseconds in between. */
-const SIGNED_OUT = { times: 3, askAgain: 1500 };
-const isSignedOut = ({ problem }: Agent) => problem?.code === 'agent-not-signed-in';
+/** So often in a row an agent has to say that nobody is signed in, before the user reads that it says so. It is asked every few seconds. */
+const NOES = 3;
+/** A turn that fails on this before the agent did anything is tried again: so often in all, and after so many milliseconds. */
+const SIGN_IN = { tries: 3, pause: 3000 };
+
+const rulesFor = (allowed: Repository['allowed'], agentId: string) => allowed.filter((one) => one.agentId === agentId).flatMap((one) => one.rules);
+const isSignedOut = (problem: Problem | null | undefined) => problem?.code === 'agent-not-signed-in';
 
 interface RunningTurn {
   stop: AbortController;
@@ -106,8 +110,14 @@ interface RunningTurn {
   unseen: Problem | null;
   /** Something changed in its copies. */
   hasNews: boolean;
+  /** The agent did something that the chat shows. */
+  hasShown: boolean;
   /** What broke off the turn from our side, such as a full disk. */
   fault: unknown;
+  /** When the agent last gave a sign of life. */
+  aliveAt: number;
+  /** Steps that are going on, by the agent's own key, and since when. */
+  doing: Map<string, { command: string | null; since: number }>;
 }
 
 type NewStep = Omit<StepItem, 'id' | 'chatId' | 'turnId' | 'number' | 'createdAt'>;
@@ -119,7 +129,9 @@ const stillChanging = () => new ProblemError('busy', 'Puffin is still changing t
 /** Chats and their turns: starting, stopping, answering, and storing what agents do. */
 export class Chats {
   private adapters: AgentAdapter[] = [];
-  private readonly agents = new Map<string, { adapter: AgentAdapter; agent: Agent }>();
+  /** Turns in which nobody was signed in, before the agent did anything. */
+  private readonly empty = new Set<string>();
+  private readonly agents = new Map<string, { adapter: AgentAdapter; agent: Agent; /** How often in a row it said that nobody is signed in. */ noes: number }>();
   lowRoom: LowRoom | null = null;
   /** What the agent of a chat gets from the plugins. */
   toolsFor: (chatId: string, turn: ToolTurn) => AgentTool[] = () => [];
@@ -154,6 +166,11 @@ export class Chats {
       resume: (chat) => this.startTurn(chat, null, { startedBy: 'team' }),
       stop: (chatId) => this.stopTurn(chatId),
       isRunning: (chatId) => this.running.has(chatId) || this.changing.has(chatId),
+      silence: (chatId) => {
+        const running = this.running.get(chatId);
+        if (!running?.input || running.waiting.size) return null; // Its copies are being made, or the user has to answer.
+        return { since: running.aliveAt, doing: [...running.doing.values()] };
+      },
       hold: (chatId, work) => this.hold(chatId, work),
       showWork: (chatId) => {
         const turn = this.store.lastTurn(chatId);
@@ -214,7 +231,10 @@ export class Chats {
         if (this.store.isOpen) this.sayUnseen(turn, failed(error instanceof GitError ? notSeen(error, false) : error).problem);
       })
       .finally(() => this.changing.delete(id));
-    if (this.store.isOpen) this.showLate(id);
+    if (this.store.isOpen) {
+      this.teams?.looked(id);
+      this.showLate(id);
+    }
     this.teams?.next(id); // It may be going on again.
   }
 
@@ -277,7 +297,7 @@ export class Chats {
     const before = Date.now() - PARK_AFTER;
     for (const chat of this.store.snapshot().chats) {
       if (!this.store.isOpen) return;
-      if (Math.max(chat.updatedAt, this.lookedAt.get(chat.id) ?? 0) >= before || this.running.has(chat.id)) continue;
+      if (Math.max(chat.updatedAt, this.lookedAt.get(chat.id) ?? 0) >= before || this.now(chat.id) !== 'still') continue;
       await this.withCopies(chat, (copies) => copies.park(chat));
       await this.parkWorkers(chat);
     }
@@ -291,38 +311,56 @@ export class Chats {
       .finally(() => this.changing.delete(id));
   }
 
-  /** Looks the agents up again. The user may have installed one, signed in, or updated it. */
-  async findAgents(only: (agent: Agent) => boolean = () => true) {
+  /** Looks the agents up again. The user may have installed one, signed in, or updated it. `inTrouble` asks only those that something is wrong with. */
+  async findAgents(which: 'all' | 'inTrouble' = 'all') {
     if (this.isFinding) return;
     this.isFinding = true;
     try {
-      const asked = this.adapters.map((adapter) => {
-        const doubt = Promise.withResolvers<void>();
-        const answer = (async () => {
-          const before = [...this.agents.values()].find((one) => one.adapter === adapter);
-          if (before && !only(before.agent)) return null;
-          const agent = await this.describe(adapter, before?.agent, doubt.resolve);
-          return isDeepStrictEqual(before?.agent, agent) ? null : { adapter, agent };
-        })();
-        return { answer, first: Promise.race([answer, doubt.promise.then(() => 'in doubt' as const)]) };
+      const asked = this.adapters.map(async (adapter) => {
+        const before = [...this.agents.values()].find((one) => one.adapter === adapter);
+        if (before && which === 'inTrouble' && !before.agent.problem && !before.noes) return null;
+        return { adapter, agent: await this.describe(adapter) };
       });
-      const show = (one: Awaited<(typeof asked)[number]['answer']>) => {
-        if (!one || !this.store.isOpen) return;
-        this.agents.set(one.agent.id, one);
-        this.store.announce({ type: 'agent', agent: this.shown(one.agent) });
-      };
-      // Always in the same order, whoever answers first: the window starts with the first that works. Only one in doubt holds up nobody.
-      const inDoubt: (typeof asked)[number]['answer'][] = [];
-      for (const { answer, first } of asked) {
-        const one = await first;
-        if (one === 'in doubt') inDoubt.push(answer);
-        else show(one);
+      // Always in the same order, whoever answers first: the window starts with the first that works.
+      for (const answer of asked) {
+        const one = await answer;
+        if (!one || !this.store.isOpen) continue;
+        this.know(one.adapter, one.agent);
       }
-      await Promise.all(inDoubt.map(async (answer) => show(await answer)));
     } finally {
       this.isFinding = false;
     }
   }
+
+  private async describe(adapter: AgentAdapter): Promise<Agent> {
+    const processes: ProcessTree[] = [];
+    const agent = await adapter.describe((pid) => processes.push(new ProcessTree(this.store, pid)));
+    await Promise.all(processes.map((one) => one.end()));
+    return agent;
+  }
+
+  private know(adapter: AgentAdapter, said: Agent) {
+    const before = this.agents.get(said.id);
+    const noes = isSignedOut(said.problem) ? (before?.noes ?? 0) + 1 : 0;
+    const agent = noes ? this.inDoubt(said, noes) : said;
+    if (!noes && !agent.problem) this.rememberModels(agent);
+    this.agents.set(agent.id, { adapter, agent, noes });
+    if (!isDeepStrictEqual(before?.agent, agent)) this.store.announce({ type: 'agent', agent: this.shown(agent) });
+  }
+
+  /**
+   * Asks the agent now whether somebody is signed in, and gives what it says when nobody is. A user who writes is
+   * not held up by a no, which can be wrong. What starts by itself waits for a yes, or it would fail all night.
+   */
+  async signedOut(agentId: string): Promise<Problem | null> {
+    const { adapter } = this.agent(agentId);
+    const said = await this.describe(adapter);
+    if (this.store.isOpen) this.know(adapter, said);
+    return isSignedOut(said.problem) ? said.problem : null;
+  }
+
+  /** The turn ended before the agent did anything that the chat shows. After a restart that is not known any more. */
+  didNothing = (turnId: string) => this.empty.has(turnId);
 
   /** What an agent can do by name in the folder where it starts for this project. */
   async agentCommands(agentId: string, projectId: string) {
@@ -339,19 +377,25 @@ export class Chats {
   }
 
   /**
-   * An agent can say wrongly that nobody is signed in: `claude` does when macOS does not give it the key for
-   * a moment. So it has to say so a few times in a row. Until then what was known stays, and a turn shows a real fault.
+   * An agent that says that nobody is signed in can be wrong, also many times in a row: `claude` says it when
+   * macOS does not give it the key. So this stops nobody. Only a turn that fails on it counts.
    */
-  private async describe(adapter: AgentAdapter, before: Agent | undefined, isInDoubt: () => void): Promise<Agent> {
-    for (let times = 1; ; times++) {
-      const processes: ProcessTree[] = [];
-      const agent = await adapter.describe((pid) => processes.push(new ProcessTree(this.store, pid)));
-      await Promise.all(processes.map((one) => one.end()));
-      const isNews = isSignedOut(agent) && !(before && isSignedOut(before));
-      if (!isNews || times === SIGNED_OUT.times || !this.store.isOpen) return agent;
-      isInDoubt();
-      await sleep(SIGNED_OUT.askAgain);
-    }
+  private inDoubt(agent: Agent, noes: number): Agent {
+    const known = agent.models.length ? agent : { ...agent, ...this.rememberedModels(agent.id) };
+    if (!known.models.length) return agent; // Nobody was ever signed in, so there is nothing to choose.
+    const warnings = noes < NOES ? agent.warnings : [...agent.warnings, `${agent.name} says that nobody is signed in. You can write to it all the same: if it is so, the chat says what to do.`];
+    return { ...known, problem: null, warnings };
+  }
+
+  /** Some agents do not give their models when they think that nobody is signed in. */
+  private rememberModels({ id, models, defaultModelId }: Agent) {
+    const text = JSON.stringify({ models, defaultModelId });
+    if (this.store.setting(modelsOf(id)) !== text) this.store.setSetting(modelsOf(id), text);
+  }
+
+  private rememberedModels(agentId: string): Pick<Agent, 'models' | 'defaultModelId'> | null {
+    const known = this.store.setting(modelsOf(agentId));
+    return known === null ? null : (Agent.pick({ models: true, defaultModelId: true }).safeParse(JSON.parse(known)).data ?? null);
   }
 
   agentList(): Agent[] {
@@ -374,22 +418,25 @@ export class Chats {
 
   /** True when nothing is going on, also not a turn that waits for the user. */
   isIdle(): boolean {
-    return this.running.size === 0 && !this.isBusy();
+    return this.running.size === 0 && !this.isBusy() && !this.teams?.isAnyAtWork();
   }
 
   private isBusy(): boolean {
     return this.changing.size > 0 || this.returning.size > 0 || (this.results?.isTesting ?? false) || (this.teams?.isBusy ?? false);
   }
 
+  /** A team works in the chat of its lead, also between two turns. It waits for the user when all who are at it do. */
   now(chatId: string): 'still' | 'working' | 'asking' {
-    const turn = this.running.get(chatId);
-    if (!turn) return 'still';
-    return turn.waiting.size ? 'asking' : 'working';
+    const isTeam = this.store.chat(chatId)?.team?.state === 'working';
+    const turns = [chatId, ...this.store.workers(chatId).map(({ id }) => id)].flatMap((id) => this.running.get(id) ?? []);
+    if (turns.some(({ waiting }) => waiting.size === 0) || (isTeam && this.teams!.isChecking(chatId))) return 'working';
+    if (turns.length) return 'asking';
+    return isTeam ? 'working' : 'still';
   }
 
   /** True when something goes on that does not wait for the user. */
   isWorking(): boolean {
-    return this.isBusy() || [...this.running.values()].some((turn) => turn.waiting.size === 0);
+    return this.isBusy() || [...this.running.values()].some((turn) => turn.waiting.size === 0) || (this.running.size === 0 && !!this.teams?.isAnyAtWork());
   }
 
   /** `read` gives what others wrote about its source. When that does not work, there is no chat. */
@@ -876,8 +923,8 @@ export class Chats {
   private startTurn(chat: Chat, messages: WaitingMessage[] | null, { messageId, startedBy, said, prompt: given, commit }: { messageId?: string; startedBy?: Turn['startedBy']; /** Text of others, for the agent. */ said?: string; /** Instead of the messages. */ prompt?: string; /** To begin on, in a clean copy. */ commit?: string } = {}): boolean {
     this.checkIsFree(chat.id);
     const { adapter, agent } = this.agent(chat.agentId);
-    // Someone who just signed in need not wait until we notice; if not, the turn itself says so.
-    if (agent.problem && agent.problem.code !== 'agent-not-signed-in') throw new ProblemError(agent.problem.code, agent.problem.message, agent.problem.fix);
+    // Whether somebody is signed in, only the turn itself can say.
+    if (agent.problem && !isSignedOut(agent.problem)) throw new ProblemError(agent.problem.code, agent.problem.message, agent.problem.fix);
     // When a folder cannot be read, the turn starts and fails, so that the chat shows why and offers Continue.
     const settings = new Map(this.repositoriesOf(chat).map((one) => [one.id, canRead(one.folder) ? trustedSettings(this.store, one) : NO_SETTINGS]));
     // What the agent never got, because the last turn broke off before it began, goes along.
@@ -910,7 +957,7 @@ export class Chats {
       if (messageId) this.store.setReceived(messageId, chat.id);
     });
 
-    const running: RunningTurn = { stop: new AbortController(), waiting: new Map(), setMode: null, addresses: new Set(), always: new Map(), messages: new Map(), subjects: new Map(), input: null, processes: [], isAtLimit: false, unseen: null, hasNews: false, fault: null };
+    const running: RunningTurn = { stop: new AbortController(), waiting: new Map(), setMode: null, addresses: new Set(), always: new Map(), messages: new Map(), subjects: new Map(), input: null, processes: [], isAtLimit: false, unseen: null, hasNews: false, hasShown: false, fault: null, aliveAt: Date.now(), doing: new Map() };
     this.running.set(chat.id, running);
     const { signal } = running.stop;
     const events = this.eventsFor(turn, running);
@@ -985,17 +1032,28 @@ export class Chats {
       if (!isKept) for (const one of repositories) one.hasCheckpoint = false; // Then the agent asks more.
     }
     signal.throwIfAborted();
-    const { modelId, effortId, projectId } = this.store.chat(turn.chatId)!;
-    const modeId = this.modeOfTurn(turn, adapter);
-    const notes = this.store.project(projectId)?.notes ?? null;
-    const session = this.store.session(turn.chatId);
-    const isRewound = this.store.isEarlierSession(turn.chatId);
     const over = new AbortController();
-    const team = this.teamCalls(turn, running);
-    const input: TurnInput = { prompt, repositories: repositories as [TurnRepository], ...this.around(turn, repositories, running), notes, tools: [...(chat.lead ? [] : this.toolsFor(turn.chatId, this.toolTurn(turn, AbortSignal.any([signal, over.signal]), repositories, events))), ...teamTools(team)], modelId, effortId, modeId, session, isRewound, signal, isAlone: chat.byItself !== undefined, opened: chat.byItself?.open, team };
-    running.input = input;
+    const givenNow = () => this.givenNow(turn, adapter, repositories, running, events, over.signal);
     try {
-      await adapter.run(input, events);
+      for (let tries = 1, unsent = prompt; ; tries++) {
+        const input: TurnInput = { ...givenNow(), prompt: unsent, session: this.store.session(turn.chatId), isRewound: this.store.isEarlierSession(turn.chatId) };
+        running.input = input;
+        running.aliveAt = Date.now();
+        try {
+          await adapter.run(input, events);
+          break;
+        } catch (error) {
+          if (!(error instanceof ProblemError) || !isSignedOut(error.problem) || running.hasShown) throw error;
+          if (tries === SIGN_IN.tries) {
+            this.empty.add(turn.id);
+            throw error;
+          }
+          await sleep(SIGN_IN.pause, undefined, { signal });
+          unsent = this.store.prompt(turn.chatId); // As with Continue: null when its session has it.
+        } finally {
+          running.setMode = null; // What the user chooses now is for the next try.
+        }
+      }
     } finally {
       over.abort();
       // A program that the agent left behind could still change files.
@@ -1056,6 +1114,22 @@ export class Chats {
     });
   }
 
+  /** What the user can change while a turn goes on, as it is now. */
+  private givenNow(turn: Turn, adapter: AgentAdapter, repositories: TurnRepository[], running: RunningTurn, events: TurnEvents, over: AbortSignal): Omit<TurnInput, 'prompt' | 'session' | 'isRewound'> {
+    const { modelId, effortId, projectId, agentId, byItself, lead, repositories: listed } = this.store.chat(turn.chatId)!;
+    const { signal } = running.stop;
+    const team = this.teamCalls(turn, running);
+    const now = repositories.map((one) => {
+      const { sandbox, allowed } = repository(this.store, one.id);
+      const access = listed.find(({ repositoryId }) => repositoryId === one.id)?.access ?? 'read'; // Taken out of the chat.
+      return { ...one, access, sandbox: sandbox || byItself !== undefined, allowRules: one.isOfOthers || byItself ? [] : rulesFor(allowed, agentId) };
+    });
+    return {
+      repositories: now as [TurnRepository], ...this.around(turn, now, running), notes: this.store.project(projectId)?.notes ?? null, modelId, effortId, modeId: this.modeOfTurn(turn, adapter), signal, isAlone: byItself !== undefined, opened: byItself?.open, team,
+      tools: [...(lead ? [] : this.toolsFor(turn.chatId, this.toolTurn(turn, AbortSignal.any([signal, over]), now, events))), ...teamTools(team)],
+    };
+  }
+
   /** What the agent has to know about these repositories together. */
   private around(turn: Turn, repositories: TurnRepository[], running: RunningTurn): Pick<TurnInput, 'about' | 'innerProjects'> {
     const innerProjects = this.store.repositories().flatMap((one) => {
@@ -1089,7 +1163,7 @@ export class Chats {
       // What the user trusted and allowed was for their own files. Those of others can do something else.
       settings: ofOthers ? [] : byItself ? settings.texts.map(onlyForbids) : settings.texts,
       servers: ofOthers || byItself ? [] : settings.servers,
-      allowRules: ofOthers || byItself ? [] : allowed.filter((one) => one.agentId === agentId).flatMap((one) => one.rules),
+      allowRules: ofOthers || byItself ? [] : rulesFor(allowed, agentId),
     };
   }
 
@@ -1130,7 +1204,7 @@ export class Chats {
       const showSetup = show({ ...doing, output: null, state: 'working' });
       const { hasWorked, output } = await this.copies!.run(copy, setup, false, signal, chat.lead && this.teams!.quiet(chat, 'setup'));
       const changed = hasWorked && (!known || chat.byItself) ? await this.copies!.afterSetup(this.store.chat(chatId)!, id) : [];
-      const about = changed.length ? visible(`This changed ${changed.slice(0, 5).join(', ')}${changed.length > 5 ? ` and ${changed.length - 5} more` : ''}. ${chat.byItself ? 'The agent begins without that, with the files as they are in the pull request.' : 'That stays in the copy: it is not in the result, unless the agent changes it further.'}`) : undefined;
+      const about = changed.length ? visible(`This changed ${changed.slice(0, 5).join(', ')}${changed.length > 5 ? ` and ${changed.length - 5} more` : ''}. ${chat.byItself ? 'The agent begins without that, with the files as they are in the pull request.' : 'That stays in the copy. Only a file that the agent changes too goes into the result, and then as a whole, with what the setup changed in it.'}`) : undefined;
       showSetup({ ...doing, ...(about && { about }), output: visible(output), state: hasWorked ? 'done' : 'failed' });
       if (!hasWorked) throw new ProblemError('setup-failed', `The setup command of ${name} did not work, so the agent did not start with it.`, 'Look at what it printed, correct it, then choose Continue.');
     }
@@ -1254,7 +1328,8 @@ export class Chats {
   }
 
   /** Adds something the user has to answer. Rejects when the turn is stopped. */
-  private waitForUser<T extends AnyAnswer>(turn: Turn, { stop: { signal }, waiting, always: offers }: RunningTurn, item: NewItem, always?: Always) {
+  private waitForUser<T extends AnyAnswer>(turn: Turn, running: RunningTurn, item: NewItem, always?: Always) {
+    const { stop: { signal }, waiting, always: offers } = running;
     signal.throwIfAborted();
     return new Promise<T>((resolve, reject) => {
       const { id } = this.addItem(turn, item);
@@ -1264,6 +1339,7 @@ export class Chats {
       waiting.set(id, (answer) => {
         signal.removeEventListener('abort', abort);
         waiting.delete(id);
+        running.aliveAt = Date.now();
         resolve(answer as T);
       });
     });
@@ -1346,9 +1422,11 @@ export class Chats {
 
     /** Now that the agent does something, it has the prompt. */
     let hasBegun = false;
-    const begun = () => {
+    const begun = (isShown = true) => {
+      running.aliveAt = Date.now();
       if (!hasBegun) store.setPrompt(turn.chatId, null);
       hasBegun = true;
+      running.hasShown ||= isShown;
     };
     const isAlone = store.chat(turn.chatId)!.byItself !== undefined;
     const nobody = () => Promise.reject(new ProblemError('invalid', NOBODY));
@@ -1360,6 +1438,9 @@ export class Chats {
 
     return {
       flush,
+      alive: () => {
+        running.aliveAt = Date.now();
+      },
       text: (key, piece) => {
         begun();
         const itemId = itemIds.get(key);
@@ -1375,6 +1456,8 @@ export class Chats {
       step: (key, given) => {
         begun();
         flush();
+        if (given.state !== 'working') running.doing.delete(key);
+        else if (!running.doing.has(key)) running.doing.set(key, { command: given.action === 'command' ? (given.detail ?? given.title) : null, since: Date.now() });
         const step = { ...given, title: visible(given.title), detail: given.detail && visible(given.detail), note: given.note ? visible(given.note) : null, helper: given.helper ? visible(given.helper) : null };
         const before = store.item(itemIds.get(key) ?? '');
         if (before?.kind === 'step') store.putItem({ ...before, ...step });
@@ -1442,7 +1525,7 @@ export class Chats {
         if (cleaned) running.messages.set(repositoryId ?? repositories[0]!.repositoryId, cleaned);
       },
       session: (id) => {
-        if (id !== null) begun(); // Without a session it could not begin.
+        if (id !== null) begun(false); // Without a session it could not begin.
         store.setSession(turn.chatId, id);
       },
       process: (pid) => {
@@ -1487,6 +1570,7 @@ export class Chats {
         const others = this.isInTeam(chat.id) ? (this.teams?.take(chat) ?? []) : [];
         if (!messages.length && !others.length) return [];
         flush();
+        running.hasShown = true;
         if (messages.length) this.deliver(turn, messages);
         return [...messages.map(forAgent), ...others.map(fromAgents)];
       },
@@ -1499,7 +1583,9 @@ export class Chats {
     const { name, modes } = this.agent(agentId).agent;
     const edits = modes.find(({ kind }) => kind === 'edits');
     if (!team || !mixesVoices || !edits || modes.find(({ id }) => id === modeId)?.kind !== 'auto') return modeId;
-    this.addItem(turn, { kind: 'step', action: 'other', title: `Work in ${edits.name}`, detail: null, about: `This chat has a team. In Auto, ${name} could take what a worker writes for something that you allowed.`, note: null, helper: null, output: null, state: 'done' });
+    const title = `Work in ${edits.name}`;
+    // Each try of a turn asks for this.
+    if (!this.store.itemsOfTurn(turn.id).some((item) => item.kind === 'step' && item.title === title)) this.addItem(turn, { kind: 'step', action: 'other', title, detail: null, about: `This chat has a team. In Auto, ${name} could take what a worker writes for something that you allowed.`, note: null, helper: null, output: null, state: 'done' });
     return edits.id;
   }
 
@@ -1684,6 +1770,7 @@ const notSeen = ({ reason }: GitError, isDone: boolean) =>
 
 /** The name under which the user's choice is stored. */
 const defaultModeOf = (agentId: string) => `default-mode-${agentId}`;
+const modelsOf = (agentId: string) => `models-${agentId}`;
 
 function canRead(folder: string) {
   try {

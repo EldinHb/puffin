@@ -8,6 +8,7 @@ import { MEANS, NOT_WITH, type Watch } from './contract.ts';
 import { isSame, named, NotDone, type Address } from './github.ts';
 import { keyIn, sensitiveIn } from './sensitive.ts';
 import { findItem, signed, type ItemId, type Tools } from './shared.ts';
+import { SignIns } from './sign-ins.ts';
 import { askFull, askMayWrite, askShort, nameOf, WATCH_QUESTIONS, type Pull, type Short, type Talk, type Written } from './watch-questions.ts';
 
 // Watching a pull request. What is known and done is in one record per pull request, which is stored
@@ -29,6 +30,10 @@ const HOUR = 60 * 60_000;
 const LONGEST_PAUSE = 30 * 60_000;
 /** How often work that was cut off begins again, before the user is asked. */
 const MOST_CUTS = 2;
+/** How often a round fails because nobody is signed in, although the agent says that somebody is, before the user is asked. */
+const MOST_SIGNED_OUT = 5;
+/** What agents say after how to sign in. It is about a chat of the user: a watch has no such button. */
+const THEN_CONTINUE = 'Then choose Continue.';
 /** How often one answer is sent, each time after a look whether it is there. */
 const MOST_SENDS = 2;
 /** The same thread comes back this often before the user is asked. */
@@ -84,10 +89,14 @@ interface Round {
   /** The turn before that of the agent. When it is still the last one, the agent never began. */
   turnBefore: string | null;
   cuts: number;
+  /** How often nobody was signed in, before the agent did anything. */
+  signedOut?: number;
   hasMoved: boolean;
   /** The agent heard already that an answer is missing, or that the tests fail. */
   isReminded: boolean;
   isFixing: boolean;
+  /** The tests failed, and the agent still has to hear that. */
+  hasToFix?: boolean;
   answers: { number: number; kind: Kind; text: string }[];
   work: Work | null;
   tests: RoundItem['tests'];
@@ -137,7 +146,7 @@ interface Record_ {
   quiet: { key: string; since: number } | null;
   round: Round | null;
   /** Why it waits for the user. */
-  card: { id: string; why: Why; text: string; note: string | null; units: Unit[]; asksFor?: string[] } | null;
+  card: { id: string; why: Why; text: string; note: string | null; units: Unit[]; asksFor?: string[]; /** It is about signing in, so it goes away when the agent said no and then yes. */ signIn?: { saidNo: boolean } } | null;
   problem: Problem | null;
   troubles: number;
   /** The user turned it off while it was sending. */
@@ -167,10 +176,15 @@ export class Watching {
   private timer: NodeJS.Timeout | undefined;
   private readonly tools: Tools;
   private readonly paces: WatchPaces;
+  private readonly signIns: SignIns;
+  /** By address: what waits until somebody is signed in, without a card. */
+  private readonly held = new Set<string>();
 
   constructor(tools: Tools, paces: WatchPaces) {
     this.tools = tools;
     this.paces = paces;
+    this.signIns = new SignIns((agentId) => tools.host.chats.signedOut(agentId), paces.short);
+    this.stopping.signal.addEventListener('abort', tools.host.onUser(() => this.userIsHere()));
     const { store } = tools.host;
     const known = store.get('installation') as string | undefined;
     this.installation = known ?? randomUUID().slice(0, 13);
@@ -281,7 +295,7 @@ export class Watching {
     }
     // Work that waited can be about something that changed meanwhile, so it begins again.
     const { id, itemId, units } = round;
-    const said = why === 'rounds' || why === 'limit' || why === 'clash' ? round.note : 'The user looked at this, and wants you to go on with all of these comments.';
+    const said = why === 'rounds' || why === 'limit' || why === 'clash' || why === 'signed-out' ? round.note : 'The user looked at this, and wants you to go on with all of these comments.';
     one.round = { ...newRound(units), id, itemId, note: text ? `The user says about it: ${text}` : said };
     for (const { talkId } of units) one.again[talkId] = 0;
   }
@@ -335,9 +349,9 @@ export class Watching {
   }
 
   /** Waits for the user. */
-  private ask(one: Record_, why: Why, text: string, note: string | null = null, units = one.round?.units ?? [], asksFor?: string[]): false {
+  private ask(one: Record_, why: Why, text: string, note: string | null = null, units = one.round?.units ?? [], asksFor?: string[], signIn?: { saidNo: boolean }): false {
     const sent = one.round && !isUnsent(one.round);
-    one.card = { id: randomUUID(), why, text: `${text}${sent ? ' What was sent until then is in this round.' : ' Nothing was pushed or answered.'}`, note: note && visible(note), units, ...(asksFor && { asksFor }) };
+    one.card = { id: randomUUID(), why, text: `${text}${sent ? ' What was sent until then is in this round.' : ' Nothing was pushed or answered.'}`, note: note && visible(note), units, ...(asksFor && { asksFor }), ...(signIn && { signIn }) };
     this.save(one);
     this.show(one);
     return false;
@@ -348,10 +362,11 @@ export class Watching {
     const { card, round } = one;
     const isWorking = round?.phase === 'agent' || round?.phase === 'check';
     one.hasEnded = true;
+    this.held.delete(one.source.url);
     this.save(one);
     if (host.chats.get(one.chatId)) {
       this.show(one);
-      for (const id of [card?.id, ...Object.values(one.strangers)]) if (id && isOpen(host.chats.item(id))) host.chats.changeItem(id, { state: 'done' });
+      for (const id of [card?.id, ...Object.values(one.strangers)]) if (id && isOpen(host.chats.item(id))) host.chats.changeItem(id, { state: 'dropped' });
       if (isWorking) host.chats.stop(one.chatId);
     }
     // Only what is asked again when the user starts it once more has to stay.
@@ -371,6 +386,7 @@ export class Watching {
 
   private async tick() {
     const now = Date.now();
+    for (const one of this.all.values()) if (!one.hasEnded && one.card?.signIn && one.nextAt <= now) this.askAgain(one, one.card);
     const due = [...this.all.values()].filter((one) => !one.hasEnded && !one.card && one.nextAt <= now && !this.busy.has(one.source.url));
     const isSmall = (one: Record_) => !one.round && !one.quiet && now - one.fullAt < this.paces.full && one.short !== null;
     for (const one of due) if (!isSmall(one)) this.kick(one);
@@ -411,13 +427,72 @@ export class Watching {
     })());
   }
 
+  /** The agent is signed in, as far as it knows itself. While it says no nothing starts, everything stays as it is, and it is asked again. */
+  private async canWork(one: Record_): Promise<boolean> {
+    const { chats } = this.tools.host;
+    const { url } = one.source;
+    const { problem, askAt } = await this.signIns.ask(chats.get(one.chatId)!.agentId);
+    if (one.hasEnded || this.stopping.signal.aborted) return false;
+    if (!problem) {
+      this.held.delete(url);
+      return true;
+    }
+    this.held.add(url);
+    Object.assign(one, { problem: { ...problem, ...(problem.fix && { fix: problem.fix.replace(THEN_CONTINUE, 'Puffin goes on by itself after that.') }) }, nextAt: askAt });
+    this.save(one);
+    this.show(one);
+    return false;
+  }
+
+  /** They can have signed in, or chosen another agent. */
+  private userIsHere() {
+    this.signIns.hurry();
+    const waiting = [...this.all.values()].filter((one) => !one.hasEnded && (one.card ? one.card.signIn : this.held.has(one.source.url)));
+    for (const one of waiting) {
+      const chat = this.tools.host.chats.get(one.chatId);
+      if (chat) one.nextAt = Math.min(one.nextAt, this.signIns.nextFor(chat.agentId));
+    }
+    if (waiting.some(({ nextAt }) => nextAt <= Date.now())) this.later(0);
+  }
+
+  /** While a card about signing in waits for the user. */
+  private askAgain(one: Record_, card: NonNullable<Record_['card']>) {
+    const { url } = one.source;
+    if (this.busy.has(url)) return;
+    this.busy.add(url);
+    this.tools.goOn((async () => {
+      const { chats } = this.tools.host;
+      try {
+        const chat = chats.get(one.chatId);
+        const pause = 5 * this.paces.short;
+        const { problem, askAt } = chat && chat.removedAt === null ? await this.signIns.ask(chat.agentId, pause) : { problem: null, askAt: 0 };
+        if (one.card !== card || one.hasEnded || this.stopping.signal.aborted) return;
+        one.nextAt = problem ? askAt : Date.now() + pause;
+        const isBack = card.signIn!.saidNo && !problem;
+        card.signIn!.saidNo ||= problem !== null;
+        if (isBack) {
+          const { id, itemId, units, note } = one.round!;
+          Object.assign(one, { round: { ...newRound(units), id, itemId, note }, card: null, problem: null, troubles: 0, nextAt: 0 });
+        }
+        this.save(one);
+        if (isBack) chats.changeItem(card.id, { state: 'dropped' });
+        if (isBack) this.show(one);
+      } catch (error) {
+        one.nextAt = Date.now() + LONGEST_PAUSE;
+        if (!this.stopping.signal.aborted) this.tools.host.fault('asking whether somebody is signed in', error);
+      } finally {
+        this.busy.delete(url);
+      }
+    })());
+  }
+
   /** It tries again, each time later. */
   private trouble(one: Record_, error: unknown) {
     if (this.stopping.signal.aborted) return;
     if (!(error instanceof ProblemError)) this.tools.host.fault('watching a pull request', error);
     one.troubles++;
     one.problem = toProblem(error);
-    one.nextAt = Date.now() + Math.min(LONGEST_PAUSE, this.paces.short * 2 ** Math.min(one.troubles - 1, 10));
+    one.nextAt = Date.now() + Math.min(LONGEST_PAUSE, this.paces.short * 2 ** Math.min(Math.max(one.troubles, one.round?.signedOut ?? 0) - 1, 10));
     try {
       this.save(one);
       this.show(one);
@@ -552,6 +627,7 @@ export class Watching {
 
   private async begin(one: Record_, round: Round): Promise<boolean> {
     const { host } = this.tools;
+    if (!(await this.canWork(one))) return false;
     const pull = await this.full(one);
     if (pull.state !== 'OPEN') {
       this.finish(one);
@@ -569,7 +645,7 @@ export class Watching {
     }
     await this.checkPlace(one);
     round.head = await host.remote.fetch(one.repositoryId, placeOf(one), `${refFor(one)}/head`);
-    Object.assign(round, { answers: [], work: null, tests: null, isReminded: false, isFixing: false });
+    Object.assign(round, { answers: [], work: null, tests: null, isReminded: false, isFixing: false, hasToFix: false });
     const about = round.units.map((unit) => describe(unit)).join('\n\n---\n\n');
     return this.letWork(one, round, { text: about, instructions: instructionsFor(one, round), commit: round.head });
   }
@@ -602,6 +678,16 @@ export class Watching {
     if (turn.state === 'stopped' && turn.stoppedBy === 'limit') return this.ask(one, 'limit', 'This chat used what you allowed.');
     if (turn.state === 'stopped' && turn.stoppedBy === 'user') return this.ask(one, 'unclear', 'You stopped the agent.');
     if (turn.state !== 'done') {
+      // The agent did nothing, so this was no try.
+      if (turn.problem?.code === 'agent-not-signed-in' && chats.didNothing(turn.id)) {
+        round.phase = 'begin';
+        round.signedOut = (round.signedOut ?? 0) + 1;
+        if (round.signedOut >= MOST_SIGNED_OUT) {
+          this.ask(one, 'signed-out', `The agent could not begin ${MOST_SIGNED_OUT} times. ${turn.problem.message} ${turn.problem.fix?.replace(THEN_CONTINUE, 'Then choose Go on.') ?? ''}`.trim(), null, round.units, undefined, { saidNo: false });
+          return false;
+        }
+        throw new ProblemError(turn.problem.code, turn.problem.message, turn.problem.fix?.replace(THEN_CONTINUE, 'Puffin tries it again by itself.'));
+      }
       if (round.cuts >= MOST_CUTS) return this.ask(one, 'unclear', `The work was broken off ${MOST_CUTS + 1} times.${turn.problem ? ` The last time: ${turn.problem.message}` : ''}`);
       round.cuts++;
       round.phase = 'begin';
@@ -610,6 +696,7 @@ export class Watching {
     }
     const missing = round.units.filter(({ number }) => !round.answers.some((answer) => answer.number === number));
     if (missing.length && !round.isReminded) {
+      if (!(await this.canWork(one))) return false;
       round.isReminded = true;
       return this.letWork(one, round, { text: '', instructions: `You did not give an answer for comment ${missing.map(({ number }) => number).join(', ')}. Use the tool propose_answers for ${missing.length === 1 ? 'it' : 'each of them'}, also when you could not do what it asks.` });
     }
@@ -632,12 +719,15 @@ export class Watching {
     const { host, topOf } = this.tools;
     this.show(one);
     if (round.work) {
-      round.tests = await host.chats.runTests(one.chatId, round.isFixing);
+      if (!round.hasToFix) round.tests = await host.chats.runTests(one.chatId, round.isFixing);
       if (one.hasEnded) return false;
       if (round.tests?.state === 'failed') {
         const { wants, wantsAbout } = round.tests;
         const closed = wants ? ` They ask for something of yours that is closed when an agent works by itself. ${wantsAbout ?? ''} You can open it for this pull request. Then the agent can read it too.` : '';
         if (round.isFixing) return this.ask(one, 'tests-fail', `The tests still fail after the agent tried to solve it.${closed}`, round.tests.output.slice(-LONGEST_OUTPUT), round.units, wants);
+        round.hasToFix = true;
+        if (!(await this.canWork(one))) return false;
+        round.hasToFix = false;
         round.isFixing = true;
         return this.letWork(one, round, { text: round.tests.output.slice(-LONGEST_OUTPUT), instructions: `The tests of the project fail with your work: \`${round.tests.command}\`. What it printed is below. Solve it, and give your answers again with propose_answers where they changed. When they failed before your work too, or cannot run here, say so in your answer and stop.` });
       }

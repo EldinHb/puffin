@@ -107,7 +107,7 @@ export class ClaudeAgent implements AgentAdapter {
       signedIn ||= found?.hasKey ?? false; // Its short answer has been wrong. A session knows what it works with.
       agent.subscription = found?.subscription;
       agent.defaultModelId = agent.models[0]?.id ?? null;
-      if (!signedIn) throw notSignedIn();
+      if (!signedIn) throw notSignedIn('Puffin notices it by itself.');
     } catch (error) {
       if (!(error instanceof ProblemError)) logFault('asking Claude Code what it has', error);
       agent.problem =
@@ -258,6 +258,7 @@ export class ClaudeAgent implements AgentAdapter {
       if (chosen !== undefined) events.chosenModel(chosen);
       messages.add(input.prompt ?? CONTINUE);
       for await (const message of turn) {
+        events.alive();
         if (message.type === 'system' && message.subtype === 'init') events.session(message.session_id);
         // The mode it really has: it may not have given what we asked, or a finished plan changed it.
         const now = message.type === 'system' && (message.subtype === 'init' || message.subtype === 'status') ? modeNamed(message.permissionMode) : undefined;

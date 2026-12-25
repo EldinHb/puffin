@@ -68,10 +68,22 @@ test('an agent without a sign-in says what to do, and works as soon as you did i
   garden.endEngine();
   writeFileSync(join(garden.home, 'signed-out'), '');
   await garden.open();
+  await garden.send('Hello');
   const notice = garden.view.getByRole('alert');
-  await expect(notice).toHaveText(/Nobody is signed in to the fake agent\. Sign in in a terminal\./);
+  await expect(notice).toHaveText(/Nobody is signed in to the fake agent\. Sign in in a terminal\. Then choose Continue\./, { timeout: 15_000 });
   rmSync(join(garden.home, 'signed-out'));
-  await expect(notice).toHaveCount(0, { timeout: 8000 });
+  await garden.view.getByRole('button', { name: 'Continue' }).click();
+  await garden.finished();
+  await expect(garden.view.locator('.bubble')).toHaveText('Hello');
+});
+
+test('an agent that wrongly says that nobody is signed in works all the same', async ({ garden }) => {
+  await garden.app.close();
+  garden.endEngine();
+  writeFileSync(join(garden.home, 'says-signed-out'), '');
+  await garden.open();
+  await expect(garden.view).toContainText('Fake agent says that nobody is signed in.', { timeout: 20_000 });
+  await expect(garden.view.getByRole('alert')).toHaveCount(0);
   await garden.say('Hello');
 });
 

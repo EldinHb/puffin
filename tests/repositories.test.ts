@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -297,6 +297,7 @@ test('data of the version that people use now keeps every record, and a copy fro
   const copies = readdirSync(data).filter((name) => name.startsWith('puffin-before-'));
   expect(copies).toEqual([expect.stringMatching(/^puffin-before-v\d+-[\d-]+\.db$/)]);
   expect(rawRecords(join(data, copies[0]!))).toEqual(old);
+  expect(statSync(join(data, copies[0]!)).mode & 0o077).toBe(0);
   // It holds chats that the user may have deleted since, so it does not stay for ever.
   utimesSync(join(data, copies[0]!), 0, 0);
   new Store(data).close();

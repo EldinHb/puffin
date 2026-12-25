@@ -16,8 +16,14 @@ const ASLEEP = 60_000;
 const SETTLE = 30_000;
 /** How often it looks again for an agent with a problem. Each look starts that agent's program. */
 const AGENT_AGAIN = 5 * 60_000;
+/** Sooner when the user is there, but not at each click. */
+const AGENT_SOON = 10_000;
+/** What agents say after how to sign in. It is about a chat of the user: a schedule has no such button. */
+const THEN_CONTINUE = 'Then choose Continue.';
 /** More hours than there are between any two time zones. Who is further ahead had a wrong clock. */
 const FURTHEST = 27 * 60;
+/** So many runs in a row that fail because nobody is signed in, although the agent says that somebody is, and the next one waits for the user. */
+const MOST_SIGNED_OUT = 5;
 const KEEP_REMOVED = 24 * 60 * 60_000;
 const MOST_RUNS = 200;
 
@@ -58,6 +64,8 @@ interface Stored extends Written {
   after: number;
   offBecause: string | null;
   removedAt: number | null;
+  /** When its agent last said that nobody is signed in. After a yes, runs that failed before this do not count any more. */
+  signedOutAt?: number;
   /** Written before the chat starts and gone once its `Run` is there. What a crash leaves here says for which chat to look. */
   starting: { key: string; meantFor: Moment | null } | null;
 }
@@ -91,10 +99,13 @@ class Schedules {
   /** Why a due run waits, by schedule. */
   private readonly waits = new Map<string, Waits>();
   private readonly endClock: () => void;
+  private readonly endUser: () => void;
   private lookedAt = 0;
   /** When a due run may start, by schedule. After sleep that is a moment later, once for each run. */
   private readonly settles = new Map<string, { meantFor: Moment; at: number }>();
   private agentsAt = 0;
+  /** By agent, what it last said about signing in. */
+  private readonly signIns = new Map<string, { at: number; problem: Problem | null }>();
   private told = '';
   private isStopped = false;
   /** One thing after another: a start takes a moment, and the next one has to see it. */
@@ -111,11 +122,20 @@ class Schedules {
     }
     void this.look();
     this.endClock = clock.every(() => this.look());
+    this.endUser = host.onUser(() => this.userIsHere());
+  }
+
+  /** They can have signed in, so an agent that said no is asked again. */
+  private userIsHere() {
+    const waiting = [...this.signIns].filter(([, { at, problem }]) => problem && Math.abs(this.clock.now() - at) >= AGENT_SOON);
+    for (const [agentId] of waiting) this.signIns.delete(agentId);
+    if (waiting.length) void this.look();
   }
 
   stop() {
     this.isStopped = true;
     this.endClock();
+    this.endUser();
   }
 
   running(): string[] {
@@ -159,7 +179,7 @@ class Schedules {
       const waits = this.runningOf(one);
       if (waits) throw new ProblemError('busy', waits.isAsking ? 'The last run waits for you.' : 'The last run is still working.', 'Open it, and answer or stop it first.');
       const problem = await this.problemOf(one, true);
-      if (problem) throw new ProblemError(problem.code, problem.message, problem.fix);
+      if (problem) throw new ProblemError(problem.code, problem.message, problem.fix?.replace(THEN_CONTINUE, 'Then choose Run now.'));
       return { chatId: await this.begin(this.get(scheduleId), { key: `now-${randomUUID()}`, meantFor: null }) };
     });
   }
@@ -206,11 +226,15 @@ class Schedules {
       return this.put({ ...one, isOn: false, offBecause: 'Its project is not there any more.' });
     }
     const before = this.waits.get(one.id);
-    const wait = (problem: Problem) => this.waits.set(one.id, { kind: 'problem', problem, since: before?.kind === 'problem' ? before.since : this.clock.now() });
+    const wait = ({ fix, ...problem }: Problem) => this.waits.set(one.id, { kind: 'problem', problem: { ...problem, fix: fix?.replace(THEN_CONTINUE, 'The run starts by itself after that.') ?? null }, since: before?.kind === 'problem' ? before.since : this.clock.now() });
     const problem = await this.problemOf(one, false);
     if (this.isStopped || this.all.get(id) !== one || !this.isDue(one, meantFor)) return; // Changed again. The next look goes by that.
     if (problem === 'soon') return void this.waits.set(one.id, { kind: 'soon' });
-    if (problem) return void wait(problem);
+    if (problem) {
+      const no = this.signIns.get(one.agentId);
+      if (no?.problem === problem && one.signedOutAt !== no.at) this.put({ ...one, signedOutAt: no.at });
+      return void wait(problem);
+    }
     try {
       await this.begin(one, { key: meantFor, meantFor });
       this.waits.delete(one.id);
@@ -303,7 +327,8 @@ class Schedules {
   /** What keeps it from starting now. "soon" when that is not known yet. */
   private async problemOf(one: Stored, isAsked: false): Promise<Problem | 'soon' | null>;
   private async problemOf(one: Stored, isAsked: true): Promise<Problem | null>;
-  private async problemOf({ projectId, agentId }: Stored, isAsked: boolean): Promise<Problem | 'soon' | null> {
+  private async problemOf(one: Stored, isAsked: boolean): Promise<Problem | 'soon' | null> {
+    const { projectId, agentId } = one;
     const project = this.host.project(projectId);
     if (!project) return { code: 'not-found', message: 'Its project is not there any more.', fix: 'Choose another project.' };
     const folders = this.host.repositories();
@@ -315,13 +340,42 @@ class Schedules {
     const problem = await this.host.chats.cannotCopy(projectId);
     if (problem) return problem;
     const agent = this.host.agents.get(agentId);
-    if (agent && !agent.problem) return null;
+    // The user may try it whatever the agent says: a no can be wrong.
+    if (agent && !agent.problem) return isAsked ? null : this.signInOf(one, agent.name);
     if (!isAsked && this.clock.now() - this.agentsAt < AGENT_AGAIN && this.clock.now() >= this.agentsAt) return agent?.problem ?? 'soon';
     this.agentsAt = this.clock.now();
     await this.host.agents.lookAgain();
     const now = this.host.agents.get(agentId);
     if (now) return now.problem;
     return isAsked ? { code: 'agent-unavailable', message: 'This agent is not available.', fix: 'If Puffin just started, try again in a moment.' } : 'soon';
+  }
+
+  /** Nobody is there to see it fail, so while the agent says that nobody is signed in nothing starts. */
+  private async signInOf(one: Stored, name: string): Promise<Problem | null> {
+    const { agentId } = one;
+    const now = this.clock.now();
+    const failed = await this.failedInARow(one);
+    const isTooOften = failed >= MOST_SIGNED_OUT;
+    let known = this.signIns.get(agentId);
+    const isRecent = known !== undefined && now >= known.at && now - known.at < AGENT_AGAIN;
+    if (!known || !isRecent || (!known.problem && !isTooOften)) {
+      known = { at: now, problem: await this.host.chats.signedOut(agentId) };
+      this.signIns.set(agentId, known);
+    }
+    if (known.problem || !isTooOften) return known.problem;
+    return { code: 'agent-not-signed-in', message: `The last ${failed} runs could not begin, because nobody was signed in to ${name}.`, fix: 'Sign in there, then choose Run now.' };
+  }
+
+  /** How many of the last runs failed because nobody was signed in. */
+  private async failedInARow({ id, signedOutAt = 0 }: Stored): Promise<number> {
+    let count = 0;
+    for (const { chatId, startedAt } of this.runsOf(id)) {
+      if (count === MOST_SIGNED_OUT || startedAt < signedOutAt || this.host.chats.now(chatId) !== 'still') break;
+      const turn = await this.host.chats.afterTurn(chatId).catch(() => null); // The chat can be gone.
+      if (turn?.problem?.code !== 'agent-not-signed-in') break;
+      count++;
+    }
+    return count;
   }
 
   /** The run that is not over. Not always the last one: the clock can have been set back since. */

@@ -116,10 +116,11 @@ const TITLES: Record<WatchItem['why'], string> = {
   sensitive: 'Look at this before it is sent',
   rounds: 'There are new comments',
   limit: 'Stopped at the limit',
+  'signed-out': 'Nobody is signed in to the agent',
   'unknown-send': 'It is not sure that this was sent',
 };
-/** On these Puffin asks no agent, so words for it would go nowhere. */
-const WITHOUT_WORDS: WatchItem['why'][] = ['stranger', 'unknown-send'];
+/** On these words for the agent would go nowhere, or solve nothing. */
+const WITHOUT_WORDS: WatchItem['why'][] = ['stranger', 'unknown-send', 'signed-out'];
 
 export function WatchCard({ item }: { item: WatchItem }) {
   const { why, state, asksFor = [] } = item;

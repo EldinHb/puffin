@@ -2,15 +2,18 @@ import { chatStatus, type ChatState, type Status } from '../../protocol/index.ts
 
 // Chats that a schedule started. A run is an ordinary chat, but nobody asked for it a moment ago.
 
+/** The last turn that no team began by itself, and what its team did after it: together that is one piece of work. */
+const lastWork = ({ turns }: ChatState) => turns.slice(Math.max(0, turns.findLastIndex(({ startedBy }) => startedBy !== 'team')));
+
 const didNothing = (run: ChatState) => {
-  const turn = run.turns.at(-1);
-  return chatStatus(run).state === 'done' && !run.items.some((item) => item.kind === 'result' && item.turnId === turn?.id);
+  const turns = lastWork(run);
+  return chatStatus(run).state === 'done' && !run.items.some((item) => item.kind === 'result' && turns.some(({ id }) => id === item.turnId));
 };
 
 export const runStatus = (run: ChatState): Status => (didNothing(run) ? { ...chatStatus(run), text: 'Nothing changed' } : chatStatus(run));
 
 /** Nothing to tell: the run came by itself and changed nothing. What the user wrote in it later does count. */
-export const isQuietRun = (chat: ChatState) => chat.chat.schedule !== undefined && chat.turns.at(-1)?.number === 1 && didNothing(chat);
+export const isQuietRun = (chat: ChatState) => chat.chat.schedule !== undefined && lastWork(chat)[0]?.number === 1 && didNothing(chat);
 
 /** Without the runs that only the page of their schedule has: older ones that neither work nor need the user. */
 export function withoutOldRuns(chats: ChatState[]): ChatState[] {

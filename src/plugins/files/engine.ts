@@ -7,8 +7,9 @@ import { basename, dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import type { EngineHalf, Host } from '../../plugin-api/index.ts';
 import { ProblemError, type Place } from '../../protocol/index.ts';
+import { looking } from '../looking.ts';
 import { inWords, isMissing, locate, locateContent } from '../paths.ts';
-import { oneAtATime, PASSING } from '../watched.ts';
+import { PASSING } from '../watched.ts';
 import { files as contract, manifest, type Entry, type FileText } from './contract.ts';
 import { bestOf } from './find.ts';
 import { isIgnored, Shown } from './shown.ts';
@@ -63,10 +64,11 @@ export const filesPlugin = {
         if (text !== last && one.followers.has(follower)) send(now);
         last = text;
       };
-      const again = oneAtATime(tell, refuse);
+      const { again, end } = looking(host, async () => void (one.folder && (await tell())), refuse); // A copy can still be on its way.
       const follower = { changed: (paths: string[]) => void ((!paths.length || paths.some(concerns)) && again()), marked: again, refuse };
       one.followers.add(follower);
       const stop = () => {
+        end();
         one.followers.delete(follower);
         if (one.followers.size || shown.get(key) !== one) return;
         shown.delete(key);

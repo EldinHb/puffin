@@ -16,6 +16,11 @@ export class World {
   projects = new Set(['p']);
   folder = '/';
   problem: Problem | null = null;
+  /** What the agent says about signing in when it is asked. */
+  saysNo: Problem | null = null;
+  signInAsks = 0;
+  /** By chat, why its last turn failed. */
+  readonly failures = new Map<string, Problem>();
   noCopy: Problem | null = null;
   /** Happens while the next start is under way, before its chat is there. */
   meanwhile: (() => unknown) | null = null;
@@ -27,6 +32,8 @@ export class World {
   breaks: { when: 'before' | 'after'; error: unknown } | null = null;
   readonly faults: unknown[] = [];
   look!: () => Promise<void>;
+  /** The user comes back to the window. */
+  userIsHere!: () => void;
   half!: ReturnType<ReturnType<typeof schedulesPlugin>['start']>;
   shown: Schedule[] = [];
 
@@ -88,6 +95,7 @@ export class World {
       },
       fault: (_: string, error: unknown) => this.faults.push(error),
       changed: () => {},
+      onUser: (tell: () => void) => ((this.userIsHere = tell), () => {}),
       repositories: () => [{ id: 'r', folder: this.folder }],
       project: (id: string) => (this.projects.has(id) ? { id, repositories: [{ repositoryId: 'r', access: 'change' }] } : undefined),
       agents: { get: () => (this.isKnown ? agent() : undefined), lookAgain: async () => {
@@ -98,6 +106,10 @@ export class World {
       } },
       chats: {
         of: (messageId: string) => this.chats.get(messageId)?.id,
+        signedOut: () => {
+          this.signInAsks++;
+          return Promise.resolve(this.saysNo);
+        },
         cannotCopy: () => Promise.resolve(this.noCopy),
         now: (chatId: string) => this.doing.get(chatId) ?? 'still',
         start: async ({ messageId, text, modeId }: { messageId: string; text: string; modeId?: string }, { title, mayStart }: { title: string; mayStart?: () => boolean }) => {
@@ -115,7 +127,7 @@ export class World {
           if (breaks) throw breaks.error;
           return id;
         },
-        afterTurn: (chatId: string) => new Promise<Turn>((resolve) => this.ends.set(chatId, [...(this.ends.get(chatId) ?? []), () => resolve({} as Turn)])),
+        afterTurn: (chatId: string) => !this.doing.has(chatId) ? Promise.resolve({ problem: this.failures.get(chatId) ?? null } as Turn) : new Promise<Turn>((resolve) => this.ends.set(chatId, [...(this.ends.get(chatId) ?? []), () => resolve({} as Turn)])),
       },
     };
     return parts as unknown as Host;

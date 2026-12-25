@@ -187,7 +187,7 @@ export const git = contract({
     /** Again at every change, also one from a terminal. */
     state: { permission: 'git:read', params: z.strictObject(one), value: GitState },
     /** Whether `gh` is there and signed in, for the address of this repository. `login` is null when it is not. */
-    account: { permission: 'github:read', params: z.strictObject(one), value: z.object({ repository: z.string().nullable(), login: z.string().nullable(), problem: Problem.nullable() }) },
+    account: { permission: 'github:read', params: z.strictObject(one), value: z.object({ repository: z.string().nullable(), login: z.string().nullable(), /** Its address is one of GitHub, also when `gh` cannot say more. */ isOnGitHub: z.boolean(), problem: Problem.nullable() }) },
     /** Looks once when it starts, and every two minutes while it is on the screen. */
     issues: { permission: 'github:read', params: z.strictObject({ ...one, text: z.string() }), value: z.object({ issues: z.array(Issue), problem: Problem.nullable() }) },
     pulls: { permission: 'github:read', params: z.strictObject(one), value: z.object({ pulls: z.array(PullRequest), problem: Problem.nullable() }) },

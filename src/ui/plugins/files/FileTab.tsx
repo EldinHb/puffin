@@ -25,7 +25,7 @@ export function FileTab({ about, kept, keep }: TabProps) {
   const isCopy = place.kind === 'copy';
   const parent = useRef<HTMLDivElement>(null);
   const [file] = useState(() => new OpenFile(about, kept));
-  const { seen, canWrite, isUnsaved, isSaving, hasClash, isComparing, problem, refusal } = useStore(file.state);
+  const { seen, canWrite, hasTried, isUnsaved, isSaving, hasClash, isComparing, problem, refusal } = useStore(file.state);
   const [tries, setTries] = useState(0);
   const isLarge = useStore(tooLarge, (all) => isTooLarge(all, FILE, about));
   const wanted = useStore(goal, (one) => (one?.about === about ? one : null));
@@ -72,6 +72,14 @@ export function FileTab({ about, kept, keep }: TabProps) {
       {problem && <Notice problem={problem} />}
       {isLarge && isUnsaved && <Notice problem={TOO_MUCH} />}
       {refusal && isUnsaved && <Notice problem={refusal} />}
+      {seen === 'text' && !canWrite && !refusal && (hasTried || isUnsaved) && (
+        <div className="fileask" role="alert">
+          <p>{isCopy ? 'Only the agent changes this copy.' : isUnsaved ? 'This file became read-only, so what you typed cannot be saved. It stays here. In the Finder, Get Info says who may write to it.' : 'This file is read-only. In the Finder, Get Info says who may write to it.'}</p>
+          <button type="button" className="tonal" onClick={() => (isCopy ? showOwn() : showInFinder(about))}>
+            {isCopy ? 'Open it in your folder' : 'Show in Finder'}
+          </button>
+        </div>
+      )}
       {hasClash && !isGone && (
         <div className="fileask" role="alert">
           <p>This file changed on the disk while you were working on it.</p>

@@ -258,7 +258,8 @@ test('broken off at any step, there is the old one or the new one, whole and wit
   for (const [name, work] of works) {
     const whole = await prepared();
     const before = seen(whole);
-    const { faults } = await withFaults({}, () => work(whole));
+    // Going back and removing write no files, only the database, all at once.
+    const { faults } = await withFaults({ mayMiss: name === 'go back' || name === 'remove' }, () => work(whole));
     const after = seen(whole);
     expect(after).not.toBe(before);
     const ends = new Set<string>();

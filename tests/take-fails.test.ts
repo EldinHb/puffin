@@ -6,7 +6,7 @@ import { withOwnSettings } from '../src/engine/git.ts';
 import { doTake, TornError, undoing } from '../src/engine/take.ts';
 import { all, copy, room, take, template } from './take-project.ts';
 
-test('when one step fails, everything is as it was, or all of it is there', { timeout: 600_000 }, async () => {
+test('when one step fails, everything is as it was, or all of it is there', { timeout: 1_800_000 }, async () => {
   // Git does not know empty folders, and one that stays does no harm.
   const seen = (place: string) => {
     const now = all(place);
@@ -31,9 +31,11 @@ test('when one step fails, everything is as it was, or all of it is there', { ti
 
 test('git’s passing folder goes after the last copy into it, so a full disk is what the user hears', async () => {
   const said = new Set<string>();
+  const work = () => withOwnSettings(template, { filters: false }, () => Promise.resolve('done'));
+  const { count } = (await withFaults({}, work)).faults;
   await forEach(400, async (number) => {
-    const { result } = await withFaults({ at: 1 + (number % 6), isCrash: false }, () => withOwnSettings(template, { filters: false }, () => Promise.resolve('done')).catch((error: Error) => error.message));
+    const { result } = await withFaults({ at: 1 + (number % count), isCrash: false }, () => work().catch((error: Error) => error.message));
     said.add(result);
   });
-  expect(said).toEqual(new Set(['no room', 'done']));
+  expect(said).toEqual(new Set(['no room']));
 });

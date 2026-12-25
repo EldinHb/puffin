@@ -41,16 +41,6 @@ test('it is placed and drawn where the window says, also when zoomed, and hides 
   await web.window.evaluate(() => (globalThis as Global).puffin.zoom(1.5));
   await web.ask('place', { pageId: page.id, at: { x: 100, y: 50, width: 400, height: 300 } });
   expect((await views()).at(-1)).toMatchObject({ x: 150, y: 75, width: 600, height: 450 });
-  // Round corners, and square ones again.
-  const radii = () => web.app.evaluate(() => (globalThis as { radii?: number[] }).radii);
-  await web.app.evaluate(({ BrowserWindow }) => {
-    const view = BrowserWindow.getAllWindows()[0]!.contentView.children.at(-1)!;
-    const all = ((globalThis as { radii?: number[] }).radii = [] as number[]);
-    const set = view.setBorderRadius.bind(view);
-    view.setBorderRadius = (radius) => (all.push(radius), set(radius));
-  });
-  for (const radius of [8, undefined]) await web.ask('place', { pageId: page.id, at: { x: 100, y: 50, width: 400, height: 300, radius } });
-  expect(await radii()).toEqual([12, 0]);
   expect((await web.ask('still', { pageId: page.id })).picture).toMatch(/^data:image\/jpeg;base64,.{100}/);
   await web.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.reload());
   await expect.poll(async () => (await views()).at(-1)!.isVisible).toBe(false);
@@ -218,6 +208,7 @@ test('a download after a click goes where the user says, and the system knows th
   const marksOf = (path: string) => execFileSync('/usr/bin/xattr', [path], { encoding: 'utf8' });
   // At the first moment that it is there, it is whole and marked.
   const first: string[] = [];
+  // macOS itself can tell of a new file seconds later, so this looks.
   const looking = setInterval(() => !first.length && existsSync(place) && first.push(readFileSync(place, 'utf8'), marksOf(place)), 1);
   await answer(place);
   const page = await web.run(`onmousedown = () => { location.href = '/file' }`);

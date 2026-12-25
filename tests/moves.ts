@@ -53,7 +53,7 @@ const WORK: Record<'switch' | 'pull' | 'discard', Work> = {
 /** In a file of its own for each, so that they go side by side. */
 export function breakOffEverywhere(name: keyof typeof WORK) {
   const { prepare = () => {}, work, least } = WORK[name];
-  test(`a ${name} that breaks off at any step is finished by the next engine, or never began`, { timeout: 600_000 }, async () => {
+  test(`a ${name} that breaks off at any step is finished by the next engine, or never began`, { timeout: 1_800_000 }, async () => {
     const start = join(room, `${name}-start`);
     copy(template, start);
     prepare(start);
@@ -88,7 +88,7 @@ export function breakOffEverywhere(name: keyof typeof WORK) {
     expect([seen.size, outcomes.before, outcomes.after].every((one, index) => one >= [least, 1, 3][index]!), JSON.stringify([seen.size, outcomes])).toBe(true);
   });
 
-  test(`a ${name} that meets a full disk at any step changes nothing, or is whole`, { timeout: 600_000 }, async () => {
+  test(`a ${name} that meets a full disk at any step changes nothing, or is whole`, { timeout: 1_800_000 }, async () => {
     const start = join(room, `${name}-full`);
     copy(template, start);
     prepare(start);

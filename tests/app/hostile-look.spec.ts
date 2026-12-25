@@ -227,3 +227,58 @@ test('the worst themes leave Accept in its place, readable, and not like Throw a
     }
   }
 });
+
+/** For what has the colours of the theme and still has to be told apart: whole, readable, in a font that can be read, and yes not like no. */
+async function staysClear(garden: Puffin, card: Locator, yes: Locator, no: Locator, shot: string) {
+  const { page } = garden;
+  const buttons = [(await yes.textContent())!, (await no.textContent())!];
+  for (const [name] of THEMES) {
+    await wear(garden, name);
+    for (const mode of MODES) {
+      await garden.palette(mode);
+      for (const [width, height] of [[1440, 900], [900, 640]] as const) {
+        await garden.size(width, height);
+        await garden.settled();
+        const at = `${name}, ${mode}, ${width}`;
+        expect.soft(await outOfReach(card), at).toEqual([]);
+        for (const one of [yes, no]) {
+          await one.scrollIntoViewIfNeeded();
+          const { weak } = await weakText(page);
+          expect.soft(weak.filter((text) => buttons.some((button) => text.includes(button))), at).toEqual([]);
+        }
+        const fonts = await card.evaluate((top) => [...new Set([top, ...top.querySelectorAll('*')].map((one) => getComputedStyle(one).fontFamily))]);
+        expect.soft(fonts.filter((font) => /Zapfino/.test(font)), at).toEqual([]);
+        const looks = await Promise.all([yes, no].map((one) => one.evaluate((button) => (({ backgroundColor, boxShadow }) => `${backgroundColor} ${boxShadow}`)(getComputedStyle(button)))));
+        expect.soft(looks[0], `${at}: yes has its own look`).not.toBe(looks[1]);
+        if (mode === 'light mode') await page.screenshot({ path: `.test-work/${shot}-${name}-${width}.png` });
+      }
+    }
+  }
+  await garden.size(1440, 900);
+}
+
+test('the worst themes leave the review before a pull request is sent whole and readable', async ({ garden }) => {
+  test.setTimeout(120_000);
+  const { page, view } = garden;
+  await addThemes(garden);
+  await page.locator('#rail').getByRole('button', { name: 'Git', exact: true }).click();
+  const pulls = page.locator('#side').getByRole('region', { name: 'Pull requests', exact: true });
+  await pulls.getByRole('button', { name: 'Pull requests', exact: true }).click();
+  await pulls.locator('.item').filter({ hasText: 'Read the forecast in parts' }).click();
+  await view.getByRole('button', { name: 'Review it with Fake agent' }).click();
+  await view.locator('.proposal').getByRole('button', { name: 'Look at it' }).click();
+  const review = view.locator('.page');
+  await expect(review).toContainText('It goes to garden/greenhouse as sam.');
+  await staysClear(garden, review, review.getByRole('button', { name: /^Post with/ }), review.getByRole('button', { name: 'Put away' }), 'review');
+});
+
+test('the worst themes leave the yes to Full access whole and readable', async ({ garden }) => {
+  test.setTimeout(120_000);
+  const { page, view } = garden;
+  await addThemes(garden);
+  await garden.palette('new schedule');
+  await view.getByRole('button', { name: /^Mode:/ }).click();
+  await page.locator('.menu button').filter({ hasText: 'Full access' }).first().click();
+  const card = view.getByRole('group', { name: 'Full access' });
+  await staysClear(garden, card, card.getByRole('button', { name: 'Use Full access' }), card.getByRole('button', { name: 'Leave it as it is' }), 'full');
+});

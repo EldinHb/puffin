@@ -1,6 +1,6 @@
 import { expect } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ApprovalItem, RepositoryItem, ResultItem } from '../../src/protocol/index.ts';
 import { test, type RealApp } from './app.ts';
@@ -216,3 +216,24 @@ test('the real model finds a repository that it needs and asks for it with the t
   await real.until('Done');
   expect(files(real)).toEqual([['page.txt']]);
 });
+
+for (const sandbox of [false, true]) {
+  test(`with the sandbox ${sandbox ? 'on' : 'off'}, a link of the user into another repository leads to its copy, and is judged by where it really leads`, async ({ real }) => {
+    real.sandbox = sandbox;
+    const [web, docs, other] = ['web', 'docs', 'other'].map((name) => real.makeBeside(name, { 'x.txt': 'x\n' })) as [string, string, string];
+    real.beside = [{ name: 'web', access: 'change', sandbox }, { name: 'docs', access: 'read', sandbox }];
+    for (const [name, folder] of Object.entries({ web, docs, other })) symlinkSync(folder, join(real.project, `to-${name}`));
+    await real.openScripted(({ results }) => {
+      const calls = ['web', 'docs', 'other'].flatMap((name) => [bash(`echo 1 >> to-${name}/x.txt`), file('Write', { file_path: join(real.place, `to-${name}/new.txt`), content: 'x\n' })]);
+      return calls[results] ? [calls[results]] : 'Ready.';
+    });
+    await real.start('Go.');
+    // The chat has no copy of "other". In the sandbox a command just fails there.
+    const asked = await real.answerAll(({ detail }) => !detail.includes('to-other'));
+    await real.until('Done');
+    expect(asked.map(({ detail }) => /to-\w+\/\w+/.exec(detail)?.[0]).filter((path) => path?.startsWith('to-other'))).toEqual([...(sandbox ? [] : ['to-other/x']), 'to-other/new']);
+    for (const name of ['to-docs/x', 'to-docs/new']) expect(real.output(name)).toMatch(/The user lets you only read docs/);
+    expect(files(real)).toEqual([['new.txt', 'x.txt']]);
+    for (const folder of [web, docs, other]) expect([readFileSync(join(folder, 'x.txt'), 'utf8'), existsSync(join(folder, 'new.txt'))]).toEqual(['x\n', false]);
+  });
+}

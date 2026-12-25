@@ -1,10 +1,10 @@
 import { expect } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test, type RealApp } from './app.ts';
-import { closedEnv } from './closed.ts';
+import { closedEnv, standInsOf } from './closed.ts';
 import { bash, scriptedModel, type Call } from './scripted-model.ts';
 
 // The real `claude` in the sandbox, with a scripted model, so what the agent tries is always the same,
@@ -17,6 +17,73 @@ const put = (path: string, text: string) => {
 };
 /** What the agent did. Puffin itself makes the copy, and tells which commits stay in it. */
 const steps = (real: RealApp) => real.chat.items.flatMap((item) => (item.kind === 'step' && !/^(Make a copy|Keep commits)/.test(item.title) ? [item] : []));
+
+for (const [umask, newFile, newFolder] of [[0o022, '644', '755'], [0o002, '664', '775']] as const) {
+  test(`with umask ${umask.toString(8)}, what the setup, the agent and Accept make has the rights that it gets in a terminal`, async ({ real }) => {
+    const own = process.umask(umask);
+    try {
+      const rights = (...paths: string[]) => paths.map((path) => (statSync(path).mode & 0o777).toString(8));
+      chmodSync(join(real.project, 'sum.js'), 0o640);
+      await real.openScripted([
+        [bash('mkdir made && echo 1 > made/by-command.txt && echo 2 > run.sh && chmod +x run.sh && echo "// more" >> sum.js')],
+        [file('Write', { file_path: join(real.project, 'by-tool.txt'), content: 'new\n' })],
+      ]);
+      const { projectId } = await real.ask('addProject', { folder: real.project });
+      await real.ask('updateRepository', { repositoryId: real.repository(projectId).id, setup: 'mkdir -p node_modules/x && echo 1 > node_modules/x/index.js && echo node_modules > .git/info/exclude' });
+      await real.start('Go.');
+      await real.answerAll(true);
+      await real.until('Ready to accept');
+      const at = (name: string) => join(real.place, name);
+      expect(rights(at('node_modules/x'), at('node_modules/x/index.js'), at('made'), at('made/by-command.txt'), at('by-tool.txt'))).toEqual([newFolder, newFile, newFolder, newFile, newFile]);
+      // A copy from before had other rights. They do not come along.
+      for (const name of ['made/by-command.txt', 'by-tool.txt', 'sum.js']) chmodSync(at(name), 0o600);
+      const result = real.chat.items.findLast((item) => item.kind === 'result')!;
+      await real.ask('acceptResult', { chatId: real.chatId, turnId: result.turnId, itemId: result.id });
+      const there = (name: string) => join(real.project, name);
+      expect(rights(there('made'), there('made/by-command.txt'), there('by-tool.txt'), there('run.sh'), there('sum.js'))).toEqual([newFolder, newFile, newFile, newFolder, '640']);
+      expect(readFileSync(there('sum.js'), 'utf8')).toContain('// more');
+      // What the engine keeps is for the user only. The rest there is of the browser, behind the same closed folder.
+      expect(rights(real.data)).toEqual(['700']);
+      expect(rights(...readdirSync(real.data).filter((name) => /^(engine|puffin|kept)/.test(name)).map((name) => join(real.data, name))).filter((mode) => !mode.endsWith('00'))).toEqual([]);
+    } finally {
+      process.umask(own);
+    }
+  });
+}
+
+test('when `claude` says wrongly and for long that nobody is signed in, its turns work all the same', async ({ real }) => {
+  const claude = execFileSync('/bin/sh', ['-c', 'command -v claude'], { encoding: 'utf8' }).trim();
+  const asked = join(real.home, 'asked');
+  // Only this one answer is not its own.
+  writeFileSync(join(standInsOf(real.home), 'claude'), `#!/bin/sh
+if [ "$1 $2" = "auth status" ]; then echo no >> '${asked}'; echo '{"loggedIn":false,"authMethod":"none","apiProvider":"firstParty"}'; exit 1; fi
+exec '${claude}' "$@"
+`, { mode: 0o755 });
+  await real.openScripted([[bash('echo 42')]]);
+  await real.start('Go.');
+  await real.until('Done');
+  expect(real.described!).toMatchObject({ problem: null, warnings: [] }); // Its session says that it has a key.
+  await real.ask('sendMessage', { chatId: real.chatId, text: 'Again.' });
+  await expect.poll(() => real.chat.turns.length).toBe(2);
+  await real.until('Done');
+  expect(real.chat.turns.map(({ state }) => state)).toEqual(['done', 'done']);
+  expect(readFileSync(asked, 'utf8')).toContain('no');
+});
+
+test('when nobody is signed in to `claude`, the chat says what to do, and Continue goes on after signing in', async ({ real }) => {
+  const own = join(real.home, 'own-settings');
+  const model = await real.openScripted(() => 'Ready.');
+  const signedIn = readFileSync(join(own, 'settings.json'), 'utf8');
+  writeFileSync(join(own, 'settings.json'), '{}');
+  await real.start('The word is KIWI.');
+  await expect.poll(() => real.turn?.problem, { timeout: 60_000 }).toEqual({ code: 'agent-not-signed-in', message: 'Nobody is signed in to Claude Code.', fix: 'Run `claude` in a terminal and sign in there. Then choose Continue.' });
+  expect(real.chat.turns).toHaveLength(1);
+  writeFileSync(join(own, 'settings.json'), signedIn);
+  await real.ask('continueChat', { chatId: real.chatId });
+  await real.until('Done');
+  expect(real.text()).toContain('Ready.');
+  expect(model.requests.at(-1)).toContain('KIWI');
+});
 
 test('with a checkpoint, work inside the project needs no question', async ({ real }) => {
   real.sandbox = true;
