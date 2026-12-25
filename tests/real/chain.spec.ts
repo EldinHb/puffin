@@ -126,6 +126,7 @@ test('from an issue to an answered review, and your own branch and files are as 
     await press('Start watching');
     await expect(view.getByRole('button', { name: 'Round 1: Pushed and answered 1 comment' })).toBeVisible({ timeout: 180_000 });
     await press('Round 1: Pushed and answered 1 comment');
+    await expect(view).not.toContainText('in your folder directly');
     await look('watched');
     expect(git(repo.git, 'show', 'fix-cold:heat.js')).toBe('exports.heat = 21;');
     expect(git(repo.git, 'rev-parse', 'fix-cold~1')).toBe(accepted);
