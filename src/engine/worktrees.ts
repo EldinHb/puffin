@@ -78,14 +78,14 @@ export class Worktrees implements Copies {
    * is one. What the setup command made and nobody touched since then does not stay: it can be large,
    * and the setup makes it again.
    */
-  private async takeAway(copy: Pick<Worktree, 'top' | 'identity'>, about: Pick<About, 'what' | 'kind'> & Partial<About>, setUp?: SetUp): Promise<boolean> {
-    if (!this.isThere(copy)) return false;
+  private async takeAway(copy: Pick<Worktree, 'top' | 'identity'>, about: Pick<About, 'what' | 'kind'> & Partial<About>, setUp?: SetUp): Promise<string | null> {
+    if (!this.isThere(copy)) return null;
     const extra = setUp ? await madeBySetup(copy.top, setUp) : [];
     const was = await moveAside(this.keptPlace, copy.top, { ...about, leftOut: extra.map(({ path }) => path) });
     for (const { path, files } of extra) await dropFiles(join(was, path), files).catch((error: unknown) => logFault('making a kept copy smaller', error));
     // The folders around it, as far as nothing else is in them.
     for (let up = dirname(copy.top); up !== this.root && isInside(this.root, up); up = dirname(up)) if (!(await rmdir(up).then(() => true, () => false))) break;
-    return true;
+    return was;
   }
 
   async empty(tell: TellSaved) {
@@ -359,9 +359,7 @@ export class Worktrees implements Copies {
     await git(top, ['read-tree', 'HEAD']);
     await turnTracked(top, [repository, realPath(repository)]);
     await this.withoutOwnMerge(chat, repositoryId, last);
-    const turn = this.store.lastTurn(chat.id);
-    const about = `The one in the copy of ${repositoryWith(this.store, repositoryId).name} was broken. The files stayed as they are. ${kept ? `What the agent had only there, such as commits on other branches and its stash, is in “${kept}”, as far as it can still be read.` : 'It was gone.'}`;
-    if (turn) this.store.putItem({ id: newId(), chatId: chat.id, turnId: turn.id, number: this.store.nextItemNumber(chat.id), createdAt: Date.now(), kind: 'step', action: 'other', title: 'Give the copy a new git repository', detail: null, about: visible(about), note: null, helper: null, output: null, state: 'done' });
+    this.tell(chat, 'Give the copy a new git repository', `The one in the copy of ${repositoryWith(this.store, repositoryId).name} was broken. The files stayed as they are. ${kept ? `What the agent had only there, such as commits on other branches and its stash, is in “${kept}”, as far as it can still be read.` : 'It was gone.'}`);
     return repository;
   }
 
@@ -770,15 +768,34 @@ export class Worktrees implements Copies {
   async throwAway(chat: Chat, result: ResultItem) {
     await this.checkFinished(result);
     const puts: Put[] = [];
+    let isWhole = false;
     for (const one of this.all(chat)) {
       const { repositoryId, worktree } = one;
-      const { commit } = await this.keepAsItIs(chat, one, `thrown-${result.id}`);
+      const { commit } = await this.keepAsItIs(chat, one, `thrown-${result.id}`).catch(async (error: unknown) => {
+        if (!(error instanceof GitError) || error.code) throw error;
+        await this.putAwayWhole(chat, one, error);
+        isWhole = true;
+        return this.keepAsItIs(chat, one, `thrown-${result.id}`);
+      });
       const repository = await this.repositoryOf(repositoryId);
       const [own] = await parentsOf(repository, commit);
       const head = (worktree.target && (await commitAt(repository, `refs/heads/${worktree.target}`))) || (await this.baseOf(chat, repositoryId, worktree, own!));
       puts.push({ repositoryId, top: worktree.top, branch: worktree.branch, head, tree: await treeOf(repository, head), isOnto: true });
     }
     await this.putAll({ kind: 'put', id: `put-${chat.id}`, chatId: chat.id, puts });
+    return isWhole;
+  }
+
+  /** For a copy that Puffin cannot read all of, and that the user does not want. The next message makes a clean one. */
+  private async putAwayWhole(chat: Chat, { repositoryId, worktree }: Mine, { reason }: GitError) {
+    const place = await this.takeAway(worktree, { what: 'A copy with work that was thrown away. Puffin could not read all of it.', kind: 'unused-copy', chatTitle: chat.title });
+    if (place) this.tell(chat, 'Put the whole copy away', `Puffin could not read all that is in the copy of ${repositoryWith(this.store, repositoryId).name}. ${reason} So the copy as it was is in “${place}”, and Bring back only has what the last result shows.`);
+  }
+
+  /** Says in the chat what Puffin itself did with a copy. */
+  private tell(chat: Chat, title: string, about: string) {
+    const turn = this.store.lastTurn(chat.id);
+    if (turn) this.store.putItem({ id: newId(), chatId: chat.id, turnId: turn.id, number: this.store.nextItemNumber(chat.id), createdAt: Date.now(), kind: 'step', action: 'other', title, detail: null, about: visible(about), note: null, helper: null, output: null, state: 'done' });
   }
 
   async bringBack(chat: Chat, result: ResultItem) {
@@ -1002,7 +1019,8 @@ interface Found {
 
 /** Every file in a folder, and not behind links. */
 async function filesOf(folder: string, path = ''): Promise<Found[]> {
-  const names = await readdir(join(folder, path), { withFileTypes: true }).catch((error: unknown) => ifMissing(error) ?? []);
+  const names = await readdir(join(folder, path), { withFileTypes: true }).catch((error: unknown) => ((error as NodeJS.ErrnoException).code === 'EACCES' ? null : ifMissing(error) ?? []));
+  if (!names) return [{ path, size: 0, changedAt: Infinity }]; // Nobody knows what is in it, so it counts as changed.
   const each = await Promise.all(names.map(async (one): Promise<Found[]> => {
     const name = join(path, one.name);
     if (one.isDirectory()) return filesOf(folder, name);
