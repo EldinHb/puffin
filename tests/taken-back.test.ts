@@ -22,7 +22,7 @@ const nameOf = (store: Store, id: string) => store.repository(id)!.name;
 const offered = (store: Store) => Object.fromEntries(lastIn(store).repositories.flatMap(({ repositoryId, files, accepted }) => (accepted ? [] : [[nameOf(store, repositoryId), files.map(({ path }) => path)]])));
 const toldIn = (store: Store, id = 'r') => (store.item(id) as ResultItem).repositories.map(({ accepted }) => accepted !== null);
 const acceptsIn = (store: Store) => store.jobs().filter(({ kind }) => kind === 'accept');
-const saidIn = (store: Store) => store.lastItems('c').flatMap((item) => (item.kind === 'step' ? [item.about ?? ''] : [])).join('\n');
+const saidIn = (store: Store) => store.turns('c').flatMap(({ id }) => store.itemsOfTurn(id)).flatMap((item) => (item.kind === 'step' ? [item.about ?? ''] : [])).join('\n');
 /** What git or the user would trip over. */
 const leftIn = (home: string) => NAMES.flatMap((name) => readdirSync(join(home, name, '.git')).filter((file) => file === 'index.lock' || file.startsWith('puffin-')));
 
@@ -198,6 +198,7 @@ test.each([['is there', false], ['is gone', true]])('what changed in a copy afte
   }
   await engine.results.accept(idOf(resultIn(engine.store)));
   expect([lastIn(engine.store).state, git(join(home, 'api'), 'show', 'main:lines.txt')]).toEqual(['accepted', '1\ntwo of the user\n3']);
+  expect(saidIn(engine.store)).toContain('clashes with what is on your branch now, in lines.txt, picture.bin.');
   if (isGone) for (const { repositoryId } of chat().repositories) {
     const worktree = { ...(await engine.copies.create(chat(), engine.store.repository(repositoryId)!, new AbortController().signal)), isReady: true };
     engine.store.putChat({ ...chat(), repositories: chat().repositories.map((one) => (one.repositoryId === repositoryId ? { ...one, worktree } : one)) });

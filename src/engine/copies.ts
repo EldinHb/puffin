@@ -87,6 +87,8 @@ export interface Recovered {
 
 export interface Accepted extends NonNullable<ChangedRepository['accepted']> {
   repositoryId: string;
+  /** Files in the copy where what the agent did after its result clashes with what came in. */
+  clashing?: string[];
 }
 
 export interface Finished {
