@@ -50,7 +50,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
   await moves.start();
   await chats.start(agents);
   const plugins = new Plugins(store, chats, moves, builtIn, kept);
-  chats.toolsFor = (chatId) => plugins.tools(chatId);
+  chats.toolsFor = (chatId, turn) => plugins.tools(chatId, turn);
   plugins.start();
 
   let isReplaced = false;

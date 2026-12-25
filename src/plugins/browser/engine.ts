@@ -1,22 +1,41 @@
 import { lstat } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { EnginePlugin, Host } from '../../plugin-api/index.ts';
-import type { Place } from '../../protocol/index.ts';
+import type { EnginePlugin, Host, ToolTurn } from '../../plugin-api/index.ts';
+import type { Did, Place, PageWork } from '../../protocol/index.ts';
 import { browser, manifest } from './contract.ts';
+import { BrowserTools } from './tools.ts';
 import { matching } from './where.ts';
 
 export const browserPlugin: EnginePlugin<typeof browser> = {
   manifest,
   contract: browser,
-  start: (host) => ({
-    calls: {
-      whose: async ({ port }) => ({ listens: await host.listener(port) }),
-      whereIs: async ({ projectId, chatId, file }) => ({ found: await whereIs(host, projectId, chatId, file) }),
-    },
-    topics: {},
-    stop() {},
-  }),
+  start: (host) => {
+    const { calls, ...half } = agentsHalf(host);
+    return {
+      ...half,
+      calls: {
+        ...calls,
+        whose: async ({ port }) => ({ listens: await host.listener(port) }),
+        whereIs: async ({ projectId, chatId, file }) => ({ found: await whereIs(host, projectId, chatId, file) }),
+      },
+    };
+  },
 };
+
+/** What is for agents. The played plugin has it too. */
+export function agentsHalf(host: Host) {
+  const tools = new BrowserTools(host);
+  return {
+    calls: {
+      sites: ({ projectId }: { projectId: string }) => ({ sites: tools.sites(projectId) }),
+      forgetSite: ({ projectId, site }: { projectId: string; site: string }) => (tools.forgetSite(projectId, site), {}),
+      did: ({ id, did }: { id: string; did: Did }) => (tools.did(id, did), {}),
+    },
+    topics: { work: (_: object, send: (work: PageWork) => void) => tools.follow(send) },
+    tools: (chatId: string, turn: ToolTurn) => tools.toolsFor(chatId, turn),
+    stop: () => tools.leave(),
+  };
+}
 
 /** Only by the names that git has there, so what the page says never leads to a file outside the project. */
 async function whereIs(host: Host, projectId: string, chatId: string | null, file: string) {

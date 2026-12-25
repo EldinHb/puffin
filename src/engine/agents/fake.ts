@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { z } from 'zod';
 import { ProblemError, type Agent, type AgentMode } from '../../protocol/index.ts';
 import type { ScriptedCopies } from '../scripted-copies.ts';
 import { ADDRESS_REASON, MODES, SENDS_REASON, type AgentAdapter, type Step, type TurnEvents, type TurnInput } from './agent.ts';
@@ -46,7 +47,7 @@ const KINDS = {
     modes: [
       { id: 'read-only', name: 'Read only', kind: 'ask', description: 'Reads by itself, and asks before edits and commands.' },
       { id: 'workspace', name: 'Workspace', kind: 'edits', description: 'Changes project files and runs commands in its own sandbox.' },
-      { id: 'full', name: 'Full access', kind: 'full', description: 'Asks nothing, also not before a push or a change to your own folder. Use it only where nothing can be lost.' },
+      { id: 'full', name: 'Full access', kind: 'full', description: 'Asks nothing, also not before a push or a change to your own folder. Only the browser asks, once for each site where you signed in. Use it only where nothing can be lost.' },
     ],
     defaultModeId: 'workspace',
     warnings: [],
@@ -103,7 +104,7 @@ export class FakeAgent implements AgentAdapter {
     ]);
   }
 
-  async run({ prompt, repositories, modelId, effortId, modeId, signal }: TurnInput, events: TurnEvents) {
+  async run({ prompt, repositories, tools = [], modelId, effortId, modeId, signal }: TurnInput, events: TurnEvents) {
     const [{ folder, sandbox, allowRules }] = repositories;
     const { models, modes, takesMessages } = KINDS[this.id];
     const hasPrice = models.find((model) => model.id === modelId)?.hasPrice;
@@ -151,6 +152,22 @@ export class FakeAgent implements AgentAdapter {
 
     if (prompt === null) return say('I picked up where I was. Everything is finished now.');
     const asks = (word: string) => prompt.toLowerCase().includes(word);
+
+    // "browser: click 3" and other lines use the tools of the browser; without them it looks at a page and clicks.
+    if (asks('browser')) {
+      const lines = prompt.split('\n').flatMap((line) => /^browser: (\w+) ?(.*)$/.exec(line)?.slice(1, 3) ?? []);
+      const asked = lines.length ? lines : ['open', '{"address":"http://localhost:3000/garden"}', 'click', '{"number":1}'];
+      for (let at = 0; at < asked.length; at += 2) {
+        const tool = tools.find(({ name }) => name === `browser_${asked[at]}`);
+        if (!tool) return say('There is no browser here.');
+        const given = await tool.call(z.object(tool.input).parse(JSON.parse(asked[at + 1] || '{}')) as never).catch((error: unknown) => {
+          signal.throwIfAborted();
+          return (error as Error).message;
+        });
+        events.text(`browser ${at}`, `${typeof given === 'string' ? given : given.text}${typeof given !== 'string' && given.picture ? '\n(with a picture)' : ''}`);
+      }
+      return;
+    }
 
     if (mode === 'plan') {
       await say('I look around first, and change nothing.');

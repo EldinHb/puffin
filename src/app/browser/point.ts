@@ -94,7 +94,7 @@ interface About {
   typed: string[];
 }
 
-const within = <T>(work: Promise<T>): Promise<T> => {
+export const within = <T>(work: Promise<T>): Promise<T> => {
   let timer: NodeJS.Timeout;
   const late = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error('The page did not answer.')), PATIENCE)));
   return Promise.race([work, late]).finally(() => clearTimeout(timer));
@@ -133,7 +133,7 @@ export async function lookAt(page: WebContents, asks: Ask, backendNodeId: number
       role: words(nodes[0]?.role?.value, 100), name: about.typed.some((one) => name.includes(one)) ? '' : name,
       tag: words(about.tag, 100), selector: words(about.selector, 600), text: words(about.text, 500), html: words(about.html, 1000),
       size: { width: box.width, height: box.height }, color: words(about.color, 100), background: words(about.background, 100), font: words(about.font, 200),
-      component: words(written?.component, 200) || null, source: null, picture: await pictureOf(page, box, about.window.width).catch(() => null),
+      component: words(written?.component, 200) || null, source: null, picture: await maskedPicture(page, box).catch(() => null),
     },
   };
 }
@@ -146,24 +146,41 @@ function withoutQuery(address: string): string {
 /** After two frames, what the page looked like before is not in a picture any more. */
 export const drawn = (page: WebContents) => within(page.executeJavaScriptInIsolatedWorld(999, [{ code: 'new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(1))))' }]));
 
-/** Without what is in fields and frames. The page cannot undo that: it is a style of the user. */
-async function pictureOf(page: WebContents, { x, y, width, height }: Box, inside: number): Promise<string | null> {
-  const key = await within(page.insertCSS('input, textarea, select, [contenteditable], [contenteditable] * { color: transparent !important; -webkit-text-fill-color: transparent !important; text-shadow: none !important; -webkit-text-security: none !important; } iframe, frame, object, embed { visibility: hidden !important; }', { cssOrigin: 'user' }));
+const EMPTY = '{ color: transparent !important; -webkit-text-fill-color: transparent !important; text-shadow: none !important; -webkit-text-security: none !important; }';
+/** What is in fields and frames. */
+const TYPED = `input, textarea, select, [contenteditable], [contenteditable] * ${EMPTY} iframe, frame, object, embed { visibility: hidden !important; }`;
+/** What an agent does not read either. */
+export const SECRET = 'input[type=password], [autocomplete*=password], [autocomplete*=one-time-code], [autocomplete*=cc-]';
+
+const maskedPicture = (page: WebContents, box: Box) => without(page, TYPED, () => pictureOf(page, { box, widest: WIDEST, room: ROOM }));
+export const withoutSecrets = <T>(page: WebContents, work: () => Promise<T>) => without(page, `:is(${SECRET}) ${EMPTY}`, work);
+
+/** The page cannot undo it: it is a style of the user. */
+async function without<T>(page: WebContents, style: string, work: () => Promise<T>): Promise<T> {
+  const key = await within(page.insertCSS(style, { cssOrigin: 'user' }));
   try {
     await drawn(page);
-    const view = await page.capturePage();
-    const all = view.getSize();
-    // It has the pixels of the screen, and the page measures in its own, which zooming changes too.
-    const scale = all.width / inside;
-    const [left, top] = [Math.max(0, (x - ROOM) * scale), Math.max(0, (y - ROOM) * scale)].map(Math.round) as [number, number];
-    const part = { x: left, y: top, width: Math.round(Math.min(all.width, (x + width + ROOM) * scale)) - left, height: Math.round(Math.min(all.height, (y + height + ROOM) * scale)) - top };
-    if (part.width <= 0 || part.height <= 0) return null;
-    const cut = view.crop(part);
-    const picture = `data:image/jpeg;base64,${(part.width > WIDEST ? cut.resize({ width: WIDEST }) : cut).toJPEG(80).toString('base64')}`;
-    return picture.length > LARGEST_PICTURE ? null : picture;
+    return await work();
   } finally {
     await page.removeInsertedCSS(key).catch(() => {});
   }
+}
+
+/** Of what is in view, or only of this part with some room around it. At most this wide. */
+export async function pictureOf(page: WebContents, { box, widest, room }: { box: Box | null; widest: number; room: number }): Promise<string | null> {
+  const inside = (await within(page.executeJavaScriptInIsolatedWorld(999, [{ code: 'innerWidth' }]))) as number;
+  const view = await page.capturePage();
+  if (view.isEmpty()) return null;
+  const all = view.getSize();
+  // It has the pixels of the screen, and the page measures in its own, which zooming changes too.
+  const scale = all.width / inside;
+  const { x, y, width, height } = box ?? { x: 0, y: 0, width: all.width / scale, height: all.height / scale };
+  const [left, top] = [Math.max(0, (x - room) * scale), Math.max(0, (y - room) * scale)].map(Math.round) as [number, number];
+  const part = { x: left, y: top, width: Math.round(Math.min(all.width, (x + width + room) * scale)) - left, height: Math.round(Math.min(all.height, (y + height + room) * scale)) - top };
+  if (part.width <= 0 || part.height <= 0) return null;
+  const cut = box ? view.crop(part) : view;
+  const picture = `data:image/jpeg;base64,${(part.width > widest ? cut.resize({ width: widest }) : cut).toJPEG(80).toString('base64')}`;
+  return picture.length > LARGEST_PICTURE ? null : picture;
 }
 
 /** React 19 only knows a place in the script that the browser got. The map of that script knows the file. */

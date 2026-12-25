@@ -385,6 +385,8 @@ export const StepItem = z.object({
   /** What Puffin itself says about it. */
   about: z.string().optional(),
   output: z.string().nullable(),
+  /** What the page in the browser looked like after it, small, as a `data:` address. */
+  picture: z.string().optional(),
   /** The name of the helper agent that does this step. Null for the agent of the chat itself. */
   helper: z.string().nullable().default(null),
   state: z.enum(['working', 'done', 'failed', 'stopped']),

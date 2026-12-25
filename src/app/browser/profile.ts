@@ -3,7 +3,7 @@ import { readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Reach } from '../../protocol/index.ts';
 import { farthest, hostOf, isNearer } from './addresses.ts';
-import { Door, type LookUp } from './door.ts';
+import { STAY, Door, type LookUp } from './door.ts';
 
 /** What a page has to say about requests and downloads that are its own. */
 export interface Owner {
@@ -12,6 +12,8 @@ export interface Owner {
   /** The document that it has now. */
   readonly reach: Reach;
   refusedRequest(url: URL, reach: Reach, isPage: boolean): void;
+  /** Whether its agent may be there. */
+  mayVisit(url: URL): Promise<boolean>;
   download(event: Electron.Event, item: Electron.DownloadItem): void;
 }
 
@@ -69,7 +71,10 @@ export class Profile {
     own.setDevicePermissionHandler(() => false);
     own.setDisplayMediaRequestHandler(null);
     own.webRequest.onBeforeRequest((details, answer) => {
-      this.mayGo(details).then((may) => answer({ cancel: !may }), () => answer({ cancel: true }));
+      const isPage = details.resourceType === 'mainFrame';
+      if (isPage && details.url === STAY) return answer({});
+      const no = isPage ? { redirectURL: STAY } : { cancel: true };
+      this.mayGo(details).then((may) => answer(may ? {} : no), () => answer(no));
     });
     const forget = ({ id }: { id: number }) => void this.routes.delete(id);
     own.webRequest.onCompleted(forget);
@@ -103,12 +108,14 @@ export class Profile {
       owner?.refusedRequest(url, to, isPage);
       return false;
     }
+    if (isPage && owner && !(await owner.mayVisit(url))) return false;
     // After a redirect, who sent it there asks.
     this.routes.set(id, farthest([from, to]));
     this.door.admit(url, to);
     return true;
   }
 
+  reachOf = (host: string) => this.door.reachOf(host);
   originOf = (host: string) => this.door.originOf(host);
   faultOf = (url: URL) => this.door.faultOf(url);
   /** Of its own door, for the question that the door asks. */

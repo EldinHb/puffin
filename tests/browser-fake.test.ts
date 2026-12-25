@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { FakeBrowser } from '../src/app/browser/fake.ts';
-import type { BrowserEvent } from '../src/protocol/index.ts';
+import type { BrowserEvent, BrowserJob, Did, May } from '../src/protocol/index.ts';
 
 test('the played browser shows every state that a page can have, each by a word in its address', async () => {
   const told: BrowserEvent[] = [];
@@ -38,5 +38,40 @@ test('the played browser shows every state that a page can have, each by a word 
     await new Promise((resolve) => setTimeout(resolve, 200));
     expect(told.slice(-2)).toMatchObject([{ page: { isPointing: false } }, { type: 'pointed', pageId: id, pointed: { component, source: null }, written: component && { file: '/src/plants.ts', line: 12 } }]);
   }
+  fake.close();
+});
+
+test('it plays the agent of a chat too: what it asks, what it sees, and a user who takes the page over', async () => {
+  const told: BrowserEvent[] = [];
+  const fake = new FakeBrowser((event) => told.push(event));
+  const none: May = { look: [], act: [], others: 'none' };
+  const all: May = { look: [], act: [], others: 'act' };
+  const work = (job: BrowserJob, may = all, round = '1') => new Promise<Did>((resolve) => fake.work({ type: 'job', id: 'j', projectId: 'p', chatId: 'c', round, job, may }, (_, did) => resolve(did)));
+  const agent = async () => (await fake.ask('pages', {})).pages[0]!.agent;
+
+  expect(await work({ do: 'read', from: 0 })).toMatchObject({ type: 'failed' });
+  const open = (word: string): BrowserJob => ({ do: 'open', address: `localhost:3000/${word}` });
+  expect(await work(open('garden'), none)).toMatchObject({ type: 'wants', wanted: { what: 'look', site: 'localhost:3000', reach: 'computer' } });
+  expect(told).toEqual([]);
+  expect(await work(open('garden'))).toMatchObject({ type: 'done', page: expect.stringContaining('[1] button "Share garden"') as string, small: expect.stringMatching(/^data:image/) as string });
+  expect(told).toContainEqual(expect.objectContaining({ type: 'opened', from: null }));
+  expect(await agent()).toBe('uses');
+  expect(await work({ do: 'click', number: 1 })).toMatchObject({ type: 'done', about: 'button “Share garden”' });
+  // Where somebody signed in, a yes for the rest is not enough.
+  expect(await work(open('sign-in'))).toMatchObject({ type: 'wants', wanted: { isSignedIn: true } });
+
+  await work(open('take'));
+  expect(await work({ do: 'click', number: 1 })).toMatchObject({ type: 'taken' });
+  expect(await agent()).toBe('taken');
+  expect(await work({ do: 'read', from: 0 })).toMatchObject({ type: 'taken' });
+  const { id: pageId } = (await fake.ask('pages', {})).pages[0]!;
+  await fake.ask('giveBack', { pageId });
+  expect(await agent()).toBe('uses');
+  await fake.ask('takeOver', { pageId });
+  expect(await agent()).toBe('taken');
+  await fake.ask('giveBack', { pageId });
+  expect(await work({ do: 'read', from: 0 })).toMatchObject({ type: 'done' });
+  fake.work({ type: 'over', chatId: 'c' }, () => {});
+  expect(await agent()).toBeNull();
   fake.close();
 });

@@ -31,7 +31,7 @@ import {
   type WaitingMessage,
   type Worktree,
 } from '../protocol/index.ts';
-import type { AgentTool } from '../plugin-api/index.ts';
+import type { AgentTool, ToolTurn } from '../plugin-api/index.ts';
 import type { AgentAdapter, Always, Answer, PlanAnswer, TurnEvents, TurnInput, TurnRepository } from './agents/agent.ts';
 import type { Copies } from './copies.ts';
 import { checkFolder, type ProjectSettings } from './folder.ts';
@@ -110,7 +110,7 @@ export class Chats {
   private readonly agents = new Map<string, { adapter: AgentAdapter; agent: Agent }>();
   lowRoom: LowRoom | null = null;
   /** What the agent of a chat gets from the plugins. */
-  toolsFor: (chatId: string) => AgentTool[] = () => [];
+  toolsFor: (chatId: string, turn: ToolTurn) => AgentTool[] = () => [];
   private isFinding = false;
   /** By chat: an agent does one turn at a time. */
   private readonly running = new Map<string, RunningTurn>();
@@ -657,7 +657,7 @@ export class Chats {
       const { repositories, agentId } = this.store.chat(item.chatId)!;
       const repositoryId = item.repositoryId ?? repositories[0]!.repositoryId;
       if (item.address !== null) allowAddress(this.store, repositoryId, item.address);
-      else if (always) allowAlways(this.store, repositoryId, agentId, { ...always, rule: visible(always.rule) });
+      else if (always?.rules.length) allowAlways(this.store, repositoryId, agentId, { ...always, rule: visible(always.rule) });
     });
     if (forProject) always?.onChosen();
     resolve(allowed);
@@ -809,11 +809,13 @@ export class Chats {
     const notes = this.store.project(projectId)?.notes ?? null;
     const session = this.store.session(turn.chatId);
     const isRewound = this.store.isEarlierSession(turn.chatId);
-    const input: TurnInput = { prompt, repositories: repositories as [TurnRepository], ...this.around(turn, repositories, running), notes, tools: this.toolsFor(turn.chatId), modelId, effortId, modeId, session, isRewound, signal, isAlone: chat.byItself !== undefined, opened: chat.byItself?.open };
+    const over = new AbortController();
+    const input: TurnInput = { prompt, repositories: repositories as [TurnRepository], ...this.around(turn, repositories, running), notes, tools: this.toolsFor(turn.chatId, this.toolTurn(turn, AbortSignal.any([signal, over.signal]), repositories, events)), modelId, effortId, modeId, session, isRewound, signal, isAlone: chat.byItself !== undefined, opened: chat.byItself?.open };
     running.input = input;
     try {
       await adapter.run(input, events);
     } finally {
+      over.abort();
       // A program that the agent left behind could still change files.
       await Promise.all(running.processes.map((one) => one.end()));
       if (!chat.worksInFolder && this.store.isOpen) {
@@ -835,6 +837,21 @@ export class Chats {
         if (files.length && this.store.isOpen) events.result(files);
       }
     }
+  }
+
+  private toolTurn({ id, chatId }: Turn, signal: AbortSignal, repositories: TurnRepository[], events: TurnEvents): ToolTurn {
+    return {
+      id,
+      signal,
+      mode: () => this.kindOfMode(chatId) ?? 'ask',
+      // Chats of a team have a lead. Until teams are here, none has.
+      isWorker: (this.store.chat(chatId) as { lead?: unknown }).lead !== undefined,
+      isInSandbox: repositories.every(({ sandbox }) => sandbox),
+      messages: () => this.store.itemsOfTurn(id).filter((item) => item.kind === 'text' && item.from === 'user').length,
+      approve: ({ always, ...ask }) => events.approve({ ...ask, ...(always && { always: { ...always, rules: [] } }) }),
+      step: (key, step) => events.step(`tool ${key}`, step),
+      asOthers: betweenMarks,
+    };
   }
 
   /** What the agent has to know about these repositories together. */
@@ -1052,8 +1069,12 @@ export class Chats {
 
   /** The user gave the agent full access in this chat. */
   private asksNothing({ chatId }: Turn): boolean {
+    return this.kindOfMode(chatId) === 'full';
+  }
+
+  private kindOfMode(chatId: string) {
     const chat = this.store.chat(chatId);
-    return this.agents.get(chat?.agentId ?? '')?.agent.modes.find(({ id }) => id === chat?.modeId)?.kind === 'full';
+    return this.agents.get(chat?.agentId ?? '')?.agent.modes.find(({ id }) => id === chat?.modeId)?.kind;
   }
 
   /** The top of a repository of this chat, for git. Without an id it is the first. */

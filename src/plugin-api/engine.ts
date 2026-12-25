@@ -1,5 +1,5 @@
 import type { z } from 'zod';
-import type { Agent, ChangedFile, Chat, ChatRepository, Item, KeptCommit, Manifest, Params, Place, Problem, Project, Source, TestRun, Turn } from '../protocol/index.ts';
+import type { Agent, AgentMode, ChangedFile, Chat, ChatRepository, Item, KeptCommit, Manifest, Params, Place, Problem, Project, Source, StepItem, TestRun, Turn } from '../protocol/index.ts';
 import type { CallParams, CallResult, Contract, TopicParams, TopicValue } from './contract.ts';
 
 /** The part of a plugin that runs in the engine. */
@@ -21,8 +21,10 @@ export interface EngineHalf<C extends Contract> {
   /**
    * What the agent of this chat gets beside its own tools, asked when a turn begins. They only propose
    * something to the user and change nothing, so no mode asks about them. Each name begins with "propose_".
+   * Only the browser of Puffin itself has others, "browser_": these decide with `turn` what the mode allows,
+   * and show their own steps.
    */
-  tools?(chatId: string): AgentTool[];
+  tools?(chatId: string, turn: ToolTurn): AgentTool[];
   /** When it is turned off, or the engine ends. Nothing of it runs after this. */
   stop(): void | Promise<void>;
 }
@@ -32,7 +34,34 @@ export interface AgentTool {
   name: string;
   description: string;
   input: z.ZodRawShape;
-  call: (request: never) => Promise<string>;
+  call: (request: never) => Promise<string | ToolAnswer>;
+}
+
+export interface ToolAnswer {
+  text: string;
+  /** A JPEG as a `data:` address, for the agent to look at. */
+  picture: string | null;
+}
+
+/** The turn that a tool works in. */
+export interface ToolTurn {
+  id: string;
+  /** Aborts when the turn is stopped, and when it is over. */
+  signal: AbortSignal;
+  /** At this moment, because the user can change it. */
+  mode(): AgentMode['kind'];
+  /** An agent started it, and not a person. */
+  isWorker: boolean;
+  /** Every command of this agent runs in the sandbox. */
+  isInSandbox: boolean;
+  /** How many messages of the user it has by now. */
+  messages(): number;
+  /** Waits for the user. Rejects when the turn is stopped. */
+  approve(ask: { title: string; detail: string; reason: string; always?: { rule: string; onChosen(): void } }): Promise<boolean>;
+  /** Shows a step, or replaces it. */
+  step(key: string, step: Pick<StepItem, 'action' | 'title' | 'detail' | 'output' | 'state' | 'picture'>): void;
+  /** What others wrote, between marks that they cannot know. */
+  asOthers(intro: string, text: string): string;
 }
 
 /** All of the engine that a plugin can reach. */

@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { visible, type BrowserEvent, type Page as Shown, type Reach, type Refused } from '../../protocol/index.ts';
 import { hostOf, shownAddress } from './addresses.ts';
 import { fileName } from './file-name.ts';
+import { Hand } from './hand.ts';
 import { drawn, lookAt, type Ask } from './point.ts';
 import type { Owner, Profile } from './profile.ts';
 
@@ -37,6 +38,7 @@ export class Page implements Owner {
   /** Where the user or the page wanted to go last. The address of the document only changes once it is there. */
   private wanted: string | null = null;
   private isPointing = false;
+  private hand: Hand | null = null;
   private inputAt = 0;
   private onAnswer: ((isYes: boolean) => void) | null = null;
   /** The navigation of now once more, for when the page first asks whether the user wants to leave. */
@@ -92,7 +94,7 @@ export class Page implements Owner {
       id: this.id, projectId: this.projectId, chatId: this.chatId,
       address: shownAddress(address), title: visible(page.getTitle()).slice(0, 300), reach: this.reach,
       isLoading: page.isLoadingMainFrame(), canGoBack: page.navigationHistory.canGoBack(), canGoForward: page.navigationHistory.canGoForward(),
-      ...this.shown, isPointing: this.isPointing, isSignedIn: await this.around.isSignedIn(address),
+      ...this.shown, agent: this.hand?.state ?? null, isPointing: this.isPointing, isSignedIn: await this.around.isSignedIn(address),
     };
   }
 
@@ -157,7 +159,37 @@ export class Page implements Owner {
     this.page.close({ waitForBeforeUnload: false });
   }
 
+  /** For the agent of its chat. */
+  handOf(): Hand {
+    return (this.hand ??= new Hand({
+      contents: this.page,
+      ask: this.ask,
+      state: () => this.state(),
+      go: (address) => this.go(address),
+      isSignedIn: (address) => this.around.isSignedIn(address),
+      reachOf: (url) => this.profile.reachOf(hostOf(url)),
+      forgetInput: () => (this.inputAt = 0),
+      changed: () => this.isClosed || this.around.changed(),
+    }));
+  }
+
+  /** The agent hears nothing more of it. */
+  handOver() {
+    this.hand?.over();
+  }
+
+  giveBack() {
+    this.hand?.giveBack();
+  }
+
+  /** What the user does with the bar around the page, and not in it. */
+  take() {
+    this.hand?.take();
+  }
+
   // What the profile asks.
+
+  mayVisit = (url: URL): Promise<boolean> => this.hand?.mayVisit(url) ?? Promise.resolve(true);
 
   startedFrom(): Reach | null {
     const from = this.startReach;
@@ -186,6 +218,7 @@ export class Page implements Owner {
 
   private refuse(text: string, allow?: { text: string; act: () => void }) {
     if (this.isClosed) return;
+    this.hand?.note(text);
     this.shown.refused = { id: randomUUID(), text, allow: allow?.text ?? null } satisfies Refused;
     this.onAllow = allow?.act ?? null;
     this.around.changed();
@@ -225,6 +258,9 @@ export class Page implements Owner {
       if (isWeb && this.isFresh()) {
         this.inputAt = 0;
         this.around.opens(url, this.reach);
+      } else if (isWeb && this.hand?.holds && this.hand.isWarm) {
+        this.hand.note('The page opened a new page. It opens in the place of this one.');
+        this.go(url, this.reach);
       } else if (isWeb) this.refuse(`This page wanted to open ${shownAddress(url)} in a new page, without a click of you.`, { text: 'Open it', act: () => this.around.opens(url, this.reach) });
       else this.refuse('This page wanted to open a new page that is not on the web.');
       return { action: 'deny' };
@@ -264,7 +300,7 @@ export class Page implements Owner {
       event.preventDefault();
       const url = new URL(address);
       const isAccepted = this.profile.hasAccepted(url.hostname, certificate.fingerprint);
-      answer(isAccepted);
+      setImmediate(() => answer(isAccepted)); // Inside this event, an answer could crash Electron and with it all of Puffin.
       if (isAccepted || !isMainFrame) return;
       // The answer of the page to who may accept it: only what runs on this computer.
       void this.profile.originOf(hostOf(url)).then((reach) => {
@@ -286,6 +322,7 @@ export class Page implements Owner {
     page.on('input-event', (_, { type }) => {
       if (this.isPointing) return; // Chromium keeps that click from the page.
       if (type !== 'mouseDown' && type !== 'rawKeyDown' && type !== 'keyDown' && type !== 'touchStart' && type !== 'gestureTap') return;
+      if (this.hand && !this.hand.isUser()) return;
       this.inputAt = Date.now();
       if (URL.canParse(page.getURL())) this.around.used(hostOf(new URL(page.getURL())));
     });
@@ -304,6 +341,10 @@ export class Page implements Owner {
     // What Electron does by itself is a dialog of the system, over everything. `prompt` it does not have.
     page.removeAllListeners('-run-dialog');
     page.on('-run-dialog' as 'did-finish-load', ((about: { dialogType: string; messageText: string }, answer: (isYes: boolean, text: string) => void) => {
+      if (this.hand?.holds) {
+        this.hand.note(`The page ${about.dialogType === 'confirm' ? 'asked, and Puffin answered no' : 'said'}: “${visible(about.messageText).slice(0, LONGEST_TEXT)}”`);
+        return answer(false, '');
+      }
       this.onAnswer?.(false);
       this.onAnswer = (isYes) => answer(isYes, '');
       this.shown.dialog = { kind: about.dialogType === 'confirm' ? 'confirm' : 'alert', text: visible(about.messageText).slice(0, LONGEST_TEXT) };
@@ -316,6 +357,7 @@ export class Page implements Owner {
     // Electron wants to hear at once whether it may leave. So it stays, and goes after a yes.
     page.on('will-prevent-unload', (event) => {
       if (this.mayLeave) return event.preventDefault();
+      if (this.hand?.holds) return this.hand.note('The page says that something on it is not saved, so it stayed open. Ask the user to leave it.');
       const { again } = this;
       this.onAnswer = (isYes) => {
         if (!isYes) return;

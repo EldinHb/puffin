@@ -22,6 +22,8 @@ export const GIT_TOOL = 'mcp__puffin__git';
 export const MESSAGE_TOOL = 'mcp__puffin__propose_commit_message';
 /** One that only proposes something. It changes nothing, and the user sees the proposal elsewhere. */
 export const isProposal = (tool: string) => tool.startsWith('mcp__puffin__propose_');
+/** One of the browser, which asks the user itself what the mode wants, and shows its own steps. Not for an agent that works alone. */
+export const isBrowser = (tool: string) => tool.startsWith('mcp__puffin__browser_');
 const MAX_OUTPUT = 20_000;
 const HIDDEN = new Set(['AskUserQuestion', 'ExitPlanMode', 'TodoWrite', 'ToolSearch', 'TaskCreate', 'TaskGet', 'TaskList', 'TaskUpdate']);
 
@@ -30,7 +32,7 @@ export function describeTool(folder: string, tool: string, input: ToolInput, bes
   const text = (name: string) => (typeof input[name] === 'string' ? input[name] : null);
   const path = shortPath(folder, text('file_path') ?? text('notebook_path') ?? text('path'), beside);
   const describe = (action: StepItem['action'], title: string, detail: string | null, note: string | null = null) => ({ action, title, detail, note });
-  if (HIDDEN.has(tool) || isProposal(tool)) return { ...describe('other', tool, null), hidden: true };
+  if (HIDDEN.has(tool) || isProposal(tool) || isBrowser(tool)) return { ...describe('other', tool, null), hidden: true };
   switch (tool) {
     case 'Bash':
       return describe('command', 'Run a command', text('command'), text('description'));

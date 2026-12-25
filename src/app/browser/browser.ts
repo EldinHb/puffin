@@ -1,7 +1,7 @@
 import type { BrowserWindow, WebContents } from 'electron';
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { browserRequests, ProblemError, type BrowserEvent, type BrowserMethod, type BrowserParams, type BrowserResult, type Reach } from '../../protocol/index.ts';
+import { browserRequests, ProblemError, type BrowserEvent, type BrowserMethod, type BrowserParams, type BrowserResult, type Did, type PageWork, type Reach } from '../../protocol/index.ts';
 import { hostOf, typedAddress } from './addresses.ts';
 import type { LookUp } from './door.ts';
 import { Page } from './page.ts';
@@ -13,6 +13,10 @@ export interface AnyBrowser {
   ask<M extends BrowserMethod>(method: M, params: BrowserParams<M>): Promise<BrowserResult<M>>;
   /** These are all projects that there are. What the browser kept of any other goes. */
   keepOnly(projectIds: string[]): Promise<void>;
+  /** What the engine sends for an agent. `tell` gives the answer to a job. */
+  work(work: PageWork, tell: (id: string, did: Did) => void): void;
+  /** The engine is gone, and with it every turn. */
+  engineLeft(): void;
   /** The page of the window is loaded again, and says anew where everything goes. */
   hideAll(): void;
   close(): void;
@@ -83,15 +87,22 @@ export class Browser implements AnyBrowser {
       if (wanted) page.go(wanted);
       return { page: await page.state() };
     },
-    go: ({ pageId, address }) => (this.page(pageId).go(typedAddress(address)), {}),
-    step: ({ pageId, to }) => (this.page(pageId).step(to), {}),
+    go: ({ pageId, address }) => {
+      const wanted = typedAddress(address);
+      this.page(pageId).take();
+      this.page(pageId).go(wanted);
+      return {};
+    },
+    step: ({ pageId, to }) => (this.page(pageId).take(), this.page(pageId).step(to), {}),
+    takeOver: ({ pageId }) => (this.page(pageId).take(), {}),
+    giveBack: ({ pageId }) => (this.page(pageId).giveBack(), {}),
     close: ({ pageId }) => (this.pages.get(pageId)?.close(), {}),
     place: ({ pageId, at }) => (this.page(pageId).place(at && this.inWindow(at)), {}),
     focus: ({ pageId }) => (this.page(pageId).focus(), {}),
     still: async ({ pageId }) => ({ picture: await this.page(pageId).still() }),
     point: async ({ pageId, isOn }) => (await this.page(pageId).point(isOn), {}),
     answer: ({ pageId, isYes }) => (this.page(pageId).answer(isYes), {}),
-    allow: ({ pageId, refusedId }) => (this.page(pageId).allow(refusedId), {}),
+    allow: ({ pageId, refusedId }) => (this.page(pageId).take(), this.page(pageId).allow(refusedId), {}),
     dismiss: ({ pageId }) => (this.page(pageId).dismiss(), {}),
     forget: async ({ projectId }) => {
       const pages = [...this.pages.values()].filter((page) => page.projectId === projectId);
@@ -104,6 +115,46 @@ export class Browser implements AnyBrowser {
     },
   };
 
+  private readonly jobs = new Map<string, AbortController>();
+  /** The page that the agent of a chat uses. */
+  private readonly ofAgents = new Map<string, Page>();
+
+  work(work: PageWork, tell: (id: string, did: Did) => void) {
+    if (work.type === 'cancel') return this.jobs.get(work.id)?.abort();
+    if (work.type === 'over') return this.ofAgents.get(work.chatId)?.handOver();
+    const { id, projectId, chatId, round, job, may } = work;
+    const stop = new AbortController();
+    this.jobs.set(id, stop);
+    const does = async (): Promise<Did> => {
+      const page = await this.pageOf(projectId, chatId, job.do === 'open');
+      return page ? page.handOf().work(job, may, round, stop.signal) : { type: 'failed', message: 'No page is open. Use browser_open first.' };
+    };
+    void does()
+      .catch((error: unknown): Did => ({ type: 'failed', message: error instanceof ProblemError ? error.message : 'The browser could not do this.' }))
+      .then((did) => tell(id, did))
+      .finally(() => this.jobs.delete(id));
+  }
+
+  engineLeft() {
+    for (const stop of this.jobs.values()) stop.abort();
+    for (const page of this.pages.values()) page.handOver();
+  }
+
+  private readonly opening = new Map<string, Promise<Page>>();
+
+  /** The one that its agent had, or else the last that the user opened there. */
+  private async pageOf(projectId: string, chatId: string, isWanted: boolean): Promise<Page | null> {
+    const mine = this.ofAgents.get(chatId);
+    let page = mine && this.pages.has(mine.id) ? mine : ([...this.pages.values()].filter((one) => one.chatId === chatId && one.projectId === projectId).at(-1) ?? null);
+    if (!page && isWanted) {
+      const opening = this.opening.get(chatId) ?? this.add(projectId, chatId).then(async (added) => (this.tell({ type: 'opened', page: await added.state(), from: null }), added)).finally(() => this.opening.delete(chatId));
+      this.opening.set(chatId, opening);
+      page = await opening;
+    }
+    if (page) this.ofAgents.set(chatId, page);
+    return page;
+  }
+
   private async add(projectId: string, chatId: string | null): Promise<Page> {
     if (this.pages.size >= MOST_PAGES) throw new ProblemError('invalid', `There are ${MOST_PAGES} pages open.`, 'Close some first.');
     const profile = await this.profile(projectId);
@@ -114,6 +165,7 @@ export class Browser implements AnyBrowser {
       opens: (address, from) => void this.openFrom(page, address, from),
       closed: () => {
         this.pages.delete(page.id);
+        if (chatId && this.ofAgents.get(chatId) === page) this.ofAgents.delete(chatId);
         if (!this.window.isDestroyed()) this.window.contentView.removeChildView(page.view);
         this.tell({ type: 'closed', pageId: page.id });
       },

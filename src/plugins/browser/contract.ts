@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { contract } from '../../plugin-api/index.ts';
-import { Manifest, Place } from '../../protocol/index.ts';
+import { Allowed, Did, Manifest, Place, PageWork } from '../../protocol/index.ts';
 
 // The pages themselves are in the app: `window.puffin.browse`, and `src/protocol/browser.ts`.
 
@@ -28,6 +28,14 @@ export const browser = contract({
      * chat when it has one. Null when there is none, or more than one that it can be: then it is not guessed.
      */
     whereIs: { permission: null, params: z.strictObject({ projectId: z.string().min(1), chatId: z.string().min(1).nullable(), file: z.string().max(2000) }), result: z.object({ found: z.object({ repositoryId: z.string(), path: z.string() }).nullable() }) },
+    /** Where the agents of this project may be for good. */
+    sites: { permission: null, params: z.strictObject({ projectId: z.string().min(1) }), result: z.object({ sites: Allowed }) },
+    forgetSite: { permission: null, params: z.strictObject({ projectId: z.string().min(1), site: z.string().min(1) }), result: z.object({}) },
+    /** Only for the app: how a job of `work` went. */
+    did: { permission: null, params: z.strictObject({ id: z.string(), did: Did }), result: z.object({}) },
   },
-  topics: {},
+  topics: {
+    /** Only for the app, where the pages are. */
+    work: { permission: null, params: z.strictObject({}), value: PageWork },
+  },
 });

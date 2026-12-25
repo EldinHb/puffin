@@ -5,7 +5,7 @@ import { closeSync, openSync } from 'node:fs';
 import { connect, type Socket } from 'node:net';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { EngineMessage, FreshStart, ProblemError, readLines, toProblem, type FreshStartReply, type ClientMessage, type Problem } from '../protocol/index.ts';
+import { EngineMessage, FreshStart, PageWork, ProblemError, readLines, toProblem, type FreshStartReply, type ClientMessage, type Did, type Params, type Problem } from '../protocol/index.ts';
 import { startProblem } from '../system/problems.ts';
 import { endEngine, watch } from './engine-process.ts';
 import type { Home } from './home.ts';
@@ -13,6 +13,7 @@ import type { Home } from './home.ts';
 /** What the preload receives. "open" means: say hello now. */
 export type LinkEvent = EngineMessage | { type: 'open' } | { type: 'offline' | 'stuck'; problem: Problem | null };
 
+const WORK = 'app:work';
 const START_TIME = 10_000;
 const RETRY_AFTER = 500;
 /** When the engine said why it cannot start, trying again helps only after the user did something. */
@@ -25,6 +26,9 @@ export class EngineLink {
   private readonly stopped = new AbortController();
   private socket: Socket | null = null;
   private isStuck = false;
+  /** Requests of the app itself. The window counts up from 0, so these count down. */
+  private count = 0;
+  private isWorking = false;
   /** Ends the wait for the user, when the database is damaged. */
   private readonly madeFresh = new EventTarget();
 
@@ -33,8 +37,13 @@ export class EngineLink {
     private readonly home: Home,
     /** Chosen by the page. Goes with every event, so that it can tell its connections apart. */
     readonly connection: number,
-    /** All projects that there are, each time that the engine sends everything. */
-    private readonly onProjects: (projectIds: string[]) => void,
+    /** The browser, which is here and not in the engine. */
+    private readonly browser: {
+      /** All projects that there are, each time that the engine sends everything. */
+      onProjects(projectIds: string[]): void;
+      onWork(work: PageWork, tell: (id: string, did: Did) => void): void;
+      onLeft(): void;
+    },
   ) {
     void this.keepConnected();
   }
@@ -112,19 +121,51 @@ export class EngineLink {
       socket.on('data', readLines((line) => {
         const message = read(line);
         if (!message) giveUp();
-        else if (message.type !== 'pong') this.tell(message);
-        if (message?.type === 'welcome' && message.snapshot && !this.stopped.signal.aborted) this.onProjects(message.snapshot.projects.map(({ id }) => id));
+        else if (message.type !== 'pong' && !this.isForApp(message)) this.tell(message);
+        if (message?.type === 'welcome' && message.snapshot && !this.stopped.signal.aborted) this.browser.onProjects(message.snapshot.projects.map(({ id }) => id));
       }, LONGEST_MESSAGE, giveUp));
       socket.on('error', () => {}); // A close always follows.
       socket.on('close', () => {
         life.stop();
         this.isStuck = false;
         this.socket = null;
+        this.isWorking = false;
+        this.browser.onLeft();
         resolve();
       });
       socket.write(`${this.home.key}\n`);
       this.tell({ type: 'open' });
     });
+  }
+
+  /** The app follows what agents want from the browser, on the connection of the window. */
+  private isForApp(message: EngineMessage): boolean {
+    const isOn = message.type === 'welcome' || (message.type === 'change' && message.change.type === 'plugin' && message.change.plugin.id === 'browser' && message.change.plugin.isOn);
+    if (isOn && !this.isWorking) {
+      this.isWorking = true;
+      this.request('watchPlugin', { watchId: WORK, pluginId: 'browser', topic: 'work', params: {} });
+    }
+    if (message.type === 'plugin' && message.watchId === WORK) {
+      const work = PageWork.safeParse(message.value).data;
+      if (work && !this.stopped.signal.aborted) this.browser.onWork(work, (id, did) => this.request('callPlugin', { pluginId: 'browser', name: 'did', params: { id, did } }));
+      return true;
+    }
+    if (message.type === 'plugin-ended' && message.watchId === WORK) {
+      this.isWorking = false;
+      this.browser.onLeft();
+      return true;
+    }
+    if (message.type !== 'reply' || message.id >= 0) return false;
+    if (message.id === this.watching && !message.reply.ok) this.isWorking = false; // The plugin is off.
+    return true;
+  }
+
+  private watching = 0;
+
+  private request<M extends 'watchPlugin' | 'callPlugin'>(method: M, params: Params<M>) {
+    const id = --this.count;
+    if (method === 'watchPlugin') this.watching = id;
+    this.send({ type: 'request', id, method, params });
   }
 
   private tell(event: LinkEvent) {

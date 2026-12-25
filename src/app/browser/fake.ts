@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { browserRequests, ProblemError, type BrowserEvent, type BrowserMethod, type BrowserParams, type BrowserResult, type Page, type Pointed } from '../../protocol/index.ts';
+import { browserRequests, ProblemError, type BrowserEvent, type BrowserMethod, type BrowserParams, type BrowserResult, type Did, type Page, type PageWork, type Pointed, type Wanted } from '../../protocol/index.ts';
 import { hostOf, reachOfName, shownAddress, typedAddress } from './addresses.ts';
 import type { AnyBrowser } from './browser.ts';
 
@@ -30,6 +30,43 @@ export class FakeBrowser implements AnyBrowser {
   }
 
   keepOnly = () => Promise.resolve();
+
+  /** The agent of a chat, which only sees one button. The word "take" in the address plays a user who takes it over. */
+  work(work: PageWork, tell: (id: string, did: Did) => void) {
+    if (work.type === 'cancel') return;
+    const mine = [...this.pages.values()].filter(({ page }) => page.chatId === work.chatId).at(-1);
+    if (work.type === 'over') return void (mine && this.change(mine, { agent: null }));
+    const { id, job, may, projectId, chatId, round } = work;
+    const did = (more: Partial<Extract<Did, { type: 'done' }>>) => tell(id, { type: 'done', said: [], page: '', about: null, small: null, picture: null, leads: null, ...more });
+    if (!mine && job.do !== 'open') return tell(id, { type: 'failed', message: 'No page is open. Use browser_open first.' });
+    const address = job.do === 'open' ? typedAddress(job.address) : mine!.page.address;
+    const { host: site } = new URL(address);
+    const what: Wanted['what'] = job.do === 'click' || job.do === 'type' ? 'act' : 'look';
+    const isSignedIn = this.signedIn.has(`${projectId} ${site}`) || address.includes('sign-in');
+    const isAllowed = (what === 'act' ? may.act : may.look).some((one) => one.site === site && (one.signedIn || !isSignedIn)) || (!isSignedIn && ['act', what].includes(may.others));
+    if (!isAllowed) return tell(id, { type: 'wants', wanted: { what, address, site, reach: reachOfName(hostOf(new URL(address))) ?? 'internet', isSignedIn } });
+    const one = mine ?? this.add(projectId, chatId);
+    if (!mine) this.tell({ type: 'opened', page: one.page, from: null });
+    if (one.page.agent === 'taken' && this.round === round) return tell(id, { type: 'taken' });
+    this.round = round;
+    this.change(one, { agent: 'uses' });
+    if (job.do === 'open') this.go(one, address);
+    setTimeout(() => {
+      if (address.includes('take') && what === 'act') {
+        this.change(one, { agent: 'taken' });
+        return tell(id, { type: 'taken' });
+      }
+      const small = picture(one.page);
+      if (what === 'act') return did({ about: 'button “Share garden”', page: `Address: ${address}\n\nNew on it:\n[2] text "Shared"`, small });
+      did({ page: `Address: ${address}\nTitle: ${one.page.title}\n\n[1] button "Share garden"`, small });
+    }, PACE * 2);
+  }
+
+  private round = '';
+
+  engineLeft() {
+    for (const one of this.pages.values()) if (one.page.agent) this.change(one, { agent: null });
+  }
 
   hideAll() {}
 
@@ -65,6 +102,8 @@ export class FakeBrowser implements AnyBrowser {
     },
     place: ({ pageId }) => (this.one(pageId), {}),
     focus: ({ pageId }) => (this.one(pageId), {}),
+    takeOver: ({ pageId }) => (this.change(this.one(pageId), { agent: this.one(pageId).page.agent && 'taken' }), {}),
+    giveBack: ({ pageId }) => (this.change(this.one(pageId), { agent: this.one(pageId).page.agent && 'uses' }), {}),
     still: ({ pageId }) => ({ picture: picture(this.one(pageId).page) }),
     // Nobody can click here, so after a moment the button of the picture is chosen.
     point: ({ pageId, isOn }) => {
@@ -110,7 +149,7 @@ export class FakeBrowser implements AnyBrowser {
   }
 
   private add(projectId: string, chatId: string | null): Played {
-    const page: Page = { id: randomUUID(), projectId, chatId, address: '', title: '', reach: 'computer', isLoading: false, canGoBack: false, canGoForward: false, isSignedIn: false, isPointing: false, dialog: null, refused: null, problem: null };
+    const page: Page = { id: randomUUID(), projectId, chatId, address: '', title: '', reach: 'computer', isLoading: false, canGoBack: false, canGoForward: false, isSignedIn: false, isPointing: false, agent: null, dialog: null, refused: null, problem: null };
     const one = { page, history: [], at: -1, onAllow: null };
     this.pages.set(page.id, one);
     return one;

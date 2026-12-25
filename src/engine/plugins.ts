@@ -1,7 +1,7 @@
 import { randomUUID as newId } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import type { AgentTool, Contract, EngineHalf, EnginePlugin, Host, TopicValue } from '../plugin-api/index.ts';
+import type { AgentTool, Contract, EngineHalf, EnginePlugin, Host, ToolTurn, TopicValue } from '../plugin-api/index.ts';
 import { ProblemError, type Change, type Item, type Place, type Plugin, type Source, type Turn } from '../protocol/index.ts';
 import { git, gitFoldersOf, repositoryOf, withOwnSettings } from './git.ts';
 import { isWithin, keptInGit, keptPlaceOf, moveAside } from './kept.ts';
@@ -70,8 +70,8 @@ export class Plugins {
   }
 
   /** What the agent of this chat gets from all of them. */
-  tools(chatId: string): AgentTool[] {
-    return [...this.halves.values()].flatMap((half) => half.tools?.(chatId) ?? []).filter(({ name }) => name.startsWith('propose_'));
+  tools(chatId: string, turn: ToolTurn): AgentTool[] {
+    return [...this.halves].flatMap(([id, half]) => (half.tools?.(chatId, turn) ?? []).filter(({ name }) => name.startsWith('propose_') || (id === 'browser' && name.startsWith('browser_'))));
   }
 
   async set(id: string, isOn: boolean) {
