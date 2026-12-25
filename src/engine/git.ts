@@ -86,6 +86,8 @@ export class GitError extends Error {
   readonly isBroken: boolean;
   /** A folder that git could not open, as seen from the top. */
   readonly closed: string | null;
+  /** Git gave no reason that Puffin knows, so it may only have been the moment, such as a program that was killed. */
+  readonly isUnexplained: boolean;
   /** As the system says it, so that everyone who knows that one knows this one. */
   readonly code?: 'ENOSPC';
 
@@ -99,6 +101,8 @@ export class GitError extends Error {
     isFull = false,
     /** Its own words. Only for the user who asked for this very command. */
     readonly said = '',
+    /** How it ended, for the log. It holds no names. */
+    readonly ending = exitCode === null ? 'did not end by itself' : `exit code ${exitCode}`,
   ) {
     super(`git ${command} failed`);
     this.name = 'GitError';
@@ -109,6 +113,7 @@ export class GitError extends Error {
     if (isFull && (!known || UNSURE.test(known[1]))) this.code = 'ENOSPC';
     if (known?.[1] === FULL) this.code = 'ENOSPC';
     this.closed = CLOSED_FOLDER.exec(stderr)?.[1] ?? null;
+    this.isUnexplained = !known && !this.code && this.closed === null;
     this.reason = this.code ? FULL : this.closed !== null ? `The folder “${visible(this.closed)}” cannot be opened.` : known?.[1] ?? (this.isPassing ? 'Files kept changing while git read them.' : `“git ${command}” failed.`);
   }
 }
@@ -158,6 +163,7 @@ async function hooksInSettings(folder: string, { env, isOurs, settings = [] }: G
 }
 
 async function run(folder: string, args: string[], settings: [string, string][], { env, input, timeout, signal, isOurs, isWhole, isBytes, onText, seesAll }: GitOptions): Promise<string> {
+  const caller = new Error(); // When git ends, the stack no longer says who asked.
   const shell = await shellEnv();
   const kept = ['HOME', 'USER', 'LOGNAME', 'TMPDIR', 'XDG_CONFIG_HOME'].flatMap((name) => (shell[name] ? [[name, shell[name]]] : []));
   const given = settings.flatMap(([key, value], index) => [[`GIT_CONFIG_KEY_${index}`, key], [`GIT_CONFIG_VALUE_${index}`, value]]);
@@ -193,7 +199,12 @@ async function run(folder: string, args: string[], settings: [string, string][],
         if (!error && seesAll && CLOSED_FOLDER.test(stderr)) fail(new GitError(args[0]!, 0, stderr, stdout));
         else if (!error) done(!isWhole && stdout.endsWith('\n') ? stdout.slice(0, -1) : stdout);
         else {
-          const end = () => fail(new GitError(args[0]!, typeof error.code === 'number' ? error.code : null, `${stderr}\n${args[0] === 'push' ? stdout : ''}`, stdout, hasNoRoom(folder), stderr));
+          const ending = [`exit code ${error.code ?? 'none'}`, ...(error.signal ? [error.signal] : [])].join(', ');
+          const end = () => {
+            const failure = new GitError(args[0]!, typeof error.code === 'number' ? error.code : null, `${stderr}\n${args[0] === 'push' ? stdout : ''}`, stdout, hasNoRoom(folder), stderr, ending);
+            failure.stack = `${failure.name}: ${failure.message}\n${caller.stack!.split('\n').slice(1).join('\n')}`;
+            fail(failure);
+          };
           // After a stop it can still be writing for a moment.
           if (signal?.aborted && child.pid !== undefined && child.exitCode === null && child.signalCode === null) child.once('exit', end);
           else end();

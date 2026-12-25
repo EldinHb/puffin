@@ -1,6 +1,7 @@
 import { constants, existsSync, lstatSync, statfsSync } from 'node:fs';
 import { copyFile, lstat, mkdir, mkdtemp, readdir, readlink, rm, rmdir, symlink, unlink } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { ProblemError, visible, type ChangedFile, type Chat, type ChatRepository, type FileDiff, type Item, type Kept, type Problem, type Repository, type ResultItem, type Turn, type Worktree } from '../protocol/index.ts';
 import { branchOf, commitAsUser, commitAt, hiddenCommit, isAncestor, mergeFrom, nullIfNone, parentsOf, pathsBetween, treeOf, type Merged } from './commits.ts';
@@ -34,6 +35,9 @@ const MOST_MISSING = 20;
 const MOST_FILES = 200;
 /** Commit hooks that git would run when the user commits or merges by hand. */
 const COMMIT_HOOKS = ['pre-commit', 'prepare-commit-msg', 'commit-msg', 'post-commit', 'pre-merge-commit', 'post-merge'];
+
+/** Before the engine looks once more at what changed, in milliseconds. */
+const LOOK_AGAIN = 500;
 
 const someOf = (paths: string[]) => `${paths.slice(0, 3).join(', ')}${paths.length > 3 ? ` and ${paths.length - 3} more` : ''}`;
 
@@ -494,7 +498,20 @@ export class Worktrees implements Copies {
     return found;
   }
 
+  /** On a busy computer a git command can fail once without a reason. Looking twice gives the same, so then it looks once more. */
   async finish(chat: Chat, turn: Turn, by: 'turn' | 'engine' | 'user' = 'turn'): Promise<Finished> {
+    try {
+      return await this.look(chat, turn, by);
+    } catch (error) {
+      if (!(error instanceof GitError) || !error.isUnexplained || !this.store.isOpen) throw error;
+      logFault('looking what a turn changed, which is tried once more', error);
+      await sleep(LOOK_AGAIN);
+      if (!this.store.isOpen) throw error;
+      return this.look(this.store.chat(chat.id) ?? chat, turn, by);
+    }
+  }
+
+  private async look(chat: Chat, turn: Turn, by: 'turn' | 'engine' | 'user'): Promise<Finished> {
     const before = this.store.lastItems(chat.id).findLast((item) => item.kind === 'result' && item.state === 'open');
     const repositories: Finished['repositories'] = [];
     const leftOut: Finished['leftOut'] = [];
