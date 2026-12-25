@@ -1,13 +1,12 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { setTimeout as sleep } from 'node:timers/promises';
-import { expect, test } from 'vitest';
-import type { TurnInput } from '../src/engine/agents/agent.ts';
+import { describe, expect, test } from 'vitest';
+import type { TurnEvents, TurnInput } from '../src/engine/agents/agent.ts';
 import { FakeAgent } from '../src/engine/agents/fake.ts';
 import { readSettings } from '../src/engine/folder.ts';
 import { Store } from '../src/engine/store.ts';
-import { needsYou, type Agent } from '../src/protocol/index.ts';
+import { needsYou, ProblemError, type Agent } from '../src/protocol/index.ts';
 import { aChat, aProject, aRepository, aTurn } from './records.ts';
 import { agentThat, eventually, firstOf, folder, naming, online, openTrusted, replaced, start, startChat, stop, TestClient, until } from './engine-client.ts';
 
@@ -219,63 +218,129 @@ test('an agent with a problem is noticed again when the problem is gone', async 
   await eventually(() => expect(client.state.agents[0]?.problem).toBeNull());
 }, 10_000);
 
-test('one no is not enough to say that nobody is signed in, and a wrong one is soon gone', async () => {
-  stop();
-  const no: Agent['problem'] = { code: 'agent-not-signed-in', message: 'Nobody is signed in.', fix: null };
-  const ready = await new FakeAgent().describe();
-  let asked = 0;
-  let says = [true]; // The last one stays: whether it is a no.
-  const describe = () => {
-    asked++;
-    return Promise.resolve({ ...ready, problem: (says.length > 1 ? says.shift() : says[0]) ? no : null });
-  };
-  const problemNow = (client: TestClient) => client.state.agents[0]?.problem;
+describe('an agent that says that nobody is signed in', () => {
+  const no: Agent['problem'] = { code: 'agent-not-signed-in', message: 'Nobody is signed in.', fix: 'Sign in. Then choose Continue.' };
+  const fails = () => Promise.reject(new ProblemError(no.code, no.message, no.fix));
+  const agentNow = (client: TestClient) => client.state.agents.find(({ id }) => id === 'fake');
 
-  // Right at the start.
-  says = [true, false];
-  await start(0, agentThat(() => Promise.resolve(), describe));
-  let client = await online();
-  // Puffin asks all agents again when a window opens after a while without one.
-  const openAgain = async () => {
-    client.close();
-    await sleep(5500);
-    client = await online(new TestClient());
-  };
-  await eventually(() => expect(client.state.agents).toHaveLength(1));
-  expect([problemNow(client), asked]).toEqual([null, 2]);
+  test('can be wrong for a long time: it stays usable, its turns work, and one quiet line says so until it says yes', async () => {
+    stop();
+    const ready = await new FakeAgent().describe();
+    let asked = 0;
+    let isNo = true;
+    const prompts: TurnInput['prompt'][] = [];
+    const run = ({ prompt }: TurnInput, events: TurnEvents) => {
+      prompts.push(prompt);
+      events.text('a', 'ok');
+      return Promise.resolve();
+    };
+    await start(0, agentThat(run, () => {
+      asked++;
+      return Promise.resolve({ ...ready, problem: isNo ? no : null });
+    }));
+    const client = await online();
+    const seen = new Set<string | null>();
+    const look = setInterval(() => seen.add(agentNow(client)?.problem?.code ?? null), 5);
+    await eventually(() => expect(client.state.agents).toHaveLength(1));
+    expect(agentNow(client)).toMatchObject({ problem: null, warnings: [] });
+    const chatId = await startChat(client, 'Hello');
+    await until(client, chatId, 'Done');
 
-  // It worked, and says no once.
-  says = [true, false];
-  let hasSaidNo = false;
-  await openAgain();
-  const look = setInterval(() => (hasSaidNo ||= problemNow(client) !== null), 5);
-  await eventually(() => expect(asked).toBe(4));
-  await sleep(200);
-  clearInterval(look);
-  expect(hasSaidNo).toBe(false);
+    await eventually(() => expect(agentNow(client)!.warnings).toEqual([expect.stringContaining('says that nobody is signed in')]));
+    expect(asked).toBeGreaterThanOrEqual(3);
+    await client.ask('sendMessage', { chatId, text: 'Again' });
+    await eventually(() => expect(prompts).toEqual(['Hello', 'Again']));
+    await until(client, chatId, 'Done');
 
-  // Three in a row are believed, and after that one yes is enough.
-  says = [true, true, true, false];
-  await openAgain();
-  await eventually(() => expect(problemNow(client)).toMatchObject({ code: 'agent-not-signed-in' }));
-  expect(asked).toBe(7);
-  await eventually(() => expect(problemNow(client)).toBeNull());
-  expect(asked).toBe(8);
-}, 60_000);
+    isNo = false;
+    await eventually(() => expect(agentNow(client)!.warnings).toEqual([]));
+    clearInterval(look);
+    expect([...seen]).toEqual([null]);
+  }, 60_000);
 
-test('an agent that may be signed out does not hold up the others', async () => {
-  stop();
-  const says = async (id: 'codex' | 'antigravity' | 'fake', isOut: boolean): Promise<Agent> => ({ ...(await new FakeAgent(0, id).describe()), ...(isOut && { problem: { code: 'agent-not-signed-in', message: 'Nobody is signed in.', fix: null } }) });
-  await start(0, [agentThat(() => Promise.resolve(), () => says('fake', true)), agentThat(() => Promise.resolve(), () => says('codex', false)), agentThat(() => Promise.resolve(), () => says('antigravity', false))]);
-  const client = await online();
-  const ids = (one: TestClient) => one.state.agents.map(({ id }) => id);
-  // Asking again takes seconds, so the first is not there yet.
-  await eventually(() => expect(ids(client)).toEqual(['codex', 'antigravity']));
-  await eventually(() => expect(ids(client)).toHaveLength(3));
-  expect(client.state.agents.find(({ id }) => id === 'fake')?.problem).toMatchObject({ code: 'agent-not-signed-in' });
-  client.close();
-  expect(ids(await online(new TestClient()))).toEqual(['fake', 'codex', 'antigravity']);
-}, 30_000);
+  test('keeps the models that it had, also after a restart', async () => {
+    stop();
+    const ready = await new FakeAgent().describe();
+    const nothing = { ...ready, models: [], defaultModelId: null, problem: no };
+    // Nobody was ever signed in: then there is nothing to choose, and it says why.
+    const store = new Store(folder);
+    store.setSetting('models-fake', 'null');
+    store.close();
+    await start(0, agentThat(() => Promise.resolve(), () => Promise.resolve(nothing)));
+    let client = await online();
+    await eventually(() => expect(agentNow(client)).toMatchObject({ models: [], problem: no }));
+
+    for (const says of [ready, nothing]) {
+      client.close();
+      stop();
+      await start(0, agentThat(() => Promise.resolve(), () => Promise.resolve(says)));
+      client = await online(new TestClient());
+      await eventually(() => expect(agentNow(client)).toMatchObject({ models: ready.models, defaultModelId: ready.defaultModelId, problem: null }));
+    }
+  }, 30_000);
+
+  test('a turn that fails on it before the agent did anything is tried again by itself', async () => {
+    stop();
+    const got: Pick<TurnInput, 'prompt' | 'session'>[] = [];
+    await start(0, agentThat(({ prompt, session }, events) => {
+      got.push({ prompt, session });
+      if (got.length === 1) return fails(); // It did not even begin.
+      events.session('s1'); // From here on its session has the message.
+      if (got.length === 2) return fails();
+      events.text('a', 'ok');
+      return Promise.resolve();
+    }));
+    const client = await online();
+    const chatId = await startChat(client, 'Hello');
+    await until(client, chatId, 'Done');
+    expect(got).toEqual([{ prompt: 'Hello', session: null }, { prompt: 'Hello', session: null }, { prompt: null, session: 's1' }]);
+    expect(client.chat(chatId).turns).toHaveLength(1);
+  }, 30_000);
+
+  test('when it is so, the chat says what to do, and Continue goes on after signing in', async () => {
+    stop();
+    let isOut = true;
+    let tries = 0;
+    let isLate = false;
+    await start(0, agentThat((_turn, events) => {
+      tries++;
+      if (isLate) events.text('a', 'half');
+      if (isOut) return fails();
+      events.text('b', 'ok');
+      return Promise.resolve();
+    }));
+    const client = await online();
+    const chatId = await startChat(client, 'Hello');
+    const last = () => client.chat(chatId).turns.at(-1)!;
+    await eventually(() => expect(last()).toMatchObject({ state: 'failed', problem: no }));
+    expect(tries).toBe(3);
+    isOut = false;
+    await client.ask('continueChat', { chatId });
+    await until(client, chatId, 'Done');
+    expect(client.texts(chatId)).toEqual(['Hello', 'ok']);
+
+    // What the agent did already is not done again.
+    [isOut, isLate, tries] = [true, true, 0];
+    await client.ask('sendMessage', { chatId, text: 'Again' });
+    await eventually(() => expect(last()).toMatchObject({ state: 'failed', problem: no }));
+    expect(tries).toBe(1);
+  }, 30_000);
+
+  test('Stop also ends the waiting in between', async () => {
+    stop();
+    let tries = 0;
+    await start(0, agentThat(() => {
+      tries++;
+      return fails();
+    }));
+    const client = await online();
+    const chatId = await startChat(client, 'Hello');
+    await eventually(() => expect(tries).toBe(1));
+    await client.ask('stopTurn', { chatId });
+    await until(client, chatId, 'Stopped');
+    expect(tries).toBe(1);
+  });
+});
 
 test('a turn in a folder that is gone says so, and goes on with the same message when it is back', async () => {
   stop();

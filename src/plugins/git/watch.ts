@@ -602,6 +602,11 @@ export class Watching {
     if (turn.state === 'stopped' && turn.stoppedBy === 'limit') return this.ask(one, 'limit', 'This chat used what you allowed.');
     if (turn.state === 'stopped' && turn.stoppedBy === 'user') return this.ask(one, 'unclear', 'You stopped the agent.');
     if (turn.state !== 'done') {
+      // The agent did nothing, so this was no try. It goes on by itself once somebody is signed in.
+      if (turn.problem?.code === 'agent-not-signed-in') {
+        round.phase = 'begin';
+        throw new ProblemError(turn.problem.code, turn.problem.message, turn.problem.fix?.replace('Then choose Continue.', 'Puffin tries it again by itself.'));
+      }
       if (round.cuts >= MOST_CUTS) return this.ask(one, 'unclear', `The work was broken off ${MOST_CUTS + 1} times.${turn.problem ? ` The last time: ${turn.problem.message}` : ''}`);
       round.cuts++;
       round.phase = 'begin';

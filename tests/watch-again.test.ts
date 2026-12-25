@@ -1,9 +1,10 @@
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
+import { ProblemError } from '../src/protocol/index.ts';
 import { eventually, stop } from './engine-client.ts';
-import { again, commits, ended, fixes, github, pull, repo, rounds, thread, turns, watched, works, written } from './watch-client.ts';
+import { again, cards, commits, ended, fixes, github, plugin, pull, repo, rounds, thread, turns, watched, works, written } from './watch-client.ts';
 
 // Each step that others can see, and what can go wrong with it. Whatever happens: one push, one answer,
 // one request to look again.
@@ -88,4 +89,24 @@ test('an engine that stops while the agent works begins that round again', async
   isFirst = false;
   stop();
   await once(await again(chatId), chatId);
+});
+
+test('when nobody is signed in to the agent, the round waits for that and does not use up its tries', { timeout: 120_000 }, async () => {
+  const { client, chatId } = await watched();
+  let isOut = true;
+  works((input, events) => {
+    if (isOut) throw new ProblemError('agent-not-signed-in', 'Nobody is signed in.', 'Sign in there. Then choose Continue.');
+    return fixes(input, events);
+  });
+  const failed = () => client.chat(chatId).turns.filter(({ state }) => state === 'failed').length;
+  const states = await client.watch(plugin, 'watches', {});
+  const watch = () => states.at(-1)!.watches.find((one) => one.chatId === chatId)!;
+  thread('Make it better.');
+  // One more than the times that a round can be broken off.
+  await vi.waitFor(() => expect(failed()).toBe(4), { timeout: 60_000 });
+  await eventually(() => expect(watch().problem).toMatchObject({ code: 'agent-not-signed-in', fix: 'Sign in there. Puffin tries it again by itself.' }));
+  isOut = false;
+  await once(client, chatId);
+  await eventually(() => expect(watch().problem).toBeNull());
+  expect(cards(client, chatId)).toEqual([]);
 });

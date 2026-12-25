@@ -1,5 +1,4 @@
 import { execFile } from 'node:child_process';
-import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { ProblemError } from '../../protocol/index.ts';
 import { shellEnv } from '../shell-env.ts';
@@ -32,21 +31,29 @@ export async function checkVersion(program: ClaudeProgram) {
   }
 }
 
-/** Asks `claude` itself, and uses only its yes or no. It has said no while somebody was signed in, so a no counts when it says it twice. */
-export const isSignedIn = async (program: ClaudeProgram) => (await saysSignedIn(program)) || (await sleep(1000), saysSignedIn(program));
+let saidNo = false;
 
-async function saysSignedIn({ path, env }: ClaudeProgram): Promise<boolean> {
+/** Asks `claude` itself. Only its yes or no is used, and a no can be wrong. */
+export async function isSignedIn({ path, env }: ClaudeProgram): Promise<boolean> {
+  const began = Date.now();
   // It also ends with an error when nobody is signed in.
   const { stdout } = await run(path, ['auth', 'status'], { env, timeout: 15_000 }).catch((error: { stdout?: string }) => ({ stdout: error.stdout ?? '' }));
+  let said: { loggedIn?: boolean; authMethod?: string } = {};
   try {
-    return (JSON.parse(stdout) as { loggedIn?: boolean }).loggedIn !== false;
+    said = JSON.parse(stdout) as typeof said;
   } catch {
-    return true; // It did not say. A fault shows up in the turn itself.
+    // It did not say. A fault shows up in the turn itself.
   }
+  const isNo = said.loggedIn === false;
+  // Nobody knows yet why it says a wrong no, so the log has when and how. Nothing of the account is in it.
+  if (isNo !== saidNo) console.error(`${new Date().toISOString()} Claude Code says that ${isNo ? 'nobody' : 'somebody'} is signed in: method ${said.authMethod ?? 'not given'}, after ${Date.now() - began} ms`);
+  saidNo = isNo;
+  return !isNo;
 }
 
-export const notSignedIn = () =>
-  new ProblemError('agent-not-signed-in', 'Nobody is signed in to Claude Code.', 'Run `claude` in a terminal and sign in there. Puffin notices it by itself.');
+/** `then` is what the user does after signing in. */
+export const notSignedIn = (then = 'Then choose Continue.') =>
+  new ProblemError('agent-not-signed-in', 'Nobody is signed in to Claude Code.', `Run \`claude\` in a terminal and sign in there. ${then}`);
 
 /** For work in the sandbox: the same without what could push. */
 export const withoutPushKeys = (env: Record<string, string>) => Object.fromEntries(Object.entries(env).filter(([name]) => !PUSH_KEYS.includes(name)));

@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test, type RealApp } from './app.ts';
-import { closedEnv } from './closed.ts';
+import { closedEnv, standInsOf } from './closed.ts';
 import { bash, scriptedModel, type Call } from './scripted-model.ts';
 
 // The real `claude` in the sandbox, with a scripted model, so what the agent tries is always the same,
@@ -17,6 +17,40 @@ const put = (path: string, text: string) => {
 };
 /** What the agent did. Puffin itself makes the copy, and tells which commits stay in it. */
 const steps = (real: RealApp) => real.chat.items.flatMap((item) => (item.kind === 'step' && !/^(Make a copy|Keep commits)/.test(item.title) ? [item] : []));
+
+test('when `claude` says wrongly and for long that nobody is signed in, its turns work all the same', async ({ real }) => {
+  const claude = execFileSync('/bin/sh', ['-c', 'command -v claude'], { encoding: 'utf8' }).trim();
+  const asked = join(real.home, 'asked');
+  // Only this one answer is not its own.
+  writeFileSync(join(standInsOf(real.home), 'claude'), `#!/bin/sh
+if [ "$1 $2" = "auth status" ]; then echo no >> '${asked}'; echo '{"loggedIn":false,"authMethod":"none","apiProvider":"firstParty"}'; exit 1; fi
+exec '${claude}' "$@"
+`, { mode: 0o755 });
+  await real.openScripted([[bash('echo 42')]]);
+  await real.start('Go.');
+  await real.until('Done');
+  expect(real.described!).toMatchObject({ problem: null, warnings: [] }); // Its session says that it has a key.
+  await real.ask('sendMessage', { chatId: real.chatId, text: 'Again.' });
+  await expect.poll(() => real.chat.turns.length).toBe(2);
+  await real.until('Done');
+  expect(real.chat.turns.map(({ state }) => state)).toEqual(['done', 'done']);
+  expect(readFileSync(asked, 'utf8')).toContain('no');
+});
+
+test('when nobody is signed in to `claude`, the chat says what to do, and Continue goes on after signing in', async ({ real }) => {
+  const own = join(real.home, 'own-settings');
+  const model = await real.openScripted(() => 'Ready.');
+  const signedIn = readFileSync(join(own, 'settings.json'), 'utf8');
+  writeFileSync(join(own, 'settings.json'), '{}');
+  await real.start('The word is KIWI.');
+  await expect.poll(() => real.turn?.problem, { timeout: 60_000 }).toEqual({ code: 'agent-not-signed-in', message: 'Nobody is signed in to Claude Code.', fix: 'Run `claude` in a terminal and sign in there. Then choose Continue.' });
+  expect(real.chat.turns).toHaveLength(1);
+  writeFileSync(join(own, 'settings.json'), signedIn);
+  await real.ask('continueChat', { chatId: real.chatId });
+  await real.until('Done');
+  expect(real.text()).toContain('Ready.');
+  expect(model.requests.at(-1)).toContain('KIWI');
+});
 
 test('with a checkpoint, work inside the project needs no question', async ({ real }) => {
   real.sandbox = true;
