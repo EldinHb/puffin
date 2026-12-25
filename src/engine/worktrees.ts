@@ -119,7 +119,8 @@ export class Worktrees implements Copies {
   async kept(): Promise<Kept[]> {
     const days = countDays(this.store);
     const all = await Promise.all((await this.keptPlaces()).map(keptIn));
-    const shown = all.flat().filter(({ about }) => about.keptAt > 0); // A copy that was never finished has nothing of anybody.
+    // A copy that was never finished has nothing of anybody, and what was brought back is not here any more.
+    const shown = all.flat().filter(({ folder, about }) => about.keptAt > 0 && lstatSync(join(folder, 'was'), { throwIfNoEntry: false }));
     const kept = await Promise.all(shown.map(async ({ folder, about }): Promise<Kept> => {
       const { kind = 'other', from, keptAt, chatTitle = null, leftOut = [], held } = about;
       const place = join(folder, 'was');

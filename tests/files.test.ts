@@ -1,4 +1,6 @@
+import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { platform } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, expect, test } from 'vitest';
 import { filesPlugin } from '../src/plugins/files/engine.ts';
@@ -119,7 +121,7 @@ test('an open file follows the disk, and is null while it is gone', async () => 
   expect(values).toHaveLength(5); // Nothing was said about b.txt.
 });
 
-test('writing needs the version that was read, and keeps rights, line ends, encoding and what macOS keeps with a file', async () => {
+test('writing needs the version that was read, and keeps rights, line ends and encoding', async () => {
   writeFileSync(join(project, 'mixed.sh'), '\ufeffone\r\ntwo\nthree\r\nfour', { mode: 0o755 });
   const old = (await fileOf('mixed.sh'));
   expect(old.text).toBe('one\ntwo\nthree\nfour');
@@ -175,6 +177,53 @@ test('line ends of lines that stayed do not change', () => {
   expect(withEndsOf('a\nb\r\nc\nd', 'b\nc\nd')).toBe('b\r\nc\nd');
   expect(withEndsOf('', 'a\nb')).toBe('a\nb');
   expect(withEndsOf('a\rb\r', 'a\nb\nc\n')).toBe('a\rb\rc\r');
+  // Two edits, and what is between them stays. A line in the place of another gets its end.
+  expect(withEndsOf('a\r\nb\nc\r\nd\ne\r\n', 'A\nb\nc\nd\nE\n')).toBe('A\r\nb\nc\r\nd\nE\r\n');
+  expect(withEndsOf('a\nb\r\nc\n}\r\n}\ne\n', 'new\na\nB\nc\n}\n}\nE\n')).toBe('new\na\nB\r\nc\n}\r\n}\nE\n');
+  expect(withEndsOf('}\r\n}\nx\r\n}\n', '}\n}\nnew\nx\n}\n')).toBe('}\r\n}\nnew\nx\r\n}\n');
+});
+
+test('in a large text with both line ends every line that stays keeps its own, whatever changes around it', () => {
+  let seed = 7;
+  const random = (below: number) => (seed = (seed * 48271) % 2147483647) % below;
+  for (const size of [5, 40, 400, 30_000]) for (let round = 0; round < (size > 1000 ? 2 : 60); round++) {
+    const old = Array.from({ length: size }, (_, at) => ({ text: `line ${at}`, end: random(2) ? '\r\n' : '\n' }));
+    const next = old.flatMap((one, at) => {
+      const what = random(12);
+      if (what === 0) return [];
+      if (what === 1) return [{ text: `added at ${at}`, end: null }, one];
+      return [what === 2 ? { text: `other ${at}`, end: null } : one];
+    });
+    const lines = withEndsOf(old.map(({ text, end }) => text + end).join(''), next.map(({ text }) => `${text}\n`).join('')).split(/(?<=\n)/);
+    expect(lines).toHaveLength(next.length);
+    next.forEach(({ text, end }, at) => end && expect(lines[at]).toBe(text + end));
+  }
+});
+
+test.skipIf(platform() !== 'darwin')('a save keeps tags, rights and the other names of a file', async () => {
+  const tag = 'com.apple.metadata:_kMDItemUserTags';
+  const save = async (path: string, text: string) => client.call(f, 'write', { place: own, path, text, version: (await fileOf(path)).version });
+  execFileSync('xattr', ['-w', tag, 'Red', join(project, 'a.txt')]);
+  execFileSync('chmod', ['g+s', join(project, 'a.txt')]);
+  const { mode } = statSync(join(project, 'a.txt'));
+  expect(mode & 0o2000).toBe(0o2000);
+  await save('a.txt', 'mine\n');
+  expect(execFileSync('xattr', ['-p', tag, join(project, 'a.txt')], { encoding: 'utf8' }).trim()).toBe('Red');
+  expect(statSync(join(project, 'a.txt')).mode).toBe(mode);
+
+  linkSync(join(project, 'a.txt'), join(project, 'too.txt'));
+  for (const text of ['much longer than it was before\n', 'short\n']) {
+    await save('a.txt', text);
+    expect([read('a.txt'), read('too.txt')]).toEqual([text, text]);
+  }
+  expect(statSync(join(project, 'too.txt')).nlink).toBe(2);
+});
+
+test('a file that became a folder is said as such', async () => {
+  const { version } = await fileOf('a.txt');
+  rmSync(join(project, 'a.txt'));
+  mkdirSync(join(project, 'a.txt'));
+  expect(await refusal(client.call(f, 'write', { place: own, path: 'a.txt', text: 'mine', version }))).toBe('a.txt is a folder now. Nothing was changed.');
 });
 
 test('nothing leaves the folder, touches git itself, or goes over something else', async () => {
@@ -232,6 +281,7 @@ test('what is removed comes back as it was, also after a restart, and never over
   await client.call(f, 'bringBack', { undo });
   expect(read('src/run.sh')).toBe('run');
   expect([statSync(join(project, 'src/run.sh')).mode & 0o777, lstatSync(join(project, 'src/link')).isSymbolicLink()]).toEqual([0o755, true]);
+  expect((await client.ask('listKept', {})).kept).toEqual([]);
   expect(await refusal(client.call(f, 'bringBack', { undo }))).toContain('does not have this');
 
   const inFolder = await client.call(f, 'remove', { place: own, path: 'src/run.sh' });
