@@ -3,16 +3,24 @@ import { constants } from 'node:fs';
 import { lstat, open, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { z } from 'zod';
-import { Manifest, PLUGIN_API, PRODUCT, unreadable, visible, type Finding } from '../protocol/index.ts';
+import { Manifest, NEED_WHICH, PLUGIN_API, PRODUCT, unreadable, visible, type Finding } from '../protocol/index.ts';
 
-const MOST_FILES = 2000;
-const MOST_BYTES = 20 * 1024 * 1024;
+export const MOST_FILES = 2000;
+export const MOST_BYTES = 20 * 1024 * 1024;
 const MOST_DEEP = 20;
 const MOST_MANIFEST = 256 * 1024;
 const MOST_FONT = 2 * 1024 * 1024;
 /** Of git and of the Finder. They are no part of a plugin. */
-const LEFT_OUT = new Set(['.git', '.DS_Store']);
+export const LEFT_OUT = new Set(['.git', '.DS_Store']);
 const OWN_FONTS = ['Google Sans Flex', 'Google Sans Code', 'Roboto Slab'];
+
+/** All files of a plugin, from a folder or from a commit. */
+export interface PluginFiles {
+  /** By path, with what is in them. */
+  files: Map<string, Buffer>;
+  /** Why it stopped reading. Then `files` is only a part. */
+  fault: Finding | null;
+}
 
 export interface PluginFolder {
   /** Null when it cannot be read. With an "error" in `findings` it does not load. */
@@ -28,43 +36,63 @@ export interface PluginFolder {
  * Reads the folder of a plugin and says what is wrong with it. Nothing of it runs. `reserved` are the
  * plugins that come with Puffin. What it returns is what it checked, so copy that and not the folder.
  */
-export async function readPlugin(folder: string, reserved: { id: string; name: string }[]): Promise<PluginFolder> {
-  const findings: Finding[] = [];
+export const readPlugin = async (folder: string, reserved: { id: string; name: string }[]) => checkPlugin(await readFolder(folder), reserved);
+
+export function checkPlugin({ files, fault }: PluginFiles, reserved: { id: string; name: string }[]): PluginFolder {
+  const findings: Finding[] = fault ? [fault] : [];
   const say = (level: Finding['level'], where: string, message: string) => void findings.push({ level, where, message });
-  const files = new Map<string, Buffer>();
-  const isWhole = await readAll(folder, files, (where, message) => say('error', where, message));
-  const hash = isWhole ? hashOf(files) : '';
+  const hash = fault ? '' : hashOf(files);
+  // Of a part nobody knows whether this file is only missing there.
+  if (fault && !files.has('plugin.json')) return { manifest: null, findings, files, hash };
   const manifest = manifestOf(files.get('plugin.json'), (where, message) => say('error', where, message));
   if (manifest) {
     checkName(manifest, reserved, (where, message) => say('error', where, message));
     checkTheme(manifest, files, say);
+    checkRights(manifest, (where, message) => say('error', where, message));
   }
   return { manifest, findings, files, hash };
 }
 
 export const mayLoad = ({ manifest, findings, hash }: Pick<PluginFolder, 'manifest' | 'findings' | 'hash'>) => manifest !== null && hash !== '' && !findings.some(({ level }) => level === 'error');
 
+/** How it begins when the system did not let it, whatever is in there. */
+export const NOT_READ = 'Puffin could not read all of this folder';
+
 type Fault = (where: string, message: string) => void;
 
-/** False when it stopped. */
-async function readAll(top: string, files: Map<string, Buffer>, fault: Fault): Promise<boolean> {
+/** Says what is wrong with the path of a file or folder. `seen` has those before it. */
+export function pathFault(path: string, seen: Map<string, string>): string | null {
+  const names = path.split('/');
+  if (names.length > MOST_DEEP + 1) return `Folders can be ${MOST_DEEP} deep at most.`;
+  if (seen.size > MOST_FILES * 3) return `A plugin can have ${MOST_FILES * 3} files and folders at most.`;
+  for (let end = 1; end <= names.length; end++) {
+    const name = names[end - 1]!;
+    if (!isPlain(name) || name.includes('\\') || ['', '.', '..'].includes(name)) return 'This name has characters in it that cannot be seen or that cause trouble.';
+    const at = names.slice(0, end).join('/');
+    // A Mac sees "A" and "a" as one file, and an accent in two ways.
+    const key = at.normalize('NFC').toLowerCase();
+    const known = seen.get(key);
+    if (known !== undefined && known !== at) return 'Another file has the same name, but for its capitals or accents.';
+    seen.set(key, at);
+  }
+  return null;
+}
+
+export async function readFolder(top: string): Promise<PluginFiles> {
+  const files = new Map<string, Buffer>();
   let bytes = 0;
-  let isWhole = true;
-  /** A Mac sees "A" and "a" as one file, and an accent in two ways. */
-  const names = new Set<string>();
+  let fault: Finding | null = null;
+  const seen = new Map<string, string>();
   const stop = (where: string, message: string) => {
-    fault(where, message);
-    return (isWhole = false);
+    fault = { level: 'error', where, message };
+    return false;
   };
   const read = async (path: string): Promise<boolean> => {
-    if (path.split('/').length > MOST_DEEP) return stop(shown(path), `Folders can be ${MOST_DEEP} deep at most.`);
     for (const name of (await readdir(join(top, path))).sort()) {
       if (LEFT_OUT.has(name)) continue;
       const at = path ? `${path}/${name}` : name;
-      if (!isPlain(name) || name.includes('\\')) return stop(shown(at), 'This name has characters in it that cannot be seen or that cause trouble.');
-      const key = at.normalize('NFC').toLowerCase();
-      if (names.has(key)) return stop(shown(at), 'Another file has the same name, but for its capitals or accents.');
-      names.add(key);
+      const wrong = pathFault(at, seen);
+      if (wrong) return stop(shown(at), wrong);
       const about = await lstat(join(top, at));
       if (about.isDirectory()) {
         if (!(await read(at))) return false;
@@ -94,18 +122,19 @@ async function readAll(top: string, files: Map<string, Buffer>, fault: Fault): P
     return true;
   };
   try {
-    await read('');
+    // Someone who chose a wrong folder does not have all of it read.
+    if ((await readdir(top)).includes('plugin.json')) await read('');
   } catch (error) {
     const { code } = error as NodeJS.ErrnoException;
-    return stop('', code === 'ENOENT' || code === 'ENOTDIR' ? 'There is no such folder.' : `Puffin could not read all of this folder (${code ?? 'unknown'}).`);
+    stop('', code === 'ENOENT' || code === 'ENOTDIR' ? 'There is no such folder.' : `${NOT_READ} (${code ?? 'unknown'}).`);
   }
-  return isWhole;
+  return { files, fault };
 }
 
 /** On one line, and nothing in it that cannot be seen. */
 const isPlain = (name: string) => visible(name) === name && !/[\n\t]/.test(name);
 
-const shown = (path: string) => visible(path).slice(0, 200);
+export const shown = (path: string) => visible(path).slice(0, 200);
 
 export function hashOf(files: Map<string, Buffer>): string {
   const all = createHash('sha256');
@@ -152,6 +181,12 @@ function inWords(issue: z.core.$ZodIssue): [string, string][] {
     const what = issue.origin === 'string' ? ' characters' : issue.origin === 'array' ? ' of them' : '';
     return [[where, issue.code === 'too_small' ? `This has to be ${String(issue.minimum)}${what} or more.` : `This can be ${String(issue.maximum)}${what} at most.`]];
   }
+  if (issue.code === 'invalid_union') {
+    // Of a right with exactly which, say what is wrong in it and not that it could have been another one.
+    const meant = issue.errors.find((all) => all.length > 0 && all.every((one) => one.path.length > 0 && one.path[0] !== 'right'));
+    if (meant) return meant.flatMap((one) => inWords({ ...one, path: [...issue.path, ...one.path] }));
+    return [[where, 'Puffin does not know this right. docs/plugins.md has the list.']];
+  }
   if (issue.code === 'invalid_format' || issue.code === 'custom') return [[where, `This has to be ${issue.message.startsWith('Invalid') ? 'written in another way' : issue.message}.`]];
   return [[where, issue.message]];
 }
@@ -170,6 +205,14 @@ function checkName({ id, name, version }: Manifest, reserved: { id: string; name
   else if (looksLike.some((one) => glance(one.name) === glance(name)) || glance(name).includes(glance(PRODUCT))) fault('plugin.json: name', `“${name}” is, or looks like, the name of something of ${PRODUCT} itself. Choose another.`);
   else if (/\p{sc=Latin}[\p{sc=Cyrillic}\p{sc=Greek}\p{sc=Cherokee}\p{sc=Armenian}]|[\p{sc=Cyrillic}\p{sc=Greek}\p{sc=Cherokee}\p{sc=Armenian}]\p{sc=Latin}/u.test(name)) fault('plugin.json: name', 'A word in this mixes letters of two alphabets, so it can look like another word.');
   if (!/^\d{1,5}(\.\d{1,5}){0,2}$/.test(version)) fault('plugin.json: version', 'This has to be a version such as 1.0 or 2.1.3.');
+}
+
+function checkRights({ permissions }: Manifest, fault: Fault) {
+  for (const [index, right] of permissions.entries()) {
+    if (typeof right !== 'string') continue;
+    const which = NEED_WHICH[right];
+    if (which) fault(`plugin.json: permissions.${index}`, `“${right}” has to say which: { "right": "${right}", "${which}": [ … ] }.`);
+  }
 }
 
 function checkTheme({ theme }: Manifest, files: Map<string, Buffer>, say: (level: Finding['level'], where: string, message: string) => void) {

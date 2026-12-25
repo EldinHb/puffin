@@ -50,6 +50,27 @@ test('a plugin that is off is gone: its calls are refused, what it sent ends, wh
   expect(await client.watch(terminal, 'all', {})).toEqual([{ terminals: [] }]);
 });
 
+test('a window looks at a plugin, installs it, updates it, goes back and removes it', async () => {
+  const client = await online();
+  const look = async () => (await client.ask('lookAtPlugin', { from: 'https://example.com/app-size' })).proposal;
+  await client.ask('installPlugin', { proposalId: (await look()).id });
+  expect(pluginOf(client, 'app-size')).toMatchObject({ isOn: true, manifest: { version: '1.0' } });
+  const { proposal } = await client.ask('lookForUpdate', { pluginId: 'app-size' });
+  expect(proposal).toMatchObject({ needsYes: false, before: { version: '1.0' } });
+  await client.ask('installPlugin', { proposalId: proposal.id });
+  await client.ask('usePluginVersion', { pluginId: 'app-size', hash: pluginOf(client, 'app-size').outside!.versions[1]!.hash });
+  expect(pluginOf(client, 'app-size').manifest.version).toBe('1.0');
+  expect(await client.request('callPlugin', { pluginId: 'app-size', name: 'x', params: {} })).toMatchObject({ ok: false, problem: { code: 'invalid' } });
+  await client.ask('removePlugin', { pluginId: 'app-size' });
+  expect(pluginOf(client, 'app-size')).toMatchObject({ isOn: false, outside: { removed: { daysLeft: 14 } } });
+  expect((await online()).state.plugins.at(-1)).toMatchObject({ id: 'app-size', isOn: false });
+  await client.ask('undoRemovePlugin', { pluginId: 'app-size' });
+  await client.ask('removePlugin', { pluginId: 'app-size', isForGood: true });
+  expect(pluginOf(client, 'app-size')).toBeUndefined();
+  expect(await client.request('lookAtPlugin', { from: 'https://example.com/private' })).toMatchObject({ ok: false, problem: { code: 'no-access' } });
+  expect((await client.ask('lookAtPlugin', { from: 'https://example.com/broken' })).proposal).toMatchObject({ mayInstall: false, manifest: null });
+});
+
 test('what a plugin does not know, or gets in the wrong shape, is refused', async () => {
   const client = await online();
   const ask = (pluginId: string, name: string, params: unknown) => client.request('callPlugin', { pluginId, name, params });

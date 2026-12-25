@@ -214,7 +214,7 @@ export async function tellOwner({ repository, remote, url, branch, commit, base 
 }
 
 /** What the user's own git needs to sign in there. */
-async function signIn(): Promise<Record<string, string>> {
+export async function signIn(): Promise<Record<string, string>> {
   const { SSH_AUTH_SOCK, HTTPS_PROXY, https_proxy, NO_PROXY, no_proxy } = await shellEnv();
   return Object.fromEntries(Object.entries({ SSH_AUTH_SOCK, HTTPS_PROXY, https_proxy, NO_PROXY, no_proxy }).filter((one): one is [string, string] => Boolean(one[1])));
 }

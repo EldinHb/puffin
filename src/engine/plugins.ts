@@ -2,7 +2,7 @@ import { randomUUID as newId } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { AgentTool, Contract, EngineHalf, EnginePlugin, Host, ToolTurn, TopicValue } from '../plugin-api/index.ts';
-import { ProblemError, type Change, type Item, type Place, type Plugin, type Source, type Turn } from '../protocol/index.ts';
+import { ProblemError, type Change, type Item, type Manifest, type Outside, type Place, type Plugin, type Source, type Turn } from '../protocol/index.ts';
 import { git, gitFoldersOf, repositoryOf, withOwnSettings } from './git.ts';
 import { isWithin, keptInGit, keptPlaceOf, moveAside } from './kept.ts';
 import { logFault } from './log.ts';
@@ -29,15 +29,20 @@ export class Plugins {
   private readonly waiting = new Map<string, ((turn: Turn) => void)[]>();
   private readonly stops = new Map<string, AbortController>();
   private readonly told = new Map<string, string>();
+  private readonly plugins: EnginePlugin[];
+  /** What is known of those from outside, by id. */
+  private readonly outside = new Map<string, Outside>();
 
   constructor(
     private readonly store: Store,
     private readonly chats: Chats,
     private readonly moves: Moves,
-    private readonly plugins: EnginePlugin[],
+    builtIn: EnginePlugin[],
     /** Where files stay that a plugin took away. */
     private readonly kept: string,
-  ) {}
+  ) {
+    this.plugins = [...builtIn];
+  }
 
   start() {
     for (const one of this.plugins) if (!this.off().includes(one.manifest.id)) this.turnOn(one);
@@ -76,11 +81,59 @@ export class Plugins {
 
   async set(id: string, isOn: boolean) {
     const one = this.find(id);
+    const { problem, removed } = this.outside.get(id) ?? {};
+    if (isOn && removed) throw new ProblemError('plugin-off', 'You removed this plugin.', 'Bring it back first.');
+    if (isOn && problem) throw new ProblemError(problem.code, problem.message, problem.fix);
     const off = this.off().filter((other) => other !== id);
     this.store.setSetting(OFF, JSON.stringify(isOn ? off : [...off, id]));
     if (isOn && !this.halves.has(id)) this.turnOn(one);
     if (!isOn) await this.turnOff(id);
     this.tell(one);
+  }
+
+  // ---- From outside ----
+
+  readonly problemOf = (id: string) => this.outside.get(id)?.problem ?? null;
+
+  /** Stops it until it is put again. */
+  rest = (id: string) => this.turnOff(id);
+
+  /** It came, or something about it changed. It is on unless the user turned it off or it cannot run. */
+  async putOutside(manifest: Manifest, outside: Outside) {
+    const { id } = manifest;
+    await this.turnOff(id);
+    const one: EnginePlugin = { manifest, contract: { calls: {}, topics: {} }, start: () => ({ calls: {}, topics: {}, stop: () => {} }) };
+    const index = this.plugins.findIndex((other) => other.manifest.id === id);
+    this.plugins.splice(index === -1 ? this.plugins.length : index, 1, one);
+    this.outside.set(id, outside);
+    if (!outside.problem && !outside.removed && !this.off().includes(id)) this.turnOn(one);
+    this.tell(one);
+  }
+
+  /** `work` takes it out of the database, together with the news of it. */
+  async dropOutside(id: string, work: () => void) {
+    await this.turnOff(id);
+    this.store.write(() => {
+      work();
+      this.store.announce({ type: 'plugin-removed', pluginId: id });
+    });
+    const index = this.plugins.findIndex((one) => one.manifest.id === id);
+    if (index !== -1) this.plugins.splice(index, 1);
+    this.outside.delete(id);
+    this.told.delete(id);
+  }
+
+  /** What it keeps with the engine. */
+  dataOf = (id: string) => this.store.settings(ownKey(id, ''));
+
+  replaceData(id: string, data: { name: string; value: string }[]) {
+    for (const { name } of this.dataOf(id)) this.store.removeSetting(name);
+    for (const { name, value } of data) if (name.startsWith(ownKey(id, ''))) this.store.setSetting(name, value);
+  }
+
+  /** It is on again when it comes back. */
+  forgetOff(id: string) {
+    this.store.setSetting(OFF, JSON.stringify(this.off().filter((other) => other !== id)));
   }
 
   async call(id: string, name: string, params: unknown): Promise<unknown> {
@@ -167,7 +220,7 @@ export class Plugins {
     const stopping = new AbortController();
     this.stops.set(one.manifest.id, stopping);
     const topOf = (id: string) => repositoryOf(this.trusted(id).folder);
-    const own = (key: string) => `plugin:${one.manifest.id}:${key}`;
+    const own = (key: string) => ownKey(one.manifest.id, key);
     return {
       folderOf: (place) => this.chats.folderOf(place),
       inTurn: (repositoryId, work) => this.moves.inTurn(repositoryId, work),
@@ -250,7 +303,7 @@ export class Plugins {
   /** Only when something is different, because it is asked after each call. */
   private tell(one: EnginePlugin) {
     const plugin = this.shown(one);
-    const now = JSON.stringify([plugin.isOn, plugin.running]);
+    const now = JSON.stringify([plugin.isOn, plugin.running, plugin.outside]);
     if (this.told.get(plugin.id) === now) return;
     this.told.set(plugin.id, now);
     this.store.announce({ type: 'plugin', plugin });
@@ -258,7 +311,7 @@ export class Plugins {
 
   private shown({ manifest }: EnginePlugin): Plugin {
     const half = this.halves.get(manifest.id);
-    return { id: manifest.id, manifest, isOn: !!half, running: half?.running?.() ?? [] };
+    return { id: manifest.id, manifest, isOn: !!half, running: half?.running?.() ?? [], outside: this.outside.get(manifest.id) ?? null };
   }
 
   private find(id: string): EnginePlugin {
@@ -278,6 +331,9 @@ export class Plugins {
     return (json(this.store.setting(OFF)) as string[] | undefined) ?? [];
   }
 }
+
+/** The name of a setting that belongs to a plugin. */
+const ownKey = (id: string, key: string) => `plugin:${id}:${key}`;
 
 /** With the files as they are now, without a change to the index of the user. */
 const lookAtFiles = (top: string, args: string[], { input, signal }: { input?: string; signal?: AbortSignal }) =>

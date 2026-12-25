@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { Plugin } from './plugins.ts';
+import { Plugin, PluginProposal } from './plugins.ts';
 import { Problem } from './problem.ts';
 import { Access, Agent, Brought, Chat, FileDiff, Item, Kept, LowRoom, Pointed, Project, ProjectRepository, Prompt, Repository, Source, Turn } from './records.ts';
 
@@ -188,6 +188,20 @@ export const requests = {
   agentCommands: { params: z.strictObject({ agentId: id, projectId: id }), result: z.object({ commands: z.array(z.object({ name: z.string(), description: z.string(), text: z.string() })) }) },
   /** Off: everything of it stops, and nothing of it is on the screen. What it kept is there when it is on again. */
   setPlugin: { params: z.strictObject({ pluginId: id, isOn: z.boolean() }), result: nothing },
+  /**
+   * Looks at a plugin in a folder (a whole path) or at a git address (https or ssh). Of the address it gets one commit,
+   * which can take a minute. Nothing of it runs. What it finds can be installed for half an hour.
+   */
+  lookAtPlugin: { params: z.strictObject({ from: z.string().trim().min(1).max(2000), branch: z.string().trim().min(1).max(200).nullable().default(null) }), result: z.object({ proposal: PluginProposal }) },
+  /** Looks again where an installed one came from. Only when the user asks. */
+  lookForUpdate: { params: z.strictObject({ pluginId: id }), result: z.object({ proposal: PluginProposal }) },
+  /** The yes of the user, for exactly what was found and shown. Also for an update. A new one is on right away. */
+  installPlugin: { params: z.strictObject({ proposalId: id }), result: z.object({ pluginId: id }) },
+  /** Goes to another one of `outside.versions`. Its data becomes what it was when that version was replaced. */
+  usePluginVersion: { params: z.strictObject({ pluginId: id, hash: id }), result: nothing },
+  /** It stops at once, and can come back for 14 days. With `isForGood` it is gone now, with its data. */
+  removePlugin: { params: z.strictObject({ pluginId: id, isForGood: z.boolean().default(false) }), result: nothing },
+  undoRemovePlugin: { params: z.strictObject({ pluginId: id }), result: nothing },
   /** What `name` takes and gives is in the contract of the plugin. Refused with "plugin-off" when it is not on. */
   callPlugin: { params: z.strictObject({ pluginId: id, name: id, params: z.unknown() }), result: z.object({ value: z.unknown() }) },
   /**
@@ -252,6 +266,8 @@ export const Change = z.discriminatedUnion('type', [
   z.object({ type: z.literal('repository'), repository: Repository }),
   z.object({ type: z.literal('agent'), agent: Agent }),
   z.object({ type: z.literal('plugin'), plugin: Plugin }),
+  /** One from outside is gone for good. */
+  z.object({ type: z.literal('plugin-removed'), pluginId: id }),
   z.object({ type: z.literal('prompt'), prompt: Prompt }),
   z.object({ type: z.literal('prompt-removed'), promptId: id }),
   z.object({ type: z.literal('low-room'), lowRoom: LowRoom.nullable() }),

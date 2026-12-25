@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { Job } from './jobs.ts';
 import type { AgentProcess } from './leftovers.ts';
+import { PluginVersion, type OutsidePlugin } from './outside-plugins.ts';
 import { Change, Chat, Item, Project, Prompt, Repository, Turn, type Checkpoint, type NumberedChange, type Snapshot, ProblemError } from '../protocol/index.ts';
 import { damaged, explained } from '../system/problems.ts';
 import { repositoryIn, upgradeChat, upgradeItem, upgradeProject, upgradeTurn } from './upgrade.ts';
@@ -94,6 +95,11 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
   'alter table process add column mark text;',
   // Of the browser. The records only have their ids, because those go to every window.
   'create table picture (id text primary key, chatId text not null, data text not null) strict;',
+  // Plugins from outside, and of each the versions that the user agreed to.
+  `
+  create table outsidePlugin (id text primary key, body text not null) strict;
+  create table pluginVersion (pluginId text not null, hash text not null, body text not null, primary key (pluginId, hash)) strict;
+  `,
 ];
 
 /** A project was one folder, and becomes one with one repository. Windows get a new snapshot. */
@@ -385,6 +391,36 @@ export class Store {
 
   putPicture(id: string, chatId: string, data: string) {
     this.db.prepare('insert or replace into picture (id, chatId, data) values (?, ?, ?)').run(id, chatId, data);
+  }
+
+  outsidePlugins(): OutsidePlugin[] {
+    return this.db.prepare('select body from outsidePlugin order by rowid').all().map(({ body }) => JSON.parse(String(body)) as OutsidePlugin);
+  }
+
+  putOutsidePlugin(plugin: OutsidePlugin) {
+    this.db.prepare('insert into outsidePlugin (id, body) values (?, ?) on conflict (id) do update set body = excluded.body').run(plugin.id, JSON.stringify(plugin));
+  }
+
+  /** With all its versions. */
+  removeOutsidePlugin(id: string) {
+    this.db.prepare('delete from pluginVersion where pluginId = ?').run(id);
+    this.db.prepare('delete from outsidePlugin where id = ?').run(id);
+  }
+
+  /** The one that was in use last comes first. */
+  pluginVersions(pluginId: string): PluginVersion[] {
+    return this.db
+      .prepare(`select body from pluginVersion where pluginId = ? order by body ->> 'order' desc`)
+      .all(pluginId)
+      .map(({ body }) => PluginVersion.parse(JSON.parse(String(body)))); // The manifest with what was added to it since.
+  }
+
+  putPluginVersion(version: PluginVersion) {
+    this.db.prepare('insert or replace into pluginVersion (pluginId, hash, body) values (?, ?, ?)').run(version.pluginId, version.hash, JSON.stringify(version));
+  }
+
+  removePluginVersion(pluginId: string, hash: string) {
+    this.db.prepare('delete from pluginVersion where pluginId = ? and hash = ?').run(pluginId, hash);
   }
 
   prompts(): Prompt[] {
