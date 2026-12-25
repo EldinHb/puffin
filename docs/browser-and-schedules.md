@@ -1,6 +1,6 @@
 # The browser and scheduled tasks: the design of milestone 5
 
-Decided. **Built so far:** the engine half of schedules (S1). **Measured** means tried in a hidden Electron 45.8.2 on a page of our own on localhost. Both are built-in plugins like the others (`docs/tools.md`).
+Decided. **Built so far:** schedules without their screens (S1 and S2). **Measured** means tried in a hidden Electron 45.8.2 on a page of our own on localhost. Both are built-in plugins like the others (`docs/tools.md`).
 
 # Browser
 
@@ -133,7 +133,7 @@ The engine stays when a schedule is on, also with no window and after Puffin qui
 > Runs while this computer is on and awake. If it was asleep, the task runs once afterwards.
 > After a restart, open Puffin first. *Open Puffin when I log in*
 
-With that choice on, Puffin opens without a window.
+With that choice on, Puffin opens without a window. Only an installed Puffin on a Mac can do that: from `npm start` the choice is not offered, and on other systems Puffin ends with its window.
 
 **Contract.** Calls: `save`, `turn` (on or off), `runNow`, `remove`, `undoRemove`. Topics: `list` and `schedule` (with its runs). **Stored** in the plugin's own store: `schedule:<id>`, and `run:<id>:<date and time>` with its state and chat. **In the protocol:** `Chat.schedule?` (id and name), and a notice that can open a tab instead of a chat. **The window needs** list, page, form, the mark at the rail, and that notice. The fake is the real half with a clock that can be moved: the file in `PUFFIN_FAKE_CLOCK` holds how many milliseconds it is ahead. A jump counts as sleep, so jump half a minute more to start what is due.
 

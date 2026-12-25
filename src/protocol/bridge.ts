@@ -26,15 +26,23 @@ export type FreshStartReply = { ok: true; value: FreshStart } | { ok: false; pro
 export interface Notice {
   title: string;
   text: string;
-  /** The chat that a click opens. */
-  chatId: string;
+  /** What a click opens. */
+  opens: { chatId: string } | OpensTab;
+}
+
+/** A tab of a plugin, such as the page of a schedule that cannot start. */
+export interface OpensTab {
+  pluginId: string;
+  tabId: string;
+  /** What the tab is about, as the plugin itself names it. */
+  about: string;
 }
 
 /** What the window hears from the system. */
 export type SystemEvent =
   /** Whether the user can be looking at the window. */
   | { type: 'front'; isFront: boolean }
-  | { type: 'notice-clicked'; chatId: string }
+  | { type: 'notice-clicked'; opens: Notice['opens'] }
   /** Whether the system showed the last notification. It does not when the user or the system does not allow it. */
   | { type: 'notice-shown'; isShown: boolean };
 
@@ -56,6 +64,10 @@ export interface Bridge {
   onMenu(listener: (commandId: string) => void): void;
   /** Shows a notification of the system, in the place of the one before. Null takes it away. */
   notify(notice: Notice | null): void;
+  /** Whether Puffin opens, without a window, when the user logs in. Null when it cannot, such as from `npm start`: then do not offer it. */
+  opensAtLogin(): Promise<boolean | null>;
+  /** Only after the user chose it. Returns what the system made of it. */
+  setOpensAtLogin(isOn: boolean): Promise<boolean | null>;
   /** Starts with whether the window is in front. Call it once. */
   onSystem(listener: (event: SystemEvent) => void): void;
   /** Ends an engine that hangs and starts a new one. Does nothing while the engine answers. */

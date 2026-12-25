@@ -192,7 +192,7 @@ const { chatId } = await request('startChat', { projectId, agentId, modelId, eff
 - **Items** of the kinds `pull-request`, `review` and `watch` wait for the user after a turn, in Needs you too. They are answered with calls of the plugin `git`. The cards are in `src/ui/plugins/git/Cards.tsx` and `WatchCards.tsx`.
 - **An item `round`** shows one round of a watch: what came in, changed, was pushed and answered. It waits for nobody, and grows until it is "done" or "stopped".
 - **Before switching a watch on**, show `means` and `notWith` of the topic `watches`.
-- **A schedule** starts ordinary chats, with `chat.schedule` (its id and name). `src/plugins/schedules/contract.ts` has all that the window needs: how a run goes is the status of its chat, `needsUser` is the mark, and `FULL_ACCESS` is the sentence before that mode.
+- **A schedule** starts ordinary chats, with `chat.schedule` (its id and name). `src/plugins/schedules/contract.ts` has all that the window needs: how a run goes is the status of its chat, `needsUser` is the mark, and `FULL_ACCESS` is the sentence before that mode. A notification opens a chat or a tab of a plugin (`Notice.opens`). `window.puffin.opensAtLogin()` is null when Puffin cannot open by itself; then do not offer it.
 - **A turn with `startedBy: 'watch'`** begins with what others wrote on GitHub, and not with a message of the user. A text item with a `source` is about that issue or pull request.
 
 With the fake agent these play in memory, and nothing is sent:

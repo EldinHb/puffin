@@ -22,7 +22,7 @@ test('it says the name of the chat and what is needed, and never the command', (
   const teller = new Teller(all(chat('a', 'Frost', 'working')));
   const now = all(chat('a', 'Frost', 'asks'));
   expect(teller.hasNews(now, nobody)).toBe(true);
-  expect(teller.tell(now, nobody)).toEqual({ title: 'Frost', text: 'Asks for approval', chatId: 'a' });
+  expect(teller.tell(now, nobody)).toEqual({ title: 'Frost', text: 'Asks for approval', opens: { chatId: 'a' } });
   // Once.
   expect(teller.hasNews(now, nobody)).toBe(false);
   expect(teller.tell(now, nobody)).toBeNull();
@@ -46,12 +46,12 @@ test('several become one, which opens one that needs the user', () => {
   const ids = ['a', 'b', 'c', 'd'];
   const teller = new Teller(all(...ids.map((id) => chat(id, id.toUpperCase(), 'working'))));
   const [a, ...rest] = ids.map((id, index) => chat(id, id.toUpperCase(), 'asks', index + 1));
-  expect(teller.tell(all(a!, ...rest), nobody)).toEqual({ title: '4 chats need you', text: 'A: Asks for approval\nB: Asks for approval\nC: Asks for approval\nand 1 more', chatId: 'a' });
+  expect(teller.tell(all(a!, ...rest), nobody)).toEqual({ title: '4 chats need you', text: 'A: Asks for approval\nB: Asks for approval\nC: Asks for approval\nand 1 more', opens: { chatId: 'a' } });
 
   // One that comes later joins what is still there.
   const later = new Teller(all(chat('a', 'A', 'working'), chat('b', 'B', 'working')));
   later.tell(all(chat('a', 'A', 'done'), chat('b', 'B', 'working')), nobody);
-  expect(later.tell(all(chat('a', 'A', 'done'), chat('b', 'B', 'asks', 2)), nobody)).toMatchObject({ title: 'News in 2 chats', chatId: 'b' });
+  expect(later.tell(all(chat('a', 'A', 'done'), chat('b', 'B', 'asks', 2)), nobody)).toMatchObject({ title: 'News in 2 chats', opens: { chatId: 'b' } });
 });
 
 test('it is over when its chat is opened, answered or removed, and not before', () => {

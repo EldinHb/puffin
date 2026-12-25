@@ -85,8 +85,8 @@ const short = (title: string) => (title.length > LONGEST ? `${title.slice(0, LON
 
 function noticeOf(all: News[]): Notice {
   const [first] = all as [News];
-  if (all.length === 1) return { title: short(first.title), text: first.text, chatId: first.chatId };
+  if (all.length === 1) return { title: short(first.title), text: first.text, opens: { chatId: first.chatId } };
   const lines = all.slice(0, MOST).map(({ title, text }) => `${short(title)}: ${text}`);
   if (all.length > MOST) lines.push(`and ${all.length - MOST} more`);
-  return { title: all.every((one) => one.needsYou) ? `${all.length} chats need you` : `News in ${all.length} chats`, text: lines.join('\n'), chatId: (all.find((one) => one.needsYou) ?? first).chatId };
+  return { title: all.every((one) => one.needsYou) ? `${all.length} chats need you` : `News in ${all.length} chats`, text: lines.join('\n'), opens: { chatId: (all.find((one) => one.needsYou) ?? first).chatId } };
 }
