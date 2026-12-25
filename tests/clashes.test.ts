@@ -1,16 +1,20 @@
 import { chmodSync, existsSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
+import type { Store } from '../src/engine/store.ts';
 import { eventually, naming } from './engine-client.ts';
 import { beginIn, copies, heads } from './several-client.ts';
-import { accept, begin, copiesRoot, copy, filesIn, git, gitIn, inputs, project, read, restart, result, settled, write, type Begun } from './worktree-client.ts';
+import { accept, begin, copiesOf, copiesRoot, copy, filesIn, git, gitIn, inputs, project, read, restart, result, setCopies, settled, write, type Begun } from './worktree-client.ts';
 
 // Newer commits came into a copy and clash, and nobody solved that yet.
 
 const MARKED = /^(<<<<<<<|=======|>>>>>>>)/m;
 const inCopy = (begun: Begun, path: string) => join(copy(begun).folder, path);
-const lookAgain = (begun: Begun) => begun.client.ask('lookAgain', naming(result(begun)));
-const paths = (found: { clashes: { path: string }[] }) => found.clashes.map(({ path }) => path);
+const clashesOf = (begun: Begun) => result(begun).repositories.flatMap((one) => one.clashes ?? []);
+async function lookAgain(begun: Begun) {
+  await begun.client.ask('lookAgain', naming(result(begun)));
+  return clashesOf(begun);
+}
 
 function commit(message: string, change: () => void) {
   change();
@@ -36,7 +40,7 @@ async function letAgentSolve(begun: Begun) {
 /** Not on the card, not at Accept, and nothing of the user changed. */
 async function expectOpen(begun: Begun, ...clashes: string[]) {
   expect(result(begun)).toMatchObject({ state: 'open', problem: { code: 'conflict', message: expect.stringContaining(clashes[0]!) as unknown } });
-  expect(result(begun).repositories.flatMap((one) => one.clashes)).toEqual(clashes);
+  expect(clashesOf(begun)).toEqual(clashes);
   const before = git('rev-parse', 'main');
   expect(await accept(begun)).toMatchObject({ ok: false, problem: { code: 'conflict' } });
   expect([git('rev-parse', 'main'), git('status', '--porcelain')]).toEqual([before, '']);
@@ -44,7 +48,7 @@ async function expectOpen(begun: Begun, ...clashes: string[]) {
 
 async function expectAccepted(begun: Begun) {
   expect(result(begun)).toMatchObject({ state: 'open', problem: null });
-  expect(result(begun).repositories.flatMap((one) => one.clashes)).toEqual([]);
+  expect(clashesOf(begun)).toEqual([]);
   expect(await accept(begun)).toMatchObject({ ok: true });
   expect(git('status', '--porcelain')).toBe('');
 }
@@ -113,7 +117,7 @@ test('it holds after a restart, in a copy that is made again, and after a rewind
   await begun.client.ask('bringBackResult', naming(result(begun)));
   await expectOpen(begun, 'a.txt');
   writeFileSync(inCopy(begun, 'a.txt'), 'one\nboth\n');
-  expect(paths(await lookAgain(begun))).toEqual([]);
+  expect(await lookAgain(begun)).toEqual([]);
   await expectAccepted(begun);
 });
 
@@ -121,11 +125,11 @@ test('the user can solve it in the copy, and Puffin looks again without a turn',
   const begun = await clashing(AGENT, mine);
   await letAgentSolve(begun);
   const asked = inputs.length;
-  expect(paths(await lookAgain(begun))).toEqual(['a.txt']);
+  expect(await lookAgain(begun)).toEqual(['a.txt']);
   await expectOpen(begun, 'a.txt');
   writeFileSync(inCopy(begun, 'a.txt'), 'one\nboth\nthree\nfour\nfive\n');
   writeFileSync(inCopy(begun, 'by-hand.txt'), 'x\n');
-  expect(paths(await lookAgain(begun))).toEqual([]);
+  expect(await lookAgain(begun)).toEqual([]);
   expect([inputs.length, filesIn(begun)]).toEqual([asked, ['changed a.txt', 'added by-hand.txt']]);
   await expectAccepted(begun);
   expect(read('a.txt')).toBe('one\nboth\nthree\nfour\nfive\n');
@@ -205,6 +209,7 @@ test('an engine that dies before the agent solved it finds the work once, with i
   await begun.client.ask('solveConflict', naming(result(begun)));
   // The records are as if the turn never ended.
   begun = await restart(begun.chatId);
+  await eventually(async () => expect(await begun.client.request('lookAgain', naming(result(begun)))).toMatchObject({ ok: true })); // It still looks at what is there.
   await letAgentSolve(begun);
   await expectOpen(begun, 'a.txt');
   expect(readFileSync(inCopy(begun, 'a.txt'), 'utf8').match(/^<<<<<<</gm)).toHaveLength(1);
@@ -260,11 +265,11 @@ test('with several repositories, a clash in one keeps all of them from being acc
   await accept(begun);
   await letAgentSolve(begun);
   const before = heads(begun.folders);
-  expect(result(begun)).toMatchObject({ problem: { code: 'conflict', message: expect.stringContaining('shop: b.txt') as unknown }, repositories: [{ clashes: [] }, { clashes: ['b.txt'] }] });
+  expect(result(begun)).toMatchObject({ problem: { code: 'conflict', message: expect.stringContaining('shop: b.txt') as unknown }, repositories: [{ files: [{ path: 'x.txt' }] }, { clashes: ['b.txt'] }] });
   expect(await accept(begun)).toMatchObject({ ok: false, problem: { code: 'conflict' } });
   expect(heads(begun.folders)).toEqual(before);
   writeFileSync(join(copies(begun)[1]!.folder, 'b.txt'), 'both\n');
-  expect(await lookAgain(begun)).toEqual({ clashes: [] });
+  expect(await lookAgain(begun)).toEqual([]);
   expect(await accept(begun)).toMatchObject({ ok: true });
   expect(readFileSync(join(shop, 'b.txt'), 'utf8')).toBe('both\n');
 });
@@ -289,14 +294,28 @@ test('a file that can be run now, and binary files, say so and have no lines', a
   const begun = await begin("chmod +x run.sh; chmod -x was.sh; printf 'a\\001b\\n' > small.bin; printf 'x\\0y' > zero.bin; printf 'version https://git-lfs.github.com/spec/v1\\noid sha256:00\\nsize 1\\n' > large.psd; printf '\\033[1mbold\\n' > colour.txt");
   const { files, repositoryId } = result(begun).repositories[0]!;
   expect(files).toEqual([
-    { path: 'colour.txt', added: 1, removed: 0, change: 'added', canRun: null, isBinary: false },
-    { path: 'large.psd', added: 0, removed: 0, change: 'added', canRun: null, isBinary: true },
-    { path: 'run.sh', added: 0, removed: 0, change: 'changed', canRun: true, isBinary: false },
-    { path: 'small.bin', added: 0, removed: 0, change: 'added', canRun: null, isBinary: true },
-    { path: 'was.sh', added: 0, removed: 0, change: 'changed', canRun: false, isBinary: false },
-    { path: 'zero.bin', added: 0, removed: 0, change: 'added', canRun: null, isBinary: true },
+    { path: 'colour.txt', added: 1, removed: 0, change: 'added' },
+    { path: 'large.psd', added: 0, removed: 0, change: 'added', isBinary: true },
+    { path: 'run.sh', added: 0, removed: 0, change: 'changed', canRun: true },
+    { path: 'small.bin', added: 0, removed: 0, change: 'added', isBinary: true },
+    { path: 'was.sh', added: 0, removed: 0, change: 'changed', canRun: false },
+    { path: 'zero.bin', added: 0, removed: 0, change: 'added', isBinary: true },
   ]);
   for (const { path, isBinary } of files) expect(await begun.client.ask('loadDiff', { ...naming(result(begun)), repositoryId, path })).toMatchObject({ omitted: isBinary ? 'binary' : null });
   await expectAccepted(begun);
   expect([statSync(join(project, 'run.sh')).mode & 0o111, statSync(join(project, 'was.sh')).mode & 0o111]).toEqual([0o111, 0]);
+});
+
+test('Accept looks at the work itself, whatever the card says', async () => {
+  const copiesNow = copiesOf;
+  let store!: Store;
+  setCopies((one) => copiesNow((store = one)));
+  const first = await clashing(AGENT, mine);
+  const begun = await restart(first.chatId);
+  await letAgentSolve(begun);
+  const { repositories, ...item } = result(begun);
+  store.putItem({ ...item, problem: null, repositories: repositories.map((one) => ({ ...one, clashes: undefined })) });
+  const before = git('rev-parse', 'main');
+  expect(await accept(begun)).toMatchObject({ ok: false, problem: { code: 'conflict', message: 'One file still clashes with the newer commits: a.txt.' } });
+  expect([git('rev-parse', 'main'), git('status', '--porcelain')]).toEqual([before, '']);
 });

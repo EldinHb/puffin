@@ -134,4 +134,4 @@ export async function clashesIn(repository: string, commit: string): Promise<Cla
 export const namesOf = (paths: string[]) => `${paths.slice(0, 5).join(', ')}${paths.length > 5 ? ` and ${paths.length - 5} more` : ''}`;
 /** The same words on the card and at Accept. */
 export const stillClashing = (paths: string[]) =>
-  new ProblemError('conflict', `Newer commits clash with this work, and that is not solved yet in ${namesOf(paths)}.`, 'Let the agent solve it. Or solve it yourself in the copy, then let Puffin look again: a file without conflict markers counts as solved when you change it, delete it or save it again.');
+  new ProblemError('conflict', `${paths.length === 1 ? 'One file still clashes' : `${paths.length} files still clash`} with the newer commits: ${namesOf(paths)}.`, 'Let the agent go on, or solve it yourself in the copy. A file without conflict markers counts as solved when you change it, delete it or save it again.');

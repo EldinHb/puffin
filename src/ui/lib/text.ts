@@ -20,6 +20,9 @@ export function sharedStart(name: string, others: string[]): number {
   return most >= 4 ? most : 0;
 }
 
+/** When the mode of a file changed (`chmod +x`). */
+export const canRunText = (canRun: boolean) => (canRun ? 'Can now be run as a program' : 'Can no longer be run as a program');
+
 /** "48 s", "2 min" or "1 h 5 min". */
 export function duration(milliseconds: number): string {
   const seconds = Math.max(1, Math.round(milliseconds / 1000));
@@ -37,10 +40,25 @@ export function shortNumber(count: number): string {
   return short(count / 1_000_000, 'M');
 }
 
+/** "24 kB" or "1.9 GB", counted as the Finder does. */
+export function size(bytes: number): string {
+  if (bytes < 1000) return plural(bytes, 'byte');
+  const units = ['kB', 'MB', 'GB', 'TB'];
+  let value = bytes / 1000;
+  let unit = 0;
+  for (; value >= 999.5 && unit < units.length - 1; unit++) value /= 1000;
+  return `${value.toFixed(value < 10 && unit > 0 ? 1 : 0).replace(/\.0$/, '')} ${units[unit]}`;
+}
+
+/** "24 December", and with the year when it is another one. */
+export const day = (time: number) =>
+  new Date(time).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', ...(new Date(time).getFullYear() !== new Date().getFullYear() && { year: 'numeric' }) });
+
 export const dollars = (amount: number) => (amount > 0 && amount < 0.01 ? 'under $0.01' : `about $${amount.toFixed(2)}`);
 
-/** Of a sum in which a price is missing. Rounded down, or it could say too much. */
+/** Of a sum in which a price is missing. Rounded down, or it could say too much. Null when that leaves nothing to say. */
 export const dollarsAtLeast = (amount: number) => {
+  if (amount < 0.001) return null;
   const digits = amount < 0.01 ? 3 : 2;
   return `at least $${(Math.floor(amount * 10 ** digits) / 10 ** digits).toFixed(digits)}`;
 };

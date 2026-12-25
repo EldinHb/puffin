@@ -165,6 +165,9 @@ export const kept = savedStore<Kept | null>('kept', null, (saved) =>
   isRecord(saved) && typeof saved.text === 'string' && typeof saved.path === 'string' ? { text: saved.text, path: saved.path } : null,
 );
 
+/** The user closed the message that the disk is nearly full. It comes again when there was room in between. */
+export const knowsLowRoom = savedStore('knows-low-room', false, (saved) => (typeof saved === 'boolean' ? saved : null));
+
 /** Read out by a screen reader. */
 export const spoken = createStore('');
 export const say = (text: string) => spoken.set(text);

@@ -413,10 +413,8 @@ export class Chats {
     this.startTurn(chat, [...chat.waiting, newMessage(text)]);
   }
 
-  async lookAgain(id: AskId) {
-    const found = await this.change(id.chatId, (results) => results.lookAgain(id));
-    this.results?.test(id.chatId);
-    return found;
+  lookAgain(id: AskId) {
+    return this.change(id.chatId, (results) => results.lookAgain(id));
   }
 
   throwAwayResult(id: AskId) {
@@ -1003,7 +1001,7 @@ export class Chats {
         flush();
         const { worksInFolder, repositories } = store.chat(turn.chatId)!;
         if (!worksInFolder) return;
-        this.addItem(turn, { kind: 'result', repositories: [{ repositoryId: repositories[0]!.repositoryId, files, clashes: [], tests: null, gaps: [], accepted: null, message: '', skippedHooks: [] }], state: 'shown', problem: null, canBringBack: false });
+        this.addItem(turn, { kind: 'result', repositories: [{ repositoryId: repositories[0]!.repositoryId, files, tests: null, gaps: [], accepted: null, message: '', skippedHooks: [] }], state: 'shown', problem: null, canBringBack: false });
       },
       usage: (usage) => {
         const now = store.lastTurn(turn.chatId);

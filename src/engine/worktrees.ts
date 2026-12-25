@@ -19,7 +19,7 @@ import { repository as repositoryWith } from './repositories.ts';
 import { MADE_AGAIN } from './risks.ts';
 import { runCommand } from './run-command.ts';
 import type { Store } from './store.ts';
-import { checkTake, doTake, findLate, InTheWay, keptPlacesIn, lateSaves, leaveAsChanges, markTold, stateOfTake, tidyAfter, TornError, undoing, type Saved } from './take.ts';
+import { AwayError, checkTake, doTake, findLate, InTheWay, keptPlacesIn, lateSaves, leaveAsChanges, markTold, stateOfTake, tidyAfter, TornError, undoing, type Saved } from './take.ts';
 
 const DAY = 24 * 60 * 60 * 1000;
 /** A larger file is not shown line by line, in bytes. */
@@ -425,7 +425,7 @@ export class Worktrees implements Copies {
       await this.keep(chat.id, repositoryId, resultName(turn.id), commit);
       const files = await this.changes(one, await treeOf(repository, base), tree);
       const gaps = [...new Set([...now.gaps.filter((gap) => gap !== 'staged'), ...(hadSome ? ['submodules' as const] : [])])];
-      if (files.length || isOnlyThat || clashes.length) repositories.push({ repositoryId, files, clashes, gaps, skippedHooks: await this.skippedHooks(repository), message: await this.ownMessage(repository, commit, base) });
+      if (files.length || isOnlyThat || clashes.length) repositories.push({ repositoryId, files, ...(clashes.length && { clashes }), gaps, skippedHooks: await this.skippedHooks(repository), message: await this.ownMessage(repository, commit, base) });
     }
     return { repositories, isNew, leftOut, branches, kept: others };
   }
@@ -538,6 +538,10 @@ export class Worktrees implements Copies {
   private async planOne(chat: Chat, result: ResultItem, repositoryId: string) {
     const { worktree, access } = this.mine(chat, repositoryId);
     if (access === 'read') throw cannot('This chat may only read it now. Nothing was changed.', 'Allow changes in it, then accept again.');
+    const { folder } = repositoryWith(this.store, repositoryId);
+    const work = this.store.checkpointIn(repositoryId, chat.id, resultName(result.turnId));
+    // Away, or another repository in its place: that one does not have this work.
+    if (identityOf(folder) === null || (work && !(await commitAt(folder, work.commit)))) throw new AwayError(folder);
     const { commit, base } = await this.resultOf(chat, result, repositoryId);
     const { message, files } = result.repositories.find((one) => one.repositoryId === repositoryId)!;
     // The commit counts, not the card.

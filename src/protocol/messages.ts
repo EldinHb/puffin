@@ -21,7 +21,7 @@ const messageId = z.string().min(1).max(100).optional();
 /** In order: the agent starts in the first. Every one is there once. */
 const repositories = z.array(ProjectRepository.strict()).min(1, 'Choose a repository.').max(20);
 const ask = { chatId: id, turnId: id, itemId: id };
-/** What someone changed by hand in a copy that went back to an earlier state: each file, and where that version is, for 14 days on which Puffin runs. Name them when there are any. */
+/** What someone changed by hand in a copy that went back to an earlier state: each file, and where that version is for 14 days. Name them when there are any. */
 const savedFiles = z.object({ saved: z.array(z.object({ path: z.string(), place: z.string() })).default([]) });
 
 export const requests = {
@@ -126,14 +126,18 @@ export const requests = {
     params: z.strictObject({ ...ask, messages: z.array(z.strictObject({ repositoryId: id, message: z.string().trim().min(1, 'A commit needs a message.').max(20_000) })).default([]) }),
     result: nothing,
   },
-  /** After "conflict" or "outdated": puts the work in the chat's copies on the branch as it is now. When that clashes, the agent solves it and a new result follows; otherwise the same result shows what it became, and no turn starts. */
+  /**
+   * After "conflict" or "outdated": puts the work in the chat's copies on the branch as it is now. When
+   * that clashes, or files still did, the agent solves it and a new result follows; otherwise the same
+   * result shows what it became, and no turn starts.
+   */
   solveConflict: { params: z.strictObject(ask), result: nothing },
   /**
-   * After the user changed something in the copy, such as files that clash: the same open result shows the
-   * copy as it is now, without a turn. Returns what still clashes. A file without conflict markers
-   * counts as solved when it was changed or deleted, or saved again as it is.
+   * After the user solved `clashes` by hand in the copy: the same result shows the copy as it is now, with
+   * what still clashes. No turn starts. A file without conflict markers counts as solved when it was
+   * changed or deleted, or saved again as it is.
    */
-  lookAgain: { params: z.strictObject(ask), result: z.object({ clashes: z.array(z.object({ repositoryId: id, path: z.string() })) }) },
+  lookAgain: { params: z.strictObject(ask), result: nothing },
   /** Puts all copies of the chat back to where the result began. */
   throwAwayResult: { params: z.strictObject(ask), result: nothing },
   /** Undoes throwAwayResult, as long as the result says `canBringBack`. */

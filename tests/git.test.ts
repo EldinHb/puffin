@@ -67,7 +67,7 @@ test('only what changed between two moments counts', async () => {
   git('commit', '-qm', 'the agent may commit');
   expect(await changedFiles(folder, folder, before, (await capture(folder)).tree)).toEqual([
     { path: 'naïve name.txt', added: 2, removed: 0, change: 'added' },
-    { path: 'picture.bin', added: 0, removed: 0, change: 'added' },
+    { path: 'picture.bin', added: 0, removed: 0, change: 'added', isBinary: true },
     { path: 'staged.txt', added: 1, removed: 1, change: 'changed' },
   ]);
 });

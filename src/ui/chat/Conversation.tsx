@@ -10,7 +10,9 @@ import { Entering } from './Entering.tsx';
 import { Markdown } from './markdown/Markdown.tsx';
 import { Notice } from './Notice.tsx';
 import { Result } from './Result.tsx';
+import { useReplaced } from './replaced.ts';
 import { rewind, undoRewind } from './results.ts';
+import { Saved } from './Saved.tsx';
 import { isWorking, otherModels, saidIn, turnsOf, whyUnanswered, type TurnView } from './turns.ts';
 import { useStickyScroll } from './useStickyScroll.ts';
 import { Work } from './Work.tsx';
@@ -36,6 +38,17 @@ export function Conversation({ chat, isAllNew, ref }: { chat: ChatState; isAllNe
     if (!isAllNew) markSeen(keysOf(views));
     return Math.max(0, views.length - TURNS_AT_ONCE);
   });
+
+  // What a way back did, and how to undo it, stands at the end.
+  const { rewoundAt } = chat.chat;
+  const replaced = useReplaced(chat);
+  const lastTold = Math.max(rewoundAt ?? 0, replaced?.at ?? 0);
+  const toldBefore = useRef(lastTold);
+  useLayoutEffect(() => {
+    if (lastTold > toldBefore.current) toEnd();
+    toldBefore.current = lastTold;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the rest only reads refs
+  }, [lastTold]);
 
   // Adds earlier turns without moving what is on screen.
   const top = useRef<HTMLDivElement>(null);
@@ -65,7 +78,12 @@ export function Conversation({ chat, isAllNew, ref }: { chat: ChatState; isAllNe
           {views.slice(hidden).map((view, index, shown) => (
             <TurnBlock key={view.turn.id} view={view} isLast={index === shown.length - 1} canRewind={canRewind} />
           ))}
-          {chat.chat.rewoundAt !== null && <Rewound key={chat.chat.rewoundAt} chatId={chat.chat.id} at={chat.chat.rewoundAt} />}
+          {rewoundAt !== null && <Rewound key={rewoundAt} chatId={chat.chat.id} at={rewoundAt} />}
+          {replaced && (
+            <div className="msg">
+              <Saved files={replaced.files} what={(path) => <>You changed {path} in the copy of this chat. It went back to the version of the agent,</>} />
+            </div>
+          )}
         </div>
       </div>
       {hasNew && (

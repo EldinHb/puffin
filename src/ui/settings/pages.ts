@@ -5,6 +5,7 @@ export const SETTINGS = [
   { id: 'start', name: 'New chats', icon: 'forum', also: 'permission mode default ask plan auto full access spending limit cost money' },
   { id: 'projects', name: 'Projects', icon: 'folder', also: 'repositories tests test command setup copy files sandbox allowed network addresses permissions' },
   { id: 'notices', name: 'Notifications', icon: 'notifications', also: 'notify alert message system banner' },
+  { id: 'kept', name: 'Kept files', icon: 'history', also: 'disk room space full deleted removed replaced restore recover storage trash bin' },
   { id: 'keys', name: 'Keyboard', icon: 'keyboard', also: 'shortcuts keys' },
 ] as const satisfies { id: string; name: string; icon: IconName; also: string }[];
 

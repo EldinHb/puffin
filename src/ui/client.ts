@@ -5,6 +5,7 @@ import {
   ProblemError,
   type Bridge,
   type ClientState,
+  type Item,
   type Method,
   type Params,
   type Result,
@@ -63,6 +64,12 @@ export async function request<M extends Method>(method: M, params: Params<M>): P
   const reply = await window.puffin.request(method, params);
   if (reply.ok) return reply.value;
   throw new ProblemError(reply.problem.code, reply.problem.message, reply.problem.fix);
+}
+
+/** Shows an item in another way than the engine has it, until the engine says something new about it. */
+export function showItem(item: Item) {
+  state = nextState(state, { type: 'change', seq: 0, change: { type: 'item', item } });
+  for (const listener of [...listeners]) listener();
 }
 
 /** Fetches all turns and items of a chat, unless they are here. They arrive in the state. */

@@ -84,7 +84,7 @@ export class Results {
 
   /** Why these cannot be accepted yet, before anyone tries. */
   private clashIn(repositories: Pick<ChangedRepository, 'repositoryId' | 'clashes'>[]): Problem | null {
-    const paths = repositories.flatMap(({ repositoryId, clashes }) => clashes.map((path) => (repositories.length > 1 ? `${repository(this.store, repositoryId).name}: ${path}` : path)));
+    const paths = repositories.flatMap(({ repositoryId, clashes }) => (clashes ?? []).map((path) => (repositories.length > 1 ? `${repository(this.store, repositoryId).name}: ${path}` : path)));
     return paths.length ? stillClashing(paths).problem : null;
   }
 
@@ -98,7 +98,7 @@ export class Results {
   test(chatId: string) {
     const result = this.open(chatId);
     const copies = this.store.chat(chatId)?.repositories;
-    if (!result || !copies || result.repositories.some(({ clashes }) => clashes.length)) return;
+    if (!result || !copies || result.repositories.some(({ clashes }) => clashes?.length)) return;
     const runs = result.repositories.flatMap(({ repositoryId, tests }) => {
       const command = this.store.repository(repositoryId)?.test;
       const copy = copies.find((one) => one.repositoryId === repositoryId)?.worktree;
@@ -157,6 +157,8 @@ export class Results {
     const before = this.find(id);
     const known = before.state === 'partly-accepted' ? before : this.findOpen(id);
     const result = { ...known, repositories: known.repositories.map((one) => (one.accepted ? one : { ...one, message: messages.find(({ repositoryId }) => repositoryId === one.repositoryId)?.message ?? one.message })) };
+    const clash = this.clashIn(known.repositories.filter(({ accepted }) => !accepted));
+    if (clash) throw new ProblemError(clash.code, clash.message, clash.fix);
     if (messages.length) this.store.putItem(result); // What the user wrote stays, also when it cannot be accepted now.
     const { accepted, problem } = await this.copies.accept(this.store.chat(id.chatId)!, result).catch((error: unknown) => {
       const problem = toProblem(error);
@@ -218,8 +220,8 @@ export class Results {
     ].filter(Boolean).join('\n\n');
   }
 
-  /** Lets the open result show what is in the copies now. Returns what still clashes. */
-  private async refresh(id: ResultId): Promise<{ repositoryId: string; path: string }[]> {
+  /** Lets the open result show what is in the copies now. */
+  private async refresh(id: ResultId) {
     const chat = this.store.chat(id.chatId)!;
     const made = await this.copies.finish(chat, this.store.turns(id.chatId).find((turn) => turn.id === id.turnId)!);
     const result = this.find(id);
@@ -228,14 +230,14 @@ export class Results {
     this.putKept(chat, made);
     // With nothing left, the branch has all of it already.
     this.store.putItem({ ...result, problem: this.clashIn(repositories), ...(repositories.length ? { repositories } : { state: 'replaced' }) });
-    return repositories.flatMap(({ repositoryId, clashes }) => clashes.map((path) => ({ repositoryId, path })));
   }
 
   /** After someone changed the copies by hand. */
   async lookAgain(id: ResultId) {
     this.findOpen(id);
     this.endTests(id.chatId);
-    return { clashes: await this.refresh(id) };
+    await this.refresh(id);
+    this.test(id.chatId);
   }
 
   async throwAway(id: ResultId) {

@@ -625,7 +625,7 @@ export async function changedFiles(repository: string, folder: string, before: s
     const [was, now] = about!.slice(1).split(' ');
     const kind = about!.at(-1);
     const isOnlyRight = [was, now].sort().join() === '100644,100755';
-    changes.set(path!, { change: kind === 'A' ? 'added' : kind === 'D' ? 'deleted' : 'changed', canRun: isOnlyRight ? now === '100755' : null });
+    changes.set(path!, { change: kind === 'A' ? 'added' : kind === 'D' ? 'deleted' : 'changed', ...(isOnlyRight && { canRun: now === '100755' }) });
   }
   const binary = new Set((await Promise.all([before, after].map((tree) => binaryIn(repository, tree, [...changes.keys()])))).flat());
   return parts.map((line) => {
@@ -633,7 +633,7 @@ export async function changedFiles(repository: string, folder: string, before: s
     const path = rest.join('\t');
     // Git shows "-" for the lines of a binary file.
     const isBinary = added === '-' || binary.has(path);
-    return { path: relative(folder, join(repository, path)), added: isBinary ? 0 : Number(added), removed: isBinary ? 0 : Number(removed), ...changes.get(path)!, isBinary };
+    return { path: relative(folder, join(repository, path)), added: isBinary ? 0 : Number(added), removed: isBinary ? 0 : Number(removed), ...changes.get(path)!, ...(isBinary && { isBinary }) };
   });
 }
 

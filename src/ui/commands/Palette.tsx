@@ -12,7 +12,7 @@ import { cx, plural } from '../lib/text.ts';
 import { activeTab, openTab } from '../panes/workspace.ts';
 import { SETTINGS } from '../settings/pages.ts';
 import { CATEGORIES, memory, paletteOpen, remember, showSide, undos } from '../shell/state.ts';
-import { commands, run } from './commands.ts';
+import { allCommands, run } from './commands.ts';
 import { nameOf, prefix } from './prefix.ts';
 import { pieces, search, type Findable, type Marks } from './match.ts';
 
@@ -37,13 +37,14 @@ interface Row {
 
 function entries({ chats, projects, repositories }: Pick<ClientState, 'chats' | 'projects' | 'repositories'>): Entry[] {
   return [
-    ...commands().map((command) => ({
+    ...allCommands().map((command) => ({
       id: `cmd:${command.id}`,
       title: command.name,
       also: command.also ?? '',
       icon: command.icon,
       key: command.key,
       onlyBy: command.onlyBy,
+      cannot: command.cannot,
       isNow: command.isNow,
       kind: 'Command',
       run: () => run(command),
@@ -88,10 +89,15 @@ const nameWithPlace = (project: Project | undefined, all: Parameters<typeof plac
 
 const SUGGESTED = ['cmd:chat', 'cmd:folder', 'cmd:right', 'cmd:side'];
 
-function rowsFor(query: string, all: Entry[], recent: string[]): Row[] {
-  if (query.trim()) return search(query, all, recent);
+/** What can be done now, or else why the best match cannot. */
+function rowsFor(query: string, all: Entry[], recent: string[]): { rows: Row[]; none: string } {
+  const found = query.trim() ? search(query, all, recent) : suggestions(all, recent);
+  return { rows: found.filter((row) => !row.found.cannot), none: found[0]?.found.cannot || 'Nothing found.' };
+}
+
+function suggestions(all: Entry[], recent: string[]): Row[] {
   const { kind, about } = activeTab();
-  const pick = (ids: string[]) => ids.flatMap((id) => all.find((entry) => entry.id === id) ?? []);
+  const pick = (ids: string[]) => ids.flatMap((id) => all.find((entry) => entry.id === id && !entry.cannot) ?? []);
   const lately = pick(recent.filter((id) => id !== `${kind}:${about}`))
     .filter(({ onlyBy }) => !onlyBy)
     .slice(0, 6);
@@ -115,7 +121,7 @@ export function Palette() {
   const recent = useStore(memory, (now) => now.recent);
   const canUndo = useStore(undos);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the commands read what can be undone
-  const rows = useMemo(() => rowsFor(query, entries({ chats, projects, repositories }), recent), [query, chats, projects, repositories, recent, canUndo]);
+  const { rows, none } = useMemo(() => rowsFor(query, entries({ chats, projects, repositories }), recent), [query, chats, projects, repositories, recent, canUndo]);
   // Nothing is chosen by itself when the first row is one that a quick Enter must not run.
   const chosen = Math.max(rows[0]?.found.onlyBy ? -1 : 0, rows.findIndex(({ found }) => found.id === chosenId));
 
@@ -204,10 +210,10 @@ export function Palette() {
             <PaletteRow key={row.found.id} row={row} index={index} isChosen={index === chosen} onPoint={onPointerMove} onGo={go} />
           ))}
         </div>
-        {!rows.length && <p className="pal-none">Nothing found.</p>}
+        {!rows.length && <p className="pal-none">{none}</p>}
       </div>
       <div className="sr" role="status">
-        {rows.length ? plural(rows.length, 'result') : 'Nothing found'}
+        {rows.length ? plural(rows.length, 'result') : none}
       </div>
     </dialog>
   );

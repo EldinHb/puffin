@@ -1,18 +1,19 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
-import type { Problem } from '../../protocol/index.ts';
+import type { LowRoom, Problem } from '../../protocol/index.ts';
 import { useEngine } from '../client.ts';
 import { Palette } from '../commands/Palette.tsx';
 import { PANE_KEYS } from '../commands/keys.ts';
 import { Boundary } from '../components/Boundary.tsx';
 import { Icon } from '../components/Icon.tsx';
 import { isDragging } from '../panes/drag.ts';
-import { focusTab } from '../lib/focus.ts';
+import { openTab } from '../panes/workspace.ts';
+import { focusInside, focusTab } from '../lib/focus.ts';
 import { enter } from '../lib/motion.ts';
 import { useStore } from '../lib/store.ts';
-import { cx, plural } from '../lib/text.ts';
+import { cx, plural, size } from '../lib/text.ts';
 import { useCopy } from './copy.ts';
 import { Removal } from './Removal.tsx';
-import { closeMenu, holdSnack, kept, menu, paletteOpen, paneKeys, removal, showSnack, snack, spoken, undo, type Kept } from './state.ts';
+import { closeMenu, holdSnack, kept, knowsLowRoom, menu, paletteOpen, paneKeys, removal, showSnack, snack, spoken, undo, type Kept } from './state.ts';
 
 /** Everything that floats over the window, in a tree of its own. */
 export function Overlays() {
@@ -283,6 +284,9 @@ export function Connection() {
   const isOffline = useEngine((state) => state.connection === 'offline' || state.problem !== null);
   const problem = useEngine((state) => state.problem);
   const damaged = useStore(kept);
+  const lowRoom = useEngine((state) => state.lowRoom);
+  const isOnline = useEngine((state) => state.connection === 'online');
+  const isKnown = useStore(knowsLowRoom);
   const [isShown, setShown] = useState(false);
 
   useEffect(() => {
@@ -294,11 +298,16 @@ export function Connection() {
     };
   }, [isOffline]);
 
+  useEffect(() => {
+    if (isOnline && !lowRoom) knowsLowRoom.set(false);
+  }, [isOnline, lowRoom]);
+
   const text = problem ? [problem.message, problem.fix].filter(Boolean).join(' ') : 'The connection to the engine is lost. Puffin restores it by itself.';
   const look = cx('connection', (isCovered || hasPaneKeys) && 'covered');
   return (
     <div role="status">
       {!isShown && damaged && <KeptFile look={look} {...damaged} />}
+      {!isShown && !damaged && lowRoom && !isKnown && <LittleRoom look={look} {...lowRoom} />}
       {isShown && (
         <p className={look} data-tip={text}>
           <Icon name="cloud_off" />
@@ -307,6 +316,39 @@ export function Connection() {
         </p>
       )}
     </div>
+  );
+}
+
+/** The disk is nearly full, and a part of that is what Puffin keeps. Only the user empties it early. */
+function LittleRoom({ look, free, kept }: LowRoom & { look: string }) {
+  const text = `Your disk is nearly full: ${size(free)} free. Puffin keeps ${size(kept)} for you.`;
+  return (
+    <p className={look}>
+      <Icon name="database" />
+      <span data-tip={text}>{text}</span>
+      <button
+        type="button"
+        className="text"
+        onClick={() => {
+          knowsLowRoom.set(true);
+          focusInside(openTab('settings', 'kept').id);
+        }}
+      >
+        Look at it
+      </button>
+      <button
+        type="button"
+        className="icon"
+        aria-label="Close this message"
+        data-tip="Close"
+        onClick={() => {
+          focusTab(); // The button goes away.
+          knowsLowRoom.set(true);
+        }}
+      >
+        <Icon name="close" />
+      </button>
+    </p>
   );
 }
 

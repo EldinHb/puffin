@@ -17,8 +17,8 @@ export const Problem = z.object({
     'no-git', // no checkpoints, because the folder is not in a git repository
     'no-commits', // no copy to work in, because the repository has no commit yet
     'setup-failed', // the project's setup command did not work in the copy
-    'conflict', // the work clashes with newer commits; offer solveConflict, and lookAgain when the result has `clashes`
-    'outdated', // the branch was rewritten, or newer commits moved a file of the work; offer solveConflict
+    'conflict', // the work changes the same lines as newer commits of the project; offer solveConflict
+    'outdated', // the branch was rewritten since the work began, or has newer commits that Accept would mix in; offer solveConflict, which may need no agent
     'cannot-accept', // something in the user's own folder is in the way, such as a file they are changing
     'over-limit', // the chat used what the user allowed
     'too-late', // work went on, so this cannot be taken back any more
