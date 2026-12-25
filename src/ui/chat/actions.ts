@@ -318,6 +318,11 @@ export async function removeNow(chatId: string, leave: () => void, about = 'Your
   showSnack(`“${title}” is removed. ${about}`, { name: `Bring back “${title}”`, run: () => void bringBack(), chatId });
 }
 
+/** Answers something in a chat, and puts the focus back in the message box, because the button that had it is gone. */
+export async function answer(chatId: string, work: () => Promise<unknown>) {
+  if ((await attempt(chatId, work)) && activeTab().about === chatId) focusInside(activeTab().id);
+}
+
 /** Goes to something that waits for the user: opens its chat and focuses the first answer. */
 export function goToAsk(chatId: string, itemId: string) {
   const tab = openChat(chatId);

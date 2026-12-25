@@ -1,12 +1,14 @@
 import { memo, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
 import type { ChatState, Item, Problem, StepItem, TextItem, Turn } from '../../protocol/index.ts';
-import { waitsForUser } from '../../protocol/index.ts';
+import { teamAsks, waitsForUser, workerOf } from '../../protocol/index.ts';
 import { request } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import { markSeen } from '../lib/motion.ts';
 import { useStore } from '../lib/store.ts';
 import { PullRequestCard, ReviewCard } from '../plugins/git/Cards.tsx';
 import { CameIn, Round, WatchCard } from '../plugins/git/WatchCards.tsx';
+import { FromTeam, TeamStopped } from '../team/AtWork.tsx';
+import { TeamProposal } from '../team/Proposal.tsx';
 import { attempt, problems } from './actions.ts';
 import { Allowed, Approval, AskedRepository, Limit, Plan, Question } from './Ask.tsx';
 import { Entering } from './Entering.tsx';
@@ -18,7 +20,7 @@ import { rewind, undoRewind } from './results.ts';
 import { Saved } from './Saved.tsx';
 import { PointedNote } from './PointedNote.tsx';
 import { SourceLink } from './SourceLink.tsx';
-import { isAfter, isWorking, otherModels, saidIn, turnsOf, whyUnanswered, type TurnView } from './turns.ts';
+import { isAfter, isAtWork, otherModels, saidIn, turnsOf, whyUnanswered, type TurnView } from './turns.ts';
 import { useStickyScroll } from './useStickyScroll.ts';
 import { Work } from './Work.tsx';
 
@@ -34,14 +36,20 @@ export interface ConversationHandle {
  * `isAllNew`: the chat began in front of the user, so its first message enters too.
  */
 export function Conversation({ chat, isAllNew, ref }: { chat: ChatState; isAllNew: boolean; ref: Ref<ConversationHandle> }) {
-  const { scroller, content, toEnd, holdPlace, hasNew } = useStickyScroll(isWorking(chat));
+  const { scroller, content, toEnd, holdPlace, hasNew } = useStickyScroll(isAtWork(chat));
   useImperativeHandle(ref, () => ({ toEnd }));
   const views = turnsOf(chat);
   const isAlone = chat.chat.byItself !== undefined;
-  const canRewind = !isAlone && !isWorking(chat) && chat.chat.repositories.some(({ worktree }) => worktree);
+  // The copies of a team cannot go back together to a moment within it. One that has to go on goes as a whole.
+  const { team } = chat.chat;
+  const teamTurn = team?.state === 'stopped' && chat.items.find(({ id }) => id === team.itemId)?.turnId;
+  const lastBefore = teamTurn ? chat.turns.find(({ id }) => id === teamTurn)?.number : undefined;
+  const asked = teamAsks(chat);
+  const isAtLimit = chat.items.some((item) => item.kind === 'limit' && item.state === 'open');
+  const canRewind = !isAlone && !isAtWork(chat) && chat.chat.repositories.some(({ worktree }) => worktree);
   const [hidden, setHidden] = useState(() => {
     // What is here already does not enter; only what comes after this does.
-    if (!isAllNew) markSeen(keysOf(views));
+    if (!isAllNew) markSeen([...keysOf(views), ...asked.map(({ id }) => id)]);
     return Math.max(0, views.length - TURNS_AT_ONCE);
   });
 
@@ -82,8 +90,12 @@ export function Conversation({ chat, isAllNew, ref }: { chat: ChatState; isAllNe
         <div className="col" ref={content}>
           <div ref={top} />
           {views.slice(hidden).map((view, index, shown) => (
-            <TurnBlock key={view.turn.id} view={view} canContinue={!isAlone && index === shown.length - 1} canRewind={canRewind} />
+            <TurnBlock key={view.turn.id} view={view} canContinue={!isAlone && index === shown.length - 1} canRewind={canRewind && (lastBefore === undefined || view.turn.number <= lastBefore)} />
           ))}
+          {asked.map((item) => (
+            <Approval key={item.id} item={item} unanswered="" from={{ chatId: chat.chat.id, name: workerOf(chat, item)!.title }} />
+          ))}
+          {team?.state === 'stopped' && chat.turns.at(-1)?.state === 'done' && !isAtLimit && <TeamStopped chatId={chat.chat.id} />}
           {rewoundAt !== null && <Rewound key={rewoundAt} chatId={chat.chat.id} at={rewoundAt} />}
           {replaced && (
             <div className="msg">
@@ -113,23 +125,26 @@ export function Conversation({ chat, isAllNew, ref }: { chat: ChatState; isAllNe
 }
 
 const keysOf = (views: TurnView[]) =>
-  views.flatMap(({ turn, items }) => [`${turn.id}-work`, `${turn.id}-end`, ...items.flatMap((item) => (isOpen(item) ? [item.id] : [item.id, `${item.id}-answer`]))]);
+  views.flatMap(({ turn, items }) => [`${turn.id}-work`, `${turn.id}-end`, ...items.flatMap((item) => (isOpen(item) ? [item.id] : [item.id, `${item.id}-answer`, `${item.id}-team`, `${item.id}-done`]))]);
 
 /** What the user decides about it is still to come, and enters then. */
 const isOpen = (item: Item) => waitsForUser(item) || ((item.kind === 'limit' || item.kind === 'pull-request' || item.kind === 'review' || item.kind === 'watch') && item.state === 'open') || (item.kind === 'result' && (item.state === 'open' || item.state === 'partly-accepted'));
 
 const TurnBlock = memo(function TurnBlock({ view: { turn, items }, canContinue, canRewind }: { view: TurnView; canContinue: boolean; canRewind: boolean }) {
   const all = items.filter((item): item is StepItem => item.kind === 'step');
-  const told = all.filter(isTold);
+  const doings = all.filter(isTold);
   const steps = all.filter((step) => !isTold(step));
-  const first = canRewind && items.find((item) => item.kind === 'text' && item.from === 'user');
+  const first = canRewind && turn.startedBy !== 'team' && items.find((item) => item.kind === 'text' && item.from === 'user');
   const isWatched = turn.startedBy === 'watch';
+  const isOfTeam = turn.startedBy === 'team';
+  const told = isOfTeam && items.find((item) => item.kind === 'text' && item.from === 'user');
   const round = items.find((item) => item.kind === 'round');
   const writing = turn.state === 'working' ? items.at(-1)?.id : undefined;
   return (
     <div className="turn">
       {isWatched && <CameIn items={items} />}
-      {saidIn(isWatched ? items.filter((item) => item.kind !== 'text' || item.from !== 'user') : items).map((said) =>
+      {told && told.kind === 'text' && <FromTeam item={told} />}
+      {saidIn(isWatched || isOfTeam ? items.filter((item) => item.kind !== 'text' || item.from !== 'user') : items).map((said) =>
         Array.isArray(said) ? (
           <Allowed key={said[0]!.id} items={said} />
         ) : (
@@ -141,7 +156,7 @@ const TurnBlock = memo(function TurnBlock({ view: { turn, items }, canContinue, 
       </Entering>
       {round && <Round item={round} result={items.find((item) => item.kind === 'result')} />}
       {items.map((item) => isAfter(item) && !(round && item.kind === 'result') && <Said key={item.id} item={item} isStreaming={false} unanswered="" canRewind={false} />)}
-      {told.map((step) => (
+      {doings.map((step) => (
         <Told key={step.id} step={step} />
       ))}
       {(turn.state === 'failed' || (turn.state === 'stopped' && turn.stoppedBy !== 'limit') || unseenIn(turn)) && <Ending turn={turn} canContinue={canContinue} />}
@@ -171,6 +186,8 @@ const Said = memo(function Said({ item, isStreaming, unanswered, canRewind }: { 
       return <Question item={item} unanswered={unanswered} />;
     case 'repository':
       return <AskedRepository item={item} unanswered={unanswered} />;
+    case 'team':
+      return <TeamProposal item={item} unanswered={unanswered} />;
     case 'limit':
       return <Limit item={item} />;
     case 'result':
@@ -203,8 +220,8 @@ const ENGINE_STOPPED = 'Puffin’s engine stopped while the agent was working.';
 /** Why Puffin does not know what a stopped turn changed, for as long as it does not. */
 const unseenIn = ({ state, isUnseen, problem }: Turn): Problem | null => (state === 'stopped' && isUnseen ? problem : null);
 
-/** Why Puffin could not look has its own place, for as long as that is so. Removing the chat asks about commits that it keeps. */
-const HAS_OWN_PLACE = /^(Look at what|Keep commits on) /;
+/** Why Puffin could not look has its own place, for as long as that is so. Removing the chat asks about commits that it keeps, and the plan of a team says that nobody in it gets Auto. */
+const HAS_OWN_PLACE = /^(Look at what|Keep commits on|Work in) /;
 /** What Puffin itself did or left out, such as putting files of the user away: that must not stay folded. */
 const isTold = ({ about, title }: StepItem) => about !== undefined && !HAS_OWN_PLACE.test(title);
 

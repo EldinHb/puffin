@@ -16,7 +16,7 @@ const turnTwo = (store: Store) => store.turns('c').find(({ number }) => number =
 const card = (store: Store) => idOf(last(store)!);
 const isMarked = (store: Store) => last(store)?.problem?.code === 'outdated';
 
-const rewind = (results: Results, store: Store) => results.rewind('c', turnTwo(store));
+const rewind = (results: Results, store: Store) => results.rewind('c', turnTwo(store), () => {});
 const throwAway = (results: Results, store: Store) => results.throwAway(card(store));
 const change = (home: string, name: string, file: string, text: string) => {
   writeFileSync(join(home, name, file), text);
@@ -26,7 +26,7 @@ const change = (home: string, name: string, file: string, text: string) => {
 /** What each needs before it, and what it does. */
 const ACTIONS: Record<string, { before: (home: string, results: Results, store: Store) => unknown; act: (results: Results, store: Store) => Promise<unknown>; done: string }> = {
   rewind: { before: () => {}, act: rewind, done: 'one turn, open' },
-  'undoing a rewind': { before: (_, results, store) => rewind(results, store), act: (results) => results.undoRewind('c'), done: 'two turns, open' },
+  'undoing a rewind': { before: (_, results, store) => rewind(results, store), act: (results) => results.undoRewind('c', () => {}), done: 'two turns, open' },
   'throwing away': { before: () => {}, act: throwAway, done: 'two turns, thrown-away' },
   'Bring back': { before: (_, results, store) => throwAway(results, store), act: (results, store) => results.bringBack(card(store)), done: 'two turns, open' },
   'bringing up to date': {
@@ -189,7 +189,7 @@ test('a crash at the end of a look does not make the next one say that there is 
   const act = async (given: Parameters<typeof withFaults>[0]) => {
     reset(home, `${home}-unseen`);
     const engine = open(home);
-    const { faults } = await withFaults({ isEveryGit: true, ...given }, () => engine.results.rewind('c', engine.store.turns('c')[2]!).catch(() => {}));
+    const { faults } = await withFaults({ isEveryGit: true, ...given }, () => engine.results.rewind('c', engine.store.turns('c')[2]!, () => {}).catch(() => {}));
     engine.store.close();
     return faults.count;
   };

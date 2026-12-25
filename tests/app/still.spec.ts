@@ -12,7 +12,7 @@ interface Recorder {
   take(): { animations: string[]; changes: string[]; lost: number };
 }
 
-const LOOPS = ['melt', 'turn']; // The mark of a working agent. They run on, and are not entrances.
+const LOOPS = ['melt', 'turn', 'sea']; // The mark of a working agent. They run on, and are not entrances.
 
 async function installRecorder(page: Page) {
   await page.evaluate((loops) => {

@@ -1,6 +1,6 @@
 import { basename, dirname } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { ProblemError, type ChangedFile, type Chat, type FileDiff, type Kept, type Repository, type ResultItem, type Turn, type Worktree } from '../protocol/index.ts';
+import { ProblemError, type ChangedFile, type Chat, type FileDiff, type Kept, type Repository, type ResultItem, type Task, type Turn, type Worktree } from '../protocol/index.ts';
 import { HalfDoneError, type Accepted, type Copies, type Finished } from './copies.ts';
 import { GitError } from './git.ts';
 
@@ -76,13 +76,16 @@ interface Copy {
   failsToPut: number;
   /** How many times more a file still clashes when it is looked at. */
   clashesFor: number;
+  /** Of a worker in a team: its task, and what went wrong with it already. */
+  task: string;
+  wrong: Set<string>;
   /** The message after which Puffin could not look, and whether it did since. */
   unseen: { text: string; isSeen: boolean } | null;
 }
 
 /**
  * Plays copies for the fake agent, in memory only: no file is touched and no command is run. A chat
- * gets them when the word "job" is in its first message, when it watches a pull request, or when it has several repositories;
+ * gets them when the word "job" or "team" is in its first message, when it watches a pull request, or when it has several repositories;
  * docs/development.md lists the other words.
  */
 export class ScriptedCopies implements Copies {
@@ -94,11 +97,15 @@ export class ScriptedCopies implements Copies {
 
   /** The fake agent tells what it was asked. */
   heard(folder: string, text: string) {
-    this.copy(basename(dirname(folder))).text = text.toLowerCase();
+    const copy = this.copy(basename(dirname(folder)));
+    copy.text = text.toLowerCase();
+    if (!copy.text.includes('your task: ')) return;
+    copy.task = copy.text.split('your task: ')[1]!;
+    copy.wrong = new Set();
   }
 
   areFor(chat: Chat, repositories: Repository[]) {
-    return repositories.length > 1 || /job|^watch pull request/i.test(chat.title);
+    return repositories.length > 1 || /job|\bteam\b|^watch pull request/i.test(chat.title);
   }
 
   /** Its folders have no git, and nothing in them changes. */
@@ -167,10 +174,14 @@ export class ScriptedCopies implements Copies {
     return Promise.resolve('c0ffee1'.repeat(6).slice(0, 40));
   }
 
-  async run(_: Worktree, command: string, __: boolean | { opened: string[] }, signal: AbortSignal) {
+  async run({ folder }: Worktree, command: string, __: boolean | { opened: string[] }, signal: AbortSignal) {
     await sleep(this.pace * 60, undefined, { signal });
-    const hasWorked = !command.includes('fail');
+    const hasWorked = !command.includes('fail') && !this.goesWrong(this.copy(basename(dirname(folder))), 'red tests');
     return { hasWorked, output: hasWorked ? '43 passed in 1.8 s' : '✗ uses the day of the garden\n42 passed, 1 failed' };
+  }
+
+  isBusy() {
+    return false;
   }
 
   checkOpen = () => Promise.resolve();
@@ -181,18 +192,20 @@ export class ScriptedCopies implements Copies {
       copy.unseen = { text: copy.text, isSeen: false };
       return Promise.reject(new GitError('add', 128, 'error: open("notes/secret.md"): Permission denied'));
     }
-    const isNew = !copy.text.includes('why');
+    // The work of a team comes from its workers.
+    const isOfTeam = chat.lead !== undefined || chat.team?.state === 'working' || chat.team?.state === 'stopped' || copy.text.startsWith('you lead a team');
+    const isNew = isOfTeam ? JSON.stringify(copy.files) !== JSON.stringify(copy.history.at(-1)?.files ?? {}) : !copy.text.includes('why');
     const isLate = copy.unseen?.isSeen === false;
     if (copy.unseen) copy.unseen.isSeen = true;
     const [first, ...others] = chat.repositories.filter(({ access }) => access === 'change').map(({ repositoryId }) => repositoryId);
     const files = { ...copy.files };
     // Only a turn makes something, or the look that comes instead of the one that failed after it.
-    if (isNew && first && (by === 'turn' ? copy.history.at(-1)?.turn !== turn.number : isLate)) {
+    if (isNew && !isOfTeam && first && (by === 'turn' ? copy.history.at(-1)?.turn !== turn.number : isLate)) {
       const known = files[first] ?? [];
       const next = copy.text.includes('large') ? LARGE : copy.text.includes('program') ? RUNNABLE : copy.text.includes('picture') ? PICTURE : WORK[known.length];
       files[first] = [...known, next ?? { path: `notes/${turn.number}.md`, added: 1, removed: 0, change: 'added' }];
     }
-    if (by === 'turn' && isNew && copy.text.includes('both')) for (const id of others) files[id] = OTHER_WORK;
+    if (by === 'turn' && isNew && !isOfTeam && copy.text.includes('both')) for (const id of others) files[id] = OTHER_WORK;
     if (by === 'turn' && copy.text.includes('take the rest back')) for (const id of Object.keys(files)) files[id] = [];
     this.set(copy, turn.number, files);
     const changed = chat.repositories.filter(({ repositoryId, access }) => access === 'change' && files[repositoryId]?.length);
@@ -264,6 +277,52 @@ export class ScriptedCopies implements Copies {
     copy.halfDone = null;
     this.set(copy, copy.history.at(-1)?.turn ?? 1, {});
     return Promise.resolve({ accepted, problem: null });
+  }
+
+  beforeTests() {
+    return Promise.resolve();
+  }
+
+  withoutTask() {
+    return Promise.resolve();
+  }
+
+  finishJoins() {
+    return Promise.resolve();
+  }
+
+  startTask() {
+    return Promise.resolve();
+  }
+
+  async bringUp(worker: Chat, lead: Chat) {
+    await sleep(this.pace * 30);
+    const copy = this.copy(worker.id);
+    const title = copy.task.split('\n')[0]!;
+    const { repositoryId } = lead.repositories.find(({ access }) => access === 'change')!;
+    const path = `src/${title.replaceAll(/\W+/g, '-')}.ts`;
+    const changes: Task['changes'] = [{ repositoryId, files: [{ path, added: 12, removed: 0, change: 'added' }] }];
+    copy.files = { [repositoryId]: changes[0]!.files };
+    return { clashes: this.goesWrong(copy, 'overlap') ? [path] : [], changes };
+  }
+
+  takeIn(lead: Chat, worker: Chat) {
+    const { files } = this.copy(lead.id);
+    const next = { ...files };
+    for (const [id, theirs] of Object.entries(this.copy(worker.id).files)) next[id] = [...(files[id] ?? []).filter(({ path }) => !theirs.some((one) => one.path === path)), ...theirs];
+    this.copy(lead.id).files = next;
+    return Promise.resolve({ isTaken: true, changed: [] });
+  }
+
+  taskDiff(_: Chat, { title }: Task): Promise<FileDiff> {
+    return Promise.resolve({ before: null, after: `// ${title}\nexport const linkTo = (garden: Garden) => new URL(garden.id, "https://garden.example");\n`, omitted: null });
+  }
+
+  /** Once for a task that plays it. */
+  private goesWrong({ task, wrong }: Copy, word: string) {
+    if (!task.includes(`play: ${word}`) || wrong.has(word)) return false;
+    wrong.add(word);
+    return true;
   }
 
   lateSaves() {
@@ -350,7 +409,7 @@ export class ScriptedCopies implements Copies {
 
   private copy(chatId: string): Copy {
     let copy = this.copies.get(chatId);
-    if (!copy) this.copies.set(chatId, (copy = { text: '', files: {}, history: [], before: {}, shown: '', wasRefused: false, halfDone: null, failsToPut: 0, clashesFor: 0, unseen: null }));
+    if (!copy) this.copies.set(chatId, (copy = { text: '', files: {}, history: [], before: {}, shown: '', wasRefused: false, halfDone: null, failsToPut: 0, clashesFor: 0, unseen: null, task: '', wrong: new Set() }));
     return copy;
   }
 }

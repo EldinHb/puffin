@@ -53,7 +53,7 @@ async function alone(adapter: AgentAdapter, modelId: string) {
     mode: none, onMode: none, session: none, commitMessage: none, process: none, findStarted: () => Promise.resolve(), result: none, usage: none, subscription: none, model: none, chosenModel: none, takeMessages: () => [],
   };
   const input: TurnInput = {
-    prompt: 'Go.', about: null, notes: null, innerProjects: [], isAlone: true, opened: [at('own/opened.txt')], modelId, effortId: null, modeId: 'edits', session: null, isRewound: false, signal: new AbortController().signal,
+    prompt: 'Go.', about: null, notes: null, innerProjects: [], isAlone: true, opened: [at('own/opened.txt')], modelId, effortId: null, modeId: 'edits', session: null, isRewound: false, signal: new AbortController().signal, team: null,
     repositories: [{ id: 'r', name: 'own', folder: at('copy'), repository: at('copy'), origin: at('own'), access: 'change', hasCheckpoint: true, sandbox: true, settings: [], servers: [], allowRules: [] }],
     tools: [{ name: 'propose_answers', description: 'Gives answers.', input: {}, call: (given) => (proposed.push(given), Promise.resolve('Kept.')) },
       { name: 'browser_open', description: 'Opens a page.', input: {}, call: () => (proposed.push('a page'), Promise.resolve('Opened.')) }],

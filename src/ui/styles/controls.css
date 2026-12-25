@@ -49,7 +49,7 @@
 .send:hover { border-radius: var(--r-m); }
 
 /* Hover and press are a veil in the colour of the text. */
-.filled::after, .tonal::after, .text::after, .chip::after, .icon::after, .item::after, .send::after, .toggle::after, .option::after, .rowbtn:is(button)::after {
+.filled::after, .tonal::after, .text::after, .chip::after, .icon::after, .item::after, .send::after, .toggle::after, .option::after, .tcard::after, .rowbtn:is(button)::after {
   content: '';
   position: absolute;
   inset: 0;
@@ -59,7 +59,7 @@
   transition: opacity .15s;
   pointer-events: none;
 }
-:is(.filled, .tonal, .text, .chip, .icon, .item, .send, .toggle, .option, button.rowbtn):hover:not(:disabled)::after { opacity: .08; }
+:is(.filled, .tonal, .text, .chip, .icon, .item, .send, .toggle, .option, .tcard, button.rowbtn):hover:not(:disabled)::after { opacity: .08; }
 :is(.filled, .tonal, .text, .chip, .icon, .send, .toggle, .option):active:not(:disabled) { border-radius: var(--r-press); }
 :is(.filled, .tonal, .text, .chip, .icon, .item, .send, .toggle, .option):active:not(:disabled)::after { opacity: .13; }
 :disabled { cursor: default; }

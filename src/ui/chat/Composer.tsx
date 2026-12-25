@@ -23,7 +23,7 @@ import { addItem, nameOf, openRepositories, placeOfTab } from './repositories.ts
 import { sending } from './sending.ts';
 import { SourceLink } from './SourceLink.tsx';
 import { Trust } from './Trust.tsx';
-import { isWorking, totalUse } from './turns.ts';
+import { isAtWork, isWorking, totalUse } from './turns.ts';
 import { describeUse } from './Work.tsx';
 
 /** The message box of a chat, with everything that belongs to it. A chat without `chat` has not started. */
@@ -31,7 +31,8 @@ export function Composer({ tabId, chat, onSend }: { tabId: string; chat: ChatSta
   const key = chat?.chat.id ?? tabId;
   const text = useStore(drafts, (all) => all[key] ?? '');
   const box = useRef<HTMLTextAreaElement>(null);
-  const isBusy = chat !== undefined && isWorking(chat);
+  const isBusy = chat !== undefined && isAtWork(chat);
+  const hasTeam = chat?.chat.team?.state === 'working';
   const hasModes = useEngine((state) => state.agents.some(({ modes }) => modes.length > 0));
 
   const submit = (event?: FormEvent) => {
@@ -77,7 +78,7 @@ export function Composer({ tabId, chat, onSend }: { tabId: string; chat: ChatSta
         data-first
         data-mode-keys={hasModes || undefined}
         aria-label="Message"
-        placeholder={!chat ? 'Say what you want to make or fix' : isBusy ? 'Add something while it works' : 'Reply'}
+        placeholder={!chat ? 'Say what you want to make or fix' : isBusy ? `Add something while ${hasTeam ? 'they work' : 'it works'}` : 'Reply'}
         value={text}
         onChange={(event) => setDraft(key, event.target.value)}
         onKeyDown={onKeyDown}
@@ -89,7 +90,7 @@ export function Composer({ tabId, chat, onSend }: { tabId: string; chat: ChatSta
         </div>
         <span className="grow" />
         {isBusy && (
-          <button type="button" className="send" aria-label="Stop" data-tip="Stop the agent" onClick={() => void stopTurn(key)}>
+          <button type="button" className="send" aria-label="Stop" data-tip={hasTeam ? 'Stop all agents' : 'Stop the agent'} onClick={() => void stopTurn(key)}>
             <Icon name="stop" filled />
           </button>
         )}

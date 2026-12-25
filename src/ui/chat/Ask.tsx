@@ -2,11 +2,9 @@ import { useState, type FormEvent } from 'react';
 import { PRODUCT, type Access, type ApprovalItem, type AskItem, type LimitItem, type PlanItem, type QuestionItem, type RepositoryItem } from '../../protocol/index.ts';
 import { FixedIcon, Icon } from '../components/Icon.tsx';
 import { request, useEngine } from '../client.ts';
-import { focusInside } from '../lib/focus.ts';
 import { cx } from '../lib/text.ts';
-import { activeTab } from '../panes/workspace.ts';
 import { openMenu } from '../shell/state.ts';
-import { attempt } from './actions.ts';
+import { answer } from './actions.ts';
 import { Entering } from './Entering.tsx';
 import { Exact, ReadAll } from './Exact.tsx';
 import { money, raised } from './limit.ts';
@@ -14,21 +12,21 @@ import { Markdown } from './markdown/Markdown.tsx';
 import { modeItems, modesAfterPlan } from './modes.ts';
 import { WhatItBrings } from './Trust.tsx';
 
-/** Answers, and puts the focus back in the message box, because the button that had it is gone. */
-async function answer(chatId: string, work: () => Promise<unknown>) {
-  if ((await attempt(chatId, work)) && activeTab().about === chatId) focusInside(activeTab().id);
-}
-
 const naming = ({ chatId, turnId, id }: AskItem | LimitItem) => ({ chatId, turnId, itemId: id });
 
-/** `unanswered` says why there is no answer, for when it is too late to give one. */
-export function Approval({ item, unanswered }: { item: ApprovalItem; unanswered: string }) {
+/** `unanswered` says why there is no answer, for when it is too late to give one. `from` is for what a worker of a team asks: it stands in the chat of the lead. */
+export function Approval({ item, unanswered, from }: { item: ApprovalItem; unanswered: string; from?: { chatId: string; name: string } }) {
   if (item.state !== 'open') return <AnsweredApproval item={item} unanswered={unanswered} />;
-  const give = (allowed: boolean, forProject = false) => answer(item.chatId, () => request('answerApproval', { ...naming(item), allowed, forProject }));
+  const give = (allowed: boolean, forProject = false) => answer(from?.chatId ?? item.chatId, () => request('answerApproval', { ...naming(item), allowed, forProject }));
   return (
     <Entering as="section" kind="grow" className="approval" id={item.id} label="Approval">
       <p className="by">
         <FixedIcon name="shield" /> {PRODUCT} asks for your approval
+        {from && (
+          <>
+            , for <Exact text={from.name} />
+          </>
+        )}
         {item.helper && (
           <>
             , for the helper agent <Exact text={item.helper} />

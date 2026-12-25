@@ -60,10 +60,10 @@ export class Results {
     }
   }
 
-  /** Shows what is in the copies after a turn. A turn that changed nothing leaves the result before it open. */
-  async show(turn: Turn, proposed: Map<string, string>, add: (item: Added) => void) {
+  /** Shows what is in the copies after a turn. A turn that changed nothing leaves the result before it open. Returns whether anything is new. */
+  async show(turn: Turn, proposed: Map<string, string>, add: (item: Added) => void, isInTeam = false): Promise<boolean> {
     let made = await this.copies.finish(this.store.chat(turn.chatId)!, turn);
-    if (!this.store.isOpen) return;
+    if (!this.store.isOpen) return false;
     for (const { repositoryId, paths } of made.leftOut) {
       const title = `Leave out what changed in ${this.store.repository(repositoryId)!.name}`;
       const about = `This chat may only read it, so this is not in the result: ${paths.slice(0, MOST_NAMED).join(', ')}${paths.length > MOST_NAMED ? ` and ${paths.length - MOST_NAMED} more` : ''}`;
@@ -75,6 +75,10 @@ export class Results {
       const title = `Keep commits on ${names.join(', ')} in the copy`;
       const about = `The agent made them in its copy of ${this.store.repository(repositoryId)!.name}. Your own ${names.length === 1 ? 'branch did' : 'branches did'} not change, and Accept does not bring them. Ask the agent to push or merge them when you want them. Puffin keeps them, also when this chat is removed.`;
       add({ kind: 'step', action: 'other', title: visible(title), detail: null, about: visible(about), note: null, helper: null, output: null, state: 'done' });
+    }
+    if (isInTeam) {
+      this.setSeen(turn.chatId);
+      return made.isNew; // The result comes when the team is done, and has all of it.
     }
     const last = this.last(turn.chatId);
     const before = last?.state === 'open' || last?.state === 'partly-accepted' ? last : undefined;
@@ -88,7 +92,7 @@ export class Results {
         this.setSeen(turn.chatId);
         if (proposed.size || isAboutUnseen(before.problem)) this.store.putItem({ ...before, problem: isAboutUnseen(before.problem) ? this.troubleOf(before) : before.problem, repositories: before.repositories.map((one) => ({ ...one, message: proposed.get(one.repositoryId) ?? one.message })) });
       });
-      return;
+      return false;
     }
     const hasAccept = before && this.store.jobs().some((job) => job.kind === 'accept' && job.id === before.id);
     if (hasAccept) {
@@ -99,7 +103,7 @@ export class Results {
         made = await this.copies.finish(this.store.chat(turn.chatId)!, turn);
         repositories = toCards();
       }
-      if (!this.store.isOpen) return;
+      if (!this.store.isOpen) return false;
     }
     this.store.write(() => {
       this.setSeen(turn.chatId);
@@ -107,6 +111,7 @@ export class Results {
       // The user has nothing to decide about work that Puffin sends by itself.
       if (repositories.length) add({ kind: 'result', repositories, state: chat.byItself ? 'shown' : 'open', problem: this.clashIn(repositories), canBringBack: false });
     });
+    return made.isNew;
   }
 
   /** Names the other branches of the copies with the chat. */
@@ -130,6 +135,15 @@ export class Results {
   private setSeen(chatId: string) {
     for (const turn of this.store.turns(chatId)) if (turn.isUnseen) this.store.putTurn({ ...turn, isUnseen: false });
     this.store.removeJob(`look-${chatId}`);
+  }
+
+  /** Something comes into the copies that nobody looked at yet. */
+  markUnseen(chatId: string) {
+    this.store.write(() => {
+      this.store.putTurn({ ...this.store.lastTurn(chatId)!, isUnseen: true });
+      this.toShow(chatId);
+      this.tellUnseen(chatId);
+    });
   }
 
   /** Lets the last result say that it does not have everything. */
@@ -293,10 +307,10 @@ export class Results {
       if (clashing.length) this.addStep(now.chatId, 'Go on from what was accepted', `What changed in the copy after this result clashes with what is on your branch now, in ${clashing.slice(0, 5).join(', ')}${clashing.length > 5 ? ` and ${clashing.length - 5} more` : ''}. Your branch and your folder are in order. Ask the agent to solve it when you go on.`);
       // The chat went on without it, so the rest of it is over.
       if (now.state === 'replaced') {
-        this.store.putItem({ ...now, repositories, state: repositories.every(({ accepted }) => accepted) ? 'accepted' : 'replaced' });
+        this.store.putItem({ ...now, repositories, ...(repositories.every(({ accepted }) => accepted) && { state: 'accepted' as const, acceptedAt: Date.now() }) });
         if (problem) this.addStep(now.chatId, 'End an earlier Accept', `${problem.message} The chat went on since then, so the rest of that result does not come in any more.`);
         if (this.store.chat(now.chatId)?.removedAt === null) this.toShow(now.chatId);
-      } else this.store.putItem({ ...now, repositories, problem, state: problem ? 'partly-accepted' : 'accepted' });
+      } else this.store.putItem({ ...now, repositories, problem, ...(problem ? { state: 'partly-accepted' } : { state: 'accepted', acceptedAt: Date.now() }) });
       if (!problem || now.state === 'replaced') this.store.removeJob(itemId);
     });
   }
@@ -378,12 +392,14 @@ export class Results {
     return { saved: [...before, ...saved] };
   }
 
-  async rewind(chatId: string, turn: Turn) {
+  /** `also` stores what else goes away with these turns, in the same step. */
+  async rewind(chatId: string, turn: Turn, also: (now: number) => void) {
     // Its own moment, by which it can be undone.
     const now = Math.max(Date.now(), (this.store.chat(chatId)!.rewoundAt ?? 0) + 1);
     await this.change(chatId, (chat) => this.copies.rewind(chat, turn, now, () => {
       this.store.putChat({ ...this.store.chat(chatId)!, rewoundAt: now });
       this.store.removeTurns(chatId, turn.number, now);
+      also(now);
       // The agent forgets what is taken away.
       this.store.keepSession(chatId, chatId);
       const before = this.store.keptSession(turn.id);
@@ -399,13 +415,14 @@ export class Results {
     if (!isPut && this.store.isOpen && !this.store.lastTurn(chatId)) throw new ProblemError('outdated', 'The chat is rewound, but Puffin could not put the files in its copy back yet.', 'Send a message. Puffin tries it again first.');
   }
 
-  async undoRewind(chatId: string) {
+  async undoRewind(chatId: string, also: (rewoundAt: number) => void) {
     const { rewoundAt } = this.store.chat(chatId)!;
     if (rewoundAt === null) throw new ProblemError('too-late', 'There is nothing to bring back any more.');
     const first = await this.change(chatId, (chat) => this.copies.undoRewind(chat, () => {
       const before = this.open(chatId);
       this.store.putChat({ ...this.store.chat(chatId)!, rewoundAt: null });
       this.store.restoreTurns(chatId, rewoundAt);
+      also(rewoundAt);
       this.store.setSession(chatId, this.store.keptSession(chatId) ?? null, true);
       if (before && this.last(chatId)!.id !== before.id) this.store.putItem({ ...before, state: 'replaced', problem: null });
       if (this.isBehind(chatId)) this.tellUnseen(chatId);

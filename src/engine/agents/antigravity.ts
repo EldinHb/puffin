@@ -17,7 +17,7 @@ import { instructionsFor, projectInstructions } from './codex-instructions.ts';
 import { LinePeer, PeerEnded, RpcError } from './line-peer.ts';
 import { placesOf, type TurnPlaces } from './places.ts';
 import type { AgentProgram } from './program.ts';
-import { messageTool, repositoryTool, type PuffinTool } from './puffin-tools.ts';
+import { copyTools, isMember, type PuffinTool } from './puffin-tools.ts';
 import { startTurnServer, type TurnServer } from './turn-server.ts';
 
 // Antigravity through `agy acp`, the one the user installed and signed in to. One turn is one process,
@@ -38,7 +38,7 @@ const DESCRIPTIONS: Record<string, string> = {
   auto: 'Another model of Antigravity judges commands, and not you. Those with git run outside its sandbox. A push, a post and what no checkpoint has still ask you. Not every account has this.',
   full: 'Asks nothing, also not before a push or a change to your own folder. Only the browser asks, once for each site where you signed in. Use it only where nothing can be lost.',
 };
-const AGY_MODES: AgentMode[] = MODES.map((mode) => ({ ...mode, description: DESCRIPTIONS[mode.id]!, onlyBetweenTurns: mode.id === 'auto' }));
+const AGY_MODES: AgentMode[] = MODES.map((mode) => ({ ...mode, description: DESCRIPTIONS[mode.id]!, onlyBetweenTurns: mode.id === 'auto', ...(mode.id === 'auto' && { notForWorkers: 'Nobody knows whether Antigravity would judge by what the lead says as if you said it.' }) }));
 
 /** It can wait for the user this long, in seconds: a week. */
 const LONG_WAIT = 604_800;
@@ -61,6 +61,7 @@ interface HookInput {
 }
 
 export class AntigravityAgent implements AgentAdapter {
+  readonly mixesVoices = true;
   private modelNames = new Map<string, string>();
   /** With our hook, a folder for each turn. */
   private readonly hooksFolder: string;
@@ -167,7 +168,7 @@ class AntigravityTurn {
     const letsGo = ['always-proceed', 'proceed-in-sandbox'].includes(userSettings().toolPermission ?? '');
     this.hasProjectHooks = [...antigravityFiles(folder).keys()].some((path) => /hooks\.json$|plugin/.test(path));
     const allowRules = this.hasProjectHooks ? 'rewritten' : !letsGo && hasAllow ? 'count' : 'none';
-    this.tools = folder === this.repository.origin ? (turn.tools ?? []) : [...(turn.tools ?? []), messageTool(events, turn), repositoryTool(events, turn, (added) => this.takeIn(added))];
+    this.tools = folder === this.repository.origin ? (turn.tools ?? []) : [...(turn.tools ?? []), ...copyTools(events, turn, (added) => this.takeIn(added))];
     this.scripts = turn.repositories.flatMap(this.scriptsIn);
     this.guard = new AntigravityGuard({ repositories: turn.repositories, sandbox: false, places, hookScripts: this.scripts, hasToken: false }, dataFolder, modeId, events, allowRules, rulesOfUser, (conversation) => this.reader.helperName(conversation));
     this.reader = new AntigravityReader(folder, this.beside, events, turn.modelId, modelName, this.guard.isNote);
@@ -261,7 +262,7 @@ class AntigravityTurn {
   private async open() {
     const { folder } = this.repository;
     // Antigravity reads the instructions in the folder itself, but not those that git ignores and a copy does not have.
-    const append = instructionsFor(this.turn, this.tools.length ? `${RULES} ${MESSAGE_RULE}` : RULES, { names: ['GEMINI.md'], isOnlyLeftOut: true });
+    const append = instructionsFor(this.turn, this.tools.length && !isMember(this.turn) ? `${RULES} ${MESSAGE_RULE}` : RULES, { names: ['GEMINI.md'], isOnlyLeftOut: true });
     const { url, authorization } = this.server;
     const servers = this.tools.length ? [{ type: 'http', name: 'puffin', url, headers: [{ name: 'Authorization', value: authorization }] }] : [];
     const params = { cwd: folder, mcpServers: servers, _meta: { antigravity: { systemPrompt: { append } } } };

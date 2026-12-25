@@ -58,6 +58,8 @@ const standard = {
   'shape-b': polygon(wave(9, 0.07)),
   'shape-c': polygon(wave(5, 0.12, Math.PI / 2)),
   'shape-d': polygon(wave(3, 0.13, Math.PI / 2)),
+  /** One wave of the line that says how much is done. */
+  'wave': `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='10'%3E%3Cpath d='M-6 5q3-5.5 6 0t6 0 6 0 6 0 6 0' fill='none' stroke='%23000' stroke-width='3.4'/%3E%3C/svg%3E")`,
   // Spacing
   'ctl': '32px',
   'row': '32px',

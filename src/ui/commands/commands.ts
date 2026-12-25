@@ -6,7 +6,7 @@ import { limitChoices, limitName, whyNoLimit } from '../chat/limit.ts';
 import { MODE_ICONS } from '../chat/modes.ts';
 import { addRepositoryIn, placeOfTab } from '../chat/repositories.ts';
 import { choices, choose, lastChoice, resolve } from '../chat/drafts.ts';
-import { isWorking, totalUse } from '../chat/turns.ts';
+import { isAtWork, totalUse } from '../chat/turns.ts';
 import { focusBack, focusInside, isWritingInTab } from '../lib/focus.ts';
 import type { IconName } from '../icons/icons.ts';
 import { even, focusedPane, toggleZoom, turnTab } from '../panes/tree.ts';
@@ -51,8 +51,8 @@ export function chatCommands(chatId: string): Command[] {
   const chat = engineState().chats.get(chatId);
   if (!chat) return [];
   return [
-    ...(isWorking(chat)
-      ? [{ id: 'stop', name: 'Stop the agent', also: 'cancel interrupt', icon: 'stop', run: () => void stopTurn(chatId) } satisfies Command]
+    ...(isAtWork(chat)
+      ? [{ id: 'stop', name: chat.chat.team?.state === 'working' ? 'Stop all agents' : 'Stop the agent', also: 'cancel interrupt', icon: 'stop', run: () => void stopTurn(chatId) } satisfies Command]
       : []),
     {
       id: 'rename',

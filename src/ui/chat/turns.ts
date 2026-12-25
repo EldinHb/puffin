@@ -9,6 +9,9 @@ export interface TurnView {
 /** Whether the agent has a turn. It may also be waiting for the user. */
 export const isWorking = ({ turns }: ChatState) => turns.at(-1)?.state === 'working';
 
+/** Whether the agent works, or its team. */
+export const isAtWork = (chat: ChatState) => isWorking(chat) || chat.chat.team?.state === 'working';
+
 const before = new WeakMap<Turn, TurnView>();
 
 /** The items of each turn. A turn in which nothing changed gives the same object again, so it is not drawn again. */
@@ -75,8 +78,8 @@ export interface TotalUse extends Usage {
   isPartial: boolean;
 }
 
-/** What the chat used, also in turns that were rewound. Dollars are of the turns with a known price, and null when there are none. */
-export function totalUse(chat: Pick<ChatState, 'chat' | 'turns'>): TotalUse | null {
+/** What the chat and its team used, also in turns that were rewound. Dollars are of the turns with a known price, and null when there are none. */
+export function totalUse(chat: Pick<ChatState, 'chat' | 'turns' | 'team'>): TotalUse | null {
   const used = usedBy(chat);
-  return used && { ...used, isPartial: chat.turns.some(({ usage, state }) => usage?.dollars === null && state !== 'working') };
+  return used && { ...used, isPartial: [chat, ...(chat.team?.workers ?? [])].flatMap(({ turns }) => turns).some(({ usage, state }) => usage?.dollars === null && state !== 'working') };
 }

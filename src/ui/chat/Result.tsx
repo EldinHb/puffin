@@ -16,6 +16,8 @@ import { draftPulls, useCall } from '../plugins/git/proposals.ts';
 import { openRepositorySettings } from '../settings/open.ts';
 import { openMenu } from '../shell/state.ts';
 import { CommitMessage } from './CommitMessage.tsx';
+import { useMade } from '../team/follow.ts';
+import { notDone, redBefore, teamNotes } from '../team/notes.ts';
 import { Entering } from './Entering.tsx';
 import { messageGroups } from './messages.ts';
 import { notesOn, withoutTests } from './notes.ts';
@@ -23,7 +25,7 @@ import { Notice } from './Notice.tsx';
 import { nameOf } from './repositories.ts';
 import { accept, bringBack, dealings, lookAgain, solve, targetOf, throwAway } from './results.ts';
 import { Saved } from './Saved.tsx';
-import { isWorking } from './turns.ts';
+import { isAtWork } from './turns.ts';
 
 /** The work and the branch do not fit now. What brings them together only takes an open result; the rest of another one comes in the next result. */
 const isBehind = (problem: Problem | null) => problem?.code === 'conflict' || problem?.code === 'outdated';
@@ -50,6 +52,7 @@ export function Result({ item }: { item: ResultItem }) {
           <p className="dim">
             <Icon name="delete" /> You threw {count} away.
           </p>
+          <NotDone item={item} />
           {item.canBringBack && (
             <button type="button" className="tonal" onClick={() => void bringBack(item)}>
               Bring back
@@ -86,7 +89,7 @@ function Shown({ item, count }: { item: ResultItem; count: string }) {
 const useIsLast = (item: ResultItem) =>
   useEngine((state) => {
     const chat = state.chats.get(item.chatId);
-    return chat !== undefined && !isWorking(chat) && chat.items.findLast(({ kind }) => kind === 'result')?.id === item.id;
+    return chat !== undefined && !isAtWork(chat) && chat.items.findLast(({ kind }) => kind === 'result')?.id === item.id;
   });
 
 /** The newer result holds everything, but not what lies in a repository that the agent may only read since. */
@@ -116,11 +119,15 @@ function OpenResult({ item }: { item: ResultItem }) {
   const repositories = useEngine((state) => state.repositories);
   const isBusy = useEngine((state) => {
     const chat = state.chats.get(item.chatId);
-    return chat !== undefined && isWorking(chat);
+    return chat !== undefined && isAtWork(chat);
   });
   const dealing = useStore(dealings, (all) => all[item.id]);
   const isUntested = withoutTests(item, repositories).length > 0;
   const saysNoTests = useSaidOnce(`no-tests:${chat?.projectId}`, item.id, isUntested && !isBusy);
+  const ofTeam = useMade((state) => {
+    const lead = state.chats.get(item.chatId);
+    return lead?.items.findLast(({ kind }) => kind === 'result')?.id === item.id ? [notDone(item), ...teamNotes(lead), redBefore(lead, state.repositories)].filter((one) => one !== null) : [];
+  });
   const notes = chat && notesOn(item, chat, repositories, saysNoTests);
   const { text, icon } = resultStatus(item);
   const isPart = item.state === 'partly-accepted';
@@ -161,7 +168,7 @@ function OpenResult({ item }: { item: ResultItem }) {
       </Repositories>
       {groups.length === 1 && messageFor(groups[0]!, null)}
       {!isPart && notes && (
-        <Notes title="Good to know" texts={notes.common}>
+        <Notes title="Good to know" texts={[...ofTeam, ...notes.common]}>
           {notes.settingsOf && (
             <button type="button" className="text" onClick={() => openRepositorySettings(notes.settingsOf!)}>
               Project settings
@@ -434,7 +441,7 @@ function ToPullRequest({ item }: { item: ResultItem }) {
   const { isBusy, problem } = useCall(item.id);
   const isThere = useEngine((state) => {
     const chat = state.chats.get(item.chatId);
-    return chat === undefined || isWorking(chat) || chat.items.some((one) => one.kind === 'pull-request' && one.state !== 'dropped' && one.createdAt > item.createdAt);
+    return chat === undefined || isAtWork(chat) || chat.items.some((one) => one.kind === 'pull-request' && one.state !== 'dropped' && one.createdAt > item.createdAt);
   });
   if (isThere || !canRead() || !item.repositories.some(({ accepted }) => accepted?.isNewBranch)) return null;
   return (
@@ -448,10 +455,16 @@ function ToPullRequest({ item }: { item: ResultItem }) {
   );
 }
 
+const NotDone = ({ item }: { item: ResultItem }) => {
+  const text = notDone(item);
+  return text && <p className="dim">{text}</p>;
+};
+
 function Accepted({ item, count }: { item: ResultItem; count: string }) {
   return (
     <Entering as="div" kind="rise" className="msg accepted" id={`${item.id}-answer`}>
       <Repositories result={item}>{WhereItWent}</Repositories>
+      <NotDone item={item} />
       <div className="row">
         <button type="button" className="text" onClick={() => openChanges(item)}>
           {count}

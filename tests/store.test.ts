@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { Store } from '../src/engine/store.ts';
-import type { NumberedChange, TextItem } from '../src/protocol/index.ts';
+import { Task, type NumberedChange, type TextItem } from '../src/protocol/index.ts';
 import { aChat, aProject } from './records.ts';
 
 let folder: string;
@@ -136,8 +136,8 @@ test('settings that an earlier version stored in an approval are removed', () =>
   // Back to the version before.
   const db = new DatabaseSync(join(folder, 'puffin.db'));
   db.exec(`drop table trust; drop table prompt; drop table received; drop table setting; drop table repository; drop index if exists resultOfChat; drop index if exists removedTurn; drop table checkpoint;
-    drop table job; drop table sessionBefore; alter table session drop column isEarlier;
-    drop table picture; create table checkpoint (id text primary key, chatId text not null, repository text not null, body text not null) strict; pragma user_version = 2`);
+    drop table job; drop table sessionBefore; drop table task; drop table agentMessage; drop table picture; drop index workerOfChat; alter table session drop column isEarlier;
+    create table checkpoint (id text primary key, chatId text not null, repository text not null, body text not null) strict; pragma user_version = 2`);
   db.close();
   store = new Store(folder);
   expect(store.item('old')).toMatchObject({ detail: 'Not kept.' });
@@ -152,9 +152,34 @@ test('chats lose the limit that all new ones had, and no question about it stays
   }
   store.close();
   const db = new DatabaseSync(join(folder, 'puffin.db'));
-  db.exec('alter table process drop column mark; drop table picture; pragma user_version = 8'); // As it was then.
+  db.exec('alter table process drop column mark; drop table task; drop table agentMessage; drop table picture; drop index workerOfChat; pragma user_version = 8'); // As it was then.
   db.close();
   store = new Store(folder);
   expect(chats.map(([id]) => [store.chat(id)!.limit, store.item(`of-${id}`)])).toMatchObject([[null, { state: 'answered', raisedTo: null }], [8, { state: 'open' }], [5.5, { state: 'open' }], [null, { state: 'open' }]]);
   expect(store.changesSince(0)).toBeNull();
+});
+
+const NO_TEAMS = 'drop table task; drop table agentMessage; drop index workerOfChat;';
+const NO_PICTURES = 'drop table picture;';
+test.each([
+  ['before both', `${NO_TEAMS} ${NO_PICTURES} pragma user_version = 10`],
+  ['teams alone', `${NO_PICTURES} pragma user_version = 11`],
+  ['the browser alone', `${NO_TEAMS} pragma user_version = 11`],
+])('data from %s opens with everything in it, and can keep tasks and pictures', (_, back) => {
+  store.putChat(aChat('c', 'p'));
+  const task = Task.parse({ id: 'task', chatId: 'c', number: 1, title: 'Water', text: 'Do it.', workerId: 'w', after: [], isReview: false, createdAt: 1, startedAt: null, question: null, handedInAt: null, summary: null, check: null, changes: [], takenInAt: null, findings: [], reviewedAt: null, droppedAt: null });
+  if (!back.includes(NO_TEAMS)) store.putTask(task);
+  if (!back.includes(NO_PICTURES)) store.putPicture('x', 'c', 'data:');
+  store.close();
+  const db = new DatabaseSync(join(folder, 'puffin.db'));
+  db.exec(back);
+  db.close();
+  store = new Store(folder);
+  expect(store.chat('c')).toBeDefined();
+  if (!back.includes(NO_TEAMS)) expect(store.task('task')).toEqual(task);
+  if (!back.includes(NO_PICTURES)) expect(store.picture('x')).toEqual({ chatId: 'c', data: 'data:' });
+  store.putTask({ ...task, id: 'new' });
+  store.putPicture('new', 'c', 'data:');
+  reopen();
+  expect([store.task('new')?.id, store.picture('new')?.chatId]).toEqual(['new', 'c']);
 });

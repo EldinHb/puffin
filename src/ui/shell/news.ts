@@ -20,15 +20,18 @@ function newsOf(chat: ChatState): News | null {
   const turn = chat.turns.at(-1);
   const { state, text } = chatStatus(chat);
   if (!turn || !['needs-you', 'done', 'failed'].includes(state) || isQuietRun(chat)) return null;
-  const item = state === 'needs-you' ? chat.items.find(({ id }) => id === firstNeed(chat)) : undefined;
+  const item = state === 'needs-you' ? needOf(chat) : undefined;
   const { id, title } = chat.chat;
-  return { id, key: item?.id ?? turn.id, at: item?.createdAt ?? turn.endedAt ?? turn.startedAt, title, text, needsYou: state === 'needs-you', opens: { chatId: id } };
+  const key = item?.id ?? (state === 'needs-you' ? `${turn.id} ${text}` : turn.id);
+  return { id, key, at: item?.createdAt ?? turn.endedAt ?? turn.startedAt, title, text, needsYou: state === 'needs-you', opens: { chatId: id } };
 }
 
 export const newsOfChats = (chats: ClientState['chats']): News[] => [...chats.values()].flatMap((chat) => newsOf(chat) ?? []);
 
+const needOf = (chat: ChatState) => needsYou({ chats: new Map([[chat.chat.id, chat]]) })[0]?.item;
+
 /** What the chat waits for, when it does. */
-export const firstNeed = (chat: ChatState) => needsYou({ chats: new Map([[chat.chat.id, chat]]) })[0]?.item.id;
+export const firstNeed = (chat: ChatState) => needOf(chat)?.id;
 
 type IsSeen = (opens: Notice['opens']) => boolean;
 

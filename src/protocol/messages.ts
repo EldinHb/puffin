@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { Plugin } from './plugins.ts';
 import { Problem } from './problem.ts';
-import { Access, Agent, Brought, Chat, FileDiff, Item, Kept, LowRoom, Pointed, Project, ProjectRepository, Prompt, Repository, Source, Turn } from './records.ts';
+import { Access, Agent, AgentMessage, Brought, Chat, FileDiff, Item, Kept, LowRoom, Pointed, Project, ProjectRepository, Prompt, Repository, Source, Task, Turn, WorkerMode } from './records.ts';
 
 /** Raise this when messages change in a way an older client or engine cannot follow. */
 export const PROTOCOL_VERSION = 8;
@@ -95,7 +95,32 @@ export const requests = {
   keepBranches: { params: z.strictObject({ chatId: id }), result: z.object({ kept: z.array(z.object({ repositoryId: id, name: z.string(), as: z.string() })) }) },
   /** Brings a removed chat back. Possible for at least a day. */
   restoreChat: { params: z.strictObject({ chatId: id }), result: nothing },
+  /** In a chat with a team it stops everyone in it. With the id of a worker only that one, and the lead hears it. continueChat goes on in the same way. */
   stopTurn: { params: z.strictObject({ chatId: id }), result: nothing },
+  /**
+   * Null means no, and `text` can say what should differ; the agent hears it. `workers` names each one of the
+   * item. `limit` is what the chat and its team may use from now on, in dollars, or null for no limit;
+   * without it the limit of the chat stays as it is.
+   */
+  answerTeam: {
+    params: z.strictObject({
+      ...ask,
+      answer: z
+        .strictObject({
+          workers: z.array(z.strictObject({ name: z.string(), agentId: id, modelId: id, effortId: id.nullable() })),
+          mode: WorkerMode,
+          withReview: z.boolean(),
+          limit: limit.optional(),
+        })
+        .nullable(),
+      text: z.string().trim().min(1).nullable(),
+    }),
+    result: nothing,
+  },
+  /** Makes the engine send a "messages" message with all that the agents in the team of this chat wrote. */
+  loadMessages: { params: z.strictObject({ chatId: id }), result: nothing },
+  /** One changed file of a task that was handed in (`task.changes`). */
+  loadTaskDiff: { params: z.strictObject({ taskId: id, repositoryId: id, path: z.string().min(1) }), result: FileDiff },
   /** An answer names the chat, turn and item it is for, as they are in the item. */
   answerApproval: {
     /** `forProject` keeps a yes for later turns too. Only when the item has an `address` or `always`. */
@@ -155,7 +180,8 @@ export const requests = {
   bringBackResult: { params: z.strictObject(ask), result: savedFiles },
   /**
    * Takes this turn and all after it away, with what they changed in all copies of the chat. The agent
-   * forgets them too. What was accepted stays. Returns what the user wrote, for the draft.
+   * forgets them too. What was accepted stays. With a team only when it does not work, and one that was
+   * stopped only as a whole: from the message with which it began, or an earlier one. Its tasks go too. Returns what the user wrote, for the draft.
    */
   rewind: { params: z.strictObject({ chatId: id, turnId: id }), result: z.object({ text: z.string() }) },
   /** Possible while `chat.rewoundAt` is set. */
@@ -240,6 +266,9 @@ export const Snapshot = z.object({
   turns: z.array(Turn),
   /** Of each chat what waits for the user, and its last result. */
   items: z.array(Item),
+  /** Of all teams: the chats of the workers, whose turns and items are in here too, and the tasks. */
+  workers: z.array(Chat).default([]),
+  tasks: z.array(Task).default([]),
   plugins: z.array(Plugin).default([]),
   prompts: z.array(Prompt).default([]),
   /** Set while the disk is nearly full and things are kept. */
@@ -256,9 +285,14 @@ export const Change = z.discriminatedUnion('type', [
   z.object({ type: z.literal('prompt-removed'), promptId: id }),
   z.object({ type: z.literal('low-room'), lowRoom: LowRoom.nullable() }),
   z.object({ type: z.literal('chat'), chat: Chat }),
+  /** With its team. */
   z.object({ type: z.literal('chat-removed'), chatId: id }),
-  /** With its last turn and items, as in the snapshot. */
-  z.object({ type: z.literal('chat-restored'), chat: Chat, turns: z.array(Turn), items: z.array(Item).default([]) }),
+  /** With its last turn and items, as in the snapshot, and the same of its team. */
+  z.object({ type: z.literal('chat-restored'), chat: Chat, turns: z.array(Turn), items: z.array(Item).default([]), workers: z.array(Chat).default([]), tasks: z.array(Task).default([]) }),
+  /** A chat of a worker. `chat.lead` says in which team. */
+  z.object({ type: z.literal('worker'), chat: Chat }),
+  z.object({ type: z.literal('task'), task: Task }),
+  z.object({ type: z.literal('agent-message'), message: AgentMessage }),
   /** The turns from this number on are gone. With what is the last turn and result now. */
   z.object({ type: z.literal('turns-removed'), chatId: id, from: z.number(), turns: z.array(Turn), items: z.array(Item) }),
   z.object({ type: z.literal('turns-restored'), chatId: id, turns: z.array(Turn), items: z.array(Item) }),
@@ -285,6 +319,8 @@ export const EngineMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('plugin-ended'), watchId: id, problem: Problem }),
   /** One whole chat, sent after loadChat. */
   z.object({ type: z.literal('chat'), chatId: id, turns: z.array(Turn), items: z.array(Item) }),
+  /** Sent after loadMessages. */
+  z.object({ type: z.literal('messages'), chatId: id, messages: z.array(AgentMessage) }),
   z.object({
     type: z.literal('reply'),
     id: z.number(),
