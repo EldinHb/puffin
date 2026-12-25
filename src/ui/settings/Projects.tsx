@@ -217,7 +217,7 @@ function RepositorySettings({ repository, place, alone }: { repository: Reposito
       </div>
       {allowed.length > 0 && (
         <>
-          <p className="dim">The agent can do these without a question. After you take one back, it asks again from the next turn on.</p>
+          <p className="dim">The agent can do these without a question. After you take one back, it asks again from the next turn on, except in Full access.</p>
           <ul>
             {allowed.map((one) => (
               <Kept key={one.id} icon="check" name={one.rule} allowedAt={one.allowedAt} onTakeBack={() => void takeBack(request('forgetAllowed', { repositoryId: id, id: one.id }))} />
@@ -227,7 +227,7 @@ function RepositorySettings({ repository, place, alone }: { repository: Reposito
       )}
       {addresses.length > 0 && (
         <p className="dim">
-          {sandbox ? 'Commands can reach these addresses without a question. After you take one back, Puffin asks again from the next turn on.' : 'You allowed these addresses. They only matter with the sandbox on.'}
+          {sandbox ? 'Commands can reach these addresses without a question. After you take one back, Puffin asks again from the next turn on, except in Full access.' : 'You allowed these addresses. They only matter with the sandbox on.'}
         </p>
       )}
       {addresses.length > 0 ? (
@@ -237,7 +237,7 @@ function RepositorySettings({ repository, place, alone }: { repository: Reposito
           ))}
         </ul>
       ) : (
-        sandbox && <p className="dim">No addresses. Puffin asks for each one.</p>
+        sandbox && <p className="dim">No addresses. Puffin asks for each one, except in Full access.</p>
       )}
       {alone && !noWorktrees && <AddButton project={alone} />}
     </section>
