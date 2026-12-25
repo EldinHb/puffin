@@ -20,7 +20,7 @@ Click Point, then an element. The page freezes to a picture with the element out
 
 - **what it is**: role and name, tag, selector, the start of its text and HTML, size, colour and font;
 - **where**: the address without its query, and the size of the window;
-- **a picture** of it with some room around. You see it in the message, and the agent fetches it with `browser_picture`;
+- **a picture** of it with some room around. Only you see it, in the message; the agent looks at the page itself with `browser_picture`;
 - **the source**: component, file and line, when known.
 
 React 19 no longer gives a file. It gives the component's name and a place in the built script (measured), which the script's source map turns into a file and line. Puffin only names a file that exists in the copy, and none when two fit. Otherwise the agent searches by text and selector. What was typed in fields never goes along, also not in the picture; a frame is left out of it too, and Point does not work inside a frame that shows another site. The page notices nothing of Point: Chromium draws the outline and keeps the click. A page can still lie about its component and source, so these only help to search. All of this comes from the page, so the agent gets it as words of others; only what you typed is your message.
@@ -47,10 +47,11 @@ No tool runs a script in the page, or gives cookies, storage or the value of a f
 | **Ask** | Looks freely; the first click in a turn asks | Asks once; the first click in a turn asks | The same |
 | **Accept edits, Auto** | Free | Asks once, then free | Asks once; the first click in a turn asks |
 | **Full access** | Free | Free | **Asks once**, then free. The text of the mode says so |
-| **A team's worker** | As its mode | Asks, and only looks | Never |
+| **A team's worker** | No browser at first | No browser at first | No browser at first |
 | **A scheduled run** | As its mode | As its mode; a question waits for you | The same |
 | **A watch, alone** | No browser | No browser | No browser |
 
+- **A team's worker** gets no tools of the browser, because its questions go through the chat of its lead, who can look at a page itself. As a second lock, the engine would let a worker only look at other sites, after a question, and never where you signed in.
 - **Own server**: an address of this computer where the program that listens works in the chat's copy or the project's folder. Another port asks once and names the program: it can be your database. So does Docker, which hides the folder.
 - **A yes** is for one site in one project, for this chat or for good. You can take it back in the project's settings. A “no” counts until the turn ends, so the agent cannot go on asking. It does not count for commands, nor the other way round.
 - **A click can send something under your name.** Puffin cannot tell “Post” from “Next”, so the question says that. This is weaker than for `git push`, where each asks.
