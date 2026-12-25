@@ -32,6 +32,8 @@ export class World {
   breaks: { when: 'before' | 'after'; error: unknown } | null = null;
   readonly faults: unknown[] = [];
   look!: () => Promise<void>;
+  /** The user comes back to the window. */
+  userIsHere!: () => void;
   half!: ReturnType<ReturnType<typeof schedulesPlugin>['start']>;
   shown: Schedule[] = [];
 
@@ -93,6 +95,7 @@ export class World {
       },
       fault: (_: string, error: unknown) => this.faults.push(error),
       changed: () => {},
+      onUser: (tell: () => void) => ((this.userIsHere = tell), () => {}),
       repositories: () => [{ id: 'r', folder: this.folder }],
       project: (id: string) => (this.projects.has(id) ? { id, repositories: [{ repositoryId: 'r', access: 'change' }] } : undefined),
       agents: { get: () => (this.isKnown ? agent() : undefined), lookAgain: async () => {
