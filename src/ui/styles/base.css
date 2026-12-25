@@ -35,7 +35,7 @@ h3 { font-size: var(--t-head); line-height: 1.35; }
 small { font-size: var(--t-small); }
 pre { margin: 0; font: var(--t-code) / 1.55 var(--font-code); }
 code { font-family: var(--font-code); }
-/* What you agree to, commands and changes are never in a font that a theme brought. */
+/* What you agree to, commands and changes are only in fonts that can be read: tokens.ts. */
 :is(.result, .proposal, .gitask, .fullask) { --font: var(--own-font); --font-display: var(--own-font-display); font-family: var(--font); }
 :is(.result, .proposal, .gitask, .fullask, .steps, .answered, .lines) { --font-code: var(--own-font-code); }
 kbd { font: 500 12.5px var(--font); }

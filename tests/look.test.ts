@@ -50,10 +50,12 @@ test('Ledger is square, tight and quiet, and what it leaves out is as in Puffin'
   for (const token of left) expect(tokens[token]).toBe(own[token]);
 });
 
-test('what you agree to, commands and changes never use a font that a theme brings itself', () => {
+test('what you agree to, commands and changes never use a font of a theme that is its own or cannot be read', () => {
   const theme = Theme.parse({ sizes: { 'font': ['Loud'], 'font-code': ['loud code', 'Menlo'] }, fonts: [{ name: 'Loud', file: 'loud.woff2' }, { name: 'Loud Code', file: 'code.woff2' }] });
   const [own, tokens] = [tokensOf(null), tokensOf(theme)];
   expect(tokens).toMatchObject({ 'font': '"Loud", system-ui, sans-serif', 'own-font': own.font, 'own-font-display': own['font-display'], 'font-code': '"loud code", "Menlo", ui-monospace, monospace', 'own-font-code': '"Menlo", ui-monospace, monospace' });
+  // Every Mac has these two: one draws ornaments, in the other nobody can read a path.
+  expect(tokensOf(Theme.parse({ sizes: { 'font': ['Bodoni Ornaments', 'Zapfino'], 'font-code': ['Zapfino'] } }))).toMatchObject({ 'own-font': own.font, 'own-font-code': own['font-code'] });
   const known = tokensOf(ledger.manifest.theme!);
   expect(known['own-font-display']).toBe(known['font-display']);
 });

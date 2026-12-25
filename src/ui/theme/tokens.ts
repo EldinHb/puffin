@@ -17,7 +17,7 @@ const FONTS = {
 const STANDARD = {
   // Type
   ...FONTS,
-  // The same without the fonts that a theme brings itself, in which one letter can look like another. See base.css.
+  // The same without fonts of a theme in which one letter can look like another. See base.css.
   'own-font': FONTS.font,
   'own-font-display': FONTS['font-display'],
   'own-font-code': FONTS['font-code'],
@@ -71,10 +71,17 @@ function outlineOf(shape: Shape): string {
   return polygon(shape.is === 'wave' ? wave(shape.bumps, shape.depth, turned(shape.turn)) : corners(shape.count, turned(shape.turn)));
 }
 
-/** The fonts of a theme for what has to be read as it is: only those that this computer or Puffin has. */
+/** Puffin's own fonts and well-known ones for text and code. A Mac also has fonts that draw ornaments, or letters nobody can read. */
+const READABLE = new Set([
+  'google sans flex', 'google sans code', 'roboto slab',
+  'arial', 'avenir', 'avenir next', 'charter', 'georgia', 'helvetica', 'helvetica neue', 'inter', 'palatino', 'roboto', 'sf pro', 'times new roman', 'verdana',
+  'cascadia code', 'courier new', 'fira code', 'hack', 'ibm plex mono', 'jetbrains mono', 'menlo', 'monaco', 'sf mono', 'source code pro',
+]);
+
+/** The fonts of a theme for what has to be read as it is: only such a font, and never a file of the theme with that name. */
 function ownFonts({ sizes, fonts = [] }: Theme) {
   const brought = new Set(fonts.map(({ name }) => name.toLowerCase()));
-  const known = (all: string[] | undefined) => all?.filter((one) => !brought.has(one.toLowerCase()));
+  const known = (all: string[] | undefined) => all?.filter((one) => READABLE.has(one.toLowerCase()) && !brought.has(one.toLowerCase()));
   const css = (name: keyof typeof FONTS) => {
     const names = known(sizes[name]);
     return names?.length ? sizesCss({ sizes: { [name]: names } })[name]! : FONTS[name];

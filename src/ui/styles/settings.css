@@ -134,7 +134,8 @@
 .can li > span { min-width: 0; }
 .can .ic { flex: none; width: 16px; height: 16px; margin-top: 3px; color: var(--good); }
 .plainlist li { display: flex; justify-content: space-between; align-items: center; gap: 16px; min-height: 34px; padding: 5px 0; }
-.plugin code { font: var(--t-code) var(--font-code); overflow-wrap: anywhere; }
+/* Weak, because the window with rights is in here too and has a look of its own. */
+:where(.plugin) code { font: var(--t-code) var(--font-code); overflow-wrap: anywhere; }
 .address { display: flex; gap: 8px; }
 .address .input { flex: 1; min-width: 0; }
 .found { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; padding: 14px 18px; border-radius: var(--r-l); background: var(--card); }
