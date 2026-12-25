@@ -89,7 +89,7 @@ export class Browser implements AnyBrowser {
   private taken: Key[] = [];
 
   private takes({ type, isAutoRepeat, code, key, shift, control, alt: option, meta: command }: Input, pageId: string): boolean {
-    const has = this.taken.some((one) => one.key.toLowerCase() === key.toLowerCase() && one.shift === shift && one.control === control && one.option === option && one.command === command);
+    const has = this.taken.some((one) => (one.key.toLowerCase() === key.toLowerCase() || (option && one.code === code)) && one.shift === shift && one.control === control && one.option === option && one.command === command);
     if (!has) return false;
     if (type === 'keyDown' && !isAutoRepeat) {
       this.window.webContents.focus(); // First, so that the next key is of the window already.
@@ -240,10 +240,10 @@ export class Browser implements AnyBrowser {
   }
 
   /** The window measures in its own pixels, which are larger when the user zoomed in. */
-  private inWindow({ x, y, width, height }: { x: number; y: number; width: number; height: number }) {
+  private inWindow({ x, y, width, height, radius = 0 }: { x: number; y: number; width: number; height: number; radius?: number }) {
     const zoom = this.window.webContents.getZoomFactor();
     const [left, top] = [Math.round(x * zoom), Math.round(y * zoom)];
-    return { x: left, y: top, width: Math.round((x + width) * zoom) - left, height: Math.round((y + height) * zoom) - top };
+    return { x: left, y: top, width: Math.round((x + width) * zoom) - left, height: Math.round((y + height) * zoom) - top, radius: Math.round(radius * zoom) };
   }
 
   private use(projectId: string, host: string) {

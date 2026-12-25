@@ -136,8 +136,12 @@ export class Page implements Owner {
     else page.reload();
   }
 
-  place(at: Rectangle | null) {
-    if (at) this.view.setBounds(at);
+  place(at: (Rectangle & { radius: number }) | null) {
+    if (at) {
+      const { radius, ...bounds } = at;
+      this.view.setBounds(bounds);
+      this.view.setBorderRadius(radius);
+    }
     this.view.setVisible(at !== null);
   }
 
