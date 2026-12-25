@@ -796,7 +796,7 @@ export class Chats {
       const step = this.addItem(turn, { ...doing, output: null, state: 'working' });
       const { hasWorked, output } = await this.copies!.run(copy, setup, false, signal);
       const changed = hasWorked && !known ? await this.copies!.afterSetup(this.store.chat(turn.chatId)!, id) : [];
-      const about = changed.length ? visible(`This changed ${changed.slice(0, 5).join(', ')}${changed.length > 5 ? ` and ${changed.length - 5} more` : ''}. That stays in the copy: it is not in the result, unless the agent changes it further.`) : undefined;
+      const about = changed.length ? visible(`This changed ${changed.slice(0, 5).join(', ')}${changed.length > 5 ? ` and ${changed.length - 5} more` : ''}. That stays in the copy. Only a file that the agent changes too goes into the result, and then as a whole, with what the setup changed in it.`) : undefined;
       this.store.putItem({ ...step, ...doing, ...(about && { about }), output: visible(output), state: hasWorked ? 'done' : 'failed' });
       if (!hasWorked) throw new ProblemError('setup-failed', `The setup command of ${name} did not work, so the agent did not start with it.`, 'Look at what it printed, correct it, then choose Continue.');
     }

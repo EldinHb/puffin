@@ -290,7 +290,7 @@ test('what the setup changed is said and is not in the result, unless the agent 
   git('commit', '-qm', 'locks');
   const begun = await begin('echo work > work.txt', { setup: 'echo 2 > lock.json; echo 2 > list.txt; echo made > made.txt; rm b.txt' });
   expect(filesIn(begun)).toEqual(['added work.txt']);
-  expect(steps(begun).find(({ title }) => title === 'Set up the copy')!.about).toMatch(/^This changed b\.txt, list\.txt, lock\.json, made\.txt\. That stays in the copy/);
+  expect(steps(begun).find(({ title }) => title === 'Set up the copy')!.about).toMatch(/^This changed b\.txt, list\.txt, lock\.json, made\.txt\. That stays in the copy\. Only a file that the agent changes too goes into the result/);
   await begun.say('echo 3 >> list.txt');
   expect(filesIn(begun)).toEqual(['changed list.txt', 'added work.txt']);
   expect(await accept(begun)).toMatchObject({ ok: true });
