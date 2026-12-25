@@ -1,3 +1,5 @@
+import { rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { weakText } from './contrast.ts';
 import { expect, test, type Puffin } from './driver.ts';
 
@@ -72,6 +74,25 @@ test('when it stops it says why, and goes on with the words of the user', async 
   await expect(garden.view).toContainText('The agent does not agree. You answered this.');
   await expect(garden.view.getByRole('button', { name: /^Round 1: Pushed/ })).toBeVisible();
   await expect(side(garden).getByRole('region', { name: 'Needs you' })).toHaveCount(0);
+});
+
+test('when nobody is signed in to the agent, the card says that, and Go on is all it asks', async ({ garden }) => {
+  writeFileSync(join(garden.home, 'signed-out'), '');
+  await watch(garden, 'Use the time zone of the garden');
+  const card = garden.view.getByRole('region', { name: 'Nobody is signed in to the agent' });
+  await expect(card).toContainText('Sign in in a terminal. Then choose Go on. Nothing was pushed or answered.', { timeout: 20_000 });
+  await expect(card.getByRole('textbox')).toHaveCount(0);
+  await expect(garden.view).not.toContainText('Continue'); // That button is not here.
+  if (process.env.PUFFIN_SHOTS) {
+    for (const mode of ['dark', 'light']) {
+      await garden.palette(`${mode} mode`);
+      await garden.settled();
+      await garden.page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/watch signed out ${mode}.png` });
+    }
+  }
+  rmSync(join(garden.home, 'signed-out'));
+  await card.getByRole('button', { name: 'Go on' }).press('Enter');
+  await expect(garden.view.getByRole('button', { name: 'Round 2: Pushed and answered 1 comment' })).toBeVisible({ timeout: 20_000 });
 });
 
 test('a comment of a stranger waits for the user, who can leave it', async ({ garden }) => {

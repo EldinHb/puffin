@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import type { Job } from './jobs.ts';
 import type { AgentProcess } from './leftovers.ts';
 import { Change, Chat, Item, Project, Prompt, Repository, Turn, type Checkpoint, type NumberedChange, type Snapshot, ProblemError } from '../protocol/index.ts';
+import { privateFile } from '../system/data-folder.ts';
 import { damaged, explained } from '../system/problems.ts';
 import { repositoryIn, upgradeChat, upgradeItem, upgradeProject, upgradeTurn } from './upgrade.ts';
 
@@ -92,7 +93,12 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
   `,
   // By which a process can be found when what started it is gone.
   'alter table process add column mark text;',
+  // Nothing is different in the tables. Records can hold what an older app does not know, such as a card of a watch, and with this it says so.
+  '',
 ];
+
+/** An app with a lower one does not open the database. See "What an older version can read" in docs/development.md. */
+export const DATA_VERSION = MIGRATIONS.length;
 
 /** A project was one folder, and becomes one with one repository. Windows get a new snapshot. */
 function splitProjects(db: DatabaseSync) {
@@ -154,7 +160,7 @@ export class Store {
     const path = join(folder, name);
     this.log = `${path}-wal`;
     if (name === DATABASE && !existsSync(path) && existsSync(join(folder, RESCUED))) renameSync(join(folder, RESCUED), path);
-    this.db = new DatabaseSync(path);
+    this.db = new DatabaseSync(privateFile(path));
     try {
       this.db.exec('pragma journal_mode = wal; pragma synchronous = normal; pragma fullfsync = on; pragma secure_delete = on;');
       this.migrate(folder);
@@ -601,7 +607,7 @@ export class Store {
     const name = `puffin-before-v${MIGRATIONS.length}-${new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-')}.db`;
     const making = join(folder, `${name}.part`);
     rmSync(making, { force: true });
-    this.db.prepare('vacuum into ?').run(making);
+    this.db.prepare('vacuum into ?').run(privateFile(making)); // It takes an empty file too.
     renameSync(making, join(folder, name));
   }
 

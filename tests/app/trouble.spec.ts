@@ -68,13 +68,13 @@ test('a fault in the layout itself: the user goes on without a restart', async (
 test('an agent that cannot be used keeps saying why, also after Enter, and the message stays', async ({ garden }) => {
   await garden.app.close();
   garden.endEngine();
-  writeFileSync(join(garden.home, 'signed-out'), '');
+  writeFileSync(join(garden.home, 'not-installed'), '');
   await garden.open();
   await garden.send('Hello');
   await garden.page.waitForTimeout(300);
-  await expect(garden.view.getByRole('alert')).toHaveText(/Nobody is signed in to the fake agent\. Sign in in a terminal\./);
+  await expect(garden.view.getByRole('alert')).toHaveText(/The fake agent is not installed\. Install it\./);
   await expect(garden.box).toHaveValue('Hello');
-  rmSync(join(garden.home, 'signed-out'));
+  rmSync(join(garden.home, 'not-installed'));
   await expect(garden.view.getByRole('alert')).toHaveCount(0, { timeout: 8000 });
   await garden.box.press('Enter');
   await garden.finished();

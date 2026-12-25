@@ -42,7 +42,8 @@ export function followNotices() {
     if (!notices.get().isOn) window.puffin.notify(null);
   });
   document.addEventListener('visibilitychange', () => tellInView(!document.hidden));
-  onBack(() => tellInView(!document.hidden)); // Each connection is new to the engine.
+  // The engine takes a new connection for a window in view. Saying that would mean that the user did something.
+  onBack(() => document.hidden && tellInView(false));
   window.puffin.onSystem((event) => {
     switch (event.type) {
       case 'front':

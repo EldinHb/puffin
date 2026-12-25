@@ -224,8 +224,14 @@ test('the card names the files of the project that it leaves out because only th
   expect([now(begun), notes()]).toEqual([['added n.txt'], ['Left out, because only the setup changed it: a.txt.']]);
   expect(await accept(begun)).toMatchObject({ ok: true });
 
-  // When the agent changes it too, it is on the card and not in the note.
+  // When the agent changes it too, the whole file goes in, and the card says so.
   await begun.say('echo package >> a.txt');
+  expect([now(begun), notes()]).toEqual([['changed a.txt'], ['With what the setup changed in it, because the agent changed it too: a.txt.']]);
+  expect(await accept(begun)).toMatchObject({ ok: true });
+  expect(git('show', 'main:a.txt')).toBe(`${SET_UP}package`);
+
+  // That is in the project now, so it is not said again.
+  await begun.say('echo another >> a.txt');
   expect([now(begun), notes()]).toEqual([['changed a.txt'], undefined]);
 });
 
@@ -235,4 +241,24 @@ test('it names a few of many, and counts the others', async () => {
   git('commit', '-qm', 'more files');
   const begun = await begin('echo 1 > n.txt', { setup: 'for f in p*; do echo setup >> $f; done' });
   expect(result(begun).repositories[0]!.notes).toEqual(['Left out, because only the setup changed them: p1, p2, p3 and 2 more.']);
+});
+
+test.each([
+  { name: 'renames the file', does: 'echo package >> a.txt; mv a.txt c.txt', files: ['added c.txt', 'deleted a.txt'], notes: ['With what the setup changed, because the agent made it from a file that the setup had changed: c.txt.'] },
+  { name: 'copies the file', does: 'cp a.txt c.txt', files: ['added c.txt'], notes: ['Left out, because only the setup changed it: a.txt.', 'With what the setup changed, because the agent made it from a file that the setup had changed: c.txt.'] },
+  { name: 'takes the line of the setup out and changes another', does: "sed -i '' '/setup/d; s/two/2/' a.txt", files: ['changed a.txt'], notes: [] },
+  { name: 'makes a copy without the line of the setup', does: 'grep -v setup a.txt > c.txt', files: ['added c.txt'], notes: ['Left out, because only the setup changed it: a.txt.'] },
+  { name: 'writes in the line of the setup', does: "printf 'one\ntwo\nthree\nfour\nfive\n  setup\npackage\n' > a.txt", files: ['changed a.txt'], notes: ['With what the setup changed in it, because the agent changed it too: a.txt.'] },
+])('the card says where the work of the setup went when the agent $name', async ({ does, files, notes }) => {
+  const begun = await begin(does, { setup: SETUP });
+  expect([now(begun)!.sort(), result(begun).repositories.flatMap((one) => one.notes ?? [])]).toEqual([files, notes]);
+});
+
+test('the card also says it for a setup that only takes lines away or lets a file run, and for a line without an end', async () => {
+  const notes = async (setup: string, does: string) => result(await begin(does, { setup })).repositories.flatMap((one) => one.notes ?? []);
+  const said = ['With what the setup changed in it, because the agent changed it too: a.txt.'];
+  expect(await notes("sed -i '' /three/d a.txt", 'echo package >> a.txt')).toEqual(said);
+  expect(await notes("sed -i '' /three/d a.txt", "printf 'one\ntwo\nthree\n' > a.txt")).toEqual([]);
+  expect(await notes('chmod +x a.txt', 'echo package >> a.txt')).toEqual(said);
+  expect(await notes('printf setup >> a.txt', 'echo package >> a.txt')).toEqual(said);
 });

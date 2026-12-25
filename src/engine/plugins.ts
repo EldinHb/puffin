@@ -31,6 +31,7 @@ export class Plugins {
   private readonly stops = new Map<string, AbortController>();
   private readonly told = new Map<string, string>();
   private readonly onActed = new Set<() => void>();
+  private readonly onUser = new Set<() => void>();
   private acting: NodeJS.Timeout | undefined;
   /** The windows that follow something. */
   private readonly windows = new Set<Watches>();
@@ -80,10 +81,15 @@ export class Plugins {
 
   /** A window is hidden, or it is there again. That is said too each time the user comes back to it. */
   setInView(watches: Watches, isInView: boolean) {
-    if (isInView) {
-      this.hidden.delete(watches);
-      this.acted();
-    } else this.hidden.add(watches);
+    if (!isInView) return void this.hidden.add(watches);
+    this.hidden.delete(watches);
+    this.acted();
+    this.userActed();
+  }
+
+  /** The user is here, and did something. */
+  userActed() {
+    for (const tell of [...this.onUser]) tell();
   }
 
   private isInView(): boolean {
@@ -208,6 +214,10 @@ export class Plugins {
         this.onActed.add(tell);
         return () => void this.onActed.delete(tell);
       },
+      onUser: (tell) => {
+        this.onUser.add(tell);
+        return () => void this.onUser.delete(tell);
+      },
       changed: () => {
         if (this.halves.has(one.manifest.id)) this.tell(one); // Something of it can end after it was turned off.
       },
@@ -230,6 +240,8 @@ export class Plugins {
         runTests: (chatId, asksWhy) => this.chats.runTests(chatId, asksWhy),
         openFor: (chatId, places) => this.chats.openFor(chatId, places),
         stop: (chatId) => this.chats.stopTurn(chatId),
+        signedOut: (agentId) => this.chats.signedOut(agentId),
+        didNothing: (turnId) => this.chats.didNothing(turnId),
         afterTurn: (chatId) => {
           const turn = store.lastTurn(chatId);
           if (!turn) return Promise.reject(new ProblemError('not-found', 'This chat does not exist any more.'));

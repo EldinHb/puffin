@@ -11,7 +11,7 @@ import { watched } from '../watched.ts';
 import { git as contract, manifest, type GitState } from './contract.ts';
 import { OwnGit } from './own.ts';
 import { isSame, GitHub, type Address } from './github.ts';
-import { placesOf } from './address.ts';
+import { isOfGitHub, placesOf } from './address.ts';
 import { Pulls } from './pulls.ts';
 import { askAccount, askIssues, askOne, askPulls, asText, readLink } from './questions.ts';
 import { Reviews } from './review.ts';
@@ -342,7 +342,15 @@ export const gitWith = (paces: Paces) => ({
       },
       topics: {
         state: ({ repositoryId }, send, refuse) => follow(repositoryId, send, refuse),
-        account: ({ repositoryId }, send, refuse) => repeated<TopicValue<typeof contract, 'account'>>({ repository: null, login: null, problem: null }, async () => askAccount(github, await baseOf(repositoryId)))(send, refuse),
+        account: ({ repositoryId }, send, refuse) => {
+          let isOnGitHub = false; // Known before `gh` answers, or does not.
+          const look = async () => {
+            const at = await baseOf(repositoryId);
+            isOnGitHub = isOfGitHub(at);
+            return askAccount(github, at);
+          };
+          return repeated<Omit<TopicValue<typeof contract, 'account'>, 'isOnGitHub'>>({ repository: null, login: null, problem: null }, look)((value) => send({ ...value, isOnGitHub: isOnGitHub || value.repository !== null }), refuse);
+        },
         issues: ({ repositoryId, text }, send, refuse) => repeated<TopicValue<typeof contract, 'issues'>>({ issues: [], problem: null }, async () => ({ issues: await askIssues(github, await baseOf(repositoryId), text) }))(send, refuse),
         pulls: ({ repositoryId }, send, refuse) => repeated<TopicValue<typeof contract, 'pulls'>>({ pulls: [], problem: null }, async () => ({ pulls: await askPulls(github, await baseOf(repositoryId), repositoryId) }))(send, refuse),
         watches: (_, send) => watching.follow(send),

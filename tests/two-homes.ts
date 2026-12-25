@@ -3,7 +3,7 @@ import { constants, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, re
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, expect, vi } from 'vitest';
-import { step, withFaults } from './steps.ts';
+import { sideBySide, step, withFaults } from './steps.ts';
 import type { Chat, Item, ResultItem, Turn } from '../src/protocol/index.ts';
 import { identityOf } from '../src/engine/kept.ts';
 import { openRepository } from '../src/engine/repositories.ts';
@@ -139,14 +139,9 @@ export async function acceptIn(home: string, at = Infinity, onStep?: (store: Sto
 /** Does this for 0 up to the count, on all homes at once. */
 export async function forAll(count: number, work: (home: string, one: number) => Promise<string>) {
   const ends: string[] = [];
-  let hasFailed = false; // Then the others stop too, before the next test takes their homes.
-  const all = await Promise.allSettled(homes.map(async (home, first) => {
-    for (let one = first; one < count && !hasFailed; one += homes.length) ends.push(await work(home, one).catch((error: unknown) => {
-      hasFailed = true;
-      throw error;
-    }));
+  await sideBySide(homes.map((home, first) => async (isOver) => {
+    for (let one = first; one < count && !isOver(); one += homes.length) ends.push(await work(home, one));
   }));
-  for (const one of all) if (one.status === 'rejected') throw one.reason;
   return ends;
 }
 
@@ -161,10 +156,10 @@ export function useHomes(prepare = async () => {}, count = 8, extra: Parameters<
     homes = Array.from({ length: count }, (_, index) => join(room, `home-${index}`));
     await Promise.all(homes.map((home) => makeHome(home, extra)));
     await prepare();
-  }, 240_000);
+  }, 600_000);
   afterAll(() => {
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
     rmSync(room, { recursive: true, force: true, maxRetries: 5 });
-  }, 240_000);
+  }, 600_000);
 }

@@ -42,6 +42,8 @@ interface Options {
   onChange: (doc: Text, isFromDisk: boolean) => void;
   onScroll: () => void;
   onSave: () => void;
+  /** The user types, pastes or drops something where that is not possible. */
+  onRefused: () => void;
   /** A click on a number. Without it, a number does nothing. */
   onLine?: ((line: number, text: string) => void) | undefined;
 }
@@ -54,7 +56,10 @@ export class Editor {
   private readonly name = new Compartment();
   private path = '';
 
-  constructor(parent: HTMLElement, { doc, path, canWrite, onChange, onScroll, onSave, onLine }: Options) {
+  constructor(parent: HTMLElement, { doc, path, canWrite, onChange, onScroll, onSave, onRefused, onLine }: Options) {
+    const refuse = (_: Event, { state }: EditorView) => {
+      if (state.readOnly) onRefused();
+    };
     this.view = new EditorView({
       parent,
       state: EditorState.create({
@@ -81,7 +86,7 @@ export class Editor {
           EditorView.updateListener.of(({ docChanged, state, transactions }) => {
             if (docChanged) onChange(state.doc, transactions.every((one) => !one.docChanged || one.annotation(fromDisk)));
           }),
-          EditorView.domEventHandlers({ scroll: onScroll }),
+          EditorView.domEventHandlers({ scroll: onScroll, beforeinput: refuse, paste: refuse, cut: refuse, drop: refuse }),
           PROSE.test(path) ? EditorView.lineWrapping : [],
           this.writing.of(writes(canWrite)),
           this.language.of([]),

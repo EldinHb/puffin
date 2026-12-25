@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test';
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { weakText } from '../app/contrast.ts';
@@ -198,4 +198,111 @@ test('Git: a merge that is not finished says so, can be finished in a terminal, 
   await page.locator('#rail').getByRole('button', { name: 'Settings' }).click();
   await side.getByRole('button', { name: 'Kept files' }).click();
   await expect(page.locator('.content[data-focus]').getByRole('listitem').filter({ hasText: project })).toContainText('sum.js');
+});
+
+for (const umask of [0o022, 0o002]) {
+  test(`with umask ${umask.toString(8)}, what a command in the terminal makes has the rights of the user`, async ({ real }) => {
+    const own = process.umask(umask);
+    try {
+      await real.openScripted([]);
+      await real.ask('addProject', { folder: real.project });
+      const { id: repositoryId, brings } = real.repository();
+      await real.ask('trustRepository', { repositoryId, brings });
+      const page = await windowOf(real);
+      await page.keyboard.press('Control+b');
+      await page.keyboard.press('t');
+      await expect(page.locator('.content[data-focus] .xterm-screen')).toBeVisible();
+      await page.keyboard.type('mkdir made && echo 1 > made/one.txt && echo 2 > end.txt\n');
+      await expect.poll(() => existsSync(join(real.project, 'end.txt')), { timeout: 15_000 }).toBe(true);
+      expect(['made', 'made/one.txt'].map((name) => statSync(join(real.project, name)).mode & 0o777)).toEqual([0o777 & ~umask, 0o666 & ~umask]);
+    } finally {
+      process.umask(own);
+    }
+  });
+}
+
+test('a program in a terminal hears nothing of the pane keys, and one Control B when it is pressed twice', async ({ real }) => {
+  await real.openScripted([]);
+  await real.ask('addProject', { folder: real.project });
+  const { id: repositoryId, brings } = real.repository();
+  await real.ask('trustRepository', { repositoryId, brings });
+  const page = await windowOf(real);
+  const { keyboard } = page;
+  const strip = page.locator('.keystrip');
+  const hold = async (key: string) => {
+    for (let count = 0; count < 4; count++) await keyboard.down(key);
+    await keyboard.up(key);
+  };
+  await keyboard.press('Control+b');
+  await keyboard.press('t');
+  await expect(page.locator('.content[data-focus] .xterm-screen')).toBeVisible();
+  await keyboard.type('cat -v > keys.txt; echo end > end.txt\n');
+  await expect(page.locator('.tab').filter({ hasText: 'cat' })).toBeVisible({ timeout: 15_000 });
+
+  await keyboard.type('a');
+  await keyboard.press('Control+b');
+  await keyboard.press('Escape');
+  await keyboard.type('b');
+  await keyboard.press('Control+b');
+  for (const key of ['q', 'Shift', 'Shift+Q', '1']) await keyboard.press(key); // Not one of these does something.
+  await expect(strip).toBeVisible();
+  await hold('Escape');
+  await expect(strip).toHaveCount(0);
+  await keyboard.type('c');
+  // Beside it, and back.
+  await keyboard.press('Control+b');
+  await keyboard.press('Shift+Backslash');
+  await expect(page.locator('.pane')).toHaveCount(2);
+  await keyboard.press('Escape');
+  await keyboard.press('Control+b');
+  await keyboard.press('ArrowLeft');
+  await keyboard.press('Escape');
+  await expect(page.locator('.content[data-focus] .xterm-helper-textarea')).toBeFocused();
+  await keyboard.type('d');
+  // Held it is one press, and twice is one for the program.
+  await keyboard.down('Control');
+  await hold('b');
+  await expect(strip).toBeVisible();
+  await hold('b');
+  await keyboard.up('Control');
+  await expect(strip).toHaveCount(0);
+  await keyboard.type('e\n');
+  await keyboard.press('Control+d');
+  await expect.poll(() => existsSync(join(real.project, 'end.txt'))).toBe(true);
+  expect(readFileSync(join(real.project, 'keys.txt'), 'utf8')).toBe('abcd^Be\n');
+});
+
+test('a program in a terminal goes on without its tab and without the window, is found again, and stops', async ({ real }) => {
+  await real.openScripted([]);
+  await real.ask('addProject', { folder: real.project });
+  const { id: repositoryId, brings } = real.repository();
+  await real.ask('trustRepository', { repositoryId, brings });
+  let page = await windowOf(real);
+  const isRunning = () => {
+    try {
+      return execFileSync('pgrep', ['-f', '^sleep 61234$'], { encoding: 'utf8' }).trim() !== '';
+    } catch {
+      return false; // It found none.
+    }
+  };
+  await page.keyboard.press('Control+b');
+  await page.keyboard.press('t');
+  await expect(page.locator('.content[data-focus] .xterm-screen')).toBeVisible();
+  await page.keyboard.type('sleep 61234\n');
+  await expect(page.locator('.tab').filter({ hasText: 'sleep' })).toBeVisible({ timeout: 15_000 });
+  await page.keyboard.press('Control+b');
+  await page.keyboard.press('x');
+  await real.app!.close(); // The engine stays, because something runs.
+  expect(isRunning()).toBe(true);
+
+  await real.open(real.last);
+  page = await windowOf(real);
+  if ((await page.locator('#side[inert]').count()) > 0) await open(page, 'Projects and chats');
+  const list = page.locator('#side').getByRole('region', { name: 'Terminals without a tab' });
+  await expect(list).toContainText('sleep');
+  await list.getByRole('button', { name: 'Stop sleep' }).click();
+  await expect.poll(isRunning).toBe(false);
+  await expect(list).toContainText('Ended'); // It keeps its place while the pointer is there.
+  await page.mouse.move(700, 400);
+  await expect(list).toHaveCount(0);
 });

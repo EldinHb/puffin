@@ -7,6 +7,9 @@ import { git as contract, manifest, type Commit, type GitFile, type GitState, ty
 
 /** While a file with this name is in the data folder, where the engine runs, nobody is signed in to GitHub. */
 const SIGNED_OUT = 'github-signed-out';
+/** The same for `gh` that is not there, and for a repository that is not on GitHub. */
+const NO_GH = 'github-no-gh';
+const ELSEWHERE = 'not-on-github';
 const HOUR = 60 * 60 * 1000;
 const ME = { login: 'sam', isBot: false };
 const NOOR = { login: 'noor', isBot: false };
@@ -82,8 +85,11 @@ export const fakeGit = (pace = 15) => ({
     };
 
     // ---- GitHub ----
+    // In the words of address.ts and github.ts.
     const problem = (): Problem | null =>
-      existsSync(SIGNED_OUT) ? { code: 'github-unavailable', message: 'You are not signed in to GitHub.', fix: 'Run `gh auth login` in a terminal. Puffin notices it by itself.' } : null;
+      existsSync(ELSEWHERE) ? { code: 'github-unavailable', message: 'No remote of this repository is on GitHub.', fix: 'Add one in a terminal with `git remote add origin <address>`.' }
+      : existsSync(NO_GH) ? { code: 'github-unavailable', message: 'GitHub’s program `gh` is not on this computer.', fix: 'Install it, for example with `brew install gh`, and sign in with `gh auth login`. Puffin notices it by itself.' }
+      : existsSync(SIGNED_OUT) ? { code: 'github-unavailable', message: 'You are not signed in to GitHub.', fix: 'Run `gh auth login` in a terminal. Puffin notices it by itself.' } : null;
     const signedIn = () => {
       const wrong = problem();
       if (wrong) throw new ProblemError(wrong.code, wrong.message, wrong.fix);
@@ -128,7 +134,11 @@ export const fakeGit = (pace = 15) => ({
       if (isOver()) return host.chats.changeItem(itemId, { state: 'stopped' });
       if (turn.state !== 'done') {
         host.chats.changeItem(itemId, { state: 'stopped' });
-        host.chats.addItem(watch.chatId, { kind: 'watch', source: watch.source, why: 'tests-fail', text: 'The agent stopped before the work was finished. Nothing was pushed or answered.', note: null, comments: [], state: 'open' });
+        const isSignedOut = turn.problem?.code === 'agent-not-signed-in';
+        host.chats.addItem(watch.chatId, {
+          kind: 'watch', source: watch.source, why: isSignedOut ? 'signed-out' : 'tests-fail', note: null, comments: [], state: 'open',
+          text: `${isSignedOut ? 'The agent could not begin 5 times. Nobody is signed in to the fake agent. Sign in in a terminal. Then choose Go on.' : 'The agent stopped before the work was finished.'} Nothing was pushed or answered.`,
+        });
         return void setWatch(now, { state: 'needs-you' });
       }
       setWatch(now, { state: 'sending' });
@@ -387,9 +397,16 @@ export const fakeGit = (pace = 15) => ({
       topics: {
         state: state.topic,
         account: (_, send) => {
-          const wrong = problem();
-          send({ repository: 'garden/greenhouse', login: wrong ? null : ME.login, problem: wrong });
-          return () => {};
+          let told: string | null | undefined;
+          const look = () => {
+            const wrong = problem();
+            if (told === (wrong?.message ?? null)) return;
+            told = wrong?.message ?? null;
+            send({ repository: wrong ? null : 'garden/greenhouse', login: wrong ? null : ME.login, isOnGitHub: !existsSync(ELSEWHERE), problem: wrong });
+          };
+          look();
+          const timer = setInterval(look, 500);
+          return () => clearInterval(timer);
         },
         issues: ({ text }, send) => {
           const wrong = problem();

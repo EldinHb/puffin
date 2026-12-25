@@ -1,5 +1,5 @@
 import { timingSafeEqual } from 'node:crypto';
-import { rmSync } from 'node:fs';
+import { chmodSync, rmSync } from 'node:fs';
 import { createServer, type Server, type Socket } from 'node:net';
 import { explained } from '../system/problems.ts';
 import { logFault } from './log.ts';
@@ -75,7 +75,10 @@ export class EngineServer {
     rmSync(this.options.socketPath, { force: true });
     return new Promise((resolve, reject) => {
       this.server.once('error', reject);
-      this.server.listen(this.options.socketPath, resolve);
+      this.server.listen(this.options.socketPath, () => {
+        chmodSync(this.options.socketPath, 0o600);
+        resolve();
+      });
     });
   }
 

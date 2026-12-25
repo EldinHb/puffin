@@ -29,7 +29,8 @@ export async function checkAntigravity(program: AgentProgram): Promise<string[]>
   return [`Puffin was tested with Antigravity ${TESTED.join('.')}, and you have ${version.join('.')}. When something is off, that can be why.`];
 }
 
-export const notSignedIn = () => new ProblemError('agent-not-signed-in', 'Nobody is signed in to Antigravity.', 'Run `agy login` in a terminal and sign in there. Puffin notices it by itself.');
+/** `then` is what the user does after signing in. */
+export const notSignedIn = (then = 'Then choose Continue.') => new ProblemError('agent-not-signed-in', 'Nobody is signed in to Antigravity.', `Run \`agy login\` in a terminal and sign in there. ${then}`);
 
 /** A session would tell more, but would also leave an empty conversation in the user's list. */
 export async function listModels({ path, env }: AgentProgram): Promise<string> {
@@ -37,7 +38,7 @@ export async function listModels({ path, env }: AgentProgram): Promise<string> {
     return (await run(path, ['models'], { env, timeout: 30_000 })).stdout;
   } catch (error) {
     const { stdout = '', stderr = '' } = error as { stdout?: string; stderr?: string };
-    if (/sign in/i.test(stdout + stderr)) throw notSignedIn();
+    if (/sign in/i.test(stdout + stderr)) throw notSignedIn('Puffin notices it by itself.');
     throw error;
   }
 }

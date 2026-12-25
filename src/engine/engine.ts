@@ -94,6 +94,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
       },
       updateChat: async (params) => {
         await chats.updateChat(params);
+        plugins.userActed();
         return {};
       },
       setDefaultMode: ({ agentId, modeId }) => {
@@ -106,6 +107,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
       },
       sendMessage: (params) => {
         chats.sendMessage(params);
+        plugins.userActed();
         return {};
       },
       takeBackMessage: ({ chatId, messageId }) => ({ text: chats.takeBackMessage(chatId, messageId) }),
@@ -123,6 +125,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
       },
       continueChat: ({ chatId }) => {
         chats.continueChat(chatId);
+        plugins.userActed();
         return {};
       },
       stopTurn: ({ chatId }) => {
@@ -241,7 +244,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
     }
     if (server.hasWindows() && now - agentsCheckedAt >= AGENT_CHECK) {
       agentsCheckedAt = now;
-      void chats.findAgents((agent) => agent.problem !== null);
+      void chats.findAgents('inTrouble');
     }
   }, 200);
 

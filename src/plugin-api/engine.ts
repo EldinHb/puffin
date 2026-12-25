@@ -1,5 +1,5 @@
 import type { z } from 'zod';
-import type { ChangedFile, Chat, ChatRepository, Item, KeptCommit, Manifest, Params, Place, Source, TestRun, Turn } from '../protocol/index.ts';
+import type { ChangedFile, Chat, ChatRepository, Item, KeptCommit, Manifest, Params, Problem, Place, Source, TestRun, Turn } from '../protocol/index.ts';
 import type { CallParams, CallResult, Contract, TopicParams, TopicValue } from './contract.ts';
 
 /** The part of a plugin that runs in the engine. */
@@ -103,6 +103,8 @@ export interface Host {
   acted: () => void;
   /** Tells when the user, an agent or a program in a terminal can have changed files, and when the user comes back to the window. Returns what ends it. */
   onActed(tell: () => void): () => void;
+  /** Tells when the user comes back to the window, or writes or chooses something in a chat. Returns what ends it. */
+  onUser(tell: () => void): () => void;
   /** False while every window that follows something is hidden. `onActed` tells when that ends. */
   isInView(): boolean;
   /** `running` says something else now. After a call it is asked by itself. */
@@ -133,6 +135,10 @@ export interface Host {
     stop(chatId: string): void;
     /** Lets the agent do something that the user asked with a button. Refused while it works. */
     ask(chatId: string, text: string): void;
+    /** Asks this agent now whether somebody is signed in. Null when somebody is, and otherwise what it says. What starts an agent by itself asks this first, and starts nothing while it says no. */
+    signedOut(agentId: string): Promise<Problem | null>;
+    /** Whether this turn failed because nobody was signed in, before the agent did anything. False when that is not known. */
+    didNothing(turnId: string): boolean;
     /** The last turn, once no agent is working in the chat. Also after a restart. */
     afterTurn(chatId: string): Promise<Turn>;
     /** An item in the last turn of the chat, such as a draft that waits for the user. Returns its id. With an `id` that is there already, nothing happens. */

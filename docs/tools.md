@@ -65,7 +65,7 @@ node-pty needs care when packaging: its `spawn-helper` is not executable after a
 
 What is on the screen follows the disk in two ways: `watched.ts` hears what the system says, and `looking.ts` looks by itself. Any new view of the disk needs both.
 
-- **When:** every two seconds, and at once after a change by the user, a step of an agent, the end of a command in a terminal, and when the user comes back to the window (`setInView`, which a window also says each time it connects). After its own work, git reads the state again without waiting for either.
+- **When:** every two seconds, and at once after a change by the user, a step of an agent, the end of a command in a terminal, and when the user comes back to the window (`setInView`, which a hidden window also says when it connects). After its own work, git reads the state again without waiting for either.
 - **At what:** the open file and the open folders. For git, `glance.ts` compares the times and sizes of git's own files, of all files that git follows and of their folders. No program runs for that. `git status` runs when something is different, and after 30 seconds to be sure: a file in a folder that was empty is only seen then, when the system did not tell it.
 - **How much:** by itself never more than about a twentieth of the time. In a very large repository it looks less often instead. Nothing on the screen, or a hidden window: nothing. All views of one folder share one look at its files. When `git status` runs, only what it names is looked at again, not all files.
 - **On a slow disk** the engine goes on answering: a look at many files gives others a turn every 5 ms.
@@ -155,6 +155,7 @@ The database holds each comment by GitHub's own id, with what was decided and a 
 
 - The order is fixed: push, check it, answer, resolve, ask again. So no answer claims what is not there.
 - Work that was cut off before the push starts over in a clean copy, at most twice.
+- **Nobody signed in to the agent.** Before each turn the watch asks the agent itself. While that says no, no turn starts, the copy stays as it is, and it is asked again: every minute at first, and after three noes less and less often, up to every ten minutes. All watches of an agent share one answer, because asking can start its program. When the user comes back to the window, or writes or chooses something in a chat, it is asked at once. When it says yes and a turn still fails on it before the agent did anything, the next one waits twice as long each time, up to half an hour. After five the user gets a card. That goes away when they choose Go on, or when the agent said no and then yes. A turn in which the agent did something counts as cut off.
 - `tests/watch-again.test.ts` breaks off each of these steps, before and after it arrived, and with an engine that stops.
 - The mark names the installation. When another Puffin works on the same pull request, this one stops.
 - **What stays possible:** GitHub has no key that refuses a second answer. If it shows an answer much later than it took it, a double one could follow. We rather stop and ask than send again.

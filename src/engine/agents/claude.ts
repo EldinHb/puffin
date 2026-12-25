@@ -105,7 +105,7 @@ export class ClaudeAgent implements AgentAdapter {
       signedIn ||= found?.hasKey ?? false; // Its short answer has been wrong. A session knows what it works with.
       agent.subscription = found?.subscription;
       agent.defaultModelId = agent.models[0]?.id ?? null;
-      if (!signedIn) throw notSignedIn();
+      if (!signedIn) throw notSignedIn('Puffin notices it by itself.');
     } catch (error) {
       if (!(error instanceof ProblemError)) logFault('asking Claude Code what it has', error);
       agent.problem =

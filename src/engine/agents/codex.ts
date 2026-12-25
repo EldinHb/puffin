@@ -113,7 +113,7 @@ export class CodexAgent implements AgentAdapter {
       agent.models = models;
       this.modelNames = new Map(models.map(({ id, name }) => [id, name]));
       agent.defaultModelId = models.find(({ id }) => id === config.model)?.id ?? models[0]?.id ?? null;
-      if (!isSignedIn) throw notSignedIn();
+      if (!isSignedIn) throw notSignedIn('Puffin notices it by itself.');
     } catch (error) {
       if (!(error instanceof ProblemError)) logFault('asking Codex what it has', error);
       agent.problem = error instanceof ProblemError ? toProblem(error) : { code: 'agent-unavailable', message: 'Codex did not answer.', fix: 'Run `codex doctor` in a terminal to see what is wrong.' };
