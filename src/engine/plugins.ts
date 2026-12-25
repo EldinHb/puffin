@@ -35,8 +35,10 @@ export class Plugins {
   private readonly onActed = new Set<() => void>();
   private readonly onUser = new Set<() => void>();
   private acting: NodeJS.Timeout | undefined;
-  /** The windows that follow something, and whether each is hidden. */
-  private readonly windows = new Map<Watches, boolean>();
+  /** The windows that follow something. */
+  private readonly windows = new Set<Watches>();
+  /** Those of all windows that are hidden. A window says so when it connects, before it follows something. */
+  private readonly hidden = new WeakSet<Watches>();
 
   constructor(
     private readonly store: Store,
@@ -89,8 +91,8 @@ export class Plugins {
 
   /** A window is hidden, or it is there again. That is said too each time the user comes back to it. */
   setInView(watches: Watches, isInView: boolean) {
-    this.windows.set(watches, !isInView);
-    if (!isInView) return;
+    if (!isInView) return void this.hidden.add(watches);
+    this.hidden.delete(watches);
     this.acted();
     this.userActed();
   }
@@ -101,8 +103,8 @@ export class Plugins {
   }
 
   private isInView(): boolean {
-    for (const watches of this.windows.keys()) if (!watches.size) this.windows.delete(watches); // It is closed, or follows nothing.
-    return [...this.windows.values()].some((isHidden) => !isHidden);
+    for (const watches of this.windows) if (!watches.size) this.windows.delete(watches); // It is closed, or follows nothing.
+    return [...this.windows].some((watches) => !this.hidden.has(watches));
   }
 
   /** What stands behind something that a chat is about. */
@@ -155,7 +157,7 @@ export class Plugins {
       stop?.();
     };
     watches.set(watchId, end);
-    if (!this.windows.has(watches)) this.windows.set(watches, false);
+    this.windows.add(watches);
     all.add(end);
     try {
       stop = await half.topics[topic]!(given, (next: TopicValue<Contract, string>) => {
