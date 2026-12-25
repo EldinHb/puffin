@@ -49,6 +49,40 @@ test('the rail, tabs, commands and keys come from the plugins, and go when one i
   await openFile(garden, 'warning.ts');
 });
 
+test('a save that is refused says why and what to do, and what was typed stays', async ({ garden }) => {
+  const { page } = garden;
+  await openFile(garden, 'src', 'frost', 'warning.ts');
+  await editor(garden).click();
+  await page.keyboard.press('Meta+ArrowDown');
+  await page.keyboard.type('// all at once');
+  await page.keyboard.press('Meta+s');
+  const refused = garden.view.getByRole('alert');
+  await expect(refused).toContainText('src/frost/warning.ts has more than one kind of line end, and too much changed in it at once to see which line had which. Nothing was changed. Change less between two saves');
+  await expect(editor(garden)).toContainText('// all at once');
+  await expect(editor(garden)).toBeFocused();
+  await expect(mark(garden, 'warning.ts')).toBeVisible();
+  await expect(garden.view.getByRole('button', { name: 'Save' })).toBeEnabled();
+  for (const theme of ['light mode', 'dark mode', 'ledger']) {
+    await garden.palette(theme);
+    await garden.settled();
+    expect.soft((await weakText(page)).weak, theme).toEqual([]);
+  }
+  await page.waitForTimeout(400); // It is kept a moment after the last key.
+  await page.reload();
+  await expect(editor(garden)).toContainText('// all at once');
+  await expect(mark(garden, 'warning.ts')).toBeVisible();
+
+  await editor(garden).click();
+  await page.keyboard.press('Meta+s');
+  await expect(refused).toBeVisible();
+  await page.keyboard.press('Meta+ArrowDown');
+  for (let left = '// all at once'.length; left; left--) await page.keyboard.press('Backspace');
+  await expect(refused).toHaveCount(0); // There is nothing to save any more.
+  await page.keyboard.type('// less');
+  await page.keyboard.press('Meta+s');
+  await expect(mark(garden, 'warning.ts')).toHaveCount(0);
+});
+
 test('a file: change it, save it, and what is not saved is still there after a restart', async ({ garden }) => {
   const { page } = garden;
   await openFile(garden, 'src', 'frost', 'warning.ts');

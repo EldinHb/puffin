@@ -200,6 +200,7 @@ With the fake agent these play in memory, and nothing is sent:
 | Do | Shows |
 | --- | --- |
 | Write a file with “somebody else” in it | It changes on the disk a moment later |
+| Save a file with “all at once” in it | A refusal, as of a file with mixed line ends in which too much changed |
 | `serve`, `flood`, `exit` in a terminal | A program that goes on, 3 MB of output, the end |
 | Commit with “hook” in the message | A hook that says no |
 | Fetch, then pull | Both sides have new commits |
