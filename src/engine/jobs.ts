@@ -11,6 +11,8 @@ export interface Put {
   branch: string;
   head: string;
   tree: string;
+  /** How the copy was when this was decided. What is neither that nor this, someone changed since then. */
+  from?: string;
   /** The head is a commit of the user, on which the work goes on. */
   isOnto?: boolean;
   /** What still has to be solved in these files. */
@@ -32,7 +34,10 @@ export type Job =
   | { kind: 'put'; id: string; chatId: string; puts: Put[] }
   /** After an Accept: looking a moment later whether something was still saved in what it replaced. */
   | { kind: 'late'; id: string; itemId: string; places: { repositoryId: string; repository: string; branch: string }[] }
-  /** After a rewind, its undo or Bring back: the card still has to show what is in the copies now. */
-  | { kind: 'look'; id: string; chatId: string }
+  /**
+   * After a rewind, its undo, throwing away, Bring back and bringing up to date: the card still has to show what is in
+   * the copies now. Stored in one step with the `put`, and with what these change in the chat.
+   */
+  | { kind: 'look'; id: string; chatId: string; /** There is nothing to look for, only the put. */ isClean?: true }
   /** A copy that goes, or that is still being made. */
   | { kind: 'remove'; id: string; top: string; identity: string; about?: Partial<About>; setUp?: SetUp };

@@ -100,6 +100,7 @@ export const accept = (result: ResultItem, newBranch?: string) =>
       throw error;
     });
     forgetMessages(result.chatId);
+    setProblem(result.chatId, undefined); // Such as that this had to be finished first.
   });
 
 /** How often a result became something else under the same id, so that its lines are read again. */
