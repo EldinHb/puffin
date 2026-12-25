@@ -8,6 +8,7 @@ const row = (page: Page, name: string) => page.locator('#side .item').filter({ h
 const editor = (garden: Puffin) => garden.view.locator('.cm-content');
 const screen = (garden: Puffin) => garden.view.locator('.xterm-accessibility-tree');
 const category = (page: Page, name: string) => page.locator('#rail').getByRole('button', { name, exact: true });
+const withoutTab = (page: Page) => page.locator('#side').getByRole('region', { name: 'Terminals without a tab' });
 const mark = (garden: Puffin, name: string) => garden.tab(name).locator('.dot');
 
 async function openFile(garden: Puffin, ...path: string[]) {
@@ -328,9 +329,10 @@ test('a terminal: gets the keys, keeps its text, and a program in it goes on wit
   await expect(screen(garden)).toContainText('You typed: hello');
   await expect(garden.tab('serve')).toBeVisible();
   await garden.paneKey('x');
-  await expect(page.locator('.snack')).toContainText('serve goes on without its tab.');
-  await page.getByRole('button', { name: 'Open in this pane' }).click();
-  await page.getByRole('menuitem', { name: /^serve/ }).click();
+  await expect(page.locator('.snack')).toContainText('serve goes on without its tab. You find it in the list of chats.');
+  await category(page, 'Projects and chats').click(); // Closed until there is a chat.
+  await withoutTab(page).getByRole('button', { name: /^serve/ }).click();
+  await expect(withoutTab(page)).toHaveCount(0);
   await expect(screen(garden)).toContainText('Listening on http://localhost:5173');
   await page.keyboard.press('Control+c');
   await expect(garden.tab('Terminal')).toBeVisible();
@@ -343,6 +345,62 @@ test('a terminal: gets the keys, keeps its text, and a program in it goes on wit
   await expect(garden.view.getByText('The shell ended.')).toHaveCount(0);
   await page.keyboard.type('fresh\n');
   await expect(screen(garden)).toContainText('You typed: fresh');
+});
+
+test('a program without a tab is found again after a restart, opened and stopped', async ({ garden }) => {
+  await garden.paneKey('t');
+  await expect(screen(garden)).toContainText('garden %');
+  await garden.page.keyboard.type('serve\n');
+  await expect(garden.tab('serve')).toBeVisible();
+  await garden.paneKey('x');
+  await category(garden.page, 'Projects and chats').click();
+  await expect(withoutTab(garden.page)).toContainText('serve');
+
+  await garden.app.close();
+  await garden.open();
+  const { page } = garden;
+  const serve = withoutTab(page).getByRole('button', { name: /^serve/ });
+  await expect(serve).toContainText('garden-planner');
+  await serve.press('Enter');
+  await expect(screen(garden)).toContainText('Listening on http://localhost:5173');
+  await expect(withoutTab(page)).toHaveCount(0);
+
+  await garden.paneKey('x');
+  for (const theme of ['light mode', 'dark mode', 'ledger']) {
+    await garden.palette(theme);
+    await garden.settled();
+    expect.soft((await weakText(page)).weak, theme).toEqual([]);
+  }
+  await withoutTab(page).getByRole('button', { name: 'Stop serve' }).press('Enter');
+  await expect(withoutTab(page)).toHaveCount(0);
+  expect(await page.evaluate(() => document.activeElement !== document.body)).toBe(true);
+  // It is really gone, and not only out of the list.
+  await page.reload();
+  await expect(page.locator('#side')).toContainText('garden-planner');
+  await expect(withoutTab(page)).toHaveCount(0);
+});
+
+test('typing in a file that is read-only says why, and what was typed before stays', async ({ garden }) => {
+  const { page } = garden;
+  await openFile(garden, 'src', 'frost', 'warning.ts');
+  await editor(garden).click();
+  await page.keyboard.press('Meta+ArrowDown');
+  await page.keyboard.type('// read-only');
+  await page.keyboard.press('Meta+s');
+  await expect(mark(garden, 'warning.ts')).toHaveCount(0);
+  const why = garden.view.getByRole('alert');
+  await page.keyboard.press('ArrowUp');
+  await expect(why).toHaveCount(0); // Reading says nothing.
+  await page.keyboard.type('x');
+  await expect(why).toContainText('This file is read-only.');
+  await expect(why.getByRole('button', { name: 'Show in Finder' })).toBeVisible();
+  await expect(editor(garden)).toBeFocused();
+  await expect(editor(garden)).toContainText('// read-only');
+  for (const theme of ['light mode', 'dark mode', 'ledger']) {
+    await garden.palette(theme);
+    await garden.settled();
+    expect.soft((await weakText(page)).weak, theme).toEqual([]);
+  }
 });
 
 test('who types in a tab goes on typing after the palette and the pane keys', async ({ garden }) => {

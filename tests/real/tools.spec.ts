@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test';
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { weakText } from '../app/contrast.ts';
@@ -214,4 +214,58 @@ test('a schedule begins in a project that can have copies, and one that cannot s
   git(bare, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '--allow-empty', '-m', 'First');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Run now' })).toBeVisible();
+});
+
+for (const umask of [0o022, 0o002]) {
+  test(`with umask ${umask.toString(8)}, what a command in the terminal makes has the rights of the user`, async ({ real }) => {
+    const own = process.umask(umask);
+    try {
+      await real.openScripted([]);
+      await real.ask('addProject', { folder: real.project });
+      const { id: repositoryId, brings } = real.repository();
+      await real.ask('trustRepository', { repositoryId, brings });
+      const page = await windowOf(real);
+      await page.keyboard.press('Control+b');
+      await page.keyboard.press('t');
+      await expect(page.locator('.content[data-focus] .xterm-screen')).toBeVisible();
+      await page.keyboard.type('mkdir made && echo 1 > made/one.txt && echo 2 > end.txt\n');
+      await expect.poll(() => existsSync(join(real.project, 'end.txt')), { timeout: 15_000 }).toBe(true);
+      expect(['made', 'made/one.txt'].map((name) => statSync(join(real.project, name)).mode & 0o777)).toEqual([0o777 & ~umask, 0o666 & ~umask]);
+    } finally {
+      process.umask(own);
+    }
+  });
+}
+
+test('a program in a terminal goes on without its tab and without the window, is found again, and stops', async ({ real }) => {
+  await real.openScripted([]);
+  await real.ask('addProject', { folder: real.project });
+  const { id: repositoryId, brings } = real.repository();
+  await real.ask('trustRepository', { repositoryId, brings });
+  let page = await windowOf(real);
+  const isRunning = () => {
+    try {
+      return execFileSync('pgrep', ['-f', '^sleep 61234$'], { encoding: 'utf8' }).trim() !== '';
+    } catch {
+      return false; // It found none.
+    }
+  };
+  await page.keyboard.press('Control+b');
+  await page.keyboard.press('t');
+  await expect(page.locator('.content[data-focus] .xterm-screen')).toBeVisible();
+  await page.keyboard.type('sleep 61234\n');
+  await expect(page.locator('.tab').filter({ hasText: 'sleep' })).toBeVisible({ timeout: 15_000 });
+  await page.keyboard.press('Control+b');
+  await page.keyboard.press('x');
+  await real.app!.close(); // The engine stays, because something runs.
+  expect(isRunning()).toBe(true);
+
+  await real.open(real.last);
+  page = await windowOf(real);
+  if ((await page.locator('#side[inert]').count()) > 0) await open(page, 'Projects and chats');
+  const list = page.locator('#side').getByRole('region', { name: 'Terminals without a tab' });
+  await expect(list).toContainText('sleep');
+  await list.getByRole('button', { name: 'Stop sleep' }).click();
+  await expect(list).toHaveCount(0);
+  await expect.poll(isRunning).toBe(false);
 });

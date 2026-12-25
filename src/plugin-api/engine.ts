@@ -172,6 +172,10 @@ export interface Host {
     stop(chatId: string): void;
     /** Lets the agent do something that the user asked with a button. Refused while it works. */
     ask(chatId: string, text: string): void;
+    /** Asks this agent now whether somebody is signed in. Null when somebody is, and otherwise what it says. What starts an agent by itself asks this first, and starts nothing while it says no. */
+    signedOut(agentId: string): Promise<Problem | null>;
+    /** Whether this turn failed because nobody was signed in, before the agent did anything. False when that is not known. */
+    didNothing(turnId: string): boolean;
     /** The last turn, once no agent is working in the chat. Also after a restart. */
     afterTurn(chatId: string): Promise<Turn>;
     /** An item in the last turn of the chat, such as a draft that waits for the user. Returns its id. With an `id` that is there already, nothing happens. */

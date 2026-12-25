@@ -149,9 +149,10 @@ const withoutFrame = (output: string) =>
 
 function problemFor(message: string): ProblemError {
   const status = Number(/Error (\d{3})\b/.exec(message)?.[1]);
+  const isOfGoogle = /^agent executor error: (?:[^:]*: )?Error \d{3}, Message: /.test(message); // Not one that a tool or a server got.
   const said = /Message: ([\s\S]*?)(?:, Status: |$)/.exec(message)?.[1] ?? message.replace(/^agent executor error: /, '');
   const failed = (text: string, fix: string) => new ProblemError('agent-failed', text, fix);
-  if (status === 401) return notSignedIn();
+  if (status === 401 && isOfGoogle) return notSignedIn();
   if (/quota|usage limit|limit reached|credits/i.test(said)) return failed(`Your Antigravity limit is reached. ${said}`, 'Wait until it is free again, then choose Continue. Or choose another agent in a new chat.');
   if (status === 429 || status === 503) return failed('Google is too busy for this at the moment.', 'Wait a minute, then choose Continue.');
   if (/token count|context (window|length)/i.test(said)) return failed('This chat has become too long for the model.', 'Start a new chat, or choose a model with more room.');

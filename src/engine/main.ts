@@ -1,7 +1,7 @@
 import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { connectionKey, copiesFolder, openDataFolder } from '../system/data-folder.ts';
+import { closeToOthers, connectionKey, copiesFolder, openDataFolder, privateFile } from '../system/data-folder.ts';
 import { AntigravityAgent } from './agents/antigravity.ts';
 import { ClaudeAgent } from './agents/claude.ts';
 import { CodexAgent } from './agents/codex.ts';
@@ -33,9 +33,6 @@ if (!folder || !socketPath || !agent) throw new Error('Usage: engine.js <data fo
 // Electron's binary runs as plain Node because of this. The programs we start must not inherit it.
 delete process.env.ELECTRON_RUN_AS_NODE;
 
-// Everything in the data folder, including the socket, is for this user only.
-process.umask(0o077);
-
 // Without this, Node writes the whole error to engine.log, with whatever is in it.
 process.on('uncaughtException', (error) => {
   logFault('something nobody handled', error);
@@ -49,6 +46,8 @@ function cannotStart(error: unknown): never {
 
 try {
   openDataFolder(folder);
+  // The umask stays that of the user, because agents, git and terminals get it from here. So each file of ours says itself that it is for this user only.
+  for (const place of [folder, copiesFolder(folder)]) closeToOthers(place);
 } catch (error) {
   cannotStart(error);
 }
@@ -56,7 +55,7 @@ try {
 // One engine per data folder. The system frees this lock when the process ends, also after a crash.
 // An engine that is just closing gets a few seconds to do so. `stop` uses the lock, which also keeps
 // it from being collected as garbage: that would free it while we run.
-const lock = new DatabaseSync(join(folder, 'engine.lock'));
+const lock = new DatabaseSync(privateFile(join(folder, 'engine.lock')));
 try {
   lock.exec('pragma busy_timeout = 5000; begin exclusive');
 } catch {
@@ -87,7 +86,7 @@ const engine = await startEngine({
   onDamaged: stop,
   onDone: stop,
 }).catch(cannotStart);
-writeFileSync(join(folder, 'engine.pid'), String(process.pid));
+writeFileSync(join(folder, 'engine.pid'), String(process.pid), { mode: 0o600 });
 
 process.on('SIGTERM', stop);
 

@@ -129,7 +129,7 @@ describe.each(Object.keys(ACTIONS))('%s', (name) => {
     const { store, results } = open(home);
     const names: string[] = [];
     const onStep = (name: string) => void (name.startsWith('after ') || names.push(name));
-    const { faults } = await withFaults({ isEveryGit: true, onStep, ...given }, () => act(results, store).catch(() => {}));
+    const { faults } = await withFaults({ isEveryGit: true, onStep, mayMiss: true, ...given }, () => act(results, store).catch(() => {}));
     return { store, results, faults, names };
   };
 
@@ -141,9 +141,15 @@ describe.each(Object.keys(ACTIONS))('%s', (name) => {
     const all = whole.names.map((_, index) => index + 1);
     const chosen = all.filter((_, index) => (EVERY_STEP ? index % PARTS === PART : index % Math.ceil(all.length / 12) === 0 || index < 3 || index >= all.length - 9));
     const ends = await forAll(chosen.length, async (home, index) => {
-      const at = chosen[index]!;
-      const about = `step ${at} of ${whole.faults.count}`;
-      const { store, results, faults } = await run(home, { at, ...HOW[how as keyof typeof HOW] });
+      // Git needs a few calls more or less each time. When there were fewer than this, it breaks off at the last one of those.
+      const tried = async (at: number): ReturnType<typeof run> => {
+        const one = await run(home, { at, ...HOW[how as keyof typeof HOW] });
+        if (one.faults.count >= at) return one;
+        one.store.close();
+        return tried(one.faults.count);
+      };
+      const { store, results, faults } = await tried(chosen[index]!);
+      const about = `step ${faults.at} of ${whole.faults.count}`;
       const kind = `${about} (${faults.kind})`;
       // When nothing can be written any more, the card cannot say it either. Then it cannot be accepted.
       const isUnsaid = faults.isAlways && faults.kind === 'store' && !isMarked(store) && store.jobs().some((job) => job.kind === 'look');
@@ -193,9 +199,14 @@ test('a crash at the end of a look does not make the next one say that there is 
     engine.store.close();
     return faults.count;
   };
-  const count = await act({});
-  for (let at = count - 14; at <= count; at += 1) {
-    await act({ at });
+  let count = await act({});
+  for (let left = 14; left >= 0; left--) {
+    let at = count - left;
+    // Git needs a few calls more or less each time. A run that ended before the step proves nothing, so it is done again.
+    for (let seen = await act({ at, mayMiss: true }); seen < at; seen = await act({ at, mayMiss: true })) {
+      count = seen;
+      at = count - left;
+    }
     const next = open(home);
     await next.results.start();
     const card = last(next.store)!;

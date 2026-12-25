@@ -11,12 +11,14 @@ import { drawNow } from '../lib/focus.ts';
 import { placed, placeOf } from '../lib/places.ts';
 import { useStore } from '../lib/store.ts';
 import { cx } from '../lib/text.ts';
+import { pluginsOn } from '../plugins/registry.ts';
 import { openMenu, renaming, showSnack, side, toggleProject } from './state.ts';
 import { SideScroll, useIsShown } from './Sidebar.tsx';
 
 export function ChatList() {
   const projects = useEngine((state) => state.projects);
   const repositories = useEngine((state) => state.repositories);
+  const plugins = useEngine((state) => state.plugins);
   return (
     <>
       <div className="sidehead">
@@ -28,6 +30,7 @@ export function ChatList() {
       </div>
       <SideScroll category="chats">
         <NeedsYou />
+        {pluginsOn({ plugins }).map(({ id, half: { InChats } }) => InChats && <InChats key={id} />)}
         {projects.map((project) => (
           <ProjectChats key={project.id} id={project.id} name={project.name} place={placeOf(project, placed(projects, repositories))} />
         ))}

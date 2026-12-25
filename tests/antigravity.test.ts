@@ -8,10 +8,10 @@ import { readModels, usageOf } from '../src/engine/agents/antigravity-program.ts
 import { ruleAbout, userRules } from '../src/engine/agents/antigravity-rules.ts';
 import { AntigravityReader } from '../src/engine/agents/antigravity-reader.ts';
 import { AntigravityAgent } from '../src/engine/agents/antigravity.ts';
-import type { Step, TurnEvents } from '../src/engine/agents/agent.ts';
+import type { Step, TurnEvents, TurnInput } from '../src/engine/agents/agent.ts';
 import { projectInstructions } from '../src/engine/agents/codex-instructions.ts';
 import { readSettings, whatFolderBrings } from '../src/engine/folder.ts';
-import type { Usage } from '../src/protocol/index.ts';
+import type { ProblemError, Usage } from '../src/protocol/index.ts';
 
 // What can be tested without the real `agy`. tests/real has the rest.
 
@@ -55,6 +55,43 @@ test.skipIf(existsSync('/opt/homebrew/bin/agy') || existsSync('/usr/local/bin/ag
   expect(await describe()).toMatchObject({ problem: { code: 'agent-not-signed-in', fix: expect.stringContaining('agy login') as string } });
 });
 
+test.skipIf(existsSync('/opt/homebrew/bin/agy') || existsSync('/usr/local/bin/agy'))('only what is about signing in counts as signed out, and a refusal before the message leaves the message with Puffin', async () => {
+  vi.stubEnv('SHLVL', '1');
+  vi.stubEnv('PATH', `${folder}/bin:/usr/bin:/bin`);
+  vi.stubEnv('HOME', folder);
+  put('work/a.txt', 'a\n');
+  const work = join(folder, 'work');
+  /** Refuses one kind of request with this message, always with the same number. */
+  const turnWith = async (method: string, message: string) => {
+    put('bin/agy', `#!${process.execPath}
+if (process.argv.includes('--version')) { console.log('1.6.4'); process.exit(); }
+let rest = '';
+process.stdin.on('end', () => process.exit()).on('data', (some) => {
+  const lines = (rest + some).split('\\n');
+  rest = lines.pop();
+  for (const line of lines) {
+    const { id, method } = JSON.parse(line);
+    if (id === undefined) continue;
+    const answer = method === ${JSON.stringify(method)} ? { error: { code: -32000, message: ${JSON.stringify(message)} } }
+      : { result: method === 'session/new' ? { sessionId: 'talk', modes: { availableModes: [{ id: 'default' }] } } : method === 'session/prompt' ? { stopReason: 'end_turn' } : {} };
+    console.log(JSON.stringify({ jsonrpc: '2.0', id, ...answer }));
+  }
+});
+`, 0o755);
+    const sessions: (string | null)[] = [];
+    const nothing = () => {};
+    const events = { onMode: nothing, chosenModel: nothing, process: nothing, findStarted: () => Promise.resolve(), takeMessages: () => [], session: (id: string | null) => sessions.push(id) } as unknown as TurnEvents;
+    const one = { id: 'one', name: 'one', access: 'change' as const, folder: work, origin: work, repository: null, hasCheckpoint: true, sandbox: false, settings: [], servers: [], allowRules: [] };
+    const turn: TurnInput = { prompt: 'Hello', repositories: [one], about: null, notes: null, innerProjects: [], modelId: 'gemini-4-neon', effortId: 'low', modeId: 'ask', session: null, isRewound: false, team: null, signal: new AbortController().signal };
+    const problem = await new AntigravityAgent(join(folder, 'data')).run(turn, events).then(() => null, (error: ProblemError) => error.problem);
+    return { code: problem?.code ?? null, message: problem?.message, sessions };
+  };
+  expect(await turnWith('nothing', '')).toMatchObject({ code: null, sessions: ['talk'] });
+  expect(await turnWith('session/new', 'Authentication required')).toMatchObject({ code: 'agent-not-signed-in', sessions: [] });
+  expect(await turnWith('session/set_config_option', 'Authentication required')).toMatchObject({ code: 'agent-not-signed-in', sessions: [] });
+  expect(await turnWith('session/set_mode', 'The mode is not there')).toEqual({ code: 'agent-failed', message: 'Antigravity stopped: The mode is not there', sessions: [] });
+});
+
 test('the price counts the cache apart, and is not guessed', () => {
   const tokens = { inputTokens: 1000, outputTokens: 10, cachedReadTokens: 400, cachedWriteTokens: 100 };
   expect(usageOf('gemini-4-neon', tokens)).toEqual({ inputTokens: 1500, cachedTokens: 400, outputTokens: 10, dollars: expect.closeTo((1100 * 3 + 400 * 0.15 + 10 * 15) / 1e6, 12) as number });
@@ -77,6 +114,9 @@ test('an error that comes as text is a problem and not an answer', () => {
     ['agent executor error: generating and executing: Error 429, Message: You exceeded your current quota, Status: X, Details: []', 'limit is reached. You exceeded your current quota'],
     ['agent executor error: generating and executing: Error 400, Message: The input token count exceeds the maximum, Status: X, Details: []', 'too long'],
     ['There was a network issue connecting to the server, please try again.', 'lost the connection'],
+    ['agent executor error: generating and executing: Error 401, Message: API key not valid, Status: X, Details: []', 'Nobody is signed in'],
+    ['agent executor error: the MCP server tickets: Error 401, it wants a token', 'Antigravity stopped: the MCP server tickets'],
+    ['The page answered Error 401 to the tool.', 'Antigravity stopped: The page answered Error 401'],
     ['Something else.', 'Something else.'],
   ]) {
     const { reader: one, said } = reader();

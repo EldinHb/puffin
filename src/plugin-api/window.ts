@@ -18,6 +18,8 @@ export interface WindowPlugin {
   /** What the palette adds for these words, best first. Commands of the manifest are there already. */
   find?: (text: string) => Promise<Found[]>;
   Settings?: ComponentType;
+  /** Above the projects in the list of chats, for what goes on out of view. It draws nothing when there is nothing. */
+  InChats?: ComponentType;
   /** What the user has to know while they look elsewhere, besides what chats tell. */
   news?: { /** All that holds now. Null while that is not known. */ now: () => PluginNews[] | null; subscribe: (listener: () => void) => () => void };
 }

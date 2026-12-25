@@ -40,6 +40,11 @@ button.place.copy:hover { background: color-mix(in srgb, currentColor 8%, var(--
 /* The cursor shows the focus, as in every text. */
 .cm-content:focus-visible { outline: none; }
 
+/* A terminal without a tab. What stops it is always in sight. */
+.termrow { display: flex; align-items: center; padding-right: 4px; }
+.termrow .item { flex: 1; min-width: 0; }
+.termrow small { max-width: 50%; overflow: hidden; text-overflow: ellipsis; }
+
 /* Finding in a file. CodeMirror draws the panel, and this makes it ours. */
 .fileview .cm-editor .cm-panel.cm-search { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 40px 10px 18px; font: var(--t-small) var(--font); position: relative; }
 .fileview .cm-editor .cm-panel.cm-search br { display: none; }

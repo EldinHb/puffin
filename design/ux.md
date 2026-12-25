@@ -17,6 +17,7 @@ Open `prototype/index.html` and press send to play a small job. The dashed butto
 - Clicking the active icon hides the sidebar. At first launch it is hidden, because there is nothing to choose yet.
 - What you open from a chat opens beside it. An open tab is never opened twice.
 - `+` in a pane offers only what has no category: terminal, browser and panels from plugins.
+- **A terminal without a tab** stands in the chats sidebar, under Needs you, with a button that stops it. A click opens it again. The group is gone when there are none, and it is there again after a restart.
 - Files, Search, Git, Board, Schedules and Browser are plugins. Turned off, their icon, tabs, buttons and commands go.
 - Plugin Studio is a chat with a preview pane beside it.
 

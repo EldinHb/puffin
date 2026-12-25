@@ -14,7 +14,7 @@ test('issues, pull requests and the account come from the repository, and again 
   const issues = await client.watch(plugin, 'issues', { repositoryId, text: '' });
   const pulls = await client.watch(plugin, 'pulls', { repositoryId });
   await eventually(() => expect([account.length, issues.length, pulls.length]).toEqual([1, 1, 1]));
-  expect(account[0]).toEqual({ repository: AT, login: 'sam', problem: null });
+  expect(account[0]).toEqual({ repository: AT, login: 'sam', isOnGitHub: true, problem: null });
   expect(issues[0]!.issues).toMatchObject([{ source: { kind: 'issue', repository: AT, number: 1, title: 'Too⟨U+200B⟩ cold', url: `https://github.com/${AT}/issues/1` }, author: { login: 'noor', isBot: false }, labels: ['bug'], comments: 1 }]);
   expect(pulls[0]!.pulls).toMatchObject([{ repositoryId, source: { number: 38 }, author: { isBot: true }, isMine: false, state: 'open', review: 'asked', checks: 'failed', openComments: 1 }]);
   repo.issues.push({ number: 2, title: 'Too "warm"', body: '', author: 'noor', comments: [] });
@@ -40,7 +40,21 @@ test.each([
   const { client, repositoryId } = await opened();
   const account = await client.watch(plugin, 'account', { repositoryId });
   await eventually(() => expect(account).toHaveLength(1));
-  expect(account[0]).toMatchObject({ login: null, problem: { code: 'github-unavailable', message: expect.stringMatching(message) as string, fix: expect.stringMatching(fix) as string } });
+  expect(account[0]).toMatchObject({ repository: null, login: null, isOnGitHub: true, problem: { code: 'github-unavailable', message: expect.stringMatching(message) as string, fix: expect.stringMatching(fix) as string } });
+});
+
+test('of a repository that is not on GitHub it is known, whatever `gh` says', async () => {
+  github.fail(/Account/, 'signed-out', 1000);
+  const { client, repositoryId } = await opened();
+  const isOnGitHub = async () => {
+    const account = await client.watch(plugin, 'account', { repositoryId });
+    await eventually(() => expect(account).toHaveLength(1));
+    return account[0]!.isOnGitHub;
+  };
+  for (const [address, is] of [['git@github.com:sam/greenhouse.git', true], ['https://github.garden.example/sam/greenhouse', true], ['https://gitlab.com/sam/greenhouse.git', false], ['/somewhere/else.git', false]] as const) {
+    git('remote', 'set-url', 'origin', address);
+    expect(await isOnGitHub(), address).toBe(is);
+  }
 });
 
 test('without a repository on GitHub, or one that the account may not see, the reason is there', async () => {

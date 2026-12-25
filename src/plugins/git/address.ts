@@ -47,6 +47,9 @@ export async function placesOf(host: Host, top: string): Promise<Places> {
   return { own, base: upstream ? { remote: 'upstream', address: upstream } : { remote: wanted, address: remotes.get(wanted)!.from ?? own.address } };
 }
 
+/** By its name, as only `gh` knows of a GitHub of a company under another one. */
+export const isOfGitHub = ({ host }: Address) => /(^|\.)github\.|\.ghe\.com$/.test(host);
+
 /** Null when it is not an address of a repository on a computer such as GitHub's. */
 export async function addressIn(host: Host, text: string | null | undefined): Promise<Address | null> {
   if (!text) return null;

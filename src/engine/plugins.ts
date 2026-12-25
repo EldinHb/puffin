@@ -203,7 +203,7 @@ export class Plugins {
       project: (id) => store.project(id),
       agents: {
         get: (id) => this.chats.agentList().find((agent) => agent.id === id),
-        lookAgain: () => this.chats.findAgents((agent) => agent.problem !== null),
+        lookAgain: () => this.chats.findAgents('inTrouble'),
       },
       chats: {
         get: (chatId) => store.chat(chatId),
@@ -216,6 +216,8 @@ export class Plugins {
         runTests: (chatId, asksWhy) => this.chats.runTests(chatId, asksWhy),
         openFor: (chatId, places) => this.chats.openFor(chatId, places),
         stop: (chatId) => this.chats.stopTurn(chatId),
+        signedOut: (agentId) => this.chats.signedOut(agentId),
+        didNothing: (turnId) => this.chats.didNothing(turnId),
         afterTurn: (chatId) => {
           const turn = store.lastTurn(chatId);
           if (!turn) return Promise.reject(new ProblemError('not-found', 'This chat does not exist any more.'));
