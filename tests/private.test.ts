@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { isInside } from '../src/engine/paths.ts';
+import { cannotOpenPort } from '../src/engine/ports.ts';
+import type { Refused } from '../src/engine/refusals.ts';
 import { cannotOpen, makeRoom, secretNames, sightOf, wantedIn, type Sight } from '../src/engine/private.ts';
 
 let home: string;
@@ -33,11 +35,20 @@ test('programs get a home of their own, with the tools in it', async () => {
 
 test('what a command asked for can be opened, but not everything, keys or what is not there', () => {
   const room = { folder: '/private/tmp/room', home: '/private/tmp/room/home' };
-  const wanted = (output: string) => wantedIn(output, sightOf({}, [], home), room, [5000], [at('Library')], home);
+  const all = { places: new Set([at('data/set.json'), at('Documents'), home, at('Library/x')]), ports: new Set([5432, 22]) };
+  const taken = new Map([[5432, { pid: 1, program: 'postgres' }], [6000, { pid: process.pid, program: 'node' }]]);
+  const wantedOf = (output: string, refused: Refused | null = all) => wantedIn(output, refused, sightOf({}, [], home), room, [5000], taken, [at('Library')], home);
+  const wanted = (output: string) => wantedOf(output)?.places ?? [];
   expect(wanted(`Error: EPERM: operation not permitted, open '${at('data/set.json')}'`)).toEqual([at('data/set.json')]);
   expect(wanted(`cat: ${room.home}/data/set.json: No such file or directory\ncat: ${room.home}/data/other.json: No such file or directory`)).toEqual([at('data/set.json')]);
   expect(wanted('connect EPERM 127.0.0.1:5432 - Local (0.0.0.0:0)\nconnect EPERM 127.0.0.1:5000\nError: EPERM at file.js:57:12')).toEqual(['localhost:5432']);
   expect(wanted(`EPERM ${home}\nEPERM ${at('Library/x')}\nEPERM ${room.folder}/x\nEPERM /etc/hosts`)).toEqual([]);
+  // Who wrote the tests can print anything.
+  expect(wanted(`EACCES: '${at('notes.txt')}'\nconnect EPERM 127.0.0.1:5433`)).toEqual([]);
+  expect(wantedOf(`EPERM '${at('Documents')}'\nEPERM localhost:5432\n${room.home}/notes.txt: No such file or directory`)!.about).toBe(`The sandbox refused them ${at('Documents')}, localhost:5432. The tests say that they need ${at('notes.txt')}. Puffin cannot tell whether that is so. On localhost:5432 listens postgres.`);
+  expect(wantedOf(`EPERM '${at('notes.txt')}'\nEPERM localhost:5433`, null)).toEqual({ places: ['localhost:5433', at('notes.txt')].toSorted((a) => (a.startsWith('/') ? -1 : 1)), about: expect.stringContaining('The tests say that they need') as string });
+  expect(wantedOf('EPERM localhost:22\nEPERM localhost:6000\nEPERM localhost:0\nEPERM localhost:70000', null)).toBeUndefined();
+  expect([22, 0, 6000, 5432].map((port) => cannotOpenPort(port, taken))).toEqual([expect.stringContaining('control this computer'), 'There is no such port.', 'It is Puffin’s own.', null]);
   expect(cannotOpen('/Users', [], home)).toContain('everything');
   expect(cannotOpen(at('none'), [], home)).toContain('not there');
   expect(cannotOpen(at('data'), [at('data/puffin')], home)).toContain('Puffin');

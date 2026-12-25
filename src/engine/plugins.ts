@@ -187,7 +187,7 @@ export class Plugins {
         start: (params, { said, ofOthers } = {}) => this.chats.startChat(params, { ofOthers, ...(said !== undefined && { read: () => Promise.resolve(said) }) }),
         open: (params, { alone } = {}) => this.chats.openChat(params, alone),
         work: (chatId, message) => this.chats.workOf(chatId, message),
-        runTests: (chatId) => this.chats.runTests(chatId),
+        runTests: (chatId, asksWhy) => this.chats.runTests(chatId, asksWhy),
         openFor: (chatId, places) => this.chats.openFor(chatId, places),
         stop: (chatId) => this.chats.stopTurn(chatId),
         afterTurn: (chatId) => {

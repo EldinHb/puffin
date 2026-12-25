@@ -196,8 +196,9 @@ test('tests that need something of the user say what, and the user can open it f
   await client.ask('updateRepository', { repositoryId, test: `cat '${data}'` });
   thread('Do it.');
   const card = await asked(client, chatId, 'tests-fail');
-  expect(card).toMatchObject({ asksFor: [data], text: expect.stringContaining('You can open it') as string });
+  expect(card).toMatchObject({ asksFor: [data], text: expect.stringContaining(`The sandbox refused them ${data}. You can open it`) as string });
   await expect(answerCard(client, card, { open: [homedir()] })).rejects.toThrow('It holds everything you have');
+  await expect(answerCard(client, card, { open: ['localhost:22'] })).rejects.toThrow('A program can control this computer');
   await answerCard(client, card, { open: [data] });
   await ended(client, chatId);
   expect(rounds(client, chatId)[0]!.tests).toMatchObject({ state: 'passed', output: 'SET\n' });

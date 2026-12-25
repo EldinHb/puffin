@@ -3,7 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import type { EngineHalf, Host } from '../../plugin-api/index.ts';
 import { ProblemError, type Problem, type PullRequestItem, type ReviewItem, type Source, type WatchItem } from '../../protocol/index.ts';
 import { Followers } from '../followers.ts';
-import { git as contract, manifest, type GitFile, type GitState, type PullRequest, MEANS, NOT_WITH, type Watch, SIGNATURE } from './contract.ts';
+import { git as contract, manifest, type Commit, type GitFile, type GitState, type PullRequest, MEANS, NOT_WITH, type Watch, SIGNATURE } from './contract.ts';
 
 /** While a file with this name is in the data folder, where the engine runs, nobody is signed in to GitHub. */
 const SIGNED_OUT = 'github-signed-out';
@@ -46,16 +46,19 @@ export const fakeGit = (pace = 15) => ({
     });
 
     // ---- The user's own repository ----
-    const repositories = new Map<string, { state: GitState; branches: string[]; /** Commits on the remote that a fetch finds. */ remote: number; undo: Map<string, GitFile[]>; plan: string | null }>();
+    const repositories = new Map<string, { state: GitState; log: Commit[]; branches: string[]; /** Commits on the remote that a fetch finds. */ remote: number; undo: Map<string, GitFile[]>; plan: string | null }>();
     let count = 0;
     const commit = (title: string) => ({ id: `${(++count).toString().padStart(3, '0')}c0ffee`, title, author: 'Sam', at: Date.now() });
     const of = (id: string) => {
       let one = repositories.get(id);
       if (!one) {
         const file = (path: string, change: GitFile['change'], staged: GitFile['staged'] = 'no'): GitFile => ({ path, from: null, change, staged, version: '1' });
+        const newest = commit('Warn for frost at night');
+        const log = [newest, ...Array.from({ length: 249 }, (_, at) => ({ id: `${(at + 1).toString().padStart(3, '0')}beef`, title: `Look after plant ${249 - at}`, author: at % 3 ? 'Sam' : 'Noor', at: newest.at - (at + 1) * 5 * HOUR }))];
         one = {
+          log,
           state: {
-            branch: 'main', head: 'c0ffee1', busyWith: null, upstream: { name: 'origin/main', ahead: 1, behind: 0, fetchedAt: Date.now() - HOUR }, unpushed: [commit('Warn for frost at night')],
+            branch: 'main', head: newest.id, busyWith: null, upstream: { name: 'origin/main', ahead: 1, behind: 0, fetchedAt: Date.now() - HOUR }, unpushed: [newest],
             files: [file('README.md', 'changed', 'yes'), file('src/frost/warning.ts', 'changed'), file('src/plants.ts', 'changed', 'part'), file('notes.txt', 'added')], saved: [],
           },
           branches: ['main', 'summer', 'old-idea'], remote: 2, undo: new Map(), plan: null,
@@ -175,6 +178,7 @@ export const fakeGit = (pace = 15) => ({
           if (message.includes('hook')) throw new ProblemError('command-failed', 'Your pre-commit hook said no:\n\nsrc/frost/warning.ts:2 Missing semicolon.', 'Solve it, then commit again.');
           const made = commit(message.split('\n')[0]!);
           const { upstream, unpushed } = of(repositoryId).state;
+          of(repositoryId).log.unshift(made);
           change(repositoryId, { head: made.id, files: files.filter(({ staged }) => staged !== 'yes').map((file) => ({ ...file, staged: 'no' })), unpushed: [made, ...unpushed], upstream: upstream && { ...upstream, ahead: upstream.ahead + 1 } });
           return { commit: made.id };
         },
@@ -199,6 +203,13 @@ export const fakeGit = (pace = 15) => ({
           return { saved: [] };
         },
         forgetSaved: ({ repositoryId }) => change(repositoryId, { saved: [] }),
+        log: ({ repositoryId, after }) => {
+          const { log } = of(repositoryId);
+          const [first, before = '0'] = after?.split(' ') ?? [log[0]!.id];
+          const all = log.slice(log.findIndex(({ id }) => id === first));
+          const end = Number(before) + 100;
+          return { commits: all.slice(Number(before), end), next: end < all.length ? `${first} ${end}` : null };
+        },
         branches: ({ repositoryId }) => ({ branches: [...of(repositoryId).branches.map((name) => ({ name, isHere: true, isMerged: name === 'summer', at: Date.now() - HOUR })), { name: 'winter', isHere: false, isMerged: false, at: Date.now() - 48 * HOUR }] }),
         switchTo: ({ repositoryId, branch, isNew }) => {
           const one = of(repositoryId);
@@ -225,8 +236,9 @@ export const fakeGit = (pace = 15) => ({
           const { upstream } = one.state;
           if (!upstream) throw new ProblemError('invalid', 'This branch is only on your computer.');
           if (upstream.ahead && one.remote && !how) throw new ProblemError('diverged', `You have ${upstream.ahead} and ${upstream.name} has ${one.remote} new.`, 'Choose merge or rebase.');
+          for (let left = one.remote; left > 0; left--) one.log.unshift(commit(`Water plant ${left}`));
           one.remote = 0;
-          change(repositoryId, { upstream: { ...upstream, ahead: upstream.ahead + (how === 'merge' ? 1 : 0), behind: 0, fetchedAt: Date.now() } });
+          change(repositoryId, { head: one.log[0]!.id, upstream: { ...upstream, ahead: upstream.ahead + (how === 'merge' ? 1 : 0), behind: 0, fetchedAt: Date.now() } });
           return { saved: [] };
         },
         giveUp: ({ repositoryId }) => change(repositoryId, { busyWith: null, files: of(repositoryId).state.files.filter((file) => file.change !== 'conflict') }),
@@ -334,9 +346,10 @@ export const fakeGit = (pace = 15) => ({
           if (watch) setWatch(watch, { state: 'ended' });
           return {};
         },
-        answerWatch: ({ itemId, goOn: isOn, text, also, open = [] }) => {
+        answerWatch: async ({ itemId, goOn: isOn, text, also, open = [] }) => {
           const { source, chatId } = openItem(itemId, 'watch');
-          if (open.length) host.chats.openFor(chatId, open);
+          if (open.length) await host.chats.openFor(chatId, open);
+          openItem(itemId, 'watch');
           host.chats.changeItem(itemId, { state: 'done' });
           const watch = watchOf(source.url);
           if (!watch) return {};

@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import { mkdirSync, symlinkSync } from 'node:fs';
 import { createServer, type AddressInfo, type Server } from 'node:net';
 import { homedir, platform } from 'node:os';
@@ -11,7 +12,7 @@ import { gitIn, home, write } from './worktree-client.ts';
 
 const store = { addProcess: () => {}, removeProcess: () => {} } as unknown as Store;
 let top: string;
-const run = (command: string, opened: string[] = []) => runCommand(store, { top, folder: top } as Worktree, command, { hidden: [join(home, 'hidden')], opened }, new AbortController().signal);
+const run = (command: string, opened: string[] = [], asksWhy = false) => runCommand(store, { top, folder: top } as Worktree, command, { hidden: [join(home, 'hidden')], opened, asksWhy }, new AbortController().signal);
 
 describe.skipIf(platform() !== 'darwin')('the tests of a chat that Puffin runs by itself', () => {
   beforeEach(() => {
@@ -72,9 +73,26 @@ sleep 5 & kill $!; echo end`);
   test('say what they miss, and get what the user opened', async () => {
     write('own-home/data/set.json', 'SET\n', home);
     const file = join(home, 'own-home/data/set.json');
-    expect((await run('cat ~/data/set.json')).wants).toEqual([file]);
-    expect((await run(`cat '${file}'`)).wants).toEqual([file]);
+    expect((await run('cat ~/data/set.json', [], true)).wants).toEqual({ places: [file], about: `The tests say that they need ${file}. Puffin cannot tell whether that is so.` });
+    expect((await run(`cat '${file}'`, [], true)).wants).toEqual({ places: [file], about: `The sandbox refused them ${file}.` });
     expect(await run('cat ~/data/set.json', [file])).toEqual({ hasWorked: true, output: 'SET\n' });
     expect((await run(`echo x > '${file}'`, [file])).hasWorked).toBe(false);
+  });
+
+  test('cannot have the user open what they only print, and a port comes with the program that listens', async () => {
+    write('own-home/data/set.json', 'SET\n', home);
+    write('own-home/tax/x', 'KEY-OF-THE-USER\n', home);
+    const data = join(home, 'own-home/data/set.json');
+    const server = spawn(process.execPath, ['-e', "const s = require('net').createServer().listen(0, '127.0.0.1', () => console.log(s.address().port))"], { stdio: ['ignore', 'pipe', 'ignore'] });
+    try {
+      const port = Number(await new Promise((resolve) => server.stdout.once('data', resolve)));
+      // It can read its own rules, but the log takes nothing from a program.
+      const lies = `echo "EACCES: '${join(home, 'own-home/tax')}'"; echo "connect EPERM 127.0.0.1:5432"; /usr/bin/logger "Sandbox: cat(1) deny(1) file-read-data ${join(home, 'own-home/tax')}\n$(grep -o 'puffin-[0-9a-f-]\\{36\\}' "$(dirname "$TMPDIR")/rules.sb" | head -1)"`;
+      const { output, wants } = await run(`${lies}; cat '${data}'; node -e "require('net').connect(${port}, '127.0.0.1').on('error', ({ message }) => console.log(message))"; false`, [], true);
+      expect(output).toContain('5432');
+      expect(wants).toEqual({ places: [data, `localhost:${port}`], about: `The sandbox refused them ${data}, localhost:${port}. On localhost:${port} listens node.` });
+    } finally {
+      server.kill();
+    }
   });
 });

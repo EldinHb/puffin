@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeEach, expect, test, vi } from 'vitest';
@@ -69,7 +70,7 @@ test('the state follows the terminal, with what is staged in part, renamed and i
   await eventually(() => expect([now().busyWith, files()]).toEqual([null, ['dir/new name.txt added no']]));
   expect(read('a.txt')).toBe('other\n');
   const { kept } = await client.ask('listKept', {});
-  expect(kept.map(({ place }) => read('a.txt', place))).toEqual(['half solved\n']);
+  expect(kept.map(({ kind, files, place }) => [kind, files, read('a.txt', place)])).toEqual([['replaced-by-git', ['a.txt', 'c.txt', 'dir/new name.txt'], 'half solved\n']]);
 });
 
 test('a file that was changed already and changes again is told, so that an open diff can follow', async () => {
@@ -284,4 +285,44 @@ test('what a program still writes in a file that was discarded is told, until th
   await eventually(() => expect(now().saved).toEqual([]));
   const { kept } = await client.ask('listKept', {});
   expect(kept).toContainEqual(expect.objectContaining({ kind: 'replaced-by-git', files: ['a.txt'] }));
+});
+
+test('all commits come in pages, which stay the same when a commit is added', async () => {
+  const main = git('rev-parse', 'HEAD');
+  // 250 commits at once, the newest last, and a branch that comes in through a merge.
+  const many = Array.from({ length: 250 }, (_, at) => `commit refs/heads/main\ncommitter Ada <ada@example.com> ${1_700_000_000 + at} +0000\ndata <<END\nnumber ${at + 1}\nEND\n${at ? '' : `from ${main}\n`}`);
+  execFileSync('git', ['fast-import', '--quiet', '--force'], { cwd: project, input: `${many.join('\n')}\n` });
+  const whole = () => git('log', '--format=%H').split('\n');
+  const before = whole();
+  const first = await client.call(g, 'log', { ...one, after: null });
+  expect(first.commits).toHaveLength(100);
+  expect(first.commits[0]).toEqual({ id: before[0], title: 'number 250', author: 'Ada', at: 1_700_000_249_000 });
+
+  git('switch', '-qc', 'side', 'HEAD~2');
+  git('commit', '-q', '--allow-empty', '-m', 'on the side');
+  git('switch', '-q', 'main');
+  git('merge', '-q', '--no-ff', '-m', 'together', 'side');
+  const second = await client.call(g, 'log', { ...one, after: first.next });
+  const third = await client.call(g, 'log', { ...one, after: second.next });
+  expect([...first.commits, ...second.commits, ...third.commits].map(({ id }) => id)).toEqual(before);
+  expect(third.next).toBeNull();
+
+  const titles = async (about: object) => (await client.call(g, 'log', { ...one, after: null, ...about })).commits.slice(0, 3).map(({ title }) => title);
+  expect((await titles({})).toSorted()).toEqual(['number 250', 'on the side', 'together']);
+  expect(await titles({ branch: 'side' })).toEqual(['on the side', 'number 248', 'number 247']);
+  expect(await titles({ branch: 'origin/main' })).toHaveLength(git('rev-list', 'origin/main').split('\n').length);
+  git('switch', '-q', '--detach', 'HEAD~1');
+  expect((await titles({}))[0]).toBe('number 250');
+
+  // Nothing of what the window sends reaches git as an option, and old pages say when they are gone.
+  expect(await problem(client.call(g, 'log', { ...one, after: '--output=x 1' }))).toContain('not a place');
+  expect(await problem(client.call(g, 'log', { ...one, after: `${'a'.repeat(40)} 100` }))).toContain('not here any more');
+  expect(await problem(client.call(g, 'log', { ...one, after: null, branch: '--all' }))).toContain('no branch');
+});
+
+test('a repository without commits has an empty list of them', async () => {
+  const empty = join(home, 'empty');
+  gitIn(home, 'init', '-q', empty);
+  const { id } = firstOf(client, await openTrusted(client, empty));
+  expect(await client.call(g, 'log', { repositoryId: id, after: null })).toEqual({ commits: [], next: null });
 });

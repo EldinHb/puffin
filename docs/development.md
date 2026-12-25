@@ -65,6 +65,7 @@ The engine is a process of its own. After the app quits it finishes its turns, a
 | `commits.ts` | Commits and merges without files |
 | `jobs.ts` | What the engine is doing, stored before it begins |
 | `run-command.ts` | Setup and tests, at most half an hour each |
+| `refusals.ts`, `ports.ts` | What the sandbox of macOS says it refused, and what listens on the ports of this computer |
 
 A copy is `<copies>/<10 letters>/<name of the repository>`, with a git repository of its own, on a branch `puffin/<the same letters>` that only exists there. With several repositories they lie as the user's folders do, from the folder that holds them all, so `../web` keeps working. In the hidden commits (`refs/puffin/checkpoints/`) the first parent is the commit that the copy was at.
 
@@ -151,7 +152,7 @@ const { chatId } = await request('startChat', { projectId, agentId, modelId, eff
 - **Before removing a chat:** `worktree.kept` names what the agent committed on other branches (`name`, such as `feature`, `tag v2` or `stash`) and where it stays (`ref`). `worktree.identity` is not for the window.
 - **Commit message:** `result.repositories[].message` has the proposal, a first line and sometimes more below an empty line. Let the user change it, and give only what they changed: `acceptResult({ ...ids, messages: [{ repositoryId, message }] })`. An empty one is refused. It stays with the result, also when Accept is refused.
 - **Rewind:** `rewind({ chatId, turnId })` takes that turn and later ones away in all copies, and returns the text for the draft. While `chat.rewoundAt` is set, `undoRewind` brings them back.
-- **A card "tests-fail" with `asksFor`:** the tests of a watch asked for these files, folders or ports (`localhost:5432`), which are closed. Offer to open each, none chosen beforehand, and say that the agent can read them too. Give what the user chose as `open` in `answerWatch`; it can refuse one, with a reason.
+- **A card "tests-fail" with `asksFor`:** the tests of a watch asked for these files, folders or ports (`localhost:5432`), which are closed. Offer to open each, none chosen beforehand, and say that the agent can read them too. `text` says which of them were really refused, which only the tests name, and which program listens on a port. Give what the user chose as `open` in `answerWatch`; it can refuse one, with a reason.
 - **Limit:** `chat.limit` in dollars. `usedBy(chatState)` is what the chat used, with the turn that is going on. A `limit` item waits for `answerLimit`: another limit, `none` to go on without one, or null to stop. `updateChat({ chatId, limit })` changes it at any time, also while the agent works.
 - **What agents can do:** `agent.takesMessages` is false when a message waits for the end of the turn. `agent.warnings` are for the user to read once.
 - **Notifications of the system:** `src/ui/shell/news.ts` decides what one says and when it is over, `notices.ts` beside it follows the window, and the app only shows it (`window.puffin.notify`). With `PUFFIN_HIDDEN=1` nothing is shown. macOS shows them only for a signed app; without a certificate, as with `npm start`, the app is called Electron in System Settings, and macOS may refuse.

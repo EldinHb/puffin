@@ -117,10 +117,10 @@ export interface Host {
     goOn(chatId: string, message: { text: string; source: Source; instructions?: string; commit?: string }): void;
     /** What the agent changed since that `commit`, as one commit in the name of the user, or null when nothing did. `message` makes the message of what the agent proposed. */
     work(chatId: string, message: (proposed: string) => string): Promise<Work | null>;
-    /** The tests of the project on what is in the copy, in the sandbox and without the user's keys and own files. Null when there are none. */
-    runTests(chatId: string): Promise<TestRun | null>;
-    /** What the user opened for the agent and its tests in a chat that Puffin runs by itself. Throws a ProblemError for what cannot be, such as the whole home folder. */
-    openFor(chatId: string, places: string[]): void;
+    /** The tests of the project on what is in the copy, in the sandbox and without the user's keys and own files. Null when there are none. With `asksWhy` a failure says in `wants` what of the user was closed for them; that costs more. */
+    runTests(chatId: string, asksWhy?: boolean): Promise<TestRun | null>;
+    /** What the user opened for the agent and its tests in a chat that Puffin runs by itself. Rejects with a ProblemError for what cannot be, such as the whole home folder. */
+    openFor(chatId: string, places: string[]): Promise<void>;
     stop(chatId: string): void;
     /** Lets the agent do something that the user asked with a button. Refused while it works. */
     ask(chatId: string, text: string): void;

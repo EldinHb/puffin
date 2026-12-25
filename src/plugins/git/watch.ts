@@ -226,19 +226,30 @@ export class Watching {
     this.finish(one);
   }
 
-  answer({ goOn, text, also, open = [], ...id }: ItemId & { goOn: boolean; text: string | null; also: string[]; open?: string[] }) {
-    const { host } = this.tools;
-    const item = findItem(host, id, 'watch');
+  async answer({ open = [], ...answer }: ItemId & { goOn: boolean; text: string | null; also: string[]; open?: string[] }) {
+    if (!answer.goOn || !open.length) return this.take(answer);
+    await this.tools.host.chats.openFor(this.answerable(answer).one.chatId, open);
+    this.take(answer); // It can be answered or ended meanwhile.
+  }
+
+  private answerable({ goOn, also, ...id }: ItemId & { goOn: boolean; also: string[] }) {
+    const item = findItem(this.tools.host, id, 'watch');
     const one = this.all.get(item.source.url);
     if (item.state !== 'open' || !one || one.hasEnded) throw new ProblemError('already-answered', 'This was already answered, or watching ended.');
+    const from = item.comments.map(({ author }) => author.toLowerCase());
+    const unknown = also.find((name) => !from.includes(name.toLowerCase()));
+    if (goOn && unknown !== undefined) throw new ProblemError('invalid', `“${unknown}” wrote none of these comments.`);
+    return { item, one };
+  }
+
+  private take(answer: ItemId & { goOn: boolean; text: string | null; also: string[] }) {
+    const { host } = this.tools;
+    const { item, one } = this.answerable(answer);
+    const { goOn, text, also } = answer;
     if (!goOn) {
       host.chats.changeItem(item.id, { state: 'done' });
       return this.finish(one);
     }
-    const from = item.comments.map(({ author }) => author.toLowerCase());
-    const unknown = also.find((name) => !from.includes(name.toLowerCase()));
-    if (unknown !== undefined) throw new ProblemError('invalid', `“${unknown}” wrote none of these comments.`);
-    if (open.length) host.chats.openFor(one.chatId, open);
     if (item.why === 'stranger') {
       one.alsoFrom = [...new Set([...one.alsoFrom, ...also.map((name) => name.toLowerCase())])];
       Object.assign(one, { fullAt: 0, nextAt: 0 });
@@ -616,11 +627,11 @@ export class Watching {
     const { host, topOf } = this.tools;
     this.show(one);
     if (round.work) {
-      round.tests = await host.chats.runTests(one.chatId);
+      round.tests = await host.chats.runTests(one.chatId, round.isFixing);
       if (one.hasEnded) return false;
       if (round.tests?.state === 'failed') {
-        const { wants } = round.tests;
-        const closed = wants ? ' They ask for something of yours that is closed when an agent works by itself. You can open it for this pull request. Then the agent can read it too.' : '';
+        const { wants, wantsAbout } = round.tests;
+        const closed = wants ? ` They ask for something of yours that is closed when an agent works by itself. ${wantsAbout ?? ''} You can open it for this pull request. Then the agent can read it too.` : '';
         if (round.isFixing) return this.ask(one, 'tests-fail', `The tests still fail after the agent tried to solve it.${closed}`, round.tests.output.slice(-LONGEST_OUTPUT), round.units, wants);
         round.isFixing = true;
         return this.letWork(one, round, { text: round.tests.output.slice(-LONGEST_OUTPUT), instructions: `The tests of the project fail with your work: \`${round.tests.command}\`. What it printed is below. Solve it, and give your answers again with propose_answers where they changed. When they failed before your work too, or cannot run here, say so in your answer and stop.` });

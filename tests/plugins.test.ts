@@ -142,6 +142,17 @@ test('Git: a commit takes what is ticked, a push only what the user saw, and two
   expect(await client.call(git, 'planPush', { repositoryId })).toBeNull();
 });
 
+test('Git: all commits come in pages, and a new one moves nothing', async () => {
+  const { client, repositoryId } = await atWork();
+  const first = await client.call(git, 'log', { repositoryId, after: null });
+  await client.call(git, 'commit', { repositoryId, message: 'Notes' });
+  const second = await client.call(git, 'log', { repositoryId, after: first.next });
+  const third = await client.call(git, 'log', { repositoryId, after: second.next });
+  expect([first, second, third].map(({ commits }) => commits.length)).toEqual([100, 100, 50]);
+  expect([new Set([first, second, third].flatMap(({ commits }) => commits.map(({ id }) => id))).size, third.next]).toEqual([250, null]);
+  expect((await client.call(git, 'log', { repositoryId, after: null })).commits[0]!.title).toBe('Notes');
+});
+
 test('GitHub: a chat starts from an issue, and not while Git is off', async () => {
   const { client, projectId, repositoryId } = await atWork();
   const { source } = await client.call(git, 'read', { repositoryId, link: 'https://example.com/garden/greenhouse/issues/12' });

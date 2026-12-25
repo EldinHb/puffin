@@ -19,8 +19,9 @@ import { isInside, realPath } from './paths.ts';
 import { Queue } from './queue.ts';
 import { repository as repositoryWith } from './repositories.ts';
 import { MADE_AGAIN } from './risks.ts';
+import { cannotOpenPort, listeners, portOf } from './ports.ts';
 import { cannotOpen } from './private.ts';
-import { runCommand } from './run-command.ts';
+import { runCommand, type Closed } from './run-command.ts';
 import type { Store } from './store.ts';
 import { AwayError, checkTake, doTake, findLate, InTheWay, isByGit, keptPlacesIn, lateSaves, leaveAsChanges, markTold, stateOfTake, tidyAfter, TornError, undoing, type Saved } from './take.ts';
 
@@ -269,13 +270,13 @@ export class Worktrees implements Copies {
     await markUntouched(worktree.top, await clashesIn(last.repository, last.commit));
   }
 
-  run(copy: Worktree, command: string, inSandbox: boolean | { opened: string[] }, signal: AbortSignal) {
+  run(copy: Worktree, command: string, inSandbox: boolean | Omit<Closed, 'hidden'>, signal: AbortSignal) {
     return runCommand(this.store, copy, command, typeof inSandbox === 'object' ? { ...inSandbox, hidden: this.hidden() } : inSandbox, signal);
   }
 
-  checkOpen(path: string) {
-    if (/^localhost:\d{1,5}$/.test(path)) return;
-    const reason = cannotOpen(path, this.hidden());
+  async checkOpen(path: string) {
+    const port = portOf(path);
+    const reason = port === null ? cannotOpen(path, this.hidden()) : cannotOpenPort(port, await listeners());
     if (reason) throw new ProblemError('invalid', `Puffin cannot open ${visible(path)} for this. ${reason}`);
   }
 

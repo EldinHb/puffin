@@ -459,8 +459,10 @@ export const TestRun = z.object({
   state: z.enum(['running', 'passed', 'failed', 'stopped']),
   /** The last part of what it printed. */
   output: z.string(),
-  /** In a chat that Puffin runs by itself: what these tests asked for and is closed there, as in `byItself.open`. It comes from what they printed. */
+  /** In a chat that Puffin runs by itself: what these tests asked for and is closed there, as in `byItself.open`. */
   wants: z.array(z.string()).optional(),
+  /** About `wants`, for the user: what the sandbox refused, what only the tests say, and which program listens on a port. */
+  wantsAbout: z.string().optional(),
 });
 export type TestRun = z.infer<typeof TestRun>;
 
@@ -596,7 +598,7 @@ export const WatchItem = z.object({
   note: z.string().nullable(),
   /** What this is about, as others wrote it. */
   comments: z.array(z.object({ id, author: z.string(), text: z.string(), url: z.string() })),
-  /** With "tests-fail": what the tests asked for and is closed. The user can open each, in `answerWatch`. The agent can read those too then. */
+  /** With "tests-fail": what the tests asked for and is closed. The user can open each, in `answerWatch`. The agent can read those too then. `text` says which of these the sandbox refused, which only the tests name, and what listens on a port. */
   asksFor: z.array(z.string()).optional(),
   state: waitState,
 });

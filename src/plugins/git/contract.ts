@@ -32,6 +32,7 @@ export const GitFile = z.object({
 export type GitFile = z.infer<typeof GitFile>;
 
 const Commit = z.object({ id: z.string(), title: z.string(), author: z.string(), at: z.number() });
+export type Commit = z.infer<typeof Commit>;
 
 export const GitState = z.object({
   /** Null when no branch is open; then `head` says where it is. */
@@ -133,6 +134,11 @@ export const git = contract({
     bringBack: { permission: null, params: z.strictObject({ ...one, undo: z.string() }), result: saved },
     /** The user has seen what is in `saved`. The files stay as long as others that Puffin keeps. */
     forgetSaved: { permission: null, params: z.strictObject(one), result: nothing },
+    /**
+     * All commits, newest first, 100 at a time. `after` is the `next` of the page before, and null `next` is the end. The pages
+     * stay those of the first one when a commit is added. `branch` as `branches` gives it; without it, what is open now.
+     */
+    log: { permission: 'git:read', params: z.strictObject({ ...one, after: z.string().max(100).nullable(), branch: z.string().min(1).optional() }), result: z.object({ commits: z.array(Commit), next: z.string().nullable() }) },
     /** Newest first. `isHere` is false for one that is only on the remote. */
     branches: { permission: 'git:read', params: z.strictObject(one), result: z.object({ branches: z.array(z.object({ name: z.string(), isHere: z.boolean(), isMerged: z.boolean(), at: z.number() })) }) },
     /** Refused when uncommitted changes are in the way; nothing is moved aside. A name as `branches` gives it: one that is only on the remote gets a branch here. */

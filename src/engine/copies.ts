@@ -1,4 +1,4 @@
-import type { Ran } from './run-command.ts';
+import type { Closed, Ran } from './run-command.ts';
 import type { ChangedRepository, Chat, FileDiff, Kept, Problem, Repository, ResultItem, Turn, Worktree } from '../protocol/index.ts';
 
 /**
@@ -22,9 +22,9 @@ export interface Copies {
   /** Whether the copy that the chat had is still there. */
   isThere(copy: Worktree): boolean;
   /** Runs a setup or test command in a copy. Rejects when `signal` aborts. In a sandbox it writes only in the copy, and reaches only this computer. With `opened` it finds nothing of the user either, but this: see `private.ts`. */
-  run(copy: Worktree, command: string, inSandbox: boolean | { opened: string[] }, signal: AbortSignal): Promise<Ran>;
-  /** Throws when the user cannot open this for a chat that Puffin runs by itself. */
-  checkOpen(path: string): void;
+  run(copy: Worktree, command: string, inSandbox: boolean | Omit<Closed, 'hidden'>, signal: AbortSignal): Promise<Ran>;
+  /** Rejects when the user cannot open this place or port for a chat that Puffin runs by itself. */
+  checkOpen(path: string): Promise<void>;
   /** Makes the copy a clean one of this commit, which is in the repository of the user. From here on only what changes after it is work of the agent. */
   placeAt(chat: Chat, commit: string): Promise<void>;
   /** What this result of the first repository holds, as one commit on where its work began, in the name of the user. It is on no branch. Null when that is nothing. */

@@ -146,7 +146,7 @@ export class Moves {
     const [place] = await this.placesOf(top);
     await mkdir(place!, { recursive: true, mode: 0o700 });
     // First it is on the list, so that a crash halfway leaves nothing that nobody knows of.
-    const into = await moveAside(place!, await mkdtemp(join(place!, 'copies-')), { what, kind: 'other', from: top });
+    const into = join(await moveAside(place!, await mkdtemp(join(place!, 'copies-')), { what, kind: 'replaced-by-git', from: top }), 'old');
     for (const path of paths) {
       if (!isWithin(top, path)) continue;
       const file = await lstat(join(top, path)).catch(() => null);

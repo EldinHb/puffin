@@ -153,7 +153,7 @@ export class ScriptedCopies implements Copies {
     return { hasWorked, output: hasWorked ? '43 passed in 1.8 s' : '✗ uses the day of the garden\n42 passed, 1 failed' };
   }
 
-  checkOpen() {}
+  checkOpen = () => Promise.resolve();
 
   finish(chat: Chat, turn: Turn): Promise<Finished> {
     const copy = this.copy(chat.id);

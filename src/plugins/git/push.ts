@@ -44,7 +44,7 @@ export async function planOf(host: Host, top: string): Promise<Plan | null> {
 export async function shownPlan(host: Host, top: string, repositoryId: string, plan: Plan) {
   const git: Git = (...args) => host.git(top, args);
   const range = [plan.commit, '--not', ...(plan.known ? [plan.known] : [`--remotes=${plan.remote}`])];
-  const [commits, count] = await Promise.all([commitsIn(git, ...range), git('rev-list', '--count', ...range)]);
+  const [commits, count] = await Promise.all([commitsIn(git, range), git('rev-list', '--count', ...range)]);
   return { planId: idOf(repositoryId, plan), address: plan.address, branch: plan.target.slice('refs/heads/'.length), isNewBranch: !plan.known, commits, more: Number(count) - commits.length };
 }
 

@@ -4,6 +4,8 @@ import { homedir, tmpdir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, relative } from 'node:path';
 import { KEY_PLACES } from './agents/claude-tools.ts';
 import { isInside, realPath } from './paths.ts';
+import { cannotOpenPort, portOf, type Listener } from './ports.ts';
+import type { Refused } from './refusals.ts';
 
 // What a chat that Puffin runs by itself can read. It works on texts of others, and what it reads
 // could end in a commit or an answer that nobody saw before. So everything of the user is closed, and
@@ -119,25 +121,56 @@ function developerTools(env: Env): Record<string, string> {
   return at < 0 ? {} : { PATH: [...all.slice(0, at), ...folders, ...all.slice(at)].join(delimiter), ...(sdk && !env.SDKROOT && { SDKROOT: sdk }) };
 }
 
+export interface Wanted {
+  /** Places, and ports such as `localhost:5432`. */
+  places: string[];
+  /** For the user: what was refused, what is only said, and which program listens on a port. */
+  about: string;
+}
+
 /**
  * What was closed and this output asks for, for the user to open: places, and ports of other programs. It
- * is text of others, so nothing follows from it by itself.
+ * is text of others, so nothing follows from it by itself, and what the sandbox did not refuse is not in
+ * it. Null for `refused` when nobody knows that; then `about` tells that only the tests say so.
  */
-export function wantedIn(output: string, { closed, open }: Sight, room: Pick<Room, 'folder' | 'home'>, openPorts: number[], hidden: string[], home = realPath(homedir())): string[] {
-  const found = new Set<string>();
+export function wantedIn(output: string, refused: Refused | null, { closed, open }: Sight, room: Pick<Room, 'folder' | 'home'>, openPorts: number[], taken: Map<number, Listener>, hidden: string[], home = realPath(homedir())): Wanted | undefined {
+  const tried = refused && new Set([...refused.places].map((path) => realPath(path)));
+  const proven = new Set<string>();
+  const said = new Set<string>();
   for (const line of output.split('\n')) {
     const isRefused = /not permitted|EPERM|EACCES|permission denied/i.test(line);
     if (!isRefused && !/no such file|ENOENT/i.test(line)) continue;
-    for (const [, port] of isRefused ? line.matchAll(/(?:127\.0\.0\.1:|localhost:|::1\]?:|\bport )(\d{1,5})\b/g) : []) if (Number(port) < 65536 && !openPorts.includes(Number(port))) found.add(`localhost:${port}`);
+    for (const [, text] of isRefused ? line.matchAll(/(?:127\.0\.0\.1:|localhost:|::1\]?:|\bport )(\d{1,5})\b/g) : []) {
+      const port = Number(text);
+      if (openPorts.includes(port) || cannotOpenPort(port, taken) !== null || refused?.ports.has(port) === false) continue;
+      (refused ? proven : said).add(`localhost:${port}`);
+    }
     for (const [, quoted, bare] of line.matchAll(/['"`](\/[^'"`]+)['"`]|(?<![\w.:/])(\/[^\s'"`:,;()]+)/g)) {
       const named = realPath((quoted ?? bare)!);
       const isOfHome = isInside(room.home, named);
       if (!isRefused && !isOfHome) continue; // Then it is not there for the user either.
       const path = isOfHome ? join(home, relative(room.home, named)) : named;
-      if (!open.some((one) => isInside(one, path)) && closed.some((one) => isInside(one, path)) && !isInside(room.folder, path) && cannotOpen(path, hidden, home) === null) found.add(path);
+      if (open.some((one) => isInside(one, path)) || !closed.some((one) => isInside(one, path)) || isInside(room.folder, path) || cannotOpen(path, hidden, home) !== null) continue;
+      // In a home of its own there is nothing to refuse, so the log says nothing of it.
+      if (tried?.has(path)) proven.add(path);
+      else if (!tried || isOfHome) said.add(path);
     }
   }
-  return [...found].slice(0, MOST_WANTED);
+  const places = [...proven, ...[...said].filter((one) => !proven.has(one))].slice(0, MOST_WANTED);
+  if (!places.length) return undefined;
+  const listed = (from: Set<string>) => places.filter((one) => from.has(one)).join(', ');
+  const unsure = new Set(places.filter((one) => !proven.has(one)));
+  const about = [
+    listed(proven) && `The sandbox refused them ${listed(proven)}.`,
+    listed(unsure) && `The tests say that they need ${listed(unsure)}. Puffin cannot tell whether that is so.`,
+    ...places.flatMap((one) => {
+      const port = portOf(one);
+      if (port === null) return [];
+      const program = taken.get(port)?.program;
+      return [program ? `On ${one} listens ${program}.` : `Puffin sees no program of yours that listens on ${one}.`];
+    }),
+  ];
+  return { places, about: about.filter(Boolean).join(' ') };
 }
 const MOST_WANTED = 10;
 

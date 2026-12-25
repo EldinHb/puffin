@@ -418,7 +418,7 @@ export class Chats {
   }
 
   /** The tests of a chat that Puffin runs by itself. They run what an agent wrote after reading the words of others. */
-  async runTests(chatId: string): Promise<TestRun | null> {
+  async runTests(chatId: string, asksWhy = false): Promise<TestRun | null> {
     const { repositories: [one], byItself } = this.chat(chatId);
     const command = repository(this.store, one!.repositoryId).test;
     if (!command || !one?.worktree) return null;
@@ -426,8 +426,8 @@ export class Chats {
       const stop = new AbortController();
       this.testing.set(chatId, stop);
       try {
-        const { hasWorked, output, wants } = await this.copies!.run(one.worktree!, command, { opened: byItself?.open ?? [] }, stop.signal);
-        return { command, state: hasWorked ? 'passed' : 'failed', output: visible(output).slice(-KEPT_OUTPUT), ...(wants?.length && { wants }) };
+        const { hasWorked, output, wants } = await this.copies!.run(one.worktree!, command, { opened: byItself?.open ?? [], asksWhy }, stop.signal);
+        return { command, state: hasWorked ? 'passed' : 'failed', output: visible(output).slice(-KEPT_OUTPUT), ...(wants && { wants: wants.places, wantsAbout: visible(wants.about) }) };
       } catch (error) {
         if (stop.signal.aborted) return { command, state: 'stopped', output: '' };
         throw error;
@@ -438,10 +438,10 @@ export class Chats {
   }
 
   /** What the user lets an agent that works by itself and its tests see, beside its copy. */
-  openFor(chatId: string, places: string[]) {
+  async openFor(chatId: string, places: string[]) {
+    for (const place of places) await this.copies!.checkOpen(place);
     const chat = this.chat(chatId);
     if (!chat.byItself) throw new ProblemError('invalid', 'Nothing is closed for this chat.');
-    for (const place of places) this.copies!.checkOpen(place);
     this.store.putChat({ ...chat, byItself: { ...chat.byItself, open: [...new Set([...(chat.byItself.open ?? []), ...places])] } });
   }
 

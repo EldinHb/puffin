@@ -1,4 +1,3 @@
-import { execFile } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { platform, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -6,7 +5,9 @@ import type { Worktree } from '../protocol/index.ts';
 import { closedInGit } from './agents/places.ts';
 import { ProcessTree, spawnRecorded } from './leftovers.ts';
 import { realPath } from './paths.ts';
-import { inRoom, wantedIn, type Sight } from './private.ts';
+import { freePorts, listeners, portOf } from './ports.ts';
+import { inRoom, wantedIn, type Sight, type Wanted } from './private.ts';
+import { marked, Refusals } from './refusals.ts';
 import { shellEnv } from './shell-env.ts';
 import type { Store } from './store.ts';
 
@@ -21,13 +22,15 @@ export interface Closed {
   hidden: string[];
   /** What the user opened for it: places, and ports such as `localhost:5432`. */
   opened: string[];
+  /** Whether to find out what was refused. Without it there is no `wants`. */
+  asksWhy: boolean;
 }
 
 export interface Ran {
   hasWorked: boolean;
   output: string;
   /** What was closed and the command asked for. */
-  wants?: string[];
+  wants?: Wanted;
 }
 
 /**
@@ -47,14 +50,21 @@ export async function runCommand(store: Store, copy: Worktree, command: string, 
   const args = ['-c', `exec 2>&1 </dev/null\n${command}`];
   const closed = closedInGit(join(copy.top, '.git'));
   if (typeof sandboxed === 'object') {
-    const { hidden, opened } = sandboxed;
-    const ports = [...new Set([...(await freePorts()), ...opened.flatMap((one) => (one.startsWith('localhost:') ? [Number(one.slice('localhost:'.length))] : []))])];
+    const { hidden, opened, asksWhy } = sandboxed;
+    const ports = [...new Set([...freePorts(await listeners()), ...opened.flatMap((one) => portOf(one) ?? [])])];
     return inRoom(env, opened, async ({ sight, room }) => {
-      const profile = sandbox([copy.top, room.folder], closed, openPorts(ports)) + alone(sight, hidden, [copy.top, room.folder]);
-      const rules = join(room.folder, 'rules.sb'); // Too long for an argument.
-      await writeFile(rules, profile);
-      const ran = await run(store, copy, '/usr/bin/sandbox-exec', ['-f', rules, '/bin/sh', ...args], withRoom(env, room.env), signal);
-      return ran.hasWorked ? ran : { ...ran, wants: wantedIn(ran.output, sight, room, ports, hidden) };
+      const refusals = asksWhy ? new Refusals(store, room.folder) : null;
+      const mark = refusals ? marked(refusals.mark) : '';
+      try {
+        const profile = sandbox([copy.top, room.folder], closed, openPorts(ports), mark) + alone(sight, hidden, [copy.top, room.folder], mark);
+        const rules = join(room.folder, 'rules.sb'); // Too long for an argument.
+        await writeFile(rules, profile);
+        await refusals?.ready();
+        const ran = await run(store, copy, '/usr/bin/sandbox-exec', ['-f', rules, '/bin/sh', ...args], withRoom(env, room.env), signal);
+        return ran.hasWorked || !refusals ? ran : { ...ran, wants: wantedIn(ran.output, await refusals.all(), sight, room, ports, await listeners(), hidden) };
+      } finally {
+        await refusals?.end();
+      }
     });
   }
   if (!inSandbox) return run(store, copy, '/bin/sh', args, env, signal);
@@ -67,23 +77,6 @@ export async function runCommand(store: Store, copy: Worktree, command: string, 
 }
 
 const withRoom = (env: NodeJS.ProcessEnv, more: Record<string, string>) => Object.fromEntries(Object.entries<string | undefined>({ ...env, ...more }).filter(([name, value]) => value !== '' || more[name] === undefined));
-
-/** Where tests start servers of their own: well-known ports, and those that macOS gives when nobody asks for one. */
-const SERVER_PORTS = [[3000, 3010], [4000, 4010], [4173, 4183], [4200, 4200], [4321, 4321], [5000, 5010], [5173, 5183], [6006, 6006], [8000, 8099], [8443, 8443], [8888, 8888], [9000, 9099], [9229, 9229], [49152, 65535]]
-  .flatMap(([from, to]) => Array.from({ length: to! - from! + 1 }, (_, index) => from! + index));
-
-/**
- * Of those, the ones on which no program of the user listens now: such a program could pass something on.
- * One that starts later, or that another user runs, is not noticed.
- */
-async function freePorts(): Promise<number[]> {
-  const output = await new Promise<string>((resolve, reject) =>
-    // It also ends with 1 when it found nothing.
-    execFile('/usr/sbin/lsof', ['-nP', '-iTCP', '-sTCP:LISTEN', '-iUDP', '-Fn'], { maxBuffer: 64 << 20, timeout: 30_000 }, (error, out) => (error && error.code !== 1 ? reject(new Error('Puffin could not see which programs listen on this computer.')) : resolve(out))),
-  );
-  const taken = new Set([...output.matchAll(/^n[^>\n]*:(\d+)$/gm)].map(([, port]) => Number(port)));
-  return SERVER_PORTS.filter((port) => !taken.has(port));
-}
 
 async function run(store: Store, copy: Worktree, program: string, given: string[], env: NodeJS.ProcessEnv, signal: AbortSignal): Promise<Ran> {
   signal.throwIfAborted();
@@ -117,15 +110,15 @@ async function run(store: Store, copy: Worktree, program: string, given: string[
 }
 
 /** Without any place there is no rule: one that names nothing counts for everything. */
-const rule = (what: string, places: string[]) => (places.length ? `(${what} ${places.map((one) => `(subpath ${JSON.stringify(one)})`).join(' ')})` : '');
+const rule = (what: string, places: string[], mark = '') => (places.length ? `(${what} ${places.map((one) => `(subpath ${JSON.stringify(one)})`).join(' ')} ${mark})` : '');
 
 /** Programs outside the sandbox would start others there, or open an address, when they are asked. */
-const sandbox = (folders: string[], closed: string[], network: string) => `(version 1)
+const sandbox = (folders: string[], closed: string[], network: string, mark = '') => `(version 1)
 (allow default)
 (deny file-write*)
 ${rule('allow file-write*', [...folders, '/dev'])}
 ${rule('deny file-write*', closed)}
-(deny network-outbound)
+(deny network-outbound ${mark})
 ${network}
 (deny lsopen)
 (deny appleevent-send)
@@ -148,7 +141,7 @@ const openPorts = (ports: number[]) =>
   Array.from({ length: Math.ceil(ports.length / 200) }, (_, index) => `(allow network-outbound ${ports.slice(index * 200, (index + 1) * 200).map((port) => `(remote ip "localhost:${port}")`).join(' ')})`).join('\n');
 
 /** What lies where stays visible: without that no program finds its own folder. */
-const alone = ({ closed, open }: Sight, hidden: string[], own: string[]) => `${rule('deny file-read*', closed)}
+const alone = ({ closed, open }: Sight, hidden: string[], own: string[], mark: string) => `${rule('deny file-read*', closed, mark)}
 ${rule('allow file-read*', open)}
 ${rule('deny file-read*', hidden.flatMap((one) => [one, realPath(one)]))}
 ${rule('allow file-read*', own)}

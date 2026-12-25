@@ -15,7 +15,7 @@ import { askAccount, askIssues, askOne, askPulls, asText, readLink } from './que
 import { Reviews } from './review.ts';
 import { Watching, WATCH_PACES, type WatchPaces } from './watch.ts';
 import { doPush, idOf, planOf, shownPlan } from './push.ts';
-import { ask, busyIn, stateOf, upstreamOf, type Git } from './state.ts';
+import { ask, busyIn, logOf, stateOf, upstreamOf, type Git } from './state.ts';
 
 /** In bytes, of one side of a diff. */
 const LARGEST = 1024 * 1024;
@@ -197,6 +197,7 @@ export const gitWith = (paces: Paces) => ({
           host.moves.forgetSaved(repositoryId);
           return {};
         },
+        log: async ({ repositoryId, after, branch }) => logOf(gitIn(await topOf(repositoryId)), branch, after),
         branches: async ({ repositoryId }) => {
           const git = gitIn(await topOf(repositoryId));
           const format = '--format=%(refname)%00%(committerdate:unix)%00%(symref)';
@@ -306,8 +307,8 @@ export const gitWith = (paces: Paces) => ({
           watching.end(url);
           return {};
         },
-        answerWatch: (given) => {
-          watching.answer(given);
+        answerWatch: async (given) => {
+          await watching.answer(given);
           return {};
         },
       },
