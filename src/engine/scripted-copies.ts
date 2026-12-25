@@ -23,6 +23,10 @@ const DIFFS: Record<string, FileDiff> = {
   'src/frost/old-day.ts': { before: 'export const today = () =>\n  new Date().toISOString();\n', after: null, omitted: null },
 };
 
+/** What has no lines to show. */
+const RUNNABLE: ChangedFile = { path: 'scripts/water.sh', added: 0, removed: 0, change: 'changed', canRun: true };
+const PICTURE: ChangedFile = { path: 'assets/tomato.png', added: 0, removed: 0, change: 'added', isBinary: true };
+
 /** Twenty thousand lines, of which one in five hundred changed. */
 const LARGE: ChangedFile = { path: 'src/plants.ts', added: 40, removed: 40, change: 'changed' };
 const plants = (change: string) => Array.from({ length: 20_000 }, (_, line) => `export const plant${line} = { row: ${line}, name: "${line % 500 === 250 ? change : 'Bean'}" };\n`).join('');
@@ -33,11 +37,12 @@ const PROPOSED = 'Warn about frost on the day of the garden\n\nThe warning used 
 const DAY = 24 * 60 * 60 * 1000;
 const keptOf = (one: Pick<Kept, 'id' | 'kind' | 'chatTitle' | 'from' | 'size'> & Partial<Kept>, days: number): Kept => {
   const keptAt = Date.now() - days * DAY;
-  return { keptAt, until: keptAt + 14 * DAY, place: `/tmp/puffin-fake/kept/${one.id}/was`, files: [], fileCount: 0, leftOut: [], ...one };
+  return { keptAt, daysLeft: 14 - days, until: keptAt + 14 * DAY, place: `/tmp/puffin-fake/kept/${one.id}/was`, files: [], fileCount: 0, leftOut: [], ...one };
 };
 const KEPT: Kept[] = [
   keptOf({ id: 'one', kind: 'replaced', chatTitle: null, from: '/tmp/puffin-fake/garden', size: 24_576, files: ['src/frost/old-day.ts', 'src/frost/warning.ts'], fileCount: 2 }, 0),
   keptOf({ id: 'two', kind: 'removed-chat', chatTitle: 'Water the tomatoes', from: '/tmp/puffin-fake/copies/two/garden', size: 48_000_000, leftOut: ['node_modules/'] }, 3),
+  keptOf({ id: 'four', kind: 'brought-back', chatTitle: 'Plan the beds', from: '/tmp/puffin-fake/copies/four/garden', size: 2_400, files: ['src/beds.ts'], fileCount: 1 }, 5),
   keptOf({ id: 'three', kind: 'unused-copy', chatTitle: 'Sort the seeds', from: '/tmp/puffin-fake/copies/three/garden', size: 1_900_000_000 }, 12),
 ];
 
@@ -54,6 +59,8 @@ interface Copy {
   before: Files;
   /** The first Accept did not work, for a chat that plays that. */
   wasRefused: boolean;
+  /** The next result still has a clash. */
+  isClashing: boolean;
 }
 
 /**
@@ -143,22 +150,27 @@ export class ScriptedCopies implements Copies {
     const isNew = !copy.text.includes('why');
     const [first, ...others] = chat.repositories.filter(({ access }) => access === 'change').map(({ repositoryId }) => repositoryId);
     const files = { ...copy.files };
-    if (isNew && first) {
+    // Looking again after the same turn finds the same.
+    if (isNew && first && copy.history.at(-1)?.turn !== turn.number) {
       const known = files[first] ?? [];
-      const next = copy.text.includes('large') ? LARGE : WORK[known.length];
+      const next = copy.text.includes('large') ? LARGE : copy.text.includes('program') ? RUNNABLE : copy.text.includes('picture') ? PICTURE : WORK[known.length];
       files[first] = [...known, next ?? { path: `notes/${turn.number}.md`, added: 1, removed: 0, change: 'added' }];
     }
     if (isNew && copy.text.includes('both')) for (const id of others) files[id] = OTHER_WORK;
     this.set(copy, turn.number, files);
     const changed = chat.repositories.filter(({ repositoryId, access }) => access === 'change' && files[repositoryId]?.length);
     const gaps: Finished['repositories'][number]['gaps'] = copy.text.includes('submodule') ? ['submodules'] : [];
+    const clashes = copy.isClashing ? { clashes: ['src/frost/warning.ts'] } : {};
+    copy.isClashing = false;
     // Commits on a branch that is not in the result.
     const here = first !== undefined && copy.text.includes('other branch') ? [first] : [];
     const kept = here.map((repositoryId) => ({ repositoryId, kept: [{ name: 'feature', ref: `refs/puffin/kept/${chat.id.slice(0, 8)}/heads/feature` }] }));
-    return Promise.resolve({ repositories: changed.map(({ repositoryId }) => ({ repositoryId, files: files[repositoryId]!, gaps, skippedHooks: copy.text.includes('hook') ? ['pre-commit'] : [], message: copy.text.includes('unnamed') ? null : repositoryId !== first && copy.text.includes('own message') ? 'Give each garden its time zone' : PROPOSED })), isNew, leftOut: [], branches: here.map((repositoryId) => ({ repositoryId, names: ['feature'] })), kept });
+    return Promise.resolve({ repositories: changed.map(({ repositoryId }) => ({ repositoryId, files: files[repositoryId]!, gaps, ...(repositoryId === first && clashes), skippedHooks: copy.text.includes('hook') ? ['pre-commit'] : [], message: copy.text.includes('unnamed') ? null : repositoryId !== first && copy.text.includes('own message') ? 'Give each garden its time zone' : PROPOSED })), isNew, leftOut: [], branches: here.map((repositoryId) => ({ repositoryId, names: ['feature'] })), kept });
   }
 
   diff(_: Chat, __: ResultItem, ___: string, path: string): Promise<FileDiff> {
+    if (path === PICTURE.path) return Promise.resolve({ before: null, after: null, omitted: 'binary' });
+    if (path === RUNNABLE.path) return Promise.resolve({ before: 'npm run water\n', after: 'npm run water\n', omitted: null });
     if (path === LARGE.path) return Promise.resolve({ before: plants('Leek'), after: plants('Beet'), omitted: null });
     return Promise.resolve(DIFFS[path] ?? { before: null, after: 'A note.\n', omitted: null });
   }
@@ -169,6 +181,9 @@ export class ScriptedCopies implements Copies {
     const isFirst = !copy.wasRefused;
     if (isFirst && title.includes('clash')) {
       return Promise.reject(new ProblemError('conflict', 'Newer commits on main change the same lines: src/frost/warning.ts.', 'Let the agent solve it, then accept the new result.'));
+    }
+    if (isFirst && title.includes('rewritten')) {
+      return Promise.reject(new ProblemError('outdated', 'main was rewritten since this work began, for example by an amend, a rebase or a reset. Nothing was changed.', 'Let Puffin put this work on the branch as it is now. Then look at the result again.'));
     }
     copy.wasRefused = true;
     if (isFirst && title.includes('unplugged')) {
@@ -203,8 +218,14 @@ export class ScriptedCopies implements Copies {
   }
 
   update(chat: Chat) {
-    this.copy(chat.id).wasRefused = true;
-    return Promise.resolve(['src/frost/warning.ts']);
+    const copy = this.copy(chat.id);
+    const title = chat.title.toLowerCase();
+    copy.isClashing = !copy.wasRefused && title.includes('unsolved');
+    copy.wasRefused = true;
+    if (!title.includes('rewritten')) return Promise.resolve(['src/frost/warning.ts']);
+    // The rewritten branch has a part of it already.
+    copy.files = Object.fromEntries(Object.entries(copy.files).map(([id, files]) => [id, files.map((file) => (file.path === WORK[0]!.path ? { ...file, added: 1 } : file))]));
+    return Promise.resolve([]);
   }
 
   throwAway(chat: Chat) {
@@ -245,7 +266,7 @@ export class ScriptedCopies implements Copies {
 
   private copy(chatId: string): Copy {
     let copy = this.copies.get(chatId);
-    if (!copy) this.copies.set(chatId, (copy = { text: '', files: {}, history: [], before: {}, wasRefused: false }));
+    if (!copy) this.copies.set(chatId, (copy = { text: '', files: {}, history: [], before: {}, wasRefused: false, isClashing: false }));
     return copy;
   }
 }

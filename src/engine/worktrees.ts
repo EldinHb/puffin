@@ -117,7 +117,7 @@ export class Worktrees implements Copies {
       const place = join(folder, 'was');
       const files = kind === 'replaced' ? (await filesOf(join(place, 'old'))).map(({ path }) => path).sort() : [];
       const size = (await filesOf(place)).reduce((sum, one) => sum + one.size, 0);
-      return { id: folder, kind, chatTitle, from, keptAt, until: isKnown ? keptAt + KEEP_TIME : null, place: files.length ? join(place, 'old') : place, files: files.slice(0, MOST_FILES), fileCount: files.length, leftOut, size };
+      return { id: folder, kind, chatTitle, from, keptAt, daysLeft: isKnown ? Math.max(0, Math.ceil((keptAt + KEEP_TIME - Date.now()) / (24 * 60 * 60 * 1000))) : null, until: isKnown ? keptAt + KEEP_TIME : null, place: files.length ? join(place, 'old') : place, files: files.slice(0, MOST_FILES), fileCount: files.length, leftOut, size };
     }));
     return kept.sort((a, b) => b.keptAt - a.keptAt);
   }
