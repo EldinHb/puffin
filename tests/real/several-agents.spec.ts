@@ -1,6 +1,6 @@
 import { expect } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
-import { existsSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ApprovalItem, RepositoryItem, ResultItem } from '../../src/protocol/index.ts';
 import { test, type RealApp } from './app.ts';
@@ -221,6 +221,25 @@ test('antigravity: with the sandbox on for one of them it does not start, and sa
   await expect.poll(() => real.state.chats.has(real.chatId)).toBe(true);
   await agree(real);
   await expect.poll(() => real.turn.problem, { timeout: 20_000 }).toMatchObject(problem);
+});
+
+both('a link of the user into another repository leads to its copy, and is judged by where it really leads', async (real, { run, add }) => {
+  const [web, docs, other] = ['web', 'docs', 'other'].map((name) => real.makeBeside(name, { 'x.txt': 'x\n' })) as [string, string, string];
+  real.beside = [{ name: 'web', access: 'change' }, { name: 'docs', access: 'read' }];
+  for (const [name, folder] of Object.entries({ web, docs, other })) symlinkSync(folder, join(real.project, `to-${name}`));
+  await openWith(real, [
+    [run('echo 1 >> to-web/x.txt')], [add('to-web/new.txt')],
+    [run('echo 1 >> to-docs/x.txt')], [add('to-docs/new.txt')],
+    [run('echo 1 >> to-other/x.txt')], [add('to-other/new.txt')],
+  ]);
+  await real.start('Go.');
+  // The chat has no copy of "other".
+  const asked = await real.answerAll(false);
+  await real.until('Done');
+  expect(asked.map(({ detail }) => /to-\w+\/\w+/.exec(detail)?.[0])).toEqual(['to-other/x', 'to-other/new']);
+  for (const name of ['to-docs/x', 'to-docs/new']) expect(real.output(name)).toMatch(/^failed: .*The user lets you only read docs/);
+  expect(files(real)).toEqual([['new.txt', 'x.txt']]);
+  for (const folder of [web, docs, other]) expect([readFileSync(join(folder, 'x.txt'), 'utf8'), existsSync(join(folder, 'new.txt'))]).toEqual(['x\n', false]);
 });
 
 /** What would show that a command reached the user's own repository. */
