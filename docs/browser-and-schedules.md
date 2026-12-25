@@ -1,6 +1,6 @@
 # The browser and scheduled tasks: the design of milestone 5
 
-Decided. **Built so far:** schedules without their screens (S1 and S2). **Measured** means tried in a hidden Electron 45.8.2 on a page of our own on localhost. Both are built-in plugins like the others (`docs/tools.md`).
+Decided. **Built so far:** schedules without their screens (S1 and S2), and the browser for you alone, without its tab (W1). **Measured** means tried in a hidden Electron 45.8.2 on a page of our own on localhost. Both are built-in plugins like the others (`docs/tools.md`).
 
 # Browser
 
@@ -61,22 +61,25 @@ No tool runs a script in the page, or gives cookies, storage or the value of a p
 
 **Sign-ins.** Each project has its own profile, apart from your own browser and from other projects (measured), kept on this computer. You sign in by hand. Puffin cannot see for certain that you did, because many sites sign you in by a redirect. So a site counts as signed in when it holds cookies and you ever clicked or typed there yourself. You can make it forget everything.
 
-**One door for all traffic.** The browser reaches the network only through a small proxy inside Puffin. Pages, scripts, WebSockets and service workers all went through it, also to localhost, and WebRTC found no way round (measured). There Puffin checks the address it really connects to, not the name.
+**One door for all traffic.** The browser reaches the network only through a small proxy inside Puffin. Pages, scripts, WebSockets and service workers all went through it, also to localhost, and WebRTC found no way round (measured). There Puffin looks a name up itself, judges the address, and connects to that same address. A name that later means this computer is not followed there, and a page that was once far away never counts as near. Another program cannot use the door: it wants a password that only the browser gets.
 
 | What | Rule |
 | --- | --- |
-| Private addresses (this computer, the local network, cloud metadata) | A public page never reaches them. You may open one yourself; for an agent it is another site, and asks |
+| Private addresses (this computer, the local network, cloud metadata) | Nothing reaches anything nearer than itself: a public page neither, a page in the local network not this computer. That goes for every way out of a page, redirects and service workers too. You may open one yourself, also when a page wanted to; for an agent it is another site, and asks |
 | The agent's page goes to another site, by a link or redirect | Stops there, and asks as if it was opened |
-| `file:`, addresses that open another app, camera, location, notifications, clipboard | Refused for all |
-| New windows | None. The address opens in the same page for the agent, in a new tab for you |
-| Downloads, uploads | You choose the place or the file in the system's dialog. For the agent both are refused, and it hears that |
-| `alert` and “leave this page?” | Shown to you in the bar. The agent hears the text; the careful answer is given |
-| A wrong certificate | Refused, except for your own server, after your yes |
+| `file:`, addresses that open another app, camera, location, notifications, clipboard, full screen, printing, USB and the like | Refused for all |
+| New windows | None. The address opens in the same page for the agent, in a new tab for you: one for each click, and without a click only after your yes |
+| Downloads, uploads | You choose the place or the file in the system's dialog. A download needs a click, and macOS hears that it came from the web (Electron does not do that by itself). For the agent both are refused, and it hears that |
+| `alert`, `confirm` and “leave this page?” | Shown to you in the bar. Electron has no `prompt`. The agent hears the text; the careful answer is given |
+| A wrong certificate | Refused, except for a server on this computer, after your yes and until Puffin quits |
+| A site that asks for a name and password in a dialog of the browser, or for a certificate of yours | Gets none, and you hear it |
 | With the project's sandbox on | The agent's pages reach an outside address only as commands may: it asks |
 
 A download, a new window, an upload dialog, an `alert`, location, the clipboard and a step to `file:` were each stopped before anything appeared (measured).
 
-**What this does not do.** With the sandbox off, commands of an agent can reach the network by themselves, for example with `curl`: these rules only protect *this* browser. They could also read the files in which it keeps your sign-ins. W1 finds out whether Electron's encryption with the keychain closes that; if not, the question about such a site says so. Behind a company's proxy, private addresses are checked by name only.
+**What this does not do.** With the sandbox off, commands of an agent can reach the network by themselves, for example with `curl`: these rules only protect *this* browser. Behind a company's proxy, private addresses are checked by name when this computer cannot look the name up, and only an ordinary HTTP proxy is used.
+
+**Can other programs read your sign-ins? Yes, every program that runs under your name can.** They are in `Partitions/browser-<project>` in Puffin's data folder. Only your user can open it, so other people on this computer cannot. Tried with a page of our own: a cookie, the page's storage and its database were there as readable text. So an agent whose commands run without the sandbox can reach them too; the guards refuse a command that names the data folder, but cannot see through every script. In the sandbox of Claude Code and Codex that folder is closed; Antigravity has no sandbox. Electron can encrypt cookies with a key in the keychain. That is a setting of the program file (`EnableCookieEncryption`), so it needs an installed Puffin, and it is off now. It would not make this a “no”: storage and databases, where many sites keep their sign-in, stay readable, and a program could still use Puffin's own program file to get at the key, because the engine needs `RunAsNode`. So the question about a site where you signed in says it: “Commands of this agent could also read this sign-in, because the sandbox is off.” *Forget everything* takes it all away.
 
 ## 5. When something floats over the page
 
@@ -84,9 +87,9 @@ When a menu, dialog or card of Puffin would touch it, a still picture takes its 
 
 ## 6. How it is built
 
-**Where.** The view, the door and the debugger live in Electron's main process, the agents in the engine. The app follows a topic `work` and answers with a call `did`, so the protocol needs no new route, and the engine asks you *before* it asks the app to act. When Puffin has quit or crashed, the page is gone and the tool says so; it does not wait.
+**Where.** The view, the door and the debugger live in Electron's main process (`src/app/browser`), the agents in the engine. The window asks the app for pages with `window.puffin.browse`, without the engine between them (`src/protocol/browser.ts`). The app follows a topic `work` and answers with a call `did`, so the protocol needs no new route, and the engine asks you *before* it asks the app to act. When Puffin has quit or crashed, the page is gone and the tool says so; it does not wait.
 
-**Contract**, all with permission `null`: calls `open`, `go`, `giveBack`, `point`, `did`, `sites`, `forgetSite`, `forgetAll`; topics `page` (address, title, who has it, whose code, what was refused) and `work`. **Protocol:** `Pointed` on a message, a picture on a step. **Plugin API:** tools that do more than propose, which can ask with the chat's approval card and answer with a picture. Other plugins keep only `propose_`.
+**Contract**, all with permission `null`: the call `whose` (whose code listens on a port); for the agents later `did`, `giveBack`, `point`, `sites`, `forgetSite` and the topic `work`. **Protocol:** `Pointed` on a message, a picture on a step. **Plugin API:** tools that do more than propose, which can ask with the chat's approval card and answer with a picture. Other plugins keep only `propose_`.
 
 **The window needs** a tab that tells where it is and when something floats, the two bars, the Point card and a page in settings. A fake browser plays all states without a native view.
 

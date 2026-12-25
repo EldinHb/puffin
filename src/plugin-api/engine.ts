@@ -101,6 +101,8 @@ export interface Host {
   fault(during: string, error: unknown): void;
   /** `running` says something else now. After a call it is asked by itself. */
   changed(): void;
+  /** The program that listens on this port of this computer, and whose code it runs, by the folder that it works in. */
+  listener(port: number): Promise<{ program: string; place: Place | null } | null>;
   /** The folders of the user that they trust. */
   repositories(): { id: string; folder: string }[];
   project(projectId: string): Project | undefined;

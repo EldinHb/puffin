@@ -1,0 +1,126 @@
+import { session, type OnBeforeRequestListenerDetails, type Session, type WebContents } from 'electron';
+import type { Reach } from '../../protocol/index.ts';
+import { farthest, hostOf, isNearer } from './addresses.ts';
+import { Door, type LookUp } from './door.ts';
+
+/** What a page has to say about requests and downloads that are its own. */
+export interface Owner {
+  /** From where Puffin itself began the navigation that comes now. Null when it did not. Asking takes it. */
+  startedFrom(): Reach | null;
+  /** The document that it has now. */
+  readonly reach: Reach;
+  refusedRequest(url: URL, reach: Reach, isPage: boolean): void;
+  download(event: Electron.Event, item: Electron.DownloadItem): void;
+}
+
+/** What one project keeps of its browser, on this computer and apart from everything else. */
+export class Profile {
+  readonly session: Session;
+  /** From where each request came until now, over its redirects. */
+  private readonly routes = new Map<number, Reach>();
+  /** Certificates of servers on this computer that the user accepted, until Puffin quits. */
+  private readonly accepted = new Set<string>();
+
+  private constructor(
+    projectId: string,
+    private readonly door: Door,
+    private readonly ownerOf: (page: WebContents | undefined) => Owner | undefined,
+  ) {
+    if (!/^[\w-]+$/.test(projectId)) throw new Error('This cannot be the id of a project.');
+    this.session = session.fromPartition(`persist:browser-${projectId}`);
+  }
+
+  static async open(projectId: string, ownerOf: (page: WebContents | undefined) => Owner | undefined, lookUp?: LookUp): Promise<Profile> {
+    // The proxy of the system, as Chromium itself finds it.
+    const upstream = async (url: string) => {
+      const [first] = (await session.defaultSession.resolveProxy(url)).split(';');
+      return /^\s*PROXY (\S+)/.exec(first ?? '')?.[1] ?? null;
+    };
+    const profile = new Profile(projectId, new Door(upstream, lookUp), ownerOf);
+    await profile.prepare();
+    return profile;
+  }
+
+  private async prepare() {
+    const { session: own, door } = this;
+    const port = await door.listen();
+    await own.setProxy({ mode: 'fixed_servers', proxyRules: `127.0.0.1:${port}`, proxyBypassRules: '<-loopback>' });
+    // As the browser that it is. Some sites do not let “Electron” sign in, and none needs to know of Puffin.
+    own.setUserAgent(own.getUserAgent().replace(/ (?!Chrome|Safari|AppleWebKit|Mozilla|Version)[\w.-]+\/[\w.-]+(?= |$)/g, ''));
+    own.setSpellCheckerEnabled(false);
+    // What ran here before must not run again under a name that means another computer by now.
+    await own.clearCache();
+    await own.clearStorageData({ storages: ['serviceworkers', 'cachestorage'] });
+    own.setPermissionRequestHandler((_page, _permission, answer) => answer(false));
+    own.setPermissionCheckHandler(() => false);
+    own.setDevicePermissionHandler(() => false);
+    own.setDisplayMediaRequestHandler(null);
+    own.webRequest.onBeforeRequest((details, answer) => {
+      this.mayGo(details).then((may) => answer({ cancel: !may }), () => answer({ cancel: true }));
+    });
+    const forget = ({ id }: { id: number }) => void this.routes.delete(id);
+    own.webRequest.onCompleted(forget);
+    own.webRequest.onErrorOccurred(forget);
+    own.on('will-download', (event, item, page) => {
+      const owner = this.ownerOf(page);
+      if (owner) owner.download(event, item);
+      else event.preventDefault();
+    });
+  }
+
+  /** The one place that decides whether a request may be made. What the door sees has been here first. */
+  private async mayGo({ id, url: address, resourceType, webContents, initiatorOrigin }: OnBeforeRequestListenerDetails): Promise<boolean> {
+    const url = new URL(address);
+    if (['data:', 'blob:', 'about:'].includes(url.protocol)) return true;
+    if (!['http:', 'https:', 'ws:', 'wss:'].includes(url.protocol)) return false;
+    const owner = this.ownerOf(webContents);
+    const isPage = resourceType === 'mainFrame';
+    // Read before anything is waited for: frames and pages go on.
+    const document = owner?.reach ?? 'internet';
+    // Only what Puffin itself began has nobody who asked for it.
+    const started = isPage && initiatorOrigin === undefined ? (owner?.startedFrom() ?? null) : null;
+    let from = this.routes.get(id);
+    if (!from) {
+      if (initiatorOrigin === undefined) from = started ?? document;
+      else if (URL.canParse(initiatorOrigin)) from = await this.door.originOf(hostOf(new URL(initiatorOrigin)));
+      else from = 'internet'; // A sandboxed frame or a `data:` page, which can hold anything.
+    }
+    const to = await this.door.reachOf(hostOf(url));
+    if (isNearer(to, from)) {
+      owner?.refusedRequest(url, to, isPage);
+      return false;
+    }
+    // After a redirect, who sent it there asks.
+    this.routes.set(id, farthest([from, to]));
+    this.door.admit(url, to);
+    return true;
+  }
+
+  originOf = (host: string) => this.door.originOf(host);
+  faultOf = (url: URL) => this.door.faultOf(url);
+  /** Of its own door, for the question that the door asks. */
+  isDoor = ({ isProxy, host, port }: Electron.AuthInfo) => isProxy && host === '127.0.0.1' && port === this.door.port;
+  keys = (): [string, string] => [this.door.user, this.door.password];
+
+  accept(host: string, fingerprint: string) {
+    this.accepted.add(`${host} ${fingerprint}`);
+  }
+
+  hasAccepted = (host: string, fingerprint: string) => this.accepted.has(`${host} ${fingerprint}`);
+
+  /** Everything that it keeps. */
+  async forget() {
+    this.accepted.clear();
+    await this.session.closeAllConnections();
+    await this.session.clearData();
+    await this.session.clearStorageData();
+    await this.session.clearCache();
+    await this.session.clearAuthCache();
+    await this.session.clearHostResolverCache();
+    await this.session.cookies.flushStore();
+  }
+
+  close() {
+    this.door.close();
+  }
+}

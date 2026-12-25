@@ -1,3 +1,5 @@
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
@@ -137,4 +139,24 @@ test('an Accept waits for what a plugin changes in the same repository', async (
   busy.go();
   await Promise.all([change, accept]);
   expect([hasBegun, read('a.txt')]).toEqual([true, 'agent\n']);
+});
+
+test('a plugin hears which program listens on a port, and whose code it runs', async () => {
+  await startWithHost();
+  const { chatId } = await begin('write a.txt a');
+  const chat = host.chats.get(chatId)!;
+  const [{ repositoryId, worktree }] = chat.repositories as [(typeof chat.repositories)[0]];
+  const serveIn = async (cwd: string) => {
+    const child = spawn(process.execPath, ['-e', `const s = require('net').createServer().listen(0, '127.0.0.1', () => console.log(s.address().port))`], { cwd });
+    return { child, port: Number(String((await once(child.stdout, 'data'))[0])) };
+  };
+  const all = await Promise.all([worktree!.folder, project, home].map(serveIn));
+  try {
+    const found = await Promise.all(all.map(({ port }) => host.listener(port)));
+    expect(found.map((one) => one?.place)).toEqual([{ kind: 'copy', chatId, repositoryId }, { kind: 'own', repositoryId }, null]);
+    expect(found[0]!.program).toBe('node');
+  } finally {
+    for (const { child } of all) child.kill();
+  }
+  expect(await host.listener(1)).toBeNull();
 });

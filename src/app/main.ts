@@ -2,7 +2,10 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, p
 import { existsSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { PRODUCT, toProblem, type ClientMessage, type Notice, type SystemEvent } from '../protocol/index.ts';
+import { PRODUCT, toProblem, type BrowserEvent, type BrowserMethod, type BrowserParams, type ClientMessage, type Notice, type SystemEvent } from '../protocol/index.ts';
+import { Browser, type AnyBrowser } from './browser/browser.ts';
+import { FakeBrowser } from './browser/fake.ts';
+import { testNames } from './browser/test-names.ts';
 import { EngineLink } from './engine-link.ts';
 import { recoverPage } from './recover.ts';
 import { explained } from '../system/problems.ts';
@@ -40,6 +43,7 @@ const page = devServer ? new URL(devServer).href : pathToFileURL(join(import.met
 
 let window: BrowserWindow | null = null;
 let link: EngineLink | null = null;
+let browser: AnyBrowser | null = null;
 let notice: Notification | null = null;
 let isFront = false;
 let isQuitting = false;
@@ -88,7 +92,16 @@ function openWindow() {
     window.once('leave-full-screen', () => window?.hide()); // Otherwise its empty space stays.
     window.setFullScreen(false);
   });
+  const tellBrowser = (event: BrowserEvent) => window?.webContents.send('browser', event);
+  // With the fake agent it is played, unless a test wants the real one.
+  if (home.agent === 'fake' && process.env.PUFFIN_BROWSER !== 'real') browser = new FakeBrowser(tellBrowser);
+  else browser = new Browser(window, home.folder, tellBrowser, app.isPackaged || !isHidden ? undefined : testNames(process.env.PUFFIN_TEST_NAMES));
+  // A page of the window that is not there cannot say where these go.
+  window.webContents.on('did-start-navigation', ({ isMainFrame, isSameDocument }) => isMainFrame && !isSameDocument && browser?.hideAll());
+  window.webContents.on('render-process-gone', () => browser?.hideAll());
   window.on('closed', () => {
+    browser?.close();
+    browser = null;
     link?.close();
     link = null;
     window = null;
@@ -152,6 +165,15 @@ ipcMain.on('system:listen', (event) => {
 
 ipcMain.on('notify', (event, next: Notice | null) => {
   if (isOurPage(event)) showNotice(next);
+});
+
+ipcMain.handle('browse', async (event, method: BrowserMethod, params: BrowserParams<BrowserMethod>) => {
+  try {
+    if (!isOurPage(event) || !browser) throw new Error('Not from here.');
+    return { ok: true, value: await browser.ask(method, params) };
+  } catch (error) {
+    return { ok: false, problem: toProblem(error) };
+  }
 });
 
 ipcMain.handle('restart-engine', (event) => (isOurPage(event) ? link?.restartEngine() : undefined));
