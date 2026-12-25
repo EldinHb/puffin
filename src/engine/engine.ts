@@ -55,6 +55,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
   await chats.start(agents);
   const plugins = new Plugins(store, chats, moves, builtIn, kept);
   chats.toolsFor = (chatId, turn) => plugins.tools(chatId, turn);
+  queue.onDone = plugins.acted;
   plugins.start();
   const outside = new OutsidePlugins(store, plugins, join(folder, 'plugins'), fetchPlugin, builtIn.map(({ manifest: { id, name } }) => ({ id, name })));
   await outside.start();
@@ -234,6 +235,10 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
         });
         return {};
       },
+      setInView: ({ isInView }, { watches }) => {
+        plugins.setInView(watches, isInView);
+        return {};
+      },
       unwatchPlugin: ({ watchId }, { watches }) => {
         watches.get(watchId)?.();
         return {};
@@ -268,7 +273,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
     }
     if (server.hasWindows() && now - agentsCheckedAt >= AGENT_CHECK) {
       agentsCheckedAt = now;
-      void chats.findAgents((agent) => agent.problem !== null);
+      void chats.findAgents('inTrouble');
     }
   }, 200);
 

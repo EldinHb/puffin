@@ -5,6 +5,8 @@ import { realPath } from './paths.ts';
 /** Lets what changes the same repository of the user go one after another: Accept, an agent that may work there, and the user's own Git view. */
 export class Queue {
   private readonly last = new Map<string, Promise<void>>();
+  /** After each one, also when it failed: files can be different now. */
+  onDone = () => {};
 
   /** `folders` can be anywhere in their repositories. It waits for all of them at once, so two can never wait for each other. */
   async run<T>(folders: string[], work: () => Promise<T>): Promise<T> {
@@ -13,6 +15,7 @@ export class Queue {
     const ended = next.then(() => {}, () => {});
     for (const name of names) this.last.set(name, ended);
     void ended.then(() => {
+      this.onDone();
       for (const name of names) if (this.last.get(name) === ended) this.last.delete(name);
     });
     return next;

@@ -128,6 +128,12 @@ export interface Host {
   };
   /** Notes a fault of work that nobody waits for, without its message: that can hold a secret. */
   fault(during: string, error: unknown): void;
+  /** Something was done that can have changed files, such as a command in a terminal. Not needed after `inTurn` and `moves`. */
+  acted: () => void;
+  /** Tells when the user, an agent or a program in a terminal can have changed files, and when the user comes back to the window. Returns what ends it. */
+  onActed(tell: () => void): () => void;
+  /** False while every window that follows something is hidden. `onActed` tells when that ends. */
+  isInView(): boolean;
   /** `running` says something else now. After a call it is asked by itself. */
   changed(): void;
   /** The program that listens on this port of this computer, and whose code it runs, by the folder that it works in. */
@@ -172,6 +178,10 @@ export interface Host {
     stop(chatId: string): void;
     /** Lets the agent do something that the user asked with a button. Refused while it works. */
     ask(chatId: string, text: string): void;
+    /** Asks this agent now whether somebody is signed in. Null when somebody is, and otherwise what it says. What starts an agent by itself asks this first, and starts nothing while it says no. */
+    signedOut(agentId: string): Promise<Problem | null>;
+    /** Whether this turn failed because nobody was signed in, before the agent did anything. False when that is not known. */
+    didNothing(turnId: string): boolean;
     /** The last turn, once no agent is working in the chat. Also after a restart. */
     afterTurn(chatId: string): Promise<Turn>;
     /** An item in the last turn of the chat, such as a draft that waits for the user. Returns its id. With an `id` that is there already, nothing happens. */

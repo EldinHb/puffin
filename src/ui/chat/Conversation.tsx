@@ -159,7 +159,7 @@ const TurnBlock = memo(function TurnBlock({ view: { turn, items }, canContinue, 
       {doings.map((step) => (
         <Told key={step.id} step={step} />
       ))}
-      {(turn.state === 'failed' || (turn.state === 'stopped' && turn.stoppedBy !== 'limit') || unseenIn(turn)) && <Ending turn={turn} canContinue={canContinue} />}
+      {(turn.state === 'failed' || (turn.state === 'stopped' && turn.stoppedBy !== 'limit') || unseenIn(turn)) && <Ending turn={turn} canContinue={canContinue} isWatched={isWatched} />}
       {turn.state === 'done' && turn.isUnseen && <Unseen steps={steps} />}
     </div>
   );
@@ -241,8 +241,9 @@ function Unseen({ steps }: { steps: StepItem[] }) {
 }
 
 /** How a turn ended that did not finish, with the way to go on. */
-function Ending({ turn, canContinue }: { turn: Turn; canContinue: boolean }) {
-  const problem = turn.state === 'failed' ? turn.problem : unseenIn(turn);
+function Ending({ turn, canContinue, isWatched }: { turn: Turn; canContinue: boolean; isWatched: boolean }) {
+  const wrong = turn.state === 'failed' ? turn.problem : unseenIn(turn);
+  const problem = wrong && isWatched ? { ...wrong, fix: null } : wrong; // There the card says how to go on.
   const goOn = () => attempt(turn.chatId, () => request('continueChat', { chatId: turn.chatId }));
   return (
     <Entering as="div" kind="rise" className="msg" id={`${turn.id}-end`}>

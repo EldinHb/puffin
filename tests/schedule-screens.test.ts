@@ -112,3 +112,13 @@ test('a run that changed nothing says so, and is silent until the user writes in
   expect(isQuietRun(run('a', null, 1, 'done'))).toBe(false);
   expect(isQuietRun(run('a', 's', 1, 'failed'))).toBe(false);
 });
+
+test('what the team of a run does afterwards belongs to that run', () => {
+  const withTeam = (first: ChatState, startedBy: 'team' | 'user'): ChatState => ({ ...first, turns: [...first.turns, aTurn('later', first.chat.id, { number: 2, state: 'done', endedAt: 2, startedBy })] });
+  expect(isQuietRun(withTeam(run('a', 's', 1, 'done'), 'team'))).toBe(true);
+  expect(isQuietRun(withTeam(run('a', 's', 1, 'done'), 'user'))).toBe(false);
+  const changed = run('a', 's', 1, 'done', { changed: true });
+  const accepted = { ...changed, items: changed.items.map((item) => ({ ...item, state: 'accepted' }) as ResultItem) };
+  expect(isQuietRun(withTeam(accepted, 'team'))).toBe(false);
+  expect(runStatus(withTeam(accepted, 'team')).text).not.toBe('Nothing changed');
+});

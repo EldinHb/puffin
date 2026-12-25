@@ -48,6 +48,7 @@ Measured on this Mac, minified, all loaded at once.
 - **xterm.js 6** (471 KB, 124 gzip) with WebGL draws 11 MB/s. **node-pty** in the engine: 0.07 ms per key, 255 ms until the shell says something. A headless xterm in the engine keeps the screen (33 MB/s), so a new window gets it exactly: 5,000 lines in 31 ms.
 - **`git grep`, not ripgrep.** 314 against 270 ms over 17,313 files, 17 against 13 ms here. Not worth a program of its own. In a folder without git: `git grep --no-index`.
 - **`fs.watch`, not `@parcel/watcher`.** On macOS it saw 20 of 20 changes, half of them within 52 ms. Linux and Windows are not measured.
+- **`fs.watch` is never enough.** After two weeks without a restart, the system's own `fseventsd` missed one change in six. So `looking.ts` also looks by itself, see section 4.
 
 node-pty needs care when packaging: its `spawn-helper` is not executable after an install, which `postinstall` in `package.json` repairs, and 62 MB of files for other systems have to stay out.
 
@@ -60,6 +61,23 @@ node-pty needs care when packaging: its `spawn-helper` is not executable after a
 - **The terminal** is the user's own shell with their environment. No agent and no other plugin sees it, and nothing in it asks. It goes on when its tab or the window closes, and ends with the engine. While a program runs in it the engine stays; a shell that only waits does not hold it.
 - **A flood of output** waits for the window: after 500,000 characters that were not drawn the program is held.
 
+### Following the disk
+
+What is on the screen follows the disk in two ways: `watched.ts` hears what the system says, and `looking.ts` looks by itself. Any new view of the disk needs both.
+
+- **When:** every two seconds, and at once after a change by the user, a step of an agent, output of a terminal, and when the user comes back to the window (`setInView`). After its own work, git reads the state again without waiting for either.
+- **At what:** the open file and the open folders. For git, `glance.ts` compares the times and sizes of git's own files, of all files that git follows and of their folders. No program runs for that. `git status` runs when something is different, and after 30 seconds to be sure: a file in a folder that was empty is only seen then.
+- **How much:** by itself never more than about a twentieth of the time. In a very large repository it looks less often instead. Nothing on the screen, or a hidden window: nothing.
+- **Before a change** the disk itself is read: the version of a file for a save, `git status` for staging and discarding, and the whole plan again for a push.
+- `PUFFIN_MISSED_CHANGES=3` drops every third change that the system tells, and `1` all of them. The tests of files, git and the real window pass with both.
+
+| Files in the repository | One look at all their times | Quiet, on the screen | `git status` with all around it |
+| --- | --- | --- | --- |
+| 1,000 | 6 ms | 0.4 % of a core | 0.14 s |
+| 20,000 | 94 ms | 4.2 % | 0.7 s |
+| 60,000 | 1 s, about every 20 s | 4.2 % | 2.4 s |
+
+Measured on a busy Mac. Git's own files and up to 500 changed files take 2 ms and are looked at every two seconds in all of them.
 ## 5. Git
 
 - **Whose repository.** Every copy has a git repository of its own, so this view and the agents never touch the same one. Only Accept brings commits over.
@@ -126,6 +144,7 @@ The database holds each comment by GitHub's own id, with what was decided and a 
 
 - The order is fixed: push, check it, answer, resolve, ask again. So no answer claims what is not there.
 - Work that was cut off before the push starts over in a clean copy, at most twice.
+- **Nobody signed in to the agent.** Before each turn the watch asks the agent itself. While that says no, no turn starts, the copy stays as it is, and it is asked again every minute. When it says yes and a turn still fails on it before the agent did anything, the next one waits twice as long each time, up to half an hour. After five the user gets a card. That goes away when they choose Go on, or when the agent said no and then yes. A turn in which the agent did something counts as cut off.
 - `tests/watch-again.test.ts` breaks off each of these steps, before and after it arrived, and with an engine that stops.
 - The mark names the installation. When another Puffin works on the same pull request, this one stops.
 - **What stays possible:** GitHub has no key that refuses a second answer. If it shows an answer much later than it took it, a double one could follow. We rather stop and ask than send again.

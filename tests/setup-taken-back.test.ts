@@ -224,8 +224,14 @@ test('the card names the files of the project that it leaves out because only th
   expect([now(begun), notes()]).toEqual([['added n.txt'], ['Left out, because only the setup changed it: a.txt.']]);
   expect(await accept(begun)).toMatchObject({ ok: true });
 
-  // When the agent changes it too, it is on the card and not in the note.
+  // When the agent changes it too, the whole file goes in, and the card says so.
   await begun.say('echo package >> a.txt');
+  expect([now(begun), notes()]).toEqual([['changed a.txt'], ['With what the setup changed in it, because the agent changed it too: a.txt.']]);
+  expect(await accept(begun)).toMatchObject({ ok: true });
+  expect(git('show', 'main:a.txt')).toBe(`${SET_UP}package`);
+
+  // That is in the project now, so it is not said again.
+  await begun.say('echo another >> a.txt');
   expect([now(begun), notes()]).toEqual([['changed a.txt'], undefined]);
 });
 

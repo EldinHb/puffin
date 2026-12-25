@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { accessSync, chmodSync, constants, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { accessSync, chmodSync, closeSync, constants, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 import { ProblemError } from '../protocol/index.ts';
@@ -16,6 +16,25 @@ export function openDataFolder(folder: string) {
   if (stat.mode & 0o022) throw refuse(`Other users can write in Puffin's data folder: ${folder}.`, `If you trust what is in it, run: chmod 700 '${folder}'`);
   if (stat.mode & 0o077) chmodSync(folder, 0o700);
   accessSync(folder, constants.R_OK | constants.W_OK | constants.X_OK);
+}
+
+/** Makes a file for this user only, when it is not there yet, and returns its path. SQLite gives what it puts beside a database the same rights. */
+export function privateFile(path: string): string {
+  try {
+    closeSync(openSync(path, 'wx', 0o600)); // Closing one that is there would drop the locks that this process has on it.
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+  }
+  return path;
+}
+
+/** Takes the rights of others away from a folder of Puffin and from what lies in it. Deeper is out of their reach then. */
+export function closeToOthers(folder: string) {
+  if (!lstatSync(folder, { throwIfNoEntry: false })?.isDirectory()) return;
+  for (const path of [folder, ...readdirSync(folder).map((name) => join(folder, name))]) {
+    const stat = lstatSync(path, { throwIfNoEntry: false });
+    if (stat && !stat.isSymbolicLink() && stat.uid === process.getuid!() && stat.mode & 0o077) chmodSync(path, stat.mode & 0o700);
+  }
 }
 
 const refuse = (message: string, fix: string) => new ProblemError('no-access', message, fix);

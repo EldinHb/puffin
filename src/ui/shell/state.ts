@@ -91,6 +91,9 @@ export function openPalette() {
 /** Whether the pane keys are on. */
 export const paneKeys = createStore(false);
 
+/** Someone is at buttons in the list of chats that must not move, so nothing above them comes or goes. */
+export const sideHeld = createStore(false);
+
 /** The chat whose title is being changed in the sidebar. */
 export const renaming = createStore<string | null>(null);
 

@@ -236,6 +236,8 @@ export const requests = {
    */
   watchPlugin: { params: z.strictObject({ watchId: id, pluginId: id, topic: id, params: z.unknown() }), result: nothing },
   unwatchPlugin: { params: z.strictObject({ watchId: id }), result: nothing },
+  /** Send true each time the user comes back to the window: what follows the disk looks again at once. While it is hidden, nothing looks by itself. */
+  setInView: { params: z.strictObject({ isInView: z.boolean() }), result: nothing },
 } as const;
 
 export type Method = keyof typeof requests;
