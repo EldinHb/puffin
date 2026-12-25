@@ -51,7 +51,7 @@ test('a new branch does not get back what the user took out either', async () =>
   const begun = await begin('echo w > w.txt');
   git('rm', '-q', 'secret.txt');
   git('commit', '-q', '--amend', '--allow-empty', '--no-edit');
-  expect(await accept(begun, { newBranch: 'theirs' })).toMatchObject({ ok: false, problem: { code: 'outdated', message: REWRITTEN } });
+  expect(await accept(begun, { newBranch: 'theirs' })).toMatchObject({ ok: false, problem: { code: 'outdated', message: expect.stringContaining('main does not have all of those commits any more') as unknown } });
   expect(git('branch', '--list', 'theirs')).toBe('');
   await begun.client.ask('solveConflict', naming(result(begun)));
   expect(await accept(begun, { newBranch: 'theirs' })).toMatchObject({ ok: true });

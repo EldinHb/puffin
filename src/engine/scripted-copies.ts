@@ -165,7 +165,7 @@ export class ScriptedCopies implements Copies {
     const clashes = copy.isClashing ? { clashes: ['src/frost/warning.ts'] } : {};
     const isSame = copy.shown === JSON.stringify([files, clashes]);
     copy.shown = JSON.stringify([files, clashes]);
-    copy.isClashing = false;
+    if (by !== 'engine') copy.isClashing = false;
     // Commits on a branch that is not in the result.
     const here = first !== undefined && copy.text.includes('other branch') ? [first] : [];
     const kept = here.map((repositoryId) => ({ repositoryId, kept: [{ name: 'feature', ref: `refs/puffin/kept/${chat.id.slice(0, 8)}/heads/feature` }] }));
@@ -221,43 +221,60 @@ export class ScriptedCopies implements Copies {
     return Promise.resolve();
   }
 
-  update(chat: Chat) {
+  checkFinished() {
+    return Promise.resolve();
+  }
+
+  finishAccepts() {
+    return Promise.resolve([]);
+  }
+
+  finishPut() {
+    return Promise.resolve([]);
+  }
+
+  update(chat: Chat, decide: () => void) {
     const copy = this.copy(chat.id);
     const title = chat.title.toLowerCase();
     copy.isClashing = !copy.wasRefused && title.includes('unsolved');
     copy.wasRefused = true;
+    decide();
     if (!title.includes('rewritten')) return Promise.resolve([{ path: 'src/frost/warning.ts', hasMarkers: true }]);
     // The rewritten branch has a part of it already.
     copy.files = Object.fromEntries(Object.entries(copy.files).map(([id, files]) => [id, files.map((file) => (file.path === WORK[0]!.path ? { ...file, added: 1 } : file))]));
     return Promise.resolve([]);
   }
 
-  throwAway(chat: Chat) {
+  throwAway(chat: Chat, _: ResultItem, decide: (isWhole: boolean) => void) {
     const copy = this.copy(chat.id);
     copy.before = copy.files;
     this.set(copy, copy.history.at(-1)?.turn ?? 1, {});
-    return Promise.resolve(false);
+    decide(false);
+    return Promise.resolve();
   }
 
-  bringBack(chat: Chat, result: ResultItem) {
+  bringBack(chat: Chat, result: ResultItem, decide: () => void) {
     const copy = this.copy(chat.id);
     this.set(copy, copy.history.at(-1)?.turn ?? 1, Object.fromEntries(result.repositories.map(({ repositoryId, files }) => [repositoryId, files])));
     copy.shown = JSON.stringify([copy.files, {}]);
+    decide();
     return Promise.resolve(this.changedByHand(chat));
   }
 
-  rewind(chat: Chat, turn: Turn) {
+  rewind(chat: Chat, turn: Turn, _: number, decide: () => void) {
     const copy = this.copy(chat.id);
     copy.before = copy.files;
     copy.files = copy.history.findLast((one) => one.turn < turn.number)?.files ?? {};
     copy.shown = JSON.stringify([copy.files, {}]);
+    decide();
     return Promise.resolve();
   }
 
-  undoRewind(chat: Chat) {
+  undoRewind(chat: Chat, decide: () => void) {
     const copy = this.copy(chat.id);
     copy.files = copy.before;
     copy.shown = JSON.stringify([copy.files, {}]);
+    decide();
     return Promise.resolve(this.changedByHand(chat));
   }
 
