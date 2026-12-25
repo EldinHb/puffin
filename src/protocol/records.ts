@@ -432,7 +432,7 @@ export const ChangedRepository = z.object({
   tests: TestRun.nullable(),
   /** Work in the copy that Accept does not bring along. The same words as in `turn.checkpointGaps`. */
   gaps: z.array(z.enum(['submodules', 'changing-files'])),
-  /** Files in the copy that still clash with newer commits: with conflict markers, or not merged for git. While there are any the result has the problem "conflict" and Accept is refused. */
+  /** Files in the copy that still clash with newer commits. Not all have conflict markers: one can be binary, or deleted on one side. While there are any the result has the problem "conflict" and Accept is refused. */
   clashes: z.array(z.string()).optional(),
   /** The commit that Accept made, and the branch it is on. */
   accepted: z

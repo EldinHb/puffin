@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
 import {
+  addUsage,
   chatStatus,
   emptyState,
   needsYou,
@@ -88,4 +89,9 @@ test('lines are put together from any pieces', () => {
   const read = readLines((line) => lines.push(line), 1000, () => {});
   for (const piece of ['{"a"', ':1}\n{"b":2}\n', '\n{"c"', ':3}', '\n{"d"']) read(piece);
   expect(lines).toEqual(['{"a":1}', '{"b":2}', '{"c":3}']);
+});
+
+test('nothing used beside something unknown is no amount of money', () => {
+  const used = (dollars: number | null) => ({ inputTokens: 1, cachedTokens: 0, outputTokens: 1, dollars });
+  expect([[null, 0], [0, null], [null, null], [null, 2], [0, 0], [1, 2]].map(([one, other]) => addUsage(used(one!), used(other!)).dollars)).toEqual([null, null, null, 2, 0, 3]);
 });

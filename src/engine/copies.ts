@@ -31,13 +31,13 @@ export interface Copies {
   accept(chat: Chat, result: ResultItem): Promise<{ accepted: Accepted[]; problem: Problem | null }>;
   /** Call it a moment after an Accept, and after a crash: what someone still saved in a file while it was replaced. */
   lateSaves(itemId: string, tell: TellSaved): Promise<void>;
-  /** Brings newer commits into the copies. Returns the files that clash, as the agent finds them. */
-  update(chat: Chat): Promise<string[]>;
+  /** Puts the work in the copies on the branch as it is now. Returns the files that clash, as the agent finds them. Not all of them can have conflict markers. */
+  update(chat: Chat): Promise<{ path: string; hasMarkers: boolean }[]>;
   throwAway(chat: Chat, result: ResultItem): Promise<void>;
   /** Returns what someone changed in the copies since then, and where that is now. */
   bringBack(chat: Chat, result: ResultItem): Promise<Accepted['saved']>;
-  /** Puts the copies back to how they were before this turn, and keeps how they are now. */
-  rewind(chat: Chat, turn: Turn): Promise<void>;
+  /** Puts the copies back to how they were before this turn, and keeps how they are now. Tells whether files clashed at that moment. */
+  rewind(chat: Chat, turn: Turn): Promise<{ hasClashes: boolean }>;
   /** Returns the same as `bringBack`. */
   undoRewind(chat: Chat): Promise<Accepted['saved']>;
   /** Makes branches of the user of what is `kept`, and never moves one that is there. */
@@ -74,7 +74,7 @@ export interface Accepted extends NonNullable<ChangedRepository['accepted']> {
 
 export interface Finished {
   /** Only those that differ from the user's. `message` is that of the agent's own commit, when it made one for all of it. */
-  repositories: (Pick<ChangedRepository, 'repositoryId' | 'files' | 'gaps' | 'skippedHooks' | 'clashes'> & { message: string | null })[];
+  repositories: (Pick<ChangedRepository, 'repositoryId' | 'files' | 'clashes' | 'gaps' | 'skippedHooks'> & { message: string | null })[];
   /** False when nothing changed since the last time. */
   isNew: boolean;
   /** What changed in this turn in the copies that the chat may only read. It is not in the result. */
