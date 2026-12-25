@@ -36,7 +36,7 @@ for (const { name, call, open } of agents) {
         if (!own) return ((from = results), 'Ready.');
         const number = Number(/\[(\d+)\] button \\+"Grow/.exec(text)?.[1] ?? 1);
         // Claude counts the results of the whole chat, and the others those of this turn. There are none before.
-        const calls: [string, object][] = [['browser_open', { address: own }], ['browser_click', { number }], ['browser_picture', {}], ['browser_open', { address: other }]];
+        const calls: [string, object][] = [['browser_open', { address: own }], ['browser_click', { number }], ['browser_picture', {}], ['browser_script', { code: 'const beds = 6;\nbeds * 7 + document.title' }], ['browser_styles', { selector: 'button' }], ['browser_open', { address: other }]];
         const next = calls[results - from];
         return next ? [call(...next)] : 'Ready.';
       });
@@ -52,9 +52,11 @@ for (const { name, call, open } of agents) {
         expect(asked.map(({ title }) => title)).toEqual([`Use ${new URL(other).host} in the browser`]);
         expect(asked[0]!.reason).toContain('not one that runs the code of this chat');
         const steps = real.chat.items.filter((item): item is StepItem => item.kind === 'step' && item.turnId === real.turn.id);
-        expect(steps.map(({ title, state }) => `${title}: ${state}`)).toEqual(['Open a page: done', `Click on the page: ${mode ? 'failed' : 'done'}`, 'Look at the page: done', 'Open a page: failed']);
+        expect(steps.map(({ title, state }) => `${title}: ${state}`)).toEqual(['Open a page: done', `Click on the page: ${mode ? 'failed' : 'done'}`, 'Look at the page: done', `Run a script in the page: ${mode ? 'failed' : 'done'}`, 'Look at the styles of an element: done', 'Open a page: failed']);
+        expect(steps[3]).toMatchObject({ detail: 'const beds = 6;\nbeds * 7 + document.title', output: mode ? expect.stringContaining('You are planning') : '"42Garden"' });
         const last = requests.at(-1)!;
         expect(last).toContain(mode ? 'You are planning, so you can only look at pages' : 'Grown');
+        expect(last).toMatch(/Box: 200 x 80/);
         expect(last).toContain('The user did not allow');
         expect(last).toMatch(/\/9j\/[\w+/]{1000}/); // A picture as JPEG.
       } finally {

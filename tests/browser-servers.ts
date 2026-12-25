@@ -13,9 +13,11 @@ import { pathToFileURL } from 'node:url';
 // builds, and "outside", where anybody can write. Both do the same, and note who came:
 //
 //   /run?<script>   a page that runs the script, and has <a id="a">, <button id="b"> and an empty #out
+//   /held           the same with the script that the test gave
 //   /to?<address>   a redirect to there
 //   /cookie         a page with a cookie, as after a sign-in
 //   /file           a download
+//   /say?<json>     an answer with this type, body, headers and status, after so many milliseconds
 //   /worker.js?<script>, /basic (asks for a password), and anything else says "hello"
 //
 // By hand: node tests/browser-servers.ts   prints how to start Puffin with them, and who comes.
@@ -24,22 +26,28 @@ export interface Server {
   port: number;
   /** Method, path and query of everything that arrived. */
   came: string[];
+  /** The script of the page /held, for one that is too long for an address. */
+  held: string;
   close(): void;
 }
 
-const answer = (came: string[]): RequestListener => (incoming, outgoing) => {
+const answer = (came: string[], held: () => string): RequestListener => (incoming, outgoing) => {
   const url = incoming.url ?? '';
   came.push(`${incoming.method} ${url}`);
   const [path, query] = [url.split('?')[0], decodeURIComponent(url.split('?').slice(1).join('?'))];
   const say = (type: string, body: string, more = {}) => outgoing.writeHead(200, { 'content-type': type, 'access-control-allow-origin': '*', 'access-control-allow-private-network': 'true', 'cache-control': 'no-store', ...more }).end(body);
   const page = (script: string) => `<!doctype html><title>${path}</title><body style="margin:0"><a id="a" style="display:block;height:100px">link</a><button id="b" style="display:block;width:300px;height:100px">button</button><div id="out"></div><script>${script}</script>`;
   if (path === '/run') say('text/html', page(query));
+  else if (path === '/held') say('text/html', page(held()));
   else if (path === '/to') outgoing.writeHead(302, { location: query }).end();
   else if (path === '/to-post') outgoing.writeHead(307, { location: query }).end();
   else if (path === '/cookie') say('text/html', page(''), { 'set-cookie': ['session=1; Path=/', 'kept=1; Path=/; Max-Age=86400'] });
   else if (path === '/file') say('application/octet-stream', 'echo hello', { 'content-disposition': 'attachment; filename="garden.command"' });
   else if (path === '/named') say('application/octet-stream', 'echo hello', { 'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(query)}` });
-  else if (path === '/worker.js') say('text/javascript', query);
+  else if (path === '/say') {
+    const { type = 'text/plain', body = '', headers = {}, status = 200, after = 0 } = JSON.parse(query) as { type?: string; body?: string; headers?: Record<string, string>; status?: number; after?: number };
+    setTimeout(() => (outgoing.statusCode = status, outgoing.writeHead(status, { 'content-type': type, 'access-control-allow-origin': '*', 'cache-control': 'no-store', ...headers }).end(body)), after);
+  } else if (path === '/worker.js') say('text/javascript', query);
   else if (path === '/headers') say('application/json', JSON.stringify(incoming.headers));
   else if (path === '/basic') outgoing.writeHead(401, { 'www-authenticate': 'Basic realm="x"' }).end();
   else if (path === '/proxy') outgoing.writeHead(407, { 'proxy-authenticate': 'Basic realm="x"' }).end();
@@ -49,7 +57,7 @@ const answer = (came: string[]): RequestListener => (incoming, outgoing) => {
 /** On both kinds of addresses of this computer. */
 export async function serve(secure?: { key: string; cert: string }): Promise<Server> {
   const came: string[] = [];
-  const one = () => (secure ? createSecure(secure, answer(came)) : createServer(answer(came))).on('upgrade', ({ url, headers }: IncomingMessage, socket: Duplex) => {
+  const one = () => (secure ? createSecure(secure, answer(came, () => server.held)) : createServer(answer(came, () => server.held))).on('upgrade', ({ url, headers }: IncomingMessage, socket: Duplex) => {
     came.push(`SOCKET ${url}`);
     socket.on('error', () => socket.destroy());
     const accept = createHash('sha1').update(`${headers['sec-websocket-key']}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
@@ -60,7 +68,8 @@ export async function serve(secure?: { key: string; cert: string }): Promise<Ser
   await new Promise<void>((resolve) => servers[0]!.listen(0, '127.0.0.1', resolve));
   const { port } = servers[0]!.address() as AddressInfo;
   await new Promise<void>((resolve, reject) => servers[1]!.once('error', reject).listen(port, '::1', resolve));
-  return { port, came, close: () => servers.forEach((server) => (server.closeAllConnections(), server.close())) };
+  const server: Server = { port, came, held: '', close: () => servers.forEach((server) => (server.closeAllConnections(), server.close())) };
+  return server;
 }
 
 /** A certificate that nobody vouches for. */

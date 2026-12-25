@@ -50,7 +50,7 @@ export const Page = z.object({
 export type Page = z.infer<typeof Page>;
 
 /** Exactly with these held. Capitals make no difference in `key`, which is as in the `KeyboardEvent` of a page. */
-const Key = z.strictObject({ key: z.string().min(1).max(40), shift: z.boolean(), control: z.boolean(), option: z.boolean(), command: z.boolean() });
+const Key = z.strictObject({ key: z.string().min(1).max(40), /** The place on the keyboard, such as "KeyB". With Option a Mac makes another character of a key, so then this counts too. */ code: z.string().min(1).max(40).optional(), shift: z.boolean(), control: z.boolean(), option: z.boolean(), command: z.boolean() });
 export type Key = z.infer<typeof Key>;
 
 const page = z.strictObject({ pageId: id });
@@ -69,9 +69,9 @@ export const browserRequests = {
   close: { params: page, result: nothing },
   /**
    * Where it is in the window, in the pixels of the page of the window, or null to take it away. It lies
-   * on top of everything there. Out of sight it goes on.
+   * on top of everything there. Out of sight it goes on. `radius` makes its corners round, also in those pixels; without it they are square.
    */
-  place: { params: page.extend({ at: z.strictObject({ x: z.number(), y: z.number(), width: z.number().min(0), height: z.number().min(0) }).nullable() }), result: nothing },
+  place: { params: page.extend({ at: z.strictObject({ x: z.number(), y: z.number(), width: z.number().min(0), height: z.number().min(0), radius: z.number().min(0).max(200).optional() }).nullable() }), result: nothing },
   /** Gives it the keyboard. */
   focus: { params: page, result: nothing },
   /**
@@ -124,7 +124,7 @@ export type BrowserEvent =
   /** The user clicked in it, so it has the keyboard. Not for a click of the agent. */
   | { type: 'focused'; pageId: string }
   /** The user pressed one of `keys` there. The window has the keyboard by now. */
-  | ({ type: 'key'; pageId: string; /** The place on the keyboard, such as "KeyB". */ code: string } & Key)
+  | ({ type: 'key'; pageId: string; code: string } & Key)
   | { type: 'closed'; pageId: string };
 
 // What the engine and the app say to each other about the browser of an agent: the topic `work` of the plugin
@@ -139,7 +139,12 @@ export const BrowserJob = z.discriminatedUnion('do', [
   z.object({ do: z.literal('click'), number: z.number() }),
   z.object({ do: z.literal('type'), number: z.number(), text: z.string(), enter: z.boolean() }),
   z.object({ do: z.literal('picture'), number: z.number().nullable() }),
-  z.object({ do: z.literal('errors') }),
+  z.object({ do: z.literal('errors'), /** Null for only errors, which is possible everywhere. */ all: z.object({ filter: z.string() }).nullable() }),
+  /** Without a number the list, which `filter` is for. */
+  z.object({ do: z.literal('requests'), number: z.number().nullable(), filter: z.string() }),
+  /** One of the two is there. */
+  z.object({ do: z.literal('styles'), number: z.number().nullable(), selector: z.string().nullable() }),
+  z.object({ do: z.literal('script'), code: z.string(), seconds: z.number() }),
   z.object({ do: z.literal('wait'), text: z.string(), isGone: z.boolean(), seconds: z.number() }),
 ]);
 export type BrowserJob = z.infer<typeof BrowserJob>;
@@ -149,6 +154,12 @@ export const May = z.object({
   act: Allowed,
   /** On all other sites where the user is not signed in. */
   others: z.enum(['none', 'look', 'act']),
+  /** Own servers, where it may see how the page works: all of the console, requests and styles. */
+  debug: z.array(z.string()),
+  /** Own servers where it may run this script. */
+  script: z.array(z.string()),
+  /** Its commands have no network of their own. Then what it builds or runs in a page is no way out either. */
+  isInSandbox: z.boolean(),
 });
 export type May = z.infer<typeof May>;
 
@@ -162,7 +173,7 @@ export const PageWork = z.discriminatedUnion('type', [
 export type PageWork = z.infer<typeof PageWork>;
 
 /** A place that the agent may not be without a yes. */
-export const Wanted = z.object({ what: z.enum(['look', 'act']), address: z.string(), site: z.string(), reach: Reach, isSignedIn: z.boolean() });
+export const Wanted = z.object({ what: z.enum(['look', 'act', 'debug', 'script']), address: z.string(), site: z.string(), reach: Reach, isSignedIn: z.boolean() });
 export type Wanted = z.infer<typeof Wanted>;
 
 export const Did = z.discriminatedUnion('type', [

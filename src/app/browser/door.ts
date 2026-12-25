@@ -9,6 +9,8 @@ import { farthest, hostOf, isLocalName, isNearer, nearest, portOf, reachOfAddres
 /** How long an address that was looked up counts, in milliseconds. */
 const REMEMBERED = 30_000;
 const CONNECT_TIME = 20_000;
+/** Chromium can connect to where it thinks that a page will go. So long that waits for a request, in milliseconds. */
+const EARLY = 3000;
 /** Of one hop, and not for who gets the request. */
 const HOP = ['connection', 'keep-alive', 'proxy-authorization', 'proxy-connection', 'te', 'trailer', 'transfer-encoding', 'upgrade'];
 
@@ -42,6 +44,8 @@ export class Door {
   private readonly origins = new Map<string, Reach>();
   /** How near a page may come at this host and port, because somebody who may asked for it. */
   private readonly admitted = new Map<string, Reach>();
+  /** Who waits for a host and port to be admitted. */
+  private readonly waiting = new Map<string, Set<() => void>>();
   private readonly faults = new Map<string, string>();
   private readonly sockets = new Set<Duplex>();
   private readonly server = createServer((incoming, outgoing) => void this.pass(incoming, outgoing));
@@ -50,6 +54,7 @@ export class Door {
   constructor(
     private readonly upstream: Upstream = () => Promise.resolve(null),
     private readonly lookUp: LookUp = bySystem,
+    private readonly early = EARLY,
   ) {
     const open = (host: string, port: number) => this.connect(host, port);
     this.agent = new (class extends Agent {
@@ -97,10 +102,31 @@ export class Door {
     return this.origins.get(host) ?? reach;
   }
 
-  /** Lets pages go to this host for as long as it does not come nearer than this. */
+  /** Lets pages go to this host for as long as it does not come nearer than this. Nobody comes anywhere without it. */
   admit(url: URL, reach: Reach) {
-    this.admitted.set(`${hostOf(url)}:${portOf(url)}`, reach);
+    const key = `${hostOf(url)}:${portOf(url)}`;
+    this.admitted.set(key, reach);
+    for (const go of this.waiting.get(key) ?? []) go();
   }
+
+  /** Before the name is looked up: a page can ask to connect without any request, and the name alone can say something to somebody. */
+  private async admission(key: string): Promise<Reach> {
+    if (!this.admitted.has(key)) {
+      const all = this.waiting.get(key) ?? new Set();
+      this.waiting.set(key, all);
+      await new Promise<void>((resolve) => {
+        const go = () => (clearTimeout(timer), all.delete(go), all.size || this.waiting.delete(key), resolve());
+        const timer = setTimeout(go, this.early);
+        all.add(go);
+      });
+    }
+    const reach = this.admitted.get(key);
+    if (!reach) throw new Closed('Nothing asked for this address.');
+    return reach;
+  }
+
+  /** The name as it was found before, without looking it up. */
+  knownOf = (host: string): Reach => this.origins.get(host) ?? reachOfName(host);
 
   /** Why the last try to reach this one failed, in words. */
   faultOf(url: URL): string | null {
@@ -124,9 +150,10 @@ export class Door {
   /** Throws `Closed` when a page may not come there. */
   private async connect(host: string, port: number): Promise<Socket> {
     const key = `${host}:${port}`;
+    const admitted = await this.admission(key);
     const known = await this.look(host).catch(() => null);
     const reach = known?.reach ?? reachOfName(host);
-    if (isNearer(reach, this.admitted.get(key) ?? 'internet')) throw new Closed(notFor(host, reach));
+    if (isNearer(reach, admitted)) throw new Closed(notFor(host, reach));
     const proxy = reach === 'internet' ? await this.upstream(`https://${key}/`) : null;
     if (proxy) return this.throughProxy(proxy, key);
     if (!known) throw new Error(`Puffin cannot find ${host}.`);
@@ -206,8 +233,10 @@ export class Door {
       outgoing.writeHead(this.fault(key, error), { 'content-length': 0 }).end();
     };
     // Also when a connection from before is used again.
+    const admitted = await this.admission(key).catch(fail);
+    if (!admitted) return;
     const reach = await this.reachOf(host);
-    if (isNearer(reach, this.admitted.get(key) ?? 'internet')) return fail(new Closed(notFor(host, reach)));
+    if (isNearer(reach, admitted)) return fail(new Closed(notFor(host, reach)));
     const proxy = reach === 'internet' ? await this.upstream(url.href) : null;
     const [proxyHost, proxyPort] = proxy ? hostAndPort(proxy) : [];
     const asked = request({
