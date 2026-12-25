@@ -15,6 +15,8 @@ interface Faults {
   /** From then on it says so to every step of that kind. */
   isAlways: boolean;
   kind?: string;
+  /** Also what only reads: every call of git is a step. */
+  isEveryGit?: boolean;
   /** What someone else does before a step and after it, or a crash right there. */
   onStep?: (name: string) => void | 'die';
 }
@@ -56,9 +58,11 @@ vi.mock('node:fs/promises', async (original) => {
 vi.mock('node:child_process', async (original) => {
   const real = await original<typeof childProcess>();
   const execFile = (program: string, args: string[], options: object, done: (error: Error | null, stdout: string, stderr: string) => void) => {
-    if (['update-ref', 'update-index', 'checkout-index'].includes(args[0]!)) {
+    // Its settings can stand before the command.
+    const command = run.getStore()?.isEveryGit ? args.find((one, index) => !one.startsWith('-') && !['-c', '-C'].includes(args[index - 1]!))! : args[0]!;
+    if (run.getStore()?.isEveryGit || ['update-ref', 'update-index', 'checkout-index'].includes(command)) {
       try {
-        step(`git ${args[0]}`);
+        step(`git ${command}`);
       } catch (error) {
         setImmediate(() => done(error as Error, '', ''));
         return { stdin: { on: () => {}, end: () => {} } };

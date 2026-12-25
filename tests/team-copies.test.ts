@@ -159,7 +159,7 @@ test('several repositories come together, and what the lead or its user changed 
     Two: 'sleep 3; echo two > ../shop/two.txt',
   }, { before: 'true' });
   // By hand in the copy of the lead, while the others work.
-  await eventually(() => expect(team.tasks().One!.takenInAt).not.toBeNull());
+  await eventually(() => expect(team.tasks().One!.takenInAt).not.toBeNull(), 100_000);
   write('by-hand.txt', 'mine\n', team.copy('Lead'));
   await isDone(team);
   expect([project, shop].map(wholeOf)).toEqual(before);

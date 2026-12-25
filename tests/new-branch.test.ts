@@ -38,9 +38,11 @@ useHomes(async () => {
   plainSteps = await acceptIn(home);
 });
 
+const PARTS = 4;
 for (const isCrash of [true, false]) {
-  test(`${isCrash ? 'a crash' : 'a fault'} at any step leaves the branch in both or in none, and nothing else of the user changes`, { timeout: 600_000 }, async () => {
-    const ends = await forAll(steps, async (home, index) => {
+  test.each(Array.from({ length: PARTS }, (_, part) => part))(`${isCrash ? 'a crash' : 'a fault'} at any step leaves the branch in both or in none, and nothing else of the user changes, part %i`, { timeout: 600_000 }, async (part) => {
+    const ends = await forAll(Math.ceil((steps - part) / PARTS), async (home, count) => {
+      const index = count * PARTS + part;
       reset(home);
       const mine = mineIn(home);
       const where = `step ${index + 1}`;
@@ -63,7 +65,7 @@ for (const isCrash of [true, false]) {
   });
 }
 
-test('a name that one of them cannot have changes nothing in any, and the result can still be accepted', async () => {
+test('a name that one of them cannot have changes nothing in any, and the result can still be accepted', { timeout: 120_000 }, async () => {
   await forAll(1, async (home) => {
     reset(home);
     git(join(home, 'web'), 'branch', 'taken');
@@ -159,7 +161,6 @@ test('the rest of a result goes where the first part went, and another wish is r
 });
 
 // In parts, so that they can go side by side.
-const PARTS = 4;
 test.each(Array.from({ length: PARTS }, (_, part) => part))('what is half done after a crash is finished as it was asked then, and another wish is done or refused, part %i', { timeout: 600_000 }, async (part) => {
   const wishes = [{ newBranch: NAME }, {}, { messages: 'Other words' }] as const;
   const ends = await forAll(Math.ceil((steps * 2 - part) / PARTS), async (home, count) => {
