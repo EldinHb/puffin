@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test, type RealApp } from './app.ts';
+import { closedEnv } from './closed.ts';
 import { bash, scriptedModel, type Call } from './scripted-model.ts';
 
 // The real `claude` in the sandbox, with a scripted model, so what the agent tries is always the same,
@@ -458,4 +459,31 @@ test('a limit stops the agent in the middle of a turn, and a higher one lets it 
   await real.ask('answerLimit', { chatId: real.chatId, turnId: item.turnId, itemId: item.id, limit: 1 });
   await real.until('Ready to accept');
   expect(real.read('steps.txt').trim().split('\n').length).toBeGreaterThanOrEqual(12);
+});
+
+/** What Puffin says is wrong. An empty settings folder: the user's own sign-in is not touched. */
+const problemIn = (folder: string, programs = '') => {
+  const env = closedEnv(folder, { CLAUDE_CONFIG_DIR: folder });
+  const program = `
+    import { ClaudeAgent } from ${JSON.stringify(join(import.meta.dirname, '../../src/engine/agents/claude.ts'))};
+    console.log(JSON.stringify((await new ClaudeAgent(${JSON.stringify(folder)}).describe(() => {})).problem));`; // It ends when `claude` has, which still writes in the folder at its end.
+  const output = execFileSync('node', ['--experimental-transform-types', '--no-warnings', '--input-type=module', '-e', program], {
+    env: { ...env, PATH: programs + env.PATH },
+    encoding: 'utf8',
+  });
+  rmSync(folder, { recursive: true, force: true, maxRetries: 10 });
+  return JSON.parse(output) as unknown;
+};
+
+test('when nobody is signed in, it names the command to run', () => {
+  expect(problemIn(mkdtempSync(join(tmpdir(), 'puffin-signed-out-')))).toMatchObject({ code: 'agent-not-signed-in', fix: expect.stringContaining('Run `claude`') });
+});
+
+test('a wrong no of `claude auth status` does not count when a session has a key', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'puffin-wrong-no-'));
+  writeFileSync(join(folder, 'settings.json'), JSON.stringify({ apiKeyHelper: 'echo not-a-key' }));
+  mkdirSync(join(folder, 'bin'));
+  const program = execFileSync('/usr/bin/which', ['claude'], { encoding: 'utf8' }).trim();
+  writeFileSync(join(folder, 'bin/claude'), `#!/bin/sh\n[ "$1" = auth ] && { echo '{"loggedIn":false}'; exit 1; }\nexec '${program}' "$@"\n`, { mode: 0o755 });
+  expect(problemIn(folder, `${join(folder, 'bin')}:`)).toBeNull();
 });
