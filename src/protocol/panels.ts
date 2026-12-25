@@ -1,0 +1,38 @@
+import { z } from 'zod';
+import { Key } from './browser.ts';
+import type { Problem } from './problem.ts';
+
+// Panels: the screens of a plugin from outside. Each is a view of its own in the app, on top of the window,
+// with nothing around it but what is here. The window draws the bar with the name of the plugin above it.
+
+const id = z.string().min(1);
+const panel = z.strictObject({ panelId: id });
+const nothing = z.object({});
+
+/** What the window can ask of the app about panels. */
+export const panelRequests = {
+  /** Not on the screen before `place`. `file` is one of the plugin, of exactly this version. */
+  open: { params: z.strictObject({ pluginId: z.string().regex(/^[a-z][a-z0-9-]*$/), hash: z.string().regex(/^[0-9a-f]{64}$/), file: z.string().min(1).max(200) }), result: panel },
+  /** As with a page of the browser: in the pixels of the window, or null to take it away. */
+  place: { params: panel.extend({ at: z.strictObject({ x: z.number(), y: z.number(), width: z.number().min(0), height: z.number().min(0), radius: z.number().min(0).max(200).optional() }).nullable() }), result: nothing },
+  /** The user went there with a key. Only this and a click give a panel the keyboard. */
+  focus: { params: panel, result: nothing },
+  /** The keys that are of the window, also while a panel has the keyboard. As with the browser. */
+  keys: { params: z.strictObject({ taken: z.array(Key).max(100) }), result: nothing },
+  /** A picture of what it shows now, to put in its place while something floats there. */
+  still: { params: panel, result: z.object({ picture: z.string().nullable() }) },
+  close: { params: panel, result: nothing },
+} satisfies Record<string, { params: z.ZodType; result: z.ZodType }>;
+
+export type PanelMethod = keyof typeof panelRequests;
+export type PanelParams<M extends PanelMethod> = z.input<(typeof panelRequests)[M]['params']>;
+export type PanelResult<M extends PanelMethod> = z.output<(typeof panelRequests)[M]['result']>;
+export type PanelReply<M extends PanelMethod> = { ok: true; value: PanelResult<M> } | { ok: false; problem: Problem };
+
+export type PanelEvent =
+  /** The user clicked in it, so it has the keyboard. */
+  | { type: 'focused'; panelId: string }
+  /** The user pressed one of `keys` there. The window has the keyboard by now. */
+  | ({ type: 'key'; panelId: string; code: string } & Key)
+  /** Puffin ended it. Say so in its place, with a way to open it again. */
+  | { type: 'ended'; panelId: string; problem: Problem };

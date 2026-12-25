@@ -2,12 +2,13 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, p
 import { existsSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { PRODUCT, toProblem, type BrowserEvent, type BrowserMethod, type BrowserParams, type ClientMessage, type Notice, type SystemEvent } from '../protocol/index.ts';
+import { PRODUCT, toProblem, type BrowserEvent, type BrowserMethod, type BrowserParams, type ClientMessage, type Notice, type PanelMethod, type PanelParams, type SystemEvent } from '../protocol/index.ts';
 import { Browser, type AnyBrowser } from './browser/browser.ts';
 import { FakeBrowser } from './browser/fake.ts';
 import { lookupRule, proxySettings } from './browser/names.ts';
 import { testNames } from './browser/test-names.ts';
 import { EngineLink } from './engine-link.ts';
+import { Panels, registerPanels } from './panels/panels.ts';
 import { recoverPage } from './recover.ts';
 import { explained } from '../system/problems.ts';
 import { findHome, type Home } from './home.ts';
@@ -27,6 +28,7 @@ const home = homeOrQuit();
 app.setPath('userData', home.folder);
 app.setName(PRODUCT);
 app.commandLine.appendSwitch('host-resolver-rules', lookupRule(proxySettings()));
+registerPanels();
 
 // Test runs set this, so that they do not take the screen or the keyboard.
 const isHidden = process.env.PUFFIN_HIDDEN === '1';
@@ -46,6 +48,7 @@ const page = devServer ? new URL(devServer).href : pathToFileURL(join(import.met
 let window: BrowserWindow | null = null;
 let link: EngineLink | null = null;
 let browser: AnyBrowser | null = null;
+let panels: Panels | null = null;
 let notice: Notification | null = null;
 let isFront = false;
 let isQuitting = false;
@@ -98,12 +101,19 @@ function openWindow() {
   // With the fake agent it is played, unless a test wants the real one.
   if (home.agent === 'fake' && process.env.PUFFIN_BROWSER !== 'real') browser = new FakeBrowser(tellBrowser);
   else browser = new Browser(window, home.folder, tellBrowser, app.isPackaged || !isHidden ? undefined : testNames(process.env.PUFFIN_TEST_NAMES));
+  panels = new Panels(window, join(home.folder, 'plugins'), (event) => window?.webContents.send('panel', event));
   // A page of the window that is not there cannot say where these go.
-  window.webContents.on('did-start-navigation', ({ isMainFrame, isSameDocument }) => isMainFrame && !isSameDocument && browser?.hideAll());
-  window.webContents.on('render-process-gone', () => browser?.hideAll());
+  const left = () => {
+    browser?.hideAll();
+    panels?.closeAll();
+  };
+  window.webContents.on('did-start-navigation', ({ isMainFrame, isSameDocument }) => isMainFrame && !isSameDocument && left());
+  window.webContents.on('render-process-gone', left);
   window.on('closed', () => {
     browser?.close();
     browser = null;
+    panels?.closeAll();
+    panels = null;
     link?.close();
     link = null;
     window = null;
@@ -177,6 +187,15 @@ ipcMain.handle('browse', async (event, method: BrowserMethod, params: BrowserPar
   try {
     if (!isOurPage(event) || !browser) throw new Error('Not from here.');
     return { ok: true, value: await browser.ask(method, params) };
+  } catch (error) {
+    return { ok: false, problem: toProblem(error) };
+  }
+});
+
+ipcMain.handle('panel', async (event, method: PanelMethod, params: PanelParams<PanelMethod>) => {
+  try {
+    if (!isOurPage(event) || !panels) throw new Error('Not from here.');
+    return { ok: true, value: await panels.ask(method, params) };
   } catch (error) {
     return { ok: false, problem: toProblem(error) };
   }

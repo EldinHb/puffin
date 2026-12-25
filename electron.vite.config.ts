@@ -43,7 +43,7 @@ export default defineConfig({
     build: {
       externalizeDeps: false,
       rollupOptions: {
-        input: { preload: 'src/app/preload.ts' },
+        input: { preload: 'src/app/preload.ts', panel: 'src/app/panels/preload.ts' },
         // A sandboxed preload has to be one CommonJS file.
         output: { format: 'cjs', entryFileNames: '[name].cjs' },
       },

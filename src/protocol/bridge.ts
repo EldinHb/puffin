@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { BrowserEvent, BrowserMethod, BrowserParams, BrowserReply } from './browser.ts';
 import type { EngineMessage, Method, Params, Reply } from './messages.ts';
+import type { PanelEvent, PanelMethod, PanelParams, PanelReply } from './panels.ts';
 import type { Problem } from './problem.ts';
 
 /** What the window hears besides the engine's messages. */
@@ -75,6 +76,10 @@ export interface Bridge {
   browse<M extends BrowserMethod>(method: M, params: BrowserParams<M>): Promise<BrowserReply<M>>;
   /** What changes in the browser. Call it once, and then ask for `pages`. */
   onBrowser(listener: (event: BrowserEvent) => void): void;
+  /** Asks something about the panels of plugins, which are in the app. Never throws. `src/protocol/panels.ts` has what there is. */
+  panel<M extends PanelMethod>(method: M, params: PanelParams<M>): Promise<PanelReply<M>>;
+  /** What happens to panels. Call it once. */
+  onPanel(listener: (event: PanelEvent) => void): void;
   /** Ends an engine that hangs and starts a new one. Does nothing while the engine answers. */
   restartEngine(): Promise<void>;
   /** With the problem "data-damaged": keeps the damaged file under another name and saves the chats that can be read. */

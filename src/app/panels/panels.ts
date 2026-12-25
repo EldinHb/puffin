@@ -1,0 +1,160 @@
+import { protocol, session, type BrowserWindow, type Session } from 'electron';
+import { join } from 'node:path';
+import { hashOf, readFolder } from '../../engine/plugin-folder.ts';
+import { panelRequests, ProblemError, type Key, type PanelEvent, type PanelMethod, type PanelParams, type PanelResult } from '../../protocol/index.ts';
+import { isTaken, keyOf } from '../taken-keys.ts';
+import { Panel } from './panel.ts';
+
+const SCHEME = 'puffin-panel';
+const MOST_PANELS = 30;
+
+/** Before the app is ready. */
+export const registerPanels = () => protocol.registerSchemesAsPrivileged([{ scheme: SCHEME, privileges: { standard: true, secure: true } }]);
+
+/**
+ * `sandbox` without more takes its origin away, and with it all storage and workers of the kind that stay. Nothing in
+ * it lets a panel open, print, download, send a form or show a dialog. All that it loads is in its folder.
+ */
+const POLICY = [
+  'sandbox allow-scripts', "default-src 'none'", "script-src 'self'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:", "font-src 'self' data:", "media-src 'self' data: blob:",
+  "connect-src 'none'", "frame-src 'none'", "worker-src 'none'", "form-action 'none'", "base-uri 'none'", "webrtc 'block'",
+].join('; ');
+
+const TYPES: Record<string, string> = {
+  html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', mjs: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', json: 'application/json', svg: 'image/svg+xml',
+  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', woff2: 'font/woff2', mp3: 'audio/mpeg', mp4: 'video/mp4', webm: 'video/webm',
+};
+
+type Handlers = { [M in PanelMethod]: (params: PanelParams<M>) => PanelResult<M> | Promise<PanelResult<M>> };
+
+/** The panels of all plugins, on top of the one window. */
+export class Panels {
+  private readonly panels = new Map<string, Panel>();
+  /** By plugin and version. Each has a process of its own, and keeps nothing on the disk. */
+  private readonly sessions = new Map<string, Promise<Session>>();
+  private taken: Key[] = [];
+
+  constructor(
+    private readonly window: BrowserWindow,
+    /** Where the engine keeps the plugins that the user agreed to. */
+    private readonly folder: string,
+    private readonly tell: (event: PanelEvent) => void,
+  ) {
+    window.webContents.on('focus', () => {
+      for (const one of this.panels.values()) one.left();
+    });
+  }
+
+  ask<M extends PanelMethod>(method: M, params: PanelParams<M>): Promise<PanelResult<M>> {
+    if (!Object.hasOwn(panelRequests, method)) throw new ProblemError('invalid', `Panels do not know “${method}”.`);
+    const checked = panelRequests[method].params.safeParse(params);
+    if (!checked.success) throw new ProblemError('invalid', checked.error.issues[0]!.message);
+    return Promise.resolve((this.handlers[method] as (params: unknown) => PanelResult<M> | Promise<PanelResult<M>>)(checked.data));
+  }
+
+  /** The window is loaded again, and knows none of them. */
+  closeAll() {
+    this.taken = [];
+    for (const id of [...this.panels.keys()]) this.close(id);
+  }
+
+  private readonly handlers: Handlers = {
+    open: async ({ pluginId, hash, file }) => {
+      if (this.panels.size >= MOST_PANELS) throw new ProblemError('invalid', `There are ${MOST_PANELS} panels open.`, 'Close some first.');
+      const own = await this.sessionOf(pluginId, hash);
+      const panel: Panel = new Panel(own, `${SCHEME}://${pluginId}/${file.split('/').map(encodeURIComponent).join('/')}`, {
+        takes: (input) => {
+          if (!isTaken(this.taken, input)) return false;
+          if (input.type === 'keyDown' && !input.isAutoRepeat) {
+            this.window.webContents.focus(); // First, so that the next key is of the window already.
+            this.tell({ type: 'key', panelId: panel.id, ...keyOf(input) });
+          }
+          return true;
+        },
+        focused: () => {
+          for (const one of this.panels.values()) if (one !== panel) one.left();
+          this.tell({ type: 'focused', panelId: panel.id });
+        },
+        giveBack: () => this.window.webContents.focus(),
+        ended: (problem) => {
+          this.close(panel.id);
+          this.tell({ type: 'ended', panelId: panel.id, problem });
+        },
+      });
+      this.panels.set(panel.id, panel);
+      this.window.contentView.addChildView(panel.view);
+      return { panelId: panel.id };
+    },
+    place: ({ panelId, at }) => {
+      const zoom = this.window.webContents.getZoomFactor();
+      const [x, y] = at ? [Math.round(at.x * zoom), Math.round(at.y * zoom)] : [0, 0];
+      this.panel(panelId).place(at && { x, y, width: Math.round((at.x + at.width) * zoom) - x, height: Math.round((at.y + at.height) * zoom) - y, radius: Math.round((at.radius ?? 0) * zoom) });
+      return {};
+    },
+    focus: ({ panelId }) => {
+      const panel = this.panel(panelId);
+      for (const one of this.panels.values()) one.left();
+      panel.focus();
+      return {};
+    },
+    keys: ({ taken }) => ((this.taken = taken), {}),
+    still: async ({ panelId }) => ({ picture: await this.panel(panelId).still() }),
+    close: ({ panelId }) => (this.close(panelId), {}),
+  };
+
+  private panel(panelId: string): Panel {
+    const one = this.panels.get(panelId);
+    if (!one) throw new ProblemError('not-found', 'This panel is not there any more.');
+    return one;
+  }
+
+  private close(panelId: string) {
+    const one = this.panels.get(panelId);
+    if (!one) return;
+    this.panels.delete(panelId);
+    if (!this.window.isDestroyed()) this.window.contentView.removeChildView(one.view);
+    one.close();
+  }
+
+  private sessionOf(pluginId: string, hash: string): Promise<Session> {
+    const key = `${pluginId}-${hash}`;
+    const known = this.sessions.get(key) ?? this.prepare(key, pluginId, hash);
+    this.sessions.set(key, known);
+    known.catch(() => this.sessions.delete(key));
+    return known;
+  }
+
+  private async prepare(key: string, pluginId: string, hash: string): Promise<Session> {
+    // Exactly the files that the user agreed to, and from here on out of memory.
+    const { files } = await readFolder(join(this.folder, pluginId, hash));
+    if (hashOf(files) !== hash) throw new ProblemError('not-found', 'The files of this plugin are not the ones that you agreed to.', 'Install it again.');
+    const own = session.fromPartition(`panel-${key}`);
+    own.protocol.handle(SCHEME, ({ url, method }) => {
+      const { host, pathname } = new URL(url);
+      const path = decoded(pathname.slice(1));
+      const bytes = method === 'GET' && host === pluginId && path !== null ? files.get(path) : undefined;
+      if (!bytes) return new Response(null, { status: 404 });
+      const type = TYPES[/\.(\w+)$/.exec(path!)?.[1]?.toLowerCase() ?? ''] ?? 'application/octet-stream';
+      // Without an origin of its own, a panel loads modules and fonts as if from elsewhere.
+      return new Response(new Uint8Array(bytes), { headers: { 'content-type': type, 'content-security-policy': POLICY, 'x-content-type-options': 'nosniff', 'access-control-allow-origin': '*', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } });
+    });
+    const isOwn = (address: string) => /^(data|blob):/.test(address) || (URL.canParse(address) && new URL(address).protocol === `${SCHEME}:` && new URL(address).host === pluginId);
+    own.webRequest.onBeforeRequest(({ url }, answer) => answer({ cancel: !isOwn(url) }));
+    await own.setProxy({ mode: 'fixed_servers', proxyRules: '127.0.0.1:1', proxyBypassRules: '<-loopback>' }); // What would still go out finds nobody.
+    own.setPermissionRequestHandler((_page, _permission, answer) => answer(false));
+    own.setPermissionCheckHandler(() => false);
+    own.setDevicePermissionHandler(() => false);
+    own.setDisplayMediaRequestHandler(null);
+    own.setSpellCheckerEnabled(false);
+    own.on('will-download', (event) => event.preventDefault());
+    return own;
+  }
+}
+
+function decoded(path: string): string | null {
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return null;
+  }
+}

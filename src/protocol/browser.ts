@@ -50,7 +50,7 @@ export const Page = z.object({
 export type Page = z.infer<typeof Page>;
 
 /** Exactly with these held. Capitals make no difference in `key`, which is as in the `KeyboardEvent` of a page. */
-const Key = z.strictObject({ key: z.string().min(1).max(40), /** The place on the keyboard, such as "KeyB". With Option a Mac makes another character of a key, so then this counts too. */ code: z.string().min(1).max(40).optional(), shift: z.boolean(), control: z.boolean(), option: z.boolean(), command: z.boolean() });
+export const Key = z.strictObject({ key: z.string().min(1).max(40), /** The place on the keyboard, such as "KeyB". With Option a Mac makes another character of a key, so then this counts too. */ code: z.string().min(1).max(40).optional(), shift: z.boolean(), control: z.boolean(), option: z.boolean(), command: z.boolean() });
 export type Key = z.infer<typeof Key>;
 
 const page = z.strictObject({ pageId: id });
