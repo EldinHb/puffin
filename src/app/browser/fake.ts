@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { browserRequests, ProblemError, type BrowserEvent, type BrowserMethod, type BrowserParams, type BrowserResult, type Did, type Page, type PageWork, type Pointed, type Wanted } from '../../protocol/index.ts';
+import { browserRequests, ProblemError, type BrowserEvent, type BrowserMethod, type BrowserParams, type BrowserResult, type Did, type Key, type Page, type PageWork, type Pointed, type Wanted } from '../../protocol/index.ts';
 import { hostOf, reachOfName, shownAddress, typedAddress } from './addresses.ts';
 import type { AnyBrowser } from './browser.ts';
 
@@ -68,7 +68,11 @@ export class FakeBrowser implements AnyBrowser {
     for (const one of this.pages.values()) if (one.page.agent) this.change(one, { agent: null });
   }
 
-  hideAll() {}
+  private taken: Key[] = [];
+
+  hideAll() {
+    this.taken = [];
+  }
 
   close() {
     for (const one of this.pages.values()) clearTimeout(one.timer);
@@ -102,6 +106,7 @@ export class FakeBrowser implements AnyBrowser {
     },
     place: ({ pageId }) => (this.one(pageId), {}),
     focus: ({ pageId }) => (this.one(pageId), {}),
+    keys: ({ taken }) => ((this.taken = taken), {}),
     takeOver: ({ pageId }) => (this.change(this.one(pageId), { agent: this.one(pageId).page.agent && 'taken' }), {}),
     giveBack: ({ pageId }) => (this.change(this.one(pageId), { agent: this.one(pageId).page.agent && 'uses' }), {}),
     still: ({ pageId }) => ({ picture: picture(this.one(pageId).page) }),
@@ -198,6 +203,8 @@ export class FakeBrowser implements AnyBrowser {
       ...(has('certificate') && refuse(`${url.host} does not prove that it is ${url.hostname} (ERR_CERT_AUTHORITY_INVALID). For a server of your own on this computer that is normal.`, ['Trust it until Puffin quits', () => this.go(one, `${url.origin}/trusted`)])),
       ...(has('download') && refuse('This page wanted to save “garden.zip” on your computer without a click of you.')),
     });
+    if (has('focus') || has('key')) this.tell({ type: 'focused', pageId: one.page.id });
+    if (has('key') && this.taken[0]) this.tell({ type: 'key', pageId: one.page.id, code: '', ...this.taken[0] });
     if (has('new-tab')) {
       const other = this.add(one.page.projectId, one.page.chatId);
       this.tell({ type: 'opened', page: other.page, from: one.page.id });

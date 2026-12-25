@@ -179,6 +179,62 @@ test('what the agent does is never taken for a click of the user: no download, n
   await expect.poll(user.pages).toBe(2);
 });
 
+test('the window hears of its keys and of a click of the user in a page, and of nothing that the agent does there', async ({ web }) => {
+  const address = web.at(`/run?${quoted(`document.body.innerHTML = '<input aria-label="Name" style="width:300px;height:100px"><button>Go</button>'; self.keys = []; for (const type of ['keydown', 'keyup']) addEventListener(type, (e) => e.isTrusted && keys.push(type + e.key)); setInterval(() => document.querySelector('input').focus(), 50)`)}`);
+  const agent = new Agent(web, 'full');
+  const [opened] = await agent.do(['open', { address }]);
+  const { id } = await agent.page();
+  const press = (keyCode: string, ...modifiers: string[]) => web.app.evaluate(({ webContents }, [address, keyCode, modifiers]) => {
+    const page = webContents.getAllWebContents().find((one) => one.getURL() === address)!;
+    for (const type of ['keyDown', 'keyUp'] as const) page.sendInputEvent({ type, keyCode, modifiers: modifiers as never });
+  }, [address, keyCode, modifiers] as const);
+  const heard = async () => (await web.told()).filter(({ type }) => type === 'key' || type === 'focused');
+  const none = { shift: false, control: false, option: false, command: false };
+  const [command, b] = [{ ...none, key: 'k', command: true }, { ...none, key: 'b', control: true }];
+  await web.ask('keys', { taken: [command, b] });
+  // In which order it goes: the keyboard is of the window before the event is.
+  await web.app.evaluate(({ BrowserWindow }) => {
+    const { webContents } = BrowserWindow.getAllWindows()[0]!;
+    const order = ((globalThis as { order?: string[] }).order = []) as string[];
+    const [focus, send] = [webContents.focus.bind(webContents), webContents.send.bind(webContents)];
+    webContents.focus = () => (order.push('focus'), focus());
+    webContents.send = (channel, ...given: { type?: string }[]) => (given[0]?.type === 'key' && order.push('key'), send(channel, ...given));
+  });
+
+  // The agent types these letters, clicks, and the page asks for the focus itself.
+  await agent.do(['type', { number: numberOf(opened!, 'textbox "Name"'), text: 'kb', enter: true }], ['click', { number: numberOf(opened!, 'button "Go"') }], ['click', { number: numberOf(opened!, 'textbox "Name"') }]);
+  expect(await heard()).toEqual([]);
+
+  await press('K', 'meta');
+  await expect.poll(heard).toEqual([{ type: 'key', pageId: id, code: 'KeyK', ...command }]);
+  await press('B', 'control');
+  await press('B', 'control', 'shift');
+  await press('B');
+  await expect.poll(() => web.inside(id, 'keys.join()')).toContain('keyupb');
+  expect((await heard()).slice(1)).toEqual([{ type: 'key', pageId: id, code: 'KeyB', ...b }]);
+  expect(await web.app.evaluate(() => (globalThis as { order?: string[] }).order)).toEqual(['focus', 'key', 'focus', 'key']);
+  expect(await web.inside(id, 'keys.filter((one) => /k$/i.test(one)).length')).toBe(0);
+  await web.click(id);
+  await expect.poll(async () => (await heard()).at(-1)).toEqual({ type: 'focused', pageId: id });
+
+  await web.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.reload());
+  await pause(500);
+  await press('K', 'meta');
+  await expect.poll(() => web.inside(id, 'keys.join()')).toMatch(/keydownk/i); // Nobody took it now.
+});
+
+test('a key that the window takes does not take the page from the agent', async ({ web }) => {
+  const agent = new Agent(web, 'full');
+  await agent.send(['open', { address: web.at('/garden') }], ['wait', { text: 'never', seconds: 2 }]);
+  await expect.poll(async () => (await web.ask('pages', {})).pages[0]?.agent).toBe('uses');
+  await web.ask('keys', { taken: [{ key: 'k', shift: false, control: false, option: false, command: true }] });
+  const { address, id } = await agent.page();
+  await web.app.evaluate(({ webContents }, address) => webContents.getAllWebContents().find((one) => one.getURL() === address)!.sendInputEvent({ type: 'keyDown', keyCode: 'K', modifiers: ['meta'] }), address);
+  await expect.poll(async () => (await web.told()).some(({ type }) => type === 'key')).toBe(true);
+  expect((await web.state(id)).agent).toBe('uses');
+  await agent.over();
+});
+
 test('a click or key of the user takes the page over; giving it back or a new message lets the agent go on', async ({ web }) => {
   const address = web.at(`/run?${quoted(`document.body.innerHTML = '<button style="width:300px;height:100px" onclick="this.textContent = \\'Pressed \\' + (self.count = (self.count || 0) + 1)">Press</button>'`)}`);
   const agent = new Agent(web, 'full');

@@ -26,6 +26,12 @@ test('the played browser shows every state that a page can have, each by a word 
   expect(await open('certificate')).toMatchObject({ refused: { allow: 'Trust it until Puffin quits' } });
   const first = await open('new-tab');
   expect(told).toContainEqual(expect.objectContaining({ type: 'opened', from: first.id }));
+  const focused = await open('focus');
+  expect(told.at(-1)).toEqual({ type: 'focused', pageId: focused.id });
+  const taken = { key: 'k', shift: false, control: false, option: false, command: true };
+  await fake.ask('keys', { taken: [taken] });
+  const pressed = await open('key');
+  expect(told.slice(-2)).toEqual([{ type: 'focused', pageId: pressed.id }, { type: 'key', pageId: pressed.id, code: '', ...taken }]);
   const signed = await open('sign-in');
   expect(signed.isSignedIn).toBe(true);
   await fake.ask('forget', { projectId: 'p' });
