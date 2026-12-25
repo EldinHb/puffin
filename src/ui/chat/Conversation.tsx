@@ -201,11 +201,10 @@ const ENGINE_STOPPED = 'Puffin’s engine stopped while the agent was working.';
 /** Why Puffin does not know what a stopped turn changed, for as long as it does not. */
 const unseenIn = ({ state, isUnseen, problem }: Turn): Problem | null => (state === 'stopped' && isUnseen ? problem : null);
 
-/**
- * What Puffin itself did or left out, such as putting files of the user away: that must not stay folded.
- * Why it could not look at the work has its own place, for as long as that is so.
- */
-const isTold = ({ about, title }: StepItem) => about !== undefined && !title.startsWith('Look at what');
+/** Why Puffin could not look has its own place, for as long as that is so. Removing the chat asks about commits that it keeps. */
+const HAS_OWN_PLACE = /^(Look at what|Keep commits on) /;
+/** What Puffin itself did or left out, such as putting files of the user away: that must not stay folded. */
+const isTold = ({ about, title }: StepItem) => about !== undefined && !HAS_OWN_PLACE.test(title);
 
 const Told = ({ step }: { step: StepItem }) => (
   <Entering as="div" kind="rise" className="msg told" id={step.id}>
