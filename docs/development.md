@@ -372,6 +372,7 @@ A word in the message chooses what it does:
 | `clash`, `editing`, `unplugged`, `halfway` in that same message | The first Accept is refused by newer commits, by a file you are editing, because the repository is away, or is done in part (with two repositories) |
 | `torn` in that same message | The first Accept is broken off before any repository has the work |
 | `clash` and `unsolved` in that same message | After “Let the agent solve it” a file still clashes (`clashes`), until the agent goes on or you say that you solved it (`lookAgain`). With `stubborn` too: the first time that you say so it still clashes. With `photo` too: what clashes is a picture that is no change |
+| `unreadable` | Puffin cannot look at what that turn changed, until “Bring it up to date” |
 | `rewritten` in the first message | The first Accept is refused, because the branch was rewritten (`outdated`). Bringing it up to date starts no turn |
 | `program`, `picture`, later too | A file that can now be run as a program (`canRun`); one that is not text (`isBinary`) |
 | `both`, `submodule`, `hook`, `why`, later too | Changes in every repository; a gap; a commit hook that Accept does not run (`skippedHooks`); a turn that changes nothing |
