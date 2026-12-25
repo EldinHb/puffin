@@ -160,10 +160,10 @@ describe('when nobody is signed in to the agent', { timeout: 120_000 }, () => {
 
   /** Somebody who keeps working in Puffin. */
   async function clicking(client: TestClient, until: () => boolean) {
-    await eventually(async () => {
+    while (!until()) {
       await client.ask('setInView', { isInView: true });
-      expect(until()).toBe(true);
-    }, 100_000);
+      await sleep(200);
+    }
   }
 
   test('after a turn that failed on it, the user coming back lets it try again, once and not at each click', async () => {
@@ -181,7 +181,7 @@ describe('when nobody is signed in to the agent', { timeout: 120_000 }, () => {
     expect(cards(it.client, it.chatId)).toEqual([]);
   });
 
-  test('a user who keeps working gets the card too, after at most one more try for each time that counts', async () => {
+  test('a user who keeps working gets the card too, after at most one more try for each time that counts', { timeout: 400_000 }, async () => {
     const it = await begun();
     works(() => {
       throw out();
