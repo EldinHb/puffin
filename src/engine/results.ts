@@ -207,34 +207,36 @@ export class Results {
     this.endTests(id.chatId);
     const clashes = await this.copies.update(this.store.chat(id.chatId)!);
     if (!clashes.length) {
-      await this.refresh(id);
+      await this.refresh(id, 'engine');
       return null;
     }
     const named = (hasMarkers: boolean) => clashes.filter((one) => one.hasMarkers === hasMarkers).map(({ path }) => path).join(', ');
     const [marked, others] = [named(true), named(false)];
     return [
       marked && `Newer commits change the same lines as your work, in ${marked}. They are in your copy now, with conflict markers. Solve the conflicts so that both changes keep working.`,
-      others && `${marked ? 'These clash too' : 'Newer commits clash with your work'}, and cannot have conflict markers: ${others}. Such a file is binary, or one side deleted, renamed or added it. Look at what both sides did, then change or delete the file so that both keep working. When one is right as it is, run \`touch\` on it, so that it counts as solved.`,
+      others && `${marked ? 'These clash too' : 'Newer commits clash with your work'}, and cannot have conflict markers: ${others}. Such a file is binary, or one side deleted, renamed or added it. Look at what both sides did, then change or delete the file so that both keep working. When one is right as it is, leave it and say so: then the user can say that it is solved.`,
     ].filter(Boolean).join('\n\n');
   }
 
   /** Lets the open result show what is in the copies now. */
-  private async refresh(id: ResultId) {
+  private async refresh(id: ResultId, by: 'engine' | 'user') {
     const chat = this.store.chat(id.chatId)!;
-    const made = await this.copies.finish(chat, this.store.turns(id.chatId).find((turn) => turn.id === id.turnId)!);
+    const made = await this.copies.finish(chat, this.store.turns(id.chatId).find((turn) => turn.id === id.turnId)!, by);
     const result = this.find(id);
     const messageOf = (repositoryId: string) => result.repositories.find((one) => one.repositoryId === repositoryId)?.message;
     const repositories = made.repositories.map((one) => ({ ...one, message: messageOf(one.repositoryId) ?? one.message ?? '', tests: null, accepted: null }));
     this.putKept(chat, made);
+    // Nothing changed in why an Accept was refused, when the copy only has what the user did.
+    const before = by === 'user' && !this.clashIn(result.repositories) ? result.problem : null;
     // With nothing left, the branch has all of it already.
-    this.store.putItem({ ...result, problem: this.clashIn(repositories), ...(repositories.length ? { repositories } : { state: 'replaced' }) });
+    this.store.putItem({ ...result, problem: this.clashIn(repositories) ?? before, ...(repositories.length ? { repositories } : { state: 'replaced' }) });
   }
 
   /** After someone changed the copies by hand. */
   async lookAgain(id: ResultId) {
     this.findOpen(id);
     this.endTests(id.chatId);
-    await this.refresh(id);
+    await this.refresh(id, 'user');
     this.test(id.chatId);
   }
 
@@ -270,7 +272,7 @@ export class Results {
     });
     // Newer commits had come into the copy after that result.
     const result = this.open(chatId);
-    if (hasClashes && result) await this.refresh({ chatId, turnId: result.turnId, itemId: result.id });
+    if (hasClashes && result) await this.refresh({ chatId, turnId: result.turnId, itemId: result.id }, 'engine');
   }
 
   async undoRewind(chatId: string) {

@@ -254,6 +254,12 @@ test('a long text in a command is no path, and no fault either', async () => {
   expect(realPath(join(folder, long))).toBe(join(folder, long));
 });
 
+test('a long text in a command that changes files is no fault', () => {
+  const command = `sed -i '' 's/a/${'a long text '.repeat(80)}/' a.txt`;
+  expect(changesIn(command, folder, folder)).toBe(true);
+  expect(worksIn(command, folder, join(folder, 'elsewhere'))).toBe(false);
+});
+
 test('a command that goes from a copy to the folder of the user is told from one that stays in the copy', () => {
   const theirs = join(folder, 'garden');
   const copy = join(folder, 'copies/x');

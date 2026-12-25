@@ -91,3 +91,15 @@ test('when one of several repositories was rewritten, none changes, and all are 
   expect(await accept(begun)).toMatchObject({ ok: true });
   expect([gitIn(shop, 'ls-files').split('\n').includes('b.txt'), readFileSync(join(shop, 'y.txt'), 'utf8')]).toEqual([false, 'y\n']);
 });
+
+test('another message for the last commit changes no file, so nothing has to be brought up to date', async () => {
+  const begun = await begin('echo w > w.txt');
+  git('commit', '-q', '--amend', '-m', 'better words');
+  expect(await accept(begun)).toMatchObject({ ok: true });
+  expect(result(begun).repositories[0]!.accepted).toMatchObject({ newer: 0 });
+  expect(git('log', '--format=%s').split('\n').slice(1)).toEqual(['better words']);
+  await begun.say('echo v > v.txt');
+  expect(filesIn(begun)).toEqual(['added v.txt']);
+  expect(await accept(begun)).toMatchObject({ ok: true });
+  expect(clean()).toBe('');
+});

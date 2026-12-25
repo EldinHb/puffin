@@ -31,8 +31,11 @@ export interface Copies {
   commitWork(chat: Chat, result: ResultItem, message: string): Promise<string | null>;
   /** Keeps how the copies are before the agent works in this turn. Returns what is not covered. */
   begin(chat: Chat, turn: Turn): Promise<Turn['checkpointGaps']>;
-  /** Keeps what is in the copies after this turn. */
-  finish(chat: Chat, turn: Turn): Promise<Finished>;
+  /**
+   * Keeps what is in the copies after this turn. Or later, when something else changed them: the engine itself,
+   * or the user, who says that what clashed is solved.
+   */
+  finish(chat: Chat, turn: Turn, by?: 'turn' | 'engine' | 'user'): Promise<Finished>;
   /** The file as it was in the repository and as it is in this result. */
   diff(chat: Chat, result: ResultItem, repositoryId: string, path: string): Promise<FileDiff>;
   /** With the `message` of each as its commit message. Throws when one of them cannot take it. With a problem it was done in part, and could not be undone. `newBranch` makes that one, and the branch and files of the user stay as they are. */

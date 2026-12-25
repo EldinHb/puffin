@@ -144,8 +144,7 @@ function OpenResult({ item }: { item: ResultItem }) {
           <>
             {isPart && <p className="dim">{one.accepted ? <IntoBranch accepted={one.accepted} /> : 'Not accepted yet.'}</p>}
             {one.accepted && <SavedMeanwhile saved={one.accepted.saved} />}
-            <Files files={one.files} onOpen={(path) => openChanges(item, one.repositoryId, path)} />
-            {!one.accepted && <SameButClashing changed={one} />}
+            <Files files={one.files} clashes={one.accepted ? [] : one.clashes} onOpen={(path) => openChanges(item, one.repositoryId, path)} />
             {one.tests && one.tests.state !== 'running' && <Tests tests={one.tests} />}
             {!isPart && <Notes texts={notes?.own.get(one.repositoryId) ?? []} />}
             {groups.length > 1 && !one.accepted && messageFor([one], nameOf(one.repositoryId))}
@@ -298,7 +297,7 @@ function Repositories({ result, children }: { result: ResultItem; children: (one
 
 const FILES_AT_FIRST = 8;
 
-function Files({ files, onOpen }: { files: ChangedFile[]; onOpen?: (path: string) => void }) {
+function Files({ files, clashes = [], onOpen }: { files: ChangedFile[]; clashes?: string[] | undefined; onOpen?: (path: string) => void }) {
   const [isAll, setAll] = useState(files.length <= FILES_AT_FIRST + 1);
   return (
     <ul className="files">
@@ -308,7 +307,7 @@ function Files({ files, onOpen }: { files: ChangedFile[]; onOpen?: (path: string
             <span className="path file" data-tip={file.path}>
               <Path path={file.path} />
             </span>
-            <FileFacts file={file} />
+            <FileFacts file={file} isClashing={clashes.includes(file.path)} />
             <Delta added={file.added} removed={file.removed} />
           </>
         );
@@ -325,29 +324,9 @@ function Files({ files, onOpen }: { files: ChangedFile[]; onOpen?: (path: string
   );
 }
 
-/** What clashes can be as it is on the branch, such as a picture of which the copy has the newer one. Then it is no change, but still to solve. */
-function SameButClashing({ changed: { files, clashes = [] } }: { changed: ChangedRepository }) {
-  const others = clashes.filter((path) => !files.some((file) => file.path === path));
-  if (!others.length) return null;
-  return (
-    <ul className="files">
-      {others.map((path) => (
-        <li key={path}>
-          <span className="rowbtn">
-            <span className="path file" data-tip={path}>
-              <Path path={path} />
-            </span>
-            <small className="dim">Still clashes</small>
-          </span>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
 /** What changed besides lines of text. */
-export function FileFacts({ file: { change, canRun, isBinary } }: { file: ChangedFile }) {
-  const facts = [isBinary && 'Not text', canRun !== undefined && change !== 'deleted' && canRunText(canRun)].filter(Boolean);
+export function FileFacts({ file: { change, canRun, isBinary }, isClashing = false }: { file: ChangedFile; isClashing?: boolean }) {
+  const facts = [isClashing && 'Still clashes', isBinary && 'Not text', canRun !== undefined && change !== 'deleted' && canRunText(canRun)].filter(Boolean);
   return facts.length > 0 && <small className="dim">{facts.join('. ')}</small>;
 }
 
