@@ -8,7 +8,8 @@ import type { Accepted, Copies, Finished, Recovered, TellSaved } from './copies.
 import { gitPlacesOf, runsOwnHook } from './folder.ts';
 import { capture, changedFiles, checkpointCommit, deleteCheckpoint, fillWorktree, git, GitError, keepCommit, putWorktree, repositoryOf, uncommittedIn, withEntriesOf, withoutSubmodules } from './git.ts';
 import type { Job, Put, SetUp } from './jobs.ts';
-import { deleteKept, digestOf, emptyKept, identityOf, ifMissing, isProven, isWithin, KEEP_TIME, keptIn, keptPlaceOf, moveAside, type About } from './kept.ts';
+import { countDays } from './days.ts';
+import { daysLeft, deleteKept, digestOf, emptyKept, identityOf, ifMissing, isProven, isWithin, keptIn, keptPlaceOf, moveAside, type About } from './kept.ts';
 import { logFault } from './log.ts';
 import { bring, bringRefs, isSound, keepOthers, makeRepository, refsOf } from './own-repository.ts';
 import { isInside, realPath } from './paths.ts';
@@ -18,6 +19,7 @@ import { runCommand } from './run-command.ts';
 import type { Store } from './store.ts';
 import { checkTake, doTake, findLate, InTheWay, keptPlacesIn, lateSaves, leaveAsChanges, markTold, stateOfTake, tidyAfter, TornError, undoing, type Saved } from './take.ts';
 
+const DAY = 24 * 60 * 60 * 1000;
 /** A larger file is not shown line by line, in bytes. */
 const LARGEST_DIFF = 1024 * 1024;
 /** More than this is not worth naming one by one. */
@@ -85,6 +87,7 @@ export class Worktrees implements Copies {
   }
 
   async empty(tell: TellSaved) {
+    const days = countDays(this.store);
     for (const place of await this.keptPlaces()) {
       // A program can have written in an old file long after the Accept.
       for (const late of await findLate(place)) {
@@ -92,7 +95,7 @@ export class Worktrees implements Copies {
         if (of && repositoryId) tell(of, repositoryId, late.saved);
         await markTold(late);
       }
-      await emptyKept(place);
+      await emptyKept(place, days);
     }
   }
 
@@ -110,14 +113,17 @@ export class Worktrees implements Copies {
   }
 
   async kept(): Promise<Kept[]> {
+    const days = countDays(this.store);
+    const now = Date.now();
     const all = await Promise.all((await this.keptPlaces()).map(keptIn));
     const shown = all.flat().filter(({ about }) => about.keptAt > 0); // A copy that was never finished has nothing of anybody.
     const kept = await Promise.all(shown.map(async ({ folder, about }): Promise<Kept> => {
-      const { kind = 'other', from, keptAt, isKnown, chatTitle = null, leftOut = [] } = about;
+      const { kind = 'other', from, keptAt, chatTitle = null, leftOut = [] } = about;
+      const left = daysLeft(about, days);
       const place = join(folder, 'was');
       const files = kind === 'replaced' ? (await filesOf(join(place, 'old'))).map(({ path }) => path).sort() : [];
       const size = (await filesOf(place)).reduce((sum, one) => sum + one.size, 0);
-      return { id: folder, kind, chatTitle, from, keptAt, until: isKnown ? keptAt + KEEP_TIME : null, place: files.length ? join(place, 'old') : place, files: files.slice(0, MOST_FILES), fileCount: files.length, leftOut, size };
+      return { id: folder, kind, chatTitle, from, keptAt, daysLeft: left, until: left === null ? null : now + left * DAY, place: files.length ? join(place, 'old') : place, files: files.slice(0, MOST_FILES), fileCount: files.length, leftOut, size };
     }));
     return kept.sort((a, b) => b.keptAt - a.keptAt);
   }

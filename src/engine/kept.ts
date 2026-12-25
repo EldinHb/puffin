@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, lstatSync, readFileSync, readlinkSync, mkdirSync, readdirSync, statSync, type Stats } from 'node:fs';
 import { link, lstat, mkdir, open, readdir, readFile, readlink, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, sep } from 'node:path';
+import type { Days } from './days.ts';
 import { logFault } from './log.ts';
 import { isInside, realPath } from './paths.ts';
 
@@ -9,8 +10,8 @@ import { isInside, realPath } from './paths.ts';
 // folder of Puffin on the same disk, with a list of where it came from, and only that folder is
 // emptied, long after. So a fault anywhere else never costs more than looking there.
 
-/** How long everything stays. */
-export const KEEP_TIME = 14 * 24 * 60 * 60 * 1000;
+/** How long everything stays, in days on which Puffin ran. */
+export const KEEP_DAYS = 14;
 
 /** Of a folder, for as long as it exists: another one in its place has another number or another time. */
 export function identityOf(folder: string): string | null {
@@ -86,7 +87,10 @@ export interface About {
   /** In words, for someone who looks in the folder. */
   what: string;
   kind: (typeof KINDS)[number];
+  /** 0 for something that nobody can miss. That goes at once. */
   keptAt: number;
+  /** Which day it was when Puffin first counted for it, by the id of the count. */
+  seen?: Record<string, number>;
   /** Where it was. Paths of an Accept are below it. */
   from: string;
   /** False when Puffin is not certain that it made this. Then it is never emptied. */
@@ -162,7 +166,7 @@ export interface KeptThing {
 }
 
 /** The user hears of something in it, so its time begins again. */
-export const retell = ({ folder, about }: KeptThing, told: Record<string, string>) => writeWhole(join(folder, 'about.json'), `${JSON.stringify({ ...about, told, keptAt: Date.now() }, null, 2)}\n`);
+export const retell = ({ folder, about }: KeptThing, told: Record<string, string>) => writeWhole(join(folder, 'about.json'), `${JSON.stringify({ ...about, told, keptAt: Date.now(), seen: {} }, null, 2)}\n`);
 
 export async function keptIn(place: string): Promise<KeptThing[]> {
   const names = await readdir(place).catch((error: unknown) => ifMissing(error) ?? []);
@@ -173,12 +177,23 @@ export async function keptIn(place: string): Promise<KeptThing[]> {
   return all.flat();
 }
 
+/** How many days of Puffin it still stays. Null when it is never emptied. */
+export function daysLeft({ isKnown, keptAt, seen }: About, { id, count }: Days): number | null {
+  if (!isKnown) return null;
+  return keptAt === 0 ? 0 : Math.max(0, KEEP_DAYS - (count - (seen?.[id] ?? count)));
+}
+
 /** The only place where the engine deletes: what lies there long enough, and is certain to be its own. */
-export async function emptyKept(place: string, before = Date.now() - KEEP_TIME) {
+export async function emptyKept(place: string, days: Days) {
   if (lstatSync(place, { throwIfNoEntry: false })?.isDirectory() !== true) return;
   for (const { folder, about } of await keptIn(place)) {
     // One that cannot be deleted does not hold up the others.
-    if (about.isKnown && about.keptAt < before) await deleteKept(place, folder).catch((error: unknown) => logFault('emptying what was kept', error));
+    try {
+      if (daysLeft(about, days) === 0) await deleteKept(place, folder);
+      else if (about.isKnown && about.seen?.[days.id] === undefined && isProven(place, folder, about.identity ?? '')) await writeWhole(join(folder, 'about.json'), `${JSON.stringify({ ...about, seen: { ...about.seen, [days.id]: days.count } }, null, 2)}\n`);
+    } catch (error) {
+      logFault('emptying what was kept', error);
+    }
   }
 }
 

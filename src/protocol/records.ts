@@ -154,7 +154,8 @@ export type Worktree = z.infer<typeof Worktree>;
 
 /**
  * Something that Puffin took away or replaced. It deletes nothing of the user at once: it moves to a
- * place of its own on the same disk, and stays there for 14 days.
+ * place of its own on the same disk, and stays there for 14 days on which Puffin runs. Days on which
+ * the computer or Puffin is off do not count, so that someone who was away still finds it.
  */
 export const Kept = z.object({
   id,
@@ -170,7 +171,9 @@ export const Kept = z.object({
   /** The folder where it was. */
   from: z.string(),
   keptAt: z.number(),
-  /** When it is deleted. Null when it stays, because Puffin is not certain that it made it. */
+  /** How many more days on which Puffin runs it stays. Say that, and no date. Null when it stays, because Puffin is not certain that it made it. */
+  daysLeft: z.number().int().nullable(),
+  /** The earliest moment on which it can be deleted: when Puffin runs every day from now on. Null as `daysLeft`. */
   until: z.number().nullable(),
   /** The folder where it is now. */
   place: z.string(),

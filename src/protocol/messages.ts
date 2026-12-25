@@ -21,7 +21,7 @@ const messageId = z.string().min(1).max(100).optional();
 /** In order: the agent starts in the first. Every one is there once. */
 const repositories = z.array(ProjectRepository.strict()).min(1, 'Choose a repository.').max(20);
 const ask = { chatId: id, turnId: id, itemId: id };
-/** What someone changed by hand in a copy that went back to an earlier state: each file, and where that version is for 14 days. Name them when there are any. */
+/** What someone changed by hand in a copy that went back to an earlier state: each file, and where that version is, for 14 days on which Puffin runs. Name them when there are any. */
 const savedFiles = z.object({ saved: z.array(z.object({ path: z.string(), place: z.string() })).default([]) });
 
 export const requests = {
