@@ -6,9 +6,9 @@ import type { Store } from './store.ts';
 import type { Saved } from './take.ts';
 import { visible } from './visible.ts';
 
-/** How much of what the tests print is kept, in characters. */
 /** Why an Accept was refused, when that is still so until the user does something. */
 const LASTING = new Set<Problem['code']>(['conflict', 'cannot-accept', 'folder-missing', 'disk-full']);
+/** How much of what the tests print is kept, in characters. */
 const KEPT_OUTPUT = 20_000;
 const MOST_NAMED = 10;
 /** How long after an Accept a program may still write in a file that was replaced, in milliseconds. */
@@ -188,12 +188,20 @@ export class Results {
     });
   }
 
-  /** Returns what the agent has to do. */
-  async update(id: ResultId): Promise<string> {
-    this.findOpen(id);
+  /** Puts the work on the branch as it is now. Returns what the agent has to solve; without that the result itself shows what it became. */
+  async update(id: ResultId): Promise<string | null> {
+    const { turnId } = this.findOpen(id);
     this.endTests(id.chatId);
     const files = await this.copies.update(this.store.chat(id.chatId)!);
-    if (!files.length) throw new ProblemError('invalid', 'Nothing clashes any more.', 'Accept the result.');
+    if (!files.length) {
+      const { repositories } = await this.copies.finish(this.store.chat(id.chatId)!, this.store.turns(id.chatId).find((turn) => turn.id === turnId)!);
+      const result = this.find(id);
+      const messageOf = (repositoryId: string) => result.repositories.find((one) => one.repositoryId === repositoryId)?.message;
+      const now = repositories.map((one) => ({ ...one, message: messageOf(one.repositoryId) ?? one.message ?? '', tests: null, accepted: null }));
+      // With nothing left, the branch has all of it already.
+      this.store.putItem({ ...result, problem: null, ...(now.length ? { repositories: now } : { state: 'replaced' }) });
+      return null;
+    }
     return `Newer commits change the same lines as your work, in ${files.join(', ')}. They are in your copy now, with conflict markers. Solve the conflicts so that both changes keep working.`;
   }
 

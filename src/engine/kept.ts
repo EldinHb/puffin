@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { createReadStream, lstatSync, mkdirSync, readdirSync, statSync, type Stats } from 'node:fs';
+import { createReadStream, lstatSync, readFileSync, readlinkSync, mkdirSync, readdirSync, statSync, type Stats } from 'node:fs';
 import { link, lstat, mkdir, open, readdir, readFile, readlink, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, sep } from 'node:path';
 import { logFault } from './log.ts';
@@ -24,14 +24,27 @@ export function isProven(root: string, folder: string, identity: string): boolea
   return realPath(folder) === join(realPath(root), relative(root, folder)) && identityOf(folder) === identity;
 }
 
+/** In bytes. Reading less than this at once is many times faster than in parts, and holds nobody up. */
+const SMALL = 256 * 1024;
+
+/** What is there, itself and not what it leads to. Null when nothing is. */
+export function statOf(path: string): Stats | null {
+  try {
+    return lstatSync(path);
+  } catch (error) {
+    return ifMissing(error);
+  }
+}
+
 /** What a file is, whatever the clock says: its kind, rights and content. Null when there is none, or a folder. */
 export async function digestOf(path: string): Promise<string | null> {
-  const stat = await lstat(path).catch(ifMissing);
+  const stat = statOf(path);
   if (!stat || stat.isDirectory()) return null;
   const hash = createHash('sha256');
-  if (stat.isSymbolicLink()) return `link ${hash.update(await readlink(path)).digest('hex')}`;
+  if (stat.isSymbolicLink()) return `link ${hash.update(readlinkSync(path)).digest('hex')}`;
   if (!stat.isFile()) return `other ${stat.ino}`;
-  for await (const part of createReadStream(path)) hash.update(part as Buffer);
+  if (stat.size < SMALL) hash.update(readFileSync(path));
+  else for await (const part of createReadStream(path)) hash.update(part as Buffer);
   return `${(stat.mode & 0o777).toString(8)} ${hash.digest('hex')}`;
 }
 
@@ -187,10 +200,10 @@ export async function deleteKept(place: string, folder: string): Promise<boolean
 }
 
 /** Whether every folder between `top` and this file is a real one. A link could lead out of the project. */
-export async function isWithin(top: string, path: string): Promise<boolean> {
+export function isWithin(top: string, path: string): boolean {
   const parts = dirname(path).split(sep).filter((part) => part !== '.' && part !== '');
   for (let count = 1; count <= parts.length; count++) {
-    const stat = await lstat(join(top, ...parts.slice(0, count))).catch(ifMissing);
+    const stat = statOf(join(top, ...parts.slice(0, count)));
     if (!stat) return true; // There is nothing yet.
     if (!stat.isDirectory()) return false;
   }

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { expect, test } from 'vitest';
 import { forEach, withFaults } from './steps.ts';
 import { doTake, lateSaves, stateOfTake, undoing } from '../src/engine/take.ts';
-import { all, copy, filesOf, folder, MINE, problemOf, room, take, template } from './take-project.ts';
+import { all, copy, folder, halfway, MINE, problemOf, room, take, template } from './take-project.ts';
 
 // Accept that breaks off, at every step of it. The other files that begin with take- do the same for what goes on around it.
 
@@ -21,10 +21,7 @@ test('when it breaks off at any step, doing it again finishes it and turning it 
     copy(template, on);
     // The last steps only clean up, and a fault in them is no fault of the whole.
     await withFaults({ at }, () => doTake(take({ repository: on })).catch(() => {}));
-    // Breaking off before and after something that writes nothing is the same.
-    const own = join(on, '.git');
-    const isOldIndex = readFileSync(join(own, 'index')).equals(readFileSync(join(template, '.git/index')));
-    const state = JSON.stringify([filesOf(on), Object.keys(filesOf(own)).filter((name) => /puffin|lock/.test(name)), readFileSync(join(own, 'refs/heads/main'), 'utf8'), isOldIndex]);
+    const state = halfway(on, template);
     if (seen.has(state)) return rmSync(on, { recursive: true });
     seen.add(state);
     // The same again, because a copy of it would have other files under the same names.
@@ -60,7 +57,7 @@ test('a locked file and a full disk are named, and nothing changes', async () =>
   expect(locked?.message).toMatch(/^Puffin cannot replace changed\.txt in .*locked or read-only\. Nothing was changed\.$/);
   expect(all()).toEqual(before);
   let count = 0;
-  for (let at = 2; at < 40; at += 6) {
+  for (let at = 2; at < 100; at += 7) { // One fault while it still prepares only makes it prepare again.
     const place = join(room, `full-${at}`);
     copy(template, place);
     const { result } = await withFaults({ at, isCrash: false }, () => problemOf(doTake(take({ repository: place }))));

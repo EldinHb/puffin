@@ -125,7 +125,7 @@ export const requests = {
     params: z.strictObject({ ...ask, messages: z.array(z.strictObject({ repositoryId: id, message: z.string().trim().min(1, 'A commit needs a message.').max(20_000) })).default([]) }),
     result: nothing,
   },
-  /** After "conflict": brings the newer commits into the chat's copies and lets the agent solve it. A new result follows. */
+  /** After "conflict": puts the work in the chat's copies on the branch as it is now. When that clashes, the agent solves it and a new result follows; otherwise the same result shows what it became, and no turn starts. */
   solveConflict: { params: z.strictObject(ask), result: nothing },
   /** Puts all copies of the chat back to where the result began. */
   throwAwayResult: { params: z.strictObject(ask), result: nothing },

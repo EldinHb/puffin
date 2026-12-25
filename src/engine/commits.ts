@@ -49,6 +49,15 @@ export async function mergeCommits(repository: string, ours: string, theirs: str
   return { tree: tree!, conflicts: [...new Set(conflicts)] };
 }
 
+/** The same, with what both came from given instead of looked up. */
+export async function mergeFrom(repository: string, base: string, ours: string, theirs: string) {
+  const from = await hiddenCommit(repository, await treeOf(repository, base), []);
+  const [one, other] = await Promise.all([ours, theirs].map(async (tree) => hiddenCommit(repository, tree, [from])));
+  return mergeCommits(repository, one!, other!);
+}
+
+export const isAncestor = (repository: string, one: string, of: string) => git(repository, ['merge-base', '--is-ancestor', one, of]).then(() => true, () => false);
+
 export const treeOf = (repository: string, commit: string) => git(repository, ['rev-parse', '--verify', `${commit}^{tree}`]);
 export const parentsOf = async (repository: string, commit: string) => (await git(repository, ['rev-list', '--no-walk', '--parents', commit])).split(' ').slice(1);
 export const commitAt = (repository: string, name: string) => git(repository, ['rev-parse', '--verify', '--quiet', `${name}^{commit}`]).catch(() => null);

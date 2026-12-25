@@ -10,6 +10,8 @@ export interface Put {
   branch: string;
   head: string;
   tree: string;
+  /** The head is a commit of the user, on which the work goes on. */
+  isOnto?: boolean;
 }
 
 /** What a setup command did in a copy. */

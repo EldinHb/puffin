@@ -31,7 +31,7 @@ export interface Copies {
   accept(chat: Chat, result: ResultItem): Promise<{ accepted: Accepted[]; problem: Problem | null }>;
   /** Call it a moment after an Accept, and after a crash: what someone still saved in a file while it was replaced. */
   lateSaves(itemId: string, tell: TellSaved): Promise<void>;
-  /** Brings newer commits into the copies. Returns the files that clash, as the agent finds them. */
+  /** Puts the work in the copies on the branch as it is now. Returns the files that clash, as the agent finds them. */
   update(chat: Chat): Promise<string[]>;
   throwAway(chat: Chat, result: ResultItem): Promise<void>;
   /** Returns what someone changed in the copies since then, and where that is now. */

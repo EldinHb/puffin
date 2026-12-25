@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { constants, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, expect, vi } from 'vitest';
 import { step, withFaults } from './steps.ts';
 import type { Chat, Item, ResultItem, Turn } from '../src/protocol/index.ts';
@@ -49,8 +49,15 @@ export const open = (home: string) => {
 export const resultIn = (store: Store) => store.lastItems('c').find((item): item is ResultItem => item.kind === 'result')!;
 export const idOf = ({ chatId, turnId, id }: Item) => ({ chatId, turnId, itemId: id });
 
+/** What the agent does in each copy. */
+const agentWork = (copy: string) => {
+  writeFileSync(join(copy, 'a.txt'), NEW);
+  writeFileSync(join(copy, 'new.txt'), 'new\n');
+  rmSync(join(copy, 'gone.txt'));
+};
+
 /** Two repositories with work of the agent in each, and a user who is in the middle of something. */
-async function makeHome(home: string) {
+async function makeHome(home: string, { more, work }: { more: Record<string, string>; work: (copy: string) => void }) {
   mkdirSync(join(home, 'data'), { recursive: true, mode: 0o700 });
   const store = new Store(join(home, 'data'));
   const copies = new Worktrees(store, join(home, 'copies'), join(home, 'data/kept'));
@@ -59,7 +66,10 @@ async function makeHome(home: string) {
     const folder = join(home, name);
     mkdirSync(folder);
     git(folder, 'init', '-q');
-    for (const [file, text] of Object.entries({ 'a.txt': OLD, 'gone.txt': 'x\n', 'mine.txt': 'x\n' })) writeFileSync(join(folder, file), text);
+    for (const [file, text] of Object.entries({ 'a.txt': OLD, 'gone.txt': 'x\n', 'mine.txt': 'x\n', ...more })) {
+      mkdirSync(dirname(join(folder, file)), { recursive: true });
+      writeFileSync(join(folder, file), text);
+    }
     git(folder, 'add', '.');
     git(folder, 'commit', '-qm', 'start');
     writeFileSync(join(folder, 'mine.txt'), 'mine\n');
@@ -79,9 +89,8 @@ async function makeHome(home: string) {
   }
   await copies.begin(chat, turn);
   for (const { worktree } of chat.repositories) {
-    writeFileSync(join(worktree!.folder, 'a.txt'), NEW);
-    writeFileSync(join(worktree!.folder, 'new.txt'), 'new\n');
-    rmSync(join(worktree!.folder, 'gone.txt'));
+    agentWork(worktree!.folder);
+    work(worktree!.folder);
   }
   await new Results(store, copies).show(turn, new Map(), (item) => store.putItem({ id: 'r', chatId: 'c', turnId: 't', number: 1, createdAt: 1, ...item }));
   store.close();
@@ -136,8 +145,8 @@ export async function forAll(count: number, work: (home: string, one: number) =>
   return ends;
 }
 
-/** Calls this in a test file. `prepare` is for what the tests in it need besides. */
-export function useHomes(prepare = async () => {}, count = 8) {
+/** Calls this in a test file. `prepare` is for what the tests in it need besides, and `extra` for files that the projects have besides, and what the agent does with them. */
+export function useHomes(prepare = async () => {}, count = 8, extra: Parameters<typeof makeHome>[1] = { more: {}, work: () => {} }) {
   beforeAll(async () => {
     room = realpathSync.native(mkdtempSync(join(tmpdir(), 'puffin-steps-')));
     vi.spyOn(console, 'error').mockReturnValue(); // Every fault here is ours.
@@ -145,7 +154,7 @@ export function useHomes(prepare = async () => {}, count = 8) {
     vi.stubEnv('XDG_CONFIG_HOME', '');
     writeFileSync(join(room, '.gitconfig'), '[user]\n\tname = Ada\n\temail = ada@example.com\n[init]\n\tdefaultBranch = main\n');
     homes = Array.from({ length: count }, (_, index) => join(room, `home-${index}`));
-    await Promise.all(homes.map(makeHome));
+    await Promise.all(homes.map((home) => makeHome(home, extra)));
     await prepare();
   }, 240_000);
   afterAll(() => {

@@ -3,7 +3,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync,
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
 import { forEach, withFaults } from './steps.ts';
-import { AwayError, checkTake, doTake, lateSaves, stateOfTake, TornError, undoing, type Saved, type Take } from '../src/engine/take.ts';
+import { AwayError, checkTake, doTake, lateSaves, lockIndex, stateOfTake, TornError, undoing, type Saved, type Take } from '../src/engine/take.ts';
 import { all, commits, copy, filesOf, folder, git, gitIn, problemOf, room, take, template, write } from './take-project.ts';
 
 // Ways in which an Accept once lost work of the user. Each of these did, before Accept moved files aside.
@@ -233,6 +233,85 @@ test('an engine does not take the lock of another one that lives, and does take 
   expect(all8.filter((one) => one === null).length).toBeGreaterThan(0);
   expect(git('rev-parse', 'main')).toBe(commits.to);
   expect([existsSync(lock), readdirSync(join(folder, '.git')).filter((name) => name.startsWith('puffin-lock'))]).toEqual([false, []]);
+});
+
+test('taking over the lock of a dead engine never touches that of one that came first', async () => {
+  const own = join(folder, '.git');
+  const lock = join(own, 'index.lock');
+  const other = spawn('/bin/sleep', ['60'], { stdio: 'ignore' });
+  const { identify } = await import('../src/engine/leftovers.ts');
+  const mark = JSON.stringify(identify(other.pid!));
+  writeFileSync(lock, JSON.stringify({ pid: 99_998, started: 'long ago' }));
+  let isFirst = false;
+  const seen: boolean[] = [];
+  const onStep = (name: string) => {
+    if (isFirst) seen.push(existsSync(lock) && readFileSync(lock, 'utf8') === mark);
+    // This one saw the dead one, and now the other is a moment earlier.
+    if (name === 'after writeFile' && !isFirst) writeFileSync(lock, mark);
+    isFirst ||= name === 'after writeFile';
+  };
+  const { result } = await withFaults({ onStep }, () => problemOf(lockIndex(own)));
+  other.kill();
+  expect(result?.message).toContain('Another git command is busy');
+  expect([isFirst, seen.every(Boolean), readFileSync(lock, 'utf8')]).toEqual([true, true, mark]);
+});
+
+test('of many that find the lock of a dead engine, only one at a time is inside', async () => {
+  const own = join(folder, '.git');
+  const lock = join(own, 'index.lock');
+  let [inside, most, count] = [0, 0, 0];
+  for (let round = 0; round < 40; round++) {
+    writeFileSync(lock, JSON.stringify({ pid: 99_998, started: 'long ago' }));
+    await Promise.all(Array.from({ length: 6 }, async () => {
+      const mine = await lockIndex(own).catch(() => null);
+      if (!mine) return;
+      count++;
+      most = Math.max(most, ++inside);
+      for (let wait = 0; wait < 5; wait++) await new Promise((done) => setImmediate(done));
+      expect(existsSync(lock)).toBe(true);
+      inside--;
+      await (typeof mine === 'function' ? (mine as () => Promise<void>)() : mine.open());
+    }));
+    expect(existsSync(lock)).toBe(false);
+  }
+  expect([most, count >= 40]).toEqual([1, true]);
+});
+
+test('when someone deletes the lock of git, as its message says, what they stage then is not lost', { timeout: 600_000 }, async () => {
+  const whole = join(room, 'whole-unlocked');
+  copy(template, whole);
+  let count = 0;
+  // Between the last look at the lock and the new index lies one call to the system. Only a test gets in between.
+  let last = 0;
+  const { ino } = statSync(join(whole, '.git/index'));
+  const onEach = () => {
+    count++;
+    if (!last && statSync(join(whole, '.git/index')).ino !== ino) last = count - 1;
+  };
+  await withFaults({ onStep: onEach }, () => doTake(take({ repository: whole })));
+  const ends = new Set<string>();
+  await forEach(Math.ceil(count / 3), async (number) => {
+    const at = number * 3 - 2;
+    const place = join(room, `unlocked-${at}`);
+    copy(template, place);
+    let [step, isDeleted] = [0, false];
+    const onStep = () => {
+      if (++step < at || step === last || isDeleted || !existsSync(join(place, '.git/index.lock'))) return;
+      isDeleted = true;
+      rmSync(join(place, '.git/index.lock'));
+      write('staged-now.txt', 'just staged\n', place);
+      gitIn(place)('add', 'staged-now.txt');
+    };
+    const { result } = await withFaults({ onStep }, () => problemOf(doTake(take({ repository: place }))));
+    expect(gitIn(place)('rev-parse', 'main'), `step ${at}`).toBe(result ? commits.from : commits.to);
+    if (isDeleted) expect(gitIn(place)('show', ':staged-now.txt'), `step ${at}`).toBe('just staged');
+    const mine = ['mine-both.txt', 'mine-staged.txt', ...(isDeleted ? ['staged-now.txt'] : [])];
+    expect(gitIn(place)('diff', '--cached', '--name-only').split('\n'), `step ${at}`).toEqual(mine);
+    expect(existsSync(join(place, '.git/index.lock'))).toBe(false);
+    ends.add(`${isDeleted} ${result ? 'refused' : 'done'}`);
+    rmSync(place, { recursive: true });
+  });
+  expect(ends).toContain('true refused');
 });
 
 test('a version that is saved between the old and the new file is in its place, or its place is told', async () => {
