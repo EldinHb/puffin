@@ -16,6 +16,8 @@ import { draftPulls, useCall } from '../plugins/git/proposals.ts';
 import { openRepositorySettings } from '../settings/open.ts';
 import { openMenu } from '../shell/state.ts';
 import { CommitMessage } from './CommitMessage.tsx';
+import { useMade } from '../team/follow.ts';
+import { teamNotes } from '../team/notes.ts';
 import { Entering } from './Entering.tsx';
 import { messageGroups } from './messages.ts';
 import { notesOn, withoutTests } from './notes.ts';
@@ -114,6 +116,10 @@ function OpenResult({ item }: { item: ResultItem }) {
   const dealing = useStore(dealings, (all) => all[item.id]);
   const isUntested = withoutTests(item, repositories).length > 0;
   const saysNoTests = useSaidOnce(`no-tests:${chat?.projectId}`, item.id, isUntested && !isBusy);
+  const ofTeam = useMade((state) => {
+    const lead = state.chats.get(item.chatId);
+    return lead?.items.findLast(({ kind }) => kind === 'result')?.id === item.id ? teamNotes(lead) : [];
+  });
   const notes = chat && notesOn(item, chat, repositories, saysNoTests);
   const { text, icon } = resultStatus(item);
   const isPart = item.state === 'partly-accepted';
@@ -154,7 +160,7 @@ function OpenResult({ item }: { item: ResultItem }) {
       </Repositories>
       {groups.length === 1 && messageFor(groups[0]!, null)}
       {!isPart && notes && (
-        <Notes title="Good to know" texts={notes.common}>
+        <Notes title="Good to know" texts={[...ofTeam, ...notes.common]}>
           {notes.settingsOf && (
             <button type="button" className="text" onClick={() => openRepositorySettings(notes.settingsOf!)}>
               Project settings

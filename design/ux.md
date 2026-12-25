@@ -97,7 +97,12 @@ One task has one stage: **Plan, Build, Check, Finish**. Finish holds both work t
 
 - **Work is folded** into one line under each reply, “Worked for 48 s”, which opens to the steps. When another model than the chosen one worked, it stands beside it: “Planned with Sonnet 5.6”.
 - **What a chat cost** stands in the reply box. When the price of a turn is not known, it says “at least”, and nothing when there is no amount.
-- **Agents talk in their own tab.** The lead's chat shows only a status per task and a message count.
+- **A plan for a team** is a card in the chat: the tasks, who does each, and per agent a chip with its model. How much they ask, the review and the limit stand below. A mode that one agent does not have names who works in another one. No limit is chosen when the chat has none; else it is what is left. After the yes it is one line that opens.
+- **A team at work** is one card with a status per task and a message count, and one line once it is done. A click on a task opens it beside the chat: what has to be done, what the agent did, what it changed and what the reviewer found. An agent can be stopped there alone; Stop in the reply box stops all.
+- **Agents talk in their own tab**, with the names above each message, a filter per agent, and what each agent used.
+- **What an agent of the team asks** is asked in the chat of the lead, with its name. What the team tells the lead is a line that opens, and never looks like something you wrote.
+- **A result of a team that stopped** says which tasks are not in it, and that Accept ends the team.
+- **On the board** a purple card needs you, and a click goes to the question or the result. Any other card opens its task.
 - **A result** is one card for as long as there is something to decide: the files, the tests, what is good to know, Throw away and Accept. After that it is one line. When work goes on, the newer card holds everything and the older one becomes a line. With several repositories the card is grouped by repository, still with one Accept.
 - **The changes** open beside the chat at the file you chose, one tab per chat, which goes along with newer results. Long lines wrap, so no pane is too narrow. A line number puts that line in the reply box, for you to say something about.
 - **When Accept cannot be done**, the card says which file or repository is in the way and what to do. When newer commits change the same lines, its button lets the agent solve that. After an Accept in part it says for each repository whether it has the work.
@@ -170,5 +175,5 @@ One seed colour sets every colour. Focus is a lighter or darker pane, not a bord
 - Needs you stays at the top of the chats sidebar.
 - Control B starts the pane keys and can be changed in Settings, Keyboard (not in the prototype).
 - Small jobs get no second reviewer, unless you ask for one in the chat.
-- The lead may spend up to the limit of the chat without asking. For a team Puffin proposes $10.
+- The lead may spend up to the limit of the chat without asking. A team gets no limit of its own when the chat has none.
 - Accepted work leaves the board after a week. The word is Accept, not Land.

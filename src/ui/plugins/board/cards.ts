@@ -39,7 +39,7 @@ function cardsOf(lead: ChatState, now: number): Card[] {
     if (status.state === 'thrown-away') return [];
     // Nothing tells when it was accepted, so it counts from when the last of the work came in.
     if (status.state === 'accepted' && now - Math.max(task.takenInAt ?? 0, result?.createdAt ?? 0) > WEEK) return [];
-    const icon = asks && asks !== result?.id ? 'shield' : 'check_circle';
+    const icon = asks !== result?.id ? 'shield' : status.icon === 'problem' ? 'error' : 'check_circle';
     return [{ id: task.id, chatId: chat.id, chatTitle: chat.title, taskId: task.id, title, look, isWorking: status.state === 'working', text: status.text, column: status.column, asks: asks ? { itemId: asks, icon } : null }];
   });
   return [...planned(lead), ...all];

@@ -1,4 +1,4 @@
-import { taskStatus, teamAsks, usedBy, waitsForUser, type Chat, type ChatState, type Task, type TaskStatus } from '../../protocol/index.ts';
+import { needsYou, taskStatus, teamAsks, usedBy, waitsForUser, type Chat, type ChatState, type Task, type TaskStatus } from '../../protocol/index.ts';
 import type { AgentShape } from '../components/Mark.tsx';
 import type { IconName } from '../icons/icons.ts';
 
@@ -62,8 +62,11 @@ export interface TaskRow {
 export function rowOf(lead: ChatState, task: Task): TaskRow {
   const worker = membersOf(lead).find(({ chat }) => chat.id === task.workerId);
   const status = taskStatus(lead, task);
-  const asked = teamAsks(lead).find(({ chatId }) => chatId === task.workerId) ?? lead.items.findLast(({ kind }) => kind === 'result');
-  return { id: task.id, title: task.title, worker: worker?.name ?? '', look: worker?.look ?? lookOf('', 0, task.isReview), status, asks: status.state === 'needs-you' ? (asked?.id ?? null) : null };
+  const approval = teamAsks(lead).find(({ chatId }) => chatId === task.workerId && status.state === 'needs-you');
+  // The work is over and waits to be accepted, in one result with that of the others.
+  const isOver = lead.chat.team?.state === 'done' && status.column === 'finish' && !task.isReview;
+  const result = isOver ? needsYou({ chats: new Map([[lead.chat.id, lead]]) }).find(({ item }) => item.kind === 'result')?.item : undefined;
+  return { id: task.id, title: task.title, worker: worker?.name ?? '', look: worker?.look ?? lookOf('', 0, task.isReview), status, asks: (approval ?? result)?.id ?? null };
 }
 
 /** What one member used by itself. */

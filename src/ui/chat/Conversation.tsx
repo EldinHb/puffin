@@ -6,7 +6,7 @@ import { Icon } from '../components/Icon.tsx';
 import { markSeen } from '../lib/motion.ts';
 import { PullRequestCard, ReviewCard } from '../plugins/git/Cards.tsx';
 import { CameIn, Round, WatchCard } from '../plugins/git/WatchCards.tsx';
-import { TeamStopped } from '../team/AtWork.tsx';
+import { FromTeam, TeamStopped } from '../team/AtWork.tsx';
 import { TeamProposal } from '../team/Proposal.tsx';
 import { attempt } from './actions.ts';
 import { Allowed, Approval, AskedRepository, Limit, Plan, Question } from './Ask.tsx';
@@ -128,14 +128,17 @@ const isOpen = (item: Item) => waitsForUser(item) || ((item.kind === 'limit' || 
 
 const TurnBlock = memo(function TurnBlock({ view: { turn, items }, canContinue, canRewind }: { view: TurnView; canContinue: boolean; canRewind: boolean }) {
   const steps = items.filter((item): item is StepItem => item.kind === 'step');
-  const first = canRewind && items.find((item) => item.kind === 'text' && item.from === 'user');
+  const first = canRewind && turn.startedBy !== 'team' && items.find((item) => item.kind === 'text' && item.from === 'user');
   const isWatched = turn.startedBy === 'watch';
+  const isOfTeam = turn.startedBy === 'team';
+  const told = isOfTeam && items.find((item) => item.kind === 'text' && item.from === 'user');
   const round = items.find((item) => item.kind === 'round');
   const writing = turn.state === 'working' ? items.at(-1)?.id : undefined;
   return (
     <div className="turn">
       {isWatched && <CameIn items={items} />}
-      {saidIn(isWatched ? items.filter((item) => item.kind !== 'text' || item.from !== 'user') : items).map((said) =>
+      {told && told.kind === 'text' && <FromTeam item={told} />}
+      {saidIn(isWatched || isOfTeam ? items.filter((item) => item.kind !== 'text' || item.from !== 'user') : items).map((said) =>
         Array.isArray(said) ? (
           <Allowed key={said[0]!.id} items={said} />
         ) : (

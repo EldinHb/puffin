@@ -48,7 +48,7 @@ export function TaskTab({ tab: { about } }: { tab: Tab }) {
           </p>
           <span className="grow" />
           <button type="button" className={asks ? 'filled' : 'text'} data-tip={title} onClick={() => (asks ? goToAsk(task.chatId, asks) : openChat(task.chatId))}>
-            {asks ? 'Go to the question' : 'Go to the chat'}
+            {!asks ? 'Go to the chat' : status.column === 'finish' ? 'Go to the result' : 'Go to the question'}
           </button>
           {member && isAtIt && isTeamAtWork && <StopOne chatId={task.chatId} workerId={task.workerId} name={worker} isWorking={member.isWorking} isStopped={member.isStopped} />}
         </div>
@@ -129,7 +129,7 @@ function Changes({ task: { id: taskId, changes, handedInAt, takenInAt }, scrolle
   const files = changes.flatMap(({ files }) => files);
   if (!files.length) return null;
   return (
-    <section className="changes">
+    <section className="changed">
       <h3>What it changed</h3>
       {changes.map(({ repositoryId, files }) => (
         <div key={repositoryId}>

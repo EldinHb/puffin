@@ -1,7 +1,8 @@
-import { useState, type ReactNode } from 'react';
-import { progressOf } from '../../protocol/index.ts';
+import { useState } from 'react';
+import { progressOf, type TextItem } from '../../protocol/index.ts';
 import { attempt } from '../chat/actions.ts';
 import { Entering } from '../chat/Entering.tsx';
+import { Markdown } from '../chat/markdown/Markdown.tsx';
 import { Notice } from '../chat/Notice.tsx';
 import { request, useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
@@ -81,8 +82,26 @@ const Tasks = ({ chatId, rows }: { chatId: string; rows: TaskRow[] }) => (
   </ul>
 );
 
+/** What began a turn of the lead: words of its team, and not of the user. */
+export function FromTeam({ item }: { item: TextItem }) {
+  const [isOpen, setOpen] = useState(false);
+  return (
+    <Entering as="div" kind="rise" className="msg" id={item.id}>
+      <button type="button" className="fold" aria-expanded={isOpen} onClick={() => setOpen(!isOpen)}>
+        <Icon name="chevron_right" />
+        <span>The lead heard from the team</span>
+      </button>
+      {isOpen && (
+        <div className="fold-body heard">
+          <Markdown text={item.text} isStreaming={false} />
+        </div>
+      )}
+    </Entering>
+  );
+}
+
 /** At the end of the chat when the team stopped and nothing else says so. */
-export function TeamStopped({ chatId, children }: { chatId: string; children?: ReactNode }) {
+export function TeamStopped({ chatId }: { chatId: string }) {
   const team = useEngine((state) => state.chats.get(chatId)?.chat.team);
   if (!team) return null;
   return (
@@ -97,7 +116,6 @@ export function TeamStopped({ chatId, children }: { chatId: string; children?: R
       <button type="button" className="tonal" onClick={() => void attempt(chatId, () => request('continueChat', { chatId }))}>
         Continue
       </button>
-      {children}
     </Entering>
   );
 }

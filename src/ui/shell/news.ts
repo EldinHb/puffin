@@ -18,7 +18,7 @@ function newsOf(chat: ChatState): News | null {
   const { state, text } = chatStatus(chat);
   if (!turn || !['needs-you', 'done', 'failed'].includes(state)) return null;
   const item = state === 'needs-you' ? needOf(chat) : undefined;
-  return { chatId: chat.chat.id, key: item?.id ?? turn.id, at: item?.createdAt ?? turn.endedAt ?? turn.startedAt, title: chat.chat.title, text, needsYou: state === 'needs-you' };
+  return { chatId: chat.chat.id, key: item?.id ?? (state === 'needs-you' ? `${turn.id} ${text}` : turn.id), at: item?.createdAt ?? turn.endedAt ?? turn.startedAt, title: chat.chat.title, text, needsYou: state === 'needs-you' };
 }
 
 const needOf = (chat: ChatState) => needsYou({ chats: new Map([[chat.chat.id, chat]]) })[0]?.item;

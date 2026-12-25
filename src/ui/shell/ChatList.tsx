@@ -131,8 +131,9 @@ const ChatRow = memo(function ChatRow({ chatId }: { chatId: string }) {
       void removeChat(chatId, () => next?.focus());
     }
   };
-  // Done says nothing, and what needs you is at the top of the list already.
-  const isQuiet = state === 'done' || state === 'new' || state === 'needs-you';
+  // Done says nothing, and what needs you is at the top of the list already. A team that got stuck asks nothing there.
+  const isStuck = chat.team?.state === 'stopped' && chat.team.problem !== null;
+  const isQuiet = state === 'done' || state === 'new' || (state === 'needs-you' && !isStuck);
 
   return (
     <div

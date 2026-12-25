@@ -72,3 +72,4 @@
 .need > .dim { color: inherit; }
 .need .who b { display: flex; gap: 4px; align-items: center; font-weight: 640; }
 .need .who b .ic { width: 15px; height: 15px; flex: none; }
+.heard { color: var(--on-surface-variant); }

@@ -184,7 +184,7 @@ export class Puffin {
       if (await list.evaluate((one) => one.closest('[inert]') !== null)) {
         const name = await list.locator('[role=tab][aria-selected=true] .name').textContent();
         await this.page.locator('.pane:not([inert])').getByRole('button', { name: 'All tabs' }).press('Enter');
-        await this.page.locator('.menu button').filter({ hasText: name! }).press('Enter');
+        await this.page.locator('.menu button').filter({ has: this.page.getByText(name!, { exact: true }) }).press('Enter');
         await expect(this.page.locator('.menu')).toHaveCount(0);
       }
       const count = await list.getByRole('tab').count();
