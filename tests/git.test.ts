@@ -1,9 +1,9 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { capture, changedFiles, deleteCheckpoint, git as engineGit, repositoryOf, saveCheckpoint, settingsFilesOf, uncommittedIn } from '../src/engine/git.ts';
+import { capture, changedFiles, deleteCheckpoint, git as engineGit, listFolder, repositoryOf, saveCheckpoint, settingsFilesOf, uncommittedIn, type Listed } from '../src/engine/git.ts';
 
 let folder: string;
 const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: folder, encoding: 'utf8' });
@@ -361,4 +361,22 @@ test('all files that git reads the settings of a repository from are known, also
   git('init', '-q');
   git('config', 'include.path', '../later.txt');
   expect(await settingsFilesOf(folder)).toEqual([join(folder, '.git/config'), join(folder, 'later.txt')]);
+});
+
+test('a folder is listed again when it can have changed since, also where the clock of the disk ticks slowly', async () => {
+  const listed: Listed = new Map();
+  const names = async () => [...new Set((await listFolder(folder, listed)).values())];
+  // The same time as before the change, as when both were in one tick.
+  const change = (at: Date, work: () => void) => { work(); utimesSync(folder, at, at); };
+  const now = new Date();
+  change(now, () => write('Foo', ''));
+  expect(await names()).toEqual(['Foo']);
+  change(now, () => renameSync(join(folder, 'Foo'), join(folder, 'foo')));
+  expect(await names()).toEqual(['foo']);
+  const longAgo = new Date(Date.now() - 60_000);
+  change(longAgo, () => {});
+  const known = await listFolder(folder, listed);
+  expect(await listFolder(folder, listed)).toBe(known);
+  change(now, () => write('more', ''));
+  expect((await names()).sort()).toEqual(['foo', 'more']);
 });

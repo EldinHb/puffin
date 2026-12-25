@@ -4,7 +4,7 @@ import { chmod, copyFile, mkdir, mkdtemp, open, readdir, readFile, rename, rm, w
 import { homedir, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { git, lfsStorage, quoted, settingsOf, type Setting } from './git.ts';
+import { git, GitError, lfsStorage, quoted, settingsOf, type Setting } from './git.ts';
 import { largeFilesIn } from './lfs.ts';
 import { cloneFolder } from './clone.ts';
 import { writeWhole } from './kept.ts';
@@ -123,10 +123,15 @@ export async function isSound(top: string, branch: string, known: string | null)
   const kind = (name: string) => lstatSync(join(own, name), { throwIfNoEntry: false });
   if (!kind('')?.isDirectory() || kind('commondir')) return false;
   if (hasLinks(own)) return false;
-  const place = await git(top, ['rev-parse', '--show-toplevel']).catch(() => null);
+  // Only what git itself says of it counts. When it could not look, nobody knows.
+  const ask = (...args: string[]) => git(top, args).catch((error: unknown) => {
+    if (error instanceof GitError && error.isBroken) return null;
+    throw error;
+  });
+  const place = await ask('rev-parse', '--show-toplevel');
   if (place === null || realPath(place) !== realPath(top)) return false;
-  if (known && !(await git(top, ['cat-file', '-e', `${known}^{commit}`]).then(() => true, () => false))) return false;
-  for (const name of ['HEAD', `refs/heads/${branch}`]) if (await git(top, ['cat-file', '-e', `${name}^{tree}`]).then(() => true, () => false)) return true;
+  if (known && (await ask('cat-file', '-e', `${known}^{commit}`)) === null) return false;
+  for (const name of ['HEAD', `refs/heads/${branch}`]) if ((await ask('cat-file', '-e', `${name}^{tree}`)) !== null) return true;
   return false;
 }
 
