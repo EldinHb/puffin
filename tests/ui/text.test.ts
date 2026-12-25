@@ -22,6 +22,7 @@ test('the start that two names share ends at a whole word, and leaves something 
 
 test('a sum that misses a price never says too much', () => {
   expect([0.0049, 0.019, 1.999].map(dollarsAtLeast)).toEqual(['at least $0.004', 'at least $0.01', 'at least $1.99']);
+  expect([0, 0.0009].map(dollarsAtLeast)).toEqual([null, null]); // “at least $0.000” says nothing.
 });
 
 test('a size counts as the Finder does', () => {

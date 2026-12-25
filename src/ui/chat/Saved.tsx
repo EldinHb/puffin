@@ -10,7 +10,7 @@ export const Saved = ({ files, what }: { files: SavedFile[]; what: (path: ReactN
       <p>
         <Icon name="error" />
         <span>
-          {what(<code>{path}</code>)} but Puffin keeps it here for 14 days:
+          {what(<code>{path}</code>)} but Puffin keeps it here, for 14 days that you use it:
         </span>
       </p>
       <div className="row">

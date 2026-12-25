@@ -14,6 +14,8 @@ function whatOf({ kind, chatTitle }: Kept): string {
   switch (kind) {
     case 'replaced':
       return chatTitle === null ? 'Files that an Accept replaced' : `Files that Accept of ${chat} replaced`;
+    case 'brought-back':
+      return `What you changed in the copy of ${chat}, before it went back`;
     case 'removed-chat':
       return `The copy of ${chat}, which you removed`;
     case 'unused-copy':
@@ -24,6 +26,12 @@ function whatOf({ kind, chatTitle }: Kept): string {
       return chatTitle === null ? 'Something that Puffin took away' : `Something that Puffin took away, from ${chat}`;
   }
 }
+
+/** No date, because days on which Puffin is off do not count. */
+const howLong = (daysLeft: number | null) => {
+  if (daysLeft === null) return 'and it stays, because Puffin is not sure that it made this';
+  return daysLeft > 0 ? `for ${plural(daysLeft, 'more day')} that you use Puffin` : 'and today is its last day';
+};
 
 const filesOf = ({ files, fileCount }: Kept) => {
   const named = files.slice(0, FILES_NAMED);
@@ -68,7 +76,7 @@ export function KeptFiles() {
   return (
     <div ref={page} className="kept" tabIndex={-1}>
       <h2>Kept files</h2>
-      <p className="dim">Puffin deletes nothing of yours at once. What it replaces or takes away stays here for 14 days.{list && ` Your disk has ${size(list.free)} free.`}</p>
+      <p className="dim">Puffin deletes nothing of yours at once. What it replaces or takes away stays here for 14 days that you use Puffin.{list && ` Your disk has ${size(list.free)} free.`}</p>
       {problem && (
         <>
           <Notice problem={problem} />
@@ -92,9 +100,9 @@ export function KeptFiles() {
 }
 
 function KeptRow({ one, onDelete }: { one: Kept; onDelete: () => void }) {
-  const { id, from, keptAt, until, place, files, leftOut } = one;
+  const { id, from, keptAt, daysLeft, place, files, leftOut } = one;
   const facts = [
-    `Kept on ${day(keptAt)}, ${until === null ? 'and it stays, because Puffin is not sure that it made this' : `until ${day(until)}`}.`,
+    `Kept on ${day(keptAt)}, ${howLong(daysLeft)}.`,
     `${size(one.size)}${leftOut.length ? `, without ${listed(leftOut)}` : ''}.`,
   ];
   return (

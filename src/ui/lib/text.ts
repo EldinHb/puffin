@@ -20,6 +20,9 @@ export function sharedStart(name: string, others: string[]): number {
   return most >= 4 ? most : 0;
 }
 
+/** When the mode of a file changed (`chmod +x`). */
+export const canRunText = (canRun: boolean) => (canRun ? 'Can now be run as a program' : 'Can no longer be run as a program');
+
 /** "48 s", "2 min" or "1 h 5 min". */
 export function duration(milliseconds: number): string {
   const seconds = Math.max(1, Math.round(milliseconds / 1000));
@@ -53,8 +56,9 @@ export const day = (time: number) =>
 
 export const dollars = (amount: number) => (amount > 0 && amount < 0.01 ? 'under $0.01' : `about $${amount.toFixed(2)}`);
 
-/** Of a sum in which a price is missing. Rounded down, or it could say too much. */
+/** Of a sum in which a price is missing. Rounded down, or it could say too much. Null when that leaves nothing to say. */
 export const dollarsAtLeast = (amount: number) => {
+  if (amount < 0.001) return null;
   const digits = amount < 0.01 ? 3 : 2;
   return `at least $${(Math.floor(amount * 10 ** digits) / 10 ** digits).toFixed(digits)}`;
 };

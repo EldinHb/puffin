@@ -9,7 +9,7 @@ import { Words } from '../components/Words.tsx';
 import { useSaidOnce } from '../lib/once.ts';
 import { placeOf } from '../lib/places.ts';
 import { useStore } from '../lib/store.ts';
-import { listed, plainOutput, plural } from '../lib/text.ts';
+import { canRunText, listed, plainOutput, plural } from '../lib/text.ts';
 import { openRepositorySettings } from '../settings/open.ts';
 import { CommitMessage } from './CommitMessage.tsx';
 import { Entering } from './Entering.tsx';
@@ -17,7 +17,7 @@ import { messageGroups } from './messages.ts';
 import { notesOn, withoutTests } from './notes.ts';
 import { Notice } from './Notice.tsx';
 import { nameOf } from './repositories.ts';
-import { accept, bringBack, dealings, solve, targetOf, throwAway } from './results.ts';
+import { accept, bringBack, dealings, lookAgain, solve, targetOf, throwAway } from './results.ts';
 import { Saved } from './Saved.tsx';
 import { isWorking } from './turns.ts';
 
@@ -76,6 +76,10 @@ function Shown({ item, count }: { item: ResultItem; count: string }) {
 
 /** The newer result holds everything, but not what lies in a repository that the agent may only read since. */
 function Replaced({ item, count }: { item: ResultItem; count: string }) {
+  const isLast = useEngine((state) => {
+    const chat = state.chats.get(item.chatId);
+    return chat !== undefined && !isWorking(chat) && chat.items.findLast(({ kind }) => kind === 'result')?.id === item.id;
+  });
   const left = useEngine((state) => {
     const chat = state.chats.get(item.chatId);
     const newest = chat?.items.findLast((one) => one.kind === 'result' && one.state !== 'replaced');
@@ -86,6 +90,7 @@ function Replaced({ item, count }: { item: ResultItem; count: string }) {
       chat.chat.repositories.some((one) => one.repositoryId === repositoryId && one.access === 'read');
     return listed(item.repositories.filter(isLeft).map(({ repositoryId }) => nameOf(repositoryId)));
   });
+  if (isLast) return <p className="dim">Your branch has all of this work already, so nothing is left to accept.</p>;
   if (!left) return <p className="dim">{count}, also in the newer result below.</p>;
   return (
     <p className="dim">
@@ -109,7 +114,9 @@ function OpenResult({ item }: { item: ResultItem }) {
   const isPart = item.state === 'partly-accepted';
   const target = targetOf(chat, item);
   const isWaiting = dealing?.isBusy ?? false;
-  const clashes = item.problem?.code === 'conflict';
+  const needsUpdate = item.problem?.code === 'conflict' || item.problem?.code === 'outdated';
+  const clashing = item.repositories.find(({ clashes, accepted }) => clashes?.length && !accepted);
+  const copy = clashing && chat?.repositories.find(({ repositoryId }) => repositoryId === clashing.repositoryId)?.worktree?.folder;
   const groups = messageGroups(item);
   const messageFor = (group: ChangedRepository[], of: string | null) => <CommitMessage chatId={item.chatId} repositories={group} of={of} isWaiting={isWaiting} />;
 
@@ -155,9 +162,10 @@ function OpenResult({ item }: { item: ResultItem }) {
               Throw away
             </button>
           )}
-          {clashes ? (
+          {copy && <ByHand key={item.id} item={item} copy={copy} isWaiting={isWaiting} />}
+          {needsUpdate ? (
             <button type="button" className="filled" aria-disabled={isWaiting || undefined} onClick={() => void solve(item)}>
-              Let the agent solve it
+              {clashing ? 'Let the agent go on' : item.problem?.code === 'outdated' ? 'Bring it up to date' : 'Let the agent solve it'}
             </button>
           ) : (
             <button type="button" className={icon === 'result' || isPart ? 'filled' : 'tonal'} aria-disabled={isWaiting || undefined} onClick={() => void accept(item)}>
@@ -167,6 +175,25 @@ function OpenResult({ item }: { item: ResultItem }) {
         </div>
       )}
     </Entering>
+  );
+}
+
+/** Solving a clash yourself: first the folder, and after that the card has to hear that it is done. */
+function ByHand({ item, copy, isWaiting }: { item: ResultItem; copy: string; isWaiting: boolean }) {
+  const [isOpened, setOpened] = useState(false);
+  const show = () => {
+    void window.puffin.showInFinder(copy);
+    setOpened(true);
+  };
+  const isDone = () => {
+    if (isWaiting) return;
+    setOpened(false); // For when something is left.
+    void lookAgain(item);
+  };
+  return (
+    <button type="button" className={isOpened ? 'tonal' : 'text'} data-tip={isOpened ? undefined : `Opens ${copy}`} aria-disabled={isWaiting || undefined} onClick={isOpened ? isDone : show}>
+      {isOpened ? 'I solved it' : 'Solve it yourself'}
+    </button>
   );
 }
 
@@ -216,6 +243,7 @@ function Files({ files, onOpen }: { files: ChangedFile[]; onOpen?: (path: string
             <span className="path file" data-tip={file.path}>
               <Path path={file.path} />
             </span>
+            <FileFacts file={file} />
             <Delta added={file.added} removed={file.removed} />
           </>
         );
@@ -230,6 +258,12 @@ function Files({ files, onOpen }: { files: ChangedFile[]; onOpen?: (path: string
       )}
     </ul>
   );
+}
+
+/** What changed besides lines of text. */
+export function FileFacts({ file: { change, canRun, isBinary } }: { file: ChangedFile }) {
+  const facts = [isBinary && 'Not text', canRun !== undefined && change !== 'deleted' && canRunText(canRun)].filter(Boolean);
+  return facts.length > 0 && <small className="dim">{facts.join('. ')}</small>;
 }
 
 /** A long path loses letters in its folders, never in the name of the file. */

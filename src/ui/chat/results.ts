@@ -8,6 +8,7 @@ import { attempt, setProblem } from './actions.ts';
 import { addToDraft, drafts, setDraft } from './drafts.ts';
 import { changedMessages, forgetMessages } from './messages.ts';
 import { tellReplaced } from './replaced.ts';
+import { isWorking } from './turns.ts';
 
 // What can be done with finished work: Accept, throwing away, bringing back, and rewinding.
 
@@ -70,8 +71,27 @@ export const accept = (result: ResultItem) =>
     forgetMessages(result.chatId);
   });
 
-/** The agent takes the newer commits in and solves what clashes. A new result comes from that. */
-export const solve = (result: ResultItem) => deal(result, 'Getting the newer commits', null, () => request('solveConflict', naming(result)));
+/** How often a result became something else under the same id, so that its lines are read again. */
+export const renewed = createStore<Record<string, number | undefined>>({});
+const renew = ({ id }: ResultItem) => renewed.set((now) => ({ ...now, [id]: (now[id] ?? 0) + 1 }));
+
+/** Puts the work on the branch as it is now. The agent solves what clashes, and a new result comes from that. Without a clash this one changes. */
+export const solve = (result: ResultItem) =>
+  deal(result, 'Getting the newer commits', null, async () => {
+    await request('solveConflict', naming(result));
+    renew(result);
+    const chat = engineState().chats.get(result.chatId);
+    if (chat && !isWorking(chat)) say('The work is up to date now');
+  });
+
+/** The user solved what clashed in the copy. */
+export const lookAgain = (result: ResultItem) =>
+  deal(result, 'Looking at the copy', null, async () => {
+    await request('lookAgain', naming(result));
+    renew(result);
+    const now = resultOf(engineState().chats.get(result.chatId), result.id);
+    if (now) say(now.problem?.message ?? 'Nothing clashes any more');
+  });
 
 export const bringBack = (result: ResultItem) => deal(result, 'Bringing the changes back', 'The changes are back', () => askBack(result));
 

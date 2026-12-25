@@ -3,14 +3,14 @@ import { resultStatus, toProblem, type ChangedFile, type FileDiff, type Problem,
 import { exactPieces } from '../chat/exact.ts';
 import { highlightLines, type CodePiece } from '../chat/markdown/highlight.ts';
 import { Notice } from '../chat/Notice.tsx';
-import { Path } from '../chat/Result.tsx';
-import { resultOf } from '../chat/results.ts';
+import { FileFacts, Path } from '../chat/Result.tsx';
+import { renewed, resultOf } from '../chat/results.ts';
 import { loadChat, request, useEngine } from '../client.ts';
 import { Delta } from '../components/Delta.tsx';
 import { Icon } from '../components/Icon.tsx';
 import { placeOf } from '../lib/places.ts';
 import { useStore } from '../lib/store.ts';
-import { plural } from '../lib/text.ts';
+import { canRunText, plural } from '../lib/text.ts';
 import type { Tab } from '../panes/workspace.ts';
 import { blocksOf, compare, linesOf, type Row } from './lines.ts';
 import { fileKey, partsOf, talkAbout, wanted } from './open.ts';
@@ -119,7 +119,9 @@ function FileChanges({ result: { chatId, turnId, id: itemId }, repositoryId, rep
   const [diff, setDiff] = useState<{ of: string; value: FileDiff } | null>(null);
   const [problem, setProblem] = useState<Problem | null>(null);
   const [tries, setTries] = useState(0);
-  const isMissing = diff?.of !== itemId;
+  // A result keeps its id when it is brought up to date.
+  const version = `${itemId} ${useStore(renewed, (all) => all[itemId]) ?? 0}`;
+  const isMissing = diff?.of !== version;
 
   // What is here stays until the newer one is, so that nothing jumps.
   useEffect(() => {
@@ -128,7 +130,7 @@ function FileChanges({ result: { chatId, turnId, id: itemId }, repositoryId, rep
     request('loadDiff', { chatId, turnId, itemId, repositoryId, path }).then(
       (value) => {
         if (!isCurrent) return;
-        setDiff({ of: itemId, value });
+        setDiff({ of: version, value });
         setProblem(null);
       },
       (error: unknown) => isCurrent && setProblem(toProblem(error)),
@@ -136,7 +138,7 @@ function FileChanges({ result: { chatId, turnId, id: itemId }, repositoryId, rep
     return () => {
       isCurrent = false;
     };
-  }, [isNear, isOnline, isMissing, chatId, turnId, itemId, repositoryId, path, tries]);
+  }, [isNear, isOnline, isMissing, version, chatId, turnId, itemId, repositoryId, path, tries]);
 
   const fold = () => {
     setOpen(!isOpen);
@@ -157,6 +159,7 @@ function FileChanges({ result: { chatId, turnId, id: itemId }, repositoryId, rep
             <Path path={path} />
           </span>
           {change !== 'changed' && <small className="dim">{change === 'added' ? 'New' : 'Deleted'}</small>}
+          <FileFacts file={file} />
           <Delta added={added} removed={removed} />
         </button>
       </h4>
@@ -173,7 +176,7 @@ function FileChanges({ result: { chatId, turnId, id: itemId }, repositoryId, rep
           diff.value.omitted ? (
             <p className="dim">{OMITTED[diff.value.omitted]}</p>
           ) : (
-            <Lines diff={diff.value} path={path} onTalk={talk} scroller={scroller} />
+            <Lines diff={diff.value} path={path} canRun={file.canRun} onTalk={talk} scroller={scroller} />
           )
         ) : (
           !problem && <div className="lines" style={{ height: `${(added + removed) * LINE}em` }} />
@@ -185,13 +188,14 @@ function FileChanges({ result: { chatId, turnId, id: itemId }, repositoryId, rep
 interface LinesProps {
   diff: FileDiff;
   path: string;
+  canRun: boolean | undefined;
   onTalk: (line: number, text: string, isRemoved: boolean) => void;
   scroller: RefObject<HTMLDivElement | null>;
 }
 
 const NONE: ReadonlySet<number> = new Set();
 
-function Lines({ diff, path, onTalk, scroller }: LinesProps) {
+function Lines({ diff, path, canRun, onTalk, scroller }: LinesProps) {
   const [opened, setOpened] = useState(NONE);
   const text = useMemo(() => ({ before: linesOf(diff.before), after: linesOf(diff.after) }), [diff]);
   const rows = useMemo(() => compare(text.before, text.after), [text]);
@@ -199,6 +203,7 @@ function Lines({ diff, path, onTalk, scroller }: LinesProps) {
   const blocks = useMemo(() => blocksOf(rows, opened), [rows, opened]);
   const firstChange = useMemo(() => rows.findIndex(({ kind }) => kind !== 'same'), [rows]);
 
+  if (firstChange === -1 && canRun !== undefined) return <p className="dim">{canRunText(canRun)}. What is in it did not change.</p>;
   if (firstChange === -1) return <p className="dim">{rows.length ? 'No words changed, only something you cannot see, such as line ends.' : 'This file is empty.'}</p>;
 
   const onClick = (event: MouseEvent) => {
