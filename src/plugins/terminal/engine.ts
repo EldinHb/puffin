@@ -73,7 +73,7 @@ class Shell {
     this.isUnsure = true;
     if (this.hasEntered) {
       clearTimeout(this.settling);
-      this.settling = setTimeout(() => this.settled(), SETTLED);
+      this.settling = setTimeout(() => void this.settled(), SETTLED);
     }
     this.unread += text.length;
     this.screen.write(text, () => {
@@ -99,8 +99,9 @@ class Shell {
     this.hold();
   }
 
-  /** The shell itself did what the user entered, such as `echo x > file`. A program that began is seen by `look`. */
-  private settled() {
+  /** What the user entered is done once the shell waits again. A program that says nothing for a moment goes on. */
+  private async settled() {
+    if ((await this.programNow()) !== null || !this.isRunning) return;
     this.hasEntered = false;
     this.acted();
   }
@@ -140,15 +141,20 @@ class Shell {
     };
   }
 
-  /** Which program has the terminal now. A script has the name of its shell, so then the system is asked who is in front. */
+  /** Null for the shell itself. A script has the name of its shell, so then the system is asked who is in front. */
+  private async programNow(): Promise<string | null> {
+    const name = basename(this.pty.process);
+    const isShell = name === '' || (name.replace(/^-/, '') === basename(this.shell) && (await this.isInFront()));
+    return isShell ? null : name;
+  }
+
+  /** Which program has the terminal now. */
   async look() {
     if (!this.isRunning || this.isLooking || (!this.isUnsure && this.about.program === null)) return;
     this.isLooking = true;
     this.isUnsure = false;
-    const name = basename(this.pty.process);
-    const isShell = name === '' || (name.replace(/^-/, '') === basename(this.shell) && (await this.isInFront()));
+    const program = await this.programNow();
     this.isLooking = false;
-    const program = isShell ? null : name;
     if (!this.isRunning || program === this.about.program) return;
     this.about = { ...this.about, program };
     this.changed();

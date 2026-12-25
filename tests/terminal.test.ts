@@ -16,6 +16,8 @@ const t = terminalPlugin;
 const size = { columns: 100, rows: 20 };
 let client: TestClient;
 let own: Place;
+/** Called each time a terminal says that a command is done, for what follows the disk. */
+let acted: () => void = () => {};
 
 beforeEach(async () => {
   stop();
@@ -23,7 +25,8 @@ beforeEach(async () => {
   vi.stubEnv('ELECTRON_RUN_AS_NODE', '1');
   write('.zshrc', "PS1='$ '\n", home);
   write('.zprofile', 'export FROM_PROFILE=yes\n', home);
-  await startReal([t]);
+  acted = () => {};
+  await startReal([{ ...t, start: (host) => t.start({ ...host, acted: () => (acted(), host.acted()) }) }]);
   client = await online();
   own = { kind: 'own', repositoryId: firstOf(client, await openTrusted(client, project)).id };
 });
@@ -145,6 +148,18 @@ test('closing it, turning the plugin off, or the end of the engine leaves no pro
   await client.ask('setPlugin', { pluginId: 'terminal', isOn: false });
   expect([two, three].map(({ pid }) => isAlive(pid))).toEqual([false, false]);
   await eventually(() => expect(sleeping()).toBe(0));
+});
+
+test('a command that says nothing is told when it is done, not when it begins', async () => {
+  const { type } = await open();
+  for (const name of ['one', 'two', 'three', 'four']) {
+    const isThere = vi.fn(() => existsSync(join(project, name)));
+    acted = isThere;
+    await type(`sleep 0.4 && touch ${name}\r`);
+    await eventually(() => expect(existsSync(join(project, name))).toBe(true));
+    // Which program runs is only looked at each second, so by chance that tells some of them, but not all four.
+    await eventually(() => expect(isThere).toHaveReturnedWith(true), 700);
+  }
 });
 
 test('in the copy of a chat', async () => {

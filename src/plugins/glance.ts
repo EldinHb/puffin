@@ -1,4 +1,5 @@
-import { lstatSync, readdirSync, readFileSync } from 'node:fs';
+import { lstatSync, readdirSync, readFileSync, statfsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { setImmediate as breathe } from 'node:timers/promises';
 import type { Host } from '../plugin-api/index.ts';
@@ -13,6 +14,8 @@ const MOST = 500;
 /** How much longer than one look at all files took, the next one waits. Less when something can have changed them. */
 const SHARE = 20;
 const SOON_SHARE = 4;
+/** Some disks only know every other second. In milliseconds. */
+const COARSE = 2000;
 
 /**
  * Whether `git status` can say something else than last time, from the times and sizes on the disk alone: of all
@@ -26,7 +29,8 @@ export class Glance {
   private git = '';
   /** The version of the walk that git's last answer goes with. */
   private version = -1;
-  private began = 0;
+  /** When git's last look began: by the clock, and as `performance.now` counts. */
+  private began = { at: 0, now: 0 };
   private isUnsure = false;
 
   constructor(private readonly host: Pick<Host, 'git'>, private readonly folder: string) {
@@ -46,7 +50,7 @@ export class Glance {
       const [own, common] = said?.trimEnd().split('\n') ?? [];
       if (own && common) this.places = { own: resolve(folder, own), common: resolve(folder, common) };
     }
-    this.began = Date.now();
+    this.began = { at: Date.now(), now: performance.now() };
     this.git = await this.gitNow();
     await this.walk.follow(host, this.places && join(this.places.own, 'index'));
     this.version = this.walk.version;
@@ -102,6 +106,10 @@ class Walk {
   at = 0;
   took = 0;
   private readonly times = new Map<string, string>();
+  /** When these times were first seen here, as `performance.now` counts. */
+  private readonly seenAt = new Map<string, number>();
+  /** Its times are by the clock of this computer. Those of a network folder can be behind. */
+  private readonly isOurClock: boolean;
   /** What git follows, with the folders. */
   private followed = new Set<string>();
   /** The times of the index that `followed` is from. */
@@ -111,7 +119,9 @@ class Walk {
   private going: Promise<void> | null = null;
   private listing: Promise<void> | null = null;
 
-  private constructor(private readonly folder: string) {}
+  private constructor(private readonly folder: string) {
+    this.isOurClock = kindOf(folder) === kindOf(tmpdir());
+  }
 
   leave(who: Glance) {
     this.extra.delete(who);
@@ -126,7 +136,10 @@ class Walk {
     const list = async () => {
       const text = index && (await host.git(this.folder, ['ls-files', '-z', '--cached']).catch(() => null));
       this.followed = new Set(withFolders(text?.split('\0').filter(Boolean) ?? []));
-      for (const path of this.times.keys()) if (!this.followed.has(path)) this.times.delete(path);
+      for (const path of this.times.keys()) if (!this.followed.has(path)) {
+        this.times.delete(path);
+        this.seenAt.delete(path);
+      }
       this.index = now;
       await this.going; // Of the older list.
       await this.go();
@@ -157,9 +170,21 @@ class Walk {
     const now = timesOf(join(this.folder, path));
     if (now.text !== this.times.get(path)) {
       this.times.set(path, now.text);
+      this.seenAt.set(path, performance.now());
       this.version++;
     }
     return now;
+  }
+
+  /**
+   * Whether a file with these times certainly had them when git began. By the clock when that is ours. Otherwise only
+   * when they were seen before it, and on a disk with whole seconds so long before it that another change shows.
+   */
+  private isBefore(path: string, changedAt: number, began: { at: number; now: number }): boolean {
+    if (changedAt === 0) return true; // It is not there.
+    const isCoarse = changedAt % 1000 === 0;
+    if (this.isOurClock && !isCoarse) return changedAt < began.at;
+    return this.seenAt.get(path)! < began.now - (isCoarse ? COARSE : 0);
   }
 
   async differs(paths: string[]): Promise<boolean> {
@@ -172,13 +197,13 @@ class Walk {
    * Takes these as they are now, for one who knows them. The others hear of it, as the version is another one.
    * With whether nothing else changed since `version`, and whether one of these changed after `began`.
    */
-  async take(who: Glance, paths: string[], kept: string[], version: number, began: number) {
+  async take(who: Glance, paths: string[], kept: string[], version: number, began: { at: number; now: number }) {
     if (this.extra.has(who)) this.extra.set(who, withFolders(kept).filter((path) => !this.followed.has(path)));
     let own = 0;
     let isLater = false;
     await inPieces(withFolders(paths), (path) => {
       const was = this.version;
-      if (this.see(path).changedAt >= began) isLater = true;
+      if (!this.isBefore(path, this.see(path).changedAt, began)) isLater = true;
       own += this.version - was;
     });
     return { isLater, isOnlyThis: this.version === version + own };
@@ -212,6 +237,15 @@ function timesOf(path: string): { text: string; changedAt: number } {
     return about ? { text: `${about.ino} ${about.size} ${about.mtimeMs} ${about.ctimeMs}`, changedAt: about.ctimeMs } : { text: '', changedAt: 0 };
   } catch {
     return { text: 'closed', changedAt: 0 };
+  }
+}
+
+/** Of the disk that this is on. */
+function kindOf(folder: string): number {
+  try {
+    return statfsSync(folder).type;
+  } catch {
+    return -1;
   }
 }
 

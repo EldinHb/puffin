@@ -8,15 +8,18 @@ import { Glance } from '../src/plugins/glance.ts';
 
 // What `glance.ts` sees, and what it costs. git is real, and each look at a file is counted.
 
-const disk = vi.hoisted(() => ({ looks: 0, slow: 0 }));
+const disk = vi.hoisted(() => ({ looks: 0, slow: 0, behind: 0, isWhole: false }));
 vi.mock('node:fs', async (original) => {
   const real = await original<typeof import('node:fs')>();
   const lstatSync = (path: string, options: object) => {
     disk.looks++;
     for (const until = performance.now() + disk.slow; performance.now() < until;);
-    return real.lstatSync(path, options);
+    const about = real.lstatSync(path, options);
+    const time = (one: number) => (disk.isWhole ? Math.floor(one / 1000) * 1000 : one) - disk.behind;
+    return about && Object.assign(about, { mtimeMs: time(about.mtimeMs), ctimeMs: time(about.ctimeMs) });
   };
-  return { ...real, lstatSync, default: { ...real, lstatSync } };
+  const statfsSync = (path: string) => ({ ...real.statfsSync(path), type: disk.behind && path === folder ? 7 : 26 });
+  return { ...real, lstatSync, statfsSync, default: { ...real, lstatSync, statfsSync } };
 });
 
 const FILES = 400;
@@ -51,7 +54,7 @@ beforeEach(() => {
   }
   git('add', '.');
   git('commit', '-qm', 'one');
-  disk.slow = 0;
+  Object.assign(disk, { slow: 0, behind: 0, isWhole: false });
 });
 afterEach(() => {
   for (const one of glances) one.close();
@@ -101,6 +104,19 @@ test('it sees every change once, also one while git was looking', async () => {
     expect(await sees(one)).toBe(false);
   }
 });
+
+for (const [what, clock] of [['is behind', { behind: 60_000 }], ['has whole seconds', { isWhole: true }]] as const)
+  test(`it sees a change while git was looking also when the clock of the disk ${what}, and is calm after it`, async () => {
+    Object.assign(disk, clock);
+    const one = glance();
+    await look(one);
+    const calm = () => vi.waitFor(async () => (await look(one), expect(await sees(one)).toBe(false)), 10_000);
+    await calm();
+    write('d6/f6.txt', '1\n');
+    await look(one, () => write('d6/f6.txt', '2\n')); // The same size, and in the same second.
+    expect(await sees(one)).toBe(true);
+    await calm();
+  });
 
 test('what one view already knows is still news to the other', async () => {
   const [first, second] = [glance(), glance()];
