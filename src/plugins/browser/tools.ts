@@ -21,6 +21,8 @@ const listed = (value: unknown) => (Array.isArray(value) ? (value as Yes[]) : []
 
 export class BrowserTools {
   private app: ((work: PageWork) => void) | null = null;
+  /** Chats in which the user read what a script can do. */
+  private readonly warned = new Set<string>();
   private readonly waiting = new Map<string, { resolve: (did: Did) => void; reject: (error: Error) => void }>();
 
   constructor(private readonly host: Host) {
@@ -145,7 +147,7 @@ export class BrowserTools {
       return null;
     };
 
-    const run = async (job: BrowserJob): Promise<{ answer: ToolAnswer; page: string; about: string | null; small: string | null; isDone: boolean }> => {
+    const run = async (job: BrowserJob): Promise<{ answer: ToolAnswer; page: string; about: string | null; small: string | null; isDone: boolean; wasAsked: boolean }> => {
       /** Looked up again for each call, because another program can listen there by now. */
       const own = new Set<string>();
       const scripted = new Set<string>();
@@ -185,7 +187,7 @@ export class BrowserTools {
       }
       const page = pages.at(-1);
       const text = [...said, ...(page ? [turn.asOthers('Between the two marks is what the page says.', page)] : [])].join('\n\n') || 'Done.';
-      return { answer: { text, picture }, page: page ?? '', about, small, isDone };
+      return { answer: { text, picture }, page: page ?? '', about, small, isDone, wasAsked: scripted.size > 0 };
     };
 
     let count = 0;
@@ -200,8 +202,11 @@ export class BrowserTools {
           turn.step(key, { action: 'web', title, detail: [more.about, detail].filter(Boolean).join(': ') || null, output: more.output ?? null, state, ...(more.small && { picture: more.small }) });
         show('working');
         try {
-          const { answer, page, about, small, isDone } = await run(job);
-          show(isDone ? 'done' : 'failed', { about, small, ...(!isDone ? { output: answer.text } : job.do === 'script' && { output: page.slice(0, 4000) }) });
+          const { answer, page, about, small, isDone, wasAsked } = await run(job);
+          const isScript = job.do === 'script' && isDone;
+          const warning = isScript && !wasAsked && !this.warned.has(chatId) ? 'From Puffin: scripts can also read the cookies that all servers on this computer share.\n\n' : '';
+          if (isScript) this.warned.add(chatId);
+          show(isDone ? 'done' : 'failed', { about, small, ...(!isDone ? { output: answer.text } : isScript && { output: warning + page.slice(0, 4000) }) });
           return answer;
         } catch (error) {
           if (!turn.signal.aborted) show('failed', { output: error instanceof ProblemError ? error.message : 'It did not work.' });
