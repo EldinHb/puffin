@@ -154,7 +154,7 @@ export const gitWith = (paces: Paces) => ({
       }, (isAsked) => glance.sees(isAsked));
       const { again } = look;
       shown.add(look);
-      const stops = [look.end, () => void shown.delete(look), host.moves.onSaved(again)];
+      const stops = [look.end, () => glance.close(), () => void shown.delete(look), host.moves.onSaved(again)];
       const stop = () => {
         hasEnded = true;
         for (const one of stops) one();

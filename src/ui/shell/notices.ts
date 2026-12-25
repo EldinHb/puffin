@@ -1,6 +1,6 @@
 import type { Notice } from '../../protocol/index.ts';
 import { goToAsk, openChat } from '../chat/actions.ts';
-import { engineState, request, subscribe } from '../client.ts';
+import { engineState, onBack, request, subscribe } from '../client.ts';
 import { isRecord } from '../lib/check.ts';
 import { savedStore } from '../lib/saved.ts';
 import { createStore } from '../lib/store.ts';
@@ -65,6 +65,8 @@ export function followNotices() {
     if (!notices.get().isOn) window.puffin.notify(null);
   });
   document.addEventListener('visibilitychange', () => tellInView(!document.hidden));
+  // The engine takes a new connection for a window in view. Saying that would mean that the user did something.
+  onBack(() => document.hidden && tellInView(false));
   window.puffin.onSystem((event) => {
     switch (event.type) {
       case 'front':

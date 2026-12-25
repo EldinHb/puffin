@@ -129,6 +129,8 @@ const stillChanging = () => new ProblemError('busy', 'Puffin is still changing t
 /** Chats and their turns: starting, stopping, answering, and storing what agents do. */
 export class Chats {
   private adapters: AgentAdapter[] = [];
+  /** An agent that said that nobody is signed in says that somebody is. */
+  onSignedIn: (agentId: string) => void = () => {};
   /** Turns in which nobody was signed in, before the agent did anything. */
   private readonly empty = new Set<string>();
   private readonly agents = new Map<string, { adapter: AgentAdapter; agent: Agent; /** How often in a row it said that nobody is signed in. */ noes: number }>();
@@ -345,6 +347,7 @@ export class Chats {
     const agent = noes ? this.inDoubt(said, noes) : said;
     if (!noes && !agent.problem) this.rememberModels(agent);
     this.agents.set(agent.id, { adapter, agent, noes });
+    if (before?.noes && !said.problem) this.onSignedIn(agent.id);
     if (!isDeepStrictEqual(before?.agent, agent)) this.store.announce({ type: 'agent', agent: this.shown(agent) });
   }
 

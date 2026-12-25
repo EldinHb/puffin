@@ -48,6 +48,11 @@ export class SignIns {
     for (const answer of this.answers.values()) Object.assign(answer, { noes: 0, askAt: Math.min(answer.askAt, answer.at + this.short / 6) });
   }
 
+  /** It said yes when something else asked. */
+  forget(agentId: string) {
+    this.answers.delete(agentId);
+  }
+
   /** When asking gives something new. */
   nextFor(agentId: string): number {
     const known = this.answers.get(agentId);
