@@ -76,6 +76,16 @@ test('a repository inside this one and a link are never read', async () => {
   expect(calls.filter(([command]) => command === 'cat-file')).toEqual([]);
 });
 
+test('what the setup made a file of is named when the agent edits it, and not when it is as it was, or a link again', async () => {
+  const to = (text: string) => ({ mode: '120000', text });
+  const files = (one: Files[string]) => ({ link: one, sub: one });
+  const began = { link: to('a'), sub: { mode: '160000', oid: '1'.repeat(40) } };
+  expect(await look(began, files('setup\n'), files('setup\nagent\n'))).toEqual({ ...sure, changed: ['link', 'sub'] });
+  expect(await look(began, files('setup\n'), files('agent\n'))).toEqual({ ...sure, changed: ['link', 'sub'] });
+  expect(await look(began, files('setup\n'), files(to('b')))).toEqual({ ...sure, changed: [] });
+  expect(await look(began, files('setup\n'), began)).toEqual({ ...sure, changed: [] });
+});
+
 test('1,500 files take as many calls of git as one', async () => {
   const files = (count: number, more: (index: number) => string) => Object.fromEntries(Array.from({ length: count }, (_, index) => [`f${index}`, `${index}\n${LONG}${more(index)}`]));
   const all = async (count: number) => {
