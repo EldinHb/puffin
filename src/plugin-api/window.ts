@@ -18,6 +18,8 @@ export interface WindowPlugin {
   /** What the palette adds for these words, best first. Commands of the manifest are there already. */
   find?: (text: string) => Promise<Found[]>;
   Settings?: ComponentType;
+  /** Above the projects in the list of chats, for what goes on out of view. It draws nothing when there is nothing. */
+  InChats?: ComponentType;
 }
 
 export interface Found {

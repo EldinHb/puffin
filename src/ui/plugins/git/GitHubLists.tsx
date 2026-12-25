@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { Source } from '../../../protocol/index.ts';
 import { Notice } from '../../chat/Notice.tsx';
 import { Icon } from '../../components/Icon.tsx';
+import { Words } from '../../components/Words.tsx';
 import { cx, plural } from '../../lib/text.ts';
 import { useIsShown } from '../../shell/Sidebar.tsx';
 import type { Seen } from '../link.ts';
@@ -9,10 +10,20 @@ import { Slow } from '../Refused.tsx';
 import { Fold } from './Fold.tsx';
 import { accounts, gist, issues, isOnWatch, nameOf, openSource, pulls, TABS, watches, watchOf } from './github.ts';
 
-/** The issues and pull requests of a repository, when it is on GitHub. */
+/** The issues and pull requests of a repository, when it is on GitHub. Without them, what to do about it. */
 export function GitHubLists({ repositoryId }: { repositoryId: string }) {
   const { value } = accounts.use({ repositoryId });
-  if (!value?.repository) return null;
+  if (!value?.repository) {
+    if (!value?.isOnGitHub || !value.problem) return null;
+    return (
+      <section aria-label="GitHub">
+        <h3>Issues and pull requests</h3>
+        <p className="dim pad" role="status">
+          <Words text={[value.problem.message, value.problem.fix].filter(Boolean).join(' ')} />
+        </p>
+      </section>
+    );
+  }
   return (
     <>
       <Fold id={`${repositoryId}/pulls`} name="Pull requests">

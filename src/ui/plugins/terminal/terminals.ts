@@ -2,7 +2,7 @@ import type { terminal as contract } from '../../../plugins/terminal/contract.ts
 import { toProblem, type Place } from '../../../protocol/index.ts';
 import { engineState } from '../../client.ts';
 import { focusInside } from '../../lib/focus.ts';
-import { activeTab, openTab, workspace } from '../../panes/workspace.ts';
+import { activeTab, openTab } from '../../panes/workspace.ts';
 import { showSnack } from '../../shell/state.ts';
 import { keepFor, keptOf } from '../kept.ts';
 import { linkTo, sharedTopic } from '../link.ts';
@@ -68,12 +68,6 @@ export function placeText(place: Place) {
   const name = isOneOfMore && repositories.find(({ id }) => id === place.repositoryId)?.name;
   return [placeName(place), name].filter(Boolean).join(', ');
 }
-
-/** Those that go on without a tab. */
-export const withoutTab = () => {
-  const { tabs } = workspace.get();
-  return (all.seen({}).value?.terminals ?? []).filter(({ id, endedWith }) => endedWith === null && !tabs.some((tab) => tab.kind === TERMINAL && tab.about === id));
-};
 
 export async function end(id: string) {
   try {
