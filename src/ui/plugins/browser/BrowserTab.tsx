@@ -1,10 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode, type Ref } from 'react';
 import type { TabProps } from '../../../plugin-api/index.ts';
 import { toProblem, type Page, type Place, type Problem } from '../../../protocol/index.ts';
 import { stopTurn } from '../../chat/actions.ts';
 import { Notice } from '../../chat/Notice.tsx';
 import { useEngine } from '../../client.ts';
 import { Icon } from '../../components/Icon.tsx';
+import { panelElement } from '../../lib/focus.ts';
 import { useStore } from '../../lib/store.ts';
 import { findTab } from '../../panes/workspace.ts';
 import { placeName } from '../where.ts';
@@ -162,7 +163,7 @@ function Whose({ page }: { page: Page }) {
 
 /** What the page, its agent or Puffin has to say. It stands above the page, which cannot reach it there. */
 function Notes({ page }: { page: Page }) {
-  const { id: pageId, chatId, agent, dialog, refused } = page;
+  const { id: pageId, chatId, agent, dialog } = page;
   const name = useEngine(({ chats, agents }) => agents.find(({ id }) => id === chats.get(chatId ?? '')?.chat.agentId)?.name ?? 'The agent');
   const site = siteOf(page.address) || 'This page';
   const answer = (isYes: boolean) => tell('answer', { pageId, isYes });
@@ -185,18 +186,7 @@ function Notes({ page }: { page: Page }) {
           </button>
         </Note>
       )}
-      {refused && (
-        <Note text={refused.text} isAlert>
-          {refused.allow && (
-            <button type="button" className="text" onClick={() => tell('allow', { pageId, refusedId: refused.id })}>
-              {refused.allow}
-            </button>
-          )}
-          <button type="button" className="tonal" onClick={() => tell('dismiss', { pageId })}>
-            {refused.allow ? 'No' : 'OK'}
-          </button>
-        </Note>
-      )}
+      <Refusals page={page} />
       {dialog && (
         <Note from={dialog.kind === 'leave' ? undefined : `${site} says`} text={dialog.kind === 'leave' ? `Leave ${site}? Something there may not be saved.` : dialog.text} isAlert>
           {dialog.kind !== 'alert' && (
@@ -213,14 +203,67 @@ function Notes({ page }: { page: Page }) {
   );
 }
 
-function Note({ from, text, isAlert = false, children }: { from?: string | undefined; text: string; isAlert?: boolean; children: ReactNode }) {
+const bodyOf = (pageId: string) => {
+  const tab = findTab(PAGE, pageId);
+  return tab && panelElement(tab.id)?.querySelector<HTMLElement>('.webbody');
+};
+
+/** What Puffin kept from the page, one at a time. A newer one waits its turn, so no button changes under the pointer. */
+function Refusals({ page: { id: pageId, refused, alsoRefused } }: { page: Page }) {
+  const all = refused ? [refused, ...alsoRefused] : [];
+  const [lastId, setLastId] = useState<string | null>(null);
+  const shown = all.find(({ id }) => id === lastId) ?? all[0];
+  const shownId = shown?.id ?? null;
+  if (shownId !== lastId) setLastId(shownId);
+
+  const row = useRef<HTMLDivElement>(null);
+  const isAnswered = useRef(false);
+  // The button that had the keyboard is gone.
+  useLayoutEffect(() => {
+    if (isAnswered.current && document.activeElement === document.body) (row.current?.querySelector<HTMLElement>('button:last-child') ?? bodyOf(pageId))?.focus();
+    isAnswered.current = false;
+  }, [shownId, pageId]);
+
+  if (!shown) return null;
+  const answer = (what: 'allow' | 'dismiss') => {
+    isAnswered.current = true;
+    tell(what, { pageId, refusedId: shown.id });
+  };
+  return (
+    <Note key={shown.id} text={shown.text} more={all.length - 1} row={row} isAlert>
+      {shown.allow && (
+        <button type="button" className="text" onClick={() => answer('allow')}>
+          {shown.allow}
+        </button>
+      )}
+      <button type="button" className="tonal" onClick={() => answer('dismiss')}>
+        {shown.allow ? 'No' : 'OK'}
+      </button>
+    </Note>
+  );
+}
+
+interface NoteProps {
+  from?: string | undefined;
+  text: string;
+  /** How many wait after this one. */
+  more?: number;
+  isAlert?: boolean;
+  row?: Ref<HTMLDivElement>;
+  children: ReactNode;
+}
+
+function Note({ from, text, more = 0, isAlert = false, row, children }: NoteProps) {
   return (
     <div className="webnote" role={isAlert ? 'alert' : 'status'}>
       <p>
         {from && <b>{from}</b>}
         <span dir="auto">{text}</span>
+        {more > 0 && <small>{more} more after this</small>}
       </p>
-      <div className="row">{children}</div>
+      <div ref={row} className="row">
+        {children}
+      </div>
     </div>
   );
 }

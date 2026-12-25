@@ -56,13 +56,20 @@ export const filesPlugin = {
       const isNew = !shown.has(key);
       shown.set(key, one);
       let last = '';
-      const tell = async () => {
+      const read = async () => {
         const now = await value(one).catch((error: unknown) => {
           throw inWords(error, about);
         });
         const text = JSON.stringify(now);
         if (text !== last && one.followers.has(follower)) send(now);
         last = text;
+      };
+      // One after another, so that what was read first never comes last.
+      let line = Promise.resolve();
+      const tell = () => {
+        const mine = line.then(read);
+        line = mine.catch(() => {});
+        return mine;
       };
       const { again, end } = looking(host, async () => void (one.folder && (await tell())), refuse); // A copy can still be on its way.
       const follower = { changed: (paths: string[]) => void ((!paths.length || paths.some(concerns)) && again()), marked: again, refuse };

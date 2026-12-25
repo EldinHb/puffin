@@ -190,6 +190,7 @@ button.place.copy:hover { box-shadow: inset 0 0 0 1px currentColor; }
 }
 .webnote p { flex: 1 1 200px; min-width: 0; max-height: 120px; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; }
 .webnote b { display: block; font-size: var(--t-small); font-weight: 620; }
+.webnote small { display: block; font-size: var(--t-small); }
 .webnote .text { color: inherit; }
 .webbody { flex: 1; min-height: 0; position: relative; display: flex; margin: 0 8px 8px; border-radius: calc(var(--r-pane) - 6px); overflow: hidden; }
 .webbody .still { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: left top; }
