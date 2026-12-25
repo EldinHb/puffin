@@ -24,6 +24,10 @@ test('the played browser shows every state that a page can have, each by a word 
   await fake.ask('allow', { pageId: near.id, refusedId: near.refused!.id });
   expect(told.at(-1)).toMatchObject({ page: { address: 'http://localhost:3000/', canGoBack: true, refused: null } });
   expect(await open('certificate')).toMatchObject({ refused: { allow: 'Trust it until Puffin quits' } });
+  const both = await open('private-download');
+  expect(both).toMatchObject({ refused: { allow: 'Open it' }, alsoRefused: [{ allow: null }] });
+  await fake.ask('dismiss', { pageId: both.id });
+  expect(told.at(-1)).toMatchObject({ page: { refused: { id: both.alsoRefused[0]!.id }, alsoRefused: [] } });
   const first = await open('new-tab');
   expect(told).toContainEqual(expect.objectContaining({ type: 'opened', from: first.id }));
   const focused = await open('focus');

@@ -12,6 +12,8 @@ import type { Owner, Profile } from './profile.ts';
 const FRESH = 2000;
 /** How long a page may take to leave after a script of an agent ran in it, in milliseconds. */
 const ENDS = 3000;
+/** That wait for the user at the same time. */
+const MOST_REFUSALS = 5;
 const LONGEST_TEXT = 2000;
 const STILL_QUALITY = 85;
 
@@ -38,8 +40,9 @@ export class Page implements Owner {
   readonly id = randomUUID();
   readonly view: WebContentsView;
   private readonly page: WebContents;
-  private readonly shown: Pick<Shown, 'isSignedIn' | 'dialog' | 'refused' | 'problem'> = { isSignedIn: false, dialog: null, refused: null, problem: null };
-  private onAllow: (() => void) | null = null;
+  private readonly shown: Pick<Shown, 'dialog' | 'problem'> = { dialog: null, problem: null };
+  /** What did not happen and the user did not answer yet, the newest first. */
+  private refusals: { refused: Refused; act: (() => void) | null }[] = [];
   /** Of the navigation that comes next. */
   private startReach: Reach | null = null;
   /** Where the user or the page wanted to go last. The address of the document only changes once it is there. */
@@ -108,7 +111,7 @@ export class Page implements Owner {
       id: this.id, projectId: this.projectId, chatId: this.chatId,
       address: shownAddress(address), title: visible(page.getTitle()).slice(0, 300), reach: this.reach,
       isLoading: page.isLoadingMainFrame(), canGoBack: page.navigationHistory.canGoBack(), canGoForward: page.navigationHistory.canGoForward(),
-      ...this.shown, agent: this.hand?.state ?? null, isPointing: this.isPointing, isSignedIn: await this.around.isSignedIn(address),
+      ...this.shown, refused: this.refusals[0]?.refused ?? null, alsoRefused: this.refusals.slice(1).map(({ refused }) => refused), agent: this.hand?.state ?? null, isPointing: this.isPointing, isSignedIn: await this.around.isSignedIn(address),
     };
   }
 
@@ -163,13 +166,13 @@ export class Page implements Owner {
   }
 
   allow(refusedId: string) {
-    const act = this.shown.refused?.id === refusedId ? this.onAllow : null;
-    this.dismiss();
-    act?.();
+    const one = this.refusals.find(({ refused }) => refused.id === refusedId);
+    this.dismiss(refusedId);
+    one?.act?.();
   }
 
-  dismiss() {
-    this.shown.refused = this.onAllow = null;
+  dismiss(refusedId = this.refusals[0]?.refused.id) {
+    this.refusals = this.refusals.filter(({ refused }) => refused.id !== refusedId);
     this.around.changed();
   }
 
@@ -297,6 +300,7 @@ export class Page implements Owner {
     if (isPage && this.hand?.holds) return this.hand.mayVisit(url);
     if (await this.hand?.isAllowed(url)) return true;
     if (this.stopped.has(url.host)) return false;
+    if (this.refusals.length >= MOST_REFUSALS) return false; // It is said when there is room, and pushes nothing out before it was read.
     this.stopped.add(url.host);
     const text = `This page wanted ${isPage ? 'to open' : 'something from'} ${url.host}. An agent worked on it with the sandbox on, so it did not get there.`;
     const allow = isPage ? { text: 'Open it', act: () => this.go(url.href) } : { text: 'Load the page with that', act: () => this.step('reload') };
@@ -335,15 +339,17 @@ export class Page implements Owner {
   private refuse(text: string, allow?: { text: string; act: () => void }, forAgent = text) {
     if (this.isClosed) return;
     this.hand?.note(forAgent);
-    this.shown.refused = { id: randomUUID(), text, allow: allow?.text ?? null } satisfies Refused;
-    this.onAllow = allow?.act ?? null;
+    // Several can come at the same moment, and each is said once. The same one again takes the place of the first.
+    const others = this.refusals.filter(({ refused }) => refused.text !== text);
+    this.refusals = [{ refused: { id: randomUUID(), text, allow: allow?.text ?? null }, act: allow?.act ?? null }, ...others].slice(0, MOST_REFUSALS);
     this.around.changed();
   }
 
   /** Something new begins, so what was said of the last one is over. */
   private begin(address: string | null) {
     this.wanted = address;
-    this.shown.refused = this.onAllow = this.shown.problem = null;
+    this.refusals = [];
+    this.shown.problem = null;
     this.around.changed();
   }
 
