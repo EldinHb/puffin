@@ -123,11 +123,15 @@ export class Worktrees implements Copies {
     const kept = await Promise.all(shown.map(async ({ folder, about }): Promise<Kept> => {
       const { kind = 'other', from, keptAt, chatTitle = null, leftOut = [] } = about;
       const place = join(folder, 'was');
-      const files = kind === 'replaced' || kind === 'replaced-by-git' || kind === 'brought-back' ? (await filesOf(join(place, 'old'))).map(({ path }) => path).sort() : [];
+      const isOfFiles = kind === 'replaced' || kind === 'replaced-by-git' || kind === 'brought-back';
+      const [old, staged] = await Promise.all(['old', 'staged'].map(async (name) => (isOfFiles ? (await filesOf(join(place, name))).map(({ path }) => path) : [])));
+      const files = [...new Set([...old!, ...staged!])].sort();
+      const inside = files.length === old!.length ? 'old' : files.length === staged!.length ? 'staged' : '';
       const size = (await filesOf(place)).reduce((sum, one) => sum + one.size, 0);
-      return { id: folder, kind, chatTitle, from, keptAt, ...stays(about, days), place: files.length ? join(place, 'old') : place, files: files.slice(0, MOST_FILES), fileCount: files.length, leftOut, size };
+      return { id: folder, kind, chatTitle, from, keptAt, ...stays(about, days), place: files.length ? join(place, inside) : place, files: files.slice(0, MOST_FILES), fileCount: files.length, leftOut, size };
     }));
-    return kept.sort((a, b) => b.keptAt - a.keptAt);
+    // A deletion that was discarded has only what is needed to bring it back, and nothing to look at.
+    return kept.filter(({ kind, fileCount }) => kind !== 'replaced-by-git' || fileCount > 0).sort((a, b) => b.keptAt - a.keptAt);
   }
 
   async deleteKept(ids: string[]) {
