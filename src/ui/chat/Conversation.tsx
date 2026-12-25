@@ -137,7 +137,7 @@ const TurnBlock = memo(function TurnBlock({ view: { turn, items }, canContinue, 
       </Entering>
       {round && <Round item={round} result={items.find((item) => item.kind === 'result')} />}
       {items.map((item) => isAfter(item) && !(round && item.kind === 'result') && <Said key={item.id} item={item} isStreaming={false} unanswered="" canRewind={false} />)}
-      {(turn.state === 'failed' || (turn.state === 'stopped' && turn.stoppedBy !== 'limit')) && <Ending turn={turn} canContinue={canContinue} />}
+      {(turn.state === 'failed' || (turn.state === 'stopped' && turn.stoppedBy !== 'limit') || unseenIn(turn)) && <Ending turn={turn} canContinue={canContinue} />}
     </div>
   );
 });
@@ -191,17 +191,24 @@ const UserText = ({ item: { text, source } }: { item: TextItem }) =>
 
 const ENGINE_STOPPED = 'Puffin’s engine stopped while the agent was working.';
 
+/** Why Puffin does not know what a stopped turn changed, for as long as it does not. */
+const unseenIn = ({ state, isUnseen, problem }: Turn): Problem | null => (state === 'stopped' && isUnseen ? problem : null);
+
 /** How a turn ended that did not finish, with the way to go on. */
 function Ending({ turn, canContinue }: { turn: Turn; canContinue: boolean }) {
-  const problem: Problem | null = turn.state === 'failed' ? turn.problem : null;
+  const problem = turn.state === 'failed' ? turn.problem : unseenIn(turn);
   const goOn = () => attempt(turn.chatId, () => request('continueChat', { chatId: turn.chatId }));
   return (
     <Entering as="div" kind="rise" className="msg" id={`${turn.id}-end`}>
-      {problem ? (
-        <Notice problem={problem} />
-      ) : (
+      {turn.state === 'stopped' && turn.stoppedBy !== 'limit' && (
         <p className="dim">
           <Icon name="pause_circle" /> {turn.stoppedBy === 'engine' ? ENGINE_STOPPED : 'You stopped this.'}
+        </p>
+      )}
+      {problem && <Notice problem={problem} />}
+      {turn.state === 'failed' && turn.isUnseen === false && (
+        <p className="dim">
+          <Icon name="check" /> Puffin has looked since then. The result has all of the work.
         </p>
       )}
       {canContinue && (

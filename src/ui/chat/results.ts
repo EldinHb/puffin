@@ -81,13 +81,15 @@ export const renewed = createStore<Record<string, number | undefined>>({});
 const renew = ({ id }: ResultItem) => renewed.set((now) => ({ ...now, [id]: (now[id] ?? 0) + 1 }));
 
 /** Puts the work on the branch as it is now. The agent solves what clashes, and a new result comes from that. Without a clash this one changes. */
-export const solve = (result: ResultItem) =>
-  deal(result, 'Getting the newer commits', null, async () => {
+export const solve = (result: ResultItem) => {
+  const isUnseen = engineState().chats.get(result.chatId)?.turns.at(-1)?.isUnseen;
+  return deal(result, isUnseen ? 'Looking at the copy' : 'Getting the newer commits', null, async () => {
     await request('solveConflict', naming(result));
     renew(result);
     const chat = engineState().chats.get(result.chatId);
-    if (chat && !isWorking(chat)) say('The work is up to date now');
+    if (chat && !isWorking(chat)) say(isUnseen ? 'The result has all of the work now' : 'The work is up to date now');
   });
+};
 
 /** The user solved what clashed in the copy. */
 export const lookAgain = (result: ResultItem) =>

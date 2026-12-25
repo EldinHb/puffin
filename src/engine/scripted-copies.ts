@@ -2,6 +2,7 @@ import { basename, dirname } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { ProblemError, type ChangedFile, type Chat, type FileDiff, type Kept, type Repository, type ResultItem, type Turn, type Worktree } from '../protocol/index.ts';
 import type { Accepted, Copies, Finished } from './copies.ts';
+import { GitError } from './git.ts';
 
 /** What a chat changes, one more file after each turn. */
 const WORK: ChangedFile[] = [
@@ -65,6 +66,8 @@ interface Copy {
   wasRefused: boolean;
   /** How many times more a file still clashes when it is looked at. */
   clashesFor: number;
+  /** The message after which Puffin could not look, and whether it did since. */
+  unseen: { text: string; isSeen: boolean } | null;
 }
 
 /**
@@ -161,11 +164,17 @@ export class ScriptedCopies implements Copies {
 
   finish(chat: Chat, turn: Turn): Promise<Finished> {
     const copy = this.copy(chat.id);
+    if (copy.text.includes('unreadable') && copy.unseen?.text !== copy.text) {
+      copy.unseen = { text: copy.text, isSeen: false };
+      return Promise.reject(new GitError('add', 128, 'error: open("notes/secret.md"): Permission denied'));
+    }
     const isNew = !copy.text.includes('why');
+    const isLate = copy.unseen?.isSeen === false;
+    if (copy.unseen) copy.unseen.isSeen = true;
     const [first, ...others] = chat.repositories.filter(({ access }) => access === 'change').map(({ repositoryId }) => repositoryId);
     const files = { ...copy.files };
     // Looking again after the same turn finds the same.
-    if (isNew && first && copy.history.at(-1)?.turn !== turn.number) {
+    if (isNew && first && (isLate || copy.history.at(-1)?.turn !== turn.number)) {
       const known = files[first] ?? [];
       const next = copy.text.includes('large') ? LARGE : copy.text.includes('program') ? RUNNABLE : copy.text.includes('picture') ? PICTURE : WORK[known.length];
       files[first] = [...known, next ?? { path: `notes/${turn.number}.md`, added: 1, removed: 0, change: 'added' }];
@@ -283,7 +292,7 @@ export class ScriptedCopies implements Copies {
 
   private copy(chatId: string): Copy {
     let copy = this.copies.get(chatId);
-    if (!copy) this.copies.set(chatId, (copy = { text: '', files: {}, history: [], before: {}, wasRefused: false, clashesFor: 0 }));
+    if (!copy) this.copies.set(chatId, (copy = { text: '', files: {}, history: [], before: {}, wasRefused: false, clashesFor: 0, unseen: null }));
     return copy;
   }
 }

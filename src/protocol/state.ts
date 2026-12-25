@@ -3,7 +3,7 @@ import type { Change, Snapshot } from './messages.ts';
 import type { Problem } from './problem.ts';
 import type { Plugin } from './plugins.ts';
 import type { Agent, AskItem, Chat, Item, LimitItem, LowRoom, Project, Prompt, PullRequestItem, Repository, ResultItem, ReviewItem, Turn, Usage, WatchItem } from './records.ts';
-import { statusOf, testsOf, type Status } from './status.ts';
+import { isSeenLater, statusOf, testsOf, type Status } from './status.ts';
 
 /** A chat as the window knows it. */
 export interface ChatState {
@@ -107,7 +107,8 @@ export function needsYou(state: Pick<ClientState, 'chats'>): { chat: Chat; item:
 
 /** A result only asks for attention when the work is over: not while the agent or the tests run, and not after a stop. */
 function needsOf({ turns, items }: ChatState): NeedsYouItem[] {
-  const isOver = turns.at(-1)?.state === 'done';
+  const last = turns.at(-1);
+  const isOver = last?.state === 'done' || isSeenLater(last);
   return items.filter((item): item is NeedsYouItem => {
     if (item.kind === 'limit' || item.kind === 'pull-request' || item.kind === 'review' || item.kind === 'watch') return item.state === 'open';
     if (item.kind === 'result') return item.state === 'partly-accepted' || (item.state === 'open' && isOver && testsOf(item) !== 'running');
