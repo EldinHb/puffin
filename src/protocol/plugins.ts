@@ -104,6 +104,8 @@ export const Outside = z.object({
   versions: z.array(z.object({ hash: z.string(), version: z.string(), commit: z.string().nullable(), installedAt: z.number() })),
   /** Why it does not run. It is off then, and cannot be turned on. */
   problem: Problem.nullable(),
+  /** Why Puffin turned this version off, because it went wrong again and again. The user can turn it on. */
+  stopped: Problem.nullable().default(null),
   /** The user removed it. `undoRemovePlugin` brings it back with its data, until no days are left. Days on which Puffin ran. */
   removed: z.object({ daysLeft: z.number() }).nullable(),
 });

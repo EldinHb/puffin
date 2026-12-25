@@ -6,13 +6,17 @@ import { closeSync, openSync } from 'node:fs';
 import { connect, type Socket } from 'node:net';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { EngineMessage, FreshStart, PageWork, ProblemError, readLines, toProblem, type FreshStartReply, type ClientMessage, type Did, type Params, type Problem, type Result } from '../protocol/index.ts';
+import { EngineMessage, FreshStart, PageWork, ProblemError, readLines, toProblem, type Bare, type FreshStartReply, type ClientMessage, type Did, type Params, type Problem, type Result } from '../protocol/index.ts';
 import { startProblem } from '../system/problems.ts';
 import { endEngine, watch } from './engine-process.ts';
 import type { Home } from './home.ts';
+import { withoutOutside } from './starts.ts';
 
 /** What the preload receives. "open" means: say hello now. */
 export type LinkEvent = EngineMessage | { type: 'open' } | { type: 'offline' | 'stuck'; problem: Problem | null };
+
+/** What the app itself asks of the engine. */
+type Asked = 'callPlugin' | 'watchPlugin' | 'unwatchPlugin' | 'pluginFailed';
 
 const WORK = 'app:work';
 const START_TIME = 10_000;
@@ -50,6 +54,7 @@ export class EngineLink {
     },
     /** Each plugin that changed or came. `hash` is null when it is off, gone, or not from outside. */
     private readonly onPlugin: (id: string, hash: string | null) => void,
+    private readonly bare: Bare | null,
   ) {
     void this.keepConnected();
   }
@@ -63,7 +68,7 @@ export class EngineLink {
   }
 
   /** Asks something for the app itself. */
-  ask<M extends 'callPlugin' | 'watchPlugin' | 'unwatchPlugin' | 'setPlugin'>(method: M, params: Params<M>): Promise<Result<M>> {
+  ask<M extends Asked>(method: M, params: Params<M>): Promise<Result<M>> {
     return new Promise((resolve, reject) => {
       if (!this.isKnown) return reject(new ProblemError('offline', 'Puffin’s engine is not there now.', 'Try again in a moment.'));
       this.asked.set(this.request(method, params), { resolve, reject });
@@ -148,7 +153,8 @@ export class EngineLink {
       const giveUp = () => socket.destroy(); // Then it connects again and gets a snapshot.
       socket.on('data', life.sign);
       socket.on('data', readLines((line) => {
-        const message = read(line);
+        const said = read(line);
+        const message = said && this.bare ? withoutOutside(said, this.bare) : said;
         if (!message) giveUp();
         else if (message.type !== 'pong' && !this.isForApp(message)) this.tell(message);
         if (message?.type === 'welcome' && message.snapshot && !this.stopped.signal.aborted) this.browser.onProjects(message.snapshot.projects.map(({ id }) => id));
@@ -221,7 +227,7 @@ export class EngineLink {
   /** It said welcome, so it answers. */
   private isKnown = false;
 
-  private request<M extends 'watchPlugin' | 'callPlugin' | 'unwatchPlugin' | 'setPlugin'>(method: M, params: Params<M>): number {
+  private request<M extends Asked>(method: M, params: Params<M>): number {
     const id = --this.count;
     this.send({ type: 'request', id, method, params });
     return id;

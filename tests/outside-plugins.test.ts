@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { afterEach, beforeEach, expect, test } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { countDays } from '../src/engine/days.ts';
 import { OutsidePlugins } from '../src/engine/outside-plugins.ts';
 import type { FetchPlugin } from '../src/engine/plugin-git.ts';
@@ -318,4 +318,36 @@ test('what the user put in the folder of plugins stays', async () => {
   await engine.install(source);
   const next = await engine.again();
   expect(readdirSync(join(next.top, 'plugins')).sort()).toEqual(['mine', 'moss']);
+});
+
+test('one that goes wrong three times in ten minutes is turned off with the reason, until the user turns it on or it is another version', async () => {
+  const engine = await start();
+  await engine.install(source);
+  const { hash } = engine.one('moss')!.outside!;
+  const fail = (of = hash) => engine.plugins.failed('moss', of, 'This panel crashed.');
+  const time = vi.spyOn(Date, 'now');
+  const now = Date.now();
+  // Not when they are far apart, nor of a version that is not in use.
+  for (const minute of [0, 6, 12, 18]) {
+    time.mockReturnValue(now + minute * 60_000);
+    await fail();
+    for (let count = 0; count < 3; count++) await fail('of another');
+  }
+  expect(engine.one('moss')).toMatchObject({ isOn: true, outside: { stopped: null } });
+  await fail();
+  const stopped = { code: 'command-failed', message: expect.stringContaining('three times in ten minutes. The last time: This panel crashed.') as string };
+  expect(engine.one('moss')).toMatchObject({ isOn: false, outside: { problem: null, stopped } });
+  time.mockRestore();
+  const next = await engine.again();
+  expect(next.one('moss')).toMatchObject({ isOn: false, outside: { stopped } });
+
+  await next.plugins.set('moss', true);
+  expect(next.one('moss')).toMatchObject({ isOn: true, outside: { stopped: null } });
+  for (let count = 0; count < 2; count++) await next.plugins.failed('moss', hash, 'x');
+  expect(next.one('moss')!.isOn).toBe(true); // It counts anew.
+  await next.plugins.failed('moss', hash, 'x');
+  expect(next.one('moss')!.isOn).toBe(false);
+  write({ version: '1.1' });
+  await next.outside.install((await next.outside.lookAgain('moss')).id);
+  expect(next.one('moss')).toMatchObject({ isOn: false, outside: { stopped: null } });
 });

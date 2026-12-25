@@ -10,6 +10,7 @@ import { testNames } from './browser/test-names.ts';
 import { EngineLink } from './engine-link.ts';
 import { Panels, registerPanels } from './panels/panels.ts';
 import { recoverPage } from './recover.ts';
+import { isShiftHeld, Starts } from './starts.ts';
 import { explained } from '../system/problems.ts';
 import { findHome, type Home } from './home.ts';
 
@@ -45,6 +46,7 @@ const isDevelopment = devServer !== undefined;
 /** The address of our page, exactly. */
 const page = devServer ? new URL(devServer).href : pathToFileURL(join(import.meta.dirname, '../renderer/index.html')).href;
 
+const starts = new Starts(home.folder);
 let window: BrowserWindow | null = null;
 let link: EngineLink | null = null;
 let browser: AnyBrowser | null = null;
@@ -104,6 +106,7 @@ function openWindow() {
   panels = new Panels(window, join(home.folder, 'plugins'), () => link, (event) => window?.webContents.send('panel', event));
   // A page of the window that is not there cannot say where these go.
   const left = () => {
+    starts.lost();
     browser?.hideAll();
     panels?.closeAll();
   };
@@ -119,7 +122,10 @@ function openWindow() {
     window = null;
   });
 
-  const load = () => void window?.loadURL(page);
+  const load = () => {
+    starts.begin();
+    void window?.loadURL(page);
+  };
   recoverPage(window, load, () => app.quit());
   load();
 }
@@ -161,6 +167,10 @@ function isOurPage(event: IpcMainEvent | IpcMainInvokeEvent) {
   return window !== null && event.senderFrame === window.webContents.mainFrame && event.senderFrame.url === page;
 }
 
+ipcMain.on('bare', (event) => {
+  event.returnValue = starts.bare;
+});
+
 ipcMain.on('engine:connect', (event, connection: number) => {
   if (!isOurPage(event)) return;
   link?.close(); // Of the page before a reload.
@@ -168,7 +178,7 @@ ipcMain.on('engine:connect', (event, connection: number) => {
     onProjects: (projectIds) => void browser?.keepOnly(projectIds),
     onWork: (work, tell) => browser?.work(work, tell),
     onLeft: () => browser?.engineLeft(),
-  }, (id, hash) => panels?.keepOnly(id, hash));
+  }, (id, hash) => panels?.keepOnly(id, hash), starts.bare);
 });
 
 ipcMain.on('engine:send', (event, connection: number, message: ClientMessage) => {
@@ -258,10 +268,11 @@ if (app.requestSingleInstanceLock()) {
   app.on('activate', bringForward);
   app.on('before-quit', () => {
     isQuitting = true;
+    starts.done();
     showNotice(null); // A click could no longer open the chat.
   });
   app.on('window-all-closed', () => app.quit());
-  void app.whenReady().then(() => {
+  void app.whenReady().then(async () => {
     // Copying text is the only thing the page may do. It cannot read the clipboard.
     const mayUse = (permission: string) => permission === 'clipboard-sanitized-write';
     session.defaultSession.setPermissionRequestHandler((_, permission, allow) => allow(mayUse(permission)));
@@ -270,6 +281,7 @@ if (app.requestSingleInstanceLock()) {
     powerMonitor.on('lock-screen', () => setFront(false));
     powerMonitor.on('unlock-screen', () => setFront(window?.isFocused() ?? false));
     setMenu();
+    await starts.ask(isHidden ? () => Promise.resolve(process.env.PUFFIN_TEST_SHIFT === '1') : isShiftHeld);
     openWindow();
   });
 } else {

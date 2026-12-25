@@ -214,6 +214,8 @@ export const requests = {
   agentCommands: { params: z.strictObject({ agentId: id, projectId: id }), result: z.object({ commands: z.array(z.object({ name: z.string(), description: z.string(), text: z.string() })) }) },
   /** Off: everything of it stops, and nothing of it is on the screen. What it kept is there when it is on again. */
   setPlugin: { params: z.strictObject({ pluginId: id, isOn: z.boolean() }), result: nothing },
+  /** Something of this version ended that should not. The app says it. Three times in ten minutes and it is turned off, with the reason in `outside.stopped`. */
+  pluginFailed: { params: z.strictObject({ pluginId: id, hash: id, message: z.string().max(500) }), result: nothing },
   /**
    * Looks at a plugin in a folder (a whole path) or at a git address (https or ssh). Of the address it gets one commit,
    * which can take a minute. Nothing of it runs. What it finds can be installed for half an hour.

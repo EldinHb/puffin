@@ -22,6 +22,11 @@ export type Watches = Map<string, () => void>;
 
 /** The setting that holds the ids of the plugins that are off. */
 const OFF = 'plugins-off';
+/** And the one with why Puffin itself turned a version off, by plugin. */
+const STOPPED = 'plugins-stopped';
+/** So many times within this time, in milliseconds, and Puffin turns it off. */
+const MOST_FAILURES = 3;
+const FAILURES_WITHIN = 10 * 60_000;
 
 /** What comes within this time counts as one, in milliseconds. */
 const TOGETHER = 50;
@@ -41,6 +46,8 @@ export class Plugins {
   private readonly core: PluginCore;
   /** What a plugin from outside wrote last, by plugin and file, so that only what somebody else wrote is kept. */
   private readonly written = new Map<string, string>();
+  /** When something of a plugin ended that should not. */
+  private readonly failures = new Map<string, number[]>();
   private readonly onActed = new Set<() => void>();
   private readonly onUser = new Set<() => void>();
   private acting: NodeJS.Timeout | undefined;
@@ -136,7 +143,11 @@ export class Plugins {
     if (isOn && removed) throw new ProblemError('plugin-off', 'You removed this plugin.', 'Bring it back first.');
     if (isOn && problem) throw new ProblemError(problem.code, problem.message, problem.fix);
     const off = this.off().filter((other) => other !== id);
-    this.store.setSetting(OFF, JSON.stringify(isOn ? off : [...off, id]));
+    this.store.write(() => {
+      this.store.setSetting(OFF, JSON.stringify(isOn ? off : [...off, id]));
+      this.setStopped(id, null);
+    });
+    this.failures.delete(id);
     if (isOn && !this.halves.has(id)) this.turnOn(one);
     if (!isOn) await this.turnOff(id);
     this.tell(one);
@@ -145,6 +156,25 @@ export class Plugins {
   // ---- From outside ----
 
   readonly problemOf = (id: string) => this.outside.get(id)?.problem ?? null;
+
+  /** Something of this version ended that should not. One that goes on like this is turned off, until the user turns it on. */
+  async failed(id: string, hash: string, message: string) {
+    if (!this.halves.has(id) || this.outside.get(id)?.hash !== hash) return;
+    const now = Date.now();
+    const failures = [...(this.failures.get(id) ?? []).filter((at) => now - at < FAILURES_WITHIN), now];
+    this.failures.set(id, failures);
+    if (failures.length < MOST_FAILURES) return;
+    await this.set(id, false);
+    this.setStopped(id, { hash, message });
+    this.tell(this.find(id));
+  }
+
+  private stopped = () => (json(this.store.setting(STOPPED)) ?? {}) as Record<string, { hash: string; message: string }>;
+
+  private setStopped(id: string, why: { hash: string; message: string } | null) {
+    const { [id]: before, ...others } = this.stopped();
+    if (before || why) this.store.setSetting(STOPPED, JSON.stringify(why ? { ...others, [id]: why } : others));
+  }
 
   /** Stops it until it is put again. */
   rest = (id: string) => this.turnOff(id);
@@ -185,6 +215,7 @@ export class Plugins {
   /** It is on again when it comes back. */
   forgetOff(id: string) {
     this.store.setSetting(OFF, JSON.stringify(this.off().filter((other) => other !== id)));
+    this.setStopped(id, null);
   }
 
   /** `from` is a plugin from outside, and without it the window of Puffin asks. */
@@ -445,7 +476,15 @@ export class Plugins {
 
   private shown({ manifest }: EnginePlugin): Plugin {
     const half = this.halves.get(manifest.id);
-    return { id: manifest.id, manifest, isOn: !!half, running: half?.running?.() ?? [], outside: this.outside.get(manifest.id) ?? null };
+    return { id: manifest.id, manifest, isOn: !!half, running: half?.running?.() ?? [], outside: this.outsideOf(manifest.id) };
+  }
+
+  private outsideOf(id: string): Outside | null {
+    const outside = this.outside.get(id);
+    if (!outside) return null;
+    const why = this.stopped()[id];
+    if (why?.hash !== outside.hash) return outside; // Another version has a new chance.
+    return { ...outside, stopped: { code: 'command-failed', message: `Puffin turned this plugin off, because it went wrong three times in ten minutes. The last time: ${why.message}`, fix: 'Turn it on to try it again, or look for an update.' } };
   }
 
   private find(id: string): EnginePlugin {

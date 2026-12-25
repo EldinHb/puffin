@@ -91,7 +91,11 @@ export class Panels {
         },
         giveBack: () => this.window.webContents.focus(),
         tell: (event) => this.tell({ ...event, panelId: panel.id, pluginId }),
-        ended: (problem) => this.end(panel.id, problem),
+        ended: (problem) => {
+          this.end(panel.id, problem);
+          // The engine counts, and turns off one that goes on like this.
+          this.engine()?.ask('pluginFailed', { pluginId, hash, message: problem.message }).catch(() => {});
+        },
       });
       this.panels.set(panel.id, panel);
       this.window.contentView.addChildView(panel.view);

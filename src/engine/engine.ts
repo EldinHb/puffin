@@ -215,6 +215,10 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
         await plugins.set(pluginId, isOn);
         return {};
       },
+      pluginFailed: async ({ pluginId, hash, message }) => {
+        await plugins.failed(pluginId, hash, message);
+        return {};
+      },
       lookAtPlugin: async ({ from, branch = null }) => ({ proposal: await outside.look({ from, branch }) }),
       lookForUpdate: async ({ pluginId }) => ({ proposal: await outside.lookAgain(pluginId) }),
       installPlugin: async ({ proposalId }) => ({ pluginId: await outside.install(proposalId) }),

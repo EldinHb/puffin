@@ -40,6 +40,9 @@ export interface OpensTab {
   about: string;
 }
 
+/** Why the window goes without plugins from outside: it crashed twice while it opened, or the user held Shift. */
+export type Bare = 'crashed' | 'asked';
+
 /** What the window hears from the system. */
 export type SystemEvent =
   /** Whether the user can be looking at the window. */
@@ -50,6 +53,11 @@ export type SystemEvent =
 
 /** All the window can reach outside its own page. The preload puts it on `window.puffin`. */
 export interface Bridge {
+  /**
+   * Null as usual. Otherwise every plugin from outside is off in all that the engine says here, with the reason as its
+   * `problem`. Say so, and draw nothing of one that was kept from last time. It stays until Puffin is opened again.
+   */
+  readonly bare: Bare | null;
   /** Connects to the engine. Call it once, when the page starts. */
   listen(listener: (event: BridgeEvent) => void): void;
   /** Never throws. The changes a request makes arrive before its reply does. */

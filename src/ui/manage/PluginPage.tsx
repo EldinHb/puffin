@@ -41,6 +41,7 @@ function About({ plugin }: { plugin: Plugin }) {
       <p>{outside ? manifest.description : <Words text={manifest.description} />}</p>
       {!isRemoved && !outside?.problem && <p className="dim">{isOn ? 'Turn it off and it disappears from the window. What it kept is there again when you turn it on.' : 'Off. It leaves nothing on the screen and runs nothing.'}</p>}
       {outside?.problem && !isRemoved && <Notice problem={outside.problem} />}
+      {outside?.stopped && !outside.problem && !isRemoved && <Notice problem={outside.stopped} />}
       {manifest.theme && isOn && (
         <button type="button" className="tonal own" onClick={() => openTab('settings', 'look')}>
           Choose it in Appearance

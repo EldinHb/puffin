@@ -38,7 +38,7 @@ function Row({ plugin: { id, manifest, isOn, outside } }: { plugin: Plugin }) {
     <button type="button" className={cx('item', isShown && 'cur')} aria-current={isShown || undefined} onClick={() => openTab(PLUGIN, id)}>
       <Icon name={iconOf(manifest)} />
       <span className="t">{manifest.name}</span>
-      {outside?.problem && !outside.removed && <Icon name="error" className="problem" />}
+      {(outside?.problem ?? outside?.stopped) && !outside.removed && <Icon name="error" className="problem" />}
       {says && <small>{says}</small>}
     </button>
   );

@@ -1,6 +1,6 @@
 # Plugins from outside and Plugin Studio: the design of milestone 6
 
-Decided. **Built so far of P3:** panels in their box, the port, and the rights at each call. **Before that:** what a theme may say, the checker of a folder, and Ledger as a folder (P1); looking, installing, versions, going back and removing (P2). Both without their screens. **Measured** means tried in hidden Electron 45.8.2 with hostile code of our own. It builds on the plugin API in [tools.md](tools.md).
+Decided. **Built so far of P3:** panels in their box, the port, the rights at each call, and what happens when it goes wrong. **Before that:** what a theme may say, the checker of a folder, and Ledger as a folder (P1); looking, installing, versions, going back and removing (P2). Both without their screens. **Measured** means tried in hidden Electron 45.8.2 with hostile code of our own. It builds on the plugin API in [tools.md](tools.md).
 
 **In one paragraph.** A plugin is a folder with a `plugin.json`. Small things (themes, commands, settings, badges, words for agents) are data, and Puffin draws them. Larger things are panels, in a process of their own. Its other code runs in a sealed process of the engine. Both can only ask Puffin, and get what you agreed to. In Orca, by its documentation, the workers of a plugin can do anything on the computer. Here no plugin can.
 
@@ -45,8 +45,8 @@ Decided. **Built so far of P3:** panels in their box, the port, and the rights a
 | --- | --- |
 | A panel does not answer for 5 s, or crashes | It is ended, also when it is in view, and its box says so, with Reload and Turn off. Only Puffin counts the time, so a panel cannot begin it anew |
 | Too much | Panel: 500 MB. Code: 128 MB, 30 s for a call, one minute of full processor. It is ended, and you hear why |
-| Three times in ten minutes | Turned off, with the reason at Plugins |
-| Puffin's window crashes twice at the start | It opens without outside plugins and says so. Holding Shift does the same |
+| Three times in ten minutes | Turned off, with the reason at Plugins. The engine counts (`pluginFailed`), and the user or another version starts anew |
+| Puffin's window crashes twice at the start | It opens without outside plugins and says so. Holding Shift does the same. A start is the first 15 s, and is also counted when the whole app went down (`src/app/starts.ts`). The app then says of each such plugin that it is off, so the window cannot use one by accident |
 
 ## 3. Rights
 

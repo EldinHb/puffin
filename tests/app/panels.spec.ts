@@ -1,5 +1,5 @@
 import { createSocket } from 'node:dgram';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -316,4 +316,22 @@ test('a panel asks Puffin through its own port, gets what the user agreed to, an
   // Turned off, it is gone at once.
   await box.engine('setPlugin', { pluginId: 'gardener', isOn: false });
   await expect.poll(async () => (await box.told()).at(-1)).toMatchObject({ type: 'ended', panelId, problem: { code: 'plugin-off' } });
+});
+
+test('a plugin whose panel crashes three times is turned off, and says why', async ({ web, box }) => {
+  const crash = () => web.app.evaluate(({ webContents }) => webContents.getAllWebContents().find((one) => one.getURL().startsWith('puffin-panel://weak/'))!.forcefullyCrashRenderer());
+  const mayOpen = async () => (await box.reply('open', { pluginId: 'weak', hash, file: 'panel.html', projectId: null, chatId: null })).ok;
+  await box.open('weak', '', ['notify']);
+  const hash = readdirSync(join(web.home, 'plugins/weak')).find((name) => !name.startsWith('.'))!;
+  await crash();
+  for (let time = 0; time < 2; time++) {
+    await expect.poll(async () => (await box.told()).filter(({ type }) => type === 'ended').length).toBe(time + 1);
+    expect(await mayOpen()).toBe(true);
+    await expect.poll(() => web.app.evaluate(({ webContents }) => webContents.getAllWebContents().some((one) => one.getURL().startsWith('puffin-panel://weak/') && !one.isLoading()))).toBe(true);
+    await crash();
+  }
+  await expect(web.window.getByRole('button', { name: 'Plugins', exact: true })).toBeVisible();
+  await web.window.getByRole('button', { name: 'Plugins', exact: true }).click();
+  await web.window.getByRole('button', { name: /^The weak/ }).click();
+  await expect(web.window.getByText('it went wrong three times in ten minutes')).toBeVisible();
 });
