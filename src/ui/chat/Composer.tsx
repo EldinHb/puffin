@@ -4,6 +4,7 @@ import { engineState, request, useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import type { IconName } from '../icons/icons.ts';
 import { focusInside } from '../lib/focus.ts';
+import { usesOf } from './subscription.ts';
 import { cx, dollars, dollarsAtLeast, listed } from '../lib/text.ts';
 import { useStore } from '../lib/store.ts';
 import { placed, placeOf } from '../lib/places.ts';
@@ -292,7 +293,7 @@ function RepositoriesChip({ tabId, list, isQuiet = false }: { tabId: string; lis
 
 /** Just after a start some agents answer later. The engine gives them in one order, so they come at the end. */
 const agentItems = (agentId: string, pick: (agentId: string) => void) => (): MenuItem[] =>
-  engineState().agents.map(({ id, name, problem }) => ({ id, text: name, sub: problem?.message ?? null, checked: id === agentId, run: () => pick(id) }));
+  engineState().agents.map(({ id, name, problem, subscription }) => ({ id, text: subscription?.name && !problem ? `${name}, ${subscription.name}` : name, sub: problem?.message ?? null, uses: problem ? [] : usesOf(subscription), checked: id === agentId, run: () => pick(id) }));
 
 /** The current models, and the chosen one. The older ones are behind one more step. */
 function modelItems(anchor: HTMLElement, agent: Agent, modelId: string, pick: (modelId: string) => void): MenuItem[] {

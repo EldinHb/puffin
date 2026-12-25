@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import type { ClientState, Project } from '../../protocol/index.ts';
 import { openChat } from '../chat/actions.ts';
+import { agentCommands, commandsKey, lookForCommands, placeOfText, promptsFor, writeCommand, writePrompt } from '../chat/prompts.ts';
 import { useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import type { IconName } from '../icons/icons.ts';
@@ -36,7 +37,10 @@ interface Row {
   head?: string | undefined;
 }
 
-function entries({ chats, projects, repositories, plugins }: Pick<ClientState, 'chats' | 'projects' | 'repositories' | 'plugins'>): Entry[] {
+type Known = Pick<ClientState, 'chats' | 'projects' | 'repositories' | 'plugins' | 'agents' | 'prompts'>;
+
+function entries({ chats, projects, repositories, plugins, agents, prompts }: Known): Entry[] {
+  const { agentId, projectId } = placeOfText({ chats, projects, agents });
   return [
     ...allCommands().map((command) => ({
       id: `cmd:${command.id}`,
@@ -49,6 +53,28 @@ function entries({ chats, projects, repositories, plugins }: Pick<ClientState, '
       isNow: command.isNow,
       kind: 'Command',
       run: () => run(command),
+    })),
+    ...promptsFor(prompts, projectId).map((prompt) => ({
+      id: `prompt:${prompt.id}`,
+      title: prompt.name,
+      sub: prompt.text,
+      icon: 'bookmark' as const,
+      kind: 'Prompt',
+      run: () => {
+        remember(`prompt:${prompt.id}`);
+        writePrompt(prompt);
+      },
+    })),
+    ...(agentCommands.get()[commandsKey(agentId, projectId)] ?? []).map((command) => ({
+      id: `agent:${agentId}:${command.name}`,
+      title: command.text,
+      sub: command.description,
+      icon: 'bolt' as const,
+      kind: agents.find(({ id }) => id === agentId)?.name ?? '',
+      run: () => {
+        remember(`agent:${agentId}:${command.name}`);
+        writeCommand(command);
+      },
     })),
     ...categoriesOf({ plugins }).map(({ id, name, icon }) => ({
       id: `cat:${id}`,
@@ -145,10 +171,13 @@ export function Palette() {
   const projects = useEngine((state) => state.projects);
   const repositories = useEngine((state) => state.repositories);
   const plugins = useEngine((state) => state.plugins);
+  const agents = useEngine((state) => state.agents);
+  const prompts = useEngine((state) => state.prompts);
+  const ofAgents = useStore(agentCommands);
   const recent = useStore(memory, (now) => now.recent);
   const canUndo = useStore(undos);
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- the commands read what can be undone
-  const { rows: own, none: whyNone } = useMemo(() => rowsFor(query, entries({ chats, projects, repositories, plugins }), recent), [query, chats, projects, repositories, plugins, recent, canUndo]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the commands read what can be undone, and those of agents are in a store
+  const { rows: own, none: whyNone } = useMemo(() => rowsFor(query, entries({ chats, projects, repositories, plugins, agents, prompts }), recent), [query, chats, projects, repositories, plugins, agents, prompts, ofAgents, recent, canUndo]);
   const files = useFound(query, plugins);
   // A command that cannot be done now says why, and Enter must not do something else instead.
   const isRefused = !own.length && whyNone !== NOTHING;
@@ -160,6 +189,8 @@ export function Palette() {
   useLayoutEffect(() => {
     dialog.current!.showModal();
     enter(dialog.current!, 'quick');
+    const { agentId, projectId } = placeOfText();
+    void lookForCommands(agentId, projectId);
   }, []);
 
   const rowId = rows[chosen]?.found.id;

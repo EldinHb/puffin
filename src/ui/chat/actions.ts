@@ -56,13 +56,16 @@ export function openChat(chatId: string) {
 /** A chat that can still become any chat. One whose first message is on its way cannot. */
 const isNew = (tab: Tab) => tab.kind === 'chat' && tab.about === null && !isStarting(tab.id);
 
+/** The tab that a new chat would open in, when it is there already. */
+export const newTabOf = () => workspace.get().tabs.find(isNew);
+
 export const openNewChat = () => openTab('chat', null, { isIt: isNew });
 
 /** Opens an empty chat, or goes to the one that is open. It starts in the project of the chat in view. */
 export function newChat() {
   const from = activeTab();
   const projectId = from.kind === 'chat' && from.about ? engineState().chats.get(from.about)?.chat.projectId : undefined;
-  const wasOpen = workspace.get().tabs.some(isNew);
+  const wasOpen = newTabOf() !== undefined;
   const tab = openNewChat();
   if (projectId && !wasOpen) choose(tab.id, { projectId });
   focusInside(tab.id);

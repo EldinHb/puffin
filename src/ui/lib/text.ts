@@ -63,6 +63,15 @@ export function when(time: number): string {
   return day(time);
 }
 
+/** Something to come: "at 18:00" for today, "on Mon at 18:00" within a week, and else with the date. */
+export function moment(time: number): string {
+  const at = new Date(time);
+  const clock = at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  if (at.toDateString() === new Date().toDateString()) return `at ${clock}`;
+  const isSoon = time - Date.now() < 6 * 24 * 60 * 60 * 1000;
+  return `on ${isSoon ? at.toLocaleDateString('en-GB', { weekday: 'short' }) : day(time)} at ${clock}`;
+}
+
 export const dollars = (amount: number) => (amount > 0 && amount < 0.01 ? 'under $0.01' : `about $${amount.toFixed(2)}`);
 
 /** Of a sum in which a price is missing. Rounded down, or it could say too much. Null when that leaves nothing to say. */

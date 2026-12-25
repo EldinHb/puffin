@@ -97,7 +97,7 @@ export const renaming = createStore<string | null>(null);
 export type MenuItem =
   | { head: string }
   /** `cannot` says why it is there but cannot be chosen now. */
-  | { text: string; sub?: string | null; icon?: IconName; checked?: boolean; cannot?: string | null; /** For a list that can grow while it is open. */ id?: string; run: () => void };
+  | { text: string; sub?: string | null; /** How much of something is used, each with a bar. */ uses?: { text: string; percent: number }[]; icon?: IconName; checked?: boolean; cannot?: string | null; /** For a list that can grow while it is open. */ id?: string; run: () => void };
 
 interface Menu {
   anchor: HTMLElement;

@@ -59,6 +59,9 @@ function All() {
   );
 }
 
+/** From here on a bar has the colour of a warning. The words say the same. */
+const NEARLY_ALL = 90;
+
 function Menu() {
   const element = useRef<HTMLDivElement>(null);
   const [{ anchor, label, items: given }] = useState(() => menu.get()!);
@@ -135,6 +138,14 @@ function Menu() {
             <span>
               {item.text}
               {(item.cannot ?? item.sub) && <small>{item.cannot ?? item.sub}</small>}
+              {item.uses?.map(({ text, percent }) => (
+                <small key={text} className={cx('used', percent >= NEARLY_ALL && 'high')}>
+                  {text}
+                  <i aria-hidden="true">
+                    <i style={{ width: `${percent}%` }} />
+                  </i>
+                </small>
+              ))}
             </span>
             {item.icon && item.checked && <Icon name="check" />}
           </button>

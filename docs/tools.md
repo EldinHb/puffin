@@ -164,7 +164,7 @@ It works while the engine runs, and a watch keeps the engine running. What came 
 ## 8. Subscription and prompts
 
 - **Subscription.** `agent.subscription` has each limit with its percentage and when it starts again. Claude Code and Codex report it. It is asked with the models, and follows while an agent works. In Claude Code's SDK the call is marked experimental; when it goes, nothing is shown. Antigravity reports nothing that we found; then nothing is shown. The Agent menu says it in words beside the bar, such as “62% used, starts again at 18:00”.
-- **Prompts** are records with a name and a text, for all projects or one. Choosing one in the palette puts it in the reply box, after what is there already, and does not send it. `agentCommands` lists what the agent has itself, for the same palette, with the name of the agent beside it. Claude Code and Codex say it without a turn, with the skills of a project that the user trusts. Antigravity would need a session for it, and each of those stays in the user's own list, so it is not asked.
+- **Prompts** are records with a name and a text, for all projects or one. Choosing one in the palette puts it in the reply box, after what is there already, and does not send it. `agentCommands` lists what the agent has itself, for the same palette, with the name of the agent beside it; in the window (`src/ui/chat/prompts.ts`) its text goes in front of what is there, because an agent only knows it at the start of a message. Claude Code and Codex say it without a turn, with the skills of a project that the user trusts. Antigravity would need a session for it, and each of those stays in the user's own list, so it is not asked.
 
 ## 9. Order
 

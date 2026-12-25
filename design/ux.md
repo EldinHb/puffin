@@ -44,6 +44,9 @@ Who was typing in a tab can go on typing after the palette or the pane keys, in 
 - **Motion:** it springs in but takes typing from the first key. The highlight glides; results change at once.
 - **Finding out it exists:** no button. An empty new chat says “Command K finds chats, files and commands.” until you have used it, and Settings lists it under Keyboard. First launch stays silent: there is nothing to find yet.
 
+- **Prompts** are texts to use again, for all projects or one. Settings → Prompts makes, changes and removes them; removing can be undone. In the palette one goes in the reply box after what is there, with the cursor at the end, and you send it. Outside a chat it goes in a new one.
+- **What an agent can do by name** (its commands and skills) stands in the same list, with the agent beside it, only for the agent of the chat in view. It goes in front of what is there, because an agent only knows it at the start of a message.
+
 ## Needs you
 
 It sits **at the top of the Projects and chats sidebar, and is gone when it is empty.** Everything that needs you starts in a chat and is answered there. A row only takes you to the question. A number on the chats icon is the only sign in other categories.
@@ -113,6 +116,7 @@ One task has one stage: **Plan, Build, Check, Finish**. Finish holds both work t
 - **One place decides what a result is called:** ready to accept, running the tests, tests failed, cannot be accepted yet, accepted in part, and broken off when no repository has the work yet. The card, Needs you, the sidebar and the tab use the same words and icon, also after a restart. While Accept is busy, the card says so. When work goes on after an Accept in part, the older card keeps saying where its part went.
 - **Throwing away and rewinding** ask nothing first, because both can be undone until the next message. After a rewind, a line in the chat says what does not come back: what you accepted, and what commands did outside the project.
 - **Accept** puts work into main on this computer. **Push** is separate, in Git. A push by an agent asks first in every mode but Full access. Puffin reads the command, so it does not see a push inside a script.
+- **Use of a subscription** stands in the Agent menu, for each agent that reports it: “Week: 91% used, starts again on Mon at 18:00”, with a bar below it that gets the colour of a warning from 90%. An agent that does not say shows nothing, and neither does a limit that started again since it was read.
 - **The spending limit** is something you choose; at first there is none, because most people pay by subscription. Settings → New chats sets one for every new chat, and the cost in a chat sets it for that chat, at any time. Without a limit only the cost shows. At the limit the chat stops and one card asks: allow more, go on without a limit, or stop there. Changing the limit in the menu answers it too. For a model without a known price it says that a limit does not work.
 - **A chat that works in the folder itself**, from before there were copies or without git, says once that there is nothing to accept.
 - **Rewind** is on each of your messages. It takes chat and code back together.

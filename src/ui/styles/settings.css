@@ -128,3 +128,16 @@
 .plugins li > span { flex: 1; min-width: 0; }
 .plugins small { display: block; color: var(--on-surface-variant); }
 .plugins b { font-weight: 560; }
+
+.prompts { display: flex; flex-direction: column; gap: 14px; outline: none; }
+.prompts > .tonal { align-self: flex-start; }
+.prompts ul { display: flex; flex-direction: column; gap: 8px; }
+.prompt { display: flex; align-items: center; gap: 4px 16px; padding: 12px 8px 12px 18px; border-radius: var(--r-l); background: var(--card); }
+.prompt > div:first-child { flex: 1; min-width: 0; }
+.prompt b { font-weight: 560; overflow-wrap: anywhere; }
+.prompt small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prompt > .row { flex: none; flex-wrap: nowrap; gap: 0; }
+.promptform { display: flex; flex-direction: column; gap: 12px; padding: 16px 18px; border-radius: var(--r-l); background: var(--card); }
+.promptform label { display: flex; flex-direction: column; gap: 4px; }
+.promptform textarea { min-height: 110px; max-height: 50vh; }
+@container (max-width: 480px) { .prompt { flex-direction: column; align-items: stretch; } .prompt > .row { justify-content: flex-end; } }
