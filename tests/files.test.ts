@@ -4,7 +4,7 @@ import { platform } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, expect, test } from 'vitest';
 import { filesPlugin } from '../src/plugins/files/engine.ts';
-import { decode, encode, withEndsOf } from '../src/plugins/files/text.ts';
+import { decode, encode, withEndsOf, withPlainEnds } from '../src/plugins/files/text.ts';
 import type { Place } from '../src/protocol/index.ts';
 import { eventually, firstOf, online, openTrusted, stop, type TestClient } from './engine-client.ts';
 import { begin, changesNothing, copiesRoot, git, gitIn, home, keptHome, project, read, setCopies, startReal, write } from './worktree-client.ts';
@@ -218,6 +218,28 @@ test('lines that are there more than once keep their ends too, also far between 
   const first = { text: 'only once', end: '\r\n' };
   const moved = (await withEndsOf(written([first, ...rows]), [...rows, first].map(({ text }) => `${text}\n`).join('')))!;
   expect(moved.startsWith(written(rows))).toBe(true);
+});
+
+test('whatever line ends a file has, and wherever empty lines come, it reads back as the text in the editor', async () => {
+  expect(await withEndsOf('one\rtwo\nthree\n', 'one\n\ntwo\nthree\n')).toBe('one\r\rtwo\nthree\n');
+  let seed = 11;
+  const random = (below: number) => (seed = (seed * 48271) % 2147483647) % below;
+  for (let round = 0; round < 5000; round++) {
+    const line = () => ['', '', 'a', 'b', `line ${random(9)}`][random(5)]!;
+    const old = Array.from({ length: 1 + random(12) }, () => line() + ['\n', '\r\n', '\r'][random(3)]!).join('') + line();
+    const next = withPlainEnds(old).split('\n').flatMap((one) => [[one], [one], [one], [], [one, line()], [line()], [one, '', '']][random(7)]!).join('\n');
+    expect(withPlainEnds((await withEndsOf(old, next))!), JSON.stringify([old, next])).toBe(next);
+  }
+});
+
+test('a text that would read back as another one is refused, and the file stays', async () => {
+  // In Windows-1252 these two characters are the same bytes as an é in UTF-8.
+  writeFileSync(join(project, 'old.txt'), Buffer.from('caf\xe9\n', 'latin1'));
+  const { version } = await fileOf('old.txt');
+  expect(await refusal(client.call(f, 'write', { place: own, path: 'old.txt', text: 'cafÃ©\n', version }))).toContain('would not read back as the text you have');
+  expect(bytes('old.txt')).toEqual(Buffer.from('caf\xe9\n', 'latin1'));
+  expect(await refusal(client.call(f, 'write', { place: own, path: 'half.txt', text: 'half \ud83d', version: null }))).toContain('would not read back');
+  expect(existsSync(join(project, 'half.txt'))).toBe(false);
 });
 
 test('a text that takes too long to compare is refused and stays, and nothing waits long for it', async () => {
