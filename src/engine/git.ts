@@ -20,6 +20,8 @@ const CHANGED_MEANWHILE = /short read while indexing|file changed before we coul
 /** What git says of a repository or an object that is not there, or that something wrote rubbish in. */
 const BROKEN = /not a git repository|must be run in a work tree|cannot use bare repository|not a valid object name|is corrupt|bad config|unknown repository extension|unexpected line in/i;
 const FAILED_TO_LOOK = /Permission denied|Too many open files|Cannot allocate memory|out of memory|Input\/output error|temporarily unavailable|Interrupted|timed out|Device not configured|Stale/i;
+/** The system had no place for one more program, or for what this one needed. */
+const HAD_NO_PLACE = /Too many open files|Cannot allocate memory|out of memory|temporarily unavailable|cannot fork/i;
 /** Only a warning of git, which then leaves out what is in there. */
 const CLOSED_FOLDER = /could not open directory '(.+?)\/?'/;
 
@@ -88,6 +90,8 @@ export class GitError extends Error {
   readonly closed: string | null;
   /** Git gave no reason that Puffin knows, so it may only have been the moment, such as a program that was killed. */
   readonly isUnexplained: boolean;
+  /** It did not start, was killed or got no place on the system. Then a failure says nothing about what was asked. */
+  readonly hasNoAnswer: boolean;
   /** As the system says it, so that everyone who knows that one knows this one. */
   readonly code?: 'ENOSPC';
 
@@ -113,10 +117,17 @@ export class GitError extends Error {
     if (isFull && (!known || UNSURE.test(known[1]))) this.code = 'ENOSPC';
     if (known?.[1] === FULL) this.code = 'ENOSPC';
     this.closed = CLOSED_FOLDER.exec(stderr)?.[1] ?? null;
+    this.hasNoAnswer = exitCode === null || HAD_NO_PLACE.test(stderr);
     this.isUnexplained = !known && !this.code && this.closed === null;
     this.reason = this.code ? FULL : this.closed !== null ? `The folder “${visible(this.closed)}” cannot be opened.` : known?.[1] ?? (this.isPassing ? 'Files kept changing while git read them.' : `“git ${command}” failed.`);
   }
 }
+
+/** For a question to which a failure is an answer too, such as “there is none”. When git gave no answer at all, it stays an error. */
+export const orElse = <T>(value: T) => (error: unknown): T => {
+  if (error instanceof GitError && error.hasNoAnswer) throw error;
+  return value;
+};
 
 /** Commands that no hook goes with, so that there is nothing to turn off. */
 const RUNS_NO_HOOK = new Set(['rev-parse', 'config', 'init', 'check-ref-format', 'ls-files', 'diff-tree', 'cat-file', 'merge-base', 'rev-list', 'commit-tree', 'for-each-ref', 'pack-objects', 'unpack-objects', 'index-pack']);
@@ -157,9 +168,28 @@ export async function git(folder: string, args: string[], options: GitOptions = 
 
 /** Newer git can also have hooks in its settings, which `core.hooksPath` does not turn off. */
 async function hooksInSettings(folder: string, { env, isOurs, settings = [] }: GitOptions): Promise<[string, string][]> {
-  const names = await run(folder, ['config', '--name-only', '-z', '--get-regexp', '^hook\\.'], [...QUIET, ...settings], { env, isOurs }).catch(() => '');
+  const names = await run(folder, ['config', '--name-only', '-z', '--get-regexp', '^hook\\.'], [...QUIET, ...settings], { env, isOurs }).catch(orElse(''));
   const hooks = names.split('\0').filter(Boolean).map((name) => name.slice(0, name.lastIndexOf('.')));
   return [...new Set(hooks)].map((hook) => [`${hook}.enabled`, 'false']);
+}
+
+/**
+ * How many run at the same time, for all chats together. Many places ask one thing for each file, and a system
+ * that has to start thousands of programs at once refuses to start any, also those of the user.
+ */
+const MOST_AT_ONCE = 24;
+let running = 0;
+const waiting: (() => void)[] = [];
+async function inTurn<T>(work: () => Promise<T>): Promise<T> {
+  if (running < MOST_AT_ONCE) running++;
+  else await new Promise<void>((go) => waiting.push(go)); // Who ends gives its place to the next.
+  try {
+    return await work();
+  } finally {
+    const next = waiting.shift();
+    if (next) next();
+    else running--;
+  }
 }
 
 async function run(folder: string, args: string[], settings: [string, string][], { env, input, timeout, signal, isOurs, isWhole, isBytes, onText, seesAll }: GitOptions): Promise<string> {
@@ -167,7 +197,7 @@ async function run(folder: string, args: string[], settings: [string, string][],
   const shell = await shellEnv();
   const kept = ['HOME', 'USER', 'LOGNAME', 'TMPDIR', 'XDG_CONFIG_HOME'].flatMap((name) => (shell[name] ? [[name, shell[name]]] : []));
   const given = settings.flatMap(([key, value], index) => [[`GIT_CONFIG_KEY_${index}`, key], [`GIT_CONFIG_VALUE_${index}`, value]]);
-  return new Promise((done, fail) => {
+  return inTurn(() => new Promise((done, fail) => {
     const child = execFile(
       'git',
       args,
@@ -214,7 +244,7 @@ async function run(folder: string, args: string[], settings: [string, string][],
     if (onText) child.stdout!.on('data', onText);
     child.stdin!.on('error', () => {}); // Git may stop before it read everything; its exit code tells.
     child.stdin!.end(input ?? '');
-  });
+  }));
 }
 
 /** The top of the worktree this folder is in. Throws a "no-git" problem when there is none. */
@@ -399,7 +429,7 @@ export async function uncommittedIn(worktree: string): Promise<Uncommitted | nul
   try {
     // Without a repository of its own git would look at the one around it.
     if (!lstatSync(join(worktree, '.git'), { throwIfNoEntry: false }) || realPath(await git(worktree, ['rev-parse', '--show-toplevel'])) !== realPath(worktree)) return null;
-    const head = await git(worktree, ['rev-parse', '--verify', '--quiet', 'HEAD^{tree}']).catch(() => null);
+    const head = await git(worktree, ['rev-parse', '--verify', '--quiet', 'HEAD^{tree}']).catch(orElse(null));
     return await withOwnSettings(worktree, { filters: false, isReadOnly: true }, async (run) => {
       const list = async (...args: string[]) => (await run(args)).split('\0').filter(Boolean);
       await seeAllFiles(worktree, run);
@@ -711,7 +741,7 @@ export async function saveCheckpoint(repository: string, id: string, captured: C
 
 /** The commit alone, which nothing keeps yet. */
 export async function checkpointCommit(repository: string, { tree, staged }: Capture, message = 'Puffin checkpoint'): Promise<string> {
-  const head = await git(repository, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']).catch(() => '');
+  const head = await git(repository, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']).catch(orElse('')); // Without its commit it would look as if all of it is new.
   const parents = head ? ['-p', head] : [];
   if (staged) {
     parents.push('-p', await git(repository, ['commit-tree', staged, ...parents, '-m', 'Puffin checkpoint: what was staged']));

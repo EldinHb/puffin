@@ -4,15 +4,15 @@ import { expect, test, vi } from 'vitest';
 import { git as run, GitError } from '../src/engine/git.ts';
 import type * as Git from '../src/engine/git.ts';
 import { logFault } from '../src/engine/log.ts';
-import { accept, begin, copy, filesIn, project, result } from './worktree-client.ts';
+import { accept, begin, copy, filesIn, git, gitIn, project, result } from './worktree-client.ts';
 
 // Git fails while Puffin looks at what a turn changed, as on a computer that is very busy.
 
-let failing: { times: number; how: () => Error; /** Only once this is there, so when the agent is done. */ after: string } | null = null;
+let failing: { times: number; /** The command, by one of its words. */ word?: string; how: () => Error; /** Only once this is there, so when the agent is done. */ after: string } | null = null;
 vi.mock('../src/engine/git.ts', async (original) => {
   const real = await original<typeof Git>();
   const git: typeof real.git = (folder, args, options) => {
-    if (failing?.times && existsSync(failing.after) && args[0] === 'rev-list' && args.includes('--parents')) {
+    if (failing?.times && existsSync(failing.after) && args.includes(failing.word ?? '--parents')) {
       failing.times--;
       return Promise.reject(failing.how());
     }
@@ -51,6 +51,27 @@ test.each([
   log.mockRestore();
   expect(begun.client.chat(begun.chatId).turns.at(-1)).toMatchObject({ state: 'failed', problem: { message: expect.stringContaining('could not look at what changed') as unknown } });
   expect(result(begun).problem).toMatchObject({ code: 'outdated' });
+});
+
+// To these a failure can be an answer: there is no stash, no hook, or no such commit. When git did not start, it is none.
+test.each(['--walk-reflogs', '--max-count=1', '--remotes', '--get-regexp', 'HEAD^{commit}'])('when git does not start for %s, the turn has everything all the same', async (word) => {
+  git('config', 'hook.mine.event', 'pre-commit');
+  git('config', 'hook.mine.command', 'true');
+  const begun = await begin('echo one > one.txt; echo more >> a.txt; git stash -q');
+  const kept = () => gitIn(project, 'for-each-ref', '--format=%(refname)').split('\n').filter((name) => /stash|side/.test(name));
+  expect(kept()).toHaveLength(1);
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  failing = { times: 1, how: killed, word, after: join(copy(begun).folder, 'two.txt') };
+  await begun.say('git checkout -q -b side; git commit -q --allow-empty -m side; git checkout -q -; echo two > two.txt');
+  log.mockRestore();
+  expect(failing.times).toBe(0);
+  failing = null;
+  expect(begun.client.chat(begun.chatId).turns.at(-1)).toMatchObject({ state: 'done', problem: null });
+  expect(kept()).toHaveLength(2);
+  const { items } = begun.client.chat(begun.chatId);
+  expect(items).toContainEqual(expect.objectContaining({ kind: 'step', title: 'Keep commits on side in the copy' }));
+  expect(result(begun).repositories[0]!.skippedHooks).toEqual(['pre-commit']);
+  expect(filesIn(begun)).toEqual(['added one.txt', 'added two.txt']);
 });
 
 test('the log says which git command failed, how it ended and who asked, and nothing that git said', async () => {
