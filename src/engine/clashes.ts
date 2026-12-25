@@ -30,7 +30,17 @@ const MARKER = /^(<{7,}|\|{7,}|={7,}|>{7,})( .*)?$/;
 const isMiddle = (line: string) => line.startsWith('=');
 
 const same = (one?: Entry, other?: Entry) => one?.oid === other?.oid && one?.mode === other?.mode;
-const textOf = (repository: string, entry?: Entry) => (entry && entry.mode !== '160000' ? git(repository, ['cat-file', 'blob', entry.oid], { isWhole: true }) : Promise.resolve(''));
+/** Git gives at most 256 MB at once. */
+const TOO_LARGE = 200 * 1024 * 1024;
+
+/** What is too large to read counts as binary: git leaves no markers in it, and it is solved when it is another file. */
+async function textOf(repository: string, entry?: Entry): Promise<string> {
+  if (!entry || entry.mode === '160000') return '';
+  return git(repository, ['cat-file', 'blob', entry.oid], { isWhole: true }).catch(async (error: unknown) => {
+    if (Number(await git(repository, ['cat-file', '-s', entry.oid]).catch(() => 0)) > TOO_LARGE) return '\0';
+    throw error;
+  });
+}
 
 function countMarkers(text: string) {
   const found = new Map<string, number>();
