@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { constants, lstatSync, statfsSync } from 'node:fs';
-import { access, appendFile, copyFile, mkdir, mkdtemp, readdir, rename, rm, stat, utimes } from 'node:fs/promises';
+import { access, copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -101,6 +101,8 @@ export class GitError extends Error {
 
 /** Commands that no hook goes with, so that there is nothing to turn off. */
 const RUNS_NO_HOOK = new Set(['rev-parse', 'config', 'init', 'check-ref-format', 'ls-files', 'diff-tree', 'cat-file', 'merge-base', 'rev-list', 'commit-tree', 'for-each-ref', 'pack-objects', 'unpack-objects', 'index-pack']);
+/** These two write as well, and then a hook can go with them. */
+const onlyReads = ([command, ...args]: string[]) => (command === 'worktree' && args[0] === 'list') || (command === 'symbolic-ref' && args.filter((one) => !one.startsWith('-')).length === 1 && !args.includes('--delete') && !args.includes('-d'));
 
 interface GitOptions {
   env?: Record<string, string>;
@@ -127,7 +129,7 @@ interface GitOptions {
  * settings of a repository name. Those commands only go through `withOwnSettings`.
  */
 export async function git(folder: string, args: string[], options: GitOptions = {}): Promise<string> {
-  const reads = RUNS_NO_HOOK.has(args[0]!);
+  const reads = RUNS_NO_HOOK.has(args[0]!) || onlyReads(args);
   const settings = [...QUIET, ...(reads ? [] : (options.hooksOff ?? (await hooksInSettings(folder, options)))), ...(options.settings ?? [])];
   return run(folder, args, settings, options);
 }
@@ -274,6 +276,34 @@ export async function settingsFilesOf(repository: string): Promise<string[]> {
 export const hasOwnFilters = (settings: Setting[]) =>
   settings.some((one) => isOfRepository(one) && /^filter\..*\.(clean|smudge|process)$/.test(one.name) && !(one.name.startsWith('filter.lfs.') && LFS_WORDS.test(one.value)));
 
+/** The real paths of git's folders, asked at once because everything here wants them. `top` is null in a bare repository. */
+export async function gitFoldersOf(folder: string): Promise<{ format: string; own: string; common: string; top: string | null }> {
+  const ask = (...args: string[]) => git(folder, ['rev-parse', ...args]);
+  const lines = (await ask('--show-object-format', '--absolute-git-dir', '--git-common-dir', '--show-toplevel').catch(() => '')).split('\n');
+  // A name can have more than one line, and then nobody knows which is which.
+  const [format, own, common, top] = lines.length === 4 ? lines : await Promise.all([ask('--show-object-format'), ask('--absolute-git-dir'), ask('--git-common-dir'), ask('--show-toplevel').catch(() => null)]);
+  return { format: format, own: realPath(own), common: realPath(resolve(folder, common)), top: top ? realPath(top) : null };
+}
+
+const emptyConfigs = new Map<string, Promise<string>>();
+/** What git writes in the settings of a new repository on the disk for passing files. That stays the same, so it is asked once. */
+function emptyConfig(format: string): Promise<string> {
+  const known = emptyConfigs.get(format);
+  if (known) return known;
+  const made = (async () => {
+    const folder = await mkdtemp(join(tmpdir(), 'puffin-index-'));
+    try {
+      await git(folder, ['init', '--quiet', '--bare', '--template=', `--object-format=${format}`, folder], { env: { GIT_DEFAULT_REF_FORMAT: 'files' } });
+      return await readFile(join(folder, 'config'), 'utf8');
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
+  })();
+  emptyConfigs.set(format, made);
+  made.catch(() => emptyConfigs.delete(format));
+  return made;
+}
+
 /**
  * Lets git work on the files of a repository without reading its settings. An agent can write those
  * in a nested repository, or in a file that they include, and they can name any program. So git gets
@@ -281,20 +311,16 @@ export const hasOwnFilters = (settings: Setting[]) =>
  * do count. Without `filters` no filter of the repository runs, not even that of LFS.
  */
 export async function withOwnSettings<T>(worktree: string, { filters, isReadOnly = false }: { filters: boolean; isReadOnly?: boolean }, work: (run: InCopy, index: string) => Promise<T>): Promise<T> {
-  const [[format, own], common, settings] = await Promise.all([
-    // The folder comes last: its name can have more than one line.
-    git(worktree, ['rev-parse', '--show-object-format', '--absolute-git-dir']).then((text) => [text.slice(0, text.indexOf('\n')), text.slice(text.indexOf('\n') + 1)] as const),
-    git(worktree, ['rev-parse', '--git-common-dir']).then((path) => resolve(worktree, path)),
-    settingsOf(worktree),
-  ]);
+  const [{ format, own, common }, settings] = await Promise.all([gitFoldersOf(worktree), settingsOf(worktree)]);
   const scratch = await mkdtemp(join(tmpdir(), 'puffin-index-'));
   try {
-    await git(scratch, ['init', '--quiet', '--bare', '--template=', `--object-format=${format}`, scratch]);
+    const config = await emptyConfig(format);
     const lines = settings.filter((one) => isOfRepository(one) && ABOUT_FILES.has(one.name)).map(({ name, value }) => `[${name.split('.')[0]}]\n\t${name.split('.')[1]} = ${quoted(value)}\n`);
     const wantsLfs = filters && settings.some(({ name }) => /^filter\.lfs\.(clean|process)$/.test(name));
     if (wantsLfs) lines.push(LFS_FILTER, `[lfs]\n\tstorage = ${quoted(lfsStorage(worktree, common, settings))}\n\tskipdownloaderrors = true\n`);
-    await appendFile(join(scratch, 'config'), `[core]\n\tbare = false\n${lines.join('')}`);
-    await mkdir(join(scratch, 'info'), { recursive: true });
+    await Promise.all(['objects', 'refs', 'info'].map((name) => mkdir(join(scratch, name))));
+    await writeFile(join(scratch, 'HEAD'), 'ref: refs/heads/main\n');
+    await writeFile(join(scratch, 'config'), `${config}[core]\n\tbare = false\n${lines.join('')}`);
     const index = join(scratch, 'index');
     const shared = (await readdir(own)).filter((name) => name.startsWith('sharedindex.'));
     await Promise.all([

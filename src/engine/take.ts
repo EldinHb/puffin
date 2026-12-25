@@ -3,7 +3,7 @@ import { constants, type Stats } from 'node:fs';
 import { chmod, copyFile, lstat, mkdir, open, readdir, readFile, rename, rm, rmdir, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { ProblemError } from '../protocol/index.ts';
-import { asInput, git, GitError, LOCKED, seeAllFiles, withOwnSettings, type InCopy } from './git.ts';
+import { asInput, git, GitError, gitFoldersOf, LOCKED, seeAllFiles, withOwnSettings, type InCopy } from './git.ts';
 import { digestOf, flush, identityOf, ifMissing, isWithin, keptIn, keptInGit, linkNew, moveAside, retell, writeWhole, type KeptThing } from './kept.ts';
 import { identify, type AgentProcess } from './leftovers.ts';
 import { logFault } from './log.ts';
@@ -252,7 +252,7 @@ interface GitPlaces {
 }
 
 async function gitPlacesFor(folder: string): Promise<GitPlaces> {
-  const [own, common] = await Promise.all([gitDirOf(folder).then((one) => realPath(one)), commonOf(folder)]);
+  const { own, common } = await gitFoldersOf(folder);
   return { own, common, room: join(common, own === common ? ROOM : `${ROOM}-of-${basename(own)}`) };
 }
 const ROOM = 'puffin-accept';
@@ -526,9 +526,10 @@ async function folderWith(repository: string, branch: string): Promise<string | 
   // Of a submodule, the list does not name the folder itself.
   for (const folder of new Set([repository, ...listed])) {
     if (!(await exists(folder))) continue;
-    const own = await gitDirOf(folder).catch(() => null);
+    const places = await gitFoldersOf(folder).catch(() => null);
     // It lost its connection with the repository, another one took its place, or it has no files.
-    if (!own || (await commonOf(folder)) !== common || realPath(await git(folder, ['rev-parse', '--show-toplevel']).catch(() => common)) !== realPath(folder)) continue;
+    if (!places || places.common !== common || places.top !== realPath(folder)) continue;
+    const { own } = places;
     // During a rebase or a bisect the branch is not checked out, and git still comes back to it.
     for (const name of ['rebase-merge/head-name', 'rebase-apply/head-name', 'BISECT_START']) {
       const at = await textIn(join(own, name));
