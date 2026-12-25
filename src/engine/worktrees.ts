@@ -8,7 +8,7 @@ import { cloneFiles, cloneFolder } from './clone.ts';
 import { clashesIn, clashesOf, inNewCopy, isOpen, namesOf, stillClashing, stillOpen, unfinishedIn, withClashes, withSolved, type Clash } from './clashes.ts';
 import { HalfDoneError, type Accepted, type Copies, type Finished, type Recovered, type TellSaved } from './copies.ts';
 import { gitPlacesOf, runsOwnHook } from './folder.ts';
-import { capture, changedFiles, checkpointCommit, deleteCheckpoint, fillWorktree, git, GitError, isBinaryText, putWorktree, replaceKept, repositoryOf, uncommittedIn, withEntriesOf, withoutSubmodules } from './git.ts';
+import { capture, changedFiles, checkpointCommit, deleteCheckpoint, entriesOf, fillWorktree, git, GitError, isBinaryText, putWorktree, replaceKept, repositoryOf, uncommittedIn, withEntriesOf, withoutSubmodules } from './git.ts';
 import type { Job, Put, SetUp } from './jobs.ts';
 import { countDays } from './days.ts';
 import { deleteKept, digestOf, emptyKept, identityOf, ifMissing, isProven, isWithin, keptIn, keptPlaceOf, moveAside, stays, type About } from './kept.ts';
@@ -276,7 +276,7 @@ export class Worktrees implements Copies {
     const kept = await treeOf(last.repository, last.commit);
     const [, base] = await parentsOf(last.repository, last.commit);
     // A result leaves out what only the setup changed, and the copy needs that. Not where newer commits have something else.
-    const isResult = began && setup && base && last.id.startsWith(RESULT);
+    const isResult = !chat.byItself && began && setup && base && last.id.startsWith(RESULT);
     const tree = isResult ? await withSetup(last.repository, kept, await treeOf(last.repository, base), setup, await pathsBetween(last.repository, began.commit, base)) : kept;
     await bring(last.repository, worktree.top, [last.commit, ...(tree === kept ? [] : [await hiddenCommit(last.repository, tree, [])])]);
     await putWorktree(worktree.top, { branch: worktree.branch, head: (await parentsOf(last.repository, last.commit))[0]!, tree });
@@ -299,9 +299,12 @@ export class Worktrees implements Copies {
   }
 
   async placeAt(chat: Chat, commit: string) {
-    const [{ repositoryId, worktree: { top, branch } }] = this.all(chat) as [Mine];
+    const [one] = this.all(chat) as [Mine];
+    const { repositoryId, worktree: { top, branch } } = one;
     const repository = await this.repositoryOf(repositoryId);
-    await this.putAll({ kind: 'put', id: `put-${chat.id}`, chatId: chat.id, puts: [{ repositoryId, top, branch, head: commit, tree: await treeOf(repository, commit), isOnto: true }] });
+    // The copy is new, so what is different in it is of the setup and not of someone.
+    const { commit: from } = await this.keepNow(chat, one, `now-${chat.id}`);
+    await this.putAll({ kind: 'put', id: `put-${chat.id}`, chatId: chat.id, puts: [{ repositoryId, top, branch, head: commit, tree: await treeOf(repository, commit), isOnto: true, from }] });
   }
 
   async commitWork(chat: Chat, result: ResultItem, message: string) {
@@ -346,7 +349,10 @@ export class Worktrees implements Copies {
     const [began, setup] = [`began-${chat.id}`, `setup-${chat.id}`].map((id) => this.store.checkpointIn(repositoryId, chat.id, id));
     if (!began || !setup) return tree;
     const { repository } = setup;
-    return withEntriesOf(repository, tree, { from: await treeOf(repository, setup.commit), before: await treeOf(repository, began.commit), instead: await treeOf(repository, base), except: new Set([...accepting, ...(await this.acceptedPaths(chat, repository, repositoryId, head))]) });
+    const [before, made] = await Promise.all([began, setup].map(({ commit }) => treeOf(repository, commit))) as [string, string];
+    // The agent of a chat that Puffin runs by itself begins without what the setup changed (`placeAt`). Only links are turned again.
+    const from = chat.byItself ? await withEntriesOf(repository, made, { from: made, before, instead: before, except: await linksIn(repository, made) }) : made;
+    return withEntriesOf(repository, tree, { from, before, instead: await treeOf(repository, base), except: new Set([...accepting, ...(await this.acceptedPaths(chat, repository, repositoryId, head))]) });
   }
 
   /** The files that this chat changed in the commits that Accept made of its work, as far as the copy stands on them. */
@@ -1254,6 +1260,8 @@ async function withSetup(repository: string, tree: string, before: string, setup
   const made = await treeOf(repository, setup.commit);
   return withEntriesOf(repository, tree, { from: before, before: made, instead: made, except: new Set(except) });
 }
+
+const linksIn = async (repository: string, tree: string) => new Set([...(await entriesOf(repository, tree))].flatMap(([path, { mode }]) => (mode === '120000' ? [path] : [])));
 
 /** Links that git has in the repository can name a file in the user's own folder. In the copy they lead to the one of the copy. */
 async function turnTracked(top: string, from: string[]): Promise<boolean> {

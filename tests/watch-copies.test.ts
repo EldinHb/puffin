@@ -59,7 +59,7 @@ test('a copy that is deleted within a round comes back with the work of that rou
   makes({ 'n.txt': '1\n' });
   thread('Do it.');
   await ended(one.client, one.chatId);
-  const real = Worktrees.prototype.run;
+  const real = Object.getOwnPropertyDescriptor(Worktrees.prototype, 'run')!.value as Worktrees['run'];
   // Gone as soon as the tests failed in it.
   const run = vi.spyOn(Worktrees.prototype, 'run').mockImplementation(async function (this: Worktrees, ...given) {
     const did = await real.apply(this, given);
@@ -82,3 +82,13 @@ test('a copy that is deleted within a round comes back with the work of that rou
   expect([turns.length, seen]).toEqual([3, [true, true, true]]);
   expect([filesOf(one, 1), there('n.txt'), there('m.txt')]).toEqual([['m.txt'], '1', '2']);
 }, 120_000);
+
+test('what the agent makes just as the setup did is its work, because a round begins without that', async () => {
+  const one = await begun();
+  makes({ 'a.txt': SET_UP, 'made.txt': 'setup\n' });
+  thread('Do what the setup does.');
+  await ended(one.client, one.chatId);
+  expect(filesOf(one, 0)).toEqual(['a.txt', 'made.txt']);
+  // Nobody changed anything by hand.
+  expect(one.client.chat(one.chatId).items.flatMap((item) => (item.kind === 'step' ? [item.title] : []))).toEqual(['Make a copy to work in', 'Set up the copy']);
+});
