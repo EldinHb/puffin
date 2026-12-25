@@ -1,7 +1,7 @@
 import type { NeedsYouItem } from './state.ts';
-import type { ResultItem, TestRun, Turn } from './records.ts';
+import type { ResultItem, Team, TestRun, Turn } from './records.ts';
 
-/** What a chat is doing. Tasks will use the same states. */
+/** What a chat or a task is doing. */
 export type WorkState = 'new' | 'working' | 'needs-you' | 'done' | 'stopped' | 'failed' | 'accepted' | 'thrown-away';
 
 export type StatusIcon = 'new' | 'working' | 'question' | 'approval' | 'limit' | 'result' | 'problem' | 'done' | 'stopped' | 'failed' | 'accepted' | 'thrown-away';
@@ -19,6 +19,8 @@ export interface Work {
   need: NeedsYouItem | undefined;
   /** The last result, if there is one. */
   result: ResultItem | undefined;
+  /** Its team, if it has one. */
+  team?: Team | undefined;
 }
 
 /** How the tests of a result went, over all its repositories. Null when there are none. */
@@ -37,13 +39,16 @@ export function resultStatus(result: ResultItem): Pick<Status, 'text' | 'icon'> 
 }
 
 /** The only place that decides which text and icon a status has. Every list and view uses this. */
-export function statusOf({ turn, need, result }: Work): Status {
+export function statusOf({ turn, need, result, team }: Work): Status {
   if (need?.kind === 'approval') return { state: 'needs-you', text: 'Asks for approval', icon: 'approval' };
   if (need?.kind === 'question') return { state: 'needs-you', text: 'Has a question', icon: 'question' };
   if (need?.kind === 'plan') return { state: 'needs-you', text: 'Has a plan', icon: 'question' };
   if (need?.kind === 'repository') return { state: 'needs-you', text: 'Asks for a repository', icon: 'approval' };
+  if (need?.kind === 'team') return { state: 'needs-you', text: 'Proposes a team', icon: 'question' };
   if (need?.kind === 'limit') return { state: 'needs-you', text: 'Stopped at its limit', icon: 'limit' };
   if (turn?.state === 'working') return { state: 'working', text: 'Working', icon: 'working' };
+  if (team?.state === 'working') return { state: 'working', text: 'The team is working', icon: 'working' };
+  if (team?.state === 'stopped' && turn?.state !== 'failed') return team.problem ? { state: 'needs-you', text: 'The team got stuck', icon: 'problem' } : { state: 'stopped', text: 'Stopped', icon: 'stopped' };
   if (result && testsOf(result) === 'running') return { state: 'working', ...resultStatus(result) };
   if (need?.kind === 'result') return { state: 'needs-you', ...resultStatus(need) };
   switch (turn?.state) {

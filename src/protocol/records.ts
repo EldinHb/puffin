@@ -198,6 +198,23 @@ export const ChatRepository = ProjectRepository.extend({
 });
 export type ChatRepository = z.infer<typeof ChatRepository>;
 
+/** How much the workers of a team ask, whatever their agent calls it: the `kind` of a mode. Never "full". */
+export const WorkerMode = z.enum(['ask', 'edits', 'auto']);
+export type WorkerMode = z.infer<typeof WorkerMode>;
+
+/** For a chat with a team: how the team is doing. The tasks are records of their own. */
+export const Team = z.object({
+  /** The item "team" with which it began. */
+  itemId: id,
+  /** "stopped": by the user, at the limit, by a crash, or because it got no further. continueChat goes on. "done": every task is in the work of this chat, or was dropped. */
+  state: z.enum(['working', 'stopped', 'done']),
+  /** Why it stopped by itself. Null when the user stopped it. */
+  problem: Problem.nullable(),
+  /** How many messages the agents wrote to each other. */
+  messages: z.number().int(),
+});
+export type Team = z.infer<typeof Team>;
+
 export const Chat = z.object({
   id,
   projectId: id,
@@ -236,6 +253,25 @@ export const Chat = z.object({
   rewoundAt: time.nullable().default(null),
   /** When the user removed it. Windows never see removed chats. */
   removedAt: time.nullable().default(null),
+  /** Its last team, since the user approved it. The agent of this chat is the lead. */
+  team: Team.optional(),
+  /**
+   * This is a worker in the team of another chat, and never in the list of chats. The user can read along,
+   * stop it and go on with it (stopTurn, continueChat), but not write to it, and it has no result.
+   */
+  lead: z
+    .object({
+      chatId: id,
+      /** The team, as in `chat.team.itemId` of the lead. A chat can have had one before. */
+      itemId: id,
+      /** What it is called in the team, such as "Backend". Unique there. */
+      name: z.string(),
+      /** It can only read. */
+      isReviewer: z.boolean(),
+      /** The task that it is at. It does one at a time. */
+      taskId: id.nullable(),
+    })
+    .optional(),
 });
 export type Chat = z.infer<typeof Chat>;
 
@@ -254,6 +290,8 @@ export const Turn = z.object({
   isUnseen: z.boolean().optional(),
   startedAt: time,
   endedAt: time.nullable(),
+  /** "team": Puffin started it with a task or messages of other agents, so its first text is not from the user. */
+  startedBy: z.enum(['user', 'team']).optional(),
   /** The code as it was before this turn. */
   checkpointId: id.nullable(),
   /**
@@ -403,6 +441,38 @@ export const LimitItem = z.object({
 });
 export type LimitItem = z.infer<typeof LimitItem>;
 
+/** A member of a team, as it is proposed. */
+export const ProposedWorker = z.object({
+  name: z.string(),
+  agentId: id,
+  modelId: id,
+  effortId: id.nullable(),
+  isReviewer: z.boolean(),
+});
+export type ProposedWorker = z.infer<typeof ProposedWorker>;
+
+/** The agent proposes a team and waits. Nothing of it starts before the user says yes. */
+export const TeamItem = z.object({
+  ...itemBase,
+  kind: z.literal('team'),
+  /** Why, in the agent's words. */
+  note: z.string(),
+  /** The user can choose another agent, model and effort for each. The reviewer is one that Puffin adds. */
+  workers: z.array(ProposedWorker),
+  /** Titles and texts are the agent's words. `after` has the titles of the tasks that it waits for. The review is not in here. */
+  tasks: z.array(z.object({ title: z.string(), text: z.string(), worker: z.string(), after: z.array(z.string()) })),
+  /** Agents that cannot work in this team, each with the reason in words. Show them, but do not offer them. */
+  withoutAgents: z.array(z.object({ agentId: id, reason: z.string() })),
+  /** What to choose first for how much they ask. */
+  mode: WorkerMode,
+  /** In dollars: the amount to offer beside "no limit" when the chat has none. */
+  suggestedLimit: z.number(),
+  state: askState,
+  /** `isStarted` false means no, and `text` can say what should differ. */
+  answer: z.object({ isStarted: z.boolean(), text: z.string().nullable() }).nullable(),
+});
+export type TeamItem = z.infer<typeof TeamItem>;
+
 export const ChangedFile = z.object({
   path: z.string(),
   added: z.number().int(),
@@ -490,10 +560,83 @@ export const FileDiff = z.object({
 });
 export type FileDiff = z.infer<typeof FileDiff>;
 
-export const Item = z.discriminatedUnion('kind', [TextItem, StepItem, QuestionItem, ApprovalItem, PlanItem, RepositoryItem, LimitItem, ResultItem]);
+export const Item = z.discriminatedUnion('kind', [TextItem, StepItem, QuestionItem, ApprovalItem, PlanItem, RepositoryItem, LimitItem, ResultItem, TeamItem]);
 export type Item = z.infer<typeof Item>;
 /** What an agent waits for during its turn. */
-export type AskItem = QuestionItem | ApprovalItem | PlanItem | RepositoryItem;
+export type AskItem = QuestionItem | ApprovalItem | PlanItem | RepositoryItem | TeamItem;
+
+/**
+ * One piece of work in a team. It holds only what the engine saw, never what an agent says about how
+ * far it is, except for `text`, `summary`, `question` and `findings`. `taskStatus` makes one status of it.
+ */
+export const Task = z.object({
+  id,
+  /** The chat of the lead. */
+  chatId: id,
+  /** The chat of the worker. */
+  workerId: id,
+  /** The place in the plan. */
+  number: z.number().int(),
+  title: z.string(),
+  /** What has to be done, in the words of the lead. */
+  text: z.string(),
+  /** Ids of the tasks that have to be in the work of the lead first. */
+  after: z.array(id),
+  /** It changes nothing, and looks at the work of all others together. */
+  isReview: z.boolean(),
+  createdAt: time,
+  /** Null until its worker had a turn for it. */
+  startedAt: time.nullable(),
+  /** What the worker asked the lead, until the lead answers. */
+  question: z.string().nullable(),
+  /** When the worker gave it to Puffin to check. Null again when it has to go on with it. */
+  handedInAt: time.nullable(),
+  /** What the worker says that it did. Not checked. */
+  summary: z.string().nullable(),
+  /** The last check. "returned": something was wrong, and it is with the worker again. Tests are of one repository each. */
+  check: z
+    .object({
+      state: z.enum(['waiting', 'running', 'passed', 'returned']),
+      /** Files that clash with what others did meanwhile. */
+      clashes: z.array(z.string()),
+      tests: z.array(TestRun.extend({ repositoryId: id })),
+    })
+    .nullable(),
+  /** What it changed, as it was handed in. */
+  changes: z.array(z.object({ repositoryId: id, files: z.array(ChangedFile) })),
+  /** When it came into the work of the lead. For a review: when it was over. */
+  takenInAt: time.nullable(),
+  /** What the reviewer found in it, the last round last. Not checked. */
+  findings: z.array(z.object({ text: z.string(), round: z.number().int(), isSolved: z.boolean() })),
+  /** A review saw the work as it is now. Null again when something in it changes, and always when the team has no review. */
+  reviewedAt: time.nullable(),
+  /** The lead took it out of the plan. */
+  droppedAt: time.nullable(),
+});
+export type Task = z.infer<typeof Task>;
+
+/** What agents of a team write to each other, and what Puffin tells them. The user can read all of it. */
+export const AgentMessage = z.object({
+  id,
+  /** The chat of the lead. */
+  chatId: id,
+  number: z.number().int(),
+  /** The chat of who wrote it: a worker or the lead. Null for Puffin itself. */
+  from: id.nullable(),
+  to: z.array(id).min(1),
+  /** What it is about, if that is one task. */
+  taskId: id.nullable(),
+  /** "question": of a worker to the lead. "handed-in": the summary of a task that came in. "finding": of the reviewer. */
+  kind: z.enum(['message', 'question', 'handed-in', 'finding']),
+  /** Markdown. */
+  text: z.string(),
+  /** It wakes who gets it. */
+  needsAnswer: z.boolean(),
+  createdAt: time,
+  /** Who does not have it yet. */
+  waitingFor: z.array(id),
+});
+export type AgentMessage = z.infer<typeof AgentMessage>;
 
 export const Checkpoint = z.object({
   id,
@@ -529,6 +672,8 @@ export const AgentMode = Choice.extend({
   kind: z.enum(['ask', 'edits', 'plan', 'auto', 'full']),
   /** The agent refuses to change to it during a turn. The window says so beforehand. */
   onlyBetweenTurns: z.boolean().optional(),
+  /** Why workers of a team cannot have it. */
+  notForWorkers: z.string().optional(),
 });
 export type AgentMode = z.infer<typeof AgentMode>;
 

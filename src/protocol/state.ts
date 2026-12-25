@@ -1,7 +1,7 @@
 import type { BridgeEvent } from './bridge.ts';
 import type { Change, Snapshot } from './messages.ts';
 import type { Problem } from './problem.ts';
-import type { Agent, AskItem, Chat, Item, LimitItem, LowRoom, Project, Repository, ResultItem, Turn, Usage } from './records.ts';
+import type { Agent, AgentMessage, ApprovalItem, AskItem, Chat, Item, LimitItem, LowRoom, Project, Repository, ResultItem, Task, Turn, Usage } from './records.ts';
 import { statusOf, testsOf, type Status } from './status.ts';
 
 /** A chat as the window knows it. */
@@ -12,6 +12,17 @@ export interface ChatState {
   /** In order, as are the items. */
   turns: Turn[];
   items: Item[];
+  /** Only when it has, or had, a team (`chat.team`). */
+  team?: TeamState;
+}
+
+export interface TeamState {
+  /** As chats of their own, with `chat.lead`. Use loadChat for all that one did. */
+  workers: ChatState[];
+  /** In the order of the plan, without what was dropped. */
+  tasks: Task[];
+  /** Null until loadMessages. */
+  messages: AgentMessage[] | null;
 }
 
 export interface ClientState {
@@ -23,6 +34,7 @@ export interface ClientState {
   /** Of all projects and chats. Find one with repositoryOf. */
   repositories: Repository[];
   agents: Agent[];
+  /** Without the workers of teams: those are in the chat of their lead. Find any with `chatOf`. */
   chats: ReadonlyMap<string, ChatState>;
   /** The disk is nearly full, and what Puffin keeps takes a part of it. Say it, and offer the list of `listKept`. */
   lowRoom: LowRoom | null;
@@ -56,14 +68,27 @@ export function nextState(state: ClientState, event: BridgeEvent): ClientState {
         turns: event.turns,
         items: event.items,
       }));
+    case 'messages':
+      return updateTeam(state, event.chatId, (team) => ({ ...team, messages: event.messages }));
     case 'change':
       return applyChange(state, event.change);
   }
 }
 
+/** A chat, or the one of a worker. */
+export function chatOf({ chats }: Pick<ClientState, 'chats'>, id: string): ChatState | undefined {
+  const chat = chats.get(id);
+  if (chat) return chat;
+  for (const { team } of chats.values()) {
+    const worker = team?.workers.find((one) => one.chat.id === id);
+    if (worker) return worker;
+  }
+  return undefined;
+}
+
 /** The status of a chat, for every place that shows it. */
 export function chatStatus(chat: ChatState): Status {
-  return statusOf({ turn: chat.turns.at(-1), need: needsOf(chat)[0], result: chat.items.findLast((item) => item.kind === 'result') });
+  return statusOf({ turn: chat.turns.at(-1), need: needsOf(chat)[0], result: chat.items.findLast((item) => item.kind === 'result'), team: chat.chat.team });
 }
 
 /** The repositories of a project or a chat, in order. The first is where the agent starts. */
@@ -71,10 +96,11 @@ export function repositoriesOf(state: Pick<ClientState, 'repositories'>, { repos
   return repositories.flatMap(({ repositoryId }) => state.repositories.find(({ id }) => id === repositoryId) ?? []);
 }
 
-/** What a chat used up to now, with the turn that is going on. Null when nothing was reported. */
-export function usedBy({ chat, turns }: Pick<ChatState, 'chat' | 'turns'>): Usage | null {
+/** What a chat used up to now, with the turn that is going on and with its team. Null when nothing was reported. */
+export function usedBy({ chat, turns, team }: Pick<ChatState, 'chat' | 'turns' | 'team'>): Usage | null {
   const now = turns.at(-1)?.state === 'working' ? turns.at(-1)!.usage : null;
-  return chat.used && now ? addUsage(chat.used, now) : (chat.used ?? now);
+  const all = [chat.used, now, ...(team?.workers ?? []).map(usedBy)].filter((one) => one !== null);
+  return all.length ? all.reduce(addUsage) : null;
 }
 
 /** Dollars count where they are known. Nothing beside something unknown is not an amount. */
@@ -90,39 +116,48 @@ export function addUsage(one: Usage, other: Usage): Usage {
 
 export type NeedsYouItem = AskItem | LimitItem | ResultItem;
 
-/** Everything that waits for the user, oldest first. */
+/** Everything that waits for the user, oldest first. What a worker of a team asks is with the chat of its lead; `workerOf` says who. */
 export function needsYou(state: Pick<ClientState, 'chats'>): { chat: Chat; item: NeedsYouItem }[] {
   return [...state.chats.values()]
     .flatMap((chat) => needsOf(chat).map((item) => ({ chat: chat.chat, item })))
     .sort((a, b) => a.item.createdAt - b.item.createdAt);
 }
 
-/** A result only asks for attention when the work is over: not while the agent or the tests run, and not after a stop. */
-function needsOf({ turns, items }: ChatState): NeedsYouItem[] {
-  const isOver = turns.at(-1)?.state === 'done';
-  return items.filter((item): item is NeedsYouItem => {
+/** The worker of the team of this chat that an item is from. Undefined for the agent of the chat itself. */
+export const workerOf = ({ team }: ChatState, item: Item): Chat | undefined => team?.workers.find(({ chat }) => chat.id === item.chatId)?.chat;
+
+/** What the workers of the team of this chat ask the user, oldest first. Show it in this chat. */
+export const teamAsks = ({ team }: ChatState): ApprovalItem[] =>
+  (team?.workers ?? []).flatMap(({ items }) => items.filter((item): item is ApprovalItem => item.kind === 'approval' && item.state === 'open')).sort((a, b) => a.createdAt - b.createdAt);
+
+/** A result only asks for attention when the work is over: not while an agent or the tests run, and not after a stop. */
+function needsOf(chat: ChatState): NeedsYouItem[] {
+  const { turns, items } = chat;
+  const isOver = turns.at(-1)?.state === 'done' && chat.chat.team?.state !== 'working';
+  const own = items.filter((item): item is NeedsYouItem => {
     if (item.kind === 'limit') return item.state === 'open';
     if (item.kind === 'result') return item.state === 'partly-accepted' || (item.state === 'open' && isOver && testsOf(item) !== 'running');
     return waitsForUser(item);
   });
+  return [...teamAsks(chat), ...own];
 }
 
 /** Whether the agent waits for an answer to this during its turn. */
 export function waitsForUser(item: Item): item is AskItem {
-  return (item.kind === 'question' || item.kind === 'approval' || item.kind === 'plan' || item.kind === 'repository') && item.state === 'open';
+  return (item.kind === 'question' || item.kind === 'approval' || item.kind === 'plan' || item.kind === 'repository' || item.kind === 'team') && item.state === 'open';
 }
 
 function fromSnapshot(snapshot: Snapshot): ClientState {
-  const chats = new Map<string, ChatState>();
-  for (const chat of snapshot.chats) {
-    chats.set(chat.id, {
-      chat,
-      loaded: false,
-      turns: snapshot.turns.filter((turn) => turn.chatId === chat.id),
-      items: snapshot.items.filter((item) => item.chatId === chat.id),
-    });
-  }
+  const chats = new Map(snapshot.chats.map((chat) => [chat.id, withRecords(chat, snapshot)]));
   return { ...emptyState, projects: snapshot.projects, repositories: snapshot.repositories, agents: snapshot.agents, chats, lowRoom: snapshot.lowRoom };
+}
+
+/** A chat of which only the last things are known, with its team. */
+function withRecords(chat: Chat, all: Pick<Snapshot, 'turns' | 'items' | 'workers' | 'tasks'>): ChatState {
+  const only = <T extends { chatId: string }>(records: T[]) => records.filter(({ chatId }) => chatId === chat.id);
+  const workers = all.workers.filter(({ lead }) => lead?.chatId === chat.id).map((worker) => withRecords(worker, all));
+  const tasks = only(all.tasks).reduce(insertTask, []);
+  return { chat, loaded: false, turns: only(all.turns), items: only(all.items), ...((chat.team || workers.length || tasks.length) && { team: { workers, tasks, messages: null } }) };
 }
 
 function applyChange(state: ClientState, change: Change): ClientState {
@@ -147,9 +182,18 @@ function applyChange(state: ClientState, change: Change): ClientState {
       return { ...state, chats };
     }
     case 'chat-restored': {
-      const { chat, turns, items } = change;
-      return { ...state, chats: new Map(state.chats).set(chat.id, { chat, loaded: false, turns, items }) };
+      return { ...state, chats: new Map(state.chats).set(change.chat.id, withRecords(change.chat, change)) };
     }
+    case 'worker':
+      return updateTeam(state, change.chat.lead!.chatId, (team) => {
+        const known = team.workers.find(({ chat }) => chat.id === change.chat.id);
+        const now = known ? { ...known, chat: change.chat } : { chat: change.chat, loaded: true, turns: [], items: [] };
+        return { ...team, workers: known ? team.workers.map((one) => (one === known ? now : one)) : [...team.workers, now] };
+      });
+    case 'task':
+      return updateTeam(state, change.task.chatId, (team) => ({ ...team, tasks: insertTask(team.tasks, change.task) }));
+    case 'agent-message':
+      return updateTeam(state, change.message.chatId, (team) => (team.messages ? { ...team, messages: insert(team.messages, change.message) } : team));
     case 'turns-removed':
       return updateChat(state, change.chatId, (chat) => {
         const gone = new Set(chat.turns.filter((turn) => turn.number >= change.from).map((turn) => turn.id));
@@ -178,9 +222,28 @@ function applyChange(state: ClientState, change: Change): ClientState {
 
 function updateChat(state: ClientState, chatId: string, update: (chat: ChatState) => ChatState): ClientState {
   const chat = state.chats.get(chatId);
-  if (!chat) return state;
+  if (!chat) return updateWorker(state, chatId, update);
   const next = update(chat);
   return next === chat ? state : { ...state, chats: new Map(state.chats).set(chatId, next) };
+}
+
+function updateWorker(state: ClientState, workerId: string, update: (chat: ChatState) => ChatState): ClientState {
+  const lead = [...state.chats.values()].find(({ team }) => team?.workers.some(({ chat }) => chat.id === workerId));
+  if (!lead) return state;
+  const workers = lead.team!.workers.map((one) => (one.chat.id === workerId ? update(one) : one));
+  if (workers.every((one, index) => one === lead.team!.workers[index])) return state;
+  return updateTeam(state, lead.chat.id, (team) => ({ ...team, workers }));
+}
+
+function updateTeam(state: ClientState, chatId: string, update: (team: TeamState) => TeamState): ClientState {
+  const chat = state.chats.get(chatId);
+  if (!chat) return state;
+  return { ...state, chats: new Map(state.chats).set(chatId, { ...chat, team: update(chat.team ?? { workers: [], tasks: [], messages: null }) }) };
+}
+
+function insertTask(list: Task[], task: Task): Task[] {
+  const others = list.filter(({ id }) => id !== task.id);
+  return task.droppedAt === null ? [...others, task].sort((a, b) => a.number - b.number) : others;
 }
 
 function replace<T extends { id: string }>(list: T[], record: T): T[] {

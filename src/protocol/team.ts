@@ -1,0 +1,98 @@
+import type { Agent, AgentMode, ResultItem, Task, WorkerMode } from './records.ts';
+import { teamAsks, type ChatState } from './state.ts';
+import { resultStatus, type Status } from './status.ts';
+
+/** The columns of the board, in order. */
+export type Column = 'plan' | 'build' | 'check' | 'finish';
+export const COLUMNS: { id: Column; name: string }[] = [
+  { id: 'plan', name: 'Plan' },
+  { id: 'build', name: 'Build' },
+  { id: 'check', name: 'Check' },
+  { id: 'finish', name: 'Finish' },
+];
+
+export type TaskStatus = Status & { column: Column };
+
+const NOT_BEGUN = { column: 'plan', state: 'new', icon: 'new' } as const;
+const DONE = { column: 'finish', state: 'done', icon: 'done' } as const;
+
+/**
+ * The only place that decides in which column a task is and what it says. It looks at what the engine
+ * saw. `chat` is the chat of the lead.
+ */
+export function taskStatus(chat: ChatState, task: Task): TaskStatus {
+  const { tasks, workers } = chat.team!;
+  const isStopped = chat.chat.team?.state === 'stopped';
+  const worker = workers.find((one) => one.chat.id === task.workerId);
+  const isAtIt = worker?.chat.lead?.taskId === task.id;
+  const turn = isAtIt ? worker?.turns.at(-1) : undefined;
+
+  if (task.takenInAt !== null) {
+    const review = tasks.find(({ isReview }) => isReview);
+    if (!task.isReview && review && task.reviewedAt === null) {
+      const isLooking = workers.find((one) => one.chat.id === review.workerId)?.turns.at(-1)?.state === 'working' && !isStopped;
+      return { column: 'check', state: isLooking ? 'working' : 'new', text: isLooking ? 'Being reviewed' : 'Waits for the review', icon: isLooking ? 'working' : 'new' };
+    }
+    return finished(chat, task);
+  }
+
+  if (task.startedAt === null) {
+    const first = tasks.find(({ id, takenInAt }) => task.after.includes(id) && takenInAt === null);
+    if (first) return { ...NOT_BEGUN, text: task.isReview ? 'Waits for the others' : `Waits for “${first.title}”` };
+    return { ...NOT_BEGUN, text: isStopped ? 'Not started' : 'Waits for its turn' };
+  }
+
+  // A reviewer builds nothing.
+  const column = task.isReview ? 'check' : 'build';
+  if (isAtIt && teamAsks(chat).some(({ chatId }) => chatId === task.workerId)) return { column, state: 'needs-you', text: 'Asks for approval', icon: 'approval' };
+  if (task.handedInAt !== null) {
+    const isRunning = task.check?.state === 'running' && !isStopped;
+    const isTesting = isRunning && task.check!.tests.some(({ state }) => state === 'running');
+    return { column: 'check', state: isRunning ? 'working' : 'new', text: isTesting ? 'Running the tests' : isRunning ? 'Being checked' : 'Waits for its check', icon: isRunning ? 'working' : 'new' };
+  }
+  if (turn?.state === 'working') return { column, state: 'working', text: doing(task), icon: 'working' };
+  if (turn?.state === 'failed') return { column, state: 'failed', text: 'Failed', icon: 'failed' };
+  if (isStopped || turn?.state === 'stopped') return { column, state: 'stopped', text: 'Stopped', icon: 'stopped' };
+  if (task.question !== null) return { column, state: 'new', text: 'Waits for the lead', icon: 'new' };
+  return { column, state: 'new', text: 'Waits for its turn', icon: 'new' };
+}
+
+/** What its worker is at, from why it has the task. */
+function doing({ isReview, check, findings }: Task): string {
+  const open = findings.filter(({ isSolved }) => !isSolved).length;
+  if (isReview) return 'Reviewing';
+  if (check?.state === 'returned') return check.clashes.length ? 'Solving a clash' : 'Tests failed, trying again';
+  return open ? `Working on ${open} ${open === 1 ? 'finding' : 'findings'}` : 'Working';
+}
+
+function finished(chat: ChatState, { isReview, findings }: Task): TaskStatus {
+  const open = findings.filter(({ isSolved }) => !isSolved).length;
+  const isOver = chat.chat.team?.state === 'done';
+  const result = isOver && chat.items.findLast((item): item is ResultItem => item.kind === 'result');
+  if (result && result.state === 'accepted') return { ...DONE, state: 'accepted', text: 'Accepted', icon: 'accepted' };
+  if (result && result.state === 'thrown-away') return { ...DONE, state: 'thrown-away', text: 'Thrown away', icon: 'thrown-away' };
+  if (isReview) return { ...DONE, text: 'Done' };
+  if (open) return { ...DONE, text: `${open} ${open === 1 ? 'finding' : 'findings'} left open`, icon: 'problem' };
+  if (result && (result.state === 'open' || result.state === 'partly-accepted')) return { ...DONE, ...resultStatus(result) };
+  return { ...DONE, text: isOver ? 'Done' : 'Waits for the others' };
+}
+
+/** How far a team is: how many of its tasks are finished. */
+export const progressOf = (chat: ChatState) => {
+  const tasks = chat.team?.tasks ?? [];
+  return { done: tasks.filter((task) => taskStatus(chat, task).column === 'finish').length, all: tasks.length };
+};
+
+/**
+ * The mode that a worker of this agent gets when the user chooses how much workers ask: that kind, or
+ * else the nearest that asks more. Null when the agent has none that a worker can have. Say it when `kind` differs.
+ */
+export function workerMode({ modes, models }: Pick<Agent, 'modes' | 'models'>, modelId: string, wanted: WorkerMode): AgentMode | null {
+  const without = models.find(({ id }) => id === modelId)?.withoutModes ?? [];
+  const careful: WorkerMode[] = ['ask', 'edits', 'auto'];
+  for (const kind of careful.slice(0, careful.indexOf(wanted) + 1).reverse()) {
+    const mode = modes.find((one) => one.kind === kind && !one.notForWorkers && !without.some(({ modeId }) => modeId === one.id));
+    if (mode) return mode;
+  }
+  return null;
+}
