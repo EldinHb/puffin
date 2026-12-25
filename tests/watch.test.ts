@@ -1,11 +1,12 @@
 import { symlinkSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { expect, test } from 'vitest';
 import { eventually } from './engine-client.ts';
 import { refusal } from './github-client.ts';
 import { answerCard, answers, asked, cards, comment, commits, ended, fixes, github, plugin, project, pull, pushByOther, repo, rounds, thread, tip, turns, watched, works, written } from './watch-client.ts';
-import { git, gitIn } from './worktree-client.ts';
+import { git, gitIn, home, write } from './worktree-client.ts';
 import { wholeOf } from './whole-of.ts';
 
 /** Long enough for several looks. */
@@ -163,6 +164,44 @@ test('the tests of the project run first, and the agent gets one try to solve wh
   await answerCard(client, cards(client, chatId)[0]!);
   await ended(client, chatId);
   expect(rounds(client, chatId)[0]).toMatchObject({ tests: { state: 'passed' } });
+});
+
+test('what an agent leaves in a copy, such as in node_modules, does not run in the next round', async () => {
+  const { client, chatId, repositoryId } = await watched();
+  // The setup is on the commit of the user from before the agent, also when they have its work meanwhile.
+  await client.ask('updateRepository', { repositoryId, setup: 'mkdir -p node_modules; git rev-parse HEAD > node_modules/tool', test: 'cat node_modules/tool' });
+  const first = git('rev-parse', 'main');
+  works(async (input, events) => {
+    await fixes(input, events);
+    write('node_modules/tool', 'FROM-THE-AGENT\n', input.repositories[0].folder);
+  });
+  thread('Do it.');
+  await ended(client, chatId);
+  git('merge', '-q', 'warm', '-m', 'Mine');
+  works(async (input, events) => {
+    write('b.txt', 'more\n', input.repositories[0].folder);
+    await fixes(input, events);
+  });
+  thread('And this.');
+  await ended(client, chatId, 2);
+  expect(rounds(client, chatId).map(({ tests }) => tests?.output.trim())).toEqual(['FROM-THE-AGENT', first]);
+  expect(rounds(client, chatId)[1]!.files.map(({ path }) => path)).toEqual(['b.txt']);
+  expect(commits()).toBe(3);
+});
+
+test('tests that need something of the user say what, and the user can open it for this watch', async () => {
+  const data = join(home, 'for-the-tests/set.json');
+  write('for-the-tests/set.json', 'SET\n', home);
+  const { client, chatId, repositoryId } = await watched();
+  await client.ask('updateRepository', { repositoryId, test: `cat '${data}'` });
+  thread('Do it.');
+  const card = await asked(client, chatId, 'tests-fail');
+  expect(card).toMatchObject({ asksFor: [data], text: expect.stringContaining('You can open it') as string });
+  await expect(answerCard(client, card, { open: [homedir()] })).rejects.toThrow('It holds everything you have');
+  await answerCard(client, card, { open: [data] });
+  await ended(client, chatId);
+  expect(rounds(client, chatId)[0]!.tests).toMatchObject({ state: 'passed', output: 'SET\n' });
+  expect(turns.at(-1)!.opened).toEqual([data]);
 });
 
 test('a push of somebody else in between: once the work begins again, and then the user decides', async () => {

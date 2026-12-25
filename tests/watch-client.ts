@@ -105,7 +105,7 @@ export async function asked(client: TestClient, chatId: string, why: WatchItem['
   await eventually(() => expect(cards(client, chatId).filter(({ state }) => state === 'open').map((one) => one.why)).toContain(why));
   return cards(client, chatId).find((one) => one.why === why && one.state === 'open')!;
 }
-export const answerCard = (client: TestClient, item: WatchItem, more: { goOn?: boolean; text?: string | null; also?: string[] } = {}) => client.call(plugin, 'answerWatch', { ...naming(item), goOn: true, text: null, also: [], ...more });
+export const answerCard = (client: TestClient, item: WatchItem, more: { goOn?: boolean; text?: string | null; also?: string[]; open?: string[] } = {}) => client.call(plugin, 'answerWatch', { ...naming(item), goOn: true, text: null, also: [], ...more });
 
 /** The branch of the pull request on the remote. */
 export const tip = () => gitIn(repo.git, 'rev-parse', 'warm');

@@ -137,7 +137,7 @@ interface Record_ {
   quiet: { key: string; since: number } | null;
   round: Round | null;
   /** Why it waits for the user. */
-  card: { id: string; why: Why; text: string; note: string | null; units: Unit[] } | null;
+  card: { id: string; why: Why; text: string; note: string | null; units: Unit[]; asksFor?: string[] } | null;
   problem: Problem | null;
   troubles: number;
   /** The user turned it off while it was sending. */
@@ -226,7 +226,7 @@ export class Watching {
     this.finish(one);
   }
 
-  answer({ goOn, text, also, ...id }: ItemId & { goOn: boolean; text: string | null; also: string[] }) {
+  answer({ goOn, text, also, open = [], ...id }: ItemId & { goOn: boolean; text: string | null; also: string[]; open?: string[] }) {
     const { host } = this.tools;
     const item = findItem(host, id, 'watch');
     const one = this.all.get(item.source.url);
@@ -238,6 +238,7 @@ export class Watching {
     const from = item.comments.map(({ author }) => author.toLowerCase());
     const unknown = also.find((name) => !from.includes(name.toLowerCase()));
     if (unknown !== undefined) throw new ProblemError('invalid', `“${unknown}” wrote none of these comments.`);
+    if (open.length) host.chats.openFor(one.chatId, open);
     if (item.why === 'stranger') {
       one.alsoFrom = [...new Set([...one.alsoFrom, ...also.map((name) => name.toLowerCase())])];
       Object.assign(one, { fullAt: 0, nextAt: 0 });
@@ -318,13 +319,13 @@ export class Watching {
         askedAgain: Object.entries(round.askAgain ?? {}).flatMap(([login, isDone]) => (isDone ? [login] : [])), state: card || one.hasEnded ? 'stopped' : round.phase === 'sending' ? 'sending' : 'working',
       });
     }
-    if (card && !host.chats.item(card.id)) put(card.id, { kind: 'watch', source, why: card.why, text: card.text, note: card.note, comments: commentsOf(card.units), state: 'open' });
+    if (card && !host.chats.item(card.id)) put(card.id, { kind: 'watch', source, why: card.why, text: card.text, note: card.note, comments: commentsOf(card.units), ...(card.asksFor && { asksFor: card.asksFor }), state: 'open' });
   }
 
   /** Waits for the user. */
-  private ask(one: Record_, why: Why, text: string, note: string | null = null, units = one.round?.units ?? []): false {
+  private ask(one: Record_, why: Why, text: string, note: string | null = null, units = one.round?.units ?? [], asksFor?: string[]): false {
     const sent = one.round && !isUnsent(one.round);
-    one.card = { id: randomUUID(), why, text: `${text}${sent ? ' What was sent until then is in this round.' : ' Nothing was pushed or answered.'}`, note: note && visible(note), units };
+    one.card = { id: randomUUID(), why, text: `${text}${sent ? ' What was sent until then is in this round.' : ' Nothing was pushed or answered.'}`, note: note && visible(note), units, ...(asksFor && { asksFor }) };
     this.save(one);
     this.show(one);
     return false;
@@ -618,7 +619,9 @@ export class Watching {
       round.tests = await host.chats.runTests(one.chatId);
       if (one.hasEnded) return false;
       if (round.tests?.state === 'failed') {
-        if (round.isFixing) return this.ask(one, 'tests-fail', 'The tests still fail after the agent tried to solve it.', round.tests.output.slice(-LONGEST_OUTPUT));
+        const { wants } = round.tests;
+        const closed = wants ? ' They ask for something of yours that is closed when an agent works by itself. You can open it for this pull request. Then the agent can read it too.' : '';
+        if (round.isFixing) return this.ask(one, 'tests-fail', `The tests still fail after the agent tried to solve it.${closed}`, round.tests.output.slice(-LONGEST_OUTPUT), round.units, wants);
         round.isFixing = true;
         return this.letWork(one, round, { text: round.tests.output.slice(-LONGEST_OUTPUT), instructions: `The tests of the project fail with your work: \`${round.tests.command}\`. What it printed is below. Solve it, and give your answers again with propose_answers where they changed. When they failed before your work too, or cannot run here, say so in your answer and stop.` });
       }

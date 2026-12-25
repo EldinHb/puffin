@@ -334,8 +334,9 @@ export const fakeGit = (pace = 15) => ({
           if (watch) setWatch(watch, { state: 'ended' });
           return {};
         },
-        answerWatch: ({ itemId, goOn: isOn, text, also }) => {
-          const { source } = openItem(itemId, 'watch');
+        answerWatch: ({ itemId, goOn: isOn, text, also, open = [] }) => {
+          const { source, chatId } = openItem(itemId, 'watch');
+          if (open.length) host.chats.openFor(chatId, open);
           host.chats.changeItem(itemId, { state: 'done' });
           const watch = watchOf(source.url);
           if (!watch) return {};
