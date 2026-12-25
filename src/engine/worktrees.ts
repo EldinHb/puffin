@@ -5,10 +5,10 @@ import { isDeepStrictEqual } from 'node:util';
 import { ProblemError, type ChangedFile, type Chat, type ChatRepository, type FileDiff, type Item, type Kept, type Problem, type Repository, type ResultItem, type Turn, type Worktree } from '../protocol/index.ts';
 import { branchOf, commitAsUser, commitAt, hiddenCommit, isAncestor, mergeFrom, parentsOf, treeOf, type Merged } from './commits.ts';
 import { cloneFiles, cloneFolder } from './clone.ts';
-import { clashesIn, clashesOf, inNewCopy, isOpen, namesOf, stillClashing, stillOpen, unfinishedIn, withClashes, type Clash } from './clashes.ts';
+import { clashesIn, clashesOf, inNewCopy, isOpen, namesOf, stillClashing, stillOpen, unfinishedIn, withClashes, withSolved, type Clash } from './clashes.ts';
 import type { Accepted, Copies, Finished, Recovered, TellSaved } from './copies.ts';
 import { gitPlacesOf, runsOwnHook } from './folder.ts';
-import { capture, changedFiles, checkpointCommit, deleteCheckpoint, fillWorktree, git, GitError, isBinaryText, keepCommit, putWorktree, repositoryOf, uncommittedIn, withEntriesOf, withoutSubmodules } from './git.ts';
+import { capture, changedFiles, checkpointCommit, deleteCheckpoint, fillWorktree, git, GitError, isBinaryText, putWorktree, replaceKept, repositoryOf, uncommittedIn, withEntriesOf, withoutSubmodules } from './git.ts';
 import type { Job, Put, SetUp } from './jobs.ts';
 import { countDays } from './days.ts';
 import { deleteKept, digestOf, emptyKept, identityOf, ifMissing, isProven, isWithin, keptIn, keptPlaceOf, moveAside, stays, type About } from './kept.ts';
@@ -311,9 +311,12 @@ export class Worktrees implements Copies {
   private async openIn(chat: Chat, { repositoryId, worktree: { top } }: Pick<Mine, 'repositoryId' | 'worktree'>, tree: string, isRight = false): Promise<Clash[]> {
     const last = this.store.checkpointIn(repositoryId, chat.id);
     const known = last ? await clashesIn(last.repository, last.commit) : [];
-    const open = await stillOpen(top, tree, known.filter(({ isOwn }) => !isOwn), isRight);
+    const open = await stillOpen(top, tree, known.filter(({ isOwn, isSolved }) => !isOwn && !isSolved), isRight);
     const own = (await unfinishedIn(top, tree, known)).filter(({ path }) => !open.some((one) => one.path === path));
-    return [...open, ...own.map((one) => (isRight && !one.markers.length ? { ...one, isSettled: true as const } : one))];
+    const now = [...open, ...own.map((one) => (isRight && !one.markers.length ? { ...one, isSettled: true as const } : one))];
+    // Lines with the names of the two sides are never meant, whatever was said of the file before.
+    const back = (await stillOpen(top, tree, known.filter(({ markers }) => markers.length), true)).filter(({ path }) => !now.some((one) => one.path === path));
+    return withSolved([...now, ...back.map(({ path, left, markers }) => ({ path, left, markers }))], known);
   }
 
   /** The files are there, and a merge that the agent had begun is not. What clashed in it still does. */
@@ -321,7 +324,7 @@ export class Worktrees implements Copies {
     const clashes = await clashesIn(last.repository, last.commit);
     if (!clashes.some(({ isOwn }) => isOwn)) return;
     const [head] = await parentsOf(last.repository, last.commit);
-    await this.keep(chat.id, repositoryId, `now-${chat.id}`, await hiddenCommit(last.repository, await treeOf(last.repository, last.commit), [head!], withClashes('Puffin', inNewCopy(clashes))));
+    await this.keep(chat.id, repositoryId, `now-${chat.id}`, await hiddenCommit(last.repository, await treeOf(last.repository, last.commit), [head!], withClashes('Puffin', withSolved(inNewCopy(clashes), clashes))));
   }
 
   /** The same when the copy is not there now. Then it is how the last turn left it. */
@@ -365,16 +368,12 @@ export class Worktrees implements Copies {
 
   private async keep(chatId: string, repositoryId: string, id: string, commit: string) {
     const repository = await this.repositoryOf(repositoryId);
-    await this.forget(repositoryId, chatId, id);
-    await keepCommit(repository, id, commit);
-    this.store.addCheckpoint({ id, chatId, commit, createdAt: Date.now() }, repositoryId, repository);
-  }
-
-  private async forget(repositoryId: string, chatId: string, id: string) {
     const known = this.store.checkpointIn(repositoryId, chatId, id);
-    if (!known) return;
-    await deleteCheckpoint(known.repository, id, known.commit).catch(() => {}); // Someone else may have.
-    this.store.removeCheckpoint(id, known.repository);
+    await replaceKept(repository, id, commit);
+    if (known) this.store.removeCheckpoint(id, known.repository);
+    this.store.addCheckpoint({ id, chatId, commit, createdAt: Date.now() }, repositoryId, repository);
+    // The repository of the user was somewhere else then.
+    if (known && known.repository !== repository) await deleteCheckpoint(known.repository, id, known.commit).catch(() => {});
   }
 
   private repositoryOf(repositoryId: string) {
@@ -697,7 +696,9 @@ export class Worktrees implements Copies {
     this.store.putJob(job);
     for (const { repositoryId, top, clashes = [], ...put } of job.puts) {
       const repository = await this.repositoryOf(repositoryId);
-      const commit = await hiddenCommit(repository, put.tree, [put.head], withClashes('Puffin', clashes));
+      const last = this.store.checkpointIn(repositoryId, job.chatId);
+      const known = last ? await clashesIn(last.repository, last.commit) : [];
+      const commit = await hiddenCommit(repository, put.tree, [put.head], withClashes('Puffin', withSolved(clashes, known)));
       const chat = this.store.chat(job.chatId);
       const one = chat && this.all(chat).find((mine) => mine.repositoryId === repositoryId);
       // One that is gone gets this when it is made again, for the next message.

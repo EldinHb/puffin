@@ -363,6 +363,51 @@ test('the user can mean a line that looks like the middle, and not the rest of t
   await expectAccepted(begun);
 });
 
+for (const [how, [away, solve, back]] of Object.entries({
+  'a stash': ['git stash -q', 'echo solved > other.txt', 'rm other.txt; git checkout -q -- .; git stash pop -q'],
+  'a reset': ['git commit -qam marked', SOLVED, 'git reset -q --hard HEAD'],
+  'a stash, long after': ['git stash -q', `${SOLVED}; git commit -qam solved; echo solved > other.txt`, 'git checkout -q stash@{0} -- a.txt'],
+} satisfies Record<string, [string, string, string]>)) {
+  test(`markers that come back with ${how} are open again, also after a rewind, its undo, a restart and in a new copy`, async () => {
+    let begun = await clashing(AGENT, mine);
+    await letAgentSolve(begun);
+    await begun.say(away);
+    await begun.say(solve);
+    expect([clashesOf(begun), result(begun).problem]).toEqual([[], null]);
+    await begun.say('echo n > n.txt');
+    begun = await restart(begun.chatId);
+    await begun.say(back);
+    expect(readFileSync(inCopy(begun, 'a.txt'), 'utf8')).toMatch(MARKED);
+    await expectOpen(begun, 'a.txt');
+    const { turns } = begun.client.chat(begun.chatId);
+    await begun.client.ask('rewind', { chatId: begun.chatId, turnId: turns.at(-1)!.id });
+    expect(clashesOf(begun)).toEqual([]);
+    await begun.client.ask('undoRewind', { chatId: begun.chatId });
+    await expectOpen(begun, 'a.txt');
+    rmSync(copiesRoot, { recursive: true, force: true });
+    await begun.say(SOLVED);
+    await expectAccepted(begun);
+  });
+}
+
+test('markers come back in a copy that is made again, that went back to before the clash, or that begins anew', async () => {
+  let begun = await clashing(AGENT, mine);
+  await letAgentSolve(begun);
+  const marked = readFileSync(inCopy(begun, 'a.txt'), 'utf8');
+  await begun.say(SOLVED);
+  rmSync(copiesRoot, { recursive: true, force: true });
+  await begun.say('echo n > n.txt');
+  begun = await restart(begun.chatId);
+  writeFileSync(inCopy(begun, 'a.txt'), marked);
+  expect(await lookAgain(begun)).toEqual(['a.txt']);
+  await begun.client.ask('rewind', { chatId: begun.chatId, turnId: begun.client.chat(begun.chatId).turns[1]!.id });
+  await begun.say(SOLVED);
+  await begun.client.ask('throwAwayResult', naming(result(begun)));
+  writeFileSync(inCopy(begun, 'a.txt'), marked);
+  await begun.say('echo n > n.txt');
+  await expectOpen(begun, 'a.txt');
+});
+
 test('a merge of the agent itself that is right as it is, and one in a copy that is made again', async () => {
   commit('before', () => write('p.bin', binary('0')));
   const begun = await begin(["git checkout -q -b other", "printf '\\0other' > p.bin", 'git commit -qam other', 'git checkout -q -', "printf '\\0agent' > p.bin", 'git commit -qam agent', 'git merge other'].join('; '));

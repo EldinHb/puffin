@@ -1,4 +1,5 @@
 import { basename, isAbsolute } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { ProblemError } from '../protocol/index.ts';
 import { sidesOf, type Merged } from './commits.ts';
 import { entriesOf, filesWith, git, isBinaryText, isLargeFile, withEntries, type Entry } from './git.ts';
@@ -18,6 +19,8 @@ export interface Clash {
   isOwn?: true;
   /** The user said that it is right as it is, and git keeps calling it open. */
   isSettled?: true;
+  /** Dealt with. It stays in the list, because its markers can come back, such as from a stash. */
+  isSolved?: true;
 }
 
 type Entries = Map<string, Entry>;
@@ -143,6 +146,11 @@ export const namesOf = (paths: string[]) => `${paths.slice(0, 5).join(', ')}${pa
 /** The same words on the card and at Accept. */
 export const stillClashing = (paths: string[]) =>
   new ProblemError('conflict', `${paths.length === 1 ? 'One file still clashes' : `${paths.length} files still clash`} with the newer commits: ${namesOf(paths)}.`, 'Let the agent go on, or solve it yourself in the copy. A file without conflict markers counts as solved when you change or delete it, or when you say that you solved it.');
-export const isOpen = ({ isSettled }: Clash) => !isSettled;
+export const isOpen = ({ isSettled, isSolved }: Clash) => !isSettled && !isSolved;
+/** Adds what was known before and is not open now, as solved. */
+export const withSolved = (now: Clash[], before: Clash[]): Clash[] => [
+  ...now,
+  ...before.flatMap(({ path, left, markers }) => (markers.length && !now.some((one) => one.path === path && isDeepStrictEqual(one.markers, markers)) ? [{ path, left, markers, isSolved: true as const }] : [])),
+];
 /** For a copy that gets its files anew: git knows of no merge there. */
 export const inNewCopy = (clashes: Clash[]): Clash[] => clashes.filter(isOpen).map(({ path, left, markers }) => ({ path, left, markers }));
