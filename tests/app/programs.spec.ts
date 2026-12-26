@@ -1,35 +1,12 @@
-import type { Change, Program } from '../../src/protocol/index.ts';
+import type { Program } from '../../src/protocol/index.ts';
 import { weakText } from './contrast.ts';
 import { expect, test, type Puffin } from './driver.ts';
+import { hook, tell } from './engine-words.ts';
 
 // What agents left running, above the message box and in the list of chats. What the engine says is played here.
 
 const shots = process.env.PUFFIN_SHOTS;
 const box = (garden: Puffin) => garden.page.getByRole('region', { name: 'Running programs' });
-
-type Hooked = typeof globalThis & { connection: number; seq: number };
-
-/** Lets the test speak as the engine. */
-async function hook({ app, page }: Puffin) {
-  await app.evaluate(({ BrowserWindow, ipcMain }) => {
-    const all = globalThis as Hooked;
-    ipcMain.on('engine:connect', (_, connection: number) => (all.connection = connection));
-    const contents = BrowserWindow.getAllWindows()[0]!.webContents;
-    const send = contents.send.bind(contents);
-    contents.send = (channel: string, ...rest: unknown[]) => {
-      const { seq } = (rest[1] ?? {}) as { seq?: number };
-      if (channel === 'engine:event' && seq !== undefined) all.seq = seq;
-      send(channel, ...rest);
-    };
-  });
-  await page.reload();
-}
-
-const tell = ({ app }: Puffin, change: Change) =>
-  app.evaluate(({ BrowserWindow }, change) => {
-    const { connection, seq } = globalThis as Hooked;
-    BrowserWindow.getAllWindows()[0]!.webContents.send('engine:event', connection, { type: 'change', seq, change });
-  }, change);
 
 test('what an agent left running is above the message box, with its page and Stop, and a sign in the list', async ({ garden }) => {
   const { app, page, view } = garden;

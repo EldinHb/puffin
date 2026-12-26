@@ -51,7 +51,7 @@ test('each version is tried once, the chat says what came of it, and one that do
   expect(steps.at(-1)).toMatchObject({ title: 'Check that X 1.0.1 asks before it acts', state: 'done' });
 
   await check([1, 0, 2], agent(() => false));
-  expect(steps.at(-1)).toMatchObject({ state: 'failed', output: expect.stringContaining('could not check this version') as unknown });
+  expect(steps.at(-1)).toMatchObject({ state: 'failed', about: expect.stringContaining('could not check this version') as unknown });
   const said = steps.length;
   await check([1, 0, 2], good);
   expect(steps).toHaveLength(said);

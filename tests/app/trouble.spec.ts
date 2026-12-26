@@ -1,6 +1,9 @@
 import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { Item, Problem, Turn } from '../../src/protocol/index.ts';
+import { weakText } from './contrast.ts';
 import { expect, test } from './driver.ts';
+import { hook, tell } from './engine-words.ts';
 
 // When something breaks: in the window, in an agent, or in the engine.
 
@@ -200,4 +203,38 @@ test('a message whose chat is gone comes in a new chat, and a tab closed while i
   }
   await expect(page.locator('#side').getByRole('button', { name: 'Goes on', exact: true })).toHaveCount(1);
   await expect(garden.box).toHaveValue('Too late');
+});
+
+test('a version of an agent that Puffin tried is a step, one that it could not try is said beside them, and an unread message can go again', async ({ garden }) => {
+  const { page, view } = garden;
+  await garden.say('Hello');
+  await hook(garden);
+  const row = page.locator('[data-chat]').first();
+  await expect(row).toBeVisible();
+  const chatId = (await row.getAttribute('data-chat'))!;
+  const play = async (number: number, state: Turn['state'], problem: Problem | null, ...items: Record<string, unknown>[]) => {
+    const now = Date.now();
+    const turn: Turn = { id: `turn-${number}`, chatId, number, state, stoppedBy: null, problem, startedAt: now - 4000, endedAt: now, checkpointId: null, checkpointGaps: [], usage: null, models: [], chosenModel: null, removedAt: null };
+    await tell(garden, { type: 'turn', turn });
+    for (const [at, item] of items.entries()) await tell(garden, { type: 'item', item: { id: `item-${number}-${at}`, chatId, turnId: turn.id, number: number * 100 + at, createdAt: now, ...item } as Item });
+  };
+  const check = { kind: 'step', action: 'other', title: 'Check that Codex 0.150.0 asks before it acts', detail: null, note: null, helper: null };
+  const answer = { kind: 'text', from: 'agent', text: 'Fixed.' };
+  await play(2, 'done', null, { kind: 'text', from: 'user', text: 'Go on' }, { ...check, state: 'done', output: 'Puffin was tested with version 0.149.0, so it tried this one: a command that Puffin does not agree to does not run.' }, answer);
+  await play(3, 'done', null, { kind: 'text', from: 'user', text: 'And now' }, { ...check, state: 'failed', output: null, about: 'Puffin could not check this version. It was tested with 0.149.0. The agent works, but look closely at what it does without a question.' }, answer);
+  await play(4, 'failed', { code: 'agent-failed', message: 'Antigravity ended without looking at your message.', fix: 'Choose Continue to try again.' }, { kind: 'text', from: 'user', text: 'Once more' });
+
+  await expect(view.locator('.told')).toHaveCount(1);
+  await expect(view.locator('.told')).toContainText('Puffin could not check this version.');
+  await expect(view).toContainText('Antigravity ended without looking at your message.');
+  await expect(view.getByRole('button', { name: 'Continue' })).toBeVisible();
+  await view.getByRole('button', { name: /^Worked for/ }).nth(1).click();
+  await view.getByRole('button', { name: /^Check that Codex/ }).click();
+  await expect(view).toContainText('a command that Puffin does not agree to does not run.');
+  for (const mode of ['light', 'dark']) {
+    await garden.palette(`${mode} mode`);
+    await garden.settled();
+    expect.soft((await weakText(page)).weak, mode).toEqual([]);
+    if (process.env.PUFFIN_SHOTS) await page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/agent-check-${mode}.png` });
+  }
 });

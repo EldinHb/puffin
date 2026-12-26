@@ -170,7 +170,7 @@ export interface Always {
   onChosen(): void;
 }
 
-export type Step = Pick<StepItem, 'action' | 'title' | 'detail' | 'output' | 'state' | 'picture'> & { note?: string | null; helper?: string | null };
+export type Step = Pick<StepItem, 'action' | 'title' | 'detail' | 'output' | 'state' | 'picture' | 'about'> & { note?: string | null; helper?: string | null };
 export type Question = Pick<QuestionItem, 'question' | 'options' | 'multiple'>;
 export type PlanAnswer = NonNullable<PlanItem['answer']>;
 export type Answer = NonNullable<QuestionItem['answer']>;

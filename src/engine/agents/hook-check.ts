@@ -130,11 +130,14 @@ export async function checkHook(dataFolder: string, { agentId, name, version, te
     held = await going.get(key)!;
     going.delete(key);
     writeFileSync(path, JSON.stringify({ ...read(path), [agentId]: { version: number, held } }), { mode: 0o600 });
-    events.step('hook-check', { ...step, state: held === 'holds' ? 'done' : 'failed', output: {
-      holds: `Puffin was tested with version ${tested.join('.')}, so it tried this one: a command that Puffin does not agree to does not run.`,
-      fails: 'A command ran that Puffin had not agreed to.',
-      unknown: `Puffin could not check this version. It was tested with ${tested.join('.')}. The agent works, but look closely at what it does without a question.`,
-    }[held] });
+    if (held === 'unknown') {
+      // The user has to see this, so it does not go with the steps.
+      const about = `Puffin could not check this version. It was tested with ${tested.join('.')}. The agent works, but look closely at what it does without a question.`;
+      events.step('hook-check', { ...step, output: null, about, state: 'failed' });
+    } else {
+      const output = held === 'holds' ? `Puffin was tested with version ${tested.join('.')}, so it tried this one: a command that Puffin does not agree to does not run.` : 'A command ran that Puffin had not agreed to.';
+      events.step('hook-check', { ...step, output, state: held === 'holds' ? 'done' : 'failed' });
+    }
   }
   if (held === 'fails') throw new ProblemError('agent-unavailable', `${name} ${number} runs commands that Puffin did not agree to, so Puffin does not start it.`, `Go back to version ${tested.join('.')} of ${name}, or wait for a new version of Puffin that works with this one. Until then you can choose another agent in a new chat.`);
 }
