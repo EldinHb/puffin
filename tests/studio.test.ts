@@ -5,16 +5,17 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { z } from 'zod';
 import { lookAtCode } from '../src/engine/studio-check.ts';
+import { checkExample } from '../src/engine/previews.ts';
 import { docsOf, offered, TOPICS, typeOf, WORDS } from '../src/engine/studio-docs.ts';
 import { files } from '../src/plugins/files/contract.ts';
 import { git } from '../src/plugins/git/contract.ts';
 import { search } from '../src/plugins/search/contract.ts';
-import { Manifest, type StepItem } from '../src/protocol/index.ts';
+import { Manifest, STUDIO, type StepItem, type StudioPreview } from '../src/protocol/index.ts';
 import { eventually, online, type TestClient } from './engine-client.ts';
 
 // Plugin Studio: a project for a plugin, what its agents can look up and check, and installing what a chat made.
 
-const contracts = { files: files.contract, git: git.contract, search: search.contract };
+const contracts = { files, git, search };
 const manifest = (more: object = {}) => Manifest.parse({ id: 'mine', name: 'Mine', description: '', version: '1', api: 1, ...more });
 const code = (all: Record<string, string>) => new Map(Object.entries(all).map(([path, text]) => [path, Buffer.from(text)]));
 
@@ -50,6 +51,14 @@ test('what is wrong in the code is said, and what is right is not', () => {
   expect(said([], { 'a.js': `import x from 'react';` })).toEqual([expect.stringContaining('“react” cannot be loaded')]);
   expect(said([], { 'a.js': `import './no.js';` })).toEqual([expect.stringContaining('there is no such file')]);
   expect(said([], { 'a.html': '<script src="https://cdn.example.com/x.js"></script>', 'a.js': `fetch('https://api.example.com')` })).toEqual([expect.stringContaining('https://cdn.example.com/x.js'), expect.stringContaining('The fetch of the browser')]);
+});
+
+test('made-up answers have to be as real ones', () => {
+  const said = (text: string) => checkExample(code({ 'example.json': text }), contracts).map(({ message }) => message);
+  expect(said('{"answers":[{"ask":"git.log","gives":{"commits":[],"next":null}}]}')).toEqual([]);
+  expect(said('{')).toEqual(['This is not JSON.']);
+  expect(said('{"answers":[{"ask":"git.log","gives":{}}]}')).toEqual([expect.stringContaining('this is no answer of git.log')]);
+  expect(said('{"answers":[{"ask":"git.push","gives":{}}]}')).toEqual([expect.stringContaining('there is no “git.push”')]);
 });
 
 describe('a plugin that is made in Puffin', () => {
@@ -136,5 +145,39 @@ describe('a plugin that is made in Puffin', () => {
     const chatId = await chatIn(projectId, 'studio: ?');
     expect(client.texts(chatId).at(-1)).toBe('There is no tool of a studio here.');
     await expect(client.ask('lookAtStudio', { chatId })).rejects.toThrow('not about a plugin');
+  });
+
+  test('the preview has only what is made up, and shows each saved change', async () => {
+    const { project, repository } = await begin('Tide times');
+    const chatId = await chatIn(project.id, 'Hello');
+    const seen = (await client.watch({ manifest: { id: STUDIO } } as never, 'preview' as never, { chatId } as never, 'preview')) as unknown as StudioPreview[];
+    await eventually(() => expect(seen.at(-1)?.hash).toBeTruthy());
+    const ask = async (pluginId: string, name: string, params: unknown) => (await client.ask('callPlugin', { pluginId, name, params, from: { pluginId: seen.at(-1)!.pluginId, hash: seen.at(-1)!.hash!, projectId: project.id, chatId } })).value;
+
+    // Also when the window says in which project it is.
+    expect(await ask('puffin', 'about', {})).toMatchObject({ project: { id: 'example' }, chatId: null, places: [{ place: { repositoryId: 'example' } }] });
+    await ask('puffin', 'keep', { key: 'a', value: 1 });
+    expect(await ask('puffin', 'kept', { key: 'a' })).toEqual({ value: 1 });
+    await expect(ask('git', 'log', { repositoryId: 'x', chatId: null, after: null })).rejects.toThrow('did not ask for the right “git:read”');
+    await expect(ask('git', 'push', {})).rejects.toThrow('There is no “git.push”');
+
+    const before = seen.at(-1)!.hash;
+    edit(repository.folder, { permissions: ['chats:read'] });
+    writeFileSync(join(repository.folder, 'example.json'), JSON.stringify({ answers: [{ ask: 'puffin.messages', params: { chatId: 'a' }, gives: { messages: [{ from: 'user', text: 'made up', at: 1 }] } }] }));
+    await eventually(() => expect(seen.at(-1)!.hash).not.toBe(before));
+    expect(await ask('puffin', 'messages', { chatId: 'a' })).toEqual({ messages: [{ from: 'user', text: 'made up', at: 1 }] });
+    await expect(ask('puffin', 'messages', { chatId })).rejects.toThrow('There is no made-up answer');
+
+    // The last good one stays, with what is wrong now. And back.
+    const good = seen.at(-1)!.hash;
+    const text = readFileSync(join(repository.folder, 'plugin.json'), 'utf8');
+    writeFileSync(join(repository.folder, 'plugin.json'), '{');
+    await eventually(() => expect(seen.at(-1)).toMatchObject({ hash: good, findings: [{ level: 'error' }] }));
+    writeFileSync(join(repository.folder, 'plugin.json'), text);
+    await eventually(() => expect(seen.at(-1)!.findings.filter(({ level }) => level === 'error')).toEqual([]));
+
+    const from = { pluginId: seen.at(-1)!.pluginId, hash: good!, projectId: null, chatId: null };
+    await client.ask('unwatchPlugin', { watchId: 'preview' });
+    await expect(client.ask('callPlugin', { pluginId: 'puffin', name: 'about', params: {}, from })).rejects.toThrow('not there any more');
   });
 });

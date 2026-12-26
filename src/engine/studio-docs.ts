@@ -6,7 +6,7 @@ import { openToOthers } from './plugin-gate.ts';
 // What an agent that makes a plugin can look up. The shapes come from the definitions that check the calls, so they
 // cannot say something else than what counts.
 
-export const TOPICS = ['start', 'manifest', 'panels', 'calls', 'code', 'agents', 'theme'] as const;
+export const TOPICS = ['start', 'manifest', 'panels', 'calls', 'code', 'agents', 'theme', 'preview'] as const;
 export type Topic = (typeof TOPICS)[number];
 
 /** What each call and topic is for. A test looks whether all are here. */
@@ -125,9 +125,9 @@ const TEXTS: Record<Exclude<Topic, 'calls'>, () => string> = {
   start: () => `A plugin is a folder with plugin.json, which says what it is, and what that names: panels (.html), code (.js), skills (.md), fonts (.woff2). It is plain JavaScript and CSS. There is no build step and no npm install: a library has to be a file in this folder.
 
 How to work:
-1. Look up what you need with studio_docs: manifest, panels, calls, code, agents, theme.
+1. Look up what you need with studio_docs: manifest, panels, calls, code, agents, theme, preview.
 2. Change the files.
-3. Use studio_check, and repair every error. With an error it cannot be installed.
+3. Use studio_check, and repair every error. With an error it cannot be installed. Then use it yourself with studio_try.
 4. Say what the plugin does now. The user presses “Review and install” when they like it. You cannot install it.
 
 The id in plugin.json has to stay as it is. Raise the version when you change something that is installed already.`,
@@ -181,6 +181,17 @@ It is started when it is needed, and can be stopped at any moment. So keep with 
 - "prompts" need "agents:words": texts that the user can send.
 
 The user reads all these words before installing. Keep them short, and only about the work.`,
+
+  preview: () => `The user sees a preview of your files beside the chat, and studio_try uses the same. Before it is installed a plugin gets nothing real: no files, chats or sites. What it asks is answered from example.json:
+
+{
+  "answers": [
+    { "ask": "git.log", "gives": { "commits": [], "next": null } },
+    { "ask": "files.file", "params": { "path": "README.md" }, "gives": … }
+  ]
+}
+
+The first answer counts whose "ask" fits and whose "params" are all in the question. "gives" has to be exactly as a real answer: see “calls” with its name. Make answers that show the plugin well, and one that is empty or very long. Not needed for puffin.about, kept, keep, settings, copy, draft, notify and show. What is kept is gone when the preview closes.`,
 
   theme: () => `"theme" in plugin.json, as TypeScript:
 

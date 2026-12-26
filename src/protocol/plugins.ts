@@ -252,3 +252,38 @@ export const Plugin = z.object({
   outside: Outside.nullable().default(null),
 });
 export type Plugin = z.infer<typeof Plugin>;
+
+/**
+ * Plugin Studio: what the window and the app follow with `watchPlugin` under this name. "preview" with `{ chatId }` gives a
+ * StudioPreview. "work" is for the app, which answers with the call "did".
+ */
+export const STUDIO = 'studio';
+
+/** Whose panels a preview has: for `open` of a panel and for its fonts. Longer than the id of any plugin, so none can have it. */
+export const previewId = (chatId: string) => `preview-${chatId}`;
+export const isPreview = (pluginId: string) => /^preview-.{33,}$/.test(pluginId);
+
+/** The files of a chat as they can be shown now. Open its panels with this `pluginId` and `hash`, and close those of before once the new one is there. */
+export const StudioPreview = z.object({
+  pluginId: id,
+  /** The last version without an error. Null when there was none yet. */
+  hash: z.string().nullable(),
+  manifest: Manifest.nullable(),
+  /** Of the files as they are now, which can be newer than what is shown. */
+  findings: z.array(Finding),
+});
+export type StudioPreview = z.infer<typeof StudioPreview>;
+
+const job = { id, chatId: id, pluginId: id, hash: z.string() };
+const number = z.number().int().min(1);
+/** What the app does in a panel of a preview for an agent. */
+export const StudioJob = z.discriminatedUnion('do', [
+  z.object({ ...job, do: z.literal('open'), file: z.string() }),
+  z.object({ ...job, do: z.literal('look') }),
+  z.object({ ...job, do: z.literal('click'), number }),
+  z.object({ ...job, do: z.literal('type'), number, text: z.string() }),
+  z.object({ id, chatId: id, do: z.literal('close') }),
+]);
+export type StudioJob = z.infer<typeof StudioJob>;
+export const StudioDid = z.object({ /** What is on it now. */ page: z.string().max(50_000), problem: z.string().max(1000).nullable(), errors: z.array(z.string().max(1000)).max(50) });
+export type StudioDid = z.infer<typeof StudioDid>;
