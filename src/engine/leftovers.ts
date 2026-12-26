@@ -79,13 +79,19 @@ export function identify(pid: number): AgentProcess | null {
  * down: it first waits for a line on an extra pipe, and leaves when the engine dies before that.
  */
 export function spawnRecorded(command: string, args: string[], options: { cwd?: string; env?: NodeJS.ProcessEnv; signal?: AbortSignal }, record: (pid: number) => void) {
+  const { child, gate } = start('read -r go <&3 && exec "$0" "$@" 3<&-', command, args, options, record);
+  gate.end('go\n');
+  return child;
+}
+
+function start(script: string, command: string, args: string[], options: { cwd?: string; env?: NodeJS.ProcessEnv; signal?: AbortSignal }, record: (pid: number) => void, more: 'pipe'[] = []) {
   const mark = randomUUID();
-  const child = spawn('/bin/sh', ['-c', 'read -r go <&3 && exec "$0" "$@" 3<&-', command, ...args], {
+  const child = spawn('/bin/sh', ['-c', script, command, ...args], {
     ...options,
     env: { ...(options.env ?? process.env), [MARK]: mark },
     detached: true,
     // Nothing is kept of what it says on stderr: that can hold anything.
-    stdio: ['pipe', 'pipe', 'ignore', 'pipe'],
+    stdio: ['pipe', 'pipe', 'ignore', 'pipe', ...more],
   });
   const gate = child.stdio[3] as Writable;
   gate.on('error', () => {}); // It was stopped before it began.
@@ -94,8 +100,29 @@ export function spawnRecorded(command: string, args: string[], options: { cwd?: 
     record(child.pid);
     marks.delete(child.pid);
   }
-  gate.end('go\n');
-  return child as typeof child & { stdin: Writable; stdout: Readable };
+  return { child: child as typeof child & { stdin: Writable; stdout: Readable }, gate };
+}
+
+/**
+ * The same for a command that ends by itself, maybe sooner than anybody looks. The shell that began it stays until
+ * `leave` is called: only through it is found what the command left running, and as long as it is there no other
+ * program gets the number of its group. A command that ends its whole group does not end it.
+ * `code` is that of the command, or null when the shell was ended.
+ */
+export function spawnWatched(command: string, args: string[], options: { cwd?: string; env?: NodeJS.ProcessEnv }, record: (pid: number) => void) {
+  const { child, gate } = start('read -r go <&3 || exit; trap : TERM INT HUP; "$0" "$@" 3<&- 4>&-; echo $? >&4; exec 4>&- >/dev/null </dev/null; read -r go <&3', command, args, options, record, ['pipe']);
+  gate.write('go\n');
+  let told = '';
+  const code = new Promise<number | null>((resolve, reject) => {
+    child.once('error', reject);
+    child.once('exit', () => resolve(null));
+    (child.stdio[4] as Readable).setEncoding('utf8').on('error', () => {}).on('data', (text: string) => {
+      told += text;
+      if (told.endsWith('\n')) resolve(Number(told));
+    });
+  });
+  code.catch(() => {}); // Whoever stopped waiting does not hear it.
+  return { child, code, leave: () => void gate.end() };
 }
 
 /**
@@ -126,8 +153,8 @@ export class ProcessTree {
     this.timer = setInterval(() => void this.look(), LOOK_EVERY);
   }
 
-  /** Ends all of them. What was started just now is looked up first. */
-  async end() {
+  /** Ends all of them. What was started just now is looked up first, and then `looked` is called. */
+  async end(looked = () => {}) {
     clearInterval(this.timer);
     await this.looking;
     await this.look();
@@ -135,6 +162,7 @@ export class ProcessTree {
       const marked = await markedWith([this.mark]).catch((error: unknown) => (logFault('looking for processes', error), []));
       if (this.store.isOpen) for (const one of marked) if (this.known.get(one.pid)?.started !== one.started) this.keep(one);
     }
+    looked();
     if (this.store.isOpen) await endProcesses(this.store, [...this.known.values()]);
   }
 
@@ -176,6 +204,28 @@ export class ProcessTree {
     this.known.set(one.pid, whole);
     this.store.addProcess(whole);
   }
+}
+
+/**
+ * Ends what a command left behind in this folder without any tie to it, such as a server that makes itself loose.
+ * Nothing else leads to that but the folder in which it runs. A program in a terminal of the user has a parent.
+ */
+export async function endLooseIn(store: Store, folder: string, since: number) {
+  if (platform() !== 'darwin') return;
+  // It answers with an error when it may not look at some of them.
+  const listed = await new Promise<string>((done) => execFile('/usr/sbin/lsof', ['-nP', '-u', String(process.getuid!()), '-d', 'cwd', '-Fpn'], { maxBuffer: 64 << 20, timeout: 30_000 }, (_, output) => done(output)));
+  const there = new Set<number>();
+  let pid = 0;
+  for (const line of listed.split('\n')) {
+    if (line.startsWith('p')) pid = Number(line.slice(1));
+    else if (line.startsWith('n') && `${line.slice(1)}/`.startsWith(`${folder}/`)) there.add(pid);
+  }
+  if (!there.size) return;
+  // The system tells whole seconds.
+  const loose = (await listAll()).filter((one) => there.has(one.pid) && one.parent === 1 && Date.parse(one.started) > since - 1000).map(withoutParent);
+  if (!store.isOpen) return;
+  for (const one of loose) store.addProcess(one);
+  await endProcesses(store, loose);
 }
 
 /** After a crash: ends what the last engine wrote down, and what comes from it. */

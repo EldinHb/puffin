@@ -472,7 +472,7 @@ export class Chats {
   }
 
   /** What the agent made by itself in the last turn, as a commit for whoever sends it. */
-  async workOf(chatId: string, messageFor: (proposed: string) => string): Promise<{ commit: string; message: string; files: ChangedFile[] } | null> {
+  async workOf(chatId: string, messageFor: (proposed: string) => string): Promise<{ commit: string; message: string; files: ChangedFile[]; asks: string[] | null } | null> {
     const chat = this.chat(chatId);
     if (!chat.byItself) throw new ProblemError('invalid', 'The user accepts the work of this chat themselves.');
     const turn = this.store.lastTurn(chatId)!;
@@ -482,8 +482,8 @@ export class Chats {
     return this.change(chatId, async () => {
       const [{ files, message: proposed }] = result.repositories as [ChangedRepository];
       const message = messageFor(proposed);
-      const commit = await this.copies!.commitWork(chat, result, message);
-      return commit === null ? null : { commit, message, files };
+      const work = await this.copies!.commitWork(chat, result, message);
+      return work && { ...work, message, files };
     });
   }
 

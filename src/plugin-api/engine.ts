@@ -160,6 +160,8 @@ export interface Work {
   commit: string;
   message: string;
   files: ChangedFile[];
+  /** Files in it that were in the copy before the agent began, such as private ones of the user, and that it changed. Ask the user before it goes anywhere. Null, or not there in what an earlier version kept, when nobody can tell. */
+  asks?: string[] | null;
 }
 
 /** A version of a file, and where Puffin has it now. */
