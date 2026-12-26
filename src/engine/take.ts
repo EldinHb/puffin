@@ -126,8 +126,8 @@ export class AwayError extends ProblemError {
 
 /** The branch is open in a folder that Puffin cannot look into, so nobody knows what is there. */
 class ClosedError extends ProblemError {
-  constructor(folder: string, branch: string, how: string, fix: string, out: string | null) {
-    super('cannot-accept', `Puffin cannot look into ${folder}, where ${branch} is ${how}. Nothing was changed.`, `${fix}${out ? `, or ${out}` : ''}, then accept again.`);
+  constructor(folder: string, branch: string, how: string, fix: string) {
+    super('cannot-accept', `Puffin cannot look into ${folder}, where ${branch} is ${how}. Nothing was changed.`, `${fix}, then accept again.`);
   }
 }
 
@@ -825,8 +825,6 @@ interface Listed {
   folder: string;
   branch: string | null;
   isLocked: boolean;
-  /** Git does not say where it is, and does not find it by its path either. */
-  isNameless?: boolean;
 }
 
 /** The real path, as far as Puffin can look. */
@@ -865,7 +863,6 @@ async function worktreesOf(repository: string, common: string): Promise<Listed[]
     folder,
     branch: (await git(common, ['symbolic-ref', '--quiet', 'HEAD'], { env: { GIT_DIR: own } }).catch(nullIfNone))?.replace('refs/heads/', '') ?? null,
     isLocked: await isThere(join(own, 'locked')),
-    isNameless: true,
   }))))];
 }
 
@@ -884,13 +881,13 @@ async function isClosed(folder: string, error: unknown): Promise<boolean> {
   return !['EMFILE', 'ENFILE', 'EAGAIN'].includes((error as NodeJS.ErrnoException).code ?? '');
 }
 
-/** How the user takes a worktree out of git's list, when git cannot look there either. Null when git does not do that. */
-async function wayOut({ folder, isLocked, isNameless }: Listed): Promise<string | null> {
-  if ((await exists(join(folder, '.git'))) || (isNameless && isLocked)) return null;
+/**
+ * How the user takes a worktree that is not there out of git's list. Not for one that is only closed: with it would
+ * go what was staged there, and commits on no branch.
+ */
+function wayOut({ folder, isLocked }: Listed): string {
   const path = /^[\w./-]+$/.test(folder) ? folder : `'${folder.replaceAll("'", `'\\''`)}'`;
-  // Git removes one that is not there. Of a folder that it does see and cannot look into, it only forgets it.
-  const remove = isNameless || (await exists(folder)) ? 'git worktree prune' : `git worktree remove ${path}`;
-  return `run \`${isLocked ? `git worktree unlock ${path} && ` : ''}${remove}\` in your project`;
+  return `run \`${isLocked ? `git worktree unlock ${path} && ` : ''}git worktree remove ${path}\` in your project`;
 }
 
 /** Of a folder that is not there: how it can come back, and then it would be behind. Null when it was just deleted. */
@@ -913,7 +910,7 @@ async function folderWith(repository: string, branch: string): Promise<string | 
       if (!(await isThere(folder))) {
         const fix = listed && (await wayBack(listed));
         const what = fix && (await how());
-        if (what) throw new ClosedError(folder, branch, what, fix, await wayOut(listed));
+        if (what) throw new ClosedError(folder, branch, what, `${fix}, or ${wayOut(listed)}`);
         continue;
       }
       const places = await gitFoldersOf(folder).catch(nullIfNone);
@@ -927,7 +924,7 @@ async function folderWith(repository: string, branch: string): Promise<string | 
       if (!listed || error instanceof ClosedError) throw error;
       const what = await how();
       if (!what) continue; // It has another branch, and nobody has to go in there.
-      throw (await isClosed(folder, error)) ? new ClosedError(folder, branch, what, 'Give Puffin access to it', await wayOut(listed)) : error;
+      throw (await isClosed(folder, error)) ? new ClosedError(folder, branch, what, 'Give Puffin access to it') : error;
     }
     // During a rebase or a bisect the branch is not checked out, and git still comes back to it.
     const what = await comesBackTo(own, branch);
