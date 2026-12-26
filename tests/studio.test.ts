@@ -149,8 +149,8 @@ describe('a plugin that is made in Puffin', () => {
 
   test('the preview has only what is made up, and shows each saved change', async () => {
     const { project, repository } = await begin('Tide times');
-    const chatId = await chatIn(project.id, 'Hello');
-    const seen = (await client.watch({ manifest: { id: STUDIO } } as never, 'preview' as never, { chatId } as never, 'preview')) as unknown as StudioPreview[];
+    const chatId = await chatIn(project.id, 'studio: ?');
+    const seen = (await client.watch({ manifest: { id: STUDIO } } as never, 'preview', { chatId } as never, 'preview')) as unknown as StudioPreview[];
     await eventually(() => expect(seen.at(-1)?.hash).toBeTruthy());
     const ask = async (pluginId: string, name: string, params: unknown) => (await client.ask('callPlugin', { pluginId, name, params, from: { pluginId: seen.at(-1)!.pluginId, hash: seen.at(-1)!.hash!, projectId: project.id, chatId } })).value;
 
@@ -176,7 +176,7 @@ describe('a plugin that is made in Puffin', () => {
     writeFileSync(join(repository.folder, 'plugin.json'), text);
     await eventually(() => expect(seen.at(-1)!.findings.filter(({ level }) => level === 'error')).toEqual([]));
 
-    const from = { pluginId: seen.at(-1)!.pluginId, hash: good!, projectId: null, chatId: null };
+    const from = { pluginId: seen.at(-1)!.pluginId, hash: good, projectId: null, chatId: null };
     await client.ask('unwatchPlugin', { watchId: 'preview' });
     await expect(client.ask('callPlugin', { pluginId: 'puffin', name: 'about', params: {}, from })).rejects.toThrow('not there any more');
   });

@@ -77,7 +77,7 @@ async function makeHome(home: string, { more, work }: { more: Record<string, str
     git(folder, 'add', 'staged.txt');
     repositories.push({ repositoryId: (await openRepository(store, folder)).id, access: 'change', worktree: null });
   }
-  store.putProject({ id: 'p', name: 'both', createdAt: 1, repositories: repositories.map(({ repositoryId, access }) => ({ repositoryId, access })), notes: null });
+  store.putProject({ id: 'p', name: 'both', createdAt: 1, repositories: repositories.map(({ repositoryId, access }) => ({ repositoryId, access })), notes: null, studio: null });
   let chat: Chat = { id: 'c', projectId: 'p', title: 'The work', agentId: 'fake', modelId: 'm', effortId: null, modeId: null, createdAt: 1, updatedAt: 1, waiting: [], repositories, worksInFolder: false, limit: null, used: null, rewoundAt: null, removedAt: null };
   store.putChat(chat);
   const turn: Turn = { id: 't', chatId: 'c', number: 1, state: 'done', stoppedBy: null, problem: null, startedAt: 1, endedAt: 2, checkpointId: 't', checkpointGaps: [], usage: null, removedAt: null, models: [], chosenModel: null };

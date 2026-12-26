@@ -24,7 +24,7 @@ type Job = Exclude<StudioJob, { do: 'close' }>;
 export interface AroundTries {
   sessionOf(pluginId: string, hash: string): Promise<Session>;
   addressOf(pluginId: string, file: string): string;
-  engine(): EngineLink | null;
+  engine: () => EngineLink | null;
   /** As the window has it, and in the other mode. */
   looks(): { now: PanelLook | null; other: PanelLook | null };
   attach(view: View): void;
