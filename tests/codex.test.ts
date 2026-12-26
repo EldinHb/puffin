@@ -92,10 +92,11 @@ test('commands that only read, simple changes in the project, and the rest', () 
     'ls -la', 'cat a.txt | head -3', "sed -n '1,20p' a.txt", 'rg -n "x y" src', 'find . -name "*.ts" -type f', 'git status --short && git diff', 'git log --oneline | head', 'cat *.md', 'ls 2>/dev/null',
     'cd src && ls', 'git branch --show-current', 'git --no-pager diff HEAD~1', 'cat /etc/hosts',
   ]) expect(does(command), command).toBe('reads');
+  for (const command of ['', ' \n', "/bin/zsh -lc ''"]) expect(does(command), command).toBe('reads');
   for (const command of ['touch a.txt', 'mkdir -p src/x', 'rm -rf src', 'mv a.txt b.txt', 'echo x > a.txt', "cat > a.txt <<'E'\nx\nE", "sed -i '' 's/a/b/g' a.txt", 'cd src && touch a']) expect(does(command), command).toBe('edits');
   for (const command of [
     'npm test', 'node -p 1', 'cat "$X"', 'ls $(node x.js)', 'find . -delete', 'find . -exec rm {} +', 'rg --pre ./x a', 'sort -o a.txt b.txt', 'git push', 'git diff --output=x', 'git -c a=b status', 'git branch x', 'git stash',
-    'touch ../x', 'echo x > ../x', 'cd .. && touch x', 'touch ~/x', 'rm .git/index', 'echo x > .codex/config.toml', 'mkdir -p .agents/skills', `sed -i '' 's/a/b/;w /etc/x' a.txt`, "sed 's/a/b/e' a.txt", 'PATH=. ls', 'cat "a', '',
+    'touch ../x', 'echo x > ../x', 'cd .. && touch x', 'touch ~/x', 'rm .git/index', 'echo x > .codex/config.toml', 'mkdir -p .agents/skills', `sed -i '' 's/a/b/;w /etc/x' a.txt`, "sed 's/a/b/e' a.txt", 'PATH=. ls', 'cat "a', "/bin/zsh -lc 'x'", "/bin/zsh -lc '' x",
     `cat ${homedir()}/.ssh/id_rsa`, 'cat < ~/.aws/credentials', 'grep -r x ~', 'cat $HOME/.netrc',
   ]) expect(does(command), command).toBe('other');
 });
@@ -183,6 +184,25 @@ test('without a checkpoint a change of what is there asks, in Auto too, and only
   expect(await guard('full').before(call('Bash', `ls ${data}-copies/one`))).toEqual({ do: 'pass' }); // Where chats work.
   expect(await guard('edits').before(call('apply_patch', '*** Add File: new.txt'))).toEqual({ do: 'pass' });
   expect(await guard('plan').before(call('apply_patch', '*** Add File: new.txt'))).toMatchObject({ do: 'refuse' });
+});
+
+test('an empty command is no question, unless Codex shows another one', async () => {
+  const asked: string[] = [];
+  for (const modeId of ['ask', 'edits', 'auto', 'plan']) {
+    const guard = new CodexGuard(
+      { repositories: [{ id: 'one', name: 'one', access: 'change' as const, folder, origin: folder, repository: null, hasCheckpoint: false, allowRules: [] }], sandbox: false, hookScripts: [], hasToken: false, places: { worktrees: [], closed: [] } },
+      join(folder, 'data'),
+      modeId,
+      { approve: ({ detail }) => (asked.push(detail ?? ''), Promise.resolve(false)) },
+      () => Promise.resolve(),
+    );
+    expect(await guard.before({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: '' }, tool_use_id: 'a', cwd: folder })).toEqual({ do: 'pass' });
+    expect(await guard.onCommand('a', "/bin/zsh -lc ''", null)).toBe(true);
+    expect(asked).toEqual([]);
+    expect(await guard.onCommand('a', "/bin/zsh -lc 'rm x'", null)).toBe(false);
+    expect(await guard.onCommand('never seen', "/bin/zsh -lc ''", null)).toBe(false);
+    expect(asked.splice(0)).toEqual(["/bin/zsh -lc 'rm x'", "/bin/zsh -lc ''"]);
+  }
 });
 
 test('a change in the folder of the user itself asks in every mode but Full access, and in Auto the yes takes it out of the sandbox', async () => {

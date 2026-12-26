@@ -8,7 +8,7 @@ import { OTHERS_REASON, SENDS_REASON, THEIRS_REASON, type Always, type TurnEvent
 import { placeOf } from './claude-rules.ts';
 import { approvalDetail, describeTool, type ToolInput } from './claude-tools.ts';
 import { namesKeptPlace } from '../kept.ts';
-import { closedPlace, ruleFor, whatItDoes, type PatchedFile } from './codex-commands.ts';
+import { closedPlace, isNothing, ruleFor, whatItDoes, type PatchedFile } from './codex-commands.ts';
 import type { TurnPlaces } from './places.ts';
 
 /**
@@ -260,14 +260,16 @@ export abstract class AgentGuard {
   /** The agent asks before a command. True when it may run. */
   async onCommand(id: string, shown: string, note: string | null): Promise<boolean> {
     const call = this.calls.get(id) ?? { command: null, cwd: this.folder, helper: null, isAgreed: false };
-    const command = call.command ?? shown;
+    // Where the hook saw nothing to run and the agent shows something, that counts.
+    const isOther = call.command === null || (isNothing(call.command) && !isNothing(shown));
+    const command = isOther ? shown : call.command!;
     if (this.wall === 'sandbox') {
       // Also in Full access: the user turned the sandbox on to hold everything in.
       const sending = sendsSomething(command);
       return this.approve({ title: 'Run a command outside the sandbox', detail: command, note, reason: [sending && `${sending.reason} ${SENDS_REASON}`, LEAVES].filter(Boolean).join(' '), helper: call.helper }, call.at);
     }
     if (call.isAgreed || this.modeId === 'full') return true;
-    const does = call.command === null ? 'other' : this.does(command, call.cwd);
+    const does = isOther ? 'other' : this.does(command, call.cwd);
     if (does === 'reads' || (does === 'edits' && this.modeId === 'edits')) return true;
     return this.approve({ title: 'Run a command', detail: command, note, reason: this.modeId === 'plan' ? ONLY_PLANNING : null, helper: call.helper, always: this.always(command, call.cwd) }, call.at);
   }
