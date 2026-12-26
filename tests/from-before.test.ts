@@ -284,6 +284,18 @@ describe('a folder that the user chose to copy', () => {
     expect(looks(begun)[1]).toEqual([]);
   });
 
+  test.each([
+    ['stages', 'git add a.txt'],
+    ['commits', 'git commit -qam "by the agent"'],
+  ])('nor one that the agent changes in place and %s in the same turn', async (_, then) => {
+    limit({ files: 2 });
+    const begun = await restart((await begin('echo "a first line of work" > first.txt', inFolder)).chatId);
+    await begun.say(`echo "one more line by the agent itself" >> a.txt; ${then}`);
+    expect(looks(begun)[1]).toEqual([]);
+    await begun.say('echo "work of the agent itself" > own.txt');
+    expect(looks(begun)[1]).toEqual([]);
+  });
+
   test('a private file that is moved over one of the project after a restart is named, also when git was told of it', async () => {
     limit({ files: 2 });
     let begun = await begin(FIRST, inFolder);
