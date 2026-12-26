@@ -132,10 +132,20 @@ type Parts = Partial<Record<(typeof BOXES)[number], z.infer<typeof BoxPart>> & R
 const optional = <K extends string, S extends z.ZodType>(names: readonly K[], shape: S) => Object.fromEntries(names.map((name) => [name, shape.optional()])) as Record<K, z.ZodOptional<S>>;
 const colours = z.strictObject(optional(COLOUR_TOKENS, Colour));
 
+const Plain = z.strictObject({
+  /** What is behind everything. Only its colour counts: the window makes the tones of it, pale in light and deep in dark. */
+  background: Colour,
+  /** What can be clicked. Without it that comes from the background too. */
+  accent: Colour.optional(),
+});
+
 export const Theme = z.strictObject({
-  /** One seed colour for all others. The user can take another. */
+  /** The two colours that most themes need. With only one of the modes, the other is made of the same two. */
+  light: Plain.optional(),
+  dark: Plain.optional(),
+  /** One colour for all others, for a calm look with nearly white and nearly black backgrounds. The user can take another. */
   seed: Colour.optional(),
-  /** Colour by colour, in place of what comes from the seed. What cannot be read gets another tone. */
+  /** Colour by colour, in place of what Puffin makes. What cannot be read gets another tone. */
   colours: z.strictObject({ light: colours.optional(), dark: colours.optional() }).optional(),
   sizes: z.strictObject(Object.fromEntries(Object.entries(SIZES).map(([name, shape]) => [name, shape.optional()])) as { [K in SizeToken]: z.ZodOptional<(typeof SIZES)[K]> }).default({}),
   shapes: z.tuple([Shape, Shape, Shape, Shape]).optional(),
@@ -147,6 +157,15 @@ export const Theme = z.strictObject({
   parts: z.strictObject({ ...optional(BOXES, BoxPart), ...optional(LEAVES, LeafPart) }).optional(),
 });
 export type Theme = z.infer<typeof Theme>;
+
+/** The two colours of a mode, or null for a theme that has none. */
+export const plainOf = (theme: Theme | null, isDark: boolean) => (isDark ? (theme?.dark ?? theme?.light) : (theme?.light ?? theme?.dark)) ?? null;
+
+/** The one colour that a theme brings, in the place of which the user can choose another. */
+export function seedOfTheme(theme: Theme | null): string | null {
+  const plain = plainOf(theme, true);
+  return theme?.seed ?? plain?.accent ?? plain?.background ?? null;
+}
 
 // To CSS.
 

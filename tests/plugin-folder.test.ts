@@ -147,14 +147,19 @@ test('what a theme names is there, and what cannot be read is said before', asyn
   // Deep blue in some places, beside what a seed gives: that is nearly grey.
   const blue = { 'surface': '#101a2b', 'surface-container-lowest': '#0c1524', 'surface-container-low': '#131f33', 'surface-container': '#17243a', 'surface-container-high': '#1b2a43', 'surface-container-highest': '#20304c', 'pane': '#142238', 'pane-2': '#1a2a43', 'raised': '#22344f' };
   manifest({ theme: { seed: '#2b4a7d', colours: { dark: blue } } });
-  expect(await wrong()).toMatch(/^warning plugin.json: theme.colours.dark: Some backgrounds have a clear colour here, .*: card\.$/);
+  expect(await wrong()).toMatch(/^warning plugin.json: theme.colours.dark: Set "background" in theme.dark, because the backgrounds that you did not name are nearly grey: card\.$/);
   for (const dark of [{ ...blue, card: '#1c2d47' }, { pane: '#202020' }, { primary: '#f0c45b' }]) {
     manifest({ theme: { seed: '#2b4a7d', colours: { dark } } });
     expect(await wrong()).toBe('');
   }
+  // With the two colours nothing is left, also beside single ones, and one mode is enough.
+  for (const theme of [{ dark: { background: '#101a2b' } }, { light: { background: '#dce6f8', accent: '#8a6200' }, dark: { background: '#101a2b' }, colours: { dark: { card: '#1c2d47' } } }]) {
+    manifest({ theme });
+    expect(await wrong()).toBe('');
+  }
   // A night look in light too: Puffin would make grey of it. And one line for each text, however many backgrounds it is on.
   manifest({ theme: { colours: { light: { pane: '#0d192b', card: '#152742', surface: '#0b1526', outline: '#223344' } } } });
-  expect((await wrong()).split('\n')).toEqual([expect.stringContaining('The backgrounds in light are not light enough (surface, pane, card). Puffin makes them lighter'), expect.stringContaining('Some backgrounds have a clear colour'), expect.stringContaining('theme.colours.light.outline: This has a contrast of 1')]);
+  expect((await wrong()).split('\n')).toEqual([expect.stringContaining('The backgrounds in light are not light enough (surface, pane, card). Puffin makes them lighter'), expect.stringContaining('Set "background" in theme.light'), expect.stringContaining('theme.colours.light.outline: This has a contrast of 1')]);
 });
 
 test('a file that is a second name of another one is only read, and copied by what is in it', async () => {

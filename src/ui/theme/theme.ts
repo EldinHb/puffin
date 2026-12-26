@@ -1,4 +1,4 @@
-import { PRODUCT, Theme, type Colours, type Layout, type Plugin } from '../../protocol/index.ts';
+import { PRODUCT, seedOfTheme, Theme, type Colours, type Layout, type Plugin } from '../../protocol/index.ts';
 import { engineState, subscribe } from '../client.ts';
 import { isRecord } from '../lib/check.ts';
 import { savedStore } from '../lib/saved.ts';
@@ -48,9 +48,12 @@ export function chooseTheme(theme: string) {
   stopTrying();
   appearance.set((now) => (now.theme === theme ? now : { ...now, theme, seedForTheme: null }));
 }
-export const chooseSeed = (seed: string) => appearance.set((now) => (themeNow.get()?.seed ? { ...now, seedForTheme: seed } : { ...now, seed }));
+export const chooseSeed = (seed: string) => appearance.set((now) => (seedOfTheme(themeNow.get()) ? { ...now, seedForTheme: seed } : { ...now, seed }));
 /** Which colour that is now. */
-export const seedOf = ({ seed, seedForTheme }: Appearance, theme: Theme | null) => (theme?.seed ? (seedForTheme ?? theme.seed) : seed);
+export const seedOf = ({ seed, seedForTheme }: Appearance, theme: Theme | null) => {
+  const own = seedOfTheme(theme);
+  return own ? (seedForTheme ?? own) : seed;
+};
 
 export interface ThemeChoice {
   id: string;

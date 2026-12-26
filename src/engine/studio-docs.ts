@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { core, type Contract } from '../plugin-api/index.ts';
-import { BACKGROUNDS, BOXES, COLOUR_TOKENS, CORE, LEAVES, Manifest, PLUGIN_API, PRODUCT, Theme } from '../protocol/index.ts';
+import { BOXES, COLOUR_TOKENS, CORE, LEAVES, Manifest, PLUGIN_API, PRODUCT, Theme } from '../protocol/index.ts';
 import { openToOthers } from './plugin-gate.ts';
 
 // What an agent that makes a plugin can look up. The shapes come from the definitions that check the calls, so they
@@ -117,7 +117,7 @@ export function typeOf(shape: Shape, room = ''): string {
 }
 
 /** That is by far the largest part, and has a topic of its own. A longer answer some agents put in a file, and then they ask to open that. */
-const withoutTheme = (shape: Shape): Shape => ({ ...shape, properties: { ...shape.properties, theme: { type: '{ … } // read “theme”' } } });
+const withoutTheme = (shape: Shape): Shape => ({ ...shape, properties: { ...shape.properties, theme: { type: '{ light?: { background: string, accent?: string }, dark?: { background: string, accent?: string }, … } // read “theme”' } } });
 
 /** Without what is the same again and again: the colours for light and dark, and the parts, which have a topic too. */
 function themeInShort(): Shape {
@@ -134,6 +134,20 @@ const CALLS = `Panels and code ask ${PRODUCT} everything through one object, \`p
 - \`place\` in params says whose files: take the \`place\` of one of the \`places\` of puffin.about, as in value.places[0].place. \`repositoryId\` in params is value.places[0].place.repositoryId.
 
 Ask only for the rights that you use, as small as they can be: the user reads each of them before installing. Give a name to this tool, such as “git.log”, to see exactly what it takes and gives. Do not guess. A number that is a time, such as “at”, is in milliseconds, as in new Date(at).`;
+
+/** Whole, so that it can be taken over as it is. A test installs it. */
+export const THEME_EXAMPLE = `{
+  "id": "…", // the id that is there now
+  "name": "Autumn Forest",
+  "description": "Moss green, with the orange of leaves for what you can click.",
+  "version": "1.0",
+  "api": ${PLUGIN_API},
+  "theme": {
+    "light": { "background": "#dbe8d3", "accent": "#a8480f" },
+    "dark": { "background": "#14261a", "accent": "#ff9d5c" },
+    "sizes": { "font-display": ["Georgia"] }
+  }
+}`;
 
 const TEXTS: Record<Exclude<Topic, 'calls'>, () => string> = {
   start: () => `A plugin is a folder with plugin.json, which says what it is, and what that names: panels (.html), code (.js), skills (.md), fonts (.woff2). It is plain JavaScript and CSS. There is no build step and no npm install: a library has to be a file in this folder.
@@ -237,17 +251,20 @@ ${partType('card')}
 What has one text in it: ${LEAVES.join(', ')}. Each can have:
 ${partType('button')}`,
 
-  theme: () => `"theme" in plugin.json, as TypeScript:
+  theme: () => `A theme needs two colours for each mode: "background", what is behind everything, and "accent", what can be clicked. ${PRODUCT} makes all other colours from those, and every text can be read. This is a complete plugin.json for a theme:
+
+${THEME_EXAMPLE}
+
+- Take the two colours from the words of the user, for both modes: everybody can have ${PRODUCT} in light and in dark. Only the colour of "background" counts and not how light it is: in "light" ${PRODUCT} makes it pale, and in "dark" deep. So a deep blue night is a pale blue morning in light.
+- "accent" can be left out. Then what can be clicked has the colour of the background too. In "light" it is a dark tone, because it is also text: yellow becomes ochre.
+- "sizes" is for letters, corners and space. Titles have "font-display": a font that is on every Mac, such as Georgia, Didot or Futura, or a .woff2 file in "fonts". Leave out what the user did not ask for.
+- A theme is only plugin.json, with its fonts. Remove main.html, main.js, example.json, "tabs", "commands" and "permissions".
+
+Then use studio_check, and studio_try with “theme”: look at the picture at both sides, light at the left. Is the mood that the user asked there in both? Most themes are ready then.
+
+Only for more than that. All that "theme" can have, as TypeScript:
 
 ${typeOf(themeInShort())}
 
-Colours is any of these, each as "#1c7c8c": ${COLOUR_TOKENS.join(', ')}.
-
-A theme begins with "seed", one colour from which all others are made, for light and dark. For a calm look that is enough. But the seed only tints the backgrounds: they stay nearly white, or nearly black. When the user wants a real colour behind everything, such as deep blue, name every background in that mode: ${BACKGROUNDS.join(', ')}. Give them tones close to each other. When what can be clicked has another colour, make the seed the colour behind, and name "primary", "primary-container" and "secondary-container", each with its “on-”.
-
-Every user can have ${PRODUCT} in light and in dark, so a theme has to look good in both. "light" always has pale backgrounds with dark text, and "dark" deep ones with pale text. For a dark look, make "dark" as the user asked, and "light" a pale version in the same spirit. Never put the same colours in both.
-
-What the colours are for: "primary" is what can be clicked and matters most, "on-primary" the text on it, and so on for each “on-”. "primary-container" is behind the messages of the user, "secondary-container" behind softer buttons and what is chosen. "surface…", "pane", "pane-2", "card" and "raised" are backgrounds, and "on-surface" and "on-surface-variant" the text on them. When you name one colour of a pair, name the other too. Titles have "font-display" in "sizes": a font that is on every Mac, such as Georgia, or a .woff2 file in "fonts".
-
-See it with studio_try and “theme”, and look at the picture at both sides. A text with too little contrast gets another tone from ${PRODUCT}, and studio_check says so.`,
+"seed" is one colour in place of the two, for a calm look: its backgrounds stay nearly white, or nearly black. "colours" sets single colours by hand, over what ${PRODUCT} made, each as "#1c7c8c": ${COLOUR_TOKENS.join(', ')}. When you name one, name the one with “on-” too, which is the text on it. A text with too little contrast gets another tone, and studio_check says so.`,
 };

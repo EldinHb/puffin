@@ -1,10 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, vi } from 'vitest';
+import { argbFromHex, Hct } from '@material/material-color-utilities';
 import { slab } from '../src/plugins/moss/files.ts';
-import { BOXES, COLOUR_TOKENS, contrastOf, LEAVES, partsCss, readable, sizesCss, Theme, unreadable, type Colours } from '../src/protocol/index.ts';
+import { BACKGROUNDS, BOXES, COLOUR_TOKENS, contrastOf, LEAVES, partsCss, readable, sizesCss, Theme, unreadable, type Colours } from '../src/protocol/index.ts';
 import { ledger } from '../src/plugins/ledger/engine.ts';
-import { coloursFrom } from '../src/ui/theme/colour.ts';
+import { coloursFrom, coloursOf } from '../src/ui/theme/colour.ts';
 import { corners, polygon } from '../src/ui/theme/shapes.ts';
 import { partRules, sampleRules } from '../src/ui/theme/parts.ts';
 import { tokensOf } from '../src/ui/theme/tokens.ts';
@@ -40,6 +41,45 @@ test('whatever colours a theme has, text can be read afterwards', () => {
       expect(readable(now, look).changed).toEqual([]); // It is done in one go.
     }
   }
+});
+
+test('two colours are enough: backgrounds that clearly have the first, light and dark, and what can be clicked has the second', () => {
+  const hct = (colour: string) => Hct.fromInt(argbFromHex(colour));
+  const apart = (a: string, b: string) => Math.abs(((hct(a).hue - hct(b).hue + 540) % 360) - 180);
+  const next = chance(11);
+  const any = () => `#${Array.from({ length: 3 }, () => Math.floor(next() * 256).toString(16).padStart(2, '0')).join('')}`;
+  const pairs = [['#0b1d3a', '#ffc857'], ['#dbe8d3', '#a8480f'], ['#808080', '#ff0000'], ['#000000', '#ffffff'], ['#ffffff', '#000000'], ['#ffff00', '#ffff00'], ...Array.from({ length: 200 }, () => [any(), any()])] as [string, string][];
+  for (const [background, accent] of pairs) for (const { isDark, isMore } of looks) {
+    const about = `${background} ${accent} ${isDark ? 'dark' : 'light'}`;
+    const theme = Theme.parse({ [isDark ? 'dark' : 'light']: { background, accent } });
+    const { colours, moved } = coloursOf(theme, accent, isDark, isMore);
+    expect([about, unreadable(colours), moved]).toEqual([about, [], 0]);
+    for (const one of BACKGROUNDS) expect(contrastOf(colours[one], isDark ? '#000000' : '#ffffff'), `${about} ${one}`).toBeLessThan(2.2);
+    // No two that lie on each other are the same.
+    for (const [on, under] of [['card', 'pane'], ['raised', 'card'], ['surface-container', 'pane'], ['surface-container-high', 'pane'], ['secondary-container', 'pane-2'], ['primary-container', 'pane']] as const) expect(colours[on], `${about} ${on} on ${under}`).not.toBe(colours[under]);
+    if (hct(background).chroma < 8) continue;
+    for (const one of ['surface-container', 'card', 'pane-2', 'surface-container-highest'] as const) {
+      expect(hct(colours[one]).chroma, `${about} ${one}`).toBeGreaterThan(isDark ? 6 : 4);
+      expect(apart(colours[one], background), `${about} ${one}`).toBeLessThan(isDark ? 25 : 12);
+    }
+    if (hct(accent).chroma > 15 && !isMore) expect(apart(colours.primary, accent), `${about} primary`).toBeLessThan(20);
+  }
+});
+
+test('one mode is enough for both, the user can take another accent, and themes without the two are as they were', () => {
+  const night = Theme.parse({ dark: { background: '#0b1d3a', accent: '#ffc857' } });
+  const plain = Theme.parse({ light: { background: '#0b1d3a', accent: '#ffc857' }, dark: { background: '#0b1d3a', accent: '#ffc857' } });
+  for (const isDark of [false, true]) {
+    expect(coloursOf(night, '#ffc857', isDark)).toEqual(coloursOf(plain, '#ffc857', isDark));
+    const [own, chosen] = [coloursOf(night, '#ffc857', isDark).colours, coloursOf(night, '#c2486b', isDark).colours];
+    expect(BACKGROUNDS.map((one) => chosen[one])).toEqual(BACKGROUNDS.map((one) => own[one]));
+    expect(chosen.primary).not.toBe(own.primary);
+    expect(coloursOf(Theme.parse({ seed: '#5f8a3a' }), '#5f8a3a', isDark).colours).toEqual(coloursFrom({ seed: '#5f8a3a', isDark, contrast: 0 }));
+  }
+  // A single colour goes over what was made, and only that counts as another tone.
+  const single = Theme.parse({ dark: { background: '#0b1d3a' }, colours: { dark: { card: '#203a66', 'on-surface': '#203a66' } } });
+  const { colours, moved } = coloursOf(single, '#0b1d3a', true);
+  expect([colours.card, moved]).toEqual(['#203a66', 1]);
 });
 
 test('Ledger is square, tight and quiet, and what it leaves out is as in Puffin', () => {

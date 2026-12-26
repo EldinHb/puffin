@@ -1,5 +1,5 @@
 import type { z } from 'zod';
-import { fitsField, Manifest, NEED_WHICH, PLUGIN_API, PRODUCT, surfacesLeft, surfacesOfOther, unreadable, visible, type Finding } from '../protocol/index.ts';
+import { fitsField, Manifest, NEED_WHICH, PLUGIN_API, plainOf, PRODUCT, surfacesLeft, surfacesOfOther, unreadable, visible, type Finding } from '../protocol/index.ts';
 import { toolName } from './plugin-agents.ts';
 import { hashOf, isPlain, readFolder, shown, type PluginFiles } from '../system/plugin-files.ts';
 
@@ -243,8 +243,8 @@ function checkTheme({ theme }: Manifest, files: Map<string, Buffer>, say: (level
     const own = theme.colours?.[mode] ?? {};
     const wrong = surfacesOfOther(own, mode === 'dark');
     if (wrong.length) say('warning', `plugin.json: theme.colours.${mode}`, `The backgrounds in ${mode} are not ${mode} enough (${wrong.join(', ')}). ${PRODUCT} makes them ${mode}er, and then nothing looks as it was meant. ${mode === 'light' ? 'A dark look belongs in "dark". Give "light" pale backgrounds in the same spirit, with dark text.' : 'Give "dark" deep backgrounds, with pale text.'}`);
-    const left = surfacesLeft(own);
-    if (left.length) say('warning', `plugin.json: theme.colours.${mode}`, `Some backgrounds have a clear colour here, and the others are nearly grey beside them, because the seed only tints those. Give these a colour in the same spirit too: ${left.join(', ')}.`);
+    const left = plainOf(theme, mode === 'dark') ? [] : surfacesLeft(own);
+    if (left.length) say('warning', `plugin.json: theme.colours.${mode}`, `Set "background" in theme.${mode}, because the backgrounds that you did not name are nearly grey: ${left.join(', ')}.`);
     // Of each text only where it is worst.
     const worst = new Map<string, ReturnType<typeof unreadable>[number]>();
     for (const one of unreadable(own)) if (one.contrast < (worst.get(one.text)?.contrast ?? Infinity)) worst.set(one.text, one);

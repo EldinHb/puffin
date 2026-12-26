@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { z } from 'zod';
 import { lookAtCode } from '../src/engine/studio-check.ts';
 import { checkExample } from '../src/engine/previews.ts';
-import { docsOf, offered, TOPICS, typeOf, WORDS } from '../src/engine/studio-docs.ts';
+import { checkPlugin } from '../src/engine/plugin-folder.ts';
+import { docsOf, offered, THEME_EXAMPLE, TOPICS, typeOf, WORDS } from '../src/engine/studio-docs.ts';
 import { files } from '../src/plugins/files/contract.ts';
 import { git } from '../src/plugins/git/contract.ts';
 import { search } from '../src/plugins/search/contract.ts';
@@ -27,6 +28,12 @@ describe('what an agent can look up', () => {
   test('a call says its right and its exact shape', () => {
     // An agent puts a longer answer in a file, and then the user is asked whether it may read that.
     for (const topic of TOPICS) expect(docsOf(topic, null, contracts).length, topic).toBeLessThan(12_000);
+    // The page about themes begins with the two colours and a whole example, before all that a theme can have.
+    const theme = docsOf('theme', null, contracts);
+    expect(theme.indexOf(THEME_EXAMPLE)).toBeLessThan(400);
+    expect(theme.indexOf(THEME_EXAMPLE)).toBeGreaterThan(0);
+    const example = JSON.parse(THEME_EXAMPLE.replace(/ \/\/.*/, '').replace('…', 'autumn')) as object;
+    expect(checkPlugin({ files: new Map([['plugin.json', Buffer.from(JSON.stringify(example))]]), fault: null }, []).findings).toEqual([]);
     const text = docsOf('calls', 'git.log', contracts);
     expect(text).toContain('It needs the right “git:read”');
     expect(text).toMatch(/after: string \| null/);

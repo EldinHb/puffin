@@ -1,5 +1,5 @@
 import { nativeImage, type NativeImage, type Session, type View } from 'electron';
-import { ProblemError, visible, type PanelLook, type StudioDid, type StudioJob } from '../../protocol/index.ts';
+import { ProblemError, seedOfTheme, visible, type PanelLook, type StudioDid, type StudioJob } from '../../protocol/index.ts';
 import type { EngineLink } from '../engine-link.ts';
 import { coloursOf } from '../../ui/theme/colour.ts';
 import { tokensOf } from '../../ui/theme/tokens.ts';
@@ -76,7 +76,7 @@ export class Tries {
     await this.begin(chatId, pluginId, hash, SAMPLE);
     const dressed = (look: PanelLook): PanelLook => ({
       ...look,
-      tokens: { ...look.tokens, ...tokensOf(theme), ...coloursOf(theme, theme.seed ?? look.tokens['primary']!, look.isDark).colours },
+      tokens: { ...look.tokens, ...tokensOf(theme), ...coloursOf(theme, seedOfTheme(theme) ?? look.tokens['primary']!, look.isDark).colours },
       fonts: [...fonts.map((one) => ({ ...one, weight: 'normal' })), ...look.fonts].slice(0, 6),
     });
     const { now, other } = this.around.looks();
