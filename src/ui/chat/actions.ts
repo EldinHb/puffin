@@ -1,4 +1,4 @@
-import { ProblemError, repositoriesOf, toProblem, type Agent, type Pointed, type Problem } from '../../protocol/index.ts';
+import { ProblemError, repositoriesOf, toProblem, type Agent, type Attachment, type Pointed, type Problem } from '../../protocol/index.ts';
 import { engineState, onBack, request, subscribe } from '../client.ts';
 import { drawNow, focusInside, panelElement } from '../lib/focus.ts';
 import { isTextList } from '../lib/check.ts';
@@ -10,6 +10,7 @@ import { listed } from '../lib/text.ts';
 import { activeTab, close, findTab, openQuietly, openTab, retarget, tabById, workspace, type Tab } from '../panes/workspace.ts';
 import { remember, removal, say, side, showSnack } from '../shell/state.ts';
 import { nameFrom, PREVIEW } from '../studio/names.ts';
+import { coming, filesOf, leaving, returnFiles, setFiles } from './files.ts';
 import { modesFor, type ModeChoice } from './modes.ts';
 import { addPoint, points, setPoint } from './pointed.ts';
 import { isWorking } from './turns.ts';
@@ -89,28 +90,32 @@ export function newChat() {
   focusInside(tab.id);
 }
 
-export const isUntouched = (tab: Tab) => tab.kind === 'chat' && tab.about === null && !drafts.get()[tab.id] && !points.get()[tab.id];
+export const isUntouched = (tab: Tab) => tab.kind === 'chat' && tab.about === null && isEmptyDraft(tab.id);
+const isEmptyDraft = (key: string) => !drafts.get()[key] && !points.get()[key] && !filesOf(key).length && !isAdding(key);
+const isAdding = (key: string) => coming.get().some((one) => one.key === key);
 
 /** Closes the tab of a chat. Text in one that never started would be lost, so that can be undone. */
 export function closeChat(tab: Tab) {
   const text = tab.about === null ? drafts.get()[tab.id] : undefined;
   const pointed = points.get()[tab.id];
+  const files = filesOf(tab.id);
   const choice = choices.get()[tab.id];
   close(tab.id);
   if (tab.about !== null) return;
   forgetDraft(tab.id);
   // One that is being sent goes on, and its chat comes in the sidebar.
-  if ((!text && !pointed) || isStarting(tab.id)) return;
+  if ((!text && !pointed && !files.length) || isStarting(tab.id)) return;
   showSnack('You closed a message you had not sent.', {
     name: 'Bring back the message you closed',
-    run: () => focusInside(putInNewChat(text ?? '', pointed, choice).id),
+    run: () => focusInside(putInNewChat({ text: text ?? '', pointed, files }, choice).id),
   });
 }
 
-function putInNewChat(text: string, pointed: Pointed | null | undefined, choice: Partial<Choice> | null | undefined) {
+function putInNewChat({ text, pointed, files }: { text: string; pointed: Pointed | null | undefined; files: Attachment[] }, choice: Partial<Choice> | null | undefined) {
   const tab = openNewChat();
   addToDraft(tab.id, text);
   addPoint(tab.id, pointed);
+  returnFiles(tab.id, files);
   if (choice) choose(tab.id, choice);
   return tab;
 }
@@ -144,6 +149,25 @@ function readWarnings(agent: Agent) {
   if (agent.warnings.length && !warned.get().includes(text)) warned.set((now) => [...now, text]);
 }
 
+/** A video is looked at first, which can take a while. False when the user typed on, or when a file could not be added. */
+async function whenAdded(key: string): Promise<boolean> {
+  if (!isAdding(key)) return true;
+  if (leaving.get().has(key)) return false;
+  setProblem(key, undefined);
+  const text = drafts.get()[key];
+  leaving.set((now) => new Set([...now, key]));
+  return new Promise((resolve) => {
+    const look = () => {
+      const isSame = drafts.get()[key] === text;
+      if (isSame && isAdding(key)) return;
+      stops.forEach((stop) => stop());
+      leaving.set((now) => new Set([...now].filter((one) => one !== key)));
+      resolve(isSame && !problems.get()[key]);
+    };
+    const stops = [coming.subscribe(look), drafts.subscribe(look)];
+  });
+}
+
 /** The tabs whose plugin gets its project at this moment. */
 const beginning = new Set<string>();
 
@@ -162,9 +186,11 @@ async function beginPlugin(tabId: string, text: string, from: string | null): Pr
 }
 
 export async function startChat(tabId: string) {
-  const text = drafts.get()[tabId]?.trim();
+  if (!(await whenAdded(tabId))) return;
+  const text = drafts.get()[tabId]?.trim() ?? '';
+  const files = filesOf(tabId);
   // A second Enter must not start another chat.
-  if (!text || isStarting(tabId)) return;
+  if ((!text && !files.length) || isStarting(tabId)) return;
   const choice = choices.get()[tabId] ?? lastChoice.get();
   const { project, agent, model, effortId, modeId, limit, repositories } = resolve(engineState(), choice);
   if (project && agent?.problem) {
@@ -178,23 +204,26 @@ export async function startChat(tabId: string) {
     if (!project && !choice.studio) throw new ProblemError('invalid', 'Choose a folder first.', 'The agent works in that folder.');
     if (!agent) throw LOOKING;
     if (!model) throw new ProblemError('agent-unavailable', `${agent.name} has no models to choose from.`, 'Choose another agent, or start Puffin again.');
-    const projectId = project?.id ?? (await beginPlugin(tabId, text, choice.studio!.from));
+    const projectId = project?.id ?? (await beginPlugin(tabId, text || files[0]!.name.replace(/\.[^.]*$/, ''), choice.studio!.from));
     if (!projectId) return;
-    await deliver(putOnItsWay(tabId, text, { projectId, agentId: agent.id, modelId: model.id, effortId, modeId, limit, repositories: !project || repositories === project.repositories ? null : repositories, source: choice.source }, points.get()[tabId]));
+    await deliver(putOnItsWay(tabId, text, { projectId, agentId: agent.id, modelId: model.id, effortId, modeId, limit, repositories: !project || repositories === project.repositories ? null : repositories, source: choice.source }, { pointed: points.get()[tabId], files }));
     readWarnings(agent);
   });
 }
 
 /** Sends the draft. The box is emptied at once, and gets its text back when the engine refuses it. */
 export async function sendDraft(chatId: string) {
-  const text = drafts.get()[chatId]?.trim();
-  if (!text) return;
+  if (!(await whenAdded(chatId))) return;
+  const text = drafts.get()[chatId]?.trim() ?? '';
+  const files = filesOf(chatId);
+  if (!text && !files.length) return;
   await attempt(chatId, async () => {
     needConnection();
     const pointed = points.get()[chatId];
     setDraft(chatId, '');
     setPoint(chatId, null);
-    await deliver(putOnItsWay(chatId, text, null, pointed));
+    setFiles(chatId, []);
+    await deliver(putOnItsWay(chatId, text, null, { pointed, files }));
   });
 }
 
@@ -213,13 +242,13 @@ export const sendPointed = (chatId: string, text: string, pointed: Pointed) =>
       addPoint(chatId, pointed);
     }
     needConnection();
-    await deliver(putOnItsWay(chatId, text, null, pointed));
+    await deliver(putOnItsWay(chatId, text, null, { pointed }));
   });
 
 /** The same in a new chat, beside the page. With something typed there already, the user sends it. */
 export function startPointed(projectId: string, text: string, pointed: Pointed) {
   const { id } = openTab('chat', null, { isIt: isNew, isBeside: true });
-  const isEmpty = !drafts.get()[id] && !points.get()[id];
+  const isEmpty = isEmptyDraft(id);
   if (isEmpty) choose(id, { projectId });
   addToDraft(id, text);
   addPoint(id, pointed);
@@ -229,27 +258,29 @@ export function startPointed(projectId: string, text: string, pointed: Pointed) 
 
 /** Waits until the engine has the message, and does what follows from that. */
 async function deliver(message: Sending) {
-  const { key, text, start, pointed } = message;
+  const { key, text, start, pointed, files } = message;
   const isFirst = engineState().chats.size === 0;
   try {
     const chatId = await carryOut(message);
-    if (start) began(key, chatId, text, isFirst);
+    if (start) began(key, chatId, message, isFirst);
   } catch (error) {
     // The text of a new chat is still in its box. When its tab or its chat is gone, it gets a new one.
     if (start ? !tabById(key) : toProblem(error).code === 'not-found') {
-      putInNewChat(text, pointed, start);
+      putInNewChat(message, start);
       showSnack('A message could not be sent. It is in a new chat.');
     } else if (!start) {
       addToDraft(key, text);
       addPoint(key, pointed);
+      returnFiles(key, files);
     }
     throw error;
   }
 }
 
 /** The empty chat in this tab is a real one now. */
-function began(tabId: string, chatId: string, text: string, isFirst: boolean) {
+function began(tabId: string, chatId: string, { text, files }: Sending, isFirst: boolean) {
   const typedSince = drafts.get()[tabId];
+  const addedSince = filesOf(tabId).filter(({ id }) => !files.some((one) => one.id === id));
   if (tabById(tabId)) {
     retarget(tabId, chatId);
     remember(`chat:${chatId}`);
@@ -258,6 +289,8 @@ function began(tabId: string, chatId: string, text: string, isFirst: boolean) {
   if (projects.find(({ id }) => id === chats.get(chatId)?.chat.projectId)?.studio) openQuietly(PREVIEW, chatId, tabId);
   forgetDraft(tabId);
   if (typedSince && typedSince.trim() !== text) setDraft(chatId, typedSince);
+  returnFiles(chatId, addedSince);
+  coming.set((now) => (now.some(({ key }) => key === tabId) ? now.map((one) => (one.key === tabId ? { ...one, key: chatId } : one)) : now));
   if (isFirst) side.set((now) => ({ ...now, isOpen: true }));
 }
 
@@ -286,9 +319,10 @@ export function modeOf(tab: Tab): { all: ModeChoice[]; nowId: string | null; has
 
 export async function takeBack(chatId: string, messageId: string) {
   await attempt(chatId, async () => {
-    const { text, pointed } = await request('takeBackMessage', { chatId, messageId });
+    const { text, pointed, files } = await request('takeBackMessage', { chatId, messageId });
     addToDraft(chatId, text);
     addPoint(chatId, pointed);
+    returnFiles(chatId, files);
   });
 }
 

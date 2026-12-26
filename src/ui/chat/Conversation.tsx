@@ -20,6 +20,7 @@ import { useReplaced } from './replaced.ts';
 import { rewind, undoRewind } from './results.ts';
 import { Saved } from './Saved.tsx';
 import { PointedNote } from './PointedNote.tsx';
+import { SentFiles } from './Files.tsx';
 import { SourceLink } from './SourceLink.tsx';
 import { isAfter, isAtWork, otherModels, saidIn, turnsOf, whyUnanswered, type TurnView } from './turns.ts';
 import { useStickyScroll } from './useStickyScroll.ts';
@@ -204,11 +205,12 @@ const Said = memo(function Said({ item, isStreaming, unanswered, canRewind }: { 
   }
 });
 
-/** What went along from GitHub or from a page stands apart from the words of the user. */
-const UserText = ({ item: { text, source, pointed } }: { item: TextItem }) =>
-  source || pointed ? (
+/** Files, and what went along from GitHub or from a page, stand apart from the words of the user. */
+const UserText = ({ item: { text, source, pointed, files } }: { item: TextItem }) =>
+  source || pointed || files?.length ? (
     <div className="bubbles">
-      <div className="bubble">{text}</div>
+      {files && <SentFiles files={files} />}
+      {text && <div className="bubble">{text}</div>}
       {source && <SourceLink source={source} />}
       {pointed && <PointedNote pointed={pointed} />}
     </div>

@@ -14,6 +14,9 @@ import { attempt, modeOf, openFolder, problems, sendDraft, setLimit, setProblem,
 import { choices, choose, draftFrom, drafts, lastChoice, newChatLimit, resolve, setDraft, type Start } from './drafts.ts';
 import { canRead, linkIn, nameOf as nameOfSource, takeAlong } from '../plugins/git/github.ts';
 import { PluginLines } from '../plugins/outside/slots.tsx';
+import { chooseFiles, addFiles, filesIn } from './add-files.ts';
+import { DraftFiles } from './Files.tsx';
+import { coming, files, namesOf } from './files.ts';
 import { limitChoices, limitItems, limitName, money, whyNoLimit } from './limit.ts';
 import { Programs } from './Programs.tsx';
 import { splitModels } from './models.ts';
@@ -34,6 +37,8 @@ import { describeUse } from './Work.tsx';
 export function Composer({ tabId, chat, onSend }: { tabId: string; chat: ChatState | undefined; onSend: () => void }) {
   const key = chat?.chat.id ?? tabId;
   const text = useStore(drafts, (all) => all[key] ?? '');
+  const isAdding = useStore(coming, (all) => all.some((one) => one.key === key));
+  const hasFiles = useStore(files, (all) => Boolean(all[key])) || isAdding;
   const box = useRef<HTMLTextAreaElement>(null);
   const isBusy = chat !== undefined && isAtWork(chat);
   const isPlugin = useStore(choices, (all) => Boolean(all[tabId]?.studio));
@@ -62,8 +67,13 @@ export function Composer({ tabId, chat, onSend }: { tabId: string; chat: ChatSta
     submit();
   };
 
-  /** The link lands in the box as text, and becomes what it is of a moment later. */
+  /** A link lands in the box as text, and becomes what it is of a moment later. */
   const onPaste = (event: ClipboardEvent) => {
+    const pasted = filesIn(event.clipboardData);
+    if (pasted.length) {
+      event.preventDefault();
+      return void addFiles(key, pasted);
+    }
     const address = !chat && canRead() && linkIn(event.clipboardData.getData('text'));
     if (address) void takeAlong(tabId, address);
   };
@@ -74,10 +84,11 @@ export function Composer({ tabId, chat, onSend }: { tabId: string; chat: ChatSta
   }, [text]);
 
   return (
-    <form className={cx('composer', chat && chat.chat.repositories.length > 1 && 'stacked')} onSubmit={submit}>
+    <form className={cx('composer', chat && (chat.chat.repositories.length > 1 || hasFiles) && 'stacked')} onSubmit={submit}>
       {!chat && <About tabId={tabId} />}
       {!chat && <BasedOn tabId={tabId} />}
       <PointsAt tabId={tabId} draftKey={key} />
+      <DraftFiles tabId={tabId} draftKey={key} />
       <textarea
         ref={box}
         rows={1}
@@ -92,6 +103,9 @@ export function Composer({ tabId, chat, onSend }: { tabId: string; chat: ChatSta
       />
       <div className="row">
         <div className="chips">
+          <button type="button" className="icon" aria-label="Add files" data-tip="Add images, videos or files" onClick={() => void chooseFiles(tabId)}>
+            <Icon name="attach_file" />
+          </button>
           {chat ? <ChatChips tabId={tabId} chat={chat} /> : <StartChips tabId={tabId} />}
         </div>
         <span className="grow" />
@@ -100,7 +114,7 @@ export function Composer({ tabId, chat, onSend }: { tabId: string; chat: ChatSta
             <Icon name="stop" filled />
           </button>
         )}
-        {(!isBusy || text.trim()) && (
+        {(!isBusy || text.trim() || hasFiles) && (
           <button className="send" aria-label="Send">
             <Icon name="arrow_upward" />
           </button>
@@ -214,13 +228,28 @@ function OnItsWay({ chatKey, waiting = [] }: { chatKey: string; waiting?: Waitin
   if (!own.length || !isLong) return null;
   return (
     <ul className="waiting" aria-label="Messages on their way">
-      {own.map(({ id, text }) => (
-        <li key={id}>
-          <span data-tip={text}>{text}</span>
+      {own.map((message) => (
+        <li key={message.id}>
+          <WaitingText message={message} />
           <small className="dim">Sending</small>
         </li>
       ))}
     </ul>
+  );
+}
+
+/** One line. A message can be only files. */
+function WaitingText({ message: { text, files = [] } }: { message: Pick<WaitingMessage, 'text' | 'files'> }) {
+  const names = namesOf(files);
+  return (
+    <>
+      <span data-tip={text || names}>{text || names}</span>
+      {files.length > 0 && (
+        <small className="dim" data-tip={names} role="img" aria-label={`With ${names}`}>
+          <Icon name="attach_file" />
+        </small>
+      )}
+    </>
   );
 }
 
@@ -232,7 +261,7 @@ function Waiting({ chat: state }: { chat: ChatState }) {
     <ul className="waiting" aria-label="Messages that wait">
       {chat.waiting.map((message) => (
         <li key={message.id}>
-          <span data-tip={message.text}>{message.text}</span>
+          <WaitingText message={message} />
           {message.pointed && (
             <small className="dim" data-tip={`Points at ${nameOfPointed(message.pointed)}`}>
               <Icon name="ads_click" />

@@ -1,0 +1,228 @@
+import type { Locator } from '@playwright/test';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { weakText } from './contrast.ts';
+import { expect, test, type Puffin } from './driver.ts';
+
+// Images, videos and files with a message: into the message box, into the chat, and back.
+
+const shots = process.env.PUFFIN_SHOTS;
+const CLIP = join(import.meta.dirname, '..', 'fixtures', 'clip.mp4');
+const draft = ({ page }: Puffin) => page.getByRole('list', { name: 'Files with this message' });
+
+/** A picture of a garden in these colours, as a PNG. */
+const drawing = ({ page }: Puffin, width: number, height: number, sky: string) =>
+  page.evaluate(
+    ([width, height, sky]) => {
+      const canvas = document.createElement('canvas');
+      Object.assign(canvas, { width, height });
+      const paint = canvas.getContext('2d')!;
+      paint.fillStyle = sky;
+      paint.fillRect(0, 0, width, height);
+      paint.fillStyle = '#3f6b3a';
+      paint.fillRect(0, height * 0.7, width, height * 0.3);
+      paint.fillStyle = '#f4c542';
+      paint.beginPath();
+      paint.arc(width * 0.75, height * 0.3, height * 0.12, 0, 7);
+      paint.fill();
+      return canvas.toDataURL('image/png').split(',')[1]!;
+    },
+    [width, height, sky] as const,
+  );
+
+async function made(garden: Puffin) {
+  const folder = join(garden.home, 'mine');
+  mkdirSync(folder, { recursive: true });
+  const put = (name: string, data: string | Buffer) => {
+    writeFileSync(join(folder, name), data);
+    return join(folder, name);
+  };
+  return {
+    folder,
+    beds: put('beds in spring.png', Buffer.from(await drawing(garden, 1200, 800, '#9cc9e8'), 'base64')),
+    tall: put('tall.png', Buffer.from(await drawing(garden, 300, 900, '#e8b49c'), 'base64')),
+    plan: put('plan of the garden with a name that does not fit in the box.pdf', '%PDF-1.4\nThe garden'),
+    logo: put('logo.svg', '<svg xmlns="http://www.w3.org/2000/svg" onload="document.title=\'taken\'"><script>document.title="taken"</script></svg>'),
+    page: put('page.html', '<script>document.title="taken"</script><h1>Taken</h1>'),
+  };
+}
+
+/** What the system's dialog gives back. */
+const chooses = ({ app }: Puffin, paths: string[]) =>
+  app.evaluate(({ dialog }, filePaths) => {
+    dialog.showOpenDialog = () => Promise.resolve({ canceled: !filePaths.length, filePaths });
+  }, paths);
+
+/** Real files of the disk, as the Finder gives them. */
+async function drag({ page }: Puffin, target: Locator, paths: string[], events: string[]) {
+  const input = await page.evaluateHandle(() => Object.assign(document.createElement('input'), { type: 'file', multiple: true }));
+  await input.asElement().setInputFiles(paths);
+  const data = await input.evaluateHandle((one) => {
+    const data = new DataTransfer();
+    for (const file of one.files!) data.items.add(file);
+    return data;
+  });
+  for (const event of events) await target.dispatchEvent(event, { dataTransfer: data });
+}
+
+const paste = (box: Locator, all: { name: string; type: string; data: string }[], text = '') =>
+  box.evaluate(
+    (element, { all, text }) => {
+      const clipboardData = new DataTransfer();
+      if (text) clipboardData.setData('text/plain', text);
+      for (const { name, type, data } of all) clipboardData.items.add(new File([Uint8Array.from(atob(data), (one) => one.charCodeAt(0))], name, { type }));
+      element.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+    },
+    { all, text },
+  );
+
+async function picture(garden: Puffin, name: string) {
+  for (const mode of ['light', 'dark']) {
+    await garden.palette(`${mode} mode`);
+    await garden.settled();
+    expect.soft((await weakText(garden.page)).weak, `${name}, ${mode}`).toEqual([]);
+    if (shots) await garden.page.screenshot({ path: `${shots}/${name}-${mode}.png` });
+  }
+}
+
+test('files come from the dialog, a drop and the clipboard, stay with the draft, and go with the message', async ({ garden }) => {
+  const { page } = garden;
+  const all = await made(garden);
+  const box = page.locator('.composer [data-first]');
+
+  await chooses(garden, [all.beds, CLIP, all.plan]);
+  await box.fill('Does this fit?');
+  await page.getByRole('button', { name: 'Add files' }).press('Enter');
+  await expect(draft(garden).getByRole('listitem')).toHaveCount(3);
+  await expect(box).toBeFocused();
+  await expect(draft(garden).getByRole('button', { name: 'Look at clip.mp4, 0:03, 34 kB' })).toBeVisible({ timeout: 25_000 });
+  await expect(draft(garden).locator('img')).toHaveCount(2);
+
+  // The whole chat takes a drop, and says so.
+  const chat = page.locator('.chat');
+  await drag(garden, chat, [all.logo, all.page], ['dragenter', 'dragover']);
+  await expect(page.locator('.dropplace')).toHaveText('Add to the message');
+  await picture(garden, 'files-drop');
+  await drag(garden, chat, [all.logo, all.page], ['drop']);
+  await expect(page.locator('.dropplace')).toHaveCount(0);
+  await expect(draft(garden).getByRole('listitem')).toHaveCount(5);
+
+  // A picture that is copied has no path. A table comes with a picture of itself, and is text.
+  const copied = { name: 'image.png', type: 'image/png', data: await drawing(garden, 400, 400, '#d6c6f0') };
+  await paste(box, [copied], 'Leeks\t12');
+  await paste(box, [copied]);
+  await expect(draft(garden).getByRole('listitem')).toHaveCount(6);
+  await expect(box).toHaveValue('Does this fit?');
+  await picture(garden, 'files-draft');
+
+  // One by one out again, by keyboard, and the focus goes to the next.
+  await draft(garden).getByRole('button', { name: 'Leave out logo.svg' }).press('Enter');
+  await expect(draft(garden).getByRole('button', { name: 'Leave out page.html' })).toBeFocused();
+  await draft(garden).getByRole('button', { name: 'Leave out page.html' }).press('Enter');
+  await draft(garden).getByRole('button', { name: 'Leave out image.png' }).press('Enter');
+  await expect(draft(garden).getByRole('listitem')).toHaveCount(3);
+
+  // They come back with the draft after a restart.
+  await garden.app.close();
+  await garden.open();
+  await expect(draft(garden).getByRole('listitem')).toHaveCount(3);
+  await expect(draft(garden).locator('img')).toHaveCount(2);
+  await garden.page.locator('.composer [data-first]').press('Enter');
+  await garden.finished();
+  const message = garden.view.locator('.msg.user');
+  await expect(message).toContainText('Does this fit?');
+  await expect(message.locator('.shot img')).toHaveCount(2);
+  await expect(message.getByRole('button', { name: /^Look at plan of the garden/ })).toBeVisible();
+  await expect(draft(garden)).toHaveCount(0);
+  await message.scrollIntoViewIfNeeded();
+  await garden.view.locator('.scroll').evaluate((one) => (one.scrollTop = 0));
+  await picture(garden, 'files-sent');
+});
+
+test('a message can be only files, and a waiting or rewound message gives them back', async ({ garden }) => {
+  const all = await made(garden);
+  await chooses(garden, [all.tall]);
+  const add = garden.page.getByRole('button', { name: 'Add files' });
+  await add.click();
+  await expect(draft(garden).getByRole('listitem')).toHaveCount(1);
+  await garden.box.press('Enter'); // Also when it is still being added.
+  await garden.finished();
+  const shot = garden.view.locator('.msg.user .shot');
+  await expect(shot.locator('img')).toBeVisible();
+  await expect(garden.view.locator('.msg.user .bubble')).toHaveCount(0);
+  const room = (await shot.boundingBox())!;
+  expect(room.height).toBeLessThanOrEqual(221);
+
+  garden.holdAfter('Paragraph 1.');
+  await garden.send('Give me a long reply');
+  await garden.wrote('Paragraph 1.');
+  await chooses(garden, [all.plan]);
+  await add.click();
+  await expect(draft(garden).getByRole('listitem')).toHaveCount(1);
+  await garden.box.press('Enter');
+  const waiting = garden.view.getByRole('list', { name: 'Messages that wait' });
+  await expect(waiting).toContainText('plan of the garden');
+  await picture(garden, 'files-waiting');
+  await waiting.getByRole('button', { name: 'Take back' }).click();
+  await expect(draft(garden)).toContainText('plan of the garden');
+  await expect(waiting).toHaveCount(0);
+  garden.goOn();
+  await garden.finished();
+});
+
+test('what cannot be added says why, the others are added, and nothing of a file runs', async ({ garden }) => {
+  const { page } = garden;
+  const all = await made(garden);
+  await chooses(garden, [all.folder, all.logo, all.page]);
+  await page.getByRole('button', { name: 'Add files' }).click();
+  await expect(page.locator('.notice')).toContainText('“mine” is a folder.');
+  await expect(draft(garden).getByRole('listitem')).toHaveCount(2);
+  await picture(garden, 'files-refused');
+
+  await chooses(garden, Array<string>(10).fill(all.plan));
+  await page.getByRole('button', { name: 'Add files' }).click();
+  await expect(page.locator('.notice')).toContainText('A message can have 10 files');
+  await expect(draft(garden).getByRole('listitem')).toHaveCount(10);
+  expect(await page.locator('.composer').evaluate((one) => one.scrollWidth <= one.clientWidth)).toBe(true);
+  await page.locator('.composer [data-first]').press('Enter');
+  await garden.finished();
+  await expect(garden.view.locator('.msg.user .file')).toHaveCount(10);
+  await expect(garden.view.locator('.msg.user svg script, .msg.user iframe, .msg.user h1')).toHaveCount(0);
+  expect(await page.title()).not.toBe('taken');
+  await garden.size(720, 700);
+  await garden.settled();
+  const tooWide = await garden.view.locator('.scroll').evaluate((one) => [...one.querySelectorAll('*')].filter((part) => part.getBoundingClientRect().right > one.getBoundingClientRect().left + one.clientWidth + 1).map((part) => `${part.tagName}.${part.getAttribute('class')}`));
+  expect(tooWide).toEqual([]);
+  if (shots) await page.screenshot({ path: `${shots}/files-720.png` });
+});
+
+test('a message goes by itself once its video is looked at, but not when you type on', async ({ garden }) => {
+  await chooses(garden, [CLIP]);
+  const add = garden.page.getByRole('button', { name: 'Add files' });
+  await garden.box.fill('Look');
+  // The looking takes as long as the test wants.
+  await garden.app.evaluate(({ ipcMain }) => {
+    const all = globalThis as unknown as { goOn: () => void };
+    ipcMain.removeHandler('stills-of');
+    ipcMain.handle('stills-of', () => new Promise((resolve) => (all.goOn = () => resolve({ seconds: 3, hasSound: false, pictures: [] }))));
+  });
+  const goOn = () => garden.app.evaluate(() => (globalThis as unknown as { goOn: () => void }).goOn());
+  await add.click();
+  await expect(draft(garden)).toContainText('Looking at the video');
+  await garden.box.press('Enter');
+  await expect(draft(garden)).toContainText('The message goes as soon as everything is added.');
+  await garden.box.pressSequentially(' at this');
+  await expect(draft(garden)).not.toContainText('The message goes');
+  await goOn();
+  await expect(draft(garden)).toContainText('0:03');
+  await expect(garden.box).toHaveValue('Look at this');
+  await draft(garden).getByRole('button', { name: 'Leave out clip.mp4' }).click();
+
+  await add.click();
+  await expect(draft(garden)).toContainText('Looking at the video');
+  await garden.box.press('Enter');
+  await goOn();
+  await garden.finished();
+  await expect(garden.view.locator('.msg.user')).toContainText('Look at this');
+  await expect(garden.view.locator('.msg.user .shot')).toHaveCount(1);
+});

@@ -1,4 +1,4 @@
-import { chatStatus, ProblemError, toProblem, type ChatState, type Chat, type Problem, type ResultItem } from '../../protocol/index.ts';
+import { chatStatus, ProblemError, toProblem, type Attachment, type ChatState, type Chat, type Problem, type ResultItem } from '../../protocol/index.ts';
 import { engineState, onBack, request, showItem, subscribe } from '../client.ts';
 import { focusInside } from '../lib/focus.ts';
 import { isOver } from '../lib/problems.ts';
@@ -7,6 +7,7 @@ import { activeTab, findTab } from '../panes/workspace.ts';
 import { forgetUndo, say, showSnack, type Undo } from '../shell/state.ts';
 import { attempt, setProblem } from './actions.ts';
 import { addToDraft, drafts, setDraft } from './drafts.ts';
+import { filesOf, returnFiles, setFiles } from './files.ts';
 import { changedMessages, forgetMessages, markUnused } from './messages.ts';
 import { tellReplaced } from './replaced.ts';
 import { isWorking } from './turns.ts';
@@ -184,24 +185,25 @@ function forgetWhenGone({ chatId, id }: ResultItem, undo: Undo) {
 }
 
 /** What the user wrote in the message that a chat was rewound to, by chat. */
-const taken = new Map<string, string>();
+const taken = new Map<string, { text: string; files: Attachment[] }>();
 
 export async function rewind(chatId: string, turnId: string) {
   const before = engineState().chats.get(chatId);
   const asked = before?.items.find((item) => item.turnId === turnId && item.kind === 'text' && item.from === 'user');
-  const giveBack = (text: string) => {
-    taken.set(chatId, text);
+  const giveBack = ({ text, files = [] }: { text: string; files?: Attachment[] | undefined }) => {
+    taken.set(chatId, { text, files });
     addToDraft(chatId, text);
+    returnFiles(chatId, files);
     focusInside(findTab('chat', chatId)?.id ?? activeTab().id);
   };
   await attempt(chatId, async () => {
     try {
-      giveBack((await request('rewind', { chatId, turnId })).text);
+      giveBack(await request('rewind', { chatId, turnId }));
       say('Chat and code are back to before that message');
     } catch (error) {
       // The chat can be rewound although the files are not back yet. What the user wrote is not in it any more then.
       const now = engineState().chats.get(chatId);
-      if (asked?.kind === 'text' && now && now.chat.rewoundAt !== before!.chat.rewoundAt) giveBack(asked.text);
+      if (asked?.kind === 'text' && now && now.chat.rewoundAt !== before!.chat.rewoundAt) giveBack(asked);
       throw error;
     }
   });
@@ -211,7 +213,9 @@ export async function undoRewind(chatId: string) {
   await attempt(chatId, async () => {
     const { saved } = await request('undoRewind', { chatId });
     tellReplaced(chatId, saved);
-    if (drafts.get()[chatId] === taken.get(chatId)) setDraft(chatId, '');
+    const back = taken.get(chatId);
+    if (back && (drafts.get()[chatId] ?? '') === back.text) setDraft(chatId, '');
+    if (back) setFiles(chatId, filesOf(chatId).filter(({ id }) => !back.files.some((one) => one.id === id)));
     setProblem(chatId, undefined);
     focusInside(findTab('chat', chatId)?.id ?? activeTab().id);
   });

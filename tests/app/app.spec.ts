@@ -27,6 +27,13 @@ test('quit during a turn, reopen, and the complete answer is there', async ({ ga
   expect(text).toContain('This is the end of the long reply.');
 });
 
+test('what was typed in the first tab of a first launch is there after a restart', async ({ garden }) => {
+  await garden.box.fill('Not sent yet');
+  await garden.app.close();
+  await garden.open();
+  await expect(garden.box).toHaveValue('Not sent yet');
+});
+
 test('when the engine is killed, the app starts another one and the chat can continue', async ({ garden }) => {
   garden.holdAfter('Paragraph 1.');
   await garden.send('Give me a long reply');
@@ -106,7 +113,7 @@ test('the window is sandboxed, never shown, and never leaves its page', async ({
   });
   expect(reach).toEqual({
     node: 'undefinedundefined',
-    bridge: ['bare', 'browse', 'chooseFolder', 'listen', 'notify', 'onBrowser', 'onMenu', 'onPanel', 'onSystem', 'openLink', 'opensAtLogin', 'panel', 'request', 'restartEngine', 'setOpensAtLogin', 'showInFinder', 'startFresh', 'zoom'],
+    bridge: ['bare', 'browse', 'chooseFiles', 'chooseFolder', 'listen', 'notify', 'onBrowser', 'onMenu', 'onPanel', 'onSystem', 'openLink', 'opensAtLogin', 'panel', 'pathOf', 'request', 'restartEngine', 'setOpensAtLogin', 'showInFinder', 'startFresh', 'stillsOf', 'zoom'],
   });
   const window = await app.evaluate(({ app, BrowserWindow }) => ({
     visible: BrowserWindow.getAllWindows().map((one) => one.isVisible()),

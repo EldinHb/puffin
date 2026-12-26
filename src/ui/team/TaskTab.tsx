@@ -4,6 +4,7 @@ import { DiffFile } from '../changes/DiffFile.tsx';
 import { fileKey } from '../changes/open.ts';
 import { goToAsk, openChat } from '../chat/actions.ts';
 import { Allowed } from '../chat/Ask.tsx';
+import { FileButtons } from '../chat/Files.tsx';
 import { Markdown } from '../chat/markdown/Markdown.tsx';
 import { Notice } from '../chat/Notice.tsx';
 import { FileFacts, Tests } from '../chat/Result.tsx';
@@ -55,6 +56,7 @@ export function TaskTab({ tab: { about } }: { tab: Tab }) {
         <section>
           <h3>What has to be done</h3>
           <Markdown text={task.text} isStreaming={false} />
+          <FileButtons files={task.files} />
         </section>
         {task.question && (
           <section>
