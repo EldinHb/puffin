@@ -7,8 +7,6 @@ import { expect, test as base, type Puffin } from './driver.ts';
 
 // What the code of a plugin without a screen shows in the window: a badge, lines, commands and notifications.
 
-test.skip(process.platform !== 'darwin', 'The code of plugins only runs on macOS.');
-
 const page = '<!doctype html><title>Frost</title><body><p id="chat"></p><script type="module" src="puffin/kit.js"></script><script type="module" src="p.js"></script>';
 const FILES = {
   'plugin.json': JSON.stringify({
@@ -59,6 +57,8 @@ const test = base.extend<{ frost: Puffin }>({
     await use(garden);
   },
 });
+
+test.skip(process.platform !== 'darwin', 'The code of plugins only runs on macOS.');
 
 const lines = (garden: Puffin) => garden.view.locator('.foot').getByRole('list', { name: 'From plugins' });
 const onResult = (garden: Puffin) => garden.view.locator('.turn').getByRole('list', { name: 'From plugins' });
