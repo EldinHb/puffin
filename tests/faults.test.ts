@@ -4,10 +4,11 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, r
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { afterEach, expect, test } from 'vitest';
+import { afterEach, expect, onTestFinished, test } from 'vitest';
 import { endEngine, watch } from '../src/app/engine-process.ts';
-import { rescue } from '../src/engine/rescue.ts';
+import { rescue, TABLES } from '../src/engine/rescue.ts';
 import { Store } from '../src/engine/store.ts';
+import { AgentMessage, Task, type Chat } from '../src/protocol/index.ts';
 import { openDataFolder } from '../src/system/data-folder.ts';
 import { exitCodeFor, explained, startProblem } from '../src/system/problems.ts';
 import { aChat, aProject, aRepository, aTurn } from './records.ts';
@@ -311,4 +312,85 @@ test('a rescue that was cut off before its last step is finished at the next sta
   store.close();
   expect(existsSync(join(data, 'puffin-rescued.db'))).toBe(false);
   expect(statSync(join(data, 'puffin.db')).size).toBeGreaterThan(0);
+});
+
+// ---- A team in a damaged database ----
+
+const aTask = (number: number, more: Partial<Task> = {}): Task =>
+  Task.parse({ id: `task-${number}`, chatId: 'lead', number, title: `Task ${number}`, text: 'Do it.', workerId: 'worker', after: [], isReview: false, createdAt: number, startedAt: 1, question: null, handedInAt: null, summary: null, check: null, changes: [], takenInAt: null, findings: [], reviewedAt: null, droppedAt: null, ...more });
+const aMessage = (number: number): AgentMessage =>
+  AgentMessage.parse({ id: `message-${number}`, chatId: 'lead', number, createdAt: 1, from: null, to: ['worker'], taskId: null, kind: 'message', text: `words ${number}`, needsAnswer: false, waitingFor: ['worker'] });
+
+/** A team at work with a finished task and one that is not, and what else happens to its database. */
+function rescuedTeam(harm: (db: DatabaseSync, data: string) => void, state: 'working' | 'stopped' | 'done' = 'working') {
+  const data = dataFolder();
+  let store = new Store(data);
+  const worktree = { folder: '/copies/worker/p', top: '/copies/worker/p', branch: 'b', target: 'main', uncommitted: 0, isReady: true };
+  store.write(() => {
+    store.putRepository(aRepository('p'));
+    store.putProject(aProject('p'));
+    store.putChat(aChat('lead', 'p', { team: { itemId: 'plan', state, problem: null, messages: 3 } }));
+    store.putChat(aChat('worker', 'p', { title: 'Backend', worksInFolder: false, repositories: [{ repositoryId: 'p', access: 'change', worktree }], lead: { chatId: 'lead', itemId: 'plan', name: 'Backend', isReviewer: false, taskId: 'task-2' } } as unknown as Partial<Chat>));
+    for (const task of [aTask(1, { handedInAt: 2, takenInAt: 3 }), aTask(2), aTask(3, { startedAt: null })]) store.putTask(task);
+    for (const number of [1, 2, 3]) store.putMessage(aMessage(number));
+    store.startNewHistory();
+  });
+  store.close();
+  const db = new DatabaseSync(join(data, 'puffin.db'));
+  harm(db, data);
+  db.close();
+  const { chats, isComplete } = rescue(data);
+  store = new Store(data);
+  onTestFinished(() => store.close());
+  return { store, chats, isComplete, team: store.chat('lead')?.team };
+}
+
+test('a rescue knows every table that the store has', () => {
+  const data = dataFolder();
+  new Store(data).close();
+  const db = new DatabaseSync(join(data, 'puffin.db'));
+  const there = db.prepare(`select name from sqlite_master where type = 'table' and name not like 'sqlite_%'`).all().map(({ name }) => String(name));
+  db.close();
+  // Add a new one to TABLES in rescue.ts, and save there what is in it.
+  expect([...TABLES].sort()).toEqual(there.sort());
+});
+
+test('a rescue keeps the tasks and messages of a team, with its workers in their order', () => {
+  const { store, chats, isComplete, team } = rescuedTeam(() => {});
+  expect({ chats, isComplete, state: team!.state }).toEqual({ chats: 1, isComplete: true, state: 'working' });
+  expect(store.tasks('lead')).toEqual([aTask(1, { handedInAt: 2, takenInAt: 3 }), aTask(2), aTask(3, { startedAt: null })]);
+  expect(store.messages('lead')).toEqual([1, 2, 3].map(aMessage));
+  expect(store.workers('lead').map(({ id }) => id)).toEqual(['worker']);
+  expect(store.isTeamBroken('plan')).toBe(false);
+});
+
+test('what a record of a team was is also taken from the history of changes', () => {
+  const change = { type: 'task', task: aTask(3, { title: 'From the history' }) };
+  const { store } = rescuedTeam((db) => {
+    db.prepare('insert into change (body) values (?)').run(JSON.stringify(change));
+    db.exec(`update task set body = '{"chatId":"lead"}' where id = 'task-3'`);
+  });
+  expect(store.tasks('lead').map(({ title }) => title)).toEqual(['Task 1', 'Task 2', 'From the history']);
+  expect(store.isTeamBroken('plan')).toBe(false);
+});
+
+test.each([
+  ['a task makes no sense', (db: DatabaseSync) => db.exec(`update task set body = '{"chatId":"lead"}' where id = 'task-3'`)],
+  ['a task is gone', (db: DatabaseSync) => db.exec(`delete from task where id = 'task-2'`)],
+  ['all tasks are gone', (db: DatabaseSync) => db.exec('delete from task')],
+  ['the last message is gone', (db: DatabaseSync) => db.exec(`delete from agentMessage where id = 'message-3'`)],
+  ['the page with the tasks cannot be read', (_: DatabaseSync, data: string) => {
+    const { pages, size } = pagesOf(data, 'task');
+    spoil(data, pages[0]!, size);
+  }],
+])('when %s, the team is stopped and says where its copies are', (_, harm) => {
+  const { store, isComplete, team } = rescuedTeam(harm);
+  expect(isComplete).toBe(false);
+  expect(team).toMatchObject({ state: 'stopped', problem: { code: 'agent-failed', message: expect.stringContaining('Backend: /copies/worker/p') as unknown } });
+  expect(store.isTeamBroken('plan')).toBe(true);
+});
+
+test('of a team that was done, a lost task is only told as a loss', () => {
+  const { isComplete, team } = rescuedTeam((db) => db.exec(`update task set body = '{"chatId":"lead"}' where id = 'task-2'`), 'done');
+  expect({ isComplete, team }).toMatchObject({ isComplete: false, team: { state: 'done', problem: null } });
 });

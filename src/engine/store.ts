@@ -162,6 +162,7 @@ const LAST_ITEMS = `${NOT_REWOUND} and (body ->> 'state' in ('open', 'partly-acc
   (select chatId, max(number) from item where body ->> 'kind' = 'result' and ${NOT_REWOUND} group by chatId))`;
 
 type StoredKind = 'project' | 'repository' | 'chat' | 'turn' | 'item' | 'task' | 'agentMessage';
+const BROKEN_TEAM = 'broken-team ';
 const IS_WORKER = `body ->> '$.lead.chatId'`;
 
 /** The database. Every write also adds the numbered change that windows follow. */
@@ -298,6 +299,15 @@ export class Store {
   /** Of all teams that this chat had, in their order. */
   tasks(chatId: string): Task[] {
     return this.read(Task, `from task where chatId = ? and ${NOT_REMOVED} order by body ->> 'number'`, chatId);
+  }
+
+  /** A part of what this team was at is lost with a damaged database, so it can never be done. */
+  isTeamBroken(itemId: string): boolean {
+    return this.setting(BROKEN_TEAM + itemId) !== null;
+  }
+
+  setTeamBroken(itemId: string) {
+    this.setSetting(BROKEN_TEAM + itemId, '');
   }
 
   putMessage(message: AgentMessage) {
