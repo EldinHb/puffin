@@ -159,7 +159,7 @@ export class Panels {
     own.protocol.handle(SCHEME, ({ url, method }) => {
       const { host, pathname } = new URL(url);
       const path = decoded(pathname.slice(1));
-      const bytes = method === 'GET' && host === pluginId && path !== null ? (files.get(path) ?? kitFile(path)) : undefined;
+      const bytes = method === 'GET' && host === pluginId && path !== null ? (kitFile(path) ?? files.get(path)) : undefined;
       if (!bytes) return new Response(null, { status: 404 });
       const type = TYPES[/\.(\w+)$/.exec(path!)?.[1]?.toLowerCase() ?? ''] ?? 'application/octet-stream';
       // Without an origin of its own, a panel loads modules and fonts as if from elsewhere.

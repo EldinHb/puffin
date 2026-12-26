@@ -2,7 +2,8 @@ import { session, type OnBeforeRequestListenerDetails, type Session, type WebCon
 import { readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Reach } from '../../protocol/index.ts';
-import { farthest, hostOf, isNearer } from './addresses.ts';
+import { farthest, isNearer } from '../../system/reach.ts';
+import { hostOf } from './addresses.ts';
 import { STAY, Door, type LookUp } from './door.ts';
 
 /** What a page has to say about requests and downloads that are its own. */

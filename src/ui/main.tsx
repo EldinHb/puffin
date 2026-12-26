@@ -74,10 +74,13 @@ const start = () => {
   focusInside(activeTab().id);
   if (window.puffin.bare) showSnack(window.puffin.bare === 'crashed' ? 'The window crashed twice, so Puffin opened without the plugins you added' : 'Puffin opened without the plugins you added');
   draw('top', <Connection />);
-  over.render(
-    <StrictMode>
-      <Overlays />
-    </StrictMode>,
+  // Now and not in a moment: the first key can be Command K, and what is typed after it may not go into the tab.
+  flushSync(() =>
+    over.render(
+      <StrictMode>
+        <Overlays />
+      </StrictMode>,
+    ),
   );
   return true;
 };

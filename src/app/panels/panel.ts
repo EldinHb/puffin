@@ -1,4 +1,4 @@
-import { app, clipboard, WebContentsView, type Input, type Rectangle, type Session, type WebContents } from 'electron';
+import { app, clipboard, WebContentsView, type Input, type Rectangle, type Session, type WebContents, type WebFrameMain } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { CORE, MOST_ASKED, MOST_CALLS, PRODUCT, ProblemError, toProblem, type From, type PanelAnswer, type PanelLook, type Problem } from '../../protocol/index.ts';
@@ -205,22 +205,26 @@ export class Panel {
   private follow() {
     const { page } = this;
     const { ipc } = page;
-    ipc.handle('call', (_, pluginId: string, name: string, params: unknown) => this.answer((engine) => this.call(engine, pluginId, name, params), [pluginId, name, params]));
-    ipc.handle('watch', (_, number: number, pluginId: string, topic: string, params: unknown) => this.answer((engine) => this.start(engine, number, pluginId, topic, params), [number, pluginId, topic, params]));
+    /** Its preload is in every frame, and only the page itself may ask something. */
+    const isPage = ({ senderFrame }: { senderFrame: WebFrameMain | null }) => senderFrame !== null && senderFrame === page.mainFrame;
+    const notPage: PanelAnswer = { ok: false, problem: { code: 'no-access', message: 'Only the panel itself can ask this, and not a frame in it.', fix: null } };
+    ipc.handle('call', (event, pluginId: string, name: string, params: unknown) => !isPage(event) ? notPage : this.answer((engine) => this.call(engine, pluginId, name, params), [pluginId, name, params]));
+    ipc.handle('watch', (event, number: number, pluginId: string, topic: string, params: unknown) => !isPage(event) ? notPage : this.answer((engine) => this.start(engine, number, pluginId, topic, params), [number, pluginId, topic, params]));
     ipc.on('look', (event) => {
       event.returnValue = this.around.look();
     });
-    ipc.on('unwatch', (_, number: number) => {
+    ipc.on('unwatch', (event, number: number) => {
+      if (!isPage(event)) return;
       const stop = this.followed.get(number);
       this.followed.delete(number);
       stop?.();
     });
-    page.ipc.on('here', (_, count: unknown) => {
-      if (typeof count === 'number' && count <= this.asked) this.answered = Math.max(this.answered, count);
+    ipc.on('here', (event, count: unknown) => {
+      if (isPage(event) && typeof count === 'number' && count <= this.asked) this.answered = Math.max(this.answered, count);
     });
     ipc.on('chosen', (event, text: unknown) => {
       const { copying } = this;
-      if (event.senderFrame !== page.mainFrame || !copying) return;
+      if (!isPage(event) || !copying) return;
       this.copying = null;
       if (typeof text !== 'string' || !text) return;
       void clipboard.writeText(text);

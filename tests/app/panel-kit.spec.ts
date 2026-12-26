@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { expect, openPlayed, test, type Box } from './panel-box.ts';
 import { pause } from './browsing.ts';
 
@@ -14,6 +14,13 @@ test('a panel has the tokens, fonts and icons of the window, and follows it live
   await expect.poll(() => box.inside(id, `[...document.fonts].filter((one) => one.status === 'loaded').map((one) => one.family.replaceAll('"', ''))`)).toContain('Google Sans Flex');
   expect(await box.inside(id, `document.querySelector('p-icon path')?.getAttribute('d')?.length > 20`)).toBe(true);
 
+  // All that the kit uses is there, and nothing else that is on the page of the window.
+  const used = [...new Set([...readFileSync('src/app/panels/kit/kit.css', 'utf8').matchAll(/var\((--[a-z0-9-]+)/g)].map(([, name]) => name!))];
+  expect(used.length).toBeGreaterThan(30);
+  const lacks = await box.inside(id, `${JSON.stringify(used)}.filter((one) => !getComputedStyle(document.documentElement).getPropertyValue(one))`);
+  expect(lacks).toEqual([]);
+  await web.window.evaluate(() => document.documentElement.style.setProperty('--of-the-user', 'secret'));
+
   // Another mode and another theme, with a font of its own, reach it while it is open.
   const { proposal } = await box.engine('lookAtPlugin', { from: 'https://example.com/moss' });
   await box.engine('installPlugin', { proposalId: proposal.id });
@@ -24,6 +31,8 @@ test('a panel has the tokens, fonts and icons of the window, and follows it live
   await web.window.locator('.theme').filter({ hasText: 'Moss' }).click();
   await expect.poll(() => css(box, id, 'html', '--r-l')).toBe('10px');
   expect(await css(box, id, 'html', '--primary')).not.toBe(before);
+  expect(await inWindow(box, '--of-the-user')).toBe('secret');
+  expect(await css(box, id, 'html', '--of-the-user')).toBe('');
   await expect.poll(() => box.inside(id, `[...document.fonts].some((one) => one.family.replaceAll('"', '') === 'Moss Slab' && one.status === 'loaded')`)).toBe(true);
   for (const mode of ['Dark', 'Light']) {
     await web.window.getByRole('button', { name: mode, exact: true }).click();

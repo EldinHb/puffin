@@ -41,7 +41,7 @@ test('an update asks again for every site, path, command, right or thing in the 
   expect(asks([files('a.json')], { version: '9.0', description: 'Other words' })).toBe(false);
   expect(asks([net('a.example.com'), files('a.json'), files('a.json')])).toBe(false);
   for (const more of [files('b.json'), files('**'), net('b.example.com'), 'git:read', { right: 'files:write', paths: ['a.json'] }, { right: 'commands', commands: ['ls'] }]) expect([more, asks([...had, more])]).toEqual([more, true]);
-  for (const change of [{ name: 'Other' }, { hasSettings: true }, { settings: [{ id: 's', name: 'S', type: 'switch', default: false }] }, { layout: {} }, { replaces: [{ screen: 'git', panel: 'x.html' }] }, { blocks: [{ kinds: ['mermaid'], opens: 't' }] }, { theme: { seed: '#112233' } }, { tabs: [{ id: 't', name: 'T', icon: 'x' }] }, { commands: [{ id: 't', name: 'T', icon: 'x' }] }]) expect([change, asks(had, change)]).toEqual([change, true]);
+  for (const change of [{ name: 'Other' }, { hasSettings: true }, { settings: [{ id: 's', name: 'S', type: 'switch', default: false }] }, { layout: {} }, { replaces: [{ screen: 'git', panel: 'x.html' }] }, { blocks: [{ kinds: ['mermaid'], opens: 't' }] }, { theme: { seed: '#112233' } }, { tabs: [{ id: 't', name: 'T', icon: 'x' }] }, { commands: [{ id: 't', name: 'T', icon: 'x' }] }, { code: 'main.js' }, { slots: [{ id: 's', where: 'reply' }] }]) expect([change, asks(had, change)]).toEqual([change, true]);
   expect(wantsMore(before, null)).toBe(true);
   // A new site also makes the sending new, for all that is read.
   expect(lines([files('a.json'), net('a.example.com', 'b.example.com')], had)[0]).toBe('sends NEW MARKED: files of your project to a.example.com, files of your project to b.example.com NEW');

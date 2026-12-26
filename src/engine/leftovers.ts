@@ -90,6 +90,27 @@ export function spawnRecorded(command: string, args: string[], options: { cwd?: 
   return child as typeof child & { stdin: Writable; stdout: Readable };
 }
 
+/** Writes down one that cannot start others, so nothing has to look at it again. Call it from `record`. */
+export function recordOne(store: Store, pid: number) {
+  const mark = marks.get(pid) ?? null;
+  let known: AgentProcess | null = null;
+  const again = () => {
+    const now = identify(pid);
+    if (!now || !store.isOpen) return;
+    known = { ...now, mark };
+    store.addProcess(known);
+  };
+  again();
+  return {
+    /** It is another program by now. */
+    again,
+    /** It is gone. */
+    forget: () => {
+      if (known && store.isOpen) store.removeProcess(known);
+    },
+  };
+}
+
 /** Lets everything else on the computer go first. What it starts after this gets the same. Call it from `record`. */
 export function makeQuiet(pid: number) {
   try {

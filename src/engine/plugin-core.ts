@@ -1,16 +1,32 @@
 import type { CallParams, CallResult, SomeChat } from '../plugin-api/index.ts';
 import type { core } from '../plugin-api/index.ts';
-import { ProblemError, waitsForUser, withoutKeys, type Chat, type FieldValue, type From, type Manifest, type Place } from '../protocol/index.ts';
+import { ProblemError, visible, waitsForUser, withoutKeys, type Chat, type FieldValue, type From, type Manifest, type Place } from '../protocol/index.ts';
+import { askSite } from './plugin-net.ts';
 import type { Gate } from './plugin-gate.ts';
 import type { Store } from './store.ts';
 
 type Core = typeof core;
-type Asker = { from: From; manifest: Manifest; gate: Gate };
+type Asker = { from: From; manifest: Manifest; gate: Gate; /** Its code without a screen, and not a panel in which the user is. */ isCode: boolean; stopped: AbortSignal };
+type Given<K extends keyof Core['calls']> = CallParams<Core, K>;
+
+/** What the rest of the engine does for it. */
+export interface CoreAround {
+  run(chatId: string, repositoryId: string | null, command: string, stopped: AbortSignal): Promise<{ hasWorked: boolean; output: string }>;
+  show(from: From, given: Given<'show'>): void;
+  /** For its code. That of a panel, the app says. */
+  notice(pluginId: string, text: string): void;
+}
 
 /** In characters, of all that one plugin keeps. */
 const MOST_KEPT = 5_000_000;
 const MOST_MESSAGES = 200;
 const MOST_NOTICES = 5;
+/** In characters, of a badge. */
+const MOST_BADGE = 4;
+/** To sites, of one plugin at once. */
+const MOST_FETCHES = 6;
+/** For a command, in milliseconds. */
+const LONGEST_RUN = 10 * 60_000;
 const AN_HOUR = 3_600_000;
 /** Changes of chats that come together, in milliseconds. */
 const TOGETHER = 100;
@@ -21,12 +37,16 @@ export class PluginCore {
   private readonly noticed = new Map<string, number[]>();
   private readonly onChats = new Set<() => void>();
   private readonly onFields = new Set<() => void>();
+  /** How much each plugin has under way. */
+  private readonly fetching = new Map<string, number>();
+  private readonly running = new Set<string>();
   private telling: NodeJS.Timeout | undefined;
 
   constructor(
     private readonly store: Store,
     /** The names under which a plugin keeps something. */
     private readonly keyOf: (pluginId: string, key: string) => string,
+    private readonly around: CoreAround,
   ) {}
 
   /** Something about a chat changed. */
@@ -73,7 +93,7 @@ export class PluginCore {
     return () => this.onChats.delete(tell);
   }
 
-  private readonly calls: { [K in keyof Core['calls']]: (given: CallParams<Core, K>, asker: Asker) => CallResult<Core, K> } = {
+  private readonly calls: { [K in keyof Core['calls']]: (given: CallParams<Core, K>, asker: Asker) => CallResult<Core, K> | Promise<CallResult<Core, K>> } = {
     about: (_, { from }) => {
       const project = from.projectId === null ? undefined : this.store.project(from.projectId);
       const chat = from.chatId === null ? undefined : this.store.chat(from.chatId);
@@ -108,20 +128,62 @@ export class PluginCore {
       const texts = this.store.items(chatId).flatMap((item) => (item.kind === 'text' ? [{ from: item.from, text: withoutKeys(item.text), at: item.createdAt }] : []));
       return { messages: texts.slice(-MOST_MESSAGES) };
     },
-    // The app does these three, once they are allowed here.
-    copy: () => ({}),
+    // The app does these three for a panel, once they are allowed here.
+    copy: (_, asker) => (this.isWithUser(asker), {}),
     draft: ({ chatId }, asker) => {
+      this.isWithUser(asker);
       if (chatId !== null) this.chatOf(chatId, asker);
       return {};
     },
-    notify: (_, { from, manifest }) => {
+    notify: ({ text }, { from, manifest, isCode }) => {
       const since = Date.now() - AN_HOUR;
       const last = (this.noticed.get(from.pluginId) ?? []).filter((at) => at > since);
       if (last.length >= MOST_NOTICES) throw new ProblemError('busy', `${manifest.name} sent ${MOST_NOTICES} notifications in the last hour, and that is the most.`);
       this.noticed.set(from.pluginId, [...last, Date.now()]);
+      if (isCode) this.around.notice(from.pluginId, visible(text));
+      return {};
+    },
+    fetch: async (given, { from: { pluginId }, manifest, gate, stopped }) => {
+      const now = this.fetching.get(pluginId) ?? 0;
+      if (now >= MOST_FETCHES) throw new ProblemError('busy', `${manifest.name} can ask ${MOST_FETCHES} things of sites at once.`, 'Its author has to repair this.');
+      this.fetching.set(pluginId, now + 1);
+      try {
+        return await askSite(given, gate.which('network'), manifest.name, stopped);
+      } finally {
+        this.fetching.set(pluginId, this.fetching.get(pluginId)! - 1);
+      }
+    },
+    run: async ({ command, chatId, repositoryId }, asker) => {
+      const { from: { pluginId }, manifest, gate, stopped } = asker;
+      if (!gate.which('commands').has(command)) throw new ProblemError('no-access', `${manifest.name} did not ask for this command.`, 'Its author can ask for it in plugin.json, exactly as it is run, and then you decide.');
+      this.chatOf(chatId, asker);
+      if (this.running.has(pluginId)) throw new ProblemError('busy', `${manifest.name} is running a command already.`);
+      this.running.add(pluginId);
+      try {
+        return await this.around.run(chatId, repositoryId, command, AbortSignal.any([stopped, AbortSignal.timeout(LONGEST_RUN)]));
+      } finally {
+        this.running.delete(pluginId);
+      }
+    },
+    show: ({ slot, chatId, value }, asker) => {
+      const { from, manifest, isCode } = asker;
+      const known = manifest.slots.find(({ id }) => id === slot);
+      const wrong = (message: string) => new ProblemError('invalid', message, 'Its author has to repair this.');
+      if (!isCode) throw wrong('Only the code of a plugin can show something in a slot.');
+      if (!known) throw wrong(`${manifest.name} has no slot “${visible(slot).slice(0, 40)}”.`);
+      if (known.where === 'category' && chatId !== null) throw wrong('A badge is about the project and not about one chat.');
+      if (known.where === 'result' && chatId === null) throw wrong('A line on a result has to say of which chat.');
+      if (chatId !== null) this.chatOf(chatId, asker);
+      if (value && known.where === 'category' && [...value.text].length > MOST_BADGE) throw wrong(`A badge has room for ${MOST_BADGE} characters.`);
+      if (value && (visible(value.text) !== value.text || /[\n\t]/.test(value.text))) throw wrong('A line in a slot is one line, without characters that cannot be seen.');
+      this.around.show(from, { slot, chatId, value });
       return {};
     },
   };
+
+  private isWithUser({ manifest, isCode }: Asker) {
+    if (isCode) throw new ProblemError('no-access', `Only a panel of ${manifest.name} can do this, while the user is in it.`, 'Its author has to repair this.');
+  }
 
   private chatOf(chatId: string, { gate, manifest }: Asker): Chat {
     const chat = gate.chat(chatId);

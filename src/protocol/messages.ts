@@ -216,6 +216,10 @@ export const requests = {
   setPlugin: { params: z.strictObject({ pluginId: id, isOn: z.boolean() }), result: nothing },
   /** One of `manifest.settings` of a plugin from outside. Null goes back to the default. */
   setPluginField: { params: z.strictObject({ pluginId: id, field: id, value: FieldValue.nullable() }), result: nothing },
+  /** One of `manifest.commands` with `runs`. `chatId` is the chat in view. Takes until the plugin is done with it, half a minute at most. */
+  runPluginCommand: { params: z.strictObject({ pluginId: id, commandId: id, projectId: id.nullable(), chatId: id.nullable() }), result: nothing },
+  /** The projects that are on the screen of this window. There the code of plugins with slots runs. Send it at every change, and after a new connection. */
+  showPlugins: { params: z.strictObject({ projectIds: z.array(id).max(50) }), result: nothing },
   /** Something of this version ended that should not. The app says it. Three times in ten minutes and it is turned off, with the reason in `outside.stopped`. */
   pluginFailed: { params: z.strictObject({ pluginId: id, hash: id, message: z.string().max(500) }), result: nothing },
   /**
@@ -308,6 +312,8 @@ export const Change = z.discriminatedUnion('type', [
   z.object({ type: z.literal('plugin'), plugin: Plugin }),
   /** One from outside is gone for good. */
   z.object({ type: z.literal('plugin-removed'), pluginId: id }),
+  /** The code of a plugin has something to say. Show a notification with its name in front, once. */
+  z.object({ type: z.literal('plugin-notice'), pluginId: id, text: z.string() }),
   z.object({ type: z.literal('prompt'), prompt: Prompt }),
   z.object({ type: z.literal('prompt-removed'), promptId: id }),
   z.object({ type: z.literal('low-room'), lowRoom: LowRoom.nullable() }),
