@@ -114,6 +114,8 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
   create table if not exists outsidePlugin (id text primary key, body text not null) strict;
   create table if not exists pluginVersion (pluginId text not null, hash text not null, body text not null, primary key (pluginId, hash)) strict;
   `,
+  // Nothing is different in the tables. What a plugin says about itself has more in it, such as panels, settings and tools for agents.
+  '',
 ];
 
 /** An app with a lower one does not open the database. See "What an older version can read" in docs/development.md. */
