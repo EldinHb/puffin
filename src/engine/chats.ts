@@ -640,6 +640,7 @@ export class Chats {
     return this.change(chatId, async (results) => {
       const stop = new AbortController();
       this.testing.set(chatId, stop);
+      this.commands.set(chatId, visible(plugin));
       try {
         return await results.withCommand(chatId, { plugin, text: command, ...(isOneOfMore && { repository: repository(this.store, one.repositoryId).name }) }, async () => {
           const { top } = this.store.chat(chatId)!.repositories.find(({ repositoryId: id }) => id === one.repositoryId)!.worktree!;
@@ -655,6 +656,7 @@ export class Chats {
         throw error;
       } finally {
         this.testing.delete(chatId);
+        this.commands.delete(chatId);
       }
     });
   }
@@ -905,7 +907,12 @@ export class Chats {
     }
   }
 
+  /** Of a plugin, by chat. It can take minutes, so who waits for it hears what it is. */
+  private readonly commands = new Map<string, string>();
+
   private checkIsFree(chatId: string) {
+    const plugin = this.commands.get(chatId);
+    if (plugin) throw new ProblemError('busy', `A command of the plugin ${plugin} is still running in the copy of this chat.`, 'Wait until it is done, or turn that plugin off.');
     if (this.running.has(chatId)) throw new ProblemError('busy', 'The agent is still working.', 'Wait until it is done, or stop it first.');
     if (this.changing.has(chatId)) throw stillChanging();
   }

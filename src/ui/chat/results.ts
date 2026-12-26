@@ -57,8 +57,24 @@ async function deal(result: ResultItem, name: string, done: string | null, work:
     // The button that had the focus is gone.
     if (activeTab().about === result.chatId) focusInside(activeTab().id);
   } catch (error) {
-    end(toProblem(error));
+    const problem = toProblem(error);
+    end(problem);
+    if (problem.code === 'busy') forgetSoon(result, problem);
   }
+}
+
+const BUSY = 15_000;
+
+/** What something else was doing is over when the chat changes. When nothing tells that, the user can just try again. */
+function forgetSoon({ chatId, id }: ResultItem, problem: Problem) {
+  const before = engineState().chats.get(chatId);
+  const forget = () => {
+    clearTimeout(timer);
+    stop();
+    dealings.set((now) => (now[id]?.problem === problem ? { ...now, [id]: undefined } : now));
+  };
+  const timer = setTimeout(forget, BUSY);
+  const stop = subscribe(() => engineState().chats.get(chatId) !== before && forget());
 }
 
 const naming = ({ chatId, turnId, id }: ResultItem) => ({ chatId, turnId, itemId: id });

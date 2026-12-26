@@ -199,7 +199,7 @@ describe.skipIf(platform() !== 'darwin')('what the command of a plugin changes i
     const running = run(COMMAND).catch(() => {});
     await isAtWork();
     // Until somebody looked, it cannot be accepted.
-    expect(await accept(chat)).toMatchObject({ ok: false });
+    expect(await accept(chat)).toMatchObject({ ok: false, problem: { message: 'A command of the plugin Guest is still running in the copy of this chat.' } });
     expect(store.jobs()).toMatchObject([{ kind: 'look', command: { plugin: 'Guest', text: COMMAND } }]);
     await client.ask('setPlugin', { pluginId: 'guest', isOn: false });
     await running;

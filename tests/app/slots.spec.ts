@@ -11,7 +11,7 @@ const page = '<!doctype html><title>Frost</title><body><p id="chat"></p><script 
 const FILES = {
   'plugin.json': JSON.stringify({
     id: 'frost', name: 'Frost', description: 'Watches the weather.', version: '1.0', api: 1, code: 'main.js',
-    permissions: ['notify'],
+    permissions: ['notify', { right: 'commands', commands: ['npm run frost'] }],
     categories: [{ id: 'beds', name: 'Beds', icon: 'folder', order: 15, panel: 'p.html' }],
     tabs: [{ id: 'night', name: 'Tonight', icon: 'folder', panel: 'p.html' }],
     slots: [{ id: 'badge', where: 'category', category: 'beds' }, { id: 'line', where: 'reply', opens: 'night' }, { id: 'plain', where: 'reply' }, { id: 'end', where: 'result', opens: 'night' }],
@@ -20,6 +20,7 @@ const FILES = {
       { id: 'tell', name: 'Tell about frost', icon: 'folder', runs: true },
       { id: 'pose', name: 'Pose as Puffin', icon: 'folder', runs: true },
       { id: 'clear', name: 'Clear the weather', icon: 'folder', runs: true },
+      { id: 'count', name: 'Count the cold nights', icon: 'folder', runs: true },
     ],
   }),
   'p.html': page,
@@ -40,6 +41,7 @@ puffin.on('pose', async ({ chatId }) => {
   await show('end', { text: 'Look', icon: '<img src=x onerror=self.wasHit=1>' }, chatId);
   await show('badge', { icon: 'error', tone: 'bad' });
 });
+puffin.on('count', ({ chatId }) => puffin.call('puffin', 'run', { command: 'npm run frost', chatId }));
 puffin.on('clear', async ({ chatId }) => {
   for (const slot of ['line', 'end']) await show(slot, null, chatId);
   await show('plain', null);
@@ -64,6 +66,29 @@ const lines = (garden: Puffin) => garden.view.locator('.foot').getByRole('list',
 const onResult = (garden: Puffin) => garden.view.locator('.turn').getByRole('list', { name: 'From plugins' });
 
 const beds = (garden: Puffin) => garden.page.locator('#rail button[aria-label^="Beds"]');
+
+test('what a command of a plugin did to the work stands in the chat with its command, and until then Accept says what it waits for', async ({ frost: garden }) => {
+  await garden.say('A job');
+  const result = garden.view.getByRole('region', { name: 'Result' });
+  await expect(result).toBeVisible();
+  const accept = result.getByRole('button', { name: 'Accept into main' });
+  await garden.palette('count the cold nights');
+  await accept.click();
+  await expect(result).toContainText('A command of the plugin Frost is still running in the copy of this chat.');
+  if (process.env.PUFFIN_SHOTS) await garden.page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/command-runs.png` });
+  const told = garden.view.locator('.told');
+  await expect(told).toContainText('Run a command of the plugin Frost.');
+  await expect(told.locator('code')).toHaveText('npm run frost');
+  await expect(result).not.toContainText('still running');
+  for (const theme of ['light mode', 'dark mode', 'ledger']) {
+    await garden.palette(theme);
+    await garden.settled();
+    expect.soft((await weakText(garden.page)).weak, theme).toEqual([]);
+  }
+  if (process.env.PUFFIN_SHOTS) await garden.page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/command-done.png` });
+  await accept.click();
+  await expect(garden.view).toContainText('Accepted into main');
+});
 
 test('lines stand at the reply box and below the result with the name of the plugin, and a click opens its tab for that chat', async ({ frost: garden }) => {
   await expect(lines(garden)).toHaveCount(0); // A new chat stays quiet.

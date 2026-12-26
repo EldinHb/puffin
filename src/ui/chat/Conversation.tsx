@@ -12,6 +12,7 @@ import { TeamProposal } from '../team/Proposal.tsx';
 import { attempt, problems } from './actions.ts';
 import { Allowed, Approval, AskedRepository, Limit, Plan, Question } from './Ask.tsx';
 import { Entering } from './Entering.tsx';
+import { Exact } from './Exact.tsx';
 import { Markdown } from './markdown/Markdown.tsx';
 import { Notice } from './Notice.tsx';
 import { Result } from './Result.tsx';
@@ -227,9 +228,14 @@ const isTold = ({ about, title }: StepItem) => about !== undefined && !HAS_OWN_P
 
 const Told = ({ step }: { step: StepItem }) => (
   <Entering as="div" kind="rise" className="msg told" id={step.id}>
-    <Icon name="settings" />
+    <Icon name={step.action === 'command' ? 'play_arrow' : 'settings'} />
     <p>
       <b>{step.title}.</b> {step.about}
+      {step.detail && (
+        <code>
+          <Exact text={step.detail} />
+        </code>
+      )}
     </p>
   </Entering>
 );

@@ -269,6 +269,7 @@ button.step:hover > b { text-decoration: underline; text-underline-offset: 3px; 
 .told { flex-direction: row; color: var(--on-surface-variant); }
 .told > .ic { flex: none; }
 .told p { min-width: 0; overflow-wrap: anywhere; }
+.told code { display: block; margin-top: 4px; font: var(--t-code) var(--font-code); white-space: pre-wrap; }
 .saved { width: 100%; padding-left: 26px; }
 .saved p { display: flex; gap: 8px; margin-left: -26px; }
 .saved p > .ic { flex: none; color: var(--error); }
