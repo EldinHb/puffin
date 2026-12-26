@@ -3,6 +3,7 @@ import type { Tab } from '../panes/workspace.ts';
 import { Appearance } from './Appearance.tsx';
 import { KeptFiles } from './KeptFiles.tsx';
 import { Keyboard } from './Keyboard.tsx';
+import { Links } from './Links.tsx';
 import { NewChats } from './NewChats.tsx';
 import { pluginOf, type SettingsPage } from './pages.ts';
 import { Notifications } from './Notifications.tsx';
@@ -10,7 +11,7 @@ import { PluginSettings } from './PluginSettings.tsx';
 import { Projects } from './Projects.tsx';
 import { Prompts } from './Prompts.tsx';
 
-const PAGES: Record<SettingsPage, () => ReactNode> = { look: Appearance, start: NewChats, prompts: Prompts, projects: Projects, notices: Notifications, kept: KeptFiles, keys: Keyboard };
+const PAGES: Record<SettingsPage, () => ReactNode> = { look: Appearance, start: NewChats, prompts: Prompts, projects: Projects, browser: Links, notices: Notifications, kept: KeptFiles, keys: Keyboard };
 
 export function SettingsTab({ tab }: { tab: Tab }) {
   const pluginId = pluginOf(tab.about!);

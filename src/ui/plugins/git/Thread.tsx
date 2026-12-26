@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Markdown } from '../../chat/markdown/Markdown.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { plural } from '../../lib/text.ts';
+import { linkProps } from '../../shell/links.ts';
 
 export interface Remark {
   id: string;
@@ -14,7 +15,7 @@ export interface Remark {
 }
 
 export const Link = ({ url, children }: { url: string; children: string }) => (
-  <button type="button" className="link" onClick={() => void window.puffin.openLink(url)}>
+  <button type="button" className="link" {...linkProps(url)}>
     {children}
   </button>
 );

@@ -5,6 +5,7 @@ import { SourceLink } from '../../chat/SourceLink.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { focusInside } from '../../lib/focus.ts';
 import { listed, plural } from '../../lib/text.ts';
+import { linkProps } from '../../shell/links.ts';
 import { canRead, nameOf } from './github.ts';
 import { DRAFT, drop, openProposal, REVIEW, useCall, waitingDrafts } from './proposals.ts';
 
@@ -89,7 +90,7 @@ export function ReviewCard({ item }: { item: ReviewItem }) {
           </p>
         )}
         {posted && (
-          <button type="button" className="tonal" onClick={() => void window.puffin.openLink(posted.url)}>
+          <button type="button" className="tonal" {...linkProps(posted.url)}>
             Open on GitHub
           </button>
         )}

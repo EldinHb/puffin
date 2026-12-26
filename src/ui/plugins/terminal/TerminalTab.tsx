@@ -4,6 +4,7 @@ import { toProblem, type Problem } from '../../../protocol/index.ts';
 import { Notice } from '../../chat/Notice.tsx';
 import { useStore } from '../../lib/store.ts';
 import { activeTab, retarget, workspace } from '../../panes/workspace.ts';
+import { openLink, openLinkMenu } from '../../shell/links.ts';
 import { lookNow } from '../../theme/theme.ts';
 import { PlaceMark } from '../PlaceHead.tsx';
 import { keepFor } from '../kept.ts';
@@ -30,7 +31,8 @@ export function TerminalTab({ about, isInView }: TabProps) {
     const own = new Screen(parent.current!, {
       onType: (text) => call(link.call('write', { terminalId: about, text })),
       onSize: (size) => isMine && call(link.call('resize', { terminalId: about, ...size })),
-      onLink: (address) => void window.puffin.openLink(address),
+      onLink: (address, { metaKey }) => (metaKey ? openLink(address, { isOwn: true }) : openLink(address)),
+      onLinkMenu: (address, at) => openLinkMenu(parent.current!, address, at),
     });
     screen.current = own;
     const drawn = (characters: number) => call(link.call('drawn', { terminalId: about, characters }));

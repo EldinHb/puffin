@@ -4,6 +4,7 @@ import { expect, test, type Puffin } from './driver.ts';
 
 // The tab of the browser, whose pages are played. Where a real page lies in the window is in browser-view.spec.ts.
 
+const shots = process.env.PUFFIN_SHOTS;
 const address = (garden: Puffin) => garden.view.getByRole('textbox', { name: 'Address' });
 const note = (garden: Puffin) => garden.view.locator('.webnote');
 const body = (garden: Puffin) => garden.view.locator('.webbody');
@@ -373,4 +374,72 @@ test('the script that an agent wants to run in a page can be read in full before
     await garden.settled();
     expect.soft((await weakText(page)).weak, theme).toEqual([]);
   }
+});
+
+test('a link opens beside its chat, once, and as a page that no agent uses; the own browser is a key, a menu or a setting away', async ({ garden }) => {
+  const { app, page, view } = garden;
+  await app.evaluate(({ shell }) => {
+    const opened = ((globalThis as unknown as { opened: string[] }).opened = []) as string[];
+    shell.openExternal = (address) => (opened.push(address), Promise.resolve());
+  });
+  const own = () => app.evaluate(() => (globalThis as unknown as { opened: string[] }).opened);
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = (text) => ((window as unknown as { copied: string }).copied = text, Promise.resolve());
+  });
+  await garden.say('See [the garden](http://localhost:3000/garden), [the plants](http://localhost:3000/plants) or [write](mailto:gardener@example.com)');
+  const link = (name: string) => page.locator('.md').last().getByRole('link', { name });
+  const panes = page.locator('.pane');
+  const opened = () => pagesOf(garden).then((all) => all.map(({ address, chatId }) => [address, chatId]));
+
+  await link('the garden').click();
+  await expect(garden.tab('garden at localhost:3000')).toHaveAttribute('aria-selected', 'true');
+  await expect(panes).toHaveCount(2);
+  await expect(link('the garden')).toBeInViewport(); // The chat stays where it was.
+  expect(await opened()).toEqual([['http://localhost:3000/garden', null]]);
+  await link('the plants').click();
+  await expect(garden.tab('plants at localhost:3000')).toHaveAttribute('aria-selected', 'true');
+  await expect(panes).toHaveCount(2);
+  // It is open already, so that tab shows.
+  await link('the garden').press('Enter');
+  await expect(garden.tab('garden at localhost:3000')).toHaveAttribute('aria-selected', 'true');
+  expect(await opened()).toHaveLength(2);
+  expect(await own()).toEqual([]);
+
+  await link('write').click();
+  await expect.poll(own).toEqual(['mailto:gardener@example.com']);
+  await link('the plants').press('Meta+Enter');
+  await expect.poll(own).toHaveLength(2);
+  const menu = page.getByRole('menu', { name: 'Link' });
+  await link('the plants').click({ button: 'right' });
+  await expect(menu.getByRole('menuitem')).toHaveText(['Open in Puffin', 'Open in your own browser', 'Copy the link']);
+  await garden.settled();
+  if (shots) await page.screenshot({ path: `${shots}/link-menu.png` });
+  await menu.getByRole('menuitem', { name: 'Open in your own browser' }).click();
+  await expect.poll(own).toHaveLength(3);
+  await link('the plants').press('Shift+F10');
+  await menu.getByRole('menuitem', { name: 'Copy the link' }).press('Enter');
+  await expect.poll(() => page.evaluate('window.copied')).toBe('http://localhost:3000/plants');
+  await expect(link('the plants')).toBeFocused();
+
+  await garden.palette('safari');
+  await view.getByRole('button', { name: 'In your own browser' }).click();
+  await garden.settled();
+  expect.soft((await weakText(page)).weak).toEqual([]);
+  if (shots) await page.screenshot({ path: `${shots}/link-setting.png` });
+  await link('the plants').click();
+  await expect.poll(own).toHaveLength(4);
+  await garden.palette('safari');
+  await view.getByRole('button', { name: 'In Puffin' }).click();
+  await garden.turnPlugin('Browser');
+  await link('the plants').click();
+  await expect.poll(own).toHaveLength(5);
+});
+
+test('a link in a narrow window opens in front of its chat, which keeps its place', async ({ garden }) => {
+  await garden.size(720, 700);
+  await garden.say('See [the garden](http://localhost:3000/garden)');
+  await garden.page.locator('.md').last().getByRole('link').click();
+  await expect(garden.tab('garden at localhost:3000')).toHaveAttribute('aria-selected', 'true');
+  await expect(garden.page.locator('.pane')).toHaveCount(1);
+  await expect(garden.page.getByRole('tab')).toHaveCount(2);
 });

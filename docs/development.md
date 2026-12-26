@@ -396,7 +396,7 @@ Rules that keep it calm:
 - **A plugin without a window half is not drawn,** also not in Settings.
 - **Approvals use no token of the theme** (`styles/approval.css`), and mark characters that would be invisible.
 - **Modes in the window** are in `chat/modes.ts`: icons, the mode a new chat starts with, and which one Shift + Tab or a ready plan proposes. Never full access by itself. A mode chosen in one new chat does not carry over to the next; the default is the engine's `defaultModeId`.
-- **Agent text** goes through `chat/markdown`. HTML in it stays text and pictures are not loaded. Links open with `window.puffin.openLink`, which only takes web and mail addresses.
+- **Agent text** goes through `chat/markdown`. HTML in it stays text and pictures are not loaded. Links use `linkProps` of `shell/links.ts`: a click opens them in the browser of Puffin, beside where they are and as a page of the user alone, or in the user's own browser when they chose that, when the plugin `browser` is off, or with Command. `window.puffin.openLink` is the way to the own one, and only takes web and mail addresses.
 
 `npm run test:app` runs `speed.spec.ts` last and alone, because it measures time.
 

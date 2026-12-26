@@ -1,5 +1,6 @@
-import { memo, useMemo, type MouseEvent, type ReactNode } from 'react';
+import { memo, useMemo, type ReactNode } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
+import { linkProps } from '../../shell/links.ts';
 import { splitBlocks, settle } from './blocks.ts';
 import { CodeBlock } from './CodeBlock.tsx';
 import { extras } from './extras.ts';
@@ -34,12 +35,8 @@ const PLUGINS = [extras];
 function Link({ href, children }: { href?: string | undefined; children?: ReactNode }) {
   const isOutside = /^(https?|mailto):/i.test(href ?? '');
   if (!href || !isOutside) return <span>{children}</span>;
-  const open = (event: MouseEvent) => {
-    event.preventDefault();
-    void window.puffin.openLink(href);
-  };
   return (
-    <a href={href} data-tip={href} onClick={open} draggable={false}>
+    <a href={href} data-tip={href} {...linkProps(href)} draggable={false}>
       {children}
     </a>
   );

@@ -101,6 +101,45 @@ export async function openPage(origin: Origin, { isBeside = false } = {}) {
   }
 }
 
+export const canBrowse = () => pluginsOn().some(({ id }) => id === 'browser');
+
+/** Where a link ended after its first load, because many sites send you on. Null until then. */
+const landed = new Map<string, { wanted: string; at: string | null }>();
+const opening = new Set<string>();
+
+function shows(id: string, wanted: string, projectId: string) {
+  const page = pageOf(id) ?? keptPage(id);
+  if (page?.projectId !== projectId) return false;
+  const link = landed.get(id);
+  return page.address === wanted || (link?.wanted === wanted && (link.at === null || link.at === page.address));
+}
+
+/** What a link leads to, beside the tab that it is in. It is a page of the user alone, so no agent can use it. When it is open already, that tab shows. */
+export async function openAddress(address: string, projectId: string) {
+  const wanted = new URL(address).href;
+  if (opening.has(wanted)) return; // Two clicks.
+  const open = findNearby(PAGE, (id) => shows(id, wanted, projectId), { isAnywhere: true });
+  if (open) return focusInside(openTab(PAGE, open.about).id);
+  opening.add(wanted);
+  try {
+    const empty = findNearby(PAGE, (id) => isEmpty(id, projectId), { isAnywhere: true })?.about;
+    if (empty) await browse('go', { pageId: empty, address: wanted });
+    const page = empty ? null : (await browse('open', { projectId, chatId: null, address: wanted })).page;
+    const id = empty ?? page!.id;
+    landed.set(id, { wanted, at: null });
+    if (page) {
+      if (!pageOf(id)) put(page);
+      keepPage(id, { ...page, address: page.address || wanted });
+    }
+    focusInside(openTab(PAGE, id, { isBeside: true }).id);
+  } catch (error) {
+    const { message, fix } = toProblem(error);
+    showSnack([message, fix].filter(Boolean).join(' '));
+  } finally {
+    opening.delete(wanted);
+  }
+}
+
 const reviving = new Set<string>();
 
 /** A tab of before the restart gets a page again, at the same address. */
@@ -134,6 +173,8 @@ function onEvent(event: BrowserEvent) {
     const { page } = event;
     put(page);
     const kept = keptPage(page.id);
+    const link = landed.get(page.id);
+    if (link?.at === null && page.address && !page.isLoading) link.at = page.address;
     if (page.address && !page.isLoading && (page.address !== kept?.address || page.title !== kept.title)) keepPage(page.id, page);
   } else if (event.type === 'opened') {
     const { page, from } = event;
@@ -150,6 +191,7 @@ function onEvent(event: BrowserEvent) {
     const tab = findTab(PAGE, event.pageId);
     pages.set((now) => new Map([...(now ?? [])].filter(([id]) => id !== event.pageId)));
     keepFor(PAGE, event.pageId, undefined);
+    landed.delete(event.pageId);
     if (tab) close(tab.id);
   }
 }
@@ -158,7 +200,7 @@ function onEvent(event: BrowserEvent) {
 function closeGone() {
   const { connection, plugins } = engineState();
   if (connection !== 'online' || !plugins.length) return;
-  const isOn = pluginsOn().some(({ id }) => id === 'browser');
+  const isOn = canBrowse();
   const canComeBack = (chatId: string) => undos.get().some((undo) => undo.chatId === chatId);
   for (const page of pages.get()?.values() ?? []) {
     if (!isOn || (!isOriginThere(page) && !(page.chatId !== null && canComeBack(page.chatId)))) tell('close', { pageId: page.id });
