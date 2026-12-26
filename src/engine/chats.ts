@@ -22,6 +22,7 @@ import {
   type Params,
   type Place,
   type Problem,
+  type Program,
   type ProjectRepository,
   type Repository,
   type Source,
@@ -37,16 +38,17 @@ import {
 } from '../protocol/index.ts';
 import type { AgentTool, ToolTurn } from '../plugin-api/index.ts';
 import { teamTools } from './agents/puffin-tools.ts';
-import type { AgentAdapter, Always, Answer, Plan, PlanAnswer, TeamCalls, TurnEvents, TurnInput, TurnRepository } from './agents/agent.ts';
+import { IN_BACKGROUND, type AgentAdapter, type Always, type Answer, type Plan, type PlanAnswer, type TeamCalls, type TurnEvents, type TurnInput, type TurnRepository } from './agents/agent.ts';
 import type { Copies } from './copies.ts';
 import { checkFolder, type ProjectSettings } from './folder.ts';
 import { newestSubjects, pathsBetween } from './commits.ts';
 import { capture, changedFiles, deleteCheckpoint, GitError, repositoryOf, saveCheckpoint } from './git.ts';
 import { planGitChange, type GitRequest } from './git-tool.ts';
-import { endLeftBehind, makeQuiet, ProcessTree } from './leftovers.ts';
+import { makeQuiet, ProcessTree, type Command } from './leftovers.ts';
 import { logFault } from './log.ts';
 import { isInside, realPath } from './paths.ts';
 import { changedList, checkTogether } from './projects.ts';
+import { Programs } from './programs.ts';
 import { describePush, planPush, push, tellOwner, type PushRequest } from './push.ts';
 import { allowAddress, allowAlways, findRepository, openRepository, settingsIfTrusted, repository, trustedSettings, trustRepository } from './repositories.ts';
 import { Queue } from './queue.ts';
@@ -105,6 +107,8 @@ interface RunningTurn {
   subjects: Map<string, string[]>;
   /** The agent's processes and what they started. There are more when it began again during the turn. */
   processes: ProcessTree[];
+  /** All commands of the agent, by its own key. */
+  commands: Map<string, Command>;
   /** The chat used up what the user allowed. */
   isAtLimit: boolean;
   /** Why Puffin could not look at what it changed. */
@@ -157,6 +161,8 @@ export class Chats {
   private readonly lookedAt = new Map<string, number>();
   private readonly results: Results | null;
   private readonly teams: Teams | null;
+  /** What agents left running for the user. */
+  readonly programs: Programs;
   /** By chat: tests that Puffin runs for itself. */
   private readonly testing = new Map<string, AbortController>();
 
@@ -166,6 +172,7 @@ export class Chats {
     private readonly copies: Copies | null = null,
     private readonly queue = new Queue(),
   ) {
+    this.programs = new Programs(store, (chatId) => (store.chat(chatId)?.repositories ?? []).flatMap(({ worktree, repositoryId }) => worktree?.folder ?? store.repository(repositoryId)?.folder ?? []));
     this.results = copies && new Results(store, copies);
     this.teams = copies && new Teams(store, copies, {
       agents: () => this.agentList(),
@@ -192,9 +199,10 @@ export class Chats {
 
   /** Brings the records in order after a crash, and looks up the agents. */
   async start(adapters: AgentAdapter[]) {
-    await endLeftBehind(this.store);
+    const ended = await this.programs.takeUp((chatId) => this.store.chat(chatId)?.removedAt === null);
     const brokenOff = this.store.workingTurns();
     for (const turn of brokenOff) this.endTurn(turn, { state: 'stopped', stoppedBy: 'engine', isUnseen: !this.store.chat(turn.chatId)!.worksInFolder });
+    for (const [chatId, programs] of ended) this.sayEnded(chatId, programs, 'This ended while Puffin’s engine was away. Ask the agent to start it again when you need it.');
     if (this.results) {
       await this.results.start().catch((error: unknown) => logFault('bringing results in order', error));
       // What the agent did until then is in its copy. Large ones take a while, and nobody waits for it.
@@ -316,7 +324,7 @@ export class Chats {
     const before = Date.now() - PARK_AFTER;
     for (const chat of this.store.snapshot().chats) {
       if (!this.store.isOpen) return;
-      if (Math.max(chat.updatedAt, this.lookedAt.get(chat.id) ?? 0) >= before || this.now(chat.id) !== 'still') continue;
+      if (Math.max(chat.updatedAt, this.lookedAt.get(chat.id) ?? 0) >= before || this.now(chat.id) !== 'still' || this.programs.has(chat.id)) continue;
       await this.withCopies(chat, (copies) => copies.park(chat));
       await this.parkWorkers(chat);
     }
@@ -723,6 +731,7 @@ export class Chats {
     this.chat(chatId);
     this.stop(chatId);
     this.results?.endTests(chatId);
+    void this.endPrograms(chatId, 'Puffin stopped this when you removed the chat.');
     // Its team stopped just now.
     this.store.removeChat({ ...this.store.chat(chatId)!, removedAt: Date.now() });
   }
@@ -767,6 +776,24 @@ export class Chats {
     running.stop.abort();
     running.waiting.clear();
     this.expireQuestions(this.store.lastTurn(chatId)!);
+  }
+
+  /** Before what the agent left running loses the ground under it. The chat says so. */
+  private async endPrograms(chatId: string, why: string) {
+    this.sayEnded(chatId, this.programs.of(chatId), why);
+    await this.programs.stopAll(chatId).catch((error: unknown) => logFault('stopping what an agent left running', error));
+  }
+
+  private sayEnded(chatId: string, programs: Program[], about: string) {
+    const turn = this.store.lastTurn(chatId);
+    if (!turn || !programs.length) return;
+    this.addItem(turn, { kind: 'step', action: 'other', title: programs.length === 1 ? 'Stopped a program' : `Stopped ${programs.length} programs`, detail: programs.map(({ command }) => command).join('\n'), about, note: null, helper: null, output: null, state: 'done' });
+  }
+
+  /** When Puffin quits. */
+  async endAllPrograms() {
+    for (const { chatId, programs } of this.programs.list()) this.sayEnded(chatId, programs, 'Puffin stopped this when it quit.');
+    await this.programs.end();
   }
 
   /** With everyone in its team. `chatId` is that of the lead. */
@@ -1048,9 +1075,12 @@ export class Chats {
       if (messageId) this.store.setReceived(messageId, chat.id);
     });
 
-    const running: RunningTurn = { stop: new AbortController(), waiting: new Map(), setMode: null, addresses: new Set(), always: new Map(), messages: new Map(), subjects: new Map(), input: null, processes: [], isAtLimit: false, unseen: null, hasNews: false, hasShown: false, fault: null, aliveAt: Date.now(), doing: new Map() };
+    const running: RunningTurn = { stop: new AbortController(), waiting: new Map(), setMode: null, addresses: new Set(), always: new Map(), messages: new Map(), subjects: new Map(), input: null, processes: [], isAtLimit: false, unseen: null, hasNews: false, hasShown: false, fault: null, aliveAt: Date.now(), doing: new Map(), commands: new Map() };
     this.running.set(chat.id, running);
     const { signal } = running.stop;
+    signal.addEventListener('abort', () => {
+      for (const one of running.commands.values()) one.isCut = one.until === null;
+    }, { once: true });
     const events = this.eventsFor(turn, running);
     void this.work(turn, settings, prompt, adapter, running, events, commit)
       .then(
@@ -1096,6 +1126,9 @@ export class Chats {
     if (!this.running.has(chatId) && this.store.chat(chatId)?.removedAt === null && !this.isInTeam(chatId)) this.results?.test(chatId);
   }
 
+  /** Whether the user is there to see what its agent leaves running, and to stop it. */
+  private maySee = (chat: Chat | undefined) => !!chat && chat.removedAt === null && !chat.lead && !chat.byItself && !chat.schedule;
+
   /** Keeps the code as it was, lets the agent work, and shows what the work changed, however it ended. */
   private async work(turn: Turn, settings: Map<string, ProjectSettings>, prompt: string | null, adapter: AgentAdapter, running: RunningTurn, events: TurnEvents, commit?: string) {
     const { signal } = running.stop;
@@ -1123,6 +1156,7 @@ export class Chats {
       if (!isKept) for (const one of repositories) one.hasCheckpoint = false; // Then the agent asks more.
     }
     signal.throwIfAborted();
+    await this.programs.lookNow();
     const over = new AbortController();
     const givenNow = () => this.givenNow(turn, adapter, repositories, running, events, over.signal);
     try {
@@ -1147,8 +1181,9 @@ export class Chats {
       }
     } finally {
       over.abort();
-      // A program that the agent left behind could still change files.
-      await Promise.all(running.processes.map((one) => one.end()));
+      // What stays can still change files. Those are in the next result.
+      const stays = this.store.isOpen && this.maySee(this.store.chat(turn.chatId));
+      await Promise.all(running.processes.map((one) => (stays ? this.programs.add(turn.chatId, one, [...running.commands.values()]) : one.end())));
       if (!chat.worksInFolder && this.store.isOpen) {
         running.hasNews = await this.results!.show(turn, running.messages, (item) => this.addItem(turn, item), this.isInTeam(turn.chatId)).catch((error: unknown) => {
           logFault('looking what a turn changed', error);
@@ -1228,7 +1263,9 @@ export class Chats {
       const outer = repositories.find(({ id, origin }) => id !== one.id && isInside(origin, one.folder));
       return outer ? [{ folder: join(outer.folder, relative(outer.origin, one.folder)), settings: settingsIfTrusted(this.store, one) }] : [];
     });
-    return { about: aboutCopies(this.store.chat(turn.chatId)!, repositories, running.subjects), innerProjects };
+    const chat = this.store.chat(turn.chatId)!;
+    const about = [aboutCopies(chat, repositories, running.subjects), this.maySee(chat) ? aboutPrograms(this.programs.of(chat.id), this.agent(chat.agentId).adapter.leavesRunning ?? IN_BACKGROUND) : 'What you leave running in the background is ended when your turn ends.'];
+    return { about: about.filter((text) => text !== null).join('\n\n'), innerProjects };
   }
 
   /** One repository as the agent gets it, with its copy made and set up. */
@@ -1282,6 +1319,7 @@ export class Chats {
     const making = { kind: 'step' as const, action: 'other' as const, title: `Make a copy${ofWhich} to work in`, detail: null, note: null, helper: null, output: null };
     const showCopy = show({ ...making, state: 'working' });
     if (known) put({ ...known, isReady: false }); // After a crash halfway it is made again.
+    await this.endPrograms(chatId, 'Puffin stopped this because the copy that it ran in is made again.');
     try {
       copy = put(await this.copies!.create(chat, repository(this.store, id), signal));
     } catch (error) {
@@ -1528,6 +1566,15 @@ export class Chats {
       return this.waitForUser<T>(turn, running, item, always);
     };
 
+    const followCommand = (key: string, isWorking: boolean) => {
+      const known = running.commands.get(key);
+      if (!known) running.commands.set(key, { since: Date.now(), until: isWorking ? null : Date.now() });
+      else if (!isWorking && known.until === null) {
+        known.until = Date.now();
+        void running.processes.at(-1)?.lookNow(); // What it left is seen before the next command begins.
+      }
+    };
+
     return {
       flush,
       alive: () => {
@@ -1550,6 +1597,7 @@ export class Chats {
         flush();
         if (given.state !== 'working') running.doing.delete(key);
         else if (!running.doing.has(key)) running.doing.set(key, { command: given.action === 'command' ? (given.detail ?? given.title) : null, title: visible(given.title), since: Date.now() });
+        if (given.action === 'command') followCommand(key, given.state === 'working');
         const step = { ...given, title: visible(given.title), detail: given.detail && visible(given.detail), note: given.note ? visible(given.note) : null, helper: given.helper ? visible(given.helper) : null };
         const before = store.item(itemIds.get(key) ?? '');
         if (before?.kind === 'step') store.putItem({ ...before, ...step });
@@ -1627,6 +1675,7 @@ export class Chats {
       findStarted: async () => {
         await running.processes.at(-1)?.lookNow();
       },
+      staysFor: async () => !signal.aborted && this.maySee(store.chat(turn.chatId)) && ((await running.processes.at(-1)?.hasUnderAgent([...running.commands.values()])) ?? false),
       result: (files) => {
         flush();
         const { worksInFolder, repositories } = store.chat(turn.chatId)!;
@@ -1813,6 +1862,15 @@ function aboutCopies(chat: Chat, repositories: TurnRepository[], subjects: Map<s
     ? `You work in copies of ${repositories.length} repositories of the user, so you cannot disturb what they are doing. You start in the first one. Read and change only the copies, also`
     : 'You work in a copy of the user’s project, so you cannot disturb what they are doing. Read and change only the copy, also';
   return [`${intro} when the user names a path in their own folder.`, ...lines, `Other projects of the user are not beside your copy. Look for them beside ${repositories[0]!.origin}, only to read.`, 'After your turn the user sees everything that you changed, and Puffin commits it to their branch when they accept it. So do not commit, merge, push or change branches unless the user asks for that.', 'Each copy has a git repository of its own. It began with all branches and tags of the user, and what they do to theirs comes in when a turn begins. What you do to branches stays in your copy; when the user needs those commits, push them or say where they are. Their stash is not in it: ask when you need something from there.'].join('\n');
+}
+
+/** So that it starts nothing twice, and does not send the user to a terminal. */
+function aboutPrograms(programs: Program[], how: string): string {
+  const running = programs.map(({ id, command, ports, startedAt }) => `- \`${command}\`, process ${id.split('-')[0]}, since ${new Date(startedAt).toLocaleString('en-GB')}${ports.length ? `, on ${ports.map((port) => `http://localhost:${port}`).join(' and ')}` : ''}`);
+  return [
+    `A program that you start for the user, such as a server, can go on after your turn. Puffin shows the user what runs, with its port as a link and a button to stop it. So when they want to see or use something, start it yourself instead of telling them to use a terminal. ${how} Look that it answers before you say that it runs. It ends when the user stops it, removes the chat or quits Puffin.`,
+    running.length ? `This is still running from before:\n${running.join('\n')}\nDo not start the same a second time: its port is taken. To start it again, end that process first.` : 'Nothing that you started in an earlier turn is running now.',
+  ].join('\n');
 }
 
 const aboutAlone = ({ folder }: TurnRepository) =>
