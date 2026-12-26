@@ -247,7 +247,7 @@ test('only who has the secret of the turn reaches the tools and the hook, and wr
 
 test('a patch that does not fit fails as a step when Codex goes on, because Codex says nothing of it', () => {
   const steps = new Map<string, string>();
-  const events = { chosenModel: () => {}, text: () => {}, step: (id: string, { state }: { state: string }) => steps.set(id, state) } as unknown as TurnEvents;
+  const events = { alive: () => {}, chosenModel: () => {}, text: () => {}, step: (id: string, { state }: { state: string }) => steps.set(id, state) } as unknown as TurnEvents;
   const reader = new CodexReader(folder, [], events, 'gpt-6-luna', (model) => model);
   const patch = (id: string) => reader.before({ tool_use_id: id, tool_name: 'apply_patch', tool_input: { command: '*** Update File: a.css' } } as unknown as HookCall);
   const item = (id: string, status: string) => ({ item: { id, type: 'fileChange', status, changes: [{ path: 'a.css', kind: { type: 'update' } }] } }) as never;

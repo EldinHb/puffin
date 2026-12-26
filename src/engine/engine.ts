@@ -224,6 +224,10 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
         await plugins.runCommand({ pluginId, commandId, projectId, chatId });
         return {};
       },
+      leaveOutPlugins: async ({ isOut }) => {
+        await plugins.leaveOut(isOut);
+        return {};
+      },
       showPlugins: ({ projectIds }, { watches }) => {
         plugins.showAt(watches, projectIds);
         return {};

@@ -88,6 +88,35 @@ export const Layout = z.strictObject({
 });
 export type Layout = z.infer<typeof Layout>;
 
+const ToolInput = z.discriminatedUnion('type', [
+  z.strictObject({ name: z.string(), about: z.string(), isOptional: z.boolean().default(false), type: z.literal('text') }),
+  z.strictObject({ name: z.string(), about: z.string(), isOptional: z.boolean().default(false), type: z.literal('number') }),
+  z.strictObject({ name: z.string(), about: z.string(), isOptional: z.boolean().default(false), type: z.literal('switch') }),
+  z.strictObject({ name: z.string(), about: z.string(), isOptional: z.boolean().default(false), type: z.literal('choice'), choices: z.array(z.string().min(1).max(100)).min(1).max(30) }),
+]);
+/** Its code does it: `puffin.on` with this name, which gets `{ input, chatId, places }` and returns the answer. */
+export const PluginTool = z.strictObject({
+  name: z.string(),
+  /** For the user, such as "Look up a flight". */
+  title: z.string(),
+  /** For the agent: what it does, and when to use it. */
+  description: z.string(),
+  /** It needs no question. Puffin holds it to that: this code cannot change, send, run or keep anything. */
+  onlyReads: z.boolean().default(false),
+  input: z.array(ToolInput).max(10).default([]),
+});
+export type PluginTool = z.infer<typeof PluginTool>;
+
+/** What agents get of it. All words in here are instructions for them, so the user reads them in full before agreeing. */
+export const ForAgents = z.strictObject({
+  tools: z.array(PluginTool).max(10).default([]),
+  /** Instructions that an agent reads when it needs them, such as how to make a release, or how to divide work over a team. */
+  skills: z.array(z.strictObject({ id, name: z.string(), /** When an agent has to read it. */ when: z.string(), file: z.string().max(200).regex(/^[\w-]+(\/[\w-]+)*\.md$/, 'an .md file in its folder'), /** What is in that file. Puffin puts it here. */ text: z.string().default('') })).max(10).default([]),
+  /** Beside the prompts of the user, who can change the text before sending it. */
+  prompts: z.array(z.strictObject({ id, name: z.string(), text: z.string() })).max(20).default([]),
+});
+export type ForAgents = z.infer<typeof ForAgents>;
+
 /** What a plugin says about itself. Only data, so it can be shown and checked before anything of it runs. */
 export const Manifest = z.strictObject({
   id: z.string().regex(/^[a-z][a-z0-9-]*$/),
@@ -126,6 +155,8 @@ export const Manifest = z.strictObject({
     /** A line at the reply box, or on the result of a chat. */
     z.strictObject({ where: z.enum(['reply', 'result']), id, opens: id.optional() }),
   ])).max(10).default([]),
+  /** Tools need the right `agents:tools`, and the rest `agents:words`. */
+  agent: ForAgents.optional(),
 });
 export type Manifest = z.infer<typeof Manifest>;
 

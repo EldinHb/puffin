@@ -49,7 +49,8 @@ export interface Around {
   plugins(): { manifest: Manifest; hash: string }[];
   /** Its files, checked again. */
   files(id: string, hash: string): Promise<Map<string, Buffer>>;
-  call(from: From, id: string, name: string, params: unknown): Promise<unknown>;
+  /** `isSealed`: it may only read, and also not keep or show a thing. */
+  call(from: From, id: string, name: string, params: unknown, isSealed: boolean): Promise<unknown>;
   watch(from: From, watches: Watches, watchId: string, what: { pluginId: string; topic: string; params: unknown }, send: (value: unknown) => void, ended: (error: unknown) => void): Promise<void>;
   /** It ended and should not have. */
   failed(id: string, hash: string, message: string): Promise<void>;
@@ -61,12 +62,15 @@ export interface Around {
 export function sandbox(program: string): string {
   const bundle = program.indexOf('.app/');
   const own = bundle === -1 ? dirname(dirname(program)) : program.slice(0, bundle + 4);
+  // To find itself it looks at each folder on the way there. Of anything else it does not even know whether it exists.
+  const above: string[] = [];
+  for (let at = dirname(own); above.at(-1) !== at; at = dirname(at)) above.push(at);
   return `(version 1)
 (deny default)
 (import ${JSON.stringify('system.sb')})
 (allow process-exec (literal ${JSON.stringify(program)}))
 (allow file-read* (subpath ${JSON.stringify(own)}) (subpath "/System/Library") (subpath "/usr/lib"))
-(allow file-read-metadata)
+(allow file-read-metadata ${above.map((one) => `(literal ${JSON.stringify(one)})`).join(' ')})
 (allow sysctl-read)
 (deny sysctl-read (sysctl-name-prefix "kern.proc") (sysctl-name-prefix "net.") (sysctl-name "kern.uuid"))
 (deny network*)
@@ -102,6 +106,7 @@ class Code {
   constructor(
     store: Store,
     readonly from: From,
+    readonly isSealed: boolean,
     private readonly manifest: Manifest,
     files: Map<string, Buffer>,
     private readonly around: Around,
@@ -215,7 +220,7 @@ class Code {
     if ('ready' in said) this.isReady.resolve();
     else if ('fault' in said) this.end(`There is an error in its code: ${visible(said.fault).slice(0, 300)}`);
     else if ('unwatch' in said) this.watches.get(String(said.unwatch))?.();
-    else if ('call' in said) void this.answer(said.id, () => this.around.call(this.from, ...said.call));
+    else if ('call' in said) void this.answer(said.id, () => this.around.call(this.from, ...said.call, this.isSealed));
     else if ('watch' in said) void this.follow(said.id, said.watch);
     else if ('problem' in said) this.asked.get(said.done)?.reject(new ProblemError('command-failed', `${this.manifest.name}: ${visible(said.problem).slice(0, 300) || 'This did not work.'}`));
     else this.asked.get(said.done)?.resolve(said.value);
@@ -288,8 +293,12 @@ export class PluginCodes {
     }
   }
 
-  async do(from: From, name: string, params: unknown): Promise<unknown> {
-    return (await this.start({ ...from, chatId: null })).do(name, params);
+  /**
+   * Sealed is a process of its own, for a tool of agents that only reads. What such a tool gets cannot reach the other process,
+   * which could send it later.
+   */
+  async do(from: From, name: string, params: unknown, isSealed = false): Promise<unknown> {
+    return (await this.start({ ...from, chatId: null }, isSealed)).do(name, params);
   }
 
   /** Fills a slot, or empties it. */
@@ -323,11 +332,11 @@ export class PluginCodes {
     await Promise.all([...this.alive].map((code) => code.stop()));
   }
 
-  private start(from: From): Promise<Code> {
-    const key = keyOf(from.pluginId, from.projectId);
+  private start(from: From, isSealed = false): Promise<Code> {
+    const key = keyOf(from.pluginId, from.projectId) + (isSealed ? SEALED : '');
     const known = this.running.get(key);
     if (known) return known;
-    const making: Promise<Code> = this.make(key, from, () => this.running.get(key) === making);
+    const making: Promise<Code> = this.make(key, from, isSealed, () => this.running.get(key) === making);
     this.running.set(key, making);
     making.catch(() => {
       if (this.running.get(key) === making) this.running.delete(key);
@@ -335,14 +344,14 @@ export class PluginCodes {
     return making;
   }
 
-  private async make(key: string, from: From, isWanted: () => boolean): Promise<Code> {
+  private async make(key: string, from: From, isSealed: boolean, isWanted: () => boolean): Promise<Code> {
     const { pluginId, hash } = from;
     const manifest = this.around.plugins().find((one) => one.manifest.id === pluginId && one.hash === hash)?.manifest;
     if (!manifest?.code) throw new ProblemError('invalid', 'This plugin has no code that could do this.', 'Its author has to repair this.');
     if (platform() !== 'darwin') throw new ProblemError('invalid', `${PRODUCT} can only seal off the code of a plugin on macOS, so it does not run here.`);
     const files = await this.around.files(pluginId, hash);
     if (!isWanted()) throw new ProblemError('plugin-off', `${manifest.name} was stopped.`);
-    const code = new Code(this.store, from, manifest, files, this.around, (message) => {
+    const code = new Code(this.store, from, isSealed, manifest, files, this.around, (message) => {
       if (this.now.get(key) !== code) return;
       this.now.delete(key);
       this.running.delete(key);
@@ -369,7 +378,7 @@ export class PluginCodes {
   private async lookAfter() {
     const projects = new Set([...this.inView.values()].flat());
     for (const code of this.now.values()) {
-      const isShown = code.from.projectId !== null && projects.has(code.from.projectId) && this.around.plugins().some(({ manifest }) => manifest.id === code.from.pluginId && manifest.slots.length > 0);
+      const isShown = !code.isSealed && code.from.projectId !== null && projects.has(code.from.projectId) && this.around.plugins().some(({ manifest }) => manifest.id === code.from.pluginId && manifest.slots.length > 0);
       if (!isShown && !code.isBusy && Date.now() - code.usedAt > TIMES.quiet) code.end(null);
     }
     const all = [...this.now.values()].filter(({ pid }) => pid !== undefined);
@@ -395,6 +404,8 @@ export class PluginCodes {
 
 /** Not a name that a window gives. */
 const IN_VIEW = '!in-view';
+/** No id has this at its end. */
+const SEALED = '|sealed';
 const keyOf = (pluginId: string, projectId: string | null) => `${pluginId}|${projectId ?? ''}`;
 
 /** `1:02:03.45` or `2:03.45`, as `ps` says it. */
