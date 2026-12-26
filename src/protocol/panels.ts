@@ -20,6 +20,8 @@ export const PanelLook = z.strictObject({
   icons: z.record(z.string(), z.tuple([z.string(), z.string()])),
   /** That the theme brings, in base64. */
   fonts: z.array(z.strictObject({ name: z.string(), data: z.string(), weight: z.string() })).max(6),
+  /** The tokens that are different in the other mode, dark or light. Only for the picture that an agent gets of what it makes. */
+  other: z.record(z.string().regex(/^[a-z][a-z0-9-]*$/), z.string().max(20_000)).optional(),
 });
 export type PanelLook = z.infer<typeof PanelLook>;
 
