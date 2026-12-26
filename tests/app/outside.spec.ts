@@ -283,3 +283,89 @@ test('a notification of a panel says whose it is, a click goes there, and in fro
   await app.evaluate(() => void (globalThis as unknown as { shown: Electron.Notification[] }).shown[0]!.emit('click'));
   await expect(garden.tab('Plan')).toHaveAttribute('aria-selected', 'true');
 });
+
+test('it stands in for the board, and a restart keeps that', async ({ garden, tools }) => {
+  const { page } = garden;
+  await garden.palette('open the board');
+  await expect(garden.tab('Board')).toBeVisible();
+  await expect(garden.view.locator('.panelbar')).toHaveCount(0);
+  await garden.palette('plugins');
+  await side(garden).locator('.item').filter({ hasText: 'Garden tools' }).click();
+  await garden.view.getByRole('switch', { name: 'Use it in the place of the board' }).click();
+  await garden.tab('Board').click();
+  await tools.isShown('beds.html');
+  await page.reload();
+  await expect(garden.view.locator('.panelbar')).toContainText('Garden tools');
+  await tools.isShown('beds.html');
+  await garden.view.getByRole('button', { name: 'Use Puffin’s own' }).click();
+  await expect(garden.view.getByRole('heading', { name: 'No tasks yet' })).toBeVisible();
+});
+
+test('in a narrow window the sidebar lies over a panel, also straight after a restart', async ({ garden, tools }) => {
+  await garden.palette('show the plan');
+  await tools.isShown('plan.html');
+  // The window itself does not get that small, but everything in it can be larger.
+  await garden.size(720, 700);
+  for (let step = 0; step < 4; step++) await garden.page.keyboard.press('Meta+=');
+  await expect.poll(() => garden.page.evaluate(() => innerWidth)).toBeLessThan(580);
+  if (await side(garden).evaluate((one) => (one as HTMLElement).inert)) await garden.paneKey('s');
+  await garden.page.waitForTimeout(600); // Not only for the moment in which things move.
+  expect((await tools.views()).shown).toEqual([]);
+  await garden.page.reload();
+  await expect(side(garden)).toBeVisible();
+  await expect.poll(async () => (await tools.views()).open).toBe(1);
+  await garden.page.waitForTimeout(800); // Long enough for it to come, if it would.
+  expect((await tools.views()).shown).toEqual([]);
+  await garden.paneKey('s');
+  await tools.isShown('plan.html');
+});
+
+test('all of it can be read, and nothing is cut off: light, dark and Ledger, both sizes, and at 200%', async ({ garden, tools }) => {
+  test.setTimeout(120_000);
+  const { page } = garden;
+  const isWhole = () =>
+    page.evaluate(() =>
+      [...document.querySelectorAll('.panelbar, .panelbar > :not(b), .order, .order li, .order li > *, .content[data-focus] .page > *')]
+        .filter((one) => one.checkVisibility() && one.scrollWidth > one.clientWidth + 1 && getComputedStyle(one).display !== 'inline')
+        .map((one) => one.outerHTML.slice(0, 100)),
+    );
+  await garden.palette('show the plan');
+  await tools.isShown('plan.html');
+  await page.locator('#rail').getByRole('button', { name: 'Beds' }).click();
+  await garden.palette('garden tools settings');
+  await garden.palette('appearance');
+  for (const look of ['light mode', 'dark mode', 'ledger']) {
+    await garden.palette(look);
+    for (const [width, height] of [[1440, 900], [1100, 700]] as const) {
+      await garden.size(width, height);
+      await garden.eachTab(async () => {
+        expect.soft((await weakText(page)).weak, `${look} ${width}`).toEqual([]);
+        expect.soft(await isWhole(), `${look} ${width}`).toEqual([]);
+      });
+    }
+  }
+  for (let step = 0; step < 12; step++) await page.keyboard.press('Meta+=');
+  await garden.settled();
+  await garden.eachTab(async () => expect.soft(await isWhole(), 'at the largest').toEqual([]));
+});
+
+/** What a panel shows lies over the window. While a menu is open its picture is in the page, so a screenshot has it too. */
+test('pictures for the design folder', async ({ garden }) => {
+  test.skip(!process.env.PUFFIN_SHOTS);
+  const { page } = garden;
+  const { proposal } = await garden.ask('lookAtPlugin', { from: 'https://example.com/app-size' });
+  await garden.ask('installPlugin', { proposalId: proposal.id });
+  await garden.say('hello');
+  await garden.paneKey('|');
+  for (const mode of ['light', 'dark']) {
+    await garden.palette(`${mode} mode`);
+    await garden.palette('show the app size');
+    await expect(garden.view.locator('.panelbar')).toContainText('App size');
+    await page.waitForTimeout(800);
+    await page.locator('.pane.focus').getByRole('button', { name: 'Open in this pane' }).click();
+    await expect(garden.view.locator('.still[src]')).toBeVisible();
+    await garden.settled();
+    await page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/outside-panel-${mode}.png` });
+    await page.keyboard.press('Escape');
+  }
+});

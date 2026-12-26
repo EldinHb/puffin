@@ -166,6 +166,8 @@ test('a theme brings its own font: for titles, not for what has to be read as it
   await page.keyboard.press('Escape');
   await page.reload();
   await expect.poll(there).toEqual(['loaded']);
+  await expect(garden.view).toBeVisible(); // The theme is there before the engine is.
+  await expect(page.locator('#over .snack')).toBeAttached();
   if (process.env.PUFFIN_SHOTS) {
     await garden.palette('appearance');
     await garden.settled();
