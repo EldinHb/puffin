@@ -127,7 +127,7 @@ const TEXTS: Record<Exclude<Topic, 'calls'>, () => string> = {
 How to work:
 1. Look up what you need with studio_docs: manifest, panels, calls, code, agents, theme, preview.
 2. Change the files.
-3. Use studio_check, and repair every error. With an error it cannot be installed. Then use it yourself with studio_try.
+3. Use studio_check, and repair every error. With an error it cannot be installed. Then use it yourself with studio_try, and look at its “picture” in light and dark.
 4. Say what the plugin does now. The user presses “Review and install” when they like it. You cannot install it.
 
 The id in plugin.json has to stay as it is. Raise the version when you change something that is installed already.`,

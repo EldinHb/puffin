@@ -14,3 +14,27 @@ test('an agent uses a panel of its plugin, unseen by the user and with nothing r
   await expect(answers).toContainText('There is no element with this number any more');
   await expect(web.window.locator('body')).not.toContainText('Errors of its code');
 });
+
+test('it gets one picture of the panel, light at the left and dark at the right', async ({ web, box }) => {
+  const { projectId } = await box.engine('startStudio', { name: 'Tide times', from: null });
+  await box.engine('startChat', { projectId, agentId: 'fake', modelId: 'fake-large', effortId: null, modeId: 'plan', text: 'studio: try {"do":"open","file":"main.html"}\nstudio: try {"do":"picture"}' });
+  await web.window.getByRole('button', { name: /studio: try/ }).first().click();
+  await expect(web.window.locator('main')).toContainText('in light at the left and in dark at the right');
+  await web.window.getByText('Look at a picture of the panel').click();
+  const picture = web.window.locator('main img[src^="data:image/jpeg"], main img[src^="blob:"]').first();
+  await expect(picture).toBeVisible();
+  // How light each half is, from 0 to 255, and that there is something on it.
+  const [left, right] = await picture.evaluate((one: HTMLImageElement) => {
+    const canvas = Object.assign(document.createElement('canvas'), { width: one.naturalWidth, height: one.naturalHeight });
+    const at = canvas.getContext('2d')!;
+    at.drawImage(one, 0, 0);
+    const half = canvas.width / 2;
+    return [0, half].map((x) => {
+      const { data } = at.getImageData(x, 0, half, canvas.height);
+      const all = Array.from({ length: data.length / 4 }, (_, index) => (data[index * 4]! + data[index * 4 + 1]! + data[index * 4 + 2]!) / 3);
+      return { mean: all.reduce((sum, one) => sum + one, 0) / all.length, range: all.reduce((most, one) => Math.max(most, one), 0) - all.reduce((least, one) => Math.min(least, one), 255) };
+    });
+  }) as [{ mean: number; range: number }, { mean: number; range: number }];
+  expect(left.mean).toBeGreaterThan(right.mean + 100);
+  for (const { range } of [left, right]) expect(range).toBeGreaterThan(100);
+});

@@ -1,12 +1,16 @@
-import type { Session } from 'electron';
-import { ProblemError, visible, type StudioDid, type StudioJob } from '../../protocol/index.ts';
+import { nativeImage, type NativeImage, type Session, type View } from 'electron';
+import { ProblemError, visible, type PanelLook, type StudioDid, type StudioJob } from '../../protocol/index.ts';
 import type { EngineLink } from '../engine-link.ts';
+import { drawn, within } from '../browser/point.ts';
 import { Panel } from './panel.ts';
 
 // Panels in which an agent tries what it made. They are of a preview, so all they get is made up, and they are never on
 // the screen: the user has the same preview in a panel of their own, where no agent clicks.
 
-const SIZE = { x: 0, y: 0, width: 900, height: 700 };
+/** As wide as a pane beside the chat. */
+const SIZE = { x: 0, y: 0, width: 700, height: 700 };
+/** In characters, as a step can keep it. */
+const LARGEST = 550_000;
 /** For a page to come to rest, in milliseconds. */
 const REST = 400;
 const LONGEST_LOAD = 10_000;
@@ -17,14 +21,20 @@ const WORLD = 1717;
 
 type Job = Exclude<StudioJob, { do: 'close' }>;
 
+export interface AroundTries {
+  sessionOf(pluginId: string, hash: string): Promise<Session>;
+  addressOf(pluginId: string, file: string): string;
+  engine(): EngineLink | null;
+  /** As the window has it, and in the other mode. */
+  looks(): { now: PanelLook | null; other: PanelLook | null };
+  attach(view: View): void;
+  detach(view: View): void;
+}
+
 export class Tries {
   private readonly open = new Map<string, { panel: Panel; errors: string[]; hash: string; file: string; hasEnded: string | null }>();
 
-  constructor(
-    private readonly sessionOf: (pluginId: string, hash: string) => Promise<Session>,
-    private readonly addressOf: (pluginId: string, file: string) => string,
-    private readonly engine: () => EngineLink | null,
-  ) {}
+  constructor(private readonly around: AroundTries) {}
 
   async work(job: Job): Promise<StudioDid> {
     try {
@@ -35,29 +45,53 @@ export class Tries {
       const isAgain = job.do === 'open' || known?.hash !== job.hash || known.hasEnded !== null;
       if (isAgain) await this.begin(job.chatId, job.pluginId, job.hash, file);
       const one = this.open.get(job.chatId)!;
-      const say = isAgain && job.do !== 'open' && job.do !== 'look' ? 'The files changed, so the panel was opened again and nothing was done. The numbers are new.' : null;
+      const say = isAgain && (job.do === 'click' || job.do === 'type') ? 'The files changed, so the panel was opened again and nothing was done. The numbers are new.' : null;
       const page = await one.panel.view.webContents.executeJavaScriptInIsolatedWorld(WORLD, [{ code: `(${HAND})(${JSON.stringify(say ? { do: 'look' } : job)}, ${REST})` }]) as { page: string; problem: string | null };
-      return { page: visible(page.page).slice(0, LONGEST), problem: say ?? page.problem ?? one.hasEnded, errors: one.errors.splice(0) };
+      const picture = job.do === 'picture' && !one.hasEnded ? await this.pictureOf(one.panel) : null;
+      return { page: visible(page.page).slice(0, LONGEST), problem: say ?? page.problem ?? one.hasEnded, errors: one.errors.splice(0), picture };
     } catch (error) {
-      return { page: '', problem: error instanceof ProblemError ? error.message : `This did not work: ${visible((error as Error).message).slice(0, 300)}`, errors: this.open.get(job.chatId)?.errors.splice(0) ?? [] };
+      return { page: '', problem: error instanceof ProblemError ? error.message : `This did not work: ${visible((error as Error).message).slice(0, 300)}`, errors: this.open.get(job.chatId)?.errors.splice(0) ?? [], picture: null };
     }
   }
 
   close(chatId: string) {
-    this.open.get(chatId)?.panel.close();
+    const one = this.open.get(chatId);
+    if (!one) return;
     this.open.delete(chatId);
+    this.around.detach(one.panel.view);
+    one.panel.close();
   }
 
   closeAll() {
     for (const chatId of [...this.open.keys()]) this.close(chatId);
   }
 
+  /** Light at the left and dark at the right, so that the agent sees both at once. */
+  private async pictureOf(panel: Panel): Promise<string> {
+    const { now, other } = this.around.looks();
+    if (!now || !other) throw new ProblemError('invalid', 'The window is not ready yet, so there is no picture. Try it again in a moment.');
+    const page = panel.view.webContents;
+    const take = async (look: PanelLook) => {
+      panel.show(look);
+      await new Promise((resolve) => setTimeout(resolve, REST)); // Colours can change slowly.
+      await drawn(page);
+      const view = await within(page.capturePage());
+      if (view.isEmpty()) throw new ProblemError('command-failed', 'There is no picture of this panel now.');
+      return view;
+    };
+    try {
+      return beside(await take(now.isDark ? other : now), await take(now.isDark ? now : other));
+    } finally {
+      panel.show(now);
+    }
+  }
+
   private async begin(chatId: string, pluginId: string, hash: string, file: string) {
     this.close(chatId);
-    const own = await this.sessionOf(pluginId, hash);
+    const own = await this.around.sessionOf(pluginId, hash);
     const errors: string[] = [];
-    const panel = new Panel(own, this.addressOf(pluginId, file), { pluginId, hash, projectId: null, chatId: null }, { about: null, text: null }, this.engine, {
-      takes: () => false, focused: () => {}, giveBack: () => {}, look: () => null, tell: () => {},
+    const panel = new Panel(own, this.around.addressOf(pluginId, file), { pluginId, hash, projectId: null, chatId: null }, { about: null, text: null }, this.around.engine, {
+      takes: () => false, focused: () => {}, giveBack: () => {}, look: () => this.around.looks().now, tell: () => {},
       ended: ({ message }) => {
         const one = this.open.get(chatId);
         if (one?.panel === panel) one.hasEnded = message;
@@ -66,6 +100,7 @@ export class Tries {
     this.open.set(chatId, { panel, errors, hash, file, hasEnded: null });
     const page = panel.view.webContents;
     panel.view.setBounds(SIZE);
+    this.around.attach(panel.view);
     page.on('console-message', ({ level, message, lineNumber, sourceId }) => {
       if (level !== 'error' || errors.length >= MOST_ERRORS) return;
       errors.push(visible(`${message} (${sourceId.split('/').slice(3).join('/')}:${lineNumber})`).slice(0, 500));
@@ -77,6 +112,25 @@ export class Tries {
       setTimeout(resolve, LONGEST_LOAD);
     });
   }
+}
+
+/** Two pictures of the same size as one JPEG. */
+function beside(left: NativeImage, right: NativeImage): string {
+  const { width, height } = SIZE;
+  // Made anew, because a picture of a sharp screen has more pixels than it says.
+  const [one, two] = [left, right].map((view) => nativeImage.createFromBuffer(view.toPNG()).resize({ width, height }).toBitmap()) as [Buffer, Buffer];
+  const row = width * 4;
+  const both = Buffer.alloc(row * 2 * height);
+  for (let y = 0; y < height; y++) {
+    one.copy(both, y * row * 2, y * row, (y + 1) * row);
+    two.copy(both, y * row * 2 + row, y * row, (y + 1) * row);
+  }
+  const picture = nativeImage.createFromBitmap(both, { width: width * 2, height });
+  for (const quality of [85, 60, 30]) {
+    const data = `data:image/jpeg;base64,${picture.toJPEG(quality).toString('base64')}`;
+    if (data.length <= LARGEST) return data;
+  }
+  throw new ProblemError('command-failed', 'The picture of this panel is too large.');
 }
 
 /** Runs beside the page. What can be clicked or typed in gets a number, which stays until the next look. */

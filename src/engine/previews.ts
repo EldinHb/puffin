@@ -300,7 +300,7 @@ export class Previews {
   }
 
   /** Looks at a panel of the files as they are now, or does something in the one that it looked at. It has a page of its own, and not the one of the user. */
-  async try(chatId: string, job: { do: 'open'; file: string } | { do: 'look' } | { do: 'click'; number: number } | { do: 'type'; number: number; text: string }, signal: AbortSignal): Promise<StudioDid> {
+  async try(chatId: string, job: { do: 'open'; file: string } | { do: 'look' | 'picture' } | { do: 'click'; number: number } | { do: 'type'; number: number; text: string }, signal: AbortSignal): Promise<StudioDid> {
     const { hash } = await this.now(chatId);
     const { app } = this;
     if (!app) throw new ProblemError('offline', 'No window of Puffin is open, so there is no preview.');

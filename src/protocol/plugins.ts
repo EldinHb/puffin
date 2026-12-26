@@ -280,10 +280,12 @@ const number = z.number().int().min(1);
 export const StudioJob = z.discriminatedUnion('do', [
   z.object({ ...job, do: z.literal('open'), file: z.string() }),
   z.object({ ...job, do: z.literal('look') }),
+  /** In light and dark, side by side. */
+  z.object({ ...job, do: z.literal('picture') }),
   z.object({ ...job, do: z.literal('click'), number }),
   z.object({ ...job, do: z.literal('type'), number, text: z.string() }),
   z.object({ id, chatId: id, do: z.literal('close') }),
 ]);
 export type StudioJob = z.infer<typeof StudioJob>;
-export const StudioDid = z.object({ /** What is on it now. */ page: z.string().max(50_000), problem: z.string().max(1000).nullable(), errors: z.array(z.string().max(1000)).max(50) });
+export const StudioDid = z.object({ /** What is on it now. */ page: z.string().max(50_000), problem: z.string().max(1000).nullable(), errors: z.array(z.string().max(1000)).max(50), /** A JPEG as a `data:` address. */ picture: z.string().max(600_000).nullable().default(null) });
 export type StudioDid = z.infer<typeof StudioDid>;
