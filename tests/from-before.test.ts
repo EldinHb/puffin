@@ -179,8 +179,9 @@ const said = ({ client, chatId }: Begun) => client.chat(chatId).items.flatMap((i
 
 test('work of the agent in such a folder that is on no card is named in the chat, once, also after a restart', async () => {
   let begun = await begin('echo 1 > n.txt', settings);
-  await accepted(begun);
   tidy();
+  // Brings what the user committed into the copy.
+  await accepted(begun);
   await begun.say('echo mine > out/new.js');
   expect(results(begun)).toHaveLength(1);
   expect(said(begun)).toEqual([NOTES.join(' ')]);
@@ -194,7 +195,8 @@ test('work of the agent in such a folder that is on no card is named in the chat
   await begun.say('echo 2 > m.txt');
   expect(looks(begun)).toEqual([['added m.txt'], NOTES]);
   await begun.say('mv out other');
-  expect(said(begun).slice(1)).toEqual([`Left out, because the setup made it: other/. ${IN_FOLDER.replace('out/', 'other/')}`]);
+  expect(looks(begun)).toEqual([['added m.txt'], NOTES.map((note) => note.replace('out/', 'other/'))]);
+  expect(said(begun)).toHaveLength(1);
 });
 
 test('what the agent only adds to git by force is named in the chat, and not again after a card did', async () => {
@@ -214,7 +216,7 @@ test('what the agent moves or copies into the copy of another repository is name
   await begin('true', { ...settings, copies: ['local.cfg', 'other.cfg'] });
   const begun = await beginIn([['shop', 'change']], 'mv local.cfg ../shop/moved.txt; cp other.cfg ../shop/copied.txt; mv out ../shop/built; echo 1 > ../shop/n.txt');
   const FILES = ['added copied.txt', 'added moved.txt', 'added n.txt'];
-  const same = 'The same as other.cfg in garden, which Puffin copied from your folder, so look whether others may see it: copied.txt (from garden).';
+  const same = 'The same as other.cfg in garden, which Puffin copied from your folder, so look whether others may see it: copied.txt.';
   expect(grouped(begun)).toEqual({ shop: FILES });
   expect(looks(begun)[1]).toEqual([
     'Left out, because the setup made it: built/ (from garden).',
