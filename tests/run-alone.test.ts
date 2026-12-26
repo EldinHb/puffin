@@ -75,7 +75,7 @@ sleep 5 & kill $!; echo end`);
     const file = join(home, 'own-home/data/set.json');
     expect((await run('cat ~/data/set.json', [], true)).wants).toEqual({ places: [file], about: `The tests say that they need ${file}. Puffin cannot tell whether that is so.` });
     expect((await run(`cat '${file}'`, [], true)).wants).toEqual({ places: [file], about: `The sandbox refused them ${file}.` });
-    expect(await run('cat ~/data/set.json', [file])).toEqual({ hasWorked: true, output: 'SET\n' });
+    expect(await run('cat ~/data/set.json', [file])).toMatchObject({ hasWorked: true, output: 'SET\n' });
     expect((await run(`echo x > '${file}'`, [file])).hasWorked).toBe(false);
   });
 

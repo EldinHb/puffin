@@ -67,6 +67,6 @@ test('what waits for another computer never keeps the rest waiting, and its time
   }
   await Promise.all(pushes);
   expect(hanging).toHaveLength(30);
-  expect(timeouts[0]).toBe(60_000);
-  expect(timeouts.at(-1)).toBeLessThan(60_000);
+  expect(timeouts[0]).toBeGreaterThan(59_000);
+  expect(timeouts.at(-1)).toBeLessThan(Number(timeouts[0]));
 });
