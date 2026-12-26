@@ -1,5 +1,6 @@
 import { memo, useMemo } from 'react';
 import { Icon } from '../../components/Icon.tsx';
+import { BlockButtons } from '../../plugins/outside/BlockButtons.tsx';
 import { useCopy } from '../../shell/copy.ts';
 import { highlight } from './highlight.ts';
 
@@ -20,7 +21,10 @@ export const CodeBlock = memo(function CodeBlock({ code, language }: { code: str
           )}
         </code>
       </pre>
-      <CopyButton text={code} />
+      <div className="tools">
+        <CopyButton text={code} />
+        <BlockButtons code={code} language={language} />
+      </div>
     </div>
   );
 });

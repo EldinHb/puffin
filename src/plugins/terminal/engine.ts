@@ -16,6 +16,8 @@ const MOST = 500_000;
 const LINES = 5000;
 /** How often it looks which program runs, in milliseconds. */
 const LOOK = 1000;
+/** How long a terminal is quiet when what the user entered is done, in milliseconds. */
+const SETTLED = 100;
 /** How often a copy hears that somebody still works in it. */
 const LOOK_AT_COPY = 6 * 60 * 60 * 1000;
 /** How long a shell gets to end. */
@@ -34,6 +36,9 @@ class Shell {
   private isLooking = false;
   /** Something happened since it last looked which program runs. */
   private isUnsure = true;
+  /** The user entered something, and what came of it is not quiet yet. */
+  private hasEntered = false;
+  private settling: NodeJS.Timeout | undefined;
   private readonly followers = new Set<(value: Shown) => void>();
   private readonly screen: headless.Terminal;
   private readonly writer = new serialize.SerializeAddon();
@@ -50,7 +55,9 @@ class Shell {
     pty.onData((text) => this.show(text));
     this.gone = new Promise((done) => {
       pty.onExit(({ exitCode, signal }) => {
+        clearTimeout(this.settling);
         this.about = { ...this.about, program: null, endedWith: signal ? 128 + signal : exitCode };
+        acted();
         for (const send of this.followers) send({ type: 'ended', code: this.about.endedWith! });
         changed();
         done();
@@ -64,7 +71,10 @@ class Shell {
 
   private show(text: string) {
     this.isUnsure = true;
-    this.acted(); // At the end of a command too: then the shell asks for the next one.
+    if (this.hasEntered) {
+      clearTimeout(this.settling);
+      this.settling = setTimeout(() => void this.settled(), SETTLED);
+    }
     this.unread += text.length;
     this.screen.write(text, () => {
       this.unread -= text.length;
@@ -89,9 +99,17 @@ class Shell {
     this.hold();
   }
 
+  /** What the user entered is done once the shell waits again. A program that says nothing for a moment goes on. */
+  private async settled() {
+    if ((await this.programNow()) !== null || !this.isRunning) return;
+    this.hasEntered = false;
+    this.acted();
+  }
+
   type(text: string) {
     if (!this.isRunning) return;
     this.isUnsure = true;
+    if (/[\r\n]/.test(text)) this.hasEntered = true;
     this.pty.write(text);
   }
 
@@ -123,19 +141,24 @@ class Shell {
     };
   }
 
-  /** Which program has the terminal now. A script has the name of its shell, so then the system is asked who is in front. */
+  /** Null for the shell itself. A script has the name of its shell, so then the system is asked who is in front. */
+  private async programNow(): Promise<string | null> {
+    const name = basename(this.pty.process);
+    const isShell = name === '' || (name.replace(/^-/, '') === basename(this.shell) && (await this.isInFront()));
+    return isShell ? null : name;
+  }
+
+  /** Which program has the terminal now. */
   async look() {
     if (!this.isRunning || this.isLooking || (!this.isUnsure && this.about.program === null)) return;
     this.isLooking = true;
     this.isUnsure = false;
-    const name = basename(this.pty.process);
-    const isShell = name === '' || (name.replace(/^-/, '') === basename(this.shell) && (await this.isInFront()));
+    const program = await this.programNow();
     this.isLooking = false;
-    const program = isShell ? null : name;
     if (!this.isRunning || program === this.about.program) return;
     this.about = { ...this.about, program };
     this.changed();
-    this.acted();
+    if (program === null) this.acted();
   }
 
   private isInFront() {

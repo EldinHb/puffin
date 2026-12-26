@@ -1,5 +1,6 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { toProblem, type PluginProposal } from '../../protocol/index.ts';
+import { openPluginStart } from '../chat/actions.ts';
 import { Notice } from '../chat/Notice.tsx';
 import { request } from '../client.ts';
 import { focusInside } from '../lib/focus.ts';
@@ -61,9 +62,14 @@ export function AddPlugin({ tabId }: { tabId: string }) {
           Look
         </button>
       </form>
-      <button type="button" className="tonal own" onClick={() => void choose()}>
-        Choose a folder
-      </button>
+      <div className="row">
+        <button type="button" className="tonal" onClick={() => void choose()}>
+          Choose a folder
+        </button>
+        <button type="button" className="text" onClick={() => openPluginStart()}>
+          Make a new one
+        </button>
+      </div>
       {isLooking && <p role="status">Looking at the plugin…</p>}
       {problem && <Notice problem={problem} />}
       {proposal && <Found key={proposal.id} proposal={proposal} onDone={done} />}

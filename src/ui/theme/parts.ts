@@ -44,7 +44,16 @@ const PLACES: Record<PartName, string> = {
 /** Only of Puffin, with all that is in it: approvals and trust, what is reviewed before it is sent or thrown away, the yes to Full access, the card of Accept, and the window with rights. */
 const OWN = '.approval, .result, .proposal, .sending, .gitask, .fullask';
 
-export const partRules = (theme: Theme) =>
+const rulesOf = (theme: Theme) =>
   partsCss(theme)
     .replaceAll(/\[data-part="([a-z-]+)"\]/g, (_, name: PartName) => `:is(${PLACES[name]})`)
     .replaceAll('[data-own]', `:is(${OWN})`);
+
+/** The rules for the window. A sample of another theme is left out of them. */
+export function partRules(theme: Theme): string {
+  const rules = rulesOf(theme);
+  return rules && `@scope (:root) to (.themesample) {\n${rules}\n}`;
+}
+
+/** The same for a sample, in which the large parts of the window have a class such as `s-rail`, because the window itself is there once. */
+export const sampleRules = (theme: Theme) => `@scope (.themesample) {\n${rulesOf(theme).replaceAll(/[#.](top|rail|side|pane|strip|tab|composer)\b/g, '.s-$1')}\n}`;

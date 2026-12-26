@@ -23,6 +23,18 @@ vi.mock('node:fs', async (original) => {
   return { ...real, watch, default: { ...real, watch } };
 });
 
+/** What reading a file gave comes this much later, once. */
+const reading = vi.hoisted(() => ({ late: 0 }));
+vi.mock('node:fs/promises', async (original) => {
+  const real = await original<typeof import('node:fs/promises')>();
+  const readFile = async (path: string) => {
+    const bytes = await real.readFile(path);
+    if (String(path).endsWith('a.txt') && reading.late) await new Promise((go) => setTimeout(go, reading.late + (reading.late = 0)));
+    return bytes;
+  };
+  return { ...real, readFile, default: { ...real, readFile } };
+});
+
 const [f, g, t] = [filesPlugin, gitPlugin, terminalPlugin];
 let client: TestClient;
 let id: string;
@@ -101,6 +113,30 @@ test('a hidden window follows nothing by itself, and has all of it when it is ba
   expect(file).toHaveLength(1);
   await client.ask('setInView', { isInView: true });
   await eventually(() => expect(file.at(-1)?.text).toBe('meanwhile\n'), 10_000);
+});
+
+test('a window that is hidden when it connects is hidden for what it follows after that', async () => {
+  const other = await online();
+  await other.ask('setInView', { isInView: false });
+  await other.ask('setInView', { isInView: false });
+  const file = await other.watch(f, 'file', { place: own, path: 'a.txt' });
+  await new Promise((go) => setTimeout(go, 1000));
+  write('a.txt', 'meanwhile\n');
+  await new Promise((go) => setTimeout(go, 4000));
+  expect(file).toHaveLength(1);
+  await other.ask('setInView', { isInView: true });
+  await eventually(() => expect(file.at(-1)?.text).toBe('meanwhile\n'), 10_000);
+});
+
+test('what was read first never comes after what was read later', async () => {
+  reading.late = 4000; // Its own look comes after two seconds.
+  const following = client.watch(f, 'file', { place: own, path: 'a.txt' });
+  await new Promise((go) => setTimeout(go, 1000));
+  write('a.txt', 'newer\n');
+  const file = await following;
+  await eventually(() => expect(file.at(-1)?.text).toBe('newer\n'), 10_000);
+  expect(file.map((one) => one?.text).lastIndexOf('newer\n')).toBe(file.length - 1);
+  expect(file).toHaveLength(2);
 });
 
 test('what an agent changes in its copy is followed there', async () => {

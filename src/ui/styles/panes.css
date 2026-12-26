@@ -1,5 +1,7 @@
 #work { grid-area: 2 / 3; position: relative; margin: 0 8px 8px 0; min-width: 0; }
 .noside #work { margin-left: 0; }
+.right #work { grid-area: 2 / 2; margin-right: 0; }
+.right.noside #work { margin-right: 8px; }
 
 /* A pane and what is in it are separate elements in one flat layer. A tab moves by getting another
    place, never by moving in the document, so nothing in it starts again. */

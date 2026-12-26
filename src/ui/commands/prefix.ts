@@ -29,6 +29,9 @@ export function comboOf(event: KeyboardEvent): Combo {
   return { key: (letter ?? event.key).toLowerCase(), control: event.ctrlKey, option: event.altKey, shift: event.shiftKey, command: event.metaKey };
 }
 
+/** The place on the keyboard of a letter or digit with Option, where the key itself gives a special character. */
+export const codeOf = ({ key, option }: Combo) => (option && /^[a-z\d]$/.test(key) ? `${/\d/.test(key) ? 'Digit' : 'Key'}${key.toUpperCase()}` : undefined);
+
 /** "Control B" */
 export function nameOf({ key, control, option, shift, command }: Combo): string {
   const named = key === ' ' ? 'Space' : key.length === 1 ? key.toUpperCase() : key[0]!.toUpperCase() + key.slice(1).replace(/^rrow/, 'rrow ');

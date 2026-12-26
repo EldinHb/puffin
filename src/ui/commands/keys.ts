@@ -130,7 +130,7 @@ function nextPart(event: KeyboardEvent) {
   const list = document.getElementById('side')!;
   const parts = [
     () => rail.querySelector<HTMLElement>('[tabindex="0"]'),
-    () => (side.get().isOpen ? list.querySelector<HTMLElement>('button, input') : null),
+    () => (side.get().isOpen ? list.querySelector<HTMLElement>('button, input, [data-first]') : null),
     () => tabElement(activeTab().id),
     () => document.querySelector<HTMLElement>('.snack.on button, .connection:not(.covered) button'),
   ];

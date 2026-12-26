@@ -7,8 +7,9 @@ import { isOver } from '../lib/problems.ts';
 import { savedStore } from '../lib/saved.ts';
 import { createStore } from '../lib/store.ts';
 import { listed } from '../lib/text.ts';
-import { activeTab, close, findTab, openTab, retarget, tabById, workspace, type Tab } from '../panes/workspace.ts';
+import { activeTab, close, findTab, openQuietly, openTab, retarget, tabById, workspace, type Tab } from '../panes/workspace.ts';
 import { remember, removal, say, side, showSnack } from '../shell/state.ts';
+import { nameFrom, PREVIEW } from '../studio/names.ts';
 import { modesFor, type ModeChoice } from './modes.ts';
 import { addPoint, points, setPoint } from './pointed.ts';
 import { isWorking } from './turns.ts';
@@ -61,17 +62,27 @@ export function openChat(chatId: string) {
 }
 
 /** A chat that can still become any chat. One whose first message is on its way cannot. */
-const isNew = (tab: Tab) => tab.kind === 'chat' && tab.about === null && !isStarting(tab.id);
+const canBegin = (tab: Tab) => tab.kind === 'chat' && tab.about === null && !isStarting(tab.id);
+const isNew = (tab: Tab) => canBegin(tab) && !choices.get()[tab.id]?.studio;
 
 /** The tab that a new chat would open in, when it is there already. */
 export const newTabOf = () => workspace.get().tabs.find(isNew);
 
 export const openNewChat = () => openTab('chat', null, { isIt: isNew });
 
+/** The start of a plugin: a new one, one like the plugin `from`, or another chat about the one in this project. */
+export function openPluginStart(from: string | null = null, projectId: string | null = null) {
+  const { id } = openTab('chat', null, { isIt: (tab) => canBegin(tab) && Boolean(choices.get()[tab.id]?.studio) });
+  choose(id, { studio: { from }, projectId, source: null });
+  focusInside(id);
+}
+
 /** Opens an empty chat, or goes to the one that is open. It starts in the project of the chat in view. */
 export function newChat() {
   const from = activeTab();
-  const projectId = from.kind === 'chat' && from.about ? engineState().chats.get(from.about)?.chat.projectId : undefined;
+  const { chats, projects } = engineState();
+  const inView = from.kind === 'chat' && from.about ? chats.get(from.about)?.chat.projectId : undefined;
+  const projectId = projects.find(({ id, studio }) => id === inView && !studio)?.id;
   const wasOpen = newTabOf() !== undefined;
   const tab = openNewChat();
   if (projectId && !wasOpen) choose(tab.id, { projectId });
@@ -133,6 +144,23 @@ function readWarnings(agent: Agent) {
   if (agent.warnings.length && !warned.get().includes(text)) warned.set((now) => [...now, text]);
 }
 
+/** The tabs whose plugin gets its project at this moment. */
+const beginning = new Set<string>();
+
+/** The project of a new plugin. A second Enter gets null, because the first is still busy. */
+async function beginPlugin(tabId: string, text: string, from: string | null): Promise<string | null> {
+  if (beginning.has(tabId)) return null;
+  beginning.add(tabId);
+  const base = engineState().plugins.find(({ id }) => id === from)?.manifest.name;
+  try {
+    const { projectId } = await request('startStudio', { name: nameFrom(base ? `My ${base}` : text), from });
+    if (tabById(tabId)) choose(tabId, { projectId }); // When the chat cannot start now, it does so in here later.
+    return projectId;
+  } finally {
+    beginning.delete(tabId);
+  }
+}
+
 export async function startChat(tabId: string) {
   const text = drafts.get()[tabId]?.trim();
   // A second Enter must not start another chat.
@@ -147,10 +175,12 @@ export async function startChat(tabId: string) {
   }
   await attempt(tabId, async () => {
     needConnection();
-    if (!project) throw new ProblemError('invalid', 'Choose a folder first.', 'The agent works in that folder.');
+    if (!project && !choice.studio) throw new ProblemError('invalid', 'Choose a folder first.', 'The agent works in that folder.');
     if (!agent) throw LOOKING;
     if (!model) throw new ProblemError('agent-unavailable', `${agent.name} has no models to choose from.`, 'Choose another agent, or start Puffin again.');
-    await deliver(putOnItsWay(tabId, text, { projectId: project.id, agentId: agent.id, modelId: model.id, effortId, modeId, limit, repositories: repositories === project.repositories ? null : repositories, source: choice.source }, points.get()[tabId]));
+    const projectId = project?.id ?? (await beginPlugin(tabId, text, choice.studio!.from));
+    if (!projectId) return;
+    await deliver(putOnItsWay(tabId, text, { projectId, agentId: agent.id, modelId: model.id, effortId, modeId, limit, repositories: !project || repositories === project.repositories ? null : repositories, source: choice.source }, points.get()[tabId]));
     readWarnings(agent);
   });
 }
@@ -167,6 +197,13 @@ export async function sendDraft(chatId: string) {
     await deliver(putOnItsWay(chatId, text, null, pointed));
   });
 }
+
+/** Sends a text that the user chose with a button, apart from what they typed. */
+export const sendText = (chatId: string, text: string) =>
+  attempt(chatId, async () => {
+    needConnection();
+    await deliver(putOnItsWay(chatId, text, null));
+  });
 
 /** Sends what the user said about something in a page, apart from what they typed in the chat. False when it is back in the box. */
 export const sendPointed = (chatId: string, text: string, pointed: Pointed) =>
@@ -217,6 +254,8 @@ function began(tabId: string, chatId: string, text: string, isFirst: boolean) {
     retarget(tabId, chatId);
     remember(`chat:${chatId}`);
   }
+  const { chats, projects } = engineState();
+  if (projects.find(({ id }) => id === chats.get(chatId)?.chat.projectId)?.studio) openQuietly(PREVIEW, chatId, tabId);
   forgetDraft(tabId);
   if (typedSince && typedSince.trim() !== text) setDraft(chatId, typedSince);
   if (isFirst) side.set((now) => ({ ...now, isOpen: true }));

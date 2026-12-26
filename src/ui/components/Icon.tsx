@@ -19,5 +19,5 @@ export function Icon(props: IconProps) {
   return draw(props, useStore(themeNow, (theme) => theme?.paths?.[props.name] ?? own(theme?.icons ?? 'rounded', props)));
 }
 
-/** For approvals, which look the same in every theme. */
+/** For approvals and the lines of plugins, which look the same in every theme. */
 export const FixedIcon = (props: IconProps) => draw(props, own('rounded', { ...props, filled: true }));

@@ -57,9 +57,9 @@ test('another byte or name is another plugin, and what belongs to git or the Fin
 test('what is wrong is said with its place, and what to do', async () => {
   expect(await wrong()).toBe('error plugin.json: This file is missing. It says what the plugin is.');
   put({ 'plugin.json': '{ "id": ' });
-  expect(await wrong()).toMatch(/^error plugin.json: This is not JSON: /);
+  expect(await wrong()).toMatch(/^error plugin.json: There is a mistake in how this file is written, so it cannot be read: /);
   put({ 'plugin.json': Buffer.from([0x22, 0xff, 0x22]) });
-  expect(await wrong()).toMatch(/^error plugin.json: This is not JSON: /);
+  expect(await wrong()).toMatch(/^error plugin.json: There is a mistake in how this file is written, so it cannot be read: /);
   put({ 'plugin.json': 'null' });
   expect(await wrong()).toMatch(/^error plugin.json: /);
   manifest({ extra: 1, name: undefined, theme: { sizes: { lh: 9, 't-body': 1 }, icons: 'round', colours: { dark: { pane: 'red' } } } });

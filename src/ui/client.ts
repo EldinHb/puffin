@@ -6,6 +6,7 @@ import {
   ProblemError,
   type Bridge,
   type BridgeEvent,
+  type Change,
   type ClientState,
   type Item,
   type Method,
@@ -28,12 +29,18 @@ let tellPlugins: (message: PluginMessage) => void = () => {};
 /** For plugins/link.ts. What plugins send is not a part of the state, so nothing else draws again for it. */
 export const onPluginMessage = (listener: typeof tellPlugins) => (tellPlugins = listener);
 
+type PluginNotice = Extract<Change, { type: 'plugin-notice' }>;
+let tellNotice: (notice: PluginNotice) => void = () => {};
+/** For plugins/outside. A notification is told once, so it is not in the state either. */
+export const onPluginNotice = (listener: typeof tellNotice) => (tellNotice = listener);
+
 window.puffin.listen((event) => {
   if (event.type === 'plugin' || event.type === 'plugin-ended') return tellPlugins(event);
   const before = state;
   state = nextState(before, event);
   if (event.type === 'welcome' && event.snapshot) keepOpenChats(before);
   for (const listener of [...listeners]) listener();
+  if (event.type === 'change' && event.change.type === 'plugin-notice') tellNotice(event.change);
   if (before.connection !== 'online' && state.connection === 'online') for (const listener of [...backListeners]) listener();
 });
 

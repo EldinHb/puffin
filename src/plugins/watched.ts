@@ -1,4 +1,5 @@
-import { statSync, watch } from 'node:fs';
+import { watch } from 'node:fs';
+import { stat } from 'node:fs/promises';
 import { sep } from 'node:path';
 
 /** How long it stays quiet before it tells, and the longest that it waits for that, in milliseconds. */
@@ -44,14 +45,23 @@ export function watched(folder: string, changed: (paths: string[]) => void): () 
   const watcher = begin(folder, (path) => ++count % MISSED !== 0 && saw(path));
   watcher?.on('error', () => saw(null));
   // The system says nothing when the folder itself, or one above it, is moved away or replaced.
-  const number = () => statSync(folder, { throwIfNoEntry: false })?.ino;
-  let was = number();
-  const look = setInterval(() => {
-    const now = number();
-    if (now !== was) saw(null);
+  // Without holding up anything else when the disk is slow, and never two at a time.
+  let hasEnded = false;
+  let was: number | null | undefined;
+  let isLooking = false;
+  const visit = async () => {
+    if (isLooking) return;
+    isLooking = true;
+    const now = await stat(folder).then(({ ino }) => ino, () => null);
+    isLooking = false;
+    if (hasEnded) return;
+    if (was !== undefined && now !== was) saw(null);
     was = now;
-  }, LOOK);
+  };
+  void visit();
+  const look = setInterval(() => void visit(), LOOK);
   return () => {
+    hasEnded = true;
     clearTimeout(timer);
     watcher?.close();
     clearInterval(look);

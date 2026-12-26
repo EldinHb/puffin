@@ -2,8 +2,9 @@ import { chatStatus, type WorkState } from '../../protocol/index.ts';
 import { isUntouched } from '../chat/actions.ts';
 import { engineState, subscribe } from '../client.ts';
 import { close, setBlankTest, workspace } from '../panes/workspace.ts';
+import { wordsFor } from '../studio/studio.ts';
 import { kindOf } from '../tabs/kinds.tsx';
-import { say, showSnack } from './state.ts';
+import { say } from './state.ts';
 
 /** Closes tabs of things that are gone, such as a chat that was removed. */
 function closeGone() {
@@ -22,7 +23,7 @@ function sayStatus() {
     const status = chatStatus(chat);
     now.set(id, status.state);
     const old = before.get(id);
-    if (old && old !== status.state && spokenStates.includes(status.state)) say(`${chat.chat.title}: ${status.text}`);
+    if (old && old !== status.state && spokenStates.includes(status.state)) say(`${chat.chat.title}: ${wordsFor(id, status.text)}`);
   }
   before = now;
 }
@@ -36,7 +37,4 @@ export function followEngine() {
   };
   follow();
   subscribe(follow);
-  window.puffin.onPanel((event) => {
-    if (event.type === 'copied') showSnack(`Copied by ${engineState().plugins.find(({ id }) => id === event.pluginId)?.manifest.name ?? 'a plugin'}`);
-  });
 }

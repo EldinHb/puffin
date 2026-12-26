@@ -9,6 +9,8 @@ body {
 }
 @media (max-width: 1200px) { body { --side-now: var(--side-narrow); } }
 body.noside { grid-template-columns: var(--rail) 0 minmax(0, 1fr); }
+body.right { grid-template-columns: var(--rail) minmax(0, 1fr) var(--side-now); }
+body.right.noside { grid-template-columns: var(--rail) minmax(0, 1fr) 0; }
 #shell { display: contents; }
 /* A narrow window, or a large zoom: the sidebar lies over the work instead of beside it. */
 @media (max-width: 580px) {
@@ -22,6 +24,8 @@ body.noside { grid-template-columns: var(--rail) 0 minmax(0, 1fr); }
     border-radius: 0 var(--r-pane) 0 0;
     box-shadow: 12px 0 18px -12px #0004;
   }
+  body.right, body.right.noside { grid-template-columns: var(--rail) minmax(0, 1fr) 0; }
+  body.right #side { inset: var(--bar) 0 0 auto; border-radius: var(--r-pane) 0 0 0; box-shadow: -12px 0 18px -12px #0004; }
   body.noside #side { box-shadow: none; }
 }
 
@@ -76,6 +80,11 @@ body.noside { grid-template-columns: var(--rail) 0 minmax(0, 1fr); }
   font-weight: 700;
   text-align: center;
 }
+/* What a plugin says on its own category is quieter than what waits for you. */
+.badge.of-plugin { background: var(--surface-container-highest); color: var(--on-surface); }
+.badge.of-plugin.good { background: var(--good-container); color: var(--on-good-container); }
+.badge.of-plugin.bad { background: var(--bad-container); color: var(--on-bad-container); }
+#rail .badge .ic { width: 12px; height: 17px; }
 
 #side {
   grid-area: 2 / 2;
@@ -88,6 +97,8 @@ body.noside { grid-template-columns: var(--rail) 0 minmax(0, 1fr); }
 }
 .noside #side { opacity: 0; }
 #side > * { width: calc(var(--side-now) - 8px); }
+.right #side { grid-area: 2 / 3; padding-left: 8px; }
+.right #side > * { width: calc(var(--side-now) - 16px); }
 #side > .scroll { flex: 1; min-height: 0; padding-bottom: 12px; }
 .sidehead { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 4px 10px 12px; min-height: 48px; }
 .sidehead .tonal { min-height: 30px; padding: 0 12px 0 8px; }

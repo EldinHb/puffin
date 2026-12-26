@@ -1,6 +1,6 @@
 # Plugins from outside and Plugin Studio: the design of milestone 6
 
-Decided. **P6 is built, except the screens of the window:** the Studio's repository, documents, tools and preview. **P5 is built:** tools and words for agents. **P4 is built:** code without a screen, sites, commands, slots. **P3 is built, except the screens of the window:** the manifest, panels in their box, the port, the rights at each call, the kit, and what happens when it goes wrong. **Before that:** what a theme may say, the checker of a folder, and Ledger as a folder (P1); looking, installing, versions, going back and removing (P2). Both without their screens. **Measured** means tried in hidden Electron 45.8.2 with hostile code of our own. It builds on the plugin API in [tools.md](tools.md).
+Decided. **P6 is built:** the Studio, with its repository, documents, tools, preview and screens. **P5 is built:** tools and words for agents. **P4 is built:** code without a screen, sites, commands, slots. **P3 is built:** the manifest, panels in their box, the port, the rights at each call, the kit, and what happens when it goes wrong. **Before that:** what a theme may say, the checker of a folder, and Ledger as a folder (P1); looking, installing, versions, going back and removing (P2). Both without their screens. **Measured** means tried in hidden Electron 45.8.2 with hostile code of our own. It builds on the plugin API in [tools.md](tools.md).
 
 **In one paragraph.** A plugin is a folder with a `plugin.json`. Small things (themes, commands, settings, badges, words for agents) are data, and Puffin draws them. Larger things are panels, in a process of their own. Its other code runs in a sealed process of the engine. Both can only ask Puffin, and get what you agreed to. In Orca, by its documentation, the workers of a plugin can do anything on the computer. Here no plugin can.
 
@@ -118,7 +118,7 @@ Asked in the fixed window of the prototype, answered over a channel that no plug
 - **It runs before you agreed to anything**, so it gets only made-up data, from an `example.json` that the agent writes. Until then the rights that it asks give it nothing, and `studio_try` reaches no real site. A right that `plugin.json` does not name is refused here too, so what is missing shows up early. **There is no “Use my project”:** “Review and install” takes what is in the copy of the chat, also before Accept, with the same window and one click back. So the preview never has anything real, and no agent sees real data through it.
 - **The agent knows the API and does not guess.** It gets `studio_docs` (made from the same definitions that check the calls), `studio_check` (manifest, rights too few or too many, contrast, imports), and `studio_try` (look, click, type and errors in the preview, and a picture of the panel in light and dark, side by side). The checker runs after every turn too. Install stays closed until it passes.
 - **Its code runs in the preview too,** in the same sandbox and with made-up answers. `studio_try` runs a tool or command of it. That takes the place of test files of the plugin's own, which would have needed a second way to run code.
-- **A theme by talking:** the preview shows real pieces of Puffin. “Try on the whole window” goes back by itself after a minute, unless you keep it.
+- **A theme by talking:** the preview shows real pieces of Puffin. “Try it on the whole window” goes back by itself after a minute, or when the preview closes. To keep it, install it.
 - **Change an existing plugin:** one you made goes on in its chat. One from an address becomes your own, with a new id, and gets no more updates from there. Built-in ones cannot be changed, but a panel can take their place.
 
 ## 7. The promise of the API
@@ -154,7 +154,7 @@ Asked in the fixed window of the prototype, answered over a channel that no plug
 | **P1** | Manifest, checker, themes, parts; Ledger as a folder | Window: Appearance from data | Parts and themes, with P3 |
 | **P2** | Look, install, versions, going back, removing | Window: Plugins, rights | **Yes** |
 | **P3** | Panels, port, kit, rights at each call, limits | Window: panel host, slots, layout, replacing | **Yes, before P5** |
-| **P4** | Code without a screen, network, commands | – | **Yes** |
+| **P4** | Code without a screen, network, commands | Window: badges, lines, commands, notifications | **Yes** |
 | **P5** | Tools and words for agents | Window: steps with a name | **Yes** |
 | **P6** | Studio: repository, preview, docs, tools | Window: preview, try on | The preview and “Use my project” |
 

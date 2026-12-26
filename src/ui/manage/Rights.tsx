@@ -1,9 +1,10 @@
-import { useLayoutEffect, useRef, type SyntheticEvent } from 'react';
-import { addsOf, PRODUCT, rightsOf, type Manifest, type PluginProposal, type Problem, type RightLine } from '../../protocol/index.ts';
+import { useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react';
+import { PRODUCT, rightsOf, type Manifest, type PluginProposal, type Problem, type RightLine } from '../../protocol/index.ts';
 import { Exact, ReadAll } from '../chat/Exact.tsx';
 import { FixedIcon } from '../components/Icon.tsx';
 import { enter } from '../lib/motion.ts';
-import { doesMore, NOT_YET } from './manage.ts';
+import { plural } from '../lib/text.ts';
+import { addedWords, type Added } from './words.ts';
 
 /** The window that asks whether a plugin may do what it wants. It has the look of an approval, which no theme reaches. */
 export function Rights({ proposal, isKept, manifest, isBusy, problem, onYes, onClose }: { proposal: PluginProposal; isKept: boolean; manifest: Manifest; isBusy: boolean; problem: Problem | null; onYes: () => void; onClose: () => void }) {
@@ -11,7 +12,10 @@ export function Rights({ proposal, isKept, manifest, isBusy, problem, onYes, onC
   const no = useRef<HTMLButtonElement>(null);
   const { before, origin, commit } = proposal;
   const rights = rightsOf(manifest, before);
-  const adds = addsOf(manifest, before);
+  const adds = useMemo(() => addedWords(manifest, before), [manifest, before]);
+  const [opened, setOpened] = useState<ReadonlySet<Added>>(new Set());
+  const list = useRef<HTMLUListElement>(null);
+  const closed = adds.filter((one) => one.hasToOpen && !opened.has(one));
 
   useLayoutEffect(() => {
     const own = dialog.current!;
@@ -24,6 +28,11 @@ export function Rights({ proposal, isKept, manifest, isBusy, problem, onYes, onC
   const cancel = (event: SyntheticEvent) => {
     event.preventDefault();
     onClose();
+  };
+
+  const yes = () => {
+    if (closed.length) list.current!.querySelector<HTMLElement>('[data-unread]')!.focus(); // Which also brings it in view.
+    else if (!isBusy) onYes();
   };
 
   return (
@@ -66,22 +75,22 @@ export function Rights({ proposal, isKept, manifest, isBusy, problem, onYes, onC
             <p>Nothing with your files, chats or the network. It asks for no rights.</p>
           )}
           <h4>It adds</h4>
-          <ul>
-            {adds.map(({ kind, text, words, isNew }) => (
-              <li key={`${kind} ${text}`}>
-                <Exact text={text} /> {isNew && <mark>New</mark>}
-                {words && (
-                  <pre>
-                    <Exact text={words} />
-                  </pre>
-                )}
+          <ul ref={list}>
+            {adds.map((one, index) => (
+              <li key={index}>
+                <Exact text={one.text} /> {one.isNew && <mark>{one.isChanged ? 'Changed' : 'New'}</mark>}
+                <Words added={one} onOpened={() => setOpened((now) => new Set(now).add(one))} />
               </li>
             ))}
           </ul>
         </div>
       </ReadAll>
-      {doesMore(manifest) && <p className="why">{NOT_YET}</p>}
       <p className="why">{before ? `Version ${before.version} stays, and you can go back to it.` : 'You can turn it off or remove it at any time.'}</p>
+      {closed.length > 0 && (
+        <p id="rights-read" className="more">
+          Your agents will follow these texts. Open {closed.length === 1 ? 'the one that you did not open yet' : `the ${plural(closed.length, 'text')} that you did not open yet`}.
+        </p>
+      )}
       {problem && (
         <p className="more" role="alert">
           {[problem.message, problem.fix].filter(Boolean).join(' ')}
@@ -91,11 +100,51 @@ export function Rights({ proposal, isKept, manifest, isBusy, problem, onYes, onC
         <button ref={no} type="button" onClick={onClose}>
           Not now
         </button>
-        <button type="button" className="yes" aria-disabled={isBusy || undefined} onClick={() => isBusy || onYes()}>
+        <button type="button" className="yes" aria-disabled={isBusy || closed.length > 0 || undefined} aria-describedby={closed.length ? 'rights-read' : undefined} onClick={yes}>
           {isKept ? 'Change' : before ? 'Update' : 'Add'}
         </button>
       </div>
     </dialog>
+  );
+}
+
+/** What agents will read of it, as plain text. A long one is folded, and says how long it is. */
+function Words({ added: { text, words, isFolded, hasToOpen }, onOpened }: { added: Added; onOpened: () => void }) {
+  const [isOpen, setOpen] = useState(!isFolded);
+  const [wasOpen, setWasOpen] = useState(isOpen);
+  if (!words) return null;
+  const toggle = () => {
+    setOpen(!isOpen);
+    setWasOpen(true);
+    onOpened();
+  };
+  return (
+    <>
+      {isFolded && (
+        <button type="button" className="unfold" aria-expanded={isOpen} aria-label={`${isOpen ? 'Fold' : 'Read'}: ${text}`} data-unread={(hasToOpen && !wasOpen) || undefined} onClick={toggle}>
+          {isOpen ? 'Fold it' : `Read it, ${plural(words.length, 'line')}`}
+        </button>
+      )}
+      {isOpen && (
+        <pre>
+          {words.map((line, index) =>
+            line.is === 'same' ? (
+              <span key={index}>
+                <Exact text={`${line.text}\n`} />
+              </span>
+            ) : line.is === 'new' ? (
+              <ins key={index}>
+                <Exact text={`${line.text}\n`} />
+              </ins>
+            ) : (
+              <del key={index}>
+                <Exact text={`${line.text}\n`} />
+              </del>
+            ),
+          )}
+        </pre>
+      )}
+    </>
   );
 }
 

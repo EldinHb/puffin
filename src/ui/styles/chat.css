@@ -11,6 +11,8 @@
 }
 .chat.new h1 { font-size: var(--t-hero); line-height: 1.15; letter-spacing: -.01em; text-align: center; }
 .chat.new > .dim { min-height: 1.5em; max-width: 620px; margin-top: -8px; text-align: center; text-wrap: balance; }
+.examples { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: -8px; }
+.examples .tonal .ic:last-child:not(:first-child) { width: 18px; height: 18px; }
 .chat > .scroll { flex: 1; min-height: 0; }
 .chat > .scroll:focus-visible { outline-offset: -2px; border-radius: 0 0 var(--r-pane) var(--r-pane); }
 
@@ -20,7 +22,8 @@
 
 .foot { width: 100%; }
 .new .foot { max-width: 620px; }
-.chat:not(.new) .foot { padding: 6px var(--pad) 14px; flex: none; }
+.chat:not(.new) .foot { padding: 6px max(var(--pad), 12px) 14px; flex: none; }
+.foot > .from { width: 100%; padding: 4px 18px 8px; }
 .chat:not(.new) .foot > * { max-width: 720px; margin-inline: auto; }
 
 /* Lies over the end of the chat, so that nothing moves when it comes. */
@@ -83,6 +86,7 @@
 @container (max-width: 480px) { .composer.stacked .of { display: none; } }
 @container (max-width: 420px) { .chat:not(.new) .composer.stacked .use { display: none; } }
 @container (max-width: 520px) { .composer .model .effort { display: none; } }
+@container (max-width: 560px) { .composer .eye > span { display: none; } }
 @container (max-width: 480px) { .chat.new h1 { font-size: var(--t-title); } }
 @container (max-width: 440px) {
   .composer .model { width: 28px; padding: 0; flex: none; justify-content: center; }
@@ -116,6 +120,19 @@
 .waiting li > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .waiting .dim { flex: none; }
 .waiting .dim:last-child { padding-right: 14px; }
+
+/* What plugins say at the reply box and on a result: small, and always after the name of the plugin. */
+.pluginlines { display: flex; flex-wrap: wrap; gap: 2px 4px; min-width: 0; font-size: var(--t-small); }
+.foot > .pluginlines { padding: 0 8px 6px; }
+.pluginlines li { min-width: 0; max-width: 100%; }
+.pluginlines :is(button, .line) { display: flex; align-items: center; gap: 6px; max-width: 100%; min-height: 26px; padding: 2px 10px; border-radius: var(--r-full); color: var(--on-surface); }
+.pluginlines button { transition: background-color .2s; }
+.pluginlines button:hover { background: var(--surface-container-high); }
+.pluginlines .ic { flex: none; width: 16px; height: 16px; color: var(--on-surface-variant); }
+.pluginlines small { flex: none; max-width: 40%; color: var(--on-surface-variant); }
+.pluginlines :is(small, small + span) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pluginlines .good { color: var(--good); }
+.pluginlines .bad { color: var(--error); }
 
 /* One line that says what is wrong and what to do about it. */
 .notice { display: flex; gap: 8px; align-items: flex-start; font-size: var(--t-small); padding: 0 18px 8px; }
@@ -284,9 +301,9 @@ button.step:hover > b { text-decoration: underline; text-underline-offset: 3px; 
 .md :is(th, td) { text-align: left; padding: 6px 16px 6px 0; vertical-align: top; }
 .md th { font-weight: 620; }
 .md tr + tr > *, .md tbody > tr > * { box-shadow: inset 0 1px 0 var(--outline-variant); }
-.code { position: relative; border-radius: var(--r-m); background: var(--surface-container-high); }
-.code pre { margin-right: 40px; padding: 10px 4px 10px 14px; overflow-x: auto; scrollbar-width: thin; scrollbar-color: var(--outline-variant) transparent; border-radius: inherit; }
-.code .icon { position: absolute; top: 4px; right: 4px; }
+.code { display: flex; align-items: flex-start; border-radius: var(--r-m); background: var(--surface-container-high); }
+.code pre { flex: 1; min-width: 0; padding: 10px 4px 10px 14px; overflow-x: auto; scrollbar-width: thin; scrollbar-color: var(--outline-variant) transparent; border-radius: inherit; }
+.code .tools { flex: none; display: flex; padding: 4px; }
 
 .c-key { color: var(--code-key); font-weight: 560; }
 .c-str { color: var(--code-str); }
@@ -303,6 +320,7 @@ button.step:hover > b { text-decoration: underline; text-underline-offset: 3px; 
 .sourcelink > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .about { display: flex; align-items: center; margin: -4px 0 6px -8px; }
 .about .sourcelink { background: var(--tertiary-container); color: var(--on-tertiary-container); min-width: 0; }
+.about span.sourcelink { cursor: default; }
 .about .icon { flex: none; }
 .sourcelink[aria-expanded] .ic:last-child { transition: transform var(--fast) var(--spring); }
 .sourcelink[aria-expanded=true] .ic:last-child { transform: rotate(90deg); }

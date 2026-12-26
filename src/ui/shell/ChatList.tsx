@@ -8,15 +8,16 @@ import { chatCommands, run } from '../commands/commands.ts';
 import { Icon } from '../components/Icon.tsx';
 import type { IconName } from '../icons/icons.ts';
 import { drawNow } from '../lib/focus.ts';
-import { placed, placeOf } from '../lib/places.ts';
+import { ownProjects, placed, placeOf } from '../lib/places.ts';
 import { useStore } from '../lib/store.ts';
 import { cx } from '../lib/text.ts';
 import { pluginsOn } from '../plugins/registry.ts';
+import { wordsFor } from '../studio/studio.ts';
 import { openMenu, renaming, showSnack, side, sideHeld, toggleProject } from './state.ts';
 import { SideScroll, useIsShown } from './Sidebar.tsx';
 
 export function ChatList() {
-  const projects = useEngine((state) => state.projects);
+  const projects = ownProjects(useEngine((state) => state.projects));
   const repositories = useEngine((state) => state.repositories);
   const plugins = useEngine((state) => state.plugins);
   return (
@@ -58,7 +59,7 @@ function NeedsYou() {
         <button key={item.id} type="button" className="item" onClick={() => goToAsk(chat.id, item.id)}>
           <Icon name={iconOf(item)} />
           <span className="t">
-            <b>{nameOf(item)}</b>
+            <b>{wordsFor(chat.id, nameOf(item))}</b>
             <small>{chat.title}</small>
           </span>
         </button>
@@ -106,7 +107,7 @@ function ProjectChats({ id, name, place }: { id: string; name: string; place: st
   );
 }
 
-const ChatRow = memo(function ChatRow({ chatId }: { chatId: string }) {
+export const ChatRow = memo(function ChatRow({ chatId }: { chatId: string }) {
   const chat = useEngine((state) => state.chats.get(chatId)?.chat);
   const status = useEngine((state) => {
     const now = state.chats.get(chatId);
