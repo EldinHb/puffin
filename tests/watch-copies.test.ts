@@ -133,4 +133,6 @@ test('a folder that the agent makes a link or a file, just as the setup does, is
   await ended(one.client, one.chatId);
   expect(filesOf(one, 0)).toEqual(['d', 'd/x.txt', 'e', 'e/x.txt']);
   expect([there('d'), there('e')]).toEqual(['b.txt', 'setup']);
+  // The setup did nothing there: the agent began without it.
+  expect(one.client.chat(one.chatId).items.flatMap((item) => (item.kind === 'result' ? item.repositories : [])).map(({ notes }) => notes)).toEqual([undefined]);
 });
