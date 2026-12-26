@@ -116,6 +116,8 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
   `,
   // Nothing is different in the tables. What a plugin says about itself has more in it, such as panels, settings and tools for agents.
   '',
+  // Nothing is different in the tables. The changes that are kept can tell what an agent left running.
+  '',
 ];
 
 /** An app with a lower one does not open the database. See "What an older version can read" in docs/development.md. */

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { ProblemError, toProblem, type Agent, type AgentMode } from '../../protocol/index.ts';
 import { killAfterLook, spawnRecorded } from '../leftovers.ts';
 import { logFault } from '../log.ts';
-import { MODES, type AgentAdapter, type TurnEvents, type TurnInput, type TurnRepository } from './agent.ts';
+import { IN_BACKGROUND, MODES, type AgentAdapter, type TurnEvents, type TurnInput, type TurnRepository } from './agent.ts';
 import { REFUSED } from './agent-guard.ts';
 import { antigravityFiles, hasConversation, hooksFor, notAsTrusted, userSettings } from './antigravity-files.ts';
 import { AntigravityGuard, type AgyCall } from './antigravity-guard.ts';
@@ -64,6 +64,8 @@ interface HookInput {
 
 export class AntigravityAgent implements AgentAdapter {
   readonly mixesVoices = true;
+  /** Its turn does not end while a command that it put in the background itself goes on. */
+  readonly leavesRunning = `${IN_BACKGROUND} Do not let the tool itself put it in the background: your turn would not end before it does.`;
   private modelNames = new Map<string, string>();
   /** With our hook, a folder for each turn. */
   private readonly hooksFolder: string;

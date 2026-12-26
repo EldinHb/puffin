@@ -9,6 +9,8 @@ export interface AgentAdapter {
   worksAlone?: boolean;
   /** Nobody knows whether it takes the words of other agents for those of the user when it judges by itself. */
   mixesVoices?: boolean;
+  /** How it has to start something that goes on after its turn, in words for the agent. Without it, as in IN_BACKGROUND. */
+  leavesRunning?: string;
   /** What is on this computer: the models, or the problem that makes it unusable. */
   describe(process: (pid: number) => void): Promise<Agent>;
   /**
@@ -20,6 +22,9 @@ export interface AgentAdapter {
   /** What it can do by name in this folder of the user, such as skills. `text` starts it when the user sends that. Costs nothing. `settings` as in TurnRepository. */
   commands?(folder: string, settings: string[], process: (pid: number) => void): Promise<{ name: string; description: string; text: string }[]>;
 }
+
+/** For an agent whose commands leave alone what they put in the background. */
+export const IN_BACKGROUND = 'Start it with `<command> > "$TMPDIR/<name>.log" 2>&1 < /dev/null &`, without `nohup`, and read that file to see what it says.';
 
 /** What a yes to a network address means. */
 export const ADDRESS_REASON =
@@ -216,6 +221,11 @@ export interface TurnEvents {
   process(pid: number): void;
   /** Looks what the agent started, so that all of it can be ended. Wait for it before the agent is interrupted, or may exit: afterwards nothing leads there. */
   findStarted(): Promise<void>;
+  /**
+   * Whether something that the agent began in a command goes on, may go on after the turn, and would end with the
+   * agent. Then the adapter leaves the agent running at the end of its turn, and hears nothing of it any more. The engine ends it.
+   */
+  staysFor(): Promise<boolean>;
   /** For the scripted agent in a chat without copies. The engine itself finds out what a real one changed. */
   result(files: ChangedFile[]): void;
   /**

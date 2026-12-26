@@ -193,7 +193,11 @@ function applyChange(state: ClientState, change: Change): ClientState {
     case 'low-room':
       return { ...state, lowRoom: change.lowRoom };
     case 'programs':
-      return updateChat(state, change.chatId, ({ programs: _, ...chat }) => ({ ...chat, ...(change.programs.length && { programs: change.programs }) }));
+      return updateChat(state, change.chatId, (chat) => {
+        const next = { ...chat, programs: change.programs };
+        if (!change.programs.length) delete (next as ChatState).programs;
+        return next;
+      });
     case 'chat': {
       const { chat } = change;
       // A chat that is new to us is complete from here on: all its changes will follow.

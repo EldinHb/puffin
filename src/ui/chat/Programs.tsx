@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useLayoutEffect, useMemo, useState } from 'react';
 import { toProblem, type ChatState } from '../../protocol/index.ts';
 import { request } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
@@ -12,15 +12,23 @@ import { howMany, programsOf, since, type Running } from './programs.ts';
 /** The chats whose list is open. */
 const unfolded = createStore<ReadonlySet<string>>(new Set());
 
-/** What the agent left running, above the message box, where it stays in view however long the chat is. */
-export function Programs({ tabId, chat }: { tabId: string; chat: ChatState }) {
-  const { id } = chat.chat;
-  const { programs, team } = chat;
+/** What the agent left running, above the message box, where it stays in view however long the chat is. Gone with the last one. */
+export function Programs({ tabId, chat: { chat, programs, team } }: { tabId: string; chat: ChatState }) {
   const going = useMemo(() => programsOf({ ...(programs && { programs }), ...(team && { team }) }), [programs, team]);
+  return going.length ? <Going tabId={tabId} chatId={chat.id} going={going} /> : null;
+}
+
+function Going({ tabId, chatId, going }: { tabId: string; chatId: string; going: Running[] }) {
   const { rows, hasEnded, held } = useHeld(going, going, () => focusInside(tabId));
   const [stopping, setStopping] = useState<ReadonlySet<string>>(new Set());
-  const isOpen = useStore(unfolded, (all) => all.has(id));
-  if (!rows.length) return null;
+  const isOpen = useStore(unfolded, (all) => all.has(chatId));
+  const { ref } = held;
+  useLayoutEffect(() => {
+    const own = ref.current;
+    return () => {
+      if (own?.contains(document.activeElement)) queueMicrotask(() => focusInside(tabId)); // Stop was in here.
+    };
+  }, [ref, tabId]);
 
   const attempt = async (all: Running[], work: () => Promise<unknown>, said: string) => {
     const ids = all.map((one) => one.id);
@@ -43,12 +51,12 @@ export function Programs({ tabId, chat }: { tabId: string; chat: ChatState }) {
     <section className="programs" aria-label="Running programs" {...held}>
       {isMany && (
         <div className="programs-head">
-          <button type="button" className="fold" aria-expanded={isOpen} onClick={() => unfolded.set((now) => new Set(isOpen ? [...now].filter((one) => one !== id) : [...now, id]))}>
+          <button type="button" className="fold" aria-expanded={isOpen} onClick={() => unfolded.set((now) => new Set(isOpen ? [...now].filter((one) => one !== chatId) : [...now, chatId]))}>
             <Icon name="chevron_right" />
-            {going.length ? howMany(going.length) : 'Nothing runs any more'}
+            {howMany(going.length)}
           </button>
           {!isOpen && <Ports ports={[...new Set(going.flatMap(({ ports }) => ports))]} />}
-          <button type="button" className="text" aria-disabled={!going.length || going.every((one) => stopping.has(one.id)) || undefined} onClick={(event) => event.currentTarget.ariaDisabled !== 'true' && void stopAll()}>
+          <button type="button" className="text" aria-disabled={going.every((one) => stopping.has(one.id)) || undefined} onClick={(event) => event.currentTarget.ariaDisabled !== 'true' && void stopAll()}>
             Stop all
           </button>
         </div>

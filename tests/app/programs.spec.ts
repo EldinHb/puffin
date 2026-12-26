@@ -119,3 +119,34 @@ test('what an agent left running is above the message box, with its page and Sto
   await expect(row).not.toHaveAccessibleDescription(/running/);
   await expect(message).toHaveValue('Half a message');
 });
+
+test('a real server that the agent leaves running shows its page beside the chat, stops with Stop, and the chat says when quitting ended it', async ({ garden }) => {
+  await garden.say('leave running');
+  const link = box(garden).getByRole('link');
+  await expect(link).toHaveText([/^localhost:\d+$/]);
+  const address = (await link.getAttribute('href'))!;
+  const answer = async () => (await fetch(address)).text();
+  expect(await answer()).toBe('Hello garden');
+  await box(garden).getByRole('button', { name: /^Stop / }).click();
+  await expect(box(garden)).toHaveCount(0);
+  await expect(answer()).rejects.toThrow();
+  await expect(garden.view.locator('[data-first]')).toBeFocused();
+
+  await garden.say('leave running');
+  const second = (await link.getAttribute('href'))!;
+  expect(await (await fetch(second)).text()).toBe('Hello garden');
+  // Without a window it goes on, and with the engine it ends.
+  const engine = garden.enginePid;
+  await garden.app.close();
+  await garden.open();
+  expect(garden.enginePid).toBe(engine);
+  await expect(box(garden).getByRole('link')).toHaveAttribute('href', second);
+  await garden.app.close();
+  garden.endEngine();
+  await expect(async () => expect(fetch(second)).rejects.toThrow()).toPass();
+  await garden.open();
+  await expect(garden.view).toContainText('Puffin stopped this when it quit.');
+  await expect(box(garden)).toHaveCount(0);
+  await garden.settled();
+  if (shots) await garden.page.screenshot({ path: `${shots}/programs-after-quit.png` });
+});
