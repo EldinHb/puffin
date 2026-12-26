@@ -11,6 +11,7 @@ import { EngineLink } from './engine-link.ts';
 import { Panels, registerPanels } from './panels/panels.ts';
 import { recoverPage } from './recover.ts';
 import { isShiftHeld, Starts } from './starts.ts';
+import { NONE as NO_STILLS, stillsOf } from './stills.ts';
 import { explained } from '../system/problems.ts';
 import { findHome, type Home } from './home.ts';
 
@@ -230,7 +231,7 @@ ipcMain.handle('choose-files', async (event) => {
   return (await dialog.showOpenDialog(window, { buttonLabel: 'Add', properties: ['openFile', 'multiSelections'] })).filePaths;
 });
 
-ipcMain.handle('stills-of', () => ({ seconds: null, hasSound: null, pictures: [] }));
+ipcMain.handle('stills-of', (event, video: unknown) => (isOurPage(event) && home.folder ? stillsOf(String(video), join(home.folder, 'files')) : NO_STILLS));
 
 ipcMain.handle('open-link', async (event, address: unknown) => {
   if (!isOurPage(event) || typeof address !== 'string' || !URL.canParse(address)) return;
