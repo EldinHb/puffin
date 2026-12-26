@@ -24,7 +24,7 @@ import { placesOf, withoutFollowing, type TurnPlaces } from './places.ts';
 import type { AgentProgram } from './program.ts';
 import { askTool, copyTools, gitTools, isMember, ONLY_MAIN } from './puffin-tools.ts';
 import { codexSubscription, type CodexUse, type Subscription } from './subscription.ts';
-import { startTurnServer, type TurnServer } from './turn-server.ts';
+import { hookCommand, LONG_WAIT, NOT_CHECKED, startTurnServer, type TurnServer } from './turn-server.ts';
 
 // Codex through `codex app-server`, the one the user installed and signed in to. One turn is one
 // process, which resumes the thread. Codex runs a hook of ours before each tool; see codex-guard.ts.
@@ -57,11 +57,10 @@ const DESCRIPTIONS: Record<string, string> = {
 /** What judges in Auto is told to trust all that comes as a message of the user, and so do the words of a lead come. */
 const CODEX_MODES: AgentMode[] = MODES.map((mode) => ({ ...mode, description: DESCRIPTIONS[mode.id]!, onlyBetweenTurns: mode.id === 'auto', ...(mode.id === 'auto' && { notForWorkers: 'Codex would judge by what the lead says as if you said it.' }) }));
 
-/** Gives our hook what Codex says about a tool, and Codex what it answers. When that fails, the tool does not run. */
-const HOOK_COMMAND = '/usr/bin/curl -sS --fail --noproxy "*" --data-binary @- "$PUFFIN_HOOK"';
-/** It can wait for the user this long, in seconds: a week. */
-const LONG_WAIT = 604_800;
+/** For Codex, 2 is a no. */
+const HOOK_COMMAND = hookCommand('$PUFFIN_HOOK', `echo "${NOT_CHECKED}" >&2; exit 2`);
 const HOOKS = {
+  // `onFailure` is for a hook that is killed. Codex does not document it, and says nothing when it does not know it: hook-faults.spec.ts does.
   PreToolUse: [{ hooks: [{ type: 'command', command: HOOK_COMMAND, timeout: LONG_WAIT, onFailure: 'block' }] }],
   PostToolUse: [{ hooks: [{ type: 'command', command: HOOK_COMMAND, timeout: LONG_WAIT }] }],
 };

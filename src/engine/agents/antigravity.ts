@@ -20,7 +20,7 @@ import { LinePeer, PeerEnded, RpcError } from './line-peer.ts';
 import { placesOf, type TurnPlaces } from './places.ts';
 import type { AgentProgram } from './program.ts';
 import { copyTools, isMember, type PuffinTool } from './puffin-tools.ts';
-import { startTurnServer, type TurnServer } from './turn-server.ts';
+import { hookCommand, LONG_WAIT, NOT_CHECKED, startTurnServer, type TurnServer } from './turn-server.ts';
 
 // Antigravity through `agy acp`, the one the user installed and signed in to. One turn is one process,
 // which resumes the conversation. It runs a hook of ours before each tool; see antigravity-guard.ts.
@@ -44,10 +44,8 @@ const DESCRIPTIONS: Record<string, string> = {
 };
 const AGY_MODES: AgentMode[] = MODES.map((mode) => ({ ...mode, description: DESCRIPTIONS[mode.id]!, onlyBetweenTurns: mode.id === 'auto', ...(mode.id === 'auto' && { notForWorkers: 'Nobody knows whether Antigravity would judge by what the lead says as if you said it.' }) }));
 
-/** It can wait for the user this long, in seconds: a week. */
-const LONG_WAIT = 604_800;
-/** When a hook fails, Antigravity goes on as if there was none. So the command itself has to say no. */
-const hookCommand = (url: string) => `/usr/bin/curl -sS --fail --noproxy '*' --data-binary @- '${url}' || echo '{"decision":"deny","reason":"Puffin could not check this, so it does not run."}'`;
+/** For Antigravity only an answer is a no. */
+const REFUSE = `echo "{\\"decision\\":\\"deny\\",\\"reason\\":\\"${NOT_CHECKED}\\"}"`;
 
 interface Session {
   sessionId?: string;
@@ -255,7 +253,7 @@ class AntigravityTurn {
   private writeHooks() {
     const folder = join(this.hookFolder, 'puffin-hooks/.agents');
     mkdirSync(folder, { recursive: true, mode: 0o700 });
-    const hook = { type: 'command', command: hookCommand(this.server.hookUrl), timeout: LONG_WAIT };
+    const hook = { type: 'command', command: hookCommand(this.server.hookUrl, REFUSE), timeout: LONG_WAIT };
     const forTools = [{ matcher: '*', hooks: [hook] }];
     writeFileSync(join(folder, 'hooks.json'), JSON.stringify({ [`puffin-${randomBytes(8).toString('hex')}`]: { PreInvocation: [hook], PreToolUse: forTools, PostToolUse: forTools } }), { mode: 0o600 });
   }

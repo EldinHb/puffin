@@ -18,6 +18,18 @@ export interface TurnServer {
   close(): void;
 }
 
+/** An answer can wait for the user this long, in seconds: a week. */
+export const LONG_WAIT = 604_800;
+
+/**
+ * What an agent runs as a hook: gives the engine what the agent says about a tool, and the agent what the engine answers.
+ * An agent can go on as if there was no hook when it gets nothing, or something else than JSON. So without a whole
+ * answer this says no itself, with `refuse`, also just before the agent stops waiting. Only `kill -9` ends it without that.
+ */
+export const hookCommand = (url: string, refuse: string) =>
+  `/bin/sh -c 'trap "" HUP INT TERM; answer=$(/usr/bin/curl -sS --fail --noproxy "*" --max-time $((${LONG_WAIT} - 5)) --data-binary @- "${url}") && case $answer in "{"*"}") printf "%s\\n" "$answer"; exit 0;; esac; ${refuse}'`;
+export const NOT_CHECKED = 'Puffin could not check this, so it does not run.';
+
 const MOST = 32 * 1024 * 1024;
 
 export async function startTurnServer(tools: PuffinTool[], onHook: (input: Record<string, unknown>) => Promise<object>): Promise<TurnServer> {
