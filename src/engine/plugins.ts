@@ -9,6 +9,7 @@ import { isWithin, keptInGit, keptPlaceOf, moveAside } from './kept.ts';
 import { logFault } from './log.ts';
 import type { Chats } from './chats.ts';
 import type { Moves } from './moves.ts';
+import { PluginCodes } from './plugin-code.ts';
 import { PluginCore } from './plugin-core.ts';
 import { Gate } from './plugin-gate.ts';
 import { isInside, realPath } from './paths.ts';
@@ -46,6 +47,9 @@ export class Plugins {
   /** What is known of those from outside, by id. */
   private readonly outside = new Map<string, Outside>();
   private readonly core: PluginCore;
+  private readonly codes: PluginCodes;
+  /** Gives the files of one from outside, checked again. */
+  private readonly files = new Map<string, () => Promise<Map<string, Buffer>>>();
   /** What a plugin from outside wrote last, by plugin and file, so that only what somebody else wrote is kept. */
   private readonly written = new Map<string, string>();
   /** When something of a plugin ended that should not. */
@@ -65,7 +69,19 @@ export class Plugins {
     private readonly kept: string,
   ) {
     this.plugins = [...builtIn];
-    this.core = new PluginCore(store, ownKey);
+    this.core = new PluginCore(store, ownKey, {
+      run: (chatId, repositoryId, command, stopped) => this.chats.runIn(chatId, repositoryId, command, stopped),
+      show: (from, given) => this.codes.show(from, given),
+      notice: (pluginId, text) => this.store.announce({ type: 'plugin-notice', pluginId, text }),
+    });
+    this.codes = new PluginCodes(store, {
+      plugins: () => this.plugins.flatMap(({ manifest }) => (this.outside.has(manifest.id) && this.halves.has(manifest.id) ? [{ manifest, hash: this.outside.get(manifest.id)!.hash }] : [])),
+      files: (id) => this.files.get(id)!(),
+      call: (from, id, name, params) => this.callFor(from, id, name, params, true),
+      watch: (from, watches, watchId, what, send, ended) => this.watchFor(from, watches, watchId, what, send, ended),
+      failed: (id, hash, message) => this.failed(id, hash, message),
+      changed: (id) => this.halves.has(id) && this.tell(this.find(id)),
+    });
   }
 
   start() {
@@ -198,13 +214,14 @@ export class Plugins {
   rest = (id: string) => this.turnOff(id);
 
   /** It came, or something about it changed. It is on unless the user turned it off or it cannot run. */
-  async putOutside(manifest: Manifest, outside: Outside) {
+  async putOutside(manifest: Manifest, outside: Outside, files: () => Promise<Map<string, Buffer>>) {
     const { id } = manifest;
     await this.turnOff(id);
     const one: EnginePlugin = { manifest, contract: { calls: {}, topics: {} }, start: () => ({ calls: {}, topics: {}, stop: () => {} }) };
     const index = this.plugins.findIndex((other) => other.manifest.id === id);
     this.plugins.splice(index === -1 ? this.plugins.length : index, 1, one);
     this.outside.set(id, outside);
+    this.files.set(id, files);
     if (!outside.problem && !outside.removed && !this.off().includes(id)) this.turnOn(one);
     this.tell(one);
   }
@@ -219,6 +236,7 @@ export class Plugins {
     const index = this.plugins.findIndex((one) => one.manifest.id === id);
     if (index !== -1) this.plugins.splice(index, 1);
     this.outside.delete(id);
+    this.files.delete(id);
     this.told.delete(id);
   }
 
@@ -234,6 +252,19 @@ export class Plugins {
   forgetOff(id: string) {
     this.store.setSetting(OFF, JSON.stringify(this.off().filter((other) => other !== id)));
     this.setStopped(id, null);
+  }
+
+  /** The user chose one of its commands that its code does. */
+  async runCommand({ pluginId, commandId, projectId, chatId }: { pluginId: string; commandId: string; projectId: string | null; chatId: string | null }) {
+    const { one: { manifest } } = this.on(pluginId);
+    const { hash } = this.outside.get(pluginId) ?? {};
+    if (hash === undefined || !manifest.commands.some(({ id, runs }) => id === commandId && runs)) throw new ProblemError('invalid', `${manifest.name} has no such command.`);
+    const isHere = chatId !== null && projectId !== null && this.store.chat(chatId)?.projectId === projectId;
+    await this.codes.do({ pluginId, hash, projectId, chatId: null }, commandId, { chatId: isHere ? chatId : null });
+  }
+
+  showAt(watches: Watches, projectIds: string[]) {
+    this.codes.showAt(watches, projectIds);
   }
 
   /** `from` is a plugin from outside, and without it the window of Puffin asks. */
@@ -292,20 +323,21 @@ export class Plugins {
   // ---- For plugins from outside ----
 
   /** Only as long as it is on, and only for the version that the user agreed to. */
-  private askerOf(from: From) {
+  private askerOf(from: From, isCode = false) {
     const { one } = this.on(from.pluginId);
     if (this.outside.get(from.pluginId)?.hash !== from.hash) throw new ProblemError('plugin-off', `Another version of ${one.manifest.name} is in use now.`, 'Open it again.');
-    return { from, manifest: one.manifest, gate: new Gate(this.store, (place) => this.chats.folderOf(place), one.manifest, from) };
+    return { from, manifest: one.manifest, gate: new Gate(this.store, (place) => this.chats.folderOf(place), one.manifest, from), isCode, stopped: this.stops.get(from.pluginId)!.signal };
   }
 
-  private async callFor(from: From, id: string, name: string, params: unknown): Promise<unknown> {
-    const asker = this.askerOf(from);
+  private async callFor(from: From, id: string, name: string, params: unknown, isCode = false): Promise<unknown> {
+    const asker = this.askerOf(from, isCode);
     if (id === CORE) {
       if (!Object.hasOwn(core.calls, name)) throw unknown(CORE, name);
       const { params: takes, result, permission } = core.calls[name as keyof typeof core.calls];
       if (permission) asker.gate.has(permission);
-      return result.parse(this.core.call(name, checked(takes, params), asker));
+      return result.parse(await this.core.call(name, checked(takes, params), asker));
     }
+    if (id === from.pluginId && !isCode) return this.codes.do(from, name, params); // A panel, of its own code.
     const { one, half } = this.on(id);
     if (this.outside.has(id) || !Object.hasOwn(one.contract.calls, name)) throw unknown(id, name);
     const asked = one.contract.calls[name]!;
@@ -353,6 +385,7 @@ export class Plugins {
   }
 
   async close() {
+    await this.codes.close();
     await Promise.all([...this.halves.keys()].map((id) => this.turnOff(id)));
   }
 
@@ -360,6 +393,7 @@ export class Plugins {
     const { id } = one.manifest;
     this.followed.set(id, new Set());
     this.halves.set(id, one.start(this.hostOf(one)));
+    if (this.outside.has(id)) this.codes.look();
   }
 
   private async turnOff(id: string) {
@@ -368,6 +402,7 @@ export class Plugins {
     this.stops.get(id)?.abort();
     for (const end of [...(this.followed.get(id) ?? [])]) end();
     this.followed.delete(id);
+    await this.codes.stop(id);
     try {
       await half?.stop();
     } catch (error) {
@@ -502,7 +537,7 @@ export class Plugins {
     if (!known) return null;
     const { settings: fields } = this.find(id).manifest;
     const chosen = this.fieldsOf(id);
-    const outside = { ...known, settings: Object.fromEntries(Object.entries(chosen).filter(([name, value]) => fields.some((field) => field.id === name && fitsField(field, value)))) as Record<string, FieldValue> };
+    const outside = { ...known, shown: this.codes.shownBy(id), settings: Object.fromEntries(Object.entries(chosen).filter(([name, value]) => fields.some((field) => field.id === name && fitsField(field, value)))) as Record<string, FieldValue> };
     const why = this.stopped()[id];
     if (why?.hash !== outside.hash) return outside; // Another version has a new chance.
     return { ...outside, stopped: { code: 'command-failed', message: `Puffin turned this plugin off, because it went wrong three times in ten minutes. The last time: ${why.message}`, fix: 'Turn it on to try it again, or look for an update.' } };

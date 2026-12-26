@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { ProblemError } from '../protocol/index.ts';
-import { page, script } from './app-size/files.ts';
+import { code, page, script } from './app-size/files.ts';
 import { licence, slab } from './moss/files.ts';
 
 // Plays the git addresses of plugins with the fake agent. A folder on this computer is real there too.
@@ -18,14 +18,14 @@ const size = {
   commands: [{ id: 'show', name: 'Show the app size', icon: 'bar_chart', opens: 'size' }],
 };
 /** Of app-size. */
-const SCREEN: [string, Buffer][] = [['size.html', Buffer.from(page)], ['size.js', Buffer.from(script)]];
+const SCREEN: [string, Buffer][] = [['size.html', Buffer.from(page)], ['size.js', Buffer.from(script)], ['main.js', Buffer.from(code)]];
 /** By address, one after another. An update wants nothing more, the one after it does, and then there is no newer one. */
 const PLACES: Record<string, object[]> = {
   'https://example.com/moss': [moss, { ...moss, version: '1.1', theme: { ...moss.theme, seed: '#4c7a2a' } }],
   'https://example.com/app-size': [
     size,
     { ...size, version: '1.1', description: 'Shows how large your app is, and what grew since last week.' },
-    { ...size, version: '2.0', permissions: [{ right: 'files:read', paths: ['dist/stats.json', 'dist/**'] }, { right: 'network', hosts: ['api.example.com'] }, { right: 'commands', commands: ['npm run size'] }, 'notify'], settings: [{ id: 'unit', name: 'Show sizes in', type: 'choice', default: 'kB', choices: [{ value: 'kB', name: 'Kilobytes' }, { value: 'MB', name: 'Megabytes' }] }, { id: 'small', name: 'Show small files too', about: 'Those under 1 kB.', type: 'switch', default: false }] },
+    { ...size, version: '2.0', code: 'main.js', slots: [{ id: 'total', where: 'reply', opens: 'size' }], commands: [...size.commands, { id: 'toggle', name: 'Show or hide the total size', icon: 'bar_chart', runs: true }], permissions: [{ right: 'files:read', paths: ['dist/stats.json', 'dist/**'] }, { right: 'network', hosts: ['api.example.com'] }, { right: 'commands', commands: ['npm run size'] }, 'notify'], settings: [{ id: 'unit', name: 'Show sizes in', type: 'choice', default: 'kB', choices: [{ value: 'kB', name: 'Kilobytes' }, { value: 'MB', name: 'Megabytes' }] }, { id: 'small', name: 'Show small files too', about: 'Those under 1 kB.', type: 'switch', default: false }] },
   ],
   'https://example.com/broken': [{ ...moss, id: 'broken', name: 'Puffin Updates', theme: { seed: 'green', sizes: { lh: 9 } } }],
 };

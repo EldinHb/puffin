@@ -219,6 +219,15 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
         plugins.setField(pluginId, field, value);
         return {};
       },
+      runPluginCommand: async ({ pluginId, commandId, projectId, chatId }) => {
+        plugins.userActed();
+        await plugins.runCommand({ pluginId, commandId, projectId, chatId });
+        return {};
+      },
+      showPlugins: ({ projectIds }, { watches }) => {
+        plugins.showAt(watches, projectIds);
+        return {};
+      },
       pluginFailed: async ({ pluginId, hash, message }) => {
         await plugins.failed(pluginId, hash, message);
         return {};

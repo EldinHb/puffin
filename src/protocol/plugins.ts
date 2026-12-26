@@ -104,7 +104,7 @@ export const Manifest = z.strictObject({
   categories: z.array(z.strictObject({ id, name: z.string(), icon: z.string(), /** From the top. Chats are 0. */ order: z.number(), /** From outside: what the sidebar shows. */ panel: Panel.optional() })).default([]),
   tabs: z.array(z.strictObject({ id, name: z.string(), icon: z.string(), /** It is in the `+` of a pane. For what has no category. */ isInPlus: z.boolean().default(false), /** Keys that it needs for itself while it has the focus, such as Control R. The key that starts the pane keys is never among them. */ keys: z.array(z.string()).default([]), /** From outside: what it shows. */ panel: Panel.optional() })).default([]),
   /** What it always offers by name. Its window half can add those that depend on what is in view. */
-  commands: z.array(z.strictObject({ id, name: z.string(), icon: z.string(), also: z.string().default(''), /** After the key that starts the pane keys. Puffin's own keys come first. */ paneKey: z.string().length(1).optional(), /** From outside: the tab that it opens, by its id. */ opens: id.optional() })).default([]),
+  commands: z.array(z.strictObject({ id, name: z.string(), icon: z.string(), also: z.string().default(''), /** After the key that starts the pane keys. Puffin's own keys come first. */ paneKey: z.string().length(1).optional(), /** From outside: the tab that it opens, by its id. */ opens: id.optional(), /** Or its code does it: `puffin.on` with the id of this command. */ runs: z.literal(true).optional() })).default([]),
   /** It has a page in Settings. */
   hasSettings: z.boolean().default(false),
   /** On a page in Settings that Puffin draws. For what comes with Puffin, `hasSettings` is a page of its own. */
@@ -117,6 +117,15 @@ export const Manifest = z.strictObject({
   replaces: z.array(z.strictObject({ screen: z.enum(SCREENS), panel: Panel })).max(SCREENS.length).default([]),
   /** A button on code blocks of these kinds, such as "mermaid", which opens the tab beside the chat with the text of that block. */
   blocks: z.array(z.strictObject({ kinds: z.array(z.string().regex(/^[a-z0-9][a-z0-9+#._-]{0,29}$/, 'a kind of code such as mermaid')).min(1).max(20), opens: id })).max(20).default([]),
+  /** A module in its folder that runs without a screen, sealed off, while something of it is needed. Only on macOS. */
+  code: z.string().max(200).regex(/^[\w-]+(\/[\w-]+)*\.m?js$/, 'a .js file in its folder').optional(),
+  /** Small places in Puffin that its code fills with `show`, and that Puffin draws. A click opens the tab, when it has one. */
+  slots: z.array(z.discriminatedUnion('where', [
+    /** A badge on a category of this plugin. */
+    z.strictObject({ where: z.literal('category'), id, category: id }),
+    /** A line at the reply box, or on the result of a chat. */
+    z.strictObject({ where: z.enum(['reply', 'result']), id, opens: id.optional() }),
+  ])).max(10).default([]),
 });
 export type Manifest = z.infer<typeof Manifest>;
 
@@ -146,6 +155,20 @@ export type Finding = z.infer<typeof Finding>;
 export const PluginOrigin = z.object({ kind: z.enum(['folder', 'git']), address: z.string(), /** Null for the one that the place itself calls the main one, and for a folder. */ branch: z.string().nullable() });
 export type PluginOrigin = z.infer<typeof PluginOrigin>;
 
+/** What a slot shows now. Text and icon are drawn by Puffin, beside the name of the plugin. */
+export const Shown = z.object({
+  /** One of `manifest.slots`. */
+  slot: id,
+  /** Only there. */
+  projectId: id,
+  /** Null for a badge, and for a line at the reply box of every chat of the project. */
+  chatId: id.nullable(),
+  text: z.string(),
+  icon: z.string().nullable(),
+  tone: z.enum(['plain', 'good', 'bad']),
+});
+export type Shown = z.infer<typeof Shown>;
+
 /** What only a plugin from outside has. */
 export const Outside = z.object({
   origin: PluginOrigin,
@@ -159,6 +182,8 @@ export const Outside = z.object({
   stopped: Problem.nullable().default(null),
   /** What the user chose in the fields of `manifest.settings`, by id. The default where there is none. */
   settings: z.record(z.string(), FieldValue).default({}),
+  /** What its slots show now, in the projects that `showPlugins` named. */
+  shown: z.array(Shown).default([]),
   /** The user removed it. `undoRemovePlugin` brings it back with its data, until no days are left. Days on which Puffin ran. */
   removed: z.object({ daysLeft: z.number() }).nullable(),
 });

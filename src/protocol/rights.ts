@@ -81,14 +81,14 @@ const inWords = (path: string) => (path === '**' ? 'every file, but none that of
 export const SCREEN_NAMES: Record<Screen, string> = { start: 'the start page', board: 'the board', files: 'Files', search: 'Search', git: 'Git' };
 
 export interface AddedLine {
-  kind: 'name' | 'theme' | 'layout' | 'category' | 'tab' | 'replaces' | 'block' | 'command' | 'settings';
+  kind: 'name' | 'theme' | 'layout' | 'category' | 'tab' | 'replaces' | 'block' | 'command' | 'settings' | 'code' | 'slot';
   text: string;
   isNew: boolean;
 }
 
 /** What you will see of it in the app. */
 export function addsOf(manifest: Manifest, before: Manifest | null): AddedLine[] {
-  const linesOf = ({ name, theme, layout, categories, tabs, replaces, blocks, commands, settings, hasSettings }: Manifest): Omit<AddedLine, 'isNew'>[] => [
+  const linesOf = ({ name, theme, layout, categories, tabs, replaces, blocks, commands, settings, hasSettings, code, slots }: Manifest): Omit<AddedLine, 'isNew'>[] => [
     { kind: 'name', text: `Its name in ${PRODUCT} is “${name}”` },
     ...(theme ? [{ kind: 'theme' as const, text: 'A theme that you can choose in Appearance' }] : []),
     ...(layout ? [{ kind: 'layout' as const, text: 'Another layout, with its look or alone, that you can choose in Appearance' }] : []),
@@ -97,6 +97,8 @@ export function addsOf(manifest: Manifest, before: Manifest | null): AddedLine[]
     ...replaces.map((one) => ({ kind: 'replaces' as const, text: `A screen that you can put in the place of ${SCREEN_NAMES[one.screen]}` })),
     ...blocks.flatMap(({ kinds, opens }) => kinds.map((kind) => ({ kind: 'block' as const, text: `A button on ${kind} blocks in answers. A click gives “${tabs.find(({ id }) => id === opens)?.name ?? opens}” the text of that block` }))),
     ...commands.map((one) => ({ kind: 'command' as const, text: `A command “${one.name}”` })),
+    ...slots.map((one) => ({ kind: 'slot' as const, text: one.where === 'category' ? `A badge on “${categories.find(({ id }) => id === one.category)?.name ?? one.category}”` : one.where === 'reply' ? 'A line at the reply box' : 'A line on the result of a chat' })),
+    ...(code ? [{ kind: 'code' as const, text: 'Code that also runs when none of its screens is open, in a sandbox' }] : []),
     ...(hasSettings || settings.length ? [{ kind: 'settings' as const, text: 'A page in Settings' }] : []),
   ];
   const had = before && new Set(linesOf(before).map(({ kind, text }) => `${kind} ${text}`));

@@ -158,9 +158,11 @@ test('screens, commands and settings say what they show, and all that they name 
   const good = {
     categories: [{ id: 'side', name: 'Sizes', icon, order: 5, panel: 'side.html' }],
     tabs: [{ id: 'main', name: 'App size', icon, panel: 'pages/main.html' }],
-    commands: [{ id: 'show', name: 'Show it', icon, opens: 'main' }],
+    commands: [{ id: 'show', name: 'Show it', icon, opens: 'main' }, { id: 'go', name: 'Do it', icon, runs: true }],
     replaces: [{ screen: 'start', panel: 'side.html' }],
     blocks: [{ kinds: ['mermaid', 'c++'], opens: 'main' }],
+    code: 'lib/main.js',
+    slots: [{ id: 'badge', where: 'category', category: 'side' }, { id: 'line', where: 'reply', opens: 'main' }, { id: 'end', where: 'result' }],
     settings: [
       { id: 'all', name: 'Show all', type: 'switch', default: true },
       { id: 'most', name: 'At most', type: 'number', default: 3, min: 1, max: 9 },
@@ -169,7 +171,7 @@ test('screens, commands and settings say what they show, and all that they name 
     ],
     layout: { rail: ['files', 'moss.side'], hidden: ['search'], sidebar: 'right', density: 'compact' },
   };
-  put({ 'side.html': '', 'pages/main.html': '' });
+  put({ 'side.html': '', 'pages/main.html': '', 'lib/main.js': '' });
   manifest(good);
   expect(await wrong()).toBe('');
 
@@ -190,6 +192,16 @@ test('screens, commands and settings say what they show, and all that they name 
     [{ blocks: [{ kinds: ['mermaid'], opens: 'other' }] }, 'error plugin.json: blocks.0.opens'],
     [{ settings: [{ id: 'most', name: 'At most', type: 'number', default: 30, max: 9 }] }, 'error plugin.json: settings.0.default'],
     [{ settings: [{ ...good.settings[2], default: 'GB' }] }, 'error plugin.json: settings.0.default'],
+    [{ code: 'gone.js' }, 'error plugin.json: code: There is no file gone.js.'],
+    [{ code: '../main.js' }, 'error plugin.json: code: This has to be a .js file in its folder.'],
+    [{ code: undefined, commands: [] }, 'error plugin.json: slots.0: Only code can do this.'],
+    [{ code: undefined, slots: [] }, 'error plugin.json: commands.1.runs: Only code can do this.'],
+    [{ slots: [{ id: 'badge', where: 'category', category: 'other' }] }, 'error plugin.json: slots.0.category: There is no category “other” in this plugin.'],
+    [{ slots: [good.slots[0], { ...good.slots[0], id: 'again' }] }, 'error plugin.json: slots.1: There are two for this category.'],
+    [{ slots: [good.slots[1], good.slots[1]] }, 'error plugin.json: slots.1.id: There are two with the name “line”.'],
+    [{ slots: ['a', 'b', 'c'].map((id) => ({ id, where: 'reply' })) }, 'error plugin.json: slots.2: A plugin can have 2 lines there at most.'],
+    [{ slots: [{ id: 'line', where: 'reply', opens: 'other' }] }, 'error plugin.json: slots.0.opens: There is no tab “other” in this plugin.'],
+    [{ slots: [{ id: 'line', where: 'approval' }] }, 'error plugin.json: slots.0'],
     [{ layout: { hidden: ['chats'] } }, 'error plugin.json: layout.hidden.0: This has to be a category that can be missed, so not chats, plugins, settings.'],
     [{ description: 'x'.repeat(301) }, 'error plugin.json: description'],
   ];

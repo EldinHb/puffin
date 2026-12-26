@@ -23,6 +23,17 @@ export const page = `<!doctype html>
 </html>
 `;
 
+/** Without a screen: a line at the reply box, and a command. */
+export const code = `const total = '412 kB in all';
+let isShown = true;
+const show = () => puffin.call('puffin', 'show', { slot: 'total', value: isShown ? { text: total, icon: 'bar_chart' } : null });
+puffin.on('toggle', () => {
+  isShown = !isShown;
+  return show();
+});
+await show();
+`;
+
 export const script = `const FILES = [['editor.js', 212000], ['app.js', 104000], ['fonts.woff2', 71000], ['styles.css', 24600], ['icons.svg', 412]];
 const WEEKS = [['1 Dec', 371000], ['8 Dec', 380000], ['15 Dec', 398000], ['22 Dec', 412012]];
 const at = (id) => document.getElementById(id);

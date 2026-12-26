@@ -4,6 +4,8 @@ import { hashOf, isPlain, readFolder, shown, type PluginFiles } from '../system/
 
 const MOST_MANIFEST = 256 * 1024;
 const MOST_FONT = 2 * 1024 * 1024;
+/** In one place, so that one plugin does not push the others away. */
+const MOST_LINES = 2;
 const OWN_FONTS = ['Google Sans Flex', 'Google Sans Code', 'Roboto Slab'];
 
 export interface PluginFolder {
@@ -108,7 +110,7 @@ function checkName({ id, name, version }: Manifest, reserved: { id: string; name
 }
 
 /** What is drawn of it in the window: names that can be read, and screens that are there. */
-function checkAdds({ description, categories, tabs, commands, settings, hasSettings, replaces, blocks }: Manifest, files: Map<string, Buffer>, say: (level: Finding['level'], where: string, message: string) => void) {
+function checkAdds({ description, categories, tabs, commands, settings, hasSettings, replaces, blocks, code, slots }: Manifest, files: Map<string, Buffer>, say: (level: Finding['level'], where: string, message: string) => void) {
   const fault = (where: string, message: string) => say('error', `plugin.json: ${where}`, message);
   const name = (where: string, text: string, most = 60) => {
     if (!isPlain(text) || text.trim() !== text || text.length > most) fault(where, `This has to be one line of ${most} characters at most, without characters that cannot be seen.`);
@@ -135,10 +137,27 @@ function checkAdds({ description, categories, tabs, commands, settings, hasSetti
     panel(`replaces.${index}`, one.panel);
     if (replaces.findIndex(({ screen }) => screen === one.screen) !== index) fault(`replaces.${index}`, 'There are two for this screen.');
   }
+  const needsCode = (where: string) => {
+    if (code === undefined) fault(where, 'Only code can do this. Name it: "code": "main.js".');
+  };
+  if (code !== undefined && !files.has(code)) fault('code', `There is no file ${code}.`);
+  for (const [index, one] of slots.entries()) {
+    needsCode(`slots.${index}`);
+    if (!/^[a-zA-Z][\w-]{0,39}$/.test(one.id)) fault(`slots.${index}.id`, 'This has to be a name of letters, digits and - only, 40 at most.');
+    if (slots.findIndex(({ id }) => id === one.id) !== index) fault(`slots.${index}.id`, `There are two with the name “${shown(one.id)}”.`);
+    if (one.where === 'category') {
+      if (!categories.some(({ id }) => id === one.category)) fault(`slots.${index}.category`, `There is no category “${shown(one.category)}” in this plugin.`);
+      if (slots.findIndex((other) => other.where === 'category' && other.category === one.category) !== index) fault(`slots.${index}`, 'There are two for this category.');
+    } else {
+      if (one.opens !== undefined) opens(`slots.${index}.opens`, one.opens);
+      if (slots.slice(0, index).filter(({ where }) => where === one.where).length >= MOST_LINES) fault(`slots.${index}`, `A plugin can have ${MOST_LINES} lines there at most.`);
+    }
+  }
   for (const [index, one] of blocks.entries()) opens(`blocks.${index}.opens`, one.opens);
   for (const [index, one] of commands.entries()) {
     if (one.opens !== undefined) opens(`commands.${index}.opens`, one.opens);
-    else say('warning', `plugin.json: commands.${index}`, 'This command does nothing. Say which tab it opens: "opens": "main".');
+    else if (one.runs) needsCode(`commands.${index}.runs`);
+    else say('warning', `plugin.json: commands.${index}`, 'This command does nothing. Say which tab it opens: "opens": "main". Or let its code do it: "runs": true.');
   }
   if (hasSettings) say('warning', 'plugin.json: hasSettings', 'This is only for what comes with Puffin. Name what the user can choose in “settings”.');
   for (const [index, field] of settings.entries()) {

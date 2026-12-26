@@ -333,12 +333,13 @@ export class OutsidePlugins {
       hash: stored.hash,
       versions: versions.map(({ hash, manifest, commit, installedAt }) => ({ hash, version: manifest.version, commit, installedAt })),
       problem: removed ? null : await this.problemWith(version),
-      // The plugins themselves know these.
+      // The plugins themselves know these three.
       stopped: null,
       settings: {},
+      shown: [],
       removed,
     };
-    await this.plugins.putOutside(version.manifest, outside);
+    await this.plugins.putOutside(version.manifest, outside, async () => (await this.filesOf(id, stored.hash)).files);
   }
 
   /** Of a version that Puffin has, checked again: still what the user agreed to, and good for this Puffin. */

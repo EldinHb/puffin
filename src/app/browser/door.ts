@@ -4,7 +4,8 @@ import { Agent, createServer, request, type IncomingMessage, type OutgoingHttpHe
 import { connect, isIP, type AddressInfo, type Socket } from 'node:net';
 import type { Duplex } from 'node:stream';
 import type { Reach } from '../../protocol/index.ts';
-import { farthest, hostOf, isLocalName, isNearer, nearest, portOf, reachOfAddress, reachOfName } from './addresses.ts';
+import { farthest, isNearer, nearest, reachOfAddress } from '../../system/reach.ts';
+import { hostOf, isLocalName, portOf, reachOfName } from './addresses.ts';
 
 /** How long an address that was looked up counts, in milliseconds. */
 const REMEMBERED = 30_000;

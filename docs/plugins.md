@@ -1,6 +1,6 @@
 # Plugins from outside and Plugin Studio: the design of milestone 6
 
-Decided. **P3 is built, except the screens of the window:** the manifest, panels in their box, the port, the rights at each call, the kit, and what happens when it goes wrong. **Before that:** what a theme may say, the checker of a folder, and Ledger as a folder (P1); looking, installing, versions, going back and removing (P2). Both without their screens. **Measured** means tried in hidden Electron 45.8.2 with hostile code of our own. It builds on the plugin API in [tools.md](tools.md).
+Decided. **P4 is built:** code without a screen, sites, commands, slots. **P3 is built, except the screens of the window:** the manifest, panels in their box, the port, the rights at each call, the kit, and what happens when it goes wrong. **Before that:** what a theme may say, the checker of a folder, and Ledger as a folder (P1); looking, installing, versions, going back and removing (P2). Both without their screens. **Measured** means tried in hidden Electron 45.8.2 with hostile code of our own. It builds on the plugin API in [tools.md](tools.md).
 
 **In one paragraph.** A plugin is a folder with a `plugin.json`. Small things (themes, commands, settings, badges, words for agents) are data, and Puffin draws them. Larger things are panels, in a process of their own. Its other code runs in a sealed process of the engine. Both can only ask Puffin, and get what you agreed to. In Orca, by its documentation, the workers of a plugin can do anything on the computer. Here no plugin can.
 
@@ -12,7 +12,7 @@ Decided. **P3 is built, except the screens of the window:** the manifest, panels
 | How one part looks: rail, tab, message, step, reply box, list row, button and so on | **Parts** of a theme: 34 fixed names, each with a short list of looks | Colours only by token. No CSS, no text, nothing that hides, moves or covers |
 | Where things are: order of the rail, side of the sidebar, what is hidden, density | **Layout**: a few choices, which you also have in Settings, Appearance, without any plugin. Yours win | Chats, Settings and Needs you stay reachable |
 | A new place: category, tab, `+` in a pane, page in Settings | Manifest and a **panel** | It has its own box |
-| Something small in an existing place: a line by the reply box, a message or a result, a badge, a button on a file | **Slots**: data (icon, text, progress, button), drawn by Puffin | At most two lines for each plugin, with its name |
+| Something small in an existing place: a line at the reply box or on a result, a badge on its own category | **Slots**: data (text, icon, good or bad), drawn by Puffin. A click opens its tab | At most two lines in one place for each plugin, with its name |
 | A better look at a block in an answer, such as a diagram | **Block**: a quiet button on code blocks of the kinds that the plugin names. It opens a tab beside the chat with that text | Only the block that you clicked |
 | Another start page, board, or files, search or git screen | **Replace**: a panel in its place, chosen by you | One click goes back |
 | What you can do: palette, pane keys, menus | **Commands** | Puffin's keys and yours come first |
@@ -25,7 +25,7 @@ Decided. **P3 is built, except the screens of the window:** the manifest, panels
 
 **Not a panel inside an answer.** A panel is a view of the system on top of the window. In a conversation that scrolls it would lag behind, stick out at the edges, and cost 90 MB for each plugin. So a block gets a button.
 
-**Slots come with P4.** Only code without a screen can keep a badge or a line up to date; until then that would need a panel that is open. Puffin draws them itself: a text, an icon, a badge.
+**Slots belong to code without a screen,** because only that can keep a badge or a line up to date. Puffin draws them itself: a text, an icon, a badge. They go away with the code. Not at each message, nor as a button on a file: that would need much code for little, and a line under every message is noise. Both can be added later without changing what is there.
 
 ## 2. How it runs
 
@@ -41,14 +41,19 @@ Decided. **P3 is built, except the screens of the window:** the manifest, panels
 
 **It looks native** through a kit that Puffin serves: the tokens as CSS variables, live, with the fonts and icons, also those of a theme. A page takes it with two lines: `puffin/kit.css` and `puffin/kit.js`. Buttons, fields, tables and headings are ordinary HTML that the kit styles, so there is little to learn. Only what HTML lacks is an element: `<p-row>`, `<p-card>`, `<p-badge>`, `<p-notice>`, `<p-empty>`, `<p-icon>`, `<p-list>`, `<p-tabs>` and `<p-chart>` (bars or one line; with its numbers as a list or table for a screen reader). A plugin is plain JavaScript and CSS, with no build step and no `npm install`. Libraries have to be in its folder.
 
-**Code without a screen** (such as agent tools) may exist, in a Node process per plugin, inside the sandbox of macOS and Node's own permission mode. It reads its own folder and nothing else. **Measured:** ready in 87 ms, 72 MB, 0.3 ms per message. Reading and writing files, HTTP, UDP, name lookups, listening, starting a program, `open` and signals were all refused; the user's login name could be read. It starts when needed and stops after five quiet minutes. On other systems than macOS it does not run. P4 checks that the home folder, the environment and other names do not come along.
+**Code without a screen** is one module, named in `code`, in a Node process per plugin and project. The API is that of a panel (`puffin.call`, `puffin.watch`), and `puffin.on(name, work)` for what the engine or its own panel asks of it. It runs in every project on the screen when the plugin has slots, and otherwise when it is asked something. After five quiet minutes it stops. Only on macOS. Two locks, each enough by itself for what matters:
+
+- **The sandbox of macOS:** no file of the user, network, name lookup, other program or signal, and no list of programs or network cards. A test runs the same attacks without it, and then all ten work. Node's own permission mode lies inside it.
+- **A script of Puffin before the plugin starts** gives it its files from memory, so it does not even know its folder, and 15 modules of Node that reach nothing (`src/engine/plugin-inside.ts`). A program can ask the system for your login name, home folder and the name of your computer, and no sandbox stops that. So this script takes those ways away. **Weaker than the sandbox:** it is JavaScript against JavaScript. If someone gets past it, those names are what they get, and they could only go to a site that you agreed to.
+
+What it says to the engine are lines of text, at most 200 a second and 2.5 MB each. More waits in its own process.
 
 **When it goes wrong**
 
 | | What happens |
 | --- | --- |
 | A panel does not answer for 5 s, or crashes | It is ended, also when it is in view, and its box says so, with Reload and Turn off. Only Puffin counts the time, so a panel cannot begin it anew |
-| Too much | Panel: 500 MB. Code: 128 MB, 30 s for a call, one minute of full processor. It is ended, and you hear why |
+| Too much | Panel: 500 MB. Code: 128 MB for its values and 350 MB in all, 30 s for a call (not counting what Puffin itself does for it), one minute of a full processor. It is ended, and you hear why |
 | Three times in ten minutes | Turned off, with the reason at Plugins. The engine counts (`pluginFailed`), and the user or another version starts anew |
 | Puffin's window crashes twice at the start | It opens without outside plugins and says so. Holding Shift does the same. A start is the first 15 s, and is also counted when the whole app went down (`src/app/starts.ts`). The app then says of each such plugin that it is off, so the window cannot use one by accident |
 
@@ -63,14 +68,14 @@ Asked in the fixed window of the prototype, answered over a channel that no plug
 | `git:read`, `git:write`, `github:read` | See commits and changes; choose what goes in a commit; read issues and pull requests, also private ones | No commit, push or post |
 | `chats:status`, `chats:read` | See which chats are at work; read what is said in them | Two rights, because the second shows a lot |
 | `chats:draft` | Put text in your reply box | You send it |
-| `network`, with hosts | Talk to api.example.com | Exact names, no `*`. The engine asks, over HTTPS and without your sign-ins. The address that it really connects to is never a private one. A redirect is checked again and never goes to another host |
-| `commands`, exactly | Run `npm run size` | In a chat's copy, in the sandbox of the tests, without network |
+| `network`, with hosts | Talk to api.example.com | Exact names, no `*`. The engine asks, over HTTPS and without your sign-ins. The address that it really connects to is never a private one. A redirect is checked again and never goes to another host. Of its own headers only harmless ones go along, so no `Authorization` or `Cookie`. 20 s and 5 MB at most. It does not go through the proxy of a company |
+| `commands`, exactly | Run `npm run size` | In a chat's copy while its agent rests, in the strict sandbox for work alone: it sees only the copy and programs, and no network. 10 minutes, one at a time |
 | `agents:tools`, `agents:words` | Give agents tools; give agents instructions | Section 4 |
 | `notify` | Send you notifications | |
 
 - **Together they can be more.** Reading files or chats with a host is a consent of its own, marked: “Can send files of your project to api.example.com”.
 - **Checked in the engine at every call,** by the `permission` in the contract. `null` stays never. **What is open is one list** (`src/engine/plugin-gate.ts`): a call that is not in it is refused, also when its contract names a right, and a test fails until somebody decided. The list says which paths a call reads, changes or lists; those are checked as asked and at the end of all links, and again with every value that is sent. Answers lose the names that were not agreed to. A link to GitHub is refused, only a number of the project's own repository counts.
-- **What Puffin itself offers** is in `src/plugin-api/core.ts`: where the panel is open, what the plugin keeps (5 MB), its project's chats, their texts without what looks like a key, a draft, a notification. A draft only counts while the user is in the panel.
+- **What Puffin itself offers** is in `src/plugin-api/core.ts`: where the panel is open, what the plugin keeps (5 MB), its project's chats, their texts without what looks like a key, a draft, a notification, a site, a command, its slots. A draft and copying only count for a panel while the user is in it, and slots only for code.
 - **Never, and so without a name:** sign-ins and keys, approving, accepting, sending a message, committing, pushing, posting, the terminal, the pages of the browser, modes, spending, other plugins and their data.
 - **The clipboard.** A page can write there after any click, and could swap a command that you copied. A panel cannot: Puffin's own script in it, in every frame, stops each such try before the page hears of it (`src/app/panels/preload.ts`). What you copy with Command C or the menu, the app takes from the panel and writes itself. A plugin has the call `copy` of Puffin, up to 5 s after you clicked or typed in its panel, and Puffin says “Copied by <plugin>”.
 - **What is left:** in its own box a panel can draw anything, also something that looks like an approval. The bar above it is Puffin's and names the plugin, no real approval is ever in a plugin's tab, and Puffin never asks for a password. A plugin can also misuse a right that it has.
@@ -128,8 +133,9 @@ Asked in the fixed window of the prototype, answered over a channel that no plug
   - `blocks`: `kinds` of code blocks, and the tab that `opens` with the text.
   - `settings`: fields that Puffin draws and keeps (switch, text, number, choice). The plugin follows the topic `settings`, and cannot write them.
   - `theme` with its parts, and `layout`: the order of the rail, what is hidden, the side of the sidebar, density. Both count when the user chooses the look of this plugin in Appearance, and what they set there themselves comes first.
-  - `slots`, `agent` and `code` come with P4 and P5. `needs` is there. `permissions` also takes a right with its paths, hosts or commands.
-- **Requests:** `lookAtPlugin` (folder or address, gives a proposal with its hash), `installPlugin` (that hash, and what was agreed), `usePluginVersion`, `removePlugin` with undo, `lookForUpdates`, `startStudio`. `callPlugin` and `watchPlugin` get `from`, which the window fills in by the port. `Plugin` also tells origin, versions, rights and what is wrong.
+  - `code`: a .js file. `slots`: a badge on a category, or a line at the reply box or on a result, with the tab that it `opens`. A command with `runs` is done by the code.
+  - `agent` comes with P5. `needs` is there. `permissions` also takes a right with its paths, hosts or commands.
+- **Requests:** `lookAtPlugin` (folder or address, gives a proposal with its hash), `installPlugin` (that hash, and what was agreed), `usePluginVersion`, `removePlugin` with undo, `lookForUpdates`, `startStudio`, `showPlugins` (the projects on the screen), `runPluginCommand`. `callPlugin` and `watchPlugin` get `from`, which the window fills in by the port. `Plugin` also tells origin, versions, rights and what is wrong.
 - **Tables:** `plugin_version` (id, hash, origin, commit, manifest, rights agreed, when) and `plugin_data` (version, copy of its data). Which version is in use, and a plugin's own data, stay where they are. `chat.studio` holds the id.
 - **From the window:** the panel host with name bar and focus guard; the list and page of Plugins; the window with rights; slots, parts and layout; the preview; Appearance from data. **From the app:** the address `puffin-panel:`, the blocks on network and lookups, and ending a process. The fake engine plays all of it.
 

@@ -68,6 +68,12 @@ export class Gate {
     if (!this.rights.has(permission)) throw no(`${this.manifest.name} did not ask for the right “${permission}”.`);
   }
 
+  /** Exactly which sites or commands the user agreed to. */
+  which(permission: Permission): ReadonlySet<string> {
+    this.has(permission);
+    return this.rights.get(permission)!;
+  }
+
   /** Refuses, or gives what looks at every answer on its way back. */
   async open(pluginId: string, name: string, { permission }: Contract['calls'][string] | Contract['topics'][string], params: unknown): Promise<(value: unknown) => Promise<unknown>> {
     const key = `${pluginId}.${name}`;

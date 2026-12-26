@@ -40,6 +40,37 @@ export const core = contract({
     copy: { permission: null, params: z.strictObject({ text: z.string().min(1).max(1_000_000) }), result: nothing },
     /** At most five in an hour. The name of the plugin comes first. */
     notify: { permission: 'notify', params: z.strictObject({ text: z.string().trim().min(1).max(200) }), result: nothing },
+    /**
+     * Asks one of the sites that it named, over https and without any sign-in of the user. A redirect is only followed on the
+     * same site, and only when nothing was sent. What the site says comes back also when that is an error, such as 404.
+     */
+    fetch: {
+      permission: 'network',
+      params: z.strictObject({
+        url: z.string().max(8000),
+        method: z.enum(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE']).default('GET'),
+        /** Only `accept`, `accept-language`, `content-type` and those that begin with `if-` or `x-`. */
+        headers: z.record(z.string().max(100), z.string().max(4000)).default({}),
+        body: z.string().max(1_000_000).nullable().default(null),
+        /** What it sends back, as text or for a picture. */
+        as: z.enum(['text', 'base64']).default('text'),
+      }),
+      result: z.object({ status: z.number(), headers: z.record(z.string(), z.string()), body: z.string() }),
+    },
+    /**
+     * Runs one of the commands that it named, exactly as written there, in the copy of a chat whose agent is not at work. In a
+     * sandbox without network, that sees nothing else of the user. Ten minutes at most, one at a time.
+     */
+    run: { permission: 'commands', params: z.strictObject({ command: z.string(), chatId: id, /** Only when the chat has more than one. */ repositoryId: id.nullable().default(null) }), result: z.object({ hasWorked: z.boolean(), /** The end of what it printed. What looks like a key is hidden. */ output: z.string() }) },
+    /**
+     * Fills one of its `slots`, until its code stops. Null empties it. Only for its code. A badge has room for 4 characters
+     * and no chat. A line has room for 80; at the reply box it is at every chat of the project when it names none.
+     */
+    show: {
+      permission: null,
+      params: z.strictObject({ slot: id, chatId: id.nullable().default(null), value: z.strictObject({ text: z.string().trim().max(80).default(''), icon: z.string().max(60).nullable().default(null), tone: z.enum(['plain', 'good', 'bad']).default('plain') }).nullable() }),
+      result: nothing,
+    },
   },
   topics: {
     /** What the user chose in Settings, by the ids of `settings` in the manifest. Again at every change. */
