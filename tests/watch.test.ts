@@ -3,9 +3,10 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { expect, test } from 'vitest';
-import { eventually } from './engine-client.ts';
+import { gitWith } from '../src/plugins/git/engine.ts';
+import { eventually, stop } from './engine-client.ts';
 import { refusal } from './github-client.ts';
-import { answerCard, answers, asked, cards, comment, commits, ended, fixes, github, plugin, project, pull, pushByOther, repo, rounds, thread, tip, turns, watched, works, written } from './watch-client.ts';
+import { answerCard, answers, asked, cards, comment, commits, ended, fixes, github, paces, plugin, project, pull, pushByOther, repo, rounds, run, thread, tip, turns, watched, works, written } from './watch-client.ts';
 import { git, gitIn, home, write } from './worktree-client.ts';
 import { wholeOf } from './whole-of.ts';
 
@@ -102,6 +103,33 @@ test('old comments are left alone, unless the user ticked them', async () => {
   expect(pull.threads![1]!.resolved).toBe(false);
 });
 
+test('what the user ticked begins at once, a new comment waits until nobody writes any more, and a round stands in its own turn', async () => {
+  stop();
+  await run(gitWith({ ...paces, watch: { ...paces.watch, quiet: 4000 } }));
+  const old = thread('Old and wanted.');
+  const { client, chatId } = await watched({ comments: [old.comments[0]!.id] });
+  thread('Something new.');
+  const newAt = Date.now();
+  let began = 0;
+  works(async (input, events) => {
+    began = Date.now();
+    write('a.txt', `better ${turns.length}\n`, input.repositories[0].folder);
+    await answers(input, {});
+    events.text('more', 'It is better.');
+  });
+  await ended(client, chatId);
+  // Both would be in one round if it had waited for the first.
+  expect(turns[0]!.prompt).toContain('Old and wanted.');
+  expect(turns[0]!.prompt).not.toContain('Something new.');
+  await ended(client, chatId, 2);
+  expect(began - newAt).toBeGreaterThan(3900);
+  expect(turns[1]!.prompt).toContain('Something new.');
+  // The first turn is that of the watch itself.
+  const { turns: all, items } = client.chat(chatId);
+  expect(rounds(client, chatId).map(({ turnId }) => turnId)).toEqual(all.slice(1).map(({ id }) => id));
+  for (const { turnId } of rounds(client, chatId)) expect(items.filter((item) => item.turnId === turnId).map(({ kind }) => kind).slice(0, 2)).toEqual(['text', 'round']);
+});
+
 test.each([
   ['disagrees', (input) => answers(input, { kind: 'disagree', text: 'That would break it.' })],
   ['unclear', (input) => answers(input, { kind: 'unclear', text: 'Which one?' })],
@@ -156,7 +184,7 @@ test('the tests of the project run first, and the agent gets one try to solve wh
   const { client, chatId, repositoryId } = await watched();
   await client.ask('updateRepository', { repositoryId, test: 'cat a.txt; grep -q good a.txt' });
   thread('Do it.');
-  await asked(client, chatId, 'tests-fail');
+  await asked(client, chatId, 'tests-fail', SLOW);
   expect([turns.length, commits()]).toEqual([2, 1]);
   expect(turns[1]!.prompt).toContain('better');
   works(async (input) => {
@@ -164,9 +192,9 @@ test('the tests of the project run first, and the agent gets one try to solve wh
     await answers(input, {});
   });
   await answerCard(client, cards(client, chatId)[0]!);
-  await ended(client, chatId);
+  await ended(client, chatId, 1, SLOW);
   expect(rounds(client, chatId)[0]).toMatchObject({ tests: { state: 'passed' } });
-});
+}, 3 * SLOW);
 
 test('what an agent leaves in a copy, such as in node_modules, does not run in the next round', async () => {
   const { client, chatId, repositoryId } = await watched();

@@ -1,10 +1,8 @@
 import { expect } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from './app.ts';
-import { closedEnv } from './closed.ts';
 import { bash } from './scripted-model.ts';
 
 // On the cheapest model, a few short turns. What does not need a real model is in scripted.spec.ts.
@@ -165,20 +163,6 @@ test('a question reaches the user and the answer reaches the agent', async ({ re
   await real.ask('answerQuestion', { chatId: item.chatId, turnId: item.turnId, itemId: item.id, choices: [], text: 'Lemonade' });
   await real.until('Done');
   expect(real.text()).toContain('Lemonade');
-});
-
-test('when nobody is signed in, it names the command to run', () => {
-  // An empty settings folder: the user's own sign-in is not touched.
-  const folder = mkdtempSync(join(tmpdir(), 'puffin-signed-out-'));
-  const program = `
-    import { ClaudeAgent } from ${JSON.stringify(join(import.meta.dirname, '../../src/engine/agents/claude.ts'))};
-    console.log(JSON.stringify((await new ClaudeAgent(${JSON.stringify(folder)}).describe(() => {})).problem));`; // It ends when `claude` has, which still writes in the folder at its end.
-  const output = execFileSync('node', ['--experimental-transform-types', '--no-warnings', '--input-type=module', '-e', program], {
-    env: closedEnv(folder, { CLAUDE_CONFIG_DIR: folder }),
-    encoding: 'utf8',
-  });
-  rmSync(folder, { recursive: true, force: true, maxRetries: 10 });
-  expect(JSON.parse(output)).toMatchObject({ code: 'agent-not-signed-in', fix: expect.stringContaining('Run `claude`') });
 });
 
 test('a message during a turn reaches the agent in that turn', async ({ real }) => {

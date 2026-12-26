@@ -1,5 +1,5 @@
 import { useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { resultStatus, type ChangedFile, type ChangedRepository, type ResultItem, type StatusIcon, type TestRun } from '../../protocol/index.ts';
+import { resultStatus, type ChangedFile, type ChangedRepository, type Problem, type ResultItem, type StatusIcon, type TestRun } from '../../protocol/index.ts';
 import { openChanges } from '../changes/open.ts';
 import { useEngine } from '../client.ts';
 import { Delta } from '../components/Delta.tsx';
@@ -24,6 +24,9 @@ import { nameOf } from './repositories.ts';
 import { accept, bringBack, dealings, lookAgain, solve, targetOf, throwAway } from './results.ts';
 import { Saved } from './Saved.tsx';
 import { isWorking } from './turns.ts';
+
+/** The work and the branch do not fit now. What brings them together only takes an open result; the rest of another one comes in the next result. */
+const isBehind = (problem: Problem | null) => problem?.code === 'conflict' || problem?.code === 'outdated';
 
 const filesOf = ({ repositories }: ResultItem) => repositories.flatMap(({ files }) => files);
 
@@ -58,10 +61,11 @@ export function Result({ item }: { item: ResultItem }) {
   }
 }
 
-/** In a chat that works in the folder itself. The changes are there already, which is said once. */
+/** Where nothing can be accepted. In a chat that works in the folder itself the changes are there already, which is said once. */
 function Shown({ item, count }: { item: ResultItem; count: string }) {
   const why = useEngine((state) => state.repositories.find(({ id }) => id === item.repositories[0]?.repositoryId)?.noWorktrees?.message);
-  const saysWhy = useSaidOnce(`in-folder:${item.chatId}`, item.id, true);
+  const isInFolder = useEngine((state) => state.chats.get(item.chatId)?.chat.byItself === undefined); // A watch has its copy, and pushes from it.
+  const saysWhy = useSaidOnce(`in-folder:${item.chatId}`, item.id, isInFolder);
   return (
     <Entering as="section" kind="grow" className="card result" id={item.id} label="Changed files">
       <h3>
@@ -78,12 +82,16 @@ function Shown({ item, count }: { item: ResultItem; count: string }) {
   );
 }
 
-/** The newer result holds everything, but not what lies in a repository that the agent may only read since. */
-function Replaced({ item, count }: { item: ResultItem; count: string }) {
-  const isLast = useEngine((state) => {
+/** Whether no newer result follows. While the agent works, one can still come. */
+const useIsLast = (item: ResultItem) =>
+  useEngine((state) => {
     const chat = state.chats.get(item.chatId);
     return chat !== undefined && !isWorking(chat) && chat.items.findLast(({ kind }) => kind === 'result')?.id === item.id;
   });
+
+/** The newer result holds everything, but not what lies in a repository that the agent may only read since. */
+function Replaced({ item, count }: { item: ResultItem; count: string }) {
+  const isLast = useIsLast(item);
   const left = useEngine((state) => {
     const chat = state.chats.get(item.chatId);
     const newest = chat?.items.findLast((one) => one.kind === 'result' && one.state !== 'replaced');
@@ -118,7 +126,7 @@ function OpenResult({ item }: { item: ResultItem }) {
   const isPart = item.state === 'partly-accepted';
   const target = targetOf(chat, item);
   const isWaiting = dealing?.isBusy ?? false;
-  const needsUpdate = item.problem?.code === 'conflict' || item.problem?.code === 'outdated';
+  const needsUpdate = isBehind(item.problem);
   const clashing = item.repositories.find(({ clashes, accepted }) => clashes?.length && !accepted);
   const copy = clashing && chat?.repositories.find(({ repositoryId }) => repositoryId === clashing.repositoryId)?.worktree?.folder;
   const groups = messageGroups(item);
@@ -183,7 +191,7 @@ function OpenResult({ item }: { item: ResultItem }) {
             </button>
           )}
           {copy && <ByHand key={item.id} item={item} copy={copy} isWaiting={isWaiting} />}
-          {needsUpdate ? (
+          {isPart && isBehind(dealing?.problem ?? item.problem) ? null : needsUpdate ? (
             <button type="button" className="filled" aria-disabled={isWaiting || undefined} onClick={() => void solve(item)}>
               {clashing ? 'Let the agent go on' : item.problem?.code === 'outdated' ? 'Bring it up to date' : 'Let the agent solve it'}
             </button>
@@ -270,7 +278,8 @@ function ResultIcon({ icon }: { icon: StatusIcon }) {
 /** What went wrong last. A refused Accept stays with the result; the rest is only of this moment. */
 function Trouble({ item }: { item: ResultItem }) {
   const problem = useStore(dealings, (all) => all[item.id]?.problem) ?? item.problem;
-  return problem ? <Notice problem={problem} /> : null;
+  if (!problem) return null;
+  return <Notice problem={item.state === 'partly-accepted' && isBehind(problem) ? { ...problem, fix: 'Send a message. The next result has the rest of the work.' } : problem} />;
 }
 
 /** The repositories of a result. Their names only show when the chat has more than one. */
@@ -410,12 +419,15 @@ const WhereItWent = ({ accepted }: ChangedRepository) =>
   );
 
 /** Work went on after an Accept in part. The newer result only has what was left. */
-const AcceptedInPart = ({ item }: { item: ResultItem }) => (
-  <div className="msg accepted">
-    <Repositories result={{ ...item, repositories: item.repositories.filter(({ accepted }) => accepted) }}>{WhereItWent}</Repositories>
-    <p className="dim">The rest is in the newer result below.</p>
-  </div>
-);
+function AcceptedInPart({ item }: { item: ResultItem }) {
+  const isLast = useIsLast(item);
+  return (
+    <div className="msg accepted">
+      <Repositories result={{ ...item, repositories: item.repositories.filter(({ accepted }) => accepted) }}>{WhereItWent}</Repositories>
+      <p className="dim">{isLast ? 'The chat went on since then, and nothing is left to accept.' : 'What is left to accept is in the newer result below.'}</p>
+    </div>
+  );
+}
 
 /** Only from a new branch, and until there is one. */
 function ToPullRequest({ item }: { item: ResultItem }) {

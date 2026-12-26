@@ -45,6 +45,7 @@ kbd { font: 500 12.5px var(--font); }
 .ic { width: 20px; height: 20px; fill: currentColor; flex: none; display: block; }
 .dim { color: var(--on-surface-variant); font-size: var(--t-small); }
 p.dim > .ic { display: inline-block; width: 16px; height: 16px; vertical-align: -3px; }
+p > .good { display: inline-block; vertical-align: -5px; }
 .grow { flex: 1; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .scroll { overflow: auto; scrollbar-width: thin; scrollbar-color: var(--outline-variant) transparent; }

@@ -236,6 +236,9 @@ button.step:hover > b { text-decoration: underline; text-underline-offset: 3px; 
 .message .fold > b { flex: none; font-weight: 620; }
 .message .fold > span { min-width: 0; margin-left: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .message .input { display: block; margin-top: 6px; max-height: 240px; overflow-wrap: anywhere; scrollbar-width: thin; }
+.unused { margin-top: 4px; }
+.unused span { white-space: pre-wrap; overflow-wrap: anywhere; }
+.unused .text { margin-left: -14px; }
 .gaps { font-size: var(--t-small); }
 .gaps h4 { font-size: inherit; font-weight: 620; }
 .gaps li { position: relative; padding-left: 14px; }
@@ -245,6 +248,9 @@ button.step:hover > b { text-decoration: underline; text-underline-offset: 3px; 
 .accepted .good { color: var(--good); }
 .accepted code { font: var(--t-code) var(--font-code); }
 .accepted > .text { margin-left: -14px; }
+.told { flex-direction: row; color: var(--on-surface-variant); }
+.told > .ic { flex: none; }
+.told p { min-width: 0; overflow-wrap: anywhere; }
 .saved { width: 100%; padding-left: 26px; }
 .saved p { display: flex; gap: 8px; margin-left: -26px; }
 .saved p > .ic { flex: none; color: var(--error); }

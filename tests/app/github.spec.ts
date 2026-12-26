@@ -94,14 +94,31 @@ test('a pull request says how it stands', async ({ garden }) => {
 
 test('without a login one line says what to do, and git goes on', async ({ garden }) => {
   writeFileSync(join(garden.home, 'github-signed-out'), '');
-  await openList(garden, 'Pull requests');
-  await expect(list(garden, 'Pull requests')).toContainText('You are not signed in to GitHub. Run gh auth login in a terminal.');
+  await garden.page.locator('#rail').getByRole('button', { name: 'Git', exact: true }).click();
+  const why = list(garden, 'GitHub');
+  await expect(why).toContainText('You are not signed in to GitHub. Run gh auth login in a terminal.');
+  await expect(list(garden, 'Pull requests')).toHaveCount(0);
+  writeFileSync(join(garden.home, 'github-no-gh'), '');
+  await expect(why).toContainText('GitHub’s program gh is not on this computer. Install it, for example with brew install gh');
+  for (const theme of ['light mode', 'dark mode', 'ledger']) {
+    await garden.palette(theme);
+    await garden.settled();
+    expect.soft((await weakText(garden.page)).weak, theme).toEqual([]);
+  }
+  // A project that is not on GitHub hears nothing about it.
+  writeFileSync(join(garden.home, 'not-on-github'), '');
+  await expect(why).toHaveCount(0);
+  rmSync(join(garden.home, 'not-on-github'));
+  rmSync(join(garden.home, 'github-no-gh'));
+  await expect(why).toContainText('You are not signed in');
   await expect(side(garden)).toContainText('Your changes');
   await garden.newChat();
   await box(garden).fill('See ');
   await paste(garden.page, 'https://example.com/garden/greenhouse/issues/9');
   await expect(box(garden)).toHaveValue('See https://example.com/garden/greenhouse/issues/9');
   rmSync(join(garden.home, 'github-signed-out'));
+  await expect(list(garden, 'Pull requests')).toBeVisible(); // By itself.
+  await expect(why).toHaveCount(0);
 });
 
 const card = (garden: Puffin) => garden.view.locator('.proposal');
@@ -149,7 +166,9 @@ test('work goes to a new branch and becomes a pull request, in the words of the 
   await page.reload();
   await expect(garden.view.getByRole('textbox', { name: 'Title' })).toHaveValue('The day of the garden');
   await garden.view.getByRole('button', { name: 'Open pull request' }).press('Enter');
-  await expect(garden.view).toContainText('The pull request is open');
+  const said = garden.view.getByText('The pull request is open');
+  await expect(said).toBeVisible();
+  expect((await said.boundingBox())!.height).toBeLessThan(32); // The sign stands in the line.
   await expect(garden.view.getByRole('button', { name: 'Pull request 50: The day of the garden' })).toBeVisible();
 });
 

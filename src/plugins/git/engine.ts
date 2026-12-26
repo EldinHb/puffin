@@ -3,19 +3,21 @@ import { resolve } from 'node:path';
 import type { EngineHalf, Host, TopicValue } from '../../plugin-api/index.ts';
 import { ProblemError, type FileDiff, type Problem } from '../../protocol/index.ts';
 import { decode, withPlainEnds } from '../files/text.ts';
+import { Glance } from '../glance.ts';
+import { looking, type Looking } from '../looking.ts';
 import { isMissing, locate } from '../paths.ts';
 import { statusOf } from '../status.ts';
-import { oneAtATime, watched } from '../watched.ts';
+import { watched } from '../watched.ts';
 import { git as contract, manifest, type GitState } from './contract.ts';
 import { OwnGit } from './own.ts';
 import { isSame, GitHub, type Address } from './github.ts';
-import { placesOf } from './address.ts';
+import { isOfGitHub, placesOf } from './address.ts';
 import { Pulls } from './pulls.ts';
 import { askAccount, askIssues, askOne, askPulls, asText, readLink } from './questions.ts';
 import { Reviews } from './review.ts';
 import { Watching, WATCH_PACES, type WatchPaces } from './watch.ts';
 import { doPush, idOf, planOf, shownPlan } from './push.ts';
-import { ask, busyIn, logOf, stateOf, upstreamOf, type Git } from './state.ts';
+import { ask, backTo, busyIn, logOf, stateOf, upstreamOf, type Git } from './state.ts';
 
 /** In bytes, of one side of a diff. */
 const LARGEST = 1024 * 1024;
@@ -40,6 +42,8 @@ export const gitWith = (paces: Paces) => ({
     let hasStopped = false;
     /** What goes on now, in words. Two repositories can do the same at once. */
     const busy = new Set<{ what: string }>();
+    /** Of the repositories on the screen. */
+    const shown = new Set<Looking>();
 
     async function topOf(repositoryId: string): Promise<string> {
       const { folder } = await host.folderOf({ kind: 'own', repositoryId });
@@ -59,6 +63,8 @@ export const gitWith = (paces: Paces) => ({
       } finally {
         busy.delete(one);
         host.changed();
+        for (const { again } of shown) again(); // It is known that something is different, so no event has to say it.
+        host.acted();
       }
     }
     const change = <T>(repositoryId: string, what: string, work: (top: string) => Promise<T>) => during(what, () => host.inTurn(repositoryId, async () => work(await topOf(repositoryId))));
@@ -108,6 +114,11 @@ export const gitWith = (paces: Paces) => ({
       };
     }
 
+    async function checkSolved(top: string) {
+      await checkFinished(top);
+      if (await ask(gitIn(top), 'ls-files', '--unmerged')) throw new ProblemError('invalid', 'Two versions still clash here.', 'Solve that and tick it, or go back to before it.');
+    }
+
     async function checkFinished(top: string) {
       const what = busyIn((await gitIn(top)('rev-parse', '--absolute-git-dir')).trimEnd());
       if (what) throw new ProblemError('invalid', `A ${what} is not finished here.`, what === 'bisect' ? 'Finish it in a terminal.' : 'Finish it in a terminal, or go back to before it.');
@@ -125,27 +136,37 @@ export const gitWith = (paces: Paces) => ({
 
     async function follow(repositoryId: string, send: (state: GitState) => void, refuse: (error: unknown) => void) {
       const top = await topOf(repositoryId);
+      const folders = (await gitIn(top)('rev-parse', '--absolute-git-dir', '--git-common-dir')).trimEnd().split('\n').map((one) => resolve(top, one));
       let last = '';
       let hasEnded = false;
+      const glance = new Glance(host, top);
       const tell = async () => {
-        const began = Date.now();
-        const state = { ...(await stateOf(host, top)), saved: host.moves.saved(repositoryId) };
+        await glance.begin();
+        const state = { ...(await stateOf(host, top)), saved: host.moves.saved(repositoryId), discarded: host.moves.discarded(repositoryId) };
+        await glance.end(state.files.map(({ path }) => path));
         const text = JSON.stringify(state);
         if (text !== last && !hasEnded) send(state);
         last = text;
-        await new Promise((go) => setTimeout(go, Date.now() - began)); // In a very large repository, git gets no more than half of the time.
       };
-      const again = oneAtATime(tell, () => {
+      const look = looking(host, tell, () => {
         // Something else can be in the middle of a change. When the folder is gone there is nothing to wait for.
         topOf(repositoryId).then((now) => now === top && !hasEnded && setTimeout(again, 1000), refuse);
-      });
-      const folders = (await gitIn(top)('rev-parse', '--absolute-git-dir', '--git-common-dir')).trimEnd().split('\n').map((one) => resolve(top, one));
-      const stops = [host.moves.onSaved(again), watched(top, again), ...[...new Set(folders)].filter((one) => !one.startsWith(`${top}/`)).map((one) => watched(one, again))];
-      again();
-      return () => {
+      }, (isAsked) => glance.sees(isAsked));
+      const { again } = look;
+      shown.add(look);
+      const stops = [look.end, () => glance.close(), () => void shown.delete(look), host.moves.onSaved(again)];
+      const stop = () => {
         hasEnded = true;
-        for (const stop of stops) stop();
+        for (const one of stops) one();
       };
+      try {
+        for (const one of new Set([top, ...folders.filter((folder) => !folder.startsWith(`${top}/`))])) stops.push(watched(one, again));
+      } catch (error) {
+        stop();
+        throw error;
+      }
+      again();
+      return stop;
     }
 
     return {
@@ -173,7 +194,7 @@ export const gitWith = (paces: Paces) => ({
           return {};
         }),
         commit: ({ repositoryId, message }) => change(repositoryId, 'a commit', async (top) => {
-          await checkFinished(top);
+          await checkSolved(top);
           const git = gitIn(top);
           const before = await ask(git, 'rev-parse', '--verify', '--quiet', 'HEAD');
           await own.run(top, ['commit', '--quiet', '--file=-'], `${message}\n`);
@@ -260,24 +281,31 @@ export const gitWith = (paces: Paces) => ({
         pull: ({ repositoryId, how }) => during('a pull', async () => {
           const top = await topOf(repositoryId);
           const git = gitIn(top);
-          await checkFinished(top);
+          await checkSolved(top);
           await fetch(own, gitIn, top);
           const branch = await ask(git, 'symbolic-ref', '--quiet', '--short', 'HEAD');
           const from = branch && (await upstreamOf(git, branch));
           if (!from) throw new ProblemError('invalid', branch ? `${branch} is only on this computer, so there is nothing to pull.` : 'No branch is open, so there is nothing to pull into.', branch ? 'Push it first.' : 'Switch to a branch first.');
           const before = await ask(git, 'rev-parse', 'HEAD');
-          const saved = await host.moves.goTo(repositoryId, from.commit, how, from.name);
+          const { saved, leftOut } = await host.moves.goTo(repositoryId, from.commit, how, from.name);
           if ((await ask(git, 'rev-parse', 'HEAD')) !== before) await own.hook(top, 'post-merge', ['0']);
-          return { saved };
+          return { saved, leftOut };
         }),
         giveUp: ({ repositoryId }) => change(repositoryId, 'a change in git', async (top) => {
-          const what = busyIn((await gitIn(top)('rev-parse', '--absolute-git-dir')).trimEnd());
+          const git = gitIn(top);
+          const at = (await git('rev-parse', '--absolute-git-dir')).trimEnd();
+          const what = busyIn(at) ?? ((await ask(git, 'ls-files', '--unmerged')) ? 'clash' : null);
           if (!what) throw new ProblemError('invalid', 'Nothing is unfinished here any more.');
           if (what === 'bisect') throw new ProblemError('invalid', 'Puffin does not end a bisect.', 'Run `git bisect reset` in a terminal.');
           const { changed } = await statusOf(host, top);
-          await host.moves.keepCopies(top, changed.flatMap(({ path, from }) => [path, ...(from ? [from] : [])]), `Your files from before Puffin ended a ${what}.`);
-          await own.run(top, [what, '--abort']);
-          return {};
+          const about = { to: await backTo(git, at, what), changed: changed.flatMap(({ path, from }) => [path, ...(from ? [from] : [])]), what: `Your files from before Puffin ended a ${what}: in old as they were, in staged as they were in the index.` };
+          const commits = await host.moves.goBack(top, about, async () => {
+            await own.run(top, what === 'clash' ? ['reset', '--merge'] : [what === 'git am' ? 'am' : what, '--abort']).catch((error: unknown) => {
+              const path = /Entry '(.+)' not uptodate/.exec(error instanceof Error ? error.message : '')?.[1];
+              throw path ? new ProblemError('invalid', `You changed ${path} again after you staged it, and git does not go back then. Nothing was changed.`, 'Stage it again, or undo that last change. Then go back.') : error;
+            });
+          });
+          return { commits };
         }),
         planPush: async ({ repositoryId }) => {
           const top = await topOf(repositoryId);
@@ -314,7 +342,15 @@ export const gitWith = (paces: Paces) => ({
       },
       topics: {
         state: ({ repositoryId }, send, refuse) => follow(repositoryId, send, refuse),
-        account: ({ repositoryId }, send, refuse) => repeated<TopicValue<typeof contract, 'account'>>({ repository: null, login: null, problem: null }, async () => askAccount(github, await baseOf(repositoryId)))(send, refuse),
+        account: ({ repositoryId }, send, refuse) => {
+          let isOnGitHub = false; // Known before `gh` answers, or does not.
+          const look = async () => {
+            const at = await baseOf(repositoryId);
+            isOnGitHub = isOfGitHub(at);
+            return askAccount(github, at);
+          };
+          return repeated<Omit<TopicValue<typeof contract, 'account'>, 'isOnGitHub'>>({ repository: null, login: null, problem: null }, look)((value) => send({ ...value, isOnGitHub: isOnGitHub || value.repository !== null }), refuse);
+        },
         issues: ({ repositoryId, text }, send, refuse) => repeated<TopicValue<typeof contract, 'issues'>>({ issues: [], problem: null }, async () => ({ issues: await askIssues(github, await baseOf(repositoryId), text) }))(send, refuse),
         pulls: ({ repositoryId }, send, refuse) => repeated<TopicValue<typeof contract, 'pulls'>>({ pulls: [], problem: null }, async () => ({ pulls: await askPulls(github, await baseOf(repositoryId), repositoryId) }))(send, refuse),
         watches: (_, send) => watching.follow(send),

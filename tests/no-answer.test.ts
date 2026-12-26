@@ -2,10 +2,13 @@ import { chmodSync, mkdirSync, readFileSync, rmSync, truncateSync, writeFileSync
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
 import { forEach, withFaults } from './steps.ts';
+import { bytes, DIRTY, withMoves } from './moves.ts';
 import { capture, checkpointCommit } from '../src/engine/git.ts';
+import { keepAndGoBack } from '../src/engine/go-back.ts';
+import type { Moves } from '../src/engine/moves.ts';
 import { keepOthers } from '../src/engine/own-repository.ts';
 import { doTake, stateOfTake, tidyAfter, TornError, undoing } from '../src/engine/take.ts';
-import { all, commits, copy, folder, git, gitIn, problemOf, room, take, template, write } from './take-project.ts';
+import { commits, copy, folder, git, gitIn, problemOf, room, take, template, write } from './take-project.ts';
 
 // On a computer that is too busy, a git command does not start. That is no answer, and never “there is none”:
 // of each piece of work every git command fails once like that, and then all of it is done, or nothing.
@@ -34,7 +37,6 @@ async function atEach(name: string, start: string, work: (place: string) => Prom
   });
   return whole;
 }
-const bytes = (place: string) => ({ ...all(place), index: gitIn(place)('ls-files', '--stage'), head: readFileSync(join(place, '.git/HEAD'), 'utf8'), refs: gitIn(place)('for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads', 'refs/tags') });
 /** What an empty folder or a lock leaves goes with the next try. */
 const seen = (place: string) => ({ ...bytes(place), left: [], files: Object.fromEntries(Object.entries(bytes(place).files).filter(([name]) => !name.endsWith('/'))) });
 /** All of `end` when it says that it worked, and otherwise nothing. */
@@ -141,6 +143,58 @@ test('what is there after a crash is known, or it says that it could not look', 
     await tidyAfter(mine);
     expect(gitIn(start)('rev-parse', `refs/heads/${more?.branch ?? 'main'}`)).toBe(commits.to);
   }
+});
+
+const WORK: [string, (place: string) => void, (moves: Moves, id: string) => Promise<unknown>][] = [
+  ['switch', (place) => void gitIn(place)('branch', 'other', commits.to), (moves, id) => moves.switchTo(id, 'other')],
+  ['pull', () => {}, (moves, id) => moves.goTo(id, commits.to, null, 'origin/main')],
+  ['discard', () => {}, (moves, id) => moves.discard(id, DIRTY)],
+];
+test.each(WORK)('a %s', { timeout: 600_000 }, async (name, prepare, work) => {
+  const start = join(room, `${name}-start`);
+  copy(template, start);
+  prepare(start);
+  // The work alone breaks off, and not the engine that begins.
+  const inside = (place: string) => withMoves(place, work);
+  await atEach(name, start, inside, allOrNothing(start, FROM_THE_COPY(name)));
+});
+
+test('bringing back what was discarded', { timeout: 600_000 }, async () => {
+  const start = seen(template);
+  const steps = await withMoves(folder, async (moves, id) => {
+    const { undo } = await moves.discard(id, DIRTY);
+    return gitSteps(() => moves.bringBack(id, undo));
+  });
+  expect(seen(folder)).toEqual(start);
+  await forEach(steps.length, async (number) => {
+    const place = join(room, `back-${number}`);
+    copy(template, place);
+    await withMoves(place, async (moves, id) => {
+      const { undo } = await moves.discard(id, DIRTY);
+      const discarded = seen(place);
+      const { result } = await once(steps[number - 1]!, () => problemOf(moves.bringBack(id, undo)));
+      expect(seen(place), `step ${number}`).toEqual(result ? discarded : start);
+      if (result) await moves.bringBack(id, undo);
+      expect(seen(place), `step ${number}`).toEqual(start);
+    });
+    rmSync(place, { recursive: true });
+  });
+});
+
+test('commits that leave a branch are kept, or the branch stays', { timeout: 600_000 }, async () => {
+  const start = join(room, 'back-start');
+  copy(template, start);
+  gitIn(start)('stash', '-qu');
+  gitIn(start)('stash', 'drop', '-q');
+  gitIn(start)('commit', '-q', '--allow-empty', '-m', 'only here');
+  const own = gitIn(start)('rev-parse', 'HEAD');
+  const kept = (place: string) => gitIn(place)('for-each-ref', '--format=%(objectname)', 'refs/puffin').split('\n').includes(own);
+  const goBack = (place: string) => keepAndGoBack(place, `${place}-kept`, { to: commits.from, changed: [], what: 'Going back' }, () => Promise.resolve(void gitIn(place)('reset', '-q', '--hard', commits.from)));
+  await atEach('back', start, goBack, (place, result, at) => {
+    const isBack = gitIn(place)('rev-parse', 'HEAD') === commits.from;
+    if (!result) expect(isBack, `step ${at}`).toBe(true);
+    expect(!isBack || kept(place), `step ${at}`).toBe(true);
+  });
 });
 
 test('what is kept of a stash and of other branches stays, whatever git could not say', { timeout: 600_000 }, async () => {

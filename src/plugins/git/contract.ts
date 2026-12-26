@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { contract } from '../../plugin-api/index.ts';
-import { FileDiff, Manifest, Problem, Source } from '../../protocol/index.ts';
+import { FileDiff, KeptCommit, Manifest, Problem, Source } from '../../protocol/index.ts';
 
 export const manifest = Manifest.parse({
   id: 'git', name: 'Git', description: 'Your own changes, commits, branches, push and pull, and GitHub through your own `gh`.', version: '1', api: 1,
@@ -38,8 +38,8 @@ export const GitState = z.object({
   /** Null when no branch is open; then `head` says where it is. */
   branch: z.string().nullable(),
   head: z.string().nullable(),
-  /** What is not finished. Only the terminal can finish it; `giveUp` goes back. */
-  busyWith: z.enum(['merge', 'rebase', 'cherry-pick', 'revert', 'bisect']).nullable(),
+  /** What is not finished. "clash" is of a stash, or of something else that git does not remember; once it is solved and staged it is over. Of the others only the terminal can finish it; `giveUp` goes back. */
+  busyWith: z.enum(['merge', 'rebase', 'git am', 'cherry-pick', 'revert', 'bisect', 'clash']).nullable(),
   /** Where it pushes to and pulls from. Null when the branch is only here. `ahead` and `behind` are as of the last fetch. */
   upstream: z.object({ name: z.string(), ahead: z.number().int(), behind: z.number().int(), fetchedAt: z.number().nullable() }).nullable(),
   /** The commits that a push would send, newest first, at most 30. */
@@ -47,6 +47,8 @@ export const GitState = z.object({
   files: z.array(GitFile),
   /** What a program still wrote in a file a moment after a discard, a pull or another branch replaced it, and where Puffin has it. Say so until `forgetSaved`. */
   saved: Saved.default([]),
+  /** A discard that a crash cut off and that Puffin finished at its next start: offer `bringBack`, until `forgetSaved`. */
+  discarded: z.object({ undo: z.string(), files: z.array(z.string()) }).nullable().default(null),
 });
 export type GitState = z.infer<typeof GitState>;
 
@@ -146,10 +148,10 @@ export const git = contract({
     /** Only one whose commits are somewhere else too. */
     removeBranch: { permission: null, params: z.strictObject({ ...one, branch: z.string().min(1) }), result: nothing },
     fetch: { permission: null, params: z.strictObject(one), result: nothing },
-    /** Without `how` only when there is nothing to bring together; else it is refused with "diverged". When both changed the same lines it is refused with "conflict", and nothing changed. */
-    pull: { permission: null, params: z.strictObject({ ...one, how: z.enum(['merge', 'rebase']).nullable() }), result: saved },
-    /** Back to before what is not finished. Puffin keeps copies of the files that change. Not for a bisect. */
-    giveUp: { permission: null, params: z.strictObject(one), result: nothing },
+    /** Without `how` only when there is nothing to bring together; else it is refused with "diverged". When both changed the same lines it is refused with "conflict", and nothing changed. `leftOut` are commits of the user that a rebase left out, because the others have the same change: name them. */
+    pull: { permission: null, params: z.strictObject({ ...one, how: z.enum(['merge', 'rebase']).nullable() }), result: saved.extend({ leftOut: z.array(KeptCommit).default([]) }) },
+    /** Back to before what is not finished. Puffin keeps copies of the files that change, and of what was staged. `commits` are on no branch any more: say so, and that Puffin holds them for 14 days. Not for a bisect. */
+    giveUp: { permission: null, params: z.strictObject(one), result: z.object({ commits: z.array(KeptCommit) }) },
     /** Contacts nobody. Null when there is nothing to send. Never with force. */
     planPush: { permission: null, params: z.strictObject(one), result: PushPlan.nullable() },
     push: { permission: null, params: z.strictObject({ ...one, planId: id }), result: nothing },
@@ -185,7 +187,7 @@ export const git = contract({
     /** Again at every change, also one from a terminal. */
     state: { permission: 'git:read', params: z.strictObject(one), value: GitState },
     /** Whether `gh` is there and signed in, for the address of this repository. `login` is null when it is not. */
-    account: { permission: 'github:read', params: z.strictObject(one), value: z.object({ repository: z.string().nullable(), login: z.string().nullable(), problem: Problem.nullable() }) },
+    account: { permission: 'github:read', params: z.strictObject(one), value: z.object({ repository: z.string().nullable(), login: z.string().nullable(), /** Its address is one of GitHub, also when `gh` cannot say more. */ isOnGitHub: z.boolean(), problem: Problem.nullable() }) },
     /** Looks once when it starts, and every two minutes while it is on the screen. */
     issues: { permission: 'github:read', params: z.strictObject({ ...one, text: z.string() }), value: z.object({ issues: z.array(Issue), problem: Problem.nullable() }) },
     pulls: { permission: 'github:read', params: z.strictObject(one), value: z.object({ pulls: z.array(PullRequest), problem: Problem.nullable() }) },

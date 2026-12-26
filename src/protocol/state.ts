@@ -3,7 +3,7 @@ import type { Change, Snapshot } from './messages.ts';
 import type { Problem } from './problem.ts';
 import type { Plugin } from './plugins.ts';
 import type { Agent, AgentMessage, ApprovalItem, AskItem, Chat, Item, LimitItem, LowRoom, Project, Prompt, PullRequestItem, Repository, ResultItem, ReviewItem, Task, Turn, Usage, WatchItem } from './records.ts';
-import { statusOf, testsOf, type Status } from './status.ts';
+import { isSeenLater, statusOf, testsOf, type Status } from './status.ts';
 
 /** A chat as the window knows it. */
 export interface ChatState {
@@ -141,7 +141,8 @@ export const teamAsks = ({ team }: ChatState): ApprovalItem[] =>
 /** A result only asks for attention when the work is over: not while an agent or the tests run, and not after a stop. */
 function needsOf(chat: ChatState): NeedsYouItem[] {
   const { turns, items } = chat;
-  const isOver = turns.at(-1)?.state === 'done' && chat.chat.team?.state !== 'working';
+  const last = turns.at(-1);
+  const isOver = (last?.state === 'done' || isSeenLater(last)) && chat.chat.team?.state !== 'working';
   const own = items.filter((item): item is NeedsYouItem => {
     if (item.kind === 'limit' || item.kind === 'pull-request' || item.kind === 'review' || item.kind === 'watch') return item.state === 'open';
     if (item.kind === 'result') return item.state === 'partly-accepted' || (item.state === 'open' && isOver && testsOf(item) !== 'running');

@@ -48,6 +48,7 @@ Measured on this Mac, minified, all loaded at once.
 - **xterm.js 6** (471 KB, 124 gzip) with WebGL draws 11 MB/s. **node-pty** in the engine: 0.07 ms per key, 255 ms until the shell says something. A headless xterm in the engine keeps the screen (33 MB/s), so a new window gets it exactly: 5,000 lines in 31 ms.
 - **`git grep`, not ripgrep.** 314 against 270 ms over 17,313 files, 17 against 13 ms here. Not worth a program of its own. In a folder without git: `git grep --no-index`.
 - **`fs.watch`, not `@parcel/watcher`.** On macOS it saw 20 of 20 changes, half of them within 52 ms. Linux and Windows are not measured.
+- **`fs.watch` is never enough.** After two weeks without a restart, the system's own `fseventsd` missed one change in six. So `looking.ts` also looks by itself, see section 4.
 
 node-pty needs care when packaging: its `spawn-helper` is not executable after an install, which `postinstall` in `package.json` repairs, and 62 MB of files for other systems have to stay out.
 
@@ -60,6 +61,34 @@ node-pty needs care when packaging: its `spawn-helper` is not executable after a
 - **The terminal** is the user's own shell with their environment. No agent and no other plugin sees it, and nothing in it asks. It goes on when its tab or the window closes, and ends with the engine. While a program runs in it the engine stays; a shell that only waits does not hold it.
 - **A flood of output** waits for the window: after 500,000 characters that were not drawn the program is held.
 
+### Following the disk
+
+What is on the screen follows the disk in two ways: `watched.ts` hears what the system says, and `looking.ts` looks by itself. Any new view of the disk needs both.
+
+- **When:** every two seconds, and at once after a change by the user, a step of an agent, the end of a command in a terminal, and when the user comes back to the window (`setInView`, which a hidden window also says when it connects). After its own work, git reads the state again without waiting for either.
+- **At what:** the open file and the open folders. For git, `glance.ts` compares the times and sizes of git's own files, of all files that git follows and of their folders. No program runs for that. `git status` runs when something is different, and after 30 seconds to be sure: a file in a folder that was empty is only seen then, when the system did not tell it.
+- **How much:** by itself never more than about a twentieth of the time. In a very large repository it looks less often instead. Nothing on the screen, or a hidden window: nothing. All views of one folder share one look at its files. When `git status` runs, only what it names is looked at again, not all files.
+- **On a slow disk** the engine goes on answering: a look at many files gives others a turn every 5 ms.
+- **Before a change** the disk itself is read: the version of a file for a save, `git status` for staging and discarding, and the whole plan again for a push.
+- `PUFFIN_MISSED_CHANGES=3` drops every third change that the system tells, and `1` all of them. The tests of files, git and the real window pass with both.
+
+| Files in the repository | One look at all their times | Quiet, on the screen | `git status` with all around it |
+| --- | --- | --- | --- |
+| 1,000 | 6 ms | 0.4 % of a core | 0.14 s |
+| 20,000 | 94 ms | 4.5 % | 0.7 s |
+| 60,000 | 1 s, about every 20 s | 4.2 % | 2.4 s |
+
+With 20,000 files, the Git view, eleven folders and a file open, all of the engine (2 % without anything on the screen), `git` itself not counted:
+
+| What goes on | Of a core |
+| --- | --- |
+| A file is edited every three seconds | 6.5 % |
+| A terminal prints all the time | 7 to 12 % |
+| A file grows 5 times a second | 9 % |
+| A program writes 10 files a second | 10 % |
+
+In the last case a change is on the screen after 0.8 s, and 1.5 s at most. With 3,000 files on a disk that needs 1 ms for each, the engine never went longer than 40 ms without a turn for others. Measured on a busy Mac.
+
 ## 5. Git
 
 - **Whose repository.** Every copy has a git repository of its own, so this view and the agents never touch the same one. Only Accept brings commits over.
@@ -70,7 +99,11 @@ node-pty needs care when packaging: its `spawn-helper` is not executable after a
 - **Hooks and filters** are programs that a repository names. They run only when the user commits, pushes, pulls, switches or discards here, in a folder they trust, as in their terminal. All that Puffin does by itself, such as the state and a diff, goes through `git()` and `withOwnSettings` and starts none.
 - **Push** has two steps. `planPush` shows address, branch and commits, without contacting anyone; `push` takes the id of that plan and does exactly that, once. Any change in between makes the plan invalid. Never with force.
 - **Pull** goes forward only. When both sides have new commits it says `diverged`, and the user picks merge or rebase. During an unfinished merge or rebase there is `giveUp`, and the terminal for the rest.
-- **Discard, switch and pull** go through `src/engine/moves.ts`, on the code of Accept (`take.ts`). What goes away is moved aside, never deleted. It happens as a whole or not at all; after a crash the next engine finishes it, or it never began. A file in the way is a refusal that names it. Merge and rebase are made without touching a file, so a conflict changes nothing and is for the terminal. A discard can be brought back, with what was staged, as long as nothing new is in its place.
+- **Discard, switch and pull** go through `src/engine/moves.ts`, on the code of Accept (`take.ts`). What goes away is moved aside, never deleted. It happens as a whole or not at all; after a crash the next engine finishes it, or it never began. A file in the way is a refusal that names it. Merge and rebase are made without touching a file, so a conflict changes nothing and is for the terminal. A discard can be brought back, with what was staged, as long as nothing new is in its place. What was only staged lies as a file beside it (`staged`), so that `git gc` cannot take it away before the 14 days are over. A discard that a crash cut off is undone and done again at the next start, and the window then offers to bring it back (`discarded`).
+- **Going back** from an unfinished merge, rebase, cherry-pick, revert or `git am` is git's own `--abort`, and `git reset --merge` for a clash that git does not remember, such as of a stash. Before it, `go-back.ts` copies what only the user has: files, ignored ones in the way too, what was staged and differs, and commits that no branch has (a hidden ref, as long as the kept entry). When copying fails, git does not begin and nothing is kept.
+- **A repository inside this one** changes as with git: only the index, and never what is in its folder. When a file comes in its place Puffin refuses, where git would delete that folder.
+- **A file with more names** is saved into itself, so that the other names follow. The text goes to the store first, so that the next start finishes a save that was cut off. It does so only when the file is new up to some place and old after it: whatever else is there stays.
+- **A file with more than one kind of line end** keeps the end of every line that stayed. When too much changed at once to see which line had which, the save is refused and says so (`text.ts`).
 - **Refused, for the terminal:** a discard, switch or pull of files that go through a filter that the repository itself names, such as git-crypt set up in `.git/config`. Those of the user's own settings and git LFS work. A rebase over a merge of one's own is refused too.
 - **Saved in the same moment** as a discard, switch or pull: that version is kept, and the answer names it (`saved`). What a program still writes in an old file is found two seconds later, or once more before that file goes. Then it is in the state of the repository (`saved`) until the user has seen it.
 - **Queue.** Whatever changes a repository waits its turn, together with Accept and the pushes of agents.
@@ -122,6 +155,7 @@ The database holds each comment by GitHub's own id, with what was decided and a 
 
 - The order is fixed: push, check it, answer, resolve, ask again. So no answer claims what is not there.
 - Work that was cut off before the push starts over in a clean copy, at most twice.
+- **Nobody signed in to the agent.** Before each turn the watch asks the agent itself. While that says no, no turn starts, the copy stays as it is, and it is asked again: every minute at first, and after three noes less and less often, up to every ten minutes. All watches of an agent share one answer, because asking can start its program. When the user comes back to the window, or writes or chooses something in a chat, it is asked at once. When the engine hears a yes in its own look at the agents, such as after signing in in a terminal, the watch goes on at once too. When it says yes and a turn still fails on it before the agent did anything, the next one waits twice as long each time, up to half an hour, or until the user comes back; a try because of that does not count. After five the user gets a card. That goes away when they choose Go on, or when the agent said no and then yes. A turn in which the agent did something counts as cut off.
 - `tests/watch-again.test.ts` breaks off each of these steps, before and after it arrived, and with an engine that stops.
 - The mark names the installation. When another Puffin works on the same pull request, this one stops.
 - **What stays possible:** GitHub has no key that refuses a second answer. If it shows an answer much later than it took it, a double one could follow. We rather stop and ask than send again.

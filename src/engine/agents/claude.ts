@@ -96,7 +96,7 @@ export class ClaudeAgent implements AgentAdapter {
     try {
       const program = await findClaude();
       await checkVersion(program);
-      const signedIn = await isSignedIn(program);
+      let signedIn = await isSignedIn(program);
       // Without a sign-in it may not give its models, and that is not what is wrong.
       const found = await modelsOf(program, this.dataFolder, process).catch((error: unknown) => {
         if (signedIn) throw error;
@@ -104,6 +104,7 @@ export class ClaudeAgent implements AgentAdapter {
       });
       agent.models = found?.models ?? [];
       if (found) this.modelNames = found.names;
+      signedIn ||= found?.hasKey ?? false; // Its short answer has been wrong. A session knows what it works with.
       agent.subscription = found?.subscription;
       agent.defaultModelId = agent.models[0]?.id ?? null;
       if (!signedIn) throw notSignedIn('Puffin notices it by itself.');
@@ -524,8 +525,8 @@ const ASKS_COMMANDS = new Set(['ask', 'plan']);
 
 /** What `claude` offers this user. */
 const modelsOf = (program: ClaudeProgram, dataFolder: string, process: (pid: number) => void) =>
-  askClaude(program, dataFolder, process, async (session): Promise<{ models: AgentModel[]; names: Map<string, string>; subscription: Subscription | undefined }> => {
-    const [found, subscription] = await Promise.all([session.supportedModels(), subscriptionOf(session)]);
+  askClaude(program, dataFolder, process, async (session): Promise<{ models: AgentModel[]; names: Map<string, string>; subscription: Subscription | undefined; hasKey: boolean }> => {
+    const [found, subscription, { tokenSource = 'none', apiKeySource = 'none' }] = await Promise.all([session.supportedModels(), subscriptionOf(session), session.accountInfo()]);
     const off = modesTurnedOff(program.env).map((modeId) => ({ modeId, reason: 'You turned this off in your Claude settings.' }));
     const withoutAuto: AgentModel['withoutModes'] = off.some(({ modeId }) => modeId === 'auto') ? [] : [{ modeId: 'auto', reason: 'Claude Code does not offer Auto for this model.' }];
     const models = found.map((model) => ({
@@ -539,7 +540,7 @@ const modelsOf = (program: ClaudeProgram, dataFolder: string, process: (pid: num
     // “Default” comes first, and is the same model as one with a name.
     const names = new Map(found.map((model) => [model.resolvedModel ?? model.value, model.displayName]));
     for (const { value, resolvedModel } of found) names.set(value, names.get(resolvedModel ?? value)!);
-    return { models, names, subscription };
+    return { models, names, subscription, hasKey: tokenSource !== 'none' || apiKeySource !== 'none' };
   });
 
 /** The name of this call may change. Then nothing is shown, and nobody waits long for it. */

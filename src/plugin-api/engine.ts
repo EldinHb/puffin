@@ -1,5 +1,5 @@
 import type { z } from 'zod';
-import type { ChangedFile, Chat, ChatRepository, Item, Manifest, Params, Place, Source, TestRun, Turn } from '../protocol/index.ts';
+import type { ChangedFile, Chat, ChatRepository, Item, KeptCommit, Manifest, Params, Problem, Place, Source, TestRun, Turn } from '../protocol/index.ts';
 import type { CallParams, CallResult, Contract, TopicParams, TopicValue } from './contract.ts';
 
 /** The part of a plugin that runs in the engine. */
@@ -60,17 +60,20 @@ export interface Host {
   moves: {
     switchTo(repositoryId: string, branch: string): Promise<SavedElsewhere[]>;
     /** Brings the open branch together with this commit, which goes by this name. Without `how` it only goes forward, or is refused with "diverged". */
-    goTo(repositoryId: string, commit: string, how: 'merge' | 'rebase' | null, name: string): Promise<SavedElsewhere[]>;
+    goTo(repositoryId: string, commit: string, how: 'merge' | 'rebase' | null, name: string): Promise<{ saved: SavedElsewhere[]; /** Commits of the user whose change the others have already, after a rebase. */ leftOut: KeptCommit[] }>;
     /** Paths are from the top of the repository. They become as in the last commit. */
     discard(repositoryId: string, paths: string[]): Promise<{ undo: string; saved: SavedElsewhere[] }>;
     bringBack(repositoryId: string, undo: string): Promise<SavedElsewhere[]>;
     /** What programs still wrote in replaced files a moment later, until `forgetSaved`. */
     saved(repositoryId: string): SavedElsewhere[];
+    /** Also forgets `discarded`. */
     forgetSaved(repositoryId: string): void;
+    /** A discard that a crash cut off and that Puffin finished later, so that nobody got its `undo`. */
+    discarded(repositoryId: string): { undo: string; files: string[] } | null;
     /** Returns what ends it. */
     onSaved(tell: () => void): () => void;
-    /** Puts copies away, before git itself changes these files. Inside `inTurn`. */
-    keepCopies(top: string, paths: string[], what: string): Promise<void>;
+    /** For what git itself goes back to, with `work`: what only the user has stays with Puffin. Returns the commits that no branch has any more. Inside `inTurn`. */
+    goBack(top: string, about: { to: string; changed: string[]; what: string }, work: () => Promise<void>): Promise<KeptCommit[]>;
   };
   /**
    * A branch on a remote that the plugin follows by itself. Nothing of the repository starts, so also no
@@ -96,6 +99,16 @@ export interface Host {
   };
   /** Notes a fault of work that nobody waits for, without its message: that can hold a secret. */
   fault(during: string, error: unknown): void;
+  /** Something was done that can have changed files, such as a command in a terminal. Not needed after `inTurn` and `moves`. */
+  acted: () => void;
+  /** Tells when the user, an agent or a program in a terminal can have changed files, and when the user comes back to the window. Returns what ends it. */
+  onActed(tell: () => void): () => void;
+  /** Tells when the user comes back to the window, or writes or chooses something in a chat. Returns what ends it. */
+  onUser(tell: () => void): () => void;
+  /** Tells when an agent that said that nobody is signed in says that somebody is, such as after signing in in a terminal. Returns what ends it. */
+  onSignedIn(tell: (agentId: string) => void): () => void;
+  /** False while every window that follows something is hidden. `onActed` tells when that ends. */
+  isInView(): boolean;
   /** `running` says something else now. After a call it is asked by itself. */
   changed(): void;
   /** The folders of the user that they trust. */
@@ -124,6 +137,10 @@ export interface Host {
     stop(chatId: string): void;
     /** Lets the agent do something that the user asked with a button. Refused while it works. */
     ask(chatId: string, text: string): void;
+    /** Asks this agent now whether somebody is signed in. Null when somebody is, and otherwise what it says. What starts an agent by itself asks this first, and starts nothing while it says no. */
+    signedOut(agentId: string): Promise<Problem | null>;
+    /** Whether this turn failed because nobody was signed in, before the agent did anything. False when that is not known. */
+    didNothing(turnId: string): boolean;
     /** The last turn, once no agent is working in the chat. Also after a restart. */
     afterTurn(chatId: string): Promise<Turn>;
     /** An item in the last turn of the chat, such as a draft that waits for the user. Returns its id. With an `id` that is there already, nothing happens. */

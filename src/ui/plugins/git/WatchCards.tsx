@@ -116,10 +116,11 @@ const TITLES: Record<WatchItem['why'], string> = {
   sensitive: 'Look at this before it is sent',
   rounds: 'There are new comments',
   limit: 'Stopped at the limit',
+  'signed-out': 'Nobody is signed in to the agent',
   'unknown-send': 'It is not sure that this was sent',
 };
-/** On these Puffin asks no agent, so words for it would go nowhere. */
-const WITHOUT_WORDS: WatchItem['why'][] = ['stranger', 'unknown-send'];
+/** On these words for the agent would go nowhere, or solve nothing. */
+const WITHOUT_WORDS: WatchItem['why'][] = ['stranger', 'unknown-send', 'signed-out'];
 
 export function WatchCard({ item }: { item: WatchItem }) {
   const { why, state, asksFor = [] } = item;
@@ -174,7 +175,7 @@ export function WatchCard({ item }: { item: WatchItem }) {
         <form onSubmit={submit}>
           {asksFor.length > 0 && (
             <fieldset>
-              <legend>The tests asked for this, and it is closed. What you open the agent can read too, and it can end up in the pull request.</legend>
+              <legend>What do you want to open? It can end up in the pull request.</legend>
               {asksFor.map((place) => (
                 <label key={place} className="tickline">
                   <input type="checkbox" checked={open.includes(place)} onChange={() => setOpen((all) => (all.includes(place) ? all.filter((one) => one !== place) : [...all, place]))} />

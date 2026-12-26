@@ -30,6 +30,8 @@ The engine is a process of its own. After the app quits it finishes its turns, a
 
 **Going back to an older version.** Before a new version changes the database, it keeps the whole of it as `puffin-before-v<n>-<time>.db`, for 30 days. When that copy cannot be made, nothing changes and Puffin does not start. To go back: quit Puffin and wait until its engine has stopped, move `puffin.db`, `puffin.db-wal` and `puffin.db-shm` away, and rename the copy to `puffin.db`. What you did since then is in the files that you moved.
 
+**What an older version can read.** Records are checked when they are read, and an older Puffin calls a database damaged when it meets a word that it does not know. So whoever adds a kind of item, or a value to a list of words in a stored record, raises the data version: a new step at the end of `MIGRATIONS` in `src/engine/store.ts`, an empty one when the tables stay as they are. The older Puffin then says that the data was made by a newer version. `tests/stored-values.test.ts` fails when this is forgotten. It knows the words by `tests/stored-values.json`; after raising the version, `npx vitest run tests/stored-values.test.ts -u` writes that file again. The test does not see what the engine keeps for itself, such as a job or what a plugin stores, so think of those yourself. When two branches add a step, the one that reaches the user first gets the lower number, and a step that was released never moves.
+
 **When something is wrong around it.** A data folder that cannot be used gives a system dialog, and the app ends. When the engine cannot start, its exit code says why (`src/system/problems.ts`): a damaged database, one of a newer version, a full disk, no permission. Errors of files go through `explained` there, so that a person reads which file or folder it is and what to do.
 
 **A damaged database** is found at the start with SQLite's quick check, which took 0.4 seconds for 400 MB. Nothing happens until the user chooses to start fresh. Then `src/engine/rescue.ts` reads a copy, puts what it can read in a new database, and renames the old file to `puffin-damaged-<time>.db`. Puffin never deletes that file. When the first page is damaged nothing can be read, and Puffin says that no chats were saved. Damage inside the text of one message is not found at the start, only when that chat is opened.
@@ -202,6 +204,8 @@ With the fake agent these play in memory, and nothing is sent:
 | Do | Shows |
 | --- | --- |
 | Write a file with “somebody else” in it | It changes on the disk a moment later |
+| Save a file with “all at once” in it | A refusal, as of a file with mixed line ends in which too much changed |
+| Save a file with “half a character” in it | A refusal, as when the file would not read back as the text in the editor |
 | `serve`, `flood`, `exit` in a terminal | A program that goes on, 3 MB of output, the end |
 | Commit with “hook” in the message | A hook that says no |
 | Fetch, then pull | Both sides have new commits |
@@ -221,7 +225,7 @@ With the real agents files, search, terminal, git and GitHub are real, watching 
 
 `src/engine/agents/claude.ts` runs the `claude` you installed, through the Agent SDK. Nothing else imports the SDK, and `overrides` in `package.json` keeps npm from downloading the SDK's own copy of `claude`. Each turn is one process that resumes the session. Tested with Claude Code 2.1.358 and SDK 0.3.358; it needs 2.1.327 or later. After a rewind it goes on in a fork at the last message that still counts. The cost is asked after each step, with a function of the SDK that is still marked as experimental, so that a limit stops a turn halfway; without it the limit counts from the end of the turn.
 
-**Sign-in** happens in `claude` itself. Puffin only asks it whether somebody is signed in, and passes the environment of your shell on, as a terminal does. While something is wrong it looks again every five seconds. A no stops nobody, because `claude` can say it wrongly, also for a minute on end: the agent stays as it was, and after three in a row a quiet line says what `claude` says. Only a turn that fails on it counts. When the agent did nothing yet, Puffin tries that turn twice more, three seconds apart, and then the chat says what to do. The same goes for the other agents. The log has when `claude` began to say no, and when it stopped.
+**Sign-in** happens in `claude` itself. Puffin only asks it whether somebody is signed in, and passes the environment of your shell on, as a terminal does. While something is wrong it looks again every five seconds. A no stops nobody, because `claude` can say it wrongly, also for a minute on end: the agent stays as it was, and after three in a row a quiet line says what `claude` says. Only a turn that fails on it counts. What starts by itself, such as a watch, does wait for a yes (`chats.signedOut` for a plugin), or it would fail all night. When the agent did nothing yet, Puffin tries that turn twice more, three seconds apart, and then the chat says what to do. The same goes for the other agents. The log has when `claude` began to say no, and when it stopped.
 
 **The environment** of the agent is that of your terminal, with your GitHub tokens and SSH agent, because signing in, projects and `gh` need it. With the sandbox on, those two are taken out. Puffin's own git commands get only a few variables, such as `PATH` and `HOME`.
 
@@ -421,12 +425,16 @@ A word in the message chooses what it does:
 | `long` | About eight seconds of Markdown: headings, code, a table, many paragraphs |
 | `job` in the first message | Work in copies, with an open result. Of a repository with commands, the setup and tests run; one with `fail` in it fails |
 | `clash`, `editing`, `unplugged`, `halfway` in that same message | The first Accept is refused by newer commits, by a file you are editing, because the repository is away, or is done in part (with two repositories) |
-| `torn` in that same message | The first Accept is broken off before any repository has the work |
+| `torn` in that same message | The first Accept is broken off before any repository has the work. With another commit message the next one is refused, as one that is half done |
+| `unfinished` in that same message | The first Accept is half done. Throwing away and rewinding are refused until Accept, or a message, finishes it |
+| `jammed` in that same message | Puffin cannot put the files in the copy after a rewind or after throwing away. “Bring it up to date” or a message does it |
 | `clash` and `unsolved` in that same message | After “Let the agent solve it” a file still clashes (`clashes`), until the agent goes on or you say that you solved it (`lookAgain`). With `stubborn` too: the first time that you say so it still clashes. With `photo` too: what clashes is a picture that is no change |
+| `unreadable` | Puffin cannot look at what that turn changed, until “Bring it up to date” |
 | `rewritten` in the first message | The first Accept is refused, because the branch was rewritten (`outdated`). Bringing it up to date starts no turn |
 | `program`, `picture`, later too | A file that can now be run as a program (`canRun`); one that is not text (`isBinary`) |
 | `both`, `submodule`, `hook`, `why`, later too | Changes in every repository; a gap; a commit hook that Accept does not run (`skippedHooks`); a turn that changes nothing |
 | `other branch` | Commits on `feature` in the copy, which are not in the result (`worktree.kept`), for removing the chat |
+| `take the rest back`, `leave out`, later too | The agent takes back what is not accepted yet; Puffin leaves changes out and says so in the chat (`about` of a step) |
 | `large` | A changed file of 20,000 lines |
 | `newer` in the first message | Accept finds three newer commits on the branch and takes the work in beside them (`accepted.newer`) |
 | `elsewhere`, `saving` in the first message | Accept only moves the branch (`accepted.isElsewhere`); a file was saved during it (`accepted.saved`) |

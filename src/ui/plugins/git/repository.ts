@@ -1,5 +1,5 @@
 import type { git as contract, GitFile, GitState, PushPlan } from '../../../plugins/git/contract.ts';
-import { toProblem, type Problem } from '../../../protocol/index.ts';
+import { toProblem, type KeptCommit, type Problem } from '../../../protocol/index.ts';
 import type { SavedFile } from '../../chat/replaced.ts';
 import { fileKey, wanted } from '../../changes/open.ts';
 import { onBack } from '../../client.ts';
@@ -112,15 +112,20 @@ export async function discard(repositoryId: string, files: GitFile[]) {
     const { undo, saved } = await link.call('discard', { repositoryId, paths: files.map(({ path }) => path) });
     showSnack(`The changes in ${named(files)} are gone.`, {
       name: `Bring back the changes in ${named(files)}`,
-      run: () => void act(repositoryId, 'other', () => link.call('bringBack', { repositoryId, undo })).then((works) => works && say('The changes are back')),
+      run: () => void bringBack(repositoryId, undo),
     });
     return { saved };
   });
 }
 
+export async function bringBack(repositoryId: string, undo: string) {
+  if (await act(repositoryId, 'other', () => link.call('bringBack', { repositoryId, undo }))) say('The changes are back');
+}
+
 export async function forgetSaved(repositoryId: string) {
   change(repositoryId, { saved: [] });
-  if (stateOf(repositoryId)?.saved.length) await act(repositoryId, 'other', async () => void (await link.call('forgetSaved', { repositoryId })));
+  const state = stateOf(repositoryId);
+  if (state?.saved.length || state?.discarded) await act(repositoryId, 'other', async () => void (await link.call('forgetSaved', { repositoryId })));
 }
 
 /** Shows all changes of a repository, at this file. */
@@ -133,7 +138,7 @@ export function openDiff(repositoryId: string, path?: string) {
 // ---- Commit ----
 
 /** What the user wrote for the next commit, by repository. */
-export const messages = savedStore<Record<string, string>>('commit-messages', {}, (saved) =>
+export const messages = savedStore<Record<string, string>>('git-messages', {}, (saved) =>
   isRecord(saved) ? Object.fromEntries(Object.entries(saved).filter((one): one is [string, string] => typeof one[1] === 'string')) : null,
 );
 export const write = (repositoryId: string, text: string) => messages.set((all) => ({ ...all, [repositoryId]: text }));
@@ -186,8 +191,16 @@ export async function push(repositoryId: string, plan: PushPlan) {
 }
 
 export async function pull(repositoryId: string, how: 'merge' | 'rebase' | null = null) {
-  const works = await act(repositoryId, 'pull', () => link.call('pull', { repositoryId, how }), ({ code }) => (code === 'diverged' ? 'bring-together' : null));
-  if (works) say('Pulled');
+  let leftOut: KeptCommit[] = [];
+  const pulling = async () => {
+    const done = await link.call('pull', { repositoryId, how });
+    leftOut = done.leftOut;
+    return done;
+  };
+  const works = await act(repositoryId, 'pull', pulling, ({ code }) => (code === 'diverged' ? 'bring-together' : null));
+  if (!works) return;
+  if (leftOut.length) showSnack(`Pulled. ${namesOf(leftOut)} ${leftOut.length === 1 ? 'is' : 'are'} left out, because the same change is there already.`);
+  else say('Pulled');
 }
 
 export async function lookForNew(repositoryId: string) {
@@ -208,7 +221,13 @@ export async function removeBranch(repositoryId: string, branch: string) {
   if (await act(repositoryId, 'other', async () => void (await link.call('removeBranch', { repositoryId, branch })))) showSnack(`${branch} is removed.`);
 }
 
-export const giveUp = (repositoryId: string) => act(repositoryId, 'other', async () => void (await link.call('giveUp', { repositoryId })));
+export const giveUp = (repositoryId: string) =>
+  act(repositoryId, 'other', async () => {
+    const { commits } = await link.call('giveUp', { repositoryId });
+    if (commits.length) showSnack(`${namesOf(commits)} ${commits.length === 1 ? 'is' : 'are'} on no branch any more. Look under Settings, Kept files.`);
+  });
+
+const namesOf = (commits: KeptCommit[]) => `“${commits[0]!.title}”${commits.length > 1 ? ` and ${plural(commits.length - 1, 'more commit')}` : ''}`;
 
 export const branchName = ({ branch, head }: Pick<GitState, 'branch' | 'head'>) => branch ?? (head ? `No branch, at ${head.slice(0, 7)}` : 'No branch');
 

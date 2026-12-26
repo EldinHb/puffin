@@ -16,6 +16,8 @@ const MOST = 500_000;
 const LINES = 5000;
 /** How often it looks which program runs, in milliseconds. */
 const LOOK = 1000;
+/** How long a terminal is quiet when what the user entered is done, in milliseconds. */
+const SETTLED = 100;
 /** How often a copy hears that somebody still works in it. */
 const LOOK_AT_COPY = 6 * 60 * 60 * 1000;
 /** How long a shell gets to end. */
@@ -34,12 +36,15 @@ class Shell {
   private isLooking = false;
   /** Something happened since it last looked which program runs. */
   private isUnsure = true;
+  /** The user entered something, and what came of it is not quiet yet. */
+  private hasEntered = false;
+  private settling: NodeJS.Timeout | undefined;
   private readonly followers = new Set<(value: Shown) => void>();
   private readonly screen: headless.Terminal;
   private readonly writer = new serialize.SerializeAddon();
   private readonly gone: Promise<void>;
 
-  constructor(place: Terminal['place'], private readonly pty: IPty, private readonly shell: string, private readonly changed: () => void) {
+  constructor(place: Terminal['place'], private readonly pty: IPty, private readonly shell: string, private readonly changed: () => void, private readonly acted: () => void) {
     this.about = { id: randomUUID(), place, startedAt: Date.now(), program: null, endedWith: null };
     this.screen = new headless.Terminal({ cols: pty.cols, rows: pty.rows, scrollback: LINES, allowProposedApi: true });
     this.screen.loadAddon(this.writer);
@@ -50,7 +55,9 @@ class Shell {
     pty.onData((text) => this.show(text));
     this.gone = new Promise((done) => {
       pty.onExit(({ exitCode, signal }) => {
+        clearTimeout(this.settling);
         this.about = { ...this.about, program: null, endedWith: signal ? 128 + signal : exitCode };
+        acted();
         for (const send of this.followers) send({ type: 'ended', code: this.about.endedWith! });
         changed();
         done();
@@ -64,6 +71,10 @@ class Shell {
 
   private show(text: string) {
     this.isUnsure = true;
+    if (this.hasEntered) {
+      clearTimeout(this.settling);
+      this.settling = setTimeout(() => this.settled(), SETTLED);
+    }
     this.unread += text.length;
     this.screen.write(text, () => {
       this.unread -= text.length;
@@ -88,9 +99,16 @@ class Shell {
     this.hold();
   }
 
+  /** The shell itself did what the user entered, such as `echo x > file`. A program that began is seen by `look`. */
+  private settled() {
+    this.hasEntered = false;
+    this.acted();
+  }
+
   type(text: string) {
     if (!this.isRunning) return;
     this.isUnsure = true;
+    if (/[\r\n]/.test(text)) this.hasEntered = true;
     this.pty.write(text);
   }
 
@@ -134,6 +152,7 @@ class Shell {
     if (!this.isRunning || program === this.about.program) return;
     this.about = { ...this.about, program };
     this.changed();
+    if (program === null) this.acted();
   }
 
   private isInFront() {
@@ -188,7 +207,7 @@ export const terminalPlugin = {
           let one: Shell;
           try {
             await access(shell, constants.X_OK); // Otherwise it begins, and ends at once without a word.
-            one = new Shell(place, spawn(shell, ['-l'], { name: 'xterm-256color', cols: columns, rows, cwd: folder, env: forShell(env) }), shell, changed);
+            one = new Shell(place, spawn(shell, ['-l'], { name: 'xterm-256color', cols: columns, rows, cwd: folder, env: forShell(env) }), shell, changed, host.acted);
           } catch {
             throw new ProblemError('command-failed', `Your shell ${shell} does not start.`, 'Look at SHELL in the settings of your system.');
           }

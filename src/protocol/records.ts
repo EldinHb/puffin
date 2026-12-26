@@ -164,6 +164,9 @@ export const Worktree = z.object({
 });
 export type Worktree = z.infer<typeof Worktree>;
 
+export const KeptCommit = z.object({ id, title: z.string() });
+export type KeptCommit = z.infer<typeof KeptCommit>;
+
 /**
  * Something that Puffin took away or replaced. It deletes nothing of the user at once: it moves to a
  * place of its own on the same disk, and stays there for 14 days on which Puffin runs. Days on which
@@ -192,9 +195,11 @@ export const Kept = z.object({
   until: z.number().nullable(),
   /** The folder where it is now. */
   place: z.string(),
-  /** For "replaced", "replaced-by-git" and "brought-back": which files, seen from `from` and from `place`. At most 200; `fileCount` counts all. */
+  /** For "replaced", "replaced-by-git" and "brought-back": which files, seen from `from` and from `place`. When some were only staged, they are in `old` and in `staged` below `place`. At most 200; `fileCount` counts all. */
   files: z.array(z.string()),
   fileCount: z.number().int(),
+  /** Commits that were on no branch any more, newest first. `git branch <name> <id>` brings them back. */
+  commits: z.array(KeptCommit).default([]),
   /** Folders such as `node_modules/` that did not stay as a whole: what the setup command made there and nobody changed is left out. */
   leftOut: z.array(z.string()),
   /** In bytes. Deleting it can free less, because files are shared with others as long as they are the same. */
@@ -678,6 +683,7 @@ export const WatchItem = z.object({
     'sensitive', // the work or an answer holds something that Puffin does not send by itself, such as a key or a change of a workflow
     'rounds', // the set number is reached
     'limit',
+    'signed-out', // nobody is signed in to the agent
     'unknown-send', // Puffin cannot find out whether something was sent
   ]),
   /** For the user, in the words of Puffin. */

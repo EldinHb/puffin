@@ -2,17 +2,18 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect } from 'vitest';
 import type { TurnEvents, TurnInput } from '../src/engine/agents/agent.ts';
-import type { RoundItem, WatchItem } from '../src/protocol/index.ts';
+import { FakeAgent } from '../src/engine/agents/fake.ts';
+import type { Problem, RoundItem, WatchItem } from '../src/protocol/index.ts';
 import { gitWith } from '../src/plugins/git/engine.ts';
 import { agentThat, eventually, naming, online, start, stop, type TestClient } from './engine-client.ts';
-import { GitHubStandIn, type Pull, type Repo } from './github.ts';
-import { agentIds, AT, callTool, github as before, opened } from './github-client.ts';
+import type { GitHubStandIn, Pull, Repo } from './github.ts';
+import { agentIds, AT, callTool, gitHubOnPath, github as before, opened } from './github-client.ts';
 import { copiesOf, git, gitIn, home, project, write } from './worktree-client.ts';
 
 // Watching a pull request, with the stand-in for GitHub, real git and an agent that does what a test says.
 
 /** Fast enough for a test. */
-const paces = { look: 50, again: 50, pause: 1, watch: { tick: 20, short: 40, full: 200, quiet: 30 } };
+export const paces = { look: 50, again: 50, pause: 1, watch: { tick: 20, short: 40, full: 200, quiet: 30 } };
 export const plugin = gitWith(paces);
 
 export let github: GitHubStandIn;
@@ -31,13 +32,22 @@ export const fixes: Works = async (input) => {
   await answers(input, {});
 };
 
+/** What the agent itself says about signing in. */
+export let saysNo: Problem | null = null;
+export const says = (problem: Problem | null) => (saysNo = problem);
+/** How often it was asked. */
+export let asks = 0;
+
 const agent = { ...agentThat(async (input, events) => {
   turns.push(input);
   events.session('talk');
   await work(input, events);
   events.text('said', 'Done.');
+}, async () => {
+  asks++;
+  return { ...(await new FakeAgent().describe()), problem: saysNo };
 }), worksAlone: true };
-export const run = () => start(0, agent, undefined, (store, queue) => copiesOf(store, queue), [plugin]);
+export const run = (made = plugin) => start(0, agent, undefined, (store, queue) => copiesOf(store, queue), [made]);
 
 /** Not in the temporary folder, where Puffin does not push. */
 let remotes: string;
@@ -48,7 +58,7 @@ beforeEach(async () => {
   const base = join(import.meta.dirname, '../.test-work');
   mkdirSync(base, { recursive: true });
   remotes = realpathSync.native(mkdtempSync(join(base, 'w-')));
-  github = await GitHubStandIn.start(home);
+  github = await gitHubOnPath();
   rmSync(join(home, 'garden-greenhouse.git'), { recursive: true });
   gitIn(home, 'config', '--global', '--remove-section', `url.${join(home, 'garden-greenhouse.git')}`);
   repo = github.add(home, AT, remotes);
@@ -64,6 +74,7 @@ beforeEach(async () => {
   repo.pulls.push(pull);
   turns = [];
   work = fixes;
+  saysNo = null;
   await run();
 });
 afterEach(() => {

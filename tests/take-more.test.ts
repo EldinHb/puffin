@@ -125,6 +125,12 @@ test('both sides have new commits: it asks how, and refuses the same lines witho
     expect(git('log', '--format=%s|%an|%cn', `${theirs}..HEAD`).split('\n')).toEqual(['add last.txt|Else|Ada', 'add mine.txt|Else|Ada']);
     expect([git('merge-base', theirs, 'HEAD'), git('status', '--short'), statSync(join(clean, 'dirty.txt')).size]).toEqual([theirs, '?? dirty.txt', 8]);
 
+    // One that is empty on purpose stays, and what is left out has a name.
+    git('reset', '-q', '--hard', mine);
+    git('commit', '-q', '--allow-empty', '-m', 'start the build');
+    expect((await moves.goTo(id, theirs, 'rebase', 'origin/main')).leftOut.map(({ title }) => title)).toEqual(['add same.txt']);
+    expect(git('log', '--format=%s', `${theirs}..HEAD`).split('\n')).toEqual(['start the build', 'add last.txt', 'add mine.txt']);
+
     git('reset', '-q', '--hard', mine);
     commitIn('ours\n', 'theirs.txt');
     const before = bytes();

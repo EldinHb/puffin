@@ -607,7 +607,8 @@ function ignoresCapitals(repository: string): boolean {
   return own !== undefined && own.ino === other?.ino;
 }
 
-const inOneCase = (name: string) => name.normalize().toLowerCase();
+/** The same for two names that can be of one file, where capitals and accents do not count. */
+export const inOneCase = (name: string) => name.normalize().toLowerCase();
 
 /** What was in a folder, by each way to write a name. It holds for as long as the folder has the same time. */
 export type Listed = Map<string, { changedAt: number | undefined; isSure: boolean; names: Map<string, string> }>;

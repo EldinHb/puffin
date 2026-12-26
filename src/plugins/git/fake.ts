@@ -7,6 +7,9 @@ import { git as contract, manifest, type Commit, type GitFile, type GitState, ty
 
 /** While a file with this name is in the data folder, where the engine runs, nobody is signed in to GitHub. */
 const SIGNED_OUT = 'github-signed-out';
+/** The same for `gh` that is not there, and for a repository that is not on GitHub. */
+const NO_GH = 'github-no-gh';
+const ELSEWHERE = 'not-on-github';
 const HOUR = 60 * 60 * 1000;
 const ME = { login: 'sam', isBot: false };
 const NOOR = { login: 'noor', isBot: false };
@@ -32,10 +35,12 @@ const PULLS: { number: number; title: string; isMine: boolean; says: { id: strin
   },
   {
     number: 44, title: 'Read the soil data', isMine: true, says: [{ id: 'c4', author: 'noor', text: 'Test this with the real soil data.', path: 'src/soil.ts' }],
-    stops: { why: 'tests-fail', text: 'The tests still fail after the agent tried to solve it. They asked for something that is closed. Nothing was pushed or answered.', note: 'Error: EPERM: operation not permitted, open \'/data/soil.csv\'\n1 failed, 11 passed', asksFor: ['/data/soil.csv', 'localhost:5432'] },
+    stops: { why: 'tests-fail', text: 'The tests still fail after the agent tried to solve it. They ask for something of yours that is closed when an agent works by itself. The sandbox refused them /data/soil.csv. The tests say that they need localhost:5432. Puffin cannot tell whether that is so. You can open it for this pull request. Then the agent can read it too.', note: 'Error: EPERM: operation not permitted, open \'/data/soil.csv\'\n1 failed, 11 passed', asksFor: ['/data/soil.csv', 'localhost:5432'] },
   },
   { number: 38, title: 'Read the forecast in parts', isMine: false, stops: null, says: [] },
 ];
+
+const file = (path: string, change: GitFile['change'], staged: GitFile['staged'] = 'no'): GitFile => ({ path, from: null, change, staged, version: '1' });
 
 /** Plays git and GitHub in memory. No program runs, and nothing is sent. */
 export const fakeGit = (pace = 15) => ({
@@ -56,14 +61,13 @@ export const fakeGit = (pace = 15) => ({
     const of = (id: string) => {
       let one = repositories.get(id);
       if (!one) {
-        const file = (path: string, change: GitFile['change'], staged: GitFile['staged'] = 'no'): GitFile => ({ path, from: null, change, staged, version: '1' });
         const newest = commit('Warn for frost at night');
         const log = [newest, ...Array.from({ length: 249 }, (_, at) => ({ id: `${(at + 1).toString().padStart(3, '0')}beef`, title: `Look after plant ${249 - at}`, author: at % 3 ? 'Sam' : 'Noor', at: newest.at - (at + 1) * 5 * HOUR }))];
         one = {
           log,
           state: {
             branch: 'main', head: newest.id, busyWith: null, upstream: { name: 'origin/main', ahead: 1, behind: 0, fetchedAt: Date.now() - HOUR }, unpushed: [newest],
-            files: [file('README.md', 'changed', 'yes'), file('src/frost/warning.ts', 'changed'), file('src/plants.ts', 'changed', 'part'), file('notes.txt', 'added')], saved: [],
+            files: [file('README.md', 'changed', 'yes'), file('src/frost/warning.ts', 'changed'), file('src/plants.ts', 'changed', 'part'), file('notes.txt', 'added')], saved: [], discarded: null,
           },
           branches: ['main', 'summer', 'old-idea'], remote: 2, undo: new Map(), plan: null,
         };
@@ -81,8 +85,11 @@ export const fakeGit = (pace = 15) => ({
     };
 
     // ---- GitHub ----
+    // In the words of address.ts and github.ts.
     const problem = (): Problem | null =>
-      existsSync(SIGNED_OUT) ? { code: 'github-unavailable', message: 'You are not signed in to GitHub.', fix: 'Run `gh auth login` in a terminal. Puffin notices it by itself.' } : null;
+      existsSync(ELSEWHERE) ? { code: 'github-unavailable', message: 'No remote of this repository is on GitHub.', fix: 'Add one in a terminal with `git remote add origin <address>`.' }
+      : existsSync(NO_GH) ? { code: 'github-unavailable', message: 'GitHub’s program `gh` is not on this computer.', fix: 'Install it, for example with `brew install gh`, and sign in with `gh auth login`. Puffin notices it by itself.' }
+      : existsSync(SIGNED_OUT) ? { code: 'github-unavailable', message: 'You are not signed in to GitHub.', fix: 'Run `gh auth login` in a terminal. Puffin notices it by itself.' } : null;
     const signedIn = () => {
       const wrong = problem();
       if (wrong) throw new ProblemError(wrong.code, wrong.message, wrong.fix);
@@ -127,7 +134,11 @@ export const fakeGit = (pace = 15) => ({
       if (isOver()) return host.chats.changeItem(itemId, { state: 'stopped' });
       if (turn.state !== 'done') {
         host.chats.changeItem(itemId, { state: 'stopped' });
-        host.chats.addItem(watch.chatId, { kind: 'watch', source: watch.source, why: 'tests-fail', text: 'The agent stopped before the work was finished. Nothing was pushed or answered.', note: null, comments: [], state: 'open' });
+        const isSignedOut = turn.problem?.code === 'agent-not-signed-in';
+        host.chats.addItem(watch.chatId, {
+          kind: 'watch', source: watch.source, why: isSignedOut ? 'signed-out' : 'tests-fail', note: null, comments: [], state: 'open',
+          text: `${isSignedOut ? 'The agent could not begin 5 times. Nobody is signed in to the fake agent. Sign in in a terminal. Then choose Go on.' : 'The agent stopped before the work was finished.'} Nothing was pushed or answered.`,
+        });
         return void setWatch(now, { state: 'needs-you' });
       }
       setWatch(now, { state: 'sending' });
@@ -187,6 +198,16 @@ export const fakeGit = (pace = 15) => ({
           const { upstream, unpushed } = of(repositoryId).state;
           of(repositoryId).log.unshift(made);
           change(repositoryId, { head: made.id, files: files.filter(({ staged }) => staged !== 'yes').map((file) => ({ ...file, staged: 'no' })), unpushed: [made, ...unpushed], upstream: upstream && { ...upstream, ahead: upstream.ahead + 1 } });
+          // What git or Puffin itself left behind, for the window.
+          const { files: left } = of(repositoryId).state;
+          if (message.includes('stash')) change(repositoryId, { busyWith: 'clash', files: [...left, file('src/beds.ts', 'conflict')] });
+          if (message.includes('half a rebase')) change(repositoryId, { busyWith: 'rebase', files: [...left, file('src/beds.ts', 'conflict')] });
+          if (message.includes('cut off')) {
+            const undo = String(++count);
+            const gone = ['src/a.ts', 'src/b.ts', 'src/c.ts', 'src/d.ts'].map((path) => file(path, 'changed'));
+            of(repositoryId).undo.set(undo, gone);
+            change(repositoryId, { discarded: { undo, files: gone.map(({ path }) => path) } });
+          }
           return { commit: made.id };
         },
         discard: ({ repositoryId, paths }) => {
@@ -206,10 +227,10 @@ export const fakeGit = (pace = 15) => ({
           const files = one.undo.get(undo);
           if (!files) throw new ProblemError('too-late', 'Puffin does not have this any more.');
           one.undo.delete(undo);
-          change(repositoryId, { files: [...one.state.files, ...files] });
+          change(repositoryId, { files: [...one.state.files, ...files], ...(one.state.discarded?.undo === undo && { discarded: null }) });
           return { saved: [] };
         },
-        forgetSaved: ({ repositoryId }) => change(repositoryId, { saved: [] }),
+        forgetSaved: ({ repositoryId }) => change(repositoryId, { saved: [], discarded: null }),
         log: ({ repositoryId, after }) => {
           const { log } = of(repositoryId);
           const [first, before = '0'] = after?.split(' ') ?? [log[0]!.id];
@@ -246,9 +267,13 @@ export const fakeGit = (pace = 15) => ({
           for (let left = one.remote; left > 0; left--) one.log.unshift(commit(`Water plant ${left}`));
           one.remote = 0;
           change(repositoryId, { head: one.log[0]!.id, upstream: { ...upstream, ahead: upstream.ahead + (how === 'merge' ? 1 : 0), behind: 0, fetchedAt: Date.now() } });
-          return { saved: [] };
+          return { saved: [], leftOut: how === 'rebase' ? one.state.unpushed.filter(({ title }) => title.includes('twice')).map(({ id, title }) => ({ id, title })) : [] };
         },
-        giveUp: ({ repositoryId }) => change(repositoryId, { busyWith: null, files: of(repositoryId).state.files.filter((file) => file.change !== 'conflict') }),
+        giveUp: ({ repositoryId }) => {
+          const isRebase = of(repositoryId).state.busyWith === 'rebase';
+          change(repositoryId, { busyWith: null, files: of(repositoryId).state.files.filter((file) => file.change !== 'conflict') });
+          return { commits: isRebase ? [{ id: '7d1e5ed07d1e5ed0', title: 'Sort the beds' }, { id: '7d1e5ed17d1e5ed1', title: 'Name the beds' }] : [] };
+        },
         planPush: ({ repositoryId }) => {
           const one = of(repositoryId);
           const { branch, upstream, unpushed } = one.state;
@@ -372,9 +397,16 @@ export const fakeGit = (pace = 15) => ({
       topics: {
         state: state.topic,
         account: (_, send) => {
-          const wrong = problem();
-          send({ repository: 'garden/greenhouse', login: wrong ? null : ME.login, problem: wrong });
-          return () => {};
+          let told: string | null | undefined;
+          const look = () => {
+            const wrong = problem();
+            if (told === (wrong?.message ?? null)) return;
+            told = wrong?.message ?? null;
+            send({ repository: wrong ? null : 'garden/greenhouse', login: wrong ? null : ME.login, isOnGitHub: !existsSync(ELSEWHERE), problem: wrong });
+          };
+          look();
+          const timer = setInterval(look, 500);
+          return () => clearInterval(timer);
         },
         issues: ({ text }, send) => {
           const wrong = problem();

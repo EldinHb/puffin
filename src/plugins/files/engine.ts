@@ -1,11 +1,15 @@
+import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, lstatSync, readFileSync, renameSync } from 'node:fs';
-import { access, constants, copyFile, link, lstat, mkdir, open, readdir, readFile, rm, stat } from 'node:fs/promises';
+import { closeSync, existsSync, fsyncSync, ftruncateSync, lstatSync, openSync, readFileSync, renameSync, statSync, writeSync } from 'node:fs';
+import { access, chmod, constants, copyFile, link, lstat, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { platform } from 'node:os';
 import { basename, dirname, join } from 'node:path';
+import { promisify } from 'node:util';
 import type { EngineHalf, Host } from '../../plugin-api/index.ts';
 import { ProblemError, type Place } from '../../protocol/index.ts';
+import { looking } from '../looking.ts';
 import { inWords, isMissing, locate, locateContent } from '../paths.ts';
-import { oneAtATime, PASSING } from '../watched.ts';
+import { PASSING } from '../watched.ts';
 import { files as contract, manifest, type Entry, type FileText } from './contract.ts';
 import { bestOf } from './find.ts';
 import { isIgnored, Shown } from './shown.ts';
@@ -34,6 +38,17 @@ export const filesPlugin = {
 
     for (const { key, value } of host.store.list('removed:')) if ((value as Removed).at < Date.now() - KEEP_TIME) host.store.write({ [key]: undefined });
 
+    const notes = new Notes(host);
+    for (const { key, value } of host.store.list(WRITING)) {
+      try {
+        finishWriting(value as Written);
+        host.store.write({ [key]: undefined });
+      } catch (error) {
+        if (isMissing(error)) host.store.write({ [key]: undefined });
+        else host.fault('finishing a save', error); // At the next start again.
+      }
+    }
+
     /** Follows a place, with what to send for it. It is sent again when it is different. */
     async function follow<T>(place: Place, about: string, value: (one: Shown) => Promise<T>, concerns: (path: string) => boolean, send: (value: T) => void, refuse: (error: unknown) => void) {
       const key = JSON.stringify(place);
@@ -41,7 +56,7 @@ export const filesPlugin = {
       const isNew = !shown.has(key);
       shown.set(key, one);
       let last = '';
-      const tell = async () => {
+      const read = async () => {
         const now = await value(one).catch((error: unknown) => {
           throw inWords(error, about);
         });
@@ -49,10 +64,18 @@ export const filesPlugin = {
         if (text !== last && one.followers.has(follower)) send(now);
         last = text;
       };
-      const again = oneAtATime(tell, refuse);
+      // One after another, so that what was read first never comes last.
+      let line = Promise.resolve();
+      const tell = () => {
+        const mine = line.then(read);
+        line = mine.catch(() => {});
+        return mine;
+      };
+      const { again, end } = looking(host, async () => void (one.folder && (await tell())), refuse); // A copy can still be on its way.
       const follower = { changed: (paths: string[]) => void ((!paths.length || paths.some(concerns)) && again()), marked: again, refuse };
       one.followers.add(follower);
       const stop = () => {
+        end();
         one.followers.delete(follower);
         if (one.followers.size || shown.get(key) !== one) return;
         shown.delete(key);
@@ -86,11 +109,11 @@ export const filesPlugin = {
           return { paths: bestOf(await namesIn(host, folder), text, (path) => existsSync(join(folder, path))) };
         },
         write: ({ place, path, text, version }) => change(place, path, async (folder) => {
-          if (version === null) return { version: await makeFile((await locate(folder, path)).full, Buffer.from(text)) };
+          if (version === null) return { version: await makeFile((await locate(folder, path)).full, path, text) };
           const { full } = await locateContent(folder, path).catch((error: unknown) => {
             throw isMissing(error) ? changed(path) : error;
           });
-          return { version: await replaceFile(full, path, text, version) };
+          return { version: await replaceFile(notes, full, path, text, version) };
         }),
         makeFolder: ({ place, path }) => change(place, path, async (folder) => {
           await mkdir((await locate(folder, path)).full);
@@ -136,6 +159,7 @@ export const filesPlugin = {
       stop() {
         for (const one of shown.values()) one.end();
         shown.clear();
+        notes.stop();
       },
     };
   },
@@ -143,6 +167,9 @@ export const filesPlugin = {
 
 const parentOf = (path: string) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');
 const changed = (path: string) => new ProblemError('file-changed', `${path} changed on the disk while you were working on it.`, 'Choose which of the two stays.');
+
+/** Never another text than the one in the editor. */
+const notTheSame = (path: string) => new ProblemError('invalid', `${path} would not read back as the text you have. Nothing was changed.`, 'Take out the characters you added last, or save the file as UTF-8 with another program.');
 
 async function entriesOf({ folder, marks }: Shown, path: string): Promise<{ entries: Entry[] }> {
   const all = await locateContent(folder, path).then(({ full }) => readdir(full, { withFileTypes: true })).catch((error: unknown) => {
@@ -207,23 +234,19 @@ async function beside<T>(full: string, bytes: Buffer, from: string | null, work:
   }
   const passing = join(folder, `${PASSING}${randomUUID().slice(0, 8)}`);
   try {
-    // A copy has the rights of the old one, and what macOS keeps with it, such as tags.
-    if (from) await copyFile(from, passing, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
-    const file = await open(passing, from ? 'r+' : 'wx');
-    try {
-      await file.truncate(0);
-      await file.writeFile(bytes);
-      await file.sync();
-    } finally {
-      await file.close();
-    }
+    // A copy has the rights of the old one, and what macOS keeps with it, such as tags. Node's own leaves those out.
+    if (from) await promisify(execFile)('/bin/cp', [platform() === 'darwin' ? '-cp' : '-p', from, passing]).catch(() => copyFile(from, passing)); // That one says why not.
+    await writeFile(passing, bytes, { flag: from ? 'w' : 'wx', flush: true });
+    if (from) await chmod(passing, (await stat(from)).mode & 0o7777).catch(() => {}); // Writing takes the setgid bit away, and not everybody may give it back.
     return await work(passing);
   } finally {
-    await rm(passing, { force: true });
+    await rm(passing, { force: true }).catch(() => {}); // The next save does it.
   }
 }
 
-async function makeFile(full: string, bytes: Buffer): Promise<string> {
+async function makeFile(full: string, path: string, text: string): Promise<string> {
+  const bytes = Buffer.from(text);
+  if (bytes.toString() !== text) throw notTheSame(path);
   if (await lstat(full).catch(() => null)) throw changed(basename(full));
   await beside(full, bytes, null, (passing) => link(passing, full).catch((error: NodeJS.ErrnoException) => {
     if (error.code === 'EEXIST') throw changed(basename(full));
@@ -233,21 +256,110 @@ async function makeFile(full: string, bytes: Buffer): Promise<string> {
   return versionOf(bytes);
 }
 
-async function replaceFile(full: string, path: string, text: string, version: string): Promise<string> {
+async function replaceFile(notes: Notes, full: string, path: string, text: string, version: string): Promise<string> {
   await access(full, constants.W_OK);
   const old = await readFile(full);
   if (versionOf(old) !== version) throw changed(path);
   const was = decode(old);
   if (!was) throw new ProblemError('invalid', `${path} is not a text.`);
-  const bytes = encode(withEndsOf(was.text, withPlainEnds(text)), was.encoding);
+  const next = await withEndsOf(was.text, withPlainEnds(text));
+  if (next === null) throw new ProblemError('invalid', `${path} has more than one kind of line end, and too much changed in it at once to see which line had which. Nothing was changed.`, 'Change less between two saves, or first give the whole file one kind of line end with another program.');
+  const bytes = encode(next, was.encoding);
   if (!Buffer.isBuffer(bytes)) throw new ProblemError('invalid', `${path} is kept as ${was.encoding}, which has no “${bytes.misses}”. Nothing was changed.`, 'Leave that out, or save the file as UTF-8 with another program.');
-  await beside(full, bytes, full, (passing) => {
-    // In one go: nothing of Puffin can write in between, and another program hardly.
-    const now = lstatSync(full, { throwIfNoEntry: false });
-    if (!now || versionOf(readFileSync(full)) !== version) throw changed(path);
+  const again = decode(bytes);
+  if (!again || withPlainEnds(again.text) !== withPlainEnds(text)) throw notTheSame(path);
+  // In one go: nothing of Puffin can write in between, and another program hardly.
+  const check = () => {
+    if (!lstatSync(full, { throwIfNoEntry: false }) || versionOf(readFileSync(full)) !== version) throw changed(path);
+  };
+  if ((await stat(full)).nlink > 1) {
+    check();
+    writeInside(notes, full, old, bytes);
+  } else await beside(full, bytes, full, (passing) => {
+    check();
     renameSync(passing, full);
   });
   return versionOf(bytes);
+}
+
+const WRITING = 'writing:';
+/** How often a note that could not be taken away is tried again, in milliseconds. */
+const FORGET_AGAIN = 5000;
+/** In milliseconds. No save takes this long, so what was written later is of someone else. */
+const LONGEST_SAVE = 60_000;
+/** A save into a file that has more names, as long as it is not done. In base64. */
+interface Written {
+  full: string;
+  old: string;
+  next: string;
+  at: number;
+}
+
+/** The saves that are not done, for the next start. */
+class Notes {
+  /** Of saves that are done. The store could not take these away. */
+  private readonly over = new Set<string>();
+  private again: NodeJS.Timeout | undefined;
+
+  constructor(private readonly host: Host) {}
+
+  add(one: Written): string {
+    const key = `${WRITING}${randomUUID()}`;
+    this.host.store.write({ [key]: one });
+    return key;
+  }
+
+  /** The save is done, so this never throws. */
+  forget(key: string) {
+    this.over.add(key);
+    try {
+      this.host.store.write(Object.fromEntries([...this.over].map((one) => [one, undefined])));
+      this.over.clear();
+    } catch {
+      this.again ??= setTimeout(() => {
+        this.again = undefined;
+        this.forget(key);
+      }, FORGET_AGAIN).unref();
+    }
+  }
+
+  stop() {
+    clearTimeout(this.again);
+  }
+}
+
+/** Another file in its place would leave the other names with the old text. What it writes is stored first, so that the next start can finish it. */
+function writeInside(notes: Notes, full: string, old: Buffer, next: Buffer) {
+  const key = notes.add({ full, old: old.toString('base64'), next: next.toString('base64'), at: Date.now() });
+  try {
+    fill(full, next);
+  } catch (error) {
+    fill(full, old); // The disk has that room already. When this fails too, the note stays for the next start.
+    notes.forget(key);
+    throw error;
+  }
+  notes.forget(key);
+}
+
+function fill(full: string, bytes: Buffer) {
+  const file = openSync(full, 'r+');
+  try {
+    for (let at = 0; at < bytes.length; ) at += writeSync(file, bytes, at, bytes.length - at, at);
+    ftruncateSync(file, bytes.length);
+    fsyncSync(file);
+  } finally {
+    closeSync(file);
+  }
+}
+
+/** After a crash. Only a file that is new up to some place and old after it was cut off. Any other was not begun, is done, or is what someone wrote since. */
+function finishWriting({ full, at, ...given }: Written) {
+  const [old, next] = [Buffer.from(given.old, 'base64'), Buffer.from(given.next, 'base64')];
+  const now = readFileSync(full);
+  if (now.equals(old) || now.equals(next) || statSync(full).mtimeMs > at + LONGEST_SAVE) return;
+  let done = 0;
+  while (done < next.length && now[done] === next[done]) done++;
+  if (now.subarray(done).equals(old.subarray(done))) fill(full, next);
 }
 
 /** Without what git ignores. In a folder without git, everything but what never holds the user's own work. */

@@ -107,7 +107,7 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
   `,
 ];
 
-/** An app with a lower one does not open the database. */
+/** An app with a lower one does not open the database. See "What an older version can read" in docs/development.md. */
 export const DATA_VERSION = MIGRATIONS.length;
 
 /** A project was one folder, and becomes one with one repository. Windows get a new snapshot. */
@@ -386,17 +386,23 @@ export class Store {
     return this.read(Chat, 'from chat where id = ?', id)[0];
   }
 
+  /** Without removed ones. */
+  chats(): Chat[] {
+    return this.read(Chat, `from chat where body ->> 'removedAt' is null order by rowid`);
+  }
+
   /**
    * Deletes chats that were removed before this time, with everything in them. The history of changes
    * holds their text too, so it goes as a whole; a window that was away gets a snapshot. Their
    * checkpoints stay listed until they are deleted from the repository.
    */
   purgeRemoved(before: number) {
+    this.db.exec('delete from picture where chatId not in (select id from chat)'); // Of a chat that never came to be.
     const old = this.db.prepare(`select id from chat where body ->> 'removedAt' < ?`).all(before);
     if (!old.length) return;
     this.write(() => {
       for (const { id } of old) {
-        for (const table of ['task', 'agentMessage', 'item', 'turn', 'session', 'sessionBefore', 'prompt', 'received']) this.db.prepare(`delete from ${table} where chatId = ?`).run(id!);
+        for (const table of ['task', 'agentMessage', 'item', 'turn', 'session', 'sessionBefore', 'prompt', 'received', 'picture']) this.db.prepare(`delete from ${table} where chatId = ?`).run(id!);
         this.db.prepare('delete from chat where id = ?').run(id!);
       }
       this.db.exec('delete from change');
@@ -448,6 +454,16 @@ export class Store {
 
   removeSetting(name: string) {
     this.db.prepare('delete from setting where name = ?').run(name);
+  }
+
+  /** As a `data:` address. */
+  picture(id: string): { chatId: string; data: string } | null {
+    const row = this.db.prepare('select chatId, data from picture where id = ?').get(id);
+    return row ? { chatId: String(row.chatId), data: String(row.data) } : null;
+  }
+
+  putPicture(id: string, chatId: string, data: string) {
+    this.db.prepare('insert or replace into picture (id, chatId, data) values (?, ?, ?)').run(id, chatId, data);
   }
 
   prompts(): Prompt[] {

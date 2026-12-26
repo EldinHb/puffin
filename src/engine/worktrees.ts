@@ -11,7 +11,7 @@ import { clashesIn, clashesOf, inNewCopy, isOpen, namesOf, stillClashing, stillO
 import { HalfDoneError, type Accepted, type Copies, type Finished, type Quiet, type Recovered, type TellSaved } from './copies.ts';
 import { gitPlacesOf, runsOwnHook } from './folder.ts';
 import { capture, changedFiles, checkpointCommit, deleteCheckpoint, entriesOf, fillWorktree, git, GitError, isBinaryText, linkTo, orElse, putWorktree, replaceKept, repositoryOf, uncommittedIn, withEntries, withEntriesOf, withoutSubmodules, type Entry } from './git.ts';
-import type { Job, Put, TeamPut, SetUp } from './jobs.ts';
+import type { Job, Put, SetUp, TeamPut } from './jobs.ts';
 import { countDays } from './days.ts';
 import { deleteKept, digestOf, emptyKept, identityOf, ifMissing, isProven, isWithin, keptIn, keptPlaceOf, moveAside, stays, type About } from './kept.ts';
 import { logFault } from './log.ts';
@@ -90,8 +90,10 @@ export class Worktrees implements Copies {
   ) {}
 
   areFor(_: Chat, repositories: Repository[]) {
-    return repositories.every(({ noCheckpoints, noWorktrees }) => !noCheckpoints && !noWorktrees);
+    return repositories.every((one) => !this.problemOf(one));
   }
+
+  problemOf = ({ noCheckpoints, noWorktrees }: Repository) => noCheckpoints ?? noWorktrees;
 
   /**
    * Not when something else is at its place by now, such as a link to a folder of the user: then that is
@@ -151,15 +153,20 @@ export class Worktrees implements Copies {
   async kept(): Promise<Kept[]> {
     const days = countDays(this.store);
     const all = await Promise.all((await this.keptPlaces()).map(keptIn));
-    const shown = all.flat().filter(({ about }) => about.keptAt > 0); // A copy that was never finished has nothing of anybody.
+    // A copy that was never finished has nothing of anybody, and what was brought back is not here any more.
+    const shown = all.flat().filter(({ folder, about }) => about.keptAt > 0 && lstatSync(join(folder, 'was'), { throwIfNoEntry: false }));
     const kept = await Promise.all(shown.map(async ({ folder, about }): Promise<Kept> => {
-      const { kind = 'other', from, keptAt, chatTitle = null, leftOut = [] } = about;
+      const { kind = 'other', from, keptAt, chatTitle = null, leftOut = [], held } = about;
       const place = join(folder, 'was');
-      const files = kind === 'replaced' || kind === 'replaced-by-git' || kind === 'brought-back' ? (await filesOf(join(place, 'old'))).map(({ path }) => path).sort() : [];
+      const isOfFiles = kind === 'replaced' || kind === 'replaced-by-git' || kind === 'brought-back';
+      const [old, staged] = await Promise.all(['old', 'staged'].map(async (name) => (isOfFiles ? (await filesOf(join(place, name))).map(({ path }) => path) : [])));
+      const files = [...new Set([...old!, ...staged!])].sort();
+      const inside = files.length === old!.length ? 'old' : files.length === staged!.length ? 'staged' : '';
       const size = (await filesOf(place)).reduce((sum, one) => sum + one.size, 0);
-      return { id: folder, kind, chatTitle, from, keptAt, ...stays(about, days), place: files.length ? join(place, 'old') : place, files: files.slice(0, MOST_FILES), fileCount: files.length, leftOut, size };
+      return { id: folder, kind, chatTitle, from, keptAt, ...stays(about, days), place: files.length ? join(place, inside) : place, files: files.slice(0, MOST_FILES), fileCount: files.length, commits: held?.commits ?? [], leftOut, size };
     }));
-    return kept.sort((a, b) => b.keptAt - a.keptAt);
+    // A deletion that was discarded has only what is needed to bring it back, and nothing to look at.
+    return kept.filter(({ kind, fileCount, commits }) => kind !== 'replaced-by-git' || fileCount > 0 || commits.length > 0).sort((a, b) => b.keptAt - a.keptAt);
   }
 
   async deleteKept(ids: string[]) {
@@ -306,7 +313,7 @@ export class Worktrees implements Copies {
     const kept = await treeOf(last.repository, last.commit);
     const [, base] = await parentsOf(last.repository, last.commit);
     // A result leaves out what only the setup changed, and the copy needs that. Not where newer commits have something else.
-    const isResult = began && setup && base && last.id.startsWith(RESULT);
+    const isResult = !chat.byItself && began && setup && base && last.id.startsWith(RESULT);
     const tree = isResult ? await withSetup(last.repository, kept, await treeOf(last.repository, base), setup, await pathsBetween(last.repository, began.commit, base)) : kept;
     await bring(last.repository, worktree.top, [last.commit, ...(tree === kept ? [] : [await hiddenCommit(last.repository, tree, [])])]);
     await putWorktree(worktree.top, { branch: worktree.branch, head: (await parentsOf(last.repository, last.commit))[0]!, tree });
@@ -352,9 +359,12 @@ export class Worktrees implements Copies {
   }
 
   async placeAt(chat: Chat, commit: string) {
-    const [{ repositoryId, worktree: { top, branch } }] = this.all(chat) as [Mine];
+    const [one] = this.all(chat) as [Mine];
+    const { repositoryId, worktree: { top, branch } } = one;
     const repository = await this.repositoryOf(repositoryId);
-    await this.putAll({ kind: 'put', id: `put-${chat.id}`, chatId: chat.id, puts: [{ repositoryId, top, branch, head: commit, tree: await treeOf(repository, commit), isOnto: true }] });
+    // The copy is new, so what is different in it is of the setup and not of someone.
+    const { commit: from } = await this.keepNow(chat, one, `now-${chat.id}`);
+    await this.putAll({ kind: 'put', id: `put-${chat.id}`, chatId: chat.id, puts: [{ repositoryId, top, branch, head: commit, tree: await treeOf(repository, commit), isOnto: true, from }] });
   }
 
   async commitWork(chat: Chat, result: ResultItem, message: string) {
@@ -400,8 +410,11 @@ export class Worktrees implements Copies {
     const [began, setup] = [`began-${chat.id}`, `setup-${chat.id}`].map((id) => this.store.checkpointIn(repositoryId, chat.id, id));
     if (!began || !setup) return tree;
     const { repository } = setup;
+    const [before, made] = await Promise.all([began, setup].map(({ commit }) => treeOf(repository, commit))) as [string, string];
+    // The agent of a chat that Puffin runs by itself begins without what the setup changed (`placeAt`). Only links are turned again.
+    const from = chat.byItself ? await withEntriesOf(repository, made, { from: made, before, instead: before, except: await linksIn(repository, made) }) : made;
     const except = new Set(await pathsBetween(repository, began.commit, base));
-    return withEntriesOf(repository, tree, { from: await treeOf(repository, setup.commit), before: await treeOf(repository, began.commit), instead: await treeOf(repository, instead), except });
+    return withEntriesOf(repository, tree, { from, before, instead: await treeOf(repository, instead), except });
   }
 
   /**
@@ -1488,7 +1501,7 @@ export class Worktrees implements Copies {
         if (!(error instanceof ProblemError)) logFault('finishing what was broken off', error);
       }
     }
-    this.cleared = this.clearLeft(); // Only an Accept has to wait for it.
+    this.cleared = this.clearLeft(); // Only what changes the same repository has to wait for it.
     return found;
   }
 
@@ -1502,8 +1515,13 @@ export class Worktrees implements Copies {
         const repository = await repositoryOf(folder);
         if (!this.store.isOpen) return;
         const isListed = this.store.jobs().some((job) => job.kind === 'late' && job.places.some(({ repositoryId }) => repositoryId === id));
-        for (const { of, saved } of await this.queue.run([repository], () => clearLeft(repository, keptPlaceOf(this.keptHome, repository), isListed))) {
-          const item = of && this.store.isOpen ? this.store.item(of) : null;
+        for (const { list, saved } of await this.queue.run([repository], () => clearLeft(repository, keptPlaceOf(this.keptHome, repository), isListed))) {
+          if (!this.store.isOpen) return;
+          if (list && isByGit(list)) {
+            noteSaved(this.store, id, saved);
+            continue;
+          }
+          const item = list?.of ? this.store.item(list.of) : null;
           const chat = item && this.store.chat(item.chatId);
           if (chat) this.tellKept(chat, saved, 'You saved these files at the moment of an earlier Accept');
         }
@@ -1647,6 +1665,8 @@ async function withSetup(repository: string, tree: string, before: string, setup
   const made = await treeOf(repository, setup.commit);
   return withEntriesOf(repository, tree, { from: before, before: made, instead: made, except: new Set(except) });
 }
+
+const linksIn = async (repository: string, tree: string) => new Set([...(await entriesOf(repository, tree))].flatMap(([path, { mode }]) => (mode === '120000' ? [path] : [])));
 
 /** Links that git has in the repository can name a file in the user's own folder. In the copy they lead to the one of the copy. */
 async function turnTracked(top: string, places: LinkPlace[], tree?: string): Promise<boolean> {

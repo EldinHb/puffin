@@ -51,6 +51,8 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
   await chats.start(agents);
   const plugins = new Plugins(store, chats, moves, builtIn, kept);
   chats.toolsFor = (chatId) => plugins.tools(chatId);
+  queue.onDone = plugins.acted;
+  chats.onSignedIn = plugins.signedIn;
   plugins.start();
 
   let isReplaced = false;
@@ -93,6 +95,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
       },
       updateChat: async (params) => {
         await chats.updateChat(params);
+        plugins.userActed();
         return {};
       },
       setDefaultMode: ({ agentId, modeId }) => {
@@ -105,6 +108,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
       },
       sendMessage: (params) => {
         chats.sendMessage(params);
+        plugins.userActed();
         return {};
       },
       takeBackMessage: ({ chatId, messageId }) => ({ text: chats.takeBackMessage(chatId, messageId) }),
@@ -122,6 +126,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
       },
       continueChat: ({ chatId }) => {
         chats.continueChat(chatId);
+        plugins.userActed();
         return {};
       },
       stopTurn: ({ chatId }) => {
@@ -210,6 +215,10 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
           if (!(error instanceof ProblemError)) logFault(`following ${what.pluginId}`, error);
           send({ type: 'plugin-ended', watchId, problem: toProblem(explained(error)) });
         });
+        return {};
+      },
+      setInView: ({ isInView }, { watches }) => {
+        plugins.setInView(watches, isInView);
         return {};
       },
       unwatchPlugin: ({ watchId }, { watches }) => {
