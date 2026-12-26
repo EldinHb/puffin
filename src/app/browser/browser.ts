@@ -1,4 +1,4 @@
-import type { BrowserWindow, Input, WebContents } from 'electron';
+import { shell, type BrowserWindow, type Input, type WebContents } from 'electron';
 import { DAMAGED } from '../../system/data-folder.ts';
 import { readdir } from 'node:fs/promises';
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
@@ -124,7 +124,7 @@ export class Browser implements AnyBrowser {
     still: async ({ pageId }) => ({ picture: await this.page(pageId).still() }),
     point: async ({ pageId, isOn }) => (await this.page(pageId).point(isOn), {}),
     answer: ({ pageId, isYes }) => (this.page(pageId).answer(isYes), {}),
-    allow: async ({ pageId, refusedId }) => (await this.sweep(this.page(pageId)), this.page(pageId).take(true), this.page(pageId).allow(refusedId), {}),
+    allow: async ({ pageId, refusedId }) => (await this.sweep(this.page(pageId)), this.page(pageId).allow(refusedId), {}),
     dismiss: ({ pageId, refusedId }) => (this.page(pageId).dismiss(refusedId), {}),
     forget: async ({ projectId }) => {
       const pages = [...this.pages.values()].filter((page) => page.projectId === projectId);
@@ -185,13 +185,24 @@ export class Browser implements AnyBrowser {
   }
 
   private async add(projectId: string, chatId: string | null): Promise<Page> {
-    if (this.pages.size >= MOST_PAGES) throw new ProblemError('invalid', `There are ${MOST_PAGES} pages open.`, 'Close some first.');
-    const profile = await this.profile(projectId);
+    if (!this.hasRoom()) throw new ProblemError('invalid', `There are ${MOST_PAGES} pages open.`, 'Close some first.');
+    const page = this.make(projectId, chatId, await this.profile(projectId));
+    await page.prepare();
+    return page;
+  }
+
+  private hasRoom = () => this.pages.size < MOST_PAGES;
+
+  /** At once, because Chromium waits for the one of a pop-up. */
+  private make(projectId: string, chatId: string | null, profile: Profile, from?: { opener: Page; contents: WebContents }): Page {
     const page: Page = new Page(projectId, chatId, profile, {
       changed: () => void this.changed(page),
       pointed: (found) => this.tell({ type: 'pointed', pageId: page.id, ...found }),
       saves: (item, name, say) => void this.downloads.save(item, name, say),
       opens: (address, from) => void this.openFrom(page, address, from),
+      popped: (contents) => void this.adopt(this.make(projectId, chatId, profile, { opener: page, contents }), page),
+      hasRoom: this.hasRoom,
+      opensOutside: (address) => void shell.openExternal(address),
       focused: () => this.tell({ type: 'focused', pageId: page.id }),
       takes: (input) => this.takes(input, page.id),
       closed: () => {
@@ -203,11 +214,19 @@ export class Browser implements AnyBrowser {
       },
       used: (host) => this.use(projectId, host),
       isSignedIn: (address) => this.isSignedIn(projectId, profile, address),
-    });
+    }, from);
     this.pages.set(page.id, page);
     this.window.contentView.addChildView(page.view);
-    await page.prepare();
     return page;
+  }
+
+  /** It loads already. */
+  private async adopt(page: Page, opener: Page) {
+    void page.prepare().catch(() => {}); // It can be closed again already.
+    const state = await page.state();
+    if (!this.pages.has(page.id)) return;
+    this.tell({ type: 'opened', page: state, from: opener.id });
+    void this.changed(page);
   }
 
   private async openFrom(page: Page, address: string, from: Reach) {

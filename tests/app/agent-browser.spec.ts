@@ -103,6 +103,37 @@ test('what the agent does is never taken for a click of the user: no download, n
   await expect.poll(user.pages).toBe(2);
 });
 
+test('a page that asks for a passkey says so to the agent and the user, also to the user after the turn', async ({ web }) => {
+  const agent = new Agent(web, 'full');
+  web.own.held = `const pass = document.body.appendChild(Object.assign(document.createElement('button'), { textContent: 'Use a passkey', onclick: () => navigator.credentials.get({ publicKey: { challenge: new Uint8Array(32) } }).catch(({ name }) => (document.title = name)) }))`;
+  const [outline] = await agent.do(['open', { address: web.near('/held') }]);
+  const [clicked] = await agent.do(['click', { number: numberOf(outline!, 'Use a passkey') }]);
+  expect(clicked).toContain('The page asked for a passkey. They do not work in this browser. Use another way to sign in, or ask the user to sign in on the page.');
+  const { id } = await agent.page();
+  const said = async () => (await web.state(id)).refused?.text;
+  expect(await said()).toContain('Passkeys do not work in this browser.');
+  await web.ask('dismiss', { pageId: id });
+  await pause(2100);
+  await web.click(id, 50, 50); // The user is there now.
+  await web.inside(id, 'pass.click()');
+  await expect.poll(said).toContain('Passkeys do not work in this browser.');
+});
+
+test('an agent cannot send a tab that the user opened from its page to a site that it may not open', async ({ web }) => {
+  web.own.held = `onmousedown = () => { self.other ??= open('/tab') }; document.body.appendChild(Object.assign(document.createElement('button'), { textContent: 'Send it', onclick: () => (other.location = '${web.at('/sent')}') }))`;
+  const agent = new Agent(web, 'edits');
+  await agent.do(['open', { address: web.near('/held') }]);
+  const { id } = await agent.page();
+  await pause(2100);
+  await web.click(id);
+  await expect.poll(() => web.own.came).toContain('GET /tab');
+  const tab = (await web.ask('pages', {})).pages.find((one) => one.address.endsWith('/tab'))!;
+  const [outline] = await agent.do(['read']);
+  await agent.do(['click', { number: numberOf(outline!, 'Send it') }]);
+  await expect.poll(async () => (await web.state(tab.id)).refused).toMatchObject({ text: `The page that opened this one wanted to send it to ${site(web)} while an agent used it.`, allow: 'Open it' });
+  expect(web.outside.came).toEqual([]);
+});
+
 test('the window hears of its keys and of a click of the user in a page, and of nothing that the agent does there', async ({ web }) => {
   const address = web.at(`/run?${quoted(`document.body.innerHTML = '<input aria-label="Name" style="width:300px;height:100px"><button>Go</button>'; self.keys = []; for (const type of ['keydown', 'keyup']) addEventListener(type, (e) => e.isTrusted && keys.push(type + e.key)); setInterval(() => document.querySelector('input').focus(), 50)`)}`);
   const agent = new Agent(web, 'full');
