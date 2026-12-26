@@ -71,3 +71,16 @@ test('a new file of the user in that folder wins from the setup, and is no work 
   expect(await accept(begun)).toMatchObject({ ok: true });
   expect(read('d/new.txt', join(project))).toBe('of the user\n');
 });
+
+test('a clash between a file and a folder names the place, and not the name that git made up', async () => {
+  const begun = await begin('echo agent >> d', { setup: TO_FILE });
+  write('d/new.txt', 'of the user\n');
+  git('add', '.');
+  git('commit', '-qm', 'mine');
+  const refused = await accept(begun);
+  expect(refused).toMatchObject({ ok: false, problem: { code: 'conflict', message: 'Newer commits on main clash with this work: d (a file on one side and a folder on the other). Nothing was changed.' } });
+  await begun.client.ask('solveConflict', naming(result(begun)));
+  // The agent has to find it.
+  await eventually(() => expect(begun.client.chat(begun.chatId).items.map((item) => ('text' in item ? item.text : '')).join('\n')).toMatch(/d~[0-9a-f]{40} \(that is the file d of one side: on the other side it is a folder\)/));
+  await eventually(() => expect(result(begun).problem?.message).toBe('One file still clashes with the newer commits: d (a file on one side and a folder on the other).'));
+});

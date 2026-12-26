@@ -162,7 +162,12 @@ export async function clashesIn(repository: string, commit: string): Promise<Cla
   return at < 0 ? [] : (JSON.parse(text.slice(at)) as { clashes: Clash[] }).clashes;
 }
 
-export const namesOf = (paths: string[]) => `${paths.slice(0, 5).join(', ')}${paths.length > 5 ? ` and ${paths.length - 5} more` : ''}`;
+/** Git puts `~` and a commit behind the name of a file when a folder of the other side has its place. */
+const ASIDE = /~[0-9a-f]{40}([0-9a-f]{24})?(_\d+)?$/;
+const withPlace = (path: string) => (ASIDE.test(path) ? `${path.replace(ASIDE, '')} (a file on one side and a folder on the other)` : path);
+/** The same for the agent, that finds the file in the copy under this name. */
+export const nameInCopy = (path: string) => (ASIDE.test(path) ? `${path} (that is the file ${path.replace(ASIDE, '')} of one side: on the other side it is a folder)` : path);
+export const namesOf = (paths: string[]) => `${paths.slice(0, 5).map(withPlace).join(', ')}${paths.length > 5 ? ` and ${paths.length - 5} more` : ''}`;
 /** For the card, about files that look solved while git does not say so. */
 export const toAdd = (paths: string[]) =>
   `Git still lists ${namesOf(paths)} as not solved. Once ${paths.length === 1 ? 'it is right, add it' : 'they are right, add them'} in the copy with \`git add\`, or say that you solved ${paths.length === 1 ? 'it' : 'them'}.`;

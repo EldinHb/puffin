@@ -3,6 +3,7 @@ import { readlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { SavedElsewhere } from '../plugin-api/index.ts';
 import { ProblemError, type KeptCommit } from '../protocol/index.ts';
+import { namesOf } from './clashes.ts';
 import { branchOf, commitAsUser, commitAt, mergeCommits, mergeFrom, parentsOf, treeOf } from './commits.ts';
 import { asInput, git, hasOwnFilters, nullIfNone, repositoryOf, settingsOf } from './git.ts';
 import { keepAndGoBack, type GoingBack } from './go-back.ts';
@@ -310,8 +311,7 @@ async function rebased(top: string, ours: string, theirs: string): Promise<{ to:
 }
 
 function inConflict(paths: string[]) {
-  const some = `${paths.slice(0, 3).join(', ')}${paths.length > 3 ? ` and ${paths.length - 3} more` : ''}`;
-  return new ProblemError('conflict', `Both sides changed the same lines in ${some}. Nothing was changed.`, 'Pull in a terminal, and solve it there.');
+  return new ProblemError('conflict', `Both sides changed the same lines in ${namesOf(paths)}. Nothing was changed.`, 'Pull in a terminal, and solve it there.');
 }
 
 /** Puffin starts no program that a repository names. Without it a file would come out as git keeps it. */
