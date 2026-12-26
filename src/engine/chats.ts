@@ -175,6 +175,7 @@ export class Chats {
     private readonly files: Files | null = null,
   ) {
     this.programs = new Programs(store, (chatId) => (store.chat(chatId)?.repositories ?? []).flatMap(({ worktree, repositoryId }) => worktree?.folder ?? store.repository(repositoryId)?.folder ?? []));
+    if (copies) copies.stillRuns = (chatId) => this.programs.of(chatId).map(({ command }) => command);
     this.results = copies && new Results(store, copies);
     this.teams = copies && new Teams(store, copies, {
       agents: () => this.agentList(),

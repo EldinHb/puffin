@@ -10,7 +10,7 @@ import { cloneFiles, cloneFolder } from './clone.ts';
 import { clashesIn, clashesOf, inNewCopy, isOpen, namesOf, stillClashing, stillOpen, toAdd, unfinishedIn, withClashes, withSolved, type Clash } from './clashes.ts';
 import { HalfDoneError, type Accepted, type Copies, type Finished, type Quiet, type Recovered, type TellSaved, type Unsaid } from './copies.ts';
 import { gitPlacesOf, runsOwnHook } from './folder.ts';
-import { finder, LIMITS, hideListed, ignoredThen, listedIn, listNow, notesOnListed, walkCopies, walkTheirs, withListed, withoutListed, type Elsewhere, type Large, type Listed, type Walked } from './from-before.ts';
+import { finder, LIMITS, hideListed, ignoredThen, listedIn, listNow, notesOnListed, numbersIn, walkCopies, walkTheirs, withListed, withoutListed, type Elsewhere, type Large, type Listed, type Numbers, type Walked } from './from-before.ts';
 import { capture, changedFiles, checkpointCommit, deleteCheckpoint, entriesOf, fillWorktree, git, GitError, gitFoldersOf, inOneCase, isBinaryText, isSameEntry, linkTo, orElse, putWorktree, replaceKept, repositoryOf, uncommittedIn, withEntries, withEntriesOf, withoutSubmodules, type Entry } from './git.ts';
 import type { Job, Put, SetUp, TeamPut } from './jobs.ts';
 import { countDays } from './days.ts';
@@ -88,6 +88,12 @@ export class Worktrees implements Copies {
   private readonly listed = new Map<string, { commit: string; listed: Listed[] | null }>();
   /** By chat, what was in its large copied folders before its agent worked. Who worked last is last. */
   private readonly walked = new Map<string, Walked>();
+  /** By chat with such a folder, and by copy: the files that git knew when the turn began. */
+  private readonly numbers = new Map<string, Map<string, Numbers>>();
+
+  stillRuns: (chatId: string) => string[] = () => [];
+  /** By copy: what changed between the last two turns while a program of the agent ran there. */
+  private readonly meanwhile = new Map<string, string[]>();
 
   constructor(
     private readonly store: Store,
@@ -396,6 +402,7 @@ export class Worktrees implements Copies {
       }
       gaps.push(...(await this.keepNow(chat, one, turn.id, { isAlone: chat.byItself !== undefined })).gaps.map((what) => ({ repositoryId: one.repositoryId, what })));
       const { top } = one.worktree;
+      await this.lookMeanwhile(chat, one, turn).catch((error: unknown) => logFault('looking what changed between two turns', error)); // Then a card says less.
       await bringRefs(await this.repositoryOf(one.repositoryId), top).catch((error: unknown) => logFault('bringing the branches of the user to a copy', error));
       this.began.set(top, new Set([...(await refsOf(top, 'refs/heads')).values()].map(({ commit }) => commit)));
     }
@@ -404,13 +411,45 @@ export class Worktrees implements Copies {
     return gaps;
   }
 
+  private async lookMeanwhile(chat: Chat, one: Mine, turn: Turn) {
+    this.meanwhile.delete(one.worktree.top);
+    const start = this.store.checkpointIn(one.repositoryId, chat.id, turn.id);
+    const last = this.lastPut(chat, one.repositoryId);
+    if (!start || !last || !this.stillRuns(chat.id).length) return;
+    const files = await this.changes(one, await treeOf(last.repository, last.commit), await treeOf(start.repository, start.commit));
+    if (files.length) this.meanwhile.set(one.worktree.top, files.map(({ path }) => path));
+  }
+
+  /** What Puffin itself last saw or made of a copy. */
+  private lastPut = (chat: Chat, repositoryId: string) =>
+    [`now-${chat.id}`, `ended-${chat.id}`].flatMap((id) => this.store.checkpointIn(repositoryId, chat.id, id) ?? []).sort((a, b) => b.createdAt - a.createdAt)[0];
+
+  /** That a card holds more than what the agent did, or not the last of it. */
+  private ofPrograms(chat: Chat, { worktree }: Mine, files: ChangedFile[], isChanging: boolean): string[] {
+    const programs = this.stillRuns(chat.id);
+    const paths = (this.meanwhile.get(worktree.top) ?? []).filter((path) => files.some((file) => file.path === path));
+    const which = programs.slice(0, 3).map((command) => `“${command}”`).join(' and ');
+    const others = programs.length > 3 ? ` and ${programs.length - 3} more` : '';
+    return [
+      ...(paths.length ? [`These files changed after the turn before, while a program of the agent was running: ${someOf(paths)}.`] : []),
+      ...(isChanging && programs.length ? [`Still running in the copy: ${which}${others}. What changes there after this is not in this result. It comes with the next one.`] : []),
+    ].map((note) => visible(note));
+  }
+
   private async walkLarge(chat: Chat) {
     const workedAt = Math.max(0, ...this.store.turns(chat.id).map(({ endedAt }) => endedAt ?? 0));
     const walked = await walkCopies(await this.allLarge(chat), this.walked.get(chat.id), workedAt);
     this.walked.delete(chat.id);
-    if (walked.size) this.walked.set(chat.id, walked);
+    this.numbers.delete(chat.id);
+    if (walked.size) {
+      this.walked.set(chat.id, walked);
+      this.numbers.set(chat.id, new Map(await Promise.all(this.all(chat).map(async ({ worktree: { top } }) => [top, await numbersIn(top)] as const))));
+    }
     const working = new Set(this.store.workingTurns().map(({ chatId }) => chatId));
-    for (const id of [...this.walked.keys()].filter((one) => !working.has(one)).slice(0, -LIMITS.chats)) this.walked.delete(id);
+    for (const id of [...this.walked.keys()].filter((one) => !working.has(one)).slice(0, -LIMITS.chats)) {
+      this.walked.delete(id);
+      this.numbers.delete(id);
+    }
   }
 
   /** Keeps what the setup made of the copy, so that this does not count as work of the agent. Returns the files that git has or would add. */
@@ -763,7 +802,7 @@ export class Worktrees implements Copies {
       const known = before?.kind === 'result' ? await this.resultOf(chat, before, repositoryId).catch(() => null) : null;
       const { listed } = await this.listedOf(chat, repositoryId, last ? null : worktree);
       const here = last ? null : top;
-      const without = await withoutListed(repository, here, { tree: now.tree, base: await treeOf(repository, base), known: (known && (await asksIn(known.repository, known.commit))) ?? [], ...(known && { shown: known.commit }) }, listed, { elsewhere: await this.elsewhere(chat, repositoryId), large: await this.large(chat, repositoryId), walked });
+      const without = await withoutListed(repository, here, { tree: now.tree, base: await treeOf(repository, base), known: (known && (await asksIn(known.repository, known.commit))) ?? [], ...(known && { shown: known.commit }) }, listed, { elsewhere: await this.elsewhere(chat, repositoryId), large: await this.large(chat, repositoryId), walked, numbers: this.numbers.get(chat.id)?.get(worktree.top) });
       const alone = chat.byItself && await this.ownWork(repositoryId, here, without.tree, start, base, listed);
       const alike = without.changed.filter(({ path, like, isMoved }) => (like || isMoved) && !(alone && alone.left.includes(path)));
       const asks = [...new Set([...(alone ? alone.asks : []), ...alike.map(({ path }) => path), ...without.unsure.files.filter((path) => !alone || !alone.left.includes(path))])].sort();
@@ -783,7 +822,7 @@ export class Worktrees implements Copies {
       const files = await this.withClashing(one, await this.changes(one, await treeOf(repository, base), tree), clashes, commit);
       const gaps = [...new Set([...now.gaps.filter((gap) => gap !== 'staged'), ...(hadSome ? ['submodules' as const] : [])])];
       const nameOf = (path: string) => nameIn(worktree, path);
-      const notes = [...(waiting.length ? [visible(toAdd(waiting))] : []), ...notesOnListed({ ...without, changed: alone ? alike : without.changed }, nameOf, someOf).map((note) => visible(note)), ...(alone ? await this.leftAlone(chat, one, alone, now.tree, base) : []), ...(await this.leftToSetup(one, own, ofAgent, base)), ...(await this.alsoOfSetup(chat, one, base, commit))];
+      const notes = [...(waiting.length ? [visible(toAdd(waiting))] : []), ...notesOnListed({ ...without, changed: alone ? alike : without.changed }, nameOf, someOf).map((note) => visible(note)), ...(alone ? await this.leftAlone(chat, one, alone, now.tree, base) : []), ...(await this.leftToSetup(one, own, ofAgent, base)), ...(await this.alsoOfSetup(chat, one, base, commit)), ...(last ? [] : this.ofPrograms(chat, one, files, gaps.includes('changing-files')))];
       const inChat = new Set(this.store.turns(chat.id).map(({ id }) => id));
       const saidAs = new Map(listed.flatMap(({ path, said, saidIn }) => (saidIn && inChat.has(saidIn) ? [[path, said]] : [])));
       const news = without.left.filter(({ from, path }) => saidAs.get(from) !== path);
@@ -1181,7 +1220,7 @@ export class Worktrees implements Copies {
       }
       const both = dropped ? clashes.filter((clash) => isOpen(clash) && clash.isOfDropped).map(({ path }) => path) : [];
       if (dropped) this.tellKept(chat, saved, 'They were for a task that the lead dropped', 'Keep what was done for the dropped task');
-      else this.tellKept(chat, saved, 'Someone changed them in the copy before Puffin put its files there');
+      else this.tellKept(chat, saved, `${this.someone(chat)} changed them in the copy before Puffin put its files there`);
       if (both.length) this.tell(chat, 'Leave work of the dropped task in the copy', `Other work changed the same lines, so Puffin could not tell them apart in ${namesOf(both)}. Both are there now, and the agent hears of it.`);
       await putWorktree(top, put);
       await turnTracked(top, await this.placesOf(chat), put.tree);
@@ -1426,7 +1465,7 @@ export class Worktrees implements Copies {
     const { top } = worktree;
     const { repository, commit, listed } = await this.listedOf(worker, repositoryId, worktree);
     const large = await this.large(worker, repositoryId);
-    const { left, changed } = await withoutListed(repository, top, { tree, base, known: [] }, listed, { elsewhere: await this.elsewhere(worker, repositoryId), large, walked: walkTheirs(large, this.walked.get(worker.id)) });
+    const { left, changed } = await withoutListed(repository, top, { tree, base, known: [] }, listed, { elsewhere: await this.elsewhere(worker, repositoryId), large, walked: walkTheirs(large, this.walked.get(worker.id)), numbers: this.numbers.get(worker.id)?.get(top) });
     if (changed.length) {
       const ofLead = await this.listedOf(lead, repositoryId, this.mine(lead, repositoryId).worktree);
       const has = finder(ofLead.listed);
@@ -1544,6 +1583,11 @@ export class Worktrees implements Copies {
     if (turn) this.store.putItem({ id: newId(), chatId: chat.id, turnId: turn.id, number: this.store.nextItemNumber(chat.id), createdAt: Date.now(), kind: 'step', action: 'other', title, detail: null, about: visible(about), note: null, helper: null, output: null, state: 'done' });
   }
 
+  private someone(chat: Chat): string {
+    const [command, ...others] = this.stillRuns(chat.id);
+    return command === undefined ? 'Someone' : visible(`“${command}”${others.length ? ' or another program' : ''}, which still runs there, or someone else`);
+  }
+
   private tellKept(chat: Chat, saved: Saved[], why: string, title = 'Keep files that were changed by hand') {
     if (saved.length) this.tell(chat, title, `${why}. ${saved.slice(0, MOST_TOLD).map(({ path, place }) => `${path} is in “${place}”`).join(', ')}${saved.length > MOST_TOLD ? `, and ${saved.length - MOST_TOLD} more are beside it` : ''}.`);
   }
@@ -1560,7 +1604,7 @@ export class Worktrees implements Copies {
     for (const one of this.all(chat)) await this.keepAsItIs(chat, one, rewoundName(chat, at));
     await this.putBack(chat, (id) => this.before(chat, id, turn), () => {
       decide();
-      this.tellKept(chat, saved, 'Someone changed them in the copy before this rewind'); // In a turn that stays.
+      this.tellKept(chat, saved, `${this.someone(chat)} changed them in the copy before this rewind`); // In a turn that stays.
     });
   }
 
@@ -1575,7 +1619,7 @@ export class Worktrees implements Copies {
   private async saveChanged(chat: Chat): Promise<Saved[]> {
     const saved = await this.finishPut(chat);
     for (const one of this.all(chat)) {
-      const [put] = [`now-${chat.id}`, `ended-${chat.id}`].flatMap((id) => this.store.checkpointIn(one.repositoryId, chat.id, id) ?? []).sort((a, b) => b.createdAt - a.createdAt);
+      const put = this.lastPut(chat, one.repositoryId);
       if (!put || !this.hasWork(one.worktree)) continue;
       const { tree } = await this.keepNow(chat, one, `changed-${chat.id}`);
       saved.push(...(await this.saveFiles(chat, one, put.repository, tree, [await treeOf(put.repository, put.commit)])));

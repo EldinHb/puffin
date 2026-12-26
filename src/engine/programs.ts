@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { basename } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { isDeepStrictEqual, promisify } from 'node:util';
 import { visible, type Program } from '../protocol/index.ts';
 import { endLeftBehind, listAll, ProcessTree, type Command, type Listed } from './leftovers.ts';
@@ -12,6 +13,7 @@ import type { Store } from './store.ts';
 /** Something new can still open its port, or end at once. After that it is looked at less often. */
 const LOOK_SOON = 1000;
 const LOOK_LATER = 5000;
+const JUST_ENDING = 300;
 const IS_NEW = 60_000;
 const RECORD = 'programs';
 const LONGEST_COMMAND = 300;
@@ -41,7 +43,7 @@ export class Programs {
   }
 
   of(chatId: string): Program[] {
-    return (this.found.get(chatId) ?? []).map(({ id, chatId: of, command, startedAt, ports }) => ({ id, chatId: of, command, startedAt, ports }));
+    return (this.found.get(chatId) ?? []).map(({ id, command, startedAt, ports }) => ({ id, chatId, command, startedAt, ports }));
   }
 
   has = (chatId: string) => this.trees.has(chatId);
@@ -73,7 +75,8 @@ export class Programs {
     if (!(await tree.leave(commands)) || !this.store.isOpen) return;
     this.trees.set(chatId, (this.trees.get(chatId) ?? new Set()).add(tree));
     this.save();
-    this.lookIn(LOOK_SOON); // What was only just ending is never shown.
+    await sleep(JUST_ENDING); // Such as what git does after a commit: that is never shown.
+    if (this.store.isOpen) await this.lookNow();
   }
 
   async stop(chatId: string, programId: string) {
