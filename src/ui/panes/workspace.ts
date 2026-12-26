@@ -103,6 +103,13 @@ export const tabById = (id: string) => workspace.get().tabs.find((tab) => tab.id
 export const findTab = (kind: string, about: string | null) =>
   workspace.get().tabs.find((tab) => tab.kind === kind && tab.about === about);
 
+/** The first one in the focused pane, or in any with `isAnywhere`. */
+export const findNearby = (kind: string, isIt: (about: string) => boolean, { isAnywhere = false } = {}) => {
+  const { layout, tabs } = workspace.get();
+  const here = focusedPane(layout).tabs;
+  return tabs.find((tab) => tab.kind === kind && tab.about !== null && (isAnywhere || here.includes(tab.id)) && isIt(tab.about));
+};
+
 /** The tabs that are on screen, one for each pane. */
 export function tabsInView(): Tab[] {
   const { layout, tabs } = workspace.get();

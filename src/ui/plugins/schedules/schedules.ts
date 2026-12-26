@@ -3,9 +3,9 @@ import { toProblem } from '../../../protocol/index.ts';
 import { lastChoice } from '../../chat/drafts.ts';
 import { engineState } from '../../client.ts';
 import { focusInside } from '../../lib/focus.ts';
-import { close, findTab, openTab } from '../../panes/workspace.ts';
+import { close, findNearby, findTab, openTab } from '../../panes/workspace.ts';
 import { showSnack } from '../../shell/state.ts';
-import { keepFor } from '../kept.ts';
+import { keepFor, keptOf } from '../kept.ts';
 import { linkTo, sharedTopic } from '../link.ts';
 import { newSchedule } from './draft.ts';
 import { nameOf } from './words.ts';
@@ -28,8 +28,16 @@ export const whyNone = () => {
   return agents.some(({ modes }) => modes.length) ? null : 'There is no agent yet that can do this.';
 };
 
+/** Nothing was written in it, saved or not. */
+export function isEmpty(id: string) {
+  const one = scheduleOf(id);
+  return one !== undefined && !one.name && !one.text && !one.lastRun && keptOf(SCHEDULE, id) === undefined;
+}
+
 /** It is there at once, and off, so that nothing runs before the user says so. */
 export async function addSchedule() {
+  const empty = findNearby(SCHEDULE, isEmpty);
+  if (empty) return void focusInside(openSchedule(empty.about!).id);
   const written = newSchedule(engineState(), lastChoice.get());
   if (!written) return showSnack(whyNone() ?? 'There is no agent yet that can do this.');
   try {

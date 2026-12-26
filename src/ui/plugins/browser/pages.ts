@@ -4,7 +4,7 @@ import { engineState, subscribe } from '../../client.ts';
 import { isRecord } from '../../lib/check.ts';
 import { focusInside, panelElement } from '../../lib/focus.ts';
 import { createStore } from '../../lib/store.ts';
-import { activeTab, close, findTab, openQuietly, openTab, retarget, tabById } from '../../panes/workspace.ts';
+import { activeTab, close, findNearby, findTab, openQuietly, openTab, retarget, tabById } from '../../panes/workspace.ts';
 import { showSnack, undos } from '../../shell/state.ts';
 import { keepFor, keptOf } from '../kept.ts';
 import { linkTo } from '../link.ts';
@@ -76,10 +76,19 @@ export function originsNearby(): Origin[] {
 
 export const NO_PROJECT = 'Open a folder first.';
 
+/** Nothing was opened in it yet, so it does as well as a new one. */
+function isEmpty(id: string, projectId: string) {
+  const page = pageOf(id);
+  if (!page) return false;
+  return page.projectId === projectId && page.chatId === null && !page.address && !page.isLoading && !page.problem && !page.refused;
+}
+
 /** A chat has one page that the user and its agent share, so that one is shown when it is there. */
 export async function openPage(origin: Origin, { isBeside = false } = {}) {
   try {
-    const known = origin.chatId === null ? undefined : pageOfChat(origin.chatId);
+    const { projectId, chatId } = origin;
+    const empty = chatId === null ? findNearby(PAGE, (id) => isEmpty(id, projectId), { isAnywhere: isBeside }) : undefined;
+    const known = chatId === null ? pageOf(empty?.about ?? '') : pageOfChat(chatId);
     const page = known ?? (await browse('open', origin)).page;
     if (!known) {
       put(page);

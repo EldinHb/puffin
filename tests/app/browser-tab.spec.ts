@@ -88,6 +88,48 @@ test('what a page says stands in its own bar with its name, and what Puffin stop
   await expect(note(garden)).toHaveCount(0);
 });
 
+test('a page that does not respond says so in its bar, with a way on by keyboard', async ({ garden }) => {
+  await openBrowser(garden, 'example.com/hang');
+  await expect(garden.view.getByRole('alert')).toContainText('example.com does not respond.');
+  await expect(button(garden, 'Point')).toBeDisabled();
+  for (const theme of ['light mode', 'dark mode', 'ledger']) {
+    await garden.palette(theme);
+    await garden.settled();
+    // What cannot be used now may be faint.
+    expect.soft((await weakText(garden.page)).weak.filter((one) => !one.includes('“Point”')), theme).toEqual([]);
+    if (process.env.PUFFIN_SHOTS) await garden.page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/hang-${theme.split(' ')[0]}.png` });
+  }
+  await button(garden, 'Stop the page').press('Enter');
+  await expect(note(garden)).toHaveCount(0);
+  await expect(body(garden)).toBeFocused();
+  await expect(body(garden)).toContainText('You stopped this page.');
+  await button(garden, 'Load again').last().click();
+  await expect(note(garden)).toContainText('does not respond');
+  await button(garden, 'Reload').press('Enter');
+  await expect(note(garden)).toHaveCount(0); // Until it is there again, and as busy as before.
+  await expect(note(garden)).toContainText('does not respond');
+  await go(garden, 'example.com/garden');
+  await expect(garden.tab('garden at example.com')).toBeVisible();
+  await expect(note(garden)).toHaveCount(0);
+});
+
+test('opening a browser goes to the empty one that is there, and gives a new one when it is used', async ({ garden }) => {
+  const plus = async () => {
+    await garden.page.locator('.pane.focus').getByRole('button', { name: 'Open in this pane' }).click();
+    await garden.page.locator('.menu button').filter({ hasText: 'Only yours' }).click();
+  };
+  await openBrowser(garden);
+  await openBrowser(garden);
+  expect(await count(garden)).toBe(1);
+  await plus();
+  await expect(address(garden)).toBeFocused();
+  expect(await count(garden)).toBe(1);
+  await go(garden, 'localhost:3000/garden');
+  await expect(garden.tab('garden at localhost:3000')).toBeVisible();
+  await openBrowser(garden);
+  expect(await count(garden)).toBe(2);
+});
+
 test('what was refused at once is told one after the other, by keyboard too, and a newer one does not take the place of what you read', async ({ garden }) => {
   await openBrowser(garden, 'example.com/private-download');
   await expect(note(garden)).toHaveCount(1);

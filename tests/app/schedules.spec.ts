@@ -81,6 +81,20 @@ test('make one, save it, try it while you are there, and see how it went', async
   await expect(garden.view.locator('.bubble')).toHaveText('Hello');
 });
 
+test('New schedule goes to the empty one that is there, and makes one when that is used', async ({ garden }) => {
+  await rail(garden).click();
+  await garden.palette('new schedule');
+  await expect(field(garden, 'Name')).toBeFocused();
+  await garden.palette('new schedule');
+  await expect(field(garden, 'Name')).toBeFocused();
+  await expect(rows(garden)).toHaveCount(1);
+  await garden.page.keyboard.type('Packages'); // Not saved yet, so it is in use all the same.
+  await expect(garden.tab('Packages')).toBeVisible();
+  await garden.palette('new schedule');
+  await expect(rows(garden)).toHaveCount(2);
+  await expect(garden.page.getByRole('tab')).toHaveCount(2);
+});
+
 test('Full access only after its sentence, and what is not saved stays: after a restart, and after closing', async ({ garden }) => {
   await add(garden, 'Push', 'Hello');
   await menu(garden, /^Mode:/, 'Full access');

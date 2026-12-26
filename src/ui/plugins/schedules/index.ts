@@ -3,7 +3,7 @@ import { focusInside } from '../../lib/focus.ts';
 import { keptOf, onKept } from '../kept.ts';
 import { readDraft } from './draft.ts';
 import { ScheduleList } from './ScheduleList.tsx';
-import { addSchedule, allSchedules, link, list, openSchedule, SCHEDULE, scheduleOf, whyNone } from './schedules.ts';
+import { addSchedule, allSchedules, isEmpty, link, list, openSchedule, SCHEDULE, scheduleOf, whyNone } from './schedules.ts';
 import { ScheduleTab } from './ScheduleTab.tsx';
 import { atMoment, nameOf } from './words.ts';
 
@@ -28,10 +28,9 @@ export const schedulesWindow: WindowPlugin = {
         return () => stops.forEach((stop) => stop());
       },
       closed(id) {
-        const one = scheduleOf(id);
         if (isUnsaved(id)) return `You closed ${titleOf(id)} without saving it.`;
         // Nothing was written in it, so there is nothing to keep in the list.
-        if (one && !one.name && !one.text && !one.lastRun) void link.call('remove', { scheduleId: id }).catch(() => {});
+        if (isEmpty(id)) void link.call('remove', { scheduleId: id }).catch(() => {});
         return null;
       },
       View: ScheduleTab,
@@ -51,7 +50,8 @@ export const schedulesWindow: WindowPlugin = {
   },
   find: (text) => {
     const words = text.toLowerCase().split(/\s+/).filter(Boolean);
-    const found = (allSchedules() ?? []).filter((one) => words.every((word) => nameOf(one).toLowerCase().includes(word)));
-    return Promise.resolve(found.map((one) => ({ id: one.id, title: nameOf(one), sub: one.isOn && one.next ? `Next ${atMoment(one.next)}` : 'Off', icon: 'schedule', kind: 'Schedule', run: () => focusInside(openSchedule(one.id).id) })));
+    // An empty one has the same name as the command that goes to it.
+    const found = (allSchedules() ?? []).filter(({ id }) => !isEmpty(id) && words.every((word) => titleOf(id).toLowerCase().includes(word)));
+    return Promise.resolve(found.map((one) => ({ id: one.id, title: titleOf(one.id), sub: one.isOn && one.next ? `Next ${atMoment(one.next)}` : 'Off', icon: 'schedule', kind: 'Schedule', run: () => focusInside(openSchedule(one.id).id) })));
   },
 };
