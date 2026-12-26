@@ -11,7 +11,7 @@ import { placed, placeOf } from '../lib/places.ts';
 import { tabById } from '../panes/workspace.ts';
 import { openMenu, type MenuItem } from '../shell/state.ts';
 import { attempt, modeOf, openFolder, problems, sendDraft, setLimit, setProblem, startChat, stopTurn, takeBack } from './actions.ts';
-import { choices, choose, drafts, lastChoice, newChatLimit, resolve, setDraft, type Start } from './drafts.ts';
+import { choices, choose, draftFrom, drafts, lastChoice, newChatLimit, resolve, setDraft, type Start } from './drafts.ts';
 import { canRead, linkIn, nameOf as nameOfSource, takeAlong } from '../plugins/git/github.ts';
 import { limitChoices, limitItems, limitName, money, whyNoLimit } from './limit.ts';
 import { splitModels } from './models.ts';
@@ -172,12 +172,14 @@ export function ComposerNews({ tabId, chat }: { tabId: string; chat: ChatState |
     setProblem(chat?.chat.id ?? tabId, undefined);
     focusInside(tabId);
   };
+  const from = useStore(draftFrom, (all) => all[chat?.chat.id ?? tabId]);
   return (
     <>
       {untrusted && (
         <Trust key={untrusted.id} repository={untrusted} other={chat ? undefined : wayOut} onDone={onTrusted} />
       )}
       {shown && <Notice problem={shown} />}
+      {from && <p className="dim from">Some of this text is from the plugin {listed(from)}. Read it before you send it.</p>}
       {chat && chat.chat.waiting.length > 0 && <Waiting chat={chat} />}
       <OnItsWay chatKey={chat?.chat.id ?? tabId} waiting={chat?.chat.waiting} />
     </>

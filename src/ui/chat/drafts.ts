@@ -1,5 +1,5 @@
 import { Access, Source, type Agent, type AgentModel, type ClientState, type Project, type ProjectRepository } from '../../protocol/index.ts';
-import { isRecord } from '../lib/check.ts';
+import { isRecord, isTextList } from '../lib/check.ts';
 import { savedStore } from '../lib/saved.ts';
 import { startingMode } from './modes.ts';
 import { setPoint } from './pointed.ts';
@@ -14,7 +14,17 @@ export const drafts = savedStore<Record<string, string>>('drafts', {}, (saved) =
 const without = <T>(all: Record<string, T>, key: string): Record<string, T> =>
   Object.fromEntries(Object.entries(all).filter(([one]) => one !== key));
 
+/** The names of the plugins that put text in a draft, until it is sent or emptied. */
+export const draftFrom = savedStore<Record<string, string[]>>('draft-from', {}, (saved) => (isRecord(saved) && Object.values(saved).every(isTextList) ? (saved as Record<string, string[]>) : null));
+
+/** Text of a plugin comes after what the user typed, and is marked as such. */
+export function addFromPlugin(key: string, text: string, name: string) {
+  setDraft(key, [drafts.get()[key], text].filter(Boolean).join('\n\n'));
+  draftFrom.set((now) => ({ ...now, [key]: [...new Set([...(now[key] ?? []), name])] }));
+}
+
 export function setDraft(key: string, text: string) {
+  if (!text && draftFrom.get()[key]) draftFrom.set((now) => without(now, key));
   drafts.set((now) => (text ? { ...now, [key]: text } : without(now, key)));
 }
 

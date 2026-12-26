@@ -15,7 +15,7 @@ import { close, openTab, type Tab } from '../panes/workspace.ts';
 import { keepFor, keptOf } from '../plugins/kept.ts';
 import { PluginTab } from '../plugins/PluginTab.tsx';
 import { tabTypeOf } from '../plugins/registry.ts';
-import { SETTINGS } from '../settings/pages.ts';
+import { settingsPages } from '../settings/pages.ts';
 import { SettingsTab } from '../settings/SettingsTab.tsx';
 import { showSnack } from '../shell/state.ts';
 import { AgentsTab } from '../team/AgentsTab.tsx';
@@ -77,8 +77,8 @@ const KINDS: Record<string, TabKind> = {
   },
   settings: {
     icon: 'settings',
-    title: (about) => SETTINGS.find((page) => page.id === about)?.name ?? 'Settings',
-    exists: (about) => SETTINGS.some((page) => page.id === about),
+    title: (about, { plugins }) => settingsPages(plugins).find((page) => page.id === about)?.name ?? 'Settings',
+    exists: (about, { plugins }) => settingsPages(plugins).some((page) => page.id === about),
     View: SettingsTab,
   },
   plugin: {

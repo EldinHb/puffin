@@ -4,7 +4,9 @@ import { Words } from '../components/Words.tsx';
 import { useStore } from '../lib/store.ts';
 import { cx } from '../lib/text.ts';
 import { WatchFoot } from '../plugins/git/WatchPanel.tsx';
-import type { Tab } from '../panes/workspace.ts';
+import { useStandIn } from '../plugins/outside/stand-ins.ts';
+import { StandInPanel } from '../plugins/outside/StandInPanel.tsx';
+import { isTabInView, workspace, type Tab } from '../panes/workspace.ts';
 import { memory } from '../shell/state.ts';
 import { attempt, warned, warningOf } from './actions.ts';
 import { Composer, ComposerNews, useStart } from './Composer.tsx';
@@ -25,7 +27,7 @@ export function ChatTab({ tab }: { tab: Tab }) {
   return (
     <div className={cx('chat', isNew && 'new')}>
       {isNew ? (
-        <h1 key="top">What should we work on?</h1>
+        <StartTop key="start" tabId={tab.id} />
       ) : chat?.loaded ? (
         <Conversation key={tab.about} chat={chat} isAllNew={beganHere} ref={conversation} />
       ) : (
@@ -37,6 +39,19 @@ export function ChatTab({ tab }: { tab: Tab }) {
         {isNew && <ComposerNews key="news" tabId={tab.id} chat={undefined} />}
       </div>
       {isNew && <Hint tabId={tab.id} />}
+    </div>
+  );
+}
+
+/** Above the message box of a new chat. A plugin can have this place; the box itself is always Puffin's. */
+function StartTop({ tabId }: { tabId: string }) {
+  const standIn = useStandIn('start');
+  const isInView = useStore(workspace, () => isTabInView(tabId));
+  const { project } = useStart(tabId);
+  if (!standIn) return <h1>What should we work on?</h1>;
+  return (
+    <div className="startpanel">
+      <StandInPanel standIn={standIn} origin={{ projectId: project?.id ?? null, chatId: null }} isInView={isInView} isBeside />
     </div>
   );
 }

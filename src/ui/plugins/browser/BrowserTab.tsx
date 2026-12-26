@@ -5,14 +5,13 @@ import { stopTurn } from '../../chat/actions.ts';
 import { Notice } from '../../chat/Notice.tsx';
 import { useEngine } from '../../client.ts';
 import { Icon } from '../../components/Icon.tsx';
-import { panelElement } from '../../lib/focus.ts';
 import { useStore } from '../../lib/store.ts';
 import { findTab } from '../../panes/workspace.ts';
+import { Stage } from '../stage.ts';
 import { placeName } from '../where.ts';
-import { browse, keptPage, link, PAGE, pages, revive, tell } from './pages.ts';
+import { bodyOf, browse, keptPage, link, PAGE, pages, revive, tell } from './pages.ts';
 import { chosen, letGo, type Chosen } from './point.ts';
 import { PointCard } from './PointCard.tsx';
-import { Stage } from './stage.ts';
 import { nameOfPage, portOf, siteOf } from './words.ts';
 
 /** A web page, which itself is a view of the app that lies over this tab. */
@@ -203,11 +202,6 @@ function Notes({ page }: { page: Page }) {
   );
 }
 
-const bodyOf = (pageId: string) => {
-  const tab = findTab(PAGE, pageId);
-  return tab && panelElement(tab.id)?.querySelector<HTMLElement>('.webbody');
-};
-
 /** What Puffin kept from the page, one at a time. A newer one waits its turn, so no button changes under the pointer. */
 function Refusals({ page: { id: pageId, refused, alsoRefused } }: { page: Page }) {
   const all = refused ? [refused, ...alsoRefused] : [];
@@ -278,7 +272,7 @@ function Body({ page, chosen, isInView }: { page: Page | undefined; chosen: Chos
 
   useLayoutEffect(() => {
     if (!id) return;
-    const own = (stage.current = new Stage(id, element.current!, picture.current!));
+    const own = (stage.current = new Stage({ place: (at) => tell('place', { pageId: id, at }), still: async () => (await browse('still', { pageId: id })).picture }, element.current!, picture.current!));
     return () => {
       own.end();
       stage.current = null;

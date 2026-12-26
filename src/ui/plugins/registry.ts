@@ -12,11 +12,17 @@ export function addPlugins(...plugins: WindowPlugin[]) {
   for (const one of plugins) halves.set(one.id, one);
 }
 
+let ofOutside: (plugin: Plugin) => WindowPlugin | undefined = () => undefined;
+/** What makes the half of a plugin from outside, from its manifest. It has to give the same one for the same version. */
+export const drawOutside = (make: typeof ofOutside) => (ofOutside = make);
+
+const halfOf = (plugin: Plugin) => (plugin.outside ? ofOutside(plugin) : halves.get(plugin.id));
+
 export interface PluginInUse extends Plugin {
   half: WindowPlugin;
 }
 
-/** All that this window can draw, also those that are off. */
+/** All that come with Puffin and that this window can draw, also those that are off. */
 export const drawable = () => [...halves.values()];
 
 /** Whether this window has screens for it. */
@@ -25,7 +31,7 @@ export const canDraw = ({ id }: Plugin) => halves.has(id);
 /** Those that are on, and that this window can draw. */
 export const pluginsOn = ({ plugins }: Pick<ClientState, 'plugins'> = engineState()): PluginInUse[] =>
   plugins.flatMap((one) => {
-    const half = halves.get(one.id);
+    const half = halfOf(one);
     return one.isOn && half ? [{ ...one, half }] : [];
   });
 
@@ -40,7 +46,7 @@ export function tabTypeOf(kind: string, state: Pick<ClientState, 'plugins'> = en
   const [pluginId, id] = kind.split('.') as [string, string | undefined];
   const plugin = state.plugins.find((one) => one.id === pluginId && one.isOn);
   const about = plugin?.manifest.tabs.find((tab) => tab.id === id);
-  const type = id && halves.get(pluginId)?.tabs[id];
+  const type = id && plugin && halfOf(plugin)?.tabs[id];
   return about && type ? { type, icon: iconNamed(about.icon) } : null;
 }
 

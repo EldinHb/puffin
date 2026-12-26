@@ -1,18 +1,22 @@
 import { useRef, useState } from 'react';
-import { addsOf, rightsOf, toProblem, type Outside, type Plugin, type PluginProposal } from '../../protocol/index.ts';
+import { addsOf, rightsOf, SCREEN_NAMES, toProblem, type Outside, type Plugin, type PluginProposal } from '../../protocol/index.ts';
 import { Notice } from '../chat/Notice.tsx';
 import { request, useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import { Switch } from '../components/Switch.tsx';
 import { Words } from '../components/Words.tsx';
+import { focusInside } from '../lib/focus.ts';
 import { useProblem } from '../lib/problems.ts';
+import { useStore } from '../lib/store.ts';
 import { day, listed, plural } from '../lib/text.ts';
 import { openTab, type Tab } from '../panes/workspace.ts';
+import { giveScreen, standIns, takeBack } from '../plugins/outside/stand-ins.ts';
+import { pageOf } from '../settings/pages.ts';
 import { Confirm } from '../shell/Confirm.tsx';
 import { say } from '../shell/state.ts';
 import { AddPlugin } from './AddPlugin.tsx';
 import { Found } from './Found.tsx';
-import { ADD, doesMore, iconOf, NOT_YET, turn } from './manage.ts';
+import { ADD, iconOf, turn } from './manage.ts';
 
 export function PluginPage({ tab }: { tab: Tab }) {
   const plugin = useEngine((state) => state.plugins.find(({ id }) => id === tab.about));
@@ -42,7 +46,12 @@ function About({ plugin }: { plugin: Plugin }) {
       {!isRemoved && !outside?.problem && <p className="dim">{isOn ? 'Turn it off and it disappears from the window. What it kept is there again when you turn it on.' : 'Off. It leaves nothing on the screen and runs nothing.'}</p>}
       {outside?.problem && !isRemoved && <Notice problem={outside.problem} />}
       {outside?.stopped && !outside.problem && !isRemoved && <Notice problem={outside.stopped} />}
-      {manifest.theme && isOn && (
+      {outside && isOn && !isRemoved && manifest.settings.length > 0 && (
+        <button type="button" className="tonal own" onClick={() => focusInside(openTab('settings', pageOf(plugin.id)).id)}>
+          Settings of {manifest.name}
+        </button>
+      )}
+      {(manifest.theme || manifest.layout) && isOn && (
         <button type="button" className="tonal own" onClick={() => openTab('settings', 'look')}>
           Choose it in Appearance
         </button>
@@ -60,7 +69,7 @@ function About({ plugin }: { plugin: Plugin }) {
           </ul>
         </>
       )}
-      {outside && doesMore(manifest) && <p className="dim">{NOT_YET}</p>}
+      {outside && isOn && !outside.problem && !isRemoved && <InPlaceOf plugin={plugin} />}
       {outside ? <FromOutside plugin={plugin} outside={outside} /> : <p className="dim">Comes with Puffin.</p>}
       {isAsked && (
         <Confirm
@@ -88,6 +97,25 @@ function About({ plugin }: { plugin: Plugin }) {
           <p>This stops {listed(running)}.</p>
         </Confirm>
       )}
+    </>
+  );
+}
+
+/** The screens that it can stand in for. Only the user gives it one. */
+function InPlaceOf({ plugin: { id, manifest } }: { plugin: Plugin }) {
+  const given = useStore(standIns);
+  if (!manifest.replaces.length) return null;
+  return (
+    <>
+      <h3>In the place of</h3>
+      <ul className="plainlist">
+        {manifest.replaces.map(({ screen }) => (
+          <li key={screen}>
+            <span>{SCREEN_NAMES[screen]}</span>
+            <Switch isOn={given[screen] === id} label={`Use it in the place of ${SCREEN_NAMES[screen]}`} onChange={(isOn) => (isOn ? giveScreen(screen, id) : takeBack(screen))} />
+          </li>
+        ))}
+      </ul>
     </>
   );
 }

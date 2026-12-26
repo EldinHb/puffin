@@ -14,10 +14,6 @@ export const addPlugin = () => focusInside(openTab(PLUGIN, ADD).id);
 
 export const iconOf = ({ theme, categories, tabs }: Manifest): IconName => (theme ? 'palette' : iconNamed(categories[0]?.icon ?? tabs[0]?.icon ?? ''));
 
-/** Whether it brings more than a theme. This version of Puffin runs nothing of a plugin from outside. */
-export const doesMore = ({ categories, tabs, commands, permissions, replaces, blocks, settings, layout }: Manifest) => categories.length + tabs.length + commands.length + permissions.length + replaces.length + blocks.length + settings.length > 0 || !!layout;
-export const NOT_YET = 'This version of Puffin only uses the themes of plugins that you add. The rest of this one does nothing yet.';
-
 /** In the order of the list. One of Puffin that this window has nothing for is left out. */
 export function groupsOf(plugins: Plugin[]): { name: string; plugins: Plugin[] }[] {
   const isRemoved = ({ outside }: Plugin) => outside?.removed != null;

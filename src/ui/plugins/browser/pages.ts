@@ -2,13 +2,14 @@ import type { browser as contract } from '../../../plugins/browser/contract.ts';
 import { ProblemError, toProblem, type BrowserEvent, type BrowserMethod, type BrowserParams, type BrowserResult, type Page } from '../../../protocol/index.ts';
 import { engineState, subscribe } from '../../client.ts';
 import { isRecord } from '../../lib/check.ts';
-import { focusInside } from '../../lib/focus.ts';
+import { focusInside, panelElement } from '../../lib/focus.ts';
 import { createStore } from '../../lib/store.ts';
 import { activeTab, close, findTab, openQuietly, openTab, retarget, tabById } from '../../panes/workspace.ts';
 import { showSnack, undos } from '../../shell/state.ts';
 import { keepFor, keptOf } from '../kept.ts';
 import { linkTo } from '../link.ts';
 import { pluginsOn } from '../registry.ts';
+import { passOn, takeKeys } from '../view-keys.ts';
 import { whereNow } from '../where.ts';
 
 // The pages of the browser. They live in the app, and this follows them.
@@ -111,6 +112,12 @@ export async function revive(tabId: string, id: string) {
   }
 }
 
+/** Where a page is in the window. */
+export function bodyOf(pageId: string) {
+  const tab = findTab(PAGE, pageId);
+  return tab && panelElement(tab.id)?.querySelector<HTMLElement>('.webbody');
+}
+
 // ---- Following ----
 
 function onEvent(event: BrowserEvent) {
@@ -161,8 +168,10 @@ const closeSoon = () => {
 
 /** Once, before the panes are drawn. */
 export function followBrowser(onOther: (event: BrowserEvent) => void) {
+  takeKeys((taken) => tell('keys', { taken }));
   window.puffin.onBrowser((event) => {
     onEvent(event);
+    if (event.type === 'focused' || event.type === 'key') passOn(bodyOf(event.pageId), event);
     onOther(event);
   });
   void browse('pages', {}).then(

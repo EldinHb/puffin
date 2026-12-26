@@ -3,7 +3,6 @@ import { addsOf, PRODUCT, rightsOf, type Manifest, type PluginProposal, type Pro
 import { Exact, ReadAll } from '../chat/Exact.tsx';
 import { FixedIcon } from '../components/Icon.tsx';
 import { enter } from '../lib/motion.ts';
-import { doesMore, NOT_YET } from './manage.ts';
 
 /** The window that asks whether a plugin may do what it wants. It has the look of an approval, which no theme reaches. */
 export function Rights({ proposal, isKept, manifest, isBusy, problem, onYes, onClose }: { proposal: PluginProposal; isKept: boolean; manifest: Manifest; isBusy: boolean; problem: Problem | null; onYes: () => void; onClose: () => void }) {
@@ -75,7 +74,6 @@ export function Rights({ proposal, isKept, manifest, isBusy, problem, onYes, onC
           </ul>
         </div>
       </ReadAll>
-      {doesMore(manifest) && <p className="why">{NOT_YET}</p>}
       <p className="why">{before ? `Version ${before.version} stays, and you can go back to it.` : 'You can turn it off or remove it at any time.'}</p>
       {problem && (
         <p className="more" role="alert">
