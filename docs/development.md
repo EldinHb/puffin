@@ -50,7 +50,7 @@ The engine is a process of its own. After the app quits it finishes its turns, a
 | `src/app` | Electron main, preload, link to the engine | protocol, system, Node, Electron |
 | `src/ui` | The page | protocol, plugin-api, the contracts in plugins, React, CodeMirror, xterm (only in `plugins/terminal/screen.ts`) |
 
-`tests/imports.test.ts` guards the last column. A new folder or package needs a line there. The product name is `PRODUCT` in `src/protocol/product.ts`.
+`tests/imports.test.ts` guards the last column. One exception: the app also uses `colour.ts` and `tokens.ts` of `src/ui/theme`, for the picture of a theme that an agent makes, so those files may know nothing of the window. A new folder or package needs a line there. The product name is `PRODUCT` in `src/protocol/product.ts`.
 
 ## Copies and Accept
 

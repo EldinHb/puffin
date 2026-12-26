@@ -30,6 +30,10 @@ const ONLY_IN: Record<string, string> = {
   '@xterm/xterm': SCREEN, '@xterm/addon-fit': SCREEN, '@xterm/addon-web-links': SCREEN, '@xterm/addon-webgl': SCREEN,
 };
 
+// What the look of the window is counted with. The app needs the same for the picture of a theme that an agent makes. These
+// are only numbers and text: they know nothing of a page, and import nothing but the protocol, the colours and each other.
+const PURE = ['colour.ts', 'shapes.ts', 'tokens.ts'].map((name) => join('src', 'ui', 'theme', name));
+
 const IMPORT = /(?:(?<!['"])from\s*|import\s*\(?\s*)(['"])([^'"\n]+)\1/g;
 
 function forbiddenImports(file: string, source: string): string[] {
@@ -41,7 +45,10 @@ function forbiddenImports(file: string, source: string): string[] {
     .filter((target) => {
       if (target.startsWith('.')) {
         if (target.endsWith('.woff2?asset')) return false; // A font is no code.
-        const [top, inside] = relative('.', join(dirname(file), target)).split(sep);
+        const path = relative('.', join(dirname(file), target));
+        const [top, inside] = path.split(sep);
+        if (PURE.includes(path) && folder === 'app') return false;
+        if (PURE.includes(file)) return !PURE.includes(path) && inside !== 'protocol';
         // The window gets what a plugin says and offers, never what runs in the engine.
         if (folder === 'ui' && inside === 'plugins') return !target.endsWith('/contract.ts');
         return top !== 'src' || (inside !== folder && !rule.folders.includes(inside!));
@@ -49,6 +56,7 @@ function forbiddenImports(file: string, source: string): string[] {
       const name = target.startsWith('@') ? target.split('/').slice(0, 2).join('/') : target.split('/')[0]!;
       const isNode = target.startsWith('node:') || builtinModules.includes(name);
       if (name in ONLY_IN) return file !== ONLY_IN[name];
+      if (PURE.includes(file)) return name !== '@material/material-color-utilities';
       return !rule.packages.includes(isNode ? 'node' : name);
     })
     .map((target) => `${file} may not import ${target}`);
@@ -67,5 +75,9 @@ test('the guard notices a forbidden import', () => {
   expect(forbiddenImports(ui, `import '../../tests/x.ts';`)).toHaveLength(1);
   expect(forbiddenImports(join('src', 'engine', 'chats.ts'), `import '@anthropic-ai/claude-agent-sdk';`)).toHaveLength(1);
   expect(forbiddenImports(join('src', 'extra', 'x.ts'), '')).toHaveLength(1);
+  const app = join('src', 'app', 'panels', 'try.ts');
+  expect(forbiddenImports(app, `import { coloursOf } from '../../ui/theme/colour.ts';`)).toEqual([]);
+  expect(forbiddenImports(app, `import { coloursOf } from '../../ui/theme/theme.ts';`)).toHaveLength(1);
+  expect(forbiddenImports(PURE[0]!, `import { engineState } from '../client.ts';\nimport { useState } from 'react';`)).toHaveLength(2);
   expect(forbiddenImports(ui, `import { useState } from 'react';\nimport { PRODUCT } from '../protocol/index.ts';`)).toEqual([]);
 });
