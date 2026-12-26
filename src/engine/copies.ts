@@ -1,3 +1,4 @@
+import type { Left } from './from-before.ts';
 import type { Closed, Ran } from './run-command.ts';
 import { ProblemError, type ChangedRepository, type Chat, type FileDiff, type Kept, type Problem, type Repository, type ResultItem, type Task, type Turn, type Worktree } from '../protocol/index.ts';
 
@@ -37,6 +38,7 @@ export interface Copies {
   refill(chat: Chat, repositoryId: string): Promise<void>;
   /** Call it after the first setup of a copy: what that changed does not count as work of the agent. Returns those files. */
   afterSetup(chat: Chat, repositoryId: string): Promise<string[]>;
+  markSaid(chat: Chat, unsaid: Unsaid[]): Promise<void>;
   /** Whether the copy that the chat had is still there. */
   isThere(copy: Worktree): boolean;
   /** Runs a setup or test command in a copy. Rejects when `signal` aborts. In a sandbox it writes only in the copy, and reaches only this computer. With `opened` it finds nothing of the user either, but this: see `private.ts`. */
@@ -139,6 +141,12 @@ export interface Accepted extends NonNullable<ChangedRepository['accepted']> {
   clashing?: string[];
 }
 
+export interface Unsaid {
+  repositoryId: string;
+  notes: string[];
+  paths: Left[];
+}
+
 export interface Finished {
   /** Only those that differ from the user's. `message` is that of the agent's own commit, when it made one for all of it. */
   repositories: (Pick<ChangedRepository, 'repositoryId' | 'files' | 'clashes' | 'gaps' | 'skippedHooks' | 'notes'> & { message: string | null })[];
@@ -146,6 +154,8 @@ export interface Finished {
   isNew: boolean;
   /** What changed in this turn in the copies that the chat may only read. It is not in the result. */
   leftOut: { repositoryId: string; paths: string[] }[];
+  /** What was in the copies before the agent began and is not in the result, with the notes about it, as far as the chat never said it. Call `markSaid` once it did. */
+  unsaid?: Unsaid[];
   /** Branches in the copies that got commits in this turn, which are not in the result. The user's own did not change. */
   branches: { repositoryId: string; names: string[] }[];
   /** The new `worktree.kept` of each copy. */

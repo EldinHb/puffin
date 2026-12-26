@@ -372,6 +372,7 @@ export class Chats {
   }
 
   /** The turn ended before the agent did anything that the chat shows. After a restart that is not known any more. */
+  leftOut = (chatId: string) => this.results?.leftIn(chatId) ?? null;
   didNothing = (turnId: string) => this.empty.has(turnId);
 
   /** What an agent can do by name in the folder where it starts for this project. */

@@ -12,6 +12,7 @@ const LASTING = new Set<Problem['code']>(['conflict', 'outdated', 'cannot-accept
 /** How much of what the tests print is kept, in characters. */
 const KEPT_OUTPUT = 20_000;
 const MOST_NAMED = 10;
+const LEFT_BEFORE = 'Leave out what was there before the agent began';
 /** As long as the first line of a commit message should be. */
 const SUBJECT = 72;
 
@@ -86,12 +87,22 @@ export class Results {
       proposed.get(repositoryId) ?? message ?? (before?.repositories.find((one) => one.repositoryId === repositoryId && !one.accepted)?.message || this.subjectFor(turn));
     const toCards = () => made.repositories.map((one) => ({ ...one, message: messageOf(one), tests: null, accepted: null }));
     let repositories = toCards();
+    /** Once in a chat, when no card says it: what the agent did there would seem to be gone. */
+    const sayLeft = (cards: { repositoryId: string }[]) => {
+      for (const { repositoryId, notes } of made.unsaid ?? []) {
+        if (cards.some((one) => one.repositoryId === repositoryId)) continue;
+        const title = `${LEFT_BEFORE}${chat.repositories.length > 1 ? ` in ${this.store.repository(repositoryId)!.name}` : ''}`;
+        add({ kind: 'step', action: 'other', title, detail: null, about: notes.join(' '), note: null, helper: null, output: null, state: 'done' });
+      }
+    };
     // From here on nobody looks again, so that is stored in one step with what the card says.
     if (before?.state === 'open' && repositories.length && !made.isNew && isShown(before, made)) {
       this.store.write(() => {
+        sayLeft([]);
         this.setSeen(turn.chatId);
         if (proposed.size || isAboutUnseen(before.problem)) this.store.putItem({ ...before, problem: isAboutUnseen(before.problem) ? this.troubleOf(before) : before.problem, repositories: before.repositories.map((one) => ({ ...one, message: proposed.get(one.repositoryId) ?? one.message })) });
       });
+      await this.copies.markSaid(chat, made.unsaid ?? []);
       return false;
     }
     const hasAccept = before && this.store.jobs().some((job) => job.kind === 'accept' && job.id === before.id);
@@ -108,10 +119,20 @@ export class Results {
     this.store.write(() => {
       this.setSeen(turn.chatId);
       if (before && !hasAccept) this.store.putItem({ ...before, state: 'replaced', problem: null });
+      sayLeft(repositories);
       // The user has nothing to decide about work that Puffin sends by itself.
       if (repositories.length) add({ kind: 'result', repositories, state: chat.byItself ? 'shown' : 'open', problem: this.clashIn(repositories), canBringBack: false });
     });
+    // When the engine dies before this, the chat says it once more.
+    await this.copies.markSaid(chat, made.unsaid ?? []);
     return made.isNew;
+  }
+
+  /** What the last turn said about files that it leaves out and that no card names. */
+  leftIn(chatId: string): string | null {
+    const turn = this.store.lastTurn(chatId);
+    const step = turn && this.store.itemsOfTurn(turn.id).findLast((item) => item.kind === 'step' && item.title.startsWith(LEFT_BEFORE));
+    return step?.kind === 'step' ? (step.about ?? null) : null;
   }
 
   /** Names the other branches of the copies with the chat. */

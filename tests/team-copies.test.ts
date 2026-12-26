@@ -539,14 +539,15 @@ test('what was in the copies before the team began stays out of its result, and 
   const { client, projectId } = await openProject({ setup: 'mkdir -p out; echo built > out/app.js', copies: ['local.cfg', 'other.cfg', 'third.cfg'] });
   const team = await together(client, projectId, {
     One: 'echo "# nothing" > .gitignore; mv local.cfg shown.cfg; echo more >> other.cfg; echo mine > out/mine.js; mv out moved',
-    Two: 'echo two > two.txt; git add -f out/app.js third.cfg',
+    Two: 'echo two > two.txt; git add -f out/app.js third.cfg; cp third.cfg same.txt',
   });
   await isDone(team);
-  expect(filesIn(team)?.sort()).toEqual(['added other.cfg', 'added shown.cfg', 'added two.txt', 'changed .gitignore']);
+  expect(filesIn(team)?.sort()).toEqual(['added other.cfg', 'added same.txt', 'added shown.cfg', 'added two.txt', 'changed .gitignore']);
   expect(result(team).repositories[0]!.notes).toEqual([
     'Left out, because the setup made it: out/.',
     'Left out, because Puffin copied them from your folder: local.cfg, third.cfg.',
     'What the agent made in this folder stays in its copy: out/.',
+    'The same as third.cfg, which Puffin copied from your folder, so look whether others may see it: same.txt.',
     'With what Puffin copied from your folder, because the agent changed or moved it, so look whether others may see it: other.cfg, shown.cfg.',
   ]);
   // Nothing of it is lost.
