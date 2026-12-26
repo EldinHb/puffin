@@ -8,6 +8,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { ProblemError, type ChangedFile, type Turn } from '../protocol/index.ts';
 import { cloneFiles } from './clone.ts';
 import { isInside, realPath } from './paths.ts';
+import { Places } from './places.ts';
 import { safePath, shellEnv } from './shell-env.ts';
 import { visible } from './visible.ts';
 
@@ -172,29 +173,26 @@ async function hooksInSettings(folder: string, { env, isOurs, settings = [] }: G
 
 /**
  * How many run at the same time, for all chats together. Many places ask one thing for each file, and a system
- * that has to start thousands of programs at once refuses to start any, also those of the user.
+ * that has to start thousands of programs at once refuses to start any, also those of the user. What waits for
+ * another computer has places of its own, so that it never keeps an Accept or a look waiting.
  */
-const MOST_AT_ONCE = 24;
-let running = 0;
-const waiting: (() => void)[] = [];
-async function inTurn<T>(work: () => Promise<T>): Promise<T> {
-  if (running < MOST_AT_ONCE) running++;
-  else await new Promise<void>((go) => waiting.push(go)); // Who ends gives its place to the next.
-  try {
-    return await work();
-  } finally {
-    const next = waiting.shift();
-    if (next) next();
-    else running--;
-  }
-}
+const HERE = new Places(24);
+const OVER_THE_NETWORK = new Places(6);
+const placesFor = ([command, action]: string[]) =>
+  ['push', 'fetch', 'pull', 'clone', 'ls-remote'].includes(command!) || (command === 'lfs' && ['push', 'fetch', 'pull'].includes(action!)) ? OVER_THE_NETWORK : HERE;
 
 async function run(folder: string, args: string[], settings: [string, string][], { env, input, timeout, signal, isOurs, isWhole, isBytes, seesAll }: GitOptions): Promise<string> {
   const caller = new Error(); // When git ends, the stack no longer says who asked.
   const shell = await shellEnv();
   const kept = ['HOME', 'USER', 'LOGNAME', 'TMPDIR', 'XDG_CONFIG_HOME'].flatMap((name) => (shell[name] ? [[name, shell[name]]] : []));
   const given = settings.flatMap(([key, value], index) => [[`GIT_CONFIG_KEY_${index}`, key], [`GIT_CONFIG_VALUE_${index}`, value]]);
-  return inTurn(() => new Promise((done, fail) => {
+  const began = Date.now();
+  const leave = await placesFor(args).take({ signal, timeout }).catch((error: Error) => {
+    throw new GitError(args[0]!, null, '', '', false, '', error.message);
+  });
+  // The time that it may take began when it was asked for.
+  const left = timeout && Math.max(1, timeout - (Date.now() - began));
+  return new Promise<string>((done, fail) => {
     const child = execFile(
       'git',
       args,
@@ -202,7 +200,7 @@ async function run(folder: string, args: string[], settings: [string, string][],
         cwd: folder,
         maxBuffer: 256 * 1024 * 1024,
         encoding: isBytes ? 'latin1' : 'utf8',
-        timeout,
+        timeout: left,
         signal,
         env: {
           ...Object.fromEntries([...kept, ...given]) as Record<string, string>,
@@ -240,7 +238,7 @@ async function run(folder: string, args: string[], settings: [string, string][],
     );
     child.stdin!.on('error', () => {}); // Git may stop before it read everything; its exit code tells.
     child.stdin!.end(input ?? '');
-  }));
+  }).finally(leave);
 }
 
 /** The top of the worktree this folder is in. Throws a "no-git" problem when there is none. */
