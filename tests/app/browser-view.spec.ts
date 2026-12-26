@@ -1,4 +1,5 @@
-import { expect, pause, quoted, test, type Browsing } from './browsing.ts';
+import type { Method, Params } from '../../src/protocol/index.ts';
+import { expect, pause, quoted, test, type Browsing, type Global } from './browsing.ts';
 
 // Where a real page lies in the window: exactly in its tab, and never over something of Puffin.
 
@@ -251,4 +252,143 @@ test('from inside a real page: a click makes its pane the active one, and Comman
   });
   expect(isKept).toBe(true);
   await expect(strip).toBeVisible();
+});
+
+/** Of the pages that there still are, whether each is on the window. One that is only hidden can come back with its chat. */
+const everyView = (web: Browsing) =>
+  web.app.evaluate(({ BrowserWindow }) => {
+    const window = BrowserWindow.getAllWindows()[0]!;
+    return window.contentView.children.filter((one) => (one as Electron.WebContentsView).webContents !== window.webContents).map((one) => one.getVisible());
+  });
+
+async function trust({ window }: Browsing) {
+  await window.getByRole('button', { name: 'Trust this folder' }).click();
+  await expect(window.locator('.trust')).toHaveCount(0);
+}
+
+async function startChat({ window }: Browsing) {
+  await window.getByRole('textbox', { name: 'Message' }).fill('hello there');
+  await window.keyboard.press('Enter');
+  await expect(window.locator('.bubble')).toHaveCount(1);
+  await expect(window.getByText(/^Worked for/).last()).toBeVisible({ timeout: 20_000 });
+}
+
+/** With `isHere` in the pane of the chat, and else beside it where there is room. */
+async function openGarden(web: Browsing, isHere = false) {
+  const { window } = web;
+  if (isHere) {
+    await window.locator('.pane').getByRole('button', { name: 'Open in this pane' }).click();
+    await window.getByRole('menuitem', { name: /Shared with “hello there”/ }).click();
+  } else await command(web, 'open a browser');
+  await window.getByRole('textbox', { name: 'Address' }).fill(web.near("/run?document.title='Garden'"));
+  await window.keyboard.press('Enter');
+  await expect(window.getByRole('tab', { name: 'Garden' })).toBeVisible();
+  await isInPlace(web);
+}
+
+test('a page never stays on the window after its chat was removed, whichever way', async ({ web }) => {
+  const { window } = web;
+  await web.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1100, 700));
+  const chat = window.locator('#side').getByRole('button', { name: /hello there/ }).first();
+  const remove = window.getByRole('menuitem', { name: /^Remove/ });
+
+  // The menu covers the page, so it is just leaving when its tab goes.
+  const ways: [string, () => Promise<void>][] = [
+    ['by the pointer', async () => {
+      await chat.click({ button: 'right' });
+      await remove.click();
+    }],
+    ['at once, before its picture is there', async () => {
+      await chat.click({ button: 'right' });
+      await remove.evaluate((one: HTMLElement) => one.click());
+    }],
+    ['by the keyboard', async () => {
+      await chat.focus();
+      await window.keyboard.press('Delete');
+    }],
+  ];
+  if (await window.evaluate(() => document.body.classList.contains('noside'))) await command(web, 'sidebar');
+  await trust(web);
+  for (const [name, way] of ways) {
+    await startChat(web);
+    await openGarden(web, true);
+    await expect(window.locator('.pane'), name).toHaveCount(1);
+    await way();
+    await expect(window.getByRole('tab', { name: 'Garden' }), name).toHaveCount(0);
+    // At once, and not only when the chat cannot be brought back any more.
+    await expect.poll(async () => (await everyView(web)).at(-1), { message: name, timeout: 1500 }).toBe(false);
+    await staysAway(web);
+  }
+});
+
+test('the app takes a page off the window itself when its chat is gone, also when the window forgets it', async ({ web }) => {
+  const { window } = web;
+  await trust(web);
+  await startChat(web);
+  const chatId = (await window.locator('#side [data-chat]').first().getAttribute('data-chat'))!;
+  const request = <M extends Method>(method: M, params: Params<M>) =>
+    window.evaluate(([method, params]) => (globalThis as Global).puffin.request(method as Method, params as never).then(({ ok }) => ok), [method as string, params as unknown] as const);
+  const show = async (of: string | null) => {
+    const { page } = await web.ask('open', { projectId: web.p, chatId: of });
+    await web.ask('place', { pageId: page.id, at: { x: 500, y: 200, width: 300, height: 300 } });
+  };
+
+  // No tab has these, so nothing in the window takes them away.
+  await show(chatId);
+  await show(null);
+  expect(await everyView(web)).toEqual([true, true]);
+  expect(await request('removeChat', { chatId })).toBe(true);
+  await expect.poll(() => everyView(web), { timeout: 1500 }).toEqual([false, true]);
+  expect(await request('setPlugin', { pluginId: 'browser', isOn: false })).toBe(true);
+  await expect.poll(async () => (await everyView(web)).filter(Boolean), { timeout: 1500 }).toEqual([]);
+});
+
+test('a page is gone from the window when its tab, its pane or the plugin goes, also while something moves', async ({ web }) => {
+  const { window } = web;
+  await web.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1100, 700));
+  const garden = window.getByRole('tab', { name: 'Garden' });
+  const paneKey = async (key: string) => {
+    await window.keyboard.press('Control+b');
+    await window.keyboard.press(key);
+  };
+  const ways: [string, () => Promise<unknown>][] = [
+    ['close by the palette, which lies over it', () => command(web, 'close this tab')],
+    ['close by the pane key', () => paneKey('x')],
+    ['straight after the palette went', async () => {
+      await window.keyboard.press('Meta+k');
+      await window.keyboard.press('Escape');
+      await paneKey('x');
+    }],
+    ['to and fro, and then away', async () => {
+      for (const key of ['[', ']', '[', ']']) await paneKey(key);
+      await paneKey('x');
+    }],
+    ['with a crash while the palette lies over it', async () => {
+      await window.keyboard.press('Meta+k');
+      await web.app.evaluate(({ webContents }) => webContents.getAllWebContents().find((one) => one.getTitle() === 'Garden')!.forcefullyCrashRenderer());
+      await window.keyboard.press('Escape');
+      await isAway(web);
+      await garden.click();
+      await paneKey('x');
+    }],
+  ];
+  for (const [name, way] of ways) {
+    await openGarden(web);
+    await way();
+    await expect(garden, name).toHaveCount(0);
+    await expect.poll(() => everyView(web), { message: name }).toEqual([]);
+    await staysAway(web);
+  }
+
+  // In a pane of its own, which goes with its last tab.
+  await command(web, 'split right');
+  await openGarden(web);
+  await paneKey('x');
+  await expect.poll(() => everyView(web)).toEqual([]);
+
+  await openGarden(web);
+  await window.evaluate(() => (globalThis as Global).puffin.request('setPlugin', { pluginId: 'browser', isOn: false }));
+  await isAway(web);
+  await staysAway(web);
+  await expect.poll(() => everyView(web)).toEqual([]);
 });

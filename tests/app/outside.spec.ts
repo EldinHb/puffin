@@ -112,6 +112,37 @@ test('a tab, a category and a command are there from the manifest, under a bar o
   await expect.poll(async () => (await tools.views()).open).toBe(0);
 });
 
+test('a panel is gone from the window when its chat, its tab or its plugin goes, also while something moves', async ({ garden, tools }) => {
+  const { page } = garden;
+  await garden.size(1100, 700);
+  const isGone = async (name: string) => {
+    await expect(garden.tab('Plan'), name).toHaveCount(0);
+    await expect.poll(tools.views, { message: name }).toEqual({ open: 0, shown: [] });
+    await page.waitForTimeout(500);
+    expect(await tools.views(), name).toEqual({ open: 0, shown: [] });
+  };
+  const ways: [string, () => Promise<unknown>][] = [
+    ['its chat', async () => {
+      await page.locator('#side [data-chat]').first().click({ button: 'right' });
+      await page.getByRole('menuitem', { name: /^Remove/ }).click();
+    }],
+    ['the palette, which lies over it', () => garden.palette('close this tab')],
+    ['straight after the palette went', async () => {
+      await page.keyboard.press('Meta+k');
+      await page.keyboard.press('Escape');
+      await garden.paneKey('x');
+    }],
+    ['its plugin', () => garden.ask('setPlugin', { pluginId: ID, isOn: false })],
+  ];
+  for (const [name, way] of ways) {
+    await garden.say('hello');
+    await garden.palette('show the plan');
+    await tools.isShown('plan.html');
+    await way();
+    await isGone(name);
+  }
+});
+
 test('a button on code opens it beside the chat, and text for the reply box says whose it is and is not sent', async ({ garden, tools }) => {
   await garden.say('long');
   const open = garden.view.getByRole('button', { name: 'Open in Plan' });

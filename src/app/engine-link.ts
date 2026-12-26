@@ -51,6 +51,8 @@ export class EngineLink {
       onProjects(projectIds: string[]): void;
       onWork(work: PageWork, tell: (id: string, did: Did) => void): void;
       onLeft(): void;
+      /** A chat was removed, or with null the plugin was turned off. No page of it may stay on the window. */
+      onGone(chatId: string | null): void;
     },
     /** Each plugin that changed or came. `hash` is null when it is off, gone, or not from outside. */
     private readonly onPlugin: (id: string, hash: string | null) => void,
@@ -198,6 +200,8 @@ export class EngineLink {
     }
     if (message.type === 'change' && message.change.type === 'plugin') this.onPlugin(message.change.plugin.id, message.change.plugin.isOn ? (message.change.plugin.outside?.hash ?? null) : null);
     if (message.type === 'change' && message.change.type === 'plugin-removed') this.onPlugin(message.change.pluginId, null);
+    if (message.type === 'change' && message.change.type === 'chat-removed') this.browser.onGone(message.change.chatId);
+    if (message.type === 'change' && message.change.type === 'plugin' && message.change.plugin.id === 'browser' && !message.change.plugin.isOn) this.browser.onGone(null);
     if (message.type === 'plugin' || message.type === 'plugin-ended') {
       const one = this.followed.get(message.watchId);
       if (message.type === 'plugin') one?.send(message.value);

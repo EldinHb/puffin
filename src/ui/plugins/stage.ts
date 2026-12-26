@@ -36,6 +36,9 @@ export interface Showing {
 export class Stage {
   private showing: Showing = { isInView: false, isThere: false, isBusy: false };
   private isShown = false;
+  /** Longer than `isShown`: until its picture is there. */
+  private isPlaced = false;
+  private isOver = false;
   private isAtRest = false;
   private last = '';
   private round = 0;
@@ -77,16 +80,23 @@ export class Stage {
   }
 
   end() {
+    this.isOver = true;
     this.round++;
     clearTimeout(this.rest);
     clearTimeout(this.soon);
     clearInterval(this.pace);
     this.stops.forEach((stop) => stop());
-    if (this.isShown) this.view.place(null);
+    this.takeAway(); // Also while it was leaving, because nobody does that any more.
+  }
+
+  private takeAway() {
+    if (this.isPlaced) this.view.place(null);
+    this.isPlaced = false;
   }
 
   /** Puts it where it has to be now. */
   private readonly look = () => {
+    if (this.isOver) return; // What it follows can still be telling everybody.
     const { x, y, width, height } = this.element.getBoundingClientRect();
     const radius = parseFloat(getComputedStyle(this.element).borderTopLeftRadius);
     const key = [x, y, width, height, radius, zoom.get()].join();
@@ -104,8 +114,10 @@ export class Stage {
     if (isWanted === this.isShown) return;
     this.isShown = isWanted;
     const round = ++this.round;
-    if (isWanted) this.view.place({ x, y, width, height, radius });
-    else void this.leave(round);
+    if (isWanted) {
+      this.isPlaced = true;
+      this.view.place({ x, y, width, height, radius });
+    } else void this.leave(round);
   };
 
   /** In a narrow window it lies over the working area. At the start that is drawn first, so this is not there yet. */
@@ -129,7 +141,7 @@ export class Stage {
   private async leave(round: number) {
     // Behind another tab nobody sees the difference, but a page that stays a moment longer they would.
     if (this.showing.isInView && this.showing.isThere) await Promise.race([this.draw(), wait(PATIENCE)]);
-    if (this.round === round) this.view.place(null);
+    if (this.round === round) this.takeAway();
   }
 
   private async draw() {

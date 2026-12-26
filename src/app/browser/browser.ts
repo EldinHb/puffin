@@ -22,6 +22,8 @@ export interface AnyBrowser {
   engineLeft(): void;
   /** The page of the window is loaded again, and says anew where everything goes. */
   hideAll(): void;
+  /** Those of a chat that was removed, or all when the plugin is off. The window does this too. */
+  hide(chatId: string | null): void;
   close(): void;
 }
 
@@ -58,7 +60,11 @@ export class Browser implements AnyBrowser {
 
   hideAll() {
     this.taken = [];
-    for (const page of this.pages.values()) page.place(null);
+    this.hide(null);
+  }
+
+  hide(chatId: string | null) {
+    for (const page of this.pages.values()) if (chatId === null || page.chatId === chatId) page.place(null);
   }
 
   /**

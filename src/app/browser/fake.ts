@@ -80,6 +80,8 @@ export class FakeBrowser implements AnyBrowser {
     this.taken = [];
   }
 
+  hide() {} // It is only a picture in the window.
+
   close() {
     for (const one of this.pages.values()) clearTimeout(one.timer);
   }

@@ -178,6 +178,7 @@ ipcMain.on('engine:connect', (event, connection: number) => {
     onProjects: (projectIds) => void browser?.keepOnly(projectIds),
     onWork: (work, tell) => browser?.work(work, tell),
     onLeft: () => browser?.engineLeft(),
+    onGone: (chatId) => browser?.hide(chatId),
   }, (id, hash) => panels?.keepOnly(id, hash), starts.bare, (job, tell) => panels?.try(job, tell));
 });
 
