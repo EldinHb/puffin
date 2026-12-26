@@ -1,6 +1,6 @@
 import { lstat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { crossing, entriesOf, git, inOneCase, isSameEntry, withEntries, withOwnSettings, type Entry } from './git.ts';
+import { crossing, entriesOf, git, isSameEntry, withEntries, type Entry } from './git.ts';
 
 // Nobody looks at what a chat that Puffin runs by itself makes before it is sent. So only what its agent made
 // goes into the result. What was in the copy before, such as what the setup built or a file that Puffin copied
@@ -12,8 +12,6 @@ export interface Before {
   since: number;
   /** The tree with only what belongs in the result: of the commit where the work began, with what the agent did in earlier turns. */
   prior: string;
-  /** What git ignored: files, and folders with everything in them, which end with a slash. As seen from the top. */
-  ignored: string[];
   /** The numbers that the disk gave to files that are as in `prior`. A file that is moved keeps its number. */
   known: number[];
   /** What the user has to be asked about since an earlier turn. */
@@ -54,30 +52,23 @@ export async function asksIn(repository: string, commit: string): Promise<string
 
 /** Looks at a copy in which nothing works now. `tree` is what git sees of it. */
 export async function lookBefore({ top, tree }: { top: string; tree: string }, prior: { repository: string; tree: string }, asks: string[]): Promise<Before> {
-  const list = await withOwnSettings(top, { filters: false, isReadOnly: true }, (run) => run(['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory'], undefined, { isWhole: true }));
   const [now, then] = await Promise.all([entriesOf(top, tree), entriesOf(prior.repository, prior.tree)]);
   const same = [...now].flatMap(([path, entry]) => (isSameEntry(entry, then.get(path)) ? [path] : []));
   const known: number[] = [];
   for (let at = 0; at < same.length; at += AT_ONCE) {
     known.push(...(await Promise.all(same.slice(at, at + AT_ONCE).map((path) => lstat(join(top, path)).then(({ ino }) => ino, () => 0)))).filter(Boolean));
   }
-  return { since: Date.now(), prior: prior.tree, ignored: list.split('\0').filter(Boolean), known, asks };
+  return { since: Date.now(), prior: prior.tree, known, asks };
 }
 
 /**
  * What the agent itself did. `begin` is the tree when it began and `tree` the one now, with how that was in `before`.
  * Without it, as after a crash of an earlier version, nobody can tell, and then the user is asked. `base` is where the
- * work began. When the copy is gone, `top` is null.
+ * work began. When the copy is gone, `top` is null. `wasThere` says what was there and ignored by git, see `from-before.ts`.
  */
-export async function ownWork(repository: string, top: string | null, tree: string, begin: string | null, before: Before | null, base: string): Promise<OwnWork> {
+export async function ownWork(repository: string, top: string | null, tree: string, begin: string | null, before: Before | null, base: string, wasThere: (path: string) => boolean): Promise<OwnWork> {
   const prior = before?.prior ?? base;
   const [now, then, wanted, first] = await Promise.all([tree, begin ?? prior, prior, base].map((one) => entriesOf(repository, one))) as [Map<string, Entry>, Map<string, Entry>, Map<string, Entry>, Map<string, Entry>];
-  const [ignored, folders] = [new Set<string>(), [] as string[]];
-  for (const path of before?.ignored ?? []) {
-    if (path.endsWith('/')) folders.push(inOneCase(path));
-    else ignored.add(inOneCase(path));
-  }
-  const wasIgnored = (path: string) => ignored.has(inOneCase(path)) || folders.some((folder) => inOneCase(path).startsWith(folder));
   const known = new Set(before?.known);
   const back = new Map<string, Entry | undefined>();
   const asks = new Set<string>();
@@ -91,7 +82,7 @@ export async function ownWork(repository: string, top: string | null, tree: stri
     if (!before || !on) return void asks.add(path);
     // It can come from somewhere else in the copy.
     const isMoved = on.birthtimeMs < before.since && !known.has(on.ino);
-    if (was ? !isMoved : !isMoved && !wasIgnored(path)) return;
+    if (was ? !isMoved : !isMoved && !wasThere(path)) return;
     // The disk says when a file or its name last changed, and a program cannot choose that.
     if (!was && on.ctimeMs < before.since) back.set(path, should);
     else asks.add(path);

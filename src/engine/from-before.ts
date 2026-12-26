@@ -1,0 +1,247 @@
+import { randomUUID } from 'node:crypto';
+import { lstat, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { entriesOf, git, GitError, inOneCase, nullIfNone, withEntries, withOwnSettings, type Entry } from './git.ts';
+
+// Which files a copy had before its agent began and that git ignored: what the setup built, and what Puffin copied
+// from the folder of the user. That can be private or huge, and it must not become work of the agent when git ignores
+// it no longer, whoever changed that. So Puffin remembers them. As long as they are the same they are in no result:
+// they are in git's own list of ignored files in the copy, and what gets round that is taken out of the result.
+
+/** What was in a copy before the agent began. */
+export interface Listed {
+  /** From the top of the copy. A folder that git ignores as a whole ends with a slash. */
+  path: string;
+  /** Who made it. `before` is something else that was there, and of `unsure` nobody knows when it came. */
+  of: 'setup' | 'copied' | 'before' | 'unsure';
+  /** The number that the disk gave it, which stays when it is moved. */
+  number?: number;
+  size?: number;
+  time?: number;
+}
+
+/** A file that was there before and that the agent changed or moved. */
+export type Changed = Pick<Listed, 'path' | 'of'>;
+
+const BEGIN = '\n{"listed":';
+const FIRST = '# Puffin: this was here before the agent began, so it is not its work.';
+const LAST = '# Puffin: until here.';
+const AT_ONCE = 200;
+
+/** For the message of the commit in which Puffin keeps how the copy began. */
+export const withListed = (message: string, listed: Listed[]) => `${message}\n${BEGIN}${JSON.stringify(listed)}}`;
+/** Null for a chat of an earlier version of Puffin. */
+export async function listedIn(repository: string, commit: string): Promise<Listed[] | null> {
+  const text = await git(repository, ['cat-file', 'commit', commit], { isWhole: true });
+  const at = text.indexOf(BEGIN);
+  return at < 0 ? null : (JSON.parse(text.slice(at + 1).split('\n', 1)[0]!) as { listed: Listed[] }).listed;
+}
+
+const isFolder = ({ path }: Pick<Listed, 'path'>) => path.endsWith('/');
+const plain = (path: string) => path.replace(/\/$/, '');
+
+async function eachOf<T, R>(all: T[], work: (one: T) => Promise<R>): Promise<R[]> {
+  const found: R[] = [];
+  for (let at = 0; at < all.length; at += AT_ONCE) found.push(...(await Promise.all(all.slice(at, at + AT_ONCE).map(work))));
+  return found;
+}
+
+const at = (top: string, path: string) => lstat(join(top, plain(path))).catch(() => null);
+
+/** Finds what is listed at or around a path. */
+export function finder(listed: Listed[]) {
+  const all = new Map(listed.map((one) => [inOneCase(one.path), one]));
+  return (path: string): Listed | undefined => {
+    const name = inOneCase(path);
+    for (let end = name.indexOf('/'); end >= 0; end = name.indexOf('/', end + 1)) {
+      const folder = all.get(name.slice(0, end + 1));
+      if (folder) return folder;
+    }
+    return all.get(name);
+  };
+}
+
+/** What git ignores, each folder that it ignores as a whole in one line, and the files that it would add. */
+async function seenIn(top: string): Promise<{ ignored: string[]; others: string[] }> {
+  const args = ['status', '--porcelain=v1', '-z', '--no-renames', '--ignore-submodules=all', '--untracked-files=all', '--ignored=matching'];
+  const lines = (await withOwnSettings(top, { filters: false, isReadOnly: true }, (run) => run(args, undefined, { isWhole: true }))).split('\0');
+  const which = (mark: string) => lines.flatMap((line) => (line.startsWith(mark) ? [line.slice(mark.length)] : []));
+  return { ignored: which('!! '), others: which('?? ') };
+}
+
+/**
+ * The list for a copy as it is now, in which nothing works. What `known` has stays in it. With `isNew` the copy was
+ * just made or set up again, so all of it is as it was before the agent; otherwise that only holds for what is new.
+ * `copies` are the paths that Puffin copied from the folder of the user, also those that git does not ignore.
+ */
+export async function listNow(top: string, known: Listed[], { copies, of, isNew }: { copies: string[]; of: Listed['of']; isNew: boolean }): Promise<Listed[]> {
+  const { ignored, others } = await seenIn(top);
+  const isCopied = (path: string) => copies.some((one) => inOneCase(plain(path)) === inOneCase(one) || inOneCase(path).startsWith(`${inOneCase(one)}/`));
+  const list = new Map(known.map((one) => [inOneCase(one.path), one]));
+  const has = finder(known);
+  const isKnown = new Set(known);
+  for (const path of [...ignored, ...others.filter(isCopied)]) if (!has(path)) list.set(inOneCase(path), { path, of: of !== 'unsure' && isCopied(path) ? 'copied' : of });
+  const isIn = finder([...list.values()].filter(isFolder));
+  const all = [...list.values()].filter((one) => [undefined, one].includes(isIn(one.path)));
+  return eachOf(all, async (one) => {
+    if (isKnown.has(one) && !isNew) return one;
+    const on = await at(top, one.path);
+    if (!on) return one;
+    return { path: one.path, of: one.of, number: on.ino, ...(!isFolder(one) && { size: on.size, time: on.mtimeMs }) };
+  });
+}
+
+/**
+ * For a chat of an earlier version of Puffin: which of these paths, which it did not have when it began, the rules
+ * of git ignored then. Nobody can tell any more who made or changed them.
+ */
+export async function ignoredThen(repository: string, commit: string, exclude: string, paths: string[]): Promise<Listed[]> {
+  if (!paths.length) return [];
+  const rules = [...(await entriesOf(repository, commit))].filter(([path, { mode }]) => /(^|\/)\.gitignore$/.test(path) && mode.startsWith('100'));
+  const place = await mkdtemp(join(tmpdir(), 'puffin-rules-'));
+  try {
+    await git(place, ['init', '--quiet', '--template=', place]);
+    await mkdir(join(place, '.git/info'), { recursive: true });
+    await writeFile(join(place, '.git/info/exclude'), withoutBlock(await textOf(exclude)));
+    const folders = new Set<string>();
+    for (const path of paths) for (let up = dirname(path); up !== '.' && !folders.has(up); up = dirname(up)) folders.add(up);
+    // Git looks whether a name is a folder.
+    for (const folder of [...folders, ...rules.map(([path]) => dirname(path))]) await mkdir(join(place, folder), { recursive: true });
+    for (const [path, { oid }] of rules) await writeFile(join(place, path), await git(repository, ['cat-file', 'blob', oid], { isWhole: true }));
+    const asked = [...folders].map((path) => `${path}/`).concat(paths).sort((a, b) => a.length - b.length);
+    const ignored = new Set(((await git(place, ['check-ignore', '--no-index', '-z', '--stdin'], { input: asked.map((path) => `${plain(path)}\0`).join(''), isWhole: true }).catch(nullIfNone)) ?? '').split('\0'));
+    const found: Listed[] = [];
+    for (const path of asked) if (ignored.has(plain(path)) && !finder(found)(path)) found.push({ path, of: 'unsure' });
+    return found;
+  } finally {
+    await rm(place, { recursive: true, force: true });
+  }
+}
+
+/** Not of a folder: nobody looks at everything in it. Of what is `unsure` nobody can tell. */
+async function hasChanged(top: string, one: Listed): Promise<boolean> {
+  if (isFolder(one) || one.of === 'unsure') return false;
+  const on = await at(top, one.path);
+  return on !== null && (on.ino !== one.number || on.size !== one.size || on.mtimeMs !== one.time);
+}
+
+const textOf = (path: string) => readFile(path, 'utf8').catch(() => '');
+function withoutBlock(text: string): string {
+  const [begin, end] = [text.indexOf(FIRST), text.lastIndexOf(LAST)];
+  return begin < 0 ? text : text.slice(0, begin) + (end < begin ? '' : text.slice(end + LAST.length + 1));
+}
+
+/** Tells git in the copy to ignore what is listed, whatever the project says, except the files that the agent changed. An agent can have changed that list. */
+export async function hideListed(top: string, listed: Listed[]) {
+  const info = join(await git(top, ['rev-parse', '--absolute-git-dir']), 'info');
+  const exclude = join(info, 'exclude');
+  // It is in the hands of the agent, and a link could lead to any file of the user.
+  if ((await lstat(info).catch(() => null))?.isDirectory() !== true) await rm(info, { recursive: true, force: true });
+  const now = (await lstat(exclude).catch(() => null))?.isFile() ? await textOf(exclude) : '';
+  const isOut = await eachOf(listed, (one) => hasChanged(top, one));
+  // A name with a line end cannot be in that list. What it lets through is taken out later.
+  const lines = listed.flatMap(({ path }, index) => (isOut[index] || /[\r\n]/.test(path) ? [] : [`/${path.replace(/[\\*?[]/g, '\\$&').replace(/ (?= *$)/g, '\\ ')}`]));
+  const own = withoutBlock(now);
+  const wanted = lines.length ? `${own}${own && !own.endsWith('\n') ? '\n' : ''}${[FIRST, ...lines, LAST].join('\n')}\n` : own;
+  if (wanted === now) return;
+  await mkdir(info, { recursive: true });
+  const made = join(info, `puffin-${randomUUID()}`);
+  await writeFile(made, wanted, { flag: 'wx' });
+  await rename(made, exclude);
+}
+
+/** Which of what is listed the project itself does not ignore now. */
+async function shownIn(top: string, listed: Listed[]): Promise<Listed[]> {
+  const there = (await eachOf(listed, async (one) => ((await at(top, one.path)) ? [one] : []))).flat();
+  if (!there.length) return [];
+  const ignored = await withOwnSettings(top, { filters: false, isReadOnly: true }, async (run, index) => {
+    const exclude = join(dirname(index), 'info/exclude');
+    await writeFile(exclude, withoutBlock(await textOf(exclude)));
+    return run(['check-ignore', '--no-index', '-z', '--stdin'], there.map(({ path }) => `${plain(path)}\0`).join(''), { isWhole: true }).catch(nullIfNone);
+  }).catch((error: unknown) => {
+    // Such as when the agent made a link of a folder around it. Then it is rather named.
+    if (error instanceof GitError && !error.hasNoAnswer) return '';
+    throw error;
+  });
+  const is = new Set((ignored ?? '').split('\0'));
+  return there.filter(({ path }) => !is.has(plain(path)));
+}
+
+export interface WithoutListed {
+  tree: string;
+  /** Not in it. Git would have added them, or the agent did. */
+  left: Changed[];
+  /** In it, because the agent changed or moved them. */
+  changed: Changed[];
+}
+
+/**
+ * The tree without what was there before the agent began. What is in `base` is a file of the project. When the copy is
+ * gone, `top` is null. `known` are the ones that the agent had changed or moved, by the result before this.
+ */
+export async function withoutListed(repository: string, top: string | null, { tree, base, known }: { tree: string; base: string; known: string[] }, listed: Listed[]): Promise<WithoutListed> {
+  if (!listed.length) return { tree, left: [], changed: [] };
+  const [now, first] = await Promise.all([entriesOf(repository, tree), entriesOf(repository, base)]);
+  const find = finder(listed);
+  const numbers = new Map(listed.flatMap((one) => (one.number === undefined ? [] : [[one.number, one]])));
+  const wasKnown = new Set(known);
+  const folders = new Map<string, Promise<Listed | undefined>>();
+  const folderAt = (path: string) => {
+    const found = folders.get(path) ?? at(top!, path).then((on) => (on ? [numbers.get(on.ino)].find((one) => one && isFolder(one)) : undefined));
+    folders.set(path, found);
+    return found;
+  };
+  const back = new Map<string, Entry | undefined>();
+  const [left, changed] = [new Map<string, Changed>(), [] as Changed[]];
+  const leave = (path: string, name: string, { of }: Listed) => {
+    back.set(path, undefined);
+    left.set(name, { path: name, of });
+  };
+  await eachOf([...now.keys()].filter((path) => !first.has(path)), async (path) => {
+    const one = find(path);
+    if (one) {
+      if (!isFolder(one) && (top ? await hasChanged(top, one) : wasKnown.has(path))) changed.push({ path, of: one.of });
+      else leave(path, one.path, one);
+      return;
+    }
+    // In a copy that was made again it has another number.
+    const wasMoved = () => void (wasKnown.has(path) && changed.push({ path, of: 'before' }));
+    if (!top) return wasMoved();
+    // Under another name.
+    for (let up = dirname(path); up !== '.'; up = dirname(up)) {
+      const folder = await folderAt(up);
+      if (folder) return leave(path, `${up}/`, folder);
+    }
+    const on = await at(top, path);
+    const old = on && numbers.get(on.ino);
+    if (!old || isFolder(old)) return wasMoved();
+    if (old.of === 'unsure') leave(path, path, old);
+    else changed.push({ path, of: old.of });
+  });
+  if (top) {
+    const waiting = listed.filter((one) => !first.has(plain(one.path)) && !changed.some(({ path }) => path === one.path));
+    for (const { path, of } of await shownIn(top, waiting)) left.set(path, { path, of });
+  }
+  const inOrder = (all: Changed[]) => all.sort((a, b) => (a.path < b.path ? -1 : 1));
+  return { tree: back.size ? await withEntries(repository, tree, back) : tree, left: inOrder([...left.values()]), changed: inOrder(changed) };
+}
+
+/** What the card says about it. `named` makes some names of paths. */
+export function notesOnListed({ left, changed }: Pick<WithoutListed, 'left' | 'changed'>, named: (paths: string[]) => string): string[] {
+  const all = (some: Changed[], of: Listed['of'], say: (them: string, were: string) => string) => {
+    const paths = some.filter((one) => one.of === of).map(({ path }) => path);
+    return paths.length ? [`${paths.length === 1 ? say('it', 'was') : say('them', 'were')}: ${named(paths)}.`] : [];
+  };
+  const folders = left.filter(isFolder).map(({ path }) => path);
+  return [
+    ...all(left, 'setup', (them) => `Left out, because the setup made ${them}`),
+    ...all(left, 'copied', (them) => `Left out, because Puffin copied ${them} from your folder`),
+    ...all(left, 'before', (them, were) => `Left out, because the agent did not make ${them}: ${them === 'it' ? 'it' : 'they'} ${were} in the copy before it began`),
+    ...all(left, 'unsure', (them) => `Left out, because git ignored ${them} when this chat began and Puffin cannot tell who made or changed ${them}`),
+    ...(folders.length ? [`What the agent made in ${folders.length === 1 ? 'this folder' : 'these folders'} stays in its copy: ${named(folders)}.`] : []),
+    ...all(changed, 'copied', () => 'With what Puffin copied from your folder, because the agent changed or moved it, so look whether others may see it'),
+    ...all(changed, 'setup', (them) => `With what the setup made, because the agent changed or moved ${them}`),
+    ...all(changed, 'before', (them, were) => `With what the agent did not make itself but changed or moved: ${them === 'it' ? 'it' : 'they'} ${were} in the copy before it began`),
+  ];
+}

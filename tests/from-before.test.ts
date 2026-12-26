@@ -1,0 +1,160 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { beforeEach, expect, test } from 'vitest';
+import { eventually, folder as data, naming } from './engine-client.ts';
+import { accept, begin, copiesRoot, copy, filesIn, git, project, read, restart, result, settled, write, type Begun } from './worktree-client.ts';
+
+// What was in a copy before the agent began, such as what the setup built or a file that Puffin copied from the
+// folder of the user, stays out of the result, whoever takes the line for it out of `.gitignore`.
+
+const PRIVATE = 'the private words of the user\n';
+const SETUP = 'mkdir -p out; echo built > out/app.js; echo log > setup.log';
+const EMPTY = 'echo "# nothing" > .gitignore';
+const settings = { setup: SETUP, copies: ['local.cfg'] };
+const MADE = 'Left out, because the setup made them: out/, setup.log.';
+const COPIED = 'Left out, because Puffin copied it from your folder: local.cfg.';
+const IN_FOLDER = 'What the agent made in this folder stays in its copy: out/.';
+const NOTES = [MADE, COPIED, IN_FOLDER];
+
+beforeEach(() => {
+  write('.gitignore', 'out/\nlocal.cfg\n*.log\n');
+  write('sub/a.txt', 'a\n');
+  git('add', '.');
+  git('commit', '-qm', 'ignore');
+  write('local.cfg', PRIVATE);
+});
+
+const looks = (begun: Begun) => [filesIn(begun)?.sort(), result(begun).repositories.flatMap((one) => one.notes ?? [])];
+const inMain = () => git('ls-tree', '-r', '--name-only', 'main').split('\n').sort();
+const PROJECT = ['.gitignore', 'a.txt', 'b.txt', 'sub/a.txt'];
+/** The user takes the lines out, and commits that. */
+function tidy() {
+  write('.gitignore', '# the user tidied this\n');
+  git('commit', '-qam', 'tidy');
+}
+const accepted = async (begun: Begun) => {
+  expect(await accept(begun)).toMatchObject({ ok: true });
+  expect(read('local.cfg')).toBe(PRIVATE);
+  expect(existsSync(join(project, 'out'))).toBe(false);
+};
+async function upToDate(begun: Begun) {
+  const count = begun.client.chat(begun.chatId).turns.length;
+  await begun.client.ask('solveConflict', naming(result(begun)));
+  await eventually(() => expect(begun.client.chat(begun.chatId).turns.at(-1)!.state).not.toBe('working'));
+  return count;
+}
+
+test('the agent empties .gitignore', async () => {
+  const begun = await begin(EMPTY, settings);
+  expect(looks(begun)).toEqual([['changed .gitignore'], NOTES]);
+  // Git says the same to the agent.
+  expect(execFileSync('git', ['status', '--porcelain'], { cwd: copy(begun).folder, encoding: 'utf8' })).toBe(' M .gitignore\n');
+  await accepted(begun);
+  expect(inMain()).toEqual(PROJECT);
+  await begun.say('echo 1 > n.txt');
+  expect(looks(begun)).toEqual([['added n.txt'], NOTES]);
+  expect(read('out/app.js', copy(begun).folder)).toBe('built\n');
+  // The setup runs again, on a commit that does not ignore it.
+  rmSync(copiesRoot, { recursive: true, force: true });
+  await begun.say('echo 2 > m.txt');
+  expect(looks(begun)).toEqual([['added m.txt', 'added n.txt'], NOTES]);
+  await accepted(begun);
+  expect(inMain()).toEqual([...PROJECT, 'm.txt', 'n.txt'].sort());
+});
+
+test.each([true, false])('the user commits another .gitignore, and brings the chat up to date first: %s', async (isFirst) => {
+  let begun = await begin('echo 1 > n.txt', settings);
+  expect(looks(begun)).toEqual([['added n.txt'], []]);
+  tidy();
+  if (isFirst) await upToDate(begun);
+  else await accepted(begun);
+  await begun.say('echo 2 > m.txt');
+  expect(looks(begun)).toEqual([isFirst ? ['added m.txt', 'added n.txt'] : ['added m.txt'], NOTES]);
+  begun = await restart(begun.chatId);
+  await begun.say('echo 3 >> m.txt');
+  expect(looks(begun)[1]).toEqual(NOTES);
+  await accepted(begun);
+  expect(inMain()).toEqual([...PROJECT, 'm.txt', 'n.txt'].sort());
+  expect(read('local.cfg', copy(begun).folder)).toBe(PRIVATE);
+});
+
+test('what the agent makes in such a folder stays in the copy, and the card names the folder', async () => {
+  const begun = await begin(`${EMPTY}; echo mine > out/mine.js; mv out other`, settings);
+  expect(looks(begun)).toEqual([['changed .gitignore'], ['Left out, because the setup made them: other/, setup.log.', COPIED, IN_FOLDER.replace('out/', 'other/')]]);
+  await begun.say('mv other out');
+  expect(looks(begun)).toEqual([['changed .gitignore'], NOTES]);
+  await accepted(begun);
+  expect(read('out/mine.js', copy(begun).folder)).toBe('mine\n');
+});
+
+test('a file that the agent adds to git by force, or that .gitignore wants, is as it was too', async () => {
+  const begun = await begin('git add -f out/app.js local.cfg && git commit -qm "all of it" && printf "!out/\\n!setup.log\\n" >> .gitignore', settings);
+  expect(looks(begun)).toEqual([['changed .gitignore'], NOTES]);
+  await accepted(begun);
+  expect(inMain()).toEqual(PROJECT);
+});
+
+test.each([
+  ['in its place', 'echo more >> local.cfg', 'local.cfg'],
+  ['as a new file', 'cat local.cfg > new; echo more >> new; mv new local.cfg', 'local.cfg'],
+  ['with another name', 'mv local.cfg shown.cfg', 'shown.cfg'],
+])('a file of the user that the agent changed is on the card, with its name: %s', async (_, command, name) => {
+  const begun = await begin(`${command}; ${EMPTY}`, settings);
+  const notes = [MADE, IN_FOLDER, `With what Puffin copied from your folder, because the agent changed or moved it, so look whether others may see it: ${name}.`];
+  expect(looks(begun)).toEqual([[`added ${name}`, 'changed .gitignore'], notes]);
+  // Also in a copy that is made again, with the file of the user in it anew.
+  rmSync(copiesRoot, { recursive: true, force: true });
+  await begun.say('echo 1 > n.txt');
+  expect(looks(begun)[0]).toEqual(['added n.txt', `added ${name}`, 'changed .gitignore'].sort());
+  expect(looks(begun)[1]!.at(-1)).toContain(`: ${name}.`);
+});
+
+test('what the agent itself made and git ignored is its own work', async () => {
+  const begun = await begin('mkdir -p mine; echo 1 > mine/x.log; echo 2 > mine/y.txt', { setup: 'mkdir -p mine; echo setup > mine/s.log' });
+  expect(looks(begun)).toEqual([['added mine/y.txt'], []]);
+  await begun.say(EMPTY);
+  expect(looks(begun)).toEqual([['added mine/x.log', 'added mine/y.txt', 'changed .gitignore'], ['Left out, because the setup made it: mine/s.log.']]);
+});
+
+test('a file that git never ignored and that Puffin copied is no work of the agent, without a setup', async () => {
+  write('notes/of mine [1].txt', PRIVATE);
+  const begun = await begin('echo 1 > notes/new.txt', { copies: ['notes'] });
+  expect(looks(begun)).toEqual([['added notes/new.txt'], ['Left out, because Puffin copied it from your folder: notes/of mine [1].txt.']]);
+});
+
+test('a project in a folder of a repository', async () => {
+  write('sub/local.cfg', PRIVATE);
+  const begun = await begin('echo "# nothing" > ../.gitignore', { setup: 'mkdir -p ../out; echo built > ../out/app.js', copies: ['local.cfg'] }, join(project, 'sub'));
+  expect(looks(begun)).toEqual([['changed ../.gitignore'], ['Left out, because the setup made it: ../out/.', COPIED, IN_FOLDER.replace('out/', '../out/')]]);
+});
+
+/** As a chat that an earlier version of Puffin began: nothing says what was in its copy. */
+function forget(chatId: string) {
+  const db = new DatabaseSync(join(data, 'puffin.db'));
+  const id = `began-${chatId}`;
+  const { body } = db.prepare('select body from checkpoint where id = ?').get(id) as { body: string };
+  const old = JSON.parse(body) as { commit: string };
+  const commit = git('commit-tree', `${old.commit}^{tree}`, '-p', `${old.commit}^`, '-m', 'Puffin');
+  db.prepare('update checkpoint set body = ? where id = ?').run(JSON.stringify({ ...old, commit }), id);
+  db.close();
+  return old.commit;
+}
+
+test('nobody can tell what was there in a chat from before this rule, so it is left out and named', async () => {
+  let begun = await begin('echo 1 > n.txt', settings);
+  const then = git('for-each-ref', '--format=%(refname) %(objectname)').split('\n').find((line) => line.includes('began-'))!;
+  forget(begun.chatId);
+  git('update-ref', '-d', then.split(' ')[0]!);
+  // Also when that version showed it already.
+  rmSync(join(copy(begun).top, '.git/info/exclude'));
+  begun = await restart(begun.chatId);
+  await begun.say(`echo more >> local.cfg; ${EMPTY}`);
+  const notes = ['Left out, because git ignored them when this chat began and Puffin cannot tell who made or changed them: local.cfg, out/, setup.log.', IN_FOLDER];
+  expect(looks(begun)).toEqual([['added n.txt', 'changed .gitignore'], notes]);
+  rmSync(copiesRoot, { recursive: true, force: true });
+  await begun.say('echo 2 > m.txt');
+  expect(looks(begun)).toEqual([['added m.txt', 'added n.txt', 'changed .gitignore'], notes]);
+  await settled(begun.client, begun.chatId, 3);
+});

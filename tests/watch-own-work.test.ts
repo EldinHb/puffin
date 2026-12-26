@@ -3,13 +3,16 @@ import { existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
-import { expect, test } from 'vitest';
-import { answerCard, answers, asked, cards, ended, pull, repo, rounds, thread, turns, watched, works, type Watched } from './watch-client.ts';
+import { expect, onTestFinished, test, vi } from 'vitest';
+import { Worktrees } from '../src/engine/worktrees.ts';
+import { eventually, stop } from './engine-client.ts';
+import { again, answerCard, answers, asked, cards, ended, pull, repo, rounds, thread, turns, watched, works, type Watched } from './watch-client.ts';
 import { copiesRoot, git, gitIn, read, write } from './worktree-client.ts';
 
 // In a watch only what the agent itself made is pushed. What was in its copy before it began can be private.
 
 const PRIVATE = 'the private words of the user\n';
+const IN_FOLDER = 'What the agent made in this folder stays in its copy: out/.';
 const pushed = () => gitIn(repo.git, 'ls-tree', '-r', '--name-only', 'warm').split('\n');
 const there = (path: string) => gitIn(repo.git, 'show', `warm:${path}`);
 const filesOf = ({ client, chatId }: Watched, round = 0) => rounds(client, chatId)[round]!.files.map(({ path }) => path).sort();
@@ -56,7 +59,7 @@ test('what the setup built and what Puffin copied stays here when only the user 
   expect(filesOf(one)).toEqual(['a.txt']);
   expect(pushed()).toEqual(['.gitignore', 'a.txt', 'b.txt', 'warm.txt']);
   expect(cards(one.client, one.chatId)).toEqual([]);
-  expect(notesOf(one)).toEqual(['Left out, because the agent did not change them: they were in the copy before it began: local.cfg, out/built.js.']);
+  expect(notesOf(one)).toEqual(['Left out, because the setup made it: out/.', 'Left out, because Puffin copied it from your folder: local.cfg.', IN_FOLDER]);
 });
 
 test.each([
@@ -75,13 +78,14 @@ test.each([
 
 test('a line that the agent takes out of .gitignore is asked, and what it hid does not go along', async () => {
   const one = await begun({ isOld: true });
-  does('echo "# nothing" > .gitignore && echo mine > out/mine.js && mv out moved && mkdir out && mv moved/mine.js out/');
+  does('echo "# nothing" > .gitignore && echo mine > out/mine.js && mv out moved && mkdir out && mv moved/mine.js moved/mine2.js');
   thread('Do it.');
   const text = await go(one);
   expect(text).toContain('.gitignore');
-  // Nobody can tell what in such a folder was there.
-  expect(text).toContain('out/mine.js');
-  expect(filesOf(one)).toEqual(['.gitignore', 'out/mine.js']);
+  // Nobody can tell what in such a folder was there, also under another name.
+  expect(text).not.toContain('mine.js');
+  expect(filesOf(one)).toEqual(['.gitignore']);
+  expect(notesOf(one)).toEqual(['Left out, because the setup made them: moved/, out/.', 'Left out, because Puffin copied it from your folder: local.cfg.', 'What the agent made in these folders stays in its copy: moved/, out/.']);
   expect(pushed()).not.toContain('local.cfg');
   expect(pushed()).not.toContain('moved/built.js');
 });
@@ -121,6 +125,35 @@ test('what the tests leave behind between two turns is not of the agent, also in
   await ended(one.client, one.chatId, 2, 60_000);
   expect(filesOf(one, 1)).toEqual(['again.txt', 'second.txt']);
   expect(pushed().filter((path) => /cfg|out|report/.test(path))).toEqual([]);
+});
+
+test('the same in a copy that is gone between two turns of a round, and after a restart in the middle of one', async () => {
+  const one = await begun({ test: 'test -e good.txt' });
+  const real = Object.getOwnPropertyDescriptor(Worktrees.prototype, 'run')!.value as Worktrees['run'];
+  const spy = vi.spyOn(Worktrees.prototype, 'run').mockImplementation(async function (this: Worktrees, ...given) {
+    const did = await real.apply(this, given);
+    if (!did.hasWorked) rmSync(copiesRoot, { recursive: true, force: true }); // Its tests failed.
+    return did;
+  });
+  onTestFinished(() => spy.mockRestore());
+  const seen: string[] = [];
+  works(async (input) => {
+    const { folder } = input.repositories[0];
+    if (turns.length === 1) return new Promise((done) => input.signal.addEventListener('abort', done));
+    seen.push(read('local.cfg', folder) + read('out/built.js', folder));
+    write(turns.length === 2 ? 'n.txt' : 'good.txt', '1\n', folder);
+    await answers(input, {});
+  });
+  thread('Do it.');
+  await eventually(() => expect(turns).toHaveLength(1));
+  stop();
+  const client = await again(one.chatId);
+  await ended(client, one.chatId, 1, 60_000);
+  expect(turns).toHaveLength(3);
+  expect(seen).toEqual([`${PRIVATE}built\n`, `${PRIVATE}built\n`]);
+  expect(filesOf({ ...one, client })).toEqual(['good.txt', 'n.txt']);
+  expect(cards(client, one.chatId)).toEqual([]);
+  expect(pushed()).toEqual(['.gitignore', 'a.txt', 'b.txt', 'good.txt', 'n.txt', 'warm.txt']);
 });
 
 test('what the user has to be asked about in the first turn of a round is asked after the second', async () => {
