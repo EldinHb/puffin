@@ -32,8 +32,10 @@ const kept = async () => Object.assign({}, ...(await all.copies.kept()).filter((
 let dropped: string[];
 /** As Teams does it: before a turn, and when a task is handed in. */
 const goTo = (id: string | null) => all.copies.startTask(chat('worker'), chat('lead'), id === null ? null : task(id), dropped);
+let ofDropped: string[];
 async function handIn(id: string) {
-  const { clashes } = await all.copies.bringUp(chat('worker'), chat('lead'), task(id), false, dropped);
+  const { clashes, ofDropped: left } = await all.copies.bringUp(chat('worker'), chat('lead'), task(id), false, dropped);
+  ofDropped = left;
   if (!clashes.length) expect(await all.copies.takeIn(chat('lead'), chat('worker'), task(id))).toMatchObject({ isTaken: true });
   all.store.removeJob(`take-${id}`);
   return clashes;
@@ -159,6 +161,7 @@ test('what others brought while it was at the dropped task stays, also when that
   put({ 'long.txt': text({ 5: 'wrong' }) });
   await leadChanges({ 'long.txt': text({ 5: 'lead', 11: 'lead' }) });
   expect(await handIn('second')).toEqual(['long.txt']);
+  expect(ofDropped).toEqual([]);
   dropped = ['second'];
   expect(await goTo('first')).toEqual([]);
   expect(files()).toEqual({ 'one.txt': 'one\n', 'long.txt': text({ 5: 'lead', 11: 'lead' }) });
@@ -190,9 +193,33 @@ test('when both changed the same lines it has both, says so, and does not hand i
   expect((await kept())['long.txt']).toBe(text({ 5: 'wrong, and first' }));
   expect(steps()).toContainEqual(expect.stringMatching(/^Leave work of the dropped task in the copy\. .*long\.txt/));
   expect(await handIn('first')).toEqual(['long.txt']);
+  expect(ofDropped).toEqual(['long.txt']);
   put({ 'long.txt': text({ 5: 'first' }) });
   expect(await handIn('first')).toEqual([]);
   expect(files('lead')).toEqual({ 'long.txt': text({ 5: 'first' }) });
+});
+
+test('taken out at a hand-in, it tells apart what the dropped task left and what others changed', async () => {
+  await leadChanges({ 'other.txt': 'start\n' });
+  await goTo('second');
+  put({ 'long.txt': text({ 5: 'wrong' }), 'wrong.txt': 'wrong\n' });
+  await goTo('first');
+  put({ 'long.txt': text({ 5: 'wrong, and first' }), 'other.txt': 'first\n' });
+  await leadChanges({ 'other.txt': 'lead\n' });
+  dropped = ['second'];
+  expect((await handIn('first')).sort()).toEqual(['long.txt', 'other.txt']);
+  expect(ofDropped).toEqual(['long.txt']);
+  const told = steps();
+  expect(told).toHaveLength(2);
+  expect(told[0]).toMatch(/^Keep what was done for the dropped task\. .*They were for a task that the lead dropped/);
+  expect(told[1]).toMatch(/^Leave work of the dropped task in the copy\. .*long\.txt/);
+  expect(told[1]).not.toContain('other.txt');
+  // Handed in again with nothing solved, it is still known where each came from.
+  expect((await handIn('first')).sort()).toEqual(['long.txt', 'other.txt']);
+  expect(ofDropped).toEqual(['long.txt']);
+  put({ 'long.txt': text({ 5: 'first' }), 'other.txt': 'lead\nfirst\n' });
+  expect(await handIn('first')).toEqual([]);
+  expect(files('lead')).toEqual({ 'long.txt': text({ 5: 'first' }), 'other.txt': 'lead\nfirst\n' });
 });
 
 const EVERY = process.env.PUFFIN_EVERY_STEP ? 1 : 6;

@@ -21,11 +21,14 @@ export interface Clash {
   isToAdd?: true;
   /** The user said that it is right as it is, and git keeps calling it open. */
   isSettled?: true;
+  /** It came from taking out what a worker of a team did for a dropped task, and not from the work of others. */
+  isOfDropped?: true;
   /** Dealt with. It stays in the list, because its markers can come back, such as from a stash. */
   isSolved?: true;
 }
 
 type Entries = Map<string, Entry>;
+const ofDropped = ({ isOfDropped }: Clash) => (isOfDropped ? { isOfDropped } : {});
 
 const MARKER = /^(<{7,}|\|{7,}|={7,}|>{7,})( .*)?$/;
 /** The only one of the markers that a text can have by itself, such as below a title. */
@@ -100,7 +103,7 @@ export async function clashesOf(repository: string, { tree, sides }: Merged, bef
   for (const clash of before) {
     for (const path of await placesOf(repository, tree, entries, clash)) {
       const added = clashes.get(path)?.markers.filter(([line]) => !clash.markers.some(([known]) => known === line)) ?? [];
-      clashes.set(path, { path, left: others.get(path) ?? entries.get(path)!, markers: others.has(path) ? [] : [...clash.markers, ...added] });
+      clashes.set(path, { path, left: others.get(path) ?? entries.get(path)!, markers: others.has(path) ? [] : [...clash.markers, ...added], ...ofDropped(clash) });
     }
   }
   return { tree: others.size ? await withEntries(repository, tree, others) : tree, clashes: [...clashes.values()] };
@@ -176,4 +179,4 @@ export const withSolved = (now: Clash[], before: Clash[]): Clash[] => [
   ...before.flatMap(({ path, left, markers }) => (markers.length && !now.some((one) => one.path === path && isDeepStrictEqual(one.markers, markers)) ? [{ path, left, markers, isSolved: true as const }] : [])),
 ];
 /** For a copy that gets its files anew: git knows of no merge there. */
-export const inNewCopy = (clashes: Clash[]): Clash[] => clashes.filter(isOpen).map(({ path, left, markers }) => ({ path, left, markers }));
+export const inNewCopy = (clashes: Clash[]): Clash[] => clashes.filter(isOpen).map((clash) => ({ path: clash.path, left: clash.left, markers: clash.markers, ...ofDropped(clash) }));

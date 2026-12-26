@@ -263,7 +263,7 @@ export class ScriptedCopies implements Copies {
     return Promise.resolve([]);
   }
 
-  async bringUp(worker: Chat, lead: Chat) {
+  async bringUp(worker: Chat, lead: Chat): ReturnType<Copies['bringUp']> {
     await sleep(this.pace * 30);
     const copy = this.copy(worker.id);
     const title = copy.task.split('\n')[0]!;
@@ -271,7 +271,7 @@ export class ScriptedCopies implements Copies {
     const path = `src/${title.replaceAll(/\W+/g, '-')}.ts`;
     const changes: Task['changes'] = [{ repositoryId, files: [{ path, added: 12, removed: 0, change: 'added' }] }];
     copy.files = { [repositoryId]: changes[0]!.files };
-    return { clashes: this.goesWrong(copy, 'overlap') ? [path] : [], changes };
+    return { clashes: this.goesWrong(copy, 'overlap') ? [path] : [], ofDropped: [], changes };
   }
 
   takeIn(lead: Chat, worker: Chat) {

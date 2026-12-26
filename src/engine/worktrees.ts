@@ -1001,10 +1001,10 @@ export class Worktrees implements Copies {
         const [now, ...known] = await Promise.all([(await capture(top)).tree, put.tree, ...(await Promise.all((dropped ?? from ? [dropped ?? from!] : []).map((id) => treeOf(top, id))))].map((tree) => this.withLinksBack(chat, repositoryId, tree, { base: put.head, others: true, at: top })));
         saved = await this.saveFiles(chat, one, top, now!, known, dropped && 'What an agent of a team did for a task that was dropped.');
       }
+      const both = dropped ? clashes.filter((clash) => isOpen(clash) && clash.isOfDropped).map(({ path }) => path) : [];
       if (dropped) this.tellKept(chat, saved, 'They were for a task that the lead dropped', 'Keep what was done for the dropped task');
-      const both = clashes.filter(isOpen).map(({ path }) => path);
-      if (dropped && both.length) this.tell(chat, 'Leave work of the dropped task in the copy', `Other work changed the same lines, so Puffin could not tell them apart in ${namesOf(both)}. Both are there now, and the agent hears of it.`);
       else this.tellKept(chat, saved, 'Someone changed them in the copy before Puffin put its files there');
+      if (both.length) this.tell(chat, 'Leave work of the dropped task in the copy', `Other work changed the same lines, so Puffin could not tell them apart in ${namesOf(both)}. Both are there now, and the agent hears of it.`);
       await putWorktree(top, put);
       await turnTracked(top, await this.placesOf(chat), put.tree);
     }
@@ -1043,7 +1043,7 @@ export class Worktrees implements Copies {
       puts.push({ ...put, bases: [...put.bases!, ...(begun && !hasBegun ? [begun] : [])], states });
     }
     await this.join({ kind: 'join', id: `bring-${worker.id}`, puts });
-    return puts.flatMap((put) => (put.dropped ? this.openPaths(worker, put) : []));
+    return puts.flatMap((put) => (put.dropped ? this.openPaths(worker, put, true) : []));
   }
 
   // The copy of a worker is for one task at a time, and one can come back while it is at the next. So for each
@@ -1081,8 +1081,11 @@ export class Worktrees implements Copies {
     let now = { tree: await treeOf(repository, parts[first]!.began), clashes: inNewCopy(await clashesIn(repository, parts[first]!.began)) };
     const add = async (from: string, to: string) => {
       if (from === to) return;
-      const { tree, clashes } = await clashesOf(repository, await mergeFrom(repository, from, now.tree, to), now.clashes);
-      now = { tree, clashes: await stillOpen(repository, tree, clashes) };
+      const merged = await mergeFrom(repository, from, now.tree, to);
+      const { tree, clashes } = await clashesOf(repository, merged, now.clashes);
+      const known = new Set(now.clashes.map(({ path }) => path));
+      const isNew = ({ path }: Clash) => merged.sides.has(path) || !known.has(path);
+      now = { tree, clashes: await stillOpen(repository, tree, clashes.map((clash) => (isNew(clash) ? { ...clash, isOfDropped: true } : clash))) };
     };
     for (const part of parts.slice(first)) {
       const theirs = await leadOf(part);
@@ -1095,9 +1098,9 @@ export class Worktrees implements Copies {
     return { ...now, lead, gone: [...new Set(gone)] };
   }
 
-  private openPaths(worker: Chat, { repositoryId, clashes = [] }: TeamPut): string[] {
+  private openPaths(worker: Chat, { repositoryId, clashes = [] }: TeamPut, isOfDropped = false): string[] {
     const { top } = this.mine(worker, repositoryId).worktree;
-    return clashes.filter(isOpen).map(({ path }) => relative(worker.repositories[0]!.worktree!.folder, join(top, path)));
+    return clashes.filter((clash) => isOpen(clash) && (!isOfDropped || clash.isOfDropped)).map(({ path }) => relative(worker.repositories[0]!.worktree!.folder, join(top, path)));
   }
 
   async withoutTask(worker: Chat, lead: Chat, task: Task) {
@@ -1112,12 +1115,14 @@ export class Worktrees implements Copies {
 
   async bringUp(worker: Chat, lead: Chat, task: Task, isRight: boolean, dropped: string[]) {
     const clashes: string[] = [];
+    const ofDropped: string[] = [];
     const changes: Task['changes'] = [];
     const puts: TeamPut[] = [];
     for (const one of this.shared(worker, lead)) {
       const { repositoryId } = one;
       const { put, base, isNews, own } = await this.withWorkOfLead(worker, one, lead, isRight ? 'right' : 'merged', dropped);
       clashes.push(...this.openPaths(worker, put));
+      ofDropped.push(...this.openPaths(worker, put, true));
       const files = await this.changes(one, base, put.tree);
       if (files.length) changes.push({ repositoryId, files });
       const repository = await this.repositoryOf(repositoryId);
@@ -1125,7 +1130,7 @@ export class Worktrees implements Copies {
       if (isNews) puts.push({ ...put, ...(await this.nextPart(worker, repositoryId, task, own, put)) });
     }
     if (puts.length) await this.join({ kind: 'join', id: `bring-${worker.id}`, puts });
-    return { clashes, changes };
+    return { clashes, ofDropped, changes };
   }
 
   async beforeTests(worker: Chat, task: Task) {
