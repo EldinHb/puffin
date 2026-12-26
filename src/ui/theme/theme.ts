@@ -1,9 +1,11 @@
-import { PRODUCT, readable, Theme, type Colours, type Plugin } from '../../protocol/index.ts';
+import { PRODUCT, readable, Theme, type Colours, type Layout, type Plugin } from '../../protocol/index.ts';
 import { engineState, subscribe } from '../client.ts';
 import { isRecord } from '../lib/check.ts';
 import { savedStore } from '../lib/saved.ts';
-import { createStore } from '../lib/store.ts';
+import { createStore, type Store } from '../lib/store.ts';
+import { arrangement, layoutNow, ownLayout } from './arrangement.ts';
 import { coloursFrom } from './colour.ts';
+import { spaced } from './layout.ts';
 import { partRules } from './parts.ts';
 import { tokensOf } from './tokens.ts';
 
@@ -53,24 +55,32 @@ export interface ThemeChoice {
   about: string;
   /** Null for Puffin's own look. */
   theme: Theme | null;
+  /** Where things are with it. Null: as Puffin has them. */
+  layout: Layout | null;
 }
 
 export const themesOf = (plugins: Plugin[]): ThemeChoice[] => [
-  { id: STANDARD, name: PRODUCT, about: 'Round, soft and springy', theme: null },
-  ...plugins.flatMap(({ id, isOn, manifest: { name, description, theme } }) => (isOn && theme ? [{ id, name, about: description, theme }] : [])),
+  { id: STANDARD, name: PRODUCT, about: 'Round, soft and springy', theme: null, layout: null },
+  ...plugins.flatMap(({ id, isOn, manifest: { name, description, theme, layout } }) => (isOn && (theme || layout) ? [{ id, name, about: description, theme: theme ?? null, layout: layout ?? null }] : [])),
 ];
 
 /** The theme in use. Kept for the next start, because the window is drawn before the engine says which there are. */
 export const themeNow = savedStore<Theme | null>('theme', null, (saved) => Theme.safeParse(saved).data ?? null);
 
+const keep = <T>(store: Store<T>, next: T) => JSON.stringify(next) !== JSON.stringify(store.get()) && store.set(next);
+
 function findTheme() {
   const { plugins } = engineState();
   const { theme: wanted } = appearance.get();
-  if (wanted === STANDARD) return themeNow.set(null);
+  if (wanted === STANDARD) {
+    layoutNow.set(null);
+    return themeNow.set(null);
+  }
   if (!plugins.length) return;
-  const found = themesOf(plugins).find(({ id }) => id === wanted)?.theme ?? null;
+  const found = themesOf(plugins).find(({ id }) => id === wanted);
   // The engine sends everything again after a lost connection, and the same theme has nothing to draw anew.
-  if (JSON.stringify(found) !== JSON.stringify(themeNow.get())) themeNow.set(found);
+  keep(themeNow, found?.theme ?? null);
+  keep(layoutNow, found?.layout ?? null);
 }
 
 /** What is on the page now. It tells when the colours or sizes there are other ones. */
@@ -95,8 +105,10 @@ function apply() {
     colours = checked.colours;
     moved = checked.changed.length;
   }
+  const { density, sidebar } = arrangement();
   const root = document.documentElement;
-  for (const [token, value] of Object.entries({ ...tokensOf(theme), ...colours })) root.style.setProperty(`--${token}`, value);
+  for (const [token, value] of Object.entries({ ...spaced(tokensOf(theme), density), ...colours })) root.style.setProperty(`--${token}`, value);
+  document.body.classList.toggle('right', sidebar === 'right');
   root.style.colorScheme = isDark ? 'dark' : 'light';
   const rules = theme ? partRules(theme) : '';
   if (rules !== partsNow) parts.replaceSync((partsNow = rules));
@@ -108,14 +120,14 @@ function apply() {
 /** Puts the tokens on the page, now and after every change. */
 export function followAppearance() {
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, parts];
-  if (window.puffin.bare) themeNow.set(null); // The one that was kept can be what went wrong. It is chosen still.
+  if (window.puffin.bare) for (const store of [themeNow, layoutNow]) store.set(null); // The one that was kept can be what went wrong. It is chosen still.
   findTheme();
   apply();
   appearance.subscribe(() => {
     findTheme();
     apply();
   });
-  themeNow.subscribe(apply);
+  for (const store of [themeNow, layoutNow, ownLayout]) store.subscribe(apply);
   subscribe(findTheme);
   prefersDark.addEventListener('change', apply);
   prefersContrast.addEventListener('change', apply);

@@ -177,3 +177,11 @@
 .runs :focus-visible { outline-offset: -2px; }
 .runs .needed { color: var(--tertiary); font-weight: 600; }
 .keepsgoing { display: grid; gap: 6px; }
+
+/* The categories in their order. */
+.order { width: 100%; max-width: 420px; }
+.order li { gap: 4px; justify-content: flex-start; }
+.order .name { flex: 1; min-width: 0; margin-left: 8px; }
+.order li > .ic { width: 20px; height: 20px; }
+.order .show { flex: none; width: 84px; display: flex; justify-content: flex-end; }
+.order .icon:disabled { opacity: .35; }

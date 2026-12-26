@@ -6,6 +6,8 @@ import { isRecord, isTextList } from '../lib/check.ts';
 import { savedStore } from '../lib/saved.ts';
 import { createStore, useStore } from '../lib/store.ts';
 import { iconNamed, nameIn, pluginsOn } from '../plugins/registry.ts';
+import { arrangement, useArrangement } from '../theme/arrangement.ts';
+import { inOrder, type Arrangement } from '../theme/layout.ts';
 
 // Small pieces of state that belong to the window as a whole.
 
@@ -15,6 +17,8 @@ export interface Category {
   icon: IconName;
   /** At the bottom of the rail. */
   isLast?: boolean;
+  /** Not in the rail while another one is shown. The palette still has it. */
+  isHidden?: boolean;
 }
 
 const CHATS: Category = { id: 'chats', name: 'Projects and chats', icon: 'forum' };
@@ -22,14 +26,15 @@ const PLUGINS: Category = { id: 'plugins', name: 'Plugins', icon: 'extension' };
 const SETTINGS: Category = { id: 'settings', name: 'Settings', icon: 'settings', isLast: true };
 
 /** What is in the rail now, from the top. */
-export const categoriesOf = (state: Pick<ClientState, 'plugins'>): Category[] => [
-  CHATS,
-  ...pluginsOn(state)
-    .flatMap(({ id, manifest }) => manifest.categories.map((one) => ({ ...one, id: nameIn(id, one.id), icon: iconNamed(one.icon) })))
-    .sort((a, b) => a.order - b.order),
-  PLUGINS,
-  SETTINGS,
-];
+export const categoriesOf = (state: Pick<ClientState, 'plugins'>, order: Pick<Arrangement, 'rail' | 'hidden'> = arrangement()): Category[] =>
+  inOrder([
+    CHATS,
+    ...pluginsOn(state)
+      .flatMap(({ id, manifest, half }) => manifest.categories.filter((one) => half.sidebars[one.id]).map((one) => ({ ...one, id: nameIn(id, one.id), icon: iconNamed(one.icon) })))
+      .sort((a, b) => a.order - b.order),
+    PLUGINS,
+    SETTINGS,
+  ], order);
 
 interface Side {
   /** Can be of a plugin that is off. Then the chats are shown. */
@@ -50,7 +55,8 @@ const shownOf = (all: Category[], id: string) => all.find((one) => one.id === id
 export function useCategories() {
   const plugins = useEngine((state) => state.plugins);
   const { category, isOpen } = useStore(side);
-  const all = useMemo(() => categoriesOf({ plugins }), [plugins]);
+  const { rail, hidden } = useArrangement();
+  const all = useMemo(() => categoriesOf({ plugins }, { rail, hidden }), [plugins, rail, hidden]);
   return { all, shown: shownOf(all, category), isOpen };
 }
 

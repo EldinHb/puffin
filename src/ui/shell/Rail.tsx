@@ -21,7 +21,7 @@ export function Rail() {
 
   return (
     <nav id="rail" aria-label="Categories" onKeyDown={onKeyDown}>
-      {all.map((category) => [
+      {all.filter(({ id, isHidden }) => !isHidden || (id === shown.id && isOpen)).map((category) => [
         category.isLast && <span key="gap" className="grow" />,
         <CategoryButton key={category.id} category={category} isChosen={category.id === shown.id} isOpen={category.id === shown.id && isOpen} />,
       ])}

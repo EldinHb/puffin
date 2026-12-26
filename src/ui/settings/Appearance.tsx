@@ -10,6 +10,7 @@ import { showSnack } from '../shell/state.ts';
 import { hueOf, seedFromHue, seedFromPicture } from '../theme/colour.ts';
 import { appearance, chooseSeed, chooseTheme, lookNow, SEEDS, seedOf, setMode, STANDARD, themeNow, themesOf, type Mode, type ThemeChoice } from '../theme/theme.ts';
 import { tokensOf } from '../theme/tokens.ts';
+import { Placement } from './Placement.tsx';
 import { highlight } from '../chat/markdown/highlight.ts';
 
 const MODE_CHOICES: { mode: Mode; name: string; icon: IconName }[] = [
@@ -90,6 +91,7 @@ export function Appearance() {
           </p>
         )}
       </Field>
+      <Placement />
       <h3>How it looks</h3>
       <Demo />
     </>
