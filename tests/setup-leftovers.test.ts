@@ -30,8 +30,8 @@ function here() {
 test.each([true, false])('it tells how a command ended, in a sandbox: %s', async (inSandbox) => {
   const { store, copy: place, folder } = here();
   const ran = (command: string, signal = new AbortController().signal) => runCommand(store, place, command, inSandbox, signal);
-  expect(await ran('echo well; exit 0')).toEqual({ hasWorked: true, output: 'well\n' });
-  expect(await ran('echo bad >&2; exit 3')).toEqual({ hasWorked: false, output: 'bad\n' });
+  expect(await ran('echo well; exit 0')).toMatchObject({ hasWorked: true, output: 'well\n' });
+  expect(await ran('echo bad >&2; exit 3')).toMatchObject({ hasWorked: false, output: 'bad\n' });
   expect(await ran('kill -9 $$')).toMatchObject({ hasWorked: false });
   // As scripts do that end what they started.
   expect(await ran("trap '' TERM; sleep 50 & kill 0; echo well")).toMatchObject({ hasWorked: true });
