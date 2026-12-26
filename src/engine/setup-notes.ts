@@ -41,7 +41,10 @@ export async function withWorkOfSetup(repository: string, { began, setup, base, 
   const [before, after, known, now] = (await Promise.all([began, setup, base, result].map((one) => entriesOf(repository, one)))) as [Entries, Entries, Entries, Entries];
   const ofSetup = [...before].flatMap(([path, entry]) => (isSame(known.get(path), entry) && after.has(path) && !isSame(entry, after.get(path)) ? [path] : []));
   const madeBySetup = [...after.keys()].filter((path) => !before.has(path) && !known.has(path));
-  if (!ofSetup.length && !madeBySetup.length) return { changed: [], copied: [], moved: [], swapped: [], isUnsure: false };
+  const asLeft = [...new Set([...before.keys(), ...after.keys()])].filter((path) => !isSame(before.get(path), after.get(path)) && isSame(known.get(path), before.get(path)) && isSame(now.get(path), after.get(path)));
+  // Also when it only deleted something: the agent can have made a file where a folder was.
+  const swapped = asLeft.length ? [...new Set([...crossing(asLeft, now.keys()), ...crossing(asLeft, known.keys())])].sort() : [];
+  if (!ofSetup.length && !madeBySetup.length) return { changed: [], copied: [], moved: [], swapped, isUnsure: false };
   const works = new Map(ofSetup.map((path) => [path, { before: before.get(path)!, after: after.get(path)! }]));
 
   const changed = ofSetup.flatMap((path): Asked[] => {
@@ -56,9 +59,6 @@ export async function withWorkOfSetup(repository: string, { began, setup, base, 
     return work ? [{ path, is: now.get(path)!, work }] : [];
   });
   const moved = copies.found.flatMap(([path, from]) => (works.has(from) ? [] : [path]));
-
-  const asLeft = [...new Set([...before.keys(), ...after.keys()])].filter((path) => !isSame(before.get(path), after.get(path)) && isSame(known.get(path), before.get(path)) && isSame(now.get(path), after.get(path)));
-  const swapped = asLeft.length ? [...new Set([...crossing(asLeft, now.keys()), ...crossing(asLeft, known.keys())])].sort() : [];
 
   const having = await whichHaveIt(repository, [...changed, ...copied], limits);
   const paths = (all: Asked[]) => all.filter((one) => having.has(one)).map(({ path }) => path);

@@ -19,14 +19,15 @@ const TO_FOLDER = 'rm a.txt; mkdir a.txt; echo setup > a.txt/x';
 const looks = (begun: Begun) => [filesIn(begun)?.sort(), result(begun).repositories.flatMap((one) => one.notes ?? [])];
 const inProject = (path: string) => git('show', `main:${path}`);
 const withSetup = (paths: string) => `With what the setup did there, because the agent worked in the same place: ${paths}.`;
-const made = (path: string) => `Made from a file that only the setup had made: ${path}.`;
 
 test.each([
-  { name: 'goes on in the file', setup: TO_FILE, does: 'echo agent >> d', files: ['added d', 'deleted d/x.txt', 'deleted d/y.txt'], notes: [made('d'), withSetup('d/x.txt, d/y.txt')], is: { d: 'setup\nagent' } },
-  { name: 'goes on in the file and makes another', setup: TO_FILE, does: 'echo agent >> d; echo other > other.txt', files: ['added d', 'added other.txt', 'deleted d/x.txt', 'deleted d/y.txt'], notes: [made('d'), withSetup('d/x.txt, d/y.txt')], is: { d: 'setup\nagent', 'other.txt': 'other' } },
-  { name: 'writes the file anew', setup: TO_FILE, does: 'echo all of the agent > d', files: ['added d', 'deleted d/x.txt', 'deleted d/y.txt'], notes: [made('d'), withSetup('d/x.txt, d/y.txt')], is: { d: 'all of the agent' } },
-  { name: 'goes on in a file of the folder', setup: TO_FOLDER, does: 'echo agent >> a.txt/x', files: ['added a.txt/x', 'deleted a.txt'], notes: [made('a.txt/x'), withSetup('a.txt')], is: { 'a.txt/x': 'setup\nagent' } },
+  { name: 'goes on in the file', setup: TO_FILE, does: 'echo agent >> d', files: ['added d', 'deleted d/x.txt', 'deleted d/y.txt'], notes: [withSetup('d/x.txt, d/y.txt')], is: { d: 'setup\nagent' } },
+  { name: 'goes on in the file and makes another', setup: TO_FILE, does: 'echo agent >> d; echo other > other.txt', files: ['added d', 'added other.txt', 'deleted d/x.txt', 'deleted d/y.txt'], notes: [withSetup('d/x.txt, d/y.txt')], is: { d: 'setup\nagent', 'other.txt': 'other' } },
+  { name: 'writes the file anew', setup: TO_FILE, does: 'echo all of the agent > d', files: ['added d', 'deleted d/x.txt', 'deleted d/y.txt'], notes: [withSetup('d/x.txt, d/y.txt')], is: { d: 'all of the agent' } },
+  { name: 'goes on in a file of the folder', setup: TO_FOLDER, does: 'echo agent >> a.txt/x', files: ['added a.txt/x', 'deleted a.txt'], notes: [withSetup('a.txt')], is: { 'a.txt/x': 'setup\nagent' } },
   { name: 'makes a file in the folder', setup: TO_FOLDER, does: 'echo agent > a.txt/y', files: ['added a.txt/x', 'added a.txt/y', 'deleted a.txt'], notes: [withSetup('a.txt, a.txt/x')], is: { 'a.txt/x': 'setup', 'a.txt/y': 'agent' } },
+  { name: 'makes a file where the setup took a folder away', setup: 'rm -r d', does: 'echo agent > d', files: ['added d', 'deleted d/x.txt', 'deleted d/y.txt'], notes: [withSetup('d/x.txt, d/y.txt')], is: { d: 'agent' } },
+  { name: 'makes a folder where the setup took a file away', setup: 'rm a.txt', does: 'mkdir a.txt; echo agent > a.txt/y', files: ['added a.txt/y', 'deleted a.txt'], notes: [withSetup('a.txt')], is: { 'a.txt/y': 'agent' } },
 ])('the agent $name: that is on the card with what the setup did there, and Accept brings it', async ({ setup, does, files, notes, is }) => {
   const begun = await begin(does, { setup });
   expect(looks(begun)).toEqual([files, notes]);
@@ -53,7 +54,7 @@ test.each([
 
 test('one place that the agent touched takes nothing of another along', async () => {
   const begun = await begin('echo agent >> d', { setup: `${TO_FILE}; ${TO_FOLDER}` });
-  expect(looks(begun)).toEqual([['added d', 'deleted d/x.txt', 'deleted d/y.txt'], ['Left out, because only the setup changed it: a.txt.', made('d'), withSetup('d/x.txt, d/y.txt')]]);
+  expect(looks(begun)).toEqual([['added d', 'deleted d/x.txt', 'deleted d/y.txt'], ['Left out, because only the setup changed it: a.txt.', withSetup('d/x.txt, d/y.txt')]]);
 });
 
 test('a new file of the user in that folder wins from the setup, and is no work of the agent', async () => {
