@@ -72,7 +72,9 @@ export class GitHubStandIn {
       request.setEncoding('utf8').on('data', (piece: string) => (text += piece));
       request.on('end', () => {
         const { args, input } = JSON.parse(text) as { args: string[]; input: string };
-        response.end(JSON.stringify(standIn.answer(args, input)));
+        // Something can still ask when its test is over and the folder is gone.
+        const isOver = [...standIn.repos.values()].some((repo) => !existsSync(repo.git));
+        response.end(JSON.stringify(isOver ? { code: 1, output: '', said: 'error connecting to api.github.com\n' } : standIn.answer(args, input)));
       });
     });
     const standIn = new GitHubStandIn(server);
@@ -182,8 +184,7 @@ process.stdin.on('data', (piece) => (input += piece)).on('end', async () => {
   }
 
   readonly resolved: string[] = [];
-  /** Something can still ask when its test is over and the folder is gone. */
-  private headOf = ({ from, head, headOid }: Pull) => (existsSync(this.repos.get(from)!.git) && gitIn(this.repos.get(from)!.git, 'for-each-ref', '--format=%(objectname)', `refs/heads/${head}`)) || headOid;
+  private headOf = ({ from, head, headOid }: Pull) => gitIn(this.repos.get(from)!.git, 'for-each-ref', '--format=%(objectname)', `refs/heads/${head}`) || headOid;
   /** Another one as soon as anything is different. */
   private changedAt = (one: Pull) => createHash('sha256').update(JSON.stringify([one, this.headOf(one)])).digest('hex');
 
