@@ -34,7 +34,8 @@ const ONLY_IN: Record<string, string> = {
 // are only numbers and text: they know nothing of a page, and import nothing but the protocol, the colours and each other.
 const PURE = ['colour.ts', 'shapes.ts', 'tokens.ts'].map((name) => join('src', 'ui', 'theme', name));
 
-const IMPORT = /(?:(?<!['"])from\s*|import\s*\(?\s*)(['"])([^'"\n]+)\1/g;
+// `ObjC.import` is of a script for macOS, and gets a part of the system.
+const IMPORT = /(?:(?<!['"])from\s*|(?<!ObjC\.)import\s*\(?\s*)(['"])([^'"\n]+)\1/g;
 
 function forbiddenImports(file: string, source: string): string[] {
   const folder = file.split(sep)[1]!;

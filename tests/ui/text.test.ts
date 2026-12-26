@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { day, dollars, dollarsAtLeast, listed, plainOutput, sharedStart, size } from '../../src/ui/lib/text.ts';
+import { day, dollars, dollarsAtLeast, listed, plainOutput, sharedStart, size, withNames } from '../../src/ui/lib/text.ts';
 
 test('output loses the codes of a terminal and nothing else', () => {
   expect(plainOutput('\u001B[33mtrue\u001B[39m [33m] \u001B[1;32mok\u001B[0m')).toBe('true [33m] ok');
@@ -37,4 +37,15 @@ test('a day has its year only when that is another one', () => {
   const year = new Date().getFullYear();
   expect(day(new Date(year, 11, 24).getTime())).toBe('24 December');
   expect(day(new Date(year + 1, 0, 8).getTime())).toBe(`8 January ${year + 1}`);
+});
+
+test('a file in a task is named by its name, and other paths stay', () => {
+  const beds = { id: '6abc05c2', name: 'beds (1) in spring.png' };
+  const plan = { id: '7df9caaa', name: 'plan.pdf' };
+  const at = ({ id, name }: typeof beds) => `/Users/robin/Library/Application Support/Puffin-files/89864b11/${id}/${name}`;
+  expect(withNames(`Use ${at(beds)}, and "${at(plan)}".`, [beds, plan])).toBe('Use beds (1) in spring.png, and "plan.pdf".');
+  expect(withNames(`Compare /src/beds.ts with ${at(beds)}\n${at(beds)}`, [beds])).toBe('Compare /src/beds.ts with beds (1) in spring.png\nbeds (1) in spring.png');
+  // Of another file, and without files.
+  expect(withNames(`Use ${at(plan)}`, [beds])).toBe(`Use ${at(plan)}`);
+  expect(withNames('Use /src/beds.ts')).toBe('Use /src/beds.ts');
 });

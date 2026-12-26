@@ -380,7 +380,7 @@ test('who says too much is cut off, and others go on', async () => {
   const good = await online();
   const flood = await online();
   const piece = 'x'.repeat(1024 * 1024);
-  for (let count = 0; count < 17; count++) flood.writeRaw(piece);
+  for (let count = 0; count < 33; count++) flood.writeRaw(piece);
   await eventually(() => expect(flood.isClosed).toBe(true));
   const odd = await online();
   odd.writeRaw('{"type":"request","id":1,"method":"stopTurn","params":{},"extra":1}\n');

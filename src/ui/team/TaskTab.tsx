@@ -15,6 +15,7 @@ import { Delta } from '../components/Delta.tsx';
 import { Icon } from '../components/Icon.tsx';
 import { AgentMark } from '../components/Mark.tsx';
 import { useProblem } from '../lib/problems.ts';
+import { withNames } from '../lib/text.ts';
 import type { Tab } from '../panes/workspace.ts';
 import { Messages, StopOne, useMembers, useMessages } from './AgentsTab.tsx';
 import { useMade } from './follow.ts';
@@ -55,7 +56,7 @@ export function TaskTab({ tab: { about } }: { tab: Tab }) {
         </div>
         <section>
           <h3>What has to be done</h3>
-          <Markdown text={task.text} isStreaming={false} />
+          <Markdown text={withNames(task.text, task.files)} isStreaming={false} />
           <FileButtons files={task.files} />
         </section>
         {task.question && (

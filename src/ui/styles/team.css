@@ -5,7 +5,7 @@
 .tasks li:has(> .task) { display: block; padding: 0; }
 .task { position: relative; display: flex; align-items: center; gap: 11px; width: calc(100% + 16px); margin: 0 -8px; padding: 2px 8px; border-radius: var(--r-m); text-align: left; }
 .task:hover { background: var(--surface-container-high); }
-.tasks span:not(.mark) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.tasks span:not(.mark, .givenfiles span) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .tasks b { display: block; font-weight: 560; line-height: 1.3; }
 .tasks small { display: block; line-height: 1.35; color: var(--on-surface-variant); }
 .tasks small b { display: inline; color: var(--on-surface); }
@@ -13,6 +13,7 @@
 .task > .ic.good { color: var(--good); }
 .task[aria-expanded=true] > .ic { transform: rotate(90deg); }
 .tasks li > .dim { padding: 4px 0 6px 43px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tasks .givenfiles { padding: 0 0 6px 43px; }
 .tasks .off :is(b, .mark) { opacity: .75; }
 
 .teamplan form { display: flex; gap: 8px; }
