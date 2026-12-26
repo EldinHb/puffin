@@ -20,7 +20,7 @@ test('the played browser shows every state that a page can have, each by a word 
   expect(await open('offline')).toMatchObject({ problem: { message: 'Nothing listens on localhost:3000.' } });
   expect(await open('crash')).toMatchObject({ problem: { message: 'This page crashed.' } });
   expect(await open('download')).toMatchObject({ refused: { allow: null } });
-  expect(await open('passkey')).toMatchObject({ refused: { text: 'Passkeys do not work in this browser. Choose another way to sign in.', allow: 'Open in your own browser' } });
+  expect(await open('passkey')).toMatchObject({ refused: { text: 'Passkeys do not work in this browser. Choose another way to sign in, or open localhost:3000 in your own browser.', allow: 'Open in your own browser' } });
   const near = await open('private');
   await fake.ask('allow', { pageId: near.id, refusedId: near.refused!.id });
   expect(told.at(-1)).toMatchObject({ page: { address: 'http://localhost:3000/', canGoBack: true, refused: null } });

@@ -6,7 +6,7 @@ import { hostOf, shownAddress } from './addresses.ts';
 import { fileName } from './file-name.ts';
 import { Hand } from './hand.ts';
 import { drawn, lookAt, type Ask } from './point.ts';
-import { ASKED, NO_PASSKEYS, WITHOUT } from './passkeys.ts';
+import { ASKED, NO_PASSKEYS, noPasskeys, WITHOUT } from './passkeys.ts';
 import type { Owner, Profile } from './profile.ts';
 
 /** How long after a click or key of the user a page may open or save something, in milliseconds. */
@@ -378,8 +378,8 @@ export class Page implements Owner {
     if (this.saidPasskey && !this.isFresh()) return;
     this.saidPasskey = true;
     const address = this.page.getURL();
-    const outside = { text: 'Open in your own browser', goes: false, act: () => this.around.opensOutside(address) };
-    this.refuse('Passkeys do not work in this browser. Choose another way to sign in.', /^https?:/.test(address) ? outside : undefined, 'The page asked for a passkey. They do not work in this browser. Use another way to sign in, or ask the user to sign in on the page.');
+    const outside = /^https?:/.test(address) ? { text: 'Open in your own browser', goes: false, act: () => this.around.opensOutside(address) } : undefined;
+    this.refuse(noPasskeys(outside ? new URL(address) : null), outside, 'The page asked for a passkey. They do not work in this browser. Use another way to sign in, or ask the user to sign in on the page.');
   }
 
   private refuse(text: string, allow?: Allow, forAgent = text) {

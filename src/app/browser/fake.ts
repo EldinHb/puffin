@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { browserRequests, ProblemError, type BrowserEvent, type BrowserMethod, type BrowserParams, type BrowserResult, type Did, type Key, type Page, type PageWork, type Pointed, type Refused } from '../../protocol/index.ts';
 import { hostOf, reachOfName, shownAddress, typedAddress } from './addresses.ts';
+import { noPasskeys } from './passkeys.ts';
 import type { AnyBrowser } from './browser.ts';
 import { whatOf } from './hand.ts';
 
@@ -206,7 +207,7 @@ export class FakeBrowser implements AnyBrowser {
     if (has('private')) refuse('A page from the internet wanted to open http://localhost:3000/, which is on this computer.', ['Open it', () => this.go(one, 'http://localhost:3000/')]);
     if (has('certificate')) refuse(`${url.host} does not prove that it is ${url.hostname} (ERR_CERT_AUTHORITY_INVALID). For a server of your own on this computer that is normal.`, ['Trust it until Puffin quits', () => this.go(one, `${url.origin}/trusted`)]);
     if (has('download')) refuse('This page wanted to save “garden.zip” on your computer without a click of you.');
-    if (has('passkey')) refuse('Passkeys do not work in this browser. Choose another way to sign in.', ['Open in your own browser', () => {}]);
+    if (has('passkey')) refuse(noPasskeys(url), ['Open in your own browser', () => {}]);
     if (has('sign-in')) this.signedIn.add(this.site(one));
     this.change(one, {
       isLoading: false, title: `${url.pathname.slice(1) || 'Garden'} at ${url.host}`, isSignedIn: this.signedIn.has(this.site(one)),

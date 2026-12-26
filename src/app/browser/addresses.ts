@@ -43,3 +43,14 @@ export function shownAddress(address: string): string {
   url.username = url.password = '';
   return url.href;
 }
+
+/** In characters. */
+const LONGEST_HOST = 60;
+
+/** The host with its port, for a sentence. Of a long one the end stays, which says whose it is. Only whole parts go, as half of one could look like the name of another site. */
+export function shownHost({ host }: URL): string {
+  const parts = host.split('.');
+  let from = 0;
+  while (parts.length - from > 3 && parts.slice(from).join('.').length > LONGEST_HOST) from++;
+  return `${from ? '….' : ''}${parts.slice(from).join('.')}`;
+}

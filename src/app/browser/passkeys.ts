@@ -1,3 +1,5 @@
+import { shownHost } from './addresses.ts';
+
 // Electron has no window for a passkey: no sheet of the system and no code to scan. A site that offers one would lead
 // the user to a page that waits for ever. So sites see a browser without them, and offer their other ways to sign in.
 
@@ -23,3 +25,6 @@ export const NO_PASSKEYS = `{
     } }[name];
   }
 }`;
+
+/** For the user. It names what the button opens, because in a frame another site can have asked. */
+export const noPasskeys = (url: URL | null) => `Passkeys do not work in this browser. Choose another way to sign in${url ? `, or open ${shownHost(url)} in your own browser` : ''}.`;

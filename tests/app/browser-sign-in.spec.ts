@@ -1,8 +1,10 @@
 import { expect, pause, quoted, test, type Browsing } from './browsing.ts';
+import { weakText } from './contrast.ts';
 
 // Signing in, with pages of our own that play a site and the one that knows who you are.
 
-const SAYS = 'Passkeys do not work in this browser. Choose another way to sign in.';
+/** With the site that the button opens. */
+const says = (address: string) => `Passkeys do not work in this browser. Choose another way to sign in, or open ${new URL(address).host} in your own browser.`;
 const ask = (method: 'get' | 'create', more = '') => `navigator.credentials.${method}({ publicKey: { challenge: new Uint8Array(32), rp: { name: 'x' }, user: { id: new Uint8Array(8), name: 'a', displayName: 'a' }, pubKeyCredParams: [{ type: 'public-key', alg: -7 }] }${more} })`;
 /** How it ends, or that nothing comes. */
 const ends = (what: string) => `Promise.race([${what}.then((it) => 'gives ' + it, ({ name }) => name), new Promise((done) => setTimeout(done, 2000, 'waits'))])`;
@@ -28,7 +30,7 @@ test('a site sees no passkeys, also in frames, and one that asks anyway is answe
 
   const said = async () => (await web.state(page.id)).refused;
   expect(await web.inside(page.id, ends(ask('get')), true)).toBe('NotAllowedError');
-  await expect.poll(said).toMatchObject({ text: SAYS, allow: 'Open in your own browser' });
+  await expect.poll(said).toMatchObject({ text: says(page.address), allow: 'Open in your own browser' });
   await web.ask('dismiss', { pageId: page.id });
   // A page that goes on asking does not nag.
   expect(await web.inside(page.id, ends(ask('create')))).toBe('NotAllowedError');
@@ -37,9 +39,9 @@ test('a site sees no passkeys, also in frames, and one that asks anyway is answe
   // After a click of the user it is said again.
   await web.click(page.id);
   expect(await web.inside(page.id, ends(ask('create')))).toBe('NotAllowedError');
-  await expect.poll(said).toMatchObject({ text: SAYS });
+  await expect.poll(said).toMatchObject({ text: says(page.address) });
   expect(await web.inside(page.id, ends(`document.querySelector('iframe:not([src]):not([srcdoc])').contentWindow.${ask('get')}`), true)).toBe('NotAllowedError');
-  await expect.poll(said).toMatchObject({ text: SAYS });
+  await expect.poll(said).toMatchObject({ text: says(page.address) });
 
   const { id: refusedId } = (await said())!;
   await web.ask('allow', { pageId: page.id, refusedId });
@@ -50,7 +52,38 @@ test('a site sees no passkeys, also in frames, and one that asks anyway is answe
 
 test('a frame of another site that asks for a passkey is heard too, and the page is there', async ({ web }) => {
   const page = await web.visit(web.near(`/run?${quoted(`onmessage = ({ data }) => (document.title = data); document.body.append(Object.assign(document.createElement('iframe'), { allow: 'publickey-credentials-get *', src: '${web.at(`/run?${quoted(`${ends(ask('get'))}.then((it) => parent.postMessage(it, "*"))`)}`)}' }))`)}`));
-  await expect.poll(() => web.state(page.id)).toMatchObject({ title: 'NotAllowedError', isLoading: false, refused: { text: SAYS } });
+  await expect.poll(() => web.state(page.id)).toMatchObject({ title: 'NotAllowedError', isLoading: false, refused: { text: says(page.address) } });
+});
+
+test('the line names the site that the button opens, and of a long one the end', async ({ web }) => {
+  const { window } = web;
+  // Only a page that counts as secure can ask, and one on this computer does.
+  const long = 'accounts.your-bank.example.sign-in.session-4f9a2c7b61d8.europe-west.localhost';
+  const command = async (text: string) => {
+    await window.keyboard.press('Meta+k');
+    await window.keyboard.type(text);
+    await window.keyboard.press('Enter');
+  };
+  await command('open a browser');
+  const line = window.locator('.webnote');
+  for (const [host, shown] of [['localhost', 'localhost'], [long, '….sign-in.session-4f9a2c7b61d8.europe-west.localhost']] as const) {
+    const address = web.near(`/run?${quoted(`document.title = 'At ${host.length}'`)}`, host);
+    await window.getByRole('textbox', { name: 'Address' }).fill(address);
+    await window.keyboard.press('Enter');
+    await expect(window.getByRole('tab', { name: `At ${host.length}` })).toBeVisible();
+    const page = (await web.ask('pages', {})).pages[0]!;
+    expect(await web.inside(page.id, ends(ask('get')), true)).toBe('NotAllowedError');
+    await expect(line).toContainText(`or open ${shown}:${web.own.port} in your own browser.`);
+    await expect(line.getByRole('button', { name: 'Open in your own browser' })).toBeVisible();
+    expect(await line.locator('p').evaluate((one) => one.scrollHeight <= one.clientHeight && one.scrollWidth <= one.clientWidth)).toBe(true);
+    for (const theme of ['light mode', 'dark mode', 'ledger']) {
+      await command(theme);
+      await expect(line).toBeVisible();
+      await pause(400);
+      expect.soft((await weakText(window)).weak, theme).toEqual([]);
+      if (process.env.PUFFIN_SHOTS) await window.screenshot({ path: `${process.env.PUFFIN_SHOTS}/passkey ${host.length} ${theme}.png` });
+    }
+  }
 });
 
 for (const [how, opens] of [
@@ -71,7 +104,7 @@ for (const [how, opens] of [
     await expect.poll(async () => (await web.state(id)).address).toContain('outside.test');
     // It can ask for a passkey as well, and says it in its own bar.
     expect(await web.inside(id, ends(ask('get')), true)).toBe('NotAllowedError');
-    await expect.poll(() => web.state(id)).toMatchObject({ reach: 'internet', refused: { text: SAYS } });
+    await expect.poll(() => web.state(id)).toMatchObject({ reach: 'internet', refused: { text: says(web.at('')) } });
     await web.click(id);
     await expect.poll(() => web.told()).toContainEqual({ type: 'closed', pageId: id });
     expect(await web.state(page.id)).toMatchObject({ title: 'signed in', refused: null });
