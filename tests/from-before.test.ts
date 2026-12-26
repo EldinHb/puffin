@@ -254,6 +254,31 @@ describe('a folder that the user chose to copy', () => {
     expect(looks(begun)[1]).toEqual([expect.stringContaining('moved.txt, same.txt, sub/a.txt')]);
   });
 
+  const partlySeen = 'Puffin could not compare this work with everything in secrets/, which it copied from your folder, so look whether something in it comes from there.';
+  test('what the agent moved out in a turn that an end of the engine broke off is not silent', async () => {
+    limit({ files: 2 });
+    let begun = await begin(FIRST, inFolder);
+    await begun.client.ask('sendMessage', { chatId: begun.chatId, text: `mv secrets/a.txt moved.txt; echo "and one more line" >> moved.txt; touch ${data}/began; sleep 30` });
+    await eventually(() => expect(existsSync(join(data, 'began'))).toBe(true));
+    begun = await restart(begun.chatId);
+    await eventually(() => expect(looks(begun)).toEqual([['added first.txt', 'added moved.txt'], [partlySeen]]));
+    // It stays named, also when nobody can see any more how old the file is, and what the agent makes itself is not meant.
+    const named = 'With what the agent did not make itself but changed or moved: it was in the copy before it began: moved.txt.';
+    await begun.say('echo "work of the agent itself" > own.txt');
+    expect(looks(begun)).toEqual([['added first.txt', 'added moved.txt', 'added own.txt'], [named]]);
+    rmSync(copiesRoot, { recursive: true, force: true });
+    await begun.say('echo "more of the agent itself" > more.txt');
+    expect(looks(begun)[1]).toEqual([named]);
+  });
+
+  test('a large folder for which there was no time at first is gone through further in the next turn', async () => {
+    limit({ files: 2, time: 0 });
+    const begun = await begin(FIRST, inFolder);
+    LIMITS.time = most.time;
+    await begun.say('mv secrets/a.txt moved.txt; echo "and one more line" >> moved.txt');
+    expect(looks(begun)).toEqual([['added first.txt', 'added moved.txt'], [other('moved.txt')]]);
+  });
+
   test('a file is known when the user changes or adds it while the agent works', async () => {
     limit({ files: 2 });
     const begun = await begin(FIRST, inFolder);

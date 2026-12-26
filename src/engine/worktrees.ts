@@ -405,7 +405,8 @@ export class Worktrees implements Copies {
   }
 
   private async walkLarge(chat: Chat) {
-    const walked = await walkCopies(await this.allLarge(chat), this.walked.get(chat.id));
+    const workedAt = Math.max(0, ...this.store.turns(chat.id).map(({ endedAt }) => endedAt ?? 0));
+    const walked = await walkCopies(await this.allLarge(chat), this.walked.get(chat.id), workedAt);
     this.walked.delete(chat.id);
     if (walked.size) this.walked.set(chat.id, walked);
     const working = new Set(this.store.workingTurns().map(({ chatId }) => chatId));
@@ -777,7 +778,7 @@ export class Worktrees implements Copies {
       const waiting = all.filter((clash) => isOpen(clash) && clash.isToAdd).map(pathOf);
       if (!isDeepStrictEqual(clashes, shown?.clashes ?? [])) isNew = true;
       // Two parents that are the same would become one, so the base has a commit of its own.
-      const commit = await hiddenCommit(repository, tree, [head, await hiddenCommit(repository, await treeOf(repository, base), [base], 'Puffin: where this work began')], withClashes(withAsks('Puffin: a result', alone ? asks : without.changed.flatMap(({ path, like, isMoved }) => (like && !isMoved ? [] : [path]))), all));
+      const commit = await hiddenCommit(repository, tree, [head, await hiddenCommit(repository, await treeOf(repository, base), [base], 'Puffin: where this work began')], withClashes(withAsks('Puffin: a result', alone ? asks : [...without.changed.flatMap(({ path, like, isMoved }) => (like && !isMoved ? [] : [path])), ...without.unsure.old]), all));
       await this.keep(chat.id, repositoryId, resultName(turn.id), commit);
       const files = await this.withClashing(one, await this.changes(one, await treeOf(repository, base), tree), clashes, commit);
       const gaps = [...new Set([...now.gaps.filter((gap) => gap !== 'staged'), ...(hadSome ? ['submodules' as const] : [])])];
