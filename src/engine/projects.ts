@@ -8,7 +8,7 @@ export async function addProject(store: Store, folder: string): Promise<string> 
   const { id, name } = await openRepository(store, folder);
   const known = store.projects().find(({ repositories }) => repositories[0]!.repositoryId === id);
   if (known) return known.id;
-  const project: Project = { id: newId(), name, createdAt: Date.now(), repositories: [{ repositoryId: id, access: 'change' }], notes: null };
+  const project: Project = { id: newId(), name, createdAt: Date.now(), repositories: [{ repositoryId: id, access: 'change' }], notes: null, studio: null };
   store.putProject(project);
   return project.id;
 }

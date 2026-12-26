@@ -178,7 +178,7 @@ ipcMain.on('engine:connect', (event, connection: number) => {
     onProjects: (projectIds) => void browser?.keepOnly(projectIds),
     onWork: (work, tell) => browser?.work(work, tell),
     onLeft: () => browser?.engineLeft(),
-  }, (id, hash) => panels?.keepOnly(id, hash), starts.bare);
+  }, (id, hash) => panels?.keepOnly(id, hash), starts.bare, (job, tell) => panels?.try(job, tell));
 });
 
 ipcMain.on('engine:send', (event, connection: number, message: ClientMessage) => {

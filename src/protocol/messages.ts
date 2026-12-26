@@ -229,6 +229,13 @@ export const requests = {
    * which can take a minute. Nothing of it runs. What it finds can be installed for half an hour.
    */
   lookAtPlugin: { params: z.strictObject({ from: z.string().trim().min(1).max(2000), branch: z.string().trim().min(1).max(200).nullable().default(null) }), result: z.object({ proposal: PluginProposal }) },
+  /**
+   * A project in which a plugin is made, with a repository that Puffin makes. `from` is an installed plugin to go on with: one
+   * that was made here goes on in its own project, and of another it is a copy. The user starts a chat there like in any project.
+   */
+  startStudio: { params: z.strictObject({ name: z.string().trim().min(1).max(40), from: id.nullable().default(null) }), result: z.object({ projectId: id }) },
+  /** What is in the copy of a chat in such a project, for “Review and install”. After the yes: `acceptResult`, and then `installPlugin`. */
+  lookAtStudio: { params: z.strictObject({ chatId: id }), result: z.object({ proposal: PluginProposal }) },
   /** Looks again where an installed one came from. Only when the user asks. */
   lookForUpdate: { params: z.strictObject({ pluginId: id }), result: z.object({ proposal: PluginProposal }) },
   /** The yes of the user, for exactly what was found and shown. Also for an update. A new one is on right away. */
