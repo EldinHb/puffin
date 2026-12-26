@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Theme</title>
+<link rel="stylesheet" href="kit.css">
+<style>
+  body { flex-direction: row; gap: 10px; min-height: 100vh; background: var(--surface-container); padding: 10px; }
+  nav { width: 170px; display: flex; flex-direction: column; gap: 6px; }
+  nav b { padding: 7px 12px; border-radius: var(--r-m); font-weight: 520; }
+  nav b.on { background: var(--secondary-container); color: var(--on-secondary-container); }
+  main { flex: 1; display: flex; flex-direction: column; gap: 14px; padding: 18px; border-radius: var(--r-pane); background: var(--pane); }
+  .mine { align-self: flex-end; padding: 10px 14px; border-radius: var(--r-l); background: var(--primary-container); color: var(--on-primary-container); }
+  .soft { color: var(--on-surface-variant); }
+  .ask { display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; border-radius: var(--r-xl); background: var(--surface-container-high); }
+</style>
+<nav>
+  <h2>Projects</h2>
+  <b class="on">Plan the beds</b>
+  <b>Water twice a week</b>
+  <b class="soft">Ready to accept</b>
+</nav>
+<main>
+  <h1>A title</h1>
+  <div class="mine">Where do the tomatoes go?</div>
+  <p>Against the south wall, as <a href="#">the plan</a> says. <span class="soft">Worked for 48 s</span></p>
+  <pre>const sun = hours &gt; 6;</pre>
+  <p-card>
+    <h2>A heading</h2>
+    <p-row><button class="main">Accept</button><button>Later</button><button class="quiet">No</button></p-row>
+    <p-row><p-badge>3 files</p-badge><p-badge kind="good">Passed</p-badge><p-badge kind="bad">Failed</p-badge></p-row>
+  </p-card>
+  <label>A field <input value="Some text"></label>
+  <div class="ask"><span class="soft">Reply</span><button class="main">Send</button></div>
+</main>
+</html>

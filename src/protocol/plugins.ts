@@ -282,6 +282,8 @@ export const StudioJob = z.discriminatedUnion('do', [
   z.object({ ...job, do: z.literal('look') }),
   /** In light and dark, side by side. */
   z.object({ ...job, do: z.literal('picture') }),
+  /** Pieces of Puffin in this theme, in light and dark. Its fonts are in base64. */
+  z.object({ ...job, do: z.literal('theme'), theme: Theme, fonts: z.array(z.object({ name: z.string(), data: z.string() })) }),
   z.object({ ...job, do: z.literal('click'), number }),
   z.object({ ...job, do: z.literal('type'), number, text: z.string() }),
   z.object({ id, chatId: id, do: z.literal('close') }),

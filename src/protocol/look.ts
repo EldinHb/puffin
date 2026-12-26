@@ -256,6 +256,9 @@ export function readable(given: Colours, { isDark, isMore }: { isDark: boolean; 
   return { colours, changed: COLOUR_TOKENS.filter((one) => colours[one] !== given[one]) };
 }
 
+/** The backgrounds that a theme sets too dark for light, or too light for dark. `readable` gives them another tone, with all that is on them. */
+export const surfacesOfOther = (colours: Partial<Colours>, isDark: boolean): ColourToken[] => SURFACES.filter((one) => colours[one] && contrastOf(colours[one], isDark ? '#ffffff' : '#000000') < SURFACE);
+
 /** What cannot be read in the colours that a theme sets itself, for who makes it. Only where it sets both. */
 export function unreadable(colours: Partial<Colours>): { text: ColourToken; on: ColourToken; contrast: number; least: number }[] {
   const pairs = [...ON_SURFACES.flatMap((one) => SURFACES.map((on) => [one, on, TEXT] as const)), ...SURFACES.map((on) => ['outline', on, LINE] as const), ...PAIRS.map(([one, on]) => [one, on, TEXT] as const)];

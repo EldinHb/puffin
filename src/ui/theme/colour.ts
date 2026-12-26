@@ -6,11 +6,10 @@ import {
   hexFromArgb,
   MaterialDynamicColors,
   SchemeTonalSpot,
-  sourceColorFromImage,
   TonalPalette,
   type DynamicColor,
 } from '@material/material-color-utilities';
-import type { ColourToken } from './tokens.ts';
+import { readable, type Colours, type ColourToken, type Theme } from '../../protocol/index.ts';
 
 const GREEN = 0xff2e7d32;
 const RED_HUE = 25;
@@ -101,14 +100,11 @@ export const hueOf = (seed: string) => Math.round(Hct.fromInt(argbFromHex(seed))
 
 export const seedFromHue = (hue: number) => hexFromArgb(Hct.from(hue, 48, 50).toInt());
 
-/** The colour that stands out in a picture. Throws when the file is not a picture. */
-export async function seedFromPicture(file: File): Promise<string> {
-  const picture = new Image();
-  picture.src = URL.createObjectURL(file);
-  try {
-    await picture.decode();
-    return hexFromArgb(await sourceColorFromImage(picture));
-  } finally {
-    URL.revokeObjectURL(picture.src);
-  }
+/** Of any theme, with each text that can be read. */
+export function coloursOf(theme: Theme | null, seed: string, isDark: boolean, isMore = false): { colours: Colours; moved: number } {
+  const colours: Colours = coloursFrom({ seed, isDark, contrast: isMore ? 1 : 0 });
+  const own = theme?.colours?.[isDark ? 'dark' : 'light'];
+  if (!own) return { colours, moved: 0 };
+  const checked = readable({ ...colours, ...own }, { isDark, isMore });
+  return { colours: checked.colours, moved: checked.changed.length };
 }

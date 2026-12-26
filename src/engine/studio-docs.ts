@@ -13,7 +13,7 @@ export type Topic = (typeof TOPICS)[number];
 export const WORDS: Record<string, string> = {
   'puffin.about': 'Where this panel or code is: project, chat, and the places (repositories) whose files it can ask for.',
   'puffin.kept': 'Gives what the plugin kept under a key, or null.',
-  'puffin.keep': 'Keeps a value under a key, on this computer and for all projects. There is no other storage: localStorage does not work.',
+  'puffin.keep': 'Keeps a value under a key, on this computer and for all projects, for the panels and the code of the plugin together. For something that belongs to one project, put project.id of puffin.about in the key. There is no other storage: localStorage does not work.',
   'puffin.messages': 'What was said in a chat of this project.',
   'puffin.draft': 'Adds text to the reply box of the user. They send it. Only from a panel in which the user is.',
   'puffin.copy': 'Puts text on the clipboard, right after a click of the user. navigator.clipboard does not work.',
@@ -32,7 +32,7 @@ export const WORDS: Record<string, string> = {
   'files.remove': 'Removes a file. The user can bring it back.',
   'search.results': 'Searches in the text of files. The results come in parts.',
   'git.state': 'The branch, and which files changed. Again at every change.',
-  'git.log': 'Commits, the newest first, in parts.',
+  'git.log': 'Commits, the newest first, in parts of 30. `next` is what `after` has to be for the next part, and null at the end.',
   'git.branches': 'The branches.',
   'git.diff': 'What changed in one file.',
   'git.stage': 'Chooses which files go in the next commit, or not.',
@@ -63,14 +63,16 @@ export function offered(contracts: Record<string, Contract>): Offered[] {
 export function docsOf(topic: Topic, name: string | null, contracts: Record<string, Contract>): string {
   if (topic !== 'calls') return TEXTS[topic]();
   const all = offered(contracts);
-  if (name === null) return `${CALLS}\n\n${all.map(({ key, way, permission }) => `- ${key} (${way}${permission ? `, needs the right ${permission}` : ''}): ${WORDS[key] ?? ''}`).join('\n')}`;
-  const one = all.find(({ key }) => key === name);
+  if (name === null) return `${CALLS}\n\n${docsOf(topic, 'puffin.about', contracts)}\n\n${all.map(({ key, way, permission }) => `- ${key} (${way}${permission ? `, needs the right ${permission}` : ''}): ${WORDS[key] ?? ''}`).join('\n')}`;
+  // Without the first part too, when only one has that name.
+  const short = all.filter(({ key }) => key.endsWith(`.${name}`));
+  const one = all.find(({ key }) => key === name) ?? (short.length === 1 ? short[0] : undefined);
   if (!one) return `There is no “${name}” for plugins. Ask for the topic “calls” without a name to see all of them.`;
-  const [id, short] = name.split('.') as [string, string];
+  const [id, call] = one.key.split('.') as [string, string];
   return [
-    `${name}: ${WORDS[name] ?? ''}`,
+    `${one.key}: ${WORDS[one.key] ?? ''}`,
     one.permission ? `It needs the right “${one.permission}” in "permissions" of plugin.json.` : 'It needs no right.',
-    one.way === 'call' ? `const reply = await puffin.call('${id}', '${short}', params); // { ok: true, value } or { ok: false, problem: { message, fix } }` : `const stop = puffin.watch('${id}', '${short}', params, (value) => { … }, (problem) => { … });`,
+    one.way === 'call' ? `const reply = await puffin.call('${id}', '${call}', params); // { ok: true, value } or { ok: false, problem: { message, fix } }` : `const stop = puffin.watch('${id}', '${call}', params, (value) => { … }, (problem) => { … });`,
     `params: ${typeOf(shapeOf(one.params, 'input'))}`,
     `value: ${typeOf(shapeOf(one.gives, 'output'))}`,
   ].join('\n\n');
@@ -118,18 +120,27 @@ const CALLS = `Panels and code ask ${PRODUCT} everything through one object, \`p
 
 - \`await puffin.call(plugin, name, params)\` asks something once. It never throws: it gives { ok: true, value } or { ok: false, problem: { message, fix } }.
 - \`puffin.watch(plugin, name, params, onValue, onEnd)\` follows something. It returns a function that ends it.
-- \`place\` in params says whose files: take one from the \`places\` of puffin.about.
+- \`place\` in params says whose files: take the \`place\` of one of the \`places\` of puffin.about, as in value.places[0].place. \`repositoryId\` in params is value.places[0].place.repositoryId.
 
-Ask only for the rights that you use, as small as they can be: the user reads each of them before installing. Give a name to this tool, such as “git.log”, to see exactly what it takes and gives. Do not guess.`;
+Ask only for the rights that you use, as small as they can be: the user reads each of them before installing. Give a name to this tool, such as “git.log”, to see exactly what it takes and gives. Do not guess. A number that is a time, such as “at”, is in milliseconds, as in new Date(at).`;
 
 const TEXTS: Record<Exclude<Topic, 'calls'>, () => string> = {
   start: () => `A plugin is a folder with plugin.json, which says what it is, and what that names: panels (.html), code (.js), skills (.md), fonts (.woff2). It is plain JavaScript and CSS. There is no build step and no npm install: a library has to be a file in this folder.
 
+What the user asks says which parts it needs. Often it is more than one:
+- How ${PRODUCT} looks: a "theme". Read “theme”.
+- Something to see or to do on a screen: a tab with a panel. Read “panels”, “calls” and “preview”.
+- Something that their agents do, write down or look up: "agent.tools" and code. Read “agents” and “code”. A panel gives agents nothing, whatever it says.
+- Something that their agents should know: "agent.skills". Read “agents”.
+
+The files that are here now are only an example with one tab. Change them, and take out what this plugin does not need: a theme has no tab, no command, no main.html and no main.js.
+
 How to work:
-1. Look up what you need with studio_docs: manifest, panels, calls, code, agents, theme, preview.
-2. Change the files.
-3. Use studio_check, and repair every error. With an error it cannot be installed. Then use it yourself with studio_try, and look at its “picture” in light and dark.
-4. Say what the plugin does now. The user presses “Review and install” when they like it. You cannot install it.
+1. Read “manifest”, and the topics above.
+2. Change the files. Give the plugin a short "name" of one to three words, and a "description" of one line that says what the user has of it. Its tab and command get a name that fits too.
+3. Use studio_check, and repair every error. With an error it cannot be installed. It also says what the user gets now: compare that with what they asked.
+4. Try all of it with studio_try, as the user would: open each panel, look at the picture, click and type, and run each tool for agents. For a theme use “theme”. What a panel asks of the project is answered from example.json, so write good answers there first (read “preview”): without them you and the user see an empty panel. Repair what is wrong or ugly.
+5. Say in plain words what the plugin does now, and nothing that you did not see working. The user presses “Review and install” when they like it. You cannot install it.
 
 The id in plugin.json has to stay as it is. Raise the version when you change something that is installed already.`,
 
@@ -178,6 +189,19 @@ It is started when it is needed, and can be stopped at any moment. So keep with 
   agents: () => `What a plugin can give to the agents of the user, in "agent" of plugin.json:
 
 - "tools" need the right "agents:tools" and code. The code does it: puffin.on('<name>', async ({ input, chatId, places }) => text). "description" is for the agent: what it does and when to use it. With "onlyReads": true the user is not asked, and then the code cannot change, send, run, keep or show anything while it does it.
+  In plugin.json:
+  "code": "code.js",
+  "permissions": ["agents:tools"],
+  "agent": { "tools": [{ "name": "add", "title": "Note a wish", "description": "Keeps a wish of the user. Use it when they say that they want something later.", "onlyReads": false, "input": [{ "type": "text", "name": "text", "about": "The wish, in one line" }] }] }
+
+  In code.js:
+  puffin.on('add', async ({ input }) => {
+    const { value } = await puffin.call('puffin', 'about', {});
+    const key = \`wishes \${value.project.id}\`;
+    const known = (await puffin.call('puffin', 'kept', { key })).value.value ?? [];
+    const kept = await puffin.call('puffin', 'keep', { key, value: [...known, { text: input.text, at: Date.now() }] });
+    return kept.ok ? 'It is kept.' : \`It is not kept: \${kept.problem.message}\`;
+  });
 - "skills" need "agents:words": instructions in an .md file. "when" is the line by which an agent knows that it has to read them.
 - "prompts" need "agents:words": texts that the user can send.
 
@@ -198,5 +222,11 @@ The first answer counts whose "ask" fits and whose "params" are all in the quest
 
 ${typeOf(shapeOf(Theme, 'input'))}
 
-A theme begins with "seed", one colour from which all others are made, for light and dark. That is often enough. Name other tokens only when the seed does not give what the user wants. A text with too little contrast gets another tone from ${PRODUCT}, and studio_check says so.`,
+A theme begins with "seed", one colour from which all others are made, for light and dark. That is often enough. Name other tokens only when the seed does not give what the user wants.
+
+Every user can have ${PRODUCT} in light and in dark, so a theme has to look good in both. "light" always has pale backgrounds with dark text, and "dark" deep ones with pale text. For a dark look, make "dark" as the user asked, and "light" a pale version in the same spirit. Never put the same colours in both.
+
+What the colours are for: "primary" is what can be clicked and matters most, "on-primary" the text on it, and so on for each “on-”. "primary-container" is behind the messages of the user, "secondary-container" behind softer buttons and what is chosen. "surface…", "pane", "pane-2", "card" and "raised" are backgrounds, and "on-surface" and "on-surface-variant" the text on them. When you name one colour of a pair, name the other too. Titles have "font-display" in "sizes": a font that is on every Mac, such as Georgia, or a .woff2 file in "fonts".
+
+See it with studio_try and “theme”, and look at the picture at both sides. A text with too little contrast gets another tone from ${PRODUCT}, and studio_check says so.`,
 };

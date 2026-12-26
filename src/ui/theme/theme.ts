@@ -1,10 +1,10 @@
-import { PRODUCT, readable, Theme, type Colours, type Layout, type Plugin } from '../../protocol/index.ts';
+import { PRODUCT, Theme, type Colours, type Layout, type Plugin } from '../../protocol/index.ts';
 import { engineState, subscribe } from '../client.ts';
 import { isRecord } from '../lib/check.ts';
 import { savedStore } from '../lib/saved.ts';
 import { createStore, type Store } from '../lib/store.ts';
 import { arrangement, layoutNow, ownLayout } from './arrangement.ts';
-import { coloursFrom } from './colour.ts';
+import { coloursOf as coloursIn } from './colour.ts';
 import { spaced } from './layout.ts';
 import { partRules } from './parts.ts';
 import { tokensOf } from './tokens.ts';
@@ -121,19 +121,7 @@ export function coloursNow(isDark: boolean): { colours: Colours; moved: number }
   return coloursOf(theme, seedOf(appearance.get(), theme), isDark);
 }
 
-/** Of any theme, with each text that can be read. */
-export function coloursOf(theme: Theme | null, seed: string, isDark: boolean): { colours: Colours; moved: number } {
-  const isMore = prefersContrast.matches;
-  let colours: Colours = coloursFrom({ seed, isDark, contrast: isMore ? 1 : 0 });
-  const own = theme?.colours?.[isDark ? 'dark' : 'light'];
-  let moved = 0;
-  if (own) {
-    const checked = readable({ ...colours, ...own }, { isDark, isMore });
-    colours = checked.colours;
-    moved = checked.changed.length;
-  }
-  return { colours, moved };
-}
+export const coloursOf = (theme: Theme | null, seed: string, isDark: boolean) => coloursIn(theme, seed, isDark, prefersContrast.matches);
 
 function apply() {
   const { mode } = appearance.get();
