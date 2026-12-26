@@ -71,7 +71,7 @@ Asked in the fixed window of the prototype, answered over a channel that no plug
 | `chats:status`, `chats:read` | See which chats are at work; read what is said in them | Two rights, because the second shows a lot |
 | `chats:draft` | Put text in your reply box | You send it |
 | `network`, with hosts | Talk to api.example.com | Exact names, no `*`. The engine asks, over HTTPS and without your sign-ins. The address that it really connects to is never a private one. A redirect is checked again and never goes to another host. Of its own headers only harmless ones go along, so no `Authorization` or `Cookie`. 20 s and 5 MB at most. It does not go through the proxy of a company |
-| `commands`, exactly | Run `npm run size` | In a chat's copy while its agent rests, in the strict sandbox for work alone: it sees only the copy and programs, and no network. 10 minutes, one at a time |
+| `commands`, exactly | Run `npm run size` | In a chat's copy while its agent rests, in the strict sandbox for work alone: it sees only the copy and programs, and no network. 10 minutes, one at a time. What it changed comes on the open card, and a step names the plugin and the command. Without an open card the chat says that the next result has it |
 | `agents:tools`, `agents:words` | Give agents tools; give agents instructions | Section 4 |
 | `notify` | Send you notifications | |
 

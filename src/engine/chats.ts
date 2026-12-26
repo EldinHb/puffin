@@ -40,7 +40,7 @@ import { teamTools } from './agents/puffin-tools.ts';
 import type { AgentAdapter, Always, Answer, Plan, PlanAnswer, TeamCalls, TurnEvents, TurnInput, TurnRepository } from './agents/agent.ts';
 import type { Copies } from './copies.ts';
 import { checkFolder, type ProjectSettings } from './folder.ts';
-import { newestSubjects } from './commits.ts';
+import { newestSubjects, pathsBetween } from './commits.ts';
 import { capture, changedFiles, deleteCheckpoint, GitError, repositoryOf, saveCheckpoint } from './git.ts';
 import { planGitChange, type GitRequest } from './git-tool.ts';
 import { endLeftBehind, makeQuiet, ProcessTree } from './leftovers.ts';
@@ -624,8 +624,8 @@ export class Chats {
     });
   }
 
-  /** A command of a plugin from outside, that the user agreed to. It sees no more than such tests do. */
-  async runIn(chatId: string, repositoryId: string | null, command: string, stopped: AbortSignal): Promise<{ hasWorked: boolean; output: string }> {
+  /** A command of a plugin from outside, that the user agreed to. It sees no more than such tests do, and what it changes comes on the card with its name. */
+  async runIn(plugin: string, chatId: string, repositoryId: string | null, command: string, stopped: AbortSignal): Promise<{ hasWorked: boolean; output: string }> {
     const { repositories, byItself } = this.chat(chatId); // Not one of a worker either.
     if (byItself) throw new ProblemError('no-access', 'Puffin itself started this chat, so a plugin cannot run anything in it.');
     // Between two turns of its lead a team is still at work, and brings tasks into this copy.
@@ -634,12 +634,19 @@ export class Chats {
     if (!one) throw new ProblemError('invalid', 'This chat has several repositories, and the plugin did not say in which.', 'Its author has to repair this.');
     if (!one.worktree) throw new ProblemError('invalid', 'This chat has no copy, so a plugin cannot run anything in it.');
     if (one.access !== 'change') throw new ProblemError('no-access', 'Nothing may change in this repository, in this chat.', 'You can allow that in the settings of the project.');
-    return this.change(chatId, async () => {
+    return this.change(chatId, async (results) => {
       const stop = new AbortController();
       this.testing.set(chatId, stop);
       try {
-        const { hasWorked, output } = await this.copies!.run(one.worktree!, command, { opened: [], asksWhy: false }, AbortSignal.any([stop.signal, stopped]));
-        return { hasWorked, output: withoutKeys(visible(output).slice(-KEPT_OUTPUT)) };
+        return await results.withCommand(chatId, { plugin, text: command }, async () => {
+          const { top } = this.store.chat(chatId)!.repositories.find(({ repositoryId: id }) => id === one.repositoryId)!.worktree!;
+          const look = () => capture(top).then(({ tree }) => tree).catch((error: unknown) => (logFault('looking what a command of a plugin changes', error), null));
+          const before = await look();
+          const { hasWorked, output } = await this.copies!.run(one.worktree!, command, { opened: [], asksWhy: false }, AbortSignal.any([stop.signal, stopped]));
+          const after = before && (await look());
+          const changed = before && after ? await pathsBetween(top, before, after).catch(() => null) : null;
+          return { answer: { hasWorked, output: withoutKeys(visible(output).slice(-KEPT_OUTPUT)) }, changed };
+        });
       } catch (error) {
         if (stop.signal.aborted || stopped.aborted) throw new ProblemError('command-failed', 'This command was stopped.');
         throw error;
