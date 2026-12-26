@@ -10,7 +10,7 @@ import { cloneFiles, cloneFolder } from './clone.ts';
 import { clashesIn, clashesOf, inNewCopy, isOpen, namesOf, stillClashing, stillOpen, toAdd, unfinishedIn, withClashes, withSolved, type Clash } from './clashes.ts';
 import { HalfDoneError, type Accepted, type Copies, type Finished, type Quiet, type Recovered, type TellSaved, type Unsaid } from './copies.ts';
 import { gitPlacesOf, runsOwnHook } from './folder.ts';
-import { finder, hideListed, ignoredThen, listedIn, listNow, notesOnListed, withListed, withoutListed, type Elsewhere, type Large, type Listed } from './from-before.ts';
+import { finder, hideListed, ignoredThen, listedIn, listNow, notesOnListed, withListed, withoutListed, type Elsewhere, type Large, type Listed, type Walked } from './from-before.ts';
 import { capture, changedFiles, checkpointCommit, deleteCheckpoint, entriesOf, fillWorktree, git, GitError, gitFoldersOf, inOneCase, isBinaryText, isSameEntry, linkTo, orElse, putWorktree, replaceKept, repositoryOf, uncommittedIn, withEntries, withEntriesOf, withoutSubmodules, type Entry } from './git.ts';
 import type { Job, Put, SetUp, TeamPut } from './jobs.ts';
 import { countDays } from './days.ts';
@@ -41,6 +41,8 @@ const COMMIT_HOOKS = ['pre-commit', 'prepare-commit-msg', 'commit-msg', 'post-co
 
 /** Before the engine looks once more at what changed, in milliseconds. */
 const LOOK_AGAIN = 500;
+/** Places of large copied folders of which Puffin remembers what is in them. */
+const MOST_WALKED = 8;
 
 const someOf = (paths: string[]) => `${paths.slice(0, 3).join(', ')}${paths.length > 3 ? ` and ${paths.length - 3} more` : ''}`;
 
@@ -86,6 +88,7 @@ export class Worktrees implements Copies {
   private readonly waiting = new Set<Quiet>();
   /** What `listedOf` read last, by chat and repository. */
   private readonly listed = new Map<string, { commit: string; listed: Listed[] | null }>();
+  private readonly walked: Walked = new Map();
 
   constructor(
     private readonly store: Store,
@@ -447,8 +450,8 @@ export class Worktrees implements Copies {
         const isAll = chosen.some((each) => inOneCase(path).startsWith(`${inOneCase(each)}/`));
         const parts = isAll ? [] : chosen.filter((each) => inOneCase(each).startsWith(inOneCase(path)));
         const places = (parts.length ? parts : [path.slice(0, -1)]).flatMap((part) => [
-          { at: join(ofUser, relative(folder, join(top, part))), path: part },
-          ...(this.hasWork(one.worktree) ? [{ at: join(top, part), path: part, until: time! }] : []),
+          { at: join(ofUser, relative(folder, join(top, part))), path: part, root: ofUser, isCopy: false, copiedAt: time! },
+          ...(this.hasWork(one.worktree) ? [{ at: join(top, part), path: part, root: top, isCopy: true, copiedAt: time! }] : []),
         ]);
         return { name: `${nameIn(one.worktree, path)}${isOther ? ` in ${name}` : ''}`, ...(isOther && { source: name }), nameOf, places };
       });
@@ -701,6 +704,7 @@ export class Worktrees implements Copies {
     const unsaid: Unsaid[] = [];
     const branches: Finished['branches'] = [];
     const others: Finished['kept'] = [];
+    const walked: Walked = new Map(this.walked);
     let isNew = false;
     await this.finishPut(chat);
     for (const one of this.all(chat)) {
@@ -742,7 +746,7 @@ export class Worktrees implements Copies {
       const known = before?.kind === 'result' ? await this.resultOf(chat, before, repositoryId).catch(() => null) : null;
       const { listed } = await this.listedOf(chat, repositoryId, last ? null : worktree);
       const here = last ? null : top;
-      const without = await withoutListed(repository, here, { tree: now.tree, base: await treeOf(repository, base), known: (known && (await asksIn(known.repository, known.commit))) ?? [] }, listed, { elsewhere: await this.elsewhere(chat, repositoryId), large: await this.large(chat, repositoryId) });
+      const without = await withoutListed(repository, here, { tree: now.tree, base: await treeOf(repository, base), known: (known && (await asksIn(known.repository, known.commit))) ?? [] }, listed, { elsewhere: await this.elsewhere(chat, repositoryId), large: await this.large(chat, repositoryId), walked });
       const alone = chat.byItself && await this.ownWork(repositoryId, here, without.tree, start, base, listed);
       const alike = without.changed.filter(({ path, like }) => like && !(alone && alone.left.includes(path)));
       const asks = [...new Set([...(alone ? alone.asks : []), ...alike.map(({ path }) => path), ...without.unsure.files.filter((path) => !alone || !alone.left.includes(path))])].sort();
@@ -769,6 +773,8 @@ export class Worktrees implements Copies {
       if (news.length) unsaid.push({ repositoryId, notes: notesOnListed({ left: news, changed: [] }, nameOf, someOf).map((note) => visible(note)), paths: news });
       if (files.length || isOnlyThat || clashes.length) repositories.push({ repositoryId, files, ...(clashes.length && { clashes }), gaps, skippedHooks: await this.skippedHooks(repository), ...(notes.length && { notes }), message: await this.ownMessage(repository, commit, base) });
     }
+    for (const [key, walk] of walked) if (!this.walked.has(key) && (await walk)?.isWhole) this.walked.set(key, walk);
+    for (const key of [...this.walked.keys()].slice(0, -MOST_WALKED)) this.walked.delete(key);
     return { repositories, isNew, leftOut, unsaid, branches, kept: others };
   }
 
@@ -1408,12 +1414,19 @@ export class Worktrees implements Copies {
     if (changed.length) {
       const ofLead = await this.listedOf(lead, repositoryId, this.mine(lead, repositoryId).worktree);
       const has = finder(ofLead.listed);
-      // No file has this number, so there it always counts as changed. What is the same as a copied file the lead finds itself.
-      const added = changed.filter(({ path, like }) => !like && !has(path)).map((one) => ({ ...one, number: -1 }));
-      if (added.length && ofLead.commit) await this.keepListed(lead, repositoryId, ofLead.repository, ofLead.commit, [...ofLead.listed, ...added]);
+      // No file has this number, so there it always counts as changed. The copy of the lead can have another version of what a worker copied.
+      const now = await entriesOf(repository, tree);
+      const added = changed.filter(({ path }) => !has(path) || has(path)!.like).map(({ like, ...one }): Listed => ({ ...one, number: -1, ...(like !== undefined && { like: { path: like, oid: now.get(one.path)!.oid } }) }));
+      const next = [...ofLead.listed.filter(({ path }) => !added.some((one) => one.path === path)), ...added];
+      if (ofLead.commit && !isDeepStrictEqual(next, ofLead.listed)) await this.keepListed(lead, repositoryId, ofLead.repository, ofLead.commit, next);
     }
     const has = finder(listed);
     const moved = await Promise.all(left.filter(({ path }) => path.endsWith('/') && !has(path)).map(async (one) => ({ ...one, number: (await lstat(join(top, one.path.slice(0, -1)))).ino })));
+    if (moved.length) {
+      const names = moved.map(({ path }) => nameIn(worktree, path));
+      const [it, these] = moved.length === 1 ? ['it', 'this folder'] : ['them', 'these folders'];
+      this.tell(lead, `Leave a folder of ${worker.title} in its copy`, `What was in ${these} before ${worker.title} began stays out of the result, and so does what ${worker.title} made in ${it}: ${someOf(names)}. Ask for its own files in another place when you want them.`);
+    }
     if (moved.length && commit) await this.keepListed(worker, repositoryId, repository, commit, [...listed, ...moved]);
     return moved.length > 0;
   }

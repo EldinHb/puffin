@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, rmSync } from 'node:fs';
+import { existsSync, rmSync, symlinkSync, truncateSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest';
@@ -190,7 +190,7 @@ describe('a folder that the user chose to copy', () => {
     expect(looks(begun)).toEqual([['added copy.txt', 'added moved.txt', 'added n.txt', 'added own.txt'], notes]);
   });
 
-  test('the note says so when there was no time to compare everything, or a part of it is gone', async () => {
+  test('the note says so when there was no time to compare everything, or a part of it cannot be read', async () => {
     limit({ files: 2, time: 0 });
     const begun = await begin('cp secrets/a.txt shown.txt', inFolder);
     const partly = 'Puffin could not compare this work with everything in secrets/, which it copied from your folder, so look whether something in it comes from there.';
@@ -198,9 +198,29 @@ describe('a folder that the user chose to copy', () => {
     LIMITS.time = most.time;
     await begun.say('echo "of the agent itself" > own.txt');
     expect(looks(begun)[1]).toEqual([same('shown.txt', 'secrets/a.txt')]);
+    // Without the folder of the user, the one in the copy still says it.
     rmSync(join(project, 'secrets'), { recursive: true });
     await begun.say('echo "and more of the agent" > more.txt');
-    expect(looks(begun)[1]).toEqual([same('shown.txt', 'secrets/a.txt'), partly]);
+    expect(looks(begun)[1]).toEqual([same('shown.txt', 'secrets/a.txt')]);
+  });
+
+  test('a file that is only in a cloud is not downloaded, and the card says that it was not compared', async () => {
+    limit({ files: 2 });
+    // It has a size, and nothing on this disk.
+    write('secrets/away.txt', '');
+    truncateSync(join(project, 'secrets/away.txt'), 23);
+    const begun = await begin('echo "and as long as a cloud" > last.txt', inFolder);
+    expect(looks(begun)).toEqual([['added last.txt'], ['Puffin could not compare this work with everything in secrets/, which it copied from your folder, so look whether something in it comes from there.']]);
+  });
+
+  test('a link that leads out of the project is not followed', async () => {
+    limit({ files: 2 });
+    const begun = await begin('true', inFolder);
+    rmSync(join(project, 'secrets'), { recursive: true });
+    write('../elsewhere/x.txt', 'something of the user that nobody chose\n');
+    symlinkSync(join(project, '../elsewhere'), join(project, 'secrets'));
+    await begun.say('echo "something of the user that nobody chose" > x.txt');
+    expect(looks(begun)).toEqual([['added x.txt'], []]);
   });
 
   test('a large folder does not take the room of a small one', async () => {
