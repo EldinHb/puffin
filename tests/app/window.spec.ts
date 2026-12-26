@@ -260,3 +260,17 @@ test('the cost beside the reply box never turns into another unit', async ({ gar
   await garden.say('Again');
   expect(await units.evaluate((seen) => [...seen])).toEqual(['dollars']);
 });
+
+test('keys pressed in the first moment of the window go where they belong, not into the page behind the palette', async ({ garden }) => {
+  const { page } = garden;
+  await page.addInitScript(() => {
+    // The first thing that gets the focus is in the tab, at the end of the start. This is right after that, before anything else is drawn.
+    addEventListener('focusin', () => queueMicrotask(() => {
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', code: 'KeyK', metaKey: true, bubbles: true, cancelable: true }));
+      queueMicrotask(() => ((globalThis as { focused?: string | null }).focused = document.activeElement!.getAttribute('aria-label')));
+    }), { once: true });
+  });
+  await page.reload();
+  await expect(page.getByRole('dialog', { name: 'Find anything' })).toBeVisible();
+  expect(await page.evaluate(() => (globalThis as { focused?: string | null }).focused)).toBe('Find a chat or command');
+});

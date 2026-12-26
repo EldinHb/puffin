@@ -57,10 +57,13 @@ const start = () => {
   flushSync(() => draw('work', <WorkArea />));
   focusInside(activeTab().id);
   draw('top', <Connection />);
-  over.render(
-    <StrictMode>
-      <Overlays />
-    </StrictMode>,
+  // Now and not in a moment: the first key can be Command K, and what is typed after it may not go into the tab.
+  flushSync(() =>
+    over.render(
+      <StrictMode>
+        <Overlays />
+      </StrictMode>,
+    ),
   );
   return true;
 };
