@@ -77,6 +77,10 @@ const bridge: Bridge = {
   chooseFiles: () => ipcRenderer.invoke('choose-files') as Promise<string[]>,
   pathOf: (file) => webUtils.getPathForFile(file),
   stillsOf: (video) => ipcRenderer.invoke('stills-of', video) as Promise<Stills>,
+  previewFile: async (fileId) => {
+    const reply = await bridge.request('loadFile', { fileId });
+    return reply.ok && reply.value.path !== null && ((await ipcRenderer.invoke('preview-file', reply.value.path)) as boolean);
+  },
   restartEngine: () => ipcRenderer.invoke('restart-engine') as Promise<void>,
   startFresh: () => ipcRenderer.invoke('start-fresh') as Promise<FreshStartReply>,
   openLink: (address) => ipcRenderer.invoke('open-link', address) as Promise<void>,

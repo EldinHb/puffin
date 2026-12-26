@@ -189,6 +189,7 @@ const { chatId } = await request('startChat', { projectId, agentId, modelId, eff
 - **The connection** restores itself. Requests made without one fail with code `offline`.
 - **Files with a message:** get a path from `window.puffin.chooseFiles()`, or from `pathOf(file)` for what was dropped or pasted, and give it to `addFile` as `{ from }`. Without a path, such as a picture copied from a page, give `{ name, data }`. A refusal is a sentence for the user. For a video, give the `video` that comes back to `window.puffin.stillsOf`, and that to `addStills`, before the message goes. Then send their ids as `files` with `startChat` or `sendMessage`; the text can be empty.
   - **To show them:** `loadFile`, small or with `isLarge`. Draw only its `picture`, never the file itself: an SVG or HTML page is of kind `file` and has none.
+  - **A click on a file:** `window.puffin.previewFile(fileId)`. The system shows it, as with the space bar in the Finder. False means that the file is gone. For “Show in Finder”, give the `path` of `loadFile` to `showInFinder`.
   - `about` of a file in a message says what the agent gets of it when that is less than all, such as twelve pictures of a video. Show it as it is.
   - `takeBackMessage` and `rewind` return the files with the text. Put them in the draft; the same ids can be sent again in that chat.
 - **An engine that hangs:** `state.problem.code` is `engine-hangs` while `connection` stays as it was. Offer `window.puffin.restartEngine()`. The problem goes when the engine answers again.

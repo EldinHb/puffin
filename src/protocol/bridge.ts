@@ -70,6 +70,8 @@ export interface Bridge {
   pathOf(file: File): string;
   /** Up to 12 pictures from the `video` of `addFile`, made in a sealed page without network. Never throws; no pictures when it cannot be read. Can take 20 seconds. */
   stillsOf(video: string): Promise<Stills>;
+  /** Shows a file of a message as the Finder does with the space bar: the system draws it, never the window. False when the file is gone. */
+  previewFile(fileId: string): Promise<boolean>;
   /** Opens an http, https or mailto address in the user's browser or mail program. Call it only after a click. */
   openLink(address: string): Promise<void>;
   /** Shows a file or folder in the Finder, such as the `place` of something that is kept. Nothing happens when it is not there. */
