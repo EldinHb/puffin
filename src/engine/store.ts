@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import type { Job } from './jobs.ts';
 import type { AgentProcess } from './leftovers.ts';
 import { PluginVersion, type OutsidePlugin } from './outside-plugins.ts';
-import { AgentMessage, Change, Chat, Item, Problem, Project, Prompt, Repository, Task, Turn, type Checkpoint, type NumberedChange, type Snapshot, ProblemError } from '../protocol/index.ts';
+import { AgentMessage, Attachment, Change, Chat, Item, Problem, Project, Prompt, Repository, Task, Turn, type Checkpoint, type NumberedChange, type Snapshot, ProblemError } from '../protocol/index.ts';
 import { privateFile } from '../system/data-folder.ts';
 import { damaged, explained } from '../system/problems.ts';
 import { repositoryIn, upgradeChat, upgradeItem, upgradeProject, upgradeTurn } from './upgrade.ts';
@@ -116,6 +116,8 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
   `,
   // Nothing is different in the tables. What a plugin says about itself has more in it, such as panels, settings and tools for agents.
   '',
+  // Files that the user gave to an agent. Without a chat until the message is sent.
+  'create table if not exists file (id text primary key, chatId text, addedAt integer not null, body text not null) strict;',
 ];
 
 /** An app with a lower one does not open the database. See "What an older version can read" in docs/development.md. */
@@ -424,7 +426,7 @@ export class Store {
     if (!old.length) return;
     this.write(() => {
       for (const { id } of old) {
-        for (const table of ['task', 'agentMessage', 'item', 'turn', 'session', 'sessionBefore', 'prompt', 'received', 'picture']) this.db.prepare(`delete from ${table} where chatId = ?`).run(id!);
+        for (const table of ['task', 'agentMessage', 'item', 'turn', 'session', 'sessionBefore', 'prompt', 'received', 'picture', 'file']) this.db.prepare(`delete from ${table} where chatId = ?`).run(id!);
         this.db.prepare('delete from chat where id = ?').run(id!);
       }
       this.db.exec('delete from change');
@@ -482,6 +484,25 @@ export class Store {
   picture(id: string): { chatId: string; data: string } | null {
     const row = this.db.prepare('select chatId, data from picture where id = ?').get(id);
     return row ? { chatId: String(row.chatId), data: String(row.data) } : null;
+  }
+
+  file(id: string): { file: Attachment; chatId: string | null } | undefined {
+    const row = this.db.prepare('select chatId, body from file where id = ?').get(id);
+    return row && { file: Attachment.parse(JSON.parse(String(row.body))), chatId: row.chatId === null ? null : String(row.chatId) };
+  }
+
+  putFile(file: Attachment, chatId: string | null) {
+    this.db.prepare('insert into file (id, chatId, addedAt, body) values (?, ?, ?, ?) on conflict (id) do update set chatId = excluded.chatId, body = excluded.body').run(file.id, chatId, Date.now(), JSON.stringify(file));
+  }
+
+  removeFile(id: string) {
+    this.db.prepare('delete from file where id = ?').run(id);
+  }
+
+  /** Also those of a chat that could not start. */
+  unsentFiles(before: number): { id: string; chatId: string | null }[] {
+    const rows = this.db.prepare('select id, chatId from file where addedAt < ? and (chatId is null or chatId not in (select id from chat))').all(before);
+    return rows.map(({ id, chatId }) => ({ id: String(id), chatId: chatId === null ? null : String(chatId) }));
   }
 
   putPicture(id: string, chatId: string, data: string) {

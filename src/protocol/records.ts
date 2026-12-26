@@ -150,8 +150,36 @@ export const Pointed = z.object({
 });
 export type Pointed = z.infer<typeof Pointed>;
 
+/**
+ * A file that the user gave to the agent with a message. Puffin keeps a copy of it with the chat, never in the project.
+ * Its name and all that is in it can come from others: show it as plain text, and never open an SVG or a page in the window.
+ */
+export const Attachment = z.object({
+  id,
+  /** Without a folder, and without characters that cannot be seen. */
+  name: z.string(),
+  /** An "image" can be shown with `loadFile`, also one that the window cannot read itself, such as HEIC. An SVG is a "file". */
+  kind: z.enum(['image', 'video', 'file']),
+  /** By what is in it and not by its name, such as `application/pdf`. */
+  type: z.string(),
+  bytes: z.number().int(),
+  /** Of an image. */
+  width: z.number().int().optional(),
+  height: z.number().int().optional(),
+  /** Of a video, once `addStills` said it. */
+  seconds: z.number().optional(),
+  hasSound: z.boolean().optional(),
+  /** How many pictures Puffin has of the video. */
+  stills: z.number().int().optional(),
+  /** What the agent gets of it, in words, when that is less than all: "Claude sees 12 pictures from this video, without sound." Show it at the file. There once the agent has the message. */
+  about: z.string().optional(),
+});
+export type Attachment = z.infer<typeof Attachment>;
+export const MOST_FILES = 10;
+const files = z.array(Attachment).max(MOST_FILES).optional();
+
 /** A message the user sent while the agent was working, and that the agent does not have yet. */
-export const WaitingMessage = z.object({ id, text: z.string(), createdAt: time, source: Source.optional(), pointed: Pointed.optional() });
+export const WaitingMessage = z.object({ id, /** Can be empty when there are files. */ text: z.string(), createdAt: time, source: Source.optional(), pointed: Pointed.optional(), files });
 export type WaitingMessage = z.infer<typeof WaitingMessage>;
 
 export const Usage = z.object({
@@ -410,11 +438,12 @@ export const TextItem = z.object({
   ...itemBase,
   kind: z.literal('text'),
   from: z.enum(['user', 'agent']),
-  /** Markdown when it is from the agent. */
+  /** Markdown when it is from the agent. Can be empty when there are files. */
   text: z.string(),
   /** Puffin gave its text to the agent with this message, as something that others wrote. */
   source: Source.optional(),
   pointed: Pointed.optional(),
+  files,
 });
 export type TextItem = z.infer<typeof TextItem>;
 
@@ -545,7 +574,7 @@ export const TeamItem = z.object({
   /** The user can choose another agent, model and effort for each. The reviewer is one that Puffin adds. */
   workers: z.array(ProposedWorker),
   /** Titles and texts are the agent's words. `after` has the titles of the tasks that it waits for. The review is not in here. */
-  tasks: z.array(z.object({ title: z.string(), text: z.string(), worker: z.string(), after: z.array(z.string()) })),
+  tasks: z.array(z.object({ title: z.string(), text: z.string(), worker: z.string(), after: z.array(z.string()), /** What the worker gets of the files in this chat. */ files })),
   /** The team is at work already, and the lead wants more workers in it. Then there is no reviewer in `workers`, and a yes changes nothing else. */
   isMore: z.boolean().optional(),
   /** Agents that cannot work in this team, each with the reason in words. Show them, but do not offer them. */
@@ -798,6 +827,8 @@ export const Task = z.object({
   title: z.string(),
   /** What has to be done, in the words of the lead. */
   text: z.string(),
+  /** What its worker gets of the files in the chat of the lead. */
+  files,
   /** Ids of the tasks that have to be in the work of the lead first. */
   after: z.array(id),
   /** It changes nothing, and looks at the work of all others together. */

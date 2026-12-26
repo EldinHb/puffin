@@ -31,7 +31,7 @@ export async function chatWithPointed() {
   await client.ask('sendMessage', { chatId, text: 'And this', pointed, messageId: 'second' });
   const back = await client.ask('takeBackMessage', { chatId, messageId: 'second' });
   expect(back).toEqual({ text: 'And this', pointed: { ...pointed, picture: expect.stringMatching(/^[0-9a-f-]{36}$/) as string } });
-  await client.ask('sendMessage', { chatId, ...back }); // With the id that its picture has by now.
+  await client.ask('sendMessage', { chatId, text: back.text, pointed: back.pointed }); // With the id that its picture has by now.
   goOn();
   await eventually(() => expect(client.chat(chatId).turns.at(-1)!.state).toBe('done'));
   await client.ask('sendMessage', { chatId, text: 'Bigger', pointed });

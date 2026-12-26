@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { BrowserEvent, BrowserMethod, BrowserParams, BrowserReply } from './browser.ts';
-import type { EngineMessage, Method, Params, Reply } from './messages.ts';
+import type { EngineMessage, Method, Params, Reply, Stills } from './messages.ts';
 import type { PanelEvent, PanelMethod, PanelParams, PanelReply } from './panels.ts';
 import type { Problem } from './problem.ts';
 
@@ -64,6 +64,12 @@ export interface Bridge {
   request<M extends Method>(method: M, params: Params<M>): Promise<Reply<M>>;
   /** Shows the system's folder dialog. Null when the user cancels. */
   chooseFolder(): Promise<string | null>;
+  /** Shows the system's dialog for files to send along. Their full paths; empty when the user cancels. */
+  chooseFiles(): Promise<string[]>;
+  /** The full path of a file that was dropped or pasted. Empty when it has none, such as a picture that was copied from a page. */
+  pathOf(file: File): string;
+  /** Up to 12 pictures from the `video` of `addFile`, made in a sealed page without network. Never throws; no pictures when it cannot be read. Can take 20 seconds. */
+  stillsOf(video: string): Promise<Stills>;
   /** Opens an http, https or mailto address in the user's browser or mail program. Call it only after a click. */
   openLink(address: string): Promise<void>;
   /** Shows a file or folder in the Finder, such as the `place` of something that is kept. Nothing happens when it is not there. */

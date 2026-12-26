@@ -39,6 +39,7 @@ import type { AgentTool, ToolTurn } from '../plugin-api/index.ts';
 import { teamTools } from './agents/puffin-tools.ts';
 import type { AgentAdapter, Always, Answer, Plan, PlanAnswer, TeamCalls, TurnEvents, TurnInput, TurnRepository } from './agents/agent.ts';
 import type { Copies } from './copies.ts';
+import { inWords, type Files } from './files.ts';
 import { checkFolder, type ProjectSettings } from './folder.ts';
 import { newestSubjects, pathsBetween } from './commits.ts';
 import { capture, changedFiles, deleteCheckpoint, GitError, repositoryOf, saveCheckpoint } from './git.ts';
@@ -165,6 +166,7 @@ export class Chats {
     /** Without it, every chat works in the folder itself, and has one repository. */
     private readonly copies: Copies | null = null,
     private readonly queue = new Queue(),
+    private readonly files: Files | null = null,
   ) {
     this.results = copies && new Results(store, copies);
     this.teams = copies && new Teams(store, copies, {
@@ -267,6 +269,8 @@ export class Chats {
       await this.copies.empty(this.results!.tellSaved).catch((error: unknown) => logFault('emptying what was taken away', error));
       if (!this.store.isOpen) return;
     }
+    for (const { id } of this.store.removedChats(before)) await this.files?.removeOf(id).catch((error: unknown) => logFault('deleting the files of a chat', error));
+    if (!this.store.isOpen) return;
     this.store.purgeRemoved(before);
     for (const { id, repository, commit } of this.store.oldCheckpoints()) {
       try {
@@ -477,8 +481,10 @@ export class Chats {
     if (known) return known;
     if (mayStart && !mayStart()) throw new ProblemError('busy', 'This changed while it started.', 'Try again.');
     if (schedule && noCopy) throw new ProblemError(noCopy.code, noCopy.message, noCopy.fix);
-    const chat = { ...this.newChat(params, ofOthers), ...(title && { title }), ...(schedule && { schedule }) };
-    this.startTurn(chat, [{ ...newMessage(text), source, pointed: this.withKept(chat.id, pointed) }], { messageId, said });
+    const made = this.newChat(params, ofOthers);
+    const files = this.files?.take(made.id, params.files);
+    const chat = { ...made, ...(!text && files && { title: titleFrom(files[0]!.name) }), ...(title && { title }), ...(schedule && { schedule }) };
+    this.startTurn(chat, [{ ...newMessage(text), files, source, pointed: this.withKept(chat.id, pointed) }], { messageId, said });
     return chat.id;
   }
 
@@ -675,11 +681,11 @@ export class Chats {
     this.startTurn({ ...this.chat(chatId), updatedAt: Date.now() }, [newMessage(text)], { startedBy: 'puffin' });
   }
 
-  sendMessage({ chatId, text, pointed, messageId }: Params<'sendMessage'>) {
+  sendMessage({ chatId, text, files, pointed, messageId }: Params<'sendMessage'>) {
     if (messageId && this.store.received(messageId)) return;
     const chat = { ...this.chat(chatId), updatedAt: Date.now() };
     checkIsOfUser(chat);
-    const waiting = [...chat.waiting, { ...newMessage(text, messageId), pointed: this.withKept(chatId, pointed) }];
+    const waiting = [...chat.waiting, { ...newMessage(text, messageId), files: this.files?.take(chatId, files), pointed: this.withKept(chatId, pointed) }];
     if (!this.running.has(chatId) && !this.held.has(chatId)) {
       this.startTurn(chat, waiting, { messageId });
       return;
@@ -697,15 +703,15 @@ export class Chats {
     const { resolve } = this.openItem({ ...card, itemId: card.id }, 'team');
     this.store.putItem({ ...card, state: 'expired' });
     this.deliver(this.store.lastTurn(card.chatId)!, waiting);
-    resolve(['The user did not say yes or no to this plan, and wrote this:', ...waiting.map(forAgent), `Answer that first. Nothing of the plan began, and its card is gone.${card.isMore ? ` ${this.teams!.goesOn(card.chatId)}` : ''} Propose it again, changed or not, when it still fits what the user wants.`].join('\n\n'));
+    resolve(['The user did not say yes or no to this plan, and wrote this:', ...waiting.map(this.forAgent), `Answer that first. Nothing of the plan began, and its card is gone.${card.isMore ? ` ${this.teams!.goesOn(card.chatId)}` : ''} Propose it again, changed or not, when it still fits what the user wants.`].join('\n\n'));
   }
 
-  takeBackMessage(chatId: string, messageId: string): Pick<WaitingMessage, 'text' | 'pointed'> {
+  takeBackMessage(chatId: string, messageId: string): Pick<WaitingMessage, 'text' | 'pointed' | 'files'> {
     const chat = this.chat(chatId);
     const message = chat.waiting.find((one) => one.id === messageId);
     if (!message) throw new ProblemError('already-delivered', 'The agent already has this message.');
     this.store.putChat({ ...chat, waiting: chat.waiting.filter((one) => one !== message) });
-    return { text: message.text, pointed: message.pointed };
+    return { text: message.text, pointed: message.pointed, files: message.files };
   }
 
   sendWaiting(chatId: string) {
@@ -881,16 +887,17 @@ export class Chats {
   }
 
   /** Returns what the user wrote in that turn. */
-  async rewind({ chatId, turnId }: Params<'rewind'>): Promise<string> {
+  async rewind({ chatId, turnId }: Params<'rewind'>): Promise<Result<'rewind'>> {
     checkIsOfUser(this.chat(chatId));
     return this.change(chatId, async (results) => {
       const turn = this.store.turns(chatId).find((one) => one.id === turnId);
       if (!turn) throw new ProblemError('not-found', 'This message was already taken away.');
       this.teams!.checkRewind(chatId, turn);
-      const texts = this.store.itemsOfTurn(turnId).flatMap((item) => (item.kind === 'text' && item.from === 'user' ? [item.text] : []));
+      const said = this.store.itemsOfTurn(turnId).flatMap((item) => (item.kind === 'text' && item.from === 'user' ? [item] : []));
       await this.teams!.settled(chatId);
       await results.rewind(chatId, turn, (now) => this.teams!.rewind(chatId, turn, now));
-      return texts.join('\n\n');
+      const files = said.flatMap((item) => item.files ?? []);
+      return { text: said.flatMap(({ text }) => text || []).join('\n\n'), ...(files.length && { files }) };
     });
   }
 
@@ -1016,7 +1023,7 @@ export class Chats {
     const settings = new Map(this.repositoriesOf(chat).map((one) => [one.id, canRead(one.folder) ? trustedSettings(this.store, one) : NO_SETTINGS]));
     // What the agent never got, because the last turn broke off before it began, goes along.
     const unsent = chat.rewoundAt === null ? this.store.prompt(chat.id) : null;
-    const texts = given !== undefined ? [given] : [...(messages ? (this.teams?.about(chat) ?? []) : []), ...(messages ?? []).map(forAgent), said ?? null];
+    const texts = given !== undefined ? [given] : [...(messages ? (this.teams?.about(chat) ?? []) : []), ...(messages ?? []).map(this.forAgent), said ?? null];
     const prompt = [...(given !== undefined && startedBy !== 'team' ? [] : [unsent]), ...texts].filter((text) => text !== null).join('\n\n') || null;
 
     if (this.isAtLimit(this.leadOf(chat))) {
@@ -1406,12 +1413,17 @@ export class Chats {
     }
   }
 
+  private readonly forAgent = (message: WaitingMessage): string => {
+    const files = message.files?.map((file) => ({ ...file, path: this.files?.pathOf(file.id) ?? null }));
+    return [withPointed(message), files && inWords(files)].filter(Boolean).join('\n\n');
+  };
+
   /** Turns waiting messages into items of the turn. From here on they cannot be taken back. */
   private deliver(turn: Turn, messages: WaitingMessage[]) {
     this.store.write(() => {
       const chat = this.store.chat(turn.chatId)!;
       this.store.putChat({ ...chat, waiting: chat.waiting.filter((one) => !messages.some(({ id }) => id === one.id)) });
-      for (const { text, source, pointed } of messages) this.addItem(turn, { kind: 'text', from: 'user', text, source, pointed });
+      for (const { text, files, source, pointed } of messages) this.addItem(turn, { kind: 'text', from: 'user', text, files, source, pointed });
     });
   }
 
@@ -1660,7 +1672,7 @@ export class Chats {
         flush();
         running.hasShown = true;
         if (messages.length) this.deliver(turn, messages);
-        return [...messages.map(forAgent), ...others.map(fromAgents)];
+        return [...messages.map(this.forAgent), ...others.map(fromAgents)];
       },
     };
   }
@@ -1828,7 +1840,7 @@ function betweenMarks(intro: string, text: string): string {
 }
 
 /** The message with what the user pointed at. Its picture is only for the user. */
-function forAgent({ text, pointed }: WaitingMessage): string {
+function withPointed({ text, pointed }: WaitingMessage): string {
   if (!pointed) return text;
   const { source } = pointed;
   const where = source ? ` Puffin found where it is written: ${source.path}, line ${source.line}.` : '';
