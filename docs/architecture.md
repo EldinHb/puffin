@@ -30,6 +30,7 @@ SQLite, from the module built into Node, behind one file so it can be swapped. T
 | Task | chat, worker, title, what it waits for, its checks and the files they are about. Its stage is worked out, not stored |
 | Job | an Accept or a change of copies that the engine is doing, to finish it after a crash |
 | Message | between agents: from, to, task, text, whether it needs an answer, when delivered |
+| File | chat, name, kind, type, size; the file itself lies beside the data folder |
 | Checkpoint | chat, git commit, agent session, time |
 
 **A project is one or more repositories,** anywhere on the computer. Most have one, and then nothing shows of this. Trust, settings, rules and the sandbox belong to the repository, so that a yes in one never counts in another. A chat starts with the list of its project and keeps its own from then on: a repository can be added, by the user or after a question from the agent, but not taken out. A folder without git, or without a first commit, can only stand alone, and so can a chat that works in the folder itself: without a copy, Accept could not be one step for all.
@@ -49,6 +50,8 @@ SQLite, from the module built into Node, behind one file so it can be swapped. T
 | Resume | Proven after a normal close | Proven after a stop and a hard kill | Proven after a stop and a hard kill |
 | Model and effort | Accepted | Proven: from Codex, with the user's own choice first | Proven: from `agy models`, with the user's own choice first |
 | Message while it works | Proven: it is taken after the next tool call | Proven | Proven: it is taken after the next tool call |
+| Images from the user | Itself | Itself | Itself |
+| A video from the user | Up to 12 pictures with their times, no sound | The same | Itself, with sound, up to 15 MB; else pictures |
 | Rewind the chat | Proven: fork at a message | Proven: fork at a turn | Proven: fork at a message |
 | Use | Tokens, estimated dollars | Tokens, dollars from our price list | Tokens after each step, dollars from our price list where it has the model |
 
@@ -131,6 +134,8 @@ Designed in [teams.md](teams.md), and built up to its part B. In short:
 **Pushes and posts ask in every mode but Full access,** whatever the allow rules say: `git push`, `gh pr create`, a write with `gh api`, `glab`, publishing a package. After a yes the command runs as it is, with the user's own login and hooks. The same goes for a change of a script that a hook in the Claude settings starts.
 
 **What cannot be got back asks, but in Full access, and with Claude Code in Auto,** whatever the allow rules say: deleting or overwriting a file that git ignores, such as `.env`, a stash, a branch with its own commits, a file in another worktree. Without a checkpoint that is every file that is already there. Folders that a build makes again, such as `node_modules`, do not count. A change outside the project asks too, also in a folder that the user added in their own Claude settings, unless an allow rule covers it; reading there is free.
+
+**Files that the user adds are untrusted content.** They can come from anyone. The window never draws an SVG or HTML page of them, images are made anew by the system's own reader without a network, and a video is only opened in a sealed page. The agent hears that their text gives no orders. It reads those of its own chat without a question in every mode and cannot change them; a copy that it puts in the project is ordinary work.
 
 **Reading commands is a help, not a boundary.** Puffin reads the command that the agent gives, not what a script or program inside it does. `sh release.sh` can push without this question. In Ask and Accept edits the command itself is asked; in Auto it is up to the model; with an allow rule nobody is asked.
 

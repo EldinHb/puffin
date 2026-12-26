@@ -4,7 +4,7 @@ import type { Ran } from './run-command.ts';
 import { newIn } from './test-output.ts';
 import type { Plan, TaskChange, TeamCalls } from './agents/agent.ts';
 import { newId, type Store } from './store.ts';
-import { ProblemError, toProblem, visible, workerMode, type Agent, type AgentMessage, type ChangedFile, type Chat, type Params, type Problem, type ProposedWorker, type Task, type TeamItem, type Turn } from '../protocol/index.ts';
+import { ProblemError, toProblem, visible, workerMode, type Agent, type AgentMessage, type Attachment, type ChangedFile, type Chat, type Params, type Problem, type ProposedWorker, type Task, type TeamItem, type Turn } from '../protocol/index.ts';
 
 // A chat with a team. The agent of the chat is the lead, and each worker is a hidden chat with an agent,
 // a session and copies of its own. Everything here goes by what the engine saw: a turn that ended, a
@@ -60,6 +60,8 @@ export interface Host {
   agents(): Agent[];
   /** Begins a turn that is not from the user. `text` is what the user sees of it; the agent gets `prompt`. */
   start(chat: Chat, text: string, prompt: string): boolean;
+  /** Which files of the lead a task names. Its worker gets them with it. */
+  filesIn(leadId: string, text: string): Attachment[];
   /** Goes on with a turn that broke off. As `start` it says false when the limit comes first; then the user is asked. */
   resume(chat: Chat): boolean;
   stop(chatId: string): void;
@@ -174,7 +176,7 @@ export class Teams {
       kind: 'team',
       note: visible(reason),
       workers: isMore ? members : [...members, member(REVIEWER, other?.id ?? lead.agentId, true)],
-      tasks: tasks.map((one) => ({ ...one, title: visible(one.title), text: visible(one.text), after: one.after.map(visible), worker: visible(one.worker.trim()) })),
+      tasks: tasks.map((one) => ({ ...one, title: visible(one.title), text: visible(one.text), after: one.after.map(visible), worker: visible(one.worker.trim()), ...this.filesOf(lead.id, one.text) })),
       ...(isMore && { isMore }),
       withoutAgents: without,
       mode: kind === 'ask' || kind === 'auto' ? kind : 'edits',
@@ -270,7 +272,12 @@ export class Teams {
     ].join('\n');
   }
 
-  private newTask(leadId: string, about: Pick<Task, 'workerId' | 'title' | 'text' | 'after' | 'isReview'>): Task {
+  private filesOf(leadId: string, text: string): Pick<Task, 'files'> {
+    const files = this.host.filesIn(leadId, text);
+    return files.length ? { files } : {};
+  }
+
+  private newTask(leadId: string, about: Pick<Task, 'workerId' | 'title' | 'text' | 'after' | 'isReview' | 'files'>): Task {
     const number = 1 + Math.max(0, ...this.store.tasks(leadId).map((one) => one.number));
     return { ...about, id: newId(), chatId: leadId, number, createdAt: Date.now(), startedAt: null, question: null, handedInAt: null, summary: null, check: null, changes: [], takenInAt: null, findings: [], reviewedAt: null, droppedAt: null };
   }
@@ -281,7 +288,7 @@ export class Teams {
     const workers = this.workers(leadId);
     const tasks: Task[] = [];
     for (const { title, text, worker } of given) {
-      tasks.push(this.newTask(leadId, { workerId: workers.find((one) => one.title === worker)!.id, title, text, after: [], isReview: false }));
+      tasks.push(this.newTask(leadId, { workerId: workers.find((one) => one.title === worker)!.id, title, text, after: [], isReview: false, ...this.filesOf(leadId, text) }));
       this.store.putTask(tasks.at(-1)!);
     }
     const idOf = new Map([...before, ...tasks].map(({ title, id }) => [title, id]));

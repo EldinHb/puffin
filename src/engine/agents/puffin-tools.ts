@@ -127,7 +127,7 @@ export function teamTools(team: TeamCalls | null): PuffinTool[] {
   const askLead = define('team_ask_lead', 'Asks the lead something that you cannot go on without and cannot find out yourself. End your turn after it: the answer begins the next one.', { question: TEXT }, ({ question }) => say(() => team.askLead(question)));
   const TASKS = z.array(z.object({
     title: TEXT.describe('A few words, and different for each.'),
-    text: TEXT.describe('Everything the worker has to know. It does not see this conversation: name the files, the interfaces with the other tasks, what the user wants, and when it is done.'),
+    text: TEXT.describe('Everything the worker has to know. It does not see this conversation: name the files, the interfaces with the other tasks, what the user wants, and when it is done. When it needs a file that the user added, write the whole path: then it gets that file.'),
     worker: TEXT.describe('The name of the worker.'),
     after: z.array(TEXT).default([]).describe('Titles of the tasks that have to be done before it can begin. As few as possible.'),
   })).default([]);

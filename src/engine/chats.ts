@@ -10,6 +10,7 @@ import {
   visible,
   withoutKeys,
   waitsForUser,
+  MOST_FILES,
   type ChangedFile,
   type ChangedRepository,
   type TestRun,
@@ -179,6 +180,7 @@ export class Chats {
     this.results = copies && new Results(store, copies);
     this.teams = copies && new Teams(store, copies, {
       agents: () => this.agentList(),
+      filesIn: (leadId, text) => (this.files?.namedOf(leadId, text) ?? []).slice(0, MOST_FILES),
       start: (chat, text, prompt) => this.startTurn(chat, [newMessage(text)], { startedBy: 'team', prompt }),
       resume: (chat) => this.startTurn(chat, null, { startedBy: 'team' }),
       stop: (chatId) => this.stopTurn(chatId),
@@ -283,9 +285,11 @@ export class Chats {
       await this.copies.empty(this.results!.tellSaved).catch((error: unknown) => logFault('emptying what was taken away', error));
       if (!this.store.isOpen) return;
     }
-    for (const { id } of this.store.removedChats(before)) await this.files?.removeOf(id).catch((error: unknown) => logFault('deleting the files of a chat', error));
-    if (!this.store.isOpen) return;
+    // At once, or an undo in between would bring back a chat without its files.
+    const deleteFiles = this.files?.takeAway(this.store.removedChats(before).map(({ id }) => id));
     this.store.purgeRemoved(before);
+    await deleteFiles?.();
+    if (!this.store.isOpen) return;
     for (const { id, repository, commit } of this.store.oldCheckpoints()) {
       try {
         await deleteCheckpoint(repository, id, commit);
@@ -1056,7 +1060,8 @@ export class Chats {
     const settings = new Map(this.repositoriesOf(chat).map((one) => [one.id, canRead(one.folder) ? trustedSettings(this.store, one) : NO_SETTINGS]));
     // What the agent never got, because the last turn broke off before it began, goes along.
     const unsent = chat.rewoundAt === null ? this.store.prompt(chat.id) : null;
-    const texts = given !== undefined ? [given] : [...(messages ? (this.teams?.about(chat) ?? []) : []), ...(messages ?? []).map((one) => this.forAgent(chat, one)), said ?? null];
+    const pass = (text: string) => this.files?.passOn(text, chat) ?? text;
+    const texts = given !== undefined ? [startedBy === 'team' ? pass(given) : given] : [...(messages ? (this.teams?.about(chat).map(pass) ?? []) : []), ...(messages ?? []).map((one) => this.forAgent(chat, one)), said ?? null];
     const prompt = [...(given !== undefined && startedBy !== 'team' ? [] : [unsent]), ...texts].filter((text) => text !== null).join('\n\n') || null;
 
     if (this.isAtLimit(this.leadOf(chat))) {
@@ -1733,7 +1738,7 @@ export class Chats {
         flush();
         running.hasShown = true;
         if (messages.length) this.deliver(turn, messages);
-        return [...messages.map((one) => this.forAgent(chat, one)), ...others.map(fromAgents)];
+        return [...messages.map((one) => this.forAgent(chat, one)), ...others.map((text) => fromAgents(this.files?.passOn(text, chat) ?? text))];
       },
     };
   }
