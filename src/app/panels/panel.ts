@@ -1,7 +1,7 @@
 import { app, clipboard, WebContentsView, type Input, type Rectangle, type Session, type WebContents, type WebFrameMain } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import { CORE, MOST_ASKED, MOST_CALLS, PRODUCT, ProblemError, toProblem, type From, type PanelAnswer, type PanelLook, type Problem } from '../../protocol/index.ts';
+import { CORE, isPreview, MOST_ASKED, MOST_CALLS, PRODUCT, ProblemError, toProblem, type From, type PanelAnswer, type PanelLook, type Problem } from '../../protocol/index.ts';
 import type { EngineLink } from '../engine-link.ts';
 
 /** How often it is asked whether it is still there, in milliseconds, and how many times without an answer it gets. */
@@ -168,9 +168,10 @@ export class Panel {
   }
 
   private async call(engine: EngineLink, pluginId: string, name: string, params: unknown): Promise<unknown> {
-    const isDraft = pluginId === CORE && name === 'draft';
+    const isReal = !isPreview(this.from.pluginId); // What the user did not agree to yet does nothing outside its box.
+    const isDraft = isReal && pluginId === CORE && name === 'draft';
     if (isDraft && !this.isOfUser) throw new ProblemError('no-access', 'A plugin can only put text in your reply box while you use its panel.');
-    const isCopy = pluginId === CORE && name === 'copy';
+    const isCopy = isReal && pluginId === CORE && name === 'copy';
     if (isCopy && (!this.isOfUser || Date.now() - this.usedAt > USED)) throw new ProblemError('no-access', 'A plugin can only copy something right after you clicked or typed in its panel.');
     const { value } = await engine.ask('callPlugin', { pluginId, name, params, from: this.from });
     if (isCopy) {
@@ -178,7 +179,7 @@ export class Panel {
       this.around.tell({ type: 'copied' });
     }
     if (isDraft) this.around.tell({ type: 'draft', ...(params as { chatId: string | null; text: string }) });
-    if (pluginId === CORE && name === 'notify') this.around.tell({ type: 'notice', ...(params as { text: string }) });
+    if (isReal && pluginId === CORE && name === 'notify') this.around.tell({ type: 'notice', ...(params as { text: string }) });
     return pluginId === CORE && name === 'about' ? { ...(value as object), ...this.opened } : value;
   }
 
