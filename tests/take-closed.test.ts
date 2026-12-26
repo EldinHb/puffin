@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
@@ -23,14 +24,19 @@ afterEach(() => {
 });
 
 /** The project has another branch open, and `linked` has this one. */
-function open(branch: 'main' | 'other') {
+function open(branch: 'main' | 'other', isRelative = false) {
   git('branch', 'other', 'main');
   if (branch === 'main') git('symbolic-ref', 'HEAD', 'refs/heads/other');
-  git('worktree', 'add', '-q', linked, branch);
+  git('-c', `worktree.useRelativePaths=${isRelative}`, 'worktree', 'add', '-q', linked, branch);
 }
 const STATES: Record<string, () => void> = {
   'closed itself': () => chmodSync(linked, 0),
   'in a closed folder': () => chmodSync(above, 0),
+  'not to be entered': () => chmodSync(linked, 0o600),
+  'locked and closed': () => {
+    git('worktree', 'lock', linked);
+    chmodSync(linked, 0);
+  },
   deleted: () => rmSync(linked, { recursive: true }),
   'locked and not there': () => {
     git('worktree', 'lock', '--reason', 'on a stick', linked);
@@ -41,14 +47,17 @@ const STATES: Record<string, () => void> = {
     writeFileSync(join(folder, '.git/worktrees/linked/gitdir'), '/Volumes/puffin-no-such-disk/linked/.git\n');
   },
 };
-const closed = (where: string, how: string, fix: string) => ({ code: 'cannot-accept', message: `Puffin cannot look into ${where}, where main is ${how}. Nothing was changed.`, fix: `${fix}, then accept again.` });
-const ACCESS = 'Give Puffin access to it or remove that worktree';
-const REFUSED: [string, () => string, string][] = [
-  ['closed itself', () => linked, ACCESS],
-  ['in a closed folder', () => linked, ACCESS],
-  ['locked and not there', () => linked, 'Put that folder back, or unlock and remove that worktree'],
-  ['on a disk that is not there', () => '/Volumes/puffin-no-such-disk/linked', 'Connect its disk or remove that worktree'],
+const closed = (where: string, how: string, fix: string) => ({ code: 'cannot-accept', message: `Puffin cannot look into ${where}, where main is ${how}. Nothing was changed.`, fix: `${fix} in your project, then accept again.` });
+const REFUSED: [string, () => string, () => string][] = [
+  ['closed itself', () => linked, () => 'Give Puffin access to it, or run `git worktree prune`'],
+  ['in a closed folder', () => linked, () => `Give Puffin access to it, or run \`git worktree remove ${linked}\``],
+  ['locked and not there', () => linked, () => `Put that folder back, or run \`git worktree unlock ${linked} && git worktree remove ${linked}\``],
+  ['not to be entered', () => linked, () => 'Give Puffin access to it, or run `git worktree prune`'],
+  ['locked and closed', () => linked, () => `Give Puffin access to it, or run \`git worktree unlock ${linked} && git worktree prune\``],
+  ['on a disk that is not there', () => '/Volumes/puffin-no-such-disk/linked', () => 'Connect its disk, or run `git worktree remove /Volumes/puffin-no-such-disk/linked`'],
 ];
+/** Does what the sentence says. */
+const follow = (problem: ProblemError | null) => execFileSync('sh', ['-c', /`(.+)`/.exec(problem!.problem.fix!)![1]!], { cwd: folder, stdio: 'pipe' });
 
 test.each(Object.keys(STATES))('one with another branch that is %s keeps no Accept from its work', async (state) => {
   open('other');
@@ -73,13 +82,52 @@ test.each(Object.keys(STATES))('and none on a new branch, also when it is on no 
   expect(git('for-each-ref', 'refs/heads/new')).toBe('');
 });
 
-test.each(REFUSED)('one with this branch that is %s is named, and nothing changes', async (state, where, fix) => {
+test.each(REFUSED)('one with this branch that is %s is named, nothing changes, and the command that it names works', async (state, where, fix) => {
   open('main');
   STATES[state]!();
   const before = all();
-  for (const work of [checkTake, doTake]) expect((await problemOf(work(take())))?.problem).toEqual(closed(where(), 'open', fix));
+  for (const work of [checkTake, doTake]) expect((await problemOf(work(take())))?.problem).toEqual(closed(where(), 'open', fix()));
   expect(all()).toEqual(before);
   expect(git('rev-parse', 'main')).toBe(commits.from);
+  follow(await problemOf(checkTake(take())));
+  await doTake(take());
+  expect(git('rev-parse', 'main')).toBe(commits.to);
+});
+
+test.each(['open', 'in the middle of a rebase'])('git does not name one with a relative path in a closed folder, and Puffin does: %s', async (how) => {
+  open('main', true);
+  if (how !== 'open') gitIn(linked)('-c', 'sequence.editor=sed -i.bak s/^pick/edit/', 'rebase', '-q', '-i', '--root');
+  chmodSync(above, 0);
+  expect(git('worktree', 'list', '--porcelain')).toMatch(/^worktree $/m);
+  const problem = await problemOf(doTake(take()));
+  expect(problem?.problem).toEqual(closed(linked, how, 'Give Puffin access to it, or run `git worktree prune`'));
+  const whileOpen = (work: () => unknown) => {
+    chmodSync(above, ALL_RIGHTS);
+    work();
+    chmodSync(above, 0);
+  };
+  whileOpen(() => git('worktree', 'lock', linked));
+  expect((await problemOf(doTake(take())))?.problem.fix).toBe('Give Puffin access to it, then accept again.'); // Git does not find it by its path, to unlock it.
+  whileOpen(() => git('worktree', 'unlock', linked));
+  follow(problem);
+  await doTake(take());
+  expect(git('rev-parse', 'main')).toBe(commits.to);
+});
+
+test('one with a relative path and another branch keeps nothing from its work', async () => {
+  open('other', true);
+  chmodSync(above, 0);
+  await doTake(take());
+  expect(git('rev-parse', 'main')).toBe(commits.to);
+});
+
+test('a name with a space and a quote is one word in the command', async () => {
+  linked = join(above, "it's mine");
+  open('main');
+  chmodSync(above, 0);
+  follow(await problemOf(doTake(take())));
+  await doTake(take());
+  expect(git('rev-parse', 'main')).toBe(commits.to);
 });
 
 test('one with this branch that was just deleted does not count', async () => {
@@ -103,7 +151,7 @@ test.each([
   expect(await problemOf(doTake(take()))).toMatchObject({ message: `You are in the middle of a ${what} of main in ${linked}. Nothing was changed.` });
   for (const [state, where, fix] of REFUSED.slice(0, 3)) {
     STATES[state]!();
-    expect((await problemOf(doTake(take())))?.problem, state).toEqual(closed(where(), `in the middle of a ${what}`, fix));
+    expect((await problemOf(doTake(take())))?.problem, state).toEqual(closed(where(), `in the middle of a ${what}`, fix()));
     if (state !== 'locked and not there') for (const place of [above, linked]) chmodSync(place, ALL_RIGHTS);
   }
   expect(git('rev-parse', 'main')).toBe(commits.from);
