@@ -20,7 +20,7 @@ export const PanelLook = z.strictObject({
   icons: z.record(z.string(), z.tuple([z.string(), z.string()])),
   /** That the theme brings, in base64. */
   fonts: z.array(z.strictObject({ name: z.string(), data: z.string(), weight: z.string() })).max(6),
-  /** The tokens that are different in the other mode, dark or light. Only for the picture that an agent gets of what it makes. */
+  /** The tokens that are different in the other mode, dark or light. For previews: what the user sees with `dress`, and the picture that an agent gets of what it makes. */
   other: z.record(z.string().regex(/^[a-z][a-z0-9-]*$/), z.string().max(20_000)).optional(),
 });
 export type PanelLook = z.infer<typeof PanelLook>;
@@ -37,6 +37,8 @@ export const panelRequests = {
   keys: { params: z.strictObject({ taken: z.array(Key).max(100) }), result: nothing },
   /** At the start, and when the theme or mode is another one. All panels follow it at once. */
   look: { params: PanelLook, result: nothing },
+  /** In the other mode than the window, dark or light, or again as the window is. For a preview, where the user looks at both. */
+  dress: { params: panel.extend({ isOther: z.boolean() }), result: nothing },
   /** A picture of what it shows now, to put in its place while something floats there. */
   still: { params: panel, result: z.object({ picture: z.string().nullable() }) },
   close: { params: panel, result: nothing },

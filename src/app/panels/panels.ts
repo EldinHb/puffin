@@ -33,6 +33,8 @@ type Handlers = { [M in PanelMethod]: (params: PanelParams<M>) => PanelResult<M>
 /** The panels of all plugins, on top of the one window. */
 export class Panels {
   private readonly panels = new Map<string, Panel>();
+  /** Those that show the other mode. */
+  private readonly dressed = new Set<string>();
   /** By plugin and version. Each has a process of its own, and keeps nothing on the disk. */
   private readonly sessions = new Map<string, Promise<Session>>();
   private taken: Key[] = [];
@@ -112,7 +114,7 @@ export class Panels {
           this.tell({ type: 'focused', panelId: panel.id });
         },
         giveBack: () => this.window.webContents.focus(),
-        look: () => this.look,
+        look: () => this.lookOf(panel.id),
         tell: (event) => this.tell({ ...event, panelId: panel.id, pluginId }),
         ended: (problem) => {
           this.end(panel.id, problem);
@@ -140,12 +142,22 @@ export class Panels {
     look: ({ other, ...look }) => {
       this.look = look;
       this.otherLook = other ? { ...look, isDark: !look.isDark, tokens: { ...look.tokens, ...other } } : null;
-      for (const one of this.panels.values()) one.show(look);
+      for (const [id, one] of this.panels) one.show(this.lookOf(id) ?? look);
+      return {};
+    },
+    dress: ({ panelId, isOther }) => {
+      const panel = this.panel(panelId);
+      if (isOther) this.dressed.add(panelId);
+      else this.dressed.delete(panelId);
+      const look = this.lookOf(panelId);
+      if (look) panel.show(look);
       return {};
     },
     still: async ({ panelId }) => ({ picture: await this.panel(panelId).still() }),
     close: ({ panelId }) => (this.close(panelId), {}),
   };
+
+  private lookOf = (panelId: string) => (this.dressed.has(panelId) && this.otherLook) || this.look;
 
   private panel(panelId: string): Panel {
     const one = this.panels.get(panelId);
@@ -157,6 +169,7 @@ export class Panels {
     const one = this.panels.get(panelId);
     if (!one) return;
     this.panels.delete(panelId);
+    this.dressed.delete(panelId);
     if (!this.window.isDestroyed()) this.window.contentView.removeChildView(one.view);
     one.close();
   }
