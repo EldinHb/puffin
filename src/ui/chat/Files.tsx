@@ -54,12 +54,12 @@ export function DraftFiles({ tabId, draftKey }: { tabId: string; draftKey: strin
   const remove = (file: Attachment, at: number) => {
     leaveOut(draftKey, file);
     drawNow();
-    const left = panelElement(tabId)?.querySelectorAll<HTMLElement>('.composer .files .icon');
+    const left = panelElement(tabId)?.querySelectorAll<HTMLElement>('.composer .givenfiles .icon');
     if (left?.length) left[Math.min(at, left.length - 1)]!.focus();
     else focusInside(tabId);
   };
   return (
-    <ul className="files" aria-label="Files with this message">
+    <ul className="givenfiles" aria-label="Files with this message">
       {own?.map((file, index) => (
         <li key={file.id}>
           <FileButton file={file} note={all.some(({ fileId }) => fileId === file.id) ? 'Looking at the video' : undefined} />
@@ -105,7 +105,7 @@ function roomFor({ kind, width, height }: Attachment, isAlone: boolean) {
 /** Of a message that was sent. Below them what the agent gets, when that is less than all. */
 export function SentFiles({ files: all }: { files: Attachment[] }) {
   const shots = all.filter(({ kind }) => kind !== 'file');
-  const notes = [...new Set(all.flatMap(({ about }) => about ?? []))];
+  const others = all.filter(({ kind }) => kind === 'file');
   return (
     <div className="sentfiles">
       {shots.length > 0 && (
@@ -115,18 +115,19 @@ export function SentFiles({ files: all }: { files: Attachment[] }) {
           ))}
         </div>
       )}
-      <FileButtons files={all.filter(({ kind }) => kind === 'file')} />
-      {notes.map((note) => (
-        <small key={note}>{note}</small>
-      ))}
+      <Notes files={shots} />
+      <FileButtons files={others} />
+      <Notes files={others} />
     </div>
   );
 }
 
+const Notes = ({ files: all }: { files: Attachment[] }) => [...new Set(all.flatMap(({ about }) => about ?? []))].map((note) => <small key={note}>{note}</small>);
+
 export function FileButtons({ files: all }: { files: Attachment[] | undefined }) {
   if (!all?.length) return null;
   return (
-    <div className="files">
+    <div className="givenfiles">
       {all.map((file) => (
         <FileButton key={file.id} file={file} />
       ))}

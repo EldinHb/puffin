@@ -108,24 +108,24 @@
 @container (max-width: 380px) { .chat:not(.new) .composer .use { display: none; } }
 
 /* Files with a message: above its text while it is a draft, and above its bubble once it is sent. */
-.files { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
-.composer .files { max-height: 172px; margin: 0 0 10px -4px; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--outline-variant) transparent; }
-.files li { display: flex; align-items: center; min-width: 0; max-width: 240px; padding-right: 4px; border-radius: var(--r-m); background: var(--surface-container-highest); }
-.files .file { display: flex; align-items: center; gap: 10px; min-width: 0; max-width: 100%; padding: 6px 12px 6px 6px; border-radius: var(--r-m); text-align: left; font-size: var(--t-small); }
-.files > .file { max-width: 240px; background: var(--surface-container-highest); }
-.files li .file { padding-right: 6px; }
-.files button.file:hover { background: color-mix(in srgb, var(--on-surface) 8%, var(--surface-container-highest)); }
-.files .thumb { display: grid; place-items: center; flex: none; width: 40px; height: 40px; overflow: hidden; border-radius: var(--r-s); background: var(--secondary-container); color: var(--on-secondary-container); }
-.files .thumb img { width: 100%; height: 100%; object-fit: cover; }
-.files .thumb .ic { width: 20px; height: 20px; }
-.files .words { display: flex; flex-direction: column; min-width: 0; }
-.files .filename { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.files small, .sentfiles > small { color: var(--on-surface-variant); }
-.files .icon { flex: none; width: 28px; height: 28px; }
-.files .leaving { flex-basis: 100%; max-width: none; padding: 0 0 0 6px; background: none; }
-.files .coming { padding-right: 10px; }
+.givenfiles { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.composer .givenfiles { max-height: 172px; margin: 0 0 10px -4px; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--outline-variant) transparent; }
+.givenfiles li { display: flex; align-items: center; min-width: 0; max-width: 240px; padding-right: 4px; border-radius: var(--r-m); background: var(--surface-container-highest); }
+.givenfiles .file { display: flex; align-items: center; gap: 10px; min-width: 0; max-width: 100%; padding: 6px 12px 6px 6px; border-radius: var(--r-m); text-align: left; font-size: var(--t-small); }
+.givenfiles > .file { max-width: 240px; background: var(--surface-container-highest); }
+.givenfiles li .file { padding-right: 6px; }
+.givenfiles button.file:hover { background: color-mix(in srgb, var(--on-surface) 8%, var(--surface-container-highest)); }
+.givenfiles .thumb { display: grid; place-items: center; flex: none; width: 40px; height: 40px; overflow: hidden; border-radius: var(--r-s); background: var(--secondary-container); color: var(--on-secondary-container); }
+.givenfiles .thumb img { width: 100%; height: 100%; object-fit: cover; }
+.givenfiles .thumb .ic { width: 20px; height: 20px; }
+.givenfiles .words { display: flex; flex-direction: column; min-width: 0; }
+.givenfiles .filename { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.givenfiles small, .sentfiles > small { color: var(--on-surface-variant); }
+.givenfiles .icon { flex: none; width: 28px; height: 28px; }
+.givenfiles .leaving { flex-basis: 100%; max-width: none; padding: 0 0 0 6px; background: none; }
+.givenfiles .coming { padding-right: 10px; }
 .sentfiles { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; max-width: 100%; margin-bottom: 4px; }
-.sentfiles .files, .sentfiles .shots { justify-content: flex-end; }
+.sentfiles .givenfiles, .sentfiles .shots { justify-content: flex-end; }
 .sentfiles > small { max-width: 100%; text-align: right; overflow-wrap: anywhere; }
 .shots { display: flex; flex-wrap: wrap; gap: 6px; max-width: 100%; }
 .shot { position: relative; display: block; max-width: 100%; padding: 0; overflow: hidden; border-radius: var(--r-l); background: var(--surface-container-high); }

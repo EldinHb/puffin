@@ -136,10 +136,13 @@ test('files come from the dialog, a drop and the clipboard, stay with the draft,
   await expect(draft(garden)).toHaveCount(0);
   await message.scrollIntoViewIfNeeded();
   await garden.view.locator('.scroll').evaluate((one) => (one.scrollTop = 0));
+  await expect(message).toContainText('sees 6 pictures from this video');
+  const right = (one: Locator) => one.evaluate((element) => Math.round(element.getBoundingClientRect().right));
+  expect(await right(message.locator('.file'))).toBe(await right(message.locator('.bubble')));
   await picture(garden, 'files-sent');
 });
 
-test('a message can be only files, and a waiting or rewound message gives them back', async ({ garden }) => {
+test('a message can be only files, and a waiting message gives them back', async ({ garden }) => {
   const all = await made(garden);
   await chooses(garden, [all.tall]);
   const add = garden.page.getByRole('button', { name: 'Add files' });
@@ -167,7 +170,9 @@ test('a message can be only files, and a waiting or rewound message gives them b
   await expect(draft(garden)).toContainText('plan of the garden');
   await expect(waiting).toHaveCount(0);
   garden.goOn();
+  await garden.wrote('This is the end of the long reply.');
   await garden.finished();
+  await draft(garden).getByRole('button', { name: /^Leave out plan/ }).click();
 });
 
 test('what cannot be added says why, the others are added, and nothing of a file runs', async ({ garden }) => {
@@ -255,4 +260,28 @@ test('a click has the system show the file, the menu says where it is, and one t
   await expect(page.locator('.snack')).toContainText('This file is not there any more.');
   await page.reload();
   await expect(shot).toContainText('Not there any more');
+});
+
+test('rewinding gives the files back with the text, and undoing it takes them out again', async ({ garden }) => {
+  const all = await made(garden);
+  await garden.say('A job');
+  await chooses(garden, [all.beds, all.plan]);
+  await garden.page.getByRole('button', { name: 'Add files' }).click();
+  await expect(draft(garden).getByRole('listitem')).toHaveCount(2);
+  await garden.say('More of it');
+  const { view } = garden;
+  await view.getByRole('button', { name: 'Rewind to before this message' }).last().press('Enter');
+  await expect(garden.box).toHaveValue('More of it');
+  await expect(draft(garden).getByRole('listitem')).toHaveCount(2);
+  await expect(view.locator('.sentfiles')).toHaveCount(0);
+  await view.getByRole('button', { name: 'Undo the rewind' }).click();
+  await expect(view.locator('.sentfiles')).toHaveCount(1);
+  await expect(draft(garden)).toHaveCount(0);
+
+  // And sent again they are the same files.
+  await view.getByRole('button', { name: 'Rewind to before this message' }).last().press('Enter');
+  await expect(draft(garden).getByRole('listitem')).toHaveCount(2);
+  await garden.box.press('Enter');
+  await expect(view.locator('.msg.user').last().locator('.shot img')).toBeVisible();
+  await garden.finished();
 });
