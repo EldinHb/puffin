@@ -1,7 +1,7 @@
-import { AgentGuard, NOT_ALONE, PASS, withoutPrefix, type Decision, type GuardTurn, type Known } from './agent-guard.ts';
+import { AgentGuard, NOT_ALONE, PASS, REFUSED, UNREADABLE, withoutPrefix, type Decision, type GuardTurn, type Known } from './agent-guard.ts';
 import type { TurnEvents } from './agent.ts';
-import type { ToolInput } from './claude-tools.ts';
-import { filesInPatch, isPatchCommand } from './codex-commands.ts';
+import { approvalDetail, type ToolInput } from './claude-tools.ts';
+import { commandIn, filesInPatch, isPatchCommand } from './codex-commands.ts';
 
 /** What Codex tells our hook, as far as we use it. */
 export interface HookCall {
@@ -16,6 +16,19 @@ export interface HookCall {
 
 /** What an agent has while Puffin runs it by itself. */
 const ALONE_TOOL = /^(Bash|apply_patch|update_plan|mcp__puffin__propose_\w+)$/;
+/**
+ * Tools of Codex that start no program and change no file of a project, by the names that the hook gets: that of
+ * the group and that of the tool, without anything between. What helper agents do comes by the hook too.
+ */
+const RUNS_NOTHING = new RegExp(
+  `^(${[
+    'update_plan|request_user_input|view_image|tool_search|webrun|image_genimagegen|clock(curr_time|sleep)|(get|create|update)_goal|get_context_remaining|new_context',
+    'list_mcp_resources|list_mcp_resource_templates|read_mcp_resource|list_available_plugins_to_install',
+    '(collaboration|multi_agent_v1)?(spawn_agent|wait_agent|send_message|followup_task|interrupt_agent|list_agents|send_input|resume_agent|close_agent|wait)',
+  ].join('|')})$`,
+);
+/** Codex asks about these itself, and `onTool` answers. */
+const OF_SERVER = /^mcp__/;
 const USE_PATCH_TOOL = 'Use the tool apply_patch for this, not a command.';
 
 /** The check of Codex, which does everything with commands and patches. */
@@ -33,15 +46,26 @@ export class CodexGuard extends AgentGuard {
   }
 
   before({ tool_name: tool, tool_input: input, tool_use_id: id, cwd, agent_id: helper }: HookCall): Promise<Decision> {
-    const text = typeof input.command === 'string' ? input.command : '';
-    const command = tool === 'Bash' && typeof input.command === 'string' ? withoutPrefix(text) : null;
+    const given = commandIn(input.command);
+    const command = tool === 'Bash' && given !== null ? withoutPrefix(given) : null;
     const known: Known = { command, cwd, helper: helper ? this.nameOf(helper) : null, isAgreed: false };
     return this.decide(id, known, async () => {
       if (this.turn.isAlone && !ALONE_TOOL.test(tool)) return { do: 'refuse', reason: NOT_ALONE };
       if (command !== null) return isPatchCommand(command) ? { do: 'refuse', reason: USE_PATCH_TOOL } : this.command(known, command);
-      const files = tool === 'apply_patch' ? filesInPatch(text) : null; // Codex refuses what is not a patch.
-      return files ? this.change(known, files, text.replace(/^\s*\*\*\* (Begin|End) Patch\s*$/gm, '').trim()) : PASS;
+      const files = tool === 'apply_patch' && typeof input.command === 'string' ? filesInPatch(input.command) : null;
+      if (files) return this.change(known, files, (input.command as string).replace(/^\s*\*\*\* (Begin|End) Patch\s*$/gm, '').trim());
+      return RUNS_NOTHING.test(tool) || OF_SERVER.test(tool) ? PASS : this.unreadable(known, tool, input);
     });
+  }
+
+  /** Asks in every mode, also in Full access: what holds there too, such as Puffin's own data, could not be checked. */
+  private async unreadable(call: Known, tool: string, input: ToolInput): Promise<Decision> {
+    if (this.turn.isAlone) return { do: 'refuse', reason: NOT_ALONE };
+    const title = tool === 'Bash' ? 'Run a command' : tool === 'apply_patch' ? 'Change files' : `Use the tool ${tool} of Codex`;
+    call.wasAsked = true;
+    if (!(await this.approve({ title, detail: approvalDetail(this.folder, input, null, this.beside), reason: UNREADABLE, helper: call.helper }, call.at))) return { do: 'refuse', reason: REFUSED };
+    call.isAgreed = true;
+    return PASS;
   }
 
   /** Codex asks before a patch. The hook decided already, unless the patch leaves the sandbox. */

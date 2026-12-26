@@ -13,6 +13,7 @@ import { hookScripts } from './claude-hooks.ts';
 import { withoutPushKeys } from './claude-program.ts';
 import { ADD_TOOL, KEY_PLACES, type ToolInput } from './claude-tools.ts';
 import type { Wall } from './agent-guard.ts';
+import { commandIn } from './codex-commands.ts';
 import { CodexGuard, type HookCall } from './codex-guard.ts';
 import { instructionsFor } from './codex-instructions.ts';
 import { checkCodex, codexHome, findCodex, hasPrice, notSignedIn } from './codex-program.ts';
@@ -51,7 +52,7 @@ const DESCRIPTIONS: Record<string, string> = {
   edits: 'Changes project files without asking if you can get them back, also with simple commands such as rm and cp. Outside the sandbox, other commands ask.',
   plan: 'Reads and makes a plan. Edits are refused, and commands that can change something ask.',
   auto: 'Commands work in the project, without network. When one needs more, another model of Codex judges it, and not you. A push, a post and what no checkpoint has still ask you.',
-  full: 'Asks nothing, also not before a push or a change to your own folder. With the sandbox on, leaving it still asks, and the browser asks once for each site where you signed in. Use it only where nothing can be lost.',
+  full: 'Asks nothing, also not before a push or a change to your own folder. With the sandbox on, leaving it still asks. So does a tool that Puffin cannot read, and the browser asks once for each site where you signed in. Use it only where nothing can be lost.',
 };
 /** What judges in Auto is told to trust all that comes as a message of the user, and so do the words of a lead come. */
 const CODEX_MODES: AgentMode[] = MODES.map((mode) => ({ ...mode, description: DESCRIPTIONS[mode.id]!, onlyBetweenTurns: mode.id === 'auto', ...(mode.id === 'auto' && { notForWorkers: 'Codex would judge by what the lead says as if you said it.' }) }));
@@ -490,9 +491,8 @@ class CodexTurn {
     this.reader.after(call);
     // Between two steps is the moment that the agent can take a message.
     if (this.added === null) await this.giveMessages();
-    const { command } = call.tool_input;
-    const isCommand = this.guard.wall && call.tool_name === 'Bash' && typeof command === 'string';
-    const notes = isCommand ? (await Promise.all([...this.places.branches].map(([repository, branches]) => settleBranches(repository, branches, command).catch(() => [])))).flat() : [];
+    const command = this.guard.wall && call.tool_name === 'Bash' ? commandIn(call.tool_input.command) : null;
+    const notes = command !== null ? (await Promise.all([...this.places.branches].map(([repository, branches]) => settleBranches(repository, branches, command).catch(() => [])))).flat() : [];
     return notes.length ? { hookSpecificOutput: { hookEventName, additionalContext: notes.join(' ') } } : {};
   }
 

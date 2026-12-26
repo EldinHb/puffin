@@ -161,6 +161,19 @@ function guard(modeId: string, answer = false, allow: 'none' | 'count' | 'rewrit
   return { one, asked, before: (name: string, args: object) => one.before(call(name, args)) };
 }
 
+test('a command or file name that cannot be read asks in every mode, and an empty command does not', async () => {
+  for (const modeId of ['ask', 'edits', 'plan', 'auto', 'full']) {
+    const { before, asked } = guard(modeId);
+    for (const [name, args] of [['run_command', { CommandLine: { a: 'git push' } }], ['run_command', {}], ['write_file', { Path: ['x'], Content: 'x' }], ['read_file', { Path: null }]] as const) {
+      expect(await before(name, args), `${modeId} ${name}`).toMatchObject({ do: 'refuse' });
+      expect(asked.splice(0), modeId).toEqual([expect.stringContaining('cannot read what this does')]);
+    }
+    expect(await before('run_command', { CommandLine: '' }), modeId).not.toMatchObject({ do: 'refuse' });
+    expect(asked).toEqual([]);
+    if (modeId !== 'full') expect(await before('run_command', { CommandLine: ['git', 'push'] }), modeId).toMatchObject({ do: 'refuse' });
+  }
+});
+
 test('input for a running command, a workflow and a tool that we do not know do not just go', async () => {
   const { before, asked } = guard('edits');
   expect(await before('manage_task', { Action: 'send_input', Input: 'git push' })).toMatchObject({ do: 'refuse', reason: expect.stringContaining('cannot check') as string });

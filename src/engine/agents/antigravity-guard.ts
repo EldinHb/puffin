@@ -1,11 +1,11 @@
 import { resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { isInside, realPath } from '../paths.ts';
-import { AgentGuard, ONLY_PLANNING, OWN_DATA, PASS, REFUSED, type Decision, type GuardTurn, type Known } from './agent-guard.ts';
+import { AgentGuard, ONLY_PLANNING, OWN_DATA, PASS, REFUSED, UNREADABLE, type Decision, type GuardTurn, type Known } from './agent-guard.ts';
 import type { TurnEvents } from './agent.ts';
 import { ADD_TOOL, approvalDetail, asksItself, describeTool, isProposal, readsKeys, type ToolInput } from './claude-tools.ts';
 import { ruleAbout, type UserRules } from './antigravity-rules.ts';
-import type { PatchedFile } from './codex-commands.ts';
+import { commandIn, type PatchedFile } from './codex-commands.ts';
 import { ONLY_MAIN } from './puffin-tools.ts';
 
 /** What Antigravity tells our hook, as far as we use it. */
@@ -87,7 +87,7 @@ export class AntigravityGuard extends AgentGuard {
 
   async before(call: AgyCall): Promise<AgyAnswer> {
     this.seen.set(call.id, call);
-    const command = call.name === 'run_command' ? text(call.args, 'CommandLine') : null;
+    const command = call.name === 'run_command' ? commandIn(call.args.CommandLine) : null;
     const known: Known = { command, cwd: call.cwd || this.folder, helper: call.helper && this.nameOf(call.helper), isAgreed: false };
     const decision = await this.decide(call.id, known, async () => {
       const denied = this.rulesAbout(this.rulesOfUser.deny, call);
@@ -135,6 +135,7 @@ export class AntigravityGuard extends AgentGuard {
   private async check(known: Known, call: AgyCall): Promise<Decision> {
     const { name, args } = call;
     if (known.command !== null) return this.command(known, known.command);
+    if (isUnreadable(call)) return (await this.askFor(call, known, UNREADABLE)) ? agreed(known) : { do: 'refuse', reason: REFUSED };
     if (this.isNote(call)) return agreed(known);
     if (name === 'write_file' || name === 'edit_file') {
       const file: PatchedFile = { path: text(args, 'Path'), kind: name === 'edit_file' || args.Overwrite === true || args.Append === true ? 'update' : 'add' };
@@ -171,13 +172,16 @@ export class AntigravityGuard extends AgentGuard {
   }
 
   private async askFor(call: AgyCall, known: Known, reason: string | null): Promise<boolean> {
-    const { tool, input } = translated(call);
+    const { tool, input } = isUnreadable(call) ? { ...translated(call), input: call.args } : translated(call);
     known.wasAsked = true;
     const allowed = await this.approve({ title: describeTool(this.folder, tool, input).title, detail: known.command ?? approvalDetail(this.folder, input, null, this.beside), reason, helper: known.helper }, known.at);
     known.isAgreed = allowed;
     return allowed;
   }
 }
+
+/** Then nothing could be checked, so it asks in every mode. */
+const isUnreadable = ({ name, args }: AgyCall) => (name === 'run_command' ? commandIn(args.CommandLine) === null : ['write_file', 'edit_file', 'read_file'].includes(name) && typeof args.Path !== 'string');
 
 function agreed(known: Known): Decision {
   known.isAgreed = true;
