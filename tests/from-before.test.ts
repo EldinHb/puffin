@@ -213,6 +213,20 @@ describe('a folder that the user chose to copy', () => {
     expect(looks(begun)).toEqual([['added last.txt'], ['Puffin could not compare this work with everything in secrets/, which it copied from your folder, so look whether something in it comes from there.']]);
   });
 
+  test('a large folder is compared as it is now, however often Puffin looked at it', async () => {
+    limit({ files: 2 });
+    const begun = await begin('echo "a first line of work of the agent" > first.txt', inFolder);
+    // The copy still has the old words, and the agent can read the new ones too.
+    write('secrets/a.txt', 'other and longer private words of the user since then\n');
+    await begun.say(`cp secrets/a.txt old.txt; cp ${project}/secrets/a.txt new.txt`);
+    expect(looks(begun)).toEqual([['added first.txt', 'added new.txt', 'added old.txt'], [same('new.txt, old.txt', 'secrets/a.txt')]]);
+    // Nor is a link followed that the agent puts there afterwards.
+    write('../elsewhere/a.txt', read('secrets/a.txt', copy(begun).folder));
+    rmSync(join(project, 'secrets'), { recursive: true });
+    await begun.say(`rm -r secrets new.txt; ln -s ${join(project, '../elsewhere')} secrets`);
+    expect(looks(begun)[1]!.filter((note) => note.startsWith('The same'))).toEqual([]);
+  });
+
   test('a link that leads out of the project is not followed', async () => {
     limit({ files: 2 });
     const begun = await begin('true', inFolder);
