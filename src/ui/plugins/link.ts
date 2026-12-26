@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import type { CallResult, Contract, PluginLink, TopicParams, TopicValue, WatchState } from '../../plugin-api/index.ts';
-import { toProblem, type Problem } from '../../protocol/index.ts';
+import { STUDIO, toProblem, type Problem } from '../../protocol/index.ts';
 import { engineState, onPluginMessage, request, subscribe } from '../client.ts';
 
 // The window's side of a plugin that runs in the engine.
@@ -60,7 +60,8 @@ export function linkTo<C extends Contract>(pluginId: string): PluginLink<C> {
       };
       const watch: Watch = {
         id: null,
-        isReachable: () => engineState().connection === 'online' && engineState().plugins.some((one) => one.id === pluginId && one.isOn),
+        // The studio is of Puffin itself, so it is never off.
+        isReachable: () => engineState().connection === 'online' && (pluginId === STUDIO || engineState().plugins.some((one) => one.id === pluginId && one.isOn)),
         begin() {
           clearTimeout(timer);
           const id = (watch.id = crypto.randomUUID());

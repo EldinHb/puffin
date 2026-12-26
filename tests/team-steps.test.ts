@@ -45,7 +45,7 @@ async function makeHome(home: string) {
     writeFileSync(join(folder, 'mine.txt'), 'of the user\n');
     repositories.push({ repositoryId: (await openRepository(store, folder)).id, access: 'change', worktree: null });
   }
-  store.putProject({ id: 'p', name: 'both', createdAt: 1, repositories: repositories.map(({ repositoryId, access }) => ({ repositoryId, access })), notes: null });
+  store.putProject({ id: 'p', name: 'both', createdAt: 1, repositories: repositories.map(({ repositoryId, access }) => ({ repositoryId, access })), notes: null, studio: null });
   store.putChat(aChat('lead', 'p', { repositories, worksInFolder: false }));
   store.putChat(aChat('worker', 'p', { repositories, worksInFolder: false, lead: { chatId: 'lead', itemId: 'card', name: 'Worker', isReviewer: false, taskId: 'task' } }));
   store.putTask(Task.parse({ id: 'task', chatId: 'lead', workerId: 'worker', number: 1, title: 'Work', text: 'Work', after: [], isReview: false, createdAt: 1, startedAt: 1, question: null, handedInAt: 2, summary: null, check: null, changes: [], takenInAt: null, findings: [], reviewedAt: null, droppedAt: null }));

@@ -1,7 +1,8 @@
 import { createServer, request, type IncomingMessage } from 'node:http';
 import { connect, type AddressInfo } from 'node:net';
 import { afterEach, expect, test } from 'vitest';
-import { reachOfAddress, reachOfName, shownAddress, typedAddress } from '../src/app/browser/addresses.ts';
+import { reachOfName, shownAddress, typedAddress } from '../src/app/browser/addresses.ts';
+import { reachOfAddress } from '../src/system/reach.ts';
 import { Door, type LookUp } from '../src/app/browser/door.ts';
 import type { Reach } from '../src/protocol/index.ts';
 import { serve } from './browser-servers.ts';

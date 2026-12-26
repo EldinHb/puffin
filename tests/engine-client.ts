@@ -1,5 +1,6 @@
 import type { CallParams, CallResult, Contract, TopicParams, TopicValue } from '../src/plugin-api/index.ts';
 import type { EnginePlugin } from '../src/plugin-api/index.ts';
+import { fakeFetch } from '../src/plugins/fake-outside.ts';
 import { fakePlugins } from '../src/plugins/fakes.ts';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { connect, type Socket } from 'node:net';
@@ -11,6 +12,7 @@ import { FakeAgent } from '../src/engine/agents/fake.ts';
 import { startEngine } from '../src/engine/engine.ts';
 import type { Copies } from '../src/engine/copies.ts';
 import { ScriptedCopies } from '../src/engine/scripted-copies.ts';
+import type { FetchPlugin } from '../src/engine/plugin-git.ts';
 import type { Queue } from '../src/engine/queue.ts';
 import type { Store } from '../src/engine/store.ts';
 import {
@@ -28,6 +30,7 @@ import {
   type Method,
   type Params,
   type Reply,
+  type From,
 } from '../src/protocol/index.ts';
 
 // A real engine for each test, and a client that does what the preload and the window do.
@@ -47,6 +50,8 @@ export class TestClient {
   isClosed = false;
   private readonly socket: Socket;
   private readonly watched = new Map<string, (value: unknown) => void>();
+  /** Why each thing that was followed ended by itself. */
+  readonly ended = new Map<string, string>();
   private readonly replies = new Map<number, (reply: Reply<never>) => void>();
 
   constructor(hello: Partial<Hello> = {}, from?: TestClient, key = KEY) {
@@ -82,11 +87,11 @@ export class TestClient {
   lastWatch = '';
 
   /** The values that came, in order; more are added. */
-  async watch<C extends Contract, K extends keyof C['topics'] & string>({ manifest }: { manifest: Manifest; contract: C }, topic: K, params: TopicParams<C, K>, watchId = `${topic}-${this.replies.size}`) {
+  async watch<C extends Contract, K extends keyof C['topics'] & string>({ manifest }: { manifest: Manifest; contract: C }, topic: K, params: TopicParams<C, K>, watchId = `${topic}-${this.replies.size}`, from?: From) {
     const values: TopicValue<C, K>[] = [];
     this.lastWatch = watchId;
     this.watched.set(watchId, (value) => values.push(value as TopicValue<C, K>));
-    await this.ask('watchPlugin', { watchId, pluginId: manifest.id, topic, params });
+    await this.ask('watchPlugin', { watchId, pluginId: manifest.id, topic, params, ...(from && { from }) });
     return values;
   }
 
@@ -120,16 +125,17 @@ export class TestClient {
     this.messages.push(message);
     if (message.type === 'reply') return this.replies.get(message.id)!(message.reply as Reply<never>);
     if (message.type === 'pong') return;
+    if (message.type === 'plugin-ended') this.ended.set(message.watchId, message.problem.message);
     if (message.type === 'plugin') return void this.watched.get(message.watchId)?.(message.value);
     if (message.type === 'change' || (message.type === 'welcome' && message.snapshot)) this.seq = message.seq;
     this.state = nextState(this.state, message);
   }
 }
 
-export async function start(pace = 0, agent?: AgentAdapter | AgentAdapter[], idleTime?: number, real?: (store: Store, queue: Queue) => Copies, plugins: EnginePlugin[] = agent ? [] : fakePlugins(pace)) {
+export async function start(pace = 0, agent?: AgentAdapter | AgentAdapter[], idleTime?: number, real?: (store: Store, queue: Queue) => Copies, plugins: EnginePlugin[] = agent ? [] : fakePlugins(pace), fetchPlugin: FetchPlugin = fakeFetch(pace)) {
   const copies = new ScriptedCopies(pace);
   const agents = agent ? [agent].flat() : (['fake', 'codex', 'antigravity'] as const).map((id) => new FakeAgent(pace, id, copies));
-  engine = await startEngine({ folder, socketPath: join(folder, 'engine.sock'), key: KEY, build: 'test', agents, plugins, copies: real ?? copies, idleTime, onDone: replaced });
+  engine = await startEngine({ folder, socketPath: join(folder, 'engine.sock'), key: KEY, build: 'test', agents, plugins, fetchPlugin, copies: real ?? copies, idleTime, onDone: replaced });
 }
 
 export const stop = () => engine.close();

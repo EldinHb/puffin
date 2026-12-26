@@ -21,7 +21,7 @@ export interface EngineHalf<C extends Contract> {
   /**
    * What the agent of this chat gets beside its own tools, asked when a turn begins. They only propose
    * something to the user and change nothing, so no mode asks about them. Each name begins with "propose_".
-   * Only the browser of Puffin itself has others, "browser_": these decide with `turn` what the mode allows,
+   * Only the browser of Puffin itself has others, "browser_", as plugins from outside have "plugin_": these decide with `turn` what the mode allows,
    * and show their own steps.
    */
   tools?(chatId: string, turn: ToolTurn): AgentTool[];

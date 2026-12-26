@@ -1,6 +1,7 @@
 import { Access, Source, type Agent, type AgentModel, type ClientState, type Project, type ProjectRepository } from '../../protocol/index.ts';
-import { isRecord } from '../lib/check.ts';
+import { isRecord, isTextList } from '../lib/check.ts';
 import { savedStore } from '../lib/saved.ts';
+import { ownProjects } from '../lib/places.ts';
 import { startingMode } from './modes.ts';
 import { setPoint } from './pointed.ts';
 
@@ -14,7 +15,17 @@ export const drafts = savedStore<Record<string, string>>('drafts', {}, (saved) =
 const without = <T>(all: Record<string, T>, key: string): Record<string, T> =>
   Object.fromEntries(Object.entries(all).filter(([one]) => one !== key));
 
+/** The names of the plugins that put text in a draft, until it is sent or emptied. */
+export const draftFrom = savedStore<Record<string, string[]>>('draft-from', {}, (saved) => (isRecord(saved) && Object.values(saved).every(isTextList) ? (saved as Record<string, string[]>) : null));
+
+/** Text of a plugin comes after what the user typed, and is marked as such. */
+export function addFromPlugin(key: string, text: string, name: string) {
+  setDraft(key, [drafts.get()[key], text].filter(Boolean).join('\n\n'));
+  draftFrom.set((now) => ({ ...now, [key]: [...new Set([...(now[key] ?? []), name])] }));
+}
+
 export function setDraft(key: string, text: string) {
+  if (!text && draftFrom.get()[key]) draftFrom.set((now) => without(now, key));
   drafts.set((now) => (text ? { ...now, [key]: text } : without(now, key)));
 }
 
@@ -36,9 +47,11 @@ export interface Choice {
   stop: { at: number | null } | null;
   /** The issue or pull request that the first message is about. Of this one as well. */
   source: Source | null;
+  /** The chat makes a plugin, new or from this one that is there. Its project comes with the first message. */
+  studio: { from: string | null } | null;
 }
 
-export const NO_CHOICE: Choice = { projectId: null, agentId: null, modelId: null, effortId: null, modeId: null, repositories: null, stop: null, source: null };
+export const NO_CHOICE: Choice = { projectId: null, agentId: null, modelId: null, effortId: null, modeId: null, repositories: null, stop: null, source: null, studio: null };
 
 const isLimit = (one: unknown) => typeof one === 'number' && Number.isFinite(one) && one > 0;
 
@@ -59,6 +72,7 @@ const readChoice = (saved: unknown): Choice | null => {
     repositories: Array.isArray(saved.repositories) && saved.repositories.length > 0 && saved.repositories.every(isInList) ? saved.repositories : null,
     stop: isRecord(saved.stop) && (saved.stop.at === null || isLimit(saved.stop.at)) ? { at: saved.stop.at as number | null } : null,
     source: Source.safeParse(saved.source).data ?? null,
+    studio: isRecord(saved.studio) ? { from: typeof saved.studio.from === 'string' ? saved.studio.from : null } : null,
   };
 };
 
@@ -76,7 +90,7 @@ export function choose(tabId: string, change: Partial<Choice>) {
   // Another project has repositories of its own.
   const next = { ...now, ...(change.projectId !== undefined && change.projectId !== now.projectId && { repositories: null }), ...change };
   choices.set((now) => ({ ...now, [tabId]: next }));
-  lastChoice.set({ ...next, modeId: null, repositories: null, stop: null, source: null });
+  lastChoice.set((last) => ({ ...next, projectId: next.studio ? last.projectId : next.projectId, modeId: null, repositories: null, stop: null, source: null, studio: null }));
 }
 
 /** Forgets a tab that is gone. */
@@ -99,7 +113,7 @@ export interface Start {
 
 /** Turns a choice into what a chat can really start with. */
 export function resolve({ projects, agents }: Pick<ClientState, 'projects' | 'agents'>, choice: Choice): Start {
-  const project = projects.find((one) => one.id === choice.projectId) ?? projects.at(-1) ?? null;
+  const project = projects.find((one) => one.id === choice.projectId) ?? (choice.studio ? null : (ownProjects(projects).at(-1) ?? null));
   const agent = agents.find((one) => one.id === choice.agentId) ?? agents.find((one) => !one.problem) ?? agents[0] ?? null;
   const models = agent?.models ?? [];
   const model =

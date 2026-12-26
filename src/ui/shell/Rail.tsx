@@ -4,6 +4,7 @@ import { useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import { drawNow } from '../lib/focus.ts';
 import { cx } from '../lib/text.ts';
+import { Badge, useBadge } from '../plugins/outside/slots.tsx';
 import { countOf } from '../plugins/registry.ts';
 import { chooseCategory, remember, useCategories, type Category } from './state.ts';
 
@@ -21,7 +22,7 @@ export function Rail() {
 
   return (
     <nav id="rail" aria-label="Categories" onKeyDown={onKeyDown}>
-      {all.map((category) => [
+      {all.filter(({ id, isHidden }) => !isHidden || (id === shown.id && isOpen)).map((category) => [
         category.isLast && <span key="gap" className="grow" />,
         <CategoryButton key={category.id} category={category} isChosen={category.id === shown.id} isOpen={category.id === shown.id && isOpen} />,
       ])}
@@ -37,12 +38,14 @@ function CategoryButton({ category: { id, name, icon }, isChosen, isOpen }: { ca
   // The same hook for as long as the button is there, because the key is the category.
   const useCount = id === 'chats' ? useWaiting : (countOf(id) ?? useNone);
   const count = useCount() ?? 0;
+  const badge = useBadge(id);
+  const says = count ? `${count} waiting for you` : badge && (badge.text || 'marked by its plugin');
   return (
     <button
       type="button"
       className={cx(isChosen && (isOpen ? 'open' : 'was'))}
       aria-expanded={isOpen}
-      aria-label={count ? `${name}, ${count} waiting for you` : name}
+      aria-label={says ? `${name}, ${says}` : name}
       data-tip={name}
       tabIndex={isChosen ? 0 : -1}
       onClick={() => {
@@ -59,6 +62,7 @@ function CategoryButton({ category: { id, name, icon }, isChosen, isOpen }: { ca
           {count}
         </span>
       )}
+      {!count && badge && <Badge badge={badge} />}
     </button>
   );
 }

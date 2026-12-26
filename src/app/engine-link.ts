@@ -1,17 +1,22 @@
 import type { WebContents } from 'electron';
+import { randomUUID } from 'node:crypto';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { closeSync, openSync } from 'node:fs';
 import { connect, type Socket } from 'node:net';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { EngineMessage, FreshStart, PageWork, ProblemError, readLines, toProblem, type FreshStartReply, type ClientMessage, type Did, type Params, type Problem } from '../protocol/index.ts';
+import { EngineMessage, FreshStart, PageWork, ProblemError, readLines, STUDIO, StudioJob, toProblem, type Bare, type FreshStartReply, type ClientMessage, type Did, type Params, type Problem, type Result, type StudioDid } from '../protocol/index.ts';
 import { startProblem } from '../system/problems.ts';
 import { endEngine, watch } from './engine-process.ts';
 import type { Home } from './home.ts';
+import { withoutOutside } from './starts.ts';
 
 /** What the preload receives. "open" means: say hello now. */
 export type LinkEvent = EngineMessage | { type: 'open' } | { type: 'offline' | 'stuck'; problem: Problem | null };
+
+/** What the app itself asks of the engine. */
+type Asked = 'callPlugin' | 'watchPlugin' | 'unwatchPlugin' | 'pluginFailed' | 'leaveOutPlugins';
 
 const WORK = 'app:work';
 const START_TIME = 10_000;
@@ -26,6 +31,9 @@ export class EngineLink {
   private readonly stopped = new AbortController();
   private socket: Socket | null = null;
   private isStuck = false;
+  /** What the app itself asked and follows, such as for the panel of a plugin. */
+  private readonly asked = new Map<number, { resolve: (value: never) => void; reject: (error: unknown) => void }>();
+  private readonly followed = new Map<string, { send: (value: unknown) => void; ended: (problem: Problem) => void }>();
   /** Requests of the app itself. The window counts up from 0, so these count down. */
   private count = 0;
   private isWorking = false;
@@ -44,6 +52,11 @@ export class EngineLink {
       onWork(work: PageWork, tell: (id: string, did: Did) => void): void;
       onLeft(): void;
     },
+    /** Each plugin that changed or came. `hash` is null when it is off, gone, or not from outside. */
+    private readonly onPlugin: (id: string, hash: string | null) => void,
+    private readonly bare: Bare | null,
+    /** What an agent wants to try in a preview. */
+    private readonly onTry: (job: StudioJob, tell: (id: string, did: StudioDid) => void) => void = () => {},
   ) {
     void this.keepConnected();
   }
@@ -54,6 +67,29 @@ export class EngineLink {
     } catch {
       this.socket?.destroy(); // Not something that fits in JSON. The page hears that it is offline.
     }
+  }
+
+  /** Asks something for the app itself. */
+  ask<M extends Asked>(method: M, params: Params<M>): Promise<Result<M>> {
+    return new Promise((resolve, reject) => {
+      if (!this.isKnown) return reject(new ProblemError('offline', 'Puffin’s engine is not there now.', 'Try again in a moment.'));
+      this.asked.set(this.request(method, params), { resolve, reject });
+    });
+  }
+
+  /** Values can come before this resolves. Returns what ends it. */
+  async watch(params: Omit<Params<'watchPlugin'>, 'watchId'>, send: (value: unknown) => void, ended: (problem: Problem) => void): Promise<() => void> {
+    const watchId = `app:${randomUUID()}`;
+    this.followed.set(watchId, { send, ended });
+    try {
+      await this.ask('watchPlugin', { watchId, ...params });
+    } catch (error) {
+      this.followed.delete(watchId);
+      throw error;
+    }
+    return () => {
+      if (this.followed.delete(watchId)) void this.ask('unwatchPlugin', { watchId }).catch(() => {});
+    };
   }
 
   /** Only one that hangs. What it was doing is stopped, and can be continued. */
@@ -119,7 +155,8 @@ export class EngineLink {
       const giveUp = () => socket.destroy(); // Then it connects again and gets a snapshot.
       socket.on('data', life.sign);
       socket.on('data', readLines((line) => {
-        const message = read(line);
+        const said = read(line);
+        const message = said && this.bare ? withoutOutside(said, this.bare) : said;
         if (!message) giveUp();
         else if (message.type !== 'pong' && !this.isForApp(message)) this.tell(message);
         if (message?.type === 'welcome' && message.snapshot && !this.stopped.signal.aborted) this.browser.onProjects(message.snapshot.projects.map(({ id }) => id));
@@ -130,7 +167,9 @@ export class EngineLink {
         this.isStuck = false;
         this.socket = null;
         this.isWorking = false;
+        this.isKnown = false;
         this.browser.onLeft();
+        this.forgetAsked();
         resolve();
       });
       socket.write(`${this.home.key}\n`);
@@ -138,12 +177,37 @@ export class EngineLink {
     });
   }
 
+  private forgetAsked() {
+    const gone = new ProblemError('offline', 'The connection with Puffin’s engine was lost.', 'Try again in a moment.');
+    for (const { reject } of [...this.asked.values()]) reject(gone);
+    for (const { ended } of [...this.followed.values()]) ended(gone.problem);
+    this.asked.clear();
+    this.followed.clear();
+  }
+
   /** The app follows what agents want from the browser, on the connection of the window. */
   private isForApp(message: EngineMessage): boolean {
+    if (message.type === 'welcome') {
+      this.isKnown = true;
+      this.request('leaveOutPlugins', { isOut: this.bare !== null }); // Agents get nothing of them either.
+      void this.watch({ pluginId: STUDIO, topic: 'work', params: {} }, (value) => {
+        const job = StudioJob.safeParse(value).data;
+        if (job && !this.stopped.signal.aborted) this.onTry(job, (id, did) => void this.ask('callPlugin', { pluginId: STUDIO, name: 'did', params: { id, did } }).catch(() => {}));
+      }, () => {}).catch(() => {});
+      for (const one of message.snapshot?.plugins ?? []) this.onPlugin(one.id, one.isOn ? (one.outside?.hash ?? null) : null); // It can have changed while nobody was connected.
+    }
+    if (message.type === 'change' && message.change.type === 'plugin') this.onPlugin(message.change.plugin.id, message.change.plugin.isOn ? (message.change.plugin.outside?.hash ?? null) : null);
+    if (message.type === 'change' && message.change.type === 'plugin-removed') this.onPlugin(message.change.pluginId, null);
+    if (message.type === 'plugin' || message.type === 'plugin-ended') {
+      const one = this.followed.get(message.watchId);
+      if (message.type === 'plugin') one?.send(message.value);
+      else if (this.followed.delete(message.watchId)) one!.ended(message.problem);
+      if (one || message.watchId.startsWith('app:') && message.watchId !== WORK) return true;
+    }
     const isOn = message.type === 'welcome' || (message.type === 'change' && message.change.type === 'plugin' && message.change.plugin.id === 'browser' && message.change.plugin.isOn);
     if (isOn && !this.isWorking) {
       this.isWorking = true;
-      this.request('watchPlugin', { watchId: WORK, pluginId: 'browser', topic: 'work', params: {} });
+      this.watching = this.request('watchPlugin', { watchId: WORK, pluginId: 'browser', topic: 'work', params: {} });
     }
     if (message.type === 'plugin' && message.watchId === WORK) {
       const work = PageWork.safeParse(message.value).data;
@@ -156,16 +220,24 @@ export class EngineLink {
       return true;
     }
     if (message.type !== 'reply' || message.id >= 0) return false;
+    const asked = this.asked.get(message.id);
+    if (asked) {
+      this.asked.delete(message.id);
+      if (message.reply.ok) asked.resolve(message.reply.value as never);
+      else asked.reject(new ProblemError(message.reply.problem.code, message.reply.problem.message, message.reply.problem.fix));
+    }
     if (message.id === this.watching && !message.reply.ok) this.isWorking = false; // The plugin is off.
     return true;
   }
 
   private watching = 0;
+  /** It said welcome, so it answers. */
+  private isKnown = false;
 
-  private request<M extends 'watchPlugin' | 'callPlugin'>(method: M, params: Params<M>) {
+  private request<M extends Asked>(method: M, params: Params<M>): number {
     const id = --this.count;
-    if (method === 'watchPlugin') this.watching = id;
     this.send({ type: 'request', id, method, params });
+    return id;
   }
 
   private tell(event: LinkEvent) {

@@ -1,18 +1,19 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import type { ClientState, Project } from '../../protocol/index.ts';
 import { openChat } from '../chat/actions.ts';
-import { agentCommands, commandsKey, lookForCommands, placeOfText, promptsFor, writeCommand, writePrompt } from '../chat/prompts.ts';
+import { agentCommands, commandsKey, lookForCommands, placeOfText, promptsFor, promptsOfPlugins, writeCommand, writePluginPrompt, writePrompt } from '../chat/prompts.ts';
 import { useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import type { IconName } from '../icons/icons.ts';
+import { iconNamed } from '../icons/named.ts';
 import { focusInside } from '../lib/focus.ts';
 import { enter } from '../lib/motion.ts';
 import { useStore } from '../lib/store.ts';
 import { placed, placeOf } from '../lib/places.ts';
 import { cx, plural } from '../lib/text.ts';
 import { activeTab, openTab } from '../panes/workspace.ts';
-import { iconNamed, pluginsOn } from '../plugins/registry.ts';
-import { SETTINGS } from '../settings/pages.ts';
+import { pluginsOn } from '../plugins/registry.ts';
+import { settingsPages } from '../settings/pages.ts';
 import { categoriesOf, memory, paletteOpen, remember, showSide, undos } from '../shell/state.ts';
 import { allCommands, run } from './commands.ts';
 import { nameOf, prefix } from './prefix.ts';
@@ -65,6 +66,17 @@ function entries({ chats, projects, repositories, plugins, agents, prompts }: Kn
         writePrompt(prompt);
       },
     })),
+    ...promptsOfPlugins(plugins).map((prompt) => ({
+      id: `prompt:${prompt.id}`,
+      title: prompt.name,
+      sub: prompt.text,
+      icon: 'bookmark' as const,
+      kind: `Prompt of ${prompt.plugin}`,
+      run: () => {
+        remember(`prompt:${prompt.id}`);
+        writePluginPrompt(prompt);
+      },
+    })),
     ...(agentCommands.get()[commandsKey(agentId, projectId)] ?? []).map((command) => ({
       id: `agent:${agentId}:${command.name}`,
       title: command.text,
@@ -87,7 +99,7 @@ function entries({ chats, projects, repositories, plugins, agents, prompts }: Kn
         requestAnimationFrame(() => (document.querySelector<HTMLElement>('#side [data-first]') ?? document.querySelector<HTMLElement>('#side .item, #side button'))?.focus());
       },
     })),
-    ...SETTINGS.map(({ id, name, icon, also }) => ({
+    ...settingsPages(plugins).map(({ id, name, icon, also }) => ({
       id: `settings:${id}`,
       title: name,
       sub: 'Settings',

@@ -168,6 +168,13 @@ export class Puffin {
     if (await this.page.locator('.keystrip').count()) await this.page.keyboard.press('Escape');
   }
 
+  /** Turns a plugin on or off, on its page. */
+  async turnPlugin(name: string) {
+    await this.palette('plugins');
+    await this.page.locator('#side .item').filter({ has: this.page.locator('.t').getByText(name, { exact: true }) }).click();
+    await this.view.getByRole('switch', { name, exact: true }).click();
+  }
+
   async palette(query: string) {
     await this.page.keyboard.press('Meta+k');
     await this.page.keyboard.type(query);
@@ -222,7 +229,8 @@ export class Puffin {
 }
 
 export const makeHome = () => mkdtempSync(join(tmpdir(), 'puffin-app-'));
-export const removeHome = (home: string) => rmSync(home, { recursive: true, force: true, maxRetries: 10 });
+/** With what Puffin made beside it: the copies of chats, and the plugins that are being made. */
+export const removeHome = (home: string) => ['', '-copies', '-plugins'].forEach((end) => rmSync(`${home}${end}`, { recursive: true, force: true, maxRetries: 10 }));
 
 /** `puffin` is a first launch; `garden` has a folder chosen too. */
 export const test = base.extend<{ puffin: Puffin; garden: Puffin }>({

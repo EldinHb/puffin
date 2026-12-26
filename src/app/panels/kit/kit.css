@@ -1,0 +1,119 @@
+/* What makes a panel look like Puffin. The tokens (--primary, --r-m and so on) are on the page already, and follow the theme. */
+
+@font-face { font-family: 'Google Sans Flex'; src: url('fonts/google-sans-flex.woff2') format('woff2'); font-weight: 1 1000; }
+@font-face { font-family: 'Google Sans Code'; src: url('fonts/google-sans-code.woff2') format('woff2'); font-weight: 300 800; }
+@font-face { font-family: 'Roboto Slab'; src: url('fonts/roboto-slab.woff2') format('woff2'); font-weight: 100 900; }
+
+*, *::before, *::after { box-sizing: border-box; }
+body {
+  margin: 0;
+  padding: var(--pad);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  background: var(--pane);
+  color: var(--on-surface);
+  font: 400 var(--t-body) / var(--lh) var(--font);
+  font-variation-settings: 'ROND' var(--rond);
+  scrollbar-width: thin;
+  scrollbar-color: var(--outline-variant) transparent;
+}
+h1, h2, h3, p, ul, ol, pre { margin: 0; }
+h1, h2, h3 { font-family: var(--font-display); font-weight: var(--w-display); line-height: 1.25; text-wrap: balance; }
+h1 { font-size: var(--t-title); }
+h2, h3 { font-size: var(--t-head); }
+small { font-size: var(--t-small); color: var(--on-surface-variant); }
+a { color: var(--primary); }
+code, pre { font-family: var(--font-code); font-size: var(--t-code); }
+pre { background: var(--surface-container); border-radius: var(--r-m); padding: 10px 12px; overflow: auto; }
+::selection { background: var(--primary-container); color: var(--on-primary-container); }
+::placeholder { color: var(--on-surface-variant); opacity: 1; }
+:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+[hidden] { display: none !important; }
+
+/* Buttons: as they are, class="main" for the one that matters most, class="quiet" for the least. */
+button, input, select, textarea { font: inherit; font-variation-settings: inherit; color: inherit; }
+button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: var(--ctl);
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--r-full);
+  background: var(--secondary-container);
+  color: var(--on-secondary-container);
+  font-weight: 560;
+  white-space: nowrap;
+  align-self: flex-start;
+  transition: border-radius var(--fast) var(--spring);
+}
+button.main { background: var(--primary); color: var(--on-primary); }
+button.quiet { background: none; color: var(--primary); padding: 0 10px; }
+button:hover:not(:disabled) { filter: brightness(.96); }
+button:active:not(:disabled) { border-radius: var(--r-press); }
+button:disabled { background: var(--surface-container-highest); color: var(--on-surface-variant); }
+
+/* Fields: <label>Name <input> <small>What it is for</small></label> */
+form { display: grid; gap: 12px; }
+form > button { justify-self: start; }
+label { display: flex; flex-direction: column; gap: 4px; font-weight: 520; }
+label > * { font-weight: 400; }
+input:not([type]), input:is([type=text], [type=search], [type=number], [type=url], [type=date]), select, textarea {
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: var(--r-m);
+  background: var(--surface-container-high);
+}
+input:is([type=checkbox], [type=radio], [type=range]), progress { accent-color: var(--primary); }
+label:has(> :is([type=checkbox], [type=radio])) { flex-direction: row; align-items: center; gap: 8px; }
+progress { width: 100%; }
+
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th { text-align: left; font-size: var(--t-small); font-weight: 560; color: var(--on-surface-variant); }
+th, td { padding: 6px 10px 6px 0; border-bottom: 1px solid var(--outline-variant); }
+
+p-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+p-card { display: flex; flex-direction: column; gap: 12px; padding: 16px 18px; border-radius: var(--r-l); background: var(--card); }
+p-badge { display: inline-block; padding: 1px 8px; border-radius: var(--r-full); font-size: var(--t-small); background: var(--surface-container-highest); }
+p-badge[kind=good] { background: var(--good-container); color: var(--on-good-container); }
+p-badge[kind=bad] { background: var(--bad-container); color: var(--on-bad-container); }
+p-notice { display: block; padding: 10px 14px; border-radius: var(--r-m); background: var(--surface-container-high); }
+p-notice[kind=bad] { background: var(--error-container); color: var(--on-error-container); }
+p-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px; text-align: center; color: var(--on-surface-variant); }
+p-empty > button { align-self: center; }
+
+p-icon, p-icon > svg { display: inline-block; width: 20px; height: 20px; flex: none; fill: currentColor; vertical-align: -5px; }
+p-icon > svg { display: block; }
+button > p-icon, button > p-icon > svg { width: 18px; height: 18px; }
+
+p-list { display: flex; flex-direction: column; }
+p-list > :is(button, a) { align-self: stretch; justify-content: flex-start; min-height: var(--row); padding: 0 10px; border-radius: var(--r-s); background: none; color: var(--on-surface); font-weight: 400; text-decoration: none; }
+p-list > :is(button, a):hover { background: var(--surface-container-high); filter: none; }
+p-list > [aria-current=true] { background: var(--secondary-container); color: var(--on-secondary-container); }
+
+p-tabs { display: flex; flex-wrap: wrap; gap: 2px; }
+p-tabs > button { background: var(--surface-container-highest); color: var(--on-surface); border-radius: var(--r-s); font-weight: 520; }
+p-tabs > button[aria-selected=true] { background: var(--primary); color: var(--on-primary); border-radius: var(--r-full); }
+
+p-chart { display: block; position: relative; min-width: 0; }
+p-chart .bars { display: grid; grid-template-columns: fit-content(40%) 1fr auto; align-items: center; gap: 6px 10px; margin: 0; }
+p-chart .bars dt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+p-chart .bars i { display: block; height: 12px; min-width: 2px; border-radius: 0 4px 4px 0; background: var(--primary); }
+p-chart .bars dd { margin: 0; font-variant-numeric: tabular-nums; text-align: right; }
+p-chart .bars > :is(dt, dd):hover { color: var(--primary); }
+p-chart svg { display: block; width: 100%; height: 180px; overflow: visible; }
+p-chart svg text { fill: var(--on-surface-variant); font-size: var(--t-small); font-variant-numeric: tabular-nums; }
+p-chart .grid { stroke: var(--outline-variant); stroke-width: 1; }
+p-chart .line { fill: none; stroke: var(--primary); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+p-chart .cross { stroke: var(--outline); stroke-width: 1; }
+p-chart .dot { fill: var(--primary); stroke: var(--pane); stroke-width: 2; }
+p-chart .tip { position: absolute; top: 0; padding: 4px 8px; border-radius: var(--r-s); background: var(--inverse-surface); color: var(--inverse-on-surface); font-size: var(--t-small); white-space: nowrap; pointer-events: none; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .001s !important; transition-duration: .001s !important; }
+}

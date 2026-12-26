@@ -18,6 +18,9 @@ const PLACES: [RegExp, string][] = [
   [/\.(pem|key|p12|pfx|jks|keystore|kdbx|ppk|asc|gpg)$|(^|\/)id_(rsa|dsa|ecdsa|ed25519)[^/]*$|(^|\/)(credentials|secrets?)(\.[^/]*)?$/i, 'a file for keys'],
 ];
 
+/** Something that starts by itself, or that decides what agents and programs do. */
+export const startsSomething = (path: string) => PLACES.some(([place]) => place.test(path));
+
 /** Scripts that run when somebody only installs. */
 const BY_ITSELF = /^[+-]\s*"(pre|post)?(install|prepare|publish|pack|prepublishOnly|dependencies)"\s*:/;
 const SECRET_NAME = /TOKEN|SECRET|PASSW|CREDENTIAL|PRIVATE|KEY|COOKIE|_DSN|CONNECTION_STRING|DATABASE_URL|(^|_)PAT$/i;

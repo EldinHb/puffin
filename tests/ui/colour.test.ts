@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { coloursFrom, seedFromHue } from '../../src/ui/theme/colour.ts';
-import { THEMES, type ColourToken } from '../../src/ui/theme/tokens.ts';
+import type { ColourToken } from '../../src/ui/theme/tokens.ts';
 
 const light = (hex: string) => {
   const [r, g, b] = [1, 3, 5].map((at) => {
@@ -46,9 +46,4 @@ test('text can be read in every colour of the slider, light and dark', () => {
     }
   }
   expect(bad).toEqual([]);
-});
-
-test('every theme sets every token', () => {
-  const tokens = Object.keys(THEMES.standard.tokens);
-  for (const theme of Object.values(THEMES)) expect(Object.keys(theme.tokens)).toEqual(tokens);
 });

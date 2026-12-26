@@ -124,11 +124,30 @@
 .kept code { font: var(--t-code) var(--font-code); }
 .kept li > .row { flex: none; flex-wrap: nowrap; gap: 0; }
 
-.plugins { display: flex; flex-direction: column; gap: 8px; max-width: 640px; }
-.plugins li { display: flex; align-items: center; gap: 14px; padding: 12px 18px; border-radius: var(--r-l); background: var(--card); }
-.plugins li > span { flex: 1; min-width: 0; }
-.plugins small { display: block; color: var(--on-surface-variant); }
-.plugins b { font-weight: 560; }
+/* The page of a plugin. */
+.tile { flex: none; width: 38px; height: 38px; border-radius: var(--r-m); background: var(--primary-container); color: var(--on-primary-container); display: grid; place-items: center; }
+.plugin .pagehead { gap: 12px; }
+.plugin .pagehead h2 { flex: 1; }
+.plugin .own { align-self: flex-start; }
+.plugin .notice { padding: 0; }
+.can li { display: flex; gap: 8px; align-items: flex-start; padding: 2px 0; overflow-wrap: anywhere; }
+.can li > :is(span, div) { min-width: 0; }
+.can .fold { margin-left: -10px; }
+.can pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 2px 0 6px; padding: 10px 14px; border-radius: var(--r-m); background: var(--card); font: var(--t-code) / 1.6 var(--own-font-code); }
+.can > li > .ic { flex: none; width: 16px; height: 16px; margin-top: 3px; color: var(--good); }
+.where { display: flex; flex-direction: column; gap: 4px; overflow-wrap: anywhere; }
+.plainlist li { display: flex; justify-content: space-between; align-items: center; gap: 16px; min-height: 34px; padding: 5px 0; }
+/* Weak, because the window with rights is in here too and has a look of its own. */
+:where(.plugin) code { font: var(--t-code) var(--font-code); overflow-wrap: anywhere; }
+.address { display: flex; gap: 8px; }
+.address .input { flex: 1; min-width: 0; }
+.found { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; padding: 14px 18px; border-radius: var(--r-l); background: var(--card); }
+.findings { display: flex; flex-direction: column; gap: 8px; }
+.findings li { display: flex; gap: 10px; }
+.findings li > span { min-width: 0; overflow-wrap: anywhere; }
+.findings .ic { flex: none; width: 18px; height: 18px; margin-top: 1px; }
+.findings .problem { color: var(--error); }
+.findings code { display: block; color: var(--on-surface-variant); }
 
 .prompts { display: flex; flex-direction: column; gap: 14px; outline: none; }
 .prompts > .tonal { align-self: flex-start; }
@@ -137,6 +156,7 @@
 .prompt > div:first-child { flex: 1; min-width: 0; }
 .prompt b { font-weight: 560; overflow-wrap: anywhere; }
 .prompt small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prompt.whole small { white-space: pre-wrap; overflow-wrap: anywhere; }
 .prompt > .row { flex: none; flex-wrap: nowrap; gap: 0; }
 .promptform { display: flex; flex-direction: column; gap: 12px; padding: 16px 18px; border-radius: var(--r-l); background: var(--card); }
 .promptform label { display: flex; flex-direction: column; gap: 4px; }
@@ -155,10 +175,17 @@
 .days button { display: grid; place-items: center; width: 38px; min-height: 32px; border-radius: var(--r-full); background: var(--surface-container-highest); font-size: var(--t-small); font-weight: 560; transition: border-radius var(--fast) var(--spring), background-color .15s; }
 .days button[aria-pressed=true] { background: var(--primary); color: var(--on-primary); border-radius: var(--r-m); }
 .fullask { display: grid; gap: 8px; padding: 12px 16px; border-radius: var(--r-l); background: var(--tertiary-container); color: var(--on-tertiary-container); }
-.fullask .tonal { background: color-mix(in srgb, currentColor 13%, transparent); color: inherit; }
 .fullask .text { color: inherit; }
 .runs { list-style: none; max-height: 320px; overflow: auto; scrollbar-width: thin; }
 .runs .rowbtn { width: 100%; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 16px; min-height: 36px; padding: 6px 12px; border-radius: var(--r-m); position: relative; text-align: left; align-items: center; }
 .runs :focus-visible { outline-offset: -2px; }
 .runs .needed { color: var(--tertiary); font-weight: 600; }
 .keepsgoing { display: grid; gap: 6px; }
+
+/* The categories in their order. */
+.order { width: 100%; max-width: 420px; }
+.order li { gap: 4px; justify-content: flex-start; }
+.order .name { flex: 1; min-width: 0; margin-left: 8px; }
+.order li > .ic { width: 20px; height: 20px; }
+.order .show { flex: none; width: 84px; display: flex; justify-content: flex-end; }
+.order .icon:disabled { opacity: .35; }

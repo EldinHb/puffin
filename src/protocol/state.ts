@@ -179,6 +179,10 @@ function applyChange(state: ClientState, change: Change): ClientState {
       return { ...state, agents: replace(state.agents, change.agent) };
     case 'plugin':
       return { ...state, plugins: replace(state.plugins, change.plugin) };
+    case 'plugin-removed':
+      return { ...state, plugins: state.plugins.filter(({ id }) => id !== change.pluginId) };
+    case 'plugin-notice':
+      return state; // For who shows notifications.
     case 'prompt':
       return { ...state, prompts: replace(state.prompts, change.prompt) };
     case 'prompt-removed':

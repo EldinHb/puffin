@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webFrame } from 'electron';
-import { PROTOCOL_VERSION, type Bridge, type BridgeEvent, type BrowserEvent, type ClientMessage, type FreshStartReply, type Problem, type Reply, type SystemEvent } from '../protocol/index.ts';
+import { PROTOCOL_VERSION, type Bare, type Bridge, type BridgeEvent, type BrowserEvent, type ClientMessage, type FreshStartReply, type PanelEvent, type Problem, type Reply, type SystemEvent } from '../protocol/index.ts';
 import type { LinkEvent } from './engine-link.ts';
 
 declare const __BUILD__: string;
@@ -57,6 +57,7 @@ ipcRenderer.on('engine:event', (_, from: number, event: LinkEvent) => {
 });
 
 const bridge: Bridge = {
+  bare: ipcRenderer.sendSync('bare') as Bare | null, // The page needs it before it draws anything.
   listen(onEvent) {
     goOffline();
     listener = onEvent;
@@ -88,6 +89,10 @@ const bridge: Bridge = {
   browse: (method, params) => ipcRenderer.invoke('browse', method, params) as ReturnType<Bridge['browse']> as Promise<never>,
   onBrowser: (onEvent) => {
     ipcRenderer.on('browser', (_, event: BrowserEvent) => onEvent(event));
+  },
+  panel: (method, params) => ipcRenderer.invoke('panel', method, params) as ReturnType<Bridge['panel']> as Promise<never>,
+  onPanel: (onEvent) => {
+    ipcRenderer.on('panel', (_, event: PanelEvent) => onEvent(event));
   },
   onMenu: (onCommand) => {
     ipcRenderer.on('menu', (_, commandId: string) => onCommand(commandId));

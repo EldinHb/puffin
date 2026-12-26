@@ -1,14 +1,16 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, powerMonitor, session, shell, type IpcMainEvent, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, powerMonitor, session, shell, webContents, type IpcMainEvent, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from 'electron';
 import { existsSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { PRODUCT, toProblem, type BrowserEvent, type BrowserMethod, type BrowserParams, type ClientMessage, type Notice, type SystemEvent } from '../protocol/index.ts';
+import { PRODUCT, toProblem, type BrowserEvent, type BrowserMethod, type BrowserParams, type ClientMessage, type Notice, type PanelMethod, type PanelParams, type SystemEvent } from '../protocol/index.ts';
 import { Browser, type AnyBrowser } from './browser/browser.ts';
 import { FakeBrowser } from './browser/fake.ts';
 import { lookupRule, proxySettings } from './browser/names.ts';
 import { testNames } from './browser/test-names.ts';
 import { EngineLink } from './engine-link.ts';
+import { Panels, registerPanels } from './panels/panels.ts';
 import { recoverPage } from './recover.ts';
+import { isShiftHeld, Starts } from './starts.ts';
 import { explained } from '../system/problems.ts';
 import { findHome, type Home } from './home.ts';
 
@@ -27,6 +29,7 @@ const home = homeOrQuit();
 app.setPath('userData', home.folder);
 app.setName(PRODUCT);
 app.commandLine.appendSwitch('host-resolver-rules', lookupRule(proxySettings()));
+registerPanels();
 
 // Test runs set this, so that they do not take the screen or the keyboard.
 const isHidden = process.env.PUFFIN_HIDDEN === '1';
@@ -43,9 +46,11 @@ const isDevelopment = devServer !== undefined;
 /** The address of our page, exactly. */
 const page = devServer ? new URL(devServer).href : pathToFileURL(join(import.meta.dirname, '../renderer/index.html')).href;
 
+const starts = new Starts(home.folder);
 let window: BrowserWindow | null = null;
 let link: EngineLink | null = null;
 let browser: AnyBrowser | null = null;
+let panels: Panels | null = null;
 let notice: Notification | null = null;
 let isFront = false;
 let isQuitting = false;
@@ -98,18 +103,29 @@ function openWindow() {
   // With the fake agent it is played, unless a test wants the real one.
   if (home.agent === 'fake' && process.env.PUFFIN_BROWSER !== 'real') browser = new FakeBrowser(tellBrowser);
   else browser = new Browser(window, home.folder, tellBrowser, app.isPackaged || !isHidden ? undefined : testNames(process.env.PUFFIN_TEST_NAMES));
+  panels = new Panels(window, join(home.folder, 'plugins'), () => link, (event) => window?.webContents.send('panel', event));
   // A page of the window that is not there cannot say where these go.
-  window.webContents.on('did-start-navigation', ({ isMainFrame, isSameDocument }) => isMainFrame && !isSameDocument && browser?.hideAll());
-  window.webContents.on('render-process-gone', () => browser?.hideAll());
+  const left = () => {
+    starts.lost();
+    browser?.hideAll();
+    panels?.closeAll();
+  };
+  window.webContents.on('did-start-navigation', ({ isMainFrame, isSameDocument }) => isMainFrame && !isSameDocument && left());
+  window.webContents.on('render-process-gone', left);
   window.on('closed', () => {
     browser?.close();
     browser = null;
+    panels?.closeAll();
+    panels = null;
     link?.close();
     link = null;
     window = null;
   });
 
-  const load = () => void window?.loadURL(page);
+  const load = () => {
+    starts.begin();
+    void window?.loadURL(page);
+  };
   recoverPage(window, load, () => app.quit());
   load();
 }
@@ -151,6 +167,10 @@ function isOurPage(event: IpcMainEvent | IpcMainInvokeEvent) {
   return window !== null && event.senderFrame === window.webContents.mainFrame && event.senderFrame.url === page;
 }
 
+ipcMain.on('bare', (event) => {
+  event.returnValue = starts.bare;
+});
+
 ipcMain.on('engine:connect', (event, connection: number) => {
   if (!isOurPage(event)) return;
   link?.close(); // Of the page before a reload.
@@ -158,7 +178,7 @@ ipcMain.on('engine:connect', (event, connection: number) => {
     onProjects: (projectIds) => void browser?.keepOnly(projectIds),
     onWork: (work, tell) => browser?.work(work, tell),
     onLeft: () => browser?.engineLeft(),
-  });
+  }, (id, hash) => panels?.keepOnly(id, hash), starts.bare, (job, tell) => panels?.try(job, tell));
 });
 
 ipcMain.on('engine:send', (event, connection: number, message: ClientMessage) => {
@@ -177,6 +197,15 @@ ipcMain.handle('browse', async (event, method: BrowserMethod, params: BrowserPar
   try {
     if (!isOurPage(event) || !browser) throw new Error('Not from here.');
     return { ok: true, value: await browser.ask(method, params) };
+  } catch (error) {
+    return { ok: false, problem: toProblem(error) };
+  }
+});
+
+ipcMain.handle('panel', async (event, method: PanelMethod, params: PanelParams<PanelMethod>) => {
+  try {
+    if (!isOurPage(event) || !panels) throw new Error('Not from here.');
+    return { ok: true, value: await panels.ask(method, params) };
   } catch (error) {
     return { ok: false, problem: toProblem(error) };
   }
@@ -214,20 +243,39 @@ ipcMain.handle('opens-at-login', (event, isOn: unknown) => {
 // Without the standard menu, whose Reload and Close Window keys would throw work away by accident.
 function setMenu() {
   // The page has a command with each of these ids. It gets the keys first, so nothing happens twice.
-  const command = (id: string, label: string, accelerator: string): MenuItemConstructorOptions => ({
+  const command = (id: string, label: string, accelerator?: string): MenuItemConstructorOptions => ({
     id,
     label,
-    accelerator,
+    ...(accelerator && { accelerator }),
     click: () => window?.webContents.send('menu', id),
   });
   const view = [
     command('zoom-in', 'Zoom In', 'CommandOrControl+Plus'),
     command('zoom-out', 'Zoom Out', 'CommandOrControl+-'),
     command('actual-size', 'Actual Size', 'CommandOrControl+0'),
+    { type: 'separator' as const },
+    // A way out of a theme that makes the window hard to use.
+    command('theme-standard', `Use ${PRODUCT}’s Own Look`),
+  ];
+  // The standard one, but for a panel, in which only the app can copy.
+  const copies = (isCut: boolean): MenuItemConstructorOptions => ({
+    label: isCut ? 'Cut' : 'Copy',
+    accelerator: `CommandOrControl+${isCut ? 'X' : 'C'}`,
+    click: () => {
+      if (panels?.copy(isCut)) return;
+      if (process.platform === 'darwin') Menu.sendActionToFirstResponder(isCut ? 'cut:' : 'copy:');
+      else if (isCut) webContents.getFocusedWebContents()?.cut();
+      else webContents.getFocusedWebContents()?.copy();
+    },
+  });
+  const edit: MenuItemConstructorOptions[] = [
+    { role: 'undo' }, { role: 'redo' }, { type: 'separator' },
+    copies(true), copies(false), { role: 'paste' }, { role: 'pasteAndMatchStyle' }, { role: 'delete' }, { role: 'selectAll' }, { type: 'separator' },
+    { label: 'Speech', submenu: [{ role: 'startSpeaking' }, { role: 'stopSpeaking' }] },
   ];
   const forDevelopment: MenuItemConstructorOptions[] = isDevelopment ? [{ type: 'separator' }, { role: 'reload' }, { role: 'toggleDevTools' }] : [];
   Menu.setApplicationMenu(
-    Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { label: 'View', submenu: [...view, ...forDevelopment] }, { role: 'windowMenu' }]),
+    Menu.buildFromTemplate([{ role: 'appMenu' }, { label: 'Edit', submenu: edit }, { label: 'View', submenu: [...view, ...forDevelopment] }, { role: 'windowMenu' }]),
   );
 }
 
@@ -236,10 +284,11 @@ if (app.requestSingleInstanceLock()) {
   app.on('activate', bringForward);
   app.on('before-quit', () => {
     isQuitting = true;
+    starts.done();
     showNotice(null); // A click could no longer open the chat.
   });
   app.on('window-all-closed', () => app.quit());
-  void app.whenReady().then(() => {
+  void app.whenReady().then(async () => {
     // Copying text is the only thing the page may do. It cannot read the clipboard.
     const mayUse = (permission: string) => permission === 'clipboard-sanitized-write';
     session.defaultSession.setPermissionRequestHandler((_, permission, allow) => allow(mayUse(permission)));
@@ -248,6 +297,7 @@ if (app.requestSingleInstanceLock()) {
     powerMonitor.on('lock-screen', () => setFront(false));
     powerMonitor.on('unlock-screen', () => setFront(window?.isFocused() ?? false));
     setMenu();
+    await starts.ask(isHidden ? () => Promise.resolve(process.env.PUFFIN_TEST_SHIFT === '1') : isShiftHeld);
     openWindow();
   });
 } else {

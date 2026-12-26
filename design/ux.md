@@ -128,6 +128,7 @@ One task has one stage: **Plan, Build, Check, Finish**. Finish holds both work t
 - **A chat that works in the folder itself**, from before there were copies or without git, says once that there is nothing to accept.
 - **Rewind** is on each of your messages. It takes chat and code back together.
 - **Approval windows** (push, install a plugin) use a fixed look that themes cannot reach.
+- **Plugins** is a category of its own, not a page of Settings: what was added, what comes with Puffin, and what was removed. A click opens the page of one, with its switch, what it may do and its versions. “Add” takes a folder or a git address. An update that wants nothing more is one click; one that wants more asks in the window with rights, with what is new marked. The menu View has “Use Puffin’s Own Look”, for when a theme makes the window hard to use.
 
 ## GitHub
 

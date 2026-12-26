@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { Plugin } from './plugins.ts';
+import { FieldValue, From, Plugin, PluginProposal } from './plugins.ts';
 import { Problem } from './problem.ts';
 import { Access, Agent, AgentMessage, Brought, Chat, FileDiff, Item, Kept, LowRoom, Pointed, Project, ProjectRepository, Prompt, Repository, Source, Task, Turn, WorkerMode } from './records.ts';
 
@@ -214,13 +214,49 @@ export const requests = {
   agentCommands: { params: z.strictObject({ agentId: id, projectId: id }), result: z.object({ commands: z.array(z.object({ name: z.string(), description: z.string(), text: z.string() })) }) },
   /** Off: everything of it stops, and nothing of it is on the screen. What it kept is there when it is on again. */
   setPlugin: { params: z.strictObject({ pluginId: id, isOn: z.boolean() }), result: nothing },
+  /** One of `manifest.settings` of a plugin from outside. Null goes back to the default. */
+  setPluginField: { params: z.strictObject({ pluginId: id, field: id, value: FieldValue.nullable() }), result: nothing },
+  /** One of `manifest.commands` with `runs`. `chatId` is the chat in view. Takes until the plugin is done with it, half a minute at most. */
+  runPluginCommand: { params: z.strictObject({ pluginId: id, commandId: id, projectId: id.nullable(), chatId: id.nullable() }), result: nothing },
+  /** Puffin was opened without the plugins that the user added: none of them runs, also not for agents, until a window says otherwise. What is on stays chosen. */
+  leaveOutPlugins: { params: z.strictObject({ isOut: z.boolean() }), result: nothing },
+  /** The projects that are on the screen of this window. There the code of plugins with slots runs. Send it at every change, and after a new connection. */
+  showPlugins: { params: z.strictObject({ projectIds: z.array(id).max(50) }), result: nothing },
+  /** Something of this version ended that should not. The app says it. Three times in ten minutes and it is turned off, with the reason in `outside.stopped`. */
+  pluginFailed: { params: z.strictObject({ pluginId: id, hash: id, message: z.string().max(500) }), result: nothing },
+  /**
+   * Looks at a plugin in a folder (a whole path) or at a git address (https or ssh). Of the address it gets one commit,
+   * which can take a minute. Nothing of it runs. What it finds can be installed for half an hour.
+   */
+  lookAtPlugin: { params: z.strictObject({ from: z.string().trim().min(1).max(2000), branch: z.string().trim().min(1).max(200).nullable().default(null) }), result: z.object({ proposal: PluginProposal }) },
+  /**
+   * A project in which a plugin is made, with a repository that Puffin makes. `from` is an installed plugin to go on with: one
+   * that was made here goes on in its own project, and of another it is a copy. The user starts a chat there like in any project.
+   */
+  startStudio: { params: z.strictObject({ name: z.string().trim().min(1).max(40), from: id.nullable().default(null) }), result: z.object({ projectId: id }) },
+  /** What is in the copy of a chat in such a project, for “Review and install”. After the yes: `acceptResult`, and then `installPlugin`. */
+  lookAtStudio: { params: z.strictObject({ chatId: id }), result: z.object({ proposal: PluginProposal }) },
+  /** Looks again where an installed one came from. Only when the user asks. */
+  lookForUpdate: { params: z.strictObject({ pluginId: id }), result: z.object({ proposal: PluginProposal }) },
+  /** The yes of the user, for exactly what was found and shown. Also for an update. A new one is on right away. */
+  installPlugin: { params: z.strictObject({ proposalId: id }), result: z.object({ pluginId: id }) },
+  /**
+   * Goes to another one of `outside.versions`. Its data becomes what it was when that version was replaced. When it may do
+   * more than the one in use, nothing changes yet: show the rights of `proposal`, and `installPlugin` goes there.
+   */
+  usePluginVersion: { params: z.strictObject({ pluginId: id, hash: id }), result: z.object({ proposal: PluginProposal.nullable() }) },
+  /** A font, by its `file` in `theme.fonts`, of the version in use or one that was just looked at. The .woff2 in base64. The hash of a proposal is `proposal.hash`. */
+  loadPluginFont: { params: z.strictObject({ pluginId: id, hash: id, file: id }), result: z.object({ data: z.string() }) },
+  /** It stops at once, and can come back for 14 days. With `isForGood` it is gone now, with its data. */
+  removePlugin: { params: z.strictObject({ pluginId: id, isForGood: z.boolean().default(false) }), result: nothing },
+  undoRemovePlugin: { params: z.strictObject({ pluginId: id }), result: nothing },
   /** What `name` takes and gives is in the contract of the plugin. Refused with "plugin-off" when it is not on. */
-  callPlugin: { params: z.strictObject({ pluginId: id, name: id, params: z.unknown() }), result: z.object({ value: z.unknown() }) },
+  callPlugin: { params: z.strictObject({ pluginId: id, name: id, params: z.unknown(), from: From.optional() }), result: z.object({ value: z.unknown() }) },
   /**
    * Follows a topic of a plugin; its values come as "plugin" messages with this `watchId`, made by the
    * window. It ends with the connection. After a new one, ask again: the first value is complete.
    */
-  watchPlugin: { params: z.strictObject({ watchId: id, pluginId: id, topic: id, params: z.unknown() }), result: nothing },
+  watchPlugin: { params: z.strictObject({ watchId: id, pluginId: id, topic: id, params: z.unknown(), from: From.optional() }), result: nothing },
   unwatchPlugin: { params: z.strictObject({ watchId: id }), result: nothing },
   /** Send true each time the user comes back to the window: what follows the disk looks again at once. While it is hidden, nothing looks by itself. */
   setInView: { params: z.strictObject({ isInView: z.boolean() }), result: nothing },
@@ -283,6 +319,10 @@ export const Change = z.discriminatedUnion('type', [
   z.object({ type: z.literal('repository'), repository: Repository }),
   z.object({ type: z.literal('agent'), agent: Agent }),
   z.object({ type: z.literal('plugin'), plugin: Plugin }),
+  /** One from outside is gone for good. */
+  z.object({ type: z.literal('plugin-removed'), pluginId: id }),
+  /** The code of a plugin has something to say. Show a notification with its name in front, once. */
+  z.object({ type: z.literal('plugin-notice'), pluginId: id, text: z.string() }),
   z.object({ type: z.literal('prompt'), prompt: Prompt }),
   z.object({ type: z.literal('prompt-removed'), promptId: id }),
   z.object({ type: z.literal('low-room'), lowRoom: LowRoom.nullable() }),

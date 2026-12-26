@@ -170,7 +170,7 @@ export function WatchCard({ item }: { item: WatchItem }) {
           </div>
         ))}
       {!canRead() ? (
-        <p className="dim">The plugin Git is off. Turn it on in Settings, Plugins to go on with this.</p>
+        <p className="dim">The plugin Git is off. Turn it on under Plugins to go on with this.</p>
       ) : (
         <form onSubmit={submit}>
           {asksFor.length > 0 && (

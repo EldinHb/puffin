@@ -87,6 +87,7 @@ textarea { resize: none; field-sizing: content; }
   font-weight: 520;
   transition: border-radius var(--fast) var(--spring), background-color .15s;
 }
+.seg.small button { min-height: 26px; padding: 0 10px; font-size: var(--t-small); }
 .seg .ic { width: 18px; height: 18px; }
 .seg button:first-child { border-radius: var(--r-full) var(--r-s) var(--r-s) var(--r-full); }
 .seg button:last-child { border-radius: var(--r-s) var(--r-full) var(--r-full) var(--r-s); }
@@ -269,3 +270,7 @@ textarea { resize: none; field-sizing: content; }
 .snack > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .snack button { color: var(--inverse-primary); font-weight: 640; }
 .snack :focus-visible { outline-color: var(--inverse-primary); }
+
+/* On a card with a colour of its own: a line, because a tint would take contrast from the text, and a theme can leave it just enough. */
+:is(.fullask, .gitask, .fileask, .webnote) .tonal { background: none; color: inherit; box-shadow: inset 0 0 0 1px currentColor; }
+.gitask pre, .watchcard .said { background: none; box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 35%, transparent); }

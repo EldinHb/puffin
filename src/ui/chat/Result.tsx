@@ -13,9 +13,11 @@ import { useStore } from '../lib/store.ts';
 import { canRunText, listed, plainOutput, plural } from '../lib/text.ts';
 import { canRead } from '../plugins/git/github.ts';
 import { draftPulls, useCall } from '../plugins/git/proposals.ts';
+import { PluginLines } from '../plugins/outside/slots.tsx';
 import { openRepositorySettings } from '../settings/open.ts';
 import { openMenu } from '../shell/state.ts';
 import { CommitMessage } from './CommitMessage.tsx';
+import { openPreview, studioOf } from '../studio/studio.ts';
 import { useMade } from '../team/follow.ts';
 import { notDone, redBefore, teamNotes } from '../team/notes.ts';
 import { Entering } from './Entering.tsx';
@@ -32,9 +34,27 @@ const isBehind = (problem: Problem | null) => problem?.code === 'conflict' || pr
 
 const filesOf = ({ repositories }: ResultItem) => repositories.flatMap(({ files }) => files);
 
-/** What changed. It is a card while there is something to decide, and one line after that. */
+/** What changed, and below the newest one what plugins say about it. Their lines stay outside the card, where the user decides. */
 export function Result({ item }: { item: ResultItem }) {
+  const projectId = useEngine((state) => {
+    const chat = state.chats.get(item.chatId);
+    return chat?.items.findLast(({ kind }) => kind === 'result')?.id === item.id ? chat.chat.projectId : null;
+  });
+  return (
+    <>
+      <Outcome item={item} />
+      {projectId !== null && <PluginLines where="result" projectId={projectId} chatId={item.chatId} />}
+    </>
+  );
+}
+
+/** It is a card while there is something to decide, and one line after that. */
+function Outcome({ item }: { item: ResultItem }) {
   const count = plural(filesOf(item).length, 'changed file');
+  const isPlugin = useEngine((state) => studioOf(item.chatId, state) !== undefined);
+  // With something to solve it is a result as any other.
+  const isSmooth = useStore(dealings, (all) => !all[item.id]?.problem) && resultStatus(item).icon !== 'problem';
+  if (isPlugin && (item.state === 'shown' || (item.state === 'open' && isSmooth))) return <PluginResult item={item} count={count} />;
   switch (item.state) {
     case 'shown':
       return <Shown item={item} count={count} />;
@@ -85,6 +105,85 @@ function Shown({ item, count }: { item: ResultItem; count: string }) {
   );
 }
 
+/** Where a plugin is made, the preview shows what changed, and the user goes on there. The files are for who wants them. */
+function PluginResult({ item, count }: { item: ResultItem; count: string }) {
+  const chat = useEngine((state) => state.chats.get(item.chatId)?.chat);
+  const repositories = useEngine((state) => state.repositories);
+  const isBusy = useIsBusy(item);
+  const isLast = useIsLast(item);
+  const dealing = useStore(dealings, (all) => all[item.id]);
+  const isWaiting = dealing?.isBusy ?? false;
+  const ofTeam = useTeamNotes(item);
+  const [isOpen, setOpen] = useState(false);
+  const canAccept = item.state === 'open';
+  const { text, icon } = resultStatus(item);
+  // An Accept that takes a moment, or the tests.
+  const now = dealing?.name ?? (canAccept && icon === 'working' ? text : null);
+  const notes = canAccept && chat ? notesOn(item, chat, repositories, false) : null;
+  const texts = [...ofTeam, ...(notes ? [...notes.common, ...[...notes.own.values()].flat()] : [])];
+  return (
+    <Entering as="section" kind="grow" className="card result" id={item.id} label="Result">
+      <h3>
+        {isBusy && canAccept ? (
+          'The agent goes on with this'
+        ) : (
+          <>
+            <ResultIcon icon={now ? 'working' : 'result'} />
+            {now ?? 'The plugin changed'}
+          </>
+        )}
+      </h3>
+      {isLast && <p>You see the changes in the preview. Review and install it there when you like it.</p>}
+      <div className="tests">
+        <button type="button" className="fold" aria-expanded={isOpen} onClick={() => setOpen(!isOpen)}>
+          <Icon name="chevron_right" />
+          <span>{count}</span>
+        </button>
+        {isOpen && <Repositories result={item}>{({ repositoryId, files }) => (canAccept ? <Files files={files} onOpen={(path) => openChanges(item, repositoryId, path)} /> : <Files files={files} />)}</Repositories>}
+      </div>
+      <Notes title="Good to know" texts={texts} />
+      {isLast && (
+        <div className="row end">
+          {canAccept && (
+            <button type="button" className="text" aria-disabled={isWaiting || undefined} onClick={() => void throwAway(item)}>
+              Throw away
+            </button>
+          )}
+          <button type="button" className="tonal" onClick={() => openPreview(item.chatId)}>
+            <Icon name="visibility" />
+            Show the preview
+          </button>
+          {canAccept && (
+            <button
+              type="button"
+              className="icon"
+              aria-label="More for this result"
+              data-tip="More"
+              aria-haspopup="menu"
+              onClick={(event) => openMenu(event.currentTarget, 'Result', [{ text: 'Accept without installing', sub: 'The work is kept with the plugin. What is installed stays as it is.', icon: 'check', run: () => void accept(item) }])}
+            >
+              <Icon name="more_horiz" />
+            </button>
+          )}
+        </div>
+      )}
+    </Entering>
+  );
+}
+
+const useIsBusy = (item: ResultItem) =>
+  useEngine((state) => {
+    const chat = state.chats.get(item.chatId);
+    return chat !== undefined && isAtWork(chat);
+  });
+
+/** What the user has to know about the last result because a team made it. */
+const useTeamNotes = (item: ResultItem) =>
+  useMade((state) => {
+    const lead = state.chats.get(item.chatId);
+    return lead?.items.findLast(({ kind }) => kind === 'result')?.id === item.id ? [notDone(item), ...teamNotes(lead), redBefore(lead, state.repositories)].filter((one) => one !== null) : [];
+  });
+
 /** Whether no newer result follows. While the agent works, one can still come. */
 const useIsLast = (item: ResultItem) =>
   useEngine((state) => {
@@ -117,17 +216,11 @@ function Replaced({ item, count }: { item: ResultItem; count: string }) {
 function OpenResult({ item }: { item: ResultItem }) {
   const chat = useEngine((state) => state.chats.get(item.chatId)?.chat);
   const repositories = useEngine((state) => state.repositories);
-  const isBusy = useEngine((state) => {
-    const chat = state.chats.get(item.chatId);
-    return chat !== undefined && isAtWork(chat);
-  });
+  const isBusy = useIsBusy(item);
   const dealing = useStore(dealings, (all) => all[item.id]);
   const isUntested = withoutTests(item, repositories).length > 0;
   const saysNoTests = useSaidOnce(`no-tests:${chat?.projectId}`, item.id, isUntested && !isBusy);
-  const ofTeam = useMade((state) => {
-    const lead = state.chats.get(item.chatId);
-    return lead?.items.findLast(({ kind }) => kind === 'result')?.id === item.id ? [notDone(item), ...teamNotes(lead), redBefore(lead, state.repositories)].filter((one) => one !== null) : [];
-  });
+  const ofTeam = useTeamNotes(item);
   const notes = chat && notesOn(item, chat, repositories, saysNoTests);
   const { text, icon } = resultStatus(item);
   const isPart = item.state === 'partly-accepted';

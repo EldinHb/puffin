@@ -8,6 +8,7 @@ import {
   ProblemError,
   toProblem,
   visible,
+  withoutKeys,
   waitsForUser,
   type ChangedFile,
   type ChangedRepository,
@@ -616,6 +617,31 @@ export class Chats {
         return { command, state: hasWorked ? 'passed' : 'failed', output: visible(output).slice(-KEPT_OUTPUT), ...(wants && { wants: wants.places, wantsAbout: visible(wants.about) }) };
       } catch (error) {
         if (stop.signal.aborted) return { command, state: 'stopped', output: '' };
+        throw error;
+      } finally {
+        this.testing.delete(chatId);
+      }
+    });
+  }
+
+  /** A command of a plugin from outside, that the user agreed to. It sees no more than such tests do. */
+  async runIn(chatId: string, repositoryId: string | null, command: string, stopped: AbortSignal): Promise<{ hasWorked: boolean; output: string }> {
+    const { repositories, byItself } = this.chat(chatId); // Not one of a worker either.
+    if (byItself) throw new ProblemError('no-access', 'Puffin itself started this chat, so a plugin cannot run anything in it.');
+    // Between two turns of its lead a team is still at work, and brings tasks into this copy.
+    if (this.now(chatId) !== 'still') throw new ProblemError('busy', 'An agent is still working in this chat.', 'Wait until it is done, or stop it first.');
+    const one = repositoryId === null && repositories.length === 1 ? repositories[0] : repositories.find((other) => other.repositoryId === repositoryId);
+    if (!one) throw new ProblemError('invalid', 'This chat has several repositories, and the plugin did not say in which.', 'Its author has to repair this.');
+    if (!one.worktree) throw new ProblemError('invalid', 'This chat has no copy, so a plugin cannot run anything in it.');
+    if (one.access !== 'change') throw new ProblemError('no-access', 'Nothing may change in this repository, in this chat.', 'You can allow that in the settings of the project.');
+    return this.change(chatId, async () => {
+      const stop = new AbortController();
+      this.testing.set(chatId, stop);
+      try {
+        const { hasWorked, output } = await this.copies!.run(one.worktree!, command, { opened: [], asksWhy: false }, AbortSignal.any([stop.signal, stopped]));
+        return { hasWorked, output: withoutKeys(visible(output).slice(-KEPT_OUTPUT)) };
+      } catch (error) {
+        if (stop.signal.aborted || stopped.aborted) throw new ProblemError('command-failed', 'This command was stopped.');
         throw error;
       } finally {
         this.testing.delete(chatId);

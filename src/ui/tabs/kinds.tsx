@@ -5,17 +5,23 @@ import { ChangesTab } from '../changes/ChangesTab.tsx';
 import { partsOf } from '../changes/open.ts';
 import { closeChat } from '../chat/actions.ts';
 import { ChatTab } from '../chat/ChatTab.tsx';
+import { choices } from '../chat/drafts.ts';
 import { hasResultProblem, resultOf } from '../chat/results.ts';
 import { engineState, subscribe } from '../client.ts';
 import type { IconName } from '../icons/icons.ts';
 import { focusInside } from '../lib/focus.ts';
+import { ADD } from '../manage/manage.ts';
+import { PluginPage } from '../manage/PluginPage.tsx';
 import { close, openTab, type Tab } from '../panes/workspace.ts';
 import { keepFor, keptOf } from '../plugins/kept.ts';
 import { PluginTab } from '../plugins/PluginTab.tsx';
 import { tabTypeOf } from '../plugins/registry.ts';
-import { SETTINGS } from '../settings/pages.ts';
+import { settingsPages } from '../settings/pages.ts';
 import { SettingsTab } from '../settings/SettingsTab.tsx';
 import { showSnack } from '../shell/state.ts';
+import { PREVIEW } from '../studio/names.ts';
+import { PreviewTab } from '../studio/PreviewTab.tsx';
+import { studioOf, titles } from '../studio/studio.ts';
 import { AgentsTab } from '../team/AgentsTab.tsx';
 import { taskOf } from '../team/open.ts';
 import { TaskTab } from '../team/TaskTab.tsx';
@@ -24,7 +30,7 @@ import { TaskTab } from '../team/TaskTab.tsx';
 export interface TabKind {
   icon: IconName;
   /** Has to be a plain value from the state, because tabs follow it. */
-  title: (about: string | null, state: ClientState) => string;
+  title: (about: string | null, state: ClientState, tabId: string) => string;
   /** What is wrong with it, in words. Its icon then says so too. */
   problem?: (about: string | null, state: ClientState) => string | undefined;
   /** Shown as a dot, in words, such as "Not saved". */
@@ -43,7 +49,8 @@ const problemOf = (chat: ChatState | undefined) => (chat && hasResultProblem(cha
 const KINDS: Record<string, TabKind> = {
   chat: {
     icon: 'forum',
-    title: (about, state) => (about && state.chats.get(about)?.chat.title) || 'New chat',
+    title: (about, state, tabId) => (about && state.chats.get(about)?.chat.title) || (choices.get()[tabId]?.studio ? 'New plugin' : 'New chat'),
+    subscribe: choices.subscribe,
     problem: (about, state) => problemOf(state.chats.get(about ?? '')),
     exists: (about, state) => about === null || state.chats.has(about),
     close: closeChat,
@@ -73,11 +80,24 @@ const KINDS: Record<string, TabKind> = {
     exists: (about, state) => taskOf(about, state) !== undefined,
     View: TaskTab,
   },
+  [PREVIEW]: {
+    icon: 'visibility',
+    title: (about, state) => `Preview: ${titles.get()[about!] ?? studioOf(about, state)?.name ?? ''}`,
+    subscribe: titles.subscribe,
+    exists: (about, state) => studioOf(about, state) !== undefined,
+    View: PreviewTab,
+  },
   settings: {
     icon: 'settings',
-    title: (about) => SETTINGS.find((page) => page.id === about)?.name ?? 'Settings',
-    exists: (about) => SETTINGS.some((page) => page.id === about),
+    title: (about, { plugins }) => settingsPages(plugins).find((page) => page.id === about)?.name ?? 'Settings',
+    exists: (about, { plugins }) => settingsPages(plugins).some((page) => page.id === about),
     View: SettingsTab,
+  },
+  plugin: {
+    icon: 'extension',
+    title: (about, state) => (about === ADD ? 'Add a plugin' : (state.plugins.find(({ id }) => id === about)?.manifest.name ?? '')),
+    exists: (about, state) => about === ADD || state.plugins.some(({ id }) => id === about),
+    View: PluginPage,
   },
 };
 
@@ -129,7 +149,7 @@ export function closeTab(tab: Tab) {
   else close(tab.id);
 }
 
-export const titleOf = (tab: Tab) => kindOf(tab.kind).title(tab.about, engineState());
+export const titleOf = (tab: Tab) => kindOf(tab.kind).title(tab.about, engineState(), tab.id);
 
 /** Something about a tab that has to be a plain value. */
 export function useOfTab<T extends string | null | undefined>(tab: Tab, select: (kind: TabKind, state: ClientState) => T): T {
@@ -144,4 +164,4 @@ export function useOfTab<T extends string | null | undefined>(tab: Tab, select: 
   return useSyncExternalStore(follow, () => select(kindOf(tab.kind), engineState()));
 }
 
-export const useTitle = (tab: Tab) => useOfTab(tab, (kind, state) => kind.title(tab.about, state));
+export const useTitle = (tab: Tab) => useOfTab(tab, (kind, state) => kind.title(tab.about, state, tab.id));

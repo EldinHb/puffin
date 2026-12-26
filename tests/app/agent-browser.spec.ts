@@ -156,7 +156,8 @@ test('the window hears of its keys and of a click of the user in a page, and of 
 test('a key that the window takes does not take the page from the agent', async ({ web }) => {
   const agent = new Agent(web, 'full');
   await agent.send(['open', { address: web.at('/garden') }], ['wait', { text: 'never', seconds: 2 }]);
-  await expect.poll(async () => (await web.ask('pages', {})).pages[0]?.agent).toBe('uses');
+  // It uses the page from before the page is there.
+  await expect.poll(async () => (await web.ask('pages', {})).pages[0]).toMatchObject({ agent: 'uses', address: web.at('/garden'), isLoading: false });
   await web.ask('keys', { taken: [{ key: 'k', shift: false, control: false, option: false, command: true }] });
   const { address, id } = await agent.page();
   await web.app.evaluate(({ webContents }, address) => webContents.getAllWebContents().find((one) => one.getURL() === address)!.sendInputEvent({ type: 'keyDown', keyCode: 'K', modifiers: ['meta'] }), address);

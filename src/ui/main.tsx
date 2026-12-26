@@ -20,28 +20,36 @@ import { activeTab } from './panes/workspace.ts';
 import { boardWindow } from './plugins/board/index.ts';
 import { browserWindow } from './plugins/browser/index.ts';
 import { followBrowser } from './plugins/browser/pages.ts';
-import { followKeys, takeKeys } from './plugins/browser/keys.ts';
 import { followPoint } from './plugins/browser/point.ts';
 import { filesWindow } from './plugins/files/index.ts';
 import { gitWindow } from './plugins/git/index.ts';
-import { addPlugins } from './plugins/registry.ts';
+import { outsideWindow, placeOfPlugin } from './plugins/outside/half.tsx';
+import { followProjectsOnScreen } from './plugins/outside/on-screen.ts';
+import { followPanels } from './plugins/outside/panels.ts';
+import { addPlugins, drawOutside } from './plugins/registry.ts';
 import { schedulesWindow } from './plugins/schedules/index.ts';
 import { searchWindow } from './plugins/search/index.ts';
 import { terminalWindow } from './plugins/terminal/index.ts';
 import { WorkArea } from './panes/WorkArea.tsx';
 import { followEngine } from './shell/follow.ts';
 import { followNotices } from './shell/notices.ts';
+import { showSnack } from './shell/state.ts';
 import { Connection, Overlays, Starting } from './shell/Overlays.tsx';
 import { Rail } from './shell/Rail.tsx';
 import { Sidebar } from './shell/Sidebar.tsx';
 import { followZoom } from './shell/zoom.ts';
+import { followFonts } from './theme/fonts.ts';
+import { followLookForPanels } from './theme/panels.ts';
 import { followAppearance } from './theme/theme.ts';
 
 const root = (id: string) => createRoot(document.getElementById(id)!);
 const draw = (id: string, node: ReactNode) => root(id).render(<StrictMode>{node}</StrictMode>);
 
 addPlugins(filesWindow, searchWindow, terminalWindow, gitWindow, boardWindow, browserWindow, schedulesWindow);
+drawOutside(outsideWindow);
 followAppearance();
+followFonts();
+followLookForPanels();
 followZoom();
 const over = root('over');
 over.render(<Starting />);
@@ -50,11 +58,9 @@ over.render(<Starting />);
 // cannot draw the work again, and nothing that happens in the work can touch the sidebar.
 const start = () => {
   if (engineState().connection !== 'online') return false;
-  followBrowser((event) => {
-    followPoint(event);
-    followKeys(event);
-  });
-  takeKeys();
+  followBrowser(followPoint);
+  followPanels(placeOfPlugin);
+  followProjectsOnScreen();
   followEngine();
   followNotices();
   listenToKeys();
@@ -68,6 +74,7 @@ const start = () => {
   );
   flushSync(() => draw('work', <WorkArea />));
   focusInside(activeTab().id);
+  if (window.puffin.bare) showSnack(window.puffin.bare === 'crashed' ? 'The window crashed twice, so Puffin opened without the plugins you added' : 'Puffin opened without the plugins you added');
   draw('top', <Connection />);
   // Now and not in a moment: the first key can be Command K, and what is typed after it may not go into the tab.
   flushSync(() =>

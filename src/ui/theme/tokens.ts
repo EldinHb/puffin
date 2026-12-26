@@ -1,40 +1,26 @@
-import { PRODUCT } from '../../protocol/index.ts';
-import type { IconStyle } from '../icons/icons.ts';
+import { sizesCss, type ColourToken, type Shape, type Theme } from '../../protocol/index.ts';
 import { corners, polygon, square, wave } from './shapes.ts';
 
-// Every token a theme can set. In CSS, the token `r-pane` is `var(--r-pane)`.
-
-/** Set from one seed colour by colour.ts. */
-export const COLOUR_TOKENS = [
-  'primary', 'on-primary', 'primary-container', 'on-primary-container',
-  'secondary', 'on-secondary', 'secondary-container', 'on-secondary-container',
-  'tertiary', 'on-tertiary', 'tertiary-container', 'on-tertiary-container',
-  'error', 'on-error', 'error-container', 'on-error-container',
-  'surface', 'surface-container-lowest', 'surface-container-low', 'surface-container',
-  'surface-container-high', 'surface-container-highest',
-  'on-surface', 'on-surface-variant', 'outline', 'outline-variant',
-  'inverse-surface', 'inverse-on-surface', 'inverse-primary',
-  // Our own, beside the Material roles.
-  'good', 'good-container', 'on-good-container', 'bad-container', 'on-bad-container',
-  /** The pane with the focus, and the others. */
-  'pane', 'pane-2',
-  'card', 'raised',
-  'code-key', 'code-str', 'code-num', 'code-fn', 'code-dim',
-] as const;
-
-export type ColourToken = (typeof COLOUR_TOKENS)[number];
+// Every token that is not a colour, with the values of Puffin's own look. In CSS, the token `r-pane` is `var(--r-pane)`.
+// What a theme can set of them is in protocol/look.ts.
 
 const SPRING =
   'linear(0, .009, .035 2.1%, .141, .281 6.7%, .723 12.9%, .938 16.7%, 1.017, 1.077, 1.121, 1.149 24.3%, 1.159, 1.163, 1.161, 1.154 29.9%, 1.129 32.8%, 1.051 39.6%, 1.017 43.1%, .991, .977 51%, .974 53.8%, .975 57.1%, .997 69.8%, 1.003 76.9%, 1.004 83.8%, 1)';
 const GLIDE = 'linear(0, .021, .082 4.8%, .3 11.2%, .62 20.5%, .8 28.2%, .905 36%, .968 46%, .996 61%, 1)';
-const CALM = 'cubic-bezier(.2, 0, 0, 1)';
 
-/** Everything that is not a colour, with the values of the standard theme. */
-const standard = {
-  // Type
+const FONTS = {
   'font': '"Google Sans Flex", system-ui, sans-serif',
   'font-display': '"Google Sans Flex", system-ui, sans-serif',
   'font-code': '"Google Sans Code", ui-monospace, monospace',
+};
+
+const STANDARD = {
+  // Type
+  ...FONTS,
+  // The same without fonts of a theme in which one letter can look like another. See base.css.
+  'own-font': FONTS.font,
+  'own-font-display': FONTS['font-display'],
+  'own-font-code': FONTS['font-code'],
   /** How round the letters are, 0 to 100. */
   'rond': '100',
   'w-display': '620',
@@ -75,54 +61,37 @@ const standard = {
   'move': '.5s',
 };
 
-export type OtherToken = keyof typeof standard;
+export type { ColourToken };
+export type OtherToken = keyof typeof STANDARD;
 export type Token = ColourToken | OtherToken;
 
-export interface Theme {
-  name: string;
-  about: string;
-  icons: IconStyle;
-  tokens: Record<OtherToken, string>;
+const turned = (degrees: number) => (degrees * Math.PI) / 180;
+function outlineOf(shape: Shape): string {
+  if (shape.is === 'square') return polygon(square);
+  return polygon(shape.is === 'wave' ? wave(shape.bumps, shape.depth, turned(shape.turn)) : corners(shape.count, turned(shape.turn)));
 }
 
-export const THEMES = {
-  standard: { name: PRODUCT, about: 'Round, soft and springy', icons: 'rounded', tokens: standard },
-  ledger: {
-    name: 'Ledger',
-    about: 'Square, tight and quiet',
-    icons: 'sharp',
-    tokens: {
-      ...standard,
-      'font-display': '"Roboto Slab", Georgia, serif',
-      'rond': '0',
-      'w-display': '600',
-      't-hero': '30px',
-      't-title': '19px',
-      't-head': '14px',
-      't-body': '13.5px',
-      't-small': '12px',
-      't-code': '12px',
-      'lh': '1.42',
-      'r-s': '0px',
-      'r-m': '0px',
-      'r-l': '0px',
-      'r-xl': '0px',
-      'r-full': '0px',
-      'r-press': '0px',
-      'r-pane': '0px',
-      'shape-a': polygon(square),
-      'shape-b': polygon(corners(4)),
-      'shape-c': polygon(corners(8, Math.PI / 8)),
-      'shape-d': polygon(corners(3, Math.PI / 6 + Math.PI)),
-      'ctl': '28px',
-      'row': '27px',
-      'pad': '13px',
-      'spring': CALM,
-      'glide': CALM,
-      'fast': '.16s',
-      'move': '.22s',
-    },
-  },
-} satisfies Record<string, Theme>;
+/** Puffin's own fonts and well-known ones for text and code. A Mac also has fonts that draw ornaments, or letters nobody can read. */
+const READABLE = new Set([
+  'google sans flex', 'google sans code', 'roboto slab',
+  'arial', 'avenir', 'avenir next', 'charter', 'georgia', 'helvetica', 'helvetica neue', 'inter', 'palatino', 'roboto', 'sf pro', 'times new roman', 'verdana',
+  'cascadia code', 'courier new', 'fira code', 'hack', 'ibm plex mono', 'jetbrains mono', 'menlo', 'monaco', 'sf mono', 'source code pro',
+]);
 
-export type ThemeId = keyof typeof THEMES;
+/** The fonts of a theme for what has to be read as it is: only such a font, and never a file of the theme with that name. */
+function ownFonts({ sizes, fonts = [] }: Theme) {
+  const brought = new Set(fonts.map(({ name }) => name.toLowerCase()));
+  const known = (all: string[] | undefined) => all?.filter((one) => READABLE.has(one.toLowerCase()) && !brought.has(one.toLowerCase()));
+  const css = (name: keyof typeof FONTS) => {
+    const names = known(sizes[name]);
+    return names?.length ? sizesCss({ sizes: { [name]: names } })[name]! : FONTS[name];
+  };
+  return { 'own-font': css('font'), 'own-font-display': css('font-display'), 'own-font-code': css('font-code') };
+}
+
+/** All of them for a theme. What it leaves out stays as Puffin has it. Null is Puffin's own look. */
+export function tokensOf(theme: Theme | null): Record<OtherToken, string> {
+  if (!theme) return STANDARD;
+  const [a, b, c, d] = theme.shapes?.map(outlineOf) ?? [];
+  return { ...STANDARD, ...sizesCss(theme), ...ownFonts(theme), ...(a && { 'shape-a': a, 'shape-b': b!, 'shape-c': c!, 'shape-d': d! }) };
+}

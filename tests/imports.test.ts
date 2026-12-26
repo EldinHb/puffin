@@ -40,6 +40,7 @@ function forbiddenImports(file: string, source: string): string[] {
     .map((match) => match[2]!)
     .filter((target) => {
       if (target.startsWith('.')) {
+        if (target.endsWith('.woff2?asset')) return false; // A font is no code.
         const [top, inside] = relative('.', join(dirname(file), target)).split(sep);
         // The window gets what a plugin says and offers, never what runs in the engine.
         if (folder === 'ui' && inside === 'plugins') return !target.endsWith('/contract.ts');

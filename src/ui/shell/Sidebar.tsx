@@ -6,8 +6,12 @@ import { focusedPane } from '../panes/tree.ts';
 import { openTab, workspace } from '../panes/workspace.ts';
 import { useStore } from '../lib/store.ts';
 import { cx } from '../lib/text.ts';
+import { PluginList } from '../manage/PluginList.tsx';
 import { pluginsOn } from '../plugins/registry.ts';
-import { SETTINGS } from '../settings/pages.ts';
+import { useEngine } from '../client.ts';
+import { InSidebar } from '../plugins/outside/half.tsx';
+import { SCREEN_OF, takeBack, useStandIn } from '../plugins/outside/stand-ins.ts';
+import { settingsPages } from '../settings/pages.ts';
 import { ChatList } from './ChatList.tsx';
 import { remember, useCategories } from './state.ts';
 
@@ -15,6 +19,7 @@ import { remember, useCategories } from './state.ts';
 function listOf(category: string): ComponentType {
   if (category === 'chats') return ChatList;
   if (category === 'settings') return SettingsList;
+  if (category === 'plugins') return PluginList;
   const [pluginId, id] = category.split('.') as [string, string];
   return pluginsOn().find((one) => one.id === pluginId)?.half.sidebars[id] ?? ChatList;
 }
@@ -22,6 +27,7 @@ function listOf(category: string): ComponentType {
 /** Lists what is in the chosen category. A click opens it in the working area. */
 export function Sidebar() {
   const { shown, isOpen } = useCategories();
+  const standIn = useStandIn(SCREEN_OF[shown.id]);
 
   useLayoutEffect(() => {
     document.body.classList.toggle('noside', !isOpen);
@@ -39,7 +45,15 @@ export function Sidebar() {
   return (
     <aside id="side" inert={!isOpen} aria-label={shown.name} onKeyDown={onKeyDown}>
       <Boundary key={shown.id} fallback={(again) => <Broken what="Something went wrong here." next="Your chats are still there." action="Try again" onAction={again} />}>
-        {createElement(listOf(shown.id))}
+        {standIn ? (
+          <InSidebar plugin={standIn.plugin} file={standIn.file} tabId={null}>
+            <button type="button" className="text" onClick={() => takeBack(standIn.screen)}>
+              Use Puffin’s own
+            </button>
+          </InSidebar>
+        ) : (
+          createElement(listOf(shown.id))
+        )}
       </Boundary>
     </aside>
   );
@@ -61,13 +75,14 @@ export function SideScroll({ category, children }: { category: string; children:
 }
 
 function SettingsList() {
+  const plugins = useEngine((state) => state.plugins);
   return (
     <>
       <div className="sidehead">
         <h2>Settings</h2>
       </div>
       <SideScroll category="settings">
-        {SETTINGS.map(({ id, name, icon }) => (
+        {settingsPages(plugins).map(({ id, name, icon }) => (
           <SettingsItem key={id} id={id} name={name} icon={icon} />
         ))}
       </SideScroll>

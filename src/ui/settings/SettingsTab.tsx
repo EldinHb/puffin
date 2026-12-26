@@ -4,20 +4,21 @@ import { Appearance } from './Appearance.tsx';
 import { KeptFiles } from './KeptFiles.tsx';
 import { Keyboard } from './Keyboard.tsx';
 import { NewChats } from './NewChats.tsx';
-import type { SettingsPage } from './pages.ts';
+import { pluginOf, type SettingsPage } from './pages.ts';
 import { Notifications } from './Notifications.tsx';
-import { Plugins } from './Plugins.tsx';
+import { PluginSettings } from './PluginSettings.tsx';
 import { Projects } from './Projects.tsx';
 import { Prompts } from './Prompts.tsx';
 
-const PAGES: Record<SettingsPage, () => ReactNode> = { look: Appearance, start: NewChats, prompts: Prompts, projects: Projects, notices: Notifications, kept: KeptFiles, plugins: Plugins, keys: Keyboard };
+const PAGES: Record<SettingsPage, () => ReactNode> = { look: Appearance, start: NewChats, prompts: Prompts, projects: Projects, notices: Notifications, kept: KeptFiles, keys: Keyboard };
 
 export function SettingsTab({ tab }: { tab: Tab }) {
+  const pluginId = pluginOf(tab.about!);
   const Page = PAGES[tab.about as SettingsPage];
   return (
     <div className="scroll" tabIndex={0} role="region" aria-label="Settings">
       <div className="col page">
-        <Page />
+        {pluginId ? <PluginSettings pluginId={pluginId} /> : <Page />}
       </div>
     </div>
   );

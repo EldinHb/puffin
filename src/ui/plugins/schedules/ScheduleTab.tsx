@@ -13,7 +13,7 @@ import { Field } from '../../components/Field.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { Switch } from '../../components/Switch.tsx';
 import { drawNow, focusInside, focusTab } from '../../lib/focus.ts';
-import { placed, placeOf } from '../../lib/places.ts';
+import { ownProjects, placed, placeOf } from '../../lib/places.ts';
 import { useProblem } from '../../lib/problems.ts';
 import { cx, when as whenWas } from '../../lib/text.ts';
 import { openMenu } from '../../shell/state.ts';
@@ -203,7 +203,7 @@ function With({ schedule, now, change }: { schedule: Schedule; now: Written; cha
   const repositories = useEngine((state) => state.repositories);
   const [asksForFull, setAsksForFull] = useState<string | null>(null);
   const modeChip = useRef<HTMLSpanElement>(null);
-  const all = placed(projects, repositories);
+  const all = placed(ownProjects(projects), repositories);
   const project = projects.find(({ id }) => id === now.projectId);
   const nameWithPlace = ({ id, name }: { id: string; name: string }) => [name, placeOf({ id, name }, all)].filter(Boolean).join(', ');
   const agent = agents.find(({ id }) => id === now.agentId);
