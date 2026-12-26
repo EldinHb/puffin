@@ -6,7 +6,9 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, onTestFinished, test } from 'vitest';
 import { endEngine, watch } from '../src/app/engine-process.ts';
+import { Chats } from '../src/engine/chats.ts';
 import { rescue, TABLES } from '../src/engine/rescue.ts';
+import { ScriptedCopies } from '../src/engine/scripted-copies.ts';
 import { Store } from '../src/engine/store.ts';
 import { AgentMessage, Task, type Chat } from '../src/protocol/index.ts';
 import { openDataFolder } from '../src/system/data-folder.ts';
@@ -154,6 +156,24 @@ test('a refused message is not remembered as sent', async () => {
   await client.ask('restoreChat', { chatId });
   await client.ask('sendMessage', { chatId, text: 'Later', messageId: 'm' });
   await eventually(() => expect(client.texts(chatId)).toContain('Later'));
+});
+
+test('a chat that is brought back while the copies of another old one go keeps its own', async () => {
+  const store = new Store(mkdtempSync(join(folder, 'old-')));
+  onTestFinished(() => store.close());
+  store.putProject(aProject('p'));
+  for (const id of ['first', 'second']) store.putChat(aChat(id, 'p', { worksInFolder: false, removedAt: 1 }));
+  const removed: string[] = [];
+  const chats: Chats = new Chats(store, Object.assign(new ScriptedCopies(0), {
+    remove: ({ id }: Chat) => {
+      removed.push(id);
+      if (id === 'first') chats.restoreChat('second');
+      return Promise.resolve();
+    },
+  }));
+  await chats.purge();
+  expect(removed).toEqual(['first']);
+  expect(store.snapshot().chats.map(({ id }) => id)).toEqual(['second']);
 });
 
 test('the engine gives a sign of life while an agent works', async () => {
@@ -388,6 +408,9 @@ test.each([
   expect(isComplete).toBe(false);
   expect(team).toMatchObject({ state: 'stopped', problem: { code: 'agent-failed', message: expect.stringContaining('Backend: /copies/worker/p') as unknown } });
   expect(store.brokenTeam('plan')).toEqual(team!.problem);
+  // An earlier version only marked it.
+  store.setSetting('broken-team plan', '');
+  expect(store.brokenTeam('plan')).toMatchObject({ code: 'agent-failed', message: expect.stringContaining('could not be read') as unknown });
 });
 
 test('of a team that was done, a lost task is only told as a loss', () => {

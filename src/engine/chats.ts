@@ -262,7 +262,12 @@ export class Chats {
   async purge() {
     const before = Date.now() - KEEP_REMOVED;
     if (this.copies) {
-      for (const chat of this.store.removedChats(before)) await this.withCopies(chat, (copies) => copies.remove(chat));
+      for (const { id } of this.store.removedChats(before)) {
+        if (!this.store.isOpen) return;
+        // The user can have brought it back while the copies of another one went.
+        const chat = this.store.chat(id);
+        if (chat && chat.removedAt !== null && chat.removedAt < before) await this.withCopies(chat, (copies) => copies.remove(chat));
+      }
       if (!this.store.isOpen) return;
       await this.copies.empty(this.results!.tellSaved).catch((error: unknown) => logFault('emptying what was taken away', error));
       if (!this.store.isOpen) return;
