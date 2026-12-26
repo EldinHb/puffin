@@ -16,11 +16,12 @@ export const registerPanels = () => protocol.registerSchemesAsPrivileged([{ sche
 
 /**
  * `sandbox` without more takes its origin away, and with it all storage and workers of the kind that stay. Nothing in
- * it lets a panel open, print, download, send a form or show a dialog. All that it loads is in its folder.
+ * it lets a panel open, print, download or show a dialog. With `allow-forms` its code hears that a form is sent;
+ * without it there is no such event. `form-action` keeps the form itself in. All that it loads is in its folder.
  */
 const POLICY = [
-  'sandbox allow-scripts', "default-src 'none'", "script-src 'self'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:", "font-src 'self' data:", "media-src 'self' data: blob:",
-  "connect-src 'none'", "frame-src 'none'", "worker-src 'none'", "form-action 'none'", "base-uri 'none'", "webrtc 'block'",
+  'sandbox allow-scripts allow-forms', "default-src 'none'", "script-src 'self'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:", "font-src 'self' data:", "media-src 'self' data: blob:",
+  "connect-src 'none'", "frame-src 'none'", "worker-src 'none'", "form-action 'none'", "base-uri 'none'",
 ].join('; ');
 
 const TYPES: Record<string, string> = {

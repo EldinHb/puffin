@@ -38,6 +38,7 @@ const out = (to: string, peers: number) => `
     script: () => { document.head.append(Object.assign(document.createElement('script'), { src: to + 'script' })); },
     frame: () => { document.body.append(Object.assign(document.createElement('iframe'), { src: to + 'frame' })); },
     form: () => { const one = Object.assign(document.createElement('form'), { action: to + 'form', method: 'post', target: 'x' }); document.body.append(one); one.submit(); },
+    sent: () => { const one = document.body.appendChild(document.createElement('form')); one.innerHTML = '<iframe name="y"></iframe><button formaction="' + to + 'sent" formtarget="y">'; one.requestSubmit(one.querySelector('button')); },
     window: () => open(to + 'window'),
     module: () => import(to + 'module'),
     worker: () => new Worker(URL.createObjectURL(new Blob(['fetch("' + to + 'worker",{mode:"no-cors"})']))),
@@ -128,7 +129,7 @@ test('nothing gets out of a panel, and it keeps nothing', async ({ web, box }) =
     page.setWindowOpenHandler(() => ({ action: 'allow', overrideBrowserWindowOptions: { show: false } }));
     void page.loadURL(address);
   }, `http://127.0.0.1:${web.outside.port}/held`);
-  await expect.poll(() => web.outside.came.map((one) => one.split('/')[1]).sort()).toEqual(expect.arrayContaining(['beacon', 'events', 'fetch', 'form', 'frame', 'image', 'leave', 'module', 'script', 'socket', 'style', 'window', 'worker', 'xhr']));
+  await expect.poll(() => web.outside.came.map((one) => one.split('/')[1]).sort()).toEqual(expect.arrayContaining(['beacon', 'events', 'fetch', 'form', 'frame', 'image', 'leave', 'module', 'script', 'sent', 'socket', 'style', 'window', 'worker', 'xhr']));
   await expect.poll(() => [...new Set(peers)].sort()).toEqual(['tcp', 'udp']);
   await web.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().filter((one) => one.webContents.getURL().startsWith('http://127.')).forEach((one) => one.destroy()));
   await pause(300);

@@ -1,3 +1,4 @@
+import { writeFileSync } from 'node:fs';
 import { expect, test } from './panel-box.ts';
 
 // An agent tries the plugin that it makes, in the real app: it reads a panel, types and clicks in it, and hears of errors.
@@ -11,7 +12,7 @@ test('an agent uses a panel of its plugin, unseen by the user and with nothing r
   const answers = web.window.locator('main');
   await expect(answers).toContainText('[1] text “Something to remember”');
   await expect(answers).toContainText('[2] submit “Add”');
-  await expect(answers).toContainText('High at noon');
+  await expect(answers).toContainText(/has “”\s*\[2\] submit “Add”\s*High at noon/); // The form was sent, emptied, and its text is in the list.
   await expect(answers).toContainText('There is no element with this number any more');
   await expect(web.window.locator('body')).not.toContainText('Errors of its code');
 });
@@ -22,9 +23,11 @@ test('it gets one picture of the panel, light at the left and dark at the right'
   await web.window.getByRole('button', { name: 'Plugins', exact: true }).click();
   await web.window.getByRole('button', { name: /studio: try/ }).first().evaluate((one) => (one as HTMLElement).click());
   await expect(web.window.locator('main')).toContainText('in light at the left and in dark at the right');
+  await web.window.getByRole('button', { name: /^Worked for/ }).click();
   await web.window.getByText('Look at a picture of the panel').click();
   const picture = web.window.locator('main img[src^="data:image/jpeg"], main img[src^="blob:"]').first();
   await expect(picture).toBeVisible();
+  if (process.env.PUFFIN_SHOTS) writeFileSync(`${process.env.PUFFIN_SHOTS}/studio.jpg`, Buffer.from((await picture.getAttribute('src'))!.split(',')[1]!, 'base64'));
   // How light each half is, from 0 to 255, and that there is something on it.
   const [left, right] = await picture.evaluate((one: HTMLImageElement) => {
     const canvas = Object.assign(document.createElement('canvas'), { width: one.naturalWidth, height: one.naturalHeight });
