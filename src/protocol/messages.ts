@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { FieldValue, From, Plugin, PluginProposal } from './plugins.ts';
 import { Problem } from './problem.ts';
-import { Access, Agent, AgentMessage, Brought, Chat, FileDiff, Item, Kept, LowRoom, Pointed, Program, Project, ProjectRepository, Prompt, Repository, Source, Task, Turn, WorkerMode } from './records.ts';
+import { Access, Agent, AgentMessage, Attachment, Brought, Chat, FileDiff, Item, Kept, LowRoom, MOST_FILES, Pointed, Program, Project, ProjectRepository, Prompt, Repository, Source, Task, Turn, WorkerMode } from './records.ts';
 
 /** Raise this when messages change in a way an older client or engine cannot follow. */
 export const PROTOCOL_VERSION = 8;
@@ -10,6 +10,11 @@ export const PROTOCOL_VERSION = 8;
 
 const id = z.string().min(1);
 const text = z.string().trim().min(1, 'Write a message first.');
+/** Ids from `addFile`, or of files that this chat has already. With them the text can be empty. */
+const files = z.array(id).max(MOST_FILES, `A message can have ${MOST_FILES} files.`).optional();
+const hasWords = ({ text, files }: { text: string; files?: string[] | undefined }) => text !== '' || !!files?.length;
+const WRITE = { message: 'Write a message first.', path: ['text'] };
+const anyText = z.string().trim();
 const nothing = z.object({});
 /** In dollars. */
 const limit = z.number().positive('A limit is more than nothing.').max(10_000).nullable();
@@ -24,6 +29,15 @@ const repositories = z.array(ProjectRepository.strict()).min(1, 'Choose a reposi
 const ask = { chatId: id, turnId: id, itemId: id };
 /** What someone changed by hand in a copy that went back to an earlier state: each file, and where that version is for 14 days. Name them when there are any. */
 const savedFiles = z.object({ saved: z.array(z.object({ path: z.string(), place: z.string() })).default([]) });
+
+/** Pictures from a video with their times in seconds. None when it cannot be decoded. */
+export const Stills = z.strictObject({
+  seconds: z.number().nonnegative().nullable(),
+  /** Null when that is not known. */
+  hasSound: z.boolean().nullable(),
+  pictures: z.array(z.strictObject({ at: z.number().nonnegative(), picture: z.string().max(1_500_000).regex(/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/) })).max(12),
+});
+export type Stills = z.infer<typeof Stills>;
 
 export const requests = {
   /** A project with this folder. When there is one that starts in it, that one is returned. */
@@ -53,7 +67,7 @@ export const requests = {
    * another mix than the project has. Refused with "not-trusted" when the user has to trust one first.
    */
   startChat: {
-    params: z.strictObject({ projectId: id, agentId: id, modelId: id, effortId: id.nullable(), /** Without it: the default of the agent. */ modeId: id.optional(), limit: limit.default(null), repositories: repositories.optional(), text, /** The engine reads the text of it, and gives it to the agent as what others wrote. */ source: Source.optional(), /** What the user pointed at in the browser. */ pointed: Pointed.optional(), messageId }),
+    params: z.strictObject({ projectId: id, agentId: id, modelId: id, effortId: id.nullable(), /** Without it: the default of the agent. */ modeId: id.optional(), limit: limit.default(null), repositories: repositories.optional(), text: anyText, files, /** The engine reads the text of it, and gives it to the agent as what others wrote. */ source: Source.optional(), /** What the user pointed at in the browser. */ pointed: Pointed.optional(), messageId }).refine(hasWords, WRITE),
     result: z.object({ chatId: id }),
   },
   /** The mode that new chats with this agent start in. It comes back as `agent.defaultModeId`. */
@@ -82,12 +96,30 @@ export const requests = {
   /** A picture that a step or message names, as a `data:` address. Null when it is gone. */
   loadPicture: { params: z.strictObject({ pictureId: id }), result: z.object({ picture: z.string().nullable() }) },
   /**
+   * Copies a file into Puffin, for a message that comes next. `from` is its full path, and `data` in base64 is for what has
+   * none, such as something pasted (20 MB at most). A folder, a file above 500 MB and one that cannot be read are refused with a
+   * sentence. What is not sent within two days goes. For a video, `video` is the path to give to `window.puffin.stillsOf`;
+   * then `addStills` with what comes of it, before the message is sent.
+   */
+  addFile: {
+    params: z.strictObject({ file: z.union([z.strictObject({ from: z.string().min(1) }), z.strictObject({ name: z.string().max(1000), data: z.string().max(28_000_000, 'This is more than 20 MB. Save it as a file first, then add that.') })]) }),
+    result: z.object({ file: Attachment, video: z.string().nullable() }),
+  },
+  addStills: { params: z.strictObject({ fileId: id, stills: Stills }), result: z.object({ file: Attachment }) },
+  /** The user took it out of a message that is not sent. Does nothing to one that was sent. */
+  removeFile: { params: z.strictObject({ fileId: id }), result: nothing },
+  /**
+   * To show a file. `picture` is a `data:` address of an image, or of the first picture from a video: at most 400 pixels, or 2000
+   * with `isLarge`. `stills` are all from a video, with `isLarge`. `path` is for `showInFinder`, and null when the file is gone.
+   */
+  loadFile: { params: z.strictObject({ fileId: id, isLarge: z.boolean().optional() }), result: z.object({ picture: z.string().nullable(), stills: z.array(z.object({ at: z.number(), picture: z.string() })), path: z.string().nullable() }) },
+  /**
    * While the agent works, the message waits in `chat.waiting` until the agent can take it. While the plan for a team
    * waits for an answer, the message goes to the agent at once, and the plan gets the state "expired": the agent can propose it again.
    */
-  sendMessage: { params: z.strictObject({ chatId: id, text, pointed: Pointed.optional(), messageId }), result: nothing },
+  sendMessage: { params: z.strictObject({ chatId: id, text: anyText, files, pointed: Pointed.optional(), messageId }).refine(hasWords, WRITE), result: nothing },
   /** Takes a waiting message back and returns its text, and what the user pointed at with it. Refused with "already-delivered" when it is too late. */
-  takeBackMessage: { params: z.strictObject({ chatId: id, messageId: id }), result: z.object({ text: z.string(), pointed: Pointed.optional() }) },
+  takeBackMessage: { params: z.strictObject({ chatId: id, messageId: id }), result: z.object({ text: z.string(), pointed: Pointed.optional(), files: z.array(Attachment).optional() }) },
   /** Sends what is still waiting after a turn was stopped or failed. */
   sendWaiting: { params: z.strictObject({ chatId: id }), result: nothing },
   /** Goes on after a turn that was stopped or failed. */
@@ -190,7 +222,7 @@ export const requests = {
    * forgets them too. What was accepted stays. With a team only when it does not work, and one that was
    * stopped only as a whole: from the message with which it began, or an earlier one. Its tasks go too. Returns what the user wrote, for the draft.
    */
-  rewind: { params: z.strictObject({ chatId: id, turnId: id }), result: z.object({ text: z.string() }) },
+  rewind: { params: z.strictObject({ chatId: id, turnId: id }), result: z.object({ text: z.string(), /** Of those messages. They can be sent again with their ids. */ files: z.array(Attachment).optional() }) },
   /** Possible while `chat.rewoundAt` is set. */
   undoRewind: { params: z.strictObject({ chatId: id }), result: savedFiles },
   /** Everything that Puffin took away or replaced and still has, newest first. Reading it can take a second. */

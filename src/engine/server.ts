@@ -22,7 +22,7 @@ import {
 } from '../protocol/index.ts';
 
 /** More than anyone writes in one message, in characters. */
-const LONGEST_REQUEST = 16 * 1024 * 1024;
+const LONGEST_REQUEST = 32 * 1024 * 1024; // A file that was pasted has no path, and is in it.
 /** A window that lets this much wait does not read any more, in bytes. It can come back and catch up. */
 const MOST_WAITING = 32 * 1024 * 1024;
 const HELLO_TIME = 5000;

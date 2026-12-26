@@ -7,6 +7,7 @@ import { studioFolder } from '../system/data-folder.ts';
 import { explained } from '../system/problems.ts';
 import type { AgentAdapter } from './agents/agent.ts';
 import { Chats } from './chats.ts';
+import { Files } from './files.ts';
 import type { Copies } from './copies.ts';
 import { addProject, updateProject } from './projects.ts';
 import { forgetAddress, forgetAllowed, openRepository, refreshUntrusted, trustRepository, updateRepository } from './repositories.ts';
@@ -53,7 +54,8 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
   const store = new Store(folder);
   const queue = new Queue();
   const kept = join(folder, 'kept');
-  const chats = new Chats(store, typeof copies === 'function' ? copies(store, queue, kept) : copies, queue);
+  const files = new Files(store, join(folder, 'files'));
+  const chats = new Chats(store, typeof copies === 'function' ? copies(store, queue, kept) : copies, queue, files);
   const moves = new Moves(store, queue, kept);
   await moves.start();
   await chats.start(agents);
@@ -67,6 +69,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
   const studio: Studio = new Studio(store, (place) => chats.folderOf(place), outside, studioFolder(folder), reserved, contracts, () => previews);
   const previews: Previews = new Previews(store, join(folder, 'previews'), { read: (chatId) => studio.read(chatId), contracts });
   await previews.start();
+  await files.purge().catch((error: unknown) => logFault('deleting files that were not sent', error));
   chats.toolsFor = (chatId, turn) => [...plugins.tools(chatId, turn), ...studio.toolsFor(chatId, turn)];
   chats.notesFor = (chat) => studio.notesFor(chat);
   await outside.start();
@@ -127,6 +130,13 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
         plugins.userActed();
         return {};
       },
+      addFile: (params) => files.add(params),
+      addStills: (params) => files.addStills(params),
+      removeFile: async (params) => {
+        await files.remove(params);
+        return {};
+      },
+      loadFile: (params) => files.load(params),
       loadPicture: ({ pictureId }) => ({ picture: store.picture(pictureId)?.data ?? null }),
       takeBackMessage: ({ chatId, messageId }) => chats.takeBackMessage(chatId, messageId),
       sendWaiting: ({ chatId }) => {
@@ -212,7 +222,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
         return {};
       },
       bringBackResult: (result) => chats.bringBackResult(result),
-      rewind: async (params) => ({ text: await chats.rewind(params) }),
+      rewind: async (params) => chats.rewind(params),
       undoRewind: ({ chatId }) => chats.undoRewind(chatId),
       answerQuestion: ({ choices, text, ...ask }) => {
         chats.answerQuestion(ask, { choices, text });
@@ -333,6 +343,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
     if (now - purgedAt >= PURGE_CHECK) {
       purgedAt = now;
       void chats.purge().then(() => chats.parkOld());
+      void files.purge().catch((error: unknown) => logFault('deleting files that were not sent', error));
       void outside.purge().catch((error: unknown) => logFault('emptying removed plugins', error));
     }
     if (server.hasWindows() && now - roomAt >= ROOM_CHECK) {

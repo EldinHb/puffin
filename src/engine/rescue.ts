@@ -1,7 +1,7 @@
 import { copyFileSync, existsSync, mkdtempSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { AgentMessage, Chat, Checkpoint, Item, Project, Repository, Task, Turn, type FreshStart, type Problem } from '../protocol/index.ts';
+import { AgentMessage, Attachment, Chat, Checkpoint, Item, Project, Repository, Task, Turn, type FreshStart, type Problem } from '../protocol/index.ts';
 import { DAMAGED } from '../system/data-folder.ts';
 import type { Job } from './jobs.ts';
 import { OutsidePlugin, PluginVersion } from './outside-plugins.ts';
@@ -145,6 +145,10 @@ function save(from: string, folder: string) {
       // An Accept that broke off holds git's lock, and only this knows how to finish it.
       for (const row of rows.job) if (json(row.body)) store.putJob(json(row.body) as Job);
       for (const row of rows.prompt) if (chats.has(String(row.chatId))) store.setPrompt(String(row.chatId), String(row.text));
+      for (const row of rows.file) {
+        const file = Attachment.safeParse(json(row.body)).data;
+        if (file && chats.has(String(row.chatId))) store.putFile(file, String(row.chatId));
+      }
       for (const row of rows.picture) if (chats.has(String(row.chatId))) store.putPicture(String(row.id), String(row.chatId), String(row.data));
       for (const row of rows.received) if (chats.has(String(row.chatId))) store.setReceived(String(row.id), String(row.chatId));
       for (const row of rows.checkpoint) {
@@ -182,7 +186,7 @@ interface Parser<T> {
 }
 
 /** All that the store has. */
-export const TABLES = ['project', 'repository', 'chat', 'turn', 'item', 'task', 'agentMessage', 'change', 'trust', 'session', 'prompt', 'received', 'checkpoint', 'process', 'setting', 'job', 'sessionBefore', 'picture', 'outsidePlugin', 'pluginVersion'] as const;
+export const TABLES = ['project', 'repository', 'chat', 'turn', 'item', 'task', 'agentMessage', 'change', 'trust', 'session', 'prompt', 'received', 'checkpoint', 'process', 'setting', 'job', 'sessionBefore', 'picture', 'file', 'outsidePlugin', 'pluginVersion'] as const;
 type Table = (typeof TABLES)[number];
 
 /** `onLoss` gets the table, or nothing when it is about all. */

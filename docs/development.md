@@ -124,6 +124,7 @@ The setup command runs outside the sandbox, before the work of the agent is in t
 | Place | Holds |
 | --- | --- |
 | `<data folder>/kept/<time>/was` | The files that an Accept replaced (`old`; `undone` beside it has what was taken back), the copy of a chat that was removed or lay still, or a git repository in a copy that was broken. What the setup command made and nobody changed is left out of a copy |
+| `<data folder>/files/<chat>/<file>` | What the user gave to an agent with a message. It goes when the removed chat is deleted. In `files/new` is what is not sent yet, for two days |
 | `/Volumes/<disk>/.puffin-kept-<your number>/<time>/was` | The same, for a project on another disk |
 | `.git/puffin-kept/<time>/was` in the user's repository | The same, when nobody may make a folder at the top of that disk |
 | `refs/puffin/kept/…` in the user's repository | Other branches, tags and stashes of a copy. These stay |
@@ -186,6 +187,10 @@ const { chatId } = await request('startChat', { projectId, agentId, modelId, eff
 - **A failed checkpoint** is an approval, “Go on without a checkpoint”. After a no the turn fails, and Continue tries again with the same message.
 - **Hidden characters** in approvals and steps arrive as `⟨U+202E⟩`. Show them as they are; the window marks them.
 - **The connection** restores itself. Requests made without one fail with code `offline`.
+- **Files with a message:** get a path from `window.puffin.chooseFiles()`, or from `pathOf(file)` for what was dropped or pasted, and give it to `addFile` as `{ from }`. Without a path, such as a picture copied from a page, give `{ name, data }`. A refusal is a sentence for the user. For a video, give the `video` that comes back to `window.puffin.stillsOf`, and that to `addStills`, before the message goes. Then send their ids as `files` with `startChat` or `sendMessage`; the text can be empty.
+  - **To show them:** `loadFile`, small or with `isLarge`. Draw only its `picture`, never the file itself: an SVG or HTML page is of kind `file` and has none.
+  - `about` of a file in a message says what the agent gets of it when that is less than all, such as twelve pictures of a video. Show it as it is.
+  - `takeBackMessage` and `rewind` return the files with the text. Put them in the draft; the same ids can be sent again in that chat.
 - **An engine that hangs:** `state.problem.code` is `engine-hangs` while `connection` stays as it was. Offer `window.puffin.restartEngine()`. The problem goes when the engine answers again.
 - **A damaged database:** `state.problem.code` is `data-damaged`, and the app waits. Offer `window.puffin.startFresh()`, and show what it returns: how many chats were saved, whether that was all, and where the damaged file is. That stays in the title bar until the user closes it (`kept` in `shell/state.ts`).
 - **Never lost, never twice:** give `startChat` and `sendMessage` a `messageId`, a new one for each message. After `offline` nobody knows whether it arrived, so send it again with the same id. The engine carries out one id once, also after a restart. `chat/sending.ts` does this for messages.

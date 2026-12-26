@@ -1,5 +1,5 @@
-import { contextBridge, ipcRenderer, webFrame } from 'electron';
-import { PROTOCOL_VERSION, type Bare, type Bridge, type BridgeEvent, type BrowserEvent, type ClientMessage, type FreshStartReply, type PanelEvent, type Problem, type Reply, type SystemEvent } from '../protocol/index.ts';
+import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron';
+import { PROTOCOL_VERSION, type Bare, type Bridge, type BridgeEvent, type BrowserEvent, type ClientMessage, type FreshStartReply, type PanelEvent, type Problem, type Reply, type Stills, type SystemEvent } from '../protocol/index.ts';
 import type { LinkEvent } from './engine-link.ts';
 
 declare const __BUILD__: string;
@@ -74,6 +74,9 @@ const bridge: Bridge = {
     });
   },
   chooseFolder: () => ipcRenderer.invoke('choose-folder') as Promise<string | null>,
+  chooseFiles: () => ipcRenderer.invoke('choose-files') as Promise<string[]>,
+  pathOf: (file) => webUtils.getPathForFile(file),
+  stillsOf: (video) => ipcRenderer.invoke('stills-of', video) as Promise<Stills>,
   restartEngine: () => ipcRenderer.invoke('restart-engine') as Promise<void>,
   startFresh: () => ipcRenderer.invoke('start-fresh') as Promise<FreshStartReply>,
   openLink: (address) => ipcRenderer.invoke('open-link', address) as Promise<void>,

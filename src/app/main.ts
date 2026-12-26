@@ -225,6 +225,13 @@ ipcMain.handle('choose-folder', async (event) => {
   return filePaths[0] ?? null;
 });
 
+ipcMain.handle('choose-files', async (event) => {
+  if (!isOurPage(event) || !window) return [];
+  return (await dialog.showOpenDialog(window, { buttonLabel: 'Add', properties: ['openFile', 'multiSelections'] })).filePaths;
+});
+
+ipcMain.handle('stills-of', () => ({ seconds: null, hasSound: null, pictures: [] }));
+
 ipcMain.handle('open-link', async (event, address: unknown) => {
   if (!isOurPage(event) || typeof address !== 'string' || !URL.canParse(address)) return;
   const { protocol, href } = new URL(address);
