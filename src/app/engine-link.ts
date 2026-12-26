@@ -6,7 +6,7 @@ import { closeSync, openSync } from 'node:fs';
 import { connect, type Socket } from 'node:net';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { EngineMessage, FreshStart, PageWork, ProblemError, readLines, toProblem, type Bare, type FreshStartReply, type ClientMessage, type Did, type Params, type Problem, type Result } from '../protocol/index.ts';
+import { EngineMessage, FreshStart, PageWork, ProblemError, readLines, STUDIO, StudioJob, toProblem, type Bare, type FreshStartReply, type ClientMessage, type Did, type Params, type Problem, type Result, type StudioDid } from '../protocol/index.ts';
 import { startProblem } from '../system/problems.ts';
 import { endEngine, watch } from './engine-process.ts';
 import type { Home } from './home.ts';
@@ -55,6 +55,8 @@ export class EngineLink {
     /** Each plugin that changed or came. `hash` is null when it is off, gone, or not from outside. */
     private readonly onPlugin: (id: string, hash: string | null) => void,
     private readonly bare: Bare | null,
+    /** What an agent wants to try in a preview. */
+    private readonly onTry: (job: StudioJob, tell: (id: string, did: StudioDid) => void) => void = () => {},
   ) {
     void this.keepConnected();
   }
@@ -188,6 +190,10 @@ export class EngineLink {
     if (message.type === 'welcome') {
       this.isKnown = true;
       this.request('leaveOutPlugins', { isOut: this.bare !== null }); // Agents get nothing of them either.
+      void this.watch({ pluginId: STUDIO, topic: 'work', params: {} }, (value) => {
+        const job = StudioJob.safeParse(value).data;
+        if (job && !this.stopped.signal.aborted) this.onTry(job, (id, did) => void this.ask('callPlugin', { pluginId: STUDIO, name: 'did', params: { id, did } }).catch(() => {}));
+      }, () => {}).catch(() => {});
       for (const one of message.snapshot?.plugins ?? []) this.onPlugin(one.id, one.isOn ? (one.outside?.hash ?? null) : null); // It can have changed while nobody was connected.
     }
     if (message.type === 'change' && message.change.type === 'plugin') this.onPlugin(message.change.plugin.id, message.change.plugin.isOn ? (message.change.plugin.outside?.hash ?? null) : null);

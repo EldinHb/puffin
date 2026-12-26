@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
+import { z } from 'zod';
 import type { EnginePlugin } from '../plugin-api/index.ts';
-import { ProblemError, toProblem } from '../protocol/index.ts';
+import { isPreview, ProblemError, STUDIO, StudioDid, toProblem } from '../protocol/index.ts';
 import { studioFolder } from '../system/data-folder.ts';
 import { explained } from '../system/problems.ts';
 import type { AgentAdapter } from './agents/agent.ts';
@@ -13,6 +14,7 @@ import { Moves } from './moves.ts';
 import { OutsidePlugins } from './outside-plugins.ts';
 import { fetchPlugin as fetchWithGit, type FetchPlugin } from './plugin-git.ts';
 import { Plugins } from './plugins.ts';
+import { Previews } from './previews.ts';
 import { Queue } from './queue.ts';
 import { logFault } from './log.ts';
 import { EngineServer } from './server.ts';
@@ -60,7 +62,10 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
   plugins.start();
   const reserved = builtIn.map(({ manifest: { id, name } }) => ({ id, name }));
   const outside = new OutsidePlugins(store, plugins, join(folder, 'plugins'), fetchPlugin, reserved);
-  const studio = new Studio(store, (place) => chats.folderOf(place), outside, studioFolder(folder), reserved, Object.fromEntries(builtIn.map(({ manifest, contract }) => [manifest.id, contract])));
+  const contracts = Object.fromEntries(builtIn.map(({ manifest, contract }) => [manifest.id, contract]));
+  const studio: Studio = new Studio(store, (place) => chats.folderOf(place), outside, studioFolder(folder), reserved, contracts, () => previews);
+  const previews: Previews = new Previews(store, join(folder, 'previews'), { read: (chatId) => studio.read(chatId), contracts });
+  await previews.start();
   chats.toolsFor = (chatId, turn) => [...plugins.tools(chatId, turn), ...studio.toolsFor(chatId, turn)];
   await outside.start();
 
@@ -254,9 +259,32 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
         await outside.undoRemove(pluginId);
         return {};
       },
-      loadPluginFont: async ({ pluginId, hash, file }) => ({ data: await outside.font(pluginId, hash, file) }),
-      callPlugin: async ({ pluginId, name, params, from }) => ({ value: await plugins.call(pluginId, name, params, from) }),
+      loadPluginFont: async ({ pluginId, hash, file }) => ({ data: isPreview(pluginId) ? previews.font(pluginId, hash, file) : await outside.font(pluginId, hash, file) }),
+      callPlugin: async ({ pluginId, name, params, from }) => {
+        // A preview never gets to what is real.
+        if (from && isPreview(from.pluginId)) return { value: await previews.call(pluginId, name, params, from) };
+        if (pluginId === STUDIO && name === 'did' && !from) {
+          const { id, did } = z.object({ id: z.string(), did: StudioDid }).parse(params);
+          previews.did(id, did);
+          return { value: {} };
+        }
+        return { value: await plugins.call(pluginId, name, params, from) };
+      },
       watchPlugin: async ({ watchId, ...what }, { send, watches }) => {
+        const { from } = what;
+        const give = (value: unknown) => send({ type: 'plugin', watchId, value });
+        if (from && isPreview(from.pluginId)) {
+          previews.watch(watches, watchId, { ...what, params: what.params, from }, give);
+          return {};
+        }
+        if (what.pluginId === STUDIO && !from && !watches.has(watchId)) {
+          const stop = what.topic === 'work' ? previews.followJobs(give) : previews.follow(studio.known(z.object({ chatId: z.string() }).parse(what.params).chatId), give);
+          watches.set(watchId, () => {
+            watches.delete(watchId);
+            stop();
+          });
+          return {};
+        }
         await plugins.watch(watches, watchId, what, (value) => send({ type: 'plugin', watchId, value }), (error) => {
           if (!(error instanceof ProblemError)) logFault(`following ${what.pluginId}`, error);
           send({ type: 'plugin-ended', watchId, problem: toProblem(explained(error)) });
@@ -310,6 +338,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
       clearInterval(clock);
       server.close();
       void plugins.close();
+      void previews.close();
       store.close();
     },
   };

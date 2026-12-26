@@ -4,7 +4,7 @@ import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import type { AgentTool, Contract, ToolTurn } from '../plugin-api/index.ts';
-import { PRODUCT, ProblemError, type Chat, type Finding, type Place, type PluginProposal, type Project } from '../protocol/index.ts';
+import { PRODUCT, ProblemError, type Chat, type Finding, type Manifest, type Place, type PluginProposal, type Project } from '../protocol/index.ts';
 import { readFolder } from '../system/plugin-files.ts';
 import { git } from './git.ts';
 import type { OutsidePlugins } from './outside-plugins.ts';
@@ -12,6 +12,7 @@ import { realPath } from './paths.ts';
 import { checkPlugin } from './plugin-folder.ts';
 import { addProject } from './projects.ts';
 import { repository, trustRepository } from './repositories.ts';
+import { checkExample, type Previews } from './previews.ts';
 import type { Store } from './store.ts';
 import { lookAtCode } from './studio-check.ts';
 import { docsOf, TOPICS, type Topic } from './studio-docs.ts';
@@ -24,7 +25,7 @@ const LONGEST_ID = 30;
 const OF_PUFFIN: [string, string][] = [['user.name', PRODUCT], ['user.email', 'puffin@localhost'], ['commit.gpgsign', 'false'], ['core.autocrlf', 'false']];
 
 /** Every agent in the project gets it, and the user can change it. */
-const NOTES = `This project is a plugin for ${PRODUCT}, the program in which you work now. You have tools for it: studio_docs says how a plugin is made and exactly what it can ask of ${PRODUCT}, so look there and do not guess. Use studio_check after your changes and repair every error. The user installs it with a button; you cannot.`;
+const NOTES = `This project is a plugin for ${PRODUCT}, the program in which you work now. You have tools for it: studio_docs says how a plugin is made and exactly what it can ask of ${PRODUCT}, so look there and do not guess. Use studio_check and studio_try after your changes and repair what is wrong. The user installs it with a button; you cannot.`;
 
 export class Studio {
   constructor(
@@ -35,6 +36,7 @@ export class Studio {
     private readonly folder: string,
     private readonly reserved: { id: string; name: string }[],
     private readonly contracts: Record<string, Contract>,
+    private readonly previews: () => Previews,
   ) {}
 
   /** A project for a new plugin, or for one that is in use. One that was made here goes on in its own project, and of any other it makes a copy with a new id. */
@@ -66,12 +68,20 @@ export class Studio {
     return this.outside.propose({ kind: 'folder', address: this.placeOf(project), branch: null }, { ...got, commit: null }, findings);
   }
 
+  /** For the preview: the files as they are now, with all that is wrong. */
+  async read(chatId: string) {
+    const { chat, project } = this.studioOf(chatId);
+    const got = await readFolder(await this.workOf(chat));
+    return { got, ...this.checked(project, got, true) };
+  }
+
   /** For agents that work on a plugin. */
   toolsFor(chatId: string, turn: ToolTurn): AgentTool[] {
     const chat = this.store.chat(chatId);
     const project = chat && this.store.project(chat.projectId);
     if (!chat || chat.byItself || !project?.studio) return [];
     const step = (action: 'read' | 'other', title: string, output: string, state: 'done' | 'failed' = 'done') => turn.step(`studio ${randomUUID()}`, { action, title, detail: null, output, state });
+    turn.signal.addEventListener('abort', () => this.previews().leave(chatId), { once: true });
     return [
       {
         name: 'studio_docs',
@@ -96,20 +106,61 @@ export class Studio {
           return text;
         },
       },
+      {
+        name: 'studio_try',
+        description: 'Uses the plugin as it is in your folder now, with the made-up answers of example.json. “open” shows a panel (the .html file) and says what is on it, with a number for all that can be clicked or typed in, and the errors of its code. “click” and “type” do something there. “run” has the code do a tool or a command. Use it after a change, to see that it works. It has no picture, so say to the user what they should look at in the preview.',
+        input: {
+          do: z.enum(['open', 'look', 'click', 'type', 'run']),
+          file: z.string().nullable().default(null).describe('For “open”: the .html file.'),
+          number: z.number().int().min(1).nullable().default(null).describe('For “click” and “type”: the number of the element, from the last look.'),
+          text: z.string().max(10_000).nullable().default(null).describe('For “type”: what is in the field after it. Of a list: the choice.'),
+          name: z.string().nullable().default(null).describe('For “run”: the name of the tool, or the id of the command.'),
+          input: z.record(z.string(), z.unknown()).default({}).describe('For “run”: what the tool gets.'),
+        },
+        call: async (given: Tried) => {
+          const title = titleOf(given);
+          try {
+            const { text, isGood } = await this.tryOut(chatId, given, turn.signal);
+            step('other', title, text, isGood ? 'done' : 'failed');
+            return text;
+          } catch (error) {
+            if (error instanceof ProblemError) step('other', title, error.message, 'failed');
+            throw error;
+          }
+        },
+      },
     ];
   }
 
+  private async tryOut(chatId: string, { do: does, file, number, text, name, input }: Tried, signal: AbortSignal): Promise<{ text: string; isGood: boolean }> {
+    const missing = (what: string) => new ProblemError('invalid', `“${does}” needs “${what}”.`);
+    if (does === 'run') {
+      if (!name) throw missing('name');
+      const value = await this.previews().tryCode(chatId, name, input);
+      return { text: typeof value === 'string' ? value : JSON.stringify(value ?? null, null, 2), isGood: true };
+    }
+    if (does === 'open' && !file) throw missing('file');
+    if ((does === 'click' || does === 'type') && number === null) throw missing('number');
+    if (does === 'type' && text === null) throw missing('text');
+    const { page, problem, errors } = await this.previews().try(chatId, does === 'open' ? { do: does, file: file! } : does === 'look' ? { do: does } : does === 'click' ? { do: does, number: number! } : { do: does, number: number!, text: text! }, signal);
+    return { text: [problem, errors.length && `Errors of its code:\n${errors.join('\n')}`, page ? `On the panel now:\n${page}` : 'The panel is empty.'].filter(Boolean).join('\n\n'), isGood: !problem && !errors.length };
+  }
+
   /** What the checker of any plugin does not say. With `isWhole` that is there too. */
-  private checked({ studio }: Project, got: Awaited<ReturnType<typeof readFolder>>, isWhole = false): { findings: Finding[] } {
+  private checked({ studio }: Project, got: Awaited<ReturnType<typeof readFolder>>, isWhole = false): { manifest: Manifest | null; findings: Finding[] } {
     const { manifest, findings } = checkPlugin(got, this.reserved);
     return {
+      manifest,
       findings: [
         ...(isWhole ? findings : []),
         ...(manifest && manifest.id !== studio ? [{ level: 'error' as const, where: 'plugin.json: id', message: `This has to stay “${studio}”, because the plugin is known by it.` }] : []),
-        ...(manifest ? lookAtCode(manifest, got.files, this.contracts) : []),
+        ...(manifest ? [...lookAtCode(manifest, got.files, this.contracts), ...checkExample(got.files, this.contracts)] : []),
       ],
     };
   }
+
+  /** Refuses a chat that is not about a plugin. */
+  known = (chatId: string) => this.studioOf(chatId).chat.id;
 
   private studioOf(chatId: string): { chat: Chat; project: Project } {
     const chat = this.store.chat(chatId);
@@ -157,6 +208,18 @@ export class Studio {
   }
 }
 
+interface Tried {
+  do: 'open' | 'look' | 'click' | 'type' | 'run';
+  file: string | null;
+  number: number | null;
+  text: string | null;
+  name: string | null;
+  input: Record<string, unknown>;
+}
+
+const titleOf = ({ do: does, file, number, name }: Tried) =>
+  does === 'open' ? `Try ${file ?? 'a panel'}` : does === 'look' ? 'Look at the panel' : does === 'run' ? `Try ${name ?? 'the code'}` : `${does === 'click' ? 'Click' : 'Type'} in the panel (${number ?? '?'})`;
+
 /** Small, and it works: a tab that keeps a list. */
 function template(id: string, name: string): Map<string, Buffer> {
   const about = {
@@ -164,7 +227,7 @@ function template(id: string, name: string): Map<string, Buffer> {
     tabs: [{ id: 'main', name: name.slice(0, 40), icon: 'extension', isInPlus: true, panel: 'main.html' }],
     commands: [{ id: 'open', name: `Open ${name.slice(0, 40)}`, icon: 'extension', opens: 'main' }],
   };
-  return new Map([['plugin.json', `${JSON.stringify(about, null, 2)}\n`], ['main.html', PAGE], ['main.js', SCRIPT]].map(([path, text]) => [path!, Buffer.from(text!)]));
+  return new Map([['plugin.json', `${JSON.stringify(about, null, 2)}\n`], ['main.html', PAGE], ['main.js', SCRIPT], ['example.json', '{\n  "answers": []\n}\n']].map(([path, text]) => [path!, Buffer.from(text!)]));
 }
 
 const PAGE = `<!doctype html>
