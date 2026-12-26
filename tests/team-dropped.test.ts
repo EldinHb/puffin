@@ -61,7 +61,7 @@ beforeAll(async () => {
   all = open(home);
   const { store, copies } = all;
   const repositories: Chat['repositories'] = [{ repositoryId: (await openRepository(store, garden)).id, access: 'change', worktree: null }];
-  store.putProject({ id: 'p', name: 'garden', createdAt: 1, repositories: [{ repositoryId: repositories[0]!.repositoryId, access: 'change' }], notes: null });
+  store.putProject({ id: 'p', name: 'garden', createdAt: 1, repositories: [{ repositoryId: repositories[0]!.repositoryId, access: 'change' }], notes: null, studio: null });
   store.putChat(aChat('lead', 'p', { repositories, worksInFolder: false }));
   store.putChat(aChat('worker', 'p', { repositories, worksInFolder: false, lead: { chatId: 'lead', itemId: 'card', name: 'Worker', isReviewer: false, taskId: null } }));
   for (const [index, id] of ['first', 'second', 'third'].entries()) store.putTask(Task.parse({ id, chatId: 'lead', workerId: 'worker', number: index + 1, title: id, text: id, after: [], isReview: false, createdAt: 1, startedAt: index + 1, question: null, handedInAt: null, summary: null, check: null, changes: [], takenInAt: null, findings: [], reviewedAt: null, droppedAt: null }));

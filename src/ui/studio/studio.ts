@@ -1,5 +1,4 @@
-import type { z } from 'zod';
-import { STUDIO, type StudioPreview, type ClientState, type Manifest, type Plugin, type Project } from '../../protocol/index.ts';
+import { STUDIO, type StudioForWindow, type ClientState, type Manifest, type Plugin, type Project } from '../../protocol/index.ts';
 import { engineState } from '../client.ts';
 import { openChat, openPluginStart } from '../chat/actions.ts';
 import { createStore } from '../lib/store.ts';
@@ -11,14 +10,8 @@ import { PREVIEW } from './names.ts';
 // Plugin Studio: a chat in which an agent makes a plugin, with a live preview beside it. All of it is an ordinary
 // chat in a project of its own; what is special is the start, the preview and "Review and install".
 
-/** What the engine offers under this name to the window, besides what is for the app. */
-interface Studio {
-  calls: Record<string, never>;
-  topics: { preview: { permission: null; params: z.ZodType<{ chatId: string }>; value: z.ZodType<StudioPreview> } };
-}
-
 /** What is in the copy of a chat, as far as it can be shown. Again at each saved change. */
-export const previews = sharedTopic(linkTo<Studio>(STUDIO), 'preview');
+export const previews = sharedTopic(linkTo<StudioForWindow>(STUDIO), 'preview');
 
 /** What the plugins in the previews call themselves, by chat. An agent can change it. */
 export const titles = createStore<Record<string, string>>({});

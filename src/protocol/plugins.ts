@@ -273,6 +273,11 @@ export const StudioPreview = z.object({
   findings: z.array(Finding),
 });
 export type StudioPreview = z.infer<typeof StudioPreview>;
+/** What the engine offers under `STUDIO` to the window, besides what is for the app. */
+export interface StudioForWindow {
+  calls: Record<string, never>;
+  topics: { preview: { permission: null; params: z.ZodType<{ chatId: string }>; value: typeof StudioPreview } };
+}
 
 const job = { id, chatId: id, pluginId: id, hash: z.string() };
 const number = z.number().int().min(1);
