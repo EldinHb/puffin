@@ -7,8 +7,10 @@ import { withFaults } from './steps.ts';
 import type { Plan } from '../src/engine/agents/agent.ts';
 import { withoutMarks } from '../src/engine/agents/fake-team.ts';
 import { LIMITS } from '../src/engine/from-before.ts';
+import { identify } from '../src/engine/leftovers.ts';
 import { LONGEST } from '../src/engine/run-command.ts';
 import { taskStatus, type Task, type TeamItem } from '../src/protocol/index.ts';
+import { asCommand } from './as-command.ts';
 import { agentThat, eventually, firstOf, naming, online, openTrusted, start, stop, TestClient } from './engine-client.ts';
 import { accept, copiesOf, filesIn, git, gitIn, home, project, read, result, write, type Begun } from './worktree-client.ts';
 import { grouped, make } from './several-client.ts';
@@ -24,7 +26,8 @@ const run = (command: string, cwd: string, signal: AbortSignal) =>
 let heard: string[] = [];
 /** What the reviewer finds, each time. */
 let reviews: { task: string; text: string }[][] = [];
-const teamAgent = agentThat(async ({ prompt, repositories: [{ folder }], team, signal }, events) => {
+const teamAgent = agentThat(async (input, events) => {
+  const { prompt, repositories: [{ folder }], team, signal } = input;
   events.session('talk');
   const text = withoutMarks(prompt ?? '');
   if (team?.role === 'reviewer') {
@@ -37,7 +40,10 @@ const teamAgent = agentThat(async ({ prompt, repositories: [{ folder }], team, s
     // One that comes back can be another than the last.
     else if (title !== undefined) tasks.set(folder, tasks.get(`${folder} ${title}`)!);
     const [first, then] = tasks.get(folder)!.split(' THEN ');
-    events.text('output', (await run(given === undefined ? then! : first!, folder, signal)) || 'done');
+    if (given?.startsWith('LEAVE ')) {
+      heard.push(input.about!);
+      await asCommand(input, events, given.slice('LEAVE '.length));
+    } else events.text('output', (await run(given === undefined ? then! : first!, folder, signal)) || 'done');
     if (tasks.get(folder)!.includes('is not needed')) team.askLead('This is not needed. What now?');
     else team.handIn('It is done.');
   } else if (/asks: This is not needed/.test(text)) {
@@ -620,4 +626,12 @@ test('a private file that the user changed after the lead got its copy is named 
   await isDone(team);
   expect(filesIn(team)?.sort()).toEqual(['added public.txt', 'added two.txt']);
   expect(result(team).repositories[0]!.notes).toEqual(['The same as local.cfg, which Puffin copied from your folder, so look whether others may see it: public.txt.']);
+});
+
+test('what a worker leaves running ends with its turn, and it is told so', async () => {
+  const { client, projectId } = await openProject();
+  const team = await together(client, projectId, { One: 'LEAVE sleep 90 > /dev/null 2>&1 < /dev/null & echo $! > pid.txt' });
+  await isDone(team);
+  expect(heard).toContainEqual(expect.stringContaining('What you leave running in the background is ended when your turn ends.'));
+  expect(identify(Number(read('pid.txt', team.copy('Lead'))))).toBeNull();
 });

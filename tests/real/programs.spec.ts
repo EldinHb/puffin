@@ -83,3 +83,34 @@ for (const agent of ['claude', 'codex'] as const) {
     expect(left(one)).toEqual([]);
   });
 }
+
+test('claude: a server goes on when the engine crashes, and ends when it is told to stop', async ({ real }) => {
+  ready(real);
+  await real.openScripted([[bash('node server.cjs > "$TMPDIR/server.log" 2>&1 < /dev/null &')]]);
+  await real.start('Go.');
+  await real.answerAll(true);
+  await real.until('Done');
+  await expect.poll(() => programs(real)[0]?.ports.length, { timeout: 15_000 }).toBe(1);
+  const [server] = programs(real);
+  const engine = real.enginePid();
+  process.kill(engine, 'SIGKILL');
+  await expect.poll(() => real.enginePid(), { timeout: 20_000 }).not.toBe(engine);
+  await expect.poll(() => programs(real)).toEqual([server]);
+  expect(await answer(server!)).toContain('count');
+  await real.quit();
+  expect(left(real)).toEqual([]);
+});
+
+test('codex: a server in its session ends with a crash of the engine, and the chat says so', async ({ codex: real }) => {
+  ready(real);
+  await real.openCodex(({ results }) => (results ? 'Ready.' : [runCodex('node server.cjs', { yield_time_ms: 1000 })]));
+  await real.start('Go.');
+  await real.answerAll(true);
+  await real.until('Done');
+  await expect.poll(() => programs(real)[0]?.ports.length, { timeout: 15_000 }).toBe(1);
+  const engine = real.enginePid();
+  process.kill(engine, 'SIGKILL');
+  await expect.poll(() => real.enginePid(), { timeout: 20_000 }).not.toBe(engine);
+  await expect.poll(() => left(real), { timeout: 15_000 }).toEqual([]);
+  await expect.poll(() => real.chat.items.at(-1), { timeout: 15_000 }).toMatchObject({ title: 'Stopped a program', detail: 'node server.cjs' });
+});

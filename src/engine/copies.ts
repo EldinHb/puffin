@@ -24,6 +24,8 @@ export interface Quiet {
  * it, and whatever needs the copies next does the same, also in the next engine.
  */
 export interface Copies {
+  /** The commands of what an agent left running in the copies of a chat, which can change files at any moment. Whoever knows it sets this. */
+  stillRuns?: (chatId: string) => string[];
   /** False when this new chat has to work in the folder itself. */
   areFor(chat: Chat, repositories: Repository[]): boolean;
   /** Whether a repository can have a copy at all. Null when it can. */

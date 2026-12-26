@@ -5,7 +5,9 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { expect, onTestFinished, test, vi } from 'vitest';
 import { LIMITS } from '../src/engine/from-before.ts';
+import { identify } from '../src/engine/leftovers.ts';
 import { Worktrees } from '../src/engine/worktrees.ts';
+import { asCommand } from './as-command.ts';
 import { eventually, stop } from './engine-client.ts';
 import { again, answerCard, answers, asked, cards, ended, pull, repo, rounds, thread, turns, watched, works, type Watched } from './watch-client.ts';
 import { copiesRoot, git, gitIn, read, write } from './worktree-client.ts';
@@ -244,4 +246,17 @@ test.each([
   thread('Do it.');
   await ended(one.client, one.chatId, 1, 60_000);
   expect(filesOf(one)).toEqual(['a.txt']);
+});
+
+test('what the agent of a watch leaves running ends with its turn, and it is told so', async () => {
+  const one = await begun();
+  works(async (input, events) => {
+    await asCommand(input, events, 'echo better > a.txt; sleep 90 > /dev/null 2>&1 < /dev/null & echo $! > pid.txt');
+    await answers(input, {});
+  });
+  thread('Do it.');
+  await ended(one.client, one.chatId);
+  expect(turns[0]!.about).toContain('What you leave running in the background is ended when your turn ends.');
+  expect(identify(Number(there('pid.txt')))).toBeNull();
+  expect(one.client.chat(one.chatId)).not.toHaveProperty('programs');
 });

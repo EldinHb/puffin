@@ -1,8 +1,11 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { beforeEach, expect, test } from 'vitest';
 import { FakeAgent } from '../src/engine/agents/fake.ts';
 import type { Host } from '../src/plugin-api/index.ts';
 import { manifest, schedules as contract, type When } from '../src/plugins/schedules/contract.ts';
 import { schedulesPlugin } from '../src/plugins/schedules/engine.ts';
+import { identify } from '../src/engine/leftovers.ts';
 import { ScriptedCopies } from '../src/engine/scripted-copies.ts';
 import type { AgentAdapter } from '../src/engine/agents/agent.ts';
 import type { Item, TeamItem } from '../src/protocol/index.ts';
@@ -227,3 +230,13 @@ test('killed at any step of a start, the next engine has one chat and one run fo
   }
   expect(deaths).toBeGreaterThanOrEqual(6);
 }, 60_000);
+
+test('what a run leaves running ends with its turn', async () => {
+  const client = await again();
+  const place = join(folder, 'pid');
+  const scheduleId = await make(client, `Go.\nleave running: sh -c 'echo $$ > ${place}; exec sleep 90'`, false);
+  const { chatId } = await client.call(part, 'runNow', { scheduleId });
+  await until(client, chatId, 'Done');
+  expect(identify(Number(readFileSync(place, 'utf8')))).toBeNull();
+  expect(client.chat(chatId)).not.toHaveProperty('programs');
+});
