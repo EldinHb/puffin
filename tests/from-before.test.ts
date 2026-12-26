@@ -2,7 +2,8 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { beforeEach, expect, test } from 'vitest';
+import { beforeEach, describe, expect, onTestFinished, test } from 'vitest';
+import { LIMITS } from '../src/engine/from-before.ts';
 import { eventually, folder as data, naming } from './engine-client.ts';
 import { accept, begin, copiesRoot, copy, filesIn, git, project, read, restart, result, settled, write, type Begun } from './worktree-client.ts';
 
@@ -130,6 +131,47 @@ test('a new file that is the same as one that Puffin copied is named as that', a
   expect(looks(begun)[1]).toEqual(notes);
   await begun.say('echo own > b.txt; echo own > shown.txt');
   expect(looks(begun)[1]).toEqual([]);
+});
+
+describe('a folder that the user chose to copy', () => {
+  const FOLDER = ['.gitignore', 'secrets/a.txt', 'secrets/deep/b.txt', 'secrets/deep/c.txt'];
+  const inFolder = { setup: SETUP, copies: ['secrets'] };
+  beforeEach(() => {
+    write('.gitignore', `${read('.gitignore')}secrets/\n`);
+    git('commit', '-qam', 'more');
+    for (const path of FOLDER.slice(1)) write(path, `${PRIVATE}${path}\n`);
+  });
+  const left = (paths: string) => `Left out, because Puffin copied ${paths.includes(',') ? 'them' : 'it'} from your folder: ${paths}.`;
+  const same = (path: string, like: string) => `The same as ${like}, which Puffin copied from your folder, so look whether others may see it: ${path}.`;
+  const other = (paths: string) => `With what Puffin copied from your folder, because the agent changed or moved it, so look whether others may see it: ${paths}.`;
+
+  test.each([
+    { name: 'a move out of it', does: 'mv secrets/a.txt shown.txt', files: ['added shown.txt'], notes: [other('shown.txt')] },
+    { name: 'a plain copy', does: 'cp secrets/deep/b.txt shown.txt', files: ['added shown.txt'], notes: [same('shown.txt', 'secrets/deep/b.txt')] },
+    { name: 'the whole folder under another name', does: 'mv secrets shown', files: ['added shown/a.txt', 'added shown/deep/b.txt', 'added shown/deep/c.txt'], notes: [other('shown/a.txt, shown/deep/b.txt, shown/deep/c.txt')] },
+    { name: 'a change inside, while git ignores it', does: 'echo more >> secrets/a.txt; echo 1 > n.txt', files: ['added n.txt'], notes: [] },
+    { name: 'a change inside, and git ignores it no longer', does: `echo more >> secrets/a.txt; echo mine > secrets/mine.txt; ${EMPTY}`, files: ['added secrets/a.txt', 'added secrets/mine.txt', 'changed .gitignore'], notes: [MADE, left('secrets/deep/b.txt, secrets/deep/c.txt'), IN_FOLDER, other('secrets/a.txt')] },
+  ])('$name', async ({ does, files, notes }) => {
+    const begun = await begin(does, inFolder);
+    expect(looks(begun)).toEqual([files, notes]);
+    rmSync(copiesRoot, { recursive: true, force: true });
+    await begun.say('echo 2 > m.txt');
+    expect(looks(begun)[0]).toEqual([...files, 'added m.txt'].sort());
+    expect(looks(begun)[1]).toHaveLength(notes.length);
+  });
+
+  test('with too many files only the folder is known, and the card says so', async () => {
+    const most = LIMITS.files;
+    onTestFinished(() => void (LIMITS.files = most));
+    LIMITS.files = 2;
+    const begun = await begin(EMPTY, inFolder);
+    expect(looks(begun)).toEqual([['changed .gitignore'], [MADE, left('secrets/'), 'What the agent made in these folders stays in its copy: out/, secrets/.', 'Puffin did not look inside this folder, because there is too much in it, so it does not know whether the agent took something from there: secrets/.']]);
+  });
+
+  test('one file of a folder that git ignores as a whole', async () => {
+    const begun = await begin(`cp secrets/a.txt shown.txt; ${EMPTY}`, { setup: 'echo built > secrets/built.js', copies: ['secrets/a.txt'] });
+    expect(looks(begun)).toEqual([['added shown.txt', 'changed .gitignore'], ['Left out, because the setup made it: secrets/built.js.', left('secrets/a.txt'), same('shown.txt', 'secrets/a.txt')]]);
+  });
 });
 
 test('what the agent itself made and git ignored is its own work', async () => {

@@ -78,6 +78,26 @@ test.each([
   expect(pushed().filter((path) => /cfg|out/.test(path))).toHaveLength(1);
 });
 
+test.each([
+  ['moved out of it', 'mv secrets/key.txt shown.txt', 'shown.txt'],
+  ['copied', 'cp secrets/key.txt shown.txt', 'shown.txt'],
+  ['changed inside', 'echo more >> secrets/key.txt', 'secrets/key.txt'],
+])('the user is asked about a file from a folder that they chose to copy: %s', async (_, command, name) => {
+  write('secrets/key.txt', PRIVATE);
+  write('secrets/other.txt', `${PRIVATE}more\n`);
+  write('.gitignore', 'secrets/\n');
+  git('add', '.gitignore');
+  git('commit', '-qm', 'ignore');
+  const one = await watched({ withLeftOut: true });
+  await one.client.ask('updateRepository', { repositoryId: one.repositoryId, copies: ['secrets'] });
+  does(command);
+  thread('Do it.');
+  const text = await go(one);
+  expect(text).toContain(`${name}, which was in the copy before the agent began`);
+  expect(text).not.toContain('other.txt');
+  expect(pushed().filter((path) => /shown|secrets/.test(path))).toEqual([name]);
+});
+
 test('a line that the agent takes out of .gitignore is asked, and what it hid does not go along', async () => {
   const one = await begun({ isOld: true });
   does('echo "# nothing" > .gitignore && echo mine > out/mine.js && mv out moved && mkdir out && mv moved/mine.js moved/mine2.js');

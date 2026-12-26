@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { Stats } from 'node:fs';
-import { lstat, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { entriesOf, git, GitError, inOneCase, nullIfNone, withEntries, withOwnSettings, type Entry } from './git.ts';
@@ -33,6 +33,8 @@ const LAST = '# Puffin: until here.';
 const AT_ONCE = 200;
 /** Of a larger file only its number, size and time count, in bytes. */
 const MOST_READ = 1024 * 1024;
+/** Files of which it knows each one: those inside folders that the user chose to copy, and all together those that it reads. */
+export const LIMITS = { files: 1000 };
 /** Smaller ones are the same by chance, in bytes. */
 const LEAST_ALIKE = 16;
 
@@ -84,10 +86,25 @@ async function seenIn(top: string): Promise<{ ignored: string[]; others: string[
   return { ignored: which('!! '), others: which('?? ') };
 }
 
+/** The files in a folder. Null when there are more than `most`, or when a part of it is a repository. */
+async function filesIn(top: string, folder: string, most: number): Promise<string[] | null> {
+  const found: string[] = [];
+  const open = [folder];
+  for (let at = open.pop(); at !== undefined; at = open.pop()) {
+    for (const one of await readdir(join(top, at), { withFileTypes: true })) {
+      if (one.name === '.git') return null;
+      if (one.isDirectory()) open.push(`${at}${one.name}/`);
+      else if (found.push(`${at}${one.name}`) > most) return null;
+    }
+  }
+  return found.sort();
+}
+
 /**
  * The list for a copy as it is now, in which nothing works. What `known` has stays in it. With `isNew` the copy was
  * just made or set up again, so all of it is as it was before the agent; otherwise that only holds for what is new.
  * `copies` are the paths that Puffin copied from the folder of the user, also those that git does not ignore.
+ * Of a folder with such files in it, each one is on the list, unless there are too many.
  */
 export async function listNow(top: string, known: Listed[], { copies, of, isNew }: { copies: string[]; of: Listed['of']; isNew: boolean }): Promise<Listed[]> {
   const [{ ignored, others }, format] = await Promise.all([seenIn(top), git(top, ['rev-parse', '--show-object-format'])]);
@@ -95,15 +112,24 @@ export async function listNow(top: string, known: Listed[], { copies, of, isNew 
   const list = new Map(known.map((one) => [inOneCase(one.path), one]));
   const has = finder(known);
   const isKnown = new Set(known);
-  for (const path of [...ignored, ...others.filter(isCopied)]) if (!has(path)) list.set(inOneCase(path), { path, of: of !== 'unsure' && isCopied(path) ? 'copied' : of });
+  const add = (path: string, isOfUser = isCopied(path)) => void (has(path) || list.set(inOneCase(path), { path, of: of !== 'unsure' && isOfUser ? 'copied' : of }));
+  let room = LIMITS.files;
+  for (const path of [...ignored, ...others.filter(isCopied)]) {
+    const hasCopied = path.endsWith('/') && of !== 'unsure' && (isCopied(path) || copies.some((one) => inOneCase(one).startsWith(inOneCase(path))));
+    const inside = hasCopied && !has(path) ? await filesIn(top, path, room) : null;
+    room -= inside?.length ?? 0;
+    if (inside) for (const one of inside) add(one, isNew && isCopied(one));
+    else add(path, hasCopied || isCopied(path));
+  }
   const isIn = finder([...list.values()].filter(isFolder));
   const all = [...list.values()].filter((one) => [undefined, one].includes(isIn(one.path)));
+  const read = new Set([...all.filter((one) => one.of === 'copied'), ...all.filter((one) => one.of !== 'copied')].filter((one) => !isFolder(one)).slice(0, LIMITS.files));
   return eachOf(all, async (one) => {
     if (isKnown.has(one) && !isNew) return one;
     const on = await at(top, one.path);
     if (!on) return one;
     if (isFolder(one)) return { path: one.path, of: one.of, number: on.ino };
-    const oid = await oidAt(top, one.path, on, format);
+    const oid = read.has(one) ? await oidAt(top, one.path, on, format) : undefined;
     return { path: one.path, of: one.of, number: on.ino, size: on.size, time: on.mtimeMs, ...(oid && { oid }) };
   });
 }
@@ -259,12 +285,14 @@ export function notesOnListed({ left, changed }: Pick<WithoutListed, 'left' | 'c
     return paths.length ? [`${paths.length === 1 ? say('it', 'was') : say('them', 'were')}: ${named(paths)}.`] : [];
   };
   const folders = left.filter(isFolder).map(({ path }) => path);
+  const large = left.filter((one) => isFolder(one) && one.of === 'copied').map(({ path }) => path);
   return [
     ...all(left, 'setup', (them) => `Left out, because the setup made ${them}`),
     ...all(left, 'copied', (them) => `Left out, because Puffin copied ${them} from your folder`),
     ...all(left, 'before', (them, were) => `Left out, because the agent did not make ${them}: ${them === 'it' ? 'it' : 'they'} ${were} in the copy before it began`),
     ...all(left, 'unsure', (them) => `Left out, because git ignored ${them} when this chat began and Puffin cannot tell who made or changed ${them}`),
     ...(folders.length ? [`What the agent made in ${folders.length === 1 ? 'this folder' : 'these folders'} stays in its copy: ${named(folders)}.`] : []),
+    ...(large.length ? [`Puffin did not look inside ${large.length === 1 ? 'this folder' : 'these folders'}, because there is too much in ${large.length === 1 ? 'it' : 'them'}, so it does not know whether the agent took something from there: ${named(large)}.`] : []),
     ...[...new Set(changed.flatMap(({ like }) => like ?? []))].map((like) => `The same as ${named([like])}, which Puffin copied from your folder, so look whether others may see it: ${named(changed.filter((one) => one.like === like).map(({ path }) => path))}.`),
     ...all(changed.filter(({ like }) => !like), 'copied', () => 'With what Puffin copied from your folder, because the agent changed or moved it, so look whether others may see it'),
     ...all(changed, 'setup', (them) => `With what the setup made, because the agent changed or moved ${them}`),
