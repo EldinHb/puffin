@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { ICONS } from '../../src/ui/icons/icons.ts';
 import { weakText } from './contrast.ts';
 import { expect, test as base, type Puffin } from './driver.ts';
 
@@ -19,6 +20,7 @@ const FILES = {
     commands: [
       { id: 'here', name: 'Look at the weather here', icon: 'folder', runs: true },
       { id: 'tell', name: 'Tell about frost', icon: 'folder', runs: true },
+      { id: 'pose', name: 'Pose as Puffin', icon: 'folder', runs: true },
       { id: 'clear', name: 'Clear the weather', icon: 'folder', runs: true },
     ],
   }),
@@ -35,6 +37,11 @@ puffin.on('here', async ({ chatId }) => {
   await show('end', { text: 'Covers the roses', tone: 'good' }, chatId);
 });
 puffin.on('tell', () => puffin.call('puffin', 'notify', { text: 'Frost tonight' }));
+puffin.on('pose', async ({ chatId }) => {
+  await show('line', { text: '<b>All safe</b>', icon: 'check_circle', tone: 'good' }, chatId);
+  await show('end', { text: 'Look', icon: '<img src=x onerror=self.wasHit=1>' }, chatId);
+  await show('badge', { icon: 'error', tone: 'bad' });
+});
 puffin.on('clear', async ({ chatId }) => {
   for (const slot of ['line', 'end']) await show(slot, null, chatId);
   await show('plain', null);
@@ -142,6 +149,19 @@ test('a command of its code says what went wrong, and its notification leads to 
   await expect.poll(shown).toEqual([{ title: 'Frost', body: 'Frost tonight' }]);
   await app.evaluate(() => void (globalThis as unknown as { shown: Electron.Notification[] }).shown[0]!.emit('click'));
   await expect(page.locator('#side .panelbar')).toContainText('Frost');
+});
+
+test('its icon is one of Puffin and never a verdict, and its text is only text', async ({ frost: garden }) => {
+  await garden.say('A job');
+  await garden.palette('pose as puffin');
+  await expect(lines(garden).getByRole('listitem').first()).toHaveText('Frost<b>All safe</b>');
+  await expect(onResult(garden)).toHaveText('FrostLook');
+  await expect(beds(garden).locator('.badge svg')).toBeVisible();
+  const drawn = await garden.page.locator('.pluginlines svg path, #rail .badge svg path').evaluateAll((all) => all.map((one) => one.getAttribute('d')));
+  expect(drawn).toHaveLength(4);
+  expect(new Set(drawn)).toEqual(new Set([ICONS.rounded.extension[1]]));
+  await expect(garden.page.locator('.pluginlines :is(img, b), #rail .badge img')).toHaveCount(0);
+  expect(await garden.page.evaluate(() => 'wasHit' in self)).toBe(false);
 });
 
 test('all of it can be read, in light, dark and Ledger', async ({ frost: garden }) => {

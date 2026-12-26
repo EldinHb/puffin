@@ -2,10 +2,11 @@ import { useMemo } from 'react';
 import type { ClientState } from '../../protocol/index.ts';
 import { engineState, useEngine } from '../client.ts';
 import type { IconName } from '../icons/icons.ts';
+import { iconNamed } from '../icons/named.ts';
 import { isRecord, isTextList } from '../lib/check.ts';
 import { savedStore } from '../lib/saved.ts';
 import { createStore, useStore } from '../lib/store.ts';
-import { iconNamed, nameIn, pluginsOn } from '../plugins/registry.ts';
+import { nameIn, pluginsOn } from '../plugins/registry.ts';
 import { arrangement, useArrangement } from '../theme/arrangement.ts';
 import { inOrder, type Arrangement } from '../theme/layout.ts';
 

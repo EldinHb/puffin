@@ -1,7 +1,8 @@
 import type { TabType, WindowPlugin } from '../../plugin-api/index.ts';
 import type { ClientState, Plugin } from '../../protocol/index.ts';
 import { engineState } from '../client.ts';
-import { ICONS, type IconName } from '../icons/icons.ts';
+import type { IconName } from '../icons/icons.ts';
+import { iconNamed } from '../icons/named.ts';
 
 // The plugins of the window. What is drawn of them comes from their manifest and stops when they are off.
 
@@ -34,9 +35,6 @@ export const pluginsOn = ({ plugins }: Pick<ClientState, 'plugins'> = engineStat
     const half = halfOf(one);
     return one.isOn && half ? [{ ...one, half }] : [];
   });
-
-/** A name in a manifest can be of an icon that this version does not have. */
-export const iconNamed = (name: string): IconName => (name in ICONS.rounded ? (name as IconName) : 'extension');
 
 /** Categories and types of tabs of plugins are named "<plugin>.<id>". */
 export const nameIn = (pluginId: string, id: string) => `${pluginId}.${id}`;

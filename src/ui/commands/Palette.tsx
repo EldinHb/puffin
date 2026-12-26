@@ -5,13 +5,14 @@ import { agentCommands, commandsKey, lookForCommands, placeOfText, promptsFor, w
 import { useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import type { IconName } from '../icons/icons.ts';
+import { iconNamed } from '../icons/named.ts';
 import { focusInside } from '../lib/focus.ts';
 import { enter } from '../lib/motion.ts';
 import { useStore } from '../lib/store.ts';
 import { placed, placeOf } from '../lib/places.ts';
 import { cx, plural } from '../lib/text.ts';
 import { activeTab, openTab } from '../panes/workspace.ts';
-import { iconNamed, pluginsOn } from '../plugins/registry.ts';
+import { pluginsOn } from '../plugins/registry.ts';
 import { settingsPages } from '../settings/pages.ts';
 import { categoriesOf, memory, paletteOpen, remember, showSide, undos } from '../shell/state.ts';
 import { allCommands, run } from './commands.ts';

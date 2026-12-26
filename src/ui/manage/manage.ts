@@ -1,9 +1,10 @@
 import { toProblem, type Manifest, type Plugin } from '../../protocol/index.ts';
 import { request } from '../client.ts';
 import type { IconName } from '../icons/icons.ts';
+import { iconNamed } from '../icons/named.ts';
 import { focusInside } from '../lib/focus.ts';
 import { openTab } from '../panes/workspace.ts';
-import { canDraw, iconNamed } from '../plugins/registry.ts';
+import { canDraw } from '../plugins/registry.ts';
 import { showSnack } from '../shell/state.ts';
 
 export const PLUGIN = 'plugin';

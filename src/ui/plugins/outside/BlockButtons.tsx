@@ -1,7 +1,8 @@
 import { MOST_TEXT } from '../../../protocol/index.ts';
 import { useEngine } from '../../client.ts';
 import { Icon } from '../../components/Icon.tsx';
-import { iconNamed, pluginsOn } from '../registry.ts';
+import { iconNamed } from '../../icons/named.ts';
+import { pluginsOn } from '../registry.ts';
 import { openPanel } from './half.tsx';
 
 /** On a code block: opens it in the tab of a plugin that knows this kind of code. */

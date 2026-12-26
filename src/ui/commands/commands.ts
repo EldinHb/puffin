@@ -7,6 +7,7 @@ import { MODE_ICONS } from '../chat/modes.ts';
 import { addRepositoryIn, placeOfTab } from '../chat/repositories.ts';
 import { choices, choose, lastChoice, resolve } from '../chat/drafts.ts';
 import { isAtWork, totalUse } from '../chat/turns.ts';
+import { iconNamed } from '../icons/named.ts';
 import { focusBack, focusInside, isWritingInTab } from '../lib/focus.ts';
 import type { IconName } from '../icons/icons.ts';
 import { addPlugin } from '../manage/manage.ts';
@@ -14,7 +15,7 @@ import { even, focusedPane, toggleZoom, turnTab } from '../panes/tree.ts';
 import { activeTab, canSplit, currentLayout, paneCount, setLayout, splitFocused, type Tab } from '../panes/workspace.ts';
 import { remember, renaming, showSide, side, showSnack, toggleSide, undo, undos } from '../shell/state.ts';
 import { closeTab } from '../tabs/kinds.tsx';
-import { iconNamed, nameIn, pluginsOn } from '../plugins/registry.ts';
+import { nameIn, pluginsOn } from '../plugins/registry.ts';
 import { canZoom, zoom, zoomBy } from '../shell/zoom.ts';
 import { appearance, chooseSeed, chooseTheme, MODES, SEEDS, seedOf, setMode, themeNow, themesOf, type Mode } from '../theme/theme.ts';
 

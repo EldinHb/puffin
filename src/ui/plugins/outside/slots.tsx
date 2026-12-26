@@ -1,13 +1,15 @@
 import type { Plugin, Shown } from '../../../protocol/index.ts';
 import { useEngine } from '../../client.ts';
-import { Icon } from '../../components/Icon.tsx';
+import { FixedIcon } from '../../components/Icon.tsx';
+import { iconInSlot } from '../../icons/named.ts';
 import { cx } from '../../lib/text.ts';
-import { iconNamed, pluginsOn } from '../registry.ts';
+import { pluginsOn } from '../registry.ts';
 import { useWhere } from '../where.ts';
 import { openPanel } from './half.tsx';
 
 // The small places that the code of plugins fills. Puffin draws them and always says whose they are, so
-// that a line can never pass for something that Puffin says itself.
+// that a line can never pass for something that Puffin says itself. The icons are fixed, because the theme of the
+// same plugin could draw another one as a check mark.
 
 const isFilled = ({ text, icon }: Shown) => text !== '' || icon !== null;
 
@@ -25,7 +27,7 @@ export function useBadge(category: string): Shown | undefined {
 export function Badge({ badge: { text, icon, tone } }: { badge: Shown }) {
   return (
     <span className={cx('badge', 'of-plugin', tone)} aria-hidden="true">
-      {text || <Icon name={iconNamed(icon!)} />}
+      {text || <FixedIcon name={iconInSlot(icon)} />}
     </span>
   );
 }
@@ -59,7 +61,7 @@ export function PluginLines({ where, projectId, chatId }: { where: 'reply' | 're
         const { name } = plugin.manifest;
         const line = (
           <>
-            <Icon name={iconNamed(icon ?? 'extension')} />
+            <FixedIcon name={iconInSlot(icon)} />
             <small>{name}</small>
             {text && <span className={tone}>{text}</span>}
           </>
