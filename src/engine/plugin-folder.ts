@@ -63,7 +63,7 @@ function manifestOf(text: Buffer | undefined, fault: Fault): Manifest | null {
   try {
     data = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(text));
   } catch (error) {
-    fault('plugin.json', `This is not JSON: ${visible((error as Error).message).slice(0, 200)}`);
+    fault('plugin.json', `There is a mistake in how this file is written, so it cannot be read: ${visible((error as Error).message).slice(0, 200)}`);
     return null;
   }
   // First, because all else can be unknown in a newer one.

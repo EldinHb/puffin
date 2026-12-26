@@ -242,7 +242,7 @@ const PAGE = `<!doctype html>
 <p>Ask the agent for what you want here.</p>
 <form>
   <label>Something to remember <input name="text" required></label>
-  <button class="main">Add</button>
+  <p><button class="main">Add</button></p>
 </form>
 <p-notice kind="bad" hidden></p-notice>
 <ul></ul>

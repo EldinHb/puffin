@@ -6,6 +6,7 @@ test('an agent uses a panel of its plugin, unseen by the user and with nothing r
   const { projectId } = await box.engine('startStudio', { name: 'Tide times', from: null });
   const text = ['{"do":"open","file":"main.html"}', '{"do":"type","number":1,"text":"High at noon"}', '{"do":"click","number":2}', '{"do":"click","number":9}'].map((one) => `studio: try ${one}`).join('\n');
   await box.engine('startChat', { projectId, agentId: 'fake', modelId: 'fake-large', effortId: null, modeId: 'plan', text });
+  await web.window.getByRole('button', { name: 'Plugins', exact: true }).click();
   await web.window.getByRole('button', { name: /studio: try/ }).first().evaluate((one) => (one as HTMLElement).click());
   const answers = web.window.locator('main');
   await expect(answers).toContainText('[1] text “Something to remember”');
@@ -18,6 +19,7 @@ test('an agent uses a panel of its plugin, unseen by the user and with nothing r
 test('it gets one picture of the panel, light at the left and dark at the right', async ({ web, box }) => {
   const { projectId } = await box.engine('startStudio', { name: 'Tide times', from: null });
   await box.engine('startChat', { projectId, agentId: 'fake', modelId: 'fake-large', effortId: null, modeId: 'plan', text: 'studio: try {"do":"open","file":"main.html"}\nstudio: try {"do":"picture"}' });
+  await web.window.getByRole('button', { name: 'Plugins', exact: true }).click();
   await web.window.getByRole('button', { name: /studio: try/ }).first().evaluate((one) => (one as HTMLElement).click());
   await expect(web.window.locator('main')).toContainText('in light at the left and in dark at the right');
   await web.window.getByText('Look at a picture of the panel').click();
