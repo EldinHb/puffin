@@ -121,6 +121,27 @@
 .waiting .dim { flex: none; }
 .waiting .dim:last-child { padding-right: 14px; }
 
+/* What an agent left running. */
+.programs { margin-bottom: 8px; padding: 2px 4px 2px 14px; border-radius: var(--r-l); background: var(--card); font-size: var(--t-small); }
+.programs li, .programs-head { display: flex; align-items: center; gap: 4px 10px; min-height: 34px; }
+.programs-head .fold { display: flex; align-items: center; gap: 6px; min-height: 28px; min-width: 0; margin-left: -4px; padding-right: 8px; border-radius: var(--r-full); color: inherit; font: inherit; white-space: nowrap; }
+.programs .ic { flex: none; width: 16px; height: 16px; color: var(--on-surface-variant); }
+.programs .icon .ic { width: 20px; height: 20px; }
+.programs code { flex: 0 1 auto; min-width: 48px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: none; padding: 0; }
+.programs small { margin-left: auto; flex: none; color: var(--on-surface-variant); }
+.programs .text { margin-left: auto; min-height: 28px; }
+.programs .ports { display: flex; flex-wrap: wrap; flex: none; gap: 0 10px; max-width: 60%; }
+.programs a { color: var(--primary); white-space: nowrap; }
+.programs a:focus-visible { outline-offset: -2px; }
+.programs .over { color: var(--on-surface-variant); opacity: .75; }
+@container (max-width: 480px) {
+  .programs li { flex-wrap: wrap; padding: 4px 0; }
+  .programs li code { flex: 1; }
+  .programs li .ports { order: 1; flex: 1 0 100%; max-width: 100%; padding-left: 26px; }
+  .programs-head { flex-wrap: wrap; }
+  .programs-head .ports { order: 1; flex: 1 0 100%; max-width: 100%; padding-left: 20px; padding-bottom: 6px; }
+}
+
 /* What plugins say at the reply box and on a result: small, and always after the name of the plugin. */
 .pluginlines { display: flex; flex-wrap: wrap; gap: 2px 4px; min-width: 0; font-size: var(--t-small); }
 .foot > .pluginlines { padding: 0 8px 6px; }

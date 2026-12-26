@@ -25,7 +25,7 @@ async function lookAtOwn(garden: Puffin, permissions: unknown[], texts: string[]
   writeFileSync(join(folder, 'plugin.json'), JSON.stringify({ id: 'own', name: 'Own', description: 'To see what is said about it.', version: '1.0', api: 1, permissions, ...(texts.length && { agent: { skills } }) }));
   await look(garden, folder);
   await expect(rights(garden)).toBeVisible();
-  rmSync(folder, { recursive: true }); // Puffin has read it.
+  return folder;
 }
 
 async function add(garden: Puffin, address: string) {
@@ -190,14 +190,16 @@ test('a theme brings its own font: for titles, not for what has to be read as it
 });
 
 test('a plugin whose files changed in the folder of Puffin does not run, says so, and can be installed again or removed', async ({ garden }) => {
-  await add(garden, 'https://example.com/moss');
+  const from = await lookAtOwn(garden, []);
+  await rights(garden).getByRole('button', { name: 'Add' }).click();
+  await expect(garden.tab('Own')).toBeVisible();
   const damage = (id: string) => {
     const own = join(garden.home, 'plugins', id);
     writeFileSync(join(own, readdirSync(own)[0]!, 'plugin.json'), '{}');
     process.kill(garden.enginePid, 'SIGKILL'); // The next one looks at them again.
   };
   const again = garden.view.getByRole('button', { name: 'Install it again' });
-  damage('moss');
+  damage('own');
   await garden.palette('plugins');
   await expect(group(garden, 'Added').locator('.item')).toContainText('Does not run');
   await expect(garden.view.getByRole('alert')).toBeVisible();
@@ -205,10 +207,12 @@ test('a plugin whose files changed in the folder of Puffin does not run, says so
   await canBeRead(garden);
   if (shots) await garden.page.screenshot({ path: `${shots}/plugin-damaged.png` });
   await again.press('Enter');
-  await expect(garden.view.getByRole('switch', { name: 'Moss' })).toBeVisible();
+  await expect(garden.view.getByRole('switch', { name: 'Own' })).toBeVisible();
   await expect(again).toHaveCount(0);
   await expect(garden.view.getByRole('alert')).toHaveCount(0);
-  await expect(garden.tab('Moss')).toBeFocused();
+  await expect(garden.tab('Own')).toBeFocused();
+
+  rmSync(from, { recursive: true });
 
   // There is a newer one meanwhile: that is not put in without a word.
   await add(garden, 'https://example.com/app-size');
@@ -252,7 +256,8 @@ test('all of it can be read, and nothing is cut off: light, dark and Ledger, bot
 test('what a plugin may read is said in whole sentences: one file, several, and several that hold keys', async ({ garden }) => {
   const right = garden.view.getByRole('listitem').filter({ hasText: 'Read these files' });
   const reads = async (...paths: string[]) => {
-    await lookAtOwn(garden, [{ right: 'files:read', paths }]);
+    const folder = await lookAtOwn(garden, [{ right: 'files:read', paths }]);
+    rmSync(folder, { recursive: true }); // Puffin has read it.
     await rights(garden).getByRole('button', { name: 'Add' }).click();
     await expect(right).toBeVisible();
   };
@@ -278,7 +283,8 @@ test('the window with rights goes round by keyboard, and keeps its answers in vi
   const { page } = garden;
   const text = Array.from({ length: 40 }, (_, at) => `Line ${at} of what agents do.`).join('\n');
   await garden.size(1100, 700);
-  await lookAtOwn(garden, ['agents:words', { right: 'files:read', paths: ['a.md', 'b.md', '.env'] }], [text, text]);
+  const folder = await lookAtOwn(garden, ['agents:words', { right: 'files:read', paths: ['a.md', 'b.md', '.env'] }], [text, text]);
+  rmSync(folder, { recursive: true });
   const asks = rights(garden);
   const list = asks.getByRole('group', { name: 'What it may do, and what it adds' });
   const unread = asks.getByRole('button', { name: /^Read: / });
@@ -301,7 +307,7 @@ test('the window with rights goes round by keyboard, and keeps its answers in vi
   await page.keyboard.press('Escape');
   await expect(asks).toHaveCount(0);
 
-  for (let step = 0; step < 8; step++) await garden.palette('zoom in');
+  for (let step = 0; step < 5; step++) await garden.palette('zoom in'); // To the end, 200%.
   for (const [width, height] of [[1100, 700], [720, 480]] as const) {
     await garden.size(width, height);
     await garden.view.getByRole('button', { name: 'See what it wants' }).press('Enter');

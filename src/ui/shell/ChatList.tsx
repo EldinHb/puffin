@@ -2,6 +2,7 @@ import { memo, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } f
 import { chatStatus, needsYou, resultStatus, toProblem, type Chat, type NeedsYouItem } from '../../protocol/index.ts';
 import { hasResultProblem } from '../chat/results.ts';
 import { goToAsk, newChat, openChat, removeChat } from '../chat/actions.ts';
+import { howMany, programCount } from '../chat/programs.ts';
 import { withoutOldRuns } from '../chat/runs.ts';
 import { request, useEngine } from '../client.ts';
 import { chatCommands, run } from '../commands/commands.ts';
@@ -118,6 +119,10 @@ export const ChatRow = memo(function ChatRow({ chatId }: { chatId: string }) {
     return now && chatStatus(now).state;
   });
   const hasProblem = useEngine((state) => hasResultProblem(state.chats.get(chatId)));
+  const running = useEngine((state) => {
+    const now = state.chats.get(chatId);
+    return now ? programCount(now) : 0;
+  });
   const isShown = useIsShown('chat', chatId);
   const isRenaming = useStore(renaming, (id) => id === chatId);
   const more = useRef<HTMLButtonElement>(null);
@@ -142,6 +147,8 @@ export const ChatRow = memo(function ChatRow({ chatId }: { chatId: string }) {
   const isStuck = chat.team?.state === 'stopped' && chat.team.problem !== null;
   const isQuiet = state === 'done' || state === 'new' || (state === 'needs-you' && !isStuck);
 
+  const about = [hasProblem && status, running > 0 && howMany(running)].filter(Boolean).join('. ') || undefined;
+
   return (
     <div
       className="chatrow"
@@ -150,8 +157,9 @@ export const ChatRow = memo(function ChatRow({ chatId }: { chatId: string }) {
         showMenu();
       }}
     >
-      <button ref={row} type="button" data-chat={chatId} data-tip={hasProblem ? status : undefined} aria-description={hasProblem ? status : undefined} className={cx('item', isShown && 'cur')} aria-current={isShown || undefined} onClick={() => openChat(chatId)} onKeyDown={onKeyDown}>
+      <button ref={row} type="button" data-chat={chatId} data-tip={about} aria-description={about} className={cx('item', isShown && 'cur')} aria-current={isShown || undefined} onClick={() => openChat(chatId)} onKeyDown={onKeyDown}>
         <span className="t">{chat.title}</span>
+        {running > 0 && <Icon name="terminal" className="running" />}
         {hasProblem && <Icon name="error" className="problem" />}
         {!isQuiet && <small className={cx(state === 'working' && 'working')}>{status}</small>}
       </button>

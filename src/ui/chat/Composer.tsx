@@ -15,6 +15,7 @@ import { choices, choose, draftFrom, drafts, lastChoice, newChatLimit, resolve, 
 import { canRead, linkIn, nameOf as nameOfSource, takeAlong } from '../plugins/git/github.ts';
 import { PluginLines } from '../plugins/outside/slots.tsx';
 import { limitChoices, limitItems, limitName, money, whyNoLimit } from './limit.ts';
+import { Programs } from './Programs.tsx';
 import { splitModels } from './models.ts';
 import { MODE_ICONS, modeItems, nextMode } from './modes.ts';
 import { Notice } from './Notice.tsx';
@@ -188,6 +189,7 @@ export function ComposerNews({ tabId, chat }: { tabId: string; chat: ChatState |
       {chat && <PluginLines where="reply" projectId={chat.chat.projectId} chatId={chat.chat.id} />}
       {from && <p className="dim from">Some of this text is from the plugin {listed(from)}. Read it before you send it.</p>}
       {chat && chat.chat.waiting.length > 0 && <Waiting chat={chat} />}
+      {chat && <Programs tabId={tabId} chat={chat} />}
       <OnItsWay chatKey={chat?.chat.id ?? tabId} waiting={chat?.chat.waiting} />
     </>
   );

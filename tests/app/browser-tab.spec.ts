@@ -426,11 +426,14 @@ test('a link opens beside its chat, once, and as a page that no agent uses; the 
   await garden.settled();
   expect.soft((await weakText(page)).weak).toEqual([]);
   if (shots) await page.screenshot({ path: `${shots}/link-setting.png` });
+  await garden.paneKey('x');
   await link('the plants').click();
   await expect.poll(own).toHaveLength(4);
   await garden.palette('safari');
   await view.getByRole('button', { name: 'In Puffin' }).click();
+  await garden.paneKey('x');
   await garden.turnPlugin('Browser');
+  await garden.paneKey('x');
   await link('the plants').click();
   await expect.poll(own).toHaveLength(5);
 });

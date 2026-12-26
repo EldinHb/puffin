@@ -1,0 +1,121 @@
+import type { Change, Program } from '../../src/protocol/index.ts';
+import { weakText } from './contrast.ts';
+import { expect, test, type Puffin } from './driver.ts';
+
+// What agents left running, above the message box and in the list of chats. What the engine says is played here.
+
+const shots = process.env.PUFFIN_SHOTS;
+const box = (garden: Puffin) => garden.page.getByRole('region', { name: 'Running programs' });
+
+type Hooked = typeof globalThis & { connection: number; seq: number };
+
+/** Lets the test speak as the engine. */
+async function hook({ app, page }: Puffin) {
+  await app.evaluate(({ BrowserWindow, ipcMain }) => {
+    const all = globalThis as Hooked;
+    ipcMain.on('engine:connect', (_, connection: number) => (all.connection = connection));
+    const contents = BrowserWindow.getAllWindows()[0]!.webContents;
+    const send = contents.send.bind(contents);
+    contents.send = (channel: string, ...rest: unknown[]) => {
+      const { seq } = (rest[1] ?? {}) as { seq?: number };
+      if (channel === 'engine:event' && seq !== undefined) all.seq = seq;
+      send(channel, ...rest);
+    };
+  });
+  await page.reload();
+}
+
+const tell = ({ app }: Puffin, change: Change) =>
+  app.evaluate(({ BrowserWindow }, change) => {
+    const { connection, seq } = globalThis as Hooked;
+    BrowserWindow.getAllWindows()[0]!.webContents.send('engine:event', connection, { type: 'change', seq, change });
+  }, change);
+
+test('what an agent left running is above the message box, with its page and Stop, and a sign in the list', async ({ garden }) => {
+  const { app, page, view } = garden;
+  await garden.say('Give me a long reply');
+  await hook(garden);
+  const row = page.locator('[data-chat]').first();
+  await expect(row).toBeVisible();
+  const chatId = (await row.getAttribute('data-chat'))!;
+  const started = new Date().setHours(9, 5, 0, 0);
+  const web: Program = { id: 'web', chatId, command: 'npm run dev', startedAt: started, ports: [5173] };
+  const api: Program = { id: 'api', chatId, command: 'node server/index.js --watch --port 8080 --inspect 9229', startedAt: started + 60_000, ports: [8080, 9229] };
+  const watch: Program = { id: 'watch', chatId, command: 'tsc --watch', startedAt: started + 120_000, ports: [] };
+  const run = (...programs: Program[]) => tell(garden, { type: 'programs', chatId, programs });
+  const picture = async (name: string) => {
+    for (const mode of ['light', 'dark']) {
+      await garden.palette(`${mode} mode`);
+      await garden.settled();
+      expect.soft((await weakText(page)).weak, `${name}, ${mode}`).toEqual([]);
+      if (shots) await page.screenshot({ path: `${shots}/${name}-${mode}.png` });
+    }
+  };
+
+  await expect(box(garden)).toHaveCount(0);
+  const message = view.locator('[data-first]');
+  await message.fill('Half a message');
+  await run(web);
+  await expect(box(garden)).toContainText('npm run dev');
+  await expect(box(garden)).toContainText('since 09:05');
+  await expect(row).toHaveAccessibleDescription('A program is running');
+  await expect(message).toBeFocused();
+  await expect(message).toHaveValue('Half a message');
+  await expect(box(garden)).toBeInViewport(); // The chat above it is long.
+  await picture('programs-one');
+
+  await run(web, api, watch);
+  await expect(row).toHaveAccessibleDescription('3 programs are running');
+  const fold = box(garden).getByRole('button', { name: '3 programs are running' });
+  await expect(box(garden).getByRole('link')).toHaveText(['localhost:5173', 'localhost:8080', 'localhost:9229']);
+  await expect(box(garden).getByRole('listitem')).toHaveCount(0);
+  await picture('programs-folded');
+  await fold.press('Enter');
+  const items = box(garden).getByRole('listitem');
+  await expect(items).toHaveCount(3);
+  await expect(items.nth(1).getByRole('link')).toHaveText(['localhost:8080', 'localhost:9229']);
+  await expect(items.nth(2).getByRole('link')).toHaveCount(0);
+  await picture('programs-open');
+  const wholeLinks = () => box(garden).evaluate((one) => [...one.querySelectorAll('a')].every((link) => link.getBoundingClientRect().right <= link.closest('.ports')!.getBoundingClientRect().right + 1 && link.closest('.ports')!.getBoundingClientRect().right <= one.getBoundingClientRect().right));
+  expect(await wholeLinks(), 'no port is cut off').toBe(true);
+  for (const [width, name] of [[1100, 'programs-1100'], [720, 'programs-720']] as const) {
+    await garden.size(width, 700);
+    await garden.settled();
+    if (shots) await page.screenshot({ path: `${shots}/${name}.png` });
+    expect(await box(garden).evaluate((one) => one.scrollWidth <= one.clientWidth), `${width}`).toBe(true);
+    expect(await wholeLinks(), `${width}`).toBe(true);
+    for (const stop of await items.getByRole('button').all()) await expect(stop).toBeInViewport({ ratio: 0.99 });
+  }
+  await garden.size(1440, 900);
+
+  // One that ends by itself keeps its place while the pointer is there, so that Stop never hits the next one.
+  const stopWatch = items.nth(2).getByRole('button');
+  await stopWatch.hover();
+  const before = (await stopWatch.boundingBox())!.y;
+  await run(api, watch);
+  await expect(items.first()).toContainText('Ended');
+  expect((await stopWatch.boundingBox())!.y).toBe(before);
+  await page.mouse.move(800, 5);
+  await expect(items).toHaveCount(2);
+
+  // Its page opens beside the chat.
+  await items.first().getByRole('link', { name: 'localhost:8080' }).click();
+  await expect(page.locator('.pane')).toHaveCount(2);
+  await expect(page.getByRole('tab', { name: /localhost:8080/ })).toHaveAttribute('aria-selected', 'true');
+
+  // Stop asks the engine for this one, and Stop all for the chat.
+  await app.evaluate(({ ipcMain }) => {
+    const asked = ((globalThis as unknown as { asked: unknown[] }).asked = []) as unknown[];
+    ipcMain.on('engine:send', (_, __, message: { method?: string; params?: unknown }) => message.method?.startsWith('stopProgram') && asked.push([message.method, message.params]));
+  });
+  const asked = () => app.evaluate(() => (globalThis as unknown as { asked: unknown[] }).asked);
+  await items.first().getByRole('button', { name: /^Stop node/ }).press('Enter');
+  await expect.poll(asked).toEqual([['stopProgram', { chatId, programId: 'api' }]]);
+  await box(garden).getByRole('button', { name: 'Stop all' }).press('Enter');
+  await expect.poll(async () => (await asked()).at(-1)).toEqual(['stopPrograms', { chatId }]);
+  await run();
+  await message.focus();
+  await expect(box(garden)).toHaveCount(0);
+  await expect(row).not.toHaveAccessibleDescription(/running/);
+  await expect(message).toHaveValue('Half a message');
+});

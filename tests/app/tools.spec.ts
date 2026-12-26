@@ -349,8 +349,8 @@ test('a terminal: gets the keys, keeps its text, and a program in it goes on wit
   await page.keyboard.press('Escape');
   await page.mouse.move(at[0] - 4, at[1]);
   await page.mouse.click(...at);
-  await expect(garden.tab('localhost:5173')).toHaveAttribute('aria-selected', 'true');
-  await expect(screen(garden)).toBeVisible();
+  await expect(garden.page.getByRole('tab', { name: 'localhost:5173' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('.xterm-accessibility-tree')).toBeVisible(); // Beside it.
   await garden.paneKey('x');
   await expect(page.getByRole('textbox', { name: 'Terminal' })).toBeFocused();
   await page.keyboard.press('Control+c');
