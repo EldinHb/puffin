@@ -98,7 +98,8 @@ export class RealApp {
       puffin.listen((event) => report(event));
     });
     await expect.poll(() => this.described?.models.length ?? 0, { timeout: 20_000 }).toBeGreaterThan(0);
-    expect(this.described!.problem).toBeNull();
+    // `claude` can say for some seconds that nobody is signed in, while somebody is. Puffin asks again by itself.
+    await expect.poll(() => this.described!.problem, { timeout: 20_000 }).toBeNull();
     if (this.chatId) await this.ask('loadChat', { chatId: this.chatId });
   }
 
@@ -154,7 +155,7 @@ export class RealApp {
   async quit() {
     const engine = this.enginePid();
     await this.app!.close();
-    process.kill(engine, 'SIGTERM');
+    end(engine);
     await expect.poll(() => isAlive(engine)).toBe(false);
   }
 
@@ -281,11 +282,22 @@ export class RealApp {
     for (const close of this.closing) close();
     await this.app?.close().catch(() => {});
     try {
-      process.kill(this.enginePid(), 'SIGTERM');
-    } catch {
-      // It stopped by itself.
+      end(this.enginePid());
+    } catch (error) {
+      if (!isCode(error, 'ENOENT')) throw error; // It never started, so there is no file with its id.
     }
     rmSync(this.home, { recursive: true, force: true, maxRetries: 10 });
+  }
+}
+
+const isCode = (error: unknown, code: string) => (error as NodeJS.ErrnoException).code === code;
+
+/** Closing the app can take so long on a busy computer that the engine stopped by itself meanwhile. */
+function end(engine: number) {
+  try {
+    process.kill(engine, 'SIGTERM');
+  } catch (error) {
+    if (!isCode(error, 'ESRCH')) throw error;
   }
 }
 

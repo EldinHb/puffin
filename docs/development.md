@@ -14,6 +14,8 @@ Needs Node 22.13 or later on macOS. `npm install`, then:
 
 These can run beside each other, also on a busy computer. Tests that need a folder outside the system's temporary one use `.test-work`. The tests with the real `git-lfs` are skipped when that program is not on your `PATH`.
 
+`npm test` starts each file with `tests/no-posting.ts`: `gh`, `glab`, `ssh` and others like them refuse, git only knows remotes on this disk, no token is there, and without that no test runs. `tests/github.ts` plays GitHub behind a stand-in for `gh`.
+
 The tests with real agents run in the environment of `tests/real/closed.ts` and in no other. `gh`, `glab`, `ssh`, `docker` and others like them are stand-ins there, git only knows remotes on this disk, and no token of yours is in it. When a real one is still in reach, the test does not start. A new program that can post goes in that list.
 
 ## Data and the engine
@@ -28,6 +30,8 @@ The engine is a process of its own. After the app quits it finishes its turns, a
 
 **Going back to an older version.** Before a new version changes the database, it keeps the whole of it as `puffin-before-v<n>-<time>.db`, for 30 days. When that copy cannot be made, nothing changes and Puffin does not start. To go back: quit Puffin and wait until its engine has stopped, move `puffin.db`, `puffin.db-wal` and `puffin.db-shm` away, and rename the copy to `puffin.db`. What you did since then is in the files that you moved.
 
+**What an older version can read.** Records are checked when they are read, and an older Puffin calls a database damaged when it meets a word that it does not know. So whoever adds a kind of item, or a value to a list of words in a stored record, raises the data version: a new step at the end of `MIGRATIONS` in `src/engine/store.ts`, an empty one when the tables stay as they are. The older Puffin then says that the data was made by a newer version. `tests/stored-values.test.ts` fails when this is forgotten. It knows the words by `tests/stored-values.json`; after raising the version, `npx vitest run tests/stored-values.test.ts -u` writes that file again. The test does not see what the engine keeps for itself, such as a job or what a plugin stores, so think of those yourself. When two branches add a step, the one that reaches the user first gets the lower number, and a step that was released never moves.
+
 **When something is wrong around it.** A data folder that cannot be used gives a system dialog, and the app ends. When the engine cannot start, its exit code says why (`src/system/problems.ts`): a damaged database, one of a newer version, a full disk, no permission. Errors of files go through `explained` there, so that a person reads which file or folder it is and what to do.
 
 **A damaged database** is found at the start with SQLite's quick check, which took 0.4 seconds for 400 MB. Nothing happens until the user chooses to start fresh. Then `src/engine/rescue.ts` reads a copy, puts what it can read in a new database, and renames the old file to `puffin-damaged-<time>.db`. Puffin never deletes that file. When the first page is damaged nothing can be read, and Puffin says that no chats were saved. Damage inside the text of one message is not found at the start, only when that chat is opened.
@@ -40,9 +44,11 @@ The engine is a process of its own. After the app quits it finishes its turns, a
 | --- | --- | --- |
 | `src/protocol` | Records, messages, the window's state, the status function | zod |
 | `src/system` | The data folder and its key, and errors of the system in words | protocol, Node |
-| `src/engine` | Store, chats, git, socket, agents | protocol, system, Node, zod |
+| `src/plugin-api` | What a plugin offers and gets | protocol, zod, types of React |
+| `src/plugins` | The built-in plugins: a contract, and what plays it, for each | protocol, plugin-api, Node, zod |
+| `src/engine` | Store, chats, git, socket, agents | protocol, system, plugin-api, plugins, Node, zod |
 | `src/app` | Electron main, preload, link to the engine | protocol, system, Node, Electron |
-| `src/ui` | The page | protocol, React |
+| `src/ui` | The page | protocol, plugin-api, the contracts in plugins, React, CodeMirror, xterm (only in `plugins/terminal/screen.ts`) |
 
 `tests/imports.test.ts` guards the last column. A new folder or package needs a line there. The product name is `PRODUCT` in `src/protocol/product.ts`.
 
@@ -55,11 +61,13 @@ The engine is a process of its own. After the app quits it finishes its turns, a
 | `worktrees.ts` | Makes a copy, keeps how it is, works out the result, plans an Accept, puts a copy back, recovers after a crash |
 | `own-repository.ts` | Makes the git repository of a copy, and carries commits, branches and large files between it and that of the user |
 | `take.ts` | Moves a branch of the user with its files. **The only code that writes in the user's folder.** `tests/take-*.test.ts` break it off, save files and make branches at every step; `tests/losses.test.ts` has each way in which it once lost work |
+| `moves.ts` | Discards, switches and pulls in the user's own repository, for the Git view. All of it goes through `take.ts`. `tests/moves.ts` breaks it off at every step |
 | `kept.ts` | Moves away instead of deleting, proves that a folder is ours, and empties what was there for 14 whole days of 24 hours on which Puffin ran, which `days.ts` counts. **The only code that deletes what could be of the user** |
 | `clone.ts` | Copies that share their room on the disk |
 | `commits.ts` | Commits and merges without files |
 | `jobs.ts` | What the engine is doing, stored before it begins |
 | `run-command.ts` | Setup and tests, at most half an hour each |
+| `refusals.ts`, `ports.ts` | What the sandbox of macOS says it refused, and what listens on the ports of this computer |
 
 A copy is `<copies>/<10 letters>/<name of the repository>`, with a git repository of its own, on a branch `puffin/<the same letters>` that only exists there. With several repositories they lie as the user's folders do, from the folder that holds them all, so `../web` keeps working. In the hidden commits (`refs/puffin/checkpoints/`) the first parent is the commit that the copy was at.
 
@@ -94,7 +102,7 @@ A copy is `<copies>/<10 letters>/<name of the repository>`, with a git repositor
 | Files marked `skip-worktree` or `assume-unchanged` | They get the work when they are there, and keep the mark. When the user changed one, Accept names it. One that a sparse checkout leaves out stays out |
 | The user is changing a file of the work, or is in a merge or rebase | Nothing changes, and the message names the file or what to finish |
 
-**With several repositories** Accept is one job. All plans are made first, and when one cannot, nothing changes and the message names it. After a crash or a fault it is finished; when that is not possible, what was done is undone; when that is not possible either, the result is “Accepted in part”, and Accept does the rest. `tests/several-crash.test.ts` and `tests/several-fault.test.ts` break it off at every step in two repositories. What changed in a repository that is only read is left out of the result, and a step says so. Two folders of one git repository, or one inside the other, cannot stand beside each other; neither can a folder without a commit.
+**With several repositories** Accept is one job. All plans are made first, and when one cannot, nothing changes and the message names it. After a crash or a fault it is finished; when that is not possible, what was done is undone; when that is not possible either, the result is “Accepted in part”, and Accept does the rest. `tests/several-crash.ts` and `tests/several-fault.ts` break it off at every step in two repositories. What changed in a repository that is only read is left out of the result, and a step says so. Two folders of one git repository, or one inside the other, cannot stand beside each other; neither can a folder without a commit.
 
 **Nothing in a copy reaches the user's repository:** not the stash, branches, tags, settings, hooks or staged files, in any mode. `tests/own-repository.test.ts` runs the git commands that would, and `begin` and `say` in `tests/worktree-client.ts` compare the user's whole repository before and after every turn. What remains: without the sandbox a command can name the user's own folder (`git -C ~/garden stash pop`). That asks and says so, whatever the allow rules say, but not in Full access. A script that does it is not seen.
 
@@ -155,6 +163,7 @@ const { chatId } = await request('startChat', { projectId, agentId, modelId, eff
 - **Before removing a chat:** `worktree.kept` names what the agent committed on other branches (`name`, such as `feature`, `tag v2` or `stash`) and where it stays (`ref`). `worktree.identity` is not for the window.
 - **Commit message:** `result.repositories[].message` has the proposal, a first line and sometimes more below an empty line. Let the user change it, and give only what they changed: `acceptResult({ ...ids, messages: [{ repositoryId, message }] })`. An empty one is refused. It stays with the result, also when Accept is refused.
 - **Rewind:** `rewind({ chatId, turnId })` takes that turn and later ones away in all copies, and returns the text for the draft. While `chat.rewoundAt` is set, `undoRewind` brings them back. What someone changed by hand in the copy before a rewind is kept in `listKept` too. After a rewind, its undo and Bring back, Puffin looks at the copies again, so the card has what the copy has. When that look fails, what you asked is done all the same and the card says that it is not whole; without a card the chat says so. The same when Puffin could not put the files in the copy: the card has the problem `outdated`, and the next message, the button or the next start does it first.
+- **A card "tests-fail" with `asksFor`:** the tests of a watch asked for these files, folders or ports (`localhost:5432`), which are closed. Offer to open each, none chosen beforehand, and say that the agent can read them too. `text` says which of them were really refused, which only the tests name, and which program listens on a port. Give what the user chose as `open` in `answerWatch`; it can refuse one, with a reason.
 - **Limit:** `chat.limit` in dollars. `usedBy(chatState)` is what the chat used, with the turn that is going on. A `limit` item waits for `answerLimit`: another limit, `none` to go on without one, or null to stop. `updateChat({ chatId, limit })` changes it at any time, also while the agent works.
 - **What agents can do:** `agent.takesMessages` is false when a message waits for the end of the turn. `agent.warnings` are for the user to read once.
 - **Notifications of the system:** `src/ui/shell/news.ts` decides what one says and when it is over, `notices.ts` beside it follows the window, and the app only shows it (`window.puffin.notify`). With `PUFFIN_HIDDEN=1` nothing is shown. macOS shows them only for a signed app; without a certificate, as with `npm start`, the app is called Electron in System Settings, and macOS may refuse.
@@ -178,11 +187,45 @@ const { chatId } = await request('startChat', { projectId, agentId, modelId, eff
 - **A damaged database:** `state.problem.code` is `data-damaged`, and the app waits. Offer `window.puffin.startFresh()`, and show what it returns: how many chats were saved, whether that was all, and where the damaged file is. That stays in the title bar until the user closes it (`kept` in `shell/state.ts`).
 - **Never lost, never twice:** give `startChat` and `sendMessage` a `messageId`, a new one for each message. After `offline` nobody knows whether it arrived, so send it again with the same id. The engine carries out one id once, also after a restart. `chat/sending.ts` does this for messages.
 
+## Plugins
+
+[tools.md](tools.md) has the design. `state.plugins` lists them; draw nothing of one that is not `isOn`. Before turning one off, say what is in `running`.
+
+- **Ask:** `request('callPlugin', { pluginId, name, params })` gives `{ value }`. Names and shapes are in `src/plugins/<id>/contract.ts`.
+- **Follow:** `request('watchPlugin', { watchId, pluginId, topic, params })` with an id of your own. The values come as events of type `plugin` with that id, the first one often before the reply. Stop with `unwatchPlugin`. After a lost connection, follow again with a new id; the first value is complete. When a topic cannot go on, an event `plugin-ended` with that id says why.
+- **`src/plugin-api/window.ts`** has the types for the window half and for the link that hides these three requests.
+- **Items** of the kinds `pull-request`, `review` and `watch` wait for the user after a turn, in Needs you too. They are answered with calls of the plugin `git`. The cards are in `src/ui/plugins/git/Cards.tsx` and `WatchCards.tsx`.
+- **An item `round`** shows one round of a watch: what came in, changed, was pushed and answered. It waits for nobody, and grows until it is "done" or "stopped".
+- **Before switching a watch on**, show `means` and `notWith` of the topic `watches`.
+- **A turn with `startedBy: 'watch'`** begins with what others wrote on GitHub, and not with a message of the user. A text item with a `source` is about that issue or pull request.
+
+With the fake agent these play in memory, and nothing is sent:
+
+| Do | Shows |
+| --- | --- |
+| Write a file with “somebody else” in it | It changes on the disk a moment later |
+| Save a file with “all at once” in it | A refusal, as of a file with mixed line ends in which too much changed |
+| Save a file with “half a character” in it | A refusal, as when the file would not read back as the text in the editor |
+| `serve`, `flood`, `exit` in a terminal | A program that goes on, 3 MB of output, the end |
+| Commit with “hook” in the message | A hook that says no |
+| Fetch, then pull | Both sides have new commits |
+| Switch branch while `src/plants.ts` is changed | A refusal |
+| Accept with `newBranch`, then `draftPulls` | A pull request to open. With `halfway` in the chat's title and two repositories, the second fails once |
+| `startReview` of 38 | A review to post |
+| `watch` 41, 42, 43, 44 | One that goes well until it is merged; one where the agent disagrees; one with a comment of a stranger; one whose tests ask for something that is closed |
+| A file `github-signed-out` in the data folder | Nobody is signed in to GitHub |
+
+With the real agents files, search, terminal, git and GitHub are real, watching too. `agent.subscription` and `agentCommands` are real with them.
+
+**A new engine half** gets all of the engine through `Host` in `src/plugin-api/engine.ts`. What changes a repository of the user goes through `host.inTurn`, or an Accept could come in between. What replaces files there goes through `host.moves`, what takes one away through `host.takeAway`. `host.git` starts no program that a repository names; only what the user asks for in the Git view runs their own git, with hooks (`src/plugins/git/own.ts`). `tests/host.test.ts` has a plugin for tests with real repositories. A plugin can give the agent of a chat tools (`tools`), but only ones that propose: their names begin with `propose_`, and they send nothing.
+
+**A chat that Puffin runs by itself** (`Chat.byItself`, opened with `host.chats.open(…, { alone })`) works on texts of others while nobody looks. The engine turns the sandbox on, refuses everything that would ask, and lets the user only read and stop it. `host.chats.goOn` begins a turn, on a commit when you give one; `work` gives what it made as a commit; `runTests` runs the tests as closed as the agent. What both see is in `src/engine/private.ts`: nothing of the user but what programs need and what `openFor` opened. `host.remote` looks at, fetches and pushes one branch, always with the commit that has to be there still. An adapter says with `worksAlone` that it can hold to `TurnInput.isAlone`; without that the engine does not start such a chat with it. `tests/real/alone.spec.ts` shows with the real programs what they cannot reach then.
+
 ## Claude Code
 
 `src/engine/agents/claude.ts` runs the `claude` you installed, through the Agent SDK. Nothing else imports the SDK, and `overrides` in `package.json` keeps npm from downloading the SDK's own copy of `claude`. Each turn is one process that resumes the session. Tested with Claude Code 2.1.358 and SDK 0.3.358; it needs 2.1.327 or later. After a rewind it goes on in a fork at the last message that still counts. The cost is asked after each step, with a function of the SDK that is still marked as experimental, so that a limit stops a turn halfway; without it the limit counts from the end of the turn.
 
-**Sign-in** happens in `claude` itself. Puffin only asks it whether somebody is signed in, and passes the environment of your shell on, as a terminal does. While something is wrong it looks again every five seconds. A no stops nobody, because `claude` can say it wrongly, also for a minute on end: the agent stays as it was, and after three in a row a quiet line says what `claude` says. Only a turn that fails on it counts. When the agent did nothing yet, Puffin tries that turn twice more, three seconds apart, and then the chat says what to do. The same goes for the other agents. The log has when `claude` began to say no, and when it stopped.
+**Sign-in** happens in `claude` itself. Puffin only asks it whether somebody is signed in, and passes the environment of your shell on, as a terminal does. While something is wrong it looks again every five seconds. A no stops nobody, because `claude` can say it wrongly, also for a minute on end: the agent stays as it was, and after three in a row a quiet line says what `claude` says. Only a turn that fails on it counts. What starts by itself, such as a watch, does wait for a yes (`chats.signedOut` for a plugin), or it would fail all night. When the agent did nothing yet, Puffin tries that turn twice more, three seconds apart, and then the chat says what to do. The same goes for the other agents. The log has when `claude` began to say no, and when it stopped.
 
 **The environment** of the agent is that of your terminal, with your GitHub tokens and SSH agent, because signing in, projects and `gh` need it. With the sandbox on, those two are taken out. Puffin's own git commands get only a few variables, such as `PATH` and `HOME`.
 
@@ -293,6 +336,8 @@ A project can be a part of its repository or a linked worktree. Worktrees that t
 | `panes` | `tree.ts` is the layout, as plain functions. `workspace.ts` says what is open. `WorkArea.tsx` draws it |
 | `tabs` | The types of tabs. A new type is one entry in `kinds.tsx` |
 | `commands` | `commands.ts` is the one list that the palette, pane keys, menus and buttons read |
+| `plugins` | `registry.ts` joins manifests with the window halves; `link.ts` hides the three requests. A new half is a folder here and one name in `addPlugins` (`main.tsx`) |
+| `editor` | CodeMirror without React: `editor.ts` what it does, `look.ts` its colours from tokens |
 | `chat`, `settings`, `shell` | What is in a tab, and what is around the panes |
 | `theme` | `tokens.ts` lists every token and theme; `colour.ts` makes all colours from one |
 | `lib` | Small stores, saved state, focus and motion |
@@ -307,6 +352,10 @@ Rules that keep it calm:
 - **`content-visibility: hidden` never on a size container:** Chromium 156 then crashes when something reads the styles of the page. That is why `.content` holds a `.view`.
 - **A message is always somewhere you can see it:** in the box, on its way (`chat/sending.ts`), or in the chat. It keeps its `messageId` until the engine answers, so it can go again after a lost connection. When it is refused, the text goes back in the box, or in a new chat when its own is gone.
 - **Messages with Undo, the strip with pane keys and news about the engine share the title bar,** one at a time, because there they cover nothing.
+- **An editor or terminal gets the keys that `data-own-keys` gives it** (`commands/keys.ts`): `tab` for the Tab key, `all` for all but Command K, zoom and the pane keys.
+- **`changes/DiffFile.tsx`** draws what changed in one file, for the changes of a chat and for those of the user. It loads again when its `version` is another one.
+- **Work in a repository waits its turn** (`plugins/git/repository.ts`): nothing the user does while a pull goes on is lost.
+- **A plugin without a window half is not drawn,** also not in Settings.
 - **Approvals use no token of the theme** (`styles/approval.css`), and mark characters that would be invisible.
 - **Modes in the window** are in `chat/modes.ts`: icons, the mode a new chat starts with, and which one Shift + Tab or a ready plan proposes. Never full access by itself. A mode chosen in one new chat does not carry over to the next; the default is the engine's `defaultModeId`.
 - **Agent text** goes through `chat/markdown`. HTML in it stays text and pictures are not loaded. Links open with `window.puffin.openLink`, which only takes web and mail addresses.
@@ -376,11 +425,16 @@ A word in the message chooses what it does:
 | `long` | About eight seconds of Markdown: headings, code, a table, many paragraphs |
 | `job` in the first message | Work in copies, with an open result. Of a repository with commands, the setup and tests run; one with `fail` in it fails |
 | `clash`, `editing`, `unplugged`, `halfway` in that same message | The first Accept is refused by newer commits, by a file you are editing, because the repository is away, or is done in part (with two repositories) |
-| `clash` and `unsolved` in that same message | After “Let the agent solve it” a file still clashes (`clashes`), until the agent goes on or you say that you solved it (`lookAgain`) |
+| `torn` in that same message | The first Accept is broken off before any repository has the work. With another commit message the next one is refused, as one that is half done |
+| `unfinished` in that same message | The first Accept is half done. Throwing away and rewinding are refused until Accept, or a message, finishes it |
+| `jammed` in that same message | Puffin cannot put the files in the copy after a rewind or after throwing away. “Bring it up to date” or a message does it |
+| `clash` and `unsolved` in that same message | After “Let the agent solve it” a file still clashes (`clashes`), until the agent goes on or you say that you solved it (`lookAgain`). With `stubborn` too: the first time that you say so it still clashes. With `photo` too: what clashes is a picture that is no change |
+| `unreadable` | Puffin cannot look at what that turn changed, until “Bring it up to date” |
 | `rewritten` in the first message | The first Accept is refused, because the branch was rewritten (`outdated`). Bringing it up to date starts no turn |
 | `program`, `picture`, later too | A file that can now be run as a program (`canRun`); one that is not text (`isBinary`) |
 | `both`, `submodule`, `hook`, `why`, later too | Changes in every repository; a gap; a commit hook that Accept does not run (`skippedHooks`); a turn that changes nothing |
 | `other branch` | Commits on `feature` in the copy, which are not in the result (`worktree.kept`), for removing the chat |
+| `take the rest back`, `leave out`, later too | The agent takes back what is not accepted yet; Puffin leaves changes out and says so in the chat (`about` of a step) |
 | `large` | A changed file of 20,000 lines |
 | `newer` in the first message | Accept finds three newer commits on the branch and takes the work in beside them (`accepted.newer`) |
 | `elsewhere`, `saving` in the first message | Accept only moves the branch (`accepted.isElsewhere`); a file was saved during it (`accepted.saved`) |

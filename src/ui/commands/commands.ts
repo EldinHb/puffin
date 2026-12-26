@@ -1,17 +1,19 @@
 import { toProblem } from '../../protocol/index.ts';
 import { engineState } from '../client.ts';
 import { openChanges } from '../changes/open.ts';
-import { closeTab, modeOf, newChat, openFolder, openNewChat, removeChat, setLimit, stopTurn } from '../chat/actions.ts';
+import { modeOf, newChat, openFolder, openNewChat, removeChat, setLimit, stopTurn } from '../chat/actions.ts';
 import { limitChoices, limitName, whyNoLimit } from '../chat/limit.ts';
 import { MODE_ICONS } from '../chat/modes.ts';
 import { addRepositoryIn, placeOfTab } from '../chat/repositories.ts';
 import { choices, choose, lastChoice, resolve } from '../chat/drafts.ts';
 import { isWorking, totalUse } from '../chat/turns.ts';
-import { focusInside, focusTab } from '../lib/focus.ts';
+import { focusBack, focusInside, isWritingInTab } from '../lib/focus.ts';
 import type { IconName } from '../icons/icons.ts';
 import { even, focusedPane, toggleZoom, turnTab } from '../panes/tree.ts';
 import { activeTab, canSplit, currentLayout, paneCount, setLayout, splitFocused, type Tab } from '../panes/workspace.ts';
 import { remember, renaming, showSide, side, showSnack, toggleSide, undo, undos } from '../shell/state.ts';
+import { closeTab } from '../tabs/kinds.tsx';
+import { iconNamed, nameIn, pluginsOn } from '../plugins/registry.ts';
 import { canZoom, zoom, zoomBy } from '../shell/zoom.ts';
 import { appearance, MODES, SEEDS, setAppearance, type Mode } from '../theme/theme.ts';
 import { THEMES, type ThemeId } from '../theme/tokens.ts';
@@ -80,7 +82,7 @@ function changesCommand({ kind, about }: Tab): Command[] {
 /** For a chat that may not have started. */
 function repositoryCommand(tab: Tab): Command[] {
   const place = placeOfTab(tab);
-  if (!place || place.cannotAdd) return [];
+  if (!place || place.cannotAdd || (tab.about && engineState().chats.get(tab.about)?.chat.byItself)) return [];
   return [{ id: 'repository', name: 'Add a repository', also: 'second project folder several', icon: 'folder', leaves: true, run: () => addRepositoryIn(tab) }];
 }
 
@@ -120,6 +122,18 @@ function modeCommands(tab: Tab): Command[] {
     run: () => mode!.pick(one),
   }));
 }
+
+/** What the plugins that are on can do now. */
+const pluginCommands = () =>
+  pluginsOn().flatMap(({ id, manifest, half }) => {
+    const own = half.commands?.() ?? {};
+    return manifest.commands.flatMap((about): Command[] => {
+      const one = own[about.id];
+      if (!one) return [];
+      const { name, also, icon, paneKey } = about;
+      return [{ id: nameIn(id, about.id), name, also, icon: iconNamed(icon), leaves: true, ...(paneKey && { key: paneKey.toUpperCase() }), cannot: one.cannot ?? false, run: one.run }];
+    });
+  });
 
 async function openFolderInNewChat() {
   try {
@@ -172,6 +186,7 @@ export function allCommands(): Command[] {
     ...modeCommands(tab),
     ...(tab.about === null ? repositoryCommand(tab) : []),
     ...limitCommands(tab),
+    ...pluginCommands(),
     { id: 'zoom-in', cannot: !canZoom(1) && 'This is as large as it goes.', name: 'Zoom in', also: 'larger bigger text size', icon: 'search', run: () => zoomBy(1) },
     { id: 'zoom-out', cannot: !canZoom(-1) && 'This is as small as it goes.', name: 'Zoom out', also: 'smaller text size', icon: 'search', run: () => zoomBy(-1) },
     { id: 'actual-size', cannot: zoom.get() === 1 && 'This is the actual size.', name: 'Actual size', also: 'zoom reset 100%', icon: 'search', run: () => zoom.set(1) },
@@ -190,6 +205,7 @@ export function allCommands(): Command[] {
 /** Runs a command and leaves the focus where it was useful. */
 export function run(command: Command) {
   remember(`cmd:${command.id}`);
+  const wasWriting = isWritingInTab();
   command.run();
-  if (!command.leaves) focusTab();
+  if (!command.leaves) focusBack(wasWriting);
 }

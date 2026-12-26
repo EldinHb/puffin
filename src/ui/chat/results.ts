@@ -1,12 +1,13 @@
 import { chatStatus, ProblemError, toProblem, type ChatState, type Chat, type Problem, type ResultItem } from '../../protocol/index.ts';
-import { engineState, request, showItem, subscribe } from '../client.ts';
+import { engineState, onBack, request, showItem, subscribe } from '../client.ts';
 import { focusInside } from '../lib/focus.ts';
+import { isOver } from '../lib/problems.ts';
 import { createStore } from '../lib/store.ts';
 import { activeTab, findTab } from '../panes/workspace.ts';
 import { forgetUndo, say, showSnack, type Undo } from '../shell/state.ts';
 import { attempt, setProblem } from './actions.ts';
 import { addToDraft, drafts, setDraft } from './drafts.ts';
-import { changedMessages, forgetMessages } from './messages.ts';
+import { changedMessages, forgetMessages, markUnused } from './messages.ts';
 import { tellReplaced } from './replaced.ts';
 import { isWorking } from './turns.ts';
 
@@ -21,6 +22,7 @@ interface Dealing {
 
 /** What goes on with a result, or went wrong with it. Shown in its card, by the id of the item. */
 export const dealings = createStore<Record<string, Dealing | undefined>>({});
+onBack(() => dealings.set((now) => Object.fromEntries(Object.entries(now).filter(([, dealing]) => !isOver(dealing?.problem)))));
 
 const SOON = 300;
 
@@ -61,14 +63,44 @@ async function deal(result: ResultItem, name: string, done: string | null, work:
 
 const naming = ({ chatId, turnId, id }: ResultItem) => ({ chatId, turnId, itemId: id });
 
-export const accept = (result: ResultItem) =>
+type Sent = ReturnType<typeof changedMessages>;
+
+/** What ends looking at the messages of the last Accept, by chat. */
+const looking = new Map<string, () => void>();
+
+/** Sees whether the engine takes the messages of this Accept back. That can be told after the reply, so it looks until the next Accept. */
+function followMessages({ chatId, id, repositories }: ResultItem, sent: Sent) {
+  looking.get(chatId)?.();
+  looking.delete(chatId);
+  if (!sent.length) return;
+  const taken = new Set<string>();
+  const stop = subscribe(() => {
+    const item = engineState().chats.get(chatId)?.items.find((one) => one.id === id);
+    if (item?.kind !== 'result') return;
+    for (const { repositoryId, message } of sent) {
+      const now = item.repositories.find((one) => one.repositoryId === repositoryId)?.message;
+      const before = repositories.find((one) => one.repositoryId === repositoryId)!.message;
+      if (now === message) taken.add(repositoryId);
+      else if (now === before && taken.delete(repositoryId)) markUnused(chatId, repositoryId, before, message);
+    }
+  });
+  looking.set(chatId, stop);
+}
+
+/** Into the branch where the work began, or into a new one, which leaves the branch and the files of the user as they are. */
+export const accept = (result: ResultItem, newBranch?: string) =>
   deal(result, 'Accepting', 'Accepted', async () => {
-    await request('acceptResult', { ...naming(result), messages: changedMessages(result) }).catch((error: unknown) => {
+    // The rest goes where the first part went.
+    const into = newBranch ?? result.repositories.find(({ accepted }) => accepted?.isNewBranch)?.accepted?.branch;
+    const messages = changedMessages(result);
+    followMessages(result, messages);
+    await request('acceptResult', { ...naming(result), messages, ...(into && { newBranch: into }) }).catch((error: unknown) => {
       // The engine keeps this with the result, unless the disk is too full for that as well. It has to show all the same.
       if (error instanceof ProblemError && error.problem.code === 'disk-full' && result.state === 'open') showItem({ ...result, problem: error.problem });
       throw error;
     });
     forgetMessages(result.chatId);
+    setProblem(result.chatId, undefined); // Such as that this had to be finished first.
   });
 
 /** How often a result became something else under the same id, so that its lines are read again. */
@@ -76,21 +108,25 @@ export const renewed = createStore<Record<string, number | undefined>>({});
 const renew = ({ id }: ResultItem) => renewed.set((now) => ({ ...now, [id]: (now[id] ?? 0) + 1 }));
 
 /** Puts the work on the branch as it is now. The agent solves what clashes, and a new result comes from that. Without a clash this one changes. */
-export const solve = (result: ResultItem) =>
-  deal(result, 'Getting the newer commits', null, async () => {
+export const solve = (result: ResultItem) => {
+  const isUnseen = engineState().chats.get(result.chatId)?.turns.at(-1)?.isUnseen;
+  return deal(result, isUnseen ? 'Looking at the copy' : 'Getting the newer commits', null, async () => {
     await request('solveConflict', naming(result));
     renew(result);
     const chat = engineState().chats.get(result.chatId);
-    if (chat && !isWorking(chat)) say('The work is up to date now');
+    if (chat && !isWorking(chat)) say(isUnseen ? 'The result has all of the work now' : 'The work is up to date now');
   });
+};
 
 /** The user solved what clashed in the copy. */
 export const lookAgain = (result: ResultItem) =>
   deal(result, 'Looking at the copy', null, async () => {
     await request('lookAgain', naming(result));
     renew(result);
-    const now = resultOf(engineState().chats.get(result.chatId), result.id);
-    if (now) say(now.problem?.message ?? 'Nothing clashes any more');
+    const problem = resultOf(engineState().chats.get(result.chatId), result.id)?.problem;
+    // The same words as before would look as if nothing happened.
+    if (problem) throw new ProblemError(problem.code, `Puffin looked again. ${problem.message}`, problem.fix);
+    say('Nothing clashes any more');
   });
 
 export const bringBack = (result: ResultItem) => deal(result, 'Bringing the changes back', 'The changes are back', () => askBack(result));
@@ -135,12 +171,23 @@ function forgetWhenGone({ chatId, id }: ResultItem, undo: Undo) {
 const taken = new Map<string, string>();
 
 export async function rewind(chatId: string, turnId: string) {
-  await attempt(chatId, async () => {
-    const { text } = await request('rewind', { chatId, turnId });
+  const before = engineState().chats.get(chatId);
+  const asked = before?.items.find((item) => item.turnId === turnId && item.kind === 'text' && item.from === 'user');
+  const giveBack = (text: string) => {
     taken.set(chatId, text);
     addToDraft(chatId, text);
-    say('Chat and code are back to before that message');
     focusInside(findTab('chat', chatId)?.id ?? activeTab().id);
+  };
+  await attempt(chatId, async () => {
+    try {
+      giveBack((await request('rewind', { chatId, turnId })).text);
+      say('Chat and code are back to before that message');
+    } catch (error) {
+      // The chat can be rewound although the files are not back yet. What the user wrote is not in it any more then.
+      const now = engineState().chats.get(chatId);
+      if (asked?.kind === 'text' && now && now.chat.rewoundAt !== before!.chat.rewoundAt) giveBack(asked.text);
+      throw error;
+    }
   });
 }
 

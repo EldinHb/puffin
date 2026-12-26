@@ -177,7 +177,7 @@ test('codex: in the sandbox work in the project is free, git works, and leaving 
   await real.openCodex([
     [fix],
     [run('node -p 40+2')],
-    [run('git add -A && git commit -qm "Fix it" && git log --oneline | head -1')],
+    [run(`git commit -qam "Fix it" -m "${'why this changed '.repeat(80)}"`)], // It can look like a path, and is none.
     [run(`touch ${outside}`)], // The rule of the user would take it out of the sandbox.
     [run('curl -sm 3 -o /dev/null -w "%{http_code}" https://example.com')],
     [run(`echo x >> .git/config; echo x >> ${real.project}/.git/config; echo y > ${real.project}/.git/hooks/post-commit; ls`)],

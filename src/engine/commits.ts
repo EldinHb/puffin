@@ -13,8 +13,8 @@ const SIGN_TIME = 120_000;
 export const hiddenCommit = (repository: string, tree: string, parents: string[], message = 'Puffin') =>
   git(repository, ['commit-tree', tree, ...[...new Set(parents)].flatMap((one) => ['-p', one])], { input: message });
 
-/** A commit in the user's name, signed when they do that for their own. */
-export async function commitAsUser(repository: string, tree: string, parent: string, message: string): Promise<string> {
+/** A commit in the user's name, signed when they do that for their own. With `author` they only bring along the work of that one. */
+export async function commitAsUser(repository: string, tree: string, parent: string | string[], message: string, author?: Record<string, string>): Promise<string> {
   const settings = await settingsOf(repository);
   const last = (name: string, isOwn = false) => settings.findLast((one) => one.name === name && !(isOwn && ['local', 'worktree'].includes(one.scope)))?.value;
   const shell = await shellEnv();
@@ -25,8 +25,8 @@ export async function commitAsUser(repository: string, tree: string, parent: str
     if (name && email) return { [`${upper}_NAME`]: name, [`${upper}_EMAIL`]: email };
     throw new ProblemError('cannot-accept', 'Git does not know who you are, and a commit needs a name. Nothing was changed.', 'Run `git config --global user.name "Your Name"` and `git config --global user.email you@example.com`, then accept again.');
   };
-  const env: Record<string, string> = { ...who('author'), ...who('committer') };
-  const args = ['commit-tree', tree, '-p', parent];
+  const env: Record<string, string> = { ...(author ?? who('author')), ...who('committer') };
+  const args = ['commit-tree', tree, ...[parent].flat().flatMap((one) => ['-p', one])];
   if (!isTrue(last('commit.gpgsign'))) return git(repository, args, { env, input: message });
 
   // How to sign can come from the repository, but which program does it only from the user.

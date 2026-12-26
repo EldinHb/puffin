@@ -1,0 +1,25 @@
+{
+  "data": {
+    "a": {
+      "p1": {
+        "state": "MERGED"
+      },
+      "p2": null
+    }
+  },
+  "errors": [
+    {
+      "type": "NOT_FOUND",
+      "path": [
+        "<text>"
+      ],
+      "locations": [
+        {
+          "line": "<number>",
+          "column": "<number>"
+        }
+      ],
+      "message": "<text>"
+    }
+  ]
+}

@@ -18,7 +18,8 @@ const CLAUDE_SETTINGS = ['.claude/settings.json', '.claude/settings.local.json']
 const MOST_NAMED = 50;
 const MAX_SETTINGS = 256 * 1024;
 
-const RUNS_PROGRAM = /^(core\.(sshcommand|gitproxy|editor|pager|askpass|alternaterefscommand)|sequence\.editor|credential\.(.*\.)?helper|diff\.(external|.*\.(command|textconv))|merge\..*\.driver|gpg\.(.*\.)?program|remote\..*\.(uploadpack|receivepack|vcs)|hook\..*\.command|alias\..*|pager\..*|(diff|merge)tool\..*\.cmd|submodule\..*\.update|include\.path|includeif\..*\.path)$/i;
+/** Git settings that start something, besides filters, hooks and a watcher. */
+export const RUNS_PROGRAM = /^(core\.(sshcommand|gitproxy|editor|pager|askpass|alternaterefscommand)|sequence\.editor|credential\.(.*\.)?helper|diff\.(external|.*\.(command|textconv))|merge\..*\.driver|gpg\.(.*\.)?program|remote\..*\.(uploadpack|receivepack|vcs)|hook\..*\.command|alias\..*|pager\..*|(diff|merge)tool\..*\.cmd|submodule\..*\.update|include\.path|includeif\..*\.path)$/i;
 
 /** Throws a problem that says what is wrong when Puffin cannot read this folder. */
 export function checkFolder(folder: string, after = 'choose the folder again') {

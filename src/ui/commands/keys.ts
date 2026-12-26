@@ -1,7 +1,9 @@
-import { focusTab, isEditingText, moveThroughPanes, tabElement } from '../lib/focus.ts';
+import type { ClientState } from '../../protocol/index.ts';
+import { focusBack, focusTab, isEditingText, isWritingInTab, moveThroughPanes, tabElement } from '../lib/focus.ts';
 import { focusedPane, push, resizePane, type Edge } from '../panes/tree.ts';
 import { activeTab, area, currentLayout, focusNeighbour, setLayout } from '../panes/workspace.ts';
 import { closeMenu, openPalette, paletteOpen, paneKeys, say, showSnack, side, undo, undos } from '../shell/state.ts';
+import { pluginsOn } from '../plugins/registry.ts';
 import { titleOf } from '../tabs/kinds.tsx';
 import { cancelDrag, isDragging } from '../panes/drag.ts';
 import { allCommands, commands, run } from './commands.ts';
@@ -17,7 +19,7 @@ interface KeyHelp {
 }
 
 /** For the strip and for Settings. The keys of single letters are the ones in commands.ts. */
-export const PANE_KEYS: KeyHelp[] = [
+const PANE_KEYS: KeyHelp[] = [
   { keys: '← ↑ ↓ →', does: 'Go to another pane', short: 'Move' },
   { keys: 'Shift + arrow', does: 'Push the tab to a side', short: 'Push tab' },
   { keys: IS_MAC ? 'Option + arrow' : 'Alt + arrow', does: 'Resize the pane', short: 'Resize' },
@@ -31,9 +33,21 @@ export const PANE_KEYS: KeyHelp[] = [
   { keys: 'Esc', does: 'Leave pane keys', short: 'Done' },
 ];
 
+/** Those of plugins stand before the sidebar. */
+export function paneKeysOf(state: Pick<ClientState, 'plugins'>): KeyHelp[] {
+  const added = pluginsOn(state).flatMap(({ manifest }) =>
+    manifest.commands.flatMap(({ name, paneKey }) => (paneKey ? [{ keys: paneKey.toUpperCase(), does: name, short: manifest.name }] : [])),
+  );
+  return [...PANE_KEYS.slice(0, -2), ...added, ...PANE_KEYS.slice(-2)];
+}
+
 export const WINDOW_KEYS: KeyHelp[] = [
   { keys: IS_MAC ? 'Command + - 0' : 'Control + - 0', does: 'Zoom in, zoom out, actual size' },
   { keys: IS_MAC ? 'Command Z' : 'Control Z', does: 'Take back what you removed, when you are not typing' },
+  { keys: IS_MAC ? 'Command S' : 'Control S', does: 'Save a file' },
+  { keys: IS_MAC ? 'Command F' : 'Control F', does: 'Find in the open file' },
+  { keys: 'Escape, then Tab', does: 'Leave the editor of a file, where Tab indents' },
+  { keys: 'Space, Delete', does: 'In Git: tick a file for the next commit, or discard its changes' },
   { keys: 'F6', does: 'Next part of the window' },
   { keys: 'Enter', does: 'Send a message' },
   { keys: 'Shift + Enter', does: 'New line in a message' },
@@ -51,19 +65,35 @@ const PUSHED = {
   none: 'Open a second tab first, then you can split.',
 };
 
+/** Whether the user was typing in a tab when the pane keys came on. */
+let wasWriting = false;
+
 function setPaneKeys(on: boolean) {
+  if (on) wasWriting = isWritingInTab();
   closeMenu();
   paneKeys.set(on);
   say(on ? 'Pane keys on. Arrow keys move, Shift and arrow pushes the tab, Escape stops.' : 'Pane keys off');
 }
 
-function onPaneKey(event: KeyboardEvent) {
-  if (['Shift', 'Alt', 'Control', 'Meta'].includes(event.key)) return;
+/** The key that was pressed last: where, and whether it was for Puffin. */
+let pressed: { target: EventTarget | null; isOurs: boolean } = { target: null, isOurs: false };
+
+/** For Puffin alone. A terminal and an editor also listen to a key whose default is prevented. */
+function take(event: KeyboardEvent) {
   event.preventDefault();
   event.stopPropagation();
+  pressed.isOurs = true;
+}
+
+/** A key that is held does not go on in the text that it opened. Tab does go on from field to field. */
+const isLeftOver = ({ repeat, key, target }: KeyboardEvent) => repeat && (pressed.isOurs || (key !== 'Tab' && target !== pressed.target && isEditingText()));
+
+function onPaneKey(event: KeyboardEvent) {
+  take(event);
+  if (['Shift', 'Alt', 'Control', 'Meta'].includes(event.key)) return;
   if (event.key === 'Escape' || event.key === 'Enter') {
     setPaneKeys(false);
-    return focusTab();
+    return focusBack(wasWriting);
   }
   const edge = EDGE_KEYS[event.key];
   const layout = currentLayout();
@@ -116,44 +146,62 @@ const ZOOM_KEYS: Record<string, string> = { '=': 'zoom-in', '+': 'zoom-in', '-':
 /** For the menu bar and its keys. The focus stays where it is. */
 export const runById = (id: string) => commands().find((command) => command.id === id)?.run();
 
+/** A text in which Tab indents (`tab`), or a terminal, which gets nearly every key (`all`). */
+const ownKeys = ({ target }: Event) => (target as Element).closest<HTMLElement>('[data-own-keys]')?.dataset.ownKeys;
+/** Escape, and Tab leaves such a text after all. */
+let wasEscape = false;
+
 function onKeyDown(event: KeyboardEvent) {
+  const own = ownKeys(event);
+  const isLeaving = wasEscape;
+  if (event.key !== 'Shift') wasEscape = event.key === 'Escape';
+  if (!event.repeat) pressed = { target: event.target, isOurs: false };
   const record = recorder.get();
   if (record) {
-    event.preventDefault();
-    event.stopPropagation();
+    take(event);
     return record.take(event);
   }
   const key = event.key.toLowerCase();
   const hasMainKey = IS_MAC ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
   const zoomCommand = hasMainKey && !event.altKey && ZOOM_KEYS[key];
   if (zoomCommand) {
-    event.preventDefault();
+    take(event);
     return runById(zoomCommand);
   }
+  const hasPrefix = isPrefix(event);
+  if (isLeftOver(event) && (hasPrefix || !paneKeys.get())) return take(event);
   if (key === 'k' && hasMainKey && !event.altKey && !event.shiftKey && !isDragging()) {
-    event.preventDefault();
+    take(event);
     if (paletteOpen.get()) return paletteOpen.set(false);
     closeMenu();
     paneKeys.set(false);
     return openPalette();
   }
   if (paletteOpen.get()) return;
-  if (event.key === 'Escape' && isDragging()) return cancelDrag();
+  if (event.key === 'Escape' && isDragging()) {
+    take(event);
+    return cancelDrag();
+  }
   if (key === 'z' && hasMainKey && !event.altKey && !event.shiftKey && !isEditingText() && undos.get().length) {
     event.preventDefault();
     return undo();
   }
-  if (isPrefix(event)) {
-    event.preventDefault();
-    return setPaneKeys(!paneKeys.get());
+  if (hasPrefix) {
+    const isOn = paneKeys.get();
+    setPaneKeys(!isOn);
+    if (!isOn || own !== 'all') return take(event);
+    pressed.isOurs = true; // Twice sends it to the terminal, once.
+    return;
   }
   if (paneKeys.get()) return onPaneKey(event);
+  if (own === 'all') return;
   if (event.key === 'F6') {
     event.preventDefault();
     nextPart(event);
   } else if (event.key === 'Tab' && !event.ctrlKey && !event.altKey && !event.metaKey && !event.defaultPrevented) {
     // In a message, Shift and Tab is the next mode. Tab and F6 still leave it, both ways round.
     if (event.shiftKey && (event.target as Element).matches('[data-mode-keys]')) return;
+    if (own === 'tab' && !isLeaving) return;
     moveThroughPanes(event);
   }
 }

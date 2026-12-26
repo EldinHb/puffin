@@ -10,12 +10,14 @@ import { drawNow } from '../lib/focus.ts';
 import { placed, placeOf } from '../lib/places.ts';
 import { useStore } from '../lib/store.ts';
 import { cx } from '../lib/text.ts';
-import { openMenu, renaming, showSnack, side, toggleProject } from './state.ts';
+import { pluginsOn } from '../plugins/registry.ts';
+import { openMenu, renaming, showSnack, side, sideHeld, toggleProject } from './state.ts';
 import { SideScroll, useIsShown } from './Sidebar.tsx';
 
 export function ChatList() {
   const projects = useEngine((state) => state.projects);
   const repositories = useEngine((state) => state.repositories);
+  const plugins = useEngine((state) => state.plugins);
   return (
     <>
       <div className="sidehead">
@@ -27,6 +29,7 @@ export function ChatList() {
       </div>
       <SideScroll category="chats">
         <NeedsYou />
+        {pluginsOn({ plugins }).map(({ id, half: { InChats } }) => InChats && <InChats key={id} />)}
         {projects.map((project) => (
           <ProjectChats key={project.id} id={project.id} name={project.name} place={placeOf(project, placed(projects, repositories))} />
         ))}
@@ -36,13 +39,16 @@ export function ChatList() {
   );
 }
 
-const ASK_ICONS: Record<Exclude<NeedsYouItem['kind'], 'result'>, IconName> = { question: 'help', approval: 'shield', plan: 'checklist', limit: 'pause_circle', repository: 'folder' };
+const ASK_ICONS: Record<Exclude<NeedsYouItem['kind'], 'result'>, IconName> = { question: 'help', approval: 'shield', plan: 'checklist', limit: 'pause_circle', repository: 'folder', 'pull-request': 'arrow_upward', review: 'checklist', watch: 'error' };
 const iconOf = (item: NeedsYouItem) => (item.kind !== 'result' ? ASK_ICONS[item.kind] : resultStatus(item).icon === 'problem' ? 'error' : 'check_circle');
 
 /** Everything that waits for you. Answers are given in the chat; a row only takes you there. */
 function NeedsYou() {
   const chats = useEngine((state) => state.chats);
-  const waiting = useMemo(() => needsYou({ chats }), [chats]);
+  const now = useMemo(() => needsYou({ chats }), [chats]);
+  const isHeld = useStore(sideHeld);
+  const [waiting, setWaiting] = useState(now);
+  if (!isHeld && waiting !== now) setWaiting(now);
   if (!waiting.length) return null;
   return (
     <section className="needs" aria-label="Needs you">
@@ -65,6 +71,9 @@ function nameOf(item: NeedsYouItem): string {
   if (item.kind === 'result') return resultStatus(item).text;
   if (item.kind === 'repository') return 'Asks for a repository';
   if (item.kind === 'plan') return 'A plan is ready';
+  if (item.kind === 'pull-request') return 'Pull request to open';
+  if (item.kind === 'review') return 'Review to post';
+  if (item.kind === 'watch') return item.why === 'stranger' ? 'A comment to look at' : 'Stopped watching';
   return item.kind === 'question' ? item.question : `Approve: ${item.title}`;
 }
 

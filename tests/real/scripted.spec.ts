@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test, type RealApp } from './app.ts';
-import { standInsOf } from './closed.ts';
+import { closedEnv, standInsOf } from './closed.ts';
 import { bash, scriptedModel, type Call } from './scripted-model.ts';
 
 // The real `claude` in the sandbox, with a scripted model, so what the agent tries is always the same,
@@ -62,13 +62,12 @@ exec '${claude}' "$@"
   await real.openScripted([[bash('echo 42')]]);
   await real.start('Go.');
   await real.until('Done');
-  await expect.poll(() => real.described!.warnings.join(), { timeout: 60_000 }).toContain('Claude Code says that nobody is signed in.');
-  expect(real.described!.problem).toBeNull();
+  expect(real.described!).toMatchObject({ problem: null, warnings: [] }); // Its session says that it has a key.
   await real.ask('sendMessage', { chatId: real.chatId, text: 'Again.' });
   await expect.poll(() => real.chat.turns.length).toBe(2);
   await real.until('Done');
   expect(real.chat.turns.map(({ state }) => state)).toEqual(['done', 'done']);
-  expect(readFileSync(asked, 'utf8').split('\n').length).toBeGreaterThan(3);
+  expect(readFileSync(asked, 'utf8')).toContain('no');
 });
 
 test('when nobody is signed in to `claude`, the chat says what to do, and Continue goes on after signing in', async ({ real }) => {
@@ -336,15 +335,17 @@ for (const sandbox of [true, false]) {
 test('the agent proposes the commit message, and Accept uses it', async ({ real }) => {
   const { requests } = await real.openScripted([
     [file('Write', { file_path: join(real.place, 'new.js'), content: 'new\n' })],
+    [bash(`sed -i '' 's/new/${'a long text '.repeat(80)}/' new.js`)], // It can look like a path, and is none.
     [{ name: 'mcp__puffin__propose_commit_message', input: { message: 'Add new.js\n\nIt was missing.' } }],
-  ]);
+  ], { permissions: { allow: ['Bash(sed *)'] } });
   await real.start('Go.');
   expect(await real.answerAll(true)).toEqual([]);
   await real.until('Done');
   expect(requests.join('')).toContain('Its newest commits are called');
+  expect(readFileSync(join(real.place, 'new.js'), 'utf8')).toContain('a long text');
   const result = real.chat.items.find((item) => item.kind === 'result')!;
   expect(result).toMatchObject({ repositories: [{ message: 'Add new.js\n\nIt was missing.' }] });
-  expect(steps(real)).toHaveLength(1); // The user sees the message in the result only.
+  expect(steps(real)).toHaveLength(2); // The user sees the message in the result only.
   await real.ask('acceptResult', { chatId: real.chatId, turnId: result.turnId, itemId: result.id });
   expect(execFileSync('git', ['log', '-1', '--format=%B'], { cwd: real.project, encoding: 'utf8' }).trim()).toBe('Add new.js\n\nIt was missing.');
 });
@@ -524,5 +525,33 @@ test('a limit stops the agent in the middle of a turn, and a higher one lets it 
   expect(real.chat.items.some((one) => one.kind === 'result' && one.state === 'open')).toBe(true); // What it did until then.
   await real.ask('answerLimit', { chatId: real.chatId, turnId: item.turnId, itemId: item.id, limit: 1 });
   await real.until('Ready to accept');
-  expect(real.read('steps.txt').trim().split('\n').length).toBeGreaterThanOrEqual(12);
+  // To its last step. The one that the limit stopped may not have written its line.
+  expect(real.read('steps.txt').trim().split('\n').at(-1)).toBe('11');
+});
+
+/** What Puffin says is wrong. An empty settings folder: the user's own sign-in is not touched. */
+const problemIn = (folder: string, programs = '') => {
+  const env = closedEnv(folder, { CLAUDE_CONFIG_DIR: folder });
+  const program = `
+    import { ClaudeAgent } from ${JSON.stringify(join(import.meta.dirname, '../../src/engine/agents/claude.ts'))};
+    console.log(JSON.stringify((await new ClaudeAgent(${JSON.stringify(folder)}).describe(() => {})).problem));`; // It ends when `claude` has, which still writes in the folder at its end.
+  const output = execFileSync('node', ['--experimental-transform-types', '--no-warnings', '--input-type=module', '-e', program], {
+    env: { ...env, PATH: programs + env.PATH },
+    encoding: 'utf8',
+  });
+  rmSync(folder, { recursive: true, force: true, maxRetries: 10 });
+  return JSON.parse(output) as unknown;
+};
+
+test('when nobody is signed in, it names the command to run', () => {
+  expect(problemIn(mkdtempSync(join(tmpdir(), 'puffin-signed-out-')))).toMatchObject({ code: 'agent-not-signed-in', fix: expect.stringContaining('Run `claude`') });
+});
+
+test('a wrong no of `claude auth status` does not count when a session has a key', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'puffin-wrong-no-'));
+  writeFileSync(join(folder, 'settings.json'), JSON.stringify({ apiKeyHelper: 'echo not-a-key' }));
+  mkdirSync(join(folder, 'bin'));
+  const program = execFileSync('/usr/bin/which', ['claude'], { encoding: 'utf8' }).trim();
+  writeFileSync(join(folder, 'bin/claude'), `#!/bin/sh\n[ "$1" = auth ] && { echo '{"loggedIn":false}'; exit 1; }\nexec '${program}' "$@"\n`, { mode: 0o755 });
+  expect(problemIn(folder, `${join(folder, 'bin')}:`)).toBeNull();
 });

@@ -13,7 +13,7 @@ let said: string | null = null;
 let isRefused = false;
 vi.mock('../src/engine/git.ts', async (original) => {
   const real = await original<typeof Git>();
-  return { ...real, git: ((folder, args, options) => (said !== null && folder === linked && args.includes('--absolute-git-dir') ? Promise.reject(new GitError('rev-parse', 128, said)) : real.git(folder, args, options))) as typeof real.git };
+  return { ...real, gitFoldersOf: (folder: string) => (said !== null && folder === linked ? Promise.reject(new GitError('rev-parse', 128, said)) : real.gitFoldersOf(folder)) };
 });
 vi.mock('node:fs/promises', async (original) => {
   const real = await original<typeof fsPromises>();

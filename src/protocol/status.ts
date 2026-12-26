@@ -29,12 +29,16 @@ export function testsOf({ repositories }: Pick<ResultItem, 'repositories'>): Tes
 
 /** What an open result says of itself, wherever it is shown: its card, Needs you, the sidebar and tabs. */
 export function resultStatus(result: ResultItem): Pick<Status, 'text' | 'icon'> {
-  if (result.state === 'partly-accepted') return { text: 'Accepted in part', icon: 'problem' };
+  // It can be cut off before any repository has the work.
+  if (result.state === 'partly-accepted') return { text: result.repositories.some(({ accepted }) => accepted) ? 'Accepted in part' : 'Accept was broken off', icon: 'problem' };
   const tests = testsOf(result);
   if (tests === 'running') return { text: 'Running the tests', icon: 'working' };
   if (result.problem) return { text: 'Cannot be accepted yet', icon: 'problem' };
   return tests === 'failed' ? { text: 'Tests failed', icon: 'problem' } : { text: 'Ready to accept', icon: 'result' };
 }
+
+/** It only failed because Puffin could not look at the work, and since then Puffin did. The last result has all of it. */
+export const isSeenLater = (turn: Turn | undefined) => turn?.state === 'failed' && turn.isUnseen === false;
 
 /** The only place that decides which text and icon a status has. Every list and view uses this. */
 export function statusOf({ turn, need, result }: Work): Status {
@@ -43,10 +47,15 @@ export function statusOf({ turn, need, result }: Work): Status {
   if (need?.kind === 'plan') return { state: 'needs-you', text: 'Has a plan', icon: 'question' };
   if (need?.kind === 'repository') return { state: 'needs-you', text: 'Asks for a repository', icon: 'approval' };
   if (need?.kind === 'limit') return { state: 'needs-you', text: 'Stopped at its limit', icon: 'limit' };
+  if (need?.kind === 'watch') return { state: 'needs-you', text: 'Stopped watching', icon: 'problem' };
   if (turn?.state === 'working') return { state: 'working', text: 'Working', icon: 'working' };
   if (result && testsOf(result) === 'running') return { state: 'working', ...resultStatus(result) };
   if (need?.kind === 'result') return { state: 'needs-you', ...resultStatus(need) };
-  switch (turn?.state) {
+  if (need?.kind === 'pull-request') return { state: 'needs-you', text: 'Pull request to open', icon: 'result' };
+  if (need?.kind === 'review') return { state: 'needs-you', text: 'Review to post', icon: 'result' };
+  const wasSeen = isSeenLater(turn);
+  const isOfTurn = result && (wasSeen || result.turnId === turn?.id);
+  switch (wasSeen ? 'done' : turn?.state) {
     case undefined:
       return { state: 'new', text: 'New', icon: 'new' };
     case 'stopped':
@@ -54,8 +63,8 @@ export function statusOf({ turn, need, result }: Work): Status {
     case 'failed':
       return { state: 'failed', text: 'Failed', icon: 'failed' };
     case 'done':
-      if (result?.turnId === turn.id && result.state === 'accepted') return { state: 'accepted', text: 'Accepted', icon: 'accepted' };
-      if (result?.turnId === turn.id && result.state === 'thrown-away') return { state: 'thrown-away', text: 'Thrown away', icon: 'thrown-away' };
+      if (isOfTurn && result.state === 'accepted') return { state: 'accepted', text: 'Accepted', icon: 'accepted' };
+      if (isOfTurn && result.state === 'thrown-away') return { state: 'thrown-away', text: 'Thrown away', icon: 'thrown-away' };
       return { state: 'done', text: 'Done', icon: 'done' };
   }
 }

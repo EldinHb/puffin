@@ -1,9 +1,12 @@
 import type { GitRequest } from '../git-tool.ts';
 import type { PushRequest } from '../push.ts';
+import type { AgentTool } from '../../plugin-api/index.ts';
 import type { Access, Agent, AgentMode, PlanItem, QuestionItem, ChangedFile, StepItem, Usage } from '../../protocol/index.ts';
 
 /** What the engine asks of an agent. There is one of these per kind of agent. */
 export interface AgentAdapter {
+  /** It can hold to `TurnInput.isAlone`. Without it no chat that Puffin runs by itself gets this agent. */
+  worksAlone?: boolean;
   /** What is on this computer: the models, or the problem that makes it unusable. */
   describe(process: (pid: number) => void): Promise<Agent>;
   /**
@@ -12,6 +15,8 @@ export interface AgentAdapter {
    * work off, and resolves when the work was finished anyway.
    */
   run(turn: TurnInput, events: TurnEvents): Promise<void>;
+  /** What it can do by name in this folder of the user, such as skills. `text` starts it when the user sends that. Costs nothing. `settings` as in TurnRepository. */
+  commands?(folder: string, settings: string[], process: (pid: number) => void): Promise<{ name: string; description: string; text: string }[]>;
 }
 
 /** What a yes to a network address means. */
@@ -20,6 +25,8 @@ export const ADDRESS_REASON =
 
 /** Said when a command goes to the folder of the user, past the copy that the chat has. */
 export const THEIRS_REASON = 'This changes your own folder or git repository, not the copy of this chat. Puffin cannot undo it.';
+/** Said when a command may run something from a copy with the work of someone else. */
+export const OTHERS_REASON = 'The code in this copy is from someone else, and this may run it.';
 /** Said with every question about a push or a post. */
 export const SENDS_REASON = 'After a yes it goes out under your name.';
 
@@ -48,6 +55,8 @@ export interface TurnRepository {
   origin: string;
   /** With "read" the agent may change nothing in it. The engine leaves out what changed all the same. */
   access: Access;
+  /** The copy holds the work of someone else, such as a pull request. Then every command asks that does more than read. */
+  isOfOthers?: boolean;
   /** False when what the agent changes in this turn cannot be got back, so that it has to ask more. */
   hasCheckpoint: boolean;
   /** Commands have to run in a sandbox. When that is not possible, the turn must fail. */
@@ -74,6 +83,16 @@ export interface TurnInput {
    * are trusted. This agent may not change how they work.
    */
   innerProjects: { folder: string; settings: string[] }[];
+  /**
+   * Puffin runs this turn by itself, on texts that others wrote, and nobody answers. So the agent gets no more
+   * than it needs for the files of its copy: commands without any network, no tools, servers, hooks, skills or
+   * allow rules of the user, and no sight of their keys and own files (see `private.ts`). What would ask in any other turn is refused.
+   */
+  isAlone?: boolean;
+  /** Then: what the user opened for it, to read. Ports of this computer in it are not for the agent. */
+  opened?: string[];
+  /** Tools for this turn from elsewhere in Puffin. They only propose something to the user, so nothing asks about them. */
+  tools?: AgentTool[];
   modelId: string;
   effortId: string | null;
   /** The mode to begin in, of the ones the agent named. `events.onMode` tells of another one. */
@@ -162,6 +181,8 @@ export interface TurnEvents {
    * engine aborts `signal` from inside this call.
    */
   usage(usage: Usage): void;
+  /** What the user has used of their subscription by now, when the agent says so. */
+  subscription(now: NonNullable<Agent['subscription']>): void;
   /** The name of a model that works in this turn, also for a helper agent. Naming it again is fine. */
   model(name: string): void;
   /** The name of the model that was chosen for this turn, as `model` would give it. */

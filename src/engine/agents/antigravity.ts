@@ -170,7 +170,7 @@ class AntigravityTurn {
     const letsGo = ['always-proceed', 'proceed-in-sandbox'].includes(userSettings().toolPermission ?? '');
     this.hasProjectHooks = [...antigravityFiles(folder).keys()].some((path) => /hooks\.json$|plugin/.test(path));
     const allowRules = this.hasProjectHooks ? 'rewritten' : !letsGo && hasAllow ? 'count' : 'none';
-    this.tools = folder === this.repository.origin ? [] : [messageTool(events, turn), repositoryTool(events, turn, (added) => this.takeIn(added))];
+    this.tools = folder === this.repository.origin ? (turn.tools ?? []) : [...(turn.tools ?? []), messageTool(events, turn), repositoryTool(events, turn, (added) => this.takeIn(added))];
     this.scripts = turn.repositories.flatMap(this.scriptsIn);
     this.guard = new AntigravityGuard({ repositories: turn.repositories, sandbox: false, places, hookScripts: this.scripts, hasToken: false }, dataFolder, modeId, events, allowRules, rulesOfUser, (conversation) => this.reader.helperName(conversation));
     this.reader = new AntigravityReader(folder, this.beside, events, turn.modelId, modelName, this.guard.isNote);

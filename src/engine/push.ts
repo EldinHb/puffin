@@ -6,6 +6,7 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { ProblemError } from '../protocol/index.ts';
+import { isAncestor } from './commits.ts';
 import { git, GitError } from './git.ts';
 import { runsOwnHook } from './folder.ts';
 import { checkUpload, inWords, largeFilesIn, uploadLargeFiles, type LargeFile } from './lfs.ts';
@@ -51,6 +52,8 @@ interface Commits {
 }
 
 const MOST_SHOWN = 30;
+const LONGEST = 120_000;
+const PROTOCOLS = 'file:https:ssh';
 /** The last line of a list that is cut off. */
 const rest = (count: number, which: string) => (count > 0 ? [`  … and ${count} ${which} ${count === 1 ? 'one' : 'ones'}`] : []);
 const NONE: Commits = { count: 0, titles: [] };
@@ -117,12 +120,15 @@ export async function push(plan: PushPlan, request: PushRequest, signal: AbortSi
   if (!isDeepStrictEqual(await planPush(plan.repository, request), plan)) {
     throw refuse('The branch or the remote changed while the question was open. Nothing was pushed.', 'Ask again.');
   }
+  await send(plan, signal);
+}
+
+async function send(plan: PushPlan, signal: AbortSignal) {
   await inCleanRepository(plan.repository, plan.url, async (folder, remote) => {
     // The user's own settings may replace a part of the address. That was done before it was shown.
     if ((await git(folder, ['remote', 'get-url', '--push', remote], { isOurs: true })) !== plan.url) throw refuse('Your git settings replace this address twice. Puffin cannot show where it would go.');
     const branch = `refs/heads/${plan.branch}`;
-    const { SSH_AUTH_SOCK, HTTPS_PROXY, https_proxy, NO_PROXY, no_proxy } = await shellEnv();
-    const env = Object.fromEntries(Object.entries({ SSH_AUTH_SOCK, HTTPS_PROXY, https_proxy, NO_PROXY, no_proxy }).filter(([, value]) => value)) as Record<string, string>;
+    const env = await signIn();
     // First, so that the remote never has a commit without its files.
     if (plan.largeFiles.length) await uploadLargeFiles(plan.repository, folder, remote, plan.largeFiles, env, signal);
     const options = [
@@ -131,9 +137,9 @@ export async function push(plan: PushPlan, request: PushRequest, signal: AbortSi
       `--force-with-lease=${branch}:${plan.base ?? ''}`,
     ];
     await git(folder, ['push', ...options, remote, `${plan.commit}:${branch}`], {
-      env: { ...env, GIT_ALLOW_PROTOCOL: 'file:https:ssh' },
+      env: { ...env, GIT_ALLOW_PROTOCOL: PROTOCOLS },
       settings: [['push.pushOption', '']],
-      timeout: 120_000,
+      timeout: LONGEST,
       isOurs: true,
       signal,
     }).catch((error: unknown) => {
@@ -142,6 +148,56 @@ export async function push(plan: PushPlan, request: PushRequest, signal: AbortSi
   });
   // As git itself does after a push. When it cannot, only the next question shows too many commits.
   await git(plan.repository, ['update-ref', '--no-deref', `refs/remotes/${plan.remote}/${plan.branch}`, plan.commit, plan.base ?? '']).catch(() => {});
+}
+
+// ---- For a branch that Puffin follows by itself. Nobody sees these before they happen. ----
+
+export interface RemoteBranch {
+  remote: string;
+  branch: string;
+}
+
+/** The one address of a remote, for a push. */
+async function pushUrl(repository: string, remote: string): Promise<string> {
+  const urls = (await git(repository, ['remote', 'get-url', '--push', '--all', remote]).catch(() => '')).split('\n').filter(Boolean);
+  if (urls.length !== 1) throw refuse(urls.length ? `The remote ${remote} has several addresses to push to. Puffin pushes to one.` : `There is no remote ${remote} any more.`);
+  return finalUrl(repository, urls[0]!);
+}
+
+const unreachable = (error: unknown) => new ProblemError('github-unavailable', `Git could not reach the remote. ${error instanceof GitError ? error.reason : ''}`.trim(), 'Look whether you are online, and whether `git fetch` works in a terminal.');
+
+/** The commit that the branch has there now. Null when it is not there. */
+export async function tipOf(repository: string, { remote, branch }: RemoteBranch, signal?: AbortSignal): Promise<string | null> {
+  const env = { ...(await signIn()), GIT_ALLOW_PROTOCOL: PROTOCOLS };
+  const said = await inCleanRepository(repository, await pushUrl(repository, remote), (folder, name) =>
+    git(folder, ['ls-remote', '--refs', name, `refs/heads/${branch}`], { env, timeout: LONGEST, isOurs: true, signal }).catch((error: unknown) => {
+      throw unreachable(error);
+    }),
+  );
+  return said.split('\n').map((line) => line.split('\t')).find(([, ref]) => ref === `refs/heads/${branch}`)?.[0] ?? null;
+}
+
+/** Gives the newest commit of the branch there the name `as` here. No branch of the user moves. */
+export async function fetchTip(repository: string, { remote, branch }: RemoteBranch, as: string, signal?: AbortSignal): Promise<string> {
+  const env = { ...(await signIn()), GIT_ALLOW_PROTOCOL: PROTOCOLS };
+  const quiet = ['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules', '--no-auto-maintenance'];
+  await inCleanRepository(repository, await pushUrl(repository, remote), async (folder, name) => {
+    await git(folder, [...quiet, name, `+refs/heads/${branch}:refs/heads/there`], { env, timeout: LONGEST, isOurs: true, signal }).catch((error: unknown) => {
+      throw unreachable(error);
+    });
+    await git(repository, [...quiet, folder, `+refs/heads/there:${as}`], { env: { GIT_ALLOW_PROTOCOL: 'file' } });
+  });
+  return git(repository, ['rev-parse', '--verify', `${as}^{commit}`]);
+}
+
+/** Exactly this commit to exactly this branch, which has to be at `base` still. It only adds. */
+export async function pushCommit(repository: string, { remote, branch }: RemoteBranch, commit: string, base: string, signal: AbortSignal) {
+  if (!(await isAncestor(repository, base, commit))) throw refuse('This would take commits off the branch, so nothing was pushed.');
+  const url = await pushUrl(repository, remote);
+  const range = [commit, `^${base}`];
+  const largeFiles = await largeFilesIn(repository, range);
+  if (largeFiles.length) await checkUpload(repository, commit, url, largeFiles);
+  await send({ repository, remote, url, address: withoutPassword(url), branch, commit, base, adds: NONE, removes: NONE, largeFiles, skipsHook: false }, signal);
 }
 
 /**
@@ -155,6 +211,12 @@ export async function tellOwner({ repository, remote, url, branch, commit, base 
   if (((await refsOf(owner, ref)).get(ref)?.commit ?? null) !== base) return;
   await bring(repository, owner, [commit]);
   await git(owner, ['update-ref', '--no-deref', ref, commit, base ?? '']);
+}
+
+/** What the user's own git needs to sign in there. */
+async function signIn(): Promise<Record<string, string>> {
+  const { SSH_AUTH_SOCK, HTTPS_PROXY, https_proxy, NO_PROXY, no_proxy } = await shellEnv();
+  return Object.fromEntries(Object.entries({ SSH_AUTH_SOCK, HTTPS_PROXY, https_proxy, NO_PROXY, no_proxy }).filter((one): one is [string, string] => Boolean(one[1])));
 }
 
 async function commits(repository: string, ...range: string[]): Promise<Commits> {

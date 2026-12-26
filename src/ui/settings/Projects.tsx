@@ -3,6 +3,7 @@ import { toProblem, type Project, type Repository } from '../../protocol/index.t
 import { pickRepository, withAccess } from '../chat/repositories.ts';
 import { request, useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
+import { Switch } from '../components/Switch.tsx';
 import type { IconName } from '../icons/icons.ts';
 import { Words } from '../components/Words.tsx';
 import { cx, listed } from '../lib/text.ts';
@@ -212,13 +213,11 @@ function RepositorySettings({ repository, place, alone }: { repository: Reposito
       )}
       <div className="setting">
         <span>Run commands in a sandbox</span>
-        <button type="button" role="switch" className="switch" aria-checked={sandbox} aria-label={`Run commands in a sandbox, in ${name}`} onClick={() => void update({ sandbox: !sandbox })}>
-          <i>{sandbox && <Icon name="check" />}</i>
-        </button>
+        <Switch isOn={sandbox} label={`Run commands in a sandbox, in ${name}`} onChange={(next) => void update({ sandbox: next })} />
       </div>
       {allowed.length > 0 && (
         <>
-          <p className="dim">The agent can do these without a question. After you take one back, it asks again from the next turn on.</p>
+          <p className="dim">The agent can do these without a question. After you take one back, it asks again from the next turn on, except in Full access.</p>
           <ul>
             {allowed.map((one) => (
               <Kept key={one.id} icon="check" name={one.rule} allowedAt={one.allowedAt} onTakeBack={() => void takeBack(request('forgetAllowed', { repositoryId: id, id: one.id }))} />
@@ -228,7 +227,7 @@ function RepositorySettings({ repository, place, alone }: { repository: Reposito
       )}
       {addresses.length > 0 && (
         <p className="dim">
-          {sandbox ? 'Commands can reach these addresses without a question. After you take one back, Puffin asks again from the next turn on.' : 'You allowed these addresses. They only matter with the sandbox on.'}
+          {sandbox ? 'Commands can reach these addresses without a question. After you take one back, Puffin asks again from the next turn on, except in Full access.' : 'You allowed these addresses. They only matter with the sandbox on.'}
         </p>
       )}
       {addresses.length > 0 ? (
@@ -238,7 +237,7 @@ function RepositorySettings({ repository, place, alone }: { repository: Reposito
           ))}
         </ul>
       ) : (
-        sandbox && <p className="dim">No addresses. Puffin asks for each one.</p>
+        sandbox && <p className="dim">No addresses. Puffin asks for each one, except in Full access.</p>
       )}
       {alone && !noWorktrees && <AddButton project={alone} />}
     </section>

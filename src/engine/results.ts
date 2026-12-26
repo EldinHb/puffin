@@ -1,20 +1,17 @@
 import { isDeepStrictEqual } from 'node:util';
-import { ProblemError, toProblem, type ChangedRepository, type Chat, type FileDiff, type Item, type Params, type Problem, type ResultItem, type TestRun, type Turn, testsOf } from '../protocol/index.ts';
+import { ProblemError, toProblem, type ChangedRepository, type Chat, type FileDiff, type Item, type Params, type Problem, type ResultItem, type TestRun, type Turn, testsOf, visible } from '../protocol/index.ts';
 import { stillClashing } from './clashes.ts';
 import { HalfDoneError, type Accepted, type Copies, type Finished, type TellSaved } from './copies.ts';
 import { logFault } from './log.ts';
 import { repository } from './repositories.ts';
 import { newId, type Store } from './store.ts';
-import type { Saved } from './take.ts';
-import { visible } from './visible.ts';
+import { LATE, type Saved } from './take.ts';
 
 /** Why an Accept was refused, when that is still so until the user does something. */
 const LASTING = new Set<Problem['code']>(['conflict', 'outdated', 'cannot-accept', 'folder-missing', 'disk-full']);
 /** How much of what the tests print is kept, in characters. */
 const KEPT_OUTPUT = 20_000;
 const MOST_NAMED = 10;
-/** How long after an Accept a program may still write in a file that was replaced, in milliseconds. */
-const LATE = 2000;
 /** As long as the first line of a commit message should be. */
 const SUBJECT = 72;
 
@@ -107,7 +104,8 @@ export class Results {
     this.store.write(() => {
       this.setSeen(turn.chatId);
       if (before && !hasAccept) this.store.putItem({ ...before, state: 'replaced', problem: null });
-      if (repositories.length) add({ kind: 'result', repositories, state: 'open', problem: this.clashIn(repositories), canBringBack: false });
+      // The user has nothing to decide about work that Puffin sends by itself.
+      if (repositories.length) add({ kind: 'result', repositories, state: chat.byItself ? 'shown' : 'open', problem: this.clashIn(repositories), canBringBack: false });
     });
   }
 
@@ -216,7 +214,7 @@ export class Results {
 
   async diff({ repositoryId, path, ...id }: Params<'loadDiff'>): Promise<FileDiff> {
     const result = this.find(id);
-    if (result.state === 'shown') throw new ProblemError('invalid', 'This chat works in the folder itself, so the lines are not kept.');
+    if (result.state === 'shown' && !this.store.chat(id.chatId)?.byItself) throw new ProblemError('invalid', 'This chat works in the folder itself, so the lines are not kept.');
     const changed = result.repositories.find((one) => one.repositoryId === repositoryId);
     if (!changed?.files.some((file) => file.path === path)) throw new ProblemError('not-found', `${path} is not in this result.`);
     return this.copies.diff(this.store.chat(id.chatId)!, result, repositoryId, path);

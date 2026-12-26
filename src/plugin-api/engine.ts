@@ -1,0 +1,193 @@
+import type { z } from 'zod';
+import type { ChangedFile, Chat, ChatRepository, Item, KeptCommit, Manifest, Params, Problem, Place, Source, TestRun, Turn } from '../protocol/index.ts';
+import type { CallParams, CallResult, Contract, TopicParams, TopicValue } from './contract.ts';
+
+/** The part of a plugin that runs in the engine. */
+export interface EnginePlugin<C extends Contract = Contract> {
+  manifest: Manifest;
+  contract: C;
+  /** When it is turned on, and at each start of the engine while it is on. */
+  start(host: Host): EngineHalf<C>;
+}
+
+export interface EngineHalf<C extends Contract> {
+  calls: { [K in keyof C['calls']]: (params: CallParams<C, K>) => CallResult<C, K> | Promise<CallResult<C, K>> };
+  /** Returns what ends it. It may send its first value before or after that. With `refuse` it ends by itself, and says why. */
+  topics: { [K in keyof C['topics']]: (params: TopicParams<C, K>, send: (value: TopicValue<C, K>) => void, refuse: (error: unknown) => void) => (() => void) | Promise<() => void> };
+  /** What would stop now that the user would miss, in words. While there is any, the engine stays when all windows are closed. */
+  running?(): string[];
+  /** The text of something on GitHub, for a chat that is about it. The agent gets it as what others wrote. */
+  read?(source: Source): Promise<string>;
+  /**
+   * What the agent of this chat gets beside its own tools, asked when a turn begins. They only propose
+   * something to the user and change nothing, so no mode asks about them. Each name begins with "propose_".
+   */
+  tools?(chatId: string): AgentTool[];
+  /** When it is turned off, or the engine ends. Nothing of it runs after this. */
+  stop(): void | Promise<void>;
+}
+
+/** A tool that an agent gets from Puffin. `call` may trust that its request fits `input`, and returns what the agent hears. A ProblemError reaches it too. */
+export interface AgentTool {
+  name: string;
+  description: string;
+  input: z.ZodRawShape;
+  call: (request: never) => Promise<string>;
+}
+
+/** All of the engine that a plugin can reach. */
+export interface Host {
+  /**
+   * The folder of a place that the user trusts, made again when the copy was put away, which
+   * can take as long as its setup command. Refused for any
+   * other, and for the copy of a chat that has none. Ask it each time: the path of a copy can change.
+   */
+  folderOf(place: Place): Promise<{ folder: string; /** False in a copy: only the agent of the chat changes files there. */ canWrite: boolean }>;
+  /** Runs one thing after another that changes a repository, also with Accept and pushes of agents. */
+  inTurn<T>(repositoryId: string, work: () => Promise<T>): Promise<T>;
+  /**
+   * Git as Puffin uses it by itself: it starts nothing that a repository names, so no hook, filter or
+   * watcher. Throws a GitFailure. For what the user asks for as in a terminal, start git yourself, with `env`.
+   */
+  git(folder: string, args: string[], options?: GitOptions): Promise<string>;
+  /** Takes a file or folder of the user away, as it is at that moment. It stays with Puffin for 14 days. Returns where it is now. */
+  takeAway(folder: string, path: string): Promise<string>;
+  /**
+   * What replaces files in the user's own repository, as an Accept does it: what goes away stays with
+   * Puffin for 14 days, and all of it happens or nothing, also after a crash. Each takes its own turn, so
+   * not inside `inTurn`. They return what the user saved in the same moment and could not go back in its place.
+   */
+  moves: {
+    switchTo(repositoryId: string, branch: string): Promise<SavedElsewhere[]>;
+    /** Brings the open branch together with this commit, which goes by this name. Without `how` it only goes forward, or is refused with "diverged". */
+    goTo(repositoryId: string, commit: string, how: 'merge' | 'rebase' | null, name: string): Promise<{ saved: SavedElsewhere[]; /** Commits of the user whose change the others have already, after a rebase. */ leftOut: KeptCommit[] }>;
+    /** Paths are from the top of the repository. They become as in the last commit. */
+    discard(repositoryId: string, paths: string[]): Promise<{ undo: string; saved: SavedElsewhere[] }>;
+    bringBack(repositoryId: string, undo: string): Promise<SavedElsewhere[]>;
+    /** What programs still wrote in replaced files a moment later, until `forgetSaved`. */
+    saved(repositoryId: string): SavedElsewhere[];
+    /** Also forgets `discarded`. */
+    forgetSaved(repositoryId: string): void;
+    /** A discard that a crash cut off and that Puffin finished later, so that nobody got its `undo`. */
+    discarded(repositoryId: string): { undo: string; files: string[] } | null;
+    /** Returns what ends it. */
+    onSaved(tell: () => void): () => void;
+    /** For what git itself goes back to, with `work`: what only the user has stays with Puffin. Returns the commits that no branch has any more. Inside `inTurn`. */
+    goBack(top: string, about: { to: string; changed: string[]; what: string }, work: () => Promise<void>): Promise<KeptCommit[]>;
+  };
+  /**
+   * A branch on a remote that the plugin follows by itself. Nothing of the repository starts, so also no
+   * pre-push hook. `remote` is a name in the user's repository, and what is asked is always the place to push to.
+   */
+  remote: {
+    /** The commit that it has there now, or null. */
+    tip(repositoryId: string, at: RemoteBranch): Promise<string | null>;
+    /** Brings its newest commit here under the name `as`, and no branch of the user moves. */
+    fetch(repositoryId: string, at: RemoteBranch, as: string): Promise<string>;
+    /** Exactly this commit, and only when the branch is still at `base`. Never with force. When it throws, it can have arrived all the same. */
+    push(repositoryId: string, at: RemoteBranch, commit: string, base: string): Promise<void>;
+  };
+  /** The environment of the user's terminal. */
+  env(): Promise<Record<string, string | undefined>>;
+  /** Its own data, in the database of the engine. All of `write` is stored, or nothing. */
+  store: {
+    get(key: string): unknown;
+    /** All with this at the start of their key. */
+    list(prefix: string): { key: string; value: unknown }[];
+    /** Undefined takes it away. */
+    write(changes: Record<string, unknown>): void;
+  };
+  /** Notes a fault of work that nobody waits for, without its message: that can hold a secret. */
+  fault(during: string, error: unknown): void;
+  /** Something was done that can have changed files, such as a command in a terminal. Not needed after `inTurn` and `moves`. */
+  acted: () => void;
+  /** Tells when the user, an agent or a program in a terminal can have changed files, and when the user comes back to the window. Returns what ends it. */
+  onActed(tell: () => void): () => void;
+  /** Tells when the user comes back to the window, or writes or chooses something in a chat. Returns what ends it. */
+  onUser(tell: () => void): () => void;
+  /** Tells when an agent that said that nobody is signed in says that somebody is, such as after signing in in a terminal. Returns what ends it. */
+  onSignedIn(tell: (agentId: string) => void): () => void;
+  /** False while every window that follows something is hidden. `onActed` tells when that ends. */
+  isInView(): boolean;
+  /** `running` says something else now. After a call it is asked by itself. */
+  changed(): void;
+  /** The folders of the user that they trust. */
+  repositories(): { id: string; folder: string }[];
+  chats: {
+    get(chatId: string): Chat | undefined;
+    /**
+     * `said` is what others wrote, for the agent. With `ofOthers` its repositories hold that commit, which has to
+     * be in the repository of the user. Such a chat starts in the mode that asks most.
+     */
+    start(params: Params<'startChat'>, more?: { said?: string; ofOthers?: NonNullable<ChatRepository['ofOthers']> }): Promise<string>;
+    /** A chat that begins without its agent, with this as its first message. For what the user follows and may never need an agent. */
+    open(params: Params<'startChat'>, more?: { /** Only `goOn` lets the agent work in it, always in the sandbox and with nobody to ask. Refused for an agent that cannot. */ alone?: Chat['byItself'] }): string;
+    /**
+     * Lets the agent go on with this text of others, which is not a message of the user. Refused while it
+     * works. `instructions` is what Puffin and the user say about it. With `commit`, which has to be in the
+     * repository of the user, it begins on a clean copy of that; without, on what is there.
+     */
+    goOn(chatId: string, message: { text: string; source: Source; instructions?: string; commit?: string }): void;
+    /** What the agent changed since that `commit`, as one commit in the name of the user, or null when nothing did. `message` makes the message of what the agent proposed. */
+    work(chatId: string, message: (proposed: string) => string): Promise<Work | null>;
+    /** The tests of the project on what is in the copy, in the sandbox and without the user's keys and own files. Null when there are none. With `asksWhy` a failure says in `wants` what of the user was closed for them; that costs more. */
+    runTests(chatId: string, asksWhy?: boolean): Promise<TestRun | null>;
+    /** What the user opened for the agent and its tests in a chat that Puffin runs by itself. Rejects with a ProblemError for what cannot be, such as the whole home folder. */
+    openFor(chatId: string, places: string[]): Promise<void>;
+    stop(chatId: string): void;
+    /** Lets the agent do something that the user asked with a button. Refused while it works. */
+    ask(chatId: string, text: string): void;
+    /** Asks this agent now whether somebody is signed in. Null when somebody is, and otherwise what it says. What starts an agent by itself asks this first, and starts nothing while it says no. */
+    signedOut(agentId: string): Promise<Problem | null>;
+    /** Whether this turn failed because nobody was signed in, before the agent did anything. False when that is not known. */
+    didNothing(turnId: string): boolean;
+    /** The last turn, once no agent is working in the chat. Also after a restart. */
+    afterTurn(chatId: string): Promise<Turn>;
+    /** An item in the last turn of the chat, such as a draft that waits for the user. Returns its id. With an `id` that is there already, nothing happens. */
+    addItem(chatId: string, item: NewItem, id?: string): string;
+    changeItem(itemId: string, change: Partial<Item>): void;
+    item(itemId: string): Item | undefined;
+  };
+}
+
+export interface RemoteBranch {
+  remote: string;
+  branch: string;
+}
+
+/** In the repository of the user, on no branch. */
+export interface Work {
+  commit: string;
+  message: string;
+  files: ChangedFile[];
+}
+
+/** A version of a file, and where Puffin has it now. */
+export interface SavedElsewhere {
+  path: string;
+  place: string;
+}
+
+export interface GitOptions {
+  /** For a command that reads the files, such as `status`. Then the folder has to be the top of the repository, and branches have no name. */
+  looksAtFiles?: boolean;
+  /** For a command that has to know where a letter ends, or its capital. */
+  isUtf8?: boolean;
+  /** Each character of what it returns is one byte. */
+  isBytes?: boolean;
+  input?: string;
+  signal?: AbortSignal;
+  /** Each piece of what it prints, as it comes. */
+  onText?: (text: string) => void;
+}
+
+export interface GitFailure extends Error {
+  exitCode: number | null;
+  /** For a person. */
+  reason: string;
+  /** What git itself said. */
+  said: string;
+}
+
+type Unplaced<T> = T extends Item ? Omit<T, 'id' | 'chatId' | 'turnId' | 'number' | 'createdAt'> : never;
+export type NewItem = Unplaced<Item>;

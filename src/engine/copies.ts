@@ -1,3 +1,4 @@
+import type { Closed, Ran } from './run-command.ts';
 import { ProblemError, type ChangedRepository, type Chat, type FileDiff, type Kept, type Problem, type Repository, type ResultItem, type Turn, type Worktree } from '../protocol/index.ts';
 
 /** An Accept that is half done is only finished as it was asked for. */
@@ -18,7 +19,8 @@ export interface Copies {
   /**
    * Makes the copy of one repository, beside the ones that are there. When the chat had one that is
    * gone, it comes back in the same place, and `refill` brings the work back after its setup. Rejects
-   * soon when `signal` aborts, and leaves nothing.
+   * soon when `signal` aborts, and leaves nothing. A chat that Puffin runs by itself always gets one of the
+   * commit on which it began, because its setup runs outside the sandbox.
    */
   create(chat: Chat, repository: Repository, signal: AbortSignal): Promise<Worktree>;
   refill(chat: Chat, repositoryId: string): Promise<void>;
@@ -26,8 +28,14 @@ export interface Copies {
   afterSetup(chat: Chat, repositoryId: string): Promise<string[]>;
   /** Whether the copy that the chat had is still there. */
   isThere(copy: Worktree): boolean;
-  /** Runs a setup or test command in a copy. Rejects when `signal` aborts. In a sandbox it writes only in the copy, and reaches only this computer. */
-  run(copy: Worktree, command: string, inSandbox: boolean, signal: AbortSignal): Promise<{ hasWorked: boolean; output: string }>;
+  /** Runs a setup or test command in a copy. Rejects when `signal` aborts. In a sandbox it writes only in the copy, and reaches only this computer. With `opened` it finds nothing of the user either, but this: see `private.ts`. */
+  run(copy: Worktree, command: string, inSandbox: boolean | Omit<Closed, 'hidden'>, signal: AbortSignal): Promise<Ran>;
+  /** Rejects when the user cannot open this place or port for a chat that Puffin runs by itself. */
+  checkOpen(path: string): Promise<void>;
+  /** Makes the copy a clean one of this commit, which is in the repository of the user. From here on only what changes after it is work of the agent. */
+  placeAt(chat: Chat, commit: string): Promise<void>;
+  /** What this result of the first repository holds, as one commit on where its work began, in the name of the user. It is on no branch. Null when that is nothing. */
+  commitWork(chat: Chat, result: ResultItem, message: string): Promise<string | null>;
   /** Keeps how the copies are before the agent works in this turn. Returns what is not covered. */
   begin(chat: Chat, turn: Turn): Promise<Turn['checkpointGaps']>;
   /**

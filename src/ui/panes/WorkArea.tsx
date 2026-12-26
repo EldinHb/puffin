@@ -1,6 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type CSSProperties } from 'react';
 import { flushSync } from 'react-dom';
-import { closeTab } from '../chat/actions.ts';
 import { commands, run } from '../commands/commands.ts';
 import { EDGE_KEYS } from '../commands/keys.ts';
 import { useEngine } from '../client.ts';
@@ -10,8 +9,9 @@ import { focusInside, focusTab } from '../lib/focus.ts';
 import { markSeen, useEntrance } from '../lib/motion.ts';
 import { useStore } from '../lib/store.ts';
 import { cx, sharedStart } from '../lib/text.ts';
+import { iconNamed, pluginsOn } from '../plugins/registry.ts';
 import { openMenu, type MenuItem } from '../shell/state.ts';
-import { KINDS, titleOf, useTitle } from '../tabs/kinds.tsx';
+import { closeTab, kindOf, titleOf, useOfTab, useTitle } from '../tabs/kinds.tsx';
 import { drag, startDrag } from './drag.ts';
 import { even, hiddenIn, moveBar, panesOf, placesOf, showTab, turnTab, type Bar, type Pane, type Rect } from './tree.ts';
 import { area, currentLayout, focus, gather, moving, setLayout, tabById, workspace, type Tab } from './workspace.ts';
@@ -132,7 +132,7 @@ function focusPaneOf({ target }: { target: EventTarget }) {
 
 /** Draws again only when the tab itself changes, never because panes move. */
 const TabView = memo(function TabView({ tab }: { tab: Tab }) {
-  const { View } = KINDS[tab.kind]!;
+  const { View } = kindOf(tab.kind);
   return (
     <Boundary
       fallback={(again) => (
@@ -179,6 +179,7 @@ function PaneFrame({ pane, tabs, rect, isFocused, state, paneCount, withoutRoom 
           )}
         >
           <TabRow tabs={tabs} active={pane.active} withoutRoom={withoutRoom} />
+          <PlusButton paneId={pane.id} />
         </Boundary>
         <span className="grow" />
         {(paneCount > 1 + withoutRoom.length || isZoomed) && <ZoomButton paneId={pane.id} isZoomed={isZoomed} paneCount={paneCount} />}
@@ -223,7 +224,7 @@ function TabRow({ tabs, active, withoutRoom }: { tabs: Tab[]; active: string; wi
   const list = (anchor: HTMLElement) => {
     const item = ({ id, kind }: Tab, checked?: boolean): MenuItem => ({
       text: titleOf(tabById(id)!),
-      ...(checked === undefined ? { icon: KINDS[kind]!.icon } : { checked }),
+      ...(checked === undefined ? { icon: kindOf(kind).icon } : { checked }),
       run: () => {
         setLayout(showTab(currentLayout(), id));
         focusInside(id);
@@ -261,7 +262,8 @@ function TabRow({ tabs, active, withoutRoom }: { tabs: Tab[]; active: string; wi
 
 function TabHandle({ tab, row, isActive }: { tab: Tab; row: Tab[]; isActive: boolean }) {
   const title = useTitle(tab);
-  const problem = useEngine((state) => KINDS[tab.kind]!.problem?.(tab.about, state));
+  const problem = useOfTab(tab, (kind, state) => kind.problem?.(tab.about, state));
+  const mark = useOfTab(tab, (kind) => kind.mark?.(tab.about));
   const alike = useEngine(() => sharedStart(title, row.filter((one) => one !== tab).map(titleOf)));
 
   const closeThis = () => {
@@ -288,22 +290,45 @@ function TabHandle({ tab, row, isActive }: { tab: Tab; row: Tab[]; isActive: boo
       tabIndex={isActive ? 0 : -1}
       aria-selected={isActive}
       aria-controls={`panel-${tab.id}`}
-      data-tip={problem ? `${title}. ${problem}` : title}
-      data-tip-if-cut={problem ? undefined : true}
-      aria-description={problem}
+      data-tip={problem ?? mark ? `${title}. ${problem ?? mark}` : title}
+      data-tip-if-cut={problem ?? mark ? undefined : true}
+      aria-description={problem ?? mark ?? undefined}
       onPointerDown={onPointerDown}
       onKeyDown={onKeyDown}
       onAuxClick={(event) => event.button === 1 && closeThis()}
     >
-      <Icon name={problem ? 'error' : KINDS[tab.kind]!.icon} filled={isActive && !problem} className={cx(problem && 'problem')} />
+      <Icon name={problem ? 'error' : kindOf(tab.kind).icon} filled={isActive && !problem} className={cx(problem && 'problem')} />
       <span className="name">
         {alike > 0 && <span className="alike">{title.slice(0, alike)}</span>}
         <span>{title.slice(alike)}</span>
       </span>
+      {mark && <span className="dot" aria-hidden="true" />}
       <span className="x" aria-hidden="true" onClick={closeThis}>
         <Icon name="close" />
       </span>
     </div>
+  );
+}
+
+/** For what has no category, such as a terminal. With one choice it does that at once. */
+function PlusButton({ paneId }: { paneId: string }) {
+  const hasAny = useEngine((state) => pluginsOn(state).some(({ manifest }) => manifest.tabs.some(({ isInPlus }) => isInPlus)));
+  if (!hasAny) return null;
+  const choices = () => {
+    focus(paneId);
+    return pluginsOn().flatMap(({ half, manifest }) =>
+      manifest.tabs.flatMap(({ id, icon, isInPlus }) => (isInPlus ? (half.tabs[id]?.choices?.() ?? []).map((one): MenuItem => ({ ...one, icon: iconNamed(icon) })) : [])),
+    );
+  };
+  const open = (anchor: HTMLElement) => {
+    const all = choices();
+    if (all.length === 1 && 'run' in all[0]!) all[0].run();
+    else openMenu(anchor, 'Open in this pane', all);
+  };
+  return (
+    <button type="button" className="icon" aria-label="Open in this pane" data-tip="Open in this pane" aria-haspopup="menu" onClick={(event) => open(event.currentTarget)}>
+      <Icon name="add" />
+    </button>
   );
 }
 
@@ -399,7 +424,7 @@ function DropPreview() {
 function Ghost({ tab, x, y }: { tab: Tab; x: number; y: number }) {
   return (
     <div className="dragtab" style={{ transform: `translate(${x + 10}px, ${y + 10}px)` }}>
-      <Icon name={KINDS[tab.kind]!.icon} filled />
+      <Icon name={kindOf(tab.kind).icon} filled />
       <span>{useTitle(tab)}</span>
     </div>
   );

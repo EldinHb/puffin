@@ -107,8 +107,20 @@ export const Project = z.object({
 });
 export type Project = z.infer<typeof Project>;
 
+/** Something on GitHub that a chat or message is about. */
+export const Source = z.object({
+  kind: z.enum(['issue', 'pull-request']),
+  url: z.string(),
+  /** As `owner/name`. */
+  repository: z.string(),
+  number: z.number().int(),
+  /** Written by someone else, so show it as plain text. */
+  title: z.string(),
+});
+export type Source = z.infer<typeof Source>;
+
 /** A message the user sent while the agent was working, and that the agent does not have yet. */
-export const WaitingMessage = z.object({ id, text: z.string(), createdAt: time });
+export const WaitingMessage = z.object({ id, text: z.string(), createdAt: time, source: Source.optional() });
 export type WaitingMessage = z.infer<typeof WaitingMessage>;
 
 export const Usage = z.object({
@@ -152,6 +164,9 @@ export const Worktree = z.object({
 });
 export type Worktree = z.infer<typeof Worktree>;
 
+export const KeptCommit = z.object({ id, title: z.string() });
+export type KeptCommit = z.infer<typeof KeptCommit>;
+
 /**
  * Something that Puffin took away or replaced. It deletes nothing of the user at once: it moves to a
  * place of its own on the same disk, and stays there for 14 days on which Puffin runs. Days on which
@@ -161,10 +176,12 @@ export const Kept = z.object({
   id,
   kind: z.enum([
     'replaced', // files in the user's own folder that an Accept replaced
+    'replaced-by-git', // the same, by a discard, a pull or another branch in the Git view
     'removed-chat', // the copy that a removed chat worked in
     'unused-copy', // the copy of a chat that lay still; the chat makes a new one with the same work in it
     'brought-back', // files changed by hand in a copy, which Bring back or undoing a rewind replaced
     'repository', // the .git of a copy that an agent broke
+    'removed-file', // a file or folder that the user removed in Puffin
     'other',
   ]),
   /** The chat it belonged to. */
@@ -178,9 +195,11 @@ export const Kept = z.object({
   until: z.number().nullable(),
   /** The folder where it is now. */
   place: z.string(),
-  /** For "replaced" and "brought-back": which files, seen from `from` and from `place`. At most 200; `fileCount` counts all. */
+  /** For "replaced", "replaced-by-git" and "brought-back": which files, seen from `from` and from `place`. When some were only staged, they are in `old` and in `staged` below `place`. At most 200; `fileCount` counts all. */
   files: z.array(z.string()),
   fileCount: z.number().int(),
+  /** Commits that were on no branch any more, newest first. `git branch <name> <id>` brings them back. */
+  commits: z.array(KeptCommit).default([]),
   /** Folders such as `node_modules/` that did not stay as a whole: what the setup command made there and nobody changed is left out. */
   leftOut: z.array(z.string()),
   /** In bytes. Deleting it can free less, because files are shared with others as long as they are the same. */
@@ -193,6 +212,11 @@ export const LowRoom = z.object({ free: z.number(), /** At most this much comes 
 export type LowRoom = z.infer<typeof LowRoom>;
 
 export const ChatRepository = ProjectRepository.extend({
+  /**
+   * Its copy holds this commit of someone else, such as of a pull request, and not the work of the user.
+   * `base` is where that work began. Nothing of the project starts in it: no setup command, settings or hooks.
+   */
+  ofOthers: z.object({ commit: z.string(), base: z.string() }).optional(),
   /** Null until the first turn with this repository has made the copy, and always when `chat.worksInFolder`. */
   worktree: Worktree.nullable(),
 });
@@ -228,6 +252,19 @@ export const Chat = z.object({
    * repository with `noWorktrees`. It has one repository, and no Accept, Throw away or Rewind.
    */
   worksInFolder: z.boolean(),
+  /**
+   * Puffin lets the agent work here by itself, such as on the comments of a pull request that it watches.
+   * The user can read along and stop it, but not write, change its mode, accept or rewind. The agent is
+   * always in the sandbox, and what would ask is refused. Results are "shown".
+   */
+  byItself: z
+    .object({
+      /** The files that git ignores and the user listed are in its copy too, such as `.env`. */
+      withLeftOut: z.boolean(),
+      /** What the user opened for it: files and folders, which it can only read, and ports of this computer for the tests, such as `localhost:5432`. */
+      open: z.array(z.string()).optional(),
+    })
+    .optional(),
   /** Where the agent stops and the user is asked, in dollars. Null is no limit. Only counts for models with a price. */
   limit: z.number().positive().nullable().default(null),
   /** What the finished turns used together, also those that were rewound. `usedBy` adds the turn that is going on. */
@@ -254,6 +291,11 @@ export const Turn = z.object({
   isUnseen: z.boolean().optional(),
   startedAt: time,
   endedAt: time.nullable(),
+  /**
+   * "watch": comments on a pull request that the user lets Puffin watch, and not a message of the user.
+   * "puffin": something that the user asked with a button, in the words of Puffin.
+   */
+  startedBy: z.enum(['user', 'watch', 'puffin']).optional(),
   /** The code as it was before this turn. */
   checkpointId: id.nullable(),
   /**
@@ -294,6 +336,8 @@ export const TextItem = z.object({
   from: z.enum(['user', 'agent']),
   /** Markdown when it is from the agent. */
   text: z.string(),
+  /** Puffin gave its text to the agent with this message, as something that others wrote. */
+  source: Source.optional(),
 });
 export type TextItem = z.infer<typeof TextItem>;
 
@@ -422,6 +466,10 @@ export const TestRun = z.object({
   state: z.enum(['running', 'passed', 'failed', 'stopped']),
   /** The last part of what it printed. */
   output: z.string(),
+  /** In a chat that Puffin runs by itself: what these tests asked for and is closed there, as in `byItself.open`. */
+  wants: z.array(z.string()).optional(),
+  /** About `wants`, for the user: what the sandbox refused, what only the tests say, and which program listens on a port. */
+  wantsAbout: z.string().optional(),
 });
 export type TestRun = z.infer<typeof TestRun>;
 
@@ -492,7 +540,107 @@ export const FileDiff = z.object({
 });
 export type FileDiff = z.infer<typeof FileDiff>;
 
-export const Item = z.discriminatedUnion('kind', [TextItem, StepItem, QuestionItem, ApprovalItem, PlanItem, RepositoryItem, LimitItem, ResultItem]);
+// The next three wait for the user after the turn, as a result does. They are answered with calls of the
+// plugin "git" (src/plugins/git/contract.ts). While it is off they only tell what happened.
+
+/** What waits on GitHub's side of the work. "dropped": the user did not want it, or something newer took its place. */
+const waitState = z.enum(['open', 'done', 'dropped']);
+
+/** The agent wrote a pull request for each repository. Nothing is on GitHub until the user opens them. */
+export const PullRequestItem = z.object({
+  ...itemBase,
+  kind: z.literal('pull-request'),
+  drafts: z.array(
+    z.object({
+      repositoryId: id,
+      /** Where it goes, as `owner/name`, from this branch into that one. */
+      repository: z.string(),
+      branch: z.string(),
+      base: z.string(),
+      title: z.string(),
+      text: z.string(),
+      /** Null until it is open. In an item that is "open" some can be there already, when it was cut off halfway. */
+      opened: Source.nullable(),
+    }),
+  ),
+  /** Why not all of them could be opened. */
+  problem: Problem.nullable(),
+  state: waitState,
+});
+export type PullRequestItem = z.infer<typeof PullRequestItem>;
+
+/** What the agent would say about a pull request of someone else. The user chooses what is posted, under their name. */
+export const ReviewItem = z.object({
+  ...itemBase,
+  kind: z.literal('review'),
+  source: Source,
+  /** For the review as a whole. */
+  text: z.string(),
+  comments: z.array(z.object({ id, path: z.string(), /** In the new file, or in the old one for a line that is gone. */ line: z.number().int(), side: z.enum(['old', 'new']), code: z.string(), text: z.string() })),
+  problem: Problem.nullable(),
+  /** The ids of the comments that were posted, and where. */
+  posted: z.object({ url: z.string(), comments: z.array(id) }).nullable(),
+  state: waitState,
+});
+export type ReviewItem = z.infer<typeof ReviewItem>;
+
+/** Puffin stopped working on the comments of a pull request, and says why. */
+export const WatchItem = z.object({
+  ...itemBase,
+  kind: z.literal('watch'),
+  source: Source,
+  why: z.enum([
+    'disagrees', // the agent thinks that a comment is wrong
+    'unclear',
+    'too-much', // it asks for more than the pull request is about
+    'stranger', // someone without write access, or a bot, wrote it
+    'tests-fail',
+    'clash', // someone else pushed something that does not go with it
+    'sensitive', // the work or an answer holds something that Puffin does not send by itself, such as a key or a change of a workflow
+    'rounds', // the set number is reached
+    'limit',
+    'signed-out', // nobody is signed in to the agent
+    'unknown-send', // Puffin cannot find out whether something was sent
+  ]),
+  /** For the user, in the words of Puffin. */
+  text: z.string(),
+  /** What the agent says about it. Not checked. */
+  note: z.string().nullable(),
+  /** What this is about, as others wrote it. */
+  comments: z.array(z.object({ id, author: z.string(), text: z.string(), url: z.string() })),
+  /** With "tests-fail": what the tests asked for and is closed. The user can open each, in `answerWatch`. The agent can read those too then. `text` says which of these the sandbox refused, which only the tests name, and what listens on a port. */
+  asksFor: z.array(z.string()).optional(),
+  state: waitState,
+});
+export type WatchItem = z.infer<typeof WatchItem>;
+
+/**
+ * What Puffin did in one round of watching a pull request, so that the user need not look on GitHub. It
+ * is there from the start of the round and grows with it. What the agent did is in the turn itself.
+ */
+export const RoundItem = z.object({
+  ...itemBase,
+  kind: z.literal('round'),
+  source: Source,
+  /** Counts from 1. */
+  round: z.number().int(),
+  /** What came in, as others wrote it. */
+  comments: z.array(z.object({ id, author: z.string(), text: z.string(), url: z.string() })),
+  /** What the agent changed for it. */
+  files: z.array(ChangedFile),
+  tests: TestRun.nullable(),
+  /** Null when nothing was, or not yet. */
+  pushed: z.object({ commit: z.string(), branch: z.string(), at: time }).nullable(),
+  /** One for each comment that gets one, in full with the line at its end. `url` is null until it is on GitHub. */
+  answers: z.array(z.object({ commentId: id, text: z.string(), url: z.string().nullable(), isResolved: z.boolean() })),
+  /** Who was asked to look again. */
+  askedAgain: z.array(z.string()),
+  /** "stopped": a "watch" item says why. What was sent until then is in here. */
+  state: z.enum(['working', 'sending', 'done', 'stopped']),
+});
+export type RoundItem = z.infer<typeof RoundItem>;
+
+export const Item = z.discriminatedUnion('kind', [TextItem, StepItem, QuestionItem, ApprovalItem, PlanItem, RepositoryItem, LimitItem, ResultItem, PullRequestItem, ReviewItem, WatchItem, RoundItem]);
 export type Item = z.infer<typeof Item>;
 /** What an agent waits for during its turn. */
 export type AskItem = QuestionItem | ApprovalItem | PlanItem | RepositoryItem;
@@ -548,5 +696,25 @@ export const Agent = Choice.extend({
   warnings: z.array(z.string()).default([]),
   /** Whether a message reaches it while it works. If not, the message waits for the end of the turn. */
   takesMessages: z.boolean().default(true),
+  /** What the user has used of their subscription, as the agent itself says it. Absent when it does not say. */
+  subscription: z
+    .object({
+      /** Such as "Max". Null when it does not say. */
+      name: z.string().nullable(),
+      /** Each limit apart, such as "5 hours" and "Week". */
+      windows: z.array(z.object({ name: z.string(), /** From 0 to 100. */ usedPercent: z.number(), resetsAt: time.nullable() })),
+      readAt: time,
+    })
+    .optional(),
 });
 export type Agent = z.infer<typeof Agent>;
+
+/** A text that the user keeps to use again. It goes into the reply box, and is not sent by itself. */
+export const Prompt = z.object({
+  id,
+  name: z.string(),
+  text: z.string(),
+  /** Only offered in this project. Null for all. */
+  projectId: id.nullable(),
+});
+export type Prompt = z.infer<typeof Prompt>;

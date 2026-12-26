@@ -1,0 +1,108 @@
+import { FitAddon } from '@xterm/addon-fit';
+import { WebLinksAddon } from '@xterm/addon-web-links';
+import { WebglAddon } from '@xterm/addon-webgl';
+import { Terminal, type ITheme } from '@xterm/xterm';
+import '@xterm/xterm/css/xterm.css';
+import type { ColourToken, OtherToken } from '../../theme/tokens.ts';
+
+// The screen of a terminal, without React. The engine has the shell and all that it said.
+
+const token = (name: ColourToken | OtherToken) => document.documentElement.style.getPropertyValue(`--${name}`).trim();
+
+/** The sixteen colours of a terminal, from the theme. xterm.js makes each readable on what is behind it. */
+function coloursOf(isFocused: boolean): ITheme {
+  const [text, quiet, red, green, yellow, blue, magenta, cyan] = [
+    token('on-surface'), token('on-surface-variant'), token('error'), token('good'), token('tertiary'), token('primary'), token('code-num'), token('code-fn'),
+  ];
+  return {
+    background: token(isFocused ? 'pane' : 'pane-2'), foreground: text, cursor: text, cursorAccent: token('pane'),
+    selectionBackground: token('primary-container'), selectionForeground: token('on-primary-container'),
+    scrollbarSliderBackground: token('outline-variant'), scrollbarSliderHoverBackground: token('outline'), scrollbarSliderActiveBackground: token('outline'),
+    black: token('surface-container-highest'), brightBlack: quiet, white: quiet, brightWhite: text,
+    red, brightRed: red, green, brightGreen: green, yellow, brightYellow: yellow, blue, brightBlue: blue, magenta, brightMagenta: magenta, cyan, brightCyan: cyan,
+  };
+}
+
+interface Options {
+  onType: (text: string) => void;
+  onSize: (size: { columns: number; rows: number }) => void;
+  onLink: (address: string) => void;
+}
+
+export class Screen {
+  private readonly terminal: Terminal;
+  private readonly fitting = new FitAddon();
+  private webgl: WebglAddon | null = null;
+  private isFocused = false;
+
+  constructor(private readonly parent: HTMLElement, { onType, onSize, onLink }: Options) {
+    this.terminal = new Terminal({ scrollback: 5000, minimumContrastRatio: 4.5, cursorBlink: false, cursorInactiveStyle: 'outline', macOptionIsMeta: false, screenReaderMode: true });
+    this.terminal.loadAddon(this.fitting);
+    this.terminal.loadAddon(new WebLinksAddon((_, address) => onLink(address)));
+    this.look(false);
+    this.terminal.open(parent);
+    this.terminal.textarea!.dataset.first = '';
+    this.terminal.textarea!.setAttribute('aria-label', 'Terminal');
+    this.terminal.onData(onType);
+    this.terminal.onResize(({ cols, rows }) => onSize({ columns: cols, rows }));
+  }
+
+  /** Again after every change of theme. */
+  look(isFocused = this.isFocused) {
+    this.isFocused = isFocused;
+    this.terminal.options = { theme: coloursOf(isFocused), fontFamily: token('font-code'), fontSize: parseFloat(token('t-code')), lineHeight: 1.35 };
+  }
+
+  /** The graphics card draws only what is in view: a page can have few of these at once. */
+  setInView(isInView: boolean) {
+    if (!isInView) {
+      this.webgl?.dispose();
+      this.webgl = null;
+    } else if (!this.webgl) {
+      try {
+        const webgl = new WebglAddon();
+        webgl.onContextLoss(() => {
+          webgl.dispose();
+          if (this.webgl === webgl) this.webgl = null;
+        });
+        this.terminal.loadAddon(webgl);
+        this.webgl = webgl;
+      } catch {
+        // Without a graphics card the page draws it itself.
+      }
+    }
+  }
+
+  fit() {
+    if (this.parent.clientWidth > 0 && this.parent.clientHeight > 0) this.fitting.fit();
+  }
+
+  get size() {
+    return { columns: this.terminal.cols, rows: this.terminal.rows };
+  }
+
+  /** What was there already, as it was drawn at that size. */
+  show(text: string, { columns, rows }: { columns: number; rows: number }, onDrawn: () => void) {
+    this.terminal.reset();
+    this.terminal.resize(columns, rows);
+    this.terminal.write(text, onDrawn);
+  }
+
+  write(text: string, onDrawn: () => void) {
+    this.terminal.write(text, onDrawn);
+  }
+
+  /** Typing does nothing any more, but the text can still be read and copied. */
+  end() {
+    this.terminal.options.disableStdin = true;
+    this.terminal.write('\x1b[?25l');
+  }
+
+  focus() {
+    this.terminal.focus();
+  }
+
+  dispose() {
+    this.terminal.dispose();
+  }
+}

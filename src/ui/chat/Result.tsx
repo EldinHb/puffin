@@ -1,5 +1,5 @@
-import { useState, type ReactNode } from 'react';
-import { resultStatus, type ChangedFile, type ChangedRepository, type ResultItem, type StatusIcon, type TestRun } from '../../protocol/index.ts';
+import { useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { resultStatus, type ChangedFile, type ChangedRepository, type Problem, type ResultItem, type StatusIcon, type TestRun } from '../../protocol/index.ts';
 import { openChanges } from '../changes/open.ts';
 import { useEngine } from '../client.ts';
 import { Delta } from '../components/Delta.tsx';
@@ -7,10 +7,14 @@ import { Icon } from '../components/Icon.tsx';
 import { WorkingMark } from '../components/Mark.tsx';
 import { Words } from '../components/Words.tsx';
 import { useSaidOnce } from '../lib/once.ts';
+import { drawNow } from '../lib/focus.ts';
 import { placeOf } from '../lib/places.ts';
 import { useStore } from '../lib/store.ts';
 import { canRunText, listed, plainOutput, plural } from '../lib/text.ts';
+import { canRead } from '../plugins/git/github.ts';
+import { draftPulls, useCall } from '../plugins/git/proposals.ts';
 import { openRepositorySettings } from '../settings/open.ts';
+import { openMenu } from '../shell/state.ts';
 import { CommitMessage } from './CommitMessage.tsx';
 import { Entering } from './Entering.tsx';
 import { messageGroups } from './messages.ts';
@@ -20,6 +24,9 @@ import { nameOf } from './repositories.ts';
 import { accept, bringBack, dealings, lookAgain, solve, targetOf, throwAway } from './results.ts';
 import { Saved } from './Saved.tsx';
 import { isWorking } from './turns.ts';
+
+/** The work and the branch do not fit now. What brings them together only takes an open result; the rest of another one comes in the next result. */
+const isBehind = (problem: Problem | null) => problem?.code === 'conflict' || problem?.code === 'outdated';
 
 const filesOf = ({ repositories }: ResultItem) => repositories.flatMap(({ files }) => files);
 
@@ -54,10 +61,11 @@ export function Result({ item }: { item: ResultItem }) {
   }
 }
 
-/** In a chat that works in the folder itself. The changes are there already, which is said once. */
+/** Where nothing can be accepted. In a chat that works in the folder itself the changes are there already, which is said once. */
 function Shown({ item, count }: { item: ResultItem; count: string }) {
   const why = useEngine((state) => state.repositories.find(({ id }) => id === item.repositories[0]?.repositoryId)?.noWorktrees?.message);
-  const saysWhy = useSaidOnce(`in-folder:${item.chatId}`, item.id, true);
+  const isInFolder = useEngine((state) => state.chats.get(item.chatId)?.chat.byItself === undefined); // A watch has its copy, and pushes from it.
+  const saysWhy = useSaidOnce(`in-folder:${item.chatId}`, item.id, isInFolder);
   return (
     <Entering as="section" kind="grow" className="card result" id={item.id} label="Changed files">
       <h3>
@@ -74,12 +82,16 @@ function Shown({ item, count }: { item: ResultItem; count: string }) {
   );
 }
 
-/** The newer result holds everything, but not what lies in a repository that the agent may only read since. */
-function Replaced({ item, count }: { item: ResultItem; count: string }) {
-  const isLast = useEngine((state) => {
+/** Whether no newer result follows. While the agent works, one can still come. */
+const useIsLast = (item: ResultItem) =>
+  useEngine((state) => {
     const chat = state.chats.get(item.chatId);
     return chat !== undefined && !isWorking(chat) && chat.items.findLast(({ kind }) => kind === 'result')?.id === item.id;
   });
+
+/** The newer result holds everything, but not what lies in a repository that the agent may only read since. */
+function Replaced({ item, count }: { item: ResultItem; count: string }) {
+  const isLast = useIsLast(item);
   const left = useEngine((state) => {
     const chat = state.chats.get(item.chatId);
     const newest = chat?.items.findLast((one) => one.kind === 'result' && one.state !== 'replaced');
@@ -114,10 +126,13 @@ function OpenResult({ item }: { item: ResultItem }) {
   const isPart = item.state === 'partly-accepted';
   const target = targetOf(chat, item);
   const isWaiting = dealing?.isBusy ?? false;
-  const needsUpdate = item.problem?.code === 'conflict' || item.problem?.code === 'outdated';
+  const needsUpdate = isBehind(item.problem);
   const clashing = item.repositories.find(({ clashes, accepted }) => clashes?.length && !accepted);
   const copy = clashing && chat?.repositories.find(({ repositoryId }) => repositoryId === clashing.repositoryId)?.worktree?.folder;
   const groups = messageGroups(item);
+  const [branch, setBranch] = useState<string | null>(null);
+  const more = useRef<HTMLButtonElement>(null);
+  const canBranch = !isPart && !needsUpdate && icon !== 'working';
   const messageFor = (group: ChangedRepository[], of: string | null) => <CommitMessage chatId={item.chatId} repositories={group} of={of} isWaiting={isWaiting} />;
 
   return (
@@ -137,7 +152,7 @@ function OpenResult({ item }: { item: ResultItem }) {
           <>
             {isPart && <p className="dim">{one.accepted ? <IntoBranch accepted={one.accepted} /> : 'Not accepted yet.'}</p>}
             {one.accepted && <SavedMeanwhile saved={one.accepted.saved} />}
-            <Files files={one.files} onOpen={(path) => openChanges(item, one.repositoryId, path)} />
+            <Files files={one.files} clashes={one.accepted ? [] : one.clashes} onOpen={(path) => openChanges(item, one.repositoryId, path)} />
             {one.tests && one.tests.state !== 'running' && <Tests tests={one.tests} />}
             {!isPart && <Notes texts={notes?.own.get(one.repositoryId) ?? []} />}
             {groups.length > 1 && !one.accepted && messageFor([one], nameOf(one.repositoryId))}
@@ -155,7 +170,20 @@ function OpenResult({ item }: { item: ResultItem }) {
         </Notes>
       )}
       <Trouble item={item} />
-      {!isBusy && (
+      {!isBusy && canBranch && branch !== null && (
+        <NewBranch
+          name={branch}
+          isWaiting={isWaiting}
+          onName={setBranch}
+          onAccept={() => void accept(item, branch.trim().replace(/\s+/g, '-'))}
+          onClose={() => {
+            setBranch(null);
+            drawNow();
+            more.current?.focus();
+          }}
+        />
+      )}
+      {!isBusy && (canBranch && branch !== null ? null : (
         <div className="row end">
           {!isPart && (
             <button type="button" className="text" aria-disabled={isWaiting || undefined} onClick={() => void throwAway(item)}>
@@ -163,18 +191,62 @@ function OpenResult({ item }: { item: ResultItem }) {
             </button>
           )}
           {copy && <ByHand key={item.id} item={item} copy={copy} isWaiting={isWaiting} />}
-          {needsUpdate ? (
+          {isPart && isBehind(dealing?.problem ?? item.problem) ? null : needsUpdate ? (
             <button type="button" className="filled" aria-disabled={isWaiting || undefined} onClick={() => void solve(item)}>
               {clashing ? 'Let the agent go on' : item.problem?.code === 'outdated' ? 'Bring it up to date' : 'Let the agent solve it'}
             </button>
           ) : (
             <button type="button" className={icon === 'result' || isPart ? 'filled' : 'tonal'} aria-disabled={isWaiting || undefined} onClick={() => void accept(item)}>
-              {isPart ? 'Accept the rest' : target ? `Accept into ${target}` : 'Accept'}
+              {isPart ? (item.repositories.some(({ accepted }) => accepted) ? 'Accept the rest' : 'Accept again') : target ? `Accept into ${target}` : 'Accept'}
+            </button>
+          )}
+          {canBranch && (
+            <button
+              ref={more}
+              type="button"
+              className="icon"
+              aria-label="Another way to accept"
+              data-tip="Another way to accept"
+              aria-haspopup="menu"
+              onClick={(event) => openMenu(event.currentTarget, 'Accept', [{ text: 'Accept into a new branch', sub: 'Your own branch and files stay as they are. From there it can become a pull request.', icon: 'call_split', run: () => setBranch(branchFrom(chat?.title ?? '')) }])}
+            >
+              <Icon name="keyboard_arrow_down" />
             </button>
           )}
         </div>
-      )}
+      ))}
     </Entering>
+  );
+}
+
+/** "Fix the date!" as the name of a branch. */
+const branchFrom = (title: string) =>
+  title
+    .toLowerCase()
+    .replace(/[^\p{L}\d]+/gu, '-')
+    .replace(/^(.{0,40})(?:-.*)?$/, '$1')
+    .replace(/^-+|-+$/g, '') || 'work';
+
+function NewBranch({ name, isWaiting, onName, onAccept, onClose }: { name: string; isWaiting: boolean; onName: (name: string) => void; onAccept: () => void; onClose: () => void }) {
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (name.trim() && !isWaiting) onAccept();
+  };
+  return (
+    <form className="branchform" onSubmit={submit} onKeyDown={(event) => event.key === 'Escape' && onClose()}>
+      <label>
+        <span>New branch</span>
+        <input className="input" autoFocus spellCheck={false} autoComplete="off" readOnly={isWaiting} value={name} onChange={(event) => onName(event.target.value)} />
+      </label>
+      <div className="row end">
+        <button type="button" className="text" onClick={onClose}>
+          Cancel
+        </button>
+        <button className="filled" aria-disabled={isWaiting || !name.trim() || undefined}>
+          Accept into it
+        </button>
+      </div>
+    </form>
   );
 }
 
@@ -206,7 +278,8 @@ function ResultIcon({ icon }: { icon: StatusIcon }) {
 /** What went wrong last. A refused Accept stays with the result; the rest is only of this moment. */
 function Trouble({ item }: { item: ResultItem }) {
   const problem = useStore(dealings, (all) => all[item.id]?.problem) ?? item.problem;
-  return problem ? <Notice problem={problem} /> : null;
+  if (!problem) return null;
+  return <Notice problem={item.state === 'partly-accepted' && isBehind(problem) ? { ...problem, fix: 'Send a message. The next result has the rest of the work.' } : problem} />;
 }
 
 /** The repositories of a result. Their names only show when the chat has more than one. */
@@ -233,7 +306,7 @@ function Repositories({ result, children }: { result: ResultItem; children: (one
 
 const FILES_AT_FIRST = 8;
 
-function Files({ files, onOpen }: { files: ChangedFile[]; onOpen?: (path: string) => void }) {
+export function Files({ files, clashes = [], onOpen }: { files: ChangedFile[]; clashes?: string[] | undefined; onOpen?: (path: string) => void }) {
   const [isAll, setAll] = useState(files.length <= FILES_AT_FIRST + 1);
   return (
     <ul className="files">
@@ -243,7 +316,7 @@ function Files({ files, onOpen }: { files: ChangedFile[]; onOpen?: (path: string
             <span className="path file" data-tip={file.path}>
               <Path path={file.path} />
             </span>
-            <FileFacts file={file} />
+            <FileFacts file={file} isClashing={clashes.includes(file.path)} />
             <Delta added={file.added} removed={file.removed} />
           </>
         );
@@ -261,8 +334,8 @@ function Files({ files, onOpen }: { files: ChangedFile[]; onOpen?: (path: string
 }
 
 /** What changed besides lines of text. */
-export function FileFacts({ file: { change, canRun, isBinary } }: { file: ChangedFile }) {
-  const facts = [isBinary && 'Not text', canRun !== undefined && change !== 'deleted' && canRunText(canRun)].filter(Boolean);
+export function FileFacts({ file: { change, canRun, isBinary }, isClashing = false }: { file: ChangedFile; isClashing?: boolean }) {
+  const facts = [isClashing && 'Still clashes', isBinary && 'Not text', canRun !== undefined && change !== 'deleted' && canRunText(canRun)].filter(Boolean);
   return facts.length > 0 && <small className="dim">{facts.join('. ')}</small>;
 }
 
@@ -284,7 +357,7 @@ const TESTS: Record<TestRun['state'], string> = {
   stopped: 'The tests were stopped',
 };
 
-function Tests({ tests: { command, state, output } }: { tests: TestRun }) {
+export function Tests({ tests: { command, state, output } }: { tests: TestRun }) {
   const [isOpen, setOpen] = useState(false);
   return (
     <div className="tests">
@@ -317,11 +390,12 @@ const Notes = ({ title, texts, children }: { title?: string; texts: string[]; ch
     </div>
   );
 
-const IntoBranch = ({ accepted: { branch, commit, newer, isElsewhere } }: { accepted: NonNullable<ChangedRepository['accepted']> }) => (
+const IntoBranch = ({ accepted: { branch, commit, newer, isElsewhere, isNewBranch } }: { accepted: NonNullable<ChangedRepository['accepted']> }) => (
   <>
-    <b>Accepted into {branch}</b> on this computer. <code>{commit.slice(0, 7)}</code>
-    {(isElsewhere || newer > 0) && '.'}
-    {isElsewhere && ` Your folder is not on ${branch}, so the files there did not change. Switch to ${branch} to see the work.`}
+    <b>Accepted into {isNewBranch && 'the new branch '}{branch}</b> on this computer. <code>{commit.slice(0, 7)}</code>
+    {(isElsewhere || isNewBranch || newer > 0) && '.'}
+    {isNewBranch && ' Your own branch and files are as they were.'}
+    {isElsewhere && !isNewBranch && ` Your folder is not on ${branch}, so the files there did not change. Switch to ${branch} to see the work.`}
     {newer > 0 && ` There ${newer === 1 ? 'was 1 newer commit' : `were ${newer} newer commits`} on ${branch} that the agent and the tests did not see.`}
   </>
 );
@@ -345,20 +419,45 @@ const WhereItWent = ({ accepted }: ChangedRepository) =>
   );
 
 /** Work went on after an Accept in part. The newer result only has what was left. */
-const AcceptedInPart = ({ item }: { item: ResultItem }) => (
-  <div className="msg accepted">
-    <Repositories result={{ ...item, repositories: item.repositories.filter(({ accepted }) => accepted) }}>{WhereItWent}</Repositories>
-    <p className="dim">The rest is in the newer result below.</p>
-  </div>
-);
+function AcceptedInPart({ item }: { item: ResultItem }) {
+  const isLast = useIsLast(item);
+  return (
+    <div className="msg accepted">
+      <Repositories result={{ ...item, repositories: item.repositories.filter(({ accepted }) => accepted) }}>{WhereItWent}</Repositories>
+      <p className="dim">{isLast ? 'The chat went on since then, and nothing is left to accept.' : 'What is left to accept is in the newer result below.'}</p>
+    </div>
+  );
+}
+
+/** Only from a new branch, and until there is one. */
+function ToPullRequest({ item }: { item: ResultItem }) {
+  const { isBusy, problem } = useCall(item.id);
+  const isThere = useEngine((state) => {
+    const chat = state.chats.get(item.chatId);
+    return chat === undefined || isWorking(chat) || chat.items.some((one) => one.kind === 'pull-request' && one.state !== 'dropped' && one.createdAt > item.createdAt);
+  });
+  if (isThere || !canRead() || !item.repositories.some(({ accepted }) => accepted?.isNewBranch)) return null;
+  return (
+    <>
+      <button type="button" className="tonal" aria-disabled={isBusy || undefined} onClick={() => void draftPulls(item)}>
+        <Icon name="merge" />
+        Make a pull request
+      </button>
+      {problem && <Notice problem={problem} />}
+    </>
+  );
+}
 
 function Accepted({ item, count }: { item: ResultItem; count: string }) {
   return (
     <Entering as="div" kind="rise" className="msg accepted" id={`${item.id}-answer`}>
       <Repositories result={item}>{WhereItWent}</Repositories>
-      <button type="button" className="text" onClick={() => openChanges(item)}>
-        {count}
-      </button>
+      <div className="row">
+        <button type="button" className="text" onClick={() => openChanges(item)}>
+          {count}
+        </button>
+        <ToPullRequest item={item} />
+      </div>
     </Entering>
   );
 }

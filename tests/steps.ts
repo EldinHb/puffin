@@ -82,6 +82,9 @@ vi.mock('node:child_process', async (original) => {
   return { ...real, execFile };
 });
 
+/** After a crash nothing is written, in a database neither. */
+export const isDown = () => run.getStore()?.isDown === true;
+
 /** Throws when the planned step never came. `mayMiss` is for work of which the number of steps is not the same each time. */
 export const withFaults = <T>({ mayMiss = false, ...given }: Partial<Faults> & { mayMiss?: boolean }, work: () => Promise<T>) => {
   const faults = { count: 0, at: Infinity, isCrash: true, isDown: false, code: 'ENOSPC', isAlways: false, ...given };

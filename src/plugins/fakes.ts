@@ -1,0 +1,11 @@
+import { FakeFiles } from './fake-files.ts';
+import { fakeFiles } from './files/fake.ts';
+import { fakeGit } from './git/fake.ts';
+import { fakeSearch } from './search/fake.ts';
+import { fakeTerminal } from './terminal/fake.ts';
+
+/** What plays the built-in plugins with the fake agent. `pace` is the time of one step, in milliseconds. */
+export function fakePlugins(pace = 15) {
+  const files = new FakeFiles();
+  return [fakeFiles(files, pace), fakeSearch(files, pace), fakeGit(pace), fakeTerminal()];
+}

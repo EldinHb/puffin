@@ -4,6 +4,7 @@ import { chmod, copyFile, mkdir, mkdtemp, open, readdir, readFile, rename, rm, w
 import { homedir, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { RUNS_PROGRAM } from './folder.ts';
 import { git, GitError, lfsStorage, orElse, quoted, settingsOf, type Setting } from './git.ts';
 import { largeFilesIn } from './lfs.ts';
 import { cloneFolder } from './clone.ts';
@@ -37,9 +38,10 @@ function ifMissing(error: unknown) {
 
 /**
  * Makes one in `top`, for the files that are there or still have to come. Without a branch it stands on
- * the commit itself. `kept` is where the other branches of an earlier one are, see `keepOthers`.
+ * the commit itself. `kept` is where the other branches of an earlier one are, see `keepOthers`. For the
+ * work of others nothing comes along that starts a program of the project.
  */
-export async function makeRepository(repository: string, top: string, { branch, head, kept }: { branch: string | null; head: string; kept: string }, signal?: AbortSignal) {
+export async function makeRepository(repository: string, top: string, { branch, head, kept, isOfOthers = false }: { branch: string | null; head: string; kept: string; isOfOthers?: boolean }, signal?: AbortSignal) {
   const own = join(top, '.git');
   const [common, format, refs] = await Promise.all([commonOf(repository), git(repository, ['rev-parse', '--show-object-format']), refsOf(repository)]);
   await mkdir(top, { recursive: true });
@@ -47,12 +49,12 @@ export async function makeRepository(repository: string, top: string, { branch, 
   await mkdir(join(own, 'info'), { recursive: true });
   await Promise.all([
     cloneObjects(join(common, 'objects'), join(own, 'objects'), signal),
-    cloneHooks(join(common, 'hooks'), join(own, 'hooks')),
+    ...(isOfOthers ? [] : [cloneHooks(join(common, 'hooks'), join(own, 'hooks'))]),
     ...[['shallow', join(common, 'shallow')], ['info/exclude', join(common, 'info/exclude')], ['info/attributes', join(common, 'info/attributes')], ['info/sparse-checkout', await placeIn(repository, 'info/sparse-checkout')]].map(
       ([name, from]) => copyFile(from!, join(own, name!)).catch(ifMissing),
     ),
   ]);
-  await writeSettings(repository, common, top);
+  await writeSettings(repository, common, top, isOfOthers);
   await cloneLargeFiles(repository, common, top, signal);
   signal?.throwIfAborted();
 
@@ -277,10 +279,10 @@ async function cloneHooks(from: string, to: string) {
 const NAMED_FILES = /^(core\.(excludesfile|attributesfile)|commit\.template|blame\.ignorerevsfile|mailmap\.file|gpg\.ssh\.(allowedsignersfile|revocationfile))$/i;
 
 /** Writes what counts in the repository of the user, also the settings of their own that only count in its place. */
-async function writeSettings(repository: string, common: string, top: string) {
+async function writeSettings(repository: string, common: string, top: string, isOfOthers: boolean) {
   const file = join(top, '.git/config');
   const begin = await readFile(file, 'utf8');
-  const all = await settingsOf(repository);
+  const all = (await settingsOf(repository)).filter(({ name }) => !isOfOthers || !(RUNS_PROGRAM.test(name) || /^filter\./i.test(name)));
   const isOwn = ({ scope }: Setting) => scope === 'local' || scope === 'worktree';
   const isShort = (address: string) => all.some(({ name, value }) => /^url\..*\.(push)?insteadof$/i.test(name) && value !== '' && address.startsWith(value));
   const lines = all.filter((one) => isOwn(one) && !isAboutPlace(one.name)).map((one) => settingLine(isShort(one.value) ? one : placed(one, repository)));
@@ -294,7 +296,7 @@ async function writeSettings(repository: string, common: string, top: string) {
   const here = (await settingsOf(top)).filter((one) => !isOwn(one));
   const valuesOf = (list: Setting[], name: string) => list.flatMap((one) => (one.name === name ? [one.value] : []));
   const only = theirs.filter(({ name }) => !isDeepStrictEqual(valuesOf(theirs, name), valuesOf(here, name)));
-  const hooks = await hooksLine(repository, common, top, all.findLast(({ name, scope }) => scope !== 'command' && /^core\.hookspath$/i.test(name)));
+  const hooks = isOfOthers ? settingLine({ name: 'core.hooksPath', value: join(top, '.git/hooks'), hasValue: true }) : await hooksLine(repository, common, top, all.findLast(({ name, scope }) => scope !== 'command' && /^core\.hookspath$/i.test(name)));
   // An empty one first makes that a list of programs begins again.
   const lists = [...new Set(only.map(({ name }) => name))].filter((name) => /^credential\.(.*\.)?helper$/i.test(name));
   const first = [...lists.map((name) => ({ name, value: '', hasValue: true })), ...only].map(settingLine);

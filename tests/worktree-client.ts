@@ -1,14 +1,19 @@
-import { execFile, execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, expect, vi } from 'vitest';
 import type { TurnInput } from '../src/engine/agents/agent.ts';
+import type { Queue } from '../src/engine/queue.ts';
 import type { Store } from '../src/engine/store.ts';
+import type { EnginePlugin } from '../src/plugin-api/index.ts';
 import { Worktrees } from '../src/engine/worktrees.ts';
 import type { Params, ResultItem, Worktree } from '../src/protocol/index.ts';
-import { agentThat, eventually, firstOf, naming, online, openTrusted, start, stop, type TestClient } from './engine-client.ts';
+import { agentThat, eventually, firstOf, folder, naming, online, openTrusted, start, stop, type TestClient } from './engine-client.ts';
+import { gitIn } from './git-in.ts';
 import { wholeOf } from './whole-of.ts';
+
+export { gitIn };
 
 // A chat in its own copy, with real git. Each message to the agent is a command that it runs there.
 
@@ -20,9 +25,8 @@ export let project: string;
 export let copiesRoot: string;
 export let keptHome: string;
 export let inputs: TurnInput[];
-export let copiesOf: (store: Store) => Worktrees;
+export let copiesOf: (store: Store, queue?: Queue) => Worktrees;
 
-export const gitIn = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trimEnd();
 export const git = (...args: string[]) => gitIn(project, ...args);
 export function write(path: string, text: string, place = project) {
   mkdirSync(dirname(join(place, path)), { recursive: true });
@@ -60,7 +64,7 @@ export const shellAgent = agentThat(async (input, events) => {
   events.text('output', output || 'done');
 });
 
-export const startReal = () => start(0, shellAgent, undefined, (store) => copiesOf(store));
+export const startReal = (plugins: EnginePlugin[] = []) => start(0, shellAgent, undefined, (store, queue) => copiesOf(store, queue), plugins);
 
 beforeEach(async () => {
   inputs = [];
@@ -70,8 +74,8 @@ beforeEach(async () => {
   vi.stubEnv('XDG_CONFIG_HOME', '');
   writeFileSync(join(home, '.gitconfig'), '[user]\n\tname = Ada\n\temail = ada@example.com\n[init]\n\tdefaultBranch = main\n');
   copiesRoot = join(home, 'copies');
-  keptHome = join(home, 'kept');
-  copiesOf = (store) => new Worktrees(store, copiesRoot, keptHome);
+  keptHome = join(folder, 'kept');
+  copiesOf = (store, queue) => new Worktrees(store, copiesRoot, keptHome, queue);
   project = join(home, 'garden');
   mkdirSync(project);
   git('init', '-q');

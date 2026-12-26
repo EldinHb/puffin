@@ -237,11 +237,11 @@ test('an agent that answers late joins the open menu, and nothing in it moves', 
   await garden.newChat();
   await garden.view.getByRole('button', { name: 'Agent: Fake agent' }).press('Enter');
   const choices = garden.page.getByRole('menu', { name: 'Agent' }).getByRole('menuitemradio');
-  await expect(choices).toHaveText(['Fake agent']);
+  await expect(choices).toHaveText([/^Fake agent/]);
   await garden.settled();
   const before = await choices.first().boundingBox();
   rmSync(join(garden.home, 'late'));
-  await expect(choices).toHaveText(['Fake agent', 'Fake Codex', 'Fake Antigravity']);
+  await expect(choices).toHaveText([/^Fake agent/, /^Fake Codex/, /^Fake Antigravity/]);
   await expect(choices.first()).toBeFocused();
   expect(await choices.first().boundingBox()).toEqual(before);
   await garden.page.keyboard.press('ArrowDown');

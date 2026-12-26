@@ -1,9 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from 'react';
 import { repositoriesOf, type Agent, type AgentModel, type ChatState, type ProjectRepository, type WaitingMessage } from '../../protocol/index.ts';
 import { engineState, request, useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import type { IconName } from '../icons/icons.ts';
 import { focusInside } from '../lib/focus.ts';
+import { usesOf } from './subscription.ts';
 import { cx, dollars, dollarsAtLeast, listed } from '../lib/text.ts';
 import { useStore } from '../lib/store.ts';
 import { placed, placeOf } from '../lib/places.ts';
@@ -11,12 +12,14 @@ import { tabById } from '../panes/workspace.ts';
 import { openMenu, type MenuItem } from '../shell/state.ts';
 import { attempt, modeOf, openFolder, problems, sendDraft, setLimit, setProblem, startChat, stopTurn, takeBack } from './actions.ts';
 import { choices, choose, drafts, lastChoice, newChatLimit, resolve, setDraft, type Start } from './drafts.ts';
+import { canRead, linkIn, nameOf as nameOfSource, takeAlong } from '../plugins/git/github.ts';
 import { limitChoices, limitItems, limitName, money, whyNoLimit } from './limit.ts';
 import { splitModels } from './models.ts';
 import { MODE_ICONS, modeItems, nextMode } from './modes.ts';
 import { Notice } from './Notice.tsx';
 import { addItem, nameOf, openRepositories, placeOfTab } from './repositories.ts';
 import { sending } from './sending.ts';
+import { SourceLink } from './SourceLink.tsx';
 import { Trust } from './Trust.tsx';
 import { isWorking, totalUse } from './turns.ts';
 import { describeUse } from './Work.tsx';
@@ -51,6 +54,12 @@ export function Composer({ tabId, chat, onSend }: { tabId: string; chat: ChatSta
     submit();
   };
 
+  /** The link lands in the box as text, and becomes what it is of a moment later. */
+  const onPaste = (event: ClipboardEvent) => {
+    const address = !chat && canRead() && linkIn(event.clipboardData.getData('text'));
+    if (address) void takeAlong(tabId, address);
+  };
+
   // The box is emptied by sending, not by typing, so its scroll place is of an older text.
   useLayoutEffect(() => {
     if (!text && box.current) box.current.scrollTop = 0;
@@ -58,6 +67,7 @@ export function Composer({ tabId, chat, onSend }: { tabId: string; chat: ChatSta
 
   return (
     <form className={cx('composer', chat && chat.chat.repositories.length > 1 && 'stacked')} onSubmit={submit}>
+      {!chat && <About tabId={tabId} />}
       <textarea
         ref={box}
         rows={1}
@@ -68,6 +78,7 @@ export function Composer({ tabId, chat, onSend }: { tabId: string; chat: ChatSta
         value={text}
         onChange={(event) => setDraft(key, event.target.value)}
         onKeyDown={onKeyDown}
+        onPaste={onPaste}
       />
       <div className="row">
         <div className="chips">
@@ -86,6 +97,29 @@ export function Composer({ tabId, chat, onSend }: { tabId: string; chat: ChatSta
         )}
       </div>
     </form>
+  );
+}
+
+/** What the first message takes along from GitHub. */
+function About({ tabId }: { tabId: string }) {
+  const source = useStore(choices, (all) => all[tabId]?.source);
+  if (!source) return null;
+  return (
+    <div className="about">
+      <SourceLink source={source} />
+      <button
+        type="button"
+        className="icon"
+        aria-label={`Leave out ${nameOfSource(source).toLowerCase()}`}
+        data-tip="Leave it out"
+        onClick={() => {
+          choose(tabId, { source: null });
+          focusInside(tabId);
+        }}
+      >
+        <Icon name="close" />
+      </button>
+    </div>
   );
 }
 
@@ -291,18 +325,18 @@ function RepositoriesChip({ tabId, list, isQuiet = false }: { tabId: string; lis
 }
 
 /** Just after a start some agents answer later. The engine gives them in one order, so they come at the end. */
-const agentItems = (agentId: string, pick: (agentId: string) => void) => (): MenuItem[] =>
-  engineState().agents.map(({ id, name, problem }) => ({ id, text: name, sub: problem?.message ?? null, checked: id === agentId, run: () => pick(id) }));
+export const agentItems = (agentId: string, pick: (agentId: string) => void) => (): MenuItem[] =>
+  engineState().agents.map(({ id, name, problem, subscription }) => ({ id, text: subscription?.name && !problem ? `${name}, ${subscription.name}` : name, sub: problem?.message ?? null, uses: problem ? [] : usesOf(subscription), checked: id === agentId, run: () => pick(id) }));
 
 /** The current models, and the chosen one. The older ones are behind one more step. */
-function modelItems(anchor: HTMLElement, agent: Agent, modelId: string, pick: (modelId: string) => void): MenuItem[] {
+export function modelItems(anchor: HTMLElement, agent: Agent, modelId: string, pick: (modelId: string) => void): MenuItem[] {
   const { current, older } = splitModels(agent.models);
   const item = ({ id, name }: AgentModel): MenuItem => ({ text: name, checked: id === modelId, run: () => pick(id) });
   const more: MenuItem = { text: 'More models', icon: 'more_horiz', run: () => openMenu(anchor, 'More models', older.map(item)) };
   return [...current.map(item), ...older.filter(({ id }) => id === modelId).map(item), ...(older.length ? [more] : [])];
 }
 
-function effortItems(agent: Agent, modelId: string, effortId: string | null, pick: (effortId: string | null) => void): MenuItem[] {
+export function effortItems(agent: Agent, modelId: string, effortId: string | null, pick: (effortId: string | null) => void): MenuItem[] {
   const model = agent.models.find((one) => one.id === modelId);
   if (!model?.efforts.length) return [];
   const item = (id: string | null, text: string): MenuItem => ({ text, checked: id === effortId, run: () => pick(id) });
@@ -311,10 +345,10 @@ function effortItems(agent: Agent, modelId: string, effortId: string | null, pic
 }
 
 /** "Default (recommended)" leaves no room for the folder. The menu has the whole name. */
-const shortName = (name: string) => name.replace(/ \(.*\)$/, '');
+export const shortName = (name: string) => name.replace(/ \(.*\)$/, '');
 
 const DEFAULT_EFFORT = 'Default effort';
-const effortName = (agent: Agent, modelId: string, effortId: string | null) =>
+export const effortName = (agent: Agent, modelId: string, effortId: string | null) =>
   agent.models.find((model) => model.id === modelId)?.efforts.find((effort) => effort.id === effortId)?.name ?? DEFAULT_EFFORT;
 
 // ---- A running chat: its model, and what it used, both quiet ----
@@ -415,7 +449,7 @@ function ModeChip({ tabId }: { tabId: string }) {
   );
 }
 
-function Chip({
+export function Chip({
   icon,
   label,
   tip,

@@ -1,0 +1,155 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { CallResult, TabProps } from '../../../plugin-api/index.ts';
+import type { git, PullRequest, Said } from '../../../plugins/git/contract.ts';
+import { toProblem } from '../../../protocol/index.ts';
+import { Markdown } from '../../chat/markdown/Markdown.tsx';
+import { Notice } from '../../chat/Notice.tsx';
+import { onBack, useEngine } from '../../client.ts';
+import { Icon } from '../../components/Icon.tsx';
+import { useProblem } from '../../lib/problems.ts';
+import { cx, plural, when } from '../../lib/text.ts';
+import { Slow } from '../Refused.tsx';
+import { learn, nameOf, pulls, read, talkAbout } from './github.ts';
+import { WatchPart } from './WatchPanel.tsx';
+import { agentNow, startReview, useCall } from './proposals.ts';
+
+type Read = CallResult<typeof git, 'read'>;
+
+/** An issue or a pull request, as others wrote it, and what an agent can do with it. */
+export function SourceTab({ about: url, isInView }: TabProps) {
+  const [seen, setSeen] = useState<Read | null>(null);
+  const [problem, setProblem] = useProblem();
+  const [isLooking, setLooking] = useState(false);
+  const isAsking = useRef(false);
+
+  const look = useCallback(async () => {
+    if (isAsking.current) return;
+    isAsking.current = true;
+    try {
+      const found = await read(url);
+      learn(found.source);
+      setSeen(found);
+      setProblem(null);
+    } catch (error) {
+      setProblem(toProblem(error));
+    } finally {
+      isAsking.current = false;
+    }
+  }, [url, setProblem]);
+  const lookAgain = async () => {
+    setLooking(true);
+    await look();
+    setLooking(false);
+  };
+  // Others write on while it is not in view.
+  useEffect(() => {
+    if (!isInView) return;
+    const timer = setTimeout(() => void look());
+    return () => clearTimeout(timer);
+  }, [isInView, look]);
+  useEffect(() => onBack(() => void look()), [look]);
+
+  const source = seen?.source;
+  return (
+    <div className="scroll" tabIndex={0} data-first role="region" aria-label={source ? nameOf(source) : 'From GitHub'}>
+      <div className="col page source">
+        {source && (
+          <>
+            <div>
+              <h2>{source.title}</h2>
+              <p className="dim">
+                {nameOf(source)} in {source.repository}
+              </p>
+            </div>
+            {source.kind === 'pull-request' && seen.repositoryId && isInView && <PullFacts repositoryId={seen.repositoryId} url={source.url} />}
+          </>
+        )}
+        {problem && <Notice problem={problem} />}
+        {!seen && !problem && <Slow text="Asking GitHub…" />}
+        <div className="row">
+          {source && seen.repositoryId && (
+            <button type="button" className="filled" onClick={() => talkAbout(source, seen.repositoryId!)}>
+              Start a chat about this
+            </button>
+          )}
+          {source?.kind === 'pull-request' && seen?.repositoryId && isInView && <ReviewButton repositoryId={seen.repositoryId} url={url} />}
+          <button type="button" className="text" onClick={() => void window.puffin.openLink(url)}>
+            Open on GitHub
+          </button>
+          <button type="button" className={cx('icon', isLooking && 'turning')} aria-label="Look again" data-tip="Look again" aria-disabled={isLooking || undefined} onClick={() => void lookAgain()}>
+            <Icon name="sync" />
+          </button>
+        </div>
+        {source?.kind === 'pull-request' && seen?.repositoryId && isInView && <WatchPart repositoryId={seen.repositoryId} url={source.url} said={seen.said} />}
+        {source && !seen.repositoryId && <p className="dim">Puffin does not know a folder with this repository. Open that folder first, and an agent can work on it.</p>}
+        {seen && (
+          <>
+            {seen.text.trim() ? (
+              <article className="said" aria-label="The text">
+                <Markdown text={seen.text} isStreaming={false} />
+              </article>
+            ) : (
+              <p className="dim">Nobody wrote a text with it.</p>
+            )}
+            {seen.said.map((one) => (
+              <Comment key={one.id} said={one} />
+            ))}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** The agent reads and proposes. What it says is posted only after the user looked at it. */
+function ReviewButton({ repositoryId, url }: { repositoryId: string; url: string }) {
+  const pull = pulls.use({ repositoryId }).value?.pulls.find(({ source }) => source.url === url);
+  const { isBusy, problem } = useCall(url);
+  useEngine((state) => state.agents);
+  const now = agentNow();
+  if (!pull || pull.state !== 'open' || pull.isMine || !now) return null;
+  return (
+    <>
+      <button type="button" className="tonal" data-tip="It proposes comments, and you choose what is posted" aria-disabled={isBusy || undefined} onClick={() => void startReview(pull)}>
+        Review it with {now.agent.name}
+      </button>
+      {problem && <Notice problem={problem} />}
+    </>
+  );
+}
+
+function Comment({ said: { author, at, text, path, line, isSolved } }: { said: Said }) {
+  return (
+    <article className="said" aria-label={`Comment by ${author.login}`}>
+      <p className="dim">
+        <b>{author.login}</b>
+        {author.isBot && ' (bot)'} · {when(at)}
+        {isSolved && ' · Solved'}
+      </p>
+      {path && <code>{line ? `${path}:${line}` : path}</code>}
+      <Markdown text={text} isStreaming={false} />
+    </article>
+  );
+}
+
+const REVIEWS: Record<PullRequest['review'], string | null> = { none: null, asked: 'A review is asked', approved: 'Approved', 'changes-asked': 'Changes are asked' };
+const CHECKS: Record<PullRequest['checks'], string | null> = { none: null, running: 'Checks run now', passed: 'Checks passed', failed: 'Checks failed' };
+const STATES: Record<PullRequest['state'], string | null> = { open: null, merged: 'Merged', closed: 'Closed' };
+
+function PullFacts({ repositoryId, url }: { repositoryId: string; url: string }) {
+  const pull = pulls.use({ repositoryId }).value?.pulls.find(({ source }) => source.url === url);
+  if (!pull) return null;
+  const { branch, base, author, isMine, isDraft, state, review, checks, openComments } = pull;
+  const facts = [STATES[state], isDraft && 'Draft', REVIEWS[review], CHECKS[checks], openComments > 0 && `${plural(openComments, 'open comment')}`].filter(Boolean);
+  return (
+    <p className="facts">
+      <span>
+        <code>{branch}</code> into <code>{base}</code>
+        {!isMine && `, by ${author.login}`}
+      </span>
+      {facts.map((fact) => (
+        <span key={String(fact)}>{fact}</span>
+      ))}
+    </p>
+  );
+}

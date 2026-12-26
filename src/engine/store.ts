@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { Job } from './jobs.ts';
 import type { AgentProcess } from './leftovers.ts';
-import { Change, Chat, Item, Project, Repository, Turn, type Checkpoint, type NumberedChange, type Snapshot, ProblemError } from '../protocol/index.ts';
+import { Change, Chat, Item, Project, Prompt, Repository, Turn, type Checkpoint, type NumberedChange, type Snapshot, ProblemError } from '../protocol/index.ts';
 import { privateFile } from '../system/data-folder.ts';
 import { damaged, explained } from '../system/problems.ts';
 import { repositoryIn, upgradeChat, upgradeItem, upgradeProject, upgradeTurn } from './upgrade.ts';
@@ -93,7 +93,12 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
   `,
   // By which a process can be found when what started it is gone.
   'alter table process add column mark text;',
+  // Nothing is different in the tables. Records can hold what an older app does not know, such as a card of a watch, and with this it says so.
+  '',
 ];
+
+/** An app with a lower one does not open the database. See "What an older version can read" in docs/development.md. */
+export const DATA_VERSION = MIGRATIONS.length;
 
 /** A project was one folder, and becomes one with one repository. Windows get a new snapshot. */
 function splitProjects(db: DatabaseSync) {
@@ -361,6 +366,35 @@ export class Store {
     else this.db.prepare('insert or replace into prompt (chatId, text) values (?, ?)').run(chatId, text);
   }
 
+  /** All of which the name starts with this, by name. */
+  settings(start: string): { name: string; value: string }[] {
+    return this.db.prepare('select name, value from setting where substr(name, 1, length(?)) = ? order by name').all(start, start) as { name: string; value: string }[];
+  }
+
+  removeSetting(name: string) {
+    this.db.prepare('delete from setting where name = ?').run(name);
+  }
+
+  prompts(): Prompt[] {
+    return Prompt.array().parse(JSON.parse(this.setting('prompts') ?? '[]'));
+  }
+
+  putPrompt(prompt: Prompt) {
+    const all = this.prompts();
+    const index = all.findIndex(({ id }) => id === prompt.id);
+    this.write(() => {
+      this.setSetting('prompts', JSON.stringify(index === -1 ? [...all, prompt] : all.with(index, prompt)));
+      this.announce({ type: 'prompt', prompt });
+    });
+  }
+
+  removePrompt(promptId: string) {
+    this.write(() => {
+      this.setSetting('prompts', JSON.stringify(this.prompts().filter(({ id }) => id !== promptId)));
+      this.announce({ type: 'prompt-removed', promptId });
+    });
+  }
+
   setting(name: string): string | null {
     const row = this.db.prepare('select value from setting where name = ?').get(name);
     return row ? String(row.value) : null;
@@ -529,13 +563,14 @@ export class Store {
     return Number(row!.next);
   }
 
-  snapshot(): Omit<Snapshot, 'agents' | 'lowRoom'> {
+  snapshot(): Omit<Snapshot, 'agents' | 'plugins' | 'lowRoom'> {
     return {
       projects: this.projects(),
       repositories: this.repositories(),
       chats: this.read(Chat, `from chat where body ->> 'removedAt' is null order by rowid`),
       turns: this.read(Turn, `from turn where (chatId, number) in (select chatId, max(number) from turn where ${NOT_REMOVED} group by chatId)`),
       items: this.read(Item, `from item where ${LAST_ITEMS} order by number`),
+      prompts: this.prompts(),
     };
   }
 

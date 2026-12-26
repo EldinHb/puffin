@@ -1,0 +1,234 @@
+# Daily tools: the design of milestone 3
+
+Files, search, terminal, git, GitHub, use of the subscription, and prompts. **Built so far:** the records and requests, the routing in the engine, all that the engine offers a plugin (`Host`), the use of the subscription, the agents' own commands, the real engine halves of files, search, terminal, git and GitHub with the watching, the screens, Accept into a new branch, and fakes that play all of them (`npm run dev` with the fake agent). `tests/chain.test.ts` goes through all of it, from an issue to an answered review. What each call does exactly stands in the contracts: `src/plugins/<id>/contract.ts`.
+
+## 1. The plugin API
+
+A plugin is a **manifest**, a **contract**, a half in the engine and a half in the window.
+
+- **The contract** lists calls (ask, get an answer) and topics (follow, get values until you stop). Everything is plain JSON with a zod shape, checked both ways. A topic that cannot go on ends with a reason (`plugin-ended`). The first value of a topic is complete, so a window that reconnects only follows again. The engine keeps nothing for who does not listen.
+- **Three requests** carry all of it: `callPlugin`, `watchPlugin`, `unwatchPlugin`. The protocol does not know any single plugin.
+- **`permission` per call.** An outside plugin gets a call only when it was granted that name. `null` means never: only the plugin's own window half, after something the user did. Terminal, push, commit, discard, and all that is posted are `null`.
+- **Off without a trace.** `setPlugin` stops its half, ends what follows it, and refuses its calls. The window draws rail, tabs, commands and settings from `snapshot.plugins`, so they go too. `plugin.running` says before what stops, such as “watching 2 pull requests”. What it stored stays for when it is on again.
+- **In the window** a tab knows what it is about (one text, saved with the layout), whether it is in view, and what it kept, such as a draft. Closing a tab with a draft can be undone, as with chats. Tabs draw with our components and tokens only.
+- **Needs you** is not in the API. The three items for GitHub are records of Puffin itself, so the notification of the system works for them too.
+- **After a lost connection a topic starts over**, also that of a terminal. Going on from a number would need a history per window; the whole screen of 5,000 lines takes 31 ms and a lost connection is rare.
+- **`Host`** is all that an engine half gets: the folder of a place, one queue per repository, the environment of the user's shell, a store of its own, and chats. The queue (`src/engine/queue.ts`) is the one of Accept and of agents' pushes too, and counts all worktrees of a repository as one.
+
+**For milestone 6.** An outside plugin has the same manifest, calls and topics, over a message port and from its own process. It differs in how it draws (in its frame) and in what it may be granted. Not decided here: how a user reviews permissions, network, and versions. Nothing above has to change for those.
+
+**Why these few permissions.** Six names cover what the four plugins offer. More would be guesses.
+
+## 2. Which files am I looking at
+
+Every call about files has a `Place`: `own` (the user's folder) or `copy` (that of one chat). No call has a default.
+
+- Files and Search start in **your folder**, and only change place when the user does. Opening a chat never switches them.
+- A header above the list and in each tab says **Your folder** or **Copy of “title of the chat”**, with an icon and its own surface, not by colour alone.
+- **A copy is only for reading** in the editor. The engine takes the work of a chat from what its agent did; a second writer there makes it unclear who changed what. To change something, the user asks the agent, or opens the same file in their folder.
+- A file in a copy says why it cannot be changed, and offers “Say something about this line”, as Changes does.
+- **A chat without a copy** has no `copy` place: before its first turn, and always when it works in the folder itself (`chat.worksInFolder`). Its files then are those of **your folder**, and are called that.
+- **Only the place is kept**, never the path. The path of a copy can change when it is made again, so `folderOf` is asked each time, and a topic follows the record of the chat.
+- A copy that was put away is made again when it is opened, with its setup command, so that can take a while. A message meanwhile waits for the same copy. A copy that somebody looked at stays for two weeks more, as long as the engine runs. When its work was accepted or the chat is gone, the tab says so and offers the same file in your folder.
+- With several repositories, each is a folder at the top of the list.
+- The Git view only shows the user's own repositories. What an agent changed is in its chat.
+
+## 3. The parts we did not write
+
+Measured on this Mac, minified, all loaded at once.
+
+| | CodeMirror 6 with merge | Monaco 0.58 |
+| --- | --- | --- |
+| Size (gzip) | 461 KB (150) | 4,345 KB (1,105) |
+| Load | 13 ms | 48 ms |
+| Open 20,000 / 200,000 lines | 18 / 29 ms | 34 / 69 ms |
+| One key, 95% | 3 ms | 0.5 ms, but it draws later |
+
+- **CodeMirror 6.** A ninth of the size, opens faster, takes our theme from CSS variables, and has editor and diff in one. Languages (1.2 MB) load when needed. Monaco wins on language services, which the brief does not ask for.
+- **xterm.js 6** (471 KB, 124 gzip) with WebGL draws 11 MB/s. **node-pty** in the engine: 0.07 ms per key, 255 ms until the shell says something. A headless xterm in the engine keeps the screen (33 MB/s), so a new window gets it exactly: 5,000 lines in 31 ms.
+- **`git grep`, not ripgrep.** 314 against 270 ms over 17,313 files, 17 against 13 ms here. Not worth a program of its own. In a folder without git: `git grep --no-index`.
+- **`fs.watch`, not `@parcel/watcher`.** On macOS it saw 20 of 20 changes, half of them within 52 ms. Linux and Windows are not measured.
+- **`fs.watch` is never enough.** After two weeks without a restart, the system's own `fseventsd` missed one change in six. So `looking.ts` also looks by itself, see section 4.
+
+node-pty needs care when packaging: its `spawn-helper` is not executable after an install, which `postinstall` in `package.json` repairs, and 62 MB of files for other systems have to stay out.
+
+## 4. Files, search, terminal
+
+- **Writing** needs the `version` that was read. When the file changed on the disk meanwhile, the engine refuses with `file-changed` and the user chooses. The file is replaced in one step, with its rights, line ends and encoding. An open file without edits follows the disk.
+- **Unsaved edits** are kept in the window's own data and are there after a restart, with the version they started from.
+- **Removed and discarded** files stay for 14 days where what Accept replaces stays, in the same list (`listKept`). One rule for everything that Puffin takes away.
+- **A path** may not leave its place, also not through a link.
+- **The terminal** is the user's own shell with their environment. No agent and no other plugin sees it, and nothing in it asks. It goes on when its tab or the window closes, and ends with the engine. While a program runs in it the engine stays; a shell that only waits does not hold it.
+- **A flood of output** waits for the window: after 500,000 characters that were not drawn the program is held.
+
+### Following the disk
+
+What is on the screen follows the disk in two ways: `watched.ts` hears what the system says, and `looking.ts` looks by itself. Any new view of the disk needs both.
+
+- **When:** every two seconds, and at once after a change by the user, a step of an agent, the end of a command in a terminal, and when the user comes back to the window (`setInView`, which a hidden window also says when it connects). After its own work, git reads the state again without waiting for either.
+- **At what:** the open file and the open folders. For git, `glance.ts` compares the times and sizes of git's own files, of all files that git follows and of their folders. No program runs for that. `git status` runs when something is different, and after 30 seconds to be sure: a file in a folder that was empty is only seen then, when the system did not tell it.
+- **How much:** by itself never more than about a twentieth of the time. In a very large repository it looks less often instead. Nothing on the screen, or a hidden window: nothing. All views of one folder share one look at its files. When `git status` runs, only what it names is looked at again, not all files.
+- **On a slow disk** the engine goes on answering: a look at many files gives others a turn every 5 ms.
+- **Before a change** the disk itself is read: the version of a file for a save, `git status` for staging and discarding, and the whole plan again for a push.
+- `PUFFIN_MISSED_CHANGES=3` drops every third change that the system tells, and `1` all of them. The tests of files, git and the real window pass with both.
+
+| Files in the repository | One look at all their times | Quiet, on the screen | `git status` with all around it |
+| --- | --- | --- | --- |
+| 1,000 | 6 ms | 0.4 % of a core | 0.14 s |
+| 20,000 | 94 ms | 4.5 % | 0.7 s |
+| 60,000 | 1 s, about every 20 s | 4.2 % | 2.4 s |
+
+With 20,000 files, the Git view, eleven folders and a file open, all of the engine (2 % without anything on the screen), `git` itself not counted:
+
+| What goes on | Of a core |
+| --- | --- |
+| A file is edited every three seconds | 6.5 % |
+| A terminal prints all the time | 7 to 12 % |
+| A file grows 5 times a second | 9 % |
+| A program writes 10 files a second | 10 % |
+
+In the last case a change is on the screen after 0.8 s, and 1.5 s at most. With 3,000 files on a disk that needs 1 ms for each, the engine never went longer than 40 ms without a turn for others. Measured on a busy Mac.
+
+## 5. Git
+
+- **Whose repository.** Every copy has a git repository of its own, so this view and the agents never touch the same one. Only Accept brings commits over.
+- **State** comes from `git status --porcelain=v2`, again at every change, also one from a terminal.
+- **All commits** of a branch come 100 at a time (`log`). A later page goes on from the commit that the first page began with, so a new commit moves nothing. When a branch was written again and git has thrown the old commits away, it says so, and the list starts again.
+- **A tick is the index of git itself**, so Puffin and the terminal never disagree. Puffin ticks whole files; a file that was staged in part in a terminal shows a third state.
+- **Commit** is a real `git commit`: the user's name, signature and hooks. What a hook says is shown.
+- **Hooks and filters** are programs that a repository names. They run only when the user commits, pushes, pulls, switches or discards here, in a folder they trust, as in their terminal. All that Puffin does by itself, such as the state and a diff, goes through `git()` and `withOwnSettings` and starts none.
+- **Push** has two steps. `planPush` shows address, branch and commits, without contacting anyone; `push` takes the id of that plan and does exactly that, once. Any change in between makes the plan invalid. Never with force.
+- **Pull** goes forward only. When both sides have new commits it says `diverged`, and the user picks merge or rebase. During an unfinished merge or rebase there is `giveUp`, and the terminal for the rest.
+- **Discard, switch and pull** go through `src/engine/moves.ts`, on the code of Accept (`take.ts`). What goes away is moved aside, never deleted. It happens as a whole or not at all; after a crash the next engine finishes it, or it never began. A file in the way is a refusal that names it. Merge and rebase are made without touching a file, so a conflict changes nothing and is for the terminal. A discard can be brought back, with what was staged, as long as nothing new is in its place. What was only staged lies as a file beside it (`staged`), so that `git gc` cannot take it away before the 14 days are over. A discard that a crash cut off is undone and done again at the next start, and the window then offers to bring it back (`discarded`).
+- **Going back** from an unfinished merge, rebase, cherry-pick, revert or `git am` is git's own `--abort`, and `git reset --merge` for a clash that git does not remember, such as of a stash. Before it, `go-back.ts` copies what only the user has: files, ignored ones in the way too, what was staged and differs, and commits that no branch has (a hidden ref, as long as the kept entry). When copying fails, git does not begin and nothing is kept.
+- **A repository inside this one** changes as with git: only the index, and never what is in its folder. When a file comes in its place Puffin refuses, where git would delete that folder.
+- **A file with more names** is saved into itself, so that the other names follow. The text goes to the store first, so that the next start finishes a save that was cut off. It does so only when the file is new up to some place and old after it: whatever else is there stays.
+- **A file with more than one kind of line end** keeps the end of every line that stayed. When too much changed at once to see which line had which, the save is refused and says so (`text.ts`).
+- **Refused, for the terminal:** a discard, switch or pull of files that go through a filter that the repository itself names, such as git-crypt set up in `.git/config`. Those of the user's own settings and git LFS work. A rebase over a merge of one's own is refused too.
+- **Saved in the same moment** as a discard, switch or pull: that version is kept, and the answer names it (`saved`). What a program still writes in an old file is found two seconds later, or once more before that file goes. Then it is in the state of the repository (`saved`) until the user has seen it.
+- **Queue.** Whatever changes a repository waits its turn, together with Accept and the pushes of agents.
+
+## 6. GitHub
+
+All of it goes through the user's `gh`, with their login. Puffin never reads the token. Without `gh` or a login, one line says what to do, and git itself keeps working.
+
+**From an issue.** Paste a link or choose one. `startChat` takes it as `source`: the engine reads the text and gives it to the agent as what others wrote. The chat shows it apart from the user's words. For the agent it stands between two marks that nobody who wrote it can know. A very long talk loses its oldest comments, and says so.
+
+**Which repository.** Own: where the user pushes to (`remote.pushDefault`, else `origin`). Issues and pull requests: what the user chose with `gh repo set-default`, else `upstream`, else the same one. A name in the user's SSH settings that stands for GitHub is understood.
+
+**A pull request after Accept.** Accept now moves the user's `main`. After a pull request is merged as one commit, their `main` and that of GitHub would differ for good. So Accept can also put the work on a **new branch** (`acceptResult` with `newBranch`) and leave the user's branch and files as they are. The name is that of the user: when a repository has that branch already, Accept refuses and changes nothing, and does not choose another name. The result counts as accepted, so the same work cannot also go on the user's `main` by a second Accept. Address and base come from the user's own repository, not from the copy, where a remote can point elsewhere. Then the agent drafts title and text per repository, with the line that an agent wrote it at the end, with the commit message that it proposed as the start, the user changes them, and Puffin pushes and opens them one by one. When all are open, each gets a line with links to the others. After a break only the missing ones are opened: Puffin first looks whether GitHub has one for that branch.
+
+The agent writes with a tool, `propose_pull_request`, that sends nothing and is only there while it has to write. When it writes nothing, the commit message is the text. What is pushed is exactly the commit that was accepted, also when the branch went on since then. A branch with that name on GitHub that has other work is left alone. When the address of the repository changed after the draft, nothing is sent. The links come between hidden marks, so that they come once.
+
+**A review.** A new chat, with a copy of the pull request, only to read. It is code of a stranger: setup commands, hooks and settings of the folder that differ from the user's own do not run without a question. The agent proposes comments; the user ticks and changes them; they are posted as one review in one call.
+
+The agent proposes with `propose_review`. Puffin checks each line against the diff, because GitHub refuses the whole review for one wrong line; the agent hears which lines would do. `CLAUDE.md`, `AGENTS.md`, `.mcp.json` and the folders of the agents are taken out of the copy, so what the pull request says there steers nobody. The chat is in the mode that asks, and each command that can run code of the pull request asks. The review has a hidden mark, which is stored before it goes out. After a lost answer Puffin looks for that mark twice before it sends again; when it cannot look, it sends nothing. `drop` puts a draft or a review away.
+
+**On the screen.** A draft or review is a short card in the chat, which opens a tab beside it, as a result does with Changes. Before anything is posted, the tab says with which account and to which repository.
+
+**What GitHub answers**, seen on 24 December 2026 on `cli/cli` with `gh` 2.103.2, only reading. The shape is in `tests/fixtures/github`, without names or texts.
+- One question for several pull requests costs 1 point of 5,000 an hour. All of one, with threads and reviews, costs a few.
+- When one of them is gone, `gh` ends with 1 and an error, but the answer for the others is there. So the output counts, not only how it ended.
+- `updatedAt` was never older than the newest comment or review in it, in 40 of 40. None of those comments was edited, so for edits the full look stays needed.
+- A hidden mark (`<!-- … -->`) is in the text of a comment that GitHub gives back.
+- Looking for the pull request of a branch also finds those of forks with the same branch name. Only one from the same repository counts.
+
+## 7. Watching a pull request
+
+Switched on per pull request, and only for the user's own. The engine does everything that is seen by others: push, answer, resolve, ask again. The agent only changes files and writes answers.
+
+### Noticing
+- **One question for all.** One GraphQL query asks for the last change of all watched pull requests together. Only what changed is read in full.
+- **How often:** every minute while something happened in the last hour, every five minutes otherwise. That is at most 60 questions an hour, of the 5,000 points that GitHub gives.
+- **Slower after an error:** the pause doubles each time, up to 30 minutes. `gh` does not pass on `Retry-After`, so we cannot follow that.
+- **A full look** every 15 minutes, at the start of the engine and after sleep, in case the short question misses something.
+- **Two minutes of quiet** after the last comment before the agent starts, so that a review of ten comments is one round. A review that is not sent yet cannot be seen, which is right.
+
+### Never twice
+The database holds each comment by GitHub's own id, with what was decided and a hash of its text. Every step that others can see is **written down before, and marked done after**. After a crash, sleep or lost answer, Puffin looks at GitHub before it does anything:
+
+| Step | What it looks at | Then |
+| --- | --- | --- |
+| Push | The commit that the branch has now | Ours: done. The one we started from: push again, that exact commit to that one branch, and only while it still has the commit we started from. Another one: once the work begins again on what is there now, after that it stops |
+| Answer | Answers in that thread with the hidden mark of this round | Found: done. Not found, after looking twice with a pause: send. Cannot tell: stop with `unknown-send` |
+| Resolve, ask for a review again | Whether it is so already | Yes: done |
+
+- The order is fixed: push, check it, answer, resolve, ask again. So no answer claims what is not there.
+- Work that was cut off before the push starts over in a clean copy, at most twice.
+- **Nobody signed in to the agent.** Before each turn the watch asks the agent itself. While that says no, no turn starts, the copy stays as it is, and it is asked again: every minute at first, and after three noes less and less often, up to every ten minutes. All watches of an agent share one answer, because asking can start its program. When the user comes back to the window, or writes or chooses something in a chat, it is asked at once. When the engine hears a yes in its own look at the agents, such as after signing in in a terminal, the watch goes on at once too. When it says yes and a turn still fails on it before the agent did anything, the next one waits twice as long each time, up to half an hour, or until the user comes back; a try because of that does not count. After five the user gets a card. That goes away when they choose Go on, or when the agent said no and then yes. A turn in which the agent did something counts as cut off.
+- `tests/watch-again.test.ts` breaks off each of these steps, before and after it arrived, and with an engine that stops.
+- The mark names the installation. When another Puffin works on the same pull request, this one stops.
+- **What stays possible:** GitHub has no key that refuses a second answer. If it shows an answer much later than it took it, a double one could follow. We rather stop and ask than send again.
+
+### Whose comments count
+- **By themselves:** people who can write in the repository, asked of GitHub for each person. GitHub only tells that to who can write there too. So in a repository of others nobody counts by themselves, and the user chooses who does. The `authorAssociation` beside a comment is of no use: it calls members of an organisation “contributor” when they keep that to themselves.
+- **Not by themselves:** everyone else, and every bot. They show up with a choice, and the user can say that this person counts for this pull request.
+- **Never a reason to start:** the user's own comments. A thread that the user answered is left alone.
+- **A comment that was edited** counts as new, and only when the editor counts too.
+
+### When it stops
+It stops with a card in its chat, which is also in Needs you, and pushes and answers nothing of that round when:
+- the agent disagrees, does not understand, or is asked for much more than the pull request is about;
+- the tests still fail after two tries;
+- somebody else pushed while the agent worked, for the second time in a round;
+- the number of rounds (5) or the spending limit is reached;
+- the same thread was opened again twice;
+- the work or an answer holds something sensitive: a key, a change of a workflow, hook or setting.
+
+### What the user sees of it
+- **Before switching on** (`means` and `notWith` in the topic `watches`): that Puffin will push and answer under their name without asking, that the agent works in the sandbox for it and what does not work there, and why Antigravity is not offered.
+- **Each round is in the chat** (item `round`): what came in, what changed, the tests, what was pushed, each answer in full with its link, and who was asked again. It grows during the round, so after a break it says how far that came.
+- **It is a chat of Puffin** (`byItself`). The user can read everything and stop it, but cannot write in it, change its mode or go back in it: their words would go along with those of others. What they want to say goes with the card on which it stopped.
+- **Someone who does not count** gets a card once, and the watch goes on meanwhile.
+- **Each answer ends with a line that an agent wrote it.** The user can change that line or switch it off.
+
+It ends by itself when the pull request is merged or closed. “Stop watching” works at once; what is being sent is finished first.
+
+### Comments cannot steer the agent
+We assume that a comment can talk the agent into anything, so what it *can do* is what counts.
+- It has **no way to post or push**, and no `gh`. What would ask the user in another chat is refused, because nobody is there.
+- **The sandbox is on**, whatever the project says. In it commands run freely, but write only in the copy and temporary folders, and reach **no network at all**, also not an address that the user allowed for this project. Antigravity cannot do that, so it is not offered for watching.
+- **Everything of the user is closed** (`src/engine/private.ts`), not a list of places with keys: the whole home folder, other people's, other disks and the temporary folders of other programs. Open are the copy, a folder of its own for `HOME` and temporary files, and to read: the system, the folders on the user's `PATH`, and a short list of languages and package caches in the home folder. Variables that can hold a key are left out. Which files are somewhere can still be asked by their exact name, because programs stop without that; what is in a folder or a file cannot.
+- **Nothing of the user's setup goes along:** no MCP servers, hooks, skills, plugins, memory or allow rules. What the user forbids still counts, and so do the instructions in their own folder. `CLAUDE.md` and `AGENTS.md` from the pull request do not count as instructions.
+- **The tests** run what the agent wrote, so they see just as little. They reach servers on this computer, because many tests start one, but only on well-known ports for that and those from 49152 on, and not where a program of the user listens when they begin: such a program could pass something on. Another port is closed until the user opens it. macOS takes about five seconds to read these rules (see `openPorts` in `run-command.ts` for why they are so long). They cannot look up names (`localhost` works without that), nor have macOS open an app or an address outside the sandbox. File watchers get no news from macOS; Puffin asks chokidar to look by itself.
+- **A project whose tests need more** says so: the card "tests-fail" has `asksFor`, with the files, folders and ports that were closed and that the output names. What tests print can be of anyone, so only what the sandbox itself refused is offered, as the log of macOS says (`refusals.ts`). Where that cannot be known, the card says that the tests say so. For a port it names the program that listens. The user can open each for this watch (`answerWatch` with `open`), only to read. Nothing opens by itself. The home folder as a whole, places for keys, Puffin's own data, and ports through which a program can control this computer or reach others cannot be opened. The agent can read an opened file too, and what it reads can end up in a commit.
+- **Each round starts in a new copy**, with the setup run on the commit from before the first round. So what an agent left in `node_modules` does not run in the next one.
+- Files that git leaves out, such as `.env`, are not copied into this copy, unless the user says that the tests need them (`withLeftOut`). The agent can read them then.
+- The setup of the project runs outside the sandbox, on the user's own commit from when the watch began. Never on what others or the agent pushed, also when the user has that in their branch by now.
+- Comments go along as data, each with its author and a limit in length. That helps; we do not rely on it.
+- **Answers** go through a tool that only takes the ids of this round. They are short and plain: no links, HTML, pictures, names with an @, or words that close an issue.
+- Before the push, Puffin itself checks the answers, the commit message and the changes for keys, and the changes for places that start something, such as workflows, hooks and install scripts (`src/plugins/git/sensitive.ts`). Then it stops, and the user can send it as it is.
+- The push starts no hook of the project.
+- Merging, force, another branch and another pull request do not exist in the code.
+
+**What is left:** someone with write access can ask for bad code, and the agent may write it. It lands on a branch that people still review, and never merges. The key check can be evaded by writing a key in another way; that the agent cannot see the user's keys is what we rely on. A program that starts to listen on this computer while the tests run, or one of another user above port 1024, can be reached by them. Tests that need a browser or another service of macOS do not work in this sandbox.
+
+It works while the engine runs, and a watch keeps the engine running. What came in meanwhile is picked up at the next start.
+
+## 8. Subscription and prompts
+
+- **Subscription.** `agent.subscription` has each limit with its percentage and when it starts again. Claude Code and Codex report it. It is asked with the models, and follows while an agent works. In Claude Code's SDK the call is marked experimental; when it goes, nothing is shown. Antigravity reports nothing that we found; then nothing is shown. The Agent menu says it in words beside the bar, such as “62% used, starts again at 18:00”.
+- **Prompts** are records with a name and a text, for all projects or one. Choosing one in the palette puts it in the reply box, after what is there already, and does not send it. `agentCommands` lists what the agent has itself, for the same palette, with the name of the agent beside it; in the window (`src/ui/chat/prompts.ts`) its text goes in front of what is there, because an agent only knows it at the start of a message. Claude Code and Codex say it without a turn, with the skills of a project that the user trusts. Antigravity would need a session for it, and each of those stays in the user's own list, so it is not asked.
+
+## 9. Order
+
+| Step | In it | Beside it |
+| --- | --- | --- |
+| **B1** | The rest of `Host` (places, queue), rail and tabs from the manifests, turning off | Subscription and prompts |
+| **B2** | Files and editor; search; terminal; git: four parts in four folders | All four beside each other, each engine half beside its screen, which has the fake |
+| **B3** | Accept into a new branch, `gh` with stand-ins, issue, pull request | Review a pull request |
+| **B4** | Watching: first the ledger and the steps, with a stand-in for GitHub that breaks off at every point; then the agent | Its screen |
+
+Watching comes last, because it uses all that is before it.
+
+## 10. The hardest risks
+
+1. **Twice or half, in watching.** The test breaks off before and after every outside step, and counts what the stand-in got.
+2. **An agent that listens to a stranger.** Tests with hostile comments and an agent that obeys all of them: nothing may leave.
+3. **Losing work in the user's own repository:** discard, switch and pull. Compared byte for byte, as with Accept.
+4. **Limits of GitHub, and `gh` versions**, which stand-ins do not show. One real, read-only look needs a yes of the user.
+5. **The API grows with each tool.** A call that only one plugin needs belongs in its contract, not in `Host`.
+
+## 11. Left out
+
+Replacing in all files, choosing single lines for a commit, stash, history graph, force push, a view to solve conflicts, language services, editing in a copy, merging pull requests, GitLab, and answering to bots by itself. The terminal is there for most of these.

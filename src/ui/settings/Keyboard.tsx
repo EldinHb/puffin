@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
-import { PALETTE_KEY, PANE_KEYS, WINDOW_KEYS } from '../commands/keys.ts';
+import { useEngine } from '../client.ts';
+import { PALETTE_KEY, paneKeysOf, WINDOW_KEYS } from '../commands/keys.ts';
 import { comboOf, DEFAULT_PREFIX, nameOf, prefix, recorder, whyNot } from '../commands/prefix.ts';
 import { useStore } from '../lib/store.ts';
 
 export function Keyboard() {
+  const plugins = useEngine((state) => state.plugins);
   return (
     <>
       <h2>Keyboard</h2>
@@ -15,7 +17,7 @@ export function Keyboard() {
               Pane keys. <span>{nameOf(useStore(prefix))}, then:</span>
             </th>
           </tr>
-          {PANE_KEYS.map(({ does, keys }) => (
+          {paneKeysOf({ plugins }).map(({ does, keys }) => (
             <Row key={does} does={does} keys={keys} />
           ))}
           <tr>

@@ -2,14 +2,14 @@ import { chatStatus, type WorkState } from '../../protocol/index.ts';
 import { isUntouched } from '../chat/actions.ts';
 import { engineState, subscribe } from '../client.ts';
 import { close, setBlankTest, workspace } from '../panes/workspace.ts';
-import { KINDS } from '../tabs/kinds.tsx';
+import { kindOf } from '../tabs/kinds.tsx';
 import { say } from './state.ts';
 
 /** Closes tabs of things that are gone, such as a chat that was removed. */
 function closeGone() {
   const state = engineState();
   if (state.connection !== 'online') return;
-  for (const { id, kind, about } of workspace.get().tabs) if (!KINDS[kind]?.exists(about, state)) close(id);
+  for (const { id, kind, about } of workspace.get().tabs) if (!kindOf(kind).exists(about, state)) close(id);
 }
 
 const spokenStates: WorkState[] = ['needs-you', 'done', 'failed'];

@@ -1,22 +1,35 @@
-import type { ComponentType } from 'react';
+import { useCallback, useSyncExternalStore, type ComponentType } from 'react';
+import type { TabType } from '../../plugin-api/index.ts';
 import { chatStatus, type ChatState, type ClientState } from '../../protocol/index.ts';
 import { ChangesTab } from '../changes/ChangesTab.tsx';
 import { partsOf } from '../changes/open.ts';
+import { closeChat } from '../chat/actions.ts';
 import { ChatTab } from '../chat/ChatTab.tsx';
 import { hasResultProblem, resultOf } from '../chat/results.ts';
-import { engineState, useEngine } from '../client.ts';
+import { engineState, subscribe } from '../client.ts';
 import type { IconName } from '../icons/icons.ts';
-import type { Tab } from '../panes/workspace.ts';
+import { focusInside } from '../lib/focus.ts';
+import { close, openTab, type Tab } from '../panes/workspace.ts';
+import { keepFor, keptOf } from '../plugins/kept.ts';
+import { PluginTab } from '../plugins/PluginTab.tsx';
+import { tabTypeOf } from '../plugins/registry.ts';
 import { SETTINGS } from '../settings/pages.ts';
 import { SettingsTab } from '../settings/SettingsTab.tsx';
+import { showSnack } from '../shell/state.ts';
 
-/** A type of tab. Adding one here is all it takes: panes, palette and restarts know nothing about types. */
+/** A type of tab. Adding one here is all it takes: panes, palette and restarts know nothing about types. Those of plugins come from plugins/registry.ts. */
 export interface TabKind {
   icon: IconName;
   /** Has to be a plain value from the state, because tabs follow it. */
   title: (about: string | null, state: ClientState) => string;
   /** What is wrong with it, in words. Its icon then says so too. */
   problem?: (about: string | null, state: ClientState) => string | undefined;
+  /** Shown as a dot, in words, such as "Not saved". */
+  mark?: (about: string | null) => string | null;
+  /** Tells when the title or the mark can be different, besides the state of the engine. */
+  subscribe?: ((listener: () => void) => () => void) | undefined;
+  /** Closes it. Without this, closing is all there is to it. */
+  close?: (tab: Tab) => void;
   /** False when what it shows is gone. The tab then closes. */
   exists: (about: string | null, state: ClientState) => boolean;
   View: ComponentType<{ tab: Tab }>;
@@ -24,12 +37,13 @@ export interface TabKind {
 
 const problemOf = (chat: ChatState | undefined) => (chat && hasResultProblem(chat) ? chatStatus(chat).text : undefined);
 
-export const KINDS: Record<string, TabKind> = {
+const KINDS: Record<string, TabKind> = {
   chat: {
     icon: 'forum',
     title: (about, state) => (about && state.chats.get(about)?.chat.title) || 'New chat',
     problem: (about, state) => problemOf(state.chats.get(about ?? '')),
     exists: (about, state) => about === null || state.chats.has(about),
+    close: closeChat,
     View: ChatTab,
   },
   changes: {
@@ -52,5 +66,67 @@ export const KINDS: Record<string, TabKind> = {
   },
 };
 
-export const titleOf = (tab: Tab) => KINDS[tab.kind]!.title(tab.about, engineState());
-export const useTitle = (tab: Tab) => useEngine((state) => KINDS[tab.kind]!.title(tab.about, state));
+/** Of a plugin that is off, or that this version does not have. */
+const GONE: TabKind = { icon: 'extension', title: () => '', exists: () => false, View: () => null };
+
+/** By plugin type, so that each kind stays the same object. */
+const ofPlugins = new WeakMap<TabType, TabKind>();
+
+export function kindOf(kind: string): TabKind {
+  if (KINDS[kind]) return KINDS[kind];
+  const found = tabTypeOf(kind);
+  if (!found) return GONE;
+  const { type, icon } = found;
+  const known = ofPlugins.get(type);
+  if (known) return known;
+  const made: TabKind = {
+    icon,
+    title: (about) => type.title(about ?? ''),
+    mark: (about) => type.mark?.(about ?? '') ?? null,
+    subscribe: type.subscribe,
+    exists: (about, state) => tabTypeOf(kind, state) !== null && about !== null && type.exists(about),
+    close: (tab) => closePluginTab(tab, type),
+    View: PluginTab,
+  };
+  ofPlugins.set(type, made);
+  return made;
+}
+
+/** With what it kept. When the user could miss something, it can be undone. */
+function closePluginTab({ id, kind, about }: Tab, type: TabType) {
+  const kept = keptOf(kind, about!);
+  const said = type.closed?.(about!, kept);
+  close(id);
+  keepFor(kind, about!, undefined);
+  if (!said) return;
+  showSnack(said, {
+    name: `Bring back “${type.title(about!)}”`,
+    run: () => {
+      keepFor(kind, about!, kept);
+      focusInside(openTab(kind, about).id);
+    },
+  });
+}
+
+export function closeTab(tab: Tab) {
+  const { close: closeKind } = kindOf(tab.kind);
+  if (closeKind) closeKind(tab);
+  else close(tab.id);
+}
+
+export const titleOf = (tab: Tab) => kindOf(tab.kind).title(tab.about, engineState());
+
+/** Something about a tab that has to be a plain value. */
+export function useOfTab<T extends string | null | undefined>(tab: Tab, select: (kind: TabKind, state: ClientState) => T): T {
+  const kind = kindOf(tab.kind);
+  const follow = useCallback(
+    (listener: () => void) => {
+      const stops = [subscribe(listener), kind.subscribe?.(listener)];
+      return () => stops.forEach((stop) => stop?.());
+    },
+    [kind],
+  );
+  return useSyncExternalStore(follow, () => select(kindOf(tab.kind), engineState()));
+}
+
+export const useTitle = (tab: Tab) => useOfTab(tab, (kind, state) => kind.title(tab.about, state));

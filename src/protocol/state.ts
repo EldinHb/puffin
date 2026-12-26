@@ -1,8 +1,9 @@
 import type { BridgeEvent } from './bridge.ts';
 import type { Change, Snapshot } from './messages.ts';
 import type { Problem } from './problem.ts';
-import type { Agent, AskItem, Chat, Item, LimitItem, LowRoom, Project, Repository, ResultItem, Turn, Usage } from './records.ts';
-import { statusOf, testsOf, type Status } from './status.ts';
+import type { Plugin } from './plugins.ts';
+import type { Agent, AskItem, Chat, Item, LimitItem, LowRoom, Project, Prompt, PullRequestItem, Repository, ResultItem, ReviewItem, Turn, Usage, WatchItem } from './records.ts';
+import { isSeenLater, statusOf, testsOf, type Status } from './status.ts';
 
 /** A chat as the window knows it. */
 export interface ChatState {
@@ -23,6 +24,8 @@ export interface ClientState {
   /** Of all projects and chats. Find one with repositoryOf. */
   repositories: Repository[];
   agents: Agent[];
+  plugins: Plugin[];
+  prompts: Prompt[];
   chats: ReadonlyMap<string, ChatState>;
   /** The disk is nearly full, and what Puffin keeps takes a part of it. Say it, and offer the list of `listKept`. */
   lowRoom: LowRoom | null;
@@ -34,6 +37,8 @@ export const emptyState: ClientState = {
   projects: [],
   repositories: [],
   agents: [],
+  plugins: [],
+  prompts: [],
   chats: new Map(),
   lowRoom: null,
 };
@@ -58,6 +63,9 @@ export function nextState(state: ClientState, event: BridgeEvent): ClientState {
       }));
     case 'change':
       return applyChange(state, event.change);
+    case 'plugin':
+    case 'plugin-ended':
+      return state; // For who follows it, and not for all.
   }
 }
 
@@ -88,7 +96,7 @@ export function addUsage(one: Usage, other: Usage): Usage {
   };
 }
 
-export type NeedsYouItem = AskItem | LimitItem | ResultItem;
+export type NeedsYouItem = AskItem | LimitItem | ResultItem | PullRequestItem | ReviewItem | WatchItem;
 
 /** Everything that waits for the user, oldest first. */
 export function needsYou(state: Pick<ClientState, 'chats'>): { chat: Chat; item: NeedsYouItem }[] {
@@ -99,9 +107,10 @@ export function needsYou(state: Pick<ClientState, 'chats'>): { chat: Chat; item:
 
 /** A result only asks for attention when the work is over: not while the agent or the tests run, and not after a stop. */
 function needsOf({ turns, items }: ChatState): NeedsYouItem[] {
-  const isOver = turns.at(-1)?.state === 'done';
+  const last = turns.at(-1);
+  const isOver = last?.state === 'done' || isSeenLater(last);
   return items.filter((item): item is NeedsYouItem => {
-    if (item.kind === 'limit') return item.state === 'open';
+    if (item.kind === 'limit' || item.kind === 'pull-request' || item.kind === 'review' || item.kind === 'watch') return item.state === 'open';
     if (item.kind === 'result') return item.state === 'partly-accepted' || (item.state === 'open' && isOver && testsOf(item) !== 'running');
     return waitsForUser(item);
   });
@@ -122,7 +131,7 @@ function fromSnapshot(snapshot: Snapshot): ClientState {
       items: snapshot.items.filter((item) => item.chatId === chat.id),
     });
   }
-  return { ...emptyState, projects: snapshot.projects, repositories: snapshot.repositories, agents: snapshot.agents, chats, lowRoom: snapshot.lowRoom };
+  return { ...emptyState, projects: snapshot.projects, repositories: snapshot.repositories, agents: snapshot.agents, plugins: snapshot.plugins, prompts: snapshot.prompts, chats, lowRoom: snapshot.lowRoom };
 }
 
 function applyChange(state: ClientState, change: Change): ClientState {
@@ -133,6 +142,12 @@ function applyChange(state: ClientState, change: Change): ClientState {
       return { ...state, repositories: replace(state.repositories, change.repository) };
     case 'agent':
       return { ...state, agents: replace(state.agents, change.agent) };
+    case 'plugin':
+      return { ...state, plugins: replace(state.plugins, change.plugin) };
+    case 'prompt':
+      return { ...state, prompts: replace(state.prompts, change.prompt) };
+    case 'prompt-removed':
+      return { ...state, prompts: state.prompts.filter(({ id }) => id !== change.promptId) };
     case 'low-room':
       return { ...state, lowRoom: change.lowRoom };
     case 'chat': {

@@ -207,6 +207,8 @@ A folder with `plugin.json`: id, version, API version, permissions, contribution
 
 **Built-in categories** use the same manifest, registry and calls, so turning one off leaves no trace. One difference: they draw with our React components inside the window, and outside plugins cannot. Chats and Settings are core.
 
+**Designed for milestone 3** in [tools.md](tools.md): manifest, calls and topics, permissions per call, and turning off. The terminal is a plugin too.
+
 **Never reachable:** approval windows, Needs you, permission checks, spending, other plugins' data, agent logins. Approval windows are separate native windows with fixed colours, answered over a channel no plugin has.
 
 **Plugin Studio** is a chat whose worktree is the plugin. Preview loads that folder with the permissions it declares. Install copies it to a folder per version, after review. Rollback returns to the earlier version and its data. New permissions always need a new review.
@@ -227,7 +229,7 @@ src/protocol    messages, records, status function (imports nothing else)
 src/engine      store, chats, teams, git, safety, terminals, agents/{claude,codex,antigravity}
 src/app         Electron main, preload, approval windows, browser views
 src/ui          shell, panes, components, theme, chat
-src/plugin-api  manifest, permissions, panel bridge
+src/plugin-api  what a plugin offers and gets, panel bridge
 src/plugins     files, search, git, board, schedules, browser, terminal
 tests
 ```
@@ -243,10 +245,9 @@ One package; a test guards which folder may import which.
 | CodeMirror 6 with merge | Editor and diff in one |
 | xterm.js, node-pty | Terminal |
 | react-markdown | Agent text without raw HTML |
-| @parcel/watcher | Changed files on all three systems |
 | Vitest, Playwright | Logic; the real app |
 
-No library for state, panes, animation or components. Search uses `git grep`.
+No library for state, panes, animation or components. Search uses `git grep`, and changed files come from `fs.watch` of Node; [tools.md](tools.md) has the measurements.
 
 **Tests.** Git runs against real temporary repositories and compares the user's files before and after. Playwright starts the real app with a scripted fake agent, so approvals, crashes and limits repeat at no cost. A short run with the real agents is started by hand before a release.
 

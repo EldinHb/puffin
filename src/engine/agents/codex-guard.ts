@@ -1,4 +1,4 @@
-import { AgentGuard, PASS, withoutPrefix, type Decision, type GuardTurn, type Known } from './agent-guard.ts';
+import { AgentGuard, NOT_ALONE, PASS, withoutPrefix, type Decision, type GuardTurn, type Known } from './agent-guard.ts';
 import type { TurnEvents } from './agent.ts';
 import type { ToolInput } from './claude-tools.ts';
 import { filesInPatch, isPatchCommand } from './codex-commands.ts';
@@ -14,6 +14,8 @@ export interface HookCall {
   agent_id?: string;
 }
 
+/** What an agent has while Puffin runs it by itself. */
+const ALONE_TOOL = /^(Bash|apply_patch|update_plan|mcp__puffin__propose_\w+)$/;
 const USE_PATCH_TOOL = 'Use the tool apply_patch for this, not a command.';
 
 /** The check of Codex, which does everything with commands and patches. */
@@ -35,6 +37,7 @@ export class CodexGuard extends AgentGuard {
     const command = tool === 'Bash' && text ? withoutPrefix(text) : null;
     const known: Known = { command, cwd, helper: helper ? this.nameOf(helper) : null, isAgreed: false };
     return this.decide(id, known, async () => {
+      if (this.turn.isAlone && !ALONE_TOOL.test(tool)) return { do: 'refuse', reason: NOT_ALONE };
       if (command !== null) return isPatchCommand(command) ? { do: 'refuse', reason: USE_PATCH_TOOL } : this.command(known, command);
       const files = tool === 'apply_patch' ? filesInPatch(text) : null; // Codex refuses what is not a patch.
       return files ? this.change(known, files, text.replace(/^\s*\*\*\* (Begin|End) Patch\s*$/gm, '').trim()) : PASS;
