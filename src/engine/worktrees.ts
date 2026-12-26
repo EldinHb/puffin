@@ -10,7 +10,7 @@ import { cloneFiles, cloneFolder } from './clone.ts';
 import { clashesIn, clashesOf, inNewCopy, isOpen, namesOf, stillClashing, stillOpen, toAdd, unfinishedIn, withClashes, withSolved, type Clash } from './clashes.ts';
 import { HalfDoneError, type Accepted, type Copies, type Finished, type Quiet, type Recovered, type TellSaved } from './copies.ts';
 import { gitPlacesOf, runsOwnHook } from './folder.ts';
-import { capture, changedFiles, checkpointCommit, deleteCheckpoint, entriesOf, fillWorktree, git, GitError, isBinaryText, linkTo, orElse, putWorktree, replaceKept, repositoryOf, uncommittedIn, withEntries, withEntriesOf, withoutSubmodules, type Entry } from './git.ts';
+import { capture, changedFiles, checkpointCommit, crossing, deleteCheckpoint, entriesOf, fillWorktree, git, GitError, isBinaryText, linkTo, orElse, putWorktree, replaceKept, repositoryOf, uncommittedIn, withEntries, withEntriesOf, withoutSubmodules, type Entry } from './git.ts';
 import type { Job, Put, SetUp, TeamPut } from './jobs.ts';
 import { countDays } from './days.ts';
 import { deleteKept, digestOf, emptyKept, identityOf, ifMissing, isProven, isWithin, keptIn, keptPlaceOf, moveAside, stays, type About } from './kept.ts';
@@ -412,7 +412,7 @@ export class Worktrees implements Copies {
     const { repository } = setup;
     const [before, made] = await Promise.all([began, setup].map(({ commit }) => treeOf(repository, commit))) as [string, string];
     // The agent of a chat that Puffin runs by itself begins without what the setup changed (`placeAt`). Only links are turned again.
-    const from = chat.byItself ? await withEntriesOf(repository, made, { from: made, before, instead: before, except: await linksIn(repository, made) }) : made;
+    const from = chat.byItself ? await withEntriesOf(repository, made, { from: made, before, instead: before, except: await linksIn(repository, made, before) }) : made;
     const except = new Set(await pathsBetween(repository, began.commit, base));
     return withEntriesOf(repository, tree, { from, before, instead: await treeOf(repository, instead), except });
   }
@@ -664,15 +664,16 @@ export class Worktrees implements Copies {
     const [began, setup] = [`began-${chat.id}`, `setup-${chat.id}`].map((id) => this.store.checkpointIn(repositoryId, chat.id, id));
     if (!began || !setup) return [];
     // The result is there, and a note about it is no reason to lose it.
-    const { changed, copied, ofMade, isUnsure } = await withWorkOfSetup(setup.repository, { began: began.commit, setup: setup.commit, base, result }).catch((error: unknown) => {
+    const { changed, copied, ofMade, swapped, isUnsure } = await withWorkOfSetup(setup.repository, { began: began.commit, setup: setup.commit, base, result }).catch((error: unknown) => {
       logFault('looking for what the setup changed in a result', error);
-      return { changed: [], copied: [], ofMade: [], isUnsure: true };
+      return { changed: [], copied: [], ofMade: [], swapped: [], isUnsure: true };
     });
     const named = (paths: string[]) => someOf(paths.map((path) => relative(folder, join(top, path))));
     return [
       ...(changed.length ? [`With what the setup changed in ${changed.length === 1 ? 'it' : 'them'}, because the agent changed ${changed.length === 1 ? 'it' : 'them'} too: ${named(changed)}.`] : []),
       ...(copied.length ? [`With what the setup changed, because the agent made ${copied.length === 1 ? 'it' : 'them'} from a file that the setup had changed: ${named(copied)}.`] : []),
       ...(ofMade.length ? [`Made from ${ofMade.length === 1 ? 'a file' : 'files'} that only the setup had made: ${named(ofMade)}.`] : []),
+      ...(swapped.length ? [`With what the setup did there, because the agent worked in the same place: ${named(swapped)}.`] : []),
       ...(isUnsure ? ['Puffin could not look at everything here, so other files can have what the setup changed too.'] : []),
     ].map((note) => visible(note));
   }
@@ -1666,7 +1667,12 @@ async function withSetup(repository: string, tree: string, before: string, setup
   return withEntriesOf(repository, tree, { from: before, before: made, instead: made, except: new Set(except) });
 }
 
-const linksIn = async (repository: string, tree: string) => new Set([...(await entriesOf(repository, tree))].flatMap(([path, { mode }]) => (mode === '120000' ? [path] : [])));
+/** The links in a tree, without those for which `before` has a folder, or a file above them. */
+async function linksIn(repository: string, tree: string, before: string): Promise<Set<string>> {
+  const links = [...(await entriesOf(repository, tree))].flatMap(([path, { mode }]) => (mode === '120000' ? [path] : []));
+  const others = links.length ? crossing(links, (await entriesOf(repository, before)).keys()) : new Set();
+  return new Set(links.filter((path) => !others.has(path)));
+}
 
 /** Links that git has in the repository can name a file in the user's own folder. In the copy they lead to the one of the copy. */
 async function turnTracked(top: string, places: LinkPlace[], tree?: string): Promise<boolean> {

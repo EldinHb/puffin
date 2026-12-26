@@ -1,4 +1,4 @@
-import { existsSync, rmSync, symlinkSync } from 'node:fs';
+import { existsSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeEach, expect, test, vi } from 'vitest';
 import { Worktrees } from '../src/engine/worktrees.ts';
@@ -109,4 +109,28 @@ test('a round pushes a link into the project as it is for the user, and not one 
   await ended(one.client, one.chatId, 2);
   expect([filesOf(one, 0), filesOf(one, 1)]).toEqual([['link-1'], ['link-2']]);
   expect(['link', 'link-1', 'link-2'].map(there)).toEqual([join(project, 'a.txt'), join(project, 'b.txt'), join(project, 'b.txt')]);
+});
+
+test('a folder that the agent makes a link or a file, just as the setup does, is its work', async () => {
+  git('switch', '-q', 'warm');
+  for (const path of ['d/x.txt', 'e/x.txt']) write(path, 'x\n');
+  git('add', '.');
+  git('commit', '-qm', 'folders');
+  git('push', '-q', 'origin', 'warm');
+  pull.headOid = git('rev-parse', 'warm');
+  git('switch', '-q', 'main');
+  const one = await watched();
+  await one.client.ask('updateRepository', { repositoryId: one.repositoryId, setup: 'rm -rf d e; ln -s b.txt d; echo setup > e' });
+  works(async (input) => {
+    const { folder } = input.repositories[0];
+    for (const name of ['d', 'e']) rmSync(join(folder, name), { recursive: true });
+    symlinkSync('b.txt', join(folder, 'd'));
+    writeFileSync(join(folder, 'e'), 'setup\n');
+    await answers(input, {});
+  });
+  thread('Do what the setup does.');
+  await answerCard(one.client, await asked(one.client, one.chatId, 'sensitive'));
+  await ended(one.client, one.chatId);
+  expect(filesOf(one, 0)).toEqual(['d', 'd/x.txt', 'e', 'e/x.txt']);
+  expect([there('d'), there('e')]).toEqual(['b.txt', 'setup']);
 });
