@@ -1420,13 +1420,13 @@ export class Chats {
 
   private forAgent(chat: Chat, message: WaitingMessage): string {
     const files = message.files?.map((file) => ({ ...file, path: this.files?.pathOf(file.id) ?? null }));
-    return [withPointed(message), files && inWords(files, this.agentOf(chat).seesVideo)].filter(Boolean).join('\n\n');
+    return [withPointed(message), files && inWords(files, this.agentOf(chat))].filter(Boolean).join('\n\n');
   }
 
   /** What its files depend on. */
   private agentOf({ agentId }: Chat) {
     const { adapter, agent } = this.agent(agentId);
-    return { name: agent.name, seesVideo: adapter.seesVideo ?? false };
+    return { name: agent.name, seesVideo: adapter.seesVideo ?? false, needsPdfText: adapter.needsPdfText ?? false };
   }
 
   /** Turns waiting messages into items of the turn. From here on they cannot be taken back. */

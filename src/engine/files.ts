@@ -2,7 +2,7 @@ import { execFile, execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { constants, cpSync, createWriteStream, existsSync, mkdirSync, realpathSync, renameSync } from 'node:fs';
 import { chmod, lstat, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { basename, extname, join } from 'node:path';
+import { basename, dirname, extname, join, sep } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
@@ -75,8 +75,9 @@ export class Files {
       // What cannot be shown is only a file, whatever it says it is.
       const size = type.startsWith('image/') && type !== 'image/svg+xml' ? await sizeOf(path) : null;
       const shown = size && (await smaller({ type, ...size }, path, SMALL).catch(() => null));
+      const hasText = type === 'application/pdf' ? { hasText: await takeText(path) } : {};
       const isTurned = size && shown && size.width !== size.height && (await isOnItsSide(size, shown));
-      const file: Attachment = { id, name, kind: shown ? 'image' : type.startsWith('video/') ? 'video' : 'file', type, bytes, ...(shown && size && (isTurned ? { width: size.height, height: size.width } : size)) };
+      const file: Attachment = { id, name, kind: shown ? 'image' : type.startsWith('video/') ? 'video' : 'file', type, bytes, ...(shown && size && (isTurned ? { width: size.height, height: size.width } : size)), ...hasText };
       this.store.putFile(file, null);
       return { file, video: file.kind === 'video' ? path : null };
     } catch (error) {
@@ -124,7 +125,7 @@ export class Files {
   }
 
   /** The files of a chat that a text names. */
-  namedOf = (chatId: string, text: string): Attachment[] => this.store.filesOf(chatId).filter(({ id, name }) => text.includes(join(this.ofChat(chatId), id, name)));
+  namedOf = (chatId: string, text: string): Attachment[] => this.store.filesOf(chatId).filter(({ id }) => text.includes(join(this.ofChat(chatId), id) + sep));
 
   /**
    * What someone in a team writes to another. Each only reads the files of its own chat, so a file that the text
@@ -138,7 +139,7 @@ export class Files {
       for (const file of this.namedOf(from, text)) {
         const [first] = file.id.split('~');
         const own = this.store.filesOf(to.id).find(({ id }) => id.split('~')[0] === first) ?? this.copyTo(to.id, from, file, `${first}~${to.id.slice(0, 8)}`);
-        if (own) now = now.replaceAll(join(this.ofChat(from), file.id, file.name), () => join(this.ofChat(to.id), own.id, own.name));
+        if (own) now = now.replaceAll(join(this.ofChat(from), file.id) + sep, () => join(this.ofChat(to.id), own.id) + sep);
       }
     }
     return now;
@@ -269,9 +270,17 @@ const PICTURES = /you get (\d+) pictures?/;
 /** How many pictures from each video the agent gets. */
 const share = (files: Attachment[]) => Math.floor(MOST_STILLS / Math.max(1, files.filter(({ kind }) => kind === 'video').length));
 
+/** The agent that gets them. */
+interface Reader {
+  name: string;
+  seesVideo: boolean;
+  needsPdfText: boolean;
+}
+
 /** The files of a message, with what the agent gets of each when that is less than all. For the user. */
-export function told(files: Attachment[], { name, seesVideo }: { name: string; seesVideo: boolean }): Attachment[] {
+export function told(files: Attachment[], { name, seesVideo, needsPdfText }: Reader): Attachment[] {
   return files.map((file) => {
+    if (needsPdfText && file.hasText !== undefined) return { ...file, about: file.hasText ? `${name} gets the text of this PDF, without its pictures.` : `${name} cannot read this PDF: there is no text in it, or it is locked.` };
     if (file.kind !== 'video' || isWatched(file, seesVideo)) return file;
     const many = Math.min(file.stills ?? 0, share(files));
     const sound = file.hasSound === false ? '' : ', without sound';
@@ -280,11 +289,11 @@ export function told(files: Attachment[], { name, seesVideo }: { name: string; s
 }
 
 /** What the agent gets in words, so that it can open the file, or give it to a program. */
-export function inWords(files: (Attachment & { path: string | null })[], seesVideo: boolean): string {
+export function inWords(files: (Attachment & { path: string | null })[], { seesVideo, needsPdfText }: Omit<Reader, 'name'>): string {
   const lines = files.map((file) => {
-    const { name, type, bytes, path, kind, seconds, stills = 0 } = file;
+    const { name, type, bytes, path, kind, seconds, hasText, stills = 0 } = file;
     const many = Math.min(stills, share(files));
-    const sees = kind === 'file' || !path ? '' : kind === 'image' || isWatched(file, seesVideo) ? ', you see it with this message' : many ? `, you get ${many} picture${many === 1 ? '' : 's'} from it with this message, and not its sound` : ', without pictures from it';
+    const sees = !path ? '' : kind === 'file' ? (needsPdfText && hasText ? `, its text is in ${join(dirname(path), 'made', PDF_TEXT)}` : '') : kind === 'image' || isWatched(file, seesVideo) ? ', you see it with this message' : many ? `, you get ${many} picture${many === 1 ? '' : 's'} from it with this message, and not its sound` : ', without pictures from it';
     return `- ${path ?? `${name} (Puffin does not have it any more)`} (${type}, ${sized(bytes)}${seconds === undefined ? '' : `, ${Math.round(seconds)} seconds`}${sees})`;
   });
   const [these, copies] = files.length === 1 ? ['this file', 'It is a copy'] : ['these files', 'They are copies'];
@@ -397,8 +406,26 @@ async function typeOf(path: string): Promise<string> {
 }
 
 /** The system's own reader of images. What is in them can come from others, so it gets no network and writes in one folder, and to the files with a UUID as name that it always makes among the temporary ones. */
-const sips = (args: string[], room: string) =>
-  run('/usr/bin/sandbox-exec', ['-p', String.raw`(version 1)(allow default)(deny network*)(deny file-write*)(allow file-write* (subpath ${JSON.stringify(realpathSync(room))}) (regex #"^/private/var/folders/[^/]+/[^/]+/T/[^/]*[0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F]-[0-9A-F][0-9A-F][0-9A-F][0-9A-F]-[^/]*$") (literal "/dev/null"))`, '/usr/bin/sips', ...args], { timeout: LONGEST, killSignal: 'SIGKILL', env: { TMPDIR: room } });
+const sips = (args: string[], room: string) => runClosed(['/usr/bin/sips', ...args], room);
+
+const runClosed = (command: string[], room: string) =>
+  run('/usr/bin/sandbox-exec', ['-p', String.raw`(version 1)(allow default)(deny network*)(deny file-write*)(allow file-write* (subpath ${JSON.stringify(realpathSync(room))}) (regex #"^/private/var/folders/[^/]+/[^/]+/T/[^/]*[0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F]-[0-9A-F][0-9A-F][0-9A-F][0-9A-F]-[^/]*$") (literal "/dev/null"))`, ...command], { timeout: LONGEST, killSignal: 'SIGKILL', env: { TMPDIR: room } });
+
+const PDF_TEXT = 'text.txt';
+/** For the system's own reader of PDFs. */
+const TAKE_TEXT = `ObjC.import('PDFKit');
+function run([from, to]) {
+  const pdf = $.PDFDocument.alloc.initWithURL($.NSURL.fileURLWithPath(from));
+  if (pdf.isNil() || pdf.isLocked || pdf.string.isNil() || !/\\S/.test(pdf.string.js)) return false;
+  return pdf.string.writeToFileAtomicallyEncodingError(to, false, $.NSUTF8StringEncoding, null);
+}`;
+
+/** Puts the text of a PDF beside it. False when there is none, or it cannot be read. */
+async function takeText(path: string): Promise<boolean> {
+  const room = join(path, '..', 'made');
+  const said = await runClosed(['/usr/bin/osascript', '-l', 'JavaScript', '-e', TAKE_TEXT, path, join(room, PDF_TEXT)], room).then(({ stdout }) => stdout, () => '');
+  return said.trim() === 'true';
+}
 
 /** Null when the system cannot read it as an image. */
 async function sizeOf(path: string, room = join(path, '..', 'made')): Promise<{ width: number; height: number } | null> {

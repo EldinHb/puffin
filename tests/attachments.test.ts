@@ -3,7 +3,7 @@ import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
-import { cleanName, Files } from '../src/engine/files.ts';
+import { cleanName, Files, inWords, told } from '../src/engine/files.ts';
 import { Chats } from '../src/engine/chats.ts';
 import { Store } from '../src/engine/store.ts';
 import type { GivenFile } from '../src/engine/agents/given-files.ts';
@@ -133,6 +133,25 @@ test.each([
   const { file, video } = await (await online()).ask('addFile', { file: { from: make(name, Buffer.from(data, 'latin1')) } });
   expect(file).toMatchObject({ kind, type });
   expect(!!video).toBe(kind === 'video');
+});
+
+test('an agent that cannot open a PDF gets its text, and the user hears what is missing', async () => {
+  const store = new Store(mine);
+  const files = new Files(store, join(mine, 'files'));
+  const add = async (from: string) => {
+    const { file } = await files.add({ file: { from } });
+    return { ...file, path: files.pathOf(file.id) };
+  };
+  const [page, empty] = [await add(join(import.meta.dirname, 'fixtures/page.pdf')), await add(make('scan.pdf', '%PDF-1.4'))];
+  const codex = { name: 'Codex', seesVideo: false, needsPdfText: true };
+  const text = / its text is in (.*)\)$/m.exec(inWords([page], codex))![1]!;
+  expect(readFileSync(text, 'utf8')).toMatch(/invoice is for 318\s+euros/);
+  expect(told([page, empty], codex).map(({ about }) => about)).toEqual(['Codex gets the text of this PDF, without its pictures.', 'Codex cannot read this PDF: there is no text in it, or it is locked.']);
+  expect(inWords([empty], codex)).not.toContain('its text');
+  // The others open it themselves.
+  const claude = { ...codex, needsPdfText: false };
+  expect([inWords([page], claude).includes('its text'), told([page], claude)[0]!.about]).toEqual([false, undefined]);
+  store.close();
 });
 
 test('a HEIC picture is shown as a JPEG', async () => {

@@ -32,7 +32,7 @@ import { startTurnServer, type TurnServer } from './turn-server.ts';
 const NAME = 'Codex';
 // Codex itself tells the model that they may still run.
 const CONTINUE = 'Your last turn was broken off, and the commands that were still running were ended. The user wants you to finish that work now. Look at what is already done, run again what was cut off, and answer only when it is finished.';
-const RULES = 'You work inside Puffin, an app in which the user reads along. For your own edits, prefer the tool apply_patch over a script, because then the user sees the change itself. Other commands are fine, also when they write files.';
+const RULES = 'You work inside Puffin, an app in which the user reads along. For your own edits, prefer the tool apply_patch over a script, because then the user sees the change itself. Other commands are fine, also when they write files. When you are given the path of a PDF, its text is in made/text.txt in the same folder.';
 const ASK_RULE = 'To ask the user something, use the tool ask_user of the MCP server puffin.';
 const MESSAGE_RULE = 'Before you end a turn in which you changed files, propose a commit message with the tool propose_commit_message of the MCP server puffin. That commits nothing: when the user asks for a commit, make it with git first.';
 /** A small model sometimes writes its plan as ordinary text, and then the user gets nothing to agree with. */
@@ -102,6 +102,7 @@ interface UserConfig {
 
 export class CodexAgent implements AgentAdapter {
   readonly worksAlone = true;
+  readonly needsPdfText = true;
   private modelNames = new Map<string, string>();
 
   /** Puffin's data folder, which no agent may see. */
