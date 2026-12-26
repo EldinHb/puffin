@@ -10,6 +10,8 @@ export interface AgentAdapter {
   worksAlone?: boolean;
   /** It can watch a video itself. The others get pictures from it. */
   readonly seesVideo?: boolean;
+  /** It has no tool that opens a PDF. It gets the text of one in a file. */
+  readonly needsPdfText?: boolean;
   /** Nobody knows whether it takes the words of other agents for those of the user when it judges by itself. */
   mixesVoices?: boolean;
   /** How it has to start something that goes on after its turn, in words for the agent. Without it, as in IN_BACKGROUND. */

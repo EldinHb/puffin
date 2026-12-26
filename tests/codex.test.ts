@@ -1,4 +1,7 @@
+import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createServer, type ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
@@ -10,7 +13,7 @@ import { instructionsFor, projectInstructions } from '../src/engine/agents/codex
 import { dollarsFor } from '../src/engine/agents/codex-program.ts';
 import { CodexReader } from '../src/engine/agents/codex-reader.ts';
 import type { TurnEvents } from '../src/engine/agents/agent.ts';
-import { startTurnServer } from '../src/engine/agents/turn-server.ts';
+import { hookCommand, startTurnServer } from '../src/engine/agents/turn-server.ts';
 import { whatFolderBrings } from '../src/engine/folder.ts';
 
 // What can be tested without the real `codex`. tests/real has the rest.
@@ -315,6 +318,27 @@ test('only who has the secret of the turn reaches the tools and the hook, and wr
   expect(await call({ word: 'hi' })).toMatchObject({ result: { content: [{ text: 'said hi' }] } });
   expect(await call({})).toMatchObject({ result: { isError: true } });
   server.close();
+});
+
+test('without a whole answer the hook itself says no', async () => {
+  const answers: Record<string, (response: ServerResponse) => void> = {
+    '/fine': (response) => response.end('{"decision":"allow","reason":"It’s \\n \\"fine\\" $HOME `x` %s"}'),
+    '/error': (response) => response.writeHead(500).end('{}'),
+    '/empty': (response) => response.end(),
+    '/text': (response) => response.end('<html>'),
+    '/half': (response) => void response.writeHead(200, { 'content-length': '99' }).write('{"decision":{}', () => response.destroy()),
+  };
+  const server = createServer((request, response) => void request.resume().on('end', () => answers[request.url!]!(response)));
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const ask = (url: string) => new Promise((resolve) => {
+    const child = execFile('/bin/sh', ['-c', hookCommand(url, 'echo no; exit 2')], (error, said) => resolve([error?.code ?? 0, said.trim()]));
+    child.stdin!.end('{}');
+  });
+  expect(await ask(`${address}/fine`)).toEqual([0, '{"decision":"allow","reason":"It’s \\n \\"fine\\" $HOME `x` %s"}']);
+  for (const one of ['/error', '/empty', '/text', '/half']) expect(await ask(address + one), one).toEqual([2, 'no']);
+  server.close();
+  expect(await ask(address)).toEqual([2, 'no']);
 });
 
 test('a patch that does not fit fails as a step when Codex goes on, because Codex says nothing of it', () => {

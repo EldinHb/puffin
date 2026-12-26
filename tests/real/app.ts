@@ -26,6 +26,8 @@ export class RealApp {
   modeId: string | undefined;
   /** Other repositories for the project that `start` opens, by the name of their folder in the home. */
   beside: { name: string; access: 'change' | 'read'; sandbox?: boolean }[] = [];
+  /** A script that the app loads first, to spoil something. */
+  loads: string | undefined;
   /** Files for the first message, from `add`. */
   files: string[] = [];
   /** Which agent, with its cheapest model. */
@@ -87,7 +89,7 @@ export class RealApp {
     this.state = emptyState;
     this.last = more;
     const env = { ...closedEnv(this.home, more), PUFFIN_HOME: this.data, PUFFIN_AGENT: 'claude', PUFFIN_HIDDEN: '1' };
-    this.app = await _electron.launch({ args: ['.'], env });
+    this.app = await _electron.launch({ args: [...(this.loads ? ['-r', this.loads] : []), '.'], env });
     this.page = await this.app.firstWindow();
     await this.page.waitForURL(/index\.html/); // Loading would drop our listener.
     await this.page.exposeFunction('report', (event: BridgeEvent) => {

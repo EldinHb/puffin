@@ -171,6 +171,8 @@ export const Attachment = z.object({
   hasSound: z.boolean().optional(),
   /** How many pictures Puffin has of the video. */
   stills: z.number().int().optional(),
+  /** Of a PDF: whether there is text in it. Without, it is made of pictures, or locked. */
+  hasText: z.boolean().optional(),
   /** What the agent gets of it, in words, when that is less than all: "Claude sees 12 pictures from this video, without sound." Show it at the file. There once the agent has the message. */
   about: z.string().optional(),
 });

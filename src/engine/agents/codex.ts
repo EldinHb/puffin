@@ -24,7 +24,7 @@ import { placesOf, withoutFollowing, type TurnPlaces } from './places.ts';
 import type { AgentProgram } from './program.ts';
 import { askTool, copyTools, gitTools, isMember, ONLY_MAIN } from './puffin-tools.ts';
 import { codexSubscription, type CodexUse, type Subscription } from './subscription.ts';
-import { startTurnServer, type TurnServer } from './turn-server.ts';
+import { hookCommand, LONG_WAIT, NOT_CHECKED, startTurnServer, type TurnServer } from './turn-server.ts';
 
 // Codex through `codex app-server`, the one the user installed and signed in to. One turn is one
 // process, which resumes the thread. Codex runs a hook of ours before each tool; see codex-guard.ts.
@@ -32,7 +32,7 @@ import { startTurnServer, type TurnServer } from './turn-server.ts';
 const NAME = 'Codex';
 // Codex itself tells the model that they may still run.
 const CONTINUE = 'Your last turn was broken off, and the commands that were still running were ended. The user wants you to finish that work now. Look at what is already done, run again what was cut off, and answer only when it is finished.';
-const RULES = 'You work inside Puffin, an app in which the user reads along. For your own edits, prefer the tool apply_patch over a script, because then the user sees the change itself. Other commands are fine, also when they write files.';
+const RULES = 'You work inside Puffin, an app in which the user reads along. For your own edits, prefer the tool apply_patch over a script, because then the user sees the change itself. Other commands are fine, also when they write files. When you are given the path of a PDF, its text is in made/text.txt in the same folder.';
 const ASK_RULE = 'To ask the user something, use the tool ask_user of the MCP server puffin.';
 const MESSAGE_RULE = 'Before you end a turn in which you changed files, propose a commit message with the tool propose_commit_message of the MCP server puffin. That commits nothing: when the user asks for a commit, make it with git first.';
 /** A small model sometimes writes its plan as ordinary text, and then the user gets nothing to agree with. */
@@ -57,11 +57,10 @@ const DESCRIPTIONS: Record<string, string> = {
 /** What judges in Auto is told to trust all that comes as a message of the user, and so do the words of a lead come. */
 const CODEX_MODES: AgentMode[] = MODES.map((mode) => ({ ...mode, description: DESCRIPTIONS[mode.id]!, onlyBetweenTurns: mode.id === 'auto', ...(mode.id === 'auto' && { notForWorkers: 'Codex would judge by what the lead says as if you said it.' }) }));
 
-/** Gives our hook what Codex says about a tool, and Codex what it answers. When that fails, the tool does not run. */
-const HOOK_COMMAND = '/usr/bin/curl -sS --fail --noproxy "*" --data-binary @- "$PUFFIN_HOOK"';
-/** It can wait for the user this long, in seconds: a week. */
-const LONG_WAIT = 604_800;
+/** For Codex, 2 is a no. */
+const HOOK_COMMAND = hookCommand('$PUFFIN_HOOK', `echo "${NOT_CHECKED}" >&2; exit 2`);
 const HOOKS = {
+  // `onFailure` is for a hook that is killed. Codex does not document it, and says nothing when it does not know it: hook-faults.spec.ts does.
   PreToolUse: [{ hooks: [{ type: 'command', command: HOOK_COMMAND, timeout: LONG_WAIT, onFailure: 'block' }] }],
   PostToolUse: [{ hooks: [{ type: 'command', command: HOOK_COMMAND, timeout: LONG_WAIT }] }],
 };
@@ -108,6 +107,7 @@ export class CodexAgent implements AgentAdapter {
   readonly worksAlone = true;
   /** It ends everything in the group of a command when that returns. Only what is still going on in a session lives on. */
   readonly leavesRunning = 'Run it as an ordinary command, without `&` or `nohup`, and leave its session open: with `&` it is ended as soon as your command returns.';
+  readonly needsPdfText = true;
   private modelNames = new Map<string, string>();
 
   /** Puffin's data folder, which no agent may see. */
