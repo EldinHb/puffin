@@ -17,7 +17,7 @@ const agent = (id: string, modes: AgentMode[], defaultModeId: string) => ({ id, 
 
 const has = {
   repositories: [{ id: 'r', noWorktrees: null }, { id: 'bare', noWorktrees: { code: 'no-git', message: 'This folder is not in a git repository.', fix: null } }] as unknown as Repository[],
-  projects: [{ id: 'p', name: 'Garden', createdAt: 1, repositories: [{ repositoryId: 'r', access: 'change' as const }], notes: null }],
+  projects: [{ id: 'p', name: 'Garden', createdAt: 1, repositories: [{ repositoryId: 'r', access: 'change' as const }], notes: null, studio: null }],
   agents: [agent('a', [mode('ask', 'ask'), mode('edits', 'edits'), mode('auto', 'auto'), mode('full', 'full')], 'full'), agent('b', [mode('full', 'full'), mode('workspace', 'edits')], 'full')],
 };
 const made = (): Written => newSchedule(has, { ...NO_CHOICE, modeId: 'full', stop: { at: 25 } })!;
