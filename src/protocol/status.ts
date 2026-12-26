@@ -48,7 +48,7 @@ export function statusOf({ turn, need, result, team }: Work): Status {
   if (need?.kind === 'question') return { state: 'needs-you', text: 'Has a question', icon: 'question' };
   if (need?.kind === 'plan') return { state: 'needs-you', text: 'Has a plan', icon: 'question' };
   if (need?.kind === 'repository') return { state: 'needs-you', text: 'Asks for a repository', icon: 'approval' };
-  if (need?.kind === 'team') return { state: 'needs-you', text: 'Proposes a team', icon: 'question' };
+  if (need?.kind === 'team') return { state: 'needs-you', text: need.isMore ? 'Asks for more workers' : 'Proposes a team', icon: 'question' };
   if (need?.kind === 'limit') return { state: 'needs-you', text: 'Stopped at its limit', icon: 'limit' };
   if (need?.kind === 'watch') return { state: 'needs-you', text: 'Stopped watching', icon: 'problem' };
   if (turn?.state === 'working') return { state: 'working', text: 'Working', icon: 'working' };
