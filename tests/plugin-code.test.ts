@@ -1,11 +1,11 @@
-import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { ChildProcess, execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createSocket } from 'node:dgram';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { homedir, hostname, platform, tmpdir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { endLeftBehind } from '../src/engine/leftovers.ts';
 import { PluginCodes, sandbox, TIMES, type Around } from '../src/engine/plugin-code.ts';
 import { Store } from '../src/engine/store.ts';
@@ -379,6 +379,20 @@ puffin.on('try', async () => {
     await eventually(() => expect(isAlive(pid)).toBe(false));
     expect(failed).toEqual([]);
     expect(await codes.do(from, 'fine', null)).toBe('fine');
+  });
+
+  test('an engine that quits ends it at once, also in an endless loop', async () => {
+    begin(`puffin.on('fine', () => 'fine'); puffin.on('loop', () => { for (;;); });`);
+    await codes.do(from, 'fine', null);
+    const pid = pidOf();
+    codes.do(from, 'loop', null).catch(() => {});
+    // The engine exits without waiting, so what comes after the first wait never happens.
+    const kill = vi.spyOn(ChildProcess.prototype, 'kill');
+    const closed = codes.close();
+    expect(kill.mock.calls).toEqual([['SIGKILL']]);
+    kill.mockRestore();
+    await closed;
+    expect(isAlive(pid)).toBe(false);
   });
 
   test('what a crash of the engine leaves is ended by the next one', async () => {
