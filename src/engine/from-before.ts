@@ -271,12 +271,26 @@ async function shownIn(top: string, listed: Listed[]): Promise<Listed[]> {
 /** A file that the new one can be the same as. */
 type Alike = Pick<Changed, 'like' | 'source'>;
 
-/** What is in the places of large folders. What was copied does not change any more, so each is gone through once. */
-export type Walked = Map<string, Promise<{ files: { path: string; size: number }[]; isWhole: boolean } | null>>;
+/** What is in the places of large folders. `real` is where a place really is. */
+export type Walked = Map<string, Promise<{ real: string; files: { path: string; size: number }[]; isWhole: boolean; isEarly?: boolean } | null>>;
+const keyOf = ({ at, copiedAt }: Place) => `${at} ${copiedAt}`;
+
+/** Begins to go through the folders of the user, which they can change at any time, so that nobody waits for it when the turn ends. */
+export function beginWalks(large: Large[], walked: Walked) {
+  for (const place of large.flatMap(({ places }) => places)) if (!place.isCopy) walked.set(keyOf(place), walk(place, Date.now() + LIMITS.time).then((has) => has && { ...has, isEarly: true }));
+}
+
+/** Leaves only what is worth remembering after a look, and `most` of that: what was copied into a copy does not change any more. */
+export async function forgetWalks(large: Large[], walked: Walked, most: number) {
+  for (const place of large.flatMap(({ places }) => places)) if (!place.isCopy || !(await walked.get(keyOf(place)))?.isWhole) walked.delete(keyOf(place));
+  for (const key of [...walked.keys()].slice(0, -most)) walked.delete(key);
+}
+
+const realOf = (path: string) => realpath(path).catch(() => null);
 
 /** Null when it is not there, or a link leads out of `root`: that is not copied either. */
 async function walk({ at, root, isCopy, copiedAt }: Place, end: number) {
-  const [top, real] = await Promise.all([root, at].map((path) => realpath(path).catch(() => null)));
+  const [top, real] = await Promise.all([root, at].map(realOf));
   if (!top || !real || !isInside(top, real)) return null;
   const files: { path: string; size: number }[] = [];
   let isWhole = true;
@@ -295,7 +309,7 @@ async function walk({ at, root, isCopy, copiedAt }: Place, end: number) {
       await eachOf((all ?? []).filter((one) => one.isFile()), ({ name }) => add(join(folder, name)));
     }
   }
-  return { files, isWhole };
+  return { real, files, isWhole };
 }
 
 /** The files of these sizes in large folders, by content, as far as there is time. `partly` are the folders of which it did not see everything. */
@@ -304,15 +318,18 @@ async function lookInside(large: Large[], sizes: Set<number>, format: string, wa
   const [found, seen] = [new Map<string, Alike & { like: string }>(), new Set<number>()];
   const isWhole = await Promise.all(large.map(async ({ places, nameOf, source }) => {
     const all = await Promise.all(places.map(async (place) => {
-      const key = `${place.at} ${place.copiedAt}`;
-      if (!walked.has(key)) walked.set(key, walk(place, end));
+      const key = keyOf(place);
+      const known = await walked.get(key);
+      // One that began with the turn can have had too little time on a busy computer.
+      if (!walked.has(key) || (known?.isEarly && !known.isWhole)) walked.set(key, walk(place, end));
       const has = await walked.get(key)!;
-      if (!has) return null;
+      // The agent can have put a link in its place since.
+      if (!has || (await realOf(place.at)) !== has.real) return null;
       let sawAll = has.isWhole;
       await eachOf(has.files.filter(({ size }) => sizes.has(size)), async ({ path }) => {
         if (Date.now() >= end) return void (sawAll = false);
-        const at = join(place.at, path);
-        const on = await lstat(at).catch(() => null);
+        const at = join(has.real, path);
+        const on = (await realOf(at)) === at ? await lstat(at).catch(() => null) : null;
         if (!on || !sizes.has(on.size) || (place.isCopy && on.ctimeMs > place.copiedAt)) return; // It is no longer there.
         // One that is only in a cloud has nothing on the disk, and reading it would download it.
         const bytes = on.size > 0 && on.blocks === 0 ? null : await bytesAt(at, on);

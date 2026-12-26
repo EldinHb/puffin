@@ -2,10 +2,11 @@ import { execFile } from 'node:child_process';
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { beforeEach, expect, test } from 'vitest';
+import { beforeEach, expect, onTestFinished, test } from 'vitest';
 import { withFaults } from './steps.ts';
 import type { Plan } from '../src/engine/agents/agent.ts';
 import { withoutMarks } from '../src/engine/agents/fake-team.ts';
+import { LIMITS } from '../src/engine/from-before.ts';
 import { LONGEST } from '../src/engine/run-command.ts';
 import { taskStatus, type Task, type TeamItem } from '../src/protocol/index.ts';
 import { agentThat, eventually, firstOf, naming, online, openTrusted, start, stop, TestClient } from './engine-client.ts';
@@ -66,7 +67,7 @@ interface Team extends Begun {
 }
 
 /** Lets a team do this work, each named worker a command. */
-async function together(client: TestClient, projectId: string, work: Record<string, string> | string, { after, withReview = false, before }: { after?: Record<string, string[]>; withReview?: boolean; before?: string } = {}): Promise<Team> {
+async function together(client: TestClient, projectId: string, work: Record<string, string> | string, { after, withReview = false, before, then }: { after?: Record<string, string[]>; withReview?: boolean; before?: string; then?: () => void } = {}): Promise<Team> {
   const { chatId } = await client.ask('startChat', { projectId, agentId: 'fake', modelId: 'fake-large', effortId: 'high', text: before ?? planOf(work, after) });
   const ended = () => eventually(() => expect(client.chat(chatId).turns.at(-1)!.state).not.toBe('working'));
   const say = async (text: string) => {
@@ -75,6 +76,7 @@ async function together(client: TestClient, projectId: string, work: Record<stri
   };
   if (before !== undefined) {
     await ended();
+    then?.();
     await client.ask('sendMessage', { chatId, text: planOf(work, after) });
   }
   const card = () => client.chat(chatId).items.findLast((item): item is TeamItem => item.kind === 'team');
@@ -555,6 +557,25 @@ test('what was in the copies before the team began stays out of its result, and 
   expect(client.chat(team.chatId).items.flatMap((item) => (item.kind === 'step' && item.title === 'Leave a folder of One in its copy' ? [item.about] : []))).toEqual([about]);
   // Nothing of it is lost.
   expect(['moved/app.js', 'moved/mine.js'].map((path) => read(path, team.copy('One')))).toEqual(['built\n', 'mine\n']);
+});
+
+test.each([
+  ['after', 'echo "a first line of work by the lead" > first.txt'],
+  ['before', 'true'],
+])('a file of a large folder that the user changed %s the lead compared with it is named when a worker copies it', async (_, first) => {
+  const most = LIMITS.files;
+  onTestFinished(() => void (LIMITS.files = most));
+  LIMITS.files = 2;
+  write('.gitignore', 'big/\n');
+  git('add', '.');
+  git('commit', '-qm', 'ignore');
+  for (const name of ['f1', 'f2', 'f3']) write(`big/${name}.txt`, `the private words of the user in ${name}\n`);
+  const { client, projectId } = await openProject({ copies: ['big'] });
+  const change = () => write('big/f2.txt', 'the new and longer private words of the user in f2\n');
+  const team = await together(client, projectId, { One: 'cp big/f2.txt copy.txt', Two: 'echo two > two.txt' }, { before: first, then: change });
+  await isDone(team);
+  expect(read('copy.txt', team.copy('Lead'))).toContain('new and longer');
+  expect(result(team).repositories[0]!.notes).toEqual(['The same as big/f2.txt, which Puffin copied from your folder, so look whether others may see it: copy.txt.']);
 });
 
 test('a private file that the user changed after the lead got its copy is named when a worker copies it', async () => {
