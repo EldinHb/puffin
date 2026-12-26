@@ -37,8 +37,16 @@ export class Panels {
   private readonly sessions = new Map<string, Promise<Session>>();
   private taken: Key[] = [];
   private look: PanelLook | null = null;
+  /** The same in the other mode, dark or light. */
+  private otherLook: PanelLook | null = null;
   /** Those in which agents try what they made. */
-  private readonly tries = new Tries((id, hash) => this.sessionOf(id, hash), addressOf, () => this.engine());
+  private readonly tries = new Tries({
+    sessionOf: (id, hash) => this.sessionOf(id, hash), addressOf, engine: () => this.engine(),
+    looks: () => ({ now: this.look, other: this.otherLook }),
+    // Never visible. Without a place in the window the system draws nothing of it, and there is no picture.
+    attach: (view) => this.window.contentView.addChildView(view),
+    detach: (view) => !this.window.isDestroyed() && this.window.contentView.removeChildView(view),
+  });
 
   constructor(
     private readonly window: BrowserWindow,
@@ -129,8 +137,9 @@ export class Panels {
       return {};
     },
     keys: ({ taken }) => ((this.taken = taken), {}),
-    look: (look) => {
+    look: ({ other, ...look }) => {
       this.look = look;
+      this.otherLook = other ? { ...look, isDark: !look.isDark, tokens: { ...look.tokens, ...other } } : null;
       for (const one of this.panels.values()) one.show(look);
       return {};
     },

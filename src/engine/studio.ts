@@ -80,7 +80,8 @@ export class Studio {
     const chat = this.store.chat(chatId);
     const project = chat && this.store.project(chat.projectId);
     if (!chat || chat.byItself || !project?.studio) return [];
-    const step = (action: 'read' | 'other', title: string, output: string, state: 'done' | 'failed' = 'done') => turn.step(`studio ${randomUUID()}`, { action, title, detail: null, output, state });
+    const step = (action: 'read' | 'other', title: string, output: string, state: 'done' | 'failed' = 'done', picture: string | null = null) =>
+      turn.step(`studio ${randomUUID()}`, { action, title, detail: null, output, state, ...(picture && { picture }) });
     turn.signal.addEventListener('abort', () => this.previews().leave(chatId), { once: true });
     return [
       {
@@ -108,9 +109,9 @@ export class Studio {
       },
       {
         name: 'studio_try',
-        description: 'Uses the plugin as it is in your folder now, with the made-up answers of example.json. “open” shows a panel (the .html file) and says what is on it, with a number for all that can be clicked or typed in, and the errors of its code. “click” and “type” do something there. “run” has the code do a tool or a command. Use it after a change, to see that it works. It has no picture, so say to the user what they should look at in the preview.',
+        description: 'Uses the plugin as it is in your folder now, with the made-up answers of example.json. “open” shows a panel (the .html file) and says what is on it, with a number for all that can be clicked or typed in, and the errors of its code. “picture” shows you how the panel looks now, in light and dark: use it after every change of how something looks, and repair what is ugly, cut off or hard to read. “click” and “type” do something there. “run” has the code do a tool or a command. Use it after a change, to see that it works.',
         input: {
-          do: z.enum(['open', 'look', 'click', 'type', 'run']),
+          do: z.enum(['open', 'look', 'picture', 'click', 'type', 'run']),
           file: z.string().nullable().default(null).describe('For “open”: the .html file.'),
           number: z.number().int().min(1).nullable().default(null).describe('For “click” and “type”: the number of the element, from the last look.'),
           text: z.string().max(10_000).nullable().default(null).describe('For “type”: what is in the field after it. Of a list: the choice.'),
@@ -120,9 +121,9 @@ export class Studio {
         call: async (given: Tried) => {
           const title = titleOf(given);
           try {
-            const { text, isGood } = await this.tryOut(chatId, given, turn.signal);
-            step('other', title, text, isGood ? 'done' : 'failed');
-            return text;
+            const { text, isGood, picture } = await this.tryOut(chatId, given, turn.signal);
+            step('other', title, text, isGood ? 'done' : 'failed', picture);
+            return { text, picture };
           } catch (error) {
             if (error instanceof ProblemError) step('other', title, error.message, 'failed');
             throw error;
@@ -132,18 +133,18 @@ export class Studio {
     ];
   }
 
-  private async tryOut(chatId: string, { do: does, file, number, text, name, input }: Tried, signal: AbortSignal): Promise<{ text: string; isGood: boolean }> {
+  private async tryOut(chatId: string, { do: does, file, number, text, name, input }: Tried, signal: AbortSignal): Promise<{ text: string; isGood: boolean; picture: string | null }> {
     const missing = (what: string) => new ProblemError('invalid', `“${does}” needs “${what}”.`);
     if (does === 'run') {
       if (!name) throw missing('name');
       const value = await this.previews().tryCode(chatId, name, input);
-      return { text: typeof value === 'string' ? value : JSON.stringify(value ?? null, null, 2), isGood: true };
+      return { text: typeof value === 'string' ? value : JSON.stringify(value ?? null, null, 2), isGood: true, picture: null };
     }
     if (does === 'open' && !file) throw missing('file');
     if ((does === 'click' || does === 'type') && number === null) throw missing('number');
     if (does === 'type' && text === null) throw missing('text');
-    const { page, problem, errors } = await this.previews().try(chatId, does === 'open' ? { do: does, file: file! } : does === 'look' ? { do: does } : does === 'click' ? { do: does, number: number! } : { do: does, number: number!, text: text! }, signal);
-    return { text: [problem, errors.length && `Errors of its code:\n${errors.join('\n')}`, page ? `On the panel now:\n${page}` : 'The panel is empty.'].filter(Boolean).join('\n\n'), isGood: !problem && !errors.length };
+    const { page, problem, errors, picture } = await this.previews().try(chatId, does === 'open' ? { do: does, file: file! } : does === 'look' || does === 'picture' ? { do: does } : does === 'click' ? { do: does, number: number! } : { do: does, number: number!, text: text! }, signal);
+    return { picture, text: [problem, picture && 'The picture has the panel in light at the left and in dark at the right.', errors.length && `Errors of its code:\n${errors.join('\n')}`, page ? `On the panel now:\n${page}` : 'The panel is empty.', does === 'open' && !problem && 'Use “picture” to see how it looks.'].filter(Boolean).join('\n\n'), isGood: !problem && !errors.length };
   }
 
   /** What the checker of any plugin does not say. With `isWhole` that is there too. */
@@ -209,7 +210,7 @@ export class Studio {
 }
 
 interface Tried {
-  do: 'open' | 'look' | 'click' | 'type' | 'run';
+  do: 'open' | 'look' | 'picture' | 'click' | 'type' | 'run';
   file: string | null;
   number: number | null;
   text: string | null;
@@ -218,7 +219,7 @@ interface Tried {
 }
 
 const titleOf = ({ do: does, file, number, name }: Tried) =>
-  does === 'open' ? `Try ${file ?? 'a panel'}` : does === 'look' ? 'Look at the panel' : does === 'run' ? `Try ${name ?? 'the code'}` : `${does === 'click' ? 'Click' : 'Type'} in the panel (${number ?? '?'})`;
+  does === 'open' ? `Try ${file ?? 'a panel'}` : does === 'look' ? 'Look at the panel' : does === 'picture' ? 'Look at a picture of the panel' : does === 'run' ? `Try ${name ?? 'the code'}` : `${does === 'click' ? 'Click' : 'Type'} in the panel (${number ?? '?'})`;
 
 /** Small, and it works: a tab that keeps a list. */
 function template(id: string, name: string): Map<string, Buffer> {
