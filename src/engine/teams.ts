@@ -90,6 +90,8 @@ export class Teams {
   private readonly silent = new Map<string, 'again' | 'went on' | 'over'>();
   /** Workers that were not stopped by the user, so that work can go on by itself. */
   private readonly freed = new Set<string>();
+  /** Workers whose stopped turn was not over yet when the user chose Continue. */
+  private readonly ending = new Set<string>();
   /** Commands and other steps that the lead heard of, by chat and when they began. */
   private readonly told = new Set<string>();
   /** By chat of a worker: its turn asked, answered or handed in something. */
@@ -138,7 +140,7 @@ export class Teams {
     const no = (message: string) => new ProblemError('invalid', message);
     if (lead.worksInFolder) throw no('This chat works in the folder of the user itself, so nobody can work beside you. Do it yourself.');
     // The user agreed to those that are there already.
-    const isMore = lead.team !== undefined && lead.team !== null && lead.team.state !== 'done';
+    const isMore = lead.team !== undefined && lead.team !== null && lead.team.state !== 'done' && !this.store.isTeamBroken(lead.team.itemId);
     const there = isMore ? this.builders(lead.id).map(({ title }) => title) : [];
     if (isMore && !workers.length) throw no('Everyone in the team is there already. Use team_change_tasks for other tasks.');
     if (tasks.length > MOST.tasks) throw no(`That are ${tasks.length} tasks, and ${MOST.tasks} is the most. Make them larger.`);
@@ -251,7 +253,8 @@ export class Teams {
         for (const one of members) this.store.putChat(one);
         this.addTasks(lead.id, item.tasks);
       });
-      return `The user agreed. ${members.map(({ title, agentId }) => `${title} is ${agentId}`).join(', ')}, and begins when there is a place. ${this.goesOn(lead.id)} End your turn.`;
+      const goesOn = team!.state === 'stopped' ? 'The team was stopped, and goes on now.' : this.goesOn(lead.id);
+      return `The user agreed. ${members.map(({ title, agentId }) => `${title} is ${agentId}`).join(', ')}, and begins when there is a place. ${goesOn} End your turn.`;
     }
     const reviewer = members.find((one) => one.lead!.isReviewer);
     this.store.write(() => {
@@ -426,7 +429,7 @@ export class Teams {
   /** For the lead: when its team does something again. */
   goesOn(leadId: string): string {
     const { state, itemId } = this.store.chat(leadId)?.team ?? {};
-    if (state === 'stopped' && this.store.isTeamBroken(itemId!)) return 'The team is stopped and cannot go on, because a part of it is lost. Do yourself what is still to do.';
+    if (state === 'stopped' && this.store.isTeamBroken(itemId!)) return 'The team is stopped and cannot go on, because a part of it is lost. Do yourself what is still to do, or propose a new team.';
     if (state === 'stopped') return 'The team is stopped, and only goes on when the user chooses Continue.';
     return state === 'working' ? 'The team goes on as it is now when your turn ends.' : 'The team is not at work any more.';
   }
@@ -650,7 +653,9 @@ export class Teams {
   }
 
   private wake(worker: Chat, tasks: Task[]) {
-    if (this.host.isRunning(worker.id) || this.isStopped(worker.id)) return;
+    if (this.host.isRunning(worker.id)) return;
+    if (this.ending.delete(worker.id) && this.isStopped(worker.id)) return void this.goOnWith(worker);
+    if (this.isStopped(worker.id)) return;
     const now = this.current(worker);
     const isBeingChecked = now?.handedInAt != null && now.takenInAt === null;
     if (isBeingChecked) return;
@@ -662,6 +667,15 @@ export class Teams {
     const task = isAt ? undefined : (back ?? tasks.find(isReady));
     if ((!isWoken && !task) || !this.hasPlace(worker.lead!.chatId)) return;
     this.turn(worker, task ?? null);
+  }
+
+  private goOnWith(worker: Chat) {
+    const leadId = worker.lead!.chatId;
+    try {
+      if (!this.host.resume(this.store.chat(worker.id)!)) this.pause(leadId, null);
+    } catch (error) {
+      this.pause(leadId, toProblem(error));
+    }
   }
 
   /** By the user. */
@@ -1045,7 +1059,10 @@ export class Teams {
       this.store.putChat({ ...this.store.chat(leadId)!, team: { ...lead.team!, state: 'stopped', problem } });
       for (const one of this.open(leadId)) if (one.check?.state === 'running') this.store.putTask({ ...one, check: { state: 'waiting', clashes: [], tests: [] } });
     });
-    for (const { id } of this.workers(leadId)) this.host.stop(id);
+    for (const { id } of this.workers(leadId)) {
+      this.ending.delete(id);
+      this.host.stop(id);
+    }
     this.host.showWork(leadId);
     return true;
   }
@@ -1135,7 +1152,11 @@ export class Teams {
         // Its task was dropped.
         if (worker.lead!.taskId !== null && !this.current(worker)) this.freed.add(worker.id);
         if (this.freed.has(worker.id)) continue;
-        if (this.store.lastTurn(worker.id)?.state !== 'stopped' || this.host.isRunning(worker.id)) continue;
+        if (this.host.isRunning(worker.id)) {
+          this.ending.add(worker.id);
+          continue;
+        }
+        if (this.store.lastTurn(worker.id)?.state !== 'stopped') continue;
         this.withdraw(worker);
         if (!this.host.resume(worker)) return !this.pause(leadId, null);
       }

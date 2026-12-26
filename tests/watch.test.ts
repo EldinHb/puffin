@@ -328,6 +328,23 @@ test('at the spending limit it stops and sends nothing, and goes on once the use
   expect([turns.length, commits(), written().length]).toEqual([2, 2, 1]);
 });
 
+test('a chat with a watch at work that is removed and brought back says that it stopped, and nothing works on in secret', async () => {
+  const { client, chatId } = await watched();
+  let isStopped = false;
+  works(({ signal }) => new Promise<void>((done) => signal.addEventListener('abort', () => done(void (isStopped = true)))));
+  thread('Do it.');
+  await eventually(() => expect(turns).toHaveLength(1));
+  await client.ask('removeChat', { chatId });
+  await eventually(() => expect(isStopped).toBe(true));
+  await looks();
+  await client.ask('restoreChat', { chatId });
+  await client.ask('loadChat', { chatId });
+  await eventually(() => expect(client.chat(chatId).loaded).toBe(true));
+  await looks();
+  expect(client.chat(chatId).turns.at(-1)).toMatchObject({ state: 'stopped', stoppedBy: 'user' });
+  expect([turns.length, commits(), written(), rounds(client, chatId)[0]!.state]).toEqual([1, 1, [], 'stopped']);
+});
+
 test('merging it ends the watch, and turning it off stops the agent at once', async () => {
   const { client, chatId } = await watched();
   let isStopped = false;
