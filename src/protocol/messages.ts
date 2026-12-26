@@ -218,6 +218,8 @@ export const requests = {
   setPluginField: { params: z.strictObject({ pluginId: id, field: id, value: FieldValue.nullable() }), result: nothing },
   /** One of `manifest.commands` with `runs`. `chatId` is the chat in view. Takes until the plugin is done with it, half a minute at most. */
   runPluginCommand: { params: z.strictObject({ pluginId: id, commandId: id, projectId: id.nullable(), chatId: id.nullable() }), result: nothing },
+  /** Puffin was opened without the plugins that the user added: none of them runs, also not for agents, until a window says otherwise. What is on stays chosen. */
+  leaveOutPlugins: { params: z.strictObject({ isOut: z.boolean() }), result: nothing },
   /** The projects that are on the screen of this window. There the code of plugins with slots runs. Send it at every change, and after a new connection. */
   showPlugins: { params: z.strictObject({ projectIds: z.array(id).max(50) }), result: nothing },
   /** Something of this version ended that should not. The app says it. Three times in ten minutes and it is turned off, with the reason in `outside.stopped`. */

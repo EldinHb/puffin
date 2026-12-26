@@ -16,7 +16,7 @@ import { withoutOutside } from './starts.ts';
 export type LinkEvent = EngineMessage | { type: 'open' } | { type: 'offline' | 'stuck'; problem: Problem | null };
 
 /** What the app itself asks of the engine. */
-type Asked = 'callPlugin' | 'watchPlugin' | 'unwatchPlugin' | 'pluginFailed';
+type Asked = 'callPlugin' | 'watchPlugin' | 'unwatchPlugin' | 'pluginFailed' | 'leaveOutPlugins';
 
 const WORK = 'app:work';
 const START_TIME = 10_000;
@@ -187,6 +187,7 @@ export class EngineLink {
   private isForApp(message: EngineMessage): boolean {
     if (message.type === 'welcome') {
       this.isKnown = true;
+      this.request('leaveOutPlugins', { isOut: this.bare !== null }); // Agents get nothing of them either.
       for (const one of message.snapshot?.plugins ?? []) this.onPlugin(one.id, one.isOn ? (one.outside?.hash ?? null) : null); // It can have changed while nobody was connected.
     }
     if (message.type === 'change' && message.change.type === 'plugin') this.onPlugin(message.change.plugin.id, message.change.plugin.isOn ? (message.change.plugin.outside?.hash ?? null) : null);

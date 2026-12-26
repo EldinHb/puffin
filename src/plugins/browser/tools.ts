@@ -190,14 +190,13 @@ export class BrowserTools {
       return { answer: { text, picture }, page: page ?? '', about, small, isDone, wasAsked: scripted.size > 0 };
     };
 
-    let count = 0;
     const tool = <Shape extends z.ZodRawShape>(name: string, title: string, description: string, input: Shape, jobOf: (request: z.infer<z.ZodObject<Shape>>) => { job: BrowserJob; detail: string | null }): AgentTool => ({
       name: `browser_${name}`,
       description,
       input,
       call: async (request: z.infer<z.ZodObject<Shape>>) => {
         const { job, detail } = jobOf(request);
-        const key = `browser ${count++}`;
+        const key = `browser ${randomUUID()}`; // A turn can get its tools more than once.
         const show = (state: 'working' | 'done' | 'failed', more: { about?: string | null; output?: string; small?: string | null } = {}) =>
           turn.step(key, { action: 'web', title, detail: [more.about, detail].filter(Boolean).join(': ') || null, output: more.output ?? null, state, ...(more.small && { picture: more.small }) });
         show('working');
