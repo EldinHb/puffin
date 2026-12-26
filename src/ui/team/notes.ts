@@ -19,6 +19,12 @@ export function redBefore({ chat }: ChatState, repositories: Pick<Repository, 'i
   return said.join(' ') || null;
 }
 
+/** The agent may have written it already, but it only comes to the user once the team has stopped working. */
+export const reviewWaits = ({ chat, items }: Pick<ChatState, 'chat' | 'items'>): string | null =>
+  chat.team?.state === 'working' && chat.repositories.some(({ ofOthers }) => ofOthers) && !items.some((item) => item.kind === 'review' && item.state !== 'dropped')
+    ? 'A review to post waits until the team is done.'
+    : null;
+
 /** Of a team that ended before it was done. */
 export const notDone = ({ missing = [] }: Pick<ResultItem, 'missing'>) => (missing.length ? `Not in it: ${quoted(missing)}. The team ended before that was done.` : null);
 

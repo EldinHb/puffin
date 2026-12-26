@@ -1,7 +1,7 @@
 import { beforeAll, expect, test, vi } from 'vitest';
 import { Agent, emptyState, nextState, ResultItem, Task, type ChatState, type Item, type Team } from '../../src/protocol/index.ts';
 import { lookOf } from '../../src/ui/team/members.ts';
-import { redBefore, teamNotes } from '../../src/ui/team/notes.ts';
+import { redBefore, reviewWaits, teamNotes } from '../../src/ui/team/notes.ts';
 import { otherwise, unpriced, whyNotMode, withAgent, type Choice } from '../../src/ui/team/plan.ts';
 import { aChat, aTurn } from '../records.ts';
 
@@ -71,6 +71,16 @@ test('tests that failed before are named, and apart from those that maybe fail i
   expect(said(['w', 'a'], { testsFailAlready: ['w', 'a'], testsMayFailAnew: ['a'] })).toBe(
     'The tests of web also fail without the work of the team, so they held no task back. The tests of api failed before the team began, and maybe fail in a new way now. Look at what they say.',
   );
+});
+
+test('in the chat of a review, a team at work says that the review waits for it', () => {
+  const said = (state: Team['state'], isOfOthers: boolean, items: object[] = []) =>
+    reviewWaits({ chat: aChat('lead', 'p', { repositories: [{ repositoryId: 'w', access: 'read', worktree: null, ...(isOfOthers && { ofOthers: { commit: 'a', base: 'b' } }) }], team: { itemId: 'card', state, problem: null, messages: 0 } }), items: items as Item[] });
+  expect(said('working', true)).toBe('A review to post waits until the team is done.');
+  expect(said('working', true, [{ kind: 'review', state: 'dropped' }])).toBe('A review to post waits until the team is done.');
+  expect(said('working', true, [{ kind: 'review', state: 'open' }])).toBeNull();
+  expect(said('done', true)).toBeNull();
+  expect(said('working', false)).toBeNull();
 });
 
 test('a result of a team says what is not in it, not reviewed, and still open', () => {
