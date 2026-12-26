@@ -8,7 +8,7 @@ import { useIsShown } from '../../shell/Sidebar.tsx';
 import type { Seen } from '../link.ts';
 import { Slow } from '../Refused.tsx';
 import { Fold } from './Fold.tsx';
-import { accounts, gist, issues, isOnWatch, nameOf, openSource, pulls, TABS, watches, watchOf } from './github.ts';
+import { accounts, gist, issues, isOnWatch, nameOf, nameOfAuthor, openSource, pulls, TABS, watches, watchOf } from './github.ts';
 
 /** The issues and pull requests of a repository, when it is on GitHub. Without them, what to do about it. */
 export function GitHubLists({ repositoryId }: { repositoryId: string }) {
@@ -53,7 +53,7 @@ function Pulls({ repositoryId }: { repositoryId: string }) {
       <Nothing seen={seen} count={all.length} none="No pull request is open." />
       {all.map((pull) => {
         const watch = watchOf(watched, pull.source.url);
-        return <Row key={pull.source.url} source={pull.source} says={gist(pull, watch)} isUrgent={watch?.state === 'needs-you'} />;
+        return <Row key={pull.source.url} source={pull.source} by={nameOfAuthor(pull)} says={gist(pull, watch)} isUrgent={watch?.state === 'needs-you'} />;
       })}
     </>
   );
@@ -74,20 +74,30 @@ function Issues({ repositoryId }: { repositoryId: string }) {
     <>
       {!seen.value?.problem && <input className="input finder" type="search" aria-label="Find an issue" placeholder="Find an issue" spellCheck={false} value={typed} onChange={(event) => setTyped(event.target.value)} />}
       <Nothing seen={seen} count={all.length} none={text ? 'No open issue has these words.' : 'No issue is open.'} />
-      {all.map(({ source, labels, comments }) => (
-        <Row key={source.url} source={source} says={labels[0] ?? (comments ? plural(comments, 'comment') : '')} />
+      {all.map((issue) => (
+        <Row key={issue.source.url} source={issue.source} by={nameOfAuthor(issue)} says={issue.labels[0] ?? (issue.comments ? plural(issue.comments, 'comment') : '')} />
       ))}
     </>
   );
 }
 
-function Row({ source, says, isUrgent = false }: { source: Source; says: string; isUrgent?: boolean }) {
+function Row({ source, by, says, isUrgent = false }: { source: Source; by: string; says: string; isUrgent?: boolean }) {
   const isShown = useIsShown(TABS[source.kind], source.url);
   return (
     <button type="button" className={cx('item', isShown && 'cur')} aria-current={isShown || undefined} data-tip={`${nameOf(source)}: ${source.title}`} onClick={() => openSource(source)}>
       <Icon name={source.kind === 'issue' ? 'adjust' : 'merge'} />
-      <span className="t">{source.title}</span>
-      {says && <small className={cx('says', isUrgent && 'problem')}>{says}</small>}
+      <span className="t two">
+        <span>{source.title}</span>
+        <small>
+          By {by}
+          {says && (
+            <>
+              {' '}
+              · <span className={cx(isUrgent && 'problem')}>{says}</span>
+            </>
+          )}
+        </small>
+      </span>
     </button>
   );
 }

@@ -704,6 +704,22 @@ export const ReviewItem = z.object({
 });
 export type ReviewItem = z.infer<typeof ReviewItem>;
 
+/** What a person or a bot wrote in a pull request. */
+const FromOthers = z.object({ id, author: z.string(), text: z.string(), url: z.string() });
+/** A thread on code, for `comments` that are in one: how it stands on GitHub, so that it can be shown as one. */
+const OnCode = z.object({
+  id,
+  path: z.string().nullable(),
+  line: z.number().int().nullable(),
+  /** The ids of what is here, oldest first: of `comments` and of `before`. */
+  order: z.array(id),
+  /** What else was said in it. */
+  before: z.array(z.object({ id, author: z.string(), isMine: z.boolean(), text: z.string() })),
+  /** How many of it are not here. */
+  more: z.number().int(),
+});
+export type OnCode = z.infer<typeof OnCode>;
+
 /** Puffin stopped working on the comments of a pull request, and says why. */
 export const WatchItem = z.object({
   ...itemBase,
@@ -727,7 +743,8 @@ export const WatchItem = z.object({
   /** What the agent says about it. Not checked. */
   note: z.string().nullable(),
   /** What this is about, as others wrote it. */
-  comments: z.array(z.object({ id, author: z.string(), text: z.string(), url: z.string() })),
+  comments: z.array(FromOthers),
+  threads: z.array(OnCode).optional(),
   /** With "tests-fail": what the tests asked for and is closed. The user can open each, in `answerWatch`. The agent can read those too then. `text` says which of these the sandbox refused, which only the tests name, and what listens on a port. */
   asksFor: z.array(z.string()).optional(),
   state: waitState,
@@ -745,7 +762,8 @@ export const RoundItem = z.object({
   /** Counts from 1. */
   round: z.number().int(),
   /** What came in, as others wrote it. */
-  comments: z.array(z.object({ id, author: z.string(), text: z.string(), url: z.string() })),
+  comments: z.array(FromOthers),
+  threads: z.array(OnCode).optional(),
   /** What the agent changed for it. */
   files: z.array(ChangedFile),
   tests: TestRun.nullable(),

@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { z } from 'zod';
 import type { AgentTool, NewItem, Work } from '../../plugin-api/index.ts';
-import { ProblemError, toProblem, visible, type Problem, type RoundItem, type Source, type WatchItem } from '../../protocol/index.ts';
+import { ProblemError, toProblem, visible, type OnCode, type Problem, type RoundItem, type Source, type WatchItem } from '../../protocol/index.ts';
 import { placesOf } from './address.ts';
 import { MEANS, NOT_WITH, type Watch } from './contract.ts';
 import { isSame, named, NotDone, type Address } from './github.ts';
@@ -55,6 +55,14 @@ interface Part {
   url: string;
 }
 
+interface Before {
+  /** Not in what an older version began. */
+  id?: string;
+  isMine?: boolean;
+  author: string;
+  text: string;
+}
+
 /** What gets one answer. */
 interface Unit {
   /** How the agent names it. */
@@ -65,8 +73,11 @@ interface Unit {
   line: number | null;
   replyTo: number | null;
   /** What was said there before, by people who count and by the user. */
-  before: { author: string; text: string }[];
+  before: Before[];
   parts: Part[];
+  /** Of a thread: the ids of what is in `before` and `parts` as they stand there, and how many others it has. Not in what an older version began. */
+  order?: string[];
+  more?: number;
   /** Of those who are asked to look again. */
   reviewers: string[];
 }
@@ -173,7 +184,18 @@ function notOfAgent({ asks, files }: Work): string | null {
 const someOf = (paths: string[]) => `${paths.slice(0, MOST_NAMED).join(', ')}${paths.length > MOST_NAMED ? ` and ${paths.length - MOST_NAMED} more` : ''}`;
 /** Nothing of it is on GitHub, and nothing can be on its way. */
 const isUnsent = ({ push, sent }: Round) => push === 'before' && Object.values(sent).every(({ state }) => state === 'before');
-const commentsOf = (units: Unit[]) => units.flatMap(({ parts }) => parts.map(({ id, author, text, url }) => ({ id, author, text, url })));
+const commentsOf = (units: Pick<Unit, 'parts'>[]) => units.flatMap(({ parts }) => parts.map(({ id, author, text, url }) => ({ id, author, text, url })));
+/** For the user, who sees them as they are on GitHub. */
+const threadsOf = (units: Pick<Unit, 'kind' | 'talkId' | 'path' | 'line' | 'before' | 'order' | 'more'>[]): OnCode[] =>
+  units.flatMap(({ kind, talkId, path, line, before, order, more }) => (kind === 'thread' && order ? [{ id: talkId, path, line, order, before: before.map(({ id, author, isMine, text }) => ({ id: id!, author, isMine: isMine!, text })), more: more! }] : []));
+const wordOf = (it: Written): Before => ({ id: it.id, isMine: it.isMine, author: nameOf(it.author), text: it.text });
+/** Of what was said before, the first one and the newest. */
+const fewOf = (before: Before[]) => (before.length > MOST_BEFORE ? [before[0]!, ...before.slice(1 - MOST_BEFORE)] : before);
+const placesIn = ({ said, more }: Talk, before: Before[], parts: Part[]) => {
+  const here = new Set([...before, ...parts].map(({ id }) => id));
+  const order = said.map(({ id }) => id).filter((id) => here.has(id));
+  return { order, more: more + said.length - order.length };
+};
 
 export class Watching {
   private readonly all = new Map<string, Record_>();
@@ -359,13 +381,13 @@ export class Watching {
     // Not before its own turn began: it would stand in the one before.
     if (round && (hasTurn || host.chats.item(round.itemId))) {
       put(round.itemId, {
-        kind: 'round', source, round: one.rounds + 1, comments: commentsOf(round.units), files: round.work?.files ?? [], tests: round.tests,
+        kind: 'round', source, round: one.rounds + 1, comments: commentsOf(round.units), threads: threadsOf(round.units), files: round.work?.files ?? [], tests: round.tests,
         pushed: round.push === 'done' && round.work ? { commit: round.work.commit, branch: one.branch, at: round.pushedAt! } : null,
         answers: round.answers.map(({ number, text }) => ({ commentId: unitOf(round, number).parts.at(-1)!.id, text: signed(text, signature ?? ''), url: round.sent[number]?.url ?? null, isResolved: round.sent[number]?.isResolved ?? false })),
         askedAgain: Object.entries(round.askAgain ?? {}).flatMap(([login, isDone]) => (isDone ? [login] : [])), state: card || one.hasEnded ? 'stopped' : round.phase === 'sending' ? 'sending' : 'working',
       });
     }
-    if (card && !host.chats.item(card.id)) put(card.id, { kind: 'watch', source, why: card.why, text: card.text, note: card.note, comments: commentsOf(card.units), ...(card.asksFor && { asksFor: card.asksFor }), state: 'open' });
+    if (card && !host.chats.item(card.id)) put(card.id, { kind: 'watch', source, why: card.why, text: card.text, note: card.note, comments: commentsOf(card.units), threads: threadsOf(card.units), ...(card.asksFor && { asksFor: card.asksFor }), state: 'open' });
   }
 
   /** Waits for the user. */
@@ -574,7 +596,7 @@ export class Watching {
       return this.ask(one, 'clash', 'Another Puffin answers in this pull request too, so the two would work on the same comments.');
     }
     const { units, strangers } = await this.newIn(one, pull);
-    for (const [name, parts] of strangers) this.tellStranger(one, name, parts);
+    for (const [name, said] of strangers) this.tellStranger(one, name, said);
     this.wait(one);
     if (!units.length) {
       one.quiet = null;
@@ -613,7 +635,7 @@ export class Watching {
       return asked.get(name)!;
     };
     const units: Unit[] = [];
-    const strangers = new Map<string, Part[]>();
+    const strangers = new Map<string, { talk: Talk; parts: Part[] }[]>();
     for (const talk of pull.talks) {
       if (talk.isResolved) continue;
       const isOwnWord = (it: Written) => it.isMine && !MARK.test(it.raw);
@@ -632,28 +654,36 @@ export class Watching {
         if (isTicked || ((await counts(it.author)) && (!isByOther || (await counts(it.editor!))))) parts.push(part);
         else {
           const who = isByOther && (await counts(it.author)) ? nameOf(it.editor!) : part.author;
-          strangers.set(who, [...(strangers.get(who) ?? []), { ...part, author: who }]);
+          const all = strangers.get(who) ?? [];
+          if (all.at(-1)?.talk !== talk) all.push({ talk, parts: [] });
+          all.at(-1)!.parts.push({ ...part, author: who });
+          strangers.set(who, all);
         }
       }
       if (!parts.length) continue;
-      const before: Unit['before'] = [];
-      for (const it of talk.said) if (!parts.some(({ id }) => id === it.id) && (it.isMine || (await counts(it.author)))) before.push({ author: it.isMine ? 'The user' : nameOf(it.author), text: it.text });
+      const others: Before[] = [];
+      for (const it of talk.said) if (!parts.some(({ id }) => id === it.id) && (it.isMine || (await counts(it.author)))) others.push(wordOf(it));
+      const before = fewOf(others);
       const people = pull.talks.flatMap(({ said }) => said).filter(({ id, author }) => parts.some((part) => part.id === id) && !author.isBot).map(({ author }) => author.login);
-      units.push({ number: units.length + 1, kind: talk.kind, talkId: talk.id, path: talk.path, line: talk.line, replyTo: talk.replyTo, before: before.slice(-MOST_BEFORE), parts, reviewers: talk.kind === 'comment' ? [] : [...new Set(people)] });
+      units.push({ number: units.length + 1, kind: talk.kind, talkId: talk.id, path: talk.path, line: talk.line, replyTo: talk.replyTo, before, parts, ...placesIn(talk, before, parts), reviewers: talk.kind === 'comment' ? [] : [...new Set(people)] });
     }
     return { units, strangers };
   }
 
   /** Once for each. Meanwhile it goes on with what others write. */
-  private tellStranger(one: Record_, name: string, parts: Part[]) {
+  private tellStranger(one: Record_, name: string, said: { talk: Talk; parts: Part[] }[]) {
     const known = one.strangers[name.toLowerCase()];
     const { host } = this.tools;
     if (known && host.chats.item(known)) return;
     const id = known ?? randomUUID();
     one.strangers[name.toLowerCase()] = id;
     this.save(one);
+    const threads = threadsOf(said.map(({ talk, parts }) => {
+      const before = fewOf(talk.said.filter((it) => !parts.some((part) => part.id === it.id)).map(wordOf));
+      return { ...talk, talkId: talk.id, before, ...placesIn(talk, before, parts) };
+    }));
     host.chats.addItem(one.chatId, {
-      kind: 'watch', source: one.source, why: 'stranger', note: null, state: 'open', comments: parts.map(({ id: of, author, text, url }) => ({ id: of, author, text, url })),
+      kind: 'watch', source: one.source, why: 'stranger', note: null, state: 'open', comments: commentsOf(said), threads,
       text: `GitHub does not say that ${name} can write in this repository, so Puffin does nothing with their comments. You can let them count for this pull request.`,
     }, id);
   }
@@ -994,9 +1024,9 @@ function messageFrom(proposed: string, number: number): string {
   return `${line || `Work on the comments of pull request ${number}`}\n`;
 }
 
-function describe({ number, path, line, before, parts }: Unit): string {
+function describe({ number, path, line, before, parts, more = 0 }: Unit): string {
   const where = path ? `, about ${path}${line ? `:${line}` : ''}` : '';
-  return [`Comment ${number}${where}`, ...(before.length ? ['Said before, only so that you understand it:', ...before.map(({ author, text }) => `${author}: ${text}`), 'New:'] : []), ...parts.map(({ author, text }) => `${author}: ${text}`)].join('\n\n');
+  return [`Comment ${number}${where}`, ...(before.length ? ['Said before, only so that you understand it:', ...before.map(({ author, isMine, text }) => `${isMine ? 'The user' : author}: ${text}`), ...(more ? [`(Left out here: ${more} more.)`] : []), 'New:'] : []), ...parts.map(({ author, text }) => `${author}: ${text}`)].join('\n\n');
 }
 
 const instructionsFor = ({ source, branch }: Record_, { note }: Round) => [

@@ -322,8 +322,8 @@ export const gitWith = (paces: Paces) => ({
         }),
         read: async ({ repositoryId, link }) => {
           const { at, number } = readLink(link, repositoryId === null ? null : await baseOf(repositoryId));
-          const { source, text, said } = await askOne(github, at, number);
-          return { source, repositoryId: await knownAt(at), text, said };
+          const { source, author, isMine, at: openedAt, text, threads, notShown } = await askOne(github, at, number);
+          return { source, repositoryId: await knownAt(at), author, isMine, at: openedAt, text, threads, notShown };
         },
         draftPulls: (id) => pullRequests.draft(id),
         openPulls: (given) => pullRequests.open(given),

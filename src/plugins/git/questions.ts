@@ -1,11 +1,13 @@
 import { ProblemError, visible, type Source } from '../../protocol/index.ts';
-import type { Issue, PullRequest, Said } from './contract.ts';
+import type { Issue, PullRequest, Said, Thread } from './contract.ts';
 import { named, type Address, type GitHub } from './github.ts';
 
 // What Puffin asks of GitHub, and what it makes of the answers. Nothing in here changes something there.
 
 /** On the screen, the ones that changed last. */
 const MOST = 50;
+/** Of the replies in one thread, the newest. */
+const MOST_REPLIES = 50;
 /** In characters, for an agent. */
 const LONGEST_TEXT = 20_000;
 const LONGEST_ALL = 80_000;
@@ -18,11 +20,15 @@ interface Comment {
   id: string;
   author: Person | null;
   createdAt: string;
+  viewerDidAuthor: boolean;
   body: string;
+}
+interface CodeComment extends Comment {
+  state: string;
 }
 
 const PERSON = 'author { login __typename }';
-const COMMENT = `id createdAt body ${PERSON}`;
+const COMMENT = `id createdAt viewerDidAuthor body ${PERSON}`;
 const PULL = `number url title isDraft state updatedAt headRefName baseRefName viewerDidAuthor reviewDecision ${PERSON}
   reviewRequests { totalCount } reviewThreads(first: 100) { nodes { isResolved } }
   commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }`;
@@ -35,14 +41,15 @@ export const QUESTIONS = {
   pulls: `query Pulls($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { nameWithOwner
     pullRequests(first: ${MOST}, states: OPEN, orderBy: { field: UPDATED_AT, direction: DESC }) { nodes { ${PULL} } } } }`,
   read: `query Read($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { nameWithOwner issueOrPullRequest(number: $number) { __typename
-    ... on Issue { number url title body ${PERSON} comments(last: 100) { nodes { ${COMMENT} } } }
-    ... on PullRequest { number url title body state headRefOid baseRefName ${PERSON} comments(last: 100) { nodes { ${COMMENT} } }
-      reviews(last: 50) { nodes { id submittedAt body ${PERSON} } }
-      reviewThreads(last: 100) { nodes { isResolved path line originalLine comments(first: 50) { nodes { ${COMMENT} } } } } } } } }`,
+    ... on Issue { number url title body createdAt viewerDidAuthor ${PERSON} comments(last: 100) { totalCount nodes { ${COMMENT} } } }
+    ... on PullRequest { number url title body createdAt viewerDidAuthor state headRefOid baseRefName ${PERSON} comments(last: 100) { totalCount nodes { ${COMMENT} } }
+      reviews(last: 50) { totalCount nodes { ${COMMENT} submittedAt } }
+      reviewThreads(last: 100) { totalCount nodes { id isResolved path line originalLine
+        start: comments(first: 1) { nodes { ${COMMENT} state } } comments(last: ${MOST_REPLIES}) { totalCount nodes { ${COMMENT} state } } } } } } } }`,
 };
 
 function issue() {
-  return `fragment One on Issue { number url title updatedAt ${PERSON} labels(first: 20) { nodes { name } } comments { totalCount } repository { nameWithOwner } }`;
+  return `fragment One on Issue { number url title updatedAt viewerDidAuthor ${PERSON} labels(first: 20) { nodes { name } } comments { totalCount } repository { nameWithOwner } }`;
 }
 
 const person = (one: Person | null) => ({ login: one?.login ?? 'ghost', isBot: one?.__typename === 'Bot' });
@@ -62,6 +69,7 @@ interface IssueNode {
   url: string;
   title: string;
   updatedAt: string;
+  viewerDidAuthor: boolean;
   author: Person | null;
   labels: { nodes: { name: string }[] } | null;
   comments: { totalCount: number };
@@ -83,7 +91,7 @@ export async function askIssues(github: GitHub, at: Address, text: string): Prom
   }
   return nodes.flatMap((one) => (one?.number ? [{
     source: { kind: 'issue' as const, url: one.url, repository: one.repository.nameWithOwner, number: one.number, title: title(one.title) },
-    author: person(one.author), updatedAt: Date.parse(one.updatedAt), labels: (one.labels?.nodes ?? []).map((label) => title(label.name)), comments: one.comments.totalCount,
+    author: person(one.author), isMine: one.viewerDidAuthor, updatedAt: Date.parse(one.updatedAt), labels: (one.labels?.nodes ?? []).map((label) => title(label.name)), comments: one.comments.totalCount,
   }] : []));
 }
 
@@ -126,21 +134,27 @@ interface ReadNode {
   url: string;
   title: string;
   body: string;
+  createdAt: string;
+  viewerDidAuthor: boolean;
   author: Person | null;
-  comments: { nodes: (Comment | null)[] };
+  comments: { totalCount: number; nodes: (Comment | null)[] };
   state?: 'OPEN' | 'MERGED' | 'CLOSED';
   headRefOid?: string;
   baseRefName?: string;
-  reviews?: { nodes: ({ id: string; submittedAt: string | null; body: string; author: Person | null } | null)[] };
-  reviewThreads?: { nodes: ({ isResolved: boolean; path: string; line: number | null; originalLine: number | null; comments: { nodes: (Comment | null)[] } } | null)[] };
+  reviews?: { totalCount: number; nodes: ((Comment & { submittedAt: string | null }) | null)[] };
+  reviewThreads?: { totalCount: number; nodes: ({ id: string; isResolved: boolean; path: string; line: number | null; originalLine: number | null; start: { nodes: (CodeComment | null)[] }; comments: { totalCount: number; nodes: (CodeComment | null)[] } } | null)[] };
 }
 
 export interface Read {
   source: Source;
   author: Said['author'];
+  isMine: boolean;
+  at: number;
   text: string;
-  /** Oldest first. Of the comments beside the code and those below it, at most the newest hundred. */
-  said: Said[];
+  /** By when each began, oldest first. Of the comments, and of the threads on code, at most the newest hundred. */
+  threads: Thread[];
+  /** How many older ones GitHub has. A review counts too when it has no text. */
+  notShown: { comments: number; reviews: number; threads: number };
   /** For a pull request. */
   pull: { state: 'OPEN' | 'MERGED' | 'CLOSED'; head: string; base: string } | null;
 }
@@ -150,36 +164,50 @@ export async function askOne(github: GitHub, at: Address, number: number): Promi
   if (!repository) throw noRepository(at);
   const one = repository.issueOrPullRequest;
   if (!one) throw new ProblemError('not-found', `${repository.nameWithOwner} has no issue or pull request ${number}.`);
-  const plain = { path: null, line: null, isSolved: false };
-  const said: Said[] = [
-    ...one.comments.nodes.flatMap((it) => (it ? [{ id: it.id, author: person(it.author), at: Date.parse(it.createdAt), text: body(it.body), ...plain }] : [])),
+  const wrote = (it: Comment, at = it.createdAt): Said => ({ id: it.id, author: person(it.author), isMine: it.viewerDidAuthor, at: Date.parse(at), text: body(it.body) });
+  const alone = (it: Said): Thread => ({ id: it.id, path: null, line: null, isSolved: false, said: [it], more: 0 });
+  const missing = (list: { totalCount: number; nodes: unknown[] } | undefined) => (list ? Math.max(0, list.totalCount - list.nodes.length) : 0);
+  const threads: Thread[] = [
+    ...one.comments.nodes.flatMap((it) => (it ? [alone(wrote(it))] : [])),
     // One that is not sent yet is only for who writes it.
-    ...(one.reviews?.nodes ?? []).flatMap((it) => (it?.submittedAt && it.body.trim() ? [{ id: it.id, author: person(it.author), at: Date.parse(it.submittedAt), text: body(it.body), ...plain }] : [])),
-    ...(one.reviewThreads?.nodes ?? []).flatMap((thread) => (thread?.comments.nodes ?? []).flatMap((it) => (it ? [{ id: it.id, author: person(it.author), at: Date.parse(it.createdAt), text: body(it.body), path: thread!.path, line: thread!.line ?? thread!.originalLine, isSolved: thread!.isResolved }] : []))),
+    ...(one.reviews?.nodes ?? []).flatMap((it) => (it?.submittedAt && it.body.trim() ? [alone(wrote(it, it.submittedAt))] : [])),
+    ...(one.reviewThreads?.nodes ?? []).flatMap((thread) => {
+      if (!thread) return [];
+      const all = new Map([...thread.start.nodes, ...thread.comments.nodes].flatMap((it) => (it ? [[it.id, it]] : [])));
+      const said = [...all.values()].filter(({ state }) => state !== 'PENDING').map((it) => wrote(it));
+      return said.length ? [{ id: thread.id, path: thread.path, line: thread.line ?? thread.originalLine, isSolved: thread.isResolved, said, more: Math.max(0, thread.comments.totalCount - all.size) }] : [];
+    }),
   ];
   return {
     source: { kind: one.__typename === 'Issue' ? 'issue' : 'pull-request', url: one.url, repository: repository.nameWithOwner, number: one.number, title: title(one.title) },
-    author: person(one.author), text: body(one.body), said: said.sort((a, b) => a.at - b.at),
+    author: person(one.author), isMine: one.viewerDidAuthor, at: Date.parse(one.createdAt), text: body(one.body), threads: threads.sort((a, b) => a.said[0]!.at - b.said[0]!.at),
+    notShown: { comments: missing(one.comments), reviews: missing(one.reviews), threads: missing(one.reviewThreads) },
     pull: one.__typename === 'PullRequest' ? { state: one.state!, head: one.headRefOid!, base: one.baseRefName! } : null,
   };
 }
 
-/** For an agent. When it is too much, the newest comments stay, because those say how things are now. */
-export function asText({ source, author, text, said }: Read): string {
+/** For an agent. When it is too much, the newest comments stay, because those say how things are now, each with the one that began its thread. */
+export function asText({ source, author, text, threads, notShown }: Pick<Read, 'source' | 'author' | 'text' | 'threads' | 'notShown'>): string {
   const cut = (long: string) => (long.length > LONGEST_TEXT ? `${long.slice(0, LONGEST_TEXT)}\n(The rest is left out.)` : long);
   const first = `${source.title}\n\n${author.login} wrote:\n${cut(text) || '(no text)'}`;
-  const rest: string[] = [];
+  const parts = new Map(threads.flatMap(({ path, line, isSolved, said }) => said.map((one, index) => {
+    const where = path ? ` about ${path}${line ? `:${line}` : ''}${isSolved ? ', solved' : ''}` : '';
+    return [one, `${one.author.login}${one.author.isBot ? ' (a bot)' : ''} ${index ? 'replied' : `wrote${where}`}:\n${cut(one.text)}`] as const;
+  })));
+  const kept = new Set<Said>();
   let left = LONGEST_ALL - first.length;
-  for (const one of said.toReversed()) {
-    const where = one.path ? ` about ${one.path}${one.line ? `:${one.line}` : ''}${one.isSolved ? ', solved' : ''}` : '';
-    const part = `${one.author.login}${one.author.isBot ? ' (a bot)' : ''} wrote${where}:\n${cut(one.text)}`;
-    if ((left -= part.length) < 0) {
-      rest.unshift(`(${said.length - rest.length} older comments are left out.)`);
-      break;
-    }
-    rest.unshift(part);
+  for (const { one, start } of threads.flatMap(({ said }) => said.map((one) => ({ one, start: said[0]! }))).sort((a, b) => b.one.at - a.one.at)) {
+    const wanted = [...new Set([start, one])].filter((it) => !kept.has(it));
+    if ((left -= wanted.reduce((sum, it) => sum + parts.get(it)!.length, 0)) < 0) break;
+    for (const it of wanted) kept.add(it);
   }
-  return [first, ...rest].join('\n\n---\n\n');
+  const older = notShown.comments + notShown.reviews + notShown.threads + threads.filter(({ said }) => !kept.has(said[0]!)).reduce((sum, { said, more }) => sum + said.length + more, 0);
+  const talks = threads.filter(({ said }) => kept.has(said[0]!)).map(({ said: [start, ...replies], more }) => {
+    const here = replies.filter((it) => kept.has(it));
+    const without = more + replies.length - here.length;
+    return [parts.get(start!), ...(without ? [`(${without === 1 ? 'One reply is' : `${without} replies are`} left out.)`] : []), ...here.map((it) => parts.get(it))].join('\n\n');
+  });
+  return [first, ...(older ? [`(${older === 1 ? 'One older comment is' : `${older} older comments are`} left out.)`] : []), ...talks].join('\n\n---\n\n');
 }
 
 /** Such as `#12`, `12`, `garden/greenhouse#12`, or the address in a browser. */

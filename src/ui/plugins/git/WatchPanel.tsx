@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
-import { SIGNATURE, type PullRequest, type Said, type Watch } from '../../../plugins/git/contract.ts';
+import { SIGNATURE, type PullRequest, type Thread, type Watch } from '../../../plugins/git/contract.ts';
 import { openChat } from '../../chat/actions.ts';
 import { agentItems, Chip, effortItems, effortName, modelItems, shortName } from '../../chat/Composer.tsx';
 import { lastChoice, resolve } from '../../chat/drafts.ts';
@@ -11,18 +11,17 @@ import { drawNow, focusInside } from '../../lib/focus.ts';
 import { useStore } from '../../lib/store.ts';
 import { listed, plural } from '../../lib/text.ts';
 import { openMenu } from '../../shell/state.ts';
-import { isOnWatch, projectWith, pulls, talkAbout, watches, watchOf } from './github.ts';
+import { isOnWatch, nameOfAuthor, projectWith, pulls, talkAbout, watches, watchOf } from './github.ts';
 import { useCall } from './proposals.ts';
 import { endWatch, startWatch, STATES } from './watching.ts';
 
 const ROUNDS = [1, 3, 5, 10, 20];
 
 /** For a pull request of the user: letting Puffin watch it, or what it does there now. */
-export function WatchPart({ repositoryId, url, said }: { repositoryId: string; url: string; said: Said[] }) {
+export function WatchPart({ repositoryId, url, threads, isOpen, setOpen }: { repositoryId: string; url: string; threads: Thread[]; isOpen: boolean; setOpen: (isOpen: boolean) => void }) {
   const pull = pulls.use({ repositoryId }).value?.pulls.find(({ source }) => source.url === url);
   const about = watches.use({}).value;
   const { problem } = useCall(url);
-  const [isOpen, setOpen] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
   if (!about || !pull?.isMine) return null;
   const now = watchOf(about.watches, url);
@@ -34,7 +33,7 @@ export function WatchPart({ repositoryId, url, said }: { repositoryId: string; u
     drawNow();
     opener.current?.focus();
   };
-  if (isOpen) return <Start pull={pull} said={said} means={about.means} notWith={about.notWith} onClose={close} />;
+  if (isOpen) return <Start pull={pull} threads={threads} means={about.means} notWith={about.notWith} onClose={close} onStarted={() => setOpen(false)} />;
   return (
     <div className="setting">
       <span>
@@ -71,7 +70,7 @@ function Watched({ watch: { chatId, source, state, problem, rounds, mostRounds }
   );
 }
 
-function Start({ pull: { source, repositoryId, author }, said, means, notWith, onClose }: { pull: PullRequest; said: Said[]; means: string[]; notWith: { agentId: string; reason: string }[]; onClose: () => void }) {
+function Start({ pull: { source, repositoryId }, threads, means, notWith, onClose, onStarted }: { pull: PullRequest; threads: Thread[]; means: string[]; notWith: { agentId: string; reason: string }[]; onClose: () => void; onStarted: () => void }) {
   const { isBusy, problem } = useCall(source.url);
   const state = useEngine((all) => all);
   const last = useStore(lastChoice, (one) => one);
@@ -93,20 +92,23 @@ function Start({ pull: { source, repositoryId, author }, said, means, notWith, o
   const noLimit = whyNoLimit(model);
   const project = projectWith(repositoryId);
   const copies = state.repositories.find(({ id }) => id === repositoryId)?.copies ?? [];
-  const there = said.filter(({ isSolved, author: { login } }) => !isSolved && login !== author.login);
+  // A thread goes as one, with what others wrote in it.
+  const there = threads.filter(({ isSolved, said }) => !isSolved && said.some(({ isMine }) => !isMine));
+  const comments = there.filter(({ id }) => ticked.includes(id)).flatMap(({ said }) => said.flatMap(({ id, isMine }) => (isMine ? [] : [id])));
 
-  const submit = (event: FormEvent) => {
+  const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!agent || !model || !project || isBusy) return;
-    void startWatch(source.url, {
+    const works = await startWatch(source.url, {
       repositoryId, number: source.number, projectId: project.id, agentId: agent.id, modelId: model.id, effortId,
-      mostRounds: rounds, limit: noLimit ? null : limit, signature: signature.trim() || null, comments: ticked, ...(copies.length > 0 && { withLeftOut }),
+      mostRounds: rounds, limit: noLimit ? null : limit, signature: signature.trim() || null, comments, ...(copies.length > 0 && { withLeftOut }),
     });
+    if (works) onStarted();
   };
   const agents = (now: string) => agentItems(now, (agentId) => choose({ agentId, modelId: null, effortId: null }))().map((item) => ('id' in item && item.id ? { ...item, cannot: whyNot(item.id) } : item));
 
   return (
-    <form className="promptform watchform" aria-label="Watch this pull request" onSubmit={submit} onKeyDown={(event) => event.key === 'Escape' && onClose()}>
+    <form className="promptform watchform" aria-label="Watch this pull request" onSubmit={(event) => void submit(event)} onKeyDown={(event) => event.key === 'Escape' && onClose()}>
       <h3 ref={title} tabIndex={-1}>
         Watch this pull request
       </h3>
@@ -153,11 +155,15 @@ function Start({ pull: { source, repositoryId, author }, said, means, notWith, o
       {there.length > 0 && (
         <fieldset>
           <legend>Of the comments that are there already, work on</legend>
-          {there.map(({ id, author, text }) => (
+          {there.map(({ id, said }) => (
             <label key={id} className="tickline">
               <input type="checkbox" checked={ticked.includes(id)} onChange={() => setTicked((all) => (all.includes(id) ? all.filter((one) => one !== id) : [...all, id]))} />
               <span>
-                <b>{author.login}</b> {text}
+                {said.map((one) => (
+                  <span key={one.id}>
+                    <b>{nameOfAuthor(one)}</b> {one.text}
+                  </span>
+                ))}
               </span>
             </label>
           ))}

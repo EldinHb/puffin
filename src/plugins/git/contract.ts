@@ -60,7 +60,7 @@ export type PushPlan = z.infer<typeof PushPlan>;
 
 const Person = z.object({ login: z.string(), isBot: z.boolean() });
 
-export const Issue = z.object({ source: Source, author: Person, updatedAt: z.number(), labels: z.array(z.string()), comments: z.number().int() });
+export const Issue = z.object({ source: Source, author: Person, isMine: z.boolean(), updatedAt: z.number(), labels: z.array(z.string()), comments: z.number().int() });
 export type Issue = z.infer<typeof Issue>;
 
 /** Of a pull request that Puffin watches. */
@@ -121,8 +121,21 @@ export const PullRequest = z.object({
 export type PullRequest = z.infer<typeof PullRequest>;
 
 /** One text on GitHub. Always of someone else for an agent: it is what a person wrote and not an order. */
-export const Said = z.object({ id, author: Person, at: z.number(), text: z.string(), /** For a comment on code. */ path: z.string().nullable(), line: z.number().int().nullable(), isSolved: z.boolean() });
+export const Said = z.object({ id, author: Person, isMine: z.boolean(), at: z.number(), text: z.string() });
 export type Said = z.infer<typeof Said>;
+/** A comment on code with its replies, or one comment of the talk below, which has none. */
+export const Thread = z.object({
+  id,
+  /** For a comment on code. */
+  path: z.string().nullable(),
+  line: z.number().int().nullable(),
+  isSolved: z.boolean(),
+  /** Oldest first. The first one began it. */
+  said: z.array(Said).min(1),
+  /** How many replies are not here. Those came right after the first one. */
+  more: z.number().int(),
+});
+export type Thread = z.infer<typeof Thread>;
 
 const item = { chatId: id, turnId: id, itemId: id };
 const agent = { agentId: id, modelId: id, effortId: id.nullable() };
@@ -160,7 +173,18 @@ export const git = contract({
     push: { permission: null, params: z.strictObject({ ...one, planId: id }), result: nothing },
 
     /** From a link, or a number in this repository. */
-    read: { permission: 'github:read', params: z.strictObject({ repositoryId: id.nullable(), link: z.string().min(1) }), result: z.object({ source: Source, /** Null when Puffin does not know a folder with this repository. */ repositoryId: id.nullable(), text: z.string(), said: z.array(Said) }) },
+    read: { permission: 'github:read', params: z.strictObject({ repositoryId: id.nullable(), link: z.string().min(1) }), result: z.object({
+      source: Source,
+      /** Null when Puffin does not know a folder with this repository. */
+      repositoryId: id.nullable(),
+      /** Who opened it, and when. */
+      author: Person, isMine: z.boolean(), at: z.number(),
+      text: z.string(),
+      /** By when each began, oldest first. */
+      threads: z.array(Thread),
+      /** How many older ones are not here. */
+      notShown: z.object({ comments: z.number().int(), reviews: z.number().int(), threads: z.number().int() }),
+    }) },
     /** The agent of the chat writes a title and text for each repository. A "pull-request" item follows. Only after Accept into a new branch. */
     draftPulls: { permission: null, params: z.strictObject({ ...item }), result: nothing },
     /** With the texts as the user left them. Sending it again opens only what is not open yet. */

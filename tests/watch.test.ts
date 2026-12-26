@@ -87,6 +87,25 @@ test('only people who can write there count, and the user can add one', async ()
   expect(pull.requests ?? []).toEqual([]);
 });
 
+test('a round and a card show the whole thread, also a long one, and the answer goes to its first comment', async () => {
+  const one = thread('Why so cold?', 'stranger');
+  for (let index = 0; index < 70; index++) one.comments.push({ id: `r${900 + index}`, author: index % 2 ? 'noor' : 'sam', body: `Word ${index}` });
+  const { client, chatId } = await watched();
+  one.comments.push({ id: 'r990', author: 'noor', body: 'Heat it.' }, { id: 'r991', author: 'stranger', body: 'Or buy one.' });
+  await ended(client, chatId);
+  const [round] = rounds(client, chatId);
+  expect(round!.comments.map(({ text }) => text)).toEqual(['Heat it.']);
+  const [shown] = round!.threads!;
+  expect(shown).toMatchObject({ order: [...shown!.before.map(({ id }) => id), 'r990'] });
+  expect(shown!.order.length + shown!.more).toBe(73);
+  expect(turns[0]!.prompt).toContain('(Left out here:');
+  expect(turns[0]!.prompt).not.toMatch(/Why so cold|Or buy one/); // Of somebody who does not count.
+  const card = cards(client, chatId).find(({ why }) => why === 'stranger')!;
+  expect(card.threads![0]!.before[0]).toMatchObject({ author: 'stranger', text: 'Why so cold?' });
+  expect(card.threads![0]!.order.at(-1)).toBe('r991');
+  expect(one.comments.at(-1)).toMatchObject({ author: 'sam', body: expect.stringContaining('I changed it') as string });
+});
+
 test('old comments are left alone, unless the user ticked them', async () => {
   const old = thread('Old and wanted.', 'stranger');
   thread('Old.');
