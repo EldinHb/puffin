@@ -69,6 +69,34 @@ test('tabs and lists go by the arrow keys, and a chart says its numbers in words
     });
   })()`);
   expect(drawn).toEqual([true, true, true, true, true]);
+  // Pieces in a box of their own keep the space between them, also cards in a list, and the style of the plugin wins.
+  expect(await box.inside(id, `(() => {
+    const spaces = (html) => {
+      const all = document.createElement('div');
+      all.innerHTML = html;
+      document.body.append(all);
+      const pieces = [...all.querySelectorAll('.one')].map((one) => one.getBoundingClientRect());
+      all.remove();
+      return Math.round(pieces[1].top - pieces[0].bottom);
+    };
+    return [
+      spaces('<h2 class="one">A</h2><p-list class="one"><button>B</button></p-list>'),
+      spaces('<section><p-list><p-card class="one">A</p-card><p-card class="one">B</p-card></p-list></section>'),
+      spaces('<style>.own { gap: 3px }</style><div class="own"><p-card class="one">A</p-card><p-card class="one">B</p-card></div>'),
+    ];
+  })()`)).toEqual([12, 12, 3]);
+  // A bar can be chosen, when the plugin wants that.
+  expect(await box.inside(id, `(() => {
+    const chart = document.querySelector('p-chart'), said = [];
+    chart.removeAttribute('kind');
+    chart.data = [{ name: 'Mon', value: 1 }, { name: 'Tue', value: 2 }];
+    const before = chart.querySelectorAll('button').length;
+    chart.setAttribute('chooses', '');
+    chart.addEventListener('choose', ({ detail }) => said.push(detail));
+    chart.querySelectorAll('button')[1].click();
+    return [before, ...said, ...[...chart.querySelectorAll('button')].map((one) => one.textContent + one.getAttribute('aria-pressed'))].join();
+  })()`)).toBe('0,1,Monfalse,Tuetrue');
+  expect(await box.inside(id, `(() => { const row = document.createElement('p-row'); row.innerHTML = '<p-card>a</p-card><p-card>b<br>c<br>d</p-card>'; document.body.append(row); return new Set([...row.children].map((one) => one.offsetHeight)).size; })()`)).toBe(1);
   await box.inside(id, `document.querySelector('p-chart').data = []; 0`);
   expect(await box.inside(id, `document.querySelector('p-chart').textContent`)).toBe('Nothing to show yet.');
   const list = await box.inside(id, `(() => { const one = document.createElement('p-list'); one.innerHTML = '<button>a</button><button>b</button>'; document.body.append(one); one.firstChild.focus(); one.firstChild.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })); return document.activeElement.textContent; })()`);

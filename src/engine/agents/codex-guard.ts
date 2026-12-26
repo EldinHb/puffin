@@ -34,7 +34,7 @@ export class CodexGuard extends AgentGuard {
 
   before({ tool_name: tool, tool_input: input, tool_use_id: id, cwd, agent_id: helper }: HookCall): Promise<Decision> {
     const text = typeof input.command === 'string' ? input.command : '';
-    const command = tool === 'Bash' && text ? withoutPrefix(text) : null;
+    const command = tool === 'Bash' && typeof input.command === 'string' ? withoutPrefix(text) : null;
     const known: Known = { command, cwd, helper: helper ? this.nameOf(helper) : null, isAgreed: false };
     return this.decide(id, known, async () => {
       if (this.turn.isAlone && !ALONE_TOOL.test(tool)) return { do: 'refuse', reason: NOT_ALONE };

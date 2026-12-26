@@ -6,11 +6,10 @@ import {
   hexFromArgb,
   MaterialDynamicColors,
   SchemeTonalSpot,
-  sourceColorFromImage,
   TonalPalette,
   type DynamicColor,
 } from '@material/material-color-utilities';
-import type { ColourToken } from './tokens.ts';
+import { plainOf, readable, seedOfTheme, type Colours, type ColourToken, type Theme } from '../../protocol/index.ts';
 
 const GREEN = 0xff2e7d32;
 const RED_HUE = 25;
@@ -101,14 +100,69 @@ export const hueOf = (seed: string) => Math.round(Hct.fromInt(argbFromHex(seed))
 
 export const seedFromHue = (hue: number) => hexFromArgb(Hct.from(hue, 48, 50).toInt());
 
-/** The colour that stands out in a picture. Throws when the file is not a picture. */
-export async function seedFromPicture(file: File): Promise<string> {
-  const picture = new Image();
-  picture.src = URL.createObjectURL(file);
-  try {
-    await picture.decode();
-    return hexFromArgb(await sourceColorFromImage(picture));
-  } finally {
-    URL.revokeObjectURL(picture.src);
-  }
+const within = (value: number, least: number, most: number) => Math.min(most, Math.max(least, value));
+
+/**
+ * The whole palette from a colour for what is behind and one for what can be clicked. A seed only tints the greys;
+ * here the backgrounds really have the colour. How light they are belongs to the mode, so a deep blue gives a pale
+ * blue in light.
+ */
+export function coloursOn({ background, accent }: { background: string; accent?: string }, isDark: boolean, isMore: boolean): Colours {
+  const [behind, front] = [Hct.fromInt(argbFromHex(background)), Hct.fromInt(argbFromHex(accent ?? background))];
+  // One that is made for the other mode only says which colour. A pale one has less of it than a deep one that looks the same.
+  const isOfOther = isDark ? behind.tone > 40 : behind.tone < 60;
+  const most = isOfOther && !isDark ? 18 : 40;
+  // Grey stays grey. Any other colour is so clear that nobody takes it for grey.
+  const chroma = behind.chroma < 4 ? behind.chroma : within(isOfOther && isDark ? behind.chroma * 2 : behind.chroma, 14, most);
+  const back = TonalPalette.fromHueAndChroma(behind.hue, chroma);
+  // Fields, soft buttons and messages are darker than the rest in light, and look grey sooner.
+  const soft = isDark || behind.chroma < 4 ? back : TonalPalette.fromHueAndChroma(behind.hue, Math.max(chroma, 20));
+  const text = TonalPalette.fromHueAndChroma(behind.hue, Math.min(chroma, 10));
+  const click = TonalPalette.fromHueAndChroma(front.hue, accent || behind.chroma < 4 ? front.chroma : Math.max(front.chroma, 40));
+  // The window around the panes has the colour itself, when that is as light as the mode allows.
+  const middle = isOfOther ? (isDark ? 11 : 92) : isDark ? within(behind.tone, 6, 18) : within(behind.tone, 87, 93);
+  const at = (palette: TonalPalette, light: number, dark: number) => hexFromArgb(palette.tone(isDark ? dark : light));
+  const near = (light: number, dark: number) => at(light < 0 ? soft : back, Math.min(98, middle + light), Math.max(2, middle + dark));
+  const clicked = !accent ? (isDark ? 80 : 40) : isDark ? within(front.tone, 72, 92) : within(front.tone, 25, 40);
+
+  return readable({
+    ...coloursFrom({ seed: accent ?? background, isDark, contrast: isMore ? 1 : 0 }),
+    'primary': at(click, clicked, clicked),
+    'on-primary': at(click, 100, 15),
+    'inverse-primary': at(click, 80, 40),
+    'primary-container': near(-7, 20),
+    'on-primary-container': at(text, 10, 94),
+    'secondary-container': near(-9, 14),
+    'on-secondary-container': at(click, 25, 88),
+    'surface': near(3, -4),
+    'surface-container-lowest': near(5, -6),
+    'surface-container-low': near(2, -2),
+    'surface-container': near(0, 0),
+    'surface-container-high': near(-3, 5),
+    'surface-container-highest': near(-5, 9),
+    'pane': near(5, -5),
+    'pane-2': near(3, -3),
+    'card': near(1, 3),
+    'raised': near(4, 6),
+    'on-surface': at(text, 10, 92),
+    'on-surface-variant': at(text, 30, 80),
+    'outline': at(text, 48, 62),
+    'outline-variant': near(-14, 20),
+    'inverse-surface': at(text, 20, 90),
+    'inverse-on-surface': at(text, 95, 20),
+    'code-key': at(click, Math.min(clicked, 34), Math.max(clicked, 82)),
+    'code-dim': at(text, 38, 74),
+  }, { isDark, isMore }).colours;
+}
+
+/** Of any theme, with each text that can be read. */
+export function coloursOf(theme: Theme | null, seed: string, isDark: boolean, isMore = false): { colours: Colours; moved: number } {
+  const plain = plainOf(theme, isDark);
+  // A colour that the user chose takes the place of the accent, and what is behind it stays.
+  const accent = seed === seedOfTheme(theme) ? plain?.accent : seed;
+  const colours: Colours = plain ? coloursOn({ ...plain, accent }, isDark, isMore) : coloursFrom({ seed, isDark, contrast: isMore ? 1 : 0 });
+  const own = theme?.colours?.[isDark ? 'dark' : 'light'];
+  if (!own) return { colours, moved: 0 };
+  const checked = readable({ ...colours, ...own }, { isDark, isMore });
+  return { colours: checked.colours, moved: checked.changed.length };
 }

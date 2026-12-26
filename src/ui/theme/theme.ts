@@ -1,10 +1,10 @@
-import { PRODUCT, readable, Theme, type Colours, type Layout, type Plugin } from '../../protocol/index.ts';
+import { PRODUCT, seedOfTheme, Theme, type Colours, type Layout, type Plugin } from '../../protocol/index.ts';
 import { engineState, subscribe } from '../client.ts';
 import { isRecord } from '../lib/check.ts';
 import { savedStore } from '../lib/saved.ts';
 import { createStore, type Store } from '../lib/store.ts';
 import { arrangement, layoutNow, ownLayout } from './arrangement.ts';
-import { coloursFrom } from './colour.ts';
+import { coloursOf as coloursIn } from './colour.ts';
 import { spaced } from './layout.ts';
 import { partRules } from './parts.ts';
 import { tokensOf } from './tokens.ts';
@@ -48,9 +48,12 @@ export function chooseTheme(theme: string) {
   stopTrying();
   appearance.set((now) => (now.theme === theme ? now : { ...now, theme, seedForTheme: null }));
 }
-export const chooseSeed = (seed: string) => appearance.set((now) => (themeNow.get()?.seed ? { ...now, seedForTheme: seed } : { ...now, seed }));
+export const chooseSeed = (seed: string) => appearance.set((now) => (seedOfTheme(themeNow.get()) ? { ...now, seedForTheme: seed } : { ...now, seed }));
 /** Which colour that is now. */
-export const seedOf = ({ seed, seedForTheme }: Appearance, theme: Theme | null) => (theme?.seed ? (seedForTheme ?? theme.seed) : seed);
+export const seedOf = ({ seed, seedForTheme }: Appearance, theme: Theme | null) => {
+  const own = seedOfTheme(theme);
+  return own ? (seedForTheme ?? own) : seed;
+};
 
 export interface ThemeChoice {
   id: string;
@@ -121,19 +124,7 @@ export function coloursNow(isDark: boolean): { colours: Colours; moved: number }
   return coloursOf(theme, seedOf(appearance.get(), theme), isDark);
 }
 
-/** Of any theme, with each text that can be read. */
-export function coloursOf(theme: Theme | null, seed: string, isDark: boolean): { colours: Colours; moved: number } {
-  const isMore = prefersContrast.matches;
-  let colours: Colours = coloursFrom({ seed, isDark, contrast: isMore ? 1 : 0 });
-  const own = theme?.colours?.[isDark ? 'dark' : 'light'];
-  let moved = 0;
-  if (own) {
-    const checked = readable({ ...colours, ...own }, { isDark, isMore });
-    colours = checked.colours;
-    moved = checked.changed.length;
-  }
-  return { colours, moved };
-}
+export const coloursOf = (theme: Theme | null, seed: string, isDark: boolean) => coloursIn(theme, seed, isDark, prefersContrast.matches);
 
 function apply() {
   const { mode } = appearance.get();

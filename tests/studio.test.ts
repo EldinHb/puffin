@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { z } from 'zod';
 import { lookAtCode } from '../src/engine/studio-check.ts';
 import { checkExample } from '../src/engine/previews.ts';
-import { docsOf, offered, TOPICS, typeOf, WORDS } from '../src/engine/studio-docs.ts';
+import { checkPlugin } from '../src/engine/plugin-folder.ts';
+import { docsOf, offered, THEME_EXAMPLE, TOPICS, typeOf, WORDS } from '../src/engine/studio-docs.ts';
 import { files } from '../src/plugins/files/contract.ts';
 import { git } from '../src/plugins/git/contract.ts';
 import { search } from '../src/plugins/search/contract.ts';
@@ -25,10 +26,20 @@ describe('what an agent can look up', () => {
   });
 
   test('a call says its right and its exact shape', () => {
+    // An agent puts a longer answer in a file, and then the user is asked whether it may read that.
+    for (const topic of TOPICS) expect(docsOf(topic, null, contracts).length, topic).toBeLessThan(12_000);
+    // The page about themes begins with the two colours and a whole example, before all that a theme can have.
+    const theme = docsOf('theme', null, contracts);
+    expect(theme.indexOf(THEME_EXAMPLE)).toBeLessThan(400);
+    expect(theme.indexOf(THEME_EXAMPLE)).toBeGreaterThan(0);
+    const example = JSON.parse(THEME_EXAMPLE.replace(/ \/\/.*/, '').replace('…', 'autumn')) as object;
+    expect(checkPlugin({ files: new Map([['plugin.json', Buffer.from(JSON.stringify(example))]]), fault: null }, []).findings).toEqual([]);
     const text = docsOf('calls', 'git.log', contracts);
     expect(text).toContain('It needs the right “git:read”');
     expect(text).toMatch(/after: string \| null/);
     expect(text).toMatch(/branch\?: string/);
+    expect(docsOf('calls', 'log', contracts)).toBe(text);
+    expect(docsOf('calls', null, contracts)).toMatch(/places: \(?\{\s+place:/);
     expect(docsOf('calls', 'git.push', contracts)).toContain('There is no “git.push”');
     expect(docsOf('calls', null, contracts)).toContain('- puffin.fetch (call, needs the right network)');
     for (const topic of TOPICS) expect(docsOf(topic, null, contracts).length).toBeGreaterThan(200);
@@ -42,8 +53,9 @@ describe('what an agent can look up', () => {
 
 test('what is wrong in the code is said, and what is right is not', () => {
   const said = (permissions: unknown[], all: Record<string, string>) => lookAtCode(manifest({ permissions, code: 'main.js' }), code(all), contracts).map(({ where, message }) => `${where}: ${message}`);
-  const good = { 'a.html': '<script type="module" src="puffin/kit.js"></script><a href="#x">x</a>', 'a.js': `import { b } from './lib/b.js';\npuffin.watch('git', 'state', {}, show);\npuffin.call('mine', 'own', {});`, 'lib/b.js': `import '../a.js';`, 'main.js': `import { createHash } from 'node:crypto';` };
+  const good = { 'a.html': '<script type="module" src="puffin/kit.js"></script><a href="#x">x</a>', 'a.js': `import { b } from './lib/b.js';\npuffin.watch('git', 'state', {}, show);\npuffin.call('mine', 'own', {});`, 'example.json': '{"answers":[{"ask":"git.state","gives":{}}]}', 'lib/b.js': `import '../a.js';`, 'main.js': `import { createHash } from 'node:crypto';` };
   expect(said(['git:read'], good)).toEqual([]);
+  expect(said(['git:read'], { ...good, 'example.json': '{"answers":[]}' })).toEqual([expect.stringContaining('example.json: It has no made-up answer for git.state')]);
   expect(said([], good)).toEqual([expect.stringContaining('a.js: “git.state” needs the right “git:read”')]);
   expect(said(['git:read', 'notify'], good)).toEqual([expect.stringContaining('No code here seems to use “notify”')]);
   expect(said([], { 'a.js': `puffin.call('git', 'push')` })).toEqual([expect.stringContaining('There is no “git.push”')]);
@@ -95,7 +107,7 @@ describe('a plugin that is made in Puffin', () => {
     expect(execFileSync('git', ['status', '--porcelain'], { cwd: repository.folder, encoding: 'utf8' })).toBe('');
 
     const chatId = await chatIn(project.id, 'studio: check');
-    expect(client.texts(chatId).at(-1)).toBe('Nothing is wrong. The user can install it.');
+    expect(client.texts(chatId).at(-1)).toMatch(/^warning plugin\.json: The name “Tide times”.*\n\nWhat the user gets of it now:\n- Its name/s);
     expect(client.chat(chatId).items.find((item): item is StepItem => item.kind === 'step' && item.title === 'Check the plugin')).toMatchObject({ state: 'done' });
 
     const { proposal } = await client.ask('lookAtStudio', { chatId });
@@ -116,11 +128,32 @@ describe('a plugin that is made in Puffin', () => {
     expect((await client.ask('lookAtStudio', { chatId })).proposal).toMatchObject({ mayInstall: false });
   });
 
-  test('names: two alike get their own id, and one that looks like Puffin is refused', async () => {
+  test('the check says what is still of the example, and what the user and their agents get', async () => {
+    const { project, repository } = await begin('My agents forget what we');
+    const before = client.texts(await chatIn(project.id, 'studio: check')).at(-1);
+    expect(before).toContain('The name “My agents forget what we” and the description are still those from before');
+    expect(before).toContain('warning main.html: This is still the example.');
+    expect(before).toContain('- Nothing for their agents');
+    // What the documents give as an example works as it is there.
+    const text = docsOf('agents', null, contracts);
+    const code = /In code\.js:\n([\s\S]*?)\n- "skills"/.exec(text)![1]!.replace(/^ {2}/gm, '');
+    const more = /In plugin\.json:\n([\s\S]*?)\n\n/.exec(text)![1]!;
+    edit(repository.folder, { name: 'Wishes', description: 'Keeps what you want later.', tabs: [], commands: [], ...(JSON.parse(`{${more}}`) as object) });
+    writeFileSync(join(repository.folder, 'code.js'), code);
+    const after = client.texts(await chatIn(project.id, 'studio: check\nstudio: try {"do":"run","name":"add","input":{"text":"Roses"}}'));
+    expect(after.at(-2)).toMatch(/^Nothing is wrong/);
+    expect(after.at(-2)).toContain('A tool “Note a wish” for your agents');
+    expect(after.at(-2)).not.toContain('Nothing for their agents');
+    expect(after.at(-1)).toBe('It is kept.');
+  });
+
+  test('names: two alike get their own id, and words that no plugin may be called give another name', async () => {
     expect((await begin('Tide times')).project.studio).toBe('tide-times');
     expect((await begin('Tide times')).project.studio).toBe('tide-times-2');
     expect((await begin('潮汐')).project.studio).toBe('plugin');
-    await expect(client.ask('startStudio', { name: 'Puffin Updates', from: null })).rejects.toThrow('looks like');
+    expect((await begin('My agents keep forgetting what we')).project.studio).toBe('my-agents-keep');
+    // As a user asks for a theme. The window makes the name of the first words.
+    expect((await begin('Make Puffin look like a night train')).project).toMatchObject({ name: 'My plugin', studio: 'my-plugin' });
   });
 
   test('one that others made becomes a copy with its own id, which the user has to trust first', async () => {
@@ -166,7 +199,7 @@ describe('a plugin that is made in Puffin', () => {
     writeFileSync(join(repository.folder, 'example.json'), JSON.stringify({ answers: [{ ask: 'puffin.messages', params: { chatId: 'a' }, gives: { messages: [{ from: 'user', text: 'made up', at: 1 }] } }] }));
     await eventually(() => expect(seen.at(-1)!.hash).not.toBe(before));
     expect(await ask('puffin', 'messages', { chatId: 'a' })).toEqual({ messages: [{ from: 'user', text: 'made up', at: 1 }] });
-    await expect(ask('puffin', 'messages', { chatId })).rejects.toThrow('There is no made-up answer');
+    await expect(ask('puffin', 'messages', { chatId })).rejects.toThrow('has “params” that fit. It was asked with {"chatId":');
 
     // The last good one stays, with what is wrong now. And back.
     const good = seen.at(-1)!.hash;

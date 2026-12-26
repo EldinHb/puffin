@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import type { Theme } from '../../protocol/index.ts';
+import { seedOfTheme, type Theme } from '../../protocol/index.ts';
 import { request } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import { useStore } from '../lib/store.ts';
@@ -55,7 +55,7 @@ export function usePreviewFonts(pluginId: string, hash: string, theme: Theme | u
 
 /** Real pieces of Puffin with this theme, small and only to look at. */
 export function ThemeSample({ theme, name, isDark }: { theme: Theme; name: string; isDark: boolean }) {
-  const seed = useStore(appearance, (now) => theme.seed ?? now.seed);
+  const seed = useStore(appearance, (now) => seedOfTheme(theme) ?? now.seed);
   const style = useMemo(() => {
     const tokens = { ...tokensOf(theme), ...coloursOf(theme, seed, isDark).colours };
     return { ...Object.fromEntries(Object.entries(tokens).map(([token, value]) => [`--${token}`, value])), colorScheme: isDark ? 'dark' : 'light' };

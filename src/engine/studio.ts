@@ -4,7 +4,7 @@ import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import type { AgentTool, Contract, ToolTurn } from '../plugin-api/index.ts';
-import { PRODUCT, ProblemError, type Chat, type Finding, type Manifest, type Place, type PluginProposal, type Project } from '../protocol/index.ts';
+import { addsOf, PRODUCT, ProblemError, type Chat, type Finding, type Manifest, type Place, type PluginProposal, type Project } from '../protocol/index.ts';
 import { readFolder } from '../system/plugin-files.ts';
 import { git } from './git.ts';
 import type { OutsidePlugins } from './outside-plugins.ts';
@@ -21,11 +21,12 @@ import { docsOf, TOPICS, type Topic } from './studio-docs.ts';
 // copies, changes, rewind and Accept like all others. Beside that its agents get tools that know the interface, and
 // what is in the copy of a chat can be installed, through the same window with rights as any plugin.
 
-const LONGEST_ID = 30;
+/** Short, because the names of its tools for agents begin with it, and those cannot be long. */
+const LONGEST_ID = 20;
 const OF_PUFFIN: [string, string][] = [['user.name', PRODUCT], ['user.email', 'puffin@localhost'], ['commit.gpgsign', 'false'], ['core.autocrlf', 'false']];
 
 /** Every agent in the project gets it, and the user can change it. */
-const NOTES = `This project is a plugin for ${PRODUCT}, the program in which you work now. You have tools for it: studio_docs says how a plugin is made and exactly what it can ask of ${PRODUCT}, so look there and do not guess. Use studio_check and studio_try after your changes and repair what is wrong. The user installs it with a button; you cannot.`;
+const NOTES = `This project is a plugin for ${PRODUCT}, the program in which you work now. You have tools for it: studio_docs says how a plugin is made and exactly what it can ask of ${PRODUCT}, so look there and do not guess. Before you say that it is ready, use studio_check and studio_try, compare what the plugin gives with what the user asked, and repair what is wrong. The user installs it with a button; you cannot.`;
 
 export class Studio {
   constructor(
@@ -40,16 +41,17 @@ export class Studio {
   ) {}
 
   /** A project for a new plugin, or for one that is in use. One that was made here goes on in its own project, and of any other it makes a copy with a new id. */
-  async start({ name, from }: { name: string; from: string | null }): Promise<string> {
+  async start({ name: wanted, from }: { name: string; from: string | null }): Promise<string> {
     const base = from === null ? null : await this.outside.open(from);
     const known = base && this.store.projects().find((one) => one.studio === from && this.placeOf(one) === base.origin.address);
     if (known) return known.id;
 
+    // The first words of the user are its name until it gets a better one, and those can be “Make Puffin look like…”.
+    const isRefused = (one: string) => checkPlugin({ files: template(plainId(one), one), fault: null }, this.reserved).findings.some(({ level }) => level === 'error');
+    const name = isRefused(wanted) ? 'My plugin' : wanted;
     const id = this.freeId(name);
     const files = base ? new Map(base.files) : template(id, name);
     if (base) files.set('plugin.json', Buffer.from(`${JSON.stringify({ ...(JSON.parse(files.get('plugin.json')!.toString()) as object), id, name, version: '1.0' }, null, 2)}\n`));
-    const wrong = checkPlugin({ files, fault: null }, this.reserved).findings.find(({ level }) => level === 'error');
-    if (wrong) throw new ProblemError('invalid', wrong.message, 'Choose another name.');
 
     const projectId = await addProject(this.store, await this.make(id, files));
     const project = this.store.project(projectId)!;
@@ -96,23 +98,25 @@ export class Studio {
       },
       {
         name: 'studio_check',
-        description: 'Checks the plugin as it is in your folder now: plugin.json, names, rights too few or too many, contrast and imports. Use it after your changes. With an error the plugin cannot be installed.',
+        description: 'Checks the plugin as it is in your folder now: plugin.json, names, rights too few or too many, contrast and imports. It also says what the user and their agents get of it. Use it after your changes. With an error the plugin cannot be installed.',
         input: {},
         call: async () => {
           const got = await readFolder(await this.workOf(chat));
-          const { findings } = this.checked(project, got, true);
+          const { manifest, findings } = this.checked(project, got, true);
+          if (manifest) findings.push(...leftOver(manifest, got.files));
           const isGood = !findings.some(({ level }) => level === 'error');
           const text = findings.map(({ level, where, message }) => `${level}${where && ` ${where}`}: ${message}`).join('\n') || 'Nothing is wrong. The user can install it.';
-          step('other', 'Check the plugin', text, isGood ? 'done' : 'failed');
-          return text;
+          const all = [text, isGood && findings.length > 0 && 'Repair the warnings too: the user sees them beside the plugin.', manifest && givesNow(manifest)].filter(Boolean).join('\n\n');
+          step('other', 'Check the plugin', all, isGood ? 'done' : 'failed');
+          return all;
         },
       },
       {
         name: 'studio_try',
-        description: 'Uses the plugin as it is in your folder now, with the made-up answers of example.json. “open” shows a panel (the .html file) and says what is on it, with a number for all that can be clicked or typed in, and the errors of its code. “picture” shows you how the panel looks now, in light and dark: use it after every change of how something looks, and repair what is ugly, cut off or hard to read. “click” and “type” do something there. “run” has the code do a tool or a command. Use it after a change, to see that it works.',
+        description: 'Uses the plugin as it is in your folder now, with the made-up answers of example.json. “open” shows a panel (the .html file) with a picture of it, and says what is on it, with a number for all that can be clicked or typed in, and the errors of its code. “picture” shows you how the panel looks now, in light and dark: use it after every change of how something looks, and repair what is ugly, cut off or hard to read. “click” and “type” do something there. “run” has the code do a tool or a command. “theme” shows you the theme on pieces of Puffin, in light and dark. Use it after a change, to see that it works.',
         input: {
-          do: z.enum(['open', 'look', 'picture', 'click', 'type', 'run']),
-          file: z.string().nullable().default(null).describe('For “open”: the .html file.'),
+          do: z.enum(['open', 'look', 'picture', 'click', 'type', 'run', 'theme']),
+          file: z.string().nullable().default(null).describe('For “open”: the .html file. Without it, the first panel of the plugin.'),
           number: z.number().int().min(1).nullable().default(null).describe('For “click” and “type”: the number of the element, from the last look.'),
           text: z.string().max(10_000).nullable().default(null).describe('For “type”: what is in the field after it. Of a list: the choice.'),
           name: z.string().nullable().default(null).describe('For “run”: the name of the tool, or the id of the command.'),
@@ -140,11 +144,22 @@ export class Studio {
       const value = await this.previews().tryCode(chatId, name, input);
       return { text: typeof value === 'string' ? value : JSON.stringify(value ?? null, null, 2), isGood: true, picture: null };
     }
-    if (does === 'open' && !file) throw missing('file');
+    const first = does === 'open' && !file ? await this.firstPanel(chatId) : file;
+    if (does === 'open' && !first) throw missing('file');
     if ((does === 'click' || does === 'type') && number === null) throw missing('number');
     if (does === 'type' && text === null) throw missing('text');
-    const { page, problem, errors, picture } = await this.previews().try(chatId, does === 'open' ? { do: does, file: file! } : does === 'look' || does === 'picture' ? { do: does } : does === 'click' ? { do: does, number: number! } : { do: does, number: number!, text: text! }, signal);
-    return { picture, text: [problem, picture && 'The picture has the panel in light at the left and in dark at the right.', errors.length && `Errors of its code:\n${errors.join('\n')}`, page ? `On the panel now:\n${page}` : 'The panel is empty.', does === 'open' && !problem && 'Use “picture” to see how it looks.'].filter(Boolean).join('\n\n'), isGood: !problem && !errors.length };
+    if (does === 'theme') {
+      const did = await this.previews().tryTheme(chatId, signal);
+      if (!did) throw new ProblemError('invalid', 'plugin.json has no "theme".');
+      return { picture: did.picture, text: did.problem ?? 'The picture has pieces of Puffin in this theme, in light at the left and in dark at the right. Do both look as the user asked, and good? The "parts" of a theme are not in it.', isGood: !did.problem };
+    }
+    const { page, problem, errors, picture } = await this.previews().try(chatId, does === 'open' ? { do: does, file: first! } : does === 'look' || does === 'picture' ? { do: does } : does === 'click' ? { do: does, number: number! } : { do: does, number: number!, text: text! }, signal);
+    return { picture, text: [problem, picture && 'The picture has the panel in light at the left and in dark at the right.', errors.length && `Errors of its code:\n${errors.join('\n')}`, page ? `On the panel now:\n${page}` : 'The panel is empty.'].filter(Boolean).join('\n\n'), isGood: !problem && !errors.length };
+  }
+
+  private async firstPanel(chatId: string): Promise<string | null> {
+    const { manifest } = checkPlugin(await readFolder(await this.workOf(this.studioOf(chatId).chat)), this.reserved);
+    return [...(manifest?.tabs ?? []), ...(manifest?.categories ?? [])].find(({ panel }) => panel)?.panel ?? null;
   }
 
   /** What the checker of any plugin does not say. With `isWhole` that is there too. */
@@ -178,7 +193,7 @@ export class Studio {
   private readonly placeOf = ({ repositories }: Project) => realPath(repository(this.store, repositories[0]!.repositoryId).folder);
 
   private freeId(name: string): string {
-    const plain = name.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^[^a-z]+/, '').slice(0, LONGEST_ID).replace(/-+$/, '') || 'plugin';
+    const plain = plainId(name);
     const isFree = (id: string) => !this.outside.has(id) && !this.reserved.some((one) => one.id === id) && !existsSync(join(this.folder, id));
     for (let number = 1; ; number++) {
       const id = number === 1 ? plain : `${plain}-${number}`;
@@ -209,8 +224,23 @@ export class Studio {
   }
 }
 
+const UNSAID = 'A new plugin.';
+
+/** What is still of the example with which each plugin begins. */
+function leftOver({ description, name, tabs }: Manifest, files: Map<string, Buffer>): Finding[] {
+  const warn = (where: string, message: string): Finding => ({ level: 'warning', where, message });
+  return [
+    ...(description === UNSAID ? [warn('plugin.json', `The name “${name}” and the description are still those from before anybody knew what it would be. Give it a short name of one to three words, also for its tab and command, and say in one line what it does.`)] : []),
+    ...(tabs.some(({ panel }) => panel && files.get(panel)?.toString() === PAGE) ? [warn('main.html', 'This is still the example. Make it into what the user asked, or take the tab, its command, main.html and main.js out.')] : []),
+  ];
+}
+
+/** So that nobody says that a plugin does what it does not. */
+const givesNow = (manifest: Manifest) =>
+  `What the user gets of it now:\n${addsOf(manifest, null).map(({ text }) => `- ${text}`).join('\n')}\n${manifest.agent?.tools.length || manifest.agent?.skills.length ? '' : '- Nothing for their agents: that needs "agent" in plugin.json\n'}Is that all that they asked?`;
+
 interface Tried {
-  do: 'open' | 'look' | 'picture' | 'click' | 'type' | 'run';
+  do: 'open' | 'look' | 'picture' | 'click' | 'type' | 'run' | 'theme';
   file: string | null;
   number: number | null;
   text: string | null;
@@ -219,12 +249,19 @@ interface Tried {
 }
 
 const titleOf = ({ do: does, file, number, name }: Tried) =>
-  does === 'open' ? `Try ${file ?? 'a panel'}` : does === 'look' ? 'Look at the panel' : does === 'picture' ? 'Look at a picture of the panel' : does === 'run' ? `Try ${name ?? 'the code'}` : `${does === 'click' ? 'Click' : 'Type'} in the panel (${number ?? '?'})`;
+  does === 'theme' ? 'Look at a picture of the theme' : does === 'open' ? `Try ${file ?? 'a panel'}` : does === 'look' ? 'Look at the panel' : does === 'picture' ? 'Look at a picture of the panel' : does === 'run' ? `Try ${name ?? 'the code'}` : `${does === 'click' ? 'Click' : 'Type'} in the panel (${number ?? '?'})`;
+
+function plainId(name: string): string {
+  const all = name.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^[^a-z]+/, '').replace(/-+$/, '');
+  if (all.length <= LONGEST_ID) return all || 'plugin';
+  const cut = all.slice(0, LONGEST_ID + 1);
+  return cut.includes('-') ? cut.slice(0, cut.lastIndexOf('-')) : all.slice(0, LONGEST_ID);
+}
 
 /** Small, and it works: a tab that keeps a list. */
 function template(id: string, name: string): Map<string, Buffer> {
   const about = {
-    id, name, description: 'A new plugin.', version: '1.0', api: 1,
+    id, name, description: UNSAID, version: '1.0', api: 1,
     tabs: [{ id: 'main', name: name.slice(0, 40), icon: 'extension', isInPlus: true, panel: 'main.html' }],
     commands: [{ id: 'open', name: `Open ${name.slice(0, 40)}`, icon: 'extension', opens: 'main' }],
   };
@@ -246,12 +283,14 @@ const PAGE = `<!doctype html>
 </form>
 <p-notice kind="bad" hidden></p-notice>
 <ul></ul>
+<p-empty>Nothing here yet.</p-empty>
 </html>
 `;
 
 const SCRIPT = `const form = document.querySelector('form');
 const list = document.querySelector('ul');
 const notice = document.querySelector('p-notice');
+const empty = document.querySelector('p-empty');
 let all = [];
 
 /** Says what went wrong, and gives the value or undefined. */
@@ -263,6 +302,7 @@ function valueOf(reply) {
 
 function show() {
   list.replaceChildren(...all.map((text) => Object.assign(document.createElement('li'), { textContent: text })));
+  empty.hidden = all.length > 0;
 }
 
 form.addEventListener('submit', async (event) => {

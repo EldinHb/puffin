@@ -32,10 +32,14 @@ const GIT_LISTS: Record<string, RegExp> = {
 /** They change what they name, and nothing else. */
 const EDITORS = new Set(['cp', 'mkdir', 'mv', 'rm', 'rmdir', 'touch']);
 
+/** Nothing to run, also as Codex shows that: its model sends an empty command now and then. */
+export const isNothing = (command: string) => /^[ \t\n]*$|^\/bin\/(ba|z)?sh -l?c (''|"")$/.test(command);
+
 export type Does = 'reads' | 'edits' | 'other';
 
 /** What a command does at most. "edits" is only for files of these projects that no program runs by itself. */
 export function whatItDoes(source: string, cwd: string, projects: string[], rules: string[] = []): Does {
+  if (isNothing(source)) return 'reads';
   const { commands, complete } = read(source);
   if (!complete || !commands.length) return 'other';
   let does: Does = 'reads';

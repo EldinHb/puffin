@@ -1,6 +1,8 @@
 import { nativeImage, type NativeImage, type Session, type View } from 'electron';
-import { ProblemError, visible, type PanelLook, type StudioDid, type StudioJob } from '../../protocol/index.ts';
+import { ProblemError, seedOfTheme, visible, type PanelLook, type StudioDid, type StudioJob } from '../../protocol/index.ts';
 import type { EngineLink } from '../engine-link.ts';
+import { coloursOf } from '../../ui/theme/colour.ts';
+import { tokensOf } from '../../ui/theme/tokens.ts';
 import { drawn, within } from '../browser/point.ts';
 import { Panel } from './panel.ts';
 
@@ -16,6 +18,8 @@ const REST = 400;
 const LONGEST_LOAD = 10_000;
 const LONGEST = 20_000;
 const MOST_ERRORS = 20;
+/** Of the kit. It has nothing of the plugin. */
+const SAMPLE = 'puffin/theme.html';
 /** Beside that of the page, which cannot see what is in here. */
 const WORLD = 1717;
 
@@ -38,6 +42,7 @@ export class Tries {
 
   async work(job: Job): Promise<StudioDid> {
     try {
+      if (job.do === 'theme') return { page: '', problem: null, errors: [], picture: await this.themeOf(job) };
       const known = this.open.get(job.chatId);
       const file = job.do === 'open' ? job.file : known?.file;
       if (!file) throw new ProblemError('invalid', 'Open a panel first.');
@@ -47,7 +52,8 @@ export class Tries {
       const one = this.open.get(job.chatId)!;
       const say = isAgain && (job.do === 'click' || job.do === 'type') ? 'The files changed, so the panel was opened again and nothing was done. The numbers are new.' : null;
       const page = await one.panel.view.webContents.executeJavaScriptInIsolatedWorld(WORLD, [{ code: `(${HAND})(${JSON.stringify(say ? { do: 'look' } : job)}, ${REST})` }]) as { page: string; problem: string | null };
-      const picture = job.do === 'picture' && !one.hasEnded ? await this.pictureOf(one.panel) : null;
+      // With “open” it comes along, because agents do not think of asking for it. What is on the panel counts without it too.
+      const picture = one.hasEnded ? null : job.do === 'picture' ? await this.pictureOf(one.panel) : job.do === 'open' ? await this.pictureOf(one.panel).catch(() => null) : null;
       return { page: visible(page.page).slice(0, LONGEST), problem: say ?? page.problem ?? one.hasEnded, errors: one.errors.splice(0), picture };
     } catch (error) {
       return { page: '', problem: error instanceof ProblemError ? error.message : `This did not work: ${visible((error as Error).message).slice(0, 300)}`, errors: this.open.get(job.chatId)?.errors.splice(0) ?? [], picture: null };
@@ -66,9 +72,23 @@ export class Tries {
     for (const chatId of [...this.open.keys()]) this.close(chatId);
   }
 
-  /** Light at the left and dark at the right, so that the agent sees both at once. */
-  private async pictureOf(panel: Panel): Promise<string> {
+  private async themeOf({ chatId, pluginId, hash, theme, fonts }: Extract<Job, { do: 'theme' }>): Promise<string> {
+    await this.begin(chatId, pluginId, hash, SAMPLE);
+    const dressed = (look: PanelLook): PanelLook => ({
+      ...look,
+      tokens: { ...look.tokens, ...tokensOf(theme), ...coloursOf(theme, seedOfTheme(theme) ?? look.tokens['primary']!, look.isDark).colours },
+      fonts: [...fonts.map((one) => ({ ...one, weight: 'normal' })), ...look.fonts].slice(0, 6),
+    });
     const { now, other } = this.around.looks();
+    try {
+      return await this.pictureOf(this.open.get(chatId)!.panel, { now: now && dressed(now), other: other && dressed(other) });
+    } finally {
+      this.close(chatId);
+    }
+  }
+
+  /** Light at the left and dark at the right, so that the agent sees both at once. */
+  private async pictureOf(panel: Panel, { now, other } = this.around.looks()): Promise<string> {
     if (!now || !other) throw new ProblemError('invalid', 'The window is not ready yet, so there is no picture. Try it again in a moment.');
     const page = panel.view.webContents;
     const take = async (look: PanelLook) => {
