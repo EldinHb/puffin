@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { toProblem, type Prompt } from '../../protocol/index.ts';
 import { Notice } from '../chat/Notice.tsx';
+import { promptsOfPlugins } from '../chat/prompts.ts';
 import { request, useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
-import { placed, placeOf } from '../lib/places.ts';
+import { ownProjects, placed, placeOf } from '../lib/places.ts';
 import { useProblem } from '../lib/problems.ts';
 import { openMenu, showSnack } from '../shell/state.ts';
 
@@ -12,6 +13,8 @@ const NEW = 'new';
 /** Texts that the user keeps to use again, from the palette. */
 export function Prompts() {
   const prompts = useEngine((state) => state.prompts);
+  const plugins = useEngine((state) => state.plugins);
+  const ofPlugins = promptsOfPlugins(plugins);
   const page = useRef<HTMLDivElement>(null);
   const closed = useRef<string | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
@@ -61,6 +64,22 @@ export function Prompts() {
           New prompt
         </button>
       )}
+      {ofPlugins.length > 0 && (
+        <>
+          <h3>From plugins</h3>
+          <ul>
+            {ofPlugins.map(({ id, name, text, plugin }) => (
+              <li key={id} className="prompt whole">
+                <div>
+                  <b dir="auto">{name}</b>
+                  <small>{text}</small>
+                  <small className="dim">From the plugin {plugin}</small>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
     </div>
   );
 }
@@ -70,7 +89,7 @@ const save = ({ id, name, text, projectId }: Omit<Prompt, 'id'> & { id?: string 
 function useProjects() {
   const projects = useEngine((state) => state.projects);
   const repositories = useEngine((state) => state.repositories);
-  const all = placed(projects, repositories);
+  const all = placed(ownProjects(projects), repositories);
   return all.map((project) => ({ id: project.id, name: [project.name, placeOf(project, all)].filter(Boolean).join(', ') }));
 }
 

@@ -131,8 +131,11 @@
 .plugin .own { align-self: flex-start; }
 .plugin .notice { padding: 0; }
 .can li { display: flex; gap: 8px; align-items: flex-start; padding: 2px 0; overflow-wrap: anywhere; }
-.can li > span { min-width: 0; }
-.can .ic { flex: none; width: 16px; height: 16px; margin-top: 3px; color: var(--good); }
+.can li > :is(span, div) { min-width: 0; }
+.can .fold { margin-left: -10px; }
+.can pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 2px 0 6px; padding: 10px 14px; border-radius: var(--r-m); background: var(--card); font: var(--t-code) / 1.6 var(--own-font-code); }
+.can > li > .ic { flex: none; width: 16px; height: 16px; margin-top: 3px; color: var(--good); }
+.where { display: flex; flex-direction: column; gap: 4px; overflow-wrap: anywhere; }
 .plainlist li { display: flex; justify-content: space-between; align-items: center; gap: 16px; min-height: 34px; padding: 5px 0; }
 /* Weak, because the window with rights is in here too and has a look of its own. */
 :where(.plugin) code { font: var(--t-code) var(--font-code); overflow-wrap: anywhere; }
@@ -153,6 +156,7 @@
 .prompt > div:first-child { flex: 1; min-width: 0; }
 .prompt b { font-weight: 560; overflow-wrap: anywhere; }
 .prompt small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prompt.whole small { white-space: pre-wrap; overflow-wrap: anywhere; }
 .prompt > .row { flex: none; flex-wrap: nowrap; gap: 0; }
 .promptform { display: flex; flex-direction: column; gap: 12px; padding: 16px 18px; border-radius: var(--r-l); background: var(--card); }
 .promptform label { display: flex; flex-direction: column; gap: 4px; }

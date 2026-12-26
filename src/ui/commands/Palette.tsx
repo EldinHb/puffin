@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import type { ClientState, Project } from '../../protocol/index.ts';
 import { openChat } from '../chat/actions.ts';
-import { agentCommands, commandsKey, lookForCommands, placeOfText, promptsFor, writeCommand, writePrompt } from '../chat/prompts.ts';
+import { agentCommands, commandsKey, lookForCommands, placeOfText, promptsFor, promptsOfPlugins, writeCommand, writePluginPrompt, writePrompt } from '../chat/prompts.ts';
 import { useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import type { IconName } from '../icons/icons.ts';
@@ -64,6 +64,17 @@ function entries({ chats, projects, repositories, plugins, agents, prompts }: Kn
       run: () => {
         remember(`prompt:${prompt.id}`);
         writePrompt(prompt);
+      },
+    })),
+    ...promptsOfPlugins(plugins).map((prompt) => ({
+      id: `prompt:${prompt.id}`,
+      title: prompt.name,
+      sub: prompt.text,
+      icon: 'bookmark' as const,
+      kind: `Prompt of ${prompt.plugin}`,
+      run: () => {
+        remember(`prompt:${prompt.id}`);
+        writePluginPrompt(prompt);
       },
     })),
     ...(agentCommands.get()[commandsKey(agentId, projectId)] ?? []).map((command) => ({

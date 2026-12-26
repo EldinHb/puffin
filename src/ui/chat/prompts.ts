@@ -1,10 +1,10 @@
-import type { ClientState, Prompt, Result } from '../../protocol/index.ts';
+import type { ClientState, Plugin, Prompt, Result } from '../../protocol/index.ts';
 import { engineState, request } from '../client.ts';
 import { drawNow, focusInside, panelElement } from '../lib/focus.ts';
 import { createStore } from '../lib/store.ts';
 import { activeTab, type Tab } from '../panes/workspace.ts';
 import { newTabOf, openNewChat } from './actions.ts';
-import { choices, drafts, lastChoice, resolve, setDraft } from './drafts.ts';
+import { addFromPlugin, choices, drafts, lastChoice, resolve, setDraft } from './drafts.ts';
 
 // Texts to use again: prompts of the user, and what an agent can do by name. They go in the reply box,
 // and the user sends them.
@@ -23,6 +23,17 @@ export function placeOfText(state: Pick<ClientState, 'chats' | 'projects' | 'age
 
 export const promptsFor = (prompts: Prompt[], projectId: string | null) => prompts.filter((one) => one.projectId === null || one.projectId === projectId);
 
+export interface PluginPrompt {
+  id: string;
+  name: string;
+  text: string;
+  plugin: string;
+}
+
+/** Those that plugins bring. The user cannot change them, only the message that comes of them. */
+export const promptsOfPlugins = (plugins: Plugin[]): PluginPrompt[] =>
+  plugins.flatMap(({ id, isOn, outside, manifest: { name: plugin, agent } }) => (isOn && !outside?.problem ? (agent?.prompts ?? []).map((one) => ({ ...one, id: `${id}.${one.id}`, plugin })) : []));
+
 /** Goes to the reply box of this tab, with the cursor at the end. */
 export function writeOn(tab: Tab) {
   drawNow();
@@ -40,6 +51,13 @@ export function writePrompt({ text }: Pick<Prompt, 'text'>) {
   const key = tab.about ?? tab.id;
   const draft = drafts.get()[key]?.trimEnd();
   setDraft(key, draft ? `${draft}\n\n${text}` : text);
+  writeOn(tab);
+}
+
+/** The same, and the message says that this part is not of the user. */
+export function writePluginPrompt({ text, plugin }: PluginPrompt) {
+  const tab = replyTab();
+  addFromPlugin(tab.about ?? tab.id, text, plugin);
   writeOn(tab);
 }
 
