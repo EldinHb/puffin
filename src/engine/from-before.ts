@@ -1,4 +1,5 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import type { Stats } from 'node:fs';
 import { lstat, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -19,6 +20,8 @@ export interface Listed {
   number?: number;
   size?: number;
   time?: number;
+  /** Of its content. The same written anew, as Puffin itself does in a copy, is no change. */
+  digest?: string;
 }
 
 /** A file that was there before and that the agent changed or moved. */
@@ -28,6 +31,8 @@ const BEGIN = '\n{"listed":';
 const FIRST = '# Puffin: this was here before the agent began, so it is not its work.';
 const LAST = '# Puffin: until here.';
 const AT_ONCE = 200;
+/** Of a larger file only its number, size and time count, in bytes. */
+const MOST_READ = 1024 * 1024;
 
 /** For the message of the commit in which Puffin keeps how the copy began. */
 export const withListed = (message: string, listed: Listed[]) => `${message}\n${BEGIN}${JSON.stringify(listed)}}`;
@@ -48,6 +53,12 @@ async function eachOf<T, R>(all: T[], work: (one: T) => Promise<R>): Promise<R[]
 }
 
 const at = (top: string, path: string) => lstat(join(top, plain(path))).catch(() => null);
+
+async function digestAt(top: string, path: string, on: Stats): Promise<string | undefined> {
+  if (!on.isFile() || on.size > MOST_READ) return undefined;
+  const bytes = await readFile(join(top, path)).catch(() => null);
+  return bytes ? createHash('sha256').update(bytes).digest('hex') : undefined;
+}
 
 /** Finds what is listed at or around a path. */
 export function finder(listed: Listed[]) {
@@ -88,7 +99,9 @@ export async function listNow(top: string, known: Listed[], { copies, of, isNew 
     if (isKnown.has(one) && !isNew) return one;
     const on = await at(top, one.path);
     if (!on) return one;
-    return { path: one.path, of: one.of, number: on.ino, ...(!isFolder(one) && { size: on.size, time: on.mtimeMs }) };
+    if (isFolder(one)) return { path: one.path, of: one.of, number: on.ino };
+    const digest = await digestAt(top, one.path, on);
+    return { path: one.path, of: one.of, number: on.ino, size: on.size, time: on.mtimeMs, ...(digest && { digest }) };
   });
 }
 
@@ -123,7 +136,8 @@ export async function ignoredThen(repository: string, commit: string, exclude: s
 async function hasChanged(top: string, one: Listed): Promise<boolean> {
   if (isFolder(one) || one.of === 'unsure') return false;
   const on = await at(top, one.path);
-  return on !== null && (on.ino !== one.number || on.size !== one.size || on.mtimeMs !== one.time);
+  if (!on || (on.ino === one.number && on.size === one.size && on.mtimeMs === one.time)) return false;
+  return !one.digest || on.size !== one.size || (await digestAt(top, one.path, on)) !== one.digest;
 }
 
 const textOf = (path: string) => readFile(path, 'utf8').catch(() => '');
