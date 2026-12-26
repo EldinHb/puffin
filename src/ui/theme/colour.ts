@@ -113,14 +113,16 @@ export function coloursOn({ background, accent }: { background: string; accent?:
   const isOfOther = isDark ? behind.tone > 40 : behind.tone < 60;
   const most = isOfOther && !isDark ? 18 : 40;
   // Grey stays grey. Any other colour is so clear that nobody takes it for grey.
-  const chroma = behind.chroma < 4 ? behind.chroma : within(isOfOther && isDark ? behind.chroma * 2 : behind.chroma, isDark ? 14 : 10, most);
+  const chroma = behind.chroma < 4 ? behind.chroma : within(isOfOther && isDark ? behind.chroma * 2 : behind.chroma, 14, most);
   const back = TonalPalette.fromHueAndChroma(behind.hue, chroma);
+  // Fields, soft buttons and messages are darker than the rest in light, and look grey sooner.
+  const soft = isDark || behind.chroma < 4 ? back : TonalPalette.fromHueAndChroma(behind.hue, Math.max(chroma, 20));
   const text = TonalPalette.fromHueAndChroma(behind.hue, Math.min(chroma, 10));
   const click = TonalPalette.fromHueAndChroma(front.hue, accent || behind.chroma < 4 ? front.chroma : Math.max(front.chroma, 40));
   // The window around the panes has the colour itself, when that is as light as the mode allows.
   const middle = isOfOther ? (isDark ? 11 : 92) : isDark ? within(behind.tone, 6, 18) : within(behind.tone, 87, 93);
   const at = (palette: TonalPalette, light: number, dark: number) => hexFromArgb(palette.tone(isDark ? dark : light));
-  const near = (light: number, dark: number) => at(back, Math.min(98, middle + light), Math.max(2, middle + dark));
+  const near = (light: number, dark: number) => at(light < 0 ? soft : back, Math.min(98, middle + light), Math.max(2, middle + dark));
   const clicked = !accent ? (isDark ? 80 : 40) : isDark ? within(front.tone, 72, 92) : within(front.tone, 25, 40);
 
   return readable({

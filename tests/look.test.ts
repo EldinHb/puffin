@@ -62,6 +62,7 @@ test('two colours are enough: backgrounds that clearly have the first, light and
       expect(hct(colours[one]).chroma, `${about} ${one}`).toBeGreaterThan(isDark ? 6 : 4);
       expect(apart(colours[one], background), `${about} ${one}`).toBeLessThan(isDark ? 25 : 12);
     }
+    if (!isDark) for (const one of ['surface-container-high', 'secondary-container', 'primary-container'] as const) expect(hct(colours[one]).chroma, `${about} ${one}`).toBeGreaterThan(11);
     if (hct(accent).chroma > 15 && !isMore) expect(apart(colours.primary, accent), `${about} primary`).toBeLessThan(20);
   }
 });
