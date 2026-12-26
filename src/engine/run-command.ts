@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { Worktree } from '../protocol/index.ts';
 import { closedInGit } from './agents/places.ts';
 import { logFault } from './log.ts';
-import { endLooseIn, ProcessTree, spawnRecorded } from './leftovers.ts';
+import { endLooseIn, ProcessTree, spawnWatched } from './leftovers.ts';
 import { realPath } from './paths.ts';
 import { freePorts, listeners, portOf } from './ports.ts';
 import { inRoom, wantedIn, type Sight, type Wanted } from './private.ts';
@@ -82,11 +82,14 @@ const withRoom = (env: NodeJS.ProcessEnv, more: Record<string, string>) => Objec
 async function run(store: Store, copy: Worktree, program: string, given: string[], env: NodeJS.ProcessEnv, signal: AbortSignal): Promise<Ran> {
   signal.throwIfAborted();
   let processes: ProcessTree | undefined;
+  let leave = () => {};
   let output = '';
   let isLate = false;
   const since = Date.now();
   try {
-    const child = spawnRecorded(program, given, { cwd: copy.folder, env }, (pid) => (processes = new ProcessTree(store, pid)));
+    const command = spawnWatched(program, given, { cwd: copy.folder, env }, (pid) => (processes = new ProcessTree(store, pid)));
+    const { child } = command;
+    leave = command.leave;
     child.stdin.end();
     child.stdout.setEncoding('utf8').on('data', (text: string) => (output = (output + text).slice(-KEPT)));
     const code = await new Promise<number | null>((resolve, reject) => {
@@ -101,13 +104,12 @@ async function run(store: Store, copy: Worktree, program: string, given: string[
       };
       const abort = () => end(() => reject(new Error('It was stopped.')));
       signal.addEventListener('abort', abort, { once: true });
-      child.once('error', (error) => end(() => reject(error)));
-      // Not "close": a server that was left behind would hold the output open.
-      child.once('exit', (exit) => setTimeout(() => end(() => resolve(exit)), 50));
+      // Its last words can come a moment later. Not until the output closes: a server that was left behind holds that open.
+      command.code.then((exit) => setTimeout(() => end(() => resolve(exit)), 50), (error: Error) => end(() => reject(error)));
     });
     return { hasWorked: code === 0, output: isLate ? `${output}\nPuffin stopped this after half an hour.` : output };
   } finally {
-    await processes?.end();
+    await processes?.end(leave);
     if (processes) await endLooseIn(store, realPath(copy.top), since).catch((error: unknown) => logFault('looking for what a command left behind', error));
   }
 }

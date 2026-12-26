@@ -71,13 +71,19 @@ export function identify(pid: number): AgentProcess | null {
  * down: it first waits for a line on an extra pipe, and leaves when the engine dies before that.
  */
 export function spawnRecorded(command: string, args: string[], options: { cwd?: string; env?: NodeJS.ProcessEnv; signal?: AbortSignal }, record: (pid: number) => void) {
+  const { child, gate } = start('read -r go <&3 && exec "$0" "$@" 3<&-', command, args, options, record);
+  gate.end('go\n');
+  return child;
+}
+
+function start(script: string, command: string, args: string[], options: { cwd?: string; env?: NodeJS.ProcessEnv; signal?: AbortSignal }, record: (pid: number) => void, more: 'pipe'[] = []) {
   const mark = randomUUID();
-  const child = spawn('/bin/sh', ['-c', 'read -r go <&3 && exec "$0" "$@" 3<&-', command, ...args], {
+  const child = spawn('/bin/sh', ['-c', script, command, ...args], {
     ...options,
     env: { ...(options.env ?? process.env), [MARK]: mark },
     detached: true,
     // Nothing is kept of what it says on stderr: that can hold anything.
-    stdio: ['pipe', 'pipe', 'ignore', 'pipe'],
+    stdio: ['pipe', 'pipe', 'ignore', 'pipe', ...more],
   });
   const gate = child.stdio[3] as Writable;
   gate.on('error', () => {}); // It was stopped before it began.
@@ -86,8 +92,29 @@ export function spawnRecorded(command: string, args: string[], options: { cwd?: 
     record(child.pid);
     marks.delete(child.pid);
   }
-  gate.end('go\n');
-  return child as typeof child & { stdin: Writable; stdout: Readable };
+  return { child: child as typeof child & { stdin: Writable; stdout: Readable }, gate };
+}
+
+/**
+ * The same for a command that ends by itself, maybe sooner than anybody looks. The shell that began it stays until
+ * `leave` is called: only through it is found what the command left running, and as long as it is there no other
+ * program gets the number of its group. A command that ends its whole group does not end it.
+ * `code` is that of the command, or null when the shell was ended.
+ */
+export function spawnWatched(command: string, args: string[], options: { cwd?: string; env?: NodeJS.ProcessEnv }, record: (pid: number) => void) {
+  const { child, gate } = start('read -r go <&3 || exit; trap : TERM INT HUP; "$0" "$@" 3<&- 4>&-; echo $? >&4; exec 4>&- >/dev/null </dev/null; read -r go <&3', command, args, options, record, ['pipe']);
+  gate.write('go\n');
+  let told = '';
+  const code = new Promise<number | null>((resolve, reject) => {
+    child.once('error', reject);
+    child.once('exit', () => resolve(null));
+    (child.stdio[4] as Readable).setEncoding('utf8').on('error', () => {}).on('data', (text: string) => {
+      told += text;
+      if (told.endsWith('\n')) resolve(Number(told));
+    });
+  });
+  code.catch(() => {}); // Whoever stopped waiting does not hear it.
+  return { child, code, leave: () => void gate.end() };
 }
 
 /**
@@ -110,19 +137,16 @@ export class ProcessTree {
   private readonly timer: NodeJS.Timeout;
   private looking: Promise<void> | null = null;
   private readonly mark: string | null;
-  /** The group in which the first one began, until nothing of it is left: from then on its number can belong to others. */
-  private group: number | null;
 
   constructor(private readonly store: Store, pid: number) {
     const leader = identify(pid);
     this.mark = marks.get(pid) ?? null;
-    this.group = leader && leader.group === pid ? pid : null;
     if (leader) this.keep({ ...leader, mark: this.mark });
     this.timer = setInterval(() => void this.look(), LOOK_EVERY);
   }
 
-  /** Ends all of them. What was started just now is looked up first. */
-  async end() {
+  /** Ends all of them. What was started just now is looked up first, and then `looked` is called. */
+  async end(looked = () => {}) {
     clearInterval(this.timer);
     await this.looking;
     await this.look();
@@ -130,6 +154,7 @@ export class ProcessTree {
       const marked = await markedWith([this.mark]).catch((error: unknown) => (logFault('looking for processes', error), []));
       if (this.store.isOpen) for (const one of marked) if (this.known.get(one.pid)?.started !== one.started) this.keep(one);
     }
+    looked();
     if (this.store.isOpen) await endProcesses(this.store, [...this.known.values()]);
   }
 
@@ -150,9 +175,7 @@ export class ProcessTree {
     const all = await listAll();
     if (!this.store.isOpen) return clearInterval(this.timer);
     const isSame = (one: Listed) => this.known.get(one.pid)?.started === one.started;
-    // Also when the first one is gone already: a command can end sooner than anybody looks.
-    if (!all.some(({ group }) => group === this.group)) this.group = null;
-    const ours = new Set(all.filter((one) => isSame(one) || one.group === this.group).map(({ pid }) => pid));
+    const ours = new Set(all.filter(isSame).map(({ pid }) => pid));
     const groups = new Set([...ours].filter((pid) => all.some((one) => one.pid === pid && one.group === pid)));
     for (const one of all) if (ours.has(one.pid) && this.known.has(one.group)) groups.add(one.group);
     for (let before = -1; before !== ours.size; ) {
