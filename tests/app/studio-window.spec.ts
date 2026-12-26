@@ -126,6 +126,41 @@ test('the work of the chat is accepted before it is installed', async ({ garden 
   await expect(garden.page.locator('.chat')).toContainText('Accepted');
 });
 
+test('with something to solve the result is a card as any other, until it is solved', async ({ garden }) => {
+  const { page } = garden;
+  const card = page.getByRole('region', { name: 'Result' });
+  const title = card.getByRole('heading', { level: 3 });
+  const button = (name: string) => card.getByRole('button', { name });
+  await garden.palette('make a plugin');
+  await garden.send('Tide job that will clash, unsolved');
+  await expect(title).toHaveText('The plugin changed', { timeout: 20_000 });
+  await button('More for this result').click();
+  await page.getByRole('menuitem', { name: /^Accept without installing/ }).click();
+  await expect(title).toHaveText('Cannot be accepted yet');
+  await expect(card).not.toContainText('Review and install');
+  await button('Let the agent solve it').press('Enter');
+  await expect(card.getByRole('alert')).toContainText('One file still clashes with the newer commits: src/frost/warning.ts.');
+  await expect(card.locator('.files')).toContainText('Still clashes');
+  await button('Let the agent go on').press('Enter');
+  await expect(button('Show the preview')).toBeVisible({ timeout: 20_000 });
+  await expect(title).toHaveText('The plugin changed');
+  await expect(card.getByRole('alert')).toHaveCount(0);
+
+  const { repositoryId } = await garden.ask('openRepository', { folder: join(`${garden.home}-plugins`, 'tide-job-that-will-clash') });
+  await garden.ask('updateRepository', { repositoryId, test: 'npm run fail' });
+  const reply = page.locator('.chat').getByRole('textbox', { name: 'Message' });
+  await reply.fill('More');
+  await reply.press('Enter');
+  await expect(title).toHaveText('Tests failed', { timeout: 20_000 });
+  await button('Tests failed').press('Enter');
+  await expect(card).toContainText('42 passed, 1 failed');
+  await garden.ask('updateRepository', { repositoryId, test: 'npm test' });
+  await reply.fill('Repair it');
+  await reply.press('Enter');
+  await expect(title).toHaveText('The plugin changed', { timeout: 20_000 });
+  await expect(button('Show the preview')).toBeVisible();
+});
+
 test('a saved change takes the place of what is in view, and nothing else moves', async ({ garden }) => {
   const { page } = garden;
   await make(garden);

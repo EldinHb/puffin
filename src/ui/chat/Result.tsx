@@ -53,7 +53,7 @@ function Outcome({ item }: { item: ResultItem }) {
   const count = plural(filesOf(item).length, 'changed file');
   const isPlugin = useEngine((state) => studioOf(item.chatId, state) !== undefined);
   // With something to solve it is a result as any other.
-  const isSmooth = useStore(dealings, (all) => !all[item.id]?.problem && !all[item.id]?.name) && resultStatus(item).icon === 'result';
+  const isSmooth = useStore(dealings, (all) => !all[item.id]?.problem) && resultStatus(item).icon !== 'problem';
   if (isPlugin && (item.state === 'shown' || (item.state === 'open' && isSmooth))) return <PluginResult item={item} count={count} />;
   switch (item.state) {
     case 'shown':
@@ -111,10 +111,14 @@ function PluginResult({ item, count }: { item: ResultItem; count: string }) {
   const repositories = useEngine((state) => state.repositories);
   const isBusy = useIsBusy(item);
   const isLast = useIsLast(item);
-  const isWaiting = useStore(dealings, (all) => all[item.id]?.isBusy ?? false);
+  const dealing = useStore(dealings, (all) => all[item.id]);
+  const isWaiting = dealing?.isBusy ?? false;
   const ofTeam = useTeamNotes(item);
   const [isOpen, setOpen] = useState(false);
   const canAccept = item.state === 'open';
+  const { text, icon } = resultStatus(item);
+  // An Accept that takes a moment, or the tests.
+  const now = dealing?.name ?? (canAccept && icon === 'working' ? text : null);
   const notes = canAccept && chat ? notesOn(item, chat, repositories, false) : null;
   const texts = [...ofTeam, ...(notes ? [...notes.common, ...[...notes.own.values()].flat()] : [])];
   return (
@@ -124,8 +128,8 @@ function PluginResult({ item, count }: { item: ResultItem; count: string }) {
           'The agent goes on with this'
         ) : (
           <>
-            <ResultIcon icon="result" />
-            The plugin changed
+            <ResultIcon icon={now ? 'working' : 'result'} />
+            {now ?? 'The plugin changed'}
           </>
         )}
       </h3>
