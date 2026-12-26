@@ -45,8 +45,8 @@ const tiny: Input = {
 };
 const THEMES: [string, Input][] = [['Huge', huge], ['Tiny', tiny]];
 
-async function addThemes(garden: Puffin) {
-  for (const [name, theme] of THEMES) {
+async function addThemes(garden: Puffin, themes = THEMES) {
+  for (const [name, theme] of themes) {
     const folder = mkdtempSync(join(tmpdir(), 'puffin-hostile-'));
     writeFileSync(join(folder, 'plugin.json'), JSON.stringify({ id: name.toLowerCase(), name, description: 'As bad as a theme can be.', version: '1.0', api: 1, theme: theme as Partial<Theme> }));
     await garden.palette('add a plugin');
@@ -223,6 +223,28 @@ test('the worst themes leave Accept in its place, readable, and not like Throw a
         expect.soft(await contrast(page, await colourOf(yes), ground), `${at}: Accept has its own colour`).toBeGreaterThan(3);
         expect.soft(await colourOf(no), at).toBe('rgba(0, 0, 0, 0)');
         if (mode === 'light mode') await page.screenshot({ path: `.test-work/accept-${name}-${width}.png` });
+      }
+    }
+  }
+});
+
+test('the message of the user can be read with the worst colours, with more contrast too', async ({ garden }) => {
+  const { page } = garden;
+  const own = (colour: string): Input => ({ colours: one(colour), sizes: { ctl: 40 } });
+  const themes: [string, Input][] = [...THEMES, ['Chalk', own('#ffffff')], ['Coal', own('#000000')], ['Ash', own('#777777')]];
+  await addThemes(garden, themes);
+  await garden.newChat();
+  await garden.say('hello');
+  const bubble = garden.view.locator('.bubble');
+  for (const [name] of themes) {
+    await garden.palette(name);
+    for (const mode of MODES) {
+      await garden.palette(mode);
+      for (const more of ['no-preference', 'more'] as const) {
+        await page.emulateMedia({ contrast: more });
+        await garden.settled();
+        const [text, ground] = await bubble.evaluate((one) => [getComputedStyle(one).color, getComputedStyle(one).backgroundColor] as const);
+        expect.soft(await contrast(page, text, ground), `${name}, ${mode}, ${more}`).toBeGreaterThanOrEqual(4.5);
       }
     }
   }

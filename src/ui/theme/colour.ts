@@ -9,7 +9,7 @@ import {
   TonalPalette,
   type DynamicColor,
 } from '@material/material-color-utilities';
-import { plainOf, readable, seedOfTheme, type Colours, type ColourToken, type Theme } from '../../protocol/index.ts';
+import { contrastOf, plainOf, readable, seedOfTheme, type Colours, type ColourToken, type Theme } from '../../protocol/index.ts';
 
 const GREEN = 0xff2e7d32;
 const RED_HUE = 25;
@@ -155,14 +155,23 @@ export function coloursOn({ background, accent }: { background: string; accent?:
   }, { isDark, isMore }).colours;
 }
 
+/** With `on-message`: the user's own messages have the normal colour of text, so that they do not look like something to click. */
+export type LookColours = Colours & { 'on-message': string };
+
+/** What a message lies on is chosen for another text. A theme can make it so that only that one can be read there. */
+function withMessage(colours: Colours, isMore: boolean): LookColours {
+  const [text, behind] = [colours['on-surface'], colours['secondary-container']];
+  return { ...colours, 'on-message': contrastOf(text, behind) >= (isMore ? 7 : 4.5) ? text : colours['on-secondary-container'] };
+}
+
 /** Of any theme, with each text that can be read. */
-export function coloursOf(theme: Theme | null, seed: string, isDark: boolean, isMore = false): { colours: Colours; moved: number } {
+export function coloursOf(theme: Theme | null, seed: string, isDark: boolean, isMore = false): { colours: LookColours; moved: number } {
   const plain = plainOf(theme, isDark);
   // A colour that the user chose takes the place of the accent, and what is behind it stays.
   const accent = seed === seedOfTheme(theme) ? plain?.accent : seed;
   const colours: Colours = plain ? coloursOn({ ...plain, accent }, isDark, isMore) : coloursFrom({ seed, isDark, contrast: isMore ? 1 : 0 });
   const own = theme?.colours?.[isDark ? 'dark' : 'light'];
-  if (!own) return { colours, moved: 0 };
+  if (!own) return { colours: withMessage(colours, isMore), moved: 0 };
   const checked = readable({ ...colours, ...own }, { isDark, isMore });
-  return { colours: checked.colours, moved: checked.changed.length };
+  return { colours: withMessage(checked.colours, isMore), moved: checked.changed.length };
 }

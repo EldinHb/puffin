@@ -67,6 +67,26 @@ test('two colours are enough: backgrounds that clearly have the first, light and
   }
 });
 
+test('the messages of the user have the normal colour of text wherever that can be read, and else one that can', () => {
+  const next = chance(5);
+  const any = () => `#${Array.from({ length: 3 }, () => Math.floor(next() * 256).toString(16).padStart(2, '0')).join('')}`;
+  const all = (colour: () => string) => Object.fromEntries(COLOUR_TOKENS.map((one) => [one, colour()]));
+  const both = (colour: () => string) => Theme.parse({ colours: { light: all(colour), dark: all(colour) } });
+  for (const { isDark, isMore } of looks) {
+    for (const theme of [null, ledger.manifest.theme!]) for (const seed of seeds) {
+      const { colours } = coloursOf(theme, seed, isDark, isMore);
+      // With more contrast the background is dark in light too, and the text on it white.
+      if (!isMore) expect([seed, isDark, colours['on-message']]).toEqual([seed, isDark, colours['on-surface']]);
+      expect(contrastOf(colours['on-message'], colours['secondary-container'])).toBeGreaterThanOrEqual(isMore ? 7 : 4.5);
+    }
+    for (const theme of [both(() => '#ffffff'), both(() => '#000000'), both(() => '#777777'), ...Array.from({ length: 200 }, () => both(any)), ...Array.from({ length: 200 }, () => Theme.parse({ dark: { background: any(), accent: any() } }))]) {
+      const { colours } = coloursOf(theme, '#1c7c8c', isDark, isMore);
+      // Of two colours in the middle neither black nor white gives more than this.
+      expect(contrastOf(colours['on-message'], colours['secondary-container'])).toBeGreaterThanOrEqual(4.5);
+    }
+  }
+});
+
 test('one mode is enough for both, the user can take another accent, and themes without the two are as they were', () => {
   const night = Theme.parse({ dark: { background: '#0b1d3a', accent: '#ffc857' } });
   const plain = Theme.parse({ light: { background: '#0b1d3a', accent: '#ffc857' }, dark: { background: '#0b1d3a', accent: '#ffc857' } });
@@ -75,7 +95,7 @@ test('one mode is enough for both, the user can take another accent, and themes 
     const [own, chosen] = [coloursOf(night, '#ffc857', isDark).colours, coloursOf(night, '#c2486b', isDark).colours];
     expect(BACKGROUNDS.map((one) => chosen[one])).toEqual(BACKGROUNDS.map((one) => own[one]));
     expect(chosen.primary).not.toBe(own.primary);
-    expect(coloursOf(Theme.parse({ seed: '#5f8a3a' }), '#5f8a3a', isDark).colours).toEqual(coloursFrom({ seed: '#5f8a3a', isDark, contrast: 0 }));
+    expect(coloursOf(Theme.parse({ seed: '#5f8a3a' }), '#5f8a3a', isDark).colours).toMatchObject(coloursFrom({ seed: '#5f8a3a', isDark, contrast: 0 }));
   }
   // A single colour goes over what was made, and only that counts as another tone.
   const single = Theme.parse({ dark: { background: '#0b1d3a' }, colours: { dark: { card: '#203a66', 'on-surface': '#203a66' } } });

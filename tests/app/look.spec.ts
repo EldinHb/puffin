@@ -46,6 +46,29 @@ test('all text can be read: light, dark and Ledger', async ({ garden }) => {
   console.log(`contrast: ${count} pieces of text, lowest ${lowest}`);
 });
 
+test('what the user said has the normal colour of text, and what is chosen keeps the accent', async ({ garden }) => {
+  const { page } = garden;
+  await garden.say('hello');
+  const colours = () =>
+    page.evaluate(() => {
+      const colour = (of: string) => getComputedStyle(document.querySelector(of)!).color;
+      return { mine: colour('.bubble'), text: colour('body'), chosen: colour('.focus .tab[aria-selected=true]') };
+    });
+  for (const look of ['light mode', 'dark mode', 'ledger', 'light mode']) {
+    await garden.palette(look);
+    await garden.settled();
+    const { mine, text, chosen } = await colours();
+    expect(mine, look).toBe(text);
+    expect(chosen, look).not.toBe(text);
+  }
+  await page.emulateMedia({ contrast: 'more' });
+  for (const look of ['light mode', 'dark mode']) {
+    await garden.palette(look);
+    await garden.settled();
+    expect((await weakText(page)).weak, look).toEqual([]);
+  }
+});
+
 test('a theme changes shape and type too, a colour can come from a picture, and system follows the system', async ({ garden }) => {
   const { page } = garden;
   await garden.palette('Appearance');

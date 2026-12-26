@@ -1,10 +1,10 @@
-import { PRODUCT, seedOfTheme, Theme, type Colours, type Layout, type Plugin } from '../../protocol/index.ts';
+import { PRODUCT, seedOfTheme, Theme, type Layout, type Plugin } from '../../protocol/index.ts';
 import { engineState, subscribe } from '../client.ts';
 import { isRecord } from '../lib/check.ts';
 import { savedStore } from '../lib/saved.ts';
 import { createStore, type Store } from '../lib/store.ts';
 import { arrangement, layoutNow, ownLayout } from './arrangement.ts';
-import { coloursOf as coloursIn } from './colour.ts';
+import { coloursOf as coloursIn, type LookColours } from './colour.ts';
 import { spaced } from './layout.ts';
 import { partRules } from './parts.ts';
 import { tokensOf } from './tokens.ts';
@@ -119,7 +119,7 @@ const parts = new CSSStyleSheet();
 let partsNow = '';
 
 /** Of the look in use, in this mode. */
-export function coloursNow(isDark: boolean): { colours: Colours; moved: number } {
+export function coloursNow(isDark: boolean): { colours: LookColours; moved: number } {
   const theme = themeNow.get();
   return coloursOf(theme, seedOf(appearance.get(), theme), isDark);
 }

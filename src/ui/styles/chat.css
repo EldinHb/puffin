@@ -145,7 +145,7 @@
 .msg.user:hover .icon, .msg.user .icon:focus-visible { opacity: 1; }
 .bubble {
   background: var(--secondary-container);
-  color: var(--on-secondary-container);
+  color: var(--on-message);
   border-radius: var(--r-l) var(--r-l) var(--r-s) var(--r-l);
   padding: 9px 15px;
   max-width: 78%;
