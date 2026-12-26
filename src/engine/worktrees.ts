@@ -763,7 +763,7 @@ export class Worktrees implements Copies {
       const known = before?.kind === 'result' ? await this.resultOf(chat, before, repositoryId).catch(() => null) : null;
       const { listed } = await this.listedOf(chat, repositoryId, last ? null : worktree);
       const here = last ? null : top;
-      const without = await withoutListed(repository, here, { tree: now.tree, base: await treeOf(repository, base), known: (known && (await asksIn(known.repository, known.commit))) ?? [] }, listed, { elsewhere: await this.elsewhere(chat, repositoryId), large: await this.large(chat, repositoryId), walked });
+      const without = await withoutListed(repository, here, { tree: now.tree, base: await treeOf(repository, base), known: (known && (await asksIn(known.repository, known.commit))) ?? [], ...(known && { shown: known.commit }) }, listed, { elsewhere: await this.elsewhere(chat, repositoryId), large: await this.large(chat, repositoryId), walked });
       const alone = chat.byItself && await this.ownWork(repositoryId, here, without.tree, start, base, listed);
       const alike = without.changed.filter(({ path, like, isMoved }) => (like || isMoved) && !(alone && alone.left.includes(path)));
       const asks = [...new Set([...(alone ? alone.asks : []), ...alike.map(({ path }) => path), ...without.unsure.files.filter((path) => !alone || !alone.left.includes(path))])].sort();

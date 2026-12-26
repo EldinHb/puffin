@@ -271,6 +271,30 @@ describe('a folder that the user chose to copy', () => {
     expect(looks(begun)[1]).toEqual([named]);
   });
 
+  test('a file of the project that is changed in place or gets another name is not taken for a private one after a restart', async () => {
+    limit({ files: 2 });
+    let begun = await begin('echo "more by the agent" >> a.txt; echo "more by the agent" >> sub/a.txt; git commit -qam "by the agent"', inFolder);
+    const { [1]: before } = looks(begun);
+    expect(before).toEqual([]);
+    begun = await restart(begun.chatId);
+    // One that git has with the new content since, one that is changed again, and one under another name.
+    await begun.say('echo "and more" >> a.txt; git mv b.txt c.txt; echo "and more by the agent" >> c.txt');
+    expect(looks(begun)[1]).toEqual([]);
+    await begun.say('echo "work of the agent itself" > own.txt');
+    expect(looks(begun)[1]).toEqual([]);
+  });
+
+  test('a private file that is moved over one of the project after a restart is named, also when git was told of it', async () => {
+    limit({ files: 2 });
+    let begun = await begin(FIRST, inFolder);
+    await begun.client.ask('sendMessage', { chatId: begun.chatId, text: `mv secrets/a.txt a.txt; echo "and one more line" >> a.txt; mv secrets/deep/b.txt b.txt; echo "and one more line" >> b.txt; git add b.txt; touch ${data}/began; sleep 30` });
+    await eventually(() => expect(existsSync(join(data, 'began'))).toBe(true));
+    begun = await restart(begun.chatId);
+    await eventually(() => expect(looks(begun)[1]).toEqual([partlySeen]));
+    await begun.say('echo "work of the agent itself" > own.txt');
+    expect(looks(begun)[1]).toEqual(['With what the agent did not make itself but changed or moved: they were in the copy before it began: a.txt, b.txt.']);
+  });
+
   test('a large folder for which there was no time at first is gone through further in the next turn', async () => {
     limit({ files: 2, time: 0 });
     const begun = await begin(FIRST, inFolder);
