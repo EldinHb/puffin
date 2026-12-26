@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
@@ -90,6 +90,61 @@ process.stdin.on('end', () => process.exit()).on('data', (some) => {
   expect(await turnWith('session/new', 'Authentication required')).toMatchObject({ code: 'agent-not-signed-in', sessions: [] });
   expect(await turnWith('session/set_config_option', 'Authentication required')).toMatchObject({ code: 'agent-not-signed-in', sessions: [] });
   expect(await turnWith('session/set_mode', 'The mode is not there')).toEqual({ code: 'agent-failed', message: 'Antigravity stopped: The mode is not there', sessions: [] });
+});
+
+test.skipIf(existsSync('/opt/homebrew/bin/agy') || existsSync('/usr/local/bin/agy')).each(['reaches it', 'is stopped'])('a message whose files are still being read while only a server is left %s', async (what) => {
+  vi.stubEnv('SHLVL', '1');
+  vi.stubEnv('PATH', `${folder}/bin:/usr/bin:/bin`);
+  vi.stubEnv('HOME', folder);
+  put('work/a.txt', 'a\n');
+  const work = join(folder, 'work');
+  // Its first turn only ends for the second message, because of its server. It says its last word while that is on its way.
+  put('bin/agy', `#!${process.execPath}
+const { appendFileSync, readFileSync } = require('node:fs');
+const { spawnSync } = require('node:child_process');
+if (process.argv.includes('--version')) { console.log('1.6.4'); process.exit(); }
+const say = (message) => console.log(JSON.stringify({ jsonrpc: '2.0', ...message }));
+const hook = (hookEventName, more) => {
+  const hooks = Object.values(JSON.parse(readFileSync(process.argv.at(-1) + '/.agents/hooks.json', 'utf8')))[0];
+  spawnSync('/bin/sh', ['-c', hooks.Stop[0].command], { input: JSON.stringify({ hookEventName, conversationId: 'talk', rootConversationId: 'talk', ...more }) });
+};
+let rest = '';
+let first;
+process.stdin.on('end', () => process.exit()).on('data', (some) => {
+  const lines = (rest + some).split('\\n');
+  rest = lines.pop();
+  for (const line of lines) {
+    const { id, method, params } = JSON.parse(line);
+    if (id === undefined) continue;
+    if (method !== 'session/prompt') { say({ id, result: method === 'session/new' ? { sessionId: 'talk', modes: { availableModes: [{ id: 'default' }] } } : {} }); continue; }
+    appendFileSync(${JSON.stringify(join(folder, 'prompts'))}, params.prompt[0].text + '\\n');
+    if (first === undefined) {
+      first = id;
+      hook('PostToolUse', { toolCall: { id: '1', name: 'run_command', args: {} } });
+      hook('Stop', { fullyIdle: false });
+    } else for (const one of [first, id]) say({ id: one, result: { stopReason: 'end_turn' } });
+  }
+});
+`, 0o755);
+  const nothing = () => {};
+  const stopped = new AbortController();
+  const waiting = ['See /beds.png'];
+  const events = { onMode: nothing, chosenModel: nothing, process: nothing, session: nothing, findStarted: () => Promise.resolve(), staysFor: () => Promise.resolve(true), takeMessages: () => waiting.splice(0) } as unknown as TurnEvents;
+  const files = {
+    namedIn: async (text: string) => {
+      if (text !== 'Hello') {
+        if (what === 'is stopped') stopped.abort();
+        // Longer than Puffin takes to see that only a server is left, or shorter than it lets a stopped agent live.
+        await new Promise((done) => setTimeout(done, what === 'is stopped' ? 300 : 2500));
+      }
+      return [];
+    },
+  } as unknown as TurnInput['files'];
+  const one = { id: 'one', name: 'one', access: 'change' as const, folder: work, origin: work, repository: null, hasCheckpoint: true, sandbox: false, settings: [], servers: [], allowRules: [] };
+  const turn: TurnInput = { prompt: 'Hello', repositories: [one], about: null, notes: null, innerProjects: [], modelId: 'gemini-4-neon', effortId: 'low', modeId: 'ask', session: null, isRewound: false, team: null, signal: stopped.signal, files };
+  const problem = await new AntigravityAgent(join(folder, 'data')).run(turn, events).then(() => null, (error: ProblemError) => error.problem.code);
+  expect(problem).toBe(what === 'is stopped' ? 'agent-failed' : null);
+  expect(readFileSync(join(folder, 'prompts'), 'utf8')).toBe(what === 'is stopped' ? 'Hello\n' : 'Hello\nSee /beds.png\n');
 });
 
 test('the price counts the cache apart, and is not guessed', () => {

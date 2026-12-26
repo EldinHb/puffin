@@ -358,7 +358,10 @@ class AntigravityTurn {
       this.onTheirWay--;
       // Its last word of just now was about the message before.
       this.isWaiting = false;
-    }).then((prompt) => this.peer.call('session/prompt', { sessionId: this.sessionId, prompt }));
+    }).then((prompt) => {
+      this.turn.signal.throwIfAborted();
+      return this.peer.call('session/prompt', { sessionId: this.sessionId, prompt });
+    });
     this.latest.catch(() => {}); // Another one can take its place before anyone looks.
   }
 
