@@ -56,6 +56,8 @@ button:active:not(:disabled) { border-radius: var(--r-press); }
 button:disabled { background: var(--surface-container-highest); color: var(--on-surface-variant); }
 
 /* Fields: <label>Name <input> <small>What it is for</small></label> */
+form { display: grid; gap: 12px; }
+form > button { justify-self: start; }
 label { display: flex; flex-direction: column; gap: 4px; font-weight: 520; }
 label > * { font-weight: 400; }
 input:not([type]), input:is([type=text], [type=search], [type=number], [type=url], [type=date]), select, textarea {
