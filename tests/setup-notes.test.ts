@@ -46,7 +46,7 @@ const look = (began: Files, setup: Files, result: Files, limits = LIMITS) => {
   return withWorkOfSetup(place, { began: base, base, setup: tree(setup), result: tree(result) }, limits);
 };
 const LONG = 'one\ntwo\nthree\nfour\nfive\nsix\n';
-const sure = { copied: [], moved: [], isUnsure: false };
+const sure = { copied: [], moved: [], swapped: [], isUnsure: false };
 
 test('a file above the limit is named without reading it, and the others go by their lines', async () => {
   const large = 'x\n'.repeat(5_000);
@@ -103,7 +103,7 @@ test('copies are found, and when there are too many pairs to compare it says tha
   const began = { a: LONG };
   const setup = { a: `${LONG}setup\n` };
   const result = { a: LONG, copy: `${LONG}setup\nagent\n`, other: 'something else\n' };
-  expect(await look(began, setup, result)).toEqual({ changed: [], copied: ['copy'], moved: [], isUnsure: false });
+  expect(await look(began, setup, result)).toEqual({ changed: [], copied: ['copy'], moved: [], swapped: [], isUnsure: false });
   expect(await look(began, setup, result, { ...LIMITS, pairs: 1 })).toMatchObject({ isUnsure: true });
 });
 
@@ -118,7 +118,7 @@ test.each([['--batch', false], ['diff-tree', true], ['%', false]] as const)('whe
   breaks = command === '%' ? '--batch-check=%(objectname) %(objecttype) %(objectsize)' : command;
   const isAll = command === '%';
   const found = await look({ a: LONG }, { a: `${LONG}setup\n` }, { a: `${LONG}agent\n`, new: 'n\n' });
-  expect(found).toEqual({ changed: command === 'diff-tree' ? [] : ['a'], copied: [], moved: [], isUnsure: isUnsure || isAll });
+  expect(found).toEqual({ changed: command === 'diff-tree' ? [] : ['a'], copied: [], moved: [], swapped: [], isUnsure: isUnsure || isAll });
 });
 
 test('rights that the setup changed are named whatever became of the lines, also in a copy', async () => {
@@ -131,4 +131,11 @@ test('rights that the setup changed are named whatever became of the lines, also
 
 test('a file that the setup made and the agent gave another name is named', async () => {
   expect(await look({ a: LONG }, { a: LONG, made: 'made\n' }, { a: LONG, other: 'made\n', own: 'of the agent\n' })).toEqual({ ...sure, changed: [], moved: ['other'] });
+});
+
+test('what the setup left where a folder became a file, or a file a folder, is named only when it is in the result', async () => {
+  const began = { a: 'a\n', 'd/x': 'x\n', 'd/y': 'y\n' };
+  const setup = { 'a/new': 'made\n', d: 'made\n' };
+  expect(await look(began, setup, began)).toEqual({ ...sure, changed: [] });
+  expect(await look(began, setup, { ...setup, 'a/own': 'own\n', d: 'made\nown\n' })).toEqual({ ...sure, changed: [], swapped: ['a', 'a/new', 'd/x', 'd/y'] });
 });
