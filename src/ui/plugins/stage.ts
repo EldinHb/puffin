@@ -58,7 +58,10 @@ export class Stage {
     if (sidebar) sizes.observe(sidebar);
     const floats = new MutationObserver(this.look);
     floats.observe(this.over, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style'] });
-    this.stops = [() => sizes.disconnect(), () => floats.disconnect(), ...[workspace, area, moving, drag, side, zoom, lookNow].map((store) => store.subscribe(this.look))];
+    // A question in a tab, such as the window with rights, floats over all panes.
+    const dialogs = new MutationObserver(this.look);
+    dialogs.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['open'] });
+    this.stops = [() => sizes.disconnect(), () => floats.disconnect(), () => dialogs.disconnect(), ...[workspace, area, moving, drag, side, zoom, lookNow].map((store) => store.subscribe(this.look))];
     this.pace = setInterval(() => !this.isShown && this.showing.isBusy && this.showing.isInView && void this.draw(), PACE);
   }
 
@@ -113,7 +116,7 @@ export class Stage {
   /** By where it will be, not by where its entrance is now. */
   private isCovered(x: number, y: number, width: number, height: number) {
     // In a narrow window a closed sidebar keeps its size, so its size says nothing.
-    return [!this.isInSidebar && side.get().isOpen && this.sidebar, ...this.over.children].some((one) => {
+    return [!this.isInSidebar && side.get().isOpen && this.sidebar, ...this.over.children, ...document.querySelectorAll('dialog[open]')].some((one) => {
       if (!(one instanceof HTMLElement) || one.matches('.sr, .snack:not(.on)')) return false;
       const { offsetLeft: left, offsetTop: top, offsetWidth, offsetHeight } = one;
       return left < x + width && left + offsetWidth > x && top < y + height && top + offsetHeight > y;

@@ -44,7 +44,10 @@ export const appearance = savedStore<Appearance>('appearance', { theme: STANDARD
 });
 
 export const setMode = (mode: Mode) => appearance.set((now) => ({ ...now, mode }));
-export const chooseTheme = (theme: string) => appearance.set((now) => (now.theme === theme ? now : { ...now, theme, seedForTheme: null }));
+export function chooseTheme(theme: string) {
+  stopTrying();
+  appearance.set((now) => (now.theme === theme ? now : { ...now, theme, seedForTheme: null }));
+}
 export const chooseSeed = (seed: string) => appearance.set((now) => (themeNow.get()?.seed ? { ...now, seedForTheme: seed } : { ...now, seed }));
 /** Which colour that is now. */
 export const seedOf = ({ seed, seedForTheme }: Appearance, theme: Theme | null) => (theme?.seed ? (seedForTheme ?? theme.seed) : seed);
@@ -69,8 +72,29 @@ export const themeNow = savedStore<Theme | null>('theme', null, (saved) => Theme
 
 const keep = <T>(store: Store<T>, next: T) => JSON.stringify(next) !== JSON.stringify(store.get()) && store.set(next);
 
+/** A look that the user only tries on. It takes the place of the chosen one for a short time, whatever happens. */
+export const trying = createStore<{ theme: Theme; layout: Layout | null } | null>(null);
+const LONGEST_TRY = 60_000;
+let ending: ReturnType<typeof setTimeout> | undefined;
+
+export function tryOn(theme: Theme, layout: Layout | null) {
+  clearTimeout(ending);
+  ending = setTimeout(stopTrying, LONGEST_TRY);
+  trying.set({ theme, layout });
+}
+
+export function stopTrying() {
+  clearTimeout(ending);
+  if (trying.get()) trying.set(null);
+}
+
 function findTheme() {
   const { plugins } = engineState();
+  const tried = trying.get();
+  if (tried) {
+    keep(themeNow, tried.theme);
+    return keep(layoutNow, tried.layout);
+  }
   const { theme: wanted } = appearance.get();
   if (wanted === STANDARD) {
     layoutNow.set(null);
@@ -93,10 +117,14 @@ let partsNow = '';
 
 /** Of the look in use, in this mode. */
 export function coloursNow(isDark: boolean): { colours: Colours; moved: number } {
-  const now = appearance.get();
   const theme = themeNow.get();
+  return coloursOf(theme, seedOf(appearance.get(), theme), isDark);
+}
+
+/** Of any theme, with each text that can be read. */
+export function coloursOf(theme: Theme | null, seed: string, isDark: boolean): { colours: Colours; moved: number } {
   const isMore = prefersContrast.matches;
-  let colours: Colours = coloursFrom({ seed: seedOf(now, theme), isDark, contrast: isMore ? 1 : 0 });
+  let colours: Colours = coloursFrom({ seed, isDark, contrast: isMore ? 1 : 0 });
   const own = theme?.colours?.[isDark ? 'dark' : 'light'];
   let moved = 0;
   if (own) {
@@ -135,6 +163,7 @@ export function followAppearance() {
     apply();
   });
   for (const store of [themeNow, layoutNow, ownLayout]) store.subscribe(apply);
+  trying.subscribe(findTheme);
   subscribe(findTheme);
   prefersDark.addEventListener('change', apply);
   prefersContrast.addEventListener('change', apply);

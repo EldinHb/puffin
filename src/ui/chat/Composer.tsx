@@ -7,7 +7,7 @@ import { focusInside } from '../lib/focus.ts';
 import { usesOf } from './subscription.ts';
 import { cx, dollars, dollarsAtLeast, listed } from '../lib/text.ts';
 import { useStore } from '../lib/store.ts';
-import { placed, placeOf } from '../lib/places.ts';
+import { ownProjects, placed, placeOf } from '../lib/places.ts';
 import { tabById } from '../panes/workspace.ts';
 import { openMenu, type MenuItem } from '../shell/state.ts';
 import { attempt, modeOf, openFolder, problems, sendDraft, setLimit, setProblem, startChat, stopTurn, takeBack } from './actions.ts';
@@ -22,6 +22,8 @@ import { nameOfPointed, points, setPoint } from './pointed.ts';
 import { PointedNote } from './PointedNote.tsx';
 import { addItem, nameOf, openRepositories, placeOfTab } from './repositories.ts';
 import { sending } from './sending.ts';
+import { PreviewChip } from '../studio/PreviewChip.tsx';
+import { BasedOn } from '../studio/BasedOn.tsx';
 import { SourceLink } from './SourceLink.tsx';
 import { Trust } from './Trust.tsx';
 import { isAtWork, isWorking, totalUse } from './turns.ts';
@@ -33,6 +35,7 @@ export function Composer({ tabId, chat, onSend }: { tabId: string; chat: ChatSta
   const text = useStore(drafts, (all) => all[key] ?? '');
   const box = useRef<HTMLTextAreaElement>(null);
   const isBusy = chat !== undefined && isAtWork(chat);
+  const isPlugin = useStore(choices, (all) => Boolean(all[tabId]?.studio));
   const hasTeam = chat?.chat.team?.state === 'working';
   const hasModes = useEngine((state) => state.agents.some(({ modes }) => modes.length > 0));
 
@@ -72,6 +75,7 @@ export function Composer({ tabId, chat, onSend }: { tabId: string; chat: ChatSta
   return (
     <form className={cx('composer', chat && chat.chat.repositories.length > 1 && 'stacked')} onSubmit={submit}>
       {!chat && <About tabId={tabId} />}
+      {!chat && <BasedOn tabId={tabId} />}
       <PointsAt tabId={tabId} draftKey={key} />
       <textarea
         ref={box}
@@ -79,7 +83,7 @@ export function Composer({ tabId, chat, onSend }: { tabId: string; chat: ChatSta
         data-first
         data-mode-keys={hasModes || undefined}
         aria-label="Message"
-        placeholder={!chat ? 'Say what you want to make or fix' : isBusy ? `Add something while ${hasTeam ? 'they work' : 'it works'}` : 'Reply'}
+        placeholder={!chat ? (isPlugin ? 'Say what you want to have' : 'Say what you want to make or fix') : isBusy ? `Add something while ${hasTeam ? 'they work' : 'it works'}` : 'Reply'}
         value={text}
         onChange={(event) => setDraft(key, event.target.value)}
         onKeyDown={onKeyDown}
@@ -155,6 +159,7 @@ export function ComposerNews({ tabId, chat }: { tabId: string; chat: ChatState |
   const problem = useStore(problems, (all) => all[chat?.chat.id ?? tabId]);
   const agent = useEngine((state) => state.agents.find((one) => one.id === chat?.chat.agentId));
   const start = useStart(tabId);
+  const isPlugin = useStore(choices, (all) => Boolean(all[tabId]?.studio));
   const shown = problem ?? (chat ? agent?.problem : start.agent?.problem);
   const repositories = useEngine((state) => state.repositories);
   const list = chat?.chat.repositories ?? start.repositories;
@@ -177,7 +182,7 @@ export function ComposerNews({ tabId, chat }: { tabId: string; chat: ChatState |
   return (
     <>
       {untrusted && (
-        <Trust key={untrusted.id} repository={untrusted} other={chat ? undefined : wayOut} onDone={onTrusted} />
+        <Trust key={untrusted.id} repository={untrusted} other={chat || isPlugin ? undefined : wayOut} onDone={onTrusted} />
       )}
       {shown && <Notice problem={shown} />}
       {chat && <PluginLines where="reply" projectId={chat.chat.projectId} chatId={chat.chat.id} />}
@@ -267,7 +272,8 @@ const chooseFolder = (tabId: string) =>
   });
 
 function StartChips({ tabId }: { tabId: string }) {
-  const all = useEngine((state) => state.projects);
+  const all = ownProjects(useEngine((state) => state.projects));
+  const isPlugin = useStore(choices, (all) => Boolean(all[tabId]?.studio));
   const repositories = useEngine((state) => state.repositories);
   const projects = placed(all, repositories);
   const agents = useEngine((state) => state.agents);
@@ -289,9 +295,11 @@ function StartChips({ tabId }: { tabId: string }) {
 
   return (
     <>
-      <Chip icon="folder" className="folder" label={project ? `Project: ${name}` : undefined} onOpen={pickProject}>
-        {name ?? 'Choose a folder'}
-      </Chip>
+      {!isPlugin && (
+        <Chip icon="folder" className="folder" label={project ? `Project: ${name}` : undefined} onOpen={pickProject}>
+          {name ?? 'Choose a folder'}
+        </Chip>
+      )}
       <RepositoriesChip tabId={tabId} list={own} />
       {!agents.length && <span className="dim">Looking for agents…</span>}
       {agent && (
@@ -417,6 +425,7 @@ function ChatChips({ tabId, chat: state }: { tabId: string; chat: ChatState }) {
 
   return (
     <>
+      <PreviewChip chat={chat} />
       <ModeChip tabId={tabId} />
       {agent && model && (
         <button

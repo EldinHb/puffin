@@ -12,9 +12,12 @@ import { day, listed, plural } from '../lib/text.ts';
 import { openTab, type Tab } from '../panes/workspace.ts';
 import { giveScreen, standIns, takeBack } from '../plugins/outside/stand-ins.ts';
 import { pageOf } from '../settings/pages.ts';
+import { useCopy } from '../shell/copy.ts';
+import { canChange, changePlugin, madeIn, placesOf } from '../studio/studio.ts';
 import { Confirm } from '../shell/Confirm.tsx';
 import { say } from '../shell/state.ts';
 import { AddPlugin } from './AddPlugin.tsx';
+import { AddsList } from './AddsList.tsx';
 import { Found } from './Found.tsx';
 import { ADD, iconOf, turn } from './manage.ts';
 
@@ -32,6 +35,8 @@ function About({ plugin }: { plugin: Plugin }) {
   const [isAsked, setAsked] = useState(false);
   const cancel = useRef<HTMLButtonElement>(null);
   const isRemoved = outside?.removed != null;
+  const isMade = useEngine((state) => madeIn(plugin, state) !== undefined);
+  const places = outside && isOn && !isRemoved && !outside.problem ? placesOf(manifest) : [];
   const adds = outside ? addsOf(manifest, null).filter(({ kind }) => kind !== 'name') : [];
   return (
     <>
@@ -56,21 +61,30 @@ function About({ plugin }: { plugin: Plugin }) {
           Choose it in Appearance
         </button>
       )}
-      {adds.length > 0 && (
+      {canChange(plugin) && (
+        <button type="button" className="tonal own" onClick={() => changePlugin(plugin)}>
+          <Icon name="edit" />
+          {isMade ? 'Change it' : 'Make my own version'}
+        </button>
+      )}
+      {places.length > 0 && (
         <>
-          <h3>What it adds</h3>
-          <ul className="can">
-            {adds.map(({ kind, text }) => (
-              <li key={`${kind} ${text}`}>
-                <Icon name="check" />
-                <span>{text}</span>
-              </li>
+          <h3>Where you find it</h3>
+          <ul className="where">
+            {places.map((one) => (
+              <li key={one}>{one}</li>
             ))}
           </ul>
         </>
       )}
+      {adds.length > 0 && (
+        <>
+          <h3>What it adds</h3>
+          <AddsList adds={adds} />
+        </>
+      )}
       {outside && isOn && !outside.problem && !isRemoved && <InPlaceOf plugin={plugin} />}
-      {outside ? <FromOutside plugin={plugin} outside={outside} /> : <p className="dim">Comes with Puffin.</p>}
+      {outside ? <FromOutside plugin={plugin} outside={outside} isMade={isMade} /> : <p className="dim">Comes with Puffin.</p>}
       {isAsked && (
         <Confirm
           title={`Turn off ${manifest.name}?`}
@@ -121,7 +135,8 @@ function InPlaceOf({ plugin: { id, manifest } }: { plugin: Plugin }) {
 }
 
 /** What it may do, its versions, where it came from, and how to be rid of it. */
-function FromOutside({ plugin: { id, manifest }, outside: { origin, versions, removed } }: { plugin: Plugin; outside: Outside }) {
+function FromOutside({ plugin: { id, manifest }, outside: { origin, versions, removed }, isMade }: { plugin: Plugin; outside: Outside; isMade: boolean }) {
+  const [isCopied, copy] = useCopy(origin.address);
   const [problem, setProblem] = useProblem();
   const [proposal, setProposal] = useState<PluginProposal | null>(null);
   const [busy, setBusy] = useState<'looking' | 'other' | null>(null);
@@ -228,10 +243,23 @@ function FromOutside({ plugin: { id, manifest }, outside: { origin, versions, re
           </li>
         ))}
       </ul>
-      <p className="dim origin">
-        From <code>{origin.address}</code>
-        {origin.branch && `, branch ${origin.branch}`}. It only changes when you say so.
-      </p>
+      {isMade ? (
+        <>
+          <h3>Share it</h3>
+          <p>
+            You made this here. Its files are a git repository of their own, in <code>{origin.address}</code>. Push that to a place such as GitHub, and others can add it by its address.
+          </p>
+          <button type="button" className="tonal own" onClick={copy}>
+            <Icon name={isCopied ? 'check' : 'content_copy'} />
+            {isCopied ? 'Copied' : 'Copy the folder'}
+          </button>
+        </>
+      ) : (
+        <p className="dim origin">
+          From <code>{origin.address}</code>
+          {origin.branch && `, branch ${origin.branch}`}. It only changes when you say so.
+        </p>
+      )}
       {busy === 'looking' && <p role="status">Looking for a newer version…</p>}
       {problem && <Notice problem={problem} />}
       {proposal && (
@@ -246,9 +274,9 @@ function FromOutside({ plugin: { id, manifest }, outside: { origin, versions, re
         />
       )}
       <div className="row">
-        <button type="button" className="tonal" aria-disabled={isBusy} onClick={() => void act('looking', async () => setProposal((await request('lookForUpdate', { pluginId: id })).proposal))}>
+        {!isMade && <button type="button" className="tonal" aria-disabled={isBusy} onClick={() => void act('looking', async () => setProposal((await request('lookForUpdate', { pluginId: id })).proposal))}>
           Look for updates
-        </button>
+        </button>}
         <button type="button" className="text" aria-disabled={isBusy} onClick={() => void act('other', () => request('removePlugin', { pluginId: id }), `${manifest.name} is removed`)}>
           Remove
         </button>

@@ -4,6 +4,7 @@ import { repositoriesOf, type Agent, type ClientState, type Project } from '../.
 import { NO_CHOICE, resolve, type Choice } from '../../chat/drafts.ts';
 import { modesFor } from '../../chat/modes.ts';
 import { isRecord } from '../../lib/check.ts';
+import { ownProjects } from '../../lib/places.ts';
 
 // What the form of a schedule holds until it is saved.
 
@@ -68,7 +69,7 @@ export function whyNoCopy(state: Repositories, project: Project): string | null 
 export function newSchedule(has: Has & Repositories, last: Choice): Written | null {
   const { project: lastProject, agent, model, effortId } = resolve(has, { ...last, modeId: null, stop: null });
   const canCopy = (one: Project) => !whyNoCopy(has, one);
-  const project = lastProject && !canCopy(lastProject) ? (has.projects.findLast(canCopy) ?? lastProject) : lastProject;
+  const project = lastProject && !canCopy(lastProject) ? (ownProjects(has.projects).findLast(canCopy) ?? lastProject) : lastProject;
   const modeId = agent && model && carefulMode(agent, model.id);
   if (!project || !modeId) return null;
   return { name: '', text: '', projectId: project.id, agentId: agent.id, modelId: model.id, effortId, modeId, limit: null, when: { kind: 'days', days: WEEKDAYS, time: '09:00' } };

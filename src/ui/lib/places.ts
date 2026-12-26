@@ -19,6 +19,9 @@ export function placeOf(project: Pick<Placed, 'id' | 'name'>, all: Placed[]): st
   return own.join('/');
 }
 
+/** Those of the user. A plugin that is being made is a project too, and it is found in Plugins. */
+export const ownProjects = (projects: Project[]) => projects.filter(({ studio }) => !studio);
+
 /** Each project with the folder where its agents start. */
 export const placed = (projects: Project[], repositories: Repository[]): Placed[] =>
   projects.map(({ id, name, repositories: [first] }) => ({ id, name, folder: repositories.find((one) => one.id === first!.repositoryId)?.folder ?? '' }));

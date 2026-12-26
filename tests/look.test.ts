@@ -6,7 +6,7 @@ import { BOXES, COLOUR_TOKENS, contrastOf, LEAVES, partsCss, readable, sizesCss,
 import { ledger } from '../src/plugins/ledger/engine.ts';
 import { coloursFrom } from '../src/ui/theme/colour.ts';
 import { corners, polygon } from '../src/ui/theme/shapes.ts';
-import { partRules } from '../src/ui/theme/parts.ts';
+import { partRules, sampleRules } from '../src/ui/theme/parts.ts';
 import { tokensOf } from '../src/ui/theme/tokens.ts';
 
 const seeds = ['#1c7c8c', '#e8622c', '#5f8a3a', '#8a5cc2', '#c2486b', '#5b6b7f', '#ffff00', '#000000', '#ffffff'];
@@ -102,7 +102,9 @@ test('the rules for parts reach only parts, and nothing that is of Puffin itself
 test('every part of a theme has its place in the window, and nothing reaches what is only of Puffin', () => {
   for (const name of [...BOXES, ...LEAVES]) {
     const rules = partRules(Theme.parse({ parts: { [name]: { radius: 3 } } }));
-    expect([name, rules]).toEqual([name, expect.stringMatching(/^:is\([#.][^{]+\):not\(:is\(\.approval, [^{]+\) \*\) \{ border-radius: 3px \}$/)]);
+    expect([name, rules]).toEqual([name, expect.stringMatching(/^@scope \(:root\) to \(\.themesample\) \{\n:is\([#.][^{]+\):not\(:is\(\.approval, [^{]+\) \*\) \{ border-radius: 3px \}\n\}$/)]);
+    // A sample never reaches the window itself, which has these by id.
+    expect(sampleRules(Theme.parse({ parts: { [name]: { radius: 3 } } }))).toMatch(/^@scope \(\.themesample\) \{\n:is\(\.[^#]+$/);
   }
 });
 

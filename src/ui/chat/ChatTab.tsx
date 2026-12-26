@@ -8,6 +8,8 @@ import { useStandIn } from '../plugins/outside/stand-ins.ts';
 import { StandInPanel } from '../plugins/outside/StandInPanel.tsx';
 import { isTabInView, workspace, type Tab } from '../panes/workspace.ts';
 import { memory } from '../shell/state.ts';
+import { Examples } from '../studio/Examples.tsx';
+import { choices } from './drafts.ts';
 import { attempt, warned, warningOf } from './actions.ts';
 import { Composer, ComposerNews, useStart } from './Composer.tsx';
 import { Conversation, type ConversationHandle } from './Conversation.tsx';
@@ -18,6 +20,7 @@ export function ChatTab({ tab }: { tab: Tab }) {
   const conversation = useRef<ConversationHandle>(null);
   const isNew = tab.about === null;
   const [beganHere] = useState(isNew);
+  const studio = useStore(choices, (all) => (isNew ? all[tab.id]?.studio : null)) ?? null;
 
   const needsLoading = chat !== undefined && !chat.loaded;
   useEffect(() => {
@@ -27,7 +30,7 @@ export function ChatTab({ tab }: { tab: Tab }) {
   return (
     <div className={cx('chat', isNew && 'new')}>
       {isNew ? (
-        <StartTop key="start" tabId={tab.id} />
+        <StartTop key="start" tabId={tab.id} isPlugin={studio !== null} />
       ) : chat?.loaded ? (
         <Conversation key={tab.about} chat={chat} isAllNew={beganHere} ref={conversation} />
       ) : (
@@ -38,16 +41,18 @@ export function ChatTab({ tab }: { tab: Tab }) {
         {chat?.chat.byItself ? <WatchFoot key="watch" chatId={chat.chat.id} /> : <Composer key="composer" tabId={tab.id} chat={chat} onSend={() => conversation.current?.toEnd()} />}
         {isNew && <ComposerNews key="news" tabId={tab.id} chat={undefined} />}
       </div>
+      {studio && <Examples tabId={tab.id} />}
       {isNew && <Hint tabId={tab.id} />}
     </div>
   );
 }
 
 /** Above the message box of a new chat. A plugin can have this place; the box itself is always Puffin's. */
-function StartTop({ tabId }: { tabId: string }) {
+function StartTop({ tabId, isPlugin }: { tabId: string; isPlugin: boolean }) {
   const standIn = useStandIn('start');
   const isInView = useStore(workspace, () => isTabInView(tabId));
   const { project } = useStart(tabId);
+  if (isPlugin) return <h1>{project ? 'What should be different?' : 'What should the plugin do?'}</h1>;
   if (!standIn) return <h1>What should we work on?</h1>;
   return (
     <div className="startpanel">
@@ -58,6 +63,7 @@ function StartTop({ tabId }: { tabId: string }) {
 
 /** One quiet line below a new chat. */
 function Hint({ tabId }: { tabId: string }) {
+  const isPlugin = useStore(choices, (all) => Boolean(all[tabId]?.studio));
   const { project, agent, modeId, repositories: own } = useStart(tabId);
   const mode = agent?.modes.find(({ id }) => id === modeId);
   const isFirst = useEngine((state) => state.chats.size === 0);
@@ -69,6 +75,8 @@ function Hint({ tabId }: { tabId: string }) {
   const noCheckpoints = first?.noCheckpoints;
   const hint = agent && !isRead
     ? agent.warnings.join(' ')
+    : isPlugin
+    ? 'You see it take shape next to the chat. It is not installed until you say so.'
     : noCheckpoints
     ? [noCheckpoints.message, noCheckpoints.fix].filter(Boolean).join(' ')
     : !project

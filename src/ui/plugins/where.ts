@@ -35,7 +35,7 @@ export interface Where {
 }
 
 function whereOf({ projects, chats }: Pick<ClientState, 'projects' | 'chats'>, { projectId, chatId }: Choice, last: string | null): Where {
-  const project = projects.find(({ id }) => id === projectId) ?? projects.find(({ id }) => id === last) ?? projects.at(-1) ?? null;
+  const project = projects.find(({ id }) => id === projectId) ?? projects.find(({ id }) => id === last) ?? projects.findLast(({ studio }) => !studio) ?? null;
   const chat = chats.get(chatId ?? '')?.chat;
   const copies = chat?.projectId === project?.id ? copiesOf(chat) : [];
   if (chat && copies.length) return { project, chat, places: copies };

@@ -87,6 +87,7 @@ textarea { resize: none; field-sizing: content; }
   font-weight: 520;
   transition: border-radius var(--fast) var(--spring), background-color .15s;
 }
+.seg.small button { min-height: 26px; padding: 0 10px; font-size: var(--t-small); }
 .seg .ic { width: 18px; height: 18px; }
 .seg button:first-child { border-radius: var(--r-full) var(--r-s) var(--r-s) var(--r-full); }
 .seg button:last-child { border-radius: var(--r-s) var(--r-full) var(--r-full) var(--r-s); }

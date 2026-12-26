@@ -11,6 +11,8 @@
 }
 .chat.new h1 { font-size: var(--t-hero); line-height: 1.15; letter-spacing: -.01em; text-align: center; }
 .chat.new > .dim { min-height: 1.5em; max-width: 620px; margin-top: -8px; text-align: center; text-wrap: balance; }
+.examples { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: -8px; }
+.examples .tonal .ic:last-child:not(:first-child) { width: 18px; height: 18px; }
 .chat > .scroll { flex: 1; min-height: 0; }
 .chat > .scroll:focus-visible { outline-offset: -2px; border-radius: 0 0 var(--r-pane) var(--r-pane); }
 
@@ -84,6 +86,7 @@
 @container (max-width: 480px) { .composer.stacked .of { display: none; } }
 @container (max-width: 420px) { .chat:not(.new) .composer.stacked .use { display: none; } }
 @container (max-width: 520px) { .composer .model .effort { display: none; } }
+@container (max-width: 560px) { .composer .eye > span { display: none; } }
 @container (max-width: 480px) { .chat.new h1 { font-size: var(--t-title); } }
 @container (max-width: 440px) {
   .composer .model { width: 28px; padding: 0; flex: none; justify-content: center; }
@@ -317,6 +320,7 @@ button.step:hover > b { text-decoration: underline; text-underline-offset: 3px; 
 .sourcelink > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .about { display: flex; align-items: center; margin: -4px 0 6px -8px; }
 .about .sourcelink { background: var(--tertiary-container); color: var(--on-tertiary-container); min-width: 0; }
+.about span.sourcelink { cursor: default; }
 .about .icon { flex: none; }
 .sourcelink[aria-expanded] .ic:last-child { transition: transform var(--fast) var(--spring); }
 .sourcelink[aria-expanded=true] .ic:last-child { transform: rotate(90deg); }

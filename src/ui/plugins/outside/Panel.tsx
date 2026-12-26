@@ -27,14 +27,49 @@ interface PanelProps {
   children?: ReactNode;
 }
 
-/** A screen of a plugin from outside. It is a view of the app, which lies over this, below a bar that is always Puffin's. */
-export function Panel({ plugin, file, origin: { projectId, chatId }, text = null, isInView, opens = null, isBeside, children }: PanelProps) {
-  const { id: pluginId, manifest: { name } } = plugin;
-  const { hash } = plugin.outside!;
+/** A screen of a plugin from outside, below a bar that is always Puffin's. */
+export function Panel({ plugin, children, ...rest }: PanelProps) {
+  const { name } = plugin.manifest;
+  return (
+    <div className="webview">
+      <div className="panelbar">
+        <Icon name={iconOf(plugin.manifest)} />
+        <b dir="auto">{name}</b>
+        <small>Plugin</small>
+        {children}
+      </div>
+      <PanelView pluginId={plugin.id} hash={plugin.outside!.hash} name={name} {...rest}>
+        <button type="button" className="text" onClick={() => void turn(plugin, false)}>
+          Turn off
+        </button>
+      </PanelView>
+    </div>
+  );
+}
+
+interface PanelViewProps extends Omit<PanelProps, 'plugin'> {
+  pluginId: string;
+  hash: string;
+  name: string;
+  /** Dark in a light window, or the other way round. */
+  isOther?: boolean;
+  /** It opens, but nobody sees it yet. */
+  isWaiting?: boolean;
+  /** It is there, or it never will be. */
+  onThere?: () => void;
+  /** Beside "Reload", when it ended. */
+  children?: ReactNode;
+}
+
+/** The screen itself. It is a view of the app, which lies over this. */
+export function PanelView({ pluginId, hash, name, file, origin: { projectId, chatId }, text = null, isInView, opens = null, isBeside, isOther = false, isWaiting = false, onThere, children }: PanelViewProps) {
   const element = useRef<HTMLDivElement>(null);
   const picture = useRef<HTMLImageElement>(null);
   const stage = useRef<Stage | null>(null);
-  const inView = useRef(isInView);
+  const isSeen = isInView && !isWaiting;
+  const inView = useRef(isSeen);
+  const there = useRef(onThere);
+  const wasOther = useRef(false);
   const place = useRef(opens);
   const [panelId, setPanelId] = useState<string | null>(null);
   const [problem, setProblem] = useState<Problem | null>(null);
@@ -64,8 +99,13 @@ export function Panel({ plugin, file, origin: { projectId, chatId }, text = null
           },
         });
         setPanelId(id);
+        there.current?.();
       },
-      (error: unknown) => !isOver && setProblem(toProblem(error)),
+      (error: unknown) => {
+        if (isOver) return;
+        setProblem(toProblem(error));
+        there.current?.();
+      },
     );
     return () => {
       isOver = true;
@@ -84,9 +124,20 @@ export function Panel({ plugin, file, origin: { projectId, chatId }, text = null
     };
   }, [panelId]);
   useLayoutEffect(() => {
-    inView.current = isInView;
-    stage.current?.set({ isInView, isThere: true, isBusy: false });
-  }, [isInView]);
+    inView.current = isSeen;
+    stage.current?.set({ isInView: isSeen, isThere: true, isBusy: false });
+  }, [isSeen]);
+  useEffect(() => {
+    there.current = onThere;
+  }, [onThere]);
+  useEffect(() => {
+    if (!panelId) wasOther.current = false;
+    else if (isOther !== wasOther.current) {
+      wasOther.current = isOther;
+      tellPanel('dress', { panelId, isOther });
+      stage.current?.changed();
+    }
+  }, [panelId, isOther]);
 
   const reload = () => {
     setProblem(null);
@@ -100,30 +151,20 @@ export function Panel({ plugin, file, origin: { projectId, chatId }, text = null
   };
 
   return (
-    <div className="webview">
-      <div className="panelbar">
-        <Icon name={iconOf(plugin.manifest)} />
-        <b dir="auto">{name}</b>
-        <small>Plugin</small>
-        {children}
-      </div>
-      <div ref={element} className="webbody" role="group" aria-label={panelId ? `${name}. Enter goes into it.` : name} aria-busy={wasInView && !panelId && !problem} tabIndex={problem ? -1 : 0} data-first={(!problem && !isBeside) || undefined} onKeyDown={onKeyDown}>
-        <img ref={picture} className="still" alt="" hidden={!panelId} />
-        {problem && (
-          <div className="empty" role="alert">
-            <h2>{problem.message}</h2>
-            {problem.fix && <p>{problem.fix}</p>}
-            <div className="row">
-              <button type="button" className="tonal" onClick={reload}>
-                Reload
-              </button>
-              <button type="button" className="text" onClick={() => void turn(plugin, false)}>
-                Turn off
-              </button>
-            </div>
+    <div ref={element} className="webbody" role="group" aria-label={panelId ? `${name}. Enter goes into it.` : name} aria-busy={wasInView && !panelId && !problem} tabIndex={problem ? -1 : 0} data-first={(!problem && !isBeside) || undefined} onKeyDown={onKeyDown}>
+      <img ref={picture} className="still" alt="" hidden={!panelId} />
+      {problem && (
+        <div className="empty" role="alert">
+          <h2>{problem.message}</h2>
+          {problem.fix && <p>{problem.fix}</p>}
+          <div className="row">
+            <button type="button" className="tonal" onClick={reload}>
+              Reload
+            </button>
+            {children}
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   );
 }

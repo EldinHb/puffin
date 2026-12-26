@@ -229,7 +229,8 @@ export class Puffin {
 }
 
 export const makeHome = () => mkdtempSync(join(tmpdir(), 'puffin-app-'));
-export const removeHome = (home: string) => rmSync(home, { recursive: true, force: true, maxRetries: 10 });
+/** With what Puffin made beside it: the copies of chats, and the plugins that are being made. */
+export const removeHome = (home: string) => ['', '-copies', '-plugins'].forEach((end) => rmSync(`${home}${end}`, { recursive: true, force: true, maxRetries: 10 }));
 
 /** `puffin` is a first launch; `garden` has a folder chosen too. */
 export const test = base.extend<{ puffin: Puffin; garden: Puffin }>({

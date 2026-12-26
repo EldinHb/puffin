@@ -1,7 +1,7 @@
 import { toProblem } from '../../protocol/index.ts';
 import { engineState } from '../client.ts';
 import { openChanges } from '../changes/open.ts';
-import { modeOf, newChat, openFolder, openNewChat, removeChat, setLimit, stopTurn } from '../chat/actions.ts';
+import { modeOf, newChat, openFolder, openNewChat, openPluginStart, removeChat, setLimit, stopTurn } from '../chat/actions.ts';
 import { limitChoices, limitName, whyNoLimit } from '../chat/limit.ts';
 import { MODE_ICONS } from '../chat/modes.ts';
 import { addRepositoryIn, placeOfTab } from '../chat/repositories.ts';
@@ -11,6 +11,7 @@ import { iconNamed } from '../icons/named.ts';
 import { focusBack, focusInside, isWritingInTab } from '../lib/focus.ts';
 import type { IconName } from '../icons/icons.ts';
 import { addPlugin } from '../manage/manage.ts';
+import { openPreview, studioOf } from '../studio/studio.ts';
 import { even, focusedPane, toggleZoom, turnTab } from '../panes/tree.ts';
 import { activeTab, canSplit, currentLayout, paneCount, setLayout, splitFocused, type Tab } from '../panes/workspace.ts';
 import { remember, renaming, showSide, side, showSnack, toggleSide, undo, undos } from '../shell/state.ts';
@@ -167,6 +168,7 @@ export function allCommands(): Command[] {
     { id: 'chat', name: 'New chat', icon: 'add', key: 'C', leaves: true, run: newChat },
     { id: 'folder', name: 'Open a folder', also: 'project add', icon: 'folder_open', leaves: true, run: () => void openFolderInNewChat() },
     { id: 'add-plugin', name: 'Add a plugin', also: 'install extension theme', icon: 'extension', leaves: true, run: addPlugin },
+    { id: 'make-plugin', name: 'Make a plugin', also: 'plugin studio new create extension theme panel tool', icon: 'extension', leaves: true, run: () => openPluginStart() },
     { id: 'right', cannot: !canSplit('right') && TOO_SMALL, name: 'Split right', also: 'pane vertical', icon: 'splitscreen_right', key: '|', run: () => splitFocused('right') },
     { id: 'down', cannot: !canSplit('bottom') && TOO_SMALL, name: 'Split down', also: 'pane horizontal bottom', icon: 'splitscreen_bottom', key: '-', run: () => splitFocused('bottom') },
     {
@@ -185,6 +187,7 @@ export function allCommands(): Command[] {
     { id: 'side', name: side.get().isOpen ? 'Hide the sidebar' : 'Show the sidebar', also: 'toggle panel', icon: 'dock_to_right', key: 'S', run: toggleSide },
     ...(tab.kind === 'chat' && tab.about ? chatCommands(tab.about) : []),
     ...changesCommand(tab),
+    ...(tab.kind === 'chat' && studioOf(tab.about) ? [{ id: 'preview', name: 'Show the preview of this plugin', also: 'plugin studio live', icon: 'visibility', leaves: true, run: () => openPreview(tab.about!) } satisfies Command] : []),
     ...modeCommands(tab),
     ...(tab.about === null ? repositoryCommand(tab) : []),
     ...limitCommands(tab),
