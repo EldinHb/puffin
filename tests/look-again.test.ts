@@ -4,6 +4,8 @@ import { expect, test, vi } from 'vitest';
 import { git as run, GitError } from '../src/engine/git.ts';
 import type * as Git from '../src/engine/git.ts';
 import { logFault } from '../src/engine/log.ts';
+import { Worktrees } from '../src/engine/worktrees.ts';
+import type { ChangedFile } from '../src/protocol/index.ts';
 import { accept, begin, copy, filesIn, git, gitIn, project, result } from './worktree-client.ts';
 
 // Git fails while Puffin looks at what a turn changed, as on a computer that is very busy.
@@ -21,7 +23,7 @@ vi.mock('../src/engine/git.ts', async (original) => {
   return { ...real, git };
 });
 
-const killed = () => new GitError('rev-list', null, '');
+const killed = (command = 'rev-list') => new GitError(command, null, '');
 
 test('a git command that fails once without a reason does not fail the turn, and the log says how it ended', async () => {
   const begun = await begin('echo one > one.txt');
@@ -72,6 +74,17 @@ test.each(['--walk-reflogs', '--max-count=1', '--remotes', '--get-regexp', 'HEAD
   expect(items).toContainEqual(expect.objectContaining({ kind: 'step', title: 'Keep commits on side in the copy' }));
   expect(result(begun).repositories[0]!.skippedHooks).toEqual(['pre-commit']);
   expect(filesIn(begun)).toEqual(['added one.txt', 'added two.txt']);
+});
+
+test('a clashing file that is not in the commit is shown all the same, and a git that did not start is no such file', async () => {
+  type Shown = (this: { repositoryOf: () => Promise<string> }, mine: object, files: never[], clashes: string[], commit: string) => Promise<ChangedFile[]>;
+  const { withClashing } = Worktrees.prototype as unknown as { withClashing: Shown };
+  const show = () => withClashing.call({ repositoryOf: () => Promise.resolve(project) }, { repositoryId: 'r', worktree: { top: project, folder: project } }, [], ['a.txt', 'gone.txt'], 'HEAD');
+  const all = ['a.txt', 'gone.txt'].map((path) => ({ path, added: 0, removed: 0, change: 'changed' }));
+  expect(await show()).toEqual(all);
+  failing = { times: 1, how: () => killed('cat-file'), word: 'blob', after: project };
+  await expect(show()).rejects.toThrow('cat-file failed');
+  failing = null;
 });
 
 test('the log says which git command failed, how it ended and who asked, and nothing that git said', async () => {
