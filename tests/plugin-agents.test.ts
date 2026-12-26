@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { platform, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { asksItself } from '../src/engine/agents/claude-tools.ts';
 import { PluginTools } from '../src/engine/plugin-agents.ts';
 import type { ToolTurn } from '../src/plugin-api/index.ts';
 import { Manifest, type ApprovalItem, type Chat, type StepItem } from '../src/protocol/index.ts';
@@ -178,4 +179,8 @@ test('the played plugin for agents has no faults', async () => {
   const { proposal } = await client.ask('lookAtPlugin', { from: 'https://example.com/garden-notes' });
   expect(proposal.findings).toEqual([]);
   expect(proposal.manifest!.agent!.skills[0]!.text).toContain('Tall plants go to the north');
+});
+
+test('an adapter leaves the question to a tool of a plugin of Puffin, and to nothing that only looks like one', () => {
+  expect(['mcp__puffin__plugin_guest_look', 'mcp__puffin__plugin_skill', 'mcp__puffin__browser_open', 'mcp__puffin__push', 'mcp__puffin__git', 'mcp__other__plugin_guest_look', 'plugin_guest_look', 'x mcp__puffin__plugin_a'].map(asksItself)).toEqual([true, true, true, false, false, false, false, false]);
 });

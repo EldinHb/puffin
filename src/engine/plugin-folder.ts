@@ -189,7 +189,7 @@ function checkAgent({ agent, code, commands, permissions, id }: Manifest, files:
   if (tools.length && code === undefined) fault('tools', 'Only code can do this. Name it: "code": "main.js".');
   for (const [index, one] of tools.entries()) {
     const where = `tools.${index}`;
-    if (!/^[a-z][a-z0-9_]*$/.test(one.name) || toolName(id, one.name).length > MOST_TOOL_NAME) fault(`${where}.name`, `This has to be a name of small letters, digits and _ only. “${toolName(id, 'name')}” can be ${MOST_TOOL_NAME} characters at most.`);
+    if (!/^[a-z][a-zA-Z0-9]*$/.test(one.name) || toolName(id, one.name).length > MOST_TOOL_NAME) fault(`${where}.name`, `This has to be a name such as findNote, of letters and digits only. “${toolName(id, 'name')}” can be ${MOST_TOOL_NAME} characters at most.`);
     if (tools.findIndex(({ name }) => name === one.name) !== index || commands.some((other) => other.runs && other.id === one.name)) fault(`${where}.name`, `Its code would have two things with the name “${shown(one.name)}”.`);
     line(`${where}.title`, one.title, 60);
     words(`${where}.description`, one.description, 1000);

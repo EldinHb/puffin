@@ -109,8 +109,11 @@ export class PluginTools {
   }
 }
 
-/** As agents know it. The checker keeps it short enough for all of them. */
-export const toolName = (pluginId: string, name: string) => `plugin_${pluginId}_${name}`;
+/**
+ * As agents know it. The checker keeps it short enough for all of them, and keeps `_` out of `name`, so that no two are
+ * the same. Without a `-`, since Codex shows its model `_` instead, and instructions can name a tool for all agents.
+ */
+export const toolName = (pluginId: string, name: string) => `plugin_${pluginId.replaceAll('-', '_')}_${name}`;
 
 /** In what the user agreed to, not in the words of the plugin. */
 function canDo(manifest: Manifest): string {
@@ -120,7 +123,7 @@ function canDo(manifest: Manifest): string {
 
 function inputOf({ input }: PluginTool): z.ZodRawShape {
   return Object.fromEntries(input.map(({ name, about, isOptional, ...field }) => {
-    const type = field.type === 'text' ? z.string().max(100_000) : field.type === 'number' ? z.number() : field.type === 'switch' ? z.boolean() : z.enum(field.choices as [string, ...string[]]);
+    const type: z.ZodType = field.type === 'text' ? z.string().max(100_000) : field.type === 'number' ? z.number() : field.type === 'switch' ? z.boolean() : z.enum(field.choices as [string, ...string[]]);
     return [name, (isOptional ? type.nullable().default(null) : type).describe(about)];
   }));
 }
