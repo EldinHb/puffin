@@ -43,7 +43,8 @@ const teamAgent = agentThat(async ({ prompt, repositories: [{ folder }], team, s
     team!.changeTasks({ add: [], drop: ['Ones task'], give: [] });
   } else if (text.startsWith('{')) {
     events.text('answer', await team!.propose(JSON.parse(text) as Plan));
-  } else if (text.startsWith('You lead a team')) events.text('told', 'It is together.');
+  } else if (text.includes('The user writes:')) events.text('output', (await run(text.split('The user writes:').at(-1)!, folder, signal)) || 'done');
+  else if (text.startsWith('You lead a team')) events.text('told', 'It is together.');
   else events.text('output', (await run(text, folder, signal)) || 'done');
 });
 const tasks = new Map<string, string>();
