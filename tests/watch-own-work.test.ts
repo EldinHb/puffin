@@ -66,6 +66,7 @@ test.each([
   ['in its place', 'echo more >> local.cfg'],
   ['as a new file', 'cat local.cfg > new && echo more >> new && mv new local.cfg'],
   ['with another name', 'mv local.cfg shown.cfg'],
+  ['copied', 'cp local.cfg shown.cfg'],
 ])('the user is asked by name when the agent changes such a file: %s', async (_, command) => {
   const one = await begun();
   does(command);
@@ -73,7 +74,37 @@ test.each([
   const text = await go(one);
   expect(text).toMatch(/(local|shown)\.cfg, which was in the copy before the agent began/);
   expect(text).not.toContain('built.js');
+  expect(notesOf(one).filter((note) => note.startsWith('The same as local.cfg'))).toHaveLength(command.startsWith('cp') ? 1 : 0);
   expect(pushed().filter((path) => /cfg|out/.test(path))).toHaveLength(1);
+});
+
+test.each([
+  ['moved out of it', 'mv secrets/key.txt shown.txt', 'shown.txt'],
+  ['copied', 'cp secrets/key.txt shown.txt', 'shown.txt'],
+  ['changed inside', 'echo more >> secrets/key.txt', 'secrets/key.txt'],
+])('the user is asked about a file from a folder that they chose to copy: %s', async (_, command, name) => {
+  write('secrets/key.txt', PRIVATE);
+  write('secrets/other.txt', `${PRIVATE}more\n`);
+  write('.gitignore', 'secrets/\n');
+  git('add', '.gitignore');
+  git('commit', '-qm', 'ignore');
+  const one = await watched({ withLeftOut: true });
+  await one.client.ask('updateRepository', { repositoryId: one.repositoryId, copies: ['secrets'] });
+  does(command);
+  thread('Do it.');
+  const text = await go(one);
+  expect(text).toContain(`${name}, which was in the copy before the agent began`);
+  expect(text).not.toContain('other.txt');
+  expect(pushed().filter((path) => /shown|secrets/.test(path))).toEqual([name]);
+});
+
+test('a round in which the agent only worked in such a folder says so', async () => {
+  const one = await begun();
+  does('echo mine > out/mine.js');
+  thread('Do it.');
+  const card = await asked(one.client, one.chatId, 'unclear');
+  expect(card.text).toContain(`but nothing changed that Puffin sends. Left out, because the setup made it: out/. Left out, because Puffin copied it from your folder: local.cfg. ${IN_FOLDER}`);
+  expect(pushed()).not.toContain('out/mine.js');
 });
 
 test('a line that the agent takes out of .gitignore is asked, and what it hid does not go along', async () => {
