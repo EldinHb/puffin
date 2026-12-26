@@ -96,7 +96,10 @@ Asked in the fixed window of the prototype, answered over a channel that no plug
 | Ask | Free | Asks each time. After a no, not again in that turn |
 | Accept edits, Auto | Free | Asks once per chat |
 | Full access | Free | Free |
+| A scheduled run | As its mode | As its mode; a question waits for you |
 | A worker, a lead until its team is done, a watch | None at first | None at first |
+
+This is looked at in each call: a lead whose team begins during its turn is refused from then on, with a sentence. Unlike these tools, the browser stays with the lead.
 
 - **Puffin without added plugins** (after two crashes, or with Shift) counts in the engine too: `leaveOutPlugins`. No agent gets anything of them until Puffin is opened as usual.
 - **Words of a plugin never widen a mode**, and none can choose a mode.
