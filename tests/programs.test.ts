@@ -4,10 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, beforeEach, expect, test } from 'vitest';
-import { identify, startOf } from '../src/engine/leftovers.ts';
-import { foundIn, plain, Programs } from '../src/engine/programs.ts';
+import { identify, spawnRecorded, startOf } from '../src/engine/leftovers.ts';
+import { foundIn, isServer, plain, Programs } from '../src/engine/programs.ts';
 import { Store } from '../src/engine/store.ts';
-import { eventually, online, replaced, start, startChat, stop, TestClient, until } from './engine-client.ts';
+import { agentThat, eventually, online, replaced, start, startChat, stop, TestClient, until } from './engine-client.ts';
 
 // What an agent leaves running, with real processes. The scripted agent starts them as a command of an agent does.
 
@@ -281,6 +281,56 @@ test('without the folder, the words of the agent around it, and what looks like 
     ['/usr/bin/curl -u me:pw https://me:p@w@localhost/x', '/usr/bin/curl', 'curl -u me:••• https://•••@localhost/x'],
   ];
   for (const [command, name, shown] of cases) expect(plain(command, name, [at])).toBe(shown);
+});
+
+test('work with a server of its own is no server, and neither is what a debugger can look into', () => {
+  const one = (pid: number, parent: number, program: string) => ({ pid, parent, group: 1, program, started: '2026-12-26T10:00:00.000Z' });
+  const serves = (listed: ReturnType<typeof one>[], ports: [number, number[]][], commands: [number, string][]) => isServer(listed[0]!, listed, new Map(ports), new Map(commands));
+  const three = [one(1, 0, 'npm'), one(2, 1, '/bin/sh'), one(3, 2, 'node')];
+  expect(serves(three, [[3, [5173]]], [[1, 'npm run dev'], [3, 'node vite']])).toBe(true);
+  expect(serves(three, [[3, [5173]]], [[1, 'node /opt/homebrew/bin/npm run dev'], [3, 'node vite']])).toBe(true);
+  expect(serves(three, [], [[1, 'npm run dev'], [3, 'node vite']])).toBe(false); // Not yet.
+  // Playwright starts the server that it tests.
+  const test = [...three, one(4, 3, 'node')];
+  expect(serves(test, [[4, [5173]]], [[1, 'npm test'], [3, 'node playwright test'], [4, 'node vite']])).toBe(false);
+  expect(serves([one(1, 0, '/bin/zsh'), one(2, 1, 'node'), one(3, 1, 'node')], [[2, [5173]]], [])).toBe(false);
+  const node = [one(1, 0, 'node')];
+  expect(serves(node, [[1, [9229]]], [[1, 'node --inspect work.js']])).toBe(false);
+  expect(serves(node, [[1, [9229, 5173]]], [[1, 'node --inspect=0 web.js']])).toBe(true);
+  expect(serves(node, [[1, [5173]]], [[1, 'node web.js']])).toBe(true);
+});
+
+test('a server that the agent waited for: the chat says once that it ended, and nothing when the user stopped it', async () => {
+  const waits = agentThat(async (_, events) => {
+    const agent = spawnRecorded('/bin/sh', [], {}, (pid) => events.process(pid));
+    for (const name of ['web', 'api']) {
+      const step = { action: 'command' as const, title: 'Run a command', detail: name, output: null };
+      events.step(name, { ...step, state: 'working' });
+      agent.stdin.write(`${program(name, 'port')} > /dev/null 2>&1 < /dev/null &\n`);
+      await pidOf(name);
+      events.step(name, { ...step, state: 'done' });
+    }
+    // It stays, as they are its children.
+    await eventually(async () => expect(await events.staysFor(true)).toBe(true));
+  });
+  stop();
+  await start(0, waits);
+  let client = await online();
+  const chatId = await startChat(client, 'Go.');
+  await until(client, chatId, 'Done');
+  const [web, api] = [await pidOf('web'), await pidOf('api')];
+  await eventually(() => expect(running(client, chatId)).toHaveLength(2));
+  stop(); // It is still known after a crash.
+  await start(0, waits);
+  client = await online();
+  await client.ask('loadChat', { chatId });
+  const steps = () => client.chat(chatId).items.filter((item) => item.kind === 'step' && item.title.endsWith('ended'));
+  await client.ask('stopProgram', { chatId, programId: running(client, chatId).find(({ id }) => id.startsWith(`${api}-`))!.id });
+  expect(steps()).toEqual([]);
+  process.kill(web, 'SIGKILL');
+  await eventually(() => expect(steps()).toMatchObject([{ title: 'A program ended', detail: expect.stringContaining(' web port') as string, about: 'This ended after the turn. The agent hears of it with your next message.' }]));
+  await sleep(1500);
+  expect(steps()).toHaveLength(1);
 });
 
 test('a shell counts only when nothing that it began is there, or when it begins that again and again', () => {

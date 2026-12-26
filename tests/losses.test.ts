@@ -259,6 +259,31 @@ test('taking over the lock of a dead engine never touches that of one that came 
   expect([isFirst, seen.every(Boolean), readFileSync(lock, 'utf8')]).toEqual([true, true, mark]);
 });
 
+test('the lock names the start as engines before UTC read it, and an engine that lives keeps it in both forms', async () => {
+  const own = join(folder, '.git');
+  const lock = join(own, 'index.lock');
+  const inZone = (pid: number) => execFileSync('/bin/ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', env: { LC_ALL: 'C' } }).trim();
+  const { identify } = await import('../src/engine/leftovers.ts');
+  const ours = await lockIndex(own);
+  const { started, startedUtc } = JSON.parse(readFileSync(lock, 'utf8')) as Record<string, string>;
+  expect([started, startedUtc]).toEqual([inZone(process.pid), identify(process.pid)!.started]);
+  await ours.open();
+  const other = spawn('/bin/sleep', ['60'], { stdio: 'ignore' });
+  try {
+    const { started: utc, ...rest } = identify(other.pid!)!;
+    const old = { ...rest, started: inZone(other.pid!) };
+    // Also when the other one wrote its lock in another time zone.
+    for (const holder of [old, { ...old, startedUtc: utc }, { ...rest, started: 'Fri Dec 25 01:02:03 2026', startedUtc: utc }]) {
+      writeFileSync(lock, JSON.stringify({ ...holder, id: 'other' }));
+      expect((await problemOf(lockIndex(own)))?.message).toContain('Another git command is busy');
+    }
+    writeFileSync(lock, JSON.stringify({ ...old, startedUtc: '2026-12-01T00:00:00.000Z', id: 'other' })); // Its number belongs to another one by now.
+    await (await lockIndex(own)).open();
+  } finally {
+    other.kill();
+  }
+});
+
 test('of many that find the lock of a dead engine, only one at a time is inside', async () => {
   const own = join(folder, '.git');
   const lock = join(own, 'index.lock');

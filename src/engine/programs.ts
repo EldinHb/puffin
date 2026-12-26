@@ -18,15 +18,18 @@ const IS_NEW = 60_000;
 const RECORD = 'programs';
 const LONGEST_COMMAND = 300;
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'fish']);
+const isShell = ({ program }: Listed) => SHELLS.has(basename(program).replace(/^-/, ''));
 
 /** What the next engine has to know. */
-type Saved = Record<string, { pids: [number, string][]; programs: Program[] }>;
+type Saved = Record<string, { pids: [number, string][]; programs: Program[]; awaited?: string[] }>;
 /** One in the list, with all processes that end with it. */
 type Found = Program & { pids: number[] };
 
 export class Programs {
   private readonly trees = new Map<string, Set<ProcessTree>>();
   private readonly found = new Map<string, Found[]>();
+  /** By id: the agent would have heard of their end, but its turn is over. */
+  private readonly awaited = new Set<string>();
   private timer: NodeJS.Timeout | undefined;
   private looking: Promise<void> | null = null;
 
@@ -34,6 +37,8 @@ export class Programs {
     private readonly store: Store,
     /** Where the chat works. Commands are shown without it. */
     private readonly foldersOf: (chatId: string) => string[],
+    /** Some that the agent waited for ended, and not because of us. */
+    private readonly onEnded: (chatId: string, programs: Program[]) => void = () => {},
   ) {}
 
   /** For the window, in the order in which they began. */
@@ -62,6 +67,7 @@ export class Programs {
       const [first, ...others] = mine.filter((one) => all.some(({ pid, started }) => pid === one.pid && started === one.started));
       if (first) this.trees.set(chatId, new Set([ProcessTree.of(this.store, [first, ...others])]));
     }
+    for (const [, { awaited }] of chats) for (const id of awaited ?? []) this.awaited.add(id);
     await this.look();
     await endLeftBehind(this.store, staying.flatMap(({ mine }) => mine));
     this.save(); // What ended is told once.
@@ -71,17 +77,23 @@ export class Programs {
     }));
   }
 
-  /** At the end of a turn of this chat. */
-  async add(chatId: string, tree: ProcessTree, commands: Command[]) {
+  /** At the end of a turn of this chat. `isAwaited`: the agent still waited for what it left. */
+  async add(chatId: string, tree: ProcessTree, commands: Command[], isAwaited = false) {
+    const before = new Set(this.of(chatId).map(({ id }) => id));
     if (!(await tree.leave(commands)) || !this.store.isOpen) return;
     this.trees.set(chatId, (this.trees.get(chatId) ?? new Set()).add(tree));
     this.save();
     await sleep(JUST_ENDING); // Such as what git does after a commit: that is never shown.
-    if (this.store.isOpen) await this.lookNow();
+    if (!this.store.isOpen) return;
+    await this.lookNow();
+    if (!isAwaited || !this.store.isOpen) return;
+    for (const { id } of this.of(chatId)) if (!before.has(id)) this.awaited.add(id);
+    this.save();
   }
 
   async stop(chatId: string, programId: string) {
     const one = this.found.get(chatId)?.find(({ id }) => id === programId);
+    this.awaited.delete(programId);
     if (one) await Promise.all([...(this.trees.get(chatId) ?? [])].map((tree) => tree.endSome(one.pids)));
     await this.lookNow();
   }
@@ -90,6 +102,7 @@ export class Programs {
   async stopAll(chatId: string): Promise<Program[]> {
     const trees = [...(this.trees.get(chatId) ?? [])];
     const programs = this.of(chatId);
+    for (const { id } of programs) this.awaited.delete(id);
     this.trees.delete(chatId);
     this.show(chatId, []);
     await Promise.all(trees.map((tree) => tree.end()));
@@ -167,10 +180,17 @@ export class Programs {
     if (now.length) this.found.set(chatId, now);
     else this.found.delete(chatId);
     if (!isDeepStrictEqual(before, this.of(chatId))) this.store.announce({ type: 'programs', chatId, programs: this.of(chatId) });
+    const ended = before.filter(({ id }) => this.awaited.has(id) && !now.some((one) => one.id === id));
+    for (const { id } of ended) this.awaited.delete(id);
+    if (ended.length) this.onEnded(chatId, ended);
   }
 
   private save() {
-    const now: Saved = Object.fromEntries([...this.trees].map(([chatId, trees]) => [chatId, { pids: [...trees].flatMap((tree) => tree.stayed()), programs: this.of(chatId) }]));
+    const now: Saved = Object.fromEntries([...this.trees].map(([chatId, trees]) => {
+      const programs = this.of(chatId);
+      const awaited = programs.map(({ id }) => id).filter((id) => this.awaited.has(id));
+      return [chatId, { pids: [...trees].flatMap((tree) => tree.stayed()), programs, ...(awaited.length && { awaited }) }];
+    }));
     const text = JSON.stringify(now);
     if ((this.store.setting(RECORD) ?? '{}') !== text) this.store.setSetting(RECORD, text);
   }
@@ -189,7 +209,7 @@ export function foundIn(alive: Listed[]): { top: Listed; pids: number[] }[] {
   const above = (one: Listed) => byPid.get(one.parent) ?? (one.group === one.pid ? undefined : byPid.get(one.group));
   const under = (one: Listed) => alive.filter((other) => other !== one && above(other) === one);
   const whole = (one: Listed): number[] => [one.pid, ...under(one).flatMap(whole)];
-  const isWrapper = (one: Listed) => SHELLS.has(basename(one.program).replace(/^-/, '')) && under(one).length > 0 && under(one).every(({ started }) => Date.parse(started) - Date.parse(one.started) <= 2000);
+  const isWrapper = (one: Listed) => isShell(one) && under(one).length > 0 && under(one).every(({ started }) => Date.parse(started) - Date.parse(one.started) <= 2000);
   const open = (one: Listed, shells: number[]): { top: Listed; pids: number[] }[] => {
     if (!isWrapper(one)) return [{ top: one, pids: [...shells, ...whole(one)] }];
     const inside = under(one);
@@ -229,10 +249,26 @@ async function commandsOf(pids: number[]): Promise<Map<number, string>> {
   }));
 }
 
-/** Whether each program among these waits on a port. */
+/** Whether each program among these is a server itself. */
 export async function onlyServers(listed: Listed[]): Promise<boolean> {
-  const ports = await portsOf(listed.map(({ pid }) => pid));
-  return foundIn(listed).every(({ pids }) => pids.some((pid) => ports.has(pid)));
+  const pids = listed.map(({ pid }) => pid);
+  const [ports, commands] = await Promise.all([portsOf(pids), commandsOf(pids)]);
+  return foundIn(listed).every(({ top }) => isServer(top, listed, ports, commands));
+}
+
+/** What only runs one other program: npm and the like. */
+const RUNNER = /^(?:\S*\/)?(?:node\s+(?:\S*\/)?)?(?:npm|npx|pnpm|pnpx|yarn|bunx|bun run)(?:-cli)?(?:\.c?js)?(?:\s|$)/;
+const DEBUGGED = /\s--inspect(?:-brk|-wait)?(?:[=\s]|$)/;
+
+/**
+ * Work can have a server of its own, such as a test in a browser or a build. So it has to listen itself, or be a shell or
+ * npm around the one that does. The port of a debugger does not count.
+ */
+export function isServer(one: Listed, listed: Listed[], ports: Map<number, number[]>, commands: Map<number, string>): boolean {
+  const command = commands.get(one.pid) ?? '';
+  if (new Set(ports.get(one.pid)).size > (DEBUGGED.test(command) ? 1 : 0)) return true;
+  const [inside, ...others] = listed.filter(({ parent }) => parent === one.pid);
+  return inside !== undefined && !others.length && (isShell(one) || RUNNER.test(command)) && isServer(inside, listed, ports, commands);
 }
 
 /** On which ports each of these waits for a browser or another program. */

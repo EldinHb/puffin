@@ -10,7 +10,7 @@ import { cloneExactly, namedElsewhere } from './clone.ts';
 import { commitAt, isAncestor } from './commits.ts';
 import { asInput, git, GitError, gitFoldersOf, inOneCase, LOCKED, nullIfNone, seeAllFiles, withOwnSettings, type InCopy } from './git.ts';
 import { digestOf, flush, identityOf, ifMissing, isWithin, keptIn, keptInGit, linkNew, moveAside, retell, statOf, writeWhole, type KeptThing } from './kept.ts';
-import { identify, startOf, type AgentProcess } from './leftovers.ts';
+import { identify, localStartOf, startOf, type AgentProcess } from './leftovers.ts';
 import { logFault } from './log.ts';
 import { realPath } from './paths.ts';
 
@@ -997,12 +997,18 @@ async function moveBranch(take: Take) {
 
 /** Exactly our own names: the user can have a file that begins the same. */
 const LOCK_NAME = /^puffin-lock-[0-9a-f]{8}(-old)?$/;
-/** Who made a lock. Each one has an id, so that an engine also knows its own from the one it had before. */
-type Holder = AgentProcess & { id?: string };
+/**
+ * Who made a lock. Each one has an id, so that an engine also knows its own from the one it had before. In the file
+ * `started` is as versions before UTC read it: one of those can work beside this one, and has to see that it is alive.
+ */
+type Holder = AgentProcess & { id?: string; startedUtc?: string };
 /** The ids of the locks of this process. */
 const held = new Set<string>();
 let self: AgentProcess | null = null;
-const ourselves = () => (self ??= identify(process.pid));
+function ourselves(): Holder | null {
+  self ??= identify(process.pid);
+  return self && { ...self, started: localStartOf(self.pid), startedUtc: self.started };
+}
 
 export interface Lock {
   /** False when someone deleted it, as git tells people to do. Then others may have used git meanwhile. */
@@ -1131,7 +1137,7 @@ async function holderOf(lock: string): Promise<Holder | 'git' | null> {
   if (text === null) return (await exists(lock)) ? 'git' : null;
   try {
     const found = JSON.parse(text) as Holder | null;
-    return typeof found?.pid === 'number' && typeof found.started === 'string' ? { ...found, started: startOf(found.started) } : 'git';
+    return typeof found?.pid === 'number' && typeof found.started === 'string' ? { ...found, started: found.startedUtc ?? startOf(found.started) } : 'git';
   } catch {
     return 'git';
   }
