@@ -11,7 +11,8 @@ import { PluginCodes, sandbox, TIMES, type Around } from '../src/engine/plugin-c
 import { Store } from '../src/engine/store.ts';
 import { Manifest, type From } from '../src/protocol/index.ts';
 import { eventually, firstOf, online, openTrusted, start, stop, type TestClient } from './engine-client.ts';
-import { accept, begin, copiesOf, filesIn, git, project, shellAgent, startReal, write } from './worktree-client.ts';
+import { accept, begin, copiesOf, filesIn, git, project, result, shellAgent, startReal, write } from './worktree-client.ts';
+import { beginIn } from './several-client.ts';
 
 // The code of a plugin from outside that has no screen: what it can do, what it cannot, and that nothing of it stays.
 
@@ -154,11 +155,11 @@ puffin.on('where', () => [word, value.project.name, value.chatId]);`, {}, { 'lib
 describe.skipIf(platform() !== 'darwin')('what the command of a plugin changes in the copy of a chat', () => {
   const COMMAND = 'if [ -f stop ]; then echo part > part.txt; sleep 60; fi; echo "by the command" > by-plugin.txt; echo more >> made.txt';
   const NOTHING = 'cat a.txt';
-  async function withPlugin(first: string) {
+  async function withPlugin(first: string, others: string[] = []) {
     stop();
     let store!: Store;
     await start(0, shellAgent, undefined, (its, queue) => copiesOf((store = its), queue), []);
-    const chat = await begin(first);
+    const chat = others.length ? await beginIn(others.map((name) => [name, 'change']), first) : await begin(first);
     const { client, chatId } = chat;
     const source = mkdtempSync(join(tmpdir(), 'puffin-code-'));
     writeFileSync(join(source, 'main.js'), `puffin.on('run', async (given) => { const all = await puffin.call('puffin', 'run', given); return all.ok ? all.value : all.problem.message; });`);
@@ -167,7 +168,7 @@ describe.skipIf(platform() !== 'darwin')('what the command of a plugin changes i
     await client.ask('installPlugin', { proposalId: proposal.id });
     rmSync(source, { recursive: true });
     const from: From = { pluginId: 'guest', hash: proposal.hash, projectId: client.chat(chatId).chat.projectId, chatId: null };
-    const run = async (command: string) => (await client.ask('callPlugin', { pluginId: 'guest', name: 'run', params: { command, chatId }, from })).value;
+    const run = async (command: string, repositoryId?: string) => (await client.ask('callPlugin', { pluginId: 'guest', name: 'run', params: { command, chatId, repositoryId }, from })).value;
     const steps = () => client.chat(chatId).items.flatMap((item) => (item.kind === 'step' && item.title.includes('plugin Guest') ? [item] : []));
     return { ...chat, chat, store, run, steps };
   }
@@ -215,6 +216,28 @@ describe.skipIf(platform() !== 'darwin')('what the command of a plugin changes i
     const next = await online();
     await eventually(() => expect(filesIn({ ...chat, client: next })).toContain('added later.txt'));
     expect(after.itemsOfTurn(after.lastTurn(chatId)!.id).filter((item) => item.kind === 'step' && item.title.includes('plugin Guest'))).toHaveLength(2);
+  });
+
+  test('is not left out of the rest of a half accepted result, also when nobody knows what it changed', async () => {
+    const { chat, chatId, client, store, run, steps } = await withPlugin('echo made > made.txt; touch stop');
+    store.putItem({ ...result(chat), state: 'partly-accepted', problem: { code: 'cannot-accept', message: 'Broken off.', fix: null } });
+    const place = client.chat(chatId).chat.repositories[0]!.worktree!.folder;
+    const running = run(COMMAND).catch(() => {});
+    await eventually(() => expect(existsSync(join(place, 'part.txt'))).toBe(true));
+    await client.ask('setPlugin', { pluginId: 'guest', isOn: false });
+    await running;
+    await eventually(() => expect(steps()).toMatchObject([{ about: expect.stringContaining('was broken off') as string }]));
+    await eventually(() => expect(store.jobs()).toEqual([]));
+    const before = git('rev-parse', 'main');
+    expect(await accept(chat)).toMatchObject({ ok: false, problem: { fix: expect.stringContaining('Send a message') as string } });
+    expect(git('rev-parse', 'main')).toBe(before);
+  });
+
+  test('says in which repository, when there is more than one', async () => {
+    const { client, run, steps } = await withPlugin('echo made > made.txt', ['shed']);
+    const { id } = client.state.repositories.find(({ name }) => name === 'shed')!;
+    expect(await run(COMMAND, id)).toMatchObject({ hasWorked: true });
+    expect(steps()).toMatchObject([{ about: 'This command of the plugin Guest, and not the agent, changed by-plugin.txt, made.txt in the copy of shed in this chat. The result has it now.' }]);
   });
 });
 

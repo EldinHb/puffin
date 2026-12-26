@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { ProblemError, toProblem, type ChangedRepository, type Chat, type FileDiff, type Item, type Params, type Problem, type ResultItem, type TestRun, type Turn, testsOf, visible } from '../protocol/index.ts';
 import { nameInCopy, namesOf, stillClashing } from './clashes.ts';
 import { HalfDoneError, type Accepted, type Copies, type Finished, type TellSaved } from './copies.ts';
+import type { PluginCommand } from './jobs.ts';
 import { logFault } from './log.ts';
 import { repository } from './repositories.ts';
 import { newId, type Store } from './store.ts';
@@ -471,7 +472,7 @@ export class Results {
   }
 
   /** Written down together with what changes the copies, so that the next engine does it when this one cannot any more. */
-  private toShow(chatId: string, { isClean = false, command }: { isClean?: boolean; command?: { plugin: string; text: string } } = {}) {
+  private toShow(chatId: string, { isClean = false, command }: { isClean?: boolean; command?: PluginCommand } = {}) {
     this.store.putJob({ kind: 'look', id: `look-${chatId}`, chatId, ...(isClean && { isClean }), ...(command && { command }) });
   }
 
@@ -479,7 +480,7 @@ export class Results {
    * Runs a command of a plugin in the copies, and shows what came of it: that is not work of the agent, and else
    * Accept would leave it out without a word. `run` returns its answer and what it changed, or null when nobody could look.
    */
-  async withCommand<T>(chatId: string, command: { plugin: string; text: string }, run: () => Promise<{ answer: T; changed: string[] | null }>): Promise<T> {
+  async withCommand<T>(chatId: string, command: PluginCommand, run: () => Promise<{ answer: T; changed: string[] | null }>): Promise<T> {
     if (this.store.jobs().some((job) => job.kind === 'look' && job.chatId === chatId) && !(await this.carryOut(chatId)).isPut) throw UNPUT;
     return this.change(chatId, async () => {
       this.toShow(chatId, { command }); // Until the look, nothing can be accepted. The next engine does it when this one ends.
@@ -533,7 +534,7 @@ export class Results {
     try {
       if (id) await this.refresh(id, 'engine');
       else if (isClean) this.setSeen(chatId);
-      else if (command && changed?.length && this.last(chatId)?.state === 'partly-accepted') this.markUnseen(chatId);
+      else if (command && changed?.length !== 0 && this.last(chatId)?.state === 'partly-accepted') this.markUnseen(chatId);
       else if (await this.hasHidden(chatId)) this.tellHidden(chatId, 'There is work in the copy of this chat that no result shows. Send a message. The next result has all of it.');
     } catch (error) {
       logFault('looking what is in the copies now', error);
@@ -556,10 +557,11 @@ export class Results {
   }
 
   /** Before the look, so that it is said also when that fails. */
-  private tellCommand(chatId: string, { plugin, text }: { plugin: string; text: string }, changed: string[] | null, hasCard: boolean) {
+  private tellCommand(chatId: string, { plugin, text, repository: name }: PluginCommand, changed: string[] | null, hasCard: boolean) {
     const where = hasCard ? 'The result has it now' : 'The next result has it';
+    const at = name ? `the copy of ${name} in this chat` : 'the copy of this chat';
     const names = changed && `${changed.slice(0, MOST_NAMED).join(', ')}${changed.length > MOST_NAMED ? ` and ${changed.length - MOST_NAMED} more` : ''}`;
-    const about = names ? `This command of the plugin ${plugin}, and not the agent, changed ${names} in the copy of this chat. ${where}.` : `This command of the plugin ${plugin} was broken off, or Puffin could not look at what it did. ${where}, if it changed something in the copy of this chat.`;
+    const about = names ? `This command of the plugin ${plugin}, and not the agent, changed ${names} in ${at}. ${where}.` : `This command of the plugin ${plugin} was broken off, or Puffin could not look at what it did. ${where}, if it changed something in ${at}.`;
     this.addStep(chatId, `Run a command of the plugin ${plugin}`, about, text);
   }
 

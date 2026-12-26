@@ -7,7 +7,7 @@ import { fromAgents } from '../../src/engine/teams.ts';
 import type { PlanItem, QuestionItem } from '../../src/protocol/index.ts';
 import { isAlive, test, type RealApp } from './app.ts';
 import { FAKE_TOKEN } from './closed.ts';
-import { patch, run, runOutside, tool } from './scripted-codex.ts';
+import { patch, run, runOutside, search, tool } from './scripted-codex.ts';
 import type { Call } from './scripted-model.ts';
 
 // The real `codex` with a scripted model, so what the agent tries is always the same, and free.
@@ -62,6 +62,19 @@ for (const { mode, asked } of [
     // Eight calls of the scripted model, at the price of the cheapest one.
     expect(real.turn.usage).toMatchObject({ inputTokens: 8000, cachedTokens: 3200, outputTokens: 800, dollars: expect.closeTo(8 * (600 * 0.1 + 400 * 0.01 + 100 * 0.5) / 1e6, 9) as unknown as number });
     expect(readFileSync(join(real.home, 'codex/config.toml'), 'utf8')).toBe(settings);
+  });
+}
+
+for (const mode of ['ask', 'plan']) {
+  test(`codex: a search on the web shows as a step and does not ask in the mode ${mode}, as its text says`, async ({ codex: real }) => {
+    real.modeId = mode;
+    await real.openCodex([[search('tide times')]]);
+    const { description } = real.described!.modes.find(({ id }) => id === mode)!;
+    expect(description).toContain('Searching the web does not ask.');
+    await real.start('Go.');
+    expect(await real.answerAll(false)).toEqual([]);
+    await real.until('Done');
+    expect(steps(real).map(({ title, detail, state }) => [title, detail, state])).toEqual([['Search the web', 'tide times', 'done']]);
   });
 }
 

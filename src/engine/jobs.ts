@@ -40,6 +40,15 @@ export interface SetUp {
   listed: string[];
 }
 
+/** A command that a plugin runs in a copy. */
+export interface PluginCommand {
+  /** Its name. */
+  plugin: string;
+  text: string;
+  /** The name of the repository, when there is more than one. */
+  repository?: string;
+}
+
 /** What the engine is changing. Written down first, so that the next engine can finish it. */
 export type Job =
   /** An Accept. Its id is that of the result. First all takes, then all puts. */
@@ -58,6 +67,6 @@ export type Job =
    * the copies now. Stored in one step with the `put`, and with what these change in the chat. Also before a command
    * of a plugin runs in a copy, because nobody knows what that changes.
    */
-  | { kind: 'look'; id: string; chatId: string; /** There is nothing to look for, only the put. */ isClean?: true; command?: { plugin: string; text: string } }
+  | { kind: 'look'; id: string; chatId: string; /** There is nothing to look for, only the put. */ isClean?: true; command?: PluginCommand }
   /** A copy that goes, or that is still being made. */
   | { kind: 'remove'; id: string; top: string; identity: string; about?: Partial<About>; setUp?: SetUp };

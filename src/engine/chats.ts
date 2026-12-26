@@ -636,11 +636,12 @@ export class Chats {
     if (!one) throw new ProblemError('invalid', 'This chat has several repositories, and the plugin did not say in which.', 'Its author has to repair this.');
     if (!one.worktree) throw new ProblemError('invalid', 'This chat has no copy, so a plugin cannot run anything in it.');
     if (one.access !== 'change') throw new ProblemError('no-access', 'Nothing may change in this repository, in this chat.', 'You can allow that in the settings of the project.');
+    const isOneOfMore = Math.max(repositories.length, this.store.project(this.chat(chatId).projectId)?.repositories.length ?? 0) > 1;
     return this.change(chatId, async (results) => {
       const stop = new AbortController();
       this.testing.set(chatId, stop);
       try {
-        return await results.withCommand(chatId, { plugin, text: command }, async () => {
+        return await results.withCommand(chatId, { plugin, text: command, ...(isOneOfMore && { repository: repository(this.store, one.repositoryId).name }) }, async () => {
           const { top } = this.store.chat(chatId)!.repositories.find(({ repositoryId: id }) => id === one.repositoryId)!.worktree!;
           const look = () => capture(top).then(({ tree }) => tree).catch((error: unknown) => (logFault('looking what a command of a plugin changes', error), null));
           const before = await look();

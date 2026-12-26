@@ -48,9 +48,9 @@ const RESTARTS = 'Puffin starts you again with the new repository. Do nothing mo
 const STOP_TIME = 3000;
 
 const DESCRIPTIONS: Record<string, string> = {
-  ask: 'Asks before edits and commands, unless they only read or a rule allows them. The allow rules in your own Codex settings count too.',
+  ask: 'Asks before edits and commands, unless they only read or a rule allows them. The allow rules in your own Codex settings count too. Searching the web does not ask.',
   edits: 'Changes project files without asking if you can get them back, also with simple commands such as rm and cp. Outside the sandbox, other commands ask.',
-  plan: 'Reads and makes a plan. Edits are refused, and commands that can change something ask.',
+  plan: 'Reads and makes a plan. Edits are refused, and commands that can change something ask. Searching the web does not ask.',
   auto: 'Commands work in the project, without network. When one needs more, another model of Codex judges it, and not you. A push, a post and what no checkpoint has still ask you.',
   full: 'Asks nothing, also not before a push or a change to your own folder. With the sandbox on, leaving it still asks. So does a tool that Puffin cannot read, and the browser asks once for each site where you signed in. Use it only where nothing can be lost.',
 };

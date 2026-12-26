@@ -57,6 +57,9 @@ test('a team that begins during the turn takes the tools and instructions away, 
   expect(await use('plugin_guest_look')).toEqual(GONE);
   expect(await use('plugin_skill', { skill: 'guest/release' })).toEqual(GONE);
   expect([did, steps.at(-1)]).toEqual([1, 'failed']);
+  // A stopped one is not at work, so the answer names what the user can do.
+  chat = chatOf({ team: { state: 'stopped' } });
+  for (const [name, given] of [['plugin_guest_look', {}], ['plugin_skill', { skill: 'guest/release' }]] as const) expect(await use(name, given)).toMatch(/while the team of this chat is stopped\. .*the user can choose Continue, or accept or throw away its result\./);
   expect(all.toolsFor('c', turn)).toEqual([]);
   chat = chatOf({ team: { state: 'done' } });
   expect(await use('plugin_guest_look')).toBe('2');

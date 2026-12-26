@@ -231,18 +231,25 @@ export class Studio {
   private async filesOf(chat: Chat): Promise<Work> {
     const folder = await this.workOf(chat);
     const ignored = (await git(folder, ['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory'])).split('\0').filter(Boolean);
-    const leftOut = [...ignored, ...(await this.madeBySetup(chat, folder))];
-    return { ...(await readFolder(folder, new Set(leftOut.map((path) => path.replace(/\/$/, '').normalize('NFC'))))), leftOut };
+    const { made, changed } = await this.ofSetup(chat, folder);
+    const leftOut = [...ignored, ...made];
+    return { ...(await readFolder(folder, new Set(leftOut.map((path) => path.replace(/\/$/, '').normalize('NFC'))))), leftOut, changed };
   }
 
-  /** Files that the setup of the copy made and nobody changed since. A result leaves them out too. */
-  private async madeBySetup({ id, repositories }: Chat, folder: string): Promise<string[]> {
-    const [began, setup] = ['began', 'setup'].map((when) => this.store.checkpointIn(repositories[0]!.repositoryId, id, `${when}-${id}`));
-    if (!began || !setup) return [];
-    const [before, after] = await Promise.all([began, setup].map(({ repository, commit }) => entriesOf(repository, commit))) as [Map<string, Entry>, Map<string, Entry>];
+  /** Files that are as the setup of the copy left them: new ones, and others that it changed or deleted. A result leaves that out, unless the user has the same by now. */
+  private async ofSetup({ id, repositories }: Chat, folder: string): Promise<{ made: string[]; changed: string[] }> {
     const made: string[] = [];
-    for (const [path, { oid }] of after) if (!before.has(path) && (await isStill(join(folder, path), oid))) made.push(path);
-    return made;
+    const changed: string[] = [];
+    const [began, setup] = ['began', 'setup'].map((when) => this.store.checkpointIn(repositories[0]!.repositoryId, id, `${when}-${id}`));
+    if (!began || !setup) return { made, changed };
+    const ofUser = { repository: repository(this.store, repositories[0]!.repositoryId).folder, commit: 'HEAD' };
+    const [before, after, now] = await Promise.all([began, setup, ofUser].map((one) => entriesOf(one.repository, one.commit))) as [Map<string, Entry>, Map<string, Entry>, Map<string, Entry>];
+    for (const path of new Set([...before.keys(), ...after.keys()])) {
+      const oid = after.get(path)?.oid;
+      if (oid === before.get(path)?.oid || oid === now.get(path)?.oid || !(await isStill(join(folder, path), oid))) continue;
+      (before.has(path) ? changed : made).push(path);
+    }
+    return { made, changed };
   }
 
   private async workOf(chat: Chat): Promise<string> {
@@ -284,23 +291,27 @@ export class Studio {
   }
 }
 
-/** Whether this is an ordinary file with what git knows by this name. */
-async function isStill(path: string, oid: string): Promise<boolean> {
-  if (!(await lstat(path).catch(() => null))?.isFile()) return false;
+/** Whether this is an ordinary file with what git knows by this name. Without a name: whether it is not there. */
+async function isStill(path: string, oid: string | undefined): Promise<boolean> {
+  const about = await lstat(path).catch(() => null);
+  if (oid === undefined) return !about;
+  if (!about?.isFile()) return false;
   const text = await readFile(path);
   return createHash(oid.length === 40 ? 'sha1' : 'sha256').update(`blob ${text.length}\0`).update(text).digest('hex') === oid;
 }
 
-type Work = PluginFiles & { /** Folders end with a `/`. */ leftOut: string[] };
+type Work = PluginFiles & { /** Folders end with a `/`. */ leftOut: string[]; /** By the setup. */ changed: string[] };
 
-/** What the plugin names and does not have, because it is left out. */
-function missed({ files, leftOut }: Work): Finding[] {
+/** What the plugin names and does not have, because it is left out, and what it has and Accept leaves out. */
+function missed({ files, leftOut, changed }: Work): Finding[] {
   const texts = [...files].flatMap(([path, text]) => (/\.(json|html|js|mjs|css|svg|md)$/i.test(path) ? [[path, text.toString()] as const] : []));
-  return leftOut.flatMap((path): Finding[] => {
+  const names = `${changed.slice(0, 3).map(shown).join(', ')}${changed.length > 3 ? ` and ${changed.length - 3} more` : ''}`;
+  const ofSetup: Finding[] = changed.length ? [{ level: 'warning', where: shown(changed[0]!), message: `${names} ${changed.length === 1 ? 'is' : 'are'} as the setup of the project left ${changed.length === 1 ? 'it' : 'them'}. Accept leaves that out.` }] : [];
+  return [...ofSetup, ...leftOut.flatMap((path): Finding[] => {
     const isNamed = new RegExp(`(^|[^\\w.-])${path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}${path.endsWith('/') ? '' : '(?![\\w-])'}`);
     const by = texts.flatMap(([name, text]) => (text.includes(path) && isNamed.test(text) ? [name] : []));
     return by.length ? [{ level: 'warning', where: shown(path), message: `This is no part of the plugin, and ${by.slice(0, 3).map(shown).join(', ')} ${by.length === 1 ? 'names' : 'name'} it. Git ignores it here, or it came with the setup of the project. Take it out of .gitignore, or do without it.` }] : [];
-  });
+  })];
 }
 
 const UNSAID = 'A new plugin.';

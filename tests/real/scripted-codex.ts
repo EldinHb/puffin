@@ -35,6 +35,7 @@ export async function scriptedCodex(script: (asked: Asked) => Call[] | string | 
         typeof next === 'string'
           ? [{ type: 'message', role: 'assistant', id: `msg_${++count}`, content: [{ type: 'output_text', text: next }] }]
           : next.map(({ name, input: given }) => {
+              if (name === 'web_search') return { type: 'web_search_call', id: `ws_${++count}`, status: 'completed', action: { type: 'search', ...given } };
               const [tool, namespace] = name.split('/').reverse();
               const call = { call_id: `call_${++count}`, name: tool, ...(namespace && { namespace }) };
               return typeof given.patch === 'string' ? { type: 'custom_tool_call', ...call, input: given.patch } : { type: 'function_call', ...call, arguments: JSON.stringify(given) };
@@ -70,4 +71,6 @@ export const run = (cmd: string, more: object = {}): Call => ({ name: 'exec_comm
 export const runOutside = (cmd: string): Call => run(cmd, { sandbox_permissions: 'require_escalated', justification: 'It needs more.' });
 /** With the lines of the patch, without its frame. */
 export const patch = (...lines: string[]): Call => ({ name: 'apply_patch', input: { patch: ['*** Begin Patch', ...lines, '*** End Patch', ''].join('\n') } });
+/** The server of the model does this itself, so nothing goes back to it. */
+export const search = (query: string): Call => ({ name: 'web_search', input: { query } });
 export const tool = (server: string, name: string, input: object = {}): Call => ({ name: `mcp__${server}/${name}`, input: { ...input } });

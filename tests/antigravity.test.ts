@@ -174,6 +174,14 @@ test('a command or file name that cannot be read asks in every mode, and an empt
   }
 });
 
+test('a search on the web does not ask, as the texts of the modes say', async () => {
+  for (const modeId of ['ask', 'plan']) {
+    const { before, asked } = guard(modeId);
+    expect(await before('search_web', { query: 'tide times' })).toEqual({ do: 'ask' });
+    expect(asked).toEqual([]);
+  }
+});
+
 test('input for a running command, a workflow and a tool that we do not know do not just go', async () => {
   const { before, asked } = guard('edits');
   expect(await before('manage_task', { Action: 'send_input', Input: 'git push' })).toMatchObject({ do: 'refuse', reason: expect.stringContaining('cannot check') as string });

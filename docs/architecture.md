@@ -152,7 +152,7 @@ Designed in [teams.md](teams.md), and built up to its part B. In short:
 | | How it is enforced | What is left |
 | --- | --- | --- |
 | Claude Code | Its own modes and rules. Our hook runs before every tool, and its question beats an allow rule. It gets a checked copy of the settings. Tested with the real agent in every mode | What a script does; everything, in Full access |
-| Codex | A hook of ours runs before every tool, also of helper agents, and its question beats an allow rule. When the hook cannot answer, the tool does not run, and without the hook Puffin does not start Codex. A command, patch or tool that Puffin cannot read asks in every mode, also in Full access. Only tools on a list, which start no program and change no file of a project, go without a question (`RUNS_NOTHING` in `codex-guard.ts`). Codex asks the rest, and Puffin answers by the mode. Tested with the real agent in every mode | What a script does; everything, in Full access. In Auto, what the reviewing model allows |
+| Codex | A hook of ours runs before every tool, also of helper agents, and its question beats an allow rule. When the hook cannot answer, the tool does not run, and without the hook Puffin does not start Codex. A command, patch or tool that Puffin cannot read asks in every mode, also in Full access. Only tools on a list, which start no program and change no file of a project, go without a question (`RUNS_NOTHING` in `codex-guard.ts`). That list trusts what Codex's own tools do. Codex asks the rest, and Puffin answers by the mode. Tested with the real agent in every mode | What a script does; everything, in Full access. In Auto, what the reviewing model allows |
 | Antigravity | A hook of ours runs before every tool, and its question beats an allow rule of the user. When the hook cannot answer, the tool does not run. A command or file name that Puffin cannot read asks in every mode. It is called once before the first step; when that does not happen, Puffin stops the turn. Tested with the real agent in every mode | What a script does; everything, in Full access. In Auto, what the judging model allows. What hooks and MCP servers of a trusted project do by themselves |
 
 **Weaker than with the sandbox always on.** This was the price of working like a terminal:
@@ -169,6 +169,7 @@ Designed in [teams.md](teams.md), and built up to its part B. In short:
 3. Codex reads with commands. Puffin knows the ones that only read by a list. Another one asks, so Ask asks more than with Claude Code.
 4. A question of Codex's own that it does not wait for shows as text. A secret that it asks for is refused, because Puffin would keep the answer.
 5. In Auto, tokens of the reviewing model may not be in the count.
+6. Its web search and image tools can send text from the chat to OpenAI, as Codex always does. A web search does not ask in any mode, also not in Ask and Plan, and also with the sandbox on. The texts of Ask and Plan say so.
 
 **With Antigravity it differs from Claude Code in this**
 1. The sandbox of a project cannot be used. Commands could then only write in the project with a rule in the user's own settings, and git does not work in a copy. So Puffin refuses to start Antigravity in a project with the sandbox on.
@@ -178,6 +179,7 @@ Designed in [teams.md](teams.md), and built up to its part B. In short:
 5. It reads with commands too. Puffin knows the ones that only read by a list. Another one asks, so Ask asks more than with Claude Code.
 6. At a limit or without a connection Antigravity tries again for about two and a half minutes before it says so.
 7. Each chat is also in the user's own list of conversations of Antigravity.
+8. A web search does not ask by itself in any mode; an ask rule of the user is point 4. The texts of Ask and Plan say so. What is searched for goes to Google.
 
 **Gaps that stay with the sandbox on**
 1. An approval shows a command, not what a script inside it does. The sandbox limits that, but not what a script does to ignored files in the project.
