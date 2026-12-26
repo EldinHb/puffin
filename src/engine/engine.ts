@@ -68,6 +68,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
   const previews: Previews = new Previews(store, join(folder, 'previews'), { read: (chatId) => studio.read(chatId), contracts });
   await previews.start();
   chats.toolsFor = (chatId, turn) => [...plugins.tools(chatId, turn), ...studio.toolsFor(chatId, turn)];
+  chats.notesFor = (chat) => studio.notesFor(chat);
   await outside.start();
 
   let isReplaced = false;
@@ -185,6 +186,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
         return {};
       },
       acceptResult: async (result) => {
+        await studio.nameAuthor(store.chat(result.chatId)?.projectId ?? '');
         await chats.acceptResult(result);
         return {};
       },

@@ -138,6 +138,8 @@ export class Chats {
   lowRoom: LowRoom | null = null;
   /** What the agent of a chat gets from the plugins. */
   toolsFor: (chatId: string, turn: ToolTurn) => AgentTool[] = () => [];
+  /** What the user says about the project, as this agent gets it. */
+  notesFor: (chat: Chat) => string | null = ({ projectId }) => this.store.project(projectId)?.notes ?? null;
   private isFinding = false;
   /** By chat: an agent does one turn at a time. */
   private readonly running = new Map<string, RunningTurn>();
@@ -1174,7 +1176,8 @@ export class Chats {
 
   /** What the user can change while a turn goes on, as it is now. */
   private givenNow(turn: Turn, adapter: AgentAdapter, repositories: TurnRepository[], running: RunningTurn, events: TurnEvents, over: AbortSignal): Omit<TurnInput, 'prompt' | 'session' | 'isRewound'> {
-    const { modelId, effortId, projectId, agentId, byItself, lead, repositories: listed } = this.store.chat(turn.chatId)!;
+    const chat = this.store.chat(turn.chatId)!;
+    const { modelId, effortId, agentId, byItself, lead, repositories: listed } = chat;
     const { signal } = running.stop;
     const team = this.teamCalls(turn, running);
     const now = repositories.map((one) => {
@@ -1183,7 +1186,7 @@ export class Chats {
       return { ...one, access, sandbox: sandbox || byItself !== undefined, allowRules: one.isOfOthers || byItself ? [] : rulesFor(allowed, agentId) };
     });
     return {
-      repositories: now as [TurnRepository], ...this.around(turn, now, running), notes: this.store.project(projectId)?.notes ?? null, modelId, effortId, modeId: this.modeOfTurn(turn, adapter), signal, isAlone: byItself !== undefined, opened: byItself?.open, team,
+      repositories: now as [TurnRepository], ...this.around(turn, now, running), notes: this.notesFor(chat), modelId, effortId, modeId: this.modeOfTurn(turn, adapter), signal, isAlone: byItself !== undefined, opened: byItself?.open, team,
       tools: [...(lead ? [] : this.toolsFor(turn.chatId, this.toolTurn(turn, AbortSignal.any([signal, over]), now, events))), ...teamTools(team)],
     };
   }
