@@ -7,7 +7,7 @@ import { ProblemError, visible, type ChangedFile, type Chat, type ChatRepository
 import { branchOf, commitAsUser, commitAt, hiddenCommit, isAncestor, mergeFrom, nullIfNone, parentsOf, pathsBetween, treeOf, type Merged } from './commits.ts';
 import { cloneFiles, cloneFolder } from './clone.ts';
 import { clashesIn, clashesOf, inNewCopy, isOpen, namesOf, stillClashing, stillOpen, unfinishedIn, withClashes, withSolved, type Clash } from './clashes.ts';
-import { HalfDoneError, type Accepted, type Copies, type Finished, type Recovered, type TellSaved } from './copies.ts';
+import { HalfDoneError, type Accepted, type Copies, type Finished, type Recovered, type TellSaved, type Unsaid } from './copies.ts';
 import { gitPlacesOf, runsOwnHook } from './folder.ts';
 import { finder, hideListed, ignoredThen, listedIn, listNow, notesOnListed, withListed, withoutListed, type Listed } from './from-before.ts';
 import { capture, changedFiles, checkpointCommit, deleteCheckpoint, entriesOf, fillWorktree, git, GitError, gitFoldersOf, isBinaryText, isSameEntry, linkTo, putWorktree, replaceKept, repositoryOf, uncommittedIn, withEntries, withEntriesOf, withoutSubmodules, type Entry } from './git.ts';
@@ -370,6 +370,14 @@ export class Worktrees implements Copies {
     this.listed.set(`${chat.id} ${repositoryId}`, { commit, listed });
   }
 
+  async markSaid(chat: Chat, unsaid: Unsaid[]) {
+    for (const { repositoryId, paths } of unsaid) {
+      const { repository, commit, listed } = await this.listedOf(chat, repositoryId, null);
+      const names = new Map(paths.map(({ from, path }) => [from, path]));
+      if (commit) await this.keepListed(chat, repositoryId, repository, commit, listed.map((one) => (names.has(one.path) ? { ...one, said: names.get(one.path)! } : one)));
+    }
+  }
+
   /** What was in a copy before its agent began and is not for git. The copy is null when it is gone. */
   private async listedOf(chat: Chat, repositoryId: string, worktree: Worktree | null): Promise<{ repository: string; commit: string | null; listed: Listed[] }> {
     const began = this.store.checkpointIn(repositoryId, chat.id, `began-${chat.id}`);
@@ -579,6 +587,7 @@ export class Worktrees implements Copies {
     const before = this.store.lastItems(chat.id).findLast((item) => item.kind === 'result' && item.state === 'open');
     const repositories: Finished['repositories'] = [];
     const leftOut: Finished['leftOut'] = [];
+    const unsaid: Unsaid[] = [];
     const branches: Finished['branches'] = [];
     const others: Finished['kept'] = [];
     let isNew = false;
@@ -637,9 +646,12 @@ export class Worktrees implements Copies {
       const gaps = [...new Set([...now.gaps.filter((gap) => gap !== 'staged'), ...(hadSome ? ['submodules' as const] : [])])];
       const named = (paths: string[]) => someOf(paths.map((path) => `${relative(worktree.folder, join(top, path))}${path.endsWith('/') ? '/' : ''}`));
       const notes = [...notesOnListed({ left: without.left, changed: alone ? alike : without.changed }, named).map((note) => visible(note)), ...(alone ? await this.leftAlone(chat, one, alone, now.tree, base) : []), ...(await this.leftToSetup(one, own, ofAgent, base)), ...(await this.alsoOfSetup(chat, one, base, commit))];
+      const isUnsaid = new Map(listed.map((entry) => [entry.path, entry.said]));
+      const news = without.left.filter(({ from, path }) => isUnsaid.get(from) !== path);
+      if (news.length) unsaid.push({ repositoryId, notes: notesOnListed({ left: news, changed: [] }, named).map((note) => visible(note)), paths: news.map(({ from, path }) => ({ from, path })) });
       if (files.length || isOnlyThat || clashes.length) repositories.push({ repositoryId, files, ...(clashes.length && { clashes }), gaps, skippedHooks: await this.skippedHooks(repository), ...(notes.length && { notes }), message: await this.ownMessage(repository, commit, base) });
     }
-    return { repositories, isNew, leftOut, branches, kept: others };
+    return { repositories, isNew, leftOut, unsaid, branches, kept: others };
   }
 
   /** What the agent of a chat that Puffin runs by itself did, without what was in the copy before. */

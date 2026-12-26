@@ -110,6 +110,10 @@ export class ScriptedCopies implements Copies {
     return Promise.resolve();
   }
 
+  markSaid() {
+    return Promise.resolve();
+  }
+
   afterSetup() {
     return Promise.resolve([]);
   }

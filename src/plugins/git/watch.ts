@@ -750,7 +750,8 @@ export class Watching {
       return this.ask(one, why, text, against.map((answer) => answer.text).join('\n\n'), against.map(({ number }) => unitOf(round, number)));
     }
     round.work = await chats.work(one.chatId, (proposed) => messageFrom(proposed, one.number));
-    if (!round.work && round.answers.some(({ kind }) => kind === 'done')) return this.ask(one, 'unclear', 'The agent says that it did what a comment asks, but nothing changed.', round.answers.map(({ text }) => text).join('\n\n'));
+    const left = round.work ? null : chats.leftOut(one.chatId);
+    if (!round.work && round.answers.some(({ kind }) => kind === 'done')) return this.ask(one, 'unclear', `The agent says that it did what a comment asks, but nothing changed${left ? ` that Puffin sends. ${left}` : '.'}`, round.answers.map(({ text }) => text).join('\n\n'));
     // Or git could throw it away before it is pushed.
     if (round.work) await this.tools.host.git(await this.tools.topOf(one.repositoryId), ['update-ref', `${refFor(one)}/ours`, round.work.commit]);
     round.phase = 'check';

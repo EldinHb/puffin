@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { beforeEach, describe, expect, onTestFinished, test } from 'vitest';
 import { LIMITS } from '../src/engine/from-before.ts';
 import { eventually, folder as data, naming } from './engine-client.ts';
-import { accept, begin, copiesRoot, copy, filesIn, git, project, read, restart, result, settled, write, type Begun } from './worktree-client.ts';
+import { accept, begin, copiesRoot, copy, filesIn, git, project, read, restart, result, results, settled, write, type Begun } from './worktree-client.ts';
 
 // What was in a copy before the agent began, such as what the setup built or a file that Puffin copied from the
 // folder of the user, stays out of the result, whoever takes the line for it out of `.gitignore`.
@@ -172,6 +172,38 @@ describe('a folder that the user chose to copy', () => {
     const begun = await begin(`cp secrets/a.txt shown.txt; ${EMPTY}`, { setup: 'echo built > secrets/built.js', copies: ['secrets/a.txt'] });
     expect(looks(begun)).toEqual([['added shown.txt', 'changed .gitignore'], ['Left out, because the setup made it: secrets/built.js.', left('secrets/a.txt'), same('shown.txt', 'secrets/a.txt')]]);
   });
+});
+
+const said = ({ client, chatId }: Begun) => client.chat(chatId).items.flatMap((item) => (item.kind === 'step' && item.title === 'Leave out what was there before the agent began' ? [item.about] : []));
+
+test('work of the agent in such a folder that is on no card is named in the chat, once, also after a restart', async () => {
+  let begun = await begin('echo 1 > n.txt', settings);
+  await accepted(begun);
+  tidy();
+  await begun.say('echo mine > out/new.js');
+  expect(results(begun)).toHaveLength(1);
+  expect(said(begun)).toEqual([NOTES.join(' ')]);
+  await begun.say('echo more > out/other.js');
+  begun = await restart(begun.chatId);
+  await begun.say('echo more > out/third.js');
+  rmSync(copiesRoot, { recursive: true, force: true });
+  await begun.say('true');
+  expect(said(begun)).toHaveLength(1);
+  // On a new card it is named as always.
+  await begun.say('echo 2 > m.txt');
+  expect(looks(begun)).toEqual([['added m.txt'], NOTES]);
+  await begun.say('mv out other');
+  expect(said(begun).slice(1)).toEqual([`Left out, because the setup made it: other/. ${IN_FOLDER.replace('out/', 'other/')}`]);
+});
+
+test('what the agent only adds to git by force is named in the chat, and not again after a card did', async () => {
+  const begun = await begin('git add -f out/app.js local.cfg && git commit -qm "all of it"', settings);
+  expect(results(begun)).toEqual([]);
+  expect(said(begun)).toEqual([[MADE.replace('them: out/, setup.log', 'it: out/'), COPIED, IN_FOLDER].join(' ')]);
+  await begun.say(EMPTY);
+  expect(looks(begun)).toEqual([['changed .gitignore'], NOTES]);
+  await begun.say('echo mine > out/new.js');
+  expect(said(begun)).toHaveLength(1);
 });
 
 test('what the agent itself made and git ignored is its own work', async () => {

@@ -22,10 +22,15 @@ export interface Listed {
   time?: number;
   /** The name that git gives its content. The same written anew, as Puffin itself does in a copy, is no change. */
   oid?: string;
+  /** Under which name the chat said that it is left out. */
+  said?: string;
 }
 
 /** A file that was there before and that the agent changed or moved. With `like` it is a new one that is the same as that one. */
 export type Changed = Pick<Listed, 'path' | 'of'> & { like?: string };
+
+/** What a result does not have, under its name now. `from` is its place on the list. */
+export type Left = Pick<Listed, 'path' | 'of'> & { from: string };
 
 const BEGIN = '\n{"listed":';
 const FIRST = '# Puffin: this was here before the agent began, so it is not its work.';
@@ -128,9 +133,9 @@ export async function listNow(top: string, known: Listed[], { copies, of, isNew 
     if (isKnown.has(one) && !isNew) return one;
     const on = await at(top, one.path);
     if (!on) return one;
-    if (isFolder(one)) return { path: one.path, of: one.of, number: on.ino };
+    if (isFolder(one)) return { path: one.path, of: one.of, number: on.ino, ...(one.said && { said: one.said }) };
     const oid = read.has(one) ? await oidAt(top, one.path, on, format) : undefined;
-    return { path: one.path, of: one.of, number: on.ino, size: on.size, time: on.mtimeMs, ...(oid && { oid }) };
+    return { path: one.path, of: one.of, number: on.ino, size: on.size, time: on.mtimeMs, ...(oid && { oid }), ...(one.said && { said: one.said }) };
   });
 }
 
@@ -214,7 +219,7 @@ async function shownIn(top: string, listed: Listed[]): Promise<Listed[]> {
 export interface WithoutListed {
   tree: string;
   /** Not in it. Git would have added them, or the agent did. */
-  left: Changed[];
+  left: Left[];
   /** In it, because the agent changed, moved or copied them. */
   changed: Changed[];
 }
@@ -239,10 +244,10 @@ export async function withoutListed(repository: string, top: string | null, { tr
     return found;
   };
   const back = new Map<string, Entry | undefined>();
-  const [left, changed] = [new Map<string, Changed>(), new Map<string, Changed>()];
-  const leave = (path: string, name: string, { of }: Listed) => {
+  const [left, changed] = [new Map<string, Left>(), new Map<string, Changed>()];
+  const leave = (path: string, name: string, { path: from, of }: Listed) => {
     back.set(path, undefined);
-    left.set(name, { path: name, of });
+    left.set(name, { path: name, of, from });
   };
   await eachOf([...now.keys()].filter((path) => !first.has(path)), async (path) => {
     const one = find(path);
@@ -272,18 +277,20 @@ export async function withoutListed(repository: string, top: string | null, { tr
   }
   if (top) {
     const waiting = listed.filter((one) => !first.has(plain(one.path)) && !changed.has(one.path));
-    for (const { path, of } of await shownIn(top, waiting)) left.set(path, { path, of });
+    for (const { path, of } of await shownIn(top, waiting)) left.set(path, { path, of, from: path });
   }
-  const inOrder = (all: Changed[]) => all.sort((a, b) => (a.path < b.path ? -1 : 1));
+  const inOrder = <T extends { path: string }>(all: T[]) => all.sort((a, b) => (a.path < b.path ? -1 : 1));
   return { tree: back.size ? await withEntries(repository, tree, back) : tree, left: inOrder([...left.values()]), changed: inOrder([...changed.values()]) };
 }
 
 /** What the card says about it. `named` makes some names of paths. */
-export function notesOnListed({ left, changed }: Pick<WithoutListed, 'left' | 'changed'>, named: (paths: string[]) => string): string[] {
-  const all = (some: Changed[], of: Listed['of'], say: (them: string, were: string) => string) => {
+export function notesOnListed({ left, changed }: { left: Pick<Listed, 'path' | 'of'>[]; changed: Changed[] }, named: (paths: string[]) => string): string[] {
+  const all = (some: Pick<Listed, 'path' | 'of'>[], of: Listed['of'], say: (them: string, were: string) => string) => {
     const paths = some.filter((one) => one.of === of).map(({ path }) => path);
     return paths.length ? [`${paths.length === 1 ? say('it', 'was') : say('them', 'were')}: ${named(paths)}.`] : [];
   };
+  const alike = changed.filter(({ like }) => like);
+  const likes = [...new Set(alike.map(({ like }) => like!))];
   const folders = left.filter(isFolder).map(({ path }) => path);
   const large = left.filter((one) => isFolder(one) && one.of === 'copied').map(({ path }) => path);
   return [
@@ -293,7 +300,8 @@ export function notesOnListed({ left, changed }: Pick<WithoutListed, 'left' | 'c
     ...all(left, 'unsure', (them) => `Left out, because git ignored ${them} when this chat began and Puffin cannot tell who made or changed ${them}`),
     ...(folders.length ? [`What the agent made in ${folders.length === 1 ? 'this folder' : 'these folders'} stays in its copy: ${named(folders)}.`] : []),
     ...(large.length ? [`Puffin did not look inside ${large.length === 1 ? 'this folder' : 'these folders'}, because there is too much in ${large.length === 1 ? 'it' : 'them'}, so it does not know whether the agent took something from there: ${named(large)}.`] : []),
-    ...[...new Set(changed.flatMap(({ like }) => like ?? []))].map((like) => `The same as ${named([like])}, which Puffin copied from your folder, so look whether others may see it: ${named(changed.filter((one) => one.like === like).map(({ path }) => path))}.`),
+    ...(likes.length === 1 ? [`The same as ${named(likes)}, which Puffin copied from your folder, so look whether others may see it: ${named(alike.map(({ path }) => path))}.`] : []),
+    ...(likes.length > 1 ? [`The same as files that Puffin copied from your folder, so look whether others may see them: ${named(alike.map(({ path }) => path))}. Those are ${named(likes)}.`] : []),
     ...all(changed.filter(({ like }) => !like), 'copied', () => 'With what Puffin copied from your folder, because the agent changed or moved it, so look whether others may see it'),
     ...all(changed, 'setup', (them) => `With what the setup made, because the agent changed or moved ${them}`),
     ...all(changed, 'before', (them, were) => `With what the agent did not make itself but changed or moved: ${them === 'it' ? 'it' : 'they'} ${were} in the copy before it began`),

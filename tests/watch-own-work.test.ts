@@ -98,6 +98,15 @@ test.each([
   expect(pushed().filter((path) => /shown|secrets/.test(path))).toEqual([name]);
 });
 
+test('a round in which the agent only worked in such a folder says so', async () => {
+  const one = await begun();
+  does('echo mine > out/mine.js');
+  thread('Do it.');
+  const card = await asked(one.client, one.chatId, 'unclear');
+  expect(card.text).toContain(`but nothing changed that Puffin sends. Left out, because the setup made it: out/. Left out, because Puffin copied it from your folder: local.cfg. ${IN_FOLDER}`);
+  expect(pushed()).not.toContain('out/mine.js');
+});
+
 test('a line that the agent takes out of .gitignore is asked, and what it hid does not go along', async () => {
   const one = await begun({ isOld: true });
   does('echo "# nothing" > .gitignore && echo mine > out/mine.js && mv out moved && mkdir out && mv moved/mine.js moved/mine2.js');
