@@ -21,6 +21,8 @@ interface Message {
   text: string;
   /** Address, line and column. Empty when nobody knows. */
   place: string;
+  /** The page was loaded again since, so it can be repaired. */
+  isBefore?: boolean;
 }
 
 interface Asked {
@@ -104,8 +106,10 @@ export class PageRecord {
       const { context } = given as { context: { id: number; origin: string; uniqueId: string; auxData?: { isDefault?: boolean; frameId?: string } } };
       this.contexts.set(context.id, { site: siteOf(context.origin), unique: context.uniqueId, frame: context.auxData?.frameId ?? '', isOfPage: context.auxData?.isDefault === true });
     } else if (name === 'Runtime.executionContextDestroyed') this.contexts.delete((given as { executionContextId: number }).executionContextId);
-    else if (name === 'Runtime.executionContextsCleared') this.contexts.clear();
-    else if (name === 'Runtime.exceptionThrown') {
+    else if (name === 'Runtime.executionContextsCleared') {
+      this.contexts.clear();
+      for (const one of this.messages) one.isBefore = true;
+    } else if (name === 'Runtime.exceptionThrown') {
       const { exceptionDetails: one } = given as { exceptionDetails: { text: string; url?: string; lineNumber: number; columnNumber: number; executionContextId?: number; exception?: Remote } };
       const of = this.contexts.get(one.executionContextId ?? 0);
       if (of && !of.isOfPage) return;
@@ -135,7 +139,7 @@ export class PageRecord {
   taken(all: string | null, room: number): { lines: string[]; left: number; lost: number } {
     const { site } = this.now();
     const word = (all ?? '').toLowerCase();
-    const said = ({ level, text, place }: Message) => `${all === null ? '' : `${level}: `}${text}${place && ` (${place})`}`;
+    const said = ({ level, text, place, isBefore }: Message) => `${isBefore ? '(before the page was loaded again) ' : ''}${all === null ? '' : `${level}: `}${text}${place && ` (${place})`}`;
     const wanted = this.messages.filter((one) => one.site === site && (all === null ? one.level === 'error' : said(one).toLowerCase().includes(word)));
     const lines: string[] = [];
     for (const line of wanted.map(said)) {
@@ -192,10 +196,10 @@ export class PageRecord {
     return this.requests.filter((one) => one.number > number && one.site === site && !one.isRedirected && (one.fault !== '' || (one.status ?? 0) >= 400)).map((one) => one.number);
   }
 
-  /** How many errors nobody has asked for yet. */
+  /** How many errors of the page as it is now nobody has asked for yet. */
   get errors(): number {
     const { site } = this.now();
-    return this.messages.filter((one) => one.site === site && one.level === 'error').length;
+    return this.messages.filter((one) => one.site === site && one.level === 'error' && !one.isBefore).length;
   }
 
   /** What the document of the page asked, the oldest first. Of another site only where and how it ended. */
