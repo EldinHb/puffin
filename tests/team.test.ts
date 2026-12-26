@@ -1,4 +1,7 @@
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { expect, test } from 'vitest';
+import { rescue } from '../src/engine/rescue.ts';
 import { progressOf, repositoriesOf, taskStatus, teamAsks, workerOf, type ResultItem, type Task, type TeamItem } from '../src/protocol/index.ts';
 import { eventually, firstOf, folder, naming, online, openTrusted, start, startChat, stop, TestClient, until } from './engine-client.ts';
 
@@ -265,6 +268,52 @@ test('after a crash nothing goes on by itself, and Continue finishes it', async 
   await client.ask('continueChat', { chatId: id });
   await isDone(client, id);
   expect(client.chat(id).team!.tasks.every(({ takenInAt }) => takenInAt !== null)).toBe(true);
+});
+
+test('a team that lost a part of its tasks with a damaged database never goes on and is never done by itself', async () => {
+  stop();
+  await start(5);
+  const before = await online();
+  const id = await begin(before, 'Share a garden, with a team: slow');
+  await eventually(() => expect(taskOf(before, id, 'Draw the button').takenInAt).not.toBeNull());
+  await before.ask('stopTurn', { chatId: id });
+  await eventually(() => expect(resultOf(before, id)?.state).toBe('open'));
+  stop();
+  const db = new DatabaseSync(join(folder, 'puffin.db'));
+  // With only what is taken in, everything would seem to be done.
+  db.exec(`delete from task where body ->> 'takenInAt' is null; delete from change`);
+  db.close();
+  expect(rescue(folder)).toMatchObject({ chats: 1, isComplete: false });
+  await start();
+  const client = await online(new TestClient());
+  await eventually(() => expect(client.state.agents).toHaveLength(3));
+  await expect(client.ask('continueChat', { chatId: id })).rejects.toThrow('already finished');
+  expect(teamOf(client, id)).toMatchObject({ state: 'stopped', problem: { message: expect.stringContaining('a part of this team could not be read') as unknown } });
+  // That is what the user decides.
+  await client.ask('acceptResult', { ...naming(resultOf(client, id)!) });
+  expect(teamOf(client, id)?.state).toBe('done');
+  expect(resultOf(client, id)).toMatchObject({ state: 'accepted', missing: ['what was lost with the damaged database'] });
+});
+
+test('a crash does not end a team because an earlier result was accepted', async () => {
+  stop();
+  await start(5);
+  const before = await online();
+  const id = await startChat(before, 'A job');
+  await until(before, id, 'Ready to accept');
+  await before.ask('acceptResult', { ...naming(resultOf(before, id)!) });
+  await before.ask('sendMessage', { chatId: id, text: 'Share a garden, with a team: slow' });
+  await until(before, id, 'Proposes a team');
+  await before.ask('answerTeam', yes(cardOf(before, id)));
+  await eventually(() => expect(running(before, id)).toHaveLength(2));
+  stop();
+  await start();
+  const client = await online(new TestClient());
+  expect(teamOf(client, id)?.state).toBe('stopped');
+  expect(resultOf(client, id)).not.toHaveProperty('missing');
+  await eventually(() => expect(client.state.agents).toHaveLength(3));
+  await client.ask('continueChat', { chatId: id });
+  await isDone(client, id);
 });
 
 test('a chat that is removed takes its team along, and comes back with it', async () => {

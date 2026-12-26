@@ -120,7 +120,9 @@ export class Teams {
       this.settle(id);
       this.pause(id, null);
       const last = this.store.lastItems(id).findLast((item) => item.kind === 'result');
-      if (last) this.endIfTaken(id, last.id); // It was accepted, and the engine went down before the team ended.
+      const began = this.store.item(this.store.chat(id)?.team?.itemId ?? '');
+      // It was accepted, and the engine went down before the team ended. One from before the team says nothing about it.
+      if (last && began && last.number > began.number) this.endIfTaken(id, last.id);
     }
   }
 
@@ -423,7 +425,8 @@ export class Teams {
 
   /** For the lead: when its team does something again. */
   goesOn(leadId: string): string {
-    const state = this.store.chat(leadId)?.team?.state;
+    const { state, itemId } = this.store.chat(leadId)?.team ?? {};
+    if (state === 'stopped' && this.store.isTeamBroken(itemId!)) return 'The team is stopped and cannot go on, because a part of it is lost. Do yourself what is still to do.';
     if (state === 'stopped') return 'The team is stopped, and only goes on when the user chooses Continue.';
     return state === 'working' ? 'The team goes on as it is now when your turn ends.' : 'The team is not at work any more.';
   }
@@ -1057,7 +1060,7 @@ export class Teams {
     this.store.write(() => {
       this.store.putChat({ ...lead, team: { ...lead.team!, state: 'done', problem: null } });
       for (const one of missing) this.store.putTask({ ...one, droppedAt: Date.now() });
-      const titles = missing.flatMap(({ isReview, title }) => (isReview ? [] : [title]));
+      const titles = [...missing.flatMap(({ isReview, title }) => (isReview ? [] : [title])), ...(this.store.isTeamBroken(lead.team!.itemId) ? ['what was lost with the damaged database'] : [])];
       if (titles.length) this.store.putItem({ ...result, missing: titles });
     });
   }
@@ -1103,7 +1106,7 @@ export class Teams {
       if (isOver !== (one.droppedAt !== null) && (isOver || one.takenInAt !== null)) this.store.putTask({ ...one, droppedAt: isOver ? Date.now() : null });
     }
     if (last === undefined) return this.store.putChat(lead);
-    const isDone = this.open(leadId).every(({ takenInAt }) => takenInAt !== null);
+    const isDone = !this.store.isTeamBroken(last) && this.open(leadId).every(({ takenInAt }) => takenInAt !== null);
     this.store.putChat({ ...lead, team: { itemId: last, state: isDone ? 'done' : 'stopped', problem: null, messages: this.store.messages(leadId).at(-1)?.number ?? 0 } });
   }
 
@@ -1119,10 +1122,10 @@ export class Teams {
     this.send({ chatId, from: null, to: [chatId], taskId, kind: 'message', text: `The user stopped ${name}.`, needsAnswer: false });
   }
 
-  /** Goes on with everything that was cut off. False when there is no team that stopped. */
+  /** Goes on with everything that was cut off. False when there is no team that stopped, or when a part of it is lost. */
   resume(leadId: string): boolean {
     const lead = this.store.chat(leadId)!;
-    if (lead.team?.state !== 'stopped') return false;
+    if (lead.team?.state !== 'stopped' || this.store.isTeamBroken(lead.team.itemId)) return false;
     this.store.putChat({ ...lead, team: { ...lead.team, state: 'working', problem: null } });
     // The user saw how it is.
     this.beginAnew(leadId);
