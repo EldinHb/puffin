@@ -1,4 +1,4 @@
-import { WebContentsView, type AuthInfo, type DownloadItem, type Event, type Input, type Rectangle, type WebContents } from 'electron';
+import { WebContentsView, type AuthInfo, type DownloadItem, type Event, type Input, type Rectangle, type WebContents, type WebPreferences } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { visible, type BrowserEvent, type Page as Shown, type Reach, type Refused } from '../../protocol/index.ts';
@@ -6,6 +6,7 @@ import { hostOf, shownAddress } from './addresses.ts';
 import { fileName } from './file-name.ts';
 import { Hand } from './hand.ts';
 import { drawn, lookAt, type Ask } from './point.ts';
+import { ASKED, NO_PASSKEYS, WITHOUT } from './passkeys.ts';
 import type { Owner, Profile } from './profile.ts';
 
 /** How long after a click or key of the user a page may open or save something, in milliseconds. */
@@ -16,6 +17,15 @@ const ENDS = 3000;
 const MOST_REFUSALS = 5;
 const LONGEST_TEXT = 2000;
 const STILL_QUALITY = 85;
+/** For what Chromium has to know before a pop-up loads, in milliseconds. */
+const READY = 1000;
+
+/** With which the user does what was refused after all. `goes`: the page becomes another document with it. */
+interface Allow {
+  text: string;
+  goes: boolean;
+  act: () => void;
+}
 
 export interface Around {
   /** Something of this page is different. */
@@ -23,8 +33,14 @@ export interface Around {
   pointed(found: Pick<Extract<BrowserEvent, { type: 'pointed' }>, 'still' | 'box' | 'pointed' | 'written'>): void;
   /** Asks the user where to, and says what went wrong. */
   saves(item: DownloadItem, name: string, say: (text: string) => void): void;
-  /** It wants another page, and a user who clicked. */
+  /** The user lets it open another page. */
   opens(address: string, from: Reach): void;
+  /** It opened one itself, which can talk to it: a sign-in in a pop-up says that way that it is done. */
+  popped(contents: WebContents): void;
+  /** Whether there can be another page. */
+  hasRoom(): boolean;
+  /** In the browser of the user. */
+  opensOutside(address: string): void;
   closed(): void;
   /** The user clicked in it, and not the agent. */
   focused(): void;
@@ -42,7 +58,7 @@ export class Page implements Owner {
   private readonly page: WebContents;
   private readonly shown: Pick<Shown, 'dialog' | 'problem'> = { dialog: null, problem: null };
   /** What did not happen and the user did not answer yet, the newest first. */
-  private refusals: { refused: Refused; act: (() => void) | null }[] = [];
+  private refusals: { refused: Refused; allow: Allow | null }[] = [];
   /** Of the navigation that comes next. */
   private startReach: Reach | null = null;
   /** Where the user or the page wanted to go last. The address of the document only changes once it is there. */
@@ -66,13 +82,15 @@ export class Page implements Owner {
     readonly chatId: string | null,
     private readonly profile: Profile,
     private readonly around: Around,
+    /** Of a pop-up: the page that opened it, and what Chromium made for it. */
+    private readonly from?: { opener: Page; contents: WebContents },
   ) {
-    this.view = new WebContentsView({
-      webPreferences: {
-        session: profile.session, sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, webviewTag: false, plugins: false, spellcheck: false,
-        navigateOnDragDrop: false, disableHtmlFullscreenWindowResize: true, autoplayPolicy: 'document-user-activation-required', backgroundThrottling: false, enableWebSQL: false,
-      },
-    });
+    this.view = new WebContentsView({ webPreferences: this.preferences(), ...(from && { webContents: from.contents }) });
+    if (from) {
+      // The opener can write in it and send it anywhere, so it is as far away and as closed.
+      this.reach = from.opener.reach;
+      this.isConfined = from.opener.isConfined;
+    }
     this.view.setBackgroundColor('#ffffff');
     this.view.setVisible(false);
     this.view.setBounds({ x: 0, y: 0, width: 1280, height: 800 });
@@ -81,25 +99,35 @@ export class Page implements Owner {
     this.follow();
   }
 
+  private preferences = (): WebPreferences => ({
+    session: this.profile.session, sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, webviewTag: false, plugins: false, spellcheck: false,
+    navigateOnDragDrop: false, disableHtmlFullscreenWindowResize: true, autoplayPolicy: 'document-user-activation-required', backgroundThrottling: false, enableWebSQL: false, disableBlinkFeatures: WITHOUT,
+  });
+
   /** The document that it has now, or that comes, was sent for with a form. */
   isForm = false;
 
   /** Of the document that is there now. The empty page is of the user. */
   reach: Reach = 'computer';
 
-  /** Before anything is opened in it. The debugger only answers when there is a document. */
+  /** Until then a pop-up loads nothing, because its first document would do what Puffin takes from pages. */
+  ready: Promise<unknown> = Promise.resolve();
+
+  /** Before anything is opened in it. The debugger only answers when there is a document, which a pop-up has. */
   async prepare() {
     const { page } = this;
-    await page.loadURL('about:blank');
+    if (!this.from) await page.loadURL('about:blank');
     page.debugger.attach('1.3');
     page.debugger.on('message', (_, name, { sessionId }: { sessionId?: string }) => {
-      if (name === 'Target.attachedToTarget' && sessionId) void this.noPrint(sessionId).catch(() => {}); // The frame can be gone.
+      if (name === 'Target.attachedToTarget' && sessionId) void this.trim(sessionId).catch(() => {}); // The frame can be gone.
     });
     page.debugger.on('message', (_, name, { backendNodeId }: { backendNodeId: number }) => {
       if (name === 'Overlay.inspectNodeRequested') void this.chosen(backendNodeId);
       if (name === 'Overlay.inspectModeCanceled') void this.point(false);
     });
-    await this.noPrint();
+    const trimmed = this.trim();
+    this.ready = Promise.race([trimmed.catch(() => {}), sleep(READY)]);
+    await trimmed;
   }
 
   isOf = (contents: WebContents | undefined) => contents === this.page;
@@ -168,7 +196,8 @@ export class Page implements Owner {
   allow(refusedId: string) {
     const one = this.refusals.find(({ refused }) => refused.id === refusedId);
     this.dismiss(refusedId);
-    one?.act?.();
+    if (one?.allow?.goes) this.take(true);
+    one?.allow?.act();
   }
 
   dismiss(refusedId = this.refusals[0]?.refused.id) {
@@ -276,7 +305,13 @@ export class Page implements Owner {
 
   // What the profile asks.
 
-  mayVisit = (url: URL): Promise<boolean> => this.hand?.mayVisit(url) ?? Promise.resolve(true);
+  mayVisit = async (url: URL): Promise<boolean> => {
+    if (this.hand && !(await this.hand.mayVisit(url))) return false;
+    const { opener } = this.from ?? {};
+    if (this.isFresh() || !opener?.hand?.holds || !opener.hand.isWarm || (await opener.hand.isAllowed(url))) return true;
+    this.refuse(`The page that opened this one wanted to send it to ${url.host} while an agent used it.`, { text: 'Open it', goes: true, act: () => this.go(url.href) });
+    return false;
+  };
 
   mayFrame = (url: URL): Promise<boolean> => this.hand?.mayFrame(url) ?? Promise.resolve(true);
 
@@ -303,7 +338,7 @@ export class Page implements Owner {
     if (this.refusals.length >= MOST_REFUSALS) return false; // It is said when there is room, and pushes nothing out before it was read.
     this.stopped.add(url.host);
     const text = `This page wanted ${isPage ? 'to open' : 'something from'} ${url.host}. An agent worked on it with the sandbox on, so it did not get there.`;
-    const allow = isPage ? { text: 'Open it', act: () => this.go(url.href) } : { text: 'Load the page with that', act: () => this.step('reload') };
+    const allow = isPage ? { text: 'Open it', goes: true, act: () => this.go(url.href) } : { text: 'Load the page with that', goes: true, act: () => this.step('reload') };
     this.refuse(text, allow, `The page wanted something from ${url.host}, and did not get it: the sandbox is on, and the user did not allow that site. If it matters, open that site with browser_open once, which asks the user, and then load the page again.`);
     return false;
   };
@@ -320,7 +355,7 @@ export class Page implements Owner {
   refusedRequest(url: URL, reach: Reach, isPage: boolean) {
     const where = reach === 'computer' ? 'on this computer' : 'in your own network';
     const who = this.reach === 'internet' || isPage ? 'A page from the internet' : 'This page';
-    if (isPage) this.refuse(`${who} wanted to open ${shownAddress(url.href)}, which is ${where}.`, { text: 'Open it', act: () => this.go(url.href) });
+    if (isPage) this.refuse(`${who} wanted to open ${shownAddress(url.href)}, which is ${where}.`, { text: 'Open it', goes: true, act: () => this.go(url.href) });
     else this.refuse(`${who} wanted something from ${url.host}, which is ${where}. It did not get it.`);
   }
 
@@ -336,12 +371,23 @@ export class Page implements Owner {
 
   private isFresh = () => Date.now() - this.inputAt < FRESH;
 
-  private refuse(text: string, allow?: { text: string; act: () => void }, forAgent = text) {
+  /** Said once for each document, and again when the user clicks for it again. */
+  private saidPasskey = false;
+
+  private askedPasskey() {
+    if (this.saidPasskey && !this.isFresh()) return;
+    this.saidPasskey = true;
+    const address = this.page.getURL();
+    const outside = { text: 'Open in your own browser', goes: false, act: () => this.around.opensOutside(address) };
+    this.refuse('Passkeys do not work in this browser. Choose another way to sign in.', /^https?:/.test(address) ? outside : undefined, 'The page asked for a passkey. They do not work in this browser. Use another way to sign in, or ask the user to sign in on the page.');
+  }
+
+  private refuse(text: string, allow?: Allow, forAgent = text) {
     if (this.isClosed) return;
     this.hand?.note(forAgent);
     // Several can come at the same moment, and each is said once. The same one again takes the place of the first.
     const others = this.refusals.filter(({ refused }) => refused.text !== text);
-    this.refusals = [{ refused: { id: randomUUID(), text, allow: allow?.text ?? null }, act: allow?.act ?? null }, ...others].slice(0, MOST_REFUSALS);
+    this.refusals = [{ refused: { id: randomUUID(), text, allow: allow?.text ?? null }, allow: allow ?? null }, ...others].slice(0, MOST_REFUSALS);
     this.around.changed();
   }
 
@@ -351,6 +397,11 @@ export class Page implements Owner {
     this.refusals = [];
     this.shown.problem = null;
     this.around.changed();
+  }
+
+  private popped(contents: WebContents) {
+    this.around.popped(contents);
+    return contents;
   }
 
   private follow() {
@@ -363,6 +414,7 @@ export class Page implements Owner {
       changed();
     });
     page.on('page-title-updated', changed);
+    page.on('console-message', ({ message }) => message === ASKED && this.askedPasskey());
 
     // Whoever navigates, only to a web page. Where to is looked at with the request itself.
     page.on('will-frame-navigate', (event) => {
@@ -379,13 +431,17 @@ export class Page implements Owner {
     });
     page.setWindowOpenHandler(({ url }) => {
       const isWeb = /^https?:/i.test(url);
-      if (isWeb && this.isFresh() && !(this.isConfined && this.profile.knownOf(hostOf(new URL(url))) !== 'computer')) {
+      // Many sites open an empty one first, so that it comes with the click, and send it on to the sign-in later.
+      const isEmpty = url === '' || url === 'about:blank';
+      if (this.isFresh() && (isEmpty || (isWeb && !(this.isConfined && this.profile.knownOf(hostOf(new URL(url))) !== 'computer')))) {
         this.inputAt = 0;
-        this.around.opens(url, this.reach);
-      } else if (isWeb && this.hand?.holds && this.hand.isWarm) {
-        this.hand.note('The page opened a new page. It opens in the place of this one.');
+        if (!this.around.hasRoom()) return { action: 'deny' };
+        return { action: 'allow', outlivesOpener: true, overrideBrowserWindowOptions: { webPreferences: this.preferences() }, createWindow: (options) => this.popped((options as { webContents: WebContents }).webContents) }; // Electron gives it, and its types do not say so.
+      }
+      if (isWeb && this.hand?.holds && this.hand.isWarm) {
+        this.hand.note('The page opened a new page. It opens in the place of this one. If it is for signing in, ask the user to do that on the page: for them it opens beside it, and can tell this page that it is done.');
         this.go(url, this.reach);
-      } else if (isWeb) this.refuse(`This page wanted to open ${shownAddress(url)} in a new page${this.isFresh() ? '. An agent worked on it with the sandbox on, so Puffin asks you first' : ', without a click of you'}.`, { text: 'Open it', act: () => this.around.opens(url, this.reach) });
+      } else if (isWeb) this.refuse(`This page wanted to open ${shownAddress(url)} in a new page${this.isFresh() ? '. An agent worked on it with the sandbox on, so Puffin asks you first' : ', without a click of you'}.`, { text: 'Open it', goes: false, act: () => this.around.opens(url, this.reach) });
       else this.refuse('This page wanted to open a new page that is not on the web.');
       return { action: 'deny' };
     });
@@ -393,6 +449,7 @@ export class Page implements Owner {
       this.mayLeave = false;
       if (this.isByUser) this.isConfined = this.isByUser = false;
       this.stopped.clear();
+      this.saidPasskey = false;
       this.startReach = null; // Going back can need no request.
       void this.point(false);
       const url = URL.canParse(address) ? new URL(address) : null;
@@ -430,7 +487,7 @@ export class Page implements Owner {
       if (isAccepted || !isMainFrame) return;
       // The answer of the page to who may accept it: only what runs on this computer.
       void this.profile.originOf(hostOf(url)).then((reach) => {
-        const accept = { text: 'Trust it until Puffin quits', act: () => (this.profile.accept(url.hostname, certificate.fingerprint), this.go(address)) };
+        const accept = { text: 'Trust it until Puffin quits', goes: true, act: () => (this.profile.accept(url.hostname, certificate.fingerprint), this.go(address)) };
         this.refuse(`${url.host} does not prove that it is ${url.hostname} (${error.replace('net::', '')}).${reach === 'computer' ? ' For a server of your own on this computer that is normal.' : ''}`, reach === 'computer' ? accept : undefined);
       });
     });
@@ -539,11 +596,11 @@ export class Page implements Owner {
     }
   }
 
-  /** `print` opens a dialog of the system without asking anybody, also from a frame. */
-  private async noPrint(sessionId?: string) {
+  /** What a page would get from Chromium and not from Puffin, also in a frame. `print` opens a dialog of the system without asking anybody. */
+  private async trim(sessionId?: string) {
     const ask = (name: string, params: object) => this.page.debugger.sendCommand(name, params, sessionId);
     await ask('Page.enable', {});
-    await ask('Page.addScriptToEvaluateOnNewDocument', { source: 'window.print = () => {};', runImmediately: true });
+    await ask('Page.addScriptToEvaluateOnNewDocument', { source: `window.print = () => {};\n${NO_PASSKEYS}`, runImmediately: true });
     await ask('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{ type: 'iframe' }, { exclude: true }] });
     if (sessionId) await ask('Runtime.runIfWaitingForDebugger', {});
   }

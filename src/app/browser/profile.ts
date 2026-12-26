@@ -27,6 +27,8 @@ export interface Owner {
   isAt(origin: string | undefined): boolean;
   /** Whether there is one, and otherwise it says so. For a document that is bound. Before any name is looked up. */
   mayAsk(url: URL, isPage: boolean): Promise<boolean>;
+  /** Until then nothing is loaded in it. */
+  readonly ready: Promise<unknown>;
   download(event: Electron.Event, item: Electron.DownloadItem): void;
 }
 
@@ -163,6 +165,7 @@ export class Profile {
       this.touched.add(url.origin);
       if (keeper?.isTouched(isPage)) this.quiet = null; // And not for a worker of the user.
     }
+    if (isPage) await owner?.ready;
     this.door.admit(url, to);
     if (isPage && owner) owner.isForm = method !== 'GET';
     return true;

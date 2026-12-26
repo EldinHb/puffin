@@ -259,6 +259,25 @@ test('with the sandbox on, a page on this computer sends nothing to others, by a
   await expect.poll(() => new Set(out(web)).size).toBeGreaterThan(14);
 });
 
+test('with the sandbox on, a page that the user opens with a click in the page of the agent is as closed, also an empty one', async ({ web }) => {
+  await theSandbox(web, true);
+  const agent = new Agent(web, 'edits');
+  // The agent wrote both pages, and waits for the user to click.
+  web.own.held = `{ ${ways(web)} }`;
+  await agent.do(open(own(web, `let isSecond = false; onmousedown = () => { if (isSecond) { const other = open('', 'empty'); other.eval("fetch('${web.at('/out-empty')}', { mode: 'no-cors' }).catch(() => {})"); setTimeout(() => (other.location = '${web.at('/out-moved')}'), 300) } else open('/held'); isSecond = true }`)));
+  const { id } = await agent.page();
+  const opened = async () => (await web.told()).filter(({ type }) => type === 'opened').length;
+  const before = await opened();
+  await pause(2100); // So that it is certain that the user clicked.
+  await web.click(id);
+  await expect.poll(opened).toBe(before + 1);
+  await pause(1000);
+  await web.click(id);
+  await expect.poll(opened).toBe(before + 2);
+  await pause(3000);
+  expect(out(web)).toEqual([]);
+});
+
 test('with the sandbox on, a site that the user allowed can be reached by the page, and with Full access all can', async ({ web }) => {
   await theSandbox(web, true);
   const agent = new Agent(web, 'edits');
