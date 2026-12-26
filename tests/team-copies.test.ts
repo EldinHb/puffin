@@ -550,6 +550,21 @@ test('what was in the copies before the team began stays out of its result, and 
     'The same as third.cfg, which Puffin copied from your folder, so look whether others may see it: same.txt.',
     'With what Puffin copied from your folder, because the agent changed or moved it, so look whether others may see it: other.cfg, shown.cfg.',
   ]);
+  // What the worker made in that folder is not in the result, so the chat of the lead says it, once.
+  const about = 'What was in this folder before One began stays out of the result, and so does what One made in it: moved/. Ask for its own files in another place when you want them.';
+  expect(client.chat(team.chatId).items.flatMap((item) => (item.kind === 'step' && item.title === 'Leave a folder of One in its copy' ? [item.about] : []))).toEqual([about]);
   // Nothing of it is lost.
   expect(['moved/app.js', 'moved/mine.js'].map((path) => read(path, team.copy('One')))).toEqual(['built\n', 'mine\n']);
+});
+
+test('a private file that the user changed after the lead got its copy is named when a worker copies it', async () => {
+  write('.gitignore', '*.cfg\n');
+  git('add', '.');
+  git('commit', '-qm', 'ignore');
+  write('local.cfg', 'the private words of the user\n');
+  const { client, projectId } = await openProject({ copies: ['local.cfg'] });
+  const team = await together(client, projectId, { One: 'cp local.cfg public.txt', Two: 'echo two > two.txt' }, { before: `echo 'the new private words of the user' > ${project}/local.cfg` });
+  await isDone(team);
+  expect(filesIn(team)?.sort()).toEqual(['added public.txt', 'added two.txt']);
+  expect(result(team).repositories[0]!.notes).toEqual(['The same as local.cfg, which Puffin copied from your folder, so look whether others may see it: public.txt.']);
 });
