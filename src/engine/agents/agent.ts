@@ -1,3 +1,4 @@
+import type { GivenFiles } from './given-files.ts';
 import type { GitRequest } from '../git-tool.ts';
 import type { PushRequest } from '../push.ts';
 import type { AgentTool } from '../../plugin-api/index.ts';
@@ -7,6 +8,8 @@ import type { Access, Agent, AgentMode, PlanItem, QuestionItem, ChangedFile, Ste
 export interface AgentAdapter {
   /** It can hold to `TurnInput.isAlone`. Without it no chat that Puffin runs by itself gets this agent. */
   worksAlone?: boolean;
+  /** It can watch a video itself. The others get pictures from it. */
+  readonly seesVideo?: boolean;
   /** Nobody knows whether it takes the words of other agents for those of the user when it judges by itself. */
   mixesVoices?: boolean;
   /** What is on this computer: the models, or the problem that makes it unusable. */
@@ -93,6 +96,8 @@ export interface TurnInput {
   isAlone?: boolean;
   /** Then: what the user opened for it, to read. Ports of this computer in it are not for the agent. */
   opened?: string[];
+  /** What the user gave with messages in this chat. The words of a message name each file; `namedIn` has what the agent gets with them. */
+  files?: GivenFiles;
   /** Tools for this turn from elsewhere in Puffin, also those of `team`. They only propose something, speak in the team, or ask by themselves. */
   tools?: AgentTool[];
   modelId: string;

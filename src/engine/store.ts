@@ -499,6 +499,10 @@ export class Store {
     this.db.prepare('delete from file where id = ?').run(id);
   }
 
+  filesOf(chatId: string): Attachment[] {
+    return this.db.prepare('select body from file where chatId = ?').all(chatId).map(({ body }) => Attachment.parse(JSON.parse(String(body))));
+  }
+
   /** Also those of a chat that could not start. */
   unsentFiles(before: number): { id: string; chatId: string | null }[] {
     const rows = this.db.prepare('select id, chatId from file where addedAt < ? and (chatId is null or chatId not in (select id from chat))').all(before);

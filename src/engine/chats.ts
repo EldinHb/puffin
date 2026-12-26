@@ -39,7 +39,7 @@ import type { AgentTool, ToolTurn } from '../plugin-api/index.ts';
 import { teamTools } from './agents/puffin-tools.ts';
 import type { AgentAdapter, Always, Answer, Plan, PlanAnswer, TeamCalls, TurnEvents, TurnInput, TurnRepository } from './agents/agent.ts';
 import type { Copies } from './copies.ts';
-import { inWords, type Files } from './files.ts';
+import { inWords, told, type Files } from './files.ts';
 import { checkFolder, type ProjectSettings } from './folder.ts';
 import { newestSubjects, pathsBetween } from './commits.ts';
 import { capture, changedFiles, deleteCheckpoint, GitError, repositoryOf, saveCheckpoint } from './git.ts';
@@ -703,7 +703,7 @@ export class Chats {
     const { resolve } = this.openItem({ ...card, itemId: card.id }, 'team');
     this.store.putItem({ ...card, state: 'expired' });
     this.deliver(this.store.lastTurn(card.chatId)!, waiting);
-    resolve(['The user did not say yes or no to this plan, and wrote this:', ...waiting.map(this.forAgent), `Answer that first. Nothing of the plan began, and its card is gone.${card.isMore ? ` ${this.teams!.goesOn(card.chatId)}` : ''} Propose it again, changed or not, when it still fits what the user wants.`].join('\n\n'));
+    resolve(['The user did not say yes or no to this plan, and wrote this:', ...waiting.map((one) => this.forAgent(this.chat(card.chatId), one)), `Answer that first. Nothing of the plan began, and its card is gone.${card.isMore ? ` ${this.teams!.goesOn(card.chatId)}` : ''} Propose it again, changed or not, when it still fits what the user wants.`].join('\n\n'));
   }
 
   takeBackMessage(chatId: string, messageId: string): Pick<WaitingMessage, 'text' | 'pointed' | 'files'> {
@@ -896,7 +896,7 @@ export class Chats {
       const said = this.store.itemsOfTurn(turnId).flatMap((item) => (item.kind === 'text' && item.from === 'user' ? [item] : []));
       await this.teams!.settled(chatId);
       await results.rewind(chatId, turn, (now) => this.teams!.rewind(chatId, turn, now));
-      const files = said.flatMap((item) => item.files ?? []);
+      const files = said.flatMap((item) => item.files ?? []).map((file) => ({ ...file, about: undefined }));
       return { text: said.flatMap(({ text }) => text || []).join('\n\n'), ...(files.length && { files }) };
     });
   }
@@ -1023,7 +1023,7 @@ export class Chats {
     const settings = new Map(this.repositoriesOf(chat).map((one) => [one.id, canRead(one.folder) ? trustedSettings(this.store, one) : NO_SETTINGS]));
     // What the agent never got, because the last turn broke off before it began, goes along.
     const unsent = chat.rewoundAt === null ? this.store.prompt(chat.id) : null;
-    const texts = given !== undefined ? [given] : [...(messages ? (this.teams?.about(chat) ?? []) : []), ...(messages ?? []).map(this.forAgent), said ?? null];
+    const texts = given !== undefined ? [given] : [...(messages ? (this.teams?.about(chat) ?? []) : []), ...(messages ?? []).map((one) => this.forAgent(chat, one)), said ?? null];
     const prompt = [...(given !== undefined && startedBy !== 'team' ? [] : [unsent]), ...texts].filter((text) => text !== null).join('\n\n') || null;
 
     if (this.isAtLimit(this.leadOf(chat))) {
@@ -1220,7 +1220,7 @@ export class Chats {
       return { ...one, access, sandbox: sandbox || byItself !== undefined, allowRules: one.isOfOthers || byItself ? [] : rulesFor(allowed, agentId) };
     });
     return {
-      repositories: now as [TurnRepository], ...this.around(turn, now, running), notes: this.notesFor(chat), modelId, effortId, modeId: this.modeOfTurn(turn, adapter), signal, isAlone: byItself !== undefined, opened: byItself?.open, team,
+      repositories: now as [TurnRepository], ...this.around(turn, now, running), notes: this.notesFor(chat), modelId, effortId, modeId: this.modeOfTurn(turn, adapter), signal, isAlone: byItself !== undefined, opened: byItself?.open, team, ...(!byItself && this.files && { files: this.files.forTurn(turn.chatId, adapter.seesVideo ?? false) }),
       tools: [...(lead ? [] : this.toolsFor(turn.chatId, this.toolTurn(turn, AbortSignal.any([signal, over]), now, events))), ...teamTools(team)],
     };
   }
@@ -1413,17 +1413,23 @@ export class Chats {
     }
   }
 
-  private readonly forAgent = (message: WaitingMessage): string => {
+  private forAgent(chat: Chat, message: WaitingMessage): string {
     const files = message.files?.map((file) => ({ ...file, path: this.files?.pathOf(file.id) ?? null }));
-    return [withPointed(message), files && inWords(files)].filter(Boolean).join('\n\n');
-  };
+    return [withPointed(message), files && inWords(files, this.agentOf(chat).seesVideo)].filter(Boolean).join('\n\n');
+  }
+
+  /** What its files depend on. */
+  private agentOf({ agentId }: Chat) {
+    const { adapter, agent } = this.agent(agentId);
+    return { name: agent.name, seesVideo: adapter.seesVideo ?? false };
+  }
 
   /** Turns waiting messages into items of the turn. From here on they cannot be taken back. */
   private deliver(turn: Turn, messages: WaitingMessage[]) {
     this.store.write(() => {
       const chat = this.store.chat(turn.chatId)!;
       this.store.putChat({ ...chat, waiting: chat.waiting.filter((one) => !messages.some(({ id }) => id === one.id)) });
-      for (const { text, files, source, pointed } of messages) this.addItem(turn, { kind: 'text', from: 'user', text, files, source, pointed });
+      for (const { text, files, source, pointed } of messages) this.addItem(turn, { kind: 'text', from: 'user', text, files: files && told(files, this.agentOf(chat)), source, pointed });
     });
   }
 
@@ -1672,7 +1678,7 @@ export class Chats {
         flush();
         running.hasShown = true;
         if (messages.length) this.deliver(turn, messages);
-        return [...messages.map(this.forAgent), ...others.map(fromAgents)];
+        return [...messages.map((one) => this.forAgent(chat, one)), ...others.map(fromAgents)];
       },
     };
   }

@@ -147,7 +147,7 @@ export function reaches(target: string, folder: string, input: ToolInput): boole
   return path !== null && isInside(target, path);
 }
 
-function pathOf(folder: string, input: ToolInput): string | null {
+export function pathOf(folder: string, input: ToolInput): string | null {
   const named = input.file_path ?? input.notebook_path ?? input.path;
   if (typeof named !== 'string') return null;
   const home = /^~(?=\/|$)/.test(named) ? homedir() + named.slice(1) : named;
