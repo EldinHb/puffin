@@ -85,7 +85,10 @@ test('two workers that only answer each other are stopped by the lead', async ()
   };
   const { client, id, is } = await begin({ One: ['A'], Two: ['B'] });
   await is('done');
-  expect(heard.Lead).toHaveLength(2);
+  // Only to decide. Neither worker is told that it did not hand in: it waits for the other.
+  expect(heard.Lead).toHaveLength(1);
+  expect(heard.Lead![0]).toContain('wrote each other many times, and nothing changed');
+  expect((await messagesOf(client, id)).filter(({ text }) => /not hand in|without handing in/.test(text))).toEqual([]);
   expect((await messagesOf(client, id)).filter(({ text }) => text === 'And you?').length).toBeLessThan(9);
 });
 
