@@ -125,7 +125,7 @@ export class Browser implements AnyBrowser {
     point: async ({ pageId, isOn }) => (await this.page(pageId).point(isOn), {}),
     answer: ({ pageId, isYes }) => (this.page(pageId).answer(isYes), {}),
     allow: async ({ pageId, refusedId }) => (await this.sweep(this.page(pageId)), this.page(pageId).take(true), this.page(pageId).allow(refusedId), {}),
-    dismiss: ({ pageId }) => (this.page(pageId).dismiss(), {}),
+    dismiss: ({ pageId, refusedId }) => (this.page(pageId).dismiss(refusedId), {}),
     forget: async ({ projectId }) => {
       const pages = [...this.pages.values()].filter((page) => page.projectId === projectId);
       const profile = await this.profile(projectId);

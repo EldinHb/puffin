@@ -42,8 +42,10 @@ export const Page = z.object({
   isPointing: z.boolean(),
   /** The agent of its chat uses it in this turn, or did until the user took it over by a click or a key. `giveBack` lets it go on, and so does the next message. */
   agent: z.enum(['uses', 'taken']).nullable(),
-  /** The last one. Gone when the user goes elsewhere, or with `dismiss`. */
+  /** The last one. Gone when the user goes elsewhere, or with `dismiss`; then the one before it takes its place. */
   refused: Refused.nullable(),
+  /** Those before it that the user did not answer yet, the newest first. Show them too. */
+  alsoRefused: z.array(Refused),
   /** Why there is no page to see. Show this in its place. */
   problem: Problem.nullable(),
 });
@@ -89,9 +91,10 @@ export const browserRequests = {
   giveBack: { params: page, result: nothing },
   /** To `page.dialog`. */
   answer: { params: page.extend({ isYes: z.boolean() }), result: nothing },
-  /** The user does what was refused, after all. */
+  /** The user does what was refused, after all. The others are gone with it, because the page is loaded again or goes elsewhere. */
   allow: { params: page.extend({ refusedId: id }), result: nothing },
-  dismiss: { params: page, result: nothing },
+  /** Without `refusedId` the last one. */
+  dismiss: { params: page.extend({ refusedId: id.optional() }), result: nothing },
   /** Everything that the browser of this project keeps: sign-ins, storage and files. Its pages load again. */
   forget: { params: z.strictObject({ projectId: id }), result: nothing },
 } satisfies Record<string, { params: z.ZodType; result: z.ZodType }>;
