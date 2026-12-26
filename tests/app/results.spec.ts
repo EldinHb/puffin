@@ -179,7 +179,7 @@ test('a clash that the agent did not solve cannot be accepted, and the agent goe
       await button('Let the agent go on').click();
       await garden.finished();
     } else {
-      const turns = await view.locator('.bubble').count();
+      await expect(view.locator('.bubble')).toHaveCount(2); // The card can be there just before the message that asked for this.
       await button('Solve it yourself').press('Enter');
       await expect.poll(() => garden.app.evaluate(() => (globalThis as { shown?: string }).shown)).toMatch(/-copies\//);
       await button('I solved it').press('Enter');
@@ -190,7 +190,7 @@ test('a clash that the agent did not solve cannot be accepted, and the agent goe
       await button('Solve it yourself').press('Enter');
       await button('I solved it').press('Enter');
       await expect(button('Accept into main')).toBeVisible();
-      await expect(view.locator('.bubble')).toHaveCount(turns); // No turn of the agent.
+      await expect(view.locator('.bubble')).toHaveCount(2); // No turn of the agent.
     }
     await expect(card(view).getByRole('heading', { level: 3 })).toHaveText('Ready to accept');
     await expect(card(view).getByRole('alert')).toHaveCount(0);
