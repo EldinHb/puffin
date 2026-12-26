@@ -814,7 +814,7 @@ export class Teams {
   async prepare(worker: Chat) {
     const open = await this.copies.startTask(worker, this.store.chat(worker.lead!.chatId)!, this.current(worker) ?? null, this.droppedOf(worker));
     if (!open.length) return;
-    this.send({ chatId: worker.lead!.chatId, from: null, to: [worker.id], taskId: null, kind: 'message', needsAnswer: false, text: `What you did for a dropped task is in the same lines as other work, so Puffin could not take it out of ${open.join(', ')}. Both are there now. Leave out what was for the dropped task.` });
+    this.send({ chatId: worker.lead!.chatId, from: null, to: [worker.id], taskId: null, kind: 'message', needsAnswer: false, text: besideDropped(open) });
   }
 
   /** The tasks that this worker began and that were dropped then. */
@@ -832,9 +832,14 @@ export class Teams {
     };
     const check = { state: 'running' as const, clashes: [], tests: [] as NonNullable<Task['check']>['tests'] };
     put({ check });
-    const { clashes, changes } = await this.copies.bringUp(this.store.chat(workerId)!, this.store.chat(leadId)!, this.store.task(id)!, before!.clashes.length > 0, this.droppedOf(this.store.chat(workerId)!));
+    const { clashes, ofDropped, changes } = await this.copies.bringUp(this.store.chat(workerId)!, this.store.chat(leadId)!, this.store.task(id)!, before!.clashes.length > 0, this.droppedOf(this.store.chat(workerId)!));
     put({ changes: withChanges(this.store.task(id)!, changes) });
-    if (clashes.length) return this.returned(id, { ...check, clashes }, `Others changed the same lines meanwhile, and their work is in your copy now. Solve what clashes, so that both keep working, and hand it in again: ${clashes.join(', ')}. A file without conflict markers has their version now; when that is right, leave it.`);
+    const ofOthers = clashes.filter((path) => !ofDropped.includes(path));
+    const toSolve = [
+      ...(ofDropped.length ? [`${besideDropped(ofDropped)} Then hand it in again.`] : []),
+      ...(ofOthers.length ? [`Others changed the same lines meanwhile, and their work is in your copy now. Solve what clashes, so that both keep working, and hand it in again: ${ofOthers.join(', ')}. A file without conflict markers has their version now; when that is right, leave it.`] : []),
+    ];
+    if (toSolve.length) return this.returned(id, { ...check, clashes }, toSolve.join('\n\n'));
     if (changes.some(({ repositoryId }) => this.store.repository(repositoryId)!.test !== null)) await this.copies.beforeTests(this.store.chat(workerId)!, this.store.task(id)!);
     for (const { repositoryId } of changes) {
       const { test, sandbox } = this.store.repository(repositoryId)!;
@@ -1154,6 +1159,10 @@ export class Teams {
 export const fromAgents = (text: string) => `<teammate-message>\n${text.replaceAll(/<(?=\/?\s*teammate-message)/gi, '‹')}\n</teammate-message>`;
 
 /** With what it changed before a review sent it back. */
+/** For a worker, about files from which its work for a dropped task could not be taken out. */
+const besideDropped = (paths: string[]) =>
+  `What you did for a dropped task is in the same lines as other work, so Puffin could not take it out of ${paths.join(', ')}. Both are there now, between conflict markers. Leave out what was for the dropped task. A file without conflict markers has only one of the two: put back what is missing of your other work.`;
+
 const withChanges = ({ changes, findings }: Task, now: Task['changes']): Task['changes'] => {
   if (!findings.length) return now;
   const ids = new Set([...changes, ...now].map(({ repositoryId }) => repositoryId));

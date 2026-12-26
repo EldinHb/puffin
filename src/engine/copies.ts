@@ -89,9 +89,10 @@ export interface Copies {
   /**
    * Brings the work of the lead into the copies of a worker that handed in, and returns what clashes there
    * and what the worker itself changed. With `isRight` it heard of the clashes before, and handed in again:
-   * then a file without conflict markers is as it should be. What is `dropped` goes as in `startTask`.
+   * then a file without conflict markers is as it should be. What is `dropped` goes as in `startTask`,
+   * and `ofDropped` are those of the clashes that came from that.
    */
-  bringUp(worker: Chat, lead: Chat, task: Task, isRight: boolean, dropped: string[]): Promise<{ clashes: string[]; changes: Task['changes'] }>;
+  bringUp(worker: Chat, lead: Chat, task: Task, isRight: boolean, dropped: string[]): Promise<{ clashes: string[]; ofDropped: string[]; changes: Task['changes'] }>;
   /** Call it before the tests run in the copies of a worker. What they leave behind goes before anyone works there or looks at them, also after a crash; what git does not ignore of it is kept, because someone can have made it. */
   beforeTests(worker: Chat, task: Task): Promise<void>;
   /**

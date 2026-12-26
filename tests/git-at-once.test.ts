@@ -10,9 +10,17 @@ import { git } from '../src/engine/git.ts';
 
 let now = 0;
 let most = 0;
+/** Pushes that hang, as with a network that does not answer. */
+const hanging: (() => void)[] = [];
+const timeouts: unknown[] = [];
 vi.mock('node:child_process', async (original) => {
   const real = await original<typeof childProcess>();
   const execFile = (program: string, args: string[], options: object, done: (...given: unknown[]) => void) => {
+    if (args[0] === 'push') {
+      timeouts.push((options as { timeout?: number }).timeout);
+      hanging.push(() => done(null, '', ''));
+      return { stdin: { on: () => {}, end: () => {} } };
+    }
     most = Math.max(most, ++now);
     return real.execFile(program, args, options, (...given) => {
       now--;
@@ -43,4 +51,22 @@ test('three hundred questions at once are asked a few at a time, also when some 
   expect(most).toBeGreaterThan(5);
   // The places of those that failed are free again.
   expect(await Promise.all(Array.from({ length: 30 }, () => git(place, ['rev-parse', '--git-dir'])))).toEqual(Array(30).fill('.git'));
+});
+
+test('what waits for another computer never keeps the rest waiting, and its time counts from when it was asked for', async () => {
+  const pushes = Array.from({ length: 30 }, () => git(place, ['push'], { timeout: 60_000, hooksOff: [] }));
+  await vi.waitFor(() => expect(hanging.length).toBeGreaterThan(0));
+  expect(await Promise.all(Array.from({ length: 40 }, () => git(place, ['rev-parse', '--git-dir'])))).toEqual(Array(40).fill('.git'));
+  expect(hanging.length).toBeLessThan(10);
+  // One that gives up while it waits never starts.
+  await expect(git(place, ['push'], { timeout: 50, hooksOff: [] })).rejects.toMatchObject({ exitCode: null });
+  let ended = 0;
+  while (ended < 30) {
+    await vi.waitFor(() => expect(hanging.length).toBeGreaterThan(ended));
+    hanging[ended++]!();
+  }
+  await Promise.all(pushes);
+  expect(hanging).toHaveLength(30);
+  expect(timeouts[0]).toBe(60_000);
+  expect(timeouts.at(-1)).toBeLessThan(60_000);
 });

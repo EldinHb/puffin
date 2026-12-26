@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { Plan, TeamCalls, TurnEvents, TurnInput } from '../src/engine/agents/agent.ts';
 import { withoutMarks } from '../src/engine/agents/fake-team.ts';
 import { ScriptedCopies } from '../src/engine/scripted-copies.ts';
@@ -247,6 +247,24 @@ test('the lead changes the plan: a task goes, one comes, and another worker gets
   expect(now.some(({ title }) => title === 'A')).toBe(false);
   // It hears why with its next task.
   expect(heard.One!.some((text) => text.includes('The lead dropped “A”'))).toBe(true);
+});
+
+test.each<[string, string[], string[], RegExp[], string[]]>([
+  ['the dropped task', ['a.txt'], ['a.txt'], [/^.*could not take it out of a\.txt\./s], ['Others changed']],
+  ['others', ['b.txt'], [], [/Others changed the same lines meanwhile.*again: b\.txt\./s], ['dropped task']],
+  ['both', ['a.txt', 'b.txt'], ['a.txt'], [/could not take it out of a\.txt\./, /Others changed the same lines meanwhile.*again: b\.txt\./s], []],
+])('at a hand-in the worker hears where a clash comes from: %s', async (_, clashes, ofDropped, says, saysNot) => {
+  const bringUp = vi.spyOn(ScriptedCopies.prototype, 'bringUp').mockResolvedValueOnce({ clashes, ofDropped, changes: [] });
+  try {
+    plays = { ...plays, One: handIn };
+    const { is } = await begin({ One: ['A'] });
+    await is('done');
+    expect(heard.One).toHaveLength(2);
+    for (const one of says) expect(heard.One![1]).toMatch(one);
+    for (const one of saysNot) expect(heard.One![1]).not.toContain(one);
+  } finally {
+    bringUp.mockRestore();
+  }
 });
 
 test('a task that is dropped while its worker is at it ends that turn, and the worker goes on with the next', async () => {
