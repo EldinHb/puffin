@@ -1,0 +1,244 @@
+import { execFile } from 'node:child_process';
+import { basename } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { isDeepStrictEqual, promisify } from 'node:util';
+import { visible, type Program } from '../protocol/index.ts';
+import { endLeftBehind, listAll, ProcessTree, type Command, type Listed } from './leftovers.ts';
+import { logFault } from './log.ts';
+import type { Store } from './store.ts';
+
+// What an agent leaves running for the user after its turn, such as a server. It goes on until the user stops it, the
+// chat or its copy goes, or Puffin quits. The next engine goes on with them after a crash or an update.
+
+/** Something new can still open its port, or end at once. After that it is looked at less often. */
+const LOOK_SOON = 1000;
+const LOOK_LATER = 5000;
+const JUST_ENDING = 300;
+const IS_NEW = 60_000;
+const RECORD = 'programs';
+const LONGEST_COMMAND = 300;
+const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'fish']);
+
+/** What the next engine has to know. */
+type Saved = Record<string, { pids: [number, string][]; programs: Program[] }>;
+/** One in the list, with all processes that end with it. */
+type Found = Program & { pids: number[] };
+
+export class Programs {
+  private readonly trees = new Map<string, Set<ProcessTree>>();
+  private readonly found = new Map<string, Found[]>();
+  private timer: NodeJS.Timeout | undefined;
+  private looking: Promise<void> | null = null;
+  private isOver = false;
+
+  constructor(
+    private readonly store: Store,
+    /** Where the chat works. Commands are shown without it. */
+    private readonly foldersOf: (chatId: string) => string[],
+  ) {}
+
+  /** For the window, in the order in which they began. */
+  list(): { chatId: string; programs: Program[] }[] {
+    return [...this.found.keys()].flatMap((chatId) => (this.of(chatId).length ? [{ chatId, programs: this.of(chatId) }] : []));
+  }
+
+  of(chatId: string): Program[] {
+    return (this.found.get(chatId) ?? []).map(({ id, command, startedAt, ports }) => ({ id, chatId, command, startedAt, ports }));
+  }
+
+  has = (chatId: string) => this.trees.has(chatId);
+
+  /**
+   * After a crash or an update: goes on with those that still run, and ends all else that the last engine left. Returns
+   * what ended meanwhile, by chat.
+   */
+  async takeUp(isThere: (chatId: string) => boolean): Promise<Map<string, Program[]>> {
+    const before = this.saved();
+    const records = this.store.processes();
+    const chats = Object.entries(before).filter(([chatId]) => isThere(chatId));
+    const staying = chats.map(([chatId, { pids }]) => ({ chatId, mine: records.filter((one) => pids.some(([pid, started]) => one.pid === pid && one.started === started)) }));
+    const all = await listAll();
+    for (const { chatId, mine } of staying) {
+      const [first, ...others] = mine.filter((one) => all.some(({ pid, started }) => pid === one.pid && started === one.started));
+      if (first) this.trees.set(chatId, new Set([ProcessTree.of(this.store, [first, ...others])]));
+    }
+    await this.look();
+    await endLeftBehind(this.store, staying.flatMap(({ mine }) => mine));
+    return new Map(chats.flatMap(([chatId, { programs }]) => {
+      const gone = programs.filter(({ id }) => !this.of(chatId).some((one) => one.id === id));
+      return gone.length ? [[chatId, gone]] : [];
+    }));
+  }
+
+  /** At the end of a turn of this chat. */
+  async add(chatId: string, tree: ProcessTree, commands: Command[]) {
+    if (!(await tree.leave(commands)) || !this.store.isOpen) return;
+    this.trees.set(chatId, (this.trees.get(chatId) ?? new Set()).add(tree));
+    this.save();
+    await sleep(JUST_ENDING); // Such as what git does after a commit: that is never shown.
+    if (this.store.isOpen) await this.lookNow();
+  }
+
+  async stop(chatId: string, programId: string) {
+    const one = this.found.get(chatId)?.find(({ id }) => id === programId);
+    if (one) await Promise.all([...(this.trees.get(chatId) ?? [])].map((tree) => tree.endSome(one.pids)));
+    await this.lookNow();
+  }
+
+  /** Returns those that it ended. From here on they are not in the list any more. */
+  async stopAll(chatId: string): Promise<Program[]> {
+    const trees = [...(this.trees.get(chatId) ?? [])];
+    const programs = this.of(chatId);
+    this.trees.delete(chatId);
+    this.show(chatId, []);
+    await Promise.all(trees.map((tree) => tree.end()));
+    if (this.store.isOpen) this.save();
+    return programs;
+  }
+
+  /** When Puffin quits. */
+  async end() {
+    this.isOver = true;
+    clearTimeout(this.timer);
+    await this.looking;
+    await Promise.all([...this.trees.keys()].map((chatId) => this.stopAll(chatId)));
+  }
+
+  /** Before the agent hears of them. */
+  async lookNow() {
+    await this.looking;
+    await this.look();
+  }
+
+  private lookIn(time: number) {
+    clearTimeout(this.timer);
+    if (!this.isOver && this.store.isOpen && this.trees.size) this.timer = setTimeout(() => void this.look(), time).unref();
+  }
+
+  private look(): Promise<void> {
+    return (this.looking ??= this.find()
+      .catch((error: unknown) => logFault('looking which programs still run', error))
+      .finally(() => {
+        this.looking = null;
+        const newest = Math.max(0, ...[...this.found.values()].flat().map(({ startedAt }) => startedAt));
+        this.lookIn(Date.now() - newest < IS_NEW ? LOOK_SOON : LOOK_LATER);
+      }));
+  }
+
+  private async find() {
+    if (!this.trees.size) return;
+    const all = await listAll();
+    if (!this.store.isOpen) return;
+    const alive = new Map<string, Listed[]>();
+    const over: ProcessTree[] = [];
+    for (const [chatId, trees] of this.trees) {
+      const here: Listed[] = [];
+      for (const tree of trees) {
+        const some = tree.follow(all);
+        here.push(...some);
+        if (some.length) continue;
+        trees.delete(tree);
+        over.push(tree);
+      }
+      if (!trees.size) this.trees.delete(chatId);
+      alive.set(chatId, here);
+    }
+    const pids = [...alive.values()].flat().map(({ pid }) => pid);
+    const [ports, commands] = await Promise.all([portsOf(pids), commandsOf(pids)]);
+    if (!this.store.isOpen) return;
+    for (const [chatId, here] of alive) {
+      if (!this.trees.has(chatId) && here.length) continue; // They were stopped meanwhile.
+      this.show(chatId, foundIn(here).map(({ top, pids: own }) => ({
+        id: `${top.pid}-${Date.parse(top.started)}`,
+        chatId,
+        command: plain(commands.get(top.pid) ?? top.program, top.program, this.foldersOf(chatId)),
+        startedAt: Date.parse(top.started),
+        ports: [...new Set(own.flatMap((pid) => ports.get(pid) ?? []))].sort((a, b) => a - b),
+        pids: own,
+      })));
+    }
+    this.save();
+    // The agent itself, when it only stayed because of them.
+    await Promise.all(over.map((tree) => tree.end()));
+  }
+
+  private show(chatId: string, now: Found[]) {
+    const before = this.of(chatId);
+    if (now.length) this.found.set(chatId, now);
+    else this.found.delete(chatId);
+    if (!isDeepStrictEqual(before, this.of(chatId))) this.store.announce({ type: 'programs', chatId, programs: this.of(chatId) });
+  }
+
+  private save() {
+    const now: Saved = Object.fromEntries([...this.trees].map(([chatId, trees]) => [chatId, { pids: [...trees].flatMap((tree) => tree.stayed()), programs: this.of(chatId) }]));
+    const text = JSON.stringify(now);
+    if ((this.store.setting(RECORD) ?? '{}') !== text) this.store.setSetting(RECORD, text);
+  }
+
+  private saved(): Saved {
+    return JSON.parse(this.store.setting(RECORD) ?? '{}') as Saved;
+  }
+}
+
+/**
+ * One program for each process that nothing else in the list began. The shell around a command does not count when what
+ * it runs is there: that has the name that the user knows.
+ */
+export function foundIn(alive: Listed[]): { top: Listed; pids: number[] }[] {
+  const byPid = new Map(alive.map((one) => [one.pid, one]));
+  const above = (one: Listed) => byPid.get(one.parent) ?? (one.group === one.pid ? undefined : byPid.get(one.group));
+  const under = (one: Listed) => alive.filter((other) => other !== one && above(other) === one);
+  const whole = (one: Listed): number[] => [one.pid, ...under(one).flatMap(whole)];
+  const isWrapper = (one: Listed) => SHELLS.has(basename(one.program).replace(/^-/, '')) && under(one).length > 0 && under(one).every(({ started }) => Date.parse(started) - Date.parse(one.started) <= 2000);
+  const open = (one: Listed, shells: number[]): { top: Listed; pids: number[] }[] => {
+    if (!isWrapper(one)) return [{ top: one, pids: [...shells, ...whole(one)] }];
+    const inside = under(one);
+    // A shell with one program in it can start that again, so it ends with it.
+    return inside.flatMap((each) => open(each, inside.length === 1 ? [...shells, one.pid] : []));
+  };
+  return alive.filter((one) => !above(one)).flatMap((one) => open(one, [])).sort((a, b) => Date.parse(a.top.started) - Date.parse(b.top.started) || a.top.pid - b.top.pid);
+}
+
+const HIDDEN = '•••';
+const SECRET = String.raw`[\w-]*(?:token|secret|passw|pwd|api-?_?key|credential)[\w-]*`;
+
+/** As the user would write it, without the folder of the copy and without what looks like a password. */
+export function plain(command: string, program: string, folders: string[]): string {
+  // `claude` puts its own words around a command.
+  let text = /\beval '([^]*)'(?: \\?<|(?: && pwd)|$)/.exec(command)?.[1]?.replaceAll(`'\\''`, "'") ?? command.replace(/^\S*\/?(?:sh|bash|zsh) -l?c /, '');
+  if (text === command) text = command.startsWith(program) ? basename(program) + command.slice(program.length) : command.replace(/^\/\S*\//, '');
+  for (const folder of folders) text = text.replaceAll(`${folder}/`, '').replaceAll(folder, '.');
+  text = text
+    .replace(new RegExp(String.raw`(\b${SECRET}=)("[^"]*"|'[^']*'|\S+)`, 'gi'), `$1${HIDDEN}`)
+    .replace(new RegExp(String.raw`(--?${SECRET}\s+)("[^"]*"|'[^']*'|\S+)`, 'gi'), `$1${HIDDEN}`)
+    .replace(/(:\/\/)[^\s/@]+@/g, `$1${HIDDEN}@`)
+    .replace(/\b(?:sk-|gh[a-z]_|github_pat_|xox[a-z]-|eyJ|AKIA)[\w.-]+/g, HIDDEN)
+    .replace(/(\bBearer\s+)\S+/gi, `$1${HIDDEN}`);
+  text = visible(text.replace(/\s+/g, ' ').trim());
+  return text.length > LONGEST_COMMAND ? `${text.slice(0, LONGEST_COMMAND)}…` : text;
+}
+
+async function commandsOf(pids: number[]): Promise<Map<number, string>> {
+  if (!pids.length) return new Map();
+  // It ends with 1 when one of them is gone.
+  const { stdout } = await promisify(execFile)('/bin/ps', ['-ww', '-o', 'pid=,command=', '-p', pids.join(',')], { env: { LC_ALL: 'en_US.UTF-8' }, maxBuffer: 16 << 20 }).catch((error: { stdout?: string }) => ({ stdout: error.stdout ?? '' }));
+  return new Map(stdout.split('\n').flatMap((line) => {
+    const [, pid, command] = /^\s*(\d+)\s+(.*)$/.exec(line) ?? [];
+    return pid ? [[Number(pid), command!]] : [];
+  }));
+}
+
+/** On which ports each of these waits for a browser or another program. */
+async function portsOf(pids: number[]): Promise<Map<number, number[]>> {
+  const found = new Map<number, number[]>();
+  if (!pids.length) return found;
+  // It ends with 1 when one of them has none.
+  const output = await new Promise<string>((done) => execFile('/usr/sbin/lsof', ['-nP', '-a', '-p', pids.join(','), '-iTCP', '-sTCP:LISTEN', '-Fpn'], { maxBuffer: 16 << 20, timeout: 10_000 }, (_, out) => done(out)));
+  let pid = 0;
+  for (const line of output.split('\n')) {
+    if (line.startsWith('p')) pid = Number(line.slice(1));
+    const port = /^n.*:(\d+)$/.exec(line)?.[1];
+    if (port) found.set(pid, [...(found.get(pid) ?? []), Number(port)]);
+  }
+  return found;
+}

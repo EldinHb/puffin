@@ -83,7 +83,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
     socketPath,
     key,
     build,
-    snapshot: () => ({ ...store.snapshot(), agents: chats.agentList(), plugins: plugins.list(), lowRoom: chats.lowRoom }),
+    snapshot: () => ({ ...store.snapshot(), agents: chats.agentList(), plugins: plugins.list(), lowRoom: chats.lowRoom, programs: chats.programs.list().flatMap(({ programs }) => programs) }),
     lastSeq: () => store.lastSeq(),
     changesSince: (seq) => store.changesSince(seq),
     onConnected: () => {
@@ -158,6 +158,14 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
       },
       stopTurn: ({ chatId }) => {
         chats.stop(chatId);
+        return {};
+      },
+      stopProgram: async ({ chatId, programId }) => {
+        await chats.programs.stop(chatId, programId);
+        return {};
+      },
+      stopPrograms: async ({ chatId }) => {
+        await chats.programs.stopAll(chatId);
         return {};
       },
       listKept: () => chats.listKept(),
@@ -328,7 +336,8 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
     // as it is; the next engine marks it as stopped and the chat offers Continue.
     if (isReplaced ? !chats.isWorking() : now - idleSince >= idleTime) {
       clearInterval(clock);
-      onDone();
+      // The engine of the other version goes on with what agents left running.
+      void (isReplaced ? Promise.resolve() : chats.endAllPrograms()).finally(onDone);
       return;
     }
     if (now - purgedAt >= PURGE_CHECK) {
@@ -348,6 +357,12 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
   }, 200);
 
   return {
+    /** Before `close`, when Puffin really quits: what agents left running ends too. */
+    async endPrograms() {
+      clearInterval(clock);
+      await chats.endAllPrograms();
+    },
+    /** What agents left running goes on, for the next engine. */
     close() {
       clearInterval(clock);
       server.close();

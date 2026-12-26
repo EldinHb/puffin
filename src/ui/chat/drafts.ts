@@ -2,6 +2,7 @@ import { Access, Source, type Agent, type AgentModel, type ClientState, type Pro
 import { isRecord, isTextList } from '../lib/check.ts';
 import { savedStore } from '../lib/saved.ts';
 import { ownProjects } from '../lib/places.ts';
+import { setFiles } from './files.ts';
 import { startingMode } from './modes.ts';
 import { setPoint } from './pointed.ts';
 
@@ -97,6 +98,7 @@ export function choose(tabId: string, change: Partial<Choice>) {
 export function forgetDraft(key: string) {
   setDraft(key, '');
   setPoint(key, null);
+  setFiles(key, []);
   choices.set((now) => without(now, key));
 }
 

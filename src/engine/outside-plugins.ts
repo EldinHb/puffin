@@ -359,7 +359,7 @@ export class OutsidePlugins {
   private async filesOf(id: string, hash: string) {
     const found = await readPlugin(this.at(id, hash), this.reserved);
     const problem = this.problemIn(found, hash);
-    if (problem) throw new ProblemError(problem.code, problem.message, 'Install it again when you want it.');
+    if (problem) throw new ProblemError(problem.code, problem.message, 'Repair it on its page.');
     return found;
   }
 
@@ -373,8 +373,8 @@ export class OutsidePlugins {
   private problemWith = async ({ pluginId, hash }: PluginVersion) => this.problemIn(await readPlugin(this.at(pluginId, hash), this.reserved), hash);
 
   private problemIn(found: PluginFolder, hash: string): Problem | null {
-    if (found.findings.some(({ message }) => message.startsWith(NOT_READ))) return { code: 'no-access', message: 'Puffin could not read its files just now, so it does not run.', fix: 'Start Puffin again. When it stays so, install it again.' };
-    if (found.hash !== hash) return { code: 'invalid', message: 'Its files in Puffin’s own folder are not as you agreed to them, so it does not run.', fix: 'Install it again, or go to another version.' };
+    if (found.findings.some(({ message }) => message.startsWith(NOT_READ))) return { code: 'no-access', message: 'Puffin could not read its files just now, so it does not run.', fix: 'Start Puffin again. When it stays so, repair it.' };
+    if (found.hash !== hash) return { code: 'invalid', message: 'Its files in Puffin’s own folder are not as you agreed to them, so it does not run.', fix: 'Repair it, or go to another version.' };
     const wrong = found.findings.find(({ level }) => level === 'error');
     if (wrong) return { code: 'invalid', message: `It does not work with this version of Puffin. ${wrong.where && `${wrong.where}: `}${wrong.message}`, fix: 'Look for an update.' };
     return null;

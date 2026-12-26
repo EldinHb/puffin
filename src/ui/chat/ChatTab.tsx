@@ -12,6 +12,7 @@ import { Examples } from '../studio/Examples.tsx';
 import { choices } from './drafts.ts';
 import { attempt, warned, warningOf } from './actions.ts';
 import { Composer, ComposerNews, useStart } from './Composer.tsx';
+import { DropPlace, useFileDrop } from './Files.tsx';
 import { Conversation, type ConversationHandle } from './Conversation.tsx';
 
 /** A chat. When a new one starts, this same element goes on as the running chat, message box and all. */
@@ -27,8 +28,11 @@ export function ChatTab({ tab }: { tab: Tab }) {
     if (tab.about && needsLoading) void attempt(tab.about, () => loadChat(tab.about!));
   }, [tab.about, needsLoading]);
 
+  const drop = useFileDrop(tab.id, tab.about ?? tab.id, !chat?.chat.byItself);
+
   return (
-    <div className={cx('chat', isNew && 'new')}>
+    <div className={cx('chat', isNew && 'new')} {...drop.target}>
+      {drop.isOver && <DropPlace key="drop" />}
       {isNew ? (
         <StartTop key="start" tabId={tab.id} isPlugin={studio !== null} />
       ) : chat?.loaded ? (

@@ -64,13 +64,13 @@ const NEARLY_ALL = 90;
 
 function Menu() {
   const element = useRef<HTMLDivElement>(null);
-  const [{ anchor, label, items: given }] = useState(() => menu.get()!);
+  const [{ anchor, at, label, items: given }] = useState(() => menu.get()!);
   useEngine(({ agents }) => agents);
   const items = typeof given === 'function' ? given() : given;
 
   useLayoutEffect(() => {
     const own = element.current!;
-    const from = anchor.getBoundingClientRect();
+    const from = at ? new DOMRect(at.x, at.y) : anchor.getBoundingClientRect();
     const fitsBelow = from.bottom + 6 + own.offsetHeight < innerHeight - 8;
     own.style.left = `${Math.max(8, Math.min(from.left, innerWidth - own.offsetWidth - 8))}px`;
     own.style.top = `${Math.max(8, fitsBelow ? from.bottom + 6 : from.top - own.offsetHeight - 6)}px`;
@@ -86,7 +86,7 @@ function Menu() {
       document.removeEventListener('pointerdown', onPress, { capture: true });
       anchor.setAttribute('aria-expanded', 'false');
     };
-  }, [anchor]);
+  }, [anchor, at]);
 
   // One that grew stays in the window.
   useLayoutEffect(() => {

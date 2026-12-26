@@ -95,6 +95,7 @@ export class Plugins {
     this.agentTools = new PluginTools({
       plugins: () => this.outsideOn(),
       chat: (id) => store.chat(id),
+      isTeamBroken: (itemId) => store.brokenTeam(itemId) !== null,
       do: ({ manifest: { id }, hash }, projectId, { name, onlyReads }, given) => {
         const from: From = { pluginId: id, hash, projectId, chatId: null };
         this.askerOf(from); // The turn can be older than what the user chose since.

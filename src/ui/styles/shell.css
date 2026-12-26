@@ -135,6 +135,7 @@ body.right.noside { grid-template-columns: var(--rail) minmax(0, 1fr) 0; }
 .item.cur { background: var(--surface-container-highest); font-weight: 600; border-radius: var(--r-m); }
 .item.cur small { font-weight: 400; }
 #side :focus-visible { outline-offset: -2px; }
+.item .running { width: 16px; height: 16px; opacity: .8; }
 .item .problem { color: var(--error); }
 .item .working { color: var(--primary); font-weight: 600; }
 

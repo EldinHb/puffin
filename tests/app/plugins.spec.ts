@@ -6,6 +6,7 @@ import { expect, test, type Puffin } from './driver.ts';
 
 // Plugins from a folder and from an address. The addresses are played, the folders are real.
 
+const shots = process.env.PUFFIN_SHOTS;
 const side = (garden: Puffin) => garden.page.locator('#side');
 const group = (garden: Puffin, name: string) => side(garden).getByRole('region', { name, exact: true });
 const rights = (garden: Puffin) => garden.page.getByRole('dialog', { name: /^(Add|Update|Change) / });
@@ -14,6 +15,17 @@ async function look(garden: Puffin, address: string) {
   await garden.palette('add a plugin');
   await garden.view.getByRole('textbox', { name: 'Address of the plugin' }).fill(address);
   await garden.page.keyboard.press('Enter');
+}
+
+/** Asks to add one that is in a folder of its own. Long texts for agents have to be opened first. */
+async function lookAtOwn(garden: Puffin, permissions: unknown[], texts: string[] = []) {
+  const folder = mkdtempSync(join(tmpdir(), 'puffin-own-'));
+  texts.forEach((text, at) => writeFileSync(join(folder, `${at}.md`), text));
+  const skills = texts.map((_, at) => ({ id: `s${at}`, name: `Text ${at}`, when: 'Always.', file: `${at}.md` }));
+  writeFileSync(join(folder, 'plugin.json'), JSON.stringify({ id: 'own', name: 'Own', description: 'To see what is said about it.', version: '1.0', api: 1, permissions, ...(texts.length && { agent: { skills } }) }));
+  await look(garden, folder);
+  await expect(rights(garden)).toBeVisible();
+  return folder;
 }
 
 async function add(garden: Puffin, address: string) {
@@ -114,11 +126,10 @@ test('a damaged plugin is repaired, and another one in the same place is not tak
   process.kill(garden.enginePid, 'SIGKILL');
   await expect(view).toContainText('not as you agreed', { timeout: 20_000 });
   await view.getByRole('button', { name: 'Look for updates' }).click();
-  await expect(view).toContainText('Guest 1 is the version that you use now, and its files in Puffin are damaged.');
-  await expect(view).not.toContainText('may do more');
-  await expect(rights(garden)).toHaveCount(0);
-  await view.getByRole('button', { name: 'Repair' }).click();
+  // The same as Repair above it does.
   await expect(view).not.toContainText('not as you agreed');
+  await expect(rights(garden)).toHaveCount(0);
+  await expect(view.getByRole('button', { name: 'Repair' })).toHaveCount(0);
 
   write({ id: 'fern', name: 'Fern', version: '9' });
   await view.getByRole('button', { name: 'Look for updates' }).click();
@@ -207,15 +218,39 @@ test('a theme brings its own font: for titles, not for what has to be read as it
   await expect.poll(there).toEqual([]);
 });
 
-test('a plugin whose files changed in the folder of Puffin does not run, says so, and can be removed', async ({ garden }) => {
-  await add(garden, 'https://example.com/moss');
-  const own = join(garden.home, 'plugins', 'moss');
-  writeFileSync(join(own, readdirSync(own)[0]!, 'plugin.json'), '{}');
-  process.kill(garden.enginePid, 'SIGKILL'); // The next one looks at them again.
+test('a plugin whose files changed in the folder of Puffin does not run, says so, and can be repaired or removed', async ({ garden }) => {
+  const from = await lookAtOwn(garden, []);
+  await rights(garden).getByRole('button', { name: 'Add' }).click();
+  await expect(garden.tab('Own')).toBeVisible();
+  const damage = (id: string) => {
+    const own = join(garden.home, 'plugins', id);
+    writeFileSync(join(own, readdirSync(own)[0]!, 'plugin.json'), '{}');
+    process.kill(garden.enginePid, 'SIGKILL'); // The next one looks at them again.
+  };
+  const again = garden.view.getByRole('button', { name: 'Repair', exact: true });
+  damage('own');
   await garden.palette('plugins');
   await expect(group(garden, 'Added').locator('.item')).toContainText('Does not run');
   await expect(garden.view.getByRole('alert')).toBeVisible();
   await expect(garden.view.getByRole('switch')).toHaveCount(0);
+  await canBeRead(garden);
+  if (shots) await garden.page.screenshot({ path: `${shots}/plugin-damaged.png` });
+  await again.press('Enter');
+  await expect(garden.view.getByRole('switch', { name: 'Own' })).toBeVisible();
+  await expect(again).toHaveCount(0);
+  await expect(garden.view.getByRole('alert')).toHaveCount(0);
+  await expect(garden.tab('Own')).toBeFocused();
+
+  rmSync(from, { recursive: true });
+
+  // There is a newer one meanwhile: that is not put in without a word.
+  await add(garden, 'https://example.com/app-size');
+  await expect(garden.tab('App size')).toBeVisible();
+  damage('app-size');
+  await again.click();
+  await expect(garden.view).toContainText('App size 1.1 is there. You have 1.0.');
+  await garden.view.getByRole('button', { name: 'Update', exact: true }).click();
+  await expect(garden.view.getByRole('switch', { name: 'App size' })).toBeVisible();
   await garden.view.getByRole('button', { name: 'Remove', exact: true }).click();
   await expect(garden.view.getByRole('button', { name: 'Bring it back' })).toBeVisible();
 });
@@ -243,7 +278,99 @@ test('all of it can be read, and nothing is cut off: light, dark and Ledger, bot
   await expect(rights(garden)).toBeVisible();
   await garden.settled();
   expect(await isWhole()).toEqual([]);
-  // The answers can be reached, also when the window is higher than what is on the screen.
-  await rights(garden).getByRole('button', { name: 'Update' }).scrollIntoViewIfNeeded();
-  await expect(rights(garden).getByRole('button', { name: 'Update' })).toBeInViewport({ ratio: 0.99 }); // At 200% scrolling ends at a part of a pixel.
+  // The answers are in view at once, and what is above them scrolls.
+  for (const name of ['Not now', 'Update']) await expect(rights(garden).getByRole('button', { name })).toBeInViewport({ ratio: 0.99 });
+});
+
+test('what a plugin may read is said in whole sentences: one file, several, and several that hold keys', async ({ garden }) => {
+  const right = garden.view.getByRole('listitem').filter({ hasText: 'Read these files' });
+  const reads = async (...paths: string[]) => {
+    const folder = await lookAtOwn(garden, [{ right: 'files:read', paths }]);
+    rmSync(folder, { recursive: true }); // Puffin has read it.
+    await rights(garden).getByRole('button', { name: 'Add' }).click();
+    await expect(right).toBeVisible();
+  };
+  const gone = async () => {
+    await garden.view.getByRole('button', { name: 'Remove', exact: true }).click();
+    await garden.view.getByRole('button', { name: 'Remove for good' }).click();
+    await garden.page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click();
+    await expect(garden.tab('Own')).toHaveCount(0);
+  };
+  await reads('.env');
+  await expect(right).toHaveText('Read these files in the project you use it in: .env, which often holds keys');
+  await gone();
+  await reads('a.md', 'b.md', 'c.md');
+  await expect(right).toHaveText('Read these files in the project you use it in: a.md, b.md and c.md');
+  await gone();
+  await reads('.env', 'a.md', 'key.pem');
+  await expect(right.getByRole('listitem')).toHaveText(['.env, which often holds keys', 'a.md', 'key.pem, which often holds keys']);
+  await canBeRead(garden);
+  if (shots) await garden.page.screenshot({ path: `${shots}/plugin-files.png` });
+});
+
+test('the window with rights goes round by keyboard, and keeps its answers in view at 200%', async ({ garden }) => {
+  const { page } = garden;
+  const text = Array.from({ length: 40 }, (_, at) => `Line ${at} of what agents do.`).join('\n');
+  await garden.size(1100, 700);
+  const folder = await lookAtOwn(garden, ['agents:words', { right: 'files:read', paths: ['a.md', 'b.md', '.env'] }], [text, text]);
+  rmSync(folder, { recursive: true });
+  const asks = rights(garden);
+  const list = asks.getByRole('group', { name: 'What it may do, and what it adds' });
+  const unread = asks.getByRole('button', { name: /^Read: / });
+  const [no, yes] = [asks.getByRole('button', { name: 'Not now' }), asks.getByRole('button', { name: 'Add' })];
+  await garden.settled();
+  if (shots) await page.screenshot({ path: `${shots}/rights-100.png` });
+  const goRound = async () => {
+    const round = [no, yes, list, unread.first(), unread.last(), no];
+    await no.focus();
+    for (const one of round.slice(1)) {
+      await page.keyboard.press('Tab');
+      await expect(one).toBeFocused();
+    }
+    for (const one of round.reverse().slice(1)) {
+      await page.keyboard.press('Shift+Tab');
+      await expect(one).toBeFocused();
+    }
+  };
+  await goRound();
+  await page.keyboard.press('Escape');
+  await expect(asks).toHaveCount(0);
+
+  for (let step = 0; step < 5; step++) await garden.palette('zoom in'); // To the end, 200%.
+  for (const [width, height] of [[1100, 700], [720, 480]] as const) {
+    await garden.size(width, height);
+    await garden.view.getByRole('button', { name: 'See what it wants' }).press('Enter');
+    await expect(no).toBeFocused();
+    await garden.settled();
+    if (shots) await page.screenshot({ path: `${shots}/rights-200-${width}.png` });
+    const inView = async () => {
+      for (const one of [no, yes]) await expect(one).toBeInViewport({ ratio: 0.99 });
+      expect((await list.boundingBox())!.height, 'room to read').toBeGreaterThan(50);
+    };
+    await inView();
+    await goRound();
+    // Agreeing goes to what was not read yet, and brings it in view.
+    await yes.press('Enter');
+    await expect(unread.first()).toBeFocused();
+    await expect(unread.first()).toBeInViewport({ ratio: 0.9 });
+    await inView();
+    await page.keyboard.press('Escape');
+    await expect(asks).toHaveCount(0);
+  }
+  await garden.view.getByRole('button', { name: 'See what it wants' }).press('Enter');
+  await unread.first().press('Enter');
+  await unread.first().press('Enter'); // The other one: this one says “Fold” now.
+  await yes.press('Enter');
+  await expect(garden.tab('Own')).toBeVisible();
+
+  // A question before something is lost, in the same small window.
+  await garden.view.getByRole('button', { name: 'Remove', exact: true }).press('Enter');
+  await garden.view.getByRole('button', { name: 'Remove for good' }).press('Enter');
+  const question = page.getByRole('dialog', { name: 'Remove Own for good?' });
+  await garden.settled();
+  if (shots) await page.screenshot({ path: `${shots}/confirm-200.png` });
+  for (const name of ['Cancel', 'Remove']) await expect(question.getByRole('button', { name })).toBeInViewport({ ratio: 0.99 });
+  await question.getByRole('button', { name: 'Remove' }).focus();
+  await page.keyboard.press('Tab');
+  expect(await question.evaluate((one) => one.contains(document.activeElement))).toBe(true);
 });

@@ -91,7 +91,7 @@ const engine = await startEngine({
 }).catch(cannotStart);
 writeFileSync(join(folder, 'engine.pid'), String(process.pid), { mode: 0o600 });
 
-process.on('SIGTERM', stop);
+process.on('SIGTERM', () => void engine.endPrograms().finally(stop));
 
 function stop() {
   engine.close();

@@ -116,6 +116,8 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
   `,
   // Nothing is different in the tables. What a plugin says about itself has more in it, such as panels, settings and tools for agents.
   '',
+  // Nothing is different in the tables. The changes that are kept can tell what an agent left running.
+  '',
   // Files that the user gave to an agent. Without a chat until the message is sent.
   'create table if not exists file (id text primary key, chatId text, addedAt integer not null, body text not null) strict;',
 ];
@@ -165,6 +167,8 @@ const LAST_ITEMS = `${NOT_REWOUND} and (body ->> 'state' in ('open', 'partly-acc
 
 type StoredKind = 'project' | 'repository' | 'chat' | 'turn' | 'item' | 'task' | 'agentMessage';
 const BROKEN_TEAM = 'broken-team ';
+/** For a mark without words. */
+const BROKEN: Problem = { code: 'agent-failed', message: 'The database was damaged, and a part of this team could not be read. So Puffin stopped it, and cannot tell what is not done. What was not handed in is still in the copies of its workers.', fix: 'This team cannot go on. Accept or throw away the result, or write to the lead what is still to do.' };
 const IS_WORKER = `body ->> '$.lead.chatId'`;
 
 /** The database. Every write also adds the numbered change that windows follow. */
@@ -306,7 +310,7 @@ export class Store {
   /** Set when a part of what this team was at is lost with a damaged database, so that it can never be done. */
   brokenTeam(itemId: string): Problem | null {
     const text = this.setting(BROKEN_TEAM + itemId);
-    return text === null ? null : Problem.parse(JSON.parse(text));
+    return text === null ? null : text === '' ? BROKEN : Problem.parse(JSON.parse(text));
   }
 
   setTeamBroken(itemId: string, problem: Problem) {
@@ -731,7 +735,7 @@ export class Store {
     return Number(row!.next);
   }
 
-  snapshot(): Omit<Snapshot, 'agents' | 'plugins' | 'lowRoom'> {
+  snapshot(): Omit<Snapshot, 'agents' | 'plugins' | 'lowRoom' | 'programs'> {
     return {
       projects: this.projects(),
       repositories: this.repositories(),

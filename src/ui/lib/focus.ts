@@ -60,8 +60,11 @@ const tabbable = (root: Element | null | undefined) =>
 /**
  * Tab goes through the panes as they look: the tabs of a pane, what is in it, then the next pane.
  * In the page the contents are elsewhere (see styles/panes.css), so the browser's own order is wrong.
+ * In a dialog it stays inside: the browser itself stops at the last button.
  */
 export function moveThroughPanes(event: KeyboardEvent) {
+  const dialog = [...document.querySelectorAll('dialog:modal')].at(-1);
+  if (dialog) return moveThrough(tabbable(dialog), event);
   const work = document.getElementById('work')!;
   const panes = [...work.querySelectorAll<HTMLElement>('.pane:not([inert])')].sort(
     (a, b) => a.offsetLeft - b.offsetLeft || a.offsetTop - b.offsetTop,
@@ -77,8 +80,12 @@ export function moveThroughPanes(event: KeyboardEvent) {
     ...tabbable(document.querySelector('.snack.on')),
     ...tabbable(document.querySelector('.connection')),
   ];
+  if (order.includes(document.activeElement as HTMLElement)) moveThrough(order, event);
+}
+
+/** Round and round. From elsewhere it begins at the first, or at the last. */
+function moveThrough(order: HTMLElement[], event: KeyboardEvent) {
   const at = order.indexOf(document.activeElement as HTMLElement);
-  if (at === -1) return;
   event.preventDefault();
-  order.at((at + (event.shiftKey ? -1 : 1)) % order.length)!.focus();
+  order.at(event.shiftKey ? Math.max(at, 0) - 1 : (at + 1) % order.length)?.focus();
 }

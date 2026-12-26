@@ -27,6 +27,13 @@ test('quit during a turn, reopen, and the complete answer is there', async ({ ga
   expect(text).toContain('This is the end of the long reply.');
 });
 
+test('what was typed in the first tab of a first launch is there after a restart', async ({ garden }) => {
+  await garden.box.fill('Not sent yet');
+  await garden.app.close();
+  await garden.open();
+  await expect(garden.box).toHaveValue('Not sent yet');
+});
+
 test('when the engine is killed, the app starts another one and the chat can continue', async ({ garden }) => {
   garden.holdAfter('Paragraph 1.');
   await garden.send('Give me a long reply');

@@ -26,7 +26,9 @@ function coloursOf(isFocused: boolean): ITheme {
 interface Options {
   onType: (text: string) => void;
   onSize: (size: { columns: number; rows: number }) => void;
-  onLink: (address: string) => void;
+  onLink: (address: string, event: MouseEvent) => void;
+  /** The other button of the mouse on a link. */
+  onLinkMenu: (address: string, at: { x: number; y: number }) => void;
 }
 
 export class Screen {
@@ -35,10 +37,18 @@ export class Screen {
   private webgl: WebglAddon | null = null;
   private isFocused = false;
 
-  constructor(private readonly parent: HTMLElement, { onType, onSize, onLink }: Options) {
+  constructor(private readonly parent: HTMLElement, { onType, onSize, onLink, onLinkMenu }: Options) {
     this.terminal = new Terminal({ scrollback: 5000, minimumContrastRatio: 4.5, cursorBlink: false, cursorInactiveStyle: 'outline', macOptionIsMeta: false, screenReaderMode: true });
     this.terminal.loadAddon(this.fitting);
-    this.terminal.loadAddon(new WebLinksAddon((_, address) => onLink(address)));
+    let pointed: string | null = null;
+    this.terminal.loadAddon(new WebLinksAddon((event, address) => onLink(address, event), { hover: (_, address) => (pointed = address), leave: () => (pointed = null) }));
+    // Before the terminal itself, which selects the word there.
+    parent.addEventListener('contextmenu', (event) => {
+      if (pointed === null) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onLinkMenu(pointed, { x: event.clientX, y: event.clientY });
+    }, { capture: true });
     this.look(false);
     this.terminal.open(parent);
     this.terminal.textarea!.dataset.first = '';

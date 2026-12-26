@@ -45,7 +45,7 @@ test('a team that begins during the turn takes the tools and instructions away, 
   let did = 0;
   const steps: string[] = [];
   const manifest = Manifest.parse({ ...about, agent: { ...about.agent, skills: [{ ...about.agent.skills[0], text: 'First the tests.' }] } });
-  const all = new PluginTools({ plugins: () => [{ manifest, hash: 'h' }], chat: () => chat, do: () => Promise.resolve(++did) });
+  const all = new PluginTools({ plugins: () => [{ manifest, hash: 'h' }], chat: () => chat, isTeamBroken: (itemId) => itemId === 'broken', do: () => Promise.resolve(++did) });
   let onAsk = () => {};
   const turn = { id: 't', signal: new AbortController().signal, mode: () => 'ask', isWorker: false, approve: () => (onAsk(), Promise.resolve(true)), step: (_: string, { state }: { state: string }) => steps.push(state), asOthers: (_: string, text: string) => text } as unknown as ToolTurn;
   const tools = all.toolsFor('c', turn);
@@ -60,6 +60,8 @@ test('a team that begins during the turn takes the tools and instructions away, 
   // A stopped one is not at work, so the answer names what the user can do.
   chat = chatOf({ team: { state: 'stopped' } });
   for (const [name, given] of [['plugin_guest_look', {}], ['plugin_skill', { skill: 'guest/release' }]] as const) expect(await use(name, given)).toMatch(/while the team of this chat is stopped\. .*the user can choose Continue, or accept or throw away its result\./);
+  chat = chatOf({ team: { state: 'stopped', itemId: 'broken' } });
+  expect(await use('plugin_guest_look')).toMatch(/It cannot go on, because a part of it is lost\. They come back when the user accepts or throws away its result\./);
   expect(all.toolsFor('c', turn)).toEqual([]);
   chat = chatOf({ team: { state: 'done' } });
   expect(await use('plugin_guest_look')).toBe('2');
@@ -227,7 +229,7 @@ describe.skipIf(platform() !== 'darwin')('tools of plugins', () => {
 test('an agent of a team and one that Puffin runs by itself get nothing of plugins, and without the right nobody does', () => {
   const manifest = (permissions: unknown[]) => Manifest.parse({ ...about, permissions });
   const namesOf = (chat: object, isWorker = false, permissions: unknown[] = ['agents:tools', 'agents:words']) =>
-    new PluginTools({ plugins: () => [{ manifest: manifest(permissions), hash: 'h' }], chat: () => ({ id: 'c', projectId: 'p', repositories: [], ...chat }) as unknown as Chat, do: () => Promise.resolve('') }).toolsFor('c', { isWorker } as ToolTurn).length;
+    new PluginTools({ plugins: () => [{ manifest: manifest(permissions), hash: 'h' }], chat: () => ({ id: 'c', projectId: 'p', repositories: [], ...chat }) as unknown as Chat, isTeamBroken: () => false, do: () => Promise.resolve('') }).toolsFor('c', { isWorker } as ToolTurn).length;
   expect([namesOf({}), namesOf({}, true), namesOf({ lead: {} }), namesOf({ byItself: {} }), namesOf({}, false, []), namesOf({}, false, ['agents:words'])]).toEqual([6, 0, 0, 0, 0, 1]);
   expect(['working', 'stopped', 'done'].map((state) => namesOf({ team: { state } }))).toEqual([0, 0, 6]);
 });

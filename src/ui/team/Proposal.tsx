@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import type { Agent, ProposedWorker, TeamItem } from '../../protocol/index.ts';
+import type { Agent, Attachment, ProposedWorker, TeamItem } from '../../protocol/index.ts';
 import { answer } from '../chat/actions.ts';
 import { effortItems, modelItems, shortName } from '../chat/Composer.tsx';
+import { FileButtons } from '../chat/Files.tsx';
 import { Entering } from '../chat/Entering.tsx';
 import { limitChoices, limitItems, limitName, raised } from '../chat/limit.ts';
 import { totalUse } from '../chat/turns.ts';
@@ -111,10 +112,10 @@ function OpenProposal({ item }: { item: TeamItem }) {
     <Entering as="section" kind="grow" className="card teamplan" id={itemId} label={isMore ? 'Plan for more workers' : 'Plan for a team'}>
       <h3>{isMore ? 'More for the team to do' : 'Plan'}</h3>
       <ol className="tasks">
-        {item.tasks.map(({ title, text, worker, after }) => {
+        {item.tasks.map(({ title, text, worker, after, files }) => {
           const index = workers.findIndex(({ name }) => name === worker);
           return (
-            <PlanTask key={title} title={title} text={text} sub={[worker, after.length > 0 && `after ${listed(after.map((one) => `“${one}”`))}`].filter(Boolean).join(', ')}>
+            <PlanTask key={title} title={title} text={text} files={files} sub={[worker, after.length > 0 && `after ${listed(after.map((one) => `“${one}”`))}`].filter(Boolean).join(', ')}>
               <AgentMark {...lookOf(worker, there + index, false)} />
             </PlanTask>
           );
@@ -174,7 +175,7 @@ function OpenProposal({ item }: { item: TeamItem }) {
 }
 
 /** One task in words of the agent. Opens to all that has to be done. */
-function PlanTask({ title, text, sub, children }: { title: string; text: string; sub: string; children: React.ReactNode }) {
+function PlanTask({ title, text, files, sub, children }: { title: string; text: string; files: Attachment[] | undefined; sub: string; children: React.ReactNode }) {
   const [isOpen, setOpen] = useState(false);
   return (
     <li>
@@ -187,6 +188,7 @@ function PlanTask({ title, text, sub, children }: { title: string; text: string;
         <Icon name="chevron_right" />
       </button>
       {isOpen && <p className="dim">{text}</p>}
+      {isOpen && <FileButtons files={files} />}
     </li>
   );
 }
@@ -213,8 +215,8 @@ function Approved({ item }: { item: TeamItem }) {
       {isOpen && (
         <div className="fold-body">
           <ol className="tasks">
-            {item.tasks.map(({ title, text, worker }) => (
-              <PlanTask key={title} title={title} text={text} sub={worker}>
+            {item.tasks.map(({ title, text, worker, files }) => (
+              <PlanTask key={title} title={title} text={text} files={files} sub={worker}>
                 <AgentMark {...lookOf(worker, there + item.workers.findIndex(({ name }) => name === worker), false)} />
               </PlanTask>
             ))}

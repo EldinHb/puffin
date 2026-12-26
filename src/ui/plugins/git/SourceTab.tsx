@@ -8,6 +8,7 @@ import { onBack, useEngine } from '../../client.ts';
 import { Icon } from '../../components/Icon.tsx';
 import { useProblem } from '../../lib/problems.ts';
 import { cx, listed, plural, when } from '../../lib/text.ts';
+import { linkProps } from '../../shell/links.ts';
 import { Slow } from '../Refused.tsx';
 import { learn, nameOf, nameOfAuthor, pulls, read, talkAbout } from './github.ts';
 import { Elsewhere, Thread } from './Thread.tsx';
@@ -78,7 +79,7 @@ export function SourceTab({ about: url, isInView }: TabProps) {
             </button>
           )}
           {source?.kind === 'pull-request' && seen?.repositoryId && isInView && <ReviewButton repositoryId={seen.repositoryId} url={url} />}
-          <button type="button" className="text" onClick={() => void window.puffin.openLink(url)}>
+          <button type="button" className="text" {...linkProps(url)}>
             Open on GitHub
           </button>
           <button type="button" className={cx('icon', isLooking && 'turning')} aria-label="Look again" data-tip="Look again" aria-disabled={isLooking || undefined} onClick={() => void lookAgain()}>

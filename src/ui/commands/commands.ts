@@ -1,6 +1,7 @@
 import { toProblem } from '../../protocol/index.ts';
 import { engineState } from '../client.ts';
 import { openChanges } from '../changes/open.ts';
+import { chooseFiles } from '../chat/add-files.ts';
 import { modeOf, newChat, openFolder, openNewChat, openPluginStart, removeChat, setLimit, stopTurn } from '../chat/actions.ts';
 import { limitChoices, limitName, whyNoLimit } from '../chat/limit.ts';
 import { MODE_ICONS } from '../chat/modes.ts';
@@ -79,6 +80,12 @@ function changesCommand({ kind, about }: Tab): Command[] {
   const result = kind === 'chat' && about ? engineState().chats.get(about)?.items.findLast((item) => item.kind === 'result') : undefined;
   if (!result || result.state === 'shown' || result.state === 'thrown-away') return [];
   return [{ id: 'changes', name: 'Show the changes', also: 'diff files review', icon: 'difference', leaves: true, run: () => openChanges(result) }];
+}
+
+/** For a chat with a message box. */
+function filesCommand({ id, kind, about }: Tab): Command[] {
+  if (kind !== 'chat' || (about && engineState().chats.get(about)?.chat.byItself)) return [];
+  return [{ id: 'files-with-message', name: 'Add files to the message', also: 'attach image picture photo video upload screenshot', icon: 'attach_file', leaves: true, run: () => void chooseFiles(id) }];
 }
 
 /** For a chat that may not have started. */
@@ -187,6 +194,7 @@ export function allCommands(): Command[] {
     { id: 'side', name: side.get().isOpen ? 'Hide the sidebar' : 'Show the sidebar', also: 'toggle panel', icon: 'dock_to_right', key: 'S', run: toggleSide },
     ...(tab.kind === 'chat' && tab.about ? chatCommands(tab.about) : []),
     ...changesCommand(tab),
+    ...filesCommand(tab),
     ...(tab.kind === 'chat' && studioOf(tab.about) ? [{ id: 'preview', name: 'Show the preview of this plugin', also: 'plugin studio live', icon: 'visibility', leaves: true, run: () => openPreview(tab.about!) } satisfies Command] : []),
     ...modeCommands(tab),
     ...(tab.about === null ? repositoryCommand(tab) : []),

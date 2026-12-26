@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { FieldValue, From, Plugin, PluginProposal } from './plugins.ts';
 import { Problem } from './problem.ts';
-import { Access, Agent, AgentMessage, Attachment, Brought, Chat, FileDiff, Item, Kept, LowRoom, MOST_FILES, Pointed, Project, ProjectRepository, Prompt, Repository, Source, Task, Turn, WorkerMode } from './records.ts';
+import { Access, Agent, AgentMessage, Attachment, Brought, Chat, FileDiff, Item, Kept, LowRoom, MOST_FILES, Pointed, Program, Project, ProjectRepository, Prompt, Repository, Source, Task, Turn, WorkerMode } from './records.ts';
 
 /** Raise this when messages change in a way an older client or engine cannot follow. */
 export const PROTOCOL_VERSION = 8;
@@ -132,6 +132,10 @@ export const requests = {
   restoreChat: { params: z.strictObject({ chatId: id }), result: nothing },
   /** In a chat with a team it stops everyone in it. With the id of a worker only that one, and the lead hears it. continueChat goes on in the same way. */
   stopTurn: { params: z.strictObject({ chatId: id }), result: nothing },
+  /** Ends a program that an agent left running, with all that it started. Replies when it is gone. One that is gone already is no error. */
+  stopProgram: { params: z.strictObject({ chatId: id, programId: id }), result: nothing },
+  /** The same for all programs of the chat. A turn that is going on goes on, with what it started itself. */
+  stopPrograms: { params: z.strictObject({ chatId: id }), result: nothing },
   /**
    * Null means no, and `text` can say what should differ; the agent hears it. `workers` names each one of the
    * item. `limit` is for all that the chat and its team use, also before the team, in dollars, or null for no limit;
@@ -346,6 +350,8 @@ export const Snapshot = z.object({
   prompts: z.array(Prompt).default([]),
   /** Set while the disk is nearly full and things are kept. */
   lowRoom: LowRoom.nullable().default(null),
+  /** Of all chats, what their agents left running. */
+  programs: z.array(Program).default([]),
 });
 export type Snapshot = z.infer<typeof Snapshot>;
 
@@ -361,6 +367,8 @@ export const Change = z.discriminatedUnion('type', [
   z.object({ type: z.literal('prompt'), prompt: Prompt }),
   z.object({ type: z.literal('prompt-removed'), promptId: id }),
   z.object({ type: z.literal('low-room'), lowRoom: LowRoom.nullable() }),
+  /** All that the agent of this chat left running, now that something in it changed: one more, one less, or another port. */
+  z.object({ type: z.literal('programs'), chatId: id, programs: z.array(Program) }),
   z.object({ type: z.literal('chat'), chat: Chat }),
   /** With its team. */
   z.object({ type: z.literal('chat-removed'), chatId: id }),

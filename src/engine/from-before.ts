@@ -4,7 +4,7 @@ import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFi
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { isInside } from './paths.ts';
-import { entriesOf, git, GitError, inOneCase, nullIfNone, withEntries, withOwnSettings, type Entry } from './git.ts';
+import { entriesOf, git, GitError, inOneCase, nullIfNone, orElse, withEntries, withOwnSettings, type Entry } from './git.ts';
 
 // Which files a copy had before its agent began and that git ignored: what the setup built, and what Puffin copied
 // from the folder of the user. That can be private or huge, and it must not become work of the agent when git ignores
@@ -379,6 +379,27 @@ async function sizesOf(repository: string, oids: string[]): Promise<Map<string, 
   return new Map(lines.split('\n').filter(Boolean).map((line) => line.split(' ') as [string, string]).map(([oid, size]) => [oid, Number(size)]));
 }
 
+/** By the number of a file in a copy: the contents that git knew it with. */
+export type Numbers = Map<number, Set<string>>;
+
+/**
+ * A file that is changed in place keeps its number, and git only gives that to other content after `git add`. So this
+ * is read before the agent works, and once more for what git itself put there since. Empty when git does not say it: then nothing is sure.
+ */
+export async function numbersIn(top: string, before: Numbers = new Map()): Promise<Numbers> {
+  const parts = (await git(top, ['ls-files', '--stage', '--debug', '-z'], { isWhole: true }).catch(orElse(''))).split('\0');
+  const numbers: Numbers = new Map([...before].map(([number, oids]) => [number, new Set(oids)]));
+  // After each name come five lines about that file, and then the next one.
+  for (const [index, part] of parts.slice(0, -1).entries()) {
+    const oid = (index ? part.split('\n').slice(5).join('\n') : part).split(' ')[1];
+    const number = Number(/\bino: (\d+)$/.exec(parts[index + 1]!.split('\n')[2] ?? '')?.[1] ?? 0);
+    if (oid && number) numbers.set(number, (numbers.get(number) ?? new Set()).add(oid));
+  }
+  return numbers;
+}
+/** Git keeps only this much of a number. */
+const inGitNumber = (number: number) => number % 2 ** 32;
+
 export interface WithoutListed {
   tree: string;
   /** Not in it. Git would have added them, or the agent did. */
@@ -391,9 +412,9 @@ export interface WithoutListed {
 
 /**
  * The tree without what was there before the agent began. What is in `base` is a file of the project. When the copy is
- * gone, `top` is null. `known` are the ones that the agent had changed or moved, by the result before this.
+ * gone, `top` is null. `known` are the ones that the agent had changed or moved, by the result before this, and `shown` is that result.
  */
-export async function withoutListed(repository: string, top: string | null, { tree, base, known }: { tree: string; base: string; known: string[] }, listed: Listed[], { elsewhere = [], large = [], walked = new Map() }: { elsewhere?: Elsewhere[]; large?: Large[]; walked?: Walked } = {}): Promise<WithoutListed> {
+export async function withoutListed(repository: string, top: string | null, { tree, base, known, shown }: { tree: string; base: string; known: string[]; shown?: string }, listed: Listed[], { elsewhere = [], large = [], walked = new Map(), numbers: atStart }: { elsewhere?: Elsewhere[]; large?: Large[]; walked?: Walked; /** From before the agent worked. */ numbers?: Numbers } = {}): Promise<WithoutListed> {
   if (!listed.length && !elsewhere.length) return { tree, left: [], changed: [], unsure: { files: [], folders: [], old: [] } };
   const [now, first] = await Promise.all([entriesOf(repository, tree), entriesOf(repository, base)]);
   const find = finder(listed);
@@ -424,7 +445,7 @@ export async function withoutListed(repository: string, top: string | null, { tr
     for (const place of one.places) {
       if (!place.isCopy) continue;
       const pass = await walked.get(keyOf(place));
-      if (pass?.isLate || !walked.has(keyOf(place))) late.set(one, place.copiedAt);
+      if (!pass || pass.isLate || pass.rest.length || !pass.isReadable) late.set(one, place.copiedAt);
       for (const { number } of pass?.files ?? []) inLarge.set(number, one.source === undefined ? {} : { source: one.source });
     }
   }
@@ -489,7 +510,14 @@ export async function withoutListed(repository: string, top: string | null, { tr
     return !like && !was?.isMoved && canBeAlike(one) ? [path] : [];
   });
   // A file keeps its time of birth when it is moved, and also when it is changed.
-  const old = asked.flatMap(({ path, on }) => (on && !changed.has(path) && [...late.values()].some((began) => on.birthtimeMs <= began) ? [path] : []));
+  const older = asked.filter(({ path, on }) => on && !changed.has(path) && [...late.values()].some((began) => on.birthtimeMs <= began));
+  const before = older.length && shown !== undefined ? [...(await entriesOf(repository, shown))] : [];
+  const named = new Set(before.flatMap(([path, { oid }]) => (wasKnown.has(path) ? [oid] : [])));
+  // What the project had, or a card had without naming it, is not from such a folder.
+  const isOwn = new Set([...isInFirst, ...before.flatMap(([, { oid }]) => (named.has(oid) ? [] : [oid]))]);
+  const own: Numbers = older.length ? await numbersIn(top!, atStart) : new Map<number, Set<string>>();
+  const wasOwn = (number: number) => [...(own.get(inGitNumber(number)) ?? [])].some((oid) => isOwn.has(oid));
+  const old = older.flatMap(({ path, oid, on }) => (isOwn.has(oid) || (on && wasOwn(on.ino)) ? [] : [path]));
   const files = [...new Set([...(partly.length ? unlike.flat() : []), ...old])].sort();
   const unseen = large.filter((one) => partly.includes(one) || (old.length > 0 && late.has(one)));
   if (top) {

@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
-import type { Terminal } from '../../../plugins/terminal/contract.ts';
+import { useEffect } from 'react';
 import { toProblem, type Place } from '../../../protocol/index.ts';
 import { useEngine } from '../../client.ts';
 import { Icon } from '../../components/Icon.tsx';
-import { drawNow, focusInside, focusTab } from '../../lib/focus.ts';
+import { focusInside, focusTab } from '../../lib/focus.ts';
+import { useHeld } from '../../lib/held.ts';
 import { useStore } from '../../lib/store.ts';
 import { openTab, workspace } from '../../panes/workspace.ts';
 import { say, showSnack, sideHeld } from '../../shell/state.ts';
@@ -19,15 +19,9 @@ const ALL = {};
 export function OpenTerminals() {
   const { value } = all.use(ALL);
   const tabs = useStore(workspace, (now) => now.tabs);
-  const list = useRef<HTMLElement>(null);
-  const [hasPointer, setHasPointer] = useState(false);
-  const [hasKeys, setHasKeys] = useState(false);
-  const [shown, setShown] = useState<Terminal[]>([]);
-  const isHeld = hasPointer || hasKeys;
   const going = (value?.terminals ?? []).filter(({ endedWith }) => endedWith === null);
   const open = going.filter(({ id }) => !tabs.some((tab) => tab.kind === TERMINAL && tab.about === id));
-  const rows = isHeld ? [...shown.map((one) => going.find(({ id }) => id === one.id) ?? one), ...open.filter(({ id }) => !shown.some((one) => one.id === id))] : open;
-  if (rows.length !== shown.length || rows.some((one, index) => one !== shown[index])) setShown(rows);
+  const { rows, isHeld, hasEnded: isOver, held } = useHeld(open, going, focusTab);
 
   useEffect(() => {
     sideHeld.set(isHeld);
@@ -45,26 +39,14 @@ export function OpenTerminals() {
       showSnack([message, fix].filter(Boolean).join(' '));
     }
   };
-  const leave = () => {
-    setHasPointer(false);
-    drawNow();
-    // After a click the focus is in here too, and its row can be gone now.
-    if (document.activeElement === document.body) focusTab();
-  };
 
   return (
-    <section
-      ref={list}
-      aria-label="Terminals without a tab"
-      onPointerEnter={() => setHasPointer(true)}
-      onPointerLeave={leave}
-      onFocus={({ target }) => setHasKeys(target.matches(':focus-visible'))}
-      onBlur={({ relatedTarget }) => !list.current?.contains(relatedTarget) && setHasKeys(false)}
-    >
+    <section aria-label="Terminals without a tab" {...held}>
       <h3>Terminals without a tab</h3>
-      {rows.map(({ id, program, place }) => {
+      {rows.map((row) => {
+        const { id, program, place } = row;
         const name = program ?? 'Terminal';
-        const hasEnded = value !== undefined && !going.some((one) => one.id === id);
+        const hasEnded = value !== undefined && isOver(row);
         return (
           <div key={id} className="termrow">
             <button type="button" className="item" aria-disabled={hasEnded || undefined} onClick={() => !hasEnded && focusInside(openTab(TERMINAL, id).id)}>
@@ -80,7 +62,7 @@ export function OpenTerminals() {
               data-tip={hasEnded ? undefined : program ? `Stop ${name}` : 'Close this terminal'}
               onClick={() => !hasEnded && void stop(id, name)}
             >
-              <Icon name="stop" />
+              <Icon name="stop" filled />
             </button>
           </div>
         );

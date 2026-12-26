@@ -20,6 +20,7 @@ import { AddPlugin } from './AddPlugin.tsx';
 import { AddsList } from './AddsList.tsx';
 import { Found } from './Found.tsx';
 import { ADD, iconOf, turn } from './manage.ts';
+import { lookAgain, Repair, sayTaken } from './Repair.tsx';
 
 export function PluginPage({ tab }: { tab: Tab }) {
   const plugin = useEngine((state) => state.plugins.find(({ id }) => id === tab.about));
@@ -49,7 +50,12 @@ function About({ plugin }: { plugin: Plugin }) {
       </div>
       <p>{outside ? manifest.description : <Words text={manifest.description} />}</p>
       {!isRemoved && !outside?.problem && <p className="dim">{isOn ? 'Turn it off and it disappears from the window. What it kept is there again when you turn it on.' : 'Off. It leaves nothing on the screen and runs nothing.'}</p>}
-      {outside?.problem && !isRemoved && <Notice problem={outside.problem} />}
+      {outside?.problem && !isRemoved && (
+        <>
+          <Notice problem={outside.problem} />
+          {/repair it/i.test(outside.problem.fix ?? '') && <Repair id={plugin.id} name={manifest.name} outside={outside} />}
+        </>
+      )}
       {outside?.stopped && !outside.problem && !isRemoved && <Notice problem={outside.stopped} />}
       {outside && isOn && !isRemoved && manifest.settings.length > 0 && (
         <button type="button" className="tonal own" onClick={() => focusInside(openTab('settings', pageOf(plugin.id)).id)}>
@@ -134,8 +140,28 @@ function InPlaceOf({ plugin: { id, manifest } }: { plugin: Plugin }) {
   );
 }
 
+/** In one sentence, or below each other when a comma in one of them would mix them up. */
+function Right({ text, items }: { text: string; items: string[] }) {
+  const isList = items.length > 1 && items.some((one) => one.includes(','));
+  return (
+    <span>
+      {text}
+      {items.length > 0 && ':'} {!isList && listed(items)}
+      {isList && (
+        <ul>
+          {items.map((one) => (
+            <li key={one}>{one}</li>
+          ))}
+        </ul>
+      )}
+    </span>
+  );
+}
+
 /** What it may do, its versions, where it came from, and how to be rid of it. */
-function FromOutside({ plugin: { id, manifest }, outside: { origin, hash: inUse, versions, removed }, isMade }: { plugin: Plugin; outside: Outside; isMade: boolean }) {
+function FromOutside({ plugin: { id, manifest }, outside, isMade }: { plugin: Plugin; outside: Outside; isMade: boolean }) {
+  const { origin, versions, removed } = outside;
+  const looked = { id, name: manifest.name, outside };
   const [isCopied, copy] = useCopy(origin.address);
   const [problem, setProblem] = useProblem();
   const [proposal, setProposal] = useState<PluginProposal | null>(null);
@@ -216,10 +242,7 @@ function FromOutside({ plugin: { id, manifest }, outside: { origin, hash: inUse,
           {rights.map(({ id: right, text, items }) => (
             <li key={`${right} ${text}`}>
               <Icon name="check" />
-              <span>
-                {text}
-                {items.length > 0 && `: ${listed(items.map((one) => one.text))}`}
-              </span>
+              <Right text={text} items={items.map((one) => one.text)} />
             </li>
           ))}
         </ul>
@@ -269,14 +292,13 @@ function FromOutside({ plugin: { id, manifest }, outside: { origin, hash: inUse,
           isKept={versions.some(({ hash }) => hash === proposal.hash)}
           askedId={id}
           onDone={(pluginId) => {
-            const { name, version } = proposal.manifest!;
-            say(pluginId !== id && !proposal.before ? `${name} is added` : proposal.hash === inUse ? `${name} is repaired` : `${name} now uses version ${version}`);
+            sayTaken(looked, proposal, pluginId);
             setProposal(null);
           }}
         />
       )}
       <div className="row">
-        {!isMade && <button type="button" className="tonal" aria-disabled={isBusy} onClick={() => void act('looking', async () => setProposal((await request('lookForUpdate', { pluginId: id })).proposal))}>
+        {!isMade && <button type="button" className="tonal" aria-disabled={isBusy} onClick={() => void act('looking', async () => setProposal(await lookAgain(looked)))}>
           Look for updates
         </button>}
         <button type="button" className="text" aria-disabled={isBusy} onClick={() => void act('other', () => request('removePlugin', { pluginId: id }), `${manifest.name} is removed`)}>

@@ -338,6 +338,21 @@ test('a terminal: gets the keys, keeps its text, and a program in it goes on wit
   await page.mouse.move(800, 5);
   await expect(withoutTab(page)).toHaveCount(0);
   await expect(screen(garden)).toContainText('Listening on http://localhost:5173');
+  // The address in it is a link: a menu, or beside the terminal in the browser.
+  const { x, y, height } = (await screen(garden).locator('> *').filter({ hasText: 'Listening on http' }).boundingBox())!;
+  const at = [x + 170, y + height / 2] as const; // In the middle of the address.
+  await page.mouse.move(at[0] - 4, at[1]);
+  await page.mouse.move(...at);
+  await expect(page.locator('.xterm-cursor-pointer')).toHaveCount(1);
+  await page.mouse.click(...at, { button: 'right' });
+  await expect(page.getByRole('menu', { name: 'Link' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.mouse.move(at[0] - 4, at[1]);
+  await page.mouse.click(...at);
+  await expect(garden.page.getByRole('tab', { name: 'localhost:5173' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('.xterm-accessibility-tree')).toBeVisible(); // Beside it.
+  await garden.paneKey('x');
+  await expect(page.getByRole('textbox', { name: 'Terminal' })).toBeFocused();
   await page.keyboard.press('Control+c');
   await expect(garden.tab('Terminal')).toBeVisible();
 

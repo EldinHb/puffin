@@ -113,6 +113,8 @@ export type MenuItem =
 
 interface Menu {
   anchor: HTMLElement;
+  /** Where it opens when the anchor is much larger than what it is about, such as a terminal. */
+  at?: { x: number; y: number } | undefined;
   label: string;
   /** A function is asked again when the engine finds another agent. */
   items: MenuItem[] | (() => MenuItem[]);
@@ -120,7 +122,7 @@ interface Menu {
 
 export const menu = createStore<Menu | null>(null);
 
-export const openMenu = (anchor: HTMLElement, label: string, items: Menu['items']) => menu.set({ anchor, label, items });
+export const openMenu = (anchor: HTMLElement, label: string, items: Menu['items'], at?: Menu['at']) => menu.set({ anchor, label, items, at });
 
 export function closeMenu({ focusBack = false } = {}) {
   const open = menu.get();

@@ -9,6 +9,7 @@ import { Switch } from '../../components/Switch.tsx';
 import { useProblem } from '../../lib/problems.ts';
 import { useStore } from '../../lib/store.ts';
 import { plural } from '../../lib/text.ts';
+import { linkProps } from '../../shell/links.ts';
 import { accounts, nameOf } from './github.ts';
 import { drop, editPull, editReview, openPulls, postReview, pullEdits, pullKey, reviewEdits, reviewOf, useCall, waitingDrafts, type Says } from './proposals.ts';
 
@@ -153,7 +154,7 @@ function Review({ item }: { item: ReviewItem }) {
         <h2>The review is posted</h2>
         <SourceLink source={source} />
         <div className="row">
-          <button type="button" className="tonal" onClick={() => void window.puffin.openLink(posted.url)}>
+          <button type="button" className="tonal" {...linkProps(posted.url)}>
             Open on GitHub
           </button>
         </div>

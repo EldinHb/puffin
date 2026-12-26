@@ -102,6 +102,8 @@ interface UserConfig {
 export class CodexAgent implements AgentAdapter {
   readonly worksAlone = true;
   readonly needsPdfText = true;
+  /** It ends everything in the group of a command when that returns. Only what is still going on in a session lives on. */
+  readonly leavesRunning = 'Run it as an ordinary command, without `&` or `nohup`, and leave its session open: with `&` it is ended as soon as your command returns.';
   private modelNames = new Map<string, string>();
 
   /** Puffin's data folder, which no agent may see. */
@@ -229,6 +231,8 @@ class CodexTurn {
   /** What to go on with after a new start, when the user added a repository. */
   private added: string | null = null;
   private alone: Alone | undefined;
+  /** The turn is over, and Codex only stays for a command that goes on. */
+  private isLeft = false;
 
   constructor(
     private readonly program: AgentProgram,
@@ -297,6 +301,10 @@ class CodexTurn {
       const rules = [isAlone ? ALONE_RULES : RULES, ...(isAlone || isMember(this.turn) ? [] : [ASK_RULE]), ...(this.hasCopy && !isMember(this.turn) ? [MESSAGE_RULE] : []), ...(sandbox && !isAlone ? [isMember(this.turn) ? MEMBER_RULES : SANDBOX_RULES] : [])].join(' ');
       await this.talk(instructionsFor(this.turn, rules, { names: config.project_doc_fallback_filenames ?? [], most: config.project_doc_max_bytes ?? undefined }));
       await this.events.findStarted();
+      if (!signal.aborted && (await this.events.staysFor())) {
+        this.isLeft = true; // A command that is still going on is a child of it.
+        return this.added === null ? null : [this.added, ...this.left].join('\n\n');
+      }
       // Then it writes the last of its memory, and exits.
       this.peer.end();
       closeSoon();
@@ -310,7 +318,7 @@ class CodexTurn {
     } finally {
       clearTimeout(killTimer);
       signal.removeEventListener('abort', stop);
-      await kill();
+      if (!this.isLeft) await kill();
       this.server.close();
     }
   }
@@ -364,7 +372,11 @@ class CodexTurn {
     const started = await (
       !threadId ? this.peer.call<Started>('thread/start', params)
       : this.turn.isRewound ? this.peer.call<Started>('thread/fork', { ...before, lastTurnId })
-      : this.peer.call<Started>('thread/resume', before)
+      // Another Codex still writes in it when a command of an earlier turn goes on there, so this goes on beside that.
+      : this.peer.call<Started>('thread/resume', before).catch((error: unknown) => {
+          if (!(error instanceof RpcError) || !/active writer/i.test(error.message)) throw error;
+          return this.peer.call<Started>('thread/fork', { ...before, lastTurnId });
+        })
     ).catch((error: unknown) => {
       if (!threadId || !(error instanceof RpcError) || !/no rollout found|not found/i.test(error.message)) throw error;
       this.events.session(null);
@@ -471,6 +483,7 @@ class CodexTurn {
   }
 
   private onNote(method: string, note: Note) {
+    if (this.isLeft) return;
     if (method === 'turn/completed' && note.threadId === this.threadId) return this.ended(note.turn!);
     this.reader.note(method, note);
     // It only says what is different, so all of it is asked.

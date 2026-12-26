@@ -1,0 +1,109 @@
+import { useEffect, useState } from 'react';
+import { Attachment, MOST_FILES } from '../../protocol/index.ts';
+import { engineState, request } from '../client.ts';
+import type { IconName } from '../icons/icons.ts';
+import { isRecord } from '../lib/check.ts';
+import { savedStore } from '../lib/saved.ts';
+import { createStore } from '../lib/store.ts';
+import { listed, size } from '../lib/text.ts';
+import { showSnack } from '../shell/state.ts';
+
+// Files that the user gives to an agent with a message. The engine has them; here are what belongs to a draft, and how they look.
+
+/** By draft key, as the text of a draft. */
+export const files = savedStore<Record<string, Attachment[]>>('files', {}, (saved) =>
+  isRecord(saved) ? Object.fromEntries(Object.entries(saved).flatMap(([key, one]) => { const { data } = Attachment.array().safeParse(one); return data?.length ? [[key, data]] : []; })) : null,
+);
+
+export const filesOf = (key: string): Attachment[] => files.get()[key] ?? [];
+
+export const setFiles = (key: string, own: Attachment[]) =>
+  files.set((now) => {
+    if (!own.length && !(key in now)) return now;
+    const others = Object.fromEntries(Object.entries(now).filter(([one]) => one !== key));
+    return own.length ? { ...others, [key]: own } : others;
+  });
+
+/** Puts files back at a draft, before what was added since. */
+export function returnFiles(key: string, back: Attachment[] = []) {
+  const all = [...back, ...filesOf(key).filter(({ id }) => !back.some((one) => one.id === id))];
+  if (back.length) setFiles(key, all.slice(0, MOST_FILES));
+  if (back.length && all.length > MOST_FILES) showSnack(tooMany(all.slice(MOST_FILES).map(({ name }) => name)));
+}
+
+export const tooMany = (names: string[]) => `A message can have ${MOST_FILES} files, so ${names.length > 3 ? `${names.length} files were` : `${listed(names)} ${names.length === 1 ? 'was' : 'were'}`} left out.`;
+
+/** On its way into Puffin, or a video that is still being looked at. The message waits for these. */
+export interface Coming {
+  id: string;
+  key: string;
+  name: string;
+  /** What is there already of a video. */
+  fileId: string | null;
+}
+export const coming = createStore<Coming[]>([]);
+
+/** By draft key: the user chose Send, and the message goes as soon as its files are in. */
+export const leaving = createStore<ReadonlySet<string>>(new Set());
+
+export const FILE_ICONS: Record<Attachment['kind'], IconName> = { image: 'image', video: 'movie', file: 'description' };
+
+/** "1:05" */
+export const clock = (seconds: number) => `${Math.floor(Math.round(seconds) / 60)}:${String(Math.round(seconds) % 60).padStart(2, '0')}`;
+
+export const sizeOf = ({ bytes, seconds }: Attachment) => [seconds !== undefined && clock(seconds), size(bytes)].filter(Boolean).join(', ');
+
+export const namesOf = (all: Pick<Attachment, 'name'>[]) => listed(all.map(({ name }) => name));
+
+// ---- What they look like ----
+
+interface Look {
+  /** A `data:` address, or null when there is nothing to see. */
+  picture: string | null;
+  isGone: boolean;
+}
+
+const MOST_LOOKS = 200;
+const LOOK_AGAIN = 300;
+const looks = new Map<string, Promise<Look>>();
+
+function lookAt(id: string, kind: Attachment['kind'], key: string): Promise<Look> {
+  const known = looks.get(key);
+  if (known) return known;
+  const load = () => request('loadFile', { fileId: id }).then(({ picture, path }) => ({ picture, isGone: path === null }));
+  // While its message is sent it moves to its chat, and then there can be nothing to read for a moment.
+  const look = load().then((first) => (first.picture || kind === 'file' ? first : new Promise((resolve) => setTimeout(resolve, LOOK_AGAIN)).then(load)));
+  looks.set(key, look);
+  look.catch(() => looks.delete(key)); // Without a connection. It is asked again when it is drawn again.
+  if (looks.size > MOST_LOOKS) looks.delete(looks.keys().next().value!);
+  return look;
+}
+
+/** Undefined until the engine answered. */
+export function useLook({ id, kind, stills }: Attachment): Look | undefined {
+  const [look, setLook] = useState<Look>();
+  useEffect(() => {
+    let isOld = false;
+    lookAt(id, kind, `${id}/${stills ?? ''}`).then(
+      (now) => !isOld && setLook(now),
+      () => !isOld && setLook({ picture: null, isGone: false }),
+    );
+    return () => {
+      isOld = true;
+    };
+  }, [id, kind, stills]);
+  return look;
+}
+
+const cannotShow = () => showSnack(engineState().connection === 'online' ? 'This file is not there any more.' : 'There is no connection to the engine. Try again in a moment.');
+
+/** The system shows it: a page or a picture can come from others, so the window never opens the file itself. */
+export async function previewFile({ id }: Attachment) {
+  if (!(await window.puffin.previewFile(id))) cannotShow();
+}
+
+export async function showFileInFinder({ id }: Attachment) {
+  const { path } = await request('loadFile', { fileId: id }).catch(() => ({ path: null }));
+  if (path) await window.puffin.showInFinder(path);
+  else cannotShow();
+}

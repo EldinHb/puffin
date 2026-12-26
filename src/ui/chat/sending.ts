@@ -1,4 +1,4 @@
-import { Pointed, toProblem, type ProjectRepository, type Source } from '../../protocol/index.ts';
+import { Attachment, Pointed, toProblem, type ProjectRepository, type Source } from '../../protocol/index.ts';
 import { engineState, request, subscribe } from '../client.ts';
 import { isRecord } from '../lib/check.ts';
 import { savedStore } from '../lib/saved.ts';
@@ -29,6 +29,7 @@ export interface Sending {
   start: ChatStart | null;
   /** What it points at in the browser. */
   pointed: Pointed | null;
+  files: Attachment[];
 }
 
 const isStart = (one: unknown): one is ChatStart =>
@@ -38,16 +39,16 @@ const isSending = (one: unknown): one is Sending =>
   isRecord(one) && [one.id, one.key, one.text].every((part) => typeof part === 'string') && (one.start === null || isStart(one.start));
 
 export const sending = savedStore<Sending[]>('sending', [], (saved) =>
-  // One of an older version points at nothing.
-  Array.isArray(saved) ? saved.filter(isSending).map((one) => ({ ...one, pointed: Pointed.safeParse(one.pointed).data ?? null })) : null,
+  // One of an older version points at nothing and has no files.
+  Array.isArray(saved) ? saved.filter(isSending).map((one) => ({ ...one, pointed: Pointed.safeParse(one.pointed).data ?? null, files: Attachment.array().safeParse(one.files).data ?? [] })) : null,
   // The agent does not get the picture, so without it nothing is lost when the app quits just then.
   (all) => all.map((one) => (one.pointed?.picture?.startsWith('data:') ? { ...one, pointed: { ...one.pointed, picture: null } } : one)),
 );
 
 export const isStarting = (tabId: string) => sending.get().some(({ key }) => key === tabId);
 
-export function putOnItsWay(key: string, text: string, start: ChatStart | null, pointed: Pointed | null = null): Sending {
-  const message = { id: crypto.randomUUID(), key, text, start, pointed };
+export function putOnItsWay(key: string, text: string, start: ChatStart | null, { pointed = null, files = [] }: { pointed?: Pointed | null | undefined; files?: Attachment[] } = {}): Sending {
+  const message = { id: crypto.randomUUID(), key, text, start, pointed, files };
   sending.set((now) => [...now, message]);
   return message;
 }
@@ -68,8 +69,8 @@ const isOnline = () => engineState().connection === 'online';
  * After a lost connection nobody knows whether it arrived, so it goes again when the engine is back.
  * They wait in the order in which they were written, and so they go.
  */
-export async function carryOut({ id, key, text, start, pointed }: Sending): Promise<string> {
-  const words = { text, messageId: id, ...(pointed && { pointed }) };
+export async function carryOut({ id, key, text, start, pointed, files }: Sending): Promise<string> {
+  const words = { text, messageId: id, ...(pointed && { pointed }), ...(files.length && { files: files.map((file) => file.id) }) };
   try {
     for (;;) {
       try {

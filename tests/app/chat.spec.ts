@@ -170,7 +170,7 @@ test('text streams without jumping, stays at the end, and never pulls the reader
   expect(await top()).toBe(reading);
 });
 
-test('agent text never becomes HTML, and a link opens only after a click, in the browser', async ({ garden }) => {
+test('agent text never becomes HTML, and a link opens only after a click, beside the chat or in the own browser', async ({ garden }) => {
   const { app, page, view } = garden;
   await app.evaluate(({ shell }) => {
     const opened: string[] = [];
@@ -188,8 +188,10 @@ test('agent text never becomes HTML, and a link opens only after a click, in the
   await expect(reply.locator('img, iframe, script, object')).toHaveCount(0);
   expect(await page.evaluate('window.hacked')).toBeUndefined();
   expect(await opened()).toEqual([]);
-  await reply.getByRole('link', { name: 'ok' }).click();
+  const link = reply.getByRole('link', { name: 'ok' });
+  await link.click({ modifiers: ['Meta'] });
   await expect.poll(opened).toEqual(['https://example.com/page']);
+  await expect(garden.page.getByRole('tab', { name: /example\.com/ })).toHaveCount(0);
   for (const name of ['bad', 'file']) await expect(reply.getByRole('link', { name })).toHaveCount(0);
   await page.evaluate(() => (globalThis as unknown as { puffin: { openLink(address: string): Promise<void> } }).puffin.openLink('file:///etc/passwd'));
   expect(await opened()).toHaveLength(1);

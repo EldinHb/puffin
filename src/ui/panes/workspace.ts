@@ -1,5 +1,5 @@
 import { isRecord } from '../lib/check.ts';
-import { savedStore } from '../lib/saved.ts';
+import { savedStore, saveSoon } from '../lib/saved.ts';
 import { createStore } from '../lib/store.ts';
 import {
   closeTab,
@@ -56,6 +56,9 @@ export const workspace = savedStore<Workspace>('workspace', fresh(), (saved) => 
   const layout = readLayout(saved.layout, (tabId) => tabs.some((tab) => tab.id === tabId));
   return layout && { layout, tabs: tabs.filter((tab) => paneOfTab(layout, tab.id)) };
 });
+
+// A first tab has a new id, and what is typed in it is kept by that id. So it is saved before anything is moved.
+saveSoon('workspace', () => workspace.get());
 
 /** The size of the working area, in pixels. */
 export const area = createStore<Size>({ w: 0, h: 0 });

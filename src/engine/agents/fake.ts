@@ -1,8 +1,11 @@
+import { once } from 'node:events';
 import { existsSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { z } from 'zod';
 import { ProblemError, toProblem, type Agent, type AgentMode } from '../../protocol/index.ts';
+import { spawnRecorded } from '../leftovers.ts';
 import type { ScriptedCopies } from '../scripted-copies.ts';
 import { FakeTeam, withoutMarks } from './fake-team.ts';
 import { ADDRESS_REASON, MODES, SENDS_REASON, type AgentAdapter, type Step, type TurnEvents, type TurnInput } from './agent.ts';
@@ -235,6 +238,25 @@ export class FakeAgent implements AgentAdapter {
       return say('The helper found it in src/garden.ts.');
     }
 
+    // "leave running: npm run dev" starts that for real, in the background. Without a command it is a server on a free port.
+    if (asks('leave running')) {
+      const commands = [...prompt.matchAll(/^leave running: (.+)$/gm)].map(([, command]) => command!);
+      const shell = spawnRecorded('/bin/sh', [], { cwd: existsSync(folder) ? folder : tmpdir() }, (pid) => events.process(pid));
+      shell.stdin.on('error', () => {}); // It was stopped.
+      const gone = once(shell, 'exit');
+      for (const [at, command] of (commands.length ? commands : [SERVER]).entries()) {
+        const doing = { action: 'command' as const, title: 'Run a command', detail: `${command} &`, output: null };
+        events.step(`program-${at}`, { ...doing, state: 'working' });
+        shell.stdin.write(`${command} > /dev/null 2>&1 < /dev/null &\n`);
+        await sleep(300, undefined, { signal });
+        events.step(`program-${at}`, { ...doing, state: 'done' });
+      }
+      await events.findStarted();
+      shell.stdin.end();
+      await gone;
+      return say('It is running.');
+    }
+
     if (asks('approvals')) {
       for (const detail of [LONG_COMMAND, 'cd /Users/someone/Projects/garden-planner/packages/website && npm run build', 'cat > notes.txt <<EOF\nThe day of the garden\nEOF']) {
         if (!(await approve({ title: 'Run a command', detail, reason: null }))) await say('Then I go on without it.');
@@ -316,6 +338,8 @@ export class FakeAgent implements AgentAdapter {
     ]);
   }
 }
+
+const SERVER = `node -e "require('http').createServer((_, answer) => answer.end('Hello garden')).listen(0, '127.0.0.1')"`;
 
 const PLAN = `## Use the time zone of the garden
 

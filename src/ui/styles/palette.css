@@ -13,7 +13,11 @@
   overflow: hidden;
 }
 .palette::backdrop { background: #0000001c; }
-.confirm { width: min(500px, calc(100vw - 40px)); padding: 22px 24px 18px; }
+.confirm { width: min(500px, calc(100vw - 40px)); max-height: calc(87vh - 12px); padding: 22px 24px 18px; }
+.confirm[open] { display: flex; flex-direction: column; }
+.confirm > * { flex: none; }
+/* A focused button in the text keeps its outline. */
+#confirm-text { flex: 0 1 auto; min-height: 0; overflow: auto; margin-inline: -8px; padding-inline: 8px; }
 .confirm > * + *, #confirm-text > * + * { margin-top: 12px; }
 .confirm .notice { padding: 0; }
 .confirm h2, .confirm b { overflow-wrap: anywhere; }

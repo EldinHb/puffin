@@ -922,7 +922,8 @@ export class Teams {
     if (count < MOST.rounds) return;
     this.rounds.delete(id);
     const files = `${changed.slice(0, 5).join(', ')}${changed.length > 5 ? ` and ${changed.length - 5} more` : ''}`;
-    this.pause(leadId, new ProblemError('busy', `“${this.store.task(id)!.title}” cannot come in, because something keeps changing files in the copy of this chat: ${files}.`, 'Stop the program that writes them, or let git ignore them. Then choose Continue.').problem);
+    const programs = this.copies.stillRuns?.(leadId) ?? [];
+    this.pause(leadId, new ProblemError('busy', `“${this.store.task(id)!.title}” cannot come in, because ${programs.length ? `${programs.map((command) => `“${command}”`).join(' or ')}, which still runs there,` : 'something'} keeps changing files in the copy of this chat: ${files}.`, 'Stop the program that writes them, or let git ignore them. Then choose Continue.').problem);
   }
 
   /** For the tests or the setup in a copy of this worker: its task says what they wait for. */

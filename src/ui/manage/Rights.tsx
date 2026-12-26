@@ -39,60 +39,62 @@ export function Rights({ proposal, other, isKept, manifest, isBusy, problem, onY
 
   return (
     <dialog ref={dialog} className="approval rights" aria-labelledby="rights-title" onCancel={cancel} onClose={() => dialog.current?.open || onClose()}>
-      <p className="by">
-        <FixedIcon name="shield" /> {PRODUCT} asks for your approval
-      </p>
-      <h3 id="rights-title">
-        {isKept ? 'Change' : before ? 'Update' : 'Add'} “<Exact text={manifest.name} />”{before && <> to version <Exact text={manifest.version} /></>}?
-      </h3>
-      <p>
-        From{' '}
-        <code>
-          <Exact text={origin.address} />
-        </code>
-        {origin.branch && (
-          <>
-            , branch <Exact text={origin.branch} />
-          </>
-        )}
-        {commit && <>, commit {commit.slice(0, 10)}</>}
-      </p>
-      {other && (
-        <p className="more">
-          <Exact text={notUpdate(manifest.name, other)} />
-        </p>
-      )}
       <ReadAll label="What it may do, and what it adds">
         <div>
-          {rights.filter(({ isMarked }) => isMarked).map((one) => (
-            <div key={`${one.id} marked`} className="marked">
-              <Line line={one} />
-            </div>
-          ))}
-          <h4>It may</h4>
-          {rights.length ? (
-            <ul>
-              {rights.filter(({ isMarked }) => !isMarked).map((one) => (
-                <li key={one.id}>
-                  <Line line={one} />
+          <p className="by">
+            <FixedIcon name="shield" /> {PRODUCT} asks for your approval
+          </p>
+          <h3 id="rights-title">
+            {isKept ? 'Change' : before ? 'Update' : 'Add'} “<Exact text={manifest.name} />”{before && <> to version <Exact text={manifest.version} /></>}?
+          </h3>
+          <p>
+            From{' '}
+            <code>
+              <Exact text={origin.address} />
+            </code>
+            {origin.branch && (
+              <>
+                , branch <Exact text={origin.branch} />
+              </>
+            )}
+            {commit && <>, commit {commit.slice(0, 10)}</>}
+          </p>
+          {other && (
+            <p className="more">
+              <Exact text={notUpdate(manifest.name, other)} />
+            </p>
+          )}
+          <div className="well">
+            {rights.filter(({ isMarked }) => isMarked).map((one) => (
+              <div key={`${one.id} marked`} className="marked">
+                <Line line={one} />
+              </div>
+            ))}
+            <h4>It may</h4>
+            {rights.length ? (
+              <ul>
+                {rights.filter(({ isMarked }) => !isMarked).map((one) => (
+                  <li key={one.id}>
+                    <Line line={one} />
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p>Nothing with your files, chats or the network. It asks for no rights.</p>
+            )}
+            <h4>It adds</h4>
+            <ul ref={list}>
+              {adds.map((one, index) => (
+                <li key={index}>
+                  <Exact text={one.text} /> {one.isNew && <mark>{one.isChanged ? 'Changed' : 'New'}</mark>}
+                  <Words added={one} onOpened={() => setOpened((now) => new Set(now).add(one))} />
                 </li>
               ))}
             </ul>
-          ) : (
-            <p>Nothing with your files, chats or the network. It asks for no rights.</p>
-          )}
-          <h4>It adds</h4>
-          <ul ref={list}>
-            {adds.map((one, index) => (
-              <li key={index}>
-                <Exact text={one.text} /> {one.isNew && <mark>{one.isChanged ? 'Changed' : 'New'}</mark>}
-                <Words added={one} onOpened={() => setOpened((now) => new Set(now).add(one))} />
-              </li>
-            ))}
-          </ul>
+          </div>
+          <p className="why">{before ? `Version ${before.version} stays, and you can go back to it.` : 'You can turn it off or remove it at any time.'}</p>
         </div>
       </ReadAll>
-      <p className="why">{before ? `Version ${before.version} stays, and you can go back to it.` : 'You can turn it off or remove it at any time.'}</p>
       {closed.length > 0 && (
         <p id="rights-read" className="more">
           Your agents will follow these texts. Open {closed.length === 1 ? 'the one that you did not open yet' : `the ${plural(closed.length, 'text')} that you did not open yet`}.

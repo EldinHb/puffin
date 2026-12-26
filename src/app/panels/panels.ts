@@ -186,7 +186,7 @@ export class Panels {
   private async prepare(key: string, pluginId: string, hash: string): Promise<Session> {
     // Exactly the files that the user agreed to, and from here on out of memory.
     const { files } = await readFolder(join(isPreview(pluginId) ? join(dirname(this.folder), 'previews') : this.folder, pluginId, hash));
-    if (hashOf(files) !== hash) throw new ProblemError('not-found', 'The files of this plugin are not the ones that you agreed to.', 'Install it again.');
+    if (hashOf(files) !== hash) throw new ProblemError('not-found', 'The files of this plugin are not the ones that you agreed to.', 'Repair it on its page, or go to another version.');
     const own = session.fromPartition(`panel-${key}`);
     own.protocol.handle(SCHEME, ({ url, method }) => {
       const { host, pathname } = new URL(url);

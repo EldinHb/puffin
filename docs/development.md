@@ -24,7 +24,7 @@ The tests with real agents run in the environment of `tests/real/closed.ts` and 
 
 `engine.key` is a random secret that every connection has to start with. `engine.log` tells where a fault happened, never its message, because that can hold a password. The page only reloads by itself in development; the built app refuses every navigation.
 
-The engine is a process of its own. After the app quits it finishes its turns, and stops by itself ten seconds after nothing runs any more. A turn that waits for your answer keeps it alive. To stop it at once: `kill $(cat .puffin-dev/engine.pid)`. Delete `.puffin-dev` after that to start empty. After a change in `src/engine` or `src/protocol`, restart `npm run dev`: the old engine finishes its turns and a new one takes over.
+The engine is a process of its own. After the app quits it finishes its turns, and stops by itself ten seconds after nothing works any more. A turn that waits for your answer keeps it alive. A server that an agent left running does not: it ends with the engine. To stop it at once: `kill $(cat .puffin-dev/engine.pid)`. Delete `.puffin-dev` after that to start empty. After a change in `src/engine` or `src/protocol`, restart `npm run dev`: the old engine finishes its turns and a new one takes over.
 
 **Copies of projects** are beside the data folder, because an agent may not see that one: in `<PUFFIN_HOME>-copies`, so `.puffin-dev-copies` for `npm run dev`, and in `~/.puffin/copies` for the real app.
 
@@ -66,6 +66,7 @@ The engine is a process of its own. After the app quits it finishes its turns, a
 | `clone.ts` | Copies that share their room on the disk |
 | `commits.ts` | Commits and merges without files |
 | `jobs.ts` | What the engine is doing, stored before it begins |
+| `programs.ts` | What agents leave running for the user after a turn: the list with commands and ports, Stop, and going on with them in the next engine |
 | `run-command.ts` | Setup and tests, at most half an hour each. What they leave running is ended, also when it made itself loose, as long as it works in the copy |
 | `from-before.ts` | What was in a copy before the agent began and git ignored, or Puffin copied: it stays out of every result |
 | `own-work.ts` | What only the agent did, in a chat that Puffin runs by itself |
@@ -385,7 +386,23 @@ A project can be a part of its repository or a linked worktree. Worktrees that t
 
 **Checkpoints** are commits under `refs/puffin/checkpoints/`. They hold all files that git does not ignore, also ones that git was told to assume unchanged. What was staged is the last parent of the commit. `turn.checkpointGaps` says when changes inside a submodule are not in it, when files kept changing while it was made, or when a merge conflict hid what was staged. When files change while they are read, Puffin tries again for about two seconds before it says that. `git log --all` shows checkpoints and your own `git push --mirror` would send them; Puffin never does. They go when a removed chat is deleted, and only if they are still what Puffin saved. In a chat that works in the folder itself, the result of a turn is what changed between its start and its end, so what you or another chat change in the same folder meanwhile counts too. In a chat with its own copy that cannot happen, and after a crash the result shows what the agent did until then.
 
-**Processes.** The engine writes down every process of a turn twice a second. It looks once more before it interrupts, ends or lets go of an agent, because what an agent started is found through that agent. What slipped through is found by a mark in its environment (`PUFFIN_RUN`); macOS does not show that for its own programs, such as `sleep`. When the turn ends they are ended, also ones left in the background; after a crash the next engine does that. A program that starts, detaches from the agent and loses its parent within half a second can be missed.
+**Processes.** The engine writes down every process of a turn twice a second. It looks once more before it interrupts, ends or lets go of an agent, because what an agent started is found through that agent. What slipped through is found by a mark in its environment (`PUFFIN_RUN`); macOS does not show that for its own programs, such as `sleep`. After a crash the next engine ends what a broken-off turn left. A program that starts, detaches from the agent and loses its parent within half a second can be missed.
+
+**What goes on after a turn** (`src/engine/programs.ts`). A program that a command of the agent put in the background stays, such as a server, and so does everything that it starts. `snapshot.programs` and the change `programs` give the window the command, since when, and the ports; `stopProgram` and `stopPrograms` end them (SIGTERM, and SIGKILL after two seconds). What the agent itself needed, such as its MCP servers, ends with the turn: a program counts only when it, or what started it, began during a step that is a command.
+
+- They end when the user stops them, when the chat is removed, when its copy is made again, and when the engine stops by itself or gets a SIGTERM. The chat then says so in a step, but not after Stop. Another turn, a hidden window and an update of Puffin leave them alone. Stop during a turn ends only what the command that was going on started.
+- In the chat of a worker, a watch or a schedule nobody would see them, so there they end with the turn. The agent is told which of the two counts (`turn.about`), and what still runs, with its port and process.
+- The setting `programs` holds which ones stay. After a crash the next engine goes on with those that are still there, and the chat names the ones that are gone.
+- The command comes from `ps`, without the folder of the copy, and without what looks like a password. It is in the change history, so keep it that way.
+- One that writes in the copy holds up nothing: a look takes at most some seconds more. Its files are in the result like all others. The card says when files changed between two turns while one ran, and when files kept changing during the look. An old copy is not put away while one runs in it.
+
+| Agent | What it does with a command in the background |
+| --- | --- |
+| Claude Code | Leaves it alone. Its own background tasks are off, because it ends those when it exits. In the sandbox `nohup` fails, and is not needed |
+| Codex | Kills the whole group when the command returns, so `&` does not work. A session that is still open goes on as long as Codex does, so its process stays for it (`events.staysFor`), and hears nothing more. That one holds the lock on the thread, so the next turn goes on in a fork. When the engine crashes or is replaced, Codex exits and takes the program along |
+| Antigravity | Leaves `&` alone when its output goes to a file. With a command that it puts in the background itself, its turn does not end before that command does |
+
+Each adapter says in `leavesRunning` how its agent has to do it. `tests/real/programs.spec.ts` proves this table with the real programs and a scripted model, so look there first after an update of one of them.
 
 ## The window
 
@@ -416,7 +433,7 @@ Rules that keep it calm:
 - **A plugin without a window half is not drawn,** also not in Settings.
 - **Approvals use no token of the theme** (`styles/approval.css`), and mark characters that would be invisible.
 - **Modes in the window** are in `chat/modes.ts`: icons, the mode a new chat starts with, and which one Shift + Tab or a ready plan proposes. Never full access by itself. A mode chosen in one new chat does not carry over to the next; the default is the engine's `defaultModeId`.
-- **Agent text** goes through `chat/markdown`. HTML in it stays text and pictures are not loaded. Links open with `window.puffin.openLink`, which only takes web and mail addresses.
+- **Agent text** goes through `chat/markdown`. HTML in it stays text and pictures are not loaded. Links use `linkProps` of `shell/links.ts`: a click opens them in the browser of Puffin, beside where they are and as a page of the user alone, or in the user's own browser when they chose that, when the plugin `browser` is off, or with Command. `window.puffin.openLink` is the way to the own one, and only takes web and mail addresses.
 
 `npm run test:app` runs `speed.spec.ts` last and alone, because it measures time.
 
@@ -479,6 +496,7 @@ A word in the message chooses what it does:
 | `network` | A question about a network address |
 | `helper` | A helper agent with two steps of its own. With `approval` too: the helper asks for one |
 | `question` | A question with two options |
+| `leave running` | Starts a real server on a free port, which goes on after the turn. With lines such as `leave running: npm run dev` it starts those instead |
 | `error` | A failed step, then a failed turn |
 | `long` | About eight seconds of Markdown: headings, code, a table, many paragraphs |
 | `job` in the first message | Work in copies, with an open result. Of a repository with commands, the setup and tests run; one with `fail` in it fails |
