@@ -69,6 +69,22 @@ test('tabs and lists go by the arrow keys, and a chart says its numbers in words
     });
   })()`);
   expect(drawn).toEqual([true, true, true, true, true]);
+  // Pieces in a box of their own keep the space between them, also cards in a list, and the style of the plugin wins.
+  expect(await box.inside(id, `(() => {
+    const spaces = (html) => {
+      const all = document.createElement('div');
+      all.innerHTML = html;
+      document.body.append(all);
+      const pieces = [...all.querySelectorAll('.one')].map((one) => one.getBoundingClientRect());
+      all.remove();
+      return Math.round(pieces[1].top - pieces[0].bottom);
+    };
+    return [
+      spaces('<h2 class="one">A</h2><p-list class="one"><button>B</button></p-list>'),
+      spaces('<section><p-list><p-card class="one">A</p-card><p-card class="one">B</p-card></p-list></section>'),
+      spaces('<style>.own { gap: 3px }</style><div class="own"><p-card class="one">A</p-card><p-card class="one">B</p-card></div>'),
+    ];
+  })()`)).toEqual([12, 12, 3]);
   // A bar can be chosen, when the plugin wants that.
   expect(await box.inside(id, `(() => {
     const chart = document.querySelector('p-chart'), said = [];

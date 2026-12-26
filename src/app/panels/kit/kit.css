@@ -18,6 +18,8 @@ body {
   scrollbar-width: thin;
   scrollbar-color: var(--outline-variant) transparent;
 }
+/* A box around pieces of the page has the same space between them. Any style of the plugin's own wins. */
+:where(main, section, article, div):where(:has(> :is(h2, section, p-row, p-card, p-list, p-chart, p-notice))) { display: flex; flex-direction: column; gap: 12px; }
 h1, h2, h3, p, ul, ol, pre { margin: 0; }
 h1, h2, h3 { font-family: var(--font-display); font-weight: var(--w-display); line-height: 1.25; text-wrap: balance; }
 h1 { font-size: var(--t-title); }
@@ -79,9 +81,6 @@ th, td { padding: 6px 10px 6px 0; border-bottom: 1px solid var(--outline-variant
 p-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 p-row:has(> p-card) { align-items: stretch; gap: 12px; }
 p-card { display: flex; flex-direction: column; gap: 12px; padding: 16px 18px; border-radius: var(--r-l); background: var(--card); }
-/* In a plain box, which has no space of its own between them. */
-:where(div, section, form) > p-card + p-card { margin-top: 12px; }
-p-row > p-card + p-card { margin-top: 0; }
 p-badge { display: inline-block; padding: 1px 8px; border-radius: var(--r-full); font-size: var(--t-small); background: var(--surface-container-highest); }
 p-badge[kind=good] { background: var(--good-container); color: var(--on-good-container); }
 p-badge[kind=bad] { background: var(--bad-container); color: var(--on-bad-container); }
@@ -95,6 +94,7 @@ p-icon > svg { display: block; }
 button > p-icon, button > p-icon > svg { width: 18px; height: 18px; }
 
 p-list { display: flex; flex-direction: column; }
+p-list:has(> p-card) { gap: 12px; }
 p-list > :is(button, a) { align-self: stretch; justify-content: flex-start; min-height: var(--row); padding: 0 10px; border-radius: var(--r-s); background: none; color: var(--on-surface); font-weight: 400; text-decoration: none; }
 p-list > :is(button, a):hover { background: var(--surface-container-high); filter: none; }
 p-list > [aria-current=true] { background: var(--secondary-container); color: var(--on-secondary-container); }
