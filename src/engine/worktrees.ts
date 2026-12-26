@@ -10,7 +10,7 @@ import { cloneFiles, cloneFolder } from './clone.ts';
 import { clashesIn, clashesOf, inNewCopy, isOpen, namesOf, stillClashing, stillOpen, toAdd, unfinishedIn, withClashes, withSolved, type Clash } from './clashes.ts';
 import { HalfDoneError, type Accepted, type Copies, type Finished, type Quiet, type Recovered, type TellSaved, type Unsaid } from './copies.ts';
 import { gitPlacesOf, runsOwnHook } from './folder.ts';
-import { finder, LIMITS, hideListed, ignoredThen, listedIn, listNow, notesOnListed, walkCopies, walkTheirs, withListed, withoutListed, type Elsewhere, type Large, type Listed, type Walked } from './from-before.ts';
+import { finder, LIMITS, hideListed, ignoredThen, listedIn, listNow, notesOnListed, numbersIn, walkCopies, walkTheirs, withListed, withoutListed, type Elsewhere, type Large, type Listed, type Numbers, type Walked } from './from-before.ts';
 import { capture, changedFiles, checkpointCommit, deleteCheckpoint, entriesOf, fillWorktree, git, GitError, gitFoldersOf, inOneCase, isBinaryText, isSameEntry, linkTo, orElse, putWorktree, replaceKept, repositoryOf, uncommittedIn, withEntries, withEntriesOf, withoutSubmodules, type Entry } from './git.ts';
 import type { Job, Put, SetUp, TeamPut } from './jobs.ts';
 import { countDays } from './days.ts';
@@ -88,6 +88,8 @@ export class Worktrees implements Copies {
   private readonly listed = new Map<string, { commit: string; listed: Listed[] | null }>();
   /** By chat, what was in its large copied folders before its agent worked. Who worked last is last. */
   private readonly walked = new Map<string, Walked>();
+  /** By chat with such a folder, and by copy: the files that git knew when the turn began. */
+  private readonly numbers = new Map<string, Map<string, Numbers>>();
 
   stillRuns: (chatId: string) => string[] = () => [];
   /** By copy: what changed between the last two turns while a program of the agent ran there. */
@@ -438,9 +440,16 @@ export class Worktrees implements Copies {
     const workedAt = Math.max(0, ...this.store.turns(chat.id).map(({ endedAt }) => endedAt ?? 0));
     const walked = await walkCopies(await this.allLarge(chat), this.walked.get(chat.id), workedAt);
     this.walked.delete(chat.id);
-    if (walked.size) this.walked.set(chat.id, walked);
+    this.numbers.delete(chat.id);
+    if (walked.size) {
+      this.walked.set(chat.id, walked);
+      this.numbers.set(chat.id, new Map(await Promise.all(this.all(chat).map(async ({ worktree: { top } }) => [top, await numbersIn(top)] as const))));
+    }
     const working = new Set(this.store.workingTurns().map(({ chatId }) => chatId));
-    for (const id of [...this.walked.keys()].filter((one) => !working.has(one)).slice(0, -LIMITS.chats)) this.walked.delete(id);
+    for (const id of [...this.walked.keys()].filter((one) => !working.has(one)).slice(0, -LIMITS.chats)) {
+      this.walked.delete(id);
+      this.numbers.delete(id);
+    }
   }
 
   /** Keeps what the setup made of the copy, so that this does not count as work of the agent. Returns the files that git has or would add. */
@@ -793,7 +802,7 @@ export class Worktrees implements Copies {
       const known = before?.kind === 'result' ? await this.resultOf(chat, before, repositoryId).catch(() => null) : null;
       const { listed } = await this.listedOf(chat, repositoryId, last ? null : worktree);
       const here = last ? null : top;
-      const without = await withoutListed(repository, here, { tree: now.tree, base: await treeOf(repository, base), known: (known && (await asksIn(known.repository, known.commit))) ?? [], ...(known && { shown: known.commit }) }, listed, { elsewhere: await this.elsewhere(chat, repositoryId), large: await this.large(chat, repositoryId), walked });
+      const without = await withoutListed(repository, here, { tree: now.tree, base: await treeOf(repository, base), known: (known && (await asksIn(known.repository, known.commit))) ?? [], ...(known && { shown: known.commit }) }, listed, { elsewhere: await this.elsewhere(chat, repositoryId), large: await this.large(chat, repositoryId), walked, numbers: this.numbers.get(chat.id)?.get(worktree.top) });
       const alone = chat.byItself && await this.ownWork(repositoryId, here, without.tree, start, base, listed);
       const alike = without.changed.filter(({ path, like, isMoved }) => (like || isMoved) && !(alone && alone.left.includes(path)));
       const asks = [...new Set([...(alone ? alone.asks : []), ...alike.map(({ path }) => path), ...without.unsure.files.filter((path) => !alone || !alone.left.includes(path))])].sort();
@@ -1456,7 +1465,7 @@ export class Worktrees implements Copies {
     const { top } = worktree;
     const { repository, commit, listed } = await this.listedOf(worker, repositoryId, worktree);
     const large = await this.large(worker, repositoryId);
-    const { left, changed } = await withoutListed(repository, top, { tree, base, known: [] }, listed, { elsewhere: await this.elsewhere(worker, repositoryId), large, walked: walkTheirs(large, this.walked.get(worker.id)) });
+    const { left, changed } = await withoutListed(repository, top, { tree, base, known: [] }, listed, { elsewhere: await this.elsewhere(worker, repositoryId), large, walked: walkTheirs(large, this.walked.get(worker.id)), numbers: this.numbers.get(worker.id)?.get(top) });
     if (changed.length) {
       const ofLead = await this.listedOf(lead, repositoryId, this.mine(lead, repositoryId).worktree);
       const has = finder(ofLead.listed);

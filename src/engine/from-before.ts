@@ -379,18 +379,21 @@ async function sizesOf(repository: string, oids: string[]): Promise<Map<string, 
   return new Map(lines.split('\n').filter(Boolean).map((line) => line.split(' ') as [string, string]).map(([oid, size]) => [oid, Number(size)]));
 }
 
+/** By the number of a file in a copy: the contents that git knew it with. */
+export type Numbers = Map<number, Set<string>>;
+
 /**
- * The numbers of the files that git knew in the copy with one of these contents. A file that is changed in place keeps
- * its number, and git only gives it to other content after `git add`. Empty when git does not say it: then nothing is sure.
+ * A file that is changed in place keeps its number, and git only gives that to other content after `git add`. So this
+ * is read before the agent works, and once more for what git itself put there since. Empty when git does not say it: then nothing is sure.
  */
-async function numbersOf(top: string, isKnown: (oid: string) => boolean): Promise<Set<number>> {
+export async function numbersIn(top: string, before: Numbers = new Map()): Promise<Numbers> {
   const parts = (await git(top, ['ls-files', '--stage', '--debug', '-z'], { isWhole: true }).catch(orElse(''))).split('\0');
-  const numbers = new Set<number>();
+  const numbers: Numbers = new Map([...before].map(([number, oids]) => [number, new Set(oids)]));
   // After each name come five lines about that file, and then the next one.
   for (const [index, part] of parts.slice(0, -1).entries()) {
     const oid = (index ? part.split('\n').slice(5).join('\n') : part).split(' ')[1];
     const number = Number(/\bino: (\d+)$/.exec(parts[index + 1]!.split('\n')[2] ?? '')?.[1] ?? 0);
-    if (oid && number && isKnown(oid)) numbers.add(number);
+    if (oid && number) numbers.set(number, (numbers.get(number) ?? new Set()).add(oid));
   }
   return numbers;
 }
@@ -411,7 +414,7 @@ export interface WithoutListed {
  * The tree without what was there before the agent began. What is in `base` is a file of the project. When the copy is
  * gone, `top` is null. `known` are the ones that the agent had changed or moved, by the result before this, and `shown` is that result.
  */
-export async function withoutListed(repository: string, top: string | null, { tree, base, known, shown }: { tree: string; base: string; known: string[]; shown?: string }, listed: Listed[], { elsewhere = [], large = [], walked = new Map() }: { elsewhere?: Elsewhere[]; large?: Large[]; walked?: Walked } = {}): Promise<WithoutListed> {
+export async function withoutListed(repository: string, top: string | null, { tree, base, known, shown }: { tree: string; base: string; known: string[]; shown?: string }, listed: Listed[], { elsewhere = [], large = [], walked = new Map(), numbers: atStart }: { elsewhere?: Elsewhere[]; large?: Large[]; walked?: Walked; /** From before the agent worked. */ numbers?: Numbers } = {}): Promise<WithoutListed> {
   if (!listed.length && !elsewhere.length) return { tree, left: [], changed: [], unsure: { files: [], folders: [], old: [] } };
   const [now, first] = await Promise.all([entriesOf(repository, tree), entriesOf(repository, base)]);
   const find = finder(listed);
@@ -512,8 +515,9 @@ export async function withoutListed(repository: string, top: string | null, { tr
   const named = new Set(before.flatMap(([path, { oid }]) => (wasKnown.has(path) ? [oid] : [])));
   // What the project had, or a card had without naming it, is not from such a folder.
   const isOwn = new Set([...isInFirst, ...before.flatMap(([, { oid }]) => (named.has(oid) ? [] : [oid]))]);
-  const own = older.length ? await numbersOf(top!, (oid) => isOwn.has(oid)) : new Set<number>();
-  const old = older.flatMap(({ path, oid, on }) => (isOwn.has(oid) || (on && own.has(inGitNumber(on.ino))) ? [] : [path]));
+  const own: Numbers = older.length ? await numbersIn(top!, atStart) : new Map<number, Set<string>>();
+  const wasOwn = (number: number) => [...(own.get(inGitNumber(number)) ?? [])].some((oid) => isOwn.has(oid));
+  const old = older.flatMap(({ path, oid, on }) => (isOwn.has(oid) || (on && wasOwn(on.ino)) ? [] : [path]));
   const files = [...new Set([...(partly.length ? unlike.flat() : []), ...old])].sort();
   const unseen = large.filter((one) => partly.includes(one) || (old.length > 0 && late.has(one)));
   if (top) {
