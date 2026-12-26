@@ -3,7 +3,7 @@ import { engineState } from '../../client.ts';
 import type { IconName } from '../../icons/icons.ts';
 import { isRecord } from '../../lib/check.ts';
 import { savedStore } from '../../lib/saved.ts';
-import { lookOf, rowOf, type Look } from '../../team/members.ts';
+import { lookOf, peopleBefore, rowOf, type Look } from '../../team/members.ts';
 
 // What is on the board: the tasks of teams, and those of a plan that waits for the user.
 
@@ -24,11 +24,12 @@ export interface Card {
 
 const WEEK = 7 * 24 * 60 * 60 * 1000;
 
-function planned({ chat, items }: ChatState): Card[] {
+function planned(lead: ChatState): Card[] {
+  const { chat, items } = lead;
   const item = items.findLast((one) => one.kind === 'team');
   if (item?.kind !== 'team' || item.state !== 'open') return [];
   const about = { chatId: chat.id, chatTitle: chat.title, taskId: null, isWorking: false, text: 'Waits for your yes', column: 'plan', asks: { itemId: item.id, icon: 'checklist' } } as const;
-  return item.tasks.map(({ title, worker }) => ({ ...about, id: `${item.id}/${title}`, title, look: lookOf(worker, item.workers.findIndex(({ name }) => name === worker), false) }));
+  return item.tasks.map(({ title, worker }) => ({ ...about, id: `${item.id}/${title}`, title, look: lookOf(worker, peopleBefore(lead, item) + item.workers.findIndex(({ name }) => name === worker), false) }));
 }
 
 function cardsOf(lead: ChatState, now: number): Card[] {

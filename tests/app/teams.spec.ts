@@ -116,6 +116,36 @@ test('a team to its end, by keyboard: what agents say, one task, one result, and
   await expect(page.getByRole('tab', { name: 'Make the links' })).toBeVisible();
 });
 
+test('a team at work can get more workers: the card says so, has no review to choose, and the first plan stays as it was', async ({ garden }) => {
+  const { page } = garden;
+  await begin(garden, 'Share it with a team: more hands');
+  const more = page.getByRole('region', { name: 'Plan for more workers' });
+  await expect(more).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('#side').getByRole('button', { name: /Asks for more workers/ })).toBeVisible();
+  await expect(more).toContainText('Writer joins the team, in a copy of its own. The others go on as they are.');
+  await expect(more.getByRole('switch')).toHaveCount(0);
+  await expect(more).not.toContainText('Reviewer');
+  if (process.env.PUFFIN_SHOTS) {
+    await garden.settled();
+    await page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/team-more.png` });
+  }
+  await more.getByRole('button', { name: 'Add to the team' }).press('Enter');
+  await page.getByRole('button', { name: 'You added to the team: 1 task, 1 agent' }).press('Enter');
+  await expect(page.getByText('Writer: Fake agent, Fake Large')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'You approved the plan: 4 tasks, 3 agents' })).toBeVisible();
+  await page.getByRole('button', { name: 'The team finished 5 tasks' }).click({ timeout: 40_000 });
+  await page.getByRole('button', { name: /^Read what the agents say/ }).click();
+  await expect(page.getByRole('region', { name: 'What the agents say' }).locator('.say', { hasText: 'Writer does the texts.' })).toContainText('Lead answers');
+});
+
+test('no to more workers leaves the team at work', async ({ garden }) => {
+  const { page } = garden;
+  await begin(garden, 'Share it with a team: more hands');
+  await page.getByRole('region', { name: 'Plan for more workers' }).getByRole('button', { name: 'No more workers' }).click({ timeout: 30_000 });
+  await expect(page.getByText('You wanted no more workers.')).toBeVisible();
+  await isOver(garden);
+});
+
 test('what a worker may do is asked in the chat of the lead, by name, and the board leads to it', async ({ garden }) => {
   const { page } = garden;
   await begin(garden, 'Share it with a team, approval');

@@ -13,7 +13,7 @@ import { listed, plural } from '../lib/text.ts';
 import { openMenu, type MenuItem } from '../shell/state.ts';
 import { AtWork } from './AtWork.tsx';
 import { useMade } from './follow.ts';
-import { lookOf, workersOf } from './members.ts';
+import { broughtBy, lookOf, peopleBefore } from './members.ts';
 import { ASKS, modelOf, otherwise, unpriced, whyNotMode, withAgent, withModel, type Choice, type TeamMode } from './plan.ts';
 
 const nameOf = (agents: Agent[], one: Choice) => {
@@ -34,7 +34,8 @@ export function TeamProposal({ item, unanswered }: { item: TeamItem; unanswered:
     );
   }
   const text = item.answer?.text;
-  const said = !item.answer ? `A team was proposed. ${unanswered}.` : text ? `You wanted another plan: “${text}”.` : 'You let the agent work alone.';
+  const [asked, no] = item.isMore ? ['More workers were proposed', 'You wanted no more workers.'] : ['A team was proposed', 'You let the agent work alone.'];
+  const said = !item.answer ? `${asked}. ${unanswered}.` : text ? `You wanted another plan: “${text}”.` : no;
   return (
     <Entering as="div" kind="rise" className="msg" id={`${item.id}-answer`}>
       <p className="dim">
@@ -45,7 +46,7 @@ export function TeamProposal({ item, unanswered }: { item: TeamItem; unanswered:
 }
 
 function OpenProposal({ item }: { item: TeamItem }) {
-  const { chatId, turnId, id: itemId, workers } = item;
+  const { chatId, turnId, id: itemId, workers, isMore = false } = item;
   const agents = useEngine((state) => state.agents);
   const [chosen, setChosen] = useState<Record<string, Choice>>({});
   const [mode, setMode] = useState<TeamMode>(item.mode === 'auto' ? 'edits' : item.mode);
@@ -57,6 +58,7 @@ function OpenProposal({ item }: { item: TeamItem }) {
     const chat = state.chats.get(chatId);
     return chat?.chat.limit == null ? null : Math.max(0, chat.chat.limit - (totalUse(chat)?.dollars ?? 0));
   });
+  const there = useMade((state) => peopleBefore(state.chats.get(chatId), item));
   const setups = useMade((state) => state.chats.get(chatId)?.chat.repositories.flatMap(({ repositoryId }) => state.repositories.find(({ id }) => id === repositoryId)?.setup ?? []) ?? []);
 
   const choiceOf = ({ name, agentId, modelId, effortId }: ProposedWorker): Choice => chosen[name] ?? { name, agentId, modelId, effortId };
@@ -99,7 +101,9 @@ function OpenProposal({ item }: { item: TeamItem }) {
     ]);
 
   const facts = [
-    `${plural(team.length, 'agent')} ${team.length === 1 ? 'works' : 'work'}, each in a copy of its own.`,
+    isMore
+      ? `${listed(team.map(({ name }) => name))} ${team.length === 1 ? 'joins the team, in a copy of its own' : 'join the team, each in a copy of its own'}. The others go on as they are.`
+      : `${plural(team.length, 'agent')} ${team.length === 1 ? 'works' : 'work'}, each in a copy of its own.`,
     setups.length > 0 && `Each copy first runs ${listed(setups.map((one) => `“${one}”`))}.`,
     withReview && reviewer && `${reviewer.name} can only read, and did not write any of it.`,
     item.mode === 'auto' && 'This chat is in Auto, but agents in a team do not get that.',
@@ -108,14 +112,14 @@ function OpenProposal({ item }: { item: TeamItem }) {
   ].filter(Boolean);
 
   return (
-    <Entering as="section" kind="grow" className="card teamplan" id={itemId} label="Plan for a team">
-      <h3>Plan</h3>
+    <Entering as="section" kind="grow" className="card teamplan" id={itemId} label={isMore ? 'Plan for more workers' : 'Plan for a team'}>
+      <h3>{isMore ? 'More for the team to do' : 'Plan'}</h3>
       <ol className="tasks">
         {item.tasks.map(({ title, text, worker, after }) => {
           const index = workers.findIndex(({ name }) => name === worker);
           return (
             <PlanTask key={title} title={title} text={text} sub={[worker, after.length > 0 && `after ${listed(after.map((one) => `“${one}”`))}`].filter(Boolean).join(', ')}>
-              <AgentMark {...lookOf(worker, index, false)} />
+              <AgentMark {...lookOf(worker, there + index, false)} />
             </PlanTask>
           );
         })}
@@ -130,7 +134,7 @@ function OpenProposal({ item }: { item: TeamItem }) {
           </li>
         )}
       </ol>
-      <h3>Team</h3>
+      <h3>{isMore ? 'New in the team' : 'Team'}</h3>
       <div className="row">
         {team.map((worker) => (
           <button key={worker.name} type="button" className="chip" aria-haspopup="menu" onClick={(event) => pickWorker(event.currentTarget, worker)}>
@@ -163,10 +167,10 @@ function OpenProposal({ item }: { item: TeamItem }) {
           <Icon name="keyboard_arrow_down" />
         </button>
         <button type="button" className="text" onClick={() => give(false)}>
-          Without a team
+          {isMore ? 'No more workers' : 'Without a team'}
         </button>
         <button type="button" className="filled" onClick={() => give(true)}>
-          Approve and start
+          {isMore ? 'Add to the team' : 'Approve and start'}
         </button>
       </div>
     </Entering>
@@ -196,17 +200,17 @@ function Approved({ item }: { item: TeamItem }) {
   const [isOpen, setOpen] = useState(false);
   const agents = useEngine((state) => state.agents);
   // What was chosen is with the workers. Of an earlier team only the proposal is left.
-  const team = useMade((state): Choice[] => {
+  const { team, there } = useMade((state) => {
     const lead = state.chats.get(item.chatId);
-    return lead?.chat.team?.itemId === item.id ? workersOf(lead).map(({ chat: { title, agentId, modelId, effortId } }) => ({ name: title, agentId, modelId, effortId })) : [];
+    return { team: lead ? broughtBy(lead, item).map(({ chat }) => ({ name: chat.title, agentId: chat.agentId, modelId: chat.modelId, effortId: chat.effortId, isReviewer: chat.lead!.isReviewer })) : [], there: peopleBefore(lead, item) };
   });
-  const count = item.tasks.length + (team.length ? Number(team.length > item.workers.filter(({ isReviewer }) => !isReviewer).length) : 0);
+  const count = item.tasks.length + team.filter(({ isReviewer }) => isReviewer).length;
   return (
     <Entering as="div" kind="rise" className="msg" id={`${item.id}-answer`}>
       <button type="button" className="fold" aria-expanded={isOpen} onClick={() => setOpen(!isOpen)}>
         <Icon name="chevron_right" />
         <span>
-          You approved the plan: {plural(count, 'task')}
+          {item.isMore ? 'You added to the team' : 'You approved the plan'}: {plural(count, 'task')}
           {team.length > 0 && `, ${plural(team.length, 'agent')}`}
         </span>
       </button>
@@ -215,7 +219,7 @@ function Approved({ item }: { item: TeamItem }) {
           <ol className="tasks">
             {item.tasks.map(({ title, text, worker }) => (
               <PlanTask key={title} title={title} text={text} sub={worker}>
-                <AgentMark {...lookOf(worker, item.workers.findIndex(({ name }) => name === worker), false)} />
+                <AgentMark {...lookOf(worker, there + item.workers.findIndex(({ name }) => name === worker), false)} />
               </PlanTask>
             ))}
           </ol>

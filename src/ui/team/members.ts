@@ -1,4 +1,4 @@
-import { needsYou, taskStatus, teamAsks, usedBy, waitsForUser, type Chat, type ChatState, type Task, type TaskStatus } from '../../protocol/index.ts';
+import { needsYou, taskStatus, teamAsks, usedBy, waitsForUser, type Chat, type ChatState, type Task, type TaskStatus, type TeamItem } from '../../protocol/index.ts';
 import type { AgentShape } from '../components/Mark.tsx';
 import type { IconName } from '../icons/icons.ts';
 
@@ -26,6 +26,21 @@ export const lookOf = (name: string, index: number, isReviewer: boolean): Look =
 
 /** Those of the last team of this chat. An earlier one is over for good. */
 export const workersOf = ({ chat, team }: ChatState): ChatState[] => (team?.workers ?? []).filter((one) => one.chat.lead?.itemId === chat.team?.itemId);
+
+/** Who came with this card, as long as its team is the last one: the first plan, or more workers later. */
+export function broughtBy(lead: ChatState, item: TeamItem): ChatState[] {
+  const first = lead.items.find(({ id }) => id === lead.chat.team?.itemId);
+  if (item.id !== first?.id && !(item.isMore && first && item.number > first.number)) return [];
+  return workersOf(lead).filter(({ chat }) => item.workers.some(({ name }) => name === chat.lead!.name));
+}
+
+/** How many were in the team before this card, so that who joins gets the picture that it keeps. */
+export function peopleBefore(lead: ChatState | undefined, item: TeamItem): number {
+  if (!lead || !item.isMore) return 0;
+  const all = workersOf(lead);
+  const at = all.findIndex(({ chat }) => item.workers.some(({ name }) => name === chat.lead!.name));
+  return at < 0 ? all.length : at;
+}
 
 export interface Member {
   chat: Chat;

@@ -86,6 +86,9 @@ export const Watch = z.object({
 });
 export type Watch = z.infer<typeof Watch>;
 
+/** What the agent of a chat is asked, in the name of the user, for the drafts of pull requests. */
+export const WRITE_PULLS = { one: 'Write the pull request.', many: 'Write a pull request for each repository.' };
+
 /** Says that an agent wrote it. The user can change this line or switch it off, for each watch and each pull request. */
 export const SIGNATURE = '🤖 Written by an AI agent, through Puffin.';
 

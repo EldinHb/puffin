@@ -74,13 +74,13 @@ export function Messages({ messages, members }: { messages: AgentMessage[]; memb
   return messages.map((message) => <Said key={message.id} message={message} members={members} isOld={first.includes(`said-${message.id}`)} />);
 }
 
-function Said({ message: { id, from, to, kind, text, taskId, createdAt, chatId }, members, isOld }: { message: AgentMessage; members: Member[]; isOld: boolean }) {
+function Said({ message: { id, from, to, kind, isAnswer, text, taskId, createdAt, chatId }, members, isOld }: { message: AgentMessage; members: Member[]; isOld: boolean }) {
   const title = useEngine((state) => state.chats.get(chatId)?.team?.tasks.find((one) => one.id === taskId)?.title);
   const nameOf = (one: string) => members.find(({ chat }) => chat.id === one)?.name ?? 'an earlier worker';
   const writer = from === null ? null : members.find(({ chat }) => chat.id === from);
   const isToAll = to.length > 1 && members.every(({ chat }) => chat.id === from || to.includes(chat.id));
   const about = title ? ` “${title}”` : ' a task';
-  const what = { message: 'to', question: 'asks', 'handed-in': `handed in${about}, to`, finding: `found something in${about}, to` }[kind];
+  const what = { message: isAnswer ? 'answers' : 'to', question: 'asks', 'handed-in': `handed in${about}, to`, finding: `found something in${about}, to` }[kind];
   const body = (
     <>
       <AgentMark {...(from === null ? PUFFIN : (writer?.look ?? LEAD))} />

@@ -71,7 +71,7 @@ function nameOf(item: NeedsYouItem): string {
   if (item.kind === 'limit') return 'Stopped at its limit';
   if (item.kind === 'result') return resultStatus(item).text;
   if (item.kind === 'repository') return 'Asks for a repository';
-  if (item.kind === 'team') return 'Proposes a team';
+  if (item.kind === 'team') return item.isMore ? 'Asks for more workers' : 'Proposes a team';
   if (item.kind === 'plan') return 'A plan is ready';
   if (item.kind === 'pull-request') return 'Pull request to open';
   if (item.kind === 'review') return 'Review to post';

@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { AgentTool } from '../../plugin-api/index.ts';
 import { ProblemError, toProblem, visible, type PullRequestItem } from '../../protocol/index.ts';
 import { placesOf } from './address.ts';
-import { SIGNATURE } from './contract.ts';
+import { SIGNATURE, WRITE_PULLS } from './contract.ts';
 import { isSame, named, NotDone, type Address } from './github.ts';
 import { doPush } from './push.ts';
 import { noRepository } from './questions.ts';
@@ -118,7 +118,7 @@ export class Pulls {
       const job: Job = { chatId: id.chatId, resultId: result.id, itemId: randomUUID(), parts, isShown: false };
       this.put(job);
       try {
-        host.chats.ask(id.chatId, parts.length > 1 ? 'Write a pull request for each repository.' : 'Write the pull request.');
+        host.chats.ask(id.chatId, parts.length > 1 ? WRITE_PULLS.many : WRITE_PULLS.one);
       } catch (error) {
         host.store.write({ [`draft:${result.id}`]: before });
         throw error;

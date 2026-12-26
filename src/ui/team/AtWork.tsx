@@ -10,7 +10,7 @@ import { AgentMark } from '../components/Mark.tsx';
 import { plural } from '../lib/text.ts';
 import { useMade } from './follow.ts';
 import { rowOf, type TaskRow } from './members.ts';
-import { redBefore, reviewWaits } from './notes.ts';
+import { redBefore, proposalWaits } from './notes.ts';
 import { openAgents, openTask } from './open.ts';
 
 /** How the team does, for as long as it is the last one of the chat. A line once it is done. */
@@ -19,7 +19,7 @@ export function AtWork({ chatId, itemId }: { chatId: string; itemId: string }) {
   const now = useMade((state) => {
     const lead = state.chats.get(chatId);
     if (!lead || lead.chat.team?.itemId !== itemId) return null;
-    return { state: lead.chat.team.state, messages: lead.chat.team.messages, red: redBefore(lead, state.repositories), review: reviewWaits(lead), ...progressOf(lead), rows: (lead.team?.tasks ?? []).map((task) => rowOf(lead, task)) };
+    return { state: lead.chat.team.state, messages: lead.chat.team.messages, red: redBefore(lead, state.repositories), review: proposalWaits(lead), ...progressOf(lead), rows: (lead.team?.tasks ?? []).map((task) => rowOf(lead, task)) };
   });
   if (!now) return null;
   const { state, messages, red, review, done, all, rows } = now;

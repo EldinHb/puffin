@@ -1,7 +1,8 @@
 import { beforeAll, expect, test, vi } from 'vitest';
-import { Agent, emptyState, nextState, ResultItem, Task, type ChatState, type Item, type Team } from '../../src/protocol/index.ts';
-import { lookOf } from '../../src/ui/team/members.ts';
-import { redBefore, reviewWaits, teamNotes } from '../../src/ui/team/notes.ts';
+import { WRITE_PULLS } from '../../src/plugins/git/contract.ts';
+import { Agent, emptyState, nextState, ResultItem, Task, TeamItem, type ChatState, type Item, type Team } from '../../src/protocol/index.ts';
+import { broughtBy, lookOf, membersOf, peopleBefore } from '../../src/ui/team/members.ts';
+import { redBefore, proposalWaits, teamNotes } from '../../src/ui/team/notes.ts';
 import { otherwise, unpriced, whyNotMode, withAgent, type Choice } from '../../src/ui/team/plan.ts';
 import { aChat, aTurn } from '../records.ts';
 
@@ -75,12 +76,37 @@ test('tests that failed before are named, and apart from those that maybe fail i
 
 test('in the chat of a review, a team at work says that the review waits for it', () => {
   const said = (state: Team['state'], isOfOthers: boolean, items: object[] = []) =>
-    reviewWaits({ chat: aChat('lead', 'p', { repositories: [{ repositoryId: 'w', access: 'read', worktree: null, ...(isOfOthers && { ofOthers: { commit: 'a', base: 'b' } }) }], team: { itemId: 'card', state, problem: null, messages: 0 } }), items: items as Item[] });
+    proposalWaits({ chat: aChat('lead', 'p', { repositories: [{ repositoryId: 'w', access: 'read', worktree: null, ...(isOfOthers && { ofOthers: { commit: 'a', base: 'b' } }) }], team: { itemId: 'card', state, problem: null, messages: 0 } }), items: items as Item[] });
   expect(said('working', true)).toBe('A review to post waits until the team is done.');
   expect(said('working', true, [{ kind: 'review', state: 'dropped' }])).toBe('A review to post waits until the team is done.');
   expect(said('working', true, [{ kind: 'review', state: 'open' }])).toBeNull();
   expect(said('done', true)).toBeNull();
   expect(said('working', false)).toBeNull();
+});
+
+test('a pull request that the agent was asked to write waits for the team too', () => {
+  const said = (state: Team['state'], ...items: object[]) => proposalWaits({ chat: aChat('lead', 'p', { team: { itemId: 'card', state, problem: null, messages: 0 } }), items: items as Item[] });
+  const asked = { kind: 'text', from: 'user', text: WRITE_PULLS.one };
+  expect(said('working', asked, { kind: 'team' })).toBe('A pull request to open waits until the team is done.');
+  expect(said('working', { kind: 'pull-request', state: 'done' }, { ...asked, text: WRITE_PULLS.many })).toBe('A pull request to open waits until the team is done.');
+  expect(said('working', asked, { kind: 'pull-request', state: 'dropped' })).toBeNull();
+  expect(said('working', { ...asked, from: 'agent' })).toBeNull();
+  expect(said('done', asked)).toBeNull();
+});
+
+test('who joins later is told apart from who was there, and keeps the picture of the plan', () => {
+  const card = (id: string, number: number, names: string[], isMore?: true) =>
+    TeamItem.parse({ id, chatId: 'lead', turnId: 't', number, createdAt: 1, kind: 'team', note: '', state: 'answered', answer: { isStarted: true, text: null }, workers: names.map((name) => ({ name, agentId: 'fake', modelId: 'm', effortId: null, isReviewer: name === 'Reviewer' })), tasks: [], ...(isMore && { isMore }), withoutAgents: [], mode: 'edits', suggestedLimit: 5 });
+  const [earlier, first, more] = [card('old', 1, ['Writer'], true), card('card', 5, ['Backend', 'Reviewer']), card('more', 9, ['Writer'], true)];
+  const lead = (...names: string[]): ChatState => {
+    const state = stateWith('working', [], [earlier, first, more]).chats.get('lead')!;
+    const [one] = state.team!.workers;
+    return { ...state, team: { ...state.team!, workers: names.map((name) => ({ ...one!, chat: aChat(name, 'p', { title: name, lead: { chatId: 'lead', itemId: 'card', name, isReviewer: name === 'Reviewer', taskId: null } }) })) } };
+  };
+  const [before, after] = [lead('Backend', 'Reviewer'), lead('Backend', 'Reviewer', 'Writer')];
+  expect([peopleBefore(before, first), peopleBefore(before, more), peopleBefore(after, more)]).toEqual([0, 2, 2]);
+  expect(membersOf(after).at(-1)!.look).toEqual(lookOf('Writer', peopleBefore(before, more), false));
+  expect([earlier, first, more].map((item) => broughtBy(after, item).map(({ chat }) => chat.title))).toEqual([[], ['Backend', 'Reviewer'], ['Writer']]);
 });
 
 test('a result of a team says what is not in it, not reviewed, and still open', () => {
