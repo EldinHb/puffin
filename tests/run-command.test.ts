@@ -40,7 +40,7 @@ test('what a team runs lets everything else go first, one after another', async 
   // Also what it starts itself.
   const own = getPriority();
   const priority = "node -e 'process.exitCode = require(\"os\").getPriority() === 10 ? 0 : 1'";
-  expect([(await run(priority)).hasWorked, (await run(priority, undefined, false)).hasWorked]).toEqual([true, false]);
+  expect([(await run(priority)).hasWorked, (await run(priority, undefined, false)).hasWorked]).toEqual([true, own === 10]);
   expect(getPriority()).toBe(own);
 
   const alone = 'test ! -e busy && touch busy && sleep 0.3 && rm busy';

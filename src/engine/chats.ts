@@ -121,6 +121,8 @@ interface RunningTurn {
   hasShown: boolean;
   /** What broke off the turn from our side, such as a full disk. */
   fault: unknown;
+  /** The agent still waited for what it left running. */
+  isAwaited: boolean;
   /** When the agent last gave a sign of life. */
   aliveAt: number;
   /** Steps that are going on, by the agent's own key, and since when. */
@@ -175,7 +177,7 @@ export class Chats {
     private readonly queue = new Queue(),
     private readonly files: Files | null = null,
   ) {
-    this.programs = new Programs(store, (chatId) => (store.chat(chatId)?.repositories ?? []).flatMap(({ worktree, repositoryId }) => worktree?.folder ?? store.repository(repositoryId)?.folder ?? []));
+    this.programs = new Programs(store, (chatId) => (store.chat(chatId)?.repositories ?? []).flatMap(({ worktree, repositoryId }) => worktree?.folder ?? store.repository(repositoryId)?.folder ?? []), (chatId, programs) => this.sayEnded(chatId, programs, 'This ended after the turn. The agent hears of it with your next message.', 'ended'));
     if (copies) copies.stillRuns = (chatId) => this.programs.of(chatId).map(({ command }) => command);
     this.results = copies && new Results(store, copies);
     this.teams = copies && new Teams(store, copies, {
@@ -795,10 +797,11 @@ export class Chats {
     await this.programs.stopAll(chatId).catch((error: unknown) => logFault('stopping what an agent left running', error));
   }
 
-  private sayEnded(chatId: string, programs: Program[], about: string) {
+  private sayEnded(chatId: string, programs: Program[], about: string, how: 'stopped' | 'ended' = 'stopped') {
     const turn = this.store.lastTurn(chatId);
     if (!turn || !programs.length) return;
-    this.addItem(turn, { kind: 'step', action: 'other', title: programs.length === 1 ? 'Stopped a program' : `Stopped ${programs.length} programs`, detail: programs.map(({ command }) => command).join('\n'), about, note: null, helper: null, output: null, state: 'done' });
+    const what = programs.length === 1 ? 'a program' : `${programs.length} programs`;
+    this.addItem(turn, { kind: 'step', action: 'other', title: how === 'stopped' ? `Stopped ${what}` : `${programs.length === 1 ? 'A program' : what} ended`, detail: programs.map(({ command }) => command).join('\n'), about, note: null, helper: null, output: null, state: 'done' });
   }
 
   /** When Puffin quits. */
@@ -1089,7 +1092,7 @@ export class Chats {
       if (messageId) this.store.setReceived(messageId, chat.id);
     });
 
-    const running: RunningTurn = { stop: new AbortController(), waiting: new Map(), setMode: null, addresses: new Set(), always: new Map(), messages: new Map(), subjects: new Map(), input: null, processes: [], isAtLimit: false, unseen: null, hasNews: false, hasShown: false, fault: null, aliveAt: Date.now(), doing: new Map(), commands: new Map() };
+    const running: RunningTurn = { stop: new AbortController(), waiting: new Map(), setMode: null, addresses: new Set(), always: new Map(), messages: new Map(), subjects: new Map(), input: null, processes: [], isAtLimit: false, unseen: null, hasNews: false, hasShown: false, fault: null, isAwaited: false, aliveAt: Date.now(), doing: new Map(), commands: new Map() };
     this.running.set(chat.id, running);
     const { signal } = running.stop;
     signal.addEventListener('abort', () => {
@@ -1197,7 +1200,7 @@ export class Chats {
       over.abort();
       // What stays can still change files. Those are in the next result.
       const stays = this.store.isOpen && this.maySee(this.store.chat(turn.chatId));
-      await Promise.all(running.processes.map((one) => (stays ? this.programs.add(turn.chatId, one, [...running.commands.values()]) : one.end())));
+      await Promise.all(running.processes.map((one) => (stays ? this.programs.add(turn.chatId, one, [...running.commands.values()], running.isAwaited) : one.end())));
       if (!chat.worksInFolder && this.store.isOpen) {
         running.hasNews = await this.results!.show(turn, running.messages, (item) => this.addItem(turn, item), this.isInTeam(turn.chatId)).catch((error: unknown) => {
           logFault('looking what a turn changed', error);
@@ -1704,6 +1707,7 @@ export class Chats {
         if (signal.aborted || !this.maySee(store.chat(turn.chatId))) return false;
         const found = (await running.processes.at(-1)?.underAgent([...running.commands.values()])) ?? [];
         if (!found.length || (isServer && !(await onlyServers(found))) || signal.aborted || !store.isOpen) return false;
+        running.isAwaited = isServer;
         // The agent says no more of these, and at the end of the turn they would seem to be stopped.
         for (const [key, { command }] of running.doing) {
           const step = store.item(itemIds.get(key) ?? '');

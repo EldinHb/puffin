@@ -83,10 +83,12 @@ test('antigravity: a server goes on after the turn', async ({ antigravity: real 
 
 test('antigravity: a server that it puts in the background itself goes on, and the turn ends', async ({ antigravity: real }) => {
   ready(real);
-  const model = await real.openAntigravity(({ results, text }) => (results || text.includes('Again.') ? 'Ready.' : [runAgy('node server.cjs', { WaitMsBeforeAsync: 500 })]));
+  const model = await real.openAntigravity(({ results, text }) => (results ? 'Ready.' : [text.includes('Again.') ? runAgy('echo second') : runAgy('node server.cjs', { WaitMsBeforeAsync: 500 })]));
   await goesOn(real, () => model.requests.at(-1)!);
   expect(real.chat.items.find((item) => item.kind === 'step' && item.detail === 'node server.cjs')).toMatchObject({ state: 'done', about: 'This goes on after the turn.' });
-  expect(real.text()).toBe('Ready.\nReady.'); // It said nothing more when its server was stopped.
+  // The next turn works as always beside the one that stayed, and that one said nothing more when its server was stopped.
+  expect(real.output('echo second')).toContain('done: second');
+  expect(real.text()).toBe('Ready.\nReady.');
 });
 
 test('antigravity: work in the background that is no server is waited for', async ({ antigravity: real }) => {

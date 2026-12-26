@@ -233,6 +233,7 @@ test('a version of an agent that Puffin tried is a step, one that it could not t
   await expect(view).toContainText('a command that Puffin does not agree to does not run.');
   for (const mode of ['light', 'dark']) {
     await garden.palette(`${mode} mode`);
+    await view.getByRole('button', { name: 'Continue' }).scrollIntoViewIfNeeded();
     await garden.settled();
     expect.soft((await weakText(page)).weak, mode).toEqual([]);
     if (process.env.PUFFIN_SHOTS) await page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/agent-check-${mode}.png` });

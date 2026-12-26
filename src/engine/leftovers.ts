@@ -56,10 +56,10 @@ export function startOf(started: string): string {
   return Number.isNaN(at) ? started : new Date(at).toISOString();
 }
 
-function readList(output: string): Listed[] {
+function readList(output: string, read = (started: string) => startOf(`${started} UTC`)): Listed[] {
   return output.split('\n').flatMap((line) => {
     const [, pid, parent, group, started, program] = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+\s+\S+\s+\S+\s+\S+\s+\S+)\s+(.*)$/.exec(line) ?? [];
-    return pid ? [{ pid: Number(pid), parent: Number(parent), group: Number(group), started: startOf(`${started} UTC`), program: program!.trim() }] : [];
+    return pid ? [{ pid: Number(pid), parent: Number(parent), group: Number(group), started: read(started!), program: program!.trim() }] : [];
   });
 }
 
@@ -90,6 +90,12 @@ export function identify(pid: number): AgentProcess | null {
   } catch {
     return null; // There is no such process.
   }
+}
+
+/** When it started as versions before UTC read it, which can work beside this one: in the time zone of now, just as `ps` says it. */
+export function localStartOf(pid: number): string {
+  const { LC_ALL, PATH } = PS.env;
+  return readList(execFileSync('ps', ['-p', String(pid), ...COLUMNS], { ...PS, env: { LC_ALL, PATH } }), (started) => started)[0]!.started;
 }
 
 /**
@@ -240,7 +246,7 @@ export class ProcessTree {
     const held = this.isHeld(alive, [...this.staying]);
     const isCut = ({ pid }: Listed) => this.commandOf(pid, commands)?.isCut === true;
     const over = alive.filter((one) => !this.staying!.has(one.pid) && (!held || isCut(one)));
-    await endProcesses(this.store, over.map(({ pid }) => this.known.get(pid)!));
+    await endProcesses(this.store, over.map(({ pid }) => this.known.get(pid)!), [...this.staying].map((pid) => this.known.get(pid)!));
     return this.staying.size > 0;
   }
 
@@ -390,15 +396,15 @@ export async function endLeftBehind(store: Store, stay: AgentProcess[] = []) {
   const marked = await markedWith(records.flatMap(({ mark }) => (mark && !stay.some((one) => one.mark === mark) ? mark : []))).catch((error: unknown) => (logFault('looking for processes', error), []));
   const others = marked.filter(({ pid }) => !records.some((one) => one.pid === pid));
   for (const one of others) store.addProcess(one);
-  await endProcesses(store, [...records, ...others]);
+  await endProcesses(store, [...records, ...others], stay);
 }
 
-/** Ends these processes with everything in their groups, and forgets each one only when it is gone. */
-export async function endProcesses(store: Store, records: AgentProcess[]) {
+/** Ends these processes with everything in their groups, but for a group with something that has to stay, and forgets each one only when it is gone. */
+export async function endProcesses(store: Store, records: AgentProcess[], stay: AgentProcess[] = []) {
   for (const { name, wait } of [{ name: 'SIGTERM', wait: 2000 }, { name: 'SIGKILL', wait: 2000 }] as const) {
     let left = await stillThere(records);
     if (left.length) {
-      signal(left, records, name);
+      signal(left, records, name, stay);
       for (let waited = 0; waited < wait && left.length; waited += 100) {
         await sleep(100);
         left = await stillThere(records);
@@ -421,8 +427,8 @@ async function stillThere(records: AgentProcess[]): Promise<AgentProcess[]> {
  * A group number is not used again while a process is in it. So when one of ours is still there, the
  * whole group is ours, also when the one that started it is gone.
  */
-function signal(left: AgentProcess[], records: AgentProcess[], name: NodeJS.Signals) {
-  const groups = new Set(left.map(({ group }) => group).filter((group) => records.some(({ pid }) => pid === group)));
+function signal(left: AgentProcess[], records: AgentProcess[], name: NodeJS.Signals, stay: AgentProcess[]) {
+  const groups = new Set(left.map(({ group }) => group).filter((group) => records.some(({ pid }) => pid === group) && !stay.some((one) => one.group === group)));
   const targets = [...[...groups].map((group) => -group), ...left.filter(({ group }) => !groups.has(group)).map(({ pid }) => pid)];
   for (const target of targets) {
     try {
