@@ -20,6 +20,7 @@ import { AddPlugin } from './AddPlugin.tsx';
 import { AddsList } from './AddsList.tsx';
 import { Found } from './Found.tsx';
 import { ADD, iconOf, turn } from './manage.ts';
+import { Repair } from './Repair.tsx';
 
 export function PluginPage({ tab }: { tab: Tab }) {
   const plugin = useEngine((state) => state.plugins.find(({ id }) => id === tab.about));
@@ -49,7 +50,12 @@ function About({ plugin }: { plugin: Plugin }) {
       </div>
       <p>{outside ? manifest.description : <Words text={manifest.description} />}</p>
       {!isRemoved && !outside?.problem && <p className="dim">{isOn ? 'Turn it off and it disappears from the window. What it kept is there again when you turn it on.' : 'Off. It leaves nothing on the screen and runs nothing.'}</p>}
-      {outside?.problem && !isRemoved && <Notice problem={outside.problem} />}
+      {outside?.problem && !isRemoved && (
+        <>
+          <Notice problem={outside.problem} />
+          {/install it again/i.test(outside.problem.fix ?? '') && <Repair pluginId={plugin.id} name={manifest.name} outside={outside} />}
+        </>
+      )}
       {outside?.stopped && !outside.problem && !isRemoved && <Notice problem={outside.stopped} />}
       {outside && isOn && !isRemoved && manifest.settings.length > 0 && (
         <button type="button" className="tonal own" onClick={() => focusInside(openTab('settings', pageOf(plugin.id)).id)}>
@@ -131,6 +137,24 @@ function InPlaceOf({ plugin: { id, manifest } }: { plugin: Plugin }) {
         ))}
       </ul>
     </>
+  );
+}
+
+/** In one sentence, or below each other when a comma in one of them would mix them up. */
+function Right({ text, items }: { text: string; items: string[] }) {
+  const isList = items.length > 1 && items.some((one) => one.includes(','));
+  return (
+    <span>
+      {text}
+      {items.length > 0 && ':'} {!isList && listed(items)}
+      {isList && (
+        <ul>
+          {items.map((one) => (
+            <li key={one}>{one}</li>
+          ))}
+        </ul>
+      )}
+    </span>
   );
 }
 
@@ -216,10 +240,7 @@ function FromOutside({ plugin: { id, manifest }, outside: { origin, versions, re
           {rights.map(({ id: right, text, items }) => (
             <li key={`${right} ${text}`}>
               <Icon name="check" />
-              <span>
-                {text}
-                {items.length > 0 && `: ${listed(items.map((one) => one.text))}`}
-              </span>
+              <Right text={text} items={items.map((one) => one.text)} />
             </li>
           ))}
         </ul>

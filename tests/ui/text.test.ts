@@ -1,11 +1,15 @@
 import { expect, test } from 'vitest';
-import { day, dollars, dollarsAtLeast, plainOutput, sharedStart, size } from '../../src/ui/lib/text.ts';
+import { day, dollars, dollarsAtLeast, listed, plainOutput, sharedStart, size } from '../../src/ui/lib/text.ts';
 
 test('output loses the codes of a terminal and nothing else', () => {
   expect(plainOutput('\u001B[33mtrue\u001B[39m [33m] \u001B[1;32mok\u001B[0m')).toBe('true [33m] ok');
   expect(plainOutput('\u001B]8;;https://example.com\u0007link\u001B]8;;\u0007')).toBe('link');
   expect(plainOutput('10%\r50%\r100%\ndone\r\n  next')).toBe('100%\ndone\n  next');
   expect(plainOutput('100%\r')).toContain('100%');
+});
+
+test('words are one sentence, and a comma in one of them does not cut it in two', () => {
+  expect([[], ['.env, which often holds keys'], ['a', 'b'], ['a', 'b', 'c, d']].map(listed)).toEqual(['', '.env, which often holds keys', 'a and b', 'a, b and c, d']);
 });
 
 test('a price is a guess, and a tiny one says so once', () => {
