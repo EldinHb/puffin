@@ -3,7 +3,9 @@ import { isInside, realPath } from '../paths.ts';
 import { changesIn } from '../risks.ts';
 
 /** What an agent gets with a message besides the words, so that it sees it without opening a file. */
-export interface GivenFile {
+export type GivenFile = SeenFile | { kind: 'text'; label: string; text: string };
+
+interface SeenFile {
   kind: 'image' | 'video';
   path: string;
   /** Such as `image/png`. */
@@ -44,4 +46,4 @@ export function refusesCommand(files: Places | undefined, command: string, cwd: 
   return changesIn(command, cwd, files.folder) ? ONLY_COPIES : null;
 }
 
-export const inBase64 = async ({ path }: GivenFile) => (await readFile(path)).toString('base64');
+export const inBase64 = async ({ path }: SeenFile) => (await readFile(path)).toString('base64');

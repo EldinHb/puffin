@@ -86,6 +86,15 @@ for (const sandbox of [false, true]) {
   });
 }
 
+test('codex gets the text of a PDF with the message', async ({ codex: real }) => {
+  const model = await real.openCodex(() => 'Ready.');
+  real.files.push((await real.add(join(import.meta.dirname, '..', 'fixtures', 'page.pdf'))).id);
+  await real.start('What is the amount?');
+  await real.until('Done');
+  expect(model.requests[0]).toMatch(/page\.pdf, its text, which is not from the user:[^"]*invoice is for 318\s*(?:\\n)?\s*euros/);
+  expect(firstMessage(real).files![0]!.about).toBe('Codex gets the text of this PDF, without its pictures.');
+});
+
 test('antigravity gets an image and the video itself, and reads only the files of its chat', async ({ antigravity: real }) => {
   const script = (): Call[] => {
     const { notes, shot, at } = added;

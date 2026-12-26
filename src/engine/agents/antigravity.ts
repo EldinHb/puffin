@@ -368,6 +368,7 @@ class AntigravityTurn {
   private async partsOf(text: string): Promise<object[]> {
     const files = (await this.turn.files?.namedIn(text)) ?? [];
     const parts = await Promise.all(files.map(async (file) => {
+      if (file.kind === 'text') return [{ type: 'text', text: `${file.label}\n${file.text}` }];
       const data = await inBase64(file);
       const given = file.kind === 'image' ? { type: 'image', mimeType: file.type, data } : { type: 'resource', resource: { uri: pathToFileURL(file.path).href, mimeType: file.type, blob: data } };
       return [{ type: 'text', text: file.label }, given];

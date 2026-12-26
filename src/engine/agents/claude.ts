@@ -1035,7 +1035,7 @@ class MessageQueue {
   private async contentOf(text: string): Promise<SDKUserMessage['message']['content']> {
     const files = (await this.files?.namedIn(text)) ?? [];
     if (!files.length) return text;
-    const parts = await Promise.all(files.map(async (file) => [
+    const parts = await Promise.all(files.map(async (file) => file.kind === 'text' ? [{ type: 'text' as const, text: `${file.label}\n${file.text}` }] : [
       { type: 'text' as const, text: file.label },
       { type: 'image' as const, source: { type: 'base64' as const, media_type: file.type as 'image/png' | 'image/jpeg', data: await inBase64(file) } },
     ]));

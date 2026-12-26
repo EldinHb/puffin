@@ -529,7 +529,7 @@ class CodexTurn {
 
   private readonly partsOf = async (text: string, all = text) => {
     const files = (await this.turn.files?.namedIn(all)) ?? [];
-    return [asInput(text), ...files.flatMap(({ label, path }) => [asInput(label), { type: 'localImage', path }])];
+    return [asInput(text), ...files.flatMap((file) => (file.kind === 'text' ? [asInput(`${file.label}\n${file.text}`)] : [asInput(file.label), { type: 'localImage', path: file.path }]))];
   };
 
   private async onRequest(method: string, params: Record<string, unknown>): Promise<unknown> {

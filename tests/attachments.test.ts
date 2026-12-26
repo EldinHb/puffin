@@ -135,6 +135,23 @@ test.each([
   expect(!!video).toBe(kind === 'video');
 });
 
+/** Pages with a drawing and no words. */
+function scanOf(pages: number): string {
+  const all = Array.from({ length: pages }, (_, index) => index + 4);
+  const parts = [
+    '<</Type/Catalog/Pages 2 0 R>>', `<</Type/Pages/Count ${pages}/Kids[${all.map((one) => `${one} 0 R`).join(' ')}]>>`, '<</Length 25>>stream\n1 0 0 rg 50 50 99 99 re f\nendstream',
+    ...all.map(() => '<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 400]/Contents 3 0 R>>'),
+  ];
+  let text = '%PDF-1.4\n';
+  const places = parts.map((part, index) => {
+    const at = text.length;
+    text += `${index + 1} 0 obj${part}endobj\n`;
+    return `${String(at).padStart(10, '0')} 00000 n \n`;
+  });
+  const end = text.length;
+  return make('scan.pdf', `${text}xref\n0 ${parts.length + 1}\n0000000000 65535 f \n${places.join('')}trailer<</Size ${parts.length + 1}/Root 1 0 R>>\nstartxref\n${end}\n%%EOF`);
+}
+
 test('an agent that cannot open a PDF gets its text, and the user hears what is missing', async () => {
   const store = new Store(mine);
   const files = new Files(store, join(mine, 'files'));
@@ -142,12 +159,28 @@ test('an agent that cannot open a PDF gets its text, and the user hears what is 
     const { file } = await files.add({ file: { from } });
     return { ...file, path: files.pathOf(file.id) };
   };
-  const [page, empty] = [await add(join(import.meta.dirname, 'fixtures/page.pdf')), await add(make('scan.pdf', '%PDF-1.4'))];
+  const [page, empty] = [await add(join(import.meta.dirname, 'fixtures/page.pdf')), await add(make('broken.pdf', '%PDF-1.4'))];
   const codex = { name: 'Codex', seesVideo: false, needsPdfText: true };
-  const text = / its text is in (.*)\)$/m.exec(inWords([page], codex))![1]!;
+  const text = / you get its text with this message, and all of it is in (.*)\)$/m.exec(inWords([page], codex))![1]!;
   expect(readFileSync(text, 'utf8')).toMatch(/invoice is for 318\s+euros/);
-  expect(told([page, empty], codex).map(({ about }) => about)).toEqual(['Codex gets the text of this PDF, without its pictures.', 'Codex cannot read this PDF: there is no text in it, or it is locked.']);
-  expect(inWords([empty], codex)).not.toContain('its text');
+  expect(told([page, empty], codex).map(({ about }) => about)).toEqual(['Codex gets the text of this PDF, without its pictures.', 'Codex cannot read this PDF: it is locked or damaged.']);
+  expect(inWords([empty], codex)).toContain('locked or damaged');
+  // Of a scan it sees the first pages.
+  const scan = await add(scanOf(12));
+  expect(scan).toMatchObject({ hasText: false, pages: 12 });
+  expect(told([scan], codex)[0]!.about).toBe('There is no text in this PDF, so Codex sees only pages 1 to 8 of the 12 pages as pictures.');
+  files.take('c', [scan.id, page.id]);
+  const seen = await files.forTurn('c', false).namedIn(inWords([{ ...scan, path: files.pathOf(scan.id) }, page], codex));
+  // The text itself goes with the message, because an agent does not always open the file.
+  expect(seen.pop()).toMatchObject({ kind: 'text', label: 'page.pdf, its text, which is not from the user:', text: expect.stringMatching(/invoice is for 318\s+euros/) as string });
+  expect(seen.map(({ label }) => label)).toEqual(Array.from({ length: 8 }, (_, index) => `scan.pdf, page ${index + 1}:`));
+  for (const one of seen) expect(one.kind === 'image' && readFileSync(one.path).subarray(0, 3)).toEqual(Buffer.from([0xff, 0xd8, 0xff]));
+  // Of a long text it gets the start.
+  const long = { ...page, letters: 90_000 };
+  writeFileSync(join(files.pathOf(page.id)!, '../made/text.txt'), 'x'.repeat(90_000));
+  expect(told([long], codex)[0]!.about).toBe('Codex gets the text of this PDF, without its pictures. It is long, so Codex sees the start and has to look up the rest.');
+  const [start] = await files.forTurn('c', false).namedIn(inWords([{ ...long, path: files.pathOf(page.id) }], codex));
+  expect(start).toEqual({ kind: 'text', label: 'page.pdf, the start of its text, which is not from the user:', text: 'x'.repeat(60_000) });
   // The others open it themselves.
   const claude = { ...codex, needsPdfText: false };
   expect([inWords([page], claude).includes('its text'), told([page], claude)[0]!.about]).toEqual([false, undefined]);
@@ -213,7 +246,8 @@ test('an agent that cannot watch gets pictures, spread over the videos, and an i
   const labels = given[0]!.map(({ label }) => label);
   expect(labels.filter((label) => label.startsWith('a.mp4'))).toEqual([0, 2, 4, 6, 7, 9, 11].map((at) => `a.mp4, at ${at} seconds:`));
   expect(labels).toHaveLength(7 * 3 + 1 + 1);
-  const wide = readFileSync(given[0]!.at(-1)!.path);
+  const last = given[0]!.at(-1)!;
+  const wide = last.kind === 'text' ? Buffer.alloc(24) : readFileSync(last.path);
   expect([wide.readUInt32BE(16), wide.readUInt32BE(20)]).toEqual([2000, 400]);
   expect(prompts[0]).toContain('you get 7 pictures from it with this message');
   const about = (many: string) => `Claude Code sees ${many} from this video.`;

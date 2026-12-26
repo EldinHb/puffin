@@ -27,6 +27,13 @@ const MOST_IMAGE = 1.5 * 1024 * 1024;
 const MOST_VIDEO = 15 * 1024 * 1024;
 /** Of all videos in a message together. */
 const MOST_STILLS = 36;
+/** Of a PDF without text, for an agent that cannot open it, and of all of those in a message together. */
+const MOST_PAGES = 8;
+const MOST_PAGES_IN_ALL = 24;
+/** Of the text of all PDFs in a message together, in characters. The rest can be read in a file. */
+const MOST_TEXT = 60_000;
+/** In pixels, along the longest side. */
+const PAGE = 1600;
 const LONGEST_NAME = 120;
 /** An image can be made to be slow to read. */
 const LONGEST = 20_000;
@@ -75,9 +82,9 @@ export class Files {
       // What cannot be shown is only a file, whatever it says it is.
       const size = type.startsWith('image/') && type !== 'image/svg+xml' ? await sizeOf(path) : null;
       const shown = size && (await smaller({ type, ...size }, path, SMALL).catch(() => null));
-      const hasText = type === 'application/pdf' ? { hasText: await takeText(path) } : {};
+      const pdf = type === 'application/pdf' ? await openPdf(path) : {};
       const isTurned = size && shown && size.width !== size.height && (await isOnItsSide(size, shown));
-      const file: Attachment = { id, name, kind: shown ? 'image' : type.startsWith('video/') ? 'video' : 'file', type, bytes, ...(shown && size && (isTurned ? { width: size.height, height: size.width } : size)), ...hasText };
+      const file: Attachment = { id, name, kind: shown ? 'image' : type.startsWith('video/') ? 'video' : 'file', type, bytes, ...(shown && size && (isTurned ? { width: size.height, height: size.width } : size)), ...pdf };
       this.store.putFile(file, null);
       return { file, video: file.kind === 'video' ? path : null };
     } catch (error) {
@@ -180,6 +187,15 @@ export class Files {
           const many = Math.min(all.length, Number(new RegExp(`${file.id}.*, ${PICTURES.source}`).exec(text)?.[1] ?? all.length));
           const some = Array.from({ length: many }, (_, index) => all[many === 1 ? 0 : Math.round((index * (all.length - 1)) / (many - 1))]!);
           found.push(...some.map(({ at, path: still }) => ({ kind: 'image' as const, path: still, type: 'image/jpeg', label: `${file.name}, at ${at} seconds:` })));
+        } else {
+          // Only the words for an agent that cannot open a PDF say these two.
+          const said = new RegExp(`${file.id}.*, ${ITS_TEXT.source}`).exec(text);
+          if (said) {
+            const all = await readFile(join(dirname(path), 'made', PDF_TEXT), 'utf8');
+            found.push({ kind: 'text', label: `${file.name}, ${said[1] ? 'the start of its text' : 'its text'}, which is not from the user:`, text: said[1] ? all.slice(0, Number(said[1])) : all });
+          }
+          const many = Number(new RegExp(`${file.id}.*, ${PAGES.source}`).exec(text)?.[1] ?? 0);
+          for (let page = 1; page <= many; page++) found.push({ kind: 'image', path: join(dirname(path), 'made', `page-${String(page).padStart(2, '0')}.jpg`), type: 'image/jpeg', label: `${file.name}, page ${page}:` });
         }
       } catch (error) {
         logFault('giving a file to an agent', error); // It still has the path.
@@ -266,6 +282,17 @@ export class Files {
 
 const isWatched = ({ kind, bytes, stills }: Attachment, seesVideo: boolean) => kind === 'video' && seesVideo && bytes <= MOST_VIDEO && !!stills;
 const PICTURES = /you get (\d+) pictures?/;
+const ITS_TEXT = /you get (?:the first (\d+) characters of )?its text/;
+const PAGES = /so you see the first (\d+) of its/;
+
+/** How many pages of a PDF without text the agent gets as pictures. */
+const pagesOf = ({ pages = 0 }: Attachment, files: Attachment[]) => Math.min(pages, MOST_PAGES, Math.floor(MOST_PAGES_IN_ALL / files.filter((one) => one.hasText === false).length));
+
+/** How many characters of the text of each PDF the agent gets, or null for all of them. */
+const cutOf = ({ letters = 0 }: Attachment, files: Attachment[]) => {
+  const most = Math.floor(MOST_TEXT / files.filter((one) => one.hasText).length);
+  return letters > most ? most : null;
+};
 
 /** How many pictures from each video the agent gets. */
 const share = (files: Attachment[]) => Math.floor(MOST_STILLS / Math.max(1, files.filter(({ kind }) => kind === 'video').length));
@@ -280,7 +307,11 @@ interface Reader {
 /** The files of a message, with what the agent gets of each when that is less than all. For the user. */
 export function told(files: Attachment[], { name, seesVideo, needsPdfText }: Reader): Attachment[] {
   return files.map((file) => {
-    if (needsPdfText && file.hasText !== undefined) return { ...file, about: file.hasText ? `${name} gets the text of this PDF, without its pictures.` : `${name} cannot read this PDF: there is no text in it, or it is locked.` };
+    if (needsPdfText && file.hasText !== undefined) {
+      const [many, all] = [pagesOf(file, files), file.pages ?? 0];
+      const pages = all === 1 ? 'the page' : many === all ? `all ${all} pages` : many === 1 ? `only page 1 of the ${all} pages` : `only pages 1 to ${many} of the ${all} pages`;
+      return { ...file, about: file.hasText ? `${name} gets the text of this PDF, without its pictures.${cutOf(file, files) ? ` It is long, so ${name} sees the start and has to look up the rest.` : ''}` : many ? `There is no text in this PDF, so ${name} sees ${pages} as ${many === 1 ? 'a picture' : 'pictures'}.` : `${name} cannot read this PDF: it is locked or damaged.` };
+    }
     if (file.kind !== 'video' || isWatched(file, seesVideo)) return file;
     const many = Math.min(file.stills ?? 0, share(files));
     const sound = file.hasSound === false ? '' : ', without sound';
@@ -293,7 +324,7 @@ export function inWords(files: (Attachment & { path: string | null })[], { seesV
   const lines = files.map((file) => {
     const { name, type, bytes, path, kind, seconds, hasText, stills = 0 } = file;
     const many = Math.min(stills, share(files));
-    const sees = !path ? '' : kind === 'file' ? (needsPdfText && hasText ? `, its text is in ${join(dirname(path), 'made', PDF_TEXT)}` : '') : kind === 'image' || isWatched(file, seesVideo) ? ', you see it with this message' : many ? `, you get ${many} picture${many === 1 ? '' : 's'} from it with this message, and not its sound` : ', without pictures from it';
+    const sees = !path ? '' : kind === 'file' ? (!needsPdfText || hasText === undefined ? '' : hasText ? `, you get ${cutOf(file, files) ? `the first ${cutOf(file, files)} characters of ` : ''}its text with this message, and all of it is in ${join(dirname(path), 'made', PDF_TEXT)}` : pagesOf(file, files) ? `, without text in it, so you see the first ${pagesOf(file, files)} of its ${file.pages} pages with this message` : ', which nobody can open: it is locked or damaged') : kind === 'image' || isWatched(file, seesVideo) ? ', you see it with this message' : many ? `, you get ${many} picture${many === 1 ? '' : 's'} from it with this message, and not its sound` : ', without pictures from it';
     return `- ${path ?? `${name} (Puffin does not have it any more)`} (${type}, ${sized(bytes)}${seconds === undefined ? '' : `, ${Math.round(seconds)} seconds`}${sees})`;
   });
   const [these, copies] = files.length === 1 ? ['this file', 'It is a copy'] : ['these files', 'They are copies'];
@@ -412,19 +443,34 @@ const runClosed = (command: string[], room: string) =>
   run('/usr/bin/sandbox-exec', ['-p', String.raw`(version 1)(allow default)(deny network*)(deny file-write*)(allow file-write* (subpath ${JSON.stringify(realpathSync(room))}) (regex #"^/private/var/folders/[^/]+/[^/]+/T/[^/]*[0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F]-[0-9A-F][0-9A-F][0-9A-F][0-9A-F]-[^/]*$") (literal "/dev/null"))`, ...command], { timeout: LONGEST, killSignal: 'SIGKILL', env: { TMPDIR: room } });
 
 const PDF_TEXT = 'text.txt';
-/** For the system's own reader of PDFs. */
-const TAKE_TEXT = `ObjC.import('PDFKit');
-function run([from, to]) {
+/** For the system's own reader of PDFs. The text, or without any the first pages as pictures. */
+const OPEN_PDF = `ObjC.import('PDFKit');
+ObjC.import('AppKit');
+function run([from, text, page, most, size]) {
   const pdf = $.PDFDocument.alloc.initWithURL($.NSURL.fileURLWithPath(from));
-  if (pdf.isNil() || pdf.isLocked || pdf.string.isNil() || !/\\S/.test(pdf.string.js)) return false;
-  return pdf.string.writeToFileAtomicallyEncodingError(to, false, $.NSUTF8StringEncoding, null);
+  if (pdf.isNil() || pdf.isLocked) return '{}';
+  const pages = Number(pdf.pageCount);
+  const hasText = !pdf.string.isNil() && /\\S/.test(pdf.string.js) && pdf.string.writeToFileAtomicallyEncodingError(text, false, $.NSUTF8StringEncoding, null);
+  for (let index = 0; !hasText && index < Math.min(pages, most); index++) {
+    const one = pdf.pageAtIndex(index);
+    const { width, height } = one.boundsForBox($.kPDFDisplayBoxCropBox).size;
+    const scale = size / Math.max(width, height);
+    const image = one.thumbnailOfSizeForBox($.NSMakeSize(width * scale, height * scale), $.kPDFDisplayBoxCropBox);
+    const jpeg = $.NSBitmapImageRep.imageRepWithData(image.TIFFRepresentation).representationUsingTypeProperties($.NSBitmapImageFileTypeJPEG, $({}));
+    jpeg.writeToFileAtomically(page + String(index + 1).padStart(2, '0') + '.jpg', false);
+  }
+  return JSON.stringify({ pages, hasText, ...(hasText && { letters: pdf.string.js.length }) });
 }`;
 
-/** Puts the text of a PDF beside it. False when there is none, or it cannot be read. */
-async function takeText(path: string): Promise<boolean> {
+/** Puts the text of a PDF beside it, or pictures of its first pages, for an agent that cannot open it. */
+async function openPdf(path: string): Promise<Pick<Attachment, 'pages' | 'hasText' | 'letters'>> {
   const room = join(path, '..', 'made');
-  const said = await runClosed(['/usr/bin/osascript', '-l', 'JavaScript', '-e', TAKE_TEXT, path, join(room, PDF_TEXT)], room).then(({ stdout }) => stdout, () => '');
-  return said.trim() === 'true';
+  try {
+    const { stdout } = await runClosed(['/usr/bin/osascript', '-l', 'JavaScript', '-e', OPEN_PDF, path, join(room, PDF_TEXT), join(room, 'page-'), String(MOST_PAGES), String(PAGE)], room);
+    return { hasText: false, ...(JSON.parse(stdout) as Pick<Attachment, 'pages' | 'hasText' | 'letters'>) };
+  } catch {
+    return { hasText: false };
+  }
 }
 
 /** Null when the system cannot read it as an image. */
