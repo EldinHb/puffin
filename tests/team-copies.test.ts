@@ -578,6 +578,21 @@ test.each([
   expect(result(team).repositories[0]!.notes).toEqual(['The same as big/f2.txt, which Puffin copied from your folder, so look whether others may see it: copy.txt.']);
 });
 
+test('a file that a worker moves out of a large folder and changes is named on the card of the lead', async () => {
+  const most = LIMITS.files;
+  onTestFinished(() => void (LIMITS.files = most));
+  LIMITS.files = 2;
+  write('.gitignore', 'big/\n');
+  git('add', '.');
+  git('commit', '-qm', 'ignore');
+  for (const name of ['f1', 'f2', 'f3']) write(`big/${name}.txt`, `the private words of the user in ${name}\n`);
+  const { client, projectId } = await openProject({ copies: ['big'] });
+  const team = await together(client, projectId, { One: 'mv big/f2.txt moved.txt; echo more >> moved.txt', Two: 'echo two > two.txt' });
+  await isDone(team);
+  expect(filesIn(team)?.sort()).toEqual(['added moved.txt', 'added two.txt']);
+  expect(result(team).repositories[0]!.notes).toEqual(['With what Puffin copied from your folder, because the agent changed or moved it, so look whether others may see it: moved.txt.']);
+});
+
 test('a private file that the user changed after the lead got its copy is named when a worker copies it', async () => {
   write('.gitignore', '*.cfg\n');
   git('add', '.');
