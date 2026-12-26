@@ -186,12 +186,12 @@ export class FakeAgent implements AgentAdapter {
       return;
     }
 
-    // "plugin: moss_find {}" uses a tool of a plugin, and "plugin: ?" says which there are.
-    if (/^plugin: /m.test(prompt)) {
-      for (const [, name, given] of prompt.matchAll(/^plugin: (\S+) ?(.*)$/gm)) {
-        const tool = tools.find((one) => one.name === `plugin_${name}`);
+    // "plugin: moss_find {}" uses a tool of a plugin, and "plugin: ?" says which there are. The same for "studio: check".
+    if (/^(plugin|studio): /m.test(prompt)) {
+      for (const [, of, name, given] of prompt.matchAll(/^(plugin|studio): (\S+) ?(.*)$/gm)) {
+        const tool = tools.find((one) => one.name === `${of}_${name}`);
         if (!tool) {
-          await say(tools.flatMap((one) => (one.name.startsWith('plugin_') ? [one.name] : [])).join(', ') || 'There is no tool of a plugin here.');
+          await say(tools.flatMap((one) => (one.name.startsWith(`${of}_`) ? [one.name] : [])).join(', ') || `There is no tool of a ${of} here.`);
           continue;
         }
         const answer = await tool.call(z.object(tool.input).parse(JSON.parse(given || '{}')) as never).catch((error: unknown) => {

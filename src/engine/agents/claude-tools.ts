@@ -23,7 +23,7 @@ export const MESSAGE_TOOL = 'mcp__puffin__propose_commit_message';
 /** One that only proposes something, or belongs to a team. It changes nothing, and the user sees elsewhere what it did. */
 export const isProposal = (tool: string) => tool.startsWith('mcp__puffin__propose_') || tool.startsWith('mcp__puffin__team_');
 /** One of the browser or of a plugin, which asks the user itself what the mode wants, and shows its own steps. Not for an agent that works alone. */
-export const asksItself = (tool: string) => /^mcp__puffin__(browser|plugin)_/.test(tool);
+export const asksItself = (tool: string) => /^mcp__puffin__(browser|plugin|studio)_/.test(tool);
 const MAX_OUTPUT = 20_000;
 const HIDDEN = new Set(['AskUserQuestion', 'ExitPlanMode', 'TodoWrite', 'ToolSearch', 'TaskCreate', 'TaskGet', 'TaskList', 'TaskUpdate']);
 

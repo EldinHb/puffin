@@ -1,0 +1,215 @@
+import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { z } from 'zod';
+import type { AgentTool, Contract, ToolTurn } from '../plugin-api/index.ts';
+import { PRODUCT, ProblemError, type Chat, type Finding, type Place, type PluginProposal, type Project } from '../protocol/index.ts';
+import { readFolder } from '../system/plugin-files.ts';
+import { git } from './git.ts';
+import type { OutsidePlugins } from './outside-plugins.ts';
+import { realPath } from './paths.ts';
+import { checkPlugin } from './plugin-folder.ts';
+import { addProject } from './projects.ts';
+import { repository, trustRepository } from './repositories.ts';
+import type { Store } from './store.ts';
+import { lookAtCode } from './studio-check.ts';
+import { docsOf, TOPICS, type Topic } from './studio-docs.ts';
+
+// Plugin Studio. A plugin that is being made is an ordinary project with a small repository of its own: its chats have
+// copies, changes, rewind and Accept like all others. Beside that its agents get tools that know the interface, and
+// what is in the copy of a chat can be installed, through the same window with rights as any plugin.
+
+const LONGEST_ID = 30;
+const OF_PUFFIN: [string, string][] = [['user.name', PRODUCT], ['user.email', 'puffin@localhost'], ['commit.gpgsign', 'false'], ['core.autocrlf', 'false']];
+
+/** Every agent in the project gets it, and the user can change it. */
+const NOTES = `This project is a plugin for ${PRODUCT}, the program in which you work now. You have tools for it: studio_docs says how a plugin is made and exactly what it can ask of ${PRODUCT}, so look there and do not guess. Use studio_check after your changes and repair every error. The user installs it with a button; you cannot.`;
+
+export class Studio {
+  constructor(
+    private readonly store: Store,
+    private readonly folderOf: (place: Place) => Promise<{ folder: string }>,
+    private readonly outside: OutsidePlugins,
+    /** Where the repositories are. Not in Puffin's data folder, because agents may not see that one. */
+    private readonly folder: string,
+    private readonly reserved: { id: string; name: string }[],
+    private readonly contracts: Record<string, Contract>,
+  ) {}
+
+  /** A project for a new plugin, or for one that is in use. One that was made here goes on in its own project, and of any other it makes a copy with a new id. */
+  async start({ name, from }: { name: string; from: string | null }): Promise<string> {
+    const base = from === null ? null : await this.outside.open(from);
+    const known = base && this.store.projects().find((one) => one.studio === from && this.placeOf(one) === base.origin.address);
+    if (known) return known.id;
+
+    const id = this.freeId(name);
+    const files = base ? new Map(base.files) : template(id, name);
+    if (base) files.set('plugin.json', Buffer.from(`${JSON.stringify({ ...(JSON.parse(files.get('plugin.json')!.toString()) as object), id, name, version: '1.0' }, null, 2)}\n`));
+    const wrong = checkPlugin({ files, fault: null }, this.reserved).findings.find(({ level }) => level === 'error');
+    if (wrong) throw new ProblemError('invalid', wrong.message, 'Choose another name.');
+
+    const projectId = await addProject(this.store, await this.make(id, files));
+    const project = this.store.project(projectId)!;
+    this.store.putProject({ ...project, name, studio: id, notes: NOTES });
+    const { id: repositoryId, brings } = repository(this.store, project.repositories[0]!.repositoryId);
+    // All of it is Puffin's own. What others made can bring settings for agents, and then the user looks first, as with any folder.
+    if (!base) await trustRepository(this.store, repositoryId, brings);
+    return projectId;
+  }
+
+  /** What is in the copy of this chat, for the window with rights. `installPlugin` takes it. */
+  async look(chatId: string): Promise<PluginProposal> {
+    const { chat, project } = this.studioOf(chatId);
+    const got = await readFolder(await this.workOf(chat));
+    const { findings } = this.checked(project, got);
+    return this.outside.propose({ kind: 'folder', address: this.placeOf(project), branch: null }, { ...got, commit: null }, findings);
+  }
+
+  /** For agents that work on a plugin. */
+  toolsFor(chatId: string, turn: ToolTurn): AgentTool[] {
+    const chat = this.store.chat(chatId);
+    const project = chat && this.store.project(chat.projectId);
+    if (!chat || chat.byItself || !project?.studio) return [];
+    const step = (action: 'read' | 'other', title: string, output: string, state: 'done' | 'failed' = 'done') => turn.step(`studio ${randomUUID()}`, { action, title, detail: null, output, state });
+    return [
+      {
+        name: 'studio_docs',
+        description: `How a plugin for ${PRODUCT} is made. Read “start” first. Under “calls” is what a plugin can ask of ${PRODUCT}; with a name, such as “git.log”, you get exactly what that takes and gives.`,
+        input: { topic: z.enum(TOPICS), name: z.string().nullable().default(null).describe('Only with “calls”: one of them.') },
+        call: ({ topic, name }: { topic: Topic; name: string | null }) => {
+          const text = docsOf(topic, name, this.contracts);
+          step('read', `Read how plugins work: ${name ?? topic}`, text);
+          return Promise.resolve(text);
+        },
+      },
+      {
+        name: 'studio_check',
+        description: 'Checks the plugin as it is in your folder now: plugin.json, names, rights too few or too many, contrast and imports. Use it after your changes. With an error the plugin cannot be installed.',
+        input: {},
+        call: async () => {
+          const got = await readFolder(await this.workOf(chat));
+          const { findings } = this.checked(project, got, true);
+          const isGood = !findings.some(({ level }) => level === 'error');
+          const text = findings.map(({ level, where, message }) => `${level}${where && ` ${where}`}: ${message}`).join('\n') || 'Nothing is wrong. The user can install it.';
+          step('other', 'Check the plugin', text, isGood ? 'done' : 'failed');
+          return text;
+        },
+      },
+    ];
+  }
+
+  /** What the checker of any plugin does not say. With `isWhole` that is there too. */
+  private checked({ studio }: Project, got: Awaited<ReturnType<typeof readFolder>>, isWhole = false): { findings: Finding[] } {
+    const { manifest, findings } = checkPlugin(got, this.reserved);
+    return {
+      findings: [
+        ...(isWhole ? findings : []),
+        ...(manifest && manifest.id !== studio ? [{ level: 'error' as const, where: 'plugin.json: id', message: `This has to stay “${studio}”, because the plugin is known by it.` }] : []),
+        ...(manifest ? lookAtCode(manifest, got.files, this.contracts) : []),
+      ],
+    };
+  }
+
+  private studioOf(chatId: string): { chat: Chat; project: Project } {
+    const chat = this.store.chat(chatId);
+    const project = chat && this.store.project(chat.projectId);
+    if (!chat || !project?.studio) throw new ProblemError('invalid', 'This chat is not about a plugin.');
+    return { chat, project };
+  }
+
+  private async workOf(chat: Chat): Promise<string> {
+    const { repositoryId } = chat.repositories[0]!;
+    return (await this.folderOf(chat.worksInFolder ? { kind: 'own', repositoryId } : { kind: 'copy', chatId: chat.id, repositoryId })).folder;
+  }
+
+  private readonly placeOf = ({ repositories }: Project) => realPath(repository(this.store, repositories[0]!.repositoryId).folder);
+
+  private freeId(name: string): string {
+    const plain = name.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^[^a-z]+/, '').slice(0, LONGEST_ID).replace(/-+$/, '') || 'plugin';
+    const isFree = (id: string) => !this.outside.has(id) && !this.reserved.some((one) => one.id === id) && !existsSync(join(this.folder, id));
+    for (let number = 1; ; number++) {
+      const id = number === 1 ? plain : `${plain}-${number}`;
+      if (isFree(id)) return id;
+    }
+  }
+
+  /** The repository with its first commit, as a whole or not at all. */
+  private async make(id: string, files: Map<string, Buffer>): Promise<string> {
+    await mkdir(this.folder, { recursive: true, mode: 0o700 });
+    const making = join(this.folder, `.part-${randomUUID()}`);
+    const place = join(this.folder, id);
+    try {
+      await mkdir(making, { mode: 0o700 });
+      for (const [path, text] of files) {
+        await mkdir(dirname(join(making, path)), { recursive: true });
+        await writeFile(join(making, path), text);
+      }
+      await git(making, ['init', '--quiet', '--template=', '--initial-branch=main', '.']);
+      await git(making, ['add', '--all', '--force'], { settings: OF_PUFFIN });
+      await git(making, ['commit', '--quiet', '--message', 'Begin this plugin'], { settings: OF_PUFFIN });
+      await rename(making, place);
+      return place;
+    } catch (error) {
+      await rm(making, { recursive: true, force: true }).catch(() => {});
+      throw error;
+    }
+  }
+}
+
+/** Small, and it works: a tab that keeps a list. */
+function template(id: string, name: string): Map<string, Buffer> {
+  const about = {
+    id, name, description: 'A new plugin.', version: '1.0', api: 1,
+    tabs: [{ id: 'main', name: name.slice(0, 40), icon: 'extension', isInPlus: true, panel: 'main.html' }],
+    commands: [{ id: 'open', name: `Open ${name.slice(0, 40)}`, icon: 'extension', opens: 'main' }],
+  };
+  return new Map([['plugin.json', `${JSON.stringify(about, null, 2)}\n`], ['main.html', PAGE], ['main.js', SCRIPT]].map(([path, text]) => [path!, Buffer.from(text!)]));
+}
+
+const PAGE = `<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>My plugin</title>
+<link rel="stylesheet" href="puffin/kit.css">
+<script type="module" src="puffin/kit.js"></script>
+<script type="module" src="main.js"></script>
+<h1>It works</h1>
+<p>Ask the agent for what you want here.</p>
+<form>
+  <label>Something to remember <input name="text" required></label>
+  <button class="main">Add</button>
+</form>
+<p-notice kind="bad" hidden></p-notice>
+<ul></ul>
+</html>
+`;
+
+const SCRIPT = `const form = document.querySelector('form');
+const list = document.querySelector('ul');
+const notice = document.querySelector('p-notice');
+let all = [];
+
+/** Says what went wrong, and gives the value or undefined. */
+function valueOf(reply) {
+  notice.hidden = reply.ok;
+  if (!reply.ok) notice.textContent = reply.problem.message;
+  return reply.value;
+}
+
+function show() {
+  list.replaceChildren(...all.map((text) => Object.assign(document.createElement('li'), { textContent: text })));
+}
+
+form.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const next = [...all, form.elements.text.value];
+  if (!valueOf(await puffin.call('puffin', 'keep', { key: 'all', value: next }))) return;
+  all = next;
+  form.reset();
+  show();
+});
+
+all = valueOf(await puffin.call('puffin', 'kept', { key: 'all' }))?.value ?? [];
+show();
+`;

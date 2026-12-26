@@ -61,5 +61,8 @@ export function connectionKey(folder: string): string {
  */
 export const copiesFolder = (folder: string) => (basename(folder) === 'puffin-ide' && !process.env.PUFFIN_HOME ? join(homedir(), '.puffin', 'copies') : `${folder}-copies`);
 
+/** Where the repositories are of plugins that are made in Puffin. Beside the copies, for the same reason. */
+export const studioFolder = (folder: string) => (basename(folder) === 'puffin-ide' && !process.env.PUFFIN_HOME ? join(homedir(), '.puffin', 'plugins') : `${folder}-plugins`);
+
 /** How the file begins that a damaged database is kept as. */
 export const DAMAGED = 'puffin-damaged-';

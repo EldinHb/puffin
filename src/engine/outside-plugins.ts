@@ -105,9 +105,14 @@ export class OutsidePlugins {
       origin.kind === 'folder'
         ? { ...(await readFolder(origin.address)), commit: null }
         : await this.fetch({ address: origin.address, branch: origin.branch, commit: known ? this.version(known.id, known.hash)?.commit ?? null : null }, this.folder);
+    return this.propose(origin, got);
+  }
+
+  /** What these files are, for the user to decide about. `more` are findings of whoever read them. */
+  propose(origin: PluginOrigin, got: PluginFiles & { commit: string | null }, more: Finding[] = []): PluginProposal {
     const found = checkPlugin(got, this.reserved);
     const { manifest } = found;
-    const findings = [...found.findings, ...(manifest ? this.notOurs(manifest.id, origin) : [])];
+    const findings = [...found.findings, ...more, ...(manifest ? this.notOurs(manifest.id, origin) : [])];
     // Read again: it can have changed while this was coming in.
     const stored = manifest && !findings.some((one) => one.where === '' && one.level === 'error') ? this.stored(manifest.id) : undefined;
     // What was removed is asked in full again.
@@ -133,6 +138,14 @@ export class OutsidePlugins {
     if (!stored || isSamePlace(stored.origin, origin)) return [];
     const { address } = stored.origin;
     return [{ level: 'error', where: '', message: `You have a plugin “${id}” from ${address}. ${stored.removedOn === null ? 'Remove it' : 'You removed it, and it can still come back. Remove it for good'} before you install one with this id from another place.` }];
+  }
+
+  readonly has = (id: string) => this.stored(id) !== undefined;
+
+  /** The version in use, to make another plugin of. */
+  async open(id: string) {
+    const { hash, origin } = this.inUse(id);
+    return { origin, files: (await this.filesOf(id, hash)).files };
   }
 
   // ---- Changing ----
