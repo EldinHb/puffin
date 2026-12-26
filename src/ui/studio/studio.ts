@@ -29,6 +29,9 @@ export function studioOf(chatId: string | null, { chats, projects }: Pick<Client
   return projects.find(({ id, studio }) => id === projectId && studio);
 }
 
+/** The status of a chat in words. A plugin is not accepted but looked at, and then installed. */
+export const wordsFor = (chatId: string, text: string) => (text === 'Ready to accept' && studioOf(chatId) ? 'Plugin to look at' : text);
+
 /** The project in which this plugin was made here. */
 export const madeIn = ({ id, outside }: Plugin, { projects }: Pick<ClientState, 'projects'> = engineState()) => (outside?.origin.kind === 'folder' ? projects.find(({ studio }) => studio === id) : undefined);
 

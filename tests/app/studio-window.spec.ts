@@ -64,6 +64,15 @@ test('the user says what they want, sees it beside the chat, and installs it', a
   await expect(studio.getByRole('button', { name: 'Tide times', exact: true })).toBeVisible();
   await expect(foot(garden)).toContainText('Not installed');
 
+  // This chat works in the folder itself, and the card says the same as with a copy.
+  const card = page.getByRole('region', { name: 'Result' });
+  await expect(card).toContainText('The plugin changed', { timeout: 20_000 });
+  await expect(card).toContainText('Review and install it there when you like it.');
+  await expect(card).not.toContainText(/folder|accept/i);
+  await expect(card.getByRole('button', { name: '2 changed files' })).toHaveAttribute('aria-expanded', 'false');
+  await card.getByRole('button', { name: 'Show the preview' }).click();
+  await expect(garden.tab('Preview: Tide times')).toHaveAttribute('aria-selected', 'true');
+
   await foot(garden).getByRole('button', { name: 'Review and install' }).click();
   await expect(rights(garden)).toHaveAccessibleName('Add “Tide times”?');
   // Nothing of the plugin lies over the question.
@@ -99,7 +108,18 @@ test('the work of the chat is accepted before it is installed', async ({ garden 
   await expect.poll(() => existsSync(join(projects, 'tide-job'))).toBe(true);
   const chatId = (await garden.page.locator('[data-chat]').getAttribute('data-chat'))!;
   cpSync(join(projects, 'tide-job'), join(copies, chatId, 'tide-job'), { recursive: true });
-  await expect(garden.view.getByRole('button', { name: /^Accept into/ })).toBeVisible({ timeout: 20_000 });
+  const card = garden.page.getByRole('region', { name: 'Result' });
+  await expect(card).toContainText('The plugin changed', { timeout: 20_000 });
+  await expect(card).toContainText('Review and install it there when you like it.');
+  await expect(card).not.toContainText(/Accept|your folder|tests? command/);
+  await expect(card.getByRole('listitem').filter({ hasText: 'warning.ts' })).toHaveCount(0);
+  await card.getByRole('button', { name: '1 changed file' }).press('Enter');
+  await expect(card.getByRole('listitem').filter({ hasText: 'warning.ts' })).toBeVisible();
+  await card.getByRole('button', { name: 'More for this result' }).click();
+  await expect(garden.page.getByRole('menuitem', { name: /^Accept without installing/ })).toBeVisible();
+  await garden.page.keyboard.press('Escape');
+  await garden.page.locator('#rail').getByRole('button', { name: /^Projects and chats/ }).click();
+  await expect(garden.page.locator('.needs')).toContainText('Plugin to look at');
   await foot(garden).getByRole('button', { name: 'Review and install' }).click({ timeout: 20_000 });
   await rights(garden).getByRole('button', { name: 'Add' }).click();
   await expect(garden.view.getByRole('heading', { name: 'Where you find it' })).toBeVisible();

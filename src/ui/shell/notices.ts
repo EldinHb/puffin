@@ -6,6 +6,7 @@ import { savedStore } from '../lib/saved.ts';
 import { createStore } from '../lib/store.ts';
 import { isInView, openTab, workspace } from '../panes/workspace.ts';
 import { drawable, nameIn, pluginsOn, tabTypeOf } from '../plugins/registry.ts';
+import { wordsFor } from '../studio/studio.ts';
 import { categoriesOf, showSide, showSnack, side } from './state.ts';
 import { firstNeed, newsOfChats, Teller, type News } from './news.ts';
 
@@ -51,13 +52,14 @@ const newsOfPlugins = () =>
   });
 
 export function followNotices() {
-  const teller = new Teller(newsOfChats(engineState().chats));
+  const chatNews = () => newsOfChats(engineState().chats).map((one) => ({ ...one, text: wordsFor(one.id, one.text) }));
+  const teller = new Teller(chatNews());
   /** Of these the first news came. What was there by then is not new. */
   const heard = new Set<string>();
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const newsNow = () => {
-    const all = newsOfChats(engineState().chats);
+    const all = chatNews();
     for (const { pluginId, now } of newsOfPlugins()) {
       if (!now) continue;
       if (!heard.has(pluginId)) teller.knows(now);

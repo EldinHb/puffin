@@ -12,6 +12,7 @@ import { ownProjects, placed, placeOf } from '../lib/places.ts';
 import { useStore } from '../lib/store.ts';
 import { cx } from '../lib/text.ts';
 import { pluginsOn } from '../plugins/registry.ts';
+import { wordsFor } from '../studio/studio.ts';
 import { openMenu, renaming, showSnack, side, sideHeld, toggleProject } from './state.ts';
 import { SideScroll, useIsShown } from './Sidebar.tsx';
 
@@ -58,7 +59,7 @@ function NeedsYou() {
         <button key={item.id} type="button" className="item" onClick={() => goToAsk(chat.id, item.id)}>
           <Icon name={iconOf(item)} />
           <span className="t">
-            <b>{nameOf(item)}</b>
+            <b>{wordsFor(chat.id, nameOf(item))}</b>
             <small>{chat.title}</small>
           </span>
         </button>

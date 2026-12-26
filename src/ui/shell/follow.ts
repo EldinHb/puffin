@@ -2,6 +2,7 @@ import { chatStatus, type WorkState } from '../../protocol/index.ts';
 import { isUntouched } from '../chat/actions.ts';
 import { engineState, subscribe } from '../client.ts';
 import { close, setBlankTest, workspace } from '../panes/workspace.ts';
+import { wordsFor } from '../studio/studio.ts';
 import { kindOf } from '../tabs/kinds.tsx';
 import { say } from './state.ts';
 
@@ -22,7 +23,7 @@ function sayStatus() {
     const status = chatStatus(chat);
     now.set(id, status.state);
     const old = before.get(id);
-    if (old && old !== status.state && spokenStates.includes(status.state)) say(`${chat.chat.title}: ${status.text}`);
+    if (old && old !== status.state && spokenStates.includes(status.state)) say(`${chat.chat.title}: ${wordsFor(id, status.text)}`);
   }
   before = now;
 }
