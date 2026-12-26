@@ -116,7 +116,7 @@ class Code {
     const program = realPath(process.execPath);
     this.ready = new Promise((resolve, reject) => (this.isReady = { resolve, reject }));
     this.ready.catch(() => {});
-    this.child = spawnRecorded('/usr/bin/sandbox-exec', ['-p', sandbox(program), program, '--permission', '--max-old-space-size=128', '-e', INSIDE], { cwd: '/', env: { ELECTRON_RUN_AS_NODE: '1' } }, (pid) => (this.record = recordOne(store, pid)));
+    this.child = spawnRecorded('/usr/bin/sandbox-exec', ['-p', sandbox(program), program, '--permission', '--allow-worker', '--max-old-space-size=128', '-e', INSIDE], { cwd: '/', env: { ELECTRON_RUN_AS_NODE: '1' } }, (pid) => (this.record = recordOne(store, pid)));
     this.gone = new Promise((resolve) => {
       this.child.once('exit', () => {
         this.end(`Its code stopped by itself.`);
@@ -325,9 +325,11 @@ export class PluginCodes {
     for (const key of this.notBefore.keys()) if (key.startsWith(keyOf(id, ''))) this.notBefore.delete(key);
   }
 
+  /** The engine can be gone right after this call, and code in an endless loop never sees that. So each ends before anything waits. */
   async close() {
     for (const one of this.clocks) clearInterval(one);
     this.inView.clear();
+    for (const code of this.alive) code.end(null);
     await Promise.all(this.around.plugins().map(({ manifest: { id } }) => this.stop(id)));
     await Promise.all([...this.alive].map((code) => code.stop()));
   }

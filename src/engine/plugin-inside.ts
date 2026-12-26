@@ -7,6 +7,7 @@ export const INSIDE = String.raw`(() => {
   'use strict';
   const { registerHooks } = require('node:module');
   const { runInNewContext } = require('node:vm');
+  const { Worker } = require('node:worker_threads');
   const { stdin, stdout, exit, nextTick } = process;
   const on = process.on.bind(process);
   const write = stdout.write.bind(stdout);
@@ -22,6 +23,10 @@ export const INSIDE = String.raw`(() => {
   const clear = () => {
     for (const name of Object.getOwnPropertyNames(globalThis)) if (!GLOBAL.has(name)) delete globalThis[name];
   };
+  // When the engine is gone, this process ends. Code in an endless loop keeps this thread from seeing that, so another one looks.
+  const watcher = new Worker("setInterval(() => process.ppid === 1 && process.kill(process.pid, 'SIGKILL'), 1000)", { eval: true, env: {}, resourceLimits: { maxOldGenerationSizeMb: 8 } });
+  const isWatched = new Promise((resolve) => watcher.once('online', resolve));
+  watcher.unref();
   const OWN = 'puffin:///';
   let files = {};
 
@@ -88,8 +93,9 @@ export const INSIDE = String.raw`(() => {
   });
 
   const hear = {
-    files: (message) => {
+    files: async (message) => {
       files = message.files;
+      await isWatched;
       clear();
       import(OWN + message.main).then(() => say({ ready: true }));
     },

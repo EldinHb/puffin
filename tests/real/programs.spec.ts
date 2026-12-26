@@ -1,6 +1,6 @@
 import { expect } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
+import { readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Program } from '../../src/protocol/index.ts';
 import { test, type RealApp } from './app.ts';
@@ -23,7 +23,7 @@ const answer = async ({ ports }: Program) => (await fetch(`http://127.0.0.1:${po
 const left = (real: RealApp) => execFileSync('ps', ['-axww', '-o', 'pid=,command='], { encoding: 'utf8' }).split('\n').filter((line) => /server\.cjs|app-server/.test(line) && line.includes(real.home));
 
 /** One turn that starts it, one that hears of it, and Stop. */
-async function goesOn(real: RealApp, requests: () => string) {
+async function goesOn(real: RealApp, requests: () => string, between?: () => Promise<void>) {
   await real.start('Go.');
   await real.answerAll(true);
   await real.until('Done');
@@ -42,6 +42,7 @@ async function goesOn(real: RealApp, requests: () => string) {
   expect(requests()).toContain(`http://localhost:${server!.ports[0]}`);
   expect(programs(real)).toEqual([server]);
   expect(await answer(server!)).toContain('count');
+  await between?.();
 
   await real.ask('stopProgram', { chatId: real.chatId, programId: server!.id });
   await expect.poll(() => programs(real)).toEqual([]);
@@ -61,13 +62,50 @@ for (const sandbox of [false, true]) {
 test('codex: a server in an open session goes on after the turn, and nothing of Codex stays after Stop', async ({ codex: real }) => {
   ready(real);
   const model = await real.openCodex(({ results, text }) => (results || text.includes('Again.') ? 'Ready.' : [runCodex('node server.cjs', { yield_time_ms: 1000 })]));
-  await goesOn(real, () => model.requests.at(-1)!);
+  await goesOn(real, () => model.requests.at(-1)!, async () => {
+    // The first thread belongs to the Codex that stayed. All later turns go on in one other.
+    for (const count of [3, 4]) {
+      await real.ask('sendMessage', { chatId: real.chatId, text: 'Again.' });
+      await expect.poll(() => real.chat.turns.length).toBe(count);
+      await real.until('Done');
+    }
+    const threads = readdirSync(join(real.home, 'codex/sessions'), { recursive: true, encoding: 'utf8' }).filter((name) => name.endsWith('.jsonl'));
+    expect(threads).toHaveLength(2);
+  });
+  expect(real.chat.items.find((item) => item.kind === 'step' && item.detail === 'node server.cjs')).toMatchObject({ state: 'done', about: 'This goes on after the turn.' });
 });
 
 test('antigravity: a server goes on after the turn', async ({ antigravity: real }) => {
   ready(real);
   const model = await real.openAntigravity(({ results, text }) => (results || text.includes('Again.') ? 'Ready.' : [runAgy('node server.cjs > "$TMPDIR/server.log" 2>&1 < /dev/null &')]));
   await goesOn(real, () => model.requests.at(-1)!);
+});
+
+test('antigravity: a server that it puts in the background itself goes on, and the turn ends', async ({ antigravity: real }) => {
+  ready(real);
+  const model = await real.openAntigravity(({ results, text }) => (results || text.includes('Again.') ? 'Ready.' : [runAgy('node server.cjs', { WaitMsBeforeAsync: 500 })]));
+  await goesOn(real, () => model.requests.at(-1)!);
+  expect(real.chat.items.find((item) => item.kind === 'step' && item.detail === 'node server.cjs')).toMatchObject({ state: 'done', about: 'This goes on after the turn.' });
+  expect(real.text()).toBe('Ready.\nReady.'); // It said nothing more when its server was stopped.
+});
+
+test('antigravity: work in the background that is no server is waited for', async ({ antigravity: real }) => {
+  await real.openAntigravity(({ results, text }) => (/built it/.test(text.split('echo').at(-1)!) ? 'It is built.' : results ? 'I wait for it.' : [runAgy('sleep 9; echo built it', { WaitMsBeforeAsync: 500 })]));
+  await real.start('Go.');
+  await real.answerAll(true);
+  await real.until('Done');
+  expect(real.turn.endedAt! - real.turn.startedAt).toBeGreaterThan(8000);
+  expect(programs(real)).toEqual([]);
+});
+
+test('codex: a server behind `&` is ended by Codex, and it hears that before it says that it runs', async ({ codex: real }) => {
+  ready(real);
+  const model = await real.openCodex(({ results }) => (results ? 'Ready.' : [runCodex('nohup node server.cjs > /dev/null 2>&1 &')]));
+  await real.start('Go.');
+  await real.answerAll(true);
+  await real.until('Done');
+  expect(model.requests.at(-1)).toContain('Codex ends everything that a command puts in the background');
+  expect(programs(real)).toEqual([]);
 });
 
 for (const agent of ['claude', 'codex'] as const) {

@@ -10,7 +10,7 @@ import { cloneExactly, namedElsewhere } from './clone.ts';
 import { commitAt, isAncestor } from './commits.ts';
 import { asInput, git, GitError, gitFoldersOf, inOneCase, LOCKED, nullIfNone, seeAllFiles, withOwnSettings, type InCopy } from './git.ts';
 import { digestOf, flush, identityOf, ifMissing, isWithin, keptIn, keptInGit, linkNew, moveAside, retell, statOf, writeWhole, type KeptThing } from './kept.ts';
-import { identify, type AgentProcess } from './leftovers.ts';
+import { identify, startOf, type AgentProcess } from './leftovers.ts';
 import { logFault } from './log.ts';
 import { realPath } from './paths.ts';
 
@@ -1131,7 +1131,7 @@ async function holderOf(lock: string): Promise<Holder | 'git' | null> {
   if (text === null) return (await exists(lock)) ? 'git' : null;
   try {
     const found = JSON.parse(text) as Holder | null;
-    return typeof found?.pid === 'number' && typeof found.started === 'string' ? found : 'git';
+    return typeof found?.pid === 'number' && typeof found.started === 'string' ? { ...found, started: startOf(found.started) } : 'git';
   } catch {
     return 'git';
   }

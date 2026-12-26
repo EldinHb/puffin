@@ -399,8 +399,8 @@ A project can be a part of its repository or a linked worktree. Worktrees that t
 | Agent | What it does with a command in the background |
 | --- | --- |
 | Claude Code | Leaves it alone. Its own background tasks are off, because it ends those when it exits. In the sandbox `nohup` fails, and is not needed |
-| Codex | Kills the whole group when the command returns, so `&` does not work. A session that is still open goes on as long as Codex does, so its process stays for it (`events.staysFor`), and hears nothing more. That one holds the lock on the thread, so the next turn goes on in a fork. When the engine crashes or is replaced, Codex exits and takes the program along |
-| Antigravity | Leaves `&` alone when its output goes to a file. With a command that it puts in the background itself, its turn does not end before that command does |
+| Codex | Kills the whole group when the command returns, so `&` does not work, and our hook tells it so right after such a command. A session that is still open goes on as long as Codex does, so its process stays for it (`events.staysFor`), and hears nothing more. That one holds the lock on the thread, so the next turn goes on in a fork. When the engine crashes or is replaced, Codex exits and takes the program along |
+| Antigravity | Leaves `&` alone when its output goes to a file. With a command that it puts in the background itself, its turn does not end before that command does. So its `Stop` hook tells that it only waits (`fullyIdle: false`), and when all that is left are servers, each on a port, Puffin ends the turn and leaves `agy` running for them. It is not asked anything any more: our hook stops it when it wants to go on |
 
 Each adapter says in `leavesRunning` how its agent has to do it. `tests/real/programs.spec.ts` proves this table with the real programs and a scripted model, so look there first after an update of one of them.
 

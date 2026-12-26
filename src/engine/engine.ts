@@ -329,17 +329,28 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
   await refreshUntrusted(store);
   await server.listen();
 
+  // A turn that waits for the user cannot finish when no window can reach this engine. It is left
+  // as it is; the next engine marks it as stopped and the chat offers Continue.
+  const mayLeave = () => (isReplaced ? !chats.isWorking() : Date.now() - idleSince >= idleTime);
+  const isNeeded = () => server.hasWindows() || !chats.isIdle() || plugins.isRunning();
+  let isLeaving = false;
+  /** The engine of the other version goes on with what agents left running. */
+  async function leave() {
+    isLeaving = true;
+    if (!isReplaced) await chats.endAllPrograms().catch((error: unknown) => logFault('stopping what agents left running', error));
+    // That can take seconds, and a window can have come meanwhile.
+    if (isNeeded()) idleSince = Date.now();
+    isLeaving = false;
+    if (!mayLeave()) return;
+    clearInterval(clock);
+    onDone();
+  }
+
   const clock = setInterval(() => {
     const now = Date.now();
-    if (server.hasWindows() || !chats.isIdle() || plugins.isRunning()) idleSince = now;
-    // A turn that waits for the user cannot finish when no window can reach this engine. It is left
-    // as it is; the next engine marks it as stopped and the chat offers Continue.
-    if (isReplaced ? !chats.isWorking() : now - idleSince >= idleTime) {
-      clearInterval(clock);
-      // The engine of the other version goes on with what agents left running.
-      void (isReplaced ? Promise.resolve() : chats.endAllPrograms()).finally(onDone);
-      return;
-    }
+    if (isNeeded()) idleSince = now;
+    if (isLeaving) return;
+    if (mayLeave()) return void leave();
     if (now - purgedAt >= PURGE_CHECK) {
       purgedAt = now;
       void chats.purge().then(() => chats.parkOld());
