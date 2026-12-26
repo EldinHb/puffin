@@ -8,13 +8,15 @@ import { ProblemError, visible, type ChangedFile, type Chat, type ChatRepository
 import { branchOf, commitAsUser, commitAt, hiddenCommit, isAncestor, mergeFrom, nullIfNone, parentsOf, pathsBetween, treeOf, type Merged } from './commits.ts';
 import { cloneFiles, cloneFolder } from './clone.ts';
 import { clashesIn, clashesOf, inNewCopy, isOpen, namesOf, stillClashing, stillOpen, toAdd, unfinishedIn, withClashes, withSolved, type Clash } from './clashes.ts';
-import { HalfDoneError, type Accepted, type Copies, type Finished, type Quiet, type Recovered, type TellSaved } from './copies.ts';
+import { HalfDoneError, type Accepted, type Copies, type Finished, type Quiet, type Recovered, type TellSaved, type Unsaid } from './copies.ts';
 import { gitPlacesOf, runsOwnHook } from './folder.ts';
-import { capture, changedFiles, checkpointCommit, deleteCheckpoint, entriesOf, fillWorktree, git, GitError, isBinaryText, linkTo, orElse, putWorktree, replaceKept, repositoryOf, uncommittedIn, withEntries, withEntriesOf, withoutSubmodules, type Entry } from './git.ts';
+import { finder, hideListed, ignoredThen, listedIn, listNow, notesOnListed, withListed, withoutListed, type Elsewhere, type Listed } from './from-before.ts';
+import { capture, changedFiles, checkpointCommit, deleteCheckpoint, entriesOf, fillWorktree, git, GitError, gitFoldersOf, isBinaryText, isSameEntry, linkTo, orElse, putWorktree, replaceKept, repositoryOf, uncommittedIn, withEntries, withEntriesOf, withoutSubmodules, type Entry } from './git.ts';
 import type { Job, Put, SetUp, TeamPut } from './jobs.ts';
 import { countDays } from './days.ts';
 import { deleteKept, digestOf, emptyKept, identityOf, ifMissing, isProven, isWithin, keptIn, keptPlaceOf, moveAside, stays, type About } from './kept.ts';
 import { logFault } from './log.ts';
+import { asksIn, beforeIn, lookBefore, ownWork, withAsks, withBefore, type OwnWork } from './own-work.ts';
 import { noteSaved } from './moves.ts';
 import { bring, bringRefs, isSound, keepOthers, makeRepository, refsOf } from './own-repository.ts';
 import { isInside, realPath } from './paths.ts';
@@ -41,6 +43,9 @@ const COMMIT_HOOKS = ['pre-commit', 'prepare-commit-msg', 'commit-msg', 'post-co
 const LOOK_AGAIN = 500;
 
 const someOf = (paths: string[]) => `${paths.slice(0, 3).join(', ')}${paths.length > 3 ? ` and ${paths.length - 3} more` : ''}`;
+
+/** A path of a copy as seen from the folder of the project. */
+const nameIn = ({ top, folder }: Pick<Worktree, 'top' | 'folder'>, path: string) => `${relative(folder, join(top, path))}${path.endsWith('/') ? '/' : ''}`;
 
 type Mine = ChatRepository & { worktree: Worktree };
 
@@ -79,6 +84,8 @@ export class Worktrees implements Copies {
   private quietly: Promise<void> = Promise.resolve();
   private quietNow: Quiet | null = null;
   private readonly waiting = new Set<Quiet>();
+  /** What `listedOf` read last, by chat and repository. */
+  private readonly listed = new Map<string, { commit: string; listed: Listed[] | null }>();
 
   constructor(
     private readonly store: Store,
@@ -221,9 +228,10 @@ export class Worktrees implements Copies {
       if (ofOthers) await withoutAgentFiles(top);
       else if (chat.byItself?.withLeftOut !== false) await this.copyFiles(folder, place, copies, signal);
       signal.throwIfAborted();
-      if (!known || chat.byItself) await this.keep(chat.id, given.id, `began-${chat.id}`, await hiddenCommit(repository, await treeOf(repository, head), [head]));
+      if (!known || chat.byItself) await this.keep(chat.id, given.id, `began-${chat.id}`, await hiddenCommit(repository, await treeOf(repository, head), [head], withListed('Puffin', [])));
       const about = known ?? { branch, ...(ofOthers ? { target: null, uncommitted: 0, missing: [] } : { target: await branchOf(repository), ...(await this.leftOut(repository, folder, place)) }), kept: [] };
       const made = { ...about, folder: place, top, identity, isReady: false };
+      await this.remember(chat, given.id, made);
       // It is no work of the agent, so it counts as what the setup changed.
       const setup = this.store.checkpointIn(given.id, chat.id, `setup-${chat.id}`);
       const places = [{ from: [repository, folder, ...(known ? [known.top] : [])], to: top }, ...(await this.placesOf(chat)).filter(({ to }) => to !== known?.top)];
@@ -307,6 +315,7 @@ export class Worktrees implements Copies {
   async refill(chat: Chat, repositoryId: string) {
     await this.finishPut(chat);
     const { worktree } = this.mine(chat, repositoryId);
+    await this.remember(chat, repositoryId, worktree);
     const last = this.store.checkpointIn(repositoryId, chat.id);
     if (!last) return;
     const [began, setup] = [`began-${chat.id}`, `setup-${chat.id}`].map((id) => this.store.checkpointIn(repositoryId, chat.id, id));
@@ -370,15 +379,20 @@ export class Worktrees implements Copies {
   async commitWork(chat: Chat, result: ResultItem, message: string) {
     const { repositoryId } = result.repositories[0]!;
     const { repository, commit, base } = await this.resultOf(chat, result, repositoryId);
-    const tree = await treeOf(repository, commit);
-    return tree === (await treeOf(repository, base)) ? null : commitAsUser(repository, tree, base, message);
+    const [tree, asks] = await Promise.all([treeOf(repository, commit), asksIn(repository, commit)]);
+    return tree === (await treeOf(repository, base)) ? null : { commit: await commitAsUser(repository, tree, base, message), asks };
   }
 
   async begin(chat: Chat, turn: Turn): Promise<Turn['checkpointGaps']> {
     const gaps: Turn['checkpointGaps'] = [];
     await this.finishPut(chat);
     for (const one of this.all(chat)) {
-      gaps.push(...(await this.keepNow(chat, one, turn.id)).gaps.map((what) => ({ repositoryId: one.repositoryId, what })));
+      // Between two turns the tests of the project ran, and nobody looks at the result.
+      if (chat.byItself && this.hasWork(one.worktree)) {
+        await this.mend(chat, one);
+        await this.remember(chat, one.repositoryId, one.worktree, false);
+      }
+      gaps.push(...(await this.keepNow(chat, one, turn.id, { isAlone: chat.byItself !== undefined })).gaps.map((what) => ({ repositoryId: one.repositoryId, what })));
       const { top } = one.worktree;
       await bringRefs(await this.repositoryOf(one.repositoryId), top).catch((error: unknown) => logFault('bringing the branches of the user to a copy', error));
       this.began.set(top, new Set([...(await refsOf(top, 'refs/heads')).values()].map(({ commit }) => commit)));
@@ -391,8 +405,64 @@ export class Worktrees implements Copies {
     const one = this.mine(chat, repositoryId);
     const began = this.store.checkpointIn(repositoryId, chat.id, `began-${chat.id}`);
     if (!began) return [];
+    await this.remember(chat, repositoryId, one.worktree);
     const { tree } = await this.keepNow(chat, one, `setup-${chat.id}`);
     return (await this.changes(one, await treeOf(began.repository, began.commit), await this.withLinksBack(chat, repositoryId, tree, { base: began.commit }))).map(({ path }) => path);
+  }
+
+  /** Call it when a copy is made or set up, before anything of the agent is in it: what is there and is not for git counts as there before. */
+  private async remember(chat: Chat, repositoryId: string, worktree: Worktree, isNew = true) {
+    const { repository, commit, listed } = await this.listedOf(chat, repositoryId, worktree);
+    const { copies } = repositoryWith(this.store, repositoryId);
+    const now = await listNow(worktree.top, listed, { copies: copies.map((path) => relative(worktree.top, join(worktree.folder, path))), of: isNew ? 'setup' : 'before', isNew });
+    if (commit && !isDeepStrictEqual(now, listed)) await this.keepListed(chat, repositoryId, repository, commit, now);
+    await hideListed(worktree.top, now);
+  }
+
+  private async keepListed(chat: Chat, repositoryId: string, repository: string, began: string, listed: Listed[]) {
+    const commit = await hiddenCommit(repository, await treeOf(repository, began), await parentsOf(repository, began), withListed('Puffin', listed));
+    await this.keep(chat.id, repositoryId, `began-${chat.id}`, commit, this.store.checkpointIn(repositoryId, chat.id, `began-${chat.id}`)?.createdAt);
+    this.listed.set(`${chat.id} ${repositoryId}`, { commit, listed });
+  }
+
+  private async elsewhere(chat: Chat, repositoryId: string): Promise<Elsewhere[]> {
+    const lists = await Promise.all(this.all(chat).filter((one) => one.repositoryId !== repositoryId).map(async (one) => {
+      const { listed } = await this.listedOf(chat, one.repositoryId, null);
+      return listed.map((entry) => ({ ...entry, source: repositoryWith(this.store, one.repositoryId).name, name: nameIn(one.worktree, entry.path) }));
+    }));
+    return lists.flat();
+  }
+
+  async markSaid(chat: Chat, unsaid: Unsaid[]) {
+    for (const { repositoryId, paths } of unsaid) {
+      const { repository, commit, listed } = await this.listedOf(chat, repositoryId, null);
+      const names = new Map(paths.map(({ from, path }) => [from, path]));
+      // From the copy of another repository it is not on this list yet.
+      const own = new Set(listed.map(({ path }) => path));
+      const come = paths.filter(({ from }) => !own.has(from)).map(({ path, of, source }): Listed => ({ path, of, said: path, ...(source !== undefined && { source }) }));
+      if (commit) await this.keepListed(chat, repositoryId, repository, commit, [...listed.map((one) => (names.has(one.path) ? { ...one, said: names.get(one.path)! } : one)), ...come]);
+    }
+  }
+
+  /** What was in a copy before its agent began and is not for git. The copy is null when it is gone. */
+  private async listedOf(chat: Chat, repositoryId: string, worktree: Worktree | null): Promise<{ repository: string; commit: string | null; listed: Listed[] }> {
+    const began = this.store.checkpointIn(repositoryId, chat.id, `began-${chat.id}`);
+    if (!began) return { repository: await this.repositoryOf(repositoryId), commit: null, listed: [] };
+    const { repository, commit } = began;
+    const key = `${chat.id} ${repositoryId}`;
+    const known = this.listed.get(key);
+    const listed = known?.commit === commit ? known.listed : await listedIn(repository, commit);
+    this.listed.set(key, { commit, listed });
+    if (listed) return { repository, commit, listed };
+    // An earlier version of Puffin began this chat.
+    const last = this.store.checkpointIn(repositoryId, chat.id);
+    const [then, now] = await Promise.all([entriesOf(repository, commit), entriesOf(last?.repository ?? repository, last?.commit ?? commit)]);
+    const paths = [...now.keys()].filter((path) => !then.has(path));
+    const made = await ignoredThen(repository, commit, join((await gitFoldersOf(repository)).common, 'info/exclude'), paths);
+    if (!worktree) return { repository, commit, listed: made };
+    const all = await listNow(worktree.top, made, { copies: [], of: 'unsure', isNew: true });
+    await this.keepListed(chat, repositoryId, repository, commit, all);
+    return this.listedOf(chat, repositoryId, worktree);
   }
 
   /** What changed between two trees, with paths as seen from the folder of the project. */
@@ -404,17 +474,16 @@ export class Worktrees implements Copies {
   /**
    * The tree without what only the setup changed: there it is as in `instead`. That is what it made and what is still
    * so, while `base`, on which the copy stands, has there what the chat began with. When the copy stands on something
-   * else it was given that, by an Accept or newer commits, so somebody changed it back since.
+   * else it was given that, by an Accept or newer commits, so somebody changed it back since. The agent of a chat that
+   * Puffin runs by itself begins without what the setup changed (`placeAt`), so there all of it is its own.
    */
   private async withoutSetup(chat: Chat, repositoryId: string, tree: string, base: string, instead = base) {
     const [began, setup] = [`began-${chat.id}`, `setup-${chat.id}`].map((id) => this.store.checkpointIn(repositoryId, chat.id, id));
-    if (!began || !setup) return tree;
+    if (!began || !setup || chat.byItself) return tree;
     const { repository } = setup;
     const [before, made] = await Promise.all([began, setup].map(({ commit }) => treeOf(repository, commit))) as [string, string];
-    // The agent of a chat that Puffin runs by itself begins without what the setup changed (`placeAt`). Only links are turned again.
-    const from = chat.byItself ? await withEntriesOf(repository, made, { from: made, before, instead: before, except: await linksIn(repository, made) }) : made;
     const except = new Set(await pathsBetween(repository, began.commit, base));
-    return withEntriesOf(repository, tree, { from, before, instead: await treeOf(repository, instead), except });
+    return withEntriesOf(repository, tree, { from: made, before, instead: await treeOf(repository, instead), except });
   }
 
   /**
@@ -456,16 +525,32 @@ export class Worktrees implements Copies {
     return this.withoutSetup(chat, repositoryId, own, base, await withEntriesOf(repository, newer, { from: base, before: made, instead: made }));
   }
 
-  /** Keeps how a copy is now, with its commit as the first parent. */
-  private async keepNow(chat: Chat, { repositoryId, worktree }: Mine, id: string, isRight = false) {
+  /**
+   * Keeps how a copy is now, with its commit as the first parent. With `isRight` the user says that what clashes is solved.
+   * With `isAlone` also what is there before an agent that nobody looks at begins.
+   */
+  private async keepNow(chat: Chat, { repositoryId, worktree }: Mine, id: string, { isRight = false, isAlone = false } = {}) {
     await this.finishJoins(chat.id);
     const repository = await this.mend(chat, { repositoryId, worktree });
     const captured = await capture(worktree.top);
     const clashes = await this.openIn(chat, { repositoryId, worktree }, captured.tree, isRight);
-    const commit = await checkpointCommit(worktree.top, captured, withClashes('Puffin checkpoint', clashes));
+    const message = isAlone ? withBefore('Puffin checkpoint', await this.lookBefore(chat, repositoryId, worktree, captured.tree)) : 'Puffin checkpoint';
+    const commit = await checkpointCommit(worktree.top, captured, withClashes(message, clashes));
     await this.fetch(chat, repositoryId, worktree, commit);
     await this.keep(chat.id, repositoryId, id, commit);
     return { ...captured, commit, repository, clashes };
+  }
+
+  private async lookBefore(chat: Chat, repositoryId: string, worktree: Worktree, tree: string) {
+    const { top, branch } = worktree;
+    const repository = await this.repositoryOf(repositoryId);
+    const last = this.store.checkpointIn(repositoryId, chat.id);
+    // Nothing else says what of it is work of the agent.
+    const result = last?.id.startsWith(RESULT) ? last : null;
+    const head = (await commitAt(top, 'HEAD')) ?? (await commitAt(top, `refs/heads/${branch}`));
+    if (!head) throw cannot('The copy of this chat has no commit any more, so Puffin cannot say what changed.', 'Rewind the chat to an earlier message.');
+    const prior = await treeOf(repository, result?.commit ?? (await this.baseOf(chat, repositoryId, worktree, head)));
+    return lookBefore({ top, tree }, { repository, tree: prior }, (result && (await asksIn(repository, result.commit))) ?? []);
   }
 
   /** What still has to be solved in a copy with these files, of what was open the last time. With `isRight` the user says that all of it is. */
@@ -509,7 +594,11 @@ export class Worktrees implements Copies {
     const { top, branch } = worktree;
     const repository = await this.repositoryOf(repositoryId);
     if (!this.isThere(worktree)) throw cannot(`Something else is at the place of this copy now: ${top}. Puffin leaves it alone.`, 'Send a message. Then Puffin makes a new copy with the work in it.');
-    if (await isSound(top, branch, await this.firstOf(chat, repositoryId))) return repository;
+    const hide = async () => {
+      await hideListed(top, (await this.listedOf(chat, repositoryId, worktree)).listed);
+      return repository;
+    };
+    if (await isSound(top, branch, await this.firstOf(chat, repositoryId))) return hide();
     const last = this.store.checkpointIn(repositoryId, chat.id);
     if (!last) throw cannot('The copy of this chat has no repository any more.', 'Rewind the chat to an earlier message.');
     logFault('looking in a copy', new Error('Its repository is broken, so it gets a new one.'));
@@ -520,7 +609,7 @@ export class Worktrees implements Copies {
     await turnTracked(top, await this.placesOf(chat));
     await this.withoutOwnMerge(chat, repositoryId, last);
     this.tell(chat, 'Give the copy a new git repository', `The one in the copy of ${repositoryWith(this.store, repositoryId).name} was broken. The files stayed as they are. ${kept ? `What the agent had only there, such as commits on other branches and its stash, is in “${kept}”, as far as it can still be read.` : 'It was gone.'}`);
-    return repository;
+    return hide();
   }
 
   /** The commit on which the copy of this chat began. */
@@ -529,12 +618,12 @@ export class Worktrees implements Copies {
     return began && ((await parentsOf(began.repository, began.commit))[0] ?? null);
   }
 
-  private async keep(chatId: string, repositoryId: string, id: string, commit: string) {
+  private async keep(chatId: string, repositoryId: string, id: string, commit: string, createdAt = Date.now()) {
     const repository = await this.repositoryOf(repositoryId);
     const known = this.store.checkpointIn(repositoryId, chatId, id);
     await replaceKept(repository, id, commit);
     if (known) this.store.removeCheckpoint(id, known.repository);
-    this.store.addCheckpoint({ id, chatId, commit, createdAt: Date.now() }, repositoryId, repository);
+    this.store.addCheckpoint({ id, chatId, commit, createdAt }, repositoryId, repository);
     // The repository of the user was somewhere else then.
     if (known && known.repository !== repository) await deleteCheckpoint(known.repository, id, known.commit).catch(() => {});
   }
@@ -586,6 +675,7 @@ export class Worktrees implements Copies {
     const before = this.store.lastItems(chat.id).findLast((item) => item.kind === 'result' && item.state === 'open');
     const repositories: Finished['repositories'] = [];
     const leftOut: Finished['leftOut'] = [];
+    const unsaid: Unsaid[] = [];
     const branches: Finished['branches'] = [];
     const others: Finished['kept'] = [];
     let isNew = false;
@@ -626,10 +716,16 @@ export class Worktrees implements Copies {
         continue;
       }
       const base = await this.baseOf(chat, repositoryId, worktree, head);
-      const own = await this.withLinksBack(chat, repositoryId, now.tree, { base });
+      const known = before?.kind === 'result' ? await this.resultOf(chat, before, repositoryId).catch(() => null) : null;
+      const { listed } = await this.listedOf(chat, repositoryId, last ? null : worktree);
+      const here = last ? null : top;
+      const without = await withoutListed(repository, here, { tree: now.tree, base: await treeOf(repository, base), known: (known && (await asksIn(known.repository, known.commit))) ?? [] }, listed, await this.elsewhere(chat, repositoryId));
+      const alone = chat.byItself && await this.ownWork(repositoryId, here, without.tree, start, base, listed);
+      const alike = without.changed.filter(({ path, like }) => like && !(alone && alone.left.includes(path)));
+      const asks = [...new Set([...(alone ? alone.asks : []), ...alike.map(({ path }) => path)])].sort();
+      const own = await this.withLinksBack(chat, repositoryId, alone?.tree ?? without.tree, { base });
       const ofAgent = await this.withoutSetup(chat, repositoryId, own, base);
       const { tree, hadSome } = await withoutSubmodules(repository, await this.withLinksBack(chat, repositoryId, ofAgent, { base, others: true }), base);
-      const known = before?.kind === 'result' ? await this.resultOf(chat, before, repositoryId).catch(() => null) : null;
       if (!known || known.base !== base || (await treeOf(repository, known.commit)) !== tree || hadSome !== wasLeftOut(before, repositoryId)) isNew = true;
       // Also when it is the only thing: otherwise nobody hears that Accept leaves it out.
       const isOnlyThat = hadSome && start !== null && (await treeOf(repository, start.commit)) !== now.tree;
@@ -638,14 +734,37 @@ export class Worktrees implements Copies {
       const waiting = all.filter((clash) => isOpen(clash) && clash.isToAdd).map(pathOf);
       if (!isDeepStrictEqual(clashes, shown?.clashes ?? [])) isNew = true;
       // Two parents that are the same would become one, so the base has a commit of its own.
-      const commit = await hiddenCommit(repository, tree, [head, await hiddenCommit(repository, await treeOf(repository, base), [base], 'Puffin: where this work began')], withClashes('Puffin: a result', all));
+      const commit = await hiddenCommit(repository, tree, [head, await hiddenCommit(repository, await treeOf(repository, base), [base], 'Puffin: where this work began')], withClashes(withAsks('Puffin: a result', alone ? asks : without.changed.flatMap(({ path, like }) => (like ? [] : [path]))), all));
       await this.keep(chat.id, repositoryId, resultName(turn.id), commit);
       const files = await this.withClashing(one, await this.changes(one, await treeOf(repository, base), tree), clashes, commit);
       const gaps = [...new Set([...now.gaps.filter((gap) => gap !== 'staged'), ...(hadSome ? ['submodules' as const] : [])])];
-      const notes = [...(waiting.length ? [visible(toAdd(waiting))] : []), ...(await this.leftToSetup(one, own, ofAgent, base)), ...(await this.alsoOfSetup(chat, one, base, commit))];
+      const nameOf = (path: string) => nameIn(worktree, path);
+      const notes = [...(waiting.length ? [visible(toAdd(waiting))] : []), ...notesOnListed({ left: without.left, changed: alone ? alike : without.changed }, nameOf, someOf).map((note) => visible(note)), ...(alone ? await this.leftAlone(chat, one, alone, now.tree, base) : []), ...(await this.leftToSetup(one, own, ofAgent, base)), ...(await this.alsoOfSetup(chat, one, base, commit))];
+      const isUnsaid = new Map(listed.map((entry) => [entry.path, entry.said]));
+      const news = without.left.filter(({ from, path }) => isUnsaid.get(from) !== path);
+      if (news.length) unsaid.push({ repositoryId, notes: notesOnListed({ left: news, changed: [] }, nameOf, someOf).map((note) => visible(note)), paths: news });
       if (files.length || isOnlyThat || clashes.length) repositories.push({ repositoryId, files, ...(clashes.length && { clashes }), gaps, skippedHooks: await this.skippedHooks(repository), ...(notes.length && { notes }), message: await this.ownMessage(repository, commit, base) });
     }
-    return { repositories, isNew, leftOut, branches, kept: others };
+    return { repositories, isNew, leftOut, unsaid, branches, kept: others };
+  }
+
+  /** What the agent of a chat that Puffin runs by itself did, without what was in the copy before. */
+  private async ownWork(repositoryId: string, top: string | null, tree: string, start: { repository: string; commit: string; id: string } | null, base: string, listed: Listed[]) {
+    const repository = await this.repositoryOf(repositoryId);
+    const find = finder(listed);
+    // The start of a turn, and not how the chat began.
+    const before = start && (await beforeIn(start.repository, start.commit));
+    return ownWork(repository, top, tree, start && before && (await treeOf(start.repository, start.commit)), before, await treeOf(repository, base), (path) => find(path) !== undefined);
+  }
+
+  private async leftAlone(chat: Chat, { repositoryId, worktree: { top, folder } }: Mine, { left }: OwnWork, tree: string, base: string): Promise<string[]> {
+    if (!left.length) return [];
+    // Not a link that Puffin turned itself: that is as it is for the user.
+    const repository = await this.repositoryOf(repositoryId);
+    const [now, then] = await Promise.all([await this.withLinksBack(chat, repositoryId, tree, { base }), base].map((one) => entriesOf(repository, one))) as [Map<string, Entry>, Map<string, Entry>];
+    const paths = left.filter((path) => !isSameEntry(now.get(path), then.get(path)));
+    if (!paths.length) return [];
+    return [visible(`Left out, because the agent did not change ${paths.length === 1 ? 'it: it was' : 'them: they were'} in the copy before it began: ${someOf(paths.map((path) => relative(folder, join(top, path))))}.`)];
   }
 
   /** Says which files of the user are not in a result because only the setup changed them. */
@@ -662,17 +781,18 @@ export class Worktrees implements Copies {
   /** Says which files in a result have what the setup changed: a file goes in as a whole, also when the agent renamed or copied it. */
   private async alsoOfSetup(chat: Chat, { repositoryId, worktree: { top, folder } }: Mine, base: string, result: string): Promise<string[]> {
     const [began, setup] = [`began-${chat.id}`, `setup-${chat.id}`].map((id) => this.store.checkpointIn(repositoryId, chat.id, id));
-    if (!began || !setup) return [];
+    if (!began || !setup || chat.byItself) return [];
     // The result is there, and a note about it is no reason to lose it.
-    const { changed, copied, ofMade, isUnsure } = await withWorkOfSetup(setup.repository, { began: began.commit, setup: setup.commit, base, result }).catch((error: unknown) => {
+    const { changed, copied, ofMade, swapped, isUnsure } = await withWorkOfSetup(setup.repository, { began: began.commit, setup: setup.commit, base, result }).catch((error: unknown) => {
       logFault('looking for what the setup changed in a result', error);
-      return { changed: [], copied: [], ofMade: [], isUnsure: true };
+      return { changed: [], copied: [], ofMade: [], swapped: [], isUnsure: true };
     });
     const named = (paths: string[]) => someOf(paths.map((path) => relative(folder, join(top, path))));
     return [
       ...(changed.length ? [`With what the setup changed in ${changed.length === 1 ? 'it' : 'them'}, because the agent changed ${changed.length === 1 ? 'it' : 'them'} too: ${named(changed)}.`] : []),
       ...(copied.length ? [`With what the setup changed, because the agent made ${copied.length === 1 ? 'it' : 'them'} from a file that the setup had changed: ${named(copied)}.`] : []),
       ...(ofMade.length ? [`Made from ${ofMade.length === 1 ? 'a file' : 'files'} that only the setup had made: ${named(ofMade)}.`] : []),
+      ...(swapped.length ? [`With what the setup did there, because the agent worked in the same place: ${named(swapped)}.`] : []),
       ...(isUnsure ? ['Puffin could not look at everything here, so other files can have what the setup changed too.'] : []),
     ].map((note) => visible(note));
   }
@@ -1232,10 +1352,11 @@ export class Worktrees implements Copies {
   private async withWorkOfLead(worker: Chat, one: Mine, lead: Chat, how: 'merged' | 'right' | 'instead' | 'own', dropped: string[] = []): Promise<{ put: TeamPut; base: string; isNews: boolean; own: string }> {
     const { repositoryId, worktree: { top, branch } } = one;
     const repository = await this.repositoryOf(repositoryId);
-    const now = await this.keepNow(worker, one, `state-${worker.id}`, how === 'right');
-    const own = await this.sharedTree(worker, repositoryId, now.commit);
+    let now = await this.keepNow(worker, one, `state-${worker.id}`, { isRight: how === 'right' });
     // Until it got anything, it only has what the user had, and what the setup command made of that.
     const seen = [`team-${worker.id}`, `setup-${worker.id}`, `began-${worker.id}`].flatMap((id) => this.store.checkpointIn(repositoryId, worker.id, id) ?? [])[0]!;
+    if (await this.tellLead(lead, worker, one, now.tree, await treeOf(repository, seen.commit))) now = await this.keepNow(worker, one, `state-${worker.id}`, { isRight: how === 'right' });
+    const own = await this.sharedTree(worker, repositoryId, now.commit);
     const put = { chatId: worker.id, repositoryId, top, branch, from: now.commit };
     if (how === 'own') return { put: { ...put, head: seen.commit, tree: own, clashes: inNewCopy(now.clashes), bases: [] }, base: own, isNews: false, own };
     const theirs = await this.stateOf(lead, repositoryId);
@@ -1249,6 +1370,28 @@ export class Worktrees implements Copies {
       : { tree: own, clashes: now.clashes };
     const clean = without && { dropped: await hiddenCommit(repository, without.tree, []), gone: without.gone };
     return { put: { ...put, head, ...next, bases: [`team-${worker.id}`], ...clean }, base: theirs.tree, isNews, own };
+  }
+
+  /**
+   * What was in the copy of a worker before it began and that it changed or moved, comes to the lead under a name that
+   * nobody knows there. So the lead hears it, for the card. A folder with a new name stays with the worker, as one with
+   * its own name does. Returns whether there is such a folder.
+   */
+  private async tellLead(lead: Chat, worker: Chat, { repositoryId, worktree }: Mine, tree: string, base: string): Promise<boolean> {
+    const { top } = worktree;
+    const { repository, commit, listed } = await this.listedOf(worker, repositoryId, worktree);
+    const { left, changed } = await withoutListed(repository, top, { tree, base, known: [] }, listed, await this.elsewhere(worker, repositoryId));
+    if (changed.length) {
+      const ofLead = await this.listedOf(lead, repositoryId, this.mine(lead, repositoryId).worktree);
+      const has = finder(ofLead.listed);
+      // No file has this number, so there it always counts as changed. What is the same as a copied file the lead finds itself.
+      const added = changed.filter(({ path, like }) => !like && !has(path)).map((one) => ({ ...one, number: -1 }));
+      if (added.length && ofLead.commit) await this.keepListed(lead, repositoryId, ofLead.repository, ofLead.commit, [...ofLead.listed, ...added]);
+    }
+    const has = finder(listed);
+    const moved = await Promise.all(left.filter(({ path }) => path.endsWith('/') && !has(path)).map(async (one) => ({ ...one, number: (await lstat(join(top, one.path.slice(0, -1)))).ino })));
+    if (moved.length && commit) await this.keepListed(worker, repositoryId, repository, commit, [...listed, ...moved]);
+    return moved.length > 0;
   }
 
   private async join(job: Extract<Job, { kind: 'join' }>) {
@@ -1665,8 +1808,6 @@ async function withSetup(repository: string, tree: string, before: string, setup
   const made = await treeOf(repository, setup.commit);
   return withEntriesOf(repository, tree, { from: before, before: made, instead: made, except: new Set(except) });
 }
-
-const linksIn = async (repository: string, tree: string) => new Set([...(await entriesOf(repository, tree))].flatMap(([path, { mode }]) => (mode === '120000' ? [path] : [])));
 
 /** Links that git has in the repository can name a file in the user's own folder. In the copy they lead to the one of the copy. */
 async function turnTracked(top: string, places: LinkPlace[], tree?: string): Promise<boolean> {

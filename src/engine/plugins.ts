@@ -283,6 +283,7 @@ export class Plugins {
         openFor: (chatId, places) => this.chats.openFor(chatId, places),
         stop: (chatId) => this.chats.stopTurn(chatId),
         signedOut: (agentId) => this.chats.signedOut(agentId),
+        leftOut: (chatId) => this.chats.leftOut(chatId),
         didNothing: (turnId) => this.chats.didNothing(turnId),
         afterTurn: (chatId) => {
           const turn = store.lastTurn(chatId);

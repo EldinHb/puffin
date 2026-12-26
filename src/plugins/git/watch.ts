@@ -41,6 +41,8 @@ const MOST_AGAIN = 2;
 const LONGEST_ANSWER = 1500;
 const LONGEST_OUTPUT = 6000;
 const MOST_BEFORE = 6;
+/** Files that a card names. */
+const MOST_NAMED = 10;
 
 type Kind = 'done' | 'answer' | 'disagree' | 'unclear' | 'too-much';
 type Why = WatchItem['why'];
@@ -162,6 +164,13 @@ const newRound = (units: Unit[]): Round => ({
   id: randomUUID(), itemId: randomUUID(), units, note: null, phase: 'begin', head: null, turnBefore: null, cuts: 0, hasMoved: false, isReminded: false, isFixing: false, answers: [], work: null, tests: null,
   push: 'before', pushedAt: null, sent: {}, isResolving: false, askAgain: null,
 });
+/** What was in the copy before the agent began can be private. */
+function notOfAgent({ asks, files }: Work): string | null {
+  if (!asks) return `${someOf(files.map(({ path }) => path))}, of which Puffin cannot tell whether only the agent made it`;
+  if (!asks.length) return null;
+  return `${someOf(asks)}, which ${asks.length === 1 ? 'was' : 'were'} in the copy before the agent began, ${asks.length === 1 ? 'is' : 'are'} the same as a file that was, or Puffin cannot tell. Such a file can come from your own folder, the setup or the tests`;
+}
+const someOf = (paths: string[]) => `${paths.slice(0, MOST_NAMED).join(', ')}${paths.length > MOST_NAMED ? ` and ${paths.length - MOST_NAMED} more` : ''}`;
 /** Nothing of it is on GitHub, and nothing can be on its way. */
 const isUnsent = ({ push, sent }: Round) => push === 'before' && Object.values(sent).every(({ state }) => state === 'before');
 const commentsOf = (units: Unit[]) => units.flatMap(({ parts }) => parts.map(({ id, author, text, url }) => ({ id, author, text, url })));
@@ -741,7 +750,8 @@ export class Watching {
       return this.ask(one, why, text, against.map((answer) => answer.text).join('\n\n'), against.map(({ number }) => unitOf(round, number)));
     }
     round.work = await chats.work(one.chatId, (proposed) => messageFrom(proposed, one.number));
-    if (!round.work && round.answers.some(({ kind }) => kind === 'done')) return this.ask(one, 'unclear', 'The agent says that it did what a comment asks, but nothing changed.', round.answers.map(({ text }) => text).join('\n\n'));
+    const left = round.work ? null : chats.leftOut(one.chatId);
+    if (!round.work && round.answers.some(({ kind }) => kind === 'done')) return this.ask(one, 'unclear', `The agent says that it did what a comment asks, but nothing changed${left ? ` that Puffin sends. ${left}` : '.'}`, round.answers.map(({ text }) => text).join('\n\n'));
     // Or git could throw it away before it is pushed.
     if (round.work) await this.tools.host.git(await this.tools.topOf(one.repositoryId), ['update-ref', `${refFor(one)}/ours`, round.work.commit]);
     round.phase = 'check';
@@ -766,10 +776,11 @@ export class Watching {
       }
     }
     const env = await host.env();
-    const found =
+    const sensitive =
       round.answers.map(({ text }) => keyIn(text, env)).find((one) => one !== null) ??
       (round.work && (keyIn(round.work.message, env) ?? (await sensitiveIn(host, await topOf(one.repositoryId), round.head!, round.work.commit, env))));
-    if (found) return this.ask(one, 'sensitive', `There is something in it that Puffin does not send by itself: ${visible(found)}. When you go on, it is sent as it is now.`);
+    const found = [sensitive, round.work && notOfAgent(round.work)].filter((one) => typeof one === 'string');
+    if (found.length) return this.ask(one, 'sensitive', `There is something in it that Puffin does not send by itself: ${visible(found.join('. And '))}. When you go on, it is sent as it is now.`);
     round.phase = 'sending';
     return true;
   }

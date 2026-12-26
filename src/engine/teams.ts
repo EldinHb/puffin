@@ -756,7 +756,9 @@ export class Teams {
     const task = chat.lead ? this.current(chat) : undefined;
     const tell = (text: string) => this.send({ chatId: leadId, from: null, to: [leadId], taskId: task?.id ?? null, kind: 'message', text, needsAnswer: true });
     if (chat.lead && state === 'failed') tell(`The turn of ${chat.lead.name} failed: ${problem?.message ?? 'nobody knows why'} A message to ${chat.lead.name} lets it try again.`);
-    if (task && state === 'done' && task.takenInAt === null && task.handedInAt === null && task.question === null && !this.waitsForAnswer(leadId, chat.id)) this.nudge(chat, task, tell);
+    // What came in during the turn wakes it by itself.
+    const hears = this.waitsForAnswer(leadId, chat.id) || this.inbox(chat).some(wakes);
+    if (task && state === 'done' && task.takenInAt === null && task.handedInAt === null && task.question === null && !hears) this.nudge(chat, task, tell);
     if (state === 'done' && this.store.chat(leadId)?.team?.state === 'working') this.tellUnanswered(leadId, chat, isIdle);
     this.next(leadId);
     // Its place is free for another team.

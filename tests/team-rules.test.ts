@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from 'vitest';
 import type { Plan, TeamCalls, TurnEvents, TurnInput } from '../src/engine/agents/agent.ts';
 import { withoutMarks } from '../src/engine/agents/fake-team.ts';
 import { ScriptedCopies } from '../src/engine/scripted-copies.ts';
@@ -85,7 +85,10 @@ test('two workers that only answer each other are stopped by the lead', async ()
   };
   const { client, id, is } = await begin({ One: ['A'], Two: ['B'] });
   await is('done');
-  expect(heard.Lead).toHaveLength(2);
+  // Only to decide. Neither worker is told that it did not hand in: it waits for the other.
+  expect(heard.Lead).toHaveLength(1);
+  expect(heard.Lead![0]).toContain('wrote each other many times, and nothing changed');
+  expect((await messagesOf(client, id)).filter(({ text }) => /not hand in|without handing in/.test(text))).toEqual([]);
   expect((await messagesOf(client, id)).filter(({ text }) => text === 'And you?').length).toBeLessThan(9);
 });
 
@@ -328,13 +331,17 @@ test('a step that is no command and never ends is told to the lead too', async (
 });
 
 test('a team in which every worker asks a lot before its long task is done is no circle', async () => {
+  // Each turn of a worker changes a file, so it did something with the last answer.
+  const finish = Reflect.get(ScriptedCopies.prototype, 'finish');
+  const spy = vi.spyOn(ScriptedCopies.prototype, 'finish').mockImplementation(async function (this: ScriptedCopies, chat, turn, by = 'turn') {
+    return { ...(await finish.call(this, chat, turn, by)), ...(chat.lead && by === 'turn' && { isNew: true }) };
+  });
+  onTestFinished(() => spy.mockRestore());
   const asked = new Map<string, number>();
-  const asks = ({ name, team, events }: Hands) => {
+  const asks = ({ name, team }: Hands) => {
     const count = (asked.get(name) ?? 0) + 1;
     asked.set(name, count);
     if (count > 3) return void team.handIn('It is done.');
-    // It did something with the last answer.
-    events.text('answer', `I go on with ${count}.`);
     team.askLead(`Question ${count} of ${name}?`);
   };
   plays = { Reviewer: allIsWell, One: asks, Two: asks, Three: asks, Four: asks,
