@@ -76,7 +76,8 @@ const BEGIN = '\n{"listed":';
 const FIRST = '# Puffin: this was here before the agent began, so it is not its work.';
 const LAST = '# Puffin: until here.';
 const AT_ONCE = 200;
-const FOLDERS_AT_ONCE = 50;
+/** More is faster, but then what else reads the disk meanwhile has to wait. */
+const FOLDERS_AT_ONCE = 3;
 /** Of a larger file only its number, size and time count, in bytes. */
 const MOST_READ = 1024 * 1024;
 /**
@@ -316,7 +317,6 @@ async function walk({ at, root, isCopy, copiedAt }: Place, end: number) {
   if ((await lstat(real).catch(missed))?.isFile()) await add('');
   else {
     const open = [''];
-    // One after another takes ten times as long.
     while (open.length) await Promise.all(open.splice(-FOLDERS_AT_ONCE).map(async (folder) => {
       const all = Date.now() < end ? await readdir(join(real, folder), { withFileTypes: true }).catch(missed) : missed();
       for (const one of all ?? []) if (one.isDirectory()) open.push(join(folder, one.name));
