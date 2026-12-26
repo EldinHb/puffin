@@ -27,7 +27,7 @@ export interface Copies {
   refill(chat: Chat, repositoryId: string): Promise<void>;
   /** Call it after the first setup of a copy: what that changed does not count as work of the agent. Returns those files. */
   afterSetup(chat: Chat, repositoryId: string): Promise<string[]>;
-  markSaid(chat: Chat, unsaid: Unsaid[]): Promise<void>;
+  markSaid(chat: Chat, turn: Turn, unsaid: Unsaid[]): Promise<void>;
   /** Whether the copy that the chat had is still there. */
   isThere(copy: Worktree): boolean;
   /** Runs a setup or test command in a copy. Rejects when `signal` aborts. In a sandbox it writes only in the copy, and reaches only this computer. With `opened` it finds nothing of the user either, but this: see `private.ts`. */
