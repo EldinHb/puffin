@@ -224,7 +224,11 @@ function Tip() {
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let found: HTMLElement | null = null;
-    const hide = () => {
+    /** Who clicked it knows what it is. No tip until the pointer was somewhere else. */
+    let pressed: Element | null = null;
+    const tipped = ({ target }: Event) => (target as Element).closest<HTMLElement>('[data-tip]');
+    const hide = (event: Event) => {
+      if (event.type === 'pointerdown') pressed = tipped(event);
       clearTimeout(timer);
       found = null;
       setTarget(null);
@@ -238,9 +242,10 @@ function Tip() {
       }, TIP_AFTER);
     };
     const show = (event: Event) => {
-      hide();
-      const next = (event.target as Element).closest?.<HTMLElement>('[data-tip]');
-      if (!next || (event.type === 'focusin' && !next.matches(':focus-visible'))) return;
+      hide(event);
+      const next = tipped(event);
+      if (event.type === 'pointerover' && next !== pressed) pressed = null;
+      if (!next || next === pressed || (event.type === 'focusin' && !next.matches(':focus-visible'))) return;
       found = next;
       showSoon();
     };
