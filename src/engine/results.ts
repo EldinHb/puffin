@@ -402,7 +402,7 @@ export class Results {
     await this.change(id.chatId, (chat) => this.copies.throwAway(chat, result, (isWhole) => {
       if (isWhole) this.setSeen(id.chatId); // What nobody could see is not in the copy any more.
       this.store.putItem({ ...this.find(id), state: 'thrown-away', canBringBack: true });
-      this.toShow(id.chatId, true);
+      this.toShow(id.chatId, { isClean: true });
     }));
     await this.carryOut(id.chatId);
   }
@@ -471,8 +471,27 @@ export class Results {
   }
 
   /** Written down together with what changes the copies, so that the next engine does it when this one cannot any more. */
-  private toShow(chatId: string, isClean = false) {
-    this.store.putJob({ kind: 'look', id: `look-${chatId}`, chatId, ...(isClean && { isClean }) });
+  private toShow(chatId: string, { isClean = false, command }: { isClean?: boolean; command?: { plugin: string; text: string } } = {}) {
+    this.store.putJob({ kind: 'look', id: `look-${chatId}`, chatId, ...(isClean && { isClean }), ...(command && { command }) });
+  }
+
+  /**
+   * Runs a command of a plugin in the copies, and shows what came of it: that is not work of the agent, and else
+   * Accept would leave it out without a word. `run` returns its answer and what it changed, or null when nobody could look.
+   */
+  async withCommand<T>(chatId: string, command: { plugin: string; text: string }, run: () => Promise<{ answer: T; changed: string[] | null }>): Promise<T> {
+    if (this.store.jobs().some((job) => job.kind === 'look' && job.chatId === chatId) && !(await this.carryOut(chatId)).isPut) throw UNPUT;
+    return this.change(chatId, async () => {
+      this.toShow(chatId, { command }); // Until the look, nothing can be accepted. The next engine does it when this one ends.
+      let changed: string[] | null = null;
+      try {
+        const done = await run();
+        ({ changed } = done);
+        return done.answer;
+      } finally {
+        if (this.store.isOpen) await this.showAgain(chatId, changed);
+      }
+    });
   }
 
   private isPut(chatId: string): boolean {
@@ -502,15 +521,19 @@ export class Results {
 
   /**
    * Lets the card show what is in the copies, after Puffin put something else in them: work of a turn that
-   * nobody could look at then, or of the user, can be in it. When this look fails, the card says so.
+   * nobody could look at then, or of the user, can be in it. When this look fails, the card says so. `changed` is
+   * what a command of a plugin changed, or null when that is not known.
    */
-  private async showAgain(chatId: string) {
+  private async showAgain(chatId: string, changed: string[] | null = null) {
     const result = this.open(chatId);
     const id = result && { chatId, turnId: result.turnId, itemId: result.id };
-    const isClean = this.store.jobs().some((job) => job.kind === 'look' && job.chatId === chatId && job.isClean);
+    const [job] = this.store.jobs().filter((one) => one.kind === 'look' && one.chatId === chatId);
+    const { isClean, command } = job?.kind === 'look' ? job : {};
+    if (command && changed?.length !== 0) this.tellCommand(chatId, command, changed, id !== undefined);
     try {
       if (id) await this.refresh(id, 'engine');
       else if (isClean) this.setSeen(chatId);
+      else if (command && changed?.length && this.last(chatId)?.state === 'partly-accepted') this.markUnseen(chatId);
       else if (await this.hasHidden(chatId)) this.tellHidden(chatId, 'There is work in the copy of this chat that no result shows. Send a message. The next result has all of it.');
     } catch (error) {
       logFault('looking what is in the copies now', error);
@@ -532,6 +555,14 @@ export class Results {
     return repositories.length > 0 && this.store.isOpen;
   }
 
+  /** Before the look, so that it is said also when that fails. */
+  private tellCommand(chatId: string, { plugin, text }: { plugin: string; text: string }, changed: string[] | null, hasCard: boolean) {
+    const where = hasCard ? 'The result has it now' : 'The next result has it';
+    const names = changed && `${changed.slice(0, MOST_NAMED).join(', ')}${changed.length > MOST_NAMED ? ` and ${changed.length - MOST_NAMED} more` : ''}`;
+    const about = names ? `This command of the plugin ${plugin}, and not the agent, changed ${names} in the copy of this chat. ${where}.` : `This command of the plugin ${plugin} was broken off, or Puffin could not look at what it did. ${where}, if it changed something in the copy of this chat.`;
+    this.addStep(chatId, `Run a command of the plugin ${plugin}`, about, text);
+  }
+
   /** Without an open card nothing can be accepted. */
   private tellHidden(chatId: string, what: string, isAboutLook = true) {
     const turn = this.store.lastTurn(chatId);
@@ -543,9 +574,9 @@ export class Results {
   }
 
   /** Says in the last turn what Puffin did by itself. */
-  private addStep(chatId: string, title: string, about: string) {
+  private addStep(chatId: string, title: string, about: string, command: string | null = null) {
     const turn = this.store.lastTurn(chatId);
-    if (turn) this.store.putItem({ id: newId(), chatId, turnId: turn.id, number: this.store.nextItemNumber(chatId), createdAt: Date.now(), kind: 'step', action: 'other', title, detail: null, about: visible(about), note: null, helper: null, output: null, state: 'done' });
+    if (turn) this.store.putItem({ id: newId(), chatId, turnId: turn.id, number: this.store.nextItemNumber(chatId), createdAt: Date.now(), kind: 'step', action: command === null ? 'other' : 'command', title: visible(title), detail: command && visible(command), about: visible(about), note: null, helper: null, output: null, state: 'done' });
   }
 
   private last(chatId: string): ResultItem | undefined {

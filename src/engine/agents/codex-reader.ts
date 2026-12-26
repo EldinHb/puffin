@@ -1,7 +1,7 @@
 import { ProblemError, type Usage } from '../../protocol/index.ts';
 import type { Step, TurnEvents } from './agent.ts';
 import { asksItself, describeTool, isProposal, outputOf, PUSH_TOOL, type ToolInput } from './claude-tools.ts';
-import { filesInPatch } from './codex-commands.ts';
+import { commandIn, filesInPatch } from './codex-commands.ts';
 import { describePatch, withoutPrefix } from './agent-guard.ts';
 import type { HookCall } from './codex-guard.ts';
 import { dollarsFor, notSignedIn, type Tokens } from './codex-program.ts';
@@ -96,7 +96,7 @@ export class CodexReader {
 
   /** Our hook hears first of a tool. */
   before({ tool_use_id: id, tool_name: tool, tool_input: input, agent_id: helper }: HookCall) {
-    const command = typeof input.command === 'string' ? input.command : '';
+    const command = commandIn(input.command) ?? JSON.stringify(input);
     this.endSilent(helper ? this.helperName(helper) : null);
     if (tool === 'Bash') this.show(id, { ...describeTool(this.folder, 'Bash', { command: withoutPrefix(command) }, this.beside), helper: helper ? this.helperName(helper) : null });
     const files = tool === 'apply_patch' ? filesInPatch(command) : null;

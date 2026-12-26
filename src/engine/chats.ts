@@ -40,7 +40,7 @@ import { teamTools } from './agents/puffin-tools.ts';
 import type { AgentAdapter, Always, Answer, Plan, PlanAnswer, TeamCalls, TurnEvents, TurnInput, TurnRepository } from './agents/agent.ts';
 import type { Copies } from './copies.ts';
 import { checkFolder, type ProjectSettings } from './folder.ts';
-import { newestSubjects } from './commits.ts';
+import { newestSubjects, pathsBetween } from './commits.ts';
 import { capture, changedFiles, deleteCheckpoint, GitError, repositoryOf, saveCheckpoint } from './git.ts';
 import { planGitChange, type GitRequest } from './git-tool.ts';
 import { endLeftBehind, makeQuiet, ProcessTree } from './leftovers.ts';
@@ -138,6 +138,8 @@ export class Chats {
   lowRoom: LowRoom | null = null;
   /** What the agent of a chat gets from the plugins. */
   toolsFor: (chatId: string, turn: ToolTurn) => AgentTool[] = () => [];
+  /** What the user says about the project, as this agent gets it. */
+  notesFor: (chat: Chat) => string | null = ({ projectId }) => this.store.project(projectId)?.notes ?? null;
   private isFinding = false;
   /** By chat: an agent does one turn at a time. */
   private readonly running = new Map<string, RunningTurn>();
@@ -624,8 +626,8 @@ export class Chats {
     });
   }
 
-  /** A command of a plugin from outside, that the user agreed to. It sees no more than such tests do. */
-  async runIn(chatId: string, repositoryId: string | null, command: string, stopped: AbortSignal): Promise<{ hasWorked: boolean; output: string }> {
+  /** A command of a plugin from outside, that the user agreed to. It sees no more than such tests do, and what it changes comes on the card with its name. */
+  async runIn(plugin: string, chatId: string, repositoryId: string | null, command: string, stopped: AbortSignal): Promise<{ hasWorked: boolean; output: string }> {
     const { repositories, byItself } = this.chat(chatId); // Not one of a worker either.
     if (byItself) throw new ProblemError('no-access', 'Puffin itself started this chat, so a plugin cannot run anything in it.');
     // Between two turns of its lead a team is still at work, and brings tasks into this copy.
@@ -634,12 +636,19 @@ export class Chats {
     if (!one) throw new ProblemError('invalid', 'This chat has several repositories, and the plugin did not say in which.', 'Its author has to repair this.');
     if (!one.worktree) throw new ProblemError('invalid', 'This chat has no copy, so a plugin cannot run anything in it.');
     if (one.access !== 'change') throw new ProblemError('no-access', 'Nothing may change in this repository, in this chat.', 'You can allow that in the settings of the project.');
-    return this.change(chatId, async () => {
+    return this.change(chatId, async (results) => {
       const stop = new AbortController();
       this.testing.set(chatId, stop);
       try {
-        const { hasWorked, output } = await this.copies!.run(one.worktree!, command, { opened: [], asksWhy: false }, AbortSignal.any([stop.signal, stopped]));
-        return { hasWorked, output: withoutKeys(visible(output).slice(-KEPT_OUTPUT)) };
+        return await results.withCommand(chatId, { plugin, text: command }, async () => {
+          const { top } = this.store.chat(chatId)!.repositories.find(({ repositoryId: id }) => id === one.repositoryId)!.worktree!;
+          const look = () => capture(top).then(({ tree }) => tree).catch((error: unknown) => (logFault('looking what a command of a plugin changes', error), null));
+          const before = await look();
+          const { hasWorked, output } = await this.copies!.run(one.worktree!, command, { opened: [], asksWhy: false }, AbortSignal.any([stop.signal, stopped]));
+          const after = before && (await look());
+          const changed = before && after ? await pathsBetween(top, before, after).catch(() => null) : null;
+          return { answer: { hasWorked, output: withoutKeys(visible(output).slice(-KEPT_OUTPUT)) }, changed };
+        });
       } catch (error) {
         if (stop.signal.aborted || stopped.aborted) throw new ProblemError('command-failed', 'This command was stopped.');
         throw error;
@@ -1167,7 +1176,8 @@ export class Chats {
 
   /** What the user can change while a turn goes on, as it is now. */
   private givenNow(turn: Turn, adapter: AgentAdapter, repositories: TurnRepository[], running: RunningTurn, events: TurnEvents, over: AbortSignal): Omit<TurnInput, 'prompt' | 'session' | 'isRewound'> {
-    const { modelId, effortId, projectId, agentId, byItself, lead, repositories: listed } = this.store.chat(turn.chatId)!;
+    const chat = this.store.chat(turn.chatId)!;
+    const { modelId, effortId, agentId, byItself, lead, repositories: listed } = chat;
     const { signal } = running.stop;
     const team = this.teamCalls(turn, running);
     const now = repositories.map((one) => {
@@ -1176,7 +1186,7 @@ export class Chats {
       return { ...one, access, sandbox: sandbox || byItself !== undefined, allowRules: one.isOfOthers || byItself ? [] : rulesFor(allowed, agentId) };
     });
     return {
-      repositories: now as [TurnRepository], ...this.around(turn, now, running), notes: this.store.project(projectId)?.notes ?? null, modelId, effortId, modeId: this.modeOfTurn(turn, adapter), signal, isAlone: byItself !== undefined, opened: byItself?.open, team,
+      repositories: now as [TurnRepository], ...this.around(turn, now, running), notes: this.notesFor(chat), modelId, effortId, modeId: this.modeOfTurn(turn, adapter), signal, isAlone: byItself !== undefined, opened: byItself?.open, team,
       tools: [...(lead ? [] : this.toolsFor(turn.chatId, this.toolTurn(turn, AbortSignal.any([signal, over]), now, events))), ...teamTools(team)],
     };
   }

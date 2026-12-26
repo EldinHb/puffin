@@ -35,6 +35,20 @@ const EDITORS = new Set(['cp', 'mkdir', 'mv', 'rm', 'rmdir', 'touch']);
 /** Nothing to run, also as Codex shows that: its model sends an empty command now and then. */
 export const isNothing = (command: string) => /^[ \t\n]*$|^\/bin\/(ba|z)?sh -l?c (''|"")$/.test(command);
 
+const NAMED_SHELL = /^((\/usr)?\/bin\/)?(ba|z)?sh$/;
+
+/**
+ * The command that Codex gives a hook. Up to now that is always a text, and it refuses a list from its
+ * model itself. A list is the program with its arguments. Null when it is neither, so nobody can judge it.
+ */
+export function commandIn(command: unknown): string | null {
+  if (typeof command === 'string') return command;
+  if (!Array.isArray(command) || !command.length || !command.every((word) => typeof word === 'string')) return null;
+  const [shell, option, script] = command as [string, string?, string?];
+  if (command.length === 3 && NAMED_SHELL.test(shell) && /^-l?c$/.test(option!)) return script!;
+  return command.map((word) => (/^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`)).join(' ');
+}
+
 export type Does = 'reads' | 'edits' | 'other';
 
 /** What a command does at most. "edits" is only for files of these projects that no program runs by itself. */

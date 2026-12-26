@@ -11,7 +11,7 @@ type Given<K extends keyof Core['calls']> = CallParams<Core, K>;
 
 /** What the rest of the engine does for it. */
 export interface CoreAround {
-  run(chatId: string, repositoryId: string | null, command: string, stopped: AbortSignal): Promise<{ hasWorked: boolean; output: string }>;
+  run(plugin: string, chatId: string, repositoryId: string | null, command: string, stopped: AbortSignal): Promise<{ hasWorked: boolean; output: string }>;
   show(from: From, given: Given<'show'>): void;
   /** For its code. That of a panel, the app says. */
   notice(pluginId: string, text: string): void;
@@ -160,7 +160,7 @@ export class PluginCore {
       if (this.running.has(pluginId)) throw new ProblemError('busy', `${manifest.name} is running a command already.`);
       this.running.add(pluginId);
       try {
-        return await this.around.run(chatId, repositoryId, command, AbortSignal.any([stopped, AbortSignal.timeout(LONGEST_RUN)]));
+        return await this.around.run(manifest.name, chatId, repositoryId, command, AbortSignal.any([stopped, AbortSignal.timeout(LONGEST_RUN)]));
       } finally {
         this.running.delete(pluginId);
       }

@@ -27,6 +27,7 @@ export const OWN_DATA = 'This is Puffin’s own data. It is not for agents.';
 export const NOT_ALONE = 'This is not there while Puffin lets you work by itself. Do it with the files and commands in your copy, or say what you could not do.';
 const NO_PUSH = 'Commands cannot push here. Use the tool push of the MCP server puffin: Puffin shows the user what goes where, and pushes after their yes.';
 const NO_TOKEN = 'In the sandbox `gh` cannot use the token in your environment (GH_TOKEN). Tell the user: run `gh auth login` in a terminal, or turn the sandbox off for this project.';
+export const UNREADABLE = 'Puffin cannot read what this does, so it could not check it for a push, a post, lost work or files that are closed to agents.';
 export const ONLY_PLANNING = 'The agent is planning and should change nothing. This can change something.';
 const NO_CHECKPOINT = 'There is no checkpoint, so you cannot get back what this changes.';
 const WORKTREE_REASON = 'This is another worktree, and checkpoints do not hold what is in it. A yes counts for all of it until the turn ends.';

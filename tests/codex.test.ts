@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { z } from 'zod';
 import { CodexAgent } from '../src/engine/agents/codex.ts';
-import { filesInPatch, isPatchCommand, ruleFor, whatItDoes } from '../src/engine/agents/codex-commands.ts';
+import { commandIn, filesInPatch, isPatchCommand, ruleFor, whatItDoes } from '../src/engine/agents/codex-commands.ts';
 import { CodexGuard, type HookCall } from '../src/engine/agents/codex-guard.ts';
 import { instructionsFor, projectInstructions } from '../src/engine/agents/codex-instructions.ts';
 import { dollarsFor } from '../src/engine/agents/codex-program.ts';
@@ -203,6 +203,58 @@ test('an empty command is no question, unless Codex shows another one', async ()
     expect(await guard.onCommand('never seen', "/bin/zsh -lc ''", null)).toBe(false);
     expect(asked.splice(0)).toEqual(["/bin/zsh -lc 'rm x'", "/bin/zsh -lc ''"]);
   }
+});
+
+test('what Codex could say instead of a text: a list is the command that it stands for, and what cannot be read asks in every mode', async () => {
+  expect(commandIn(['/bin/zsh', '-lc', 'git push'])).toBe('git push');
+  expect(commandIn(['git', 'commit', '-m', "it's; done"])).toBe(`git commit -m 'it'\\''s; done'`);
+  expect(commandIn('')).toBe('');
+  for (const other of [undefined, null, [], ['git', 1], { cmd: 'git push' }, 7]) expect(commandIn(other)).toBeNull();
+
+  const data = join(folder, 'data');
+  const other = join(folder, 'other');
+  const asked: { detail: string; reason: string | null }[] = [];
+  const guardOf = (modeId: string, more: object = {}, answer = false) =>
+    new CodexGuard(
+      { repositories: [{ id: 'one', name: 'one', access: 'change' as const, folder, origin: folder, repository: null, hasCheckpoint: false, allowRules: [] }, { id: 'two', name: 'two', access: 'read' as const, folder: other, origin: other, repository: null, hasCheckpoint: false, allowRules: [] }], sandbox: false, hookScripts: [], hasToken: false, places: { worktrees: [], closed: [] }, ...more },
+      data,
+      modeId,
+      { approve: ({ detail, reason }) => (asked.push({ detail: detail ?? '', reason: reason ?? null }), Promise.resolve(answer)) },
+      () => Promise.resolve(),
+    );
+  const call = (tool_input: object, tool_name = 'Bash') => ({ hook_event_name: 'PreToolUse', tool_name, tool_input, tool_use_id: 'a', cwd: folder }) as HookCall;
+  const REFUSES = { do: 'refuse', reason: expect.stringContaining('did not allow') as string };
+  const cannotRead = expect.stringContaining('cannot read what this does') as string;
+
+  for (const modeId of ['ask', 'edits', 'plan', 'auto', 'full'])
+    for (const wall of [null, 'auto', 'sandbox'] as const) {
+      const guard = (answer = false) => Object.assign(guardOf(modeId, { sandbox: wall === 'sandbox' }, answer), { wall });
+      const where = `${modeId} ${wall}`;
+      for (const [input, tool] of [[{ command: { cmd: 'git push' } }], [{}], [{ command: ['git', 1] }], [{ command: null }], [{ command: ['x'] }, 'apply_patch'], [{ command: 'x' }, 'something_new'], [{ chars: 'git push\n' }, 'write_stdin']] as [object, string?][]) {
+        expect(await guard().before(call(input, tool)), `${where} ${JSON.stringify(input)}`).toMatchObject(REFUSES);
+        expect(asked.splice(0), where).toEqual([{ detail: expect.any(String) as string, reason: cannotRead }]);
+      }
+      // After a yes Codex itself is not a second question, except to leave the sandbox.
+      const agreed = guard(true);
+      expect(await agreed.before(call({ command: { cmd: 'git push' } }))).toEqual({ do: 'pass' });
+      expect(await agreed.onCommand('a', 'git push', null)).toBe(true);
+      expect(asked.splice(0)).toHaveLength(wall === 'sandbox' ? 2 : 1);
+      // Nothing to run, and tools that run nothing.
+      expect(await guard().before(call({ command: '' })), where).toEqual(wall === 'sandbox' ? { do: 'run', command: ':>/dev/null;' } : { do: 'pass' });
+      for (const tool of ['update_plan', 'view_image', 'webrun', 'clockcurr_time', 'collaborationspawn_agent', 'mcp__mine__anything']) expect(await guard().before(call({}, tool)), `${where} ${tool}`).toEqual({ do: 'pass' });
+      // What holds in every mode counts for a list too.
+      expect(await guard().before(call({ command: ['cat', `${data}/engine.key`] })), where).toMatchObject({ do: 'refuse', reason: expect.stringContaining('own data') as string });
+      expect(await guard().before(call({ command: ['touch', `${other}/x`] })), where).toMatchObject({ do: 'refuse', reason: expect.stringContaining('only read') as string });
+      expect(asked).toEqual([]);
+      const push = await guard().before(call({ command: ['zsh', '-lc', 'git push origin main'] }));
+      if (wall === 'sandbox') expect(push).toMatchObject({ do: 'refuse', reason: expect.stringContaining('tool push') as string });
+      else if (modeId === 'full') expect(push).toEqual({ do: 'pass' });
+      else expect([push, asked.splice(0)], where).toMatchObject([REFUSES, [{ detail: 'git push origin main', reason: expect.stringContaining('under your name') as string }]]);
+    }
+
+  // Nobody is there to ask.
+  expect(await guardOf('edits', { isAlone: true }).before(call({ command: {} }))).toMatchObject({ do: 'refuse' });
+  expect(asked).toEqual([]);
 });
 
 test('a change in the folder of the user itself asks in every mode but Full access, and in Auto the yes takes it out of the sandbox', async () => {

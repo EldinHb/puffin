@@ -42,7 +42,8 @@ export function pathFault(path: string, seen: Map<string, string>): string | nul
   return null;
 }
 
-export async function readFolder(top: string): Promise<PluginFiles> {
+/** `leftOut` has files and folders that are no part of it, as paths from `top` in NFC. */
+export async function readFolder(top: string, leftOut: ReadonlySet<string> = new Set()): Promise<PluginFiles> {
   const files = new Map<string, Buffer>();
   let bytes = 0;
   let fault: Finding | null = null;
@@ -55,6 +56,7 @@ export async function readFolder(top: string): Promise<PluginFiles> {
     for (const name of (await readdir(join(top, path))).sort()) {
       if (LEFT_OUT.has(name)) continue;
       const at = path ? `${path}/${name}` : name;
+      if (leftOut.has(at.normalize('NFC'))) continue;
       const wrong = pathFault(at, seen);
       if (wrong) return stop(shown(at), wrong);
       const about = await lstat(join(top, at));

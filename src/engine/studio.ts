@@ -1,18 +1,20 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import type { AgentTool, Contract, ToolTurn } from '../plugin-api/index.ts';
 import { addsOf, PRODUCT, ProblemError, type Chat, type Finding, type Manifest, type Place, type PluginProposal, type Project } from '../protocol/index.ts';
-import { readFolder } from '../system/plugin-files.ts';
-import { git } from './git.ts';
+import { readFolder, shown, type PluginFiles } from '../system/plugin-files.ts';
+import { entriesOf, git, settingsOf, type Entry } from './git.ts';
 import type { OutsidePlugins } from './outside-plugins.ts';
+import { logFault } from './log.ts';
 import { realPath } from './paths.ts';
 import { checkPlugin } from './plugin-folder.ts';
 import { addProject } from './projects.ts';
 import { repository, trustRepository } from './repositories.ts';
 import { checkExample, type Previews } from './previews.ts';
+import { shellEnv } from './shell-env.ts';
 import type { Store } from './store.ts';
 import { lookAtCode } from './studio-check.ts';
 import { docsOf, TOPICS, type Topic } from './studio-docs.ts';
@@ -26,7 +28,11 @@ const LONGEST_ID = 20;
 const OF_PUFFIN: [string, string][] = [['user.name', PRODUCT], ['user.email', 'puffin@localhost'], ['commit.gpgsign', 'false'], ['core.autocrlf', 'false']];
 
 /** Every agent in the project gets it, and the user can change it. */
-const NOTES = `This project is a plugin for ${PRODUCT}, the program in which you work now. You have tools for it: studio_docs says how a plugin is made and exactly what it can ask of ${PRODUCT}, so look there and do not guess. Before you say that it is ready, use studio_check and studio_try, compare what the plugin gives with what the user asked, and repair what is wrong. The user installs it with a button; you cannot.`;
+const NOTES = `This project is a plugin for ${PRODUCT}, the program in which you work now.`;
+/** Only for agents that have the tools. In a project of an earlier version it is a part of the notes. */
+const ABOUT_TOOLS = `You have tools for it: studio_docs says how a plugin is made and exactly what it can ask of ${PRODUCT}, so look there and do not guess. Before you say that it is ready, use studio_check and studio_try, compare what the plugin gives with what the user asked, and repair what is wrong. The user installs it with a button; you cannot.`;
+
+const WITHOUT_TOOLS = `The agent that leads your team has tools that say how a plugin is made and that check and try it, and you do not. Ask it what you need to know of ${PRODUCT}, and do not guess.`;
 
 export class Studio {
   constructor(
@@ -44,7 +50,10 @@ export class Studio {
   async start({ name: wanted, from }: { name: string; from: string | null }): Promise<string> {
     const base = from === null ? null : await this.outside.open(from);
     const known = base && this.store.projects().find((one) => one.studio === from && this.placeOf(one) === base.origin.address);
-    if (known) return known.id;
+    if (known) {
+      await this.nameAuthor(known.id);
+      return known.id;
+    }
 
     // The first words of the user are its name until it gets a better one, and those can be “Make Puffin look like…”.
     const isRefused = (one: string) => checkPlugin({ files: template(plainId(one), one), fault: null }, this.reserved).findings.some(({ level }) => level === 'error');
@@ -59,13 +68,35 @@ export class Studio {
     const { id: repositoryId, brings } = repository(this.store, project.repositories[0]!.repositoryId);
     // All of it is Puffin's own. What others made can bring settings for agents, and then the user looks first, as with any folder.
     if (!base) await trustRepository(this.store, repositoryId, brings);
+    await this.nameAuthor(projectId);
     return projectId;
+  }
+
+  /**
+   * A commit needs a name, and who makes a plugin may never have used git. Then the repository of the plugin gets
+   * Puffin's, only there, and loses it again when the user has one. Call it before a commit in a project. When this
+   * does not work, git says what is wrong at that commit.
+   */
+  nameAuthor = (projectId: string) => this.setAuthor(projectId).catch((error: unknown) => logFault('naming who makes a plugin', error));
+
+  private async setAuthor(projectId: string): Promise<void> {
+    const project = this.store.project(projectId);
+    if (!project?.studio) return;
+    const folder = this.placeOf(project);
+    if (folder !== realPath(join(this.folder, project.studio))) return; // The user took another one in.
+    const [settings, { EMAIL }] = await Promise.all([settingsOf(folder), shellEnv()]);
+    for (const [name, value] of OF_PUFFIN.slice(0, 2)) {
+      const isTheirs = (name === 'user.email' && !!EMAIL) || settings.some((one) => one.name === name && one.value && !['local', 'worktree'].includes(one.scope));
+      const own = settings.findLast((one) => one.name === name && one.scope === 'local')?.value;
+      if (!isTheirs && !own) await git(folder, ['config', '--local', name, value]);
+      if (isTheirs && own === value) await git(folder, ['config', '--local', '--unset-all', name]);
+    }
   }
 
   /** What is in the copy of this chat, for the window with rights. `installPlugin` takes it. */
   async look(chatId: string): Promise<PluginProposal> {
     const { chat, project } = this.studioOf(chatId);
-    const got = await readFolder(await this.workOf(chat));
+    const got = await this.filesOf(chat);
     const { findings } = this.checked(project, got);
     return this.outside.propose({ kind: 'folder', address: this.placeOf(project), branch: null }, { ...got, commit: null }, findings);
   }
@@ -73,15 +104,22 @@ export class Studio {
   /** For the preview: the files as they are now, with all that is wrong. */
   async read(chatId: string) {
     const { chat, project } = this.studioOf(chatId);
-    const got = await readFolder(await this.workOf(chat));
+    const got = await this.filesOf(chat);
     return { got, ...this.checked(project, got, true) };
+  }
+
+  /** What the agent of this chat hears about its project. The tools are not for a worker, as those of plugins are not. */
+  notesFor({ projectId, byItself, lead }: Chat): string | null {
+    const { notes, studio } = this.store.project(projectId) ?? {};
+    if (!studio) return notes ?? null;
+    return [notes?.replace(ABOUT_TOOLS, '').trim(), !byItself && (lead ? WITHOUT_TOOLS : ABOUT_TOOLS)].filter(Boolean).join('\n\n') || null;
   }
 
   /** For agents that work on a plugin. */
   toolsFor(chatId: string, turn: ToolTurn): AgentTool[] {
     const chat = this.store.chat(chatId);
     const project = chat && this.store.project(chat.projectId);
-    if (!chat || chat.byItself || !project?.studio) return [];
+    if (!chat || chat.byItself || chat.lead || !project?.studio) return [];
     const step = (action: 'read' | 'other', title: string, output: string, state: 'done' | 'failed' = 'done', picture: string | null = null) =>
       turn.step(`studio ${randomUUID()}`, { action, title, detail: null, output, state, ...(picture && { picture }) });
     turn.signal.addEventListener('abort', () => this.previews().leave(chatId), { once: true });
@@ -101,7 +139,7 @@ export class Studio {
         description: 'Checks the plugin as it is in your folder now: plugin.json, names, rights too few or too many, contrast and imports. It also says what the user and their agents get of it. Use it after your changes. With an error the plugin cannot be installed.',
         input: {},
         call: async () => {
-          const got = await readFolder(await this.workOf(chat));
+          const got = await this.filesOf(chat);
           const { manifest, findings } = this.checked(project, got, true);
           if (manifest) findings.push(...leftOver(manifest, got.files));
           const isGood = !findings.some(({ level }) => level === 'error');
@@ -158,12 +196,12 @@ export class Studio {
   }
 
   private async firstPanel(chatId: string): Promise<string | null> {
-    const { manifest } = checkPlugin(await readFolder(await this.workOf(this.studioOf(chatId).chat)), this.reserved);
+    const { manifest } = checkPlugin(await this.filesOf(this.studioOf(chatId).chat), this.reserved);
     return [...(manifest?.tabs ?? []), ...(manifest?.categories ?? [])].find(({ panel }) => panel)?.panel ?? null;
   }
 
   /** What the checker of any plugin does not say. With `isWhole` that is there too. */
-  private checked({ studio }: Project, got: Awaited<ReturnType<typeof readFolder>>, isWhole = false): { manifest: Manifest | null; findings: Finding[] } {
+  private checked({ studio }: Project, got: Work, isWhole = false): { manifest: Manifest | null; findings: Finding[] } {
     const { manifest, findings } = checkPlugin(got, this.reserved);
     return {
       manifest,
@@ -171,6 +209,7 @@ export class Studio {
         ...(isWhole ? findings : []),
         ...(manifest && manifest.id !== studio ? [{ level: 'error' as const, where: 'plugin.json: id', message: `This has to stay “${studio}”, because the plugin is known by it.` }] : []),
         ...(manifest ? [...lookAtCode(manifest, got.files, this.contracts), ...checkExample(got.files, this.contracts)] : []),
+        ...missed(got),
       ],
     };
   }
@@ -183,6 +222,27 @@ export class Studio {
     const project = chat && this.store.project(chat.projectId);
     if (!chat || !project?.studio) throw new ProblemError('invalid', 'This chat is not about a plugin.');
     return { chat, project };
+  }
+
+  /**
+   * The plugin as it is in the copy of this chat. What git ignores is no part of it, such as `node_modules`, and
+   * neither is what came from the folder of the user, which Puffin has git ignore in a copy, or what the setup made.
+   */
+  private async filesOf(chat: Chat): Promise<Work> {
+    const folder = await this.workOf(chat);
+    const ignored = (await git(folder, ['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory'])).split('\0').filter(Boolean);
+    const leftOut = [...ignored, ...(await this.madeBySetup(chat, folder))];
+    return { ...(await readFolder(folder, new Set(leftOut.map((path) => path.replace(/\/$/, '').normalize('NFC'))))), leftOut };
+  }
+
+  /** Files that the setup of the copy made and nobody changed since. A result leaves them out too. */
+  private async madeBySetup({ id, repositories }: Chat, folder: string): Promise<string[]> {
+    const [began, setup] = ['began', 'setup'].map((when) => this.store.checkpointIn(repositories[0]!.repositoryId, id, `${when}-${id}`));
+    if (!began || !setup) return [];
+    const [before, after] = await Promise.all([began, setup].map(({ repository, commit }) => entriesOf(repository, commit))) as [Map<string, Entry>, Map<string, Entry>];
+    const made: string[] = [];
+    for (const [path, { oid }] of after) if (!before.has(path) && (await isStill(join(folder, path), oid))) made.push(path);
+    return made;
   }
 
   private async workOf(chat: Chat): Promise<string> {
@@ -222,6 +282,25 @@ export class Studio {
       throw error;
     }
   }
+}
+
+/** Whether this is an ordinary file with what git knows by this name. */
+async function isStill(path: string, oid: string): Promise<boolean> {
+  if (!(await lstat(path).catch(() => null))?.isFile()) return false;
+  const text = await readFile(path);
+  return createHash(oid.length === 40 ? 'sha1' : 'sha256').update(`blob ${text.length}\0`).update(text).digest('hex') === oid;
+}
+
+type Work = PluginFiles & { /** Folders end with a `/`. */ leftOut: string[] };
+
+/** What the plugin names and does not have, because it is left out. */
+function missed({ files, leftOut }: Work): Finding[] {
+  const texts = [...files].flatMap(([path, text]) => (/\.(json|html|js|mjs|css|svg|md)$/i.test(path) ? [[path, text.toString()] as const] : []));
+  return leftOut.flatMap((path): Finding[] => {
+    const isNamed = new RegExp(`(^|[^\\w.-])${path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}${path.endsWith('/') ? '' : '(?![\\w-])'}`);
+    const by = texts.flatMap(([name, text]) => (text.includes(path) && isNamed.test(text) ? [name] : []));
+    return by.length ? [{ level: 'warning', where: shown(path), message: `This is no part of the plugin, and ${by.slice(0, 3).map(shown).join(', ')} ${by.length === 1 ? 'names' : 'name'} it. Git ignores it here, or it came with the setup of the project. Take it out of .gitignore, or do without it.` }] : [];
+  });
 }
 
 const UNSAID = 'A new plugin.';

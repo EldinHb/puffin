@@ -55,8 +55,9 @@ export type Job =
   | { kind: 'late'; id: string; itemId: string; places: { repositoryId: string; repository: string; branch: string }[] }
   /**
    * After a rewind, its undo, throwing away, Bring back and bringing up to date: the card still has to show what is in
-   * the copies now. Stored in one step with the `put`, and with what these change in the chat.
+   * the copies now. Stored in one step with the `put`, and with what these change in the chat. Also before a command
+   * of a plugin runs in a copy, because nobody knows what that changes.
    */
-  | { kind: 'look'; id: string; chatId: string; /** There is nothing to look for, only the put. */ isClean?: true }
+  | { kind: 'look'; id: string; chatId: string; /** There is nothing to look for, only the put. */ isClean?: true; command?: { plugin: string; text: string } }
   /** A copy that goes, or that is still being made. */
   | { kind: 'remove'; id: string; top: string; identity: string; about?: Partial<About>; setUp?: SetUp };

@@ -80,7 +80,7 @@ export class Plugins {
   ) {
     this.plugins = [...builtIn];
     this.core = new PluginCore(store, ownKey, {
-      run: (chatId, repositoryId, command, stopped) => this.chats.runIn(chatId, repositoryId, command, stopped),
+      run: (plugin, chatId, repositoryId, command, stopped) => this.chats.runIn(plugin, chatId, repositoryId, command, stopped),
       show: (from, given) => this.codes.show(from, given),
       notice: (pluginId, text) => this.store.announce({ type: 'plugin-notice', pluginId, text }),
     });

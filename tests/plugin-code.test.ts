@@ -1,6 +1,6 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createSocket } from 'node:dgram';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { homedir, hostname, platform, tmpdir, userInfo } from 'node:os';
@@ -11,7 +11,7 @@ import { PluginCodes, sandbox, TIMES, type Around } from '../src/engine/plugin-c
 import { Store } from '../src/engine/store.ts';
 import { Manifest, type From } from '../src/protocol/index.ts';
 import { eventually, firstOf, online, openTrusted, start, stop, type TestClient } from './engine-client.ts';
-import { begin, copiesOf, project, shellAgent, startReal, write } from './worktree-client.ts';
+import { accept, begin, copiesOf, filesIn, git, project, shellAgent, startReal, write } from './worktree-client.ts';
 
 // The code of a plugin from outside that has no screen: what it can do, what it cannot, and that nothing of it stays.
 
@@ -148,6 +148,73 @@ puffin.on('where', () => [word, value.project.name, value.chatId]);`, {}, { 'lib
     }
     store.putChat(saved);
     expect(await run(whole)).toMatchObject({ hasWorked: true });
+  });
+});
+
+describe.skipIf(platform() !== 'darwin')('what the command of a plugin changes in the copy of a chat', () => {
+  const COMMAND = 'if [ -f stop ]; then echo part > part.txt; sleep 60; fi; echo "by the command" > by-plugin.txt; echo more >> made.txt';
+  const NOTHING = 'cat a.txt';
+  async function withPlugin(first: string) {
+    stop();
+    let store!: Store;
+    await start(0, shellAgent, undefined, (its, queue) => copiesOf((store = its), queue), []);
+    const chat = await begin(first);
+    const { client, chatId } = chat;
+    const source = mkdtempSync(join(tmpdir(), 'puffin-code-'));
+    writeFileSync(join(source, 'main.js'), `puffin.on('run', async (given) => { const all = await puffin.call('puffin', 'run', given); return all.ok ? all.value : all.problem.message; });`);
+    writeFileSync(join(source, 'plugin.json'), JSON.stringify({ id: 'guest', name: 'Guest', description: '', version: '1', api: 1, code: 'main.js', permissions: [{ right: 'commands', commands: [COMMAND, NOTHING] }] }));
+    const { proposal } = await client.ask('lookAtPlugin', { from: source });
+    await client.ask('installPlugin', { proposalId: proposal.id });
+    rmSync(source, { recursive: true });
+    const from: From = { pluginId: 'guest', hash: proposal.hash, projectId: client.chat(chatId).chat.projectId, chatId: null };
+    const run = async (command: string) => (await client.ask('callPlugin', { pluginId: 'guest', name: 'run', params: { command, chatId }, from })).value;
+    const steps = () => client.chat(chatId).items.flatMap((item) => (item.kind === 'step' && item.title.includes('plugin Guest') ? [item] : []));
+    return { ...chat, chat, store, run, steps };
+  }
+
+  test('comes on the open card with the name of the plugin, and goes in with Accept', async () => {
+    const { chat, chatId, client, run, steps, say } = await withPlugin('echo made > made.txt');
+    expect(filesIn(chat)).toEqual(['added made.txt']);
+    expect(await run(NOTHING)).toMatchObject({ hasWorked: true });
+    expect(steps()).toEqual([]);
+    expect(await run(COMMAND)).toMatchObject({ hasWorked: true });
+    expect(filesIn(chat)).toEqual(['added by-plugin.txt', 'added made.txt']);
+    expect(steps()).toMatchObject([{ action: 'command', detail: COMMAND, about: 'This command of the plugin Guest, and not the agent, changed by-plugin.txt, made.txt in the copy of this chat. The result has it now.' }]);
+    expect(await accept(chat)).toMatchObject({ ok: true });
+    expect([git('show', 'main:by-plugin.txt'), git('show', 'main:made.txt')]).toEqual(['by the command', 'made\nmore']);
+
+    // Without an open card nothing shows it, and the chat says so. The next result has it.
+    expect(await run(COMMAND)).toMatchObject({ hasWorked: true });
+    expect(steps().at(-1)!.about).toContain('changed made.txt in the copy of this chat. The next result has it.');
+    expect(client.chat(chatId).turns.at(-1)).toMatchObject({ isUnseen: true });
+    await say('true');
+    expect(filesIn(chat)).toEqual(['changed made.txt']);
+  });
+
+  test('is looked at too when it was stopped, or when the engine ended while it ran', async () => {
+    const { chat, chatId, client, store, run, steps } = await withPlugin('echo made > made.txt; touch stop');
+    const place = client.chat(chatId).chat.repositories[0]!.worktree!.folder;
+    const isAtWork = () => eventually(() => expect(existsSync(join(place, 'part.txt'))).toBe(true));
+    const running = run(COMMAND).catch(() => {});
+    await isAtWork();
+    // Until somebody looked, it cannot be accepted.
+    expect(await accept(chat)).toMatchObject({ ok: false });
+    expect(store.jobs()).toMatchObject([{ kind: 'look', command: { plugin: 'Guest', text: COMMAND } }]);
+    await client.ask('setPlugin', { pluginId: 'guest', isOn: false });
+    await running;
+    await eventually(() => expect(filesIn(chat)).toContain('added part.txt'));
+    expect(steps()).toMatchObject([{ about: expect.stringContaining('was broken off') as string }]);
+    expect(store.jobs()).toEqual([]);
+
+    // As an engine leaves it that ended in the middle.
+    writeFileSync(join(place, 'later.txt'), 'x\n');
+    store.putJob({ kind: 'look', id: `look-${chatId}`, chatId, command: { plugin: 'Guest', text: COMMAND } });
+    stop();
+    let after!: Store;
+    await start(0, shellAgent, undefined, (its, queue) => copiesOf((after = its), queue), []);
+    const next = await online();
+    await eventually(() => expect(filesIn({ ...chat, client: next })).toContain('added later.txt'));
+    expect(after.itemsOfTurn(after.lastTurn(chatId)!.id).filter((item) => item.kind === 'step' && item.title.includes('plugin Guest'))).toHaveLength(2);
   });
 });
 
