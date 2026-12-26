@@ -1324,10 +1324,11 @@ export class Worktrees implements Copies {
   private async withWorkOfLead(worker: Chat, one: Mine, lead: Chat, how: 'merged' | 'right' | 'instead' | 'own', dropped: string[] = []): Promise<{ put: TeamPut; base: string; isNews: boolean; own: string }> {
     const { repositoryId, worktree: { top, branch } } = one;
     const repository = await this.repositoryOf(repositoryId);
-    const now = await this.keepNow(worker, one, `state-${worker.id}`, { isRight: how === 'right' });
-    const own = await this.sharedTree(worker, repositoryId, now.commit);
+    let now = await this.keepNow(worker, one, `state-${worker.id}`, { isRight: how === 'right' });
     // Until it got anything, it only has what the user had, and what the setup command made of that.
     const seen = [`team-${worker.id}`, `setup-${worker.id}`, `began-${worker.id}`].flatMap((id) => this.store.checkpointIn(repositoryId, worker.id, id) ?? [])[0]!;
+    if (await this.tellLead(lead, worker, one, now.tree, await treeOf(repository, seen.commit))) now = await this.keepNow(worker, one, `state-${worker.id}`, { isRight: how === 'right' });
+    const own = await this.sharedTree(worker, repositoryId, now.commit);
     const put = { chatId: worker.id, repositoryId, top, branch, from: now.commit };
     if (how === 'own') return { put: { ...put, head: seen.commit, tree: own, clashes: inNewCopy(now.clashes), bases: [] }, base: own, isNews: false, own };
     const theirs = await this.stateOf(lead, repositoryId);
@@ -1341,6 +1342,28 @@ export class Worktrees implements Copies {
       : { tree: own, clashes: now.clashes };
     const clean = without && { dropped: await hiddenCommit(repository, without.tree, []), gone: without.gone };
     return { put: { ...put, head, ...next, bases: [`team-${worker.id}`], ...clean }, base: theirs.tree, isNews, own };
+  }
+
+  /**
+   * What was in the copy of a worker before it began and that it changed or moved, comes to the lead under a name that
+   * nobody knows there. So the lead hears it, for the card. A folder with a new name stays with the worker, as one with
+   * its own name does. Returns whether there is such a folder.
+   */
+  private async tellLead(lead: Chat, worker: Chat, { repositoryId, worktree }: Mine, tree: string, base: string): Promise<boolean> {
+    const { top } = worktree;
+    const { repository, commit, listed } = await this.listedOf(worker, repositoryId, worktree);
+    const { left, changed } = await withoutListed(repository, top, { tree, base, known: [] }, listed);
+    if (changed.length) {
+      const ofLead = await this.listedOf(lead, repositoryId, this.mine(lead, repositoryId).worktree);
+      const has = finder(ofLead.listed);
+      // No file has this number, so there it always counts as changed.
+      const added = changed.filter(({ path }) => !has(path)).map((one) => ({ ...one, number: -1 }));
+      if (added.length && ofLead.commit) await this.keepListed(lead, repositoryId, ofLead.repository, ofLead.commit, [...ofLead.listed, ...added]);
+    }
+    const has = finder(listed);
+    const moved = await Promise.all(left.filter(({ path }) => path.endsWith('/') && !has(path)).map(async (one) => ({ ...one, number: (await lstat(join(top, one.path.slice(0, -1)))).ino })));
+    if (moved.length && commit) await this.keepListed(worker, repositoryId, repository, commit, [...listed, ...moved]);
+    return moved.length > 0;
   }
 
   private async join(job: Extract<Job, { kind: 'join' }>) {

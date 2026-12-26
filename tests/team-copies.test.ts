@@ -94,7 +94,7 @@ const isDone = ({ client, chatId }: Team) =>
     expect(client.chat(chatId).turns.at(-1)!.state).toBe('done');
   }, 280_000); // Many turns, on a computer that can be busy.
 
-async function openProject(settings: { test?: string; setup?: string } = {}) {
+async function openProject(settings: { test?: string; setup?: string; copies?: string[] } = {}) {
   const client = await online();
   await eventually(() => expect(client.state.agents).toHaveLength(1));
   const projectId = await openTrusted(client, project);
@@ -529,4 +529,26 @@ test('what the user writes right after Stop, while a task comes in, goes to the 
   await eventually(() => expect(filesIn(team)).toEqual(['added later.txt', 'added one.txt']), 60_000);
   expect(client.chat(team.chatId).chat.waiting).toEqual([]);
   expect(client.chat(team.chatId).chat.team!.state).toBe('stopped');
+});
+
+test('what was in the copies before the team began stays out of its result, and what a worker changed of it is named', async () => {
+  write('.gitignore', 'out/\n*.cfg\n');
+  git('add', '.');
+  git('commit', '-qm', 'ignore');
+  for (const name of ['local', 'other', 'third']) write(`${name}.cfg`, `the private words of the user in ${name}\n`);
+  const { client, projectId } = await openProject({ setup: 'mkdir -p out; echo built > out/app.js', copies: ['local.cfg', 'other.cfg', 'third.cfg'] });
+  const team = await together(client, projectId, {
+    One: 'echo "# nothing" > .gitignore; mv local.cfg shown.cfg; echo more >> other.cfg; echo mine > out/mine.js; mv out moved',
+    Two: 'echo two > two.txt; git add -f out/app.js third.cfg',
+  });
+  await isDone(team);
+  expect(filesIn(team)?.sort()).toEqual(['added other.cfg', 'added shown.cfg', 'added two.txt', 'changed .gitignore']);
+  expect(result(team).repositories[0]!.notes).toEqual([
+    'Left out, because the setup made it: out/.',
+    'Left out, because Puffin copied them from your folder: local.cfg, third.cfg.',
+    'What the agent made in this folder stays in its copy: out/.',
+    'With what Puffin copied from your folder, because the agent changed or moved it, so look whether others may see it: other.cfg, shown.cfg.',
+  ]);
+  // Nothing of it is lost.
+  expect(['moved/app.js', 'moved/mine.js'].map((path) => read(path, team.copy('One')))).toEqual(['built\n', 'mine\n']);
 });
