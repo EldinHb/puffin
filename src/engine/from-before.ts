@@ -24,13 +24,22 @@ export interface Listed {
   oid?: string;
   /** Under which name the chat said that it is left out. */
   said?: string;
+  /** The name of the repository of the chat from whose copy the agent moved it. */
+  source?: string;
+}
+
+/** On the list of another repository of the chat, from where an agent can move and copy files too. */
+export interface Elsewhere extends Listed {
+  source: string;
+  /** Its path as the user knows it. */
+  name: string;
 }
 
 /** A file that was there before and that the agent changed or moved. With `like` it is a new one that is the same as that one. */
-export type Changed = Pick<Listed, 'path' | 'of'> & { like?: string };
+export type Changed = Pick<Listed, 'path' | 'of' | 'source'> & { like?: string };
 
 /** What a result does not have, under its name now. `from` is its place on the list. */
-export type Left = Pick<Listed, 'path' | 'of'> & { from: string };
+export type Left = Pick<Listed, 'path' | 'of' | 'source'> & { from: string };
 
 const BEGIN = '\n{"listed":';
 const FIRST = '# Puffin: this was here before the agent began, so it is not its work.';
@@ -228,15 +237,17 @@ export interface WithoutListed {
  * The tree without what was there before the agent began. What is in `base` is a file of the project. When the copy is
  * gone, `top` is null. `known` are the ones that the agent had changed or moved, by the result before this.
  */
-export async function withoutListed(repository: string, top: string | null, { tree, base, known }: { tree: string; base: string; known: string[] }, listed: Listed[]): Promise<WithoutListed> {
-  if (!listed.length) return { tree, left: [], changed: [] };
+export async function withoutListed(repository: string, top: string | null, { tree, base, known }: { tree: string; base: string; known: string[] }, listed: Listed[], elsewhere: Elsewhere[] = []): Promise<WithoutListed> {
+  if (!listed.length && !elsewhere.length) return { tree, left: [], changed: [] };
   const [now, first] = await Promise.all([entriesOf(repository, tree), entriesOf(repository, base)]);
   const find = finder(listed);
-  const numbers = new Map(listed.flatMap((one) => (one.number === undefined ? [] : [[one.number, one]])));
+  const numbers = new Map([...elsewhere, ...listed].flatMap((one): [number, Listed][] => (one.number === undefined ? [] : [[one.number, one]])));
   const wasKnown = new Set(known);
   // What the project itself has is no secret.
   const isInFirst = new Set([...first.values()].map(({ oid }) => oid));
-  const copied = new Map(listed.flatMap(({ path, of, oid, size = 0 }) => (of === 'copied' && oid && size >= LEAST_ALIKE && !isInFirst.has(oid) ? [[oid, path]] : [])));
+  const copied = new Map([...elsewhere, ...listed].flatMap((one): [string, Listed][] => (one.of === 'copied' && one.oid && (one.size ?? 0) >= LEAST_ALIKE && !isInFirst.has(one.oid) ? [[one.oid, one]] : [])));
+  const likeOf = (one: Listed | Elsewhere) => ('name' in one ? `${one.name} in ${one.source}` : one.path);
+  const sourceOf = ({ source }: Listed) => source !== undefined && { source };
   const folders = new Map<string, Promise<Listed | undefined>>();
   const folderAt = (path: string) => {
     const found = folders.get(path) ?? at(top!, path).then((on) => (on ? [numbers.get(on.ino)].find((one) => one && isFolder(one)) : undefined));
@@ -245,9 +256,9 @@ export async function withoutListed(repository: string, top: string | null, { tr
   };
   const back = new Map<string, Entry | undefined>();
   const [left, changed] = [new Map<string, Left>(), new Map<string, Changed>()];
-  const leave = (path: string, name: string, { path: from, of }: Listed) => {
+  const leave = (path: string, name: string, one: Listed) => {
     back.set(path, undefined);
-    left.set(name, { path: name, of, from });
+    left.set(name, { path: name, of: one.of, from: one.path, ...sourceOf(one) });
   };
   await eachOf([...now.keys()].filter((path) => !first.has(path)), async (path) => {
     const one = find(path);
@@ -268,31 +279,33 @@ export async function withoutListed(repository: string, top: string | null, { tr
     const old = on && numbers.get(on.ino);
     if (!old || isFolder(old)) return wasMoved();
     if (old.of === 'unsure') leave(path, path, old);
-    else changed.set(path, { path, of: old.of });
+    else changed.set(path, { path, of: old.of, ...sourceOf(old) });
   });
   // Under a new name, or in a file of the project.
   for (const [path, { oid }] of now) {
     const like = copied.get(oid);
-    if (like && !back.has(path) && (changed.get(path)?.of ?? 'before') === 'before') changed.set(path, { path, of: 'copied', like });
+    if (like && !back.has(path) && (changed.get(path)?.of ?? 'before') === 'before') changed.set(path, { path, of: 'copied', like: likeOf(like), ...sourceOf(like) });
   }
   if (top) {
     const waiting = listed.filter((one) => !first.has(plain(one.path)) && !changed.has(one.path));
-    for (const { path, of } of await shownIn(top, waiting)) left.set(path, { path, of, from: path });
+    for (const one of await shownIn(top, waiting)) left.set(one.path, { path: one.path, of: one.of, from: one.path, ...sourceOf(one) });
   }
   const inOrder = <T extends { path: string }>(all: T[]) => all.sort((a, b) => (a.path < b.path ? -1 : 1));
   return { tree: back.size ? await withEntries(repository, tree, back) : tree, left: inOrder([...left.values()]), changed: inOrder([...changed.values()]) };
 }
 
-/** What the card says about it. `named` makes some names of paths. */
-export function notesOnListed({ left, changed }: { left: Pick<Listed, 'path' | 'of'>[]; changed: Changed[] }, named: (paths: string[]) => string): string[] {
-  const all = (some: Pick<Listed, 'path' | 'of'>[], of: Listed['of'], say: (them: string, were: string) => string) => {
-    const paths = some.filter((one) => one.of === of).map(({ path }) => path);
+/** What the card says about it. `nameOf` makes a path as the user knows it, and `some` a list of names. */
+export function notesOnListed({ left, changed }: { left: Pick<Listed, 'path' | 'of' | 'source'>[]; changed: Changed[] }, nameOf: (path: string) => string, some: (names: string[]) => string): string[] {
+  const named = (all: Pick<Listed, 'path' | 'source'>[]) => some(all.map(({ path, source }) => `${nameOf(path)}${source === undefined ? '' : ` (from ${source})`}`));
+  const all = (ones: Pick<Listed, 'path' | 'of' | 'source'>[], of: Listed['of'], say: (them: string, were: string) => string) => {
+    const paths = ones.filter((one) => one.of === of);
     return paths.length ? [`${paths.length === 1 ? say('it', 'was') : say('them', 'were')}: ${named(paths)}.`] : [];
   };
-  const alike = changed.filter(({ like }) => like);
-  const likes = [...new Set(alike.map(({ like }) => like!))];
-  const folders = left.filter(isFolder).map(({ path }) => path);
-  const large = left.filter((one) => isFolder(one) && one.of === 'copied').map(({ path }) => path);
+  // What it is like says where that is.
+  const alike = changed.flatMap(({ path, like, source }) => (like ? [{ path, like: source === undefined ? nameOf(like) : like }] : []));
+  const likes = [...new Set(alike.map(({ like }) => like))];
+  const folders = left.filter(isFolder);
+  const large = left.filter((one) => isFolder(one) && one.of === 'copied');
   return [
     ...all(left, 'setup', (them) => `Left out, because the setup made ${them}`),
     ...all(left, 'copied', (them) => `Left out, because Puffin copied ${them} from your folder`),
@@ -300,8 +313,8 @@ export function notesOnListed({ left, changed }: { left: Pick<Listed, 'path' | '
     ...all(left, 'unsure', (them) => `Left out, because git ignored ${them} when this chat began and Puffin cannot tell who made or changed ${them}`),
     ...(folders.length ? [`What the agent made in ${folders.length === 1 ? 'this folder' : 'these folders'} stays in its copy: ${named(folders)}.`] : []),
     ...(large.length ? [`Puffin did not look inside ${large.length === 1 ? 'this folder' : 'these folders'}, because there is too much in ${large.length === 1 ? 'it' : 'them'}, so it does not know whether the agent took something from there: ${named(large)}.`] : []),
-    ...(likes.length === 1 ? [`The same as ${named(likes)}, which Puffin copied from your folder, so look whether others may see it: ${named(alike.map(({ path }) => path))}.`] : []),
-    ...(likes.length > 1 ? [`The same as files that Puffin copied from your folder, so look whether others may see them: ${named(alike.map(({ path }) => path))}. Those are ${named(likes)}.`] : []),
+    ...(likes.length === 1 ? [`The same as ${likes[0]}, which Puffin copied from your folder, so look whether others may see it: ${named(alike)}.`] : []),
+    ...(likes.length > 1 ? [`The same as files that Puffin copied from your folder, so look whether others may see them: ${named(alike)}. Those are ${some(likes)}.`] : []),
     ...all(changed.filter(({ like }) => !like), 'copied', () => 'With what Puffin copied from your folder, because the agent changed or moved it, so look whether others may see it'),
     ...all(changed, 'setup', (them) => `With what the setup made, because the agent changed or moved ${them}`),
     ...all(changed, 'before', (them, were) => `With what the agent did not make itself but changed or moved: ${them === 'it' ? 'it' : 'they'} ${were} in the copy before it began`),

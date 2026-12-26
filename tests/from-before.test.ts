@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { beforeEach, describe, expect, onTestFinished, test } from 'vitest';
 import { LIMITS } from '../src/engine/from-before.ts';
 import { eventually, folder as data, naming } from './engine-client.ts';
+import { beginIn, grouped } from './several-client.ts';
 import { accept, begin, copiesRoot, copy, filesIn, git, project, read, restart, result, results, settled, write, type Begun } from './worktree-client.ts';
 
 // What was in a copy before the agent began, such as what the setup built or a file that Puffin copied from the
@@ -204,6 +205,30 @@ test('what the agent only adds to git by force is named in the chat, and not aga
   expect(looks(begun)).toEqual([['changed .gitignore'], NOTES]);
   await begun.say('echo mine > out/new.js');
   expect(said(begun)).toHaveLength(1);
+});
+
+test('what the agent moves or copies into the copy of another repository is named there, with where it came from', async () => {
+  write('other.cfg', `${PRIVATE}more\n`);
+  write('.gitignore', `${read('.gitignore')}other.cfg\n`);
+  git('commit', '-qam', 'more');
+  await begin('true', { ...settings, copies: ['local.cfg', 'other.cfg'] });
+  const begun = await beginIn([['shop', 'change']], 'mv local.cfg ../shop/moved.txt; cp other.cfg ../shop/copied.txt; mv out ../shop/built; echo 1 > ../shop/n.txt');
+  const FILES = ['added copied.txt', 'added moved.txt', 'added n.txt'];
+  const same = 'The same as other.cfg in garden, which Puffin copied from your folder, so look whether others may see it: copied.txt (from garden).';
+  expect(grouped(begun)).toEqual({ shop: FILES });
+  expect(looks(begun)[1]).toEqual([
+    'Left out, because the setup made it: built/ (from garden).',
+    'What the agent made in this folder stays in its copy: built/ (from garden).',
+    same,
+    'With what Puffin copied from your folder, because the agent changed or moved it, so look whether others may see it: moved.txt (from garden).',
+  ]);
+  await begun.say('echo 2 > ../shop/m.txt');
+  expect(grouped(begun)).toEqual({ shop: [...FILES, 'added m.txt'].sort() });
+  expect(looks(begun)[1]).toContain(same);
+  expect(await accept(begun)).toMatchObject({ ok: true });
+  // The user has seen them there.
+  await begun.say('echo 3 > ../shop/m.txt; echo mine > ../shop/built/mine.js');
+  expect(grouped(begun)).toEqual({ shop: ['changed m.txt'] });
 });
 
 test('what the agent itself made and git ignored is its own work', async () => {

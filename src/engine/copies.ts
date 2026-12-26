@@ -1,3 +1,4 @@
+import type { Left } from './from-before.ts';
 import type { Closed, Ran } from './run-command.ts';
 import { ProblemError, type ChangedRepository, type Chat, type FileDiff, type Kept, type Problem, type Repository, type ResultItem, type Turn, type Worktree } from '../protocol/index.ts';
 
@@ -103,8 +104,7 @@ export interface Accepted extends NonNullable<ChangedRepository['accepted']> {
 export interface Unsaid {
   repositoryId: string;
   notes: string[];
-  /** Its place on the list, and its name now. */
-  paths: { from: string; path: string }[];
+  paths: Left[];
 }
 
 export interface Finished {
