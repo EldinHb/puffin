@@ -43,8 +43,6 @@ export class Stage {
   private soon?: ReturnType<typeof setTimeout>;
   private readonly pace: ReturnType<typeof setInterval>;
   private readonly over = document.getElementById('over')!;
-  /** In a narrow window it lies over the working area. */
-  private readonly sidebar = document.getElementById('side')!;
   private readonly isInSidebar: boolean;
   private readonly stops: (() => void)[];
 
@@ -53,10 +51,11 @@ export class Stage {
     private readonly element: HTMLElement,
     private readonly picture: HTMLImageElement,
   ) {
-    this.isInSidebar = this.sidebar.contains(element);
+    const sidebar = element.closest('#side');
+    this.isInSidebar = sidebar !== null;
     const sizes = new ResizeObserver(this.look);
     sizes.observe(element);
-    if (this.isInSidebar) sizes.observe(this.sidebar);
+    if (sidebar) sizes.observe(sidebar);
     const floats = new MutationObserver(this.look);
     floats.observe(this.over, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style'] });
     this.stops = [() => sizes.disconnect(), () => floats.disconnect(), ...[workspace, area, moving, drag, side, zoom, lookNow].map((store) => store.subscribe(this.look))];
@@ -106,6 +105,11 @@ export class Stage {
     else void this.leave(round);
   };
 
+  /** In a narrow window it lies over the working area. At the start that is drawn first, so this is not there yet. */
+  private get sidebar() {
+    return document.getElementById('side');
+  }
+
   /** By where it will be, not by where its entrance is now. */
   private isCovered(x: number, y: number, width: number, height: number) {
     return [...(this.isInSidebar ? [] : [this.sidebar]), ...this.over.children].some((one) => {
@@ -116,7 +120,7 @@ export class Stage {
   }
 
   /** While the sidebar slides open it shows a part of what is in it. */
-  private readonly isCutOff = (right: number) => this.isInSidebar && right > this.sidebar.getBoundingClientRect().right + 1;
+  private readonly isCutOff = (right: number) => this.isInSidebar && right > (this.sidebar?.getBoundingClientRect().right ?? 0) + 1;
 
   private async leave(round: number) {
     // Behind another tab nobody sees the difference, but a page that stays a moment longer they would.
