@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, constants, lstatSync, openSync, unlinkSync, type Stats } from 'node:fs';
-import { chmod, copyFile, lstat, mkdir, open, readdir, readFile, rename, rm, rmdir, stat, unlink, writeFile } from 'node:fs/promises';
+import { access, chmod, copyFile, lstat, mkdir, open, readdir, readFile, rename, rm, rmdir, stat, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { setImmediate as nextMoment } from 'node:timers/promises';
@@ -96,11 +96,18 @@ export class AwayError extends ProblemError {
   }
 }
 
+/** The branch is open in a folder that Puffin cannot look into, so nobody knows what is there. */
+class ClosedError extends ProblemError {
+  constructor(folder: string, branch: string, how: string, fix: string) {
+    super('cannot-accept', `Puffin cannot look into ${folder}, where ${branch} is ${how}. Nothing was changed.`, `${fix}, then accept again.`);
+  }
+}
+
 const refuse = (message: string, fix: string) => new ProblemError('cannot-accept', message, fix);
 const BUSY = () => refuse('Another git command is busy in your folder. Nothing was changed.', 'Try again when it is done.');
 /** For who can go on without it. That git could not look is no refusal, and stays an error. */
 const nullIfRefused = (error: unknown) => {
-  if (error instanceof ProblemError) return null;
+  if (error instanceof ProblemError && !(error instanceof ClosedError)) return null;
   throw error;
 };
 
@@ -719,21 +726,92 @@ const isThere = async (path: string) => (await lstat(path).catch(ifMissing)) !==
 const gitDirOf = (folder: string) => git(folder, ['rev-parse', '--absolute-git-dir']);
 const commonOf = async (folder: string) => realPath(resolve(folder, await git(folder, ['rev-parse', '--git-common-dir'])));
 
+/** Names the branch that git comes back to, which is not checked out meanwhile. */
+const COMES_BACK = [['rebase-merge/head-name', 'rebase'], ['rebase-apply/head-name', 'rebase'], ['BISECT_START', 'bisect']] as const;
+async function comesBackTo(own: string, branch: string): Promise<'rebase' | 'bisect' | null> {
+  for (const [name, what] of COMES_BACK) {
+    const at = await textIn(join(own, name));
+    if (at === branch || at === `refs/heads/${branch}`) return what;
+  }
+  return null;
+}
+
+interface Listed {
+  folder: string;
+  branch: string | null;
+  isLocked: boolean;
+}
+
+/** All worktrees of a repository, with what git knows of them without going there. */
+async function worktreesOf(repository: string): Promise<Listed[]> {
+  const all: Listed[] = [];
+  for (const line of (await git(repository, ['worktree', 'list', '--porcelain', '-z'])).split('\0')) {
+    if (line.startsWith('worktree ')) all.push({ folder: line.slice('worktree '.length), branch: null, isLocked: false });
+    else if (line.startsWith('branch refs/heads/')) all.at(-1)!.branch = line.slice('branch refs/heads/'.length);
+    else if (/^locked( |$)/.test(line)) all.at(-1)!.isLocked = true;
+  }
+  return all;
+}
+
+/** Where git itself keeps what it knows of a worktree, in the repository. */
+async function ownFolderOf(common: string, folder: string): Promise<string | null> {
+  const room = join(common, 'worktrees');
+  for (const name of (await readdir(room).catch(ifMissing)) ?? []) {
+    const file = await textIn(join(room, name, 'gitdir'));
+    if (file && dirname(resolve(room, name, file)) === folder) return join(room, name);
+  }
+  return null;
+}
+
+/** What this branch is there, for a folder that nobody can look into. Null when git says that it has another one. */
+async function howThere(common: string, { folder, branch: open }: Listed, branch: string): Promise<string | null> {
+  if (open === branch) return 'open';
+  const own = await ownFolderOf(common, folder);
+  const what = own && (await comesBackTo(own, branch));
+  return what && `in the middle of a ${what}`;
+}
+
+/** Whether a folder is closed for Puffin. Otherwise it was only the moment, such as a git that did not start. */
+async function isClosed(folder: string, error: unknown): Promise<boolean> {
+  if (error instanceof GitError) return error.exitCode !== null || (await access(folder, constants.X_OK).then(() => false, () => true));
+  return !['EMFILE', 'ENFILE', 'EAGAIN'].includes((error as NodeJS.ErrnoException).code ?? '');
+}
+
+/** Of a folder that is not there: how it can come back, and then it would be behind. Null when it was just deleted. */
+async function wayBack({ folder, isLocked }: Listed): Promise<string | null> {
+  const [disk] = /^\/Volumes\/[^/]+/.exec(folder) ?? [];
+  if (disk && !(await isThere(disk))) return 'Connect its disk or remove that worktree';
+  return isLocked ? 'Put that folder back, or unlock and remove that worktree' : null;
+}
+
 /** The folder where this branch is checked out, or null when it is nowhere. */
 async function folderWith(repository: string, branch: string): Promise<string | null> {
   const common = await commonOf(repository);
-  const listed = (await git(repository, ['worktree', 'list', '--porcelain', '-z'])).split('\0').flatMap((line) => (line.startsWith('worktree ') ? [line.slice('worktree '.length)] : []));
+  const all = await worktreesOf(repository);
   // Of a submodule, the list does not name the folder itself.
-  for (const folder of new Set([repository, ...listed])) {
-    if (!(await isThere(folder))) continue;
-    const own = await gitDirOf(folder).catch(nullIfNone);
-    // It lost its connection with the repository, another one took its place, or it has no files.
-    if (!own || (await commonOf(folder)) !== common || realPath((await git(folder, ['rev-parse', '--show-toplevel']).catch(nullIfNone)) ?? common) !== realPath(folder)) continue;
-    // During a rebase or a bisect the branch is not checked out, and git still comes back to it.
-    for (const name of ['rebase-merge/head-name', 'rebase-apply/head-name', 'BISECT_START']) {
-      const at = await textIn(join(own, name));
-      if (at === branch || at === `refs/heads/${branch}`) throw refuse(`You are in the middle of a ${name.startsWith('BISECT') ? 'bisect' : 'rebase'} of ${branch} in ${folder}. Nothing was changed.`, 'Finish or abort it, then accept again.');
+  for (const folder of new Set([repository, ...all.map((one) => one.folder)])) {
+    const listed = folder === repository ? undefined : all.find((one) => one.folder === folder);
+    const how = () => listed && howThere(common, listed, branch);
+    let own: string | null;
+    try {
+      if (!(await isThere(folder))) {
+        const fix = listed && (await wayBack(listed));
+        const what = fix && (await how());
+        if (what) throw new ClosedError(folder, branch, what, fix);
+        continue;
+      }
+      own = await gitDirOf(folder).catch(nullIfNone);
+      // It lost its connection with the repository, another one took its place, or it has no files.
+      if (!own || (await commonOf(folder)) !== common || realPath((await git(folder, ['rev-parse', '--show-toplevel']).catch(nullIfNone)) ?? common) !== realPath(folder)) continue;
+    } catch (error) {
+      if (!listed || error instanceof ClosedError) throw error;
+      const what = await how();
+      if (!what) continue; // It has another branch, and nobody has to go in there.
+      throw (await isClosed(folder, error)) ? new ClosedError(folder, branch, what, 'Give Puffin access to it or remove that worktree') : error;
     }
+    // During a rebase or a bisect the branch is not checked out, and git still comes back to it.
+    const what = await comesBackTo(own, branch);
+    if (what) throw refuse(`You are in the middle of a ${what} of ${branch} in ${folder}. Nothing was changed.`, 'Finish or abort it, then accept again.');
     if ((await git(folder, ['symbolic-ref', '--quiet', 'HEAD']).catch(nullIfNone)) !== `refs/heads/${branch}`) continue;
     for (const [name, what] of [['MERGE_HEAD', 'merge'], ['CHERRY_PICK_HEAD', 'cherry-pick'], ['REVERT_HEAD', 'revert']] as const) {
       if (await isThere(join(own, name))) throw refuse(`You are in the middle of a ${what} in ${folder}. Nothing was changed.`, 'Finish or abort it, then accept again.');
