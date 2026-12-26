@@ -24,6 +24,18 @@ const isInPlace = (web: Browsing, of?: string) =>
     })
     .toBeLessThanOrEqual(1);
 const isAway = (web: Browsing) => expect.poll(() => views(web)).toEqual([]);
+/** Not only for the moment in which things move. */
+async function staysAway(web: Browsing) {
+  await pause(1000);
+  expect(await views(web)).toEqual([]);
+}
+
+/** So that the sidebar lies over the panes. The window itself does not get that small, but everything in it can be larger. */
+async function makeNarrow(web: Browsing) {
+  await web.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(720, 700));
+  for (let step = 0; step < 4; step++) await command(web, 'zoom in');
+  await expect.poll(() => web.window.evaluate(() => innerWidth)).toBeLessThan(580);
+}
 
 async function command(web: Browsing, text: string) {
   await web.window.keyboard.press('Meta+k');
@@ -69,17 +81,34 @@ test('a real page lies exactly in its tab, and makes way for everything that flo
   await isInPlace(web);
 
   // In a narrow window the sidebar lies over the panes.
-  await web.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(700, 700));
+  await makeNarrow(web);
   const isOpen = () => window.evaluate(() => !document.body.classList.contains('noside'));
   if (await isOpen()) await command(web, 'sidebar');
   await isInPlace(web);
   await command(web, 'sidebar');
-  await isAway(web);
+  await staysAway(web);
   await command(web, 'sidebar');
   await isInPlace(web);
 
   await window.getByRole('tab', { name: 'Garden' }).press('Delete');
   await isAway(web);
+});
+
+test('in a narrow window a real page does not lie over the open sidebar, also straight after a restart', async ({ web }) => {
+  const { window } = web;
+  await command(web, 'open a browser');
+  await window.getByRole('textbox', { name: 'Address' }).fill(web.near("/run?document.title='Garden'"));
+  await window.keyboard.press('Enter');
+  await expect(window.getByRole('tab', { name: 'Garden' })).toBeVisible();
+  await makeNarrow(web);
+  if (await window.evaluate(() => document.body.classList.contains('noside'))) await command(web, 'sidebar');
+  await staysAway(web);
+  await window.reload();
+  await expect(window.locator('.webbody')).toBeVisible();
+  await expect(window.getByRole('tab', { name: 'Garden' })).toBeVisible();
+  await staysAway(web);
+  await command(web, 'sidebar');
+  await isInPlace(web);
 });
 
 test('a real page has the corners of its place, also after another theme', async ({ web }) => {

@@ -37,8 +37,6 @@ export class Stage {
   private soon?: ReturnType<typeof setTimeout>;
   private readonly pace: ReturnType<typeof setInterval>;
   private readonly over = document.getElementById('over')!;
-  /** In a narrow window it lies over the working area. */
-  private readonly sidebar = document.getElementById('side')!;
   private readonly stops: (() => void)[];
 
   constructor(
@@ -99,7 +97,9 @@ export class Stage {
 
   /** By where it will be, not by where its entrance is now. */
   private isCovered(x: number, y: number, width: number, height: number) {
-    return [this.sidebar, ...this.over.children].some((one) => {
+    // In a narrow window the open sidebar lies over the working area. A closed one keeps its size there. At the start
+    // the working area is drawn first, so the sidebar is looked up each time.
+    return [side.get().isOpen && document.getElementById('side'), ...this.over.children].some((one) => {
       if (!(one instanceof HTMLElement) || one.matches('.sr, .snack:not(.on)')) return false;
       const { offsetLeft: left, offsetTop: top, offsetWidth, offsetHeight } = one;
       return left < x + width && left + offsetWidth > x && top < y + height && top + offsetHeight > y;
