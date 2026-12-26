@@ -7,7 +7,8 @@ import { setImmediate as nextMoment } from 'node:timers/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { ProblemError } from '../protocol/index.ts';
 import { cloneExactly, namedElsewhere } from './clone.ts';
-import { asInput, git, GitError, gitFoldersOf, inOneCase, LOCKED, seeAllFiles, withOwnSettings, type InCopy } from './git.ts';
+import { commitAt, isAncestor } from './commits.ts';
+import { asInput, git, GitError, gitFoldersOf, inOneCase, LOCKED, nullIfNone, seeAllFiles, withOwnSettings, type InCopy } from './git.ts';
 import { digestOf, flush, identityOf, ifMissing, isWithin, keptIn, keptInGit, linkNew, moveAside, retell, statOf, writeWhole, type KeptThing } from './kept.ts';
 import { identify, type AgentProcess } from './leftovers.ts';
 import { logFault } from './log.ts';
@@ -125,6 +126,11 @@ export class AwayError extends ProblemError {
 
 const refuse = (message: string, fix: string) => new ProblemError('cannot-accept', message, fix);
 const BUSY = () => refuse('Another git command is busy in your folder. Nothing was changed.', 'Try again when it is done.');
+/** For who can go on without it. That git could not look is no refusal, and stays an error. */
+const nullIfRefused = (error: unknown) => {
+  if (error instanceof ProblemError) return null;
+  throw error;
+};
 
 /** A version of a file that the user saved while Puffin was replacing it, and where it is now. */
 export interface Saved {
@@ -178,7 +184,7 @@ export async function isLeftOut(take: Take): Promise<boolean> {
 
 /** The folder in which this is half done, also when the user has another branch there now. */
 async function halfDoneIn(take: Take): Promise<string | null> {
-  const now = await folderFor(take).catch(() => null);
+  const now = await folderFor(take).catch(nullIfRefused);
   for (const folder of new Set([take.at?.folder, now])) {
     const list = folder && (await halfDoneList((await gitPlacesFor(folder)).room));
     if (list && isOf(list, take)) return folder;
@@ -196,7 +202,7 @@ export async function leaveAsChanges(take: Take, saved: Saved[] = []): Promise<b
   if (!folder) return moveBranch(undoing(take)).then(() => false);
   let isLeft = false;
   await locked(take, folder, saved, async (_, still) => {
-    const at = await checkBranch(take).catch(() => null); // Null when the user went on without it.
+    const at = await checkBranch(take).catch(nullIfRefused); // Null when the user went on without it.
     if (at === 'there') await moveBranch(undoing(take));
     isLeft = [...(await stateOf(folder, await changesOf(take), new Set(), still, take.files)).values()].some(({ isNew, isOld }) => isNew && !isOld);
   });
@@ -514,10 +520,10 @@ interface List {
 const isOf = (list: List, take: Take) =>
   (list.entries || take.files ? list.of === take.of : true) &&
   [take, undoing(take)].some((one) => list.branch === one.branch && list.switchTo === one.switchTo && list.from === one.from && list.to === one.to);
-const readListIn = async (room: string): Promise<List | null> => ((await exists(listIn(room))) ? (JSON.parse(await readFile(listIn(room), 'utf8')) as List) : null);
+const readListIn = async (room: string): Promise<List | null> => ((await isThere(listIn(room))) ? (JSON.parse(await readFile(listIn(room), 'utf8')) as List) : null);
 
 /** Null also when it was finished or undone, and only could not be put away. */
-const halfDoneList = async (room: string) => ((await exists(indexIn(room))) ? readListIn(room) : null);
+const halfDoneList = async (room: string) => ((await isThere(indexIn(room))) ? readListIn(room) : null);
 
 /** Only these can have moved away. Another name can be the same file, where capitals do not count. */
 const hadOld = (steps: Step[]) => steps.filter(({ old }) => old !== null);
@@ -636,7 +642,7 @@ export async function clearLeft(repository: string, kept: string | null, isListe
 
 /** After a crash before anything of it was done: opens the lock that is left, and takes away what git had made for it. */
 export async function tidyAfter(take: Take) {
-  const now = await folderFor(take).catch(() => null);
+  const now = await folderFor(take).catch(nullIfRefused);
   for (const folder of new Set([take.at?.folder, now])) {
     if (!folder || !(await exists(folder))) continue;
     const { own, room } = await gitPlacesFor(folder);
@@ -678,7 +684,10 @@ async function locked(take: Take, folder: string, saved: Saved[], work: (places:
     if (half && !isOurs) {
       // Of an engine with other data, that was cut off. It can begin again.
       await putBack(folder, room, half.steps, half.rights);
-      if (!half.entries) await moveBranch(undoing({ ...half, repositoryId: '', repository: folder })).catch(() => {}); // It did not move yet, or went on.
+      if (!half.entries) await moveBranch(undoing({ ...half, repositoryId: '', repository: folder })).catch((error: unknown) => {
+        // It did not move yet, or went on. Otherwise the files are back and the branch is not, and the next one does this again.
+        if (!(error instanceof ProblemError) || error.message === BUSY().message) throw error;
+      });
       await writeWhole(listIn(room), JSON.stringify({ ...half, canComeBack: false } satisfies List)); // It is back already.
       await markOver(room);
     }
@@ -713,7 +722,7 @@ const PARTS = ['old', 'new', 'undone'];
 
 /** Makes an empty room. The list stays until there is a new one, or a second crash would hide the first. */
 async function clearRoom(take: Take, folder: string, common: string, room: string, saved: Saved[]) {
-  if ((await exists(join(room, 'old'))) && (await Promise.all(PARTS.map((name) => filesIn(room, name).catch(() => [])))).some(({ length }) => length)) {
+  if ((await exists(join(room, 'old'))) && (await Promise.all(PARTS.map((name) => filesIn(room, name).catch(ifMissing)))).some((files) => files?.length)) {
     const gone = join(room, `gone-${randomUUID().slice(0, 8)}`);
     await mkdir(gone);
     const list = await readListIn(room);
@@ -773,6 +782,8 @@ function inOurWords(error: unknown): Error {
 }
 
 const exists = (path: string) => lstat(path).then(() => true, () => false);
+/** The same, but it fails when the system does not say. */
+const isThere = async (path: string) => (await lstat(path).catch(ifMissing)) !== null;
 const gitDirOf = (folder: string) => git(folder, ['rev-parse', '--absolute-git-dir']);
 const commonOf = async (folder: string) => realPath(resolve(folder, await git(folder, ['rev-parse', '--git-common-dir'])));
 
@@ -780,7 +791,7 @@ const commonOf = async (folder: string) => realPath(resolve(folder, await git(fo
 export async function unfinishedIn(folder: string): Promise<'merge' | 'rebase' | 'git am' | 'cherry-pick' | 'revert' | 'bisect' | null> {
   const own = await gitDirOf(folder);
   for (const [name, what] of [['rebase-merge', 'rebase'], ['rebase-apply/applying', 'git am'], ['rebase-apply', 'rebase'], ['MERGE_HEAD', 'merge'], ['CHERRY_PICK_HEAD', 'cherry-pick'], ['REVERT_HEAD', 'revert'], ['BISECT_START', 'bisect']] as const) {
-    if (await exists(join(own, name))) return what;
+    if (await isThere(join(own, name))) return what;
   }
   return null;
 }
@@ -799,8 +810,8 @@ async function folderWith(repository: string, branch: string): Promise<string | 
   const listed = (await git(repository, ['worktree', 'list', '--porcelain', '-z'])).split('\0').flatMap((line) => (line.startsWith('worktree ') ? [line.slice('worktree '.length)] : []));
   // Of a submodule, the list does not name the folder itself.
   for (const folder of new Set([repository, ...listed])) {
-    if (!(await exists(folder))) continue;
-    const places = await gitFoldersOf(folder).catch(() => null);
+    if (!(await isThere(folder))) continue;
+    const places = await gitFoldersOf(folder).catch(nullIfNone);
     // It lost its connection with the repository, another one took its place, or it has no files.
     if (!places || places.common !== common || places.top !== realPath(folder)) continue;
     const { own } = places;
@@ -809,9 +820,9 @@ async function folderWith(repository: string, branch: string): Promise<string | 
       const at = await textIn(join(own, name));
       if (at === branch || at === `refs/heads/${branch}`) throw refuse(`You are in the middle of a ${name.startsWith('BISECT') ? 'bisect' : 'rebase'} of ${branch} in ${folder}. Nothing was changed.`, 'Finish or abort it, then accept again.');
     }
-    if ((await git(folder, ['symbolic-ref', '--quiet', 'HEAD']).catch(() => '')) !== `refs/heads/${branch}`) continue;
+    if ((await git(folder, ['symbolic-ref', '--quiet', 'HEAD']).catch(nullIfNone)) !== `refs/heads/${branch}`) continue;
     for (const [name, what] of [['MERGE_HEAD', 'merge'], ['CHERRY_PICK_HEAD', 'cherry-pick'], ['REVERT_HEAD', 'revert']] as const) {
-      if (await exists(join(own, name))) throw refuse(`You are in the middle of a ${what} in ${folder}. Nothing was changed.`, 'Finish or abort it, then accept again.');
+      if (await isThere(join(own, name))) throw refuse(`You are in the middle of a ${what} in ${folder}. Nothing was changed.`, 'Finish or abort it, then accept again.');
     }
     return folder;
   }
@@ -819,7 +830,7 @@ async function folderWith(repository: string, branch: string): Promise<string | 
 }
 
 async function textIn(path: string): Promise<string | null> {
-  const file = await open(path).catch(() => null);
+  const file = await open(path).catch(ifMissing);
   if (!file) return null;
   try {
     return (await file.readFile('utf8')).trim();
@@ -828,14 +839,14 @@ async function textIn(path: string): Promise<string | null> {
   }
 }
 
-const commitIn = (folder: string) => git(folder, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']).catch(() => null);
-const commitOf = (repository: string, branch: string) => git(repository, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}^{commit}`]).catch(() => null);
+const commitIn = (folder: string) => commitAt(folder, 'HEAD');
+const commitOf = (repository: string, branch: string) => commitAt(repository, `refs/heads/${branch}`);
 
 /** Whether the branch still has to move, is there already, or has newer commits on top of that. */
 async function checkBranch({ repository, branch, from, to, isUndo, isNewBranch, switchTo, files }: Take): Promise<'before' | 'there' | 'further'> {
   if (files || switchTo !== undefined) {
-    const [open, commit] = await Promise.all([git(repository, ['symbolic-ref', '--quiet', 'HEAD']).catch(() => ''), commitIn(repository)]);
-    const isOn = (name: string, at: string) => open === (name && `refs/heads/${name}`) && commit === at;
+    const [open, commit] = await Promise.all([git(repository, ['symbolic-ref', '--quiet', 'HEAD']).catch(nullIfNone), commitIn(repository)]);
+    const isOn = (name: string, at: string) => (open ?? '') === (name && `refs/heads/${name}`) && commit === at;
     if (files ? commit === from : isOn(branch, from)) return 'before';
     if (switchTo !== undefined && isOn(switchTo, to)) return 'there';
     throw refuse('Another branch or commit is open in your folder now. Nothing was changed.', 'Try again.');
@@ -844,7 +855,7 @@ async function checkBranch({ repository, branch, from, to, isUndo, isNewBranch, 
   if (isNewBranch && now) await checkIsOurs(repository, branch, isUndo ? from : to, now);
   if (now === (isNewBranch && !isUndo ? null : from)) return 'before';
   if (now === (isNewBranch && isUndo ? null : to)) return 'there';
-  if (now && !isUndo && (await git(repository, ['merge-base', '--is-ancestor', to, now]).then(() => true, () => false))) return 'further';
+  if (now && !isUndo && (await isAncestor(repository, to, now))) return 'further';
   throw refuse(now ? `${branch} just got another commit. Nothing was changed.` : `The branch ${branch} is not there any more. Nothing was changed.`, 'Try again.');
 }
 
@@ -853,7 +864,7 @@ const MARK = 'puffin: accept';
 
 /** Throws when a new branch is not the one that we made. At another commit than ours it can be ours with commits of the user on top. */
 async function checkIsOurs(repository: string, branch: string, made: string, now: string) {
-  const moves = (await git(repository, ['reflog', 'show', '--format=%gs', `refs/heads/${branch}`, '--']).catch(() => '')).split('\n');
+  const moves = (await git(repository, ['reflog', 'show', '--format=%gs', `refs/heads/${branch}`, '--'])).split('\n');
   if (now === made ? moves[0] !== MARK : !moves.includes(MARK)) throw refuse(`There is a branch ${branch} already. Nothing was changed.`, 'Choose another name.');
 }
 
@@ -1007,7 +1018,7 @@ const isHeld = (holder: Holder | 'git' | null) => holder === 'git' || (holder !=
 
 /** Null when there is no lock, and "git" when it is not one of ours. */
 async function holderOf(lock: string): Promise<Holder | 'git' | null> {
-  const text = await textIn(lock);
+  const text = await textIn(lock).catch(() => null);
   if (text === null) return (await exists(lock)) ? 'git' : null;
   try {
     const found = JSON.parse(text) as Holder | null;
@@ -1222,7 +1233,7 @@ async function makeFiles(folder: string, commit: string, changes: Change[], wait
       if (to.mark.toUpperCase() === 'S') skipped.push(path);
     }
     await changeIndex(run, changes);
-    const isSparse = (await run(['config', '--type=bool', '--get', 'core.sparseCheckout']).catch(() => '')) === 'true';
+    const isSparse = (await run(['config', '--type=bool', '--get', 'core.sparseCheckout']).catch(nullIfNone)) === 'true';
     const added = isSparse ? changes.filter(({ from, to }) => !from && to).map(({ path }) => path) : [];
     if (added.length) {
       const inside = new Set((await run(['sparse-checkout', 'check-rules', '-z'], asInput(added))).split('\0'));
@@ -1352,7 +1363,7 @@ async function giveBack(folder: string, path: string, from: string, rights: Righ
   } catch (error) {
     if (!IN_THE_WAY.has((error as NodeJS.ErrnoException).code ?? '')) throw error;
     const [mine, theirs] = await Promise.all([join(from, path), place].map((one) => lstat(one).catch(() => null)));
-    if (mine?.ino !== theirs?.ino) return; // The user has another one there. This one stays with us.
+    if (!mine || mine.ino !== theirs?.ino) return; // The user has another one there. This one stays with us.
   }
   await unlink(join(from, path)); // It has its first name again.
 }

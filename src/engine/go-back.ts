@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rmdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { KeptCommit } from '../protocol/index.ts';
 import { cloneExactly } from './clone.ts';
-import { git, withOwnSettings } from './git.ts';
+import { git, nullIfNone, withOwnSettings } from './git.ts';
 import { logFault } from './log.ts';
 import { deleteKept, digestOf, isWithin, moveAside, newHeldRef, statOf } from './kept.ts';
 import { entriesIn, filesIn, keepStaged, same } from './take.ts';
@@ -110,7 +110,7 @@ async function onlyIn(top: string, to: string, head: string): Promise<KeptCommit
   const mine = (await git(top, ['log', '--no-show-signature', '--right-only', '--cherry-pick', '--format=%H%x00%s', `${to}...${head}`, '--'])).split('\n').filter(Boolean).map((line) => ({ id: line.split('\0')[0]!, title: line.split('\0')[1]! }));
   if (!mine.length) return [];
   // The branch that is open goes back too. Before `--branches`, `--exclude` takes its name without `refs/heads/`.
-  const open = await git(top, ['symbolic-ref', '--quiet', 'HEAD']).catch(() => null);
+  const open = await git(top, ['symbolic-ref', '--quiet', 'HEAD']).catch(nullIfNone);
   return without(mine, await git(top, ['rev-list', head, '--not', to, ...(open ? [`--exclude=${open.replace(/^refs\/heads\//, '')}`] : []), '--branches', '--tags', '--remotes']));
 }
 const onNoBranch = async (top: string, commits: KeptCommit[]) => without(commits, await git(top, ['rev-list', ...commits.map(({ id }) => id), '--not', 'HEAD', '--branches', '--tags', '--remotes']));
