@@ -18,7 +18,7 @@ export const WATCH_QUESTIONS = {
   full: `query Full($owner: String!, $name: String!, $number: Int!, $threads: String, $comments: String, $reviews: String) { viewer { login } repository(owner: $owner, name: $name) { nameWithOwner
     pullRequest(number: $number) { number url title state updatedAt headRefName headRefOid baseRefName viewerDidAuthor headRepository { nameWithOwner }
       reviewRequests(first: 100) { nodes { requestedReviewer { ... on User { login } } } }
-      reviewThreads(first: 50, after: $threads) { ${PAGE} nodes { id isResolved viewerCanResolve path line originalLine comments(last: 60) { nodes { ${COMMENT} databaseId state } } } }
+      reviewThreads(first: 50, after: $threads) { ${PAGE} nodes { id isResolved viewerCanResolve path line originalLine start: comments(first: 1) { nodes { ${COMMENT} databaseId state } } comments(last: 60) { totalCount nodes { ${COMMENT} databaseId state } } } }
       comments(first: 100, after: $comments) { ${PAGE} nodes { ${COMMENT} } }
       reviews(first: 100, after: $reviews) { ${PAGE} nodes { ${COMMENT} state submittedAt } } } } }`,
   mayWrite: `query MayWrite($owner: String!, $name: String!, $login: String!) { repository(owner: $owner, name: $name) { nameWithOwner
@@ -50,6 +50,10 @@ interface Page<T> {
   pageInfo: { hasNextPage: boolean; endCursor: string | null };
   nodes: (T | null)[];
 }
+interface OnCodeNode extends CommentNode {
+  databaseId: number | null;
+  state: string;
+}
 interface ThreadNode {
   id: string;
   isResolved: boolean;
@@ -57,7 +61,9 @@ interface ThreadNode {
   path: string;
   line: number | null;
   originalLine: number | null;
-  comments: { nodes: ((CommentNode & { databaseId: number | null; state: string }) | null)[] };
+  /** Its first comment, also when it has more than are asked for. */
+  start: { nodes: (OnCodeNode | null)[] };
+  comments: { totalCount: number; nodes: (OnCodeNode | null)[] };
 }
 interface PullNode {
   number: number;
@@ -98,8 +104,10 @@ export interface Talk {
   line: number | null;
   isResolved: boolean;
   canResolve: boolean;
-  /** Oldest first. */
+  /** Oldest first. The first one began it. */
   said: Written[];
+  /** How many came after the first one that are not here. */
+  more: number;
   /** For an answer in the thread. */
   replyTo: number | null;
 }
@@ -142,11 +150,12 @@ export async function askFull(github: GitHub, at: Address, number: number): Prom
     if (!repository) throw noRepository(at);
     const one = repository.pullRequest;
     if (!one) throw new ProblemError('not-found', `${named(at)} has no pull request ${number}.`);
-    const plain = { path: null, line: null, isResolved: false, canResolve: false, replyTo: null };
+    const plain = { path: null, line: null, isResolved: false, canResolve: false, more: 0, replyTo: null };
     for (const thread of one.reviewThreads.nodes) {
       // What the user did not send yet is not said yet.
-      const said = (thread?.comments.nodes ?? []).filter((it) => it && it.state !== 'PENDING').map((it) => it!);
-      if (thread && said.length) talks.push({ kind: 'thread', id: thread.id, path: thread.path, line: thread.line ?? thread.originalLine, isResolved: thread.isResolved, canResolve: thread.viewerCanResolve, said: said.map(written), replyTo: said[0]!.databaseId });
+      const all = [...new Map([...(thread?.start.nodes ?? []), ...(thread?.comments.nodes ?? [])].flatMap((it) => (it ? [[it.id, it]] : []))).values()];
+      const said = all.filter(({ state }) => state !== 'PENDING');
+      if (thread && said.length) talks.push({ kind: 'thread', id: thread.id, path: thread.path, line: thread.line ?? thread.originalLine, isResolved: thread.isResolved, canResolve: thread.viewerCanResolve, said: said.map(written), more: Math.max(0, thread.comments.totalCount - all.length), replyTo: said[0]!.databaseId });
     }
     for (const it of one.comments.nodes) if (it) talks.push({ kind: 'comment', id: it.id, ...plain, said: [written(it)] });
     for (const it of one.reviews.nodes) if (it?.submittedAt && it.body.trim()) talks.push({ kind: 'review', id: it.id, ...plain, said: [written(it)] });

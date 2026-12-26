@@ -60,6 +60,31 @@ test('a round is told in one line that opens, comments of others do not look lik
   await expect(garden.view.locator('.about')).toContainText('Pull request 41');
 });
 
+test('threads are the same in the form and in the chat of the watch', async ({ garden }) => {
+  await openPull(garden, 'Water the beds at night');
+  await garden.view.getByRole('button', { name: 'Watch', exact: true }).click();
+  const old = garden.view.getByRole('group', { name: 'Of the comments that are there already, work on' });
+  // One for each thread, with all that was said in it. A solved one is over.
+  await expect(old.getByRole('checkbox')).toHaveCount(3);
+  await expect(old.locator('label').first()).toContainText(/noor Does this wait.*you Not yet.*kim An hour is fine/s);
+  await old.getByRole('checkbox').first().check();
+  // What was chosen stays while another tab is in front.
+  await openPull(garden, 'Read the soil data');
+  await garden.tab('Water the beds at night').click();
+  await expect(old.getByRole('checkbox').first()).toBeChecked();
+  await garden.view.getByRole('button', { name: 'Start watching' }).click();
+  const thread = garden.view.getByRole('group', { name: 'Comments on src/water/plan.ts:2' });
+  await expect(thread.getByRole('article')).toHaveCount(3);
+  await expect(thread.getByRole('article', { name: 'Reply by you' })).toContainText('Is an hour before enough?');
+  await expect(garden.view.getByRole('group', { name: 'Comments on src/water/pump.ts:2' })).toContainText('12 comments of this thread are not shown.');
+  for (const theme of ['light mode', 'dark mode', 'ledger']) {
+    await garden.palette(theme);
+    await garden.settled();
+    expect.soft((await weakText(garden.page)).weak, theme).toEqual([]);
+    if (process.env.PUFFIN_SHOTS) await garden.page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/watch threads ${theme}.png` });
+  }
+});
+
 test('when it stops it says why, and goes on with the words of the user', async ({ garden }) => {
   await watch(garden, 'Warn two days before');
   const card = garden.view.getByRole('region', { name: 'The agent does not agree' });

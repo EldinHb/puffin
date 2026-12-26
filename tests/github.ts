@@ -14,6 +14,9 @@ export interface Remark {
   author: string;
   body: string;
   editor?: string;
+  /** The user did not send it yet. */
+  pending?: boolean;
+  at?: string;
 }
 
 export interface Pull {
@@ -28,6 +31,8 @@ export interface Pull {
   draft: boolean;
   author: string;
   threads?: { id: string; resolved: boolean; path: string; line: number; comments: Remark[] }[];
+  /** How many threads there are that it does not give. */
+  olderThreads?: number;
   comments?: Remark[];
   verdicts?: Remark[];
   /** Whom GitHub asks for a review. Each request is noted in `requests`. */
@@ -170,13 +175,17 @@ process.stdin.on('data', (piece) => (input += piece)).on('end', async () => {
       case 'Full': return answer({ pullRequest: pull && this.whole(at, pull) }, { viewer: { login: this.me } });
       case 'Read': {
         const issue = repo.issues.find(({ number }) => number === given.number);
-        if (issue) return answer({ issueOrPullRequest: { __typename: 'Issue', number: issue.number, url: `${URL_OF}/${at}/issues/${issue.number}`, title: issue.title, body: issue.body, author: person(issue.author), comments: { nodes: issue.comments.map((body, index) => ({ id: `c${index}`, createdAt: AT, body, author: null })) } } });
+        const about = ({ body, author }: { body: string; author: string }) => ({ body, createdAt: AT, viewerDidAuthor: author === this.me, author: person(author) });
+        const list = (nodes: object[], older = 0) => ({ totalCount: nodes.length + older, nodes });
+        if (issue) return answer({ issueOrPullRequest: { __typename: 'Issue', number: issue.number, url: `${URL_OF}/${at}/issues/${issue.number}`, title: issue.title, ...about(issue), comments: list(issue.comments.map((body, index) => ({ id: `c${index}`, createdAt: AT, viewerDidAuthor: false, body, author: null }))) } });
         if (!pull) return answer({ issueOrPullRequest: null });
+        const old = { id: 't1', createdAt: '2026-12-23T10:00:00Z', viewerDidAuthor: false, state: 'SUBMITTED', body: 'Why?', author: person('noor') };
+        const remark = (one: Remark) => ({ ...about(one), id: one.id, createdAt: one.at ?? AT, state: one.pending ? 'PENDING' : 'SUBMITTED' });
         return answer({ issueOrPullRequest: {
-          __typename: 'PullRequest', number: pull.number, url: urlOf(at, pull), title: pull.title, body: pull.body, state: pull.state, headRefOid: pull.headOid, baseRefName: pull.base, author: person(pull.author), comments: { nodes: [] },
-          reviews: { nodes: [{ id: 'r1', submittedAt: AT, body: 'Looks fine.\r\n', author: person('robot[bot]') }, { id: 'r2', submittedAt: null, body: 'Not sent yet', author: person(this.me) }] },
-          reviewThreads: { nodes: [{ isResolved: true, path: 'a.txt', line: null, originalLine: 2, comments: { nodes: [{ id: 't1', createdAt: '2026-12-23T10:00:00Z', body: 'Why?', author: person('noor') }] } },
-            ...(pull.threads ?? []).map((one) => ({ isResolved: one.resolved, path: one.path, line: one.line, originalLine: one.line, comments: { nodes: one.comments.map(({ id, body, author }) => ({ id, createdAt: AT, body, author: person(author) })) } }))] },
+          __typename: 'PullRequest', number: pull.number, url: urlOf(at, pull), title: pull.title, ...about(pull), state: pull.state, headRefOid: pull.headOid, baseRefName: pull.base, comments: list((pull.comments ?? []).map(remark)),
+          reviews: list([{ ...about({ body: 'Looks fine.\r\n', author: 'robot[bot]' }), id: 'r1', submittedAt: AT }, { ...about({ body: 'Not sent yet', author: this.me }), id: 'r2', submittedAt: null }]),
+          reviewThreads: list([{ id: 'T0', isResolved: true, path: 'a.txt', line: null, originalLine: 2, start: { nodes: [old] }, comments: list([old]) },
+            ...(pull.threads ?? []).map((one) => ({ id: one.id, isResolved: one.resolved, path: one.path, line: one.line, originalLine: one.line, start: { nodes: one.comments.slice(0, 1).map(remark) }, comments: { totalCount: one.comments.length, nodes: one.comments.slice(-50).map(remark) } }))], pull.olderThreads),
         } });
       }
     }
@@ -188,13 +197,16 @@ process.stdin.on('data', (piece) => (input += piece)).on('end', async () => {
   /** Another one as soon as anything is different. */
   private changedAt = (one: Pull) => createHash('sha256').update(JSON.stringify([one, this.headOf(one)])).digest('hex');
 
+  /** As GitHub gives the first and the last 60 of a thread. */
+  private within = (all: object[]) => ({ start: { nodes: all.slice(0, 1) }, comments: { totalCount: all.length, nodes: all.slice(-60) } });
+
   private whole(at: string, one: Pull) {
     const page = (nodes: object[]) => ({ pageInfo: { hasNextPage: false, endCursor: null }, nodes });
     const remark = ({ id, author, body, editor }: Remark) => ({ id, databaseId: Number(id.replace(/\D/g, '')), body, url: `${urlOf(at, one)}#${id}`, createdAt: AT, lastEditedAt: editor ? AT : null, viewerDidAuthor: author === this.me, author: person(author), editor: editor ? person(editor) : null });
     return {
       number: one.number, url: urlOf(at, one), title: one.title, state: one.state, updatedAt: this.changedAt(one), headRefName: one.head, headRefOid: this.headOf(one), baseRefName: one.base, viewerDidAuthor: one.author === this.me, headRepository: { nameWithOwner: one.from },
       reviewRequests: { nodes: (one.asked ?? []).map((login) => ({ requestedReviewer: { login } })) },
-      reviewThreads: page((one.threads ?? []).map((thread) => ({ id: thread.id, isResolved: thread.resolved, viewerCanResolve: true, path: thread.path, line: thread.line, originalLine: thread.line, comments: { nodes: thread.comments.map((it) => ({ ...remark(it), state: 'SUBMITTED' })) } }))),
+      reviewThreads: page((one.threads ?? []).map((thread) => ({ id: thread.id, isResolved: thread.resolved, viewerCanResolve: true, path: thread.path, line: thread.line, originalLine: thread.line, ...this.within(thread.comments.map((it) => ({ ...remark(it), state: 'SUBMITTED' }))) }))),
       comments: page((one.comments ?? []).map(remark)),
       reviews: page((one.verdicts ?? []).map((it) => ({ ...remark(it), state: 'COMMENTED', submittedAt: AT }))),
     };
@@ -213,7 +225,7 @@ process.stdin.on('data', (piece) => (input += piece)).on('end', async () => {
     }
     const made: Remark = { id: `c${++this.count}`, author: this.me, body: given.body };
     if (comment) {
-      const thread = pull.threads?.find(({ comments }) => comments.some(({ id }) => id.replace(/\D/g, '') === comment));
+      const thread = pull.threads?.find(({ comments: [first] }) => first!.id.replace(/\D/g, '') === comment); // Only the first one takes replies.
       if (!thread) return refused(404, { message: 'Not Found' });
       thread.comments.push(made);
     } else (pull.comments ??= []).push(made);
@@ -221,7 +233,7 @@ process.stdin.on('data', (piece) => (input += piece)).on('end', async () => {
   }
 
   private issue = (at: string, one: Repo['issues'][number]) => ({
-    number: one.number, url: `${URL_OF}/${at}/issues/${one.number}`, title: one.title, updatedAt: AT, author: person(one.author), labels: { nodes: [{ name: 'bug' }] }, comments: { totalCount: one.comments.length }, repository: { nameWithOwner: at },
+    number: one.number, url: `${URL_OF}/${at}/issues/${one.number}`, title: one.title, updatedAt: AT, viewerDidAuthor: one.author === this.me, author: person(one.author), labels: { nodes: [{ name: 'bug' }] }, comments: { totalCount: one.comments.length }, repository: { nameWithOwner: at },
   });
 
   private change(name: string, given: Record<string, never>) {

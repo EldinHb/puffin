@@ -10,8 +10,8 @@ import { link } from './repository.ts';
 
 // Puffin works on the comments of a pull request by itself, after the user agreed with what that means.
 
-export async function startWatch(url: string, params: CallParams<typeof git, 'watch'>) {
-  await act(url, async () => {
+export function startWatch(url: string, params: CallParams<typeof git, 'watch'>) {
+  return act(url, async () => {
     const { chatId } = await link.call('watch', params);
     focusInside(openChat(chatId).id);
     say('Puffin watches this pull request');

@@ -115,14 +115,17 @@ button.place.copy:hover { box-shadow: inset 0 0 0 1px currentColor; }
 .log.pushed li { padding: 4px 2px; }
 
 /* GitHub */
-.item .says { max-width: 45%; overflow: hidden; text-overflow: ellipsis; }
+.item .two > * { display: block; overflow: hidden; text-overflow: ellipsis; line-height: 1.35; }
 .finder { margin: 2px 0 6px; background: var(--surface-container-lowest); }
 .source h2 { overflow-wrap: anywhere; }
 .source .turning .ic { animation: turn 1s linear infinite; }
 .facts { display: flex; flex-wrap: wrap; gap: 6px; }
 .facts > span { padding: 3px 12px; border-radius: var(--r-full); background: var(--surface-container-high); font-size: var(--t-small); overflow-wrap: anywhere; }
-.facts code, .said > code { font: 12px var(--font-code); overflow-wrap: anywhere; }
+.facts code, .said code.where { font: 12px var(--font-code); overflow-wrap: anywhere; }
 .said { display: flex; flex-direction: column; gap: 6px; padding: 14px 18px; border-radius: var(--r-l); background: var(--card); min-width: 0; }
+.said article { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.said .replies { display: flex; flex-direction: column; gap: 14px; margin: 8px 0 0 2px; padding-left: 16px; border-left: 2px solid var(--outline-variant); min-width: 0; }
+.said > .fold { align-self: flex-start; max-width: 100%; text-align: left; overflow-wrap: anywhere; }
 .said b { font-weight: 600; color: var(--on-surface); }
 .source .promptform .setting { max-width: 320px; }
 .tickline { flex-direction: row !important; align-items: center; gap: 10px !important; cursor: pointer; }
@@ -142,6 +145,8 @@ button.place.copy:hover { box-shadow: inset 0 0 0 1px currentColor; }
 .promptform legend, .watchcard legend { padding: 0 0 6px; }
 .tickline { display: flex; min-width: 0; }
 .tickline > :not(input) { min-width: 0; overflow-wrap: anywhere; }
+.tickline > span > span { display: block; }
+.tickline > span > span + span { margin-top: 4px; padding-left: 12px; }
 .source .setting small { display: block; }
 .watchcard form { display: flex; flex-direction: column; align-items: stretch; gap: 12px; }
 .watchcard pre { max-height: 220px; overflow: auto; }

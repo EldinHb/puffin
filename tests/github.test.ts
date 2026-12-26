@@ -1,6 +1,8 @@
 import { expect, test } from 'vitest';
+import type { Thread } from '../src/plugins/git/contract.ts';
 import { asText, readLink } from '../src/plugins/git/questions.ts';
 import { eventually } from './engine-client.ts';
+import type { Pull } from './github.ts';
 import { git, home } from './worktree-client.ts';
 import { AT, plugin, github, repo, opened, last } from './github-client.ts';
 
@@ -15,7 +17,7 @@ test('issues, pull requests and the account come from the repository, and again 
   const pulls = await client.watch(plugin, 'pulls', { repositoryId });
   await eventually(() => expect([account.length, issues.length, pulls.length]).toEqual([1, 1, 1]));
   expect(account[0]).toEqual({ repository: AT, login: 'sam', isOnGitHub: true, problem: null });
-  expect(issues[0]!.issues).toMatchObject([{ source: { kind: 'issue', repository: AT, number: 1, title: 'Too⟨U+200B⟩ cold', url: `https://github.com/${AT}/issues/1` }, author: { login: 'noor', isBot: false }, labels: ['bug'], comments: 1 }]);
+  expect(issues[0]!.issues).toMatchObject([{ source: { kind: 'issue', repository: AT, number: 1, title: 'Too⟨U+200B⟩ cold', url: `https://github.com/${AT}/issues/1` }, author: { login: 'noor', isBot: false }, isMine: false, labels: ['bug'], comments: 1 }]);
   expect(pulls[0]!.pulls).toMatchObject([{ repositoryId, source: { number: 38 }, author: { isBot: true }, isMine: false, state: 'open', review: 'asked', checks: 'failed', openComments: 1 }]);
   repo.issues.push({ number: 2, title: 'Too "warm"', body: '', author: 'noor', comments: [] });
   await eventually(() => expect(last(issues)!.issues).toHaveLength(2));
@@ -92,11 +94,58 @@ test('a link says which one is meant, and nothing else is one', () => {
   for (const text of ['#5', 'https://github.com/a/b', 'https://github.com/a/b/pull/x', '--help', '']) expect(() => readLink(text, null)).toThrow('is not a link');
 });
 
+const remark = (id: string, author: string, body: string, day: number, more = {}) => ({ id, author, body, at: `2026-12-${day}T10:00:00Z`, ...more });
+const pullWith = (threads: Pull['threads'], more: Partial<Pull> = {}) => {
+  repo.pulls.push({ number: 38, title: 'Glass', body: 'Of glass.', state: 'MERGED', head: 'glass', headOid: 'a'.repeat(40), base: 'main', from: AT, draft: false, author: 'sam', reviews: [], ...(threads && { threads }), ...more });
+};
+
+test('a comment on code comes with its replies, among the others by when it began', async () => {
+  pullWith([
+    { id: 'T1', resolved: false, path: 'src/x.ts', line: 12, comments: [remark('r1', 'noor', 'Why?', 20), remark('r2', 'sam', 'Because.', 26), remark('r3', 'sam', 'Not sent yet.', 26, { pending: true })] },
+    { id: 'T2', resolved: false, path: 'src/y.ts', line: 1, comments: [remark('r4', 'sam', 'Not sent either.', 26, { pending: true })] },
+  ], { comments: [remark('c1', 'kim', 'Nice.', 22)], olderThreads: 3 });
+  const { client, repositoryId } = await opened();
+  const { author, isMine, at, threads, notShown } = await client.call(plugin, 'read', { repositoryId, link: '38' });
+  // Its own page says who opened it, also when it is in no list any more.
+  expect([author, isMine, at]).toEqual([{ login: 'sam', isBot: false }, true, Date.parse('2026-12-24T10:00:00Z')]);
+  expect(threads.map(({ path, line, isSolved, said, more }) => [path, line, isSolved, more, said.map((one) => `${one.isMine ? 'you' : one.author.login}: ${one.text}`)])).toEqual([
+    ['src/x.ts', 12, false, 0, ['noor: Why?', 'you: Because.']],
+    [null, null, false, 0, ['kim: Nice.']],
+    ['a.txt', 2, true, 0, ['noor: Why?']],
+    [null, null, false, 0, ['robot[bot]: Looks fine.']],
+  ]);
+  expect(notShown).toEqual({ comments: 0, reviews: 0, threads: 3 });
+});
+
+test('of a thread with many replies the first comment and the newest replies are there, and how many are not', async () => {
+  pullWith([{ id: 'T1', resolved: false, path: 'x.ts', line: 1, comments: Array.from({ length: 71 }, (_, index) => remark(`r${index}`, 'noor', `Word ${index}`, 20)) }]);
+  const { client, repositoryId } = await opened();
+  const [{ said, more }] = (await client.call(plugin, 'read', { repositoryId, link: '38' })).threads as [Thread];
+  expect([said.length, said[0]!.text, said[1]!.text, said.at(-1)!.text, more]).toEqual([51, 'Word 0', 'Word 21', 'Word 70', 20]);
+});
+
+const aThread = (id: string, texts: string[], at: number, more: Partial<Thread> = {}): Thread => ({
+  id, path: null, line: null, isSolved: false, more: 0, ...more,
+  said: texts.map((text, index) => ({ id: `${id}-${index}`, author: { login: index % 2 ? 'sam' : 'noor', isBot: false }, isMine: index % 2 === 1, at: at + index, text })),
+});
+const talk = (threads: Thread[], text = 'Text.', threadsNotShown = 0) =>
+  asText({ source: { kind: 'issue', url: '', repository: AT, number: 1, title: 'Long' }, author: { login: 'noor', isBot: false }, text, threads, notShown: { comments: 0, reviews: 0, threads: threadsNotShown } });
+
+test('an agent gets the same threads, with what is left out', () => {
+  expect(talk([aThread('a', ['Why?', 'Because.'], 1, { path: 'src/x.ts', line: 12, isSolved: true, more: 2 }), aThread('b', ['Nice.'], 5)], 'Text.', 1)).toBe(
+    'Long\n\nnoor wrote:\nText.\n\n---\n\n(One older comment is left out.)\n\n---\n\nnoor wrote about src/x.ts:12, solved:\nWhy?\n\n(2 replies are left out.)\n\nsam replied:\nBecause.\n\n---\n\nnoor wrote:\nNice.',
+  );
+});
+
 test('a long talk is cut for the agent, and the newest stays', () => {
-  const said = Array.from({ length: 10 }, (_, index) => ({ id: `${index}`, author: { login: 'noor', isBot: false }, at: index, text: `${index}`.repeat(15_000), path: null, line: null, isSolved: false }));
-  const text = asText({ source: { kind: 'issue', url: '', repository: AT, number: 1, title: 'Long' }, author: { login: 'noor', isBot: false }, text: 'x'.repeat(30_000), said, pull: null });
+  const text = talk(Array.from({ length: 10 }, (_, index) => aThread(`${index}`, [`${index}`.repeat(15_000)], index)), 'x'.repeat(30_000));
   expect(text.length).toBeLessThan(81_000);
   expect(text).toContain('(7 older comments are left out.)');
   expect(text).toContain('(The rest is left out.)');
   expect(text).toContain('9'.repeat(15_000));
+  // In one long thread, what it began with stays too.
+  const long = talk([aThread('a', Array.from({ length: 10 }, (_, index) => `${index}`.repeat(15_000)), 1)]);
+  expect(long.length).toBeLessThan(81_000);
+  for (const one of ['0', '9', '8', '7', '6']) expect(long).toContain(one.repeat(15_000));
+  expect(long).toContain('(5 replies are left out.)');
 });

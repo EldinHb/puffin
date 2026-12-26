@@ -14,34 +14,36 @@ import { Words } from '../../components/Words.tsx';
 import { listed, plainOutput, plural } from '../../lib/text.ts';
 import { canRead } from './github.ts';
 import { useCall } from './proposals.ts';
+import { Link, Thread, type Remark } from './Thread.tsx';
 import { answerWatch } from './watching.ts';
 
 // The chat of a pull request that Puffin watches: what came in, what was done with it, and where it stopped.
 
 type FromOthers = RoundItem['comments'][number];
 
-const Link = ({ url, children }: { url: string; children: string }) => (
-  <button type="button" className="link" onClick={() => void window.puffin.openLink(url)}>
-    {children}
-  </button>
-);
-
-/** Of someone else, so it looks like nothing that the user wrote. */
-const Comments = ({ comments }: { comments: FromOthers[] }) =>
-  comments.map(({ id, author, text, url }) => (
-    <article key={id} className="said" aria-label={`Comment by ${author}`}>
-      <p className="dim">
-        <b>{author}</b> on GitHub. <Link url={url}>Open</Link>
-      </p>
-      <Markdown text={text} isStreaming={false} />
-    </article>
-  ));
+/** Of someone else, so it looks like nothing that the user wrote. What is in one thread on GitHub is one here too. */
+function Comments({ item: { comments, threads = [], source } }: { item: RoundItem | WatchItem }) {
+  const shown = (one: FromOthers): Remark => ({ id: one.id, by: one.author, text: one.text, url: one.url });
+  const drawn = new Set<string>();
+  return comments.map((one) => {
+    const thread = threads.find(({ order }) => order.includes(one.id));
+    if (!thread) return <Thread key={one.id} path={null} line={null} said={[shown(one)]} more={0} url={source.url} />;
+    if (drawn.has(thread.id)) return null;
+    drawn.add(thread.id);
+    const said = thread.order.flatMap((id): Remark[] => {
+      const isNew = comments.find((it) => it.id === id);
+      const before = thread.before.find((it) => it.id === id);
+      return isNew ? [shown(isNew)] : before ? [{ id, by: before.isMine ? 'you' : before.author, text: before.text }] : [];
+    });
+    return <Thread key={thread.id} path={thread.path} line={thread.line} said={said} more={thread.more} url={source.url} />;
+  });
+}
 
 /** What began this turn. Before the round is there, only the text for the agent is known. */
 export function CameIn({ items }: { items: Item[] }) {
   const round = items.find((item) => item.kind === 'round');
   const text = items.find((item) => item.kind === 'text' && item.from === 'user');
-  if (round) return <Comments comments={round.comments} />;
+  if (round) return <Comments item={round} />;
   return (
     text?.kind === 'text' &&
     text.text.trim() && (
@@ -157,7 +159,7 @@ export function WatchCard({ item }: { item: WatchItem }) {
       <p>
         <Words text={item.text} />
       </p>
-      <Comments comments={item.comments} />
+      <Comments item={item} />
       {item.note &&
         (why === 'tests-fail' ? (
           <pre tabIndex={0} role="group" aria-label="What the tests said">
