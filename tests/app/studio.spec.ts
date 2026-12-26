@@ -6,7 +6,7 @@ import { expect, test } from './panel-box.ts';
 
 test('an agent uses a panel of its plugin, unseen by the user and with nothing real', async ({ web, box }) => {
   const { projectId } = await box.engine('startStudio', { name: 'Tide times', from: null });
-  const text = ['{"do":"open","file":"main.html"}', '{"do":"type","number":1,"text":"High at noon"}', '{"do":"click","number":2}', '{"do":"click","number":9}'].map((one) => `studio: try ${one}`).join('\n');
+  const text = ['{"do":"open"}', '{"do":"type","number":1,"text":"High at noon"}', '{"do":"click","number":2}', '{"do":"click","number":9}'].map((one) => `studio: try ${one}`).join('\n');
   await box.engine('startChat', { projectId, agentId: 'fake', modelId: 'fake-large', effortId: null, modeId: 'plan', text });
   await web.window.getByRole('button', { name: 'Plugins', exact: true }).click();
   await web.window.getByRole('button', { name: /studio: try/ }).first().evaluate((one) => (one as HTMLElement).click());

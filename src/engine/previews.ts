@@ -279,6 +279,7 @@ export class Previews {
 
   private madeUp({ answers }: Version, key: string, given: unknown, shape: z.ZodType): unknown {
     const found = answers.find(({ ask, params }) => ask === key && isPartOf(params, given));
+    if (!found && answers.some(({ ask }) => ask === key)) throw new ProblemError('not-found', `No made-up answer for “${key}” has “params” that fit. It was asked with ${JSON.stringify(given).slice(0, 300)}.`, `Leave “params” out in ${EXAMPLE}, or give those that are asked.`);
     if (!found) throw new ProblemError('not-found', `There is no made-up answer for “${key}”.`, `Add one to ${EXAMPLE}. After installing, the real answer comes.`);
     const value = shape.safeParse(found.gives);
     if (!value.success) throw new ProblemError('invalid', `The made-up answer for “${key}” in ${EXAMPLE} is not as a real one. ${inShort(value.error)}`);

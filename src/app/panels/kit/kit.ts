@@ -114,10 +114,13 @@ function scale(values: number[]): { low: number; high: number; steps: number[] }
 /**
  * `<p-chart label="Size of each file" unit="kB">`, with `data = [{ name, value }]`, also as JSON in the attribute. Bars
  * compare things, and `kind="line"` shows one number through time. It draws one series, so it needs no colours of its own.
+ * With `chooses` each bar can be clicked: it says `choose`, with the place of that one in `data` as `detail`.
  */
 class PuffinChart extends HTMLElement {
-  static readonly observedAttributes = ['data', 'kind', 'unit', 'label'];
+  static readonly observedAttributes = ['data', 'kind', 'unit', 'label', 'chooses'];
   private points: Point[] = [];
+  /** The one that was clicked. */
+  private chosen: number | null = null;
   private width = 0;
   private readonly sizes = new ResizeObserver(() => {
     if (this.getAttribute('kind') === 'line' && this.clientWidth !== this.width) this.draw();
@@ -128,6 +131,7 @@ class PuffinChart extends HTMLElement {
   }
   set data(data: Point[]) {
     this.points = Array.isArray(data) ? data.flatMap((one) => (Number.isFinite(one?.value) ? [{ name: String(one.name), value: one.value }] : [])) : [];
+    this.chosen = null;
     if (this.isConnected) this.draw();
   }
   connectedCallback() {
@@ -162,8 +166,8 @@ class PuffinChart extends HTMLElement {
   private bars() {
     const most = Math.max(...this.points.map(({ value }) => value), 0) || 1;
     const all = made('dl', 'bars');
-    for (const { name, value } of this.points) {
-      const [dt, dd, room, bar] = [made('dt', '', name), made('dd', '', this.said(value)), made('div', ''), made('i', '')];
+    for (const [at, { name, value }] of this.points.entries()) {
+      const [dt, dd, room, bar] = [this.hasAttribute('chooses') ? this.named(name, at) : made('dt', '', name), made('dd', '', this.said(value)), made('div', ''), made('i', '')];
       dt.title = name;
       bar.style.width = `${(Math.max(0, value) / most) * 100}%`;
       room.setAttribute('role', 'presentation');
@@ -171,6 +175,19 @@ class PuffinChart extends HTMLElement {
       all.append(dt, room, dd);
     }
     this.replaceChildren(all);
+  }
+
+  private named(name: string, at: number) {
+    const [dt, button] = [made('dt', ''), made('button', '', name) as HTMLButtonElement];
+    button.type = 'button';
+    button.setAttribute('aria-pressed', String(at === this.chosen));
+    button.addEventListener('click', () => {
+      this.chosen = at;
+      this.querySelectorAll('.bars button').forEach((one, index) => one.setAttribute('aria-pressed', String(index === at)));
+      this.dispatchEvent(new CustomEvent('choose', { detail: at, bubbles: true }));
+    });
+    dt.append(button);
+    return dt;
   }
 
   private line() {

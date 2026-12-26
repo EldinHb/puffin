@@ -146,7 +146,7 @@ test('with something to solve the result is a card as any other, until it is sol
   await expect(title).toHaveText('The plugin changed');
   await expect(card.getByRole('alert')).toHaveCount(0);
 
-  const { repositoryId } = await garden.ask('openRepository', { folder: join(`${garden.home}-plugins`, 'tide-job-that-will-clash') });
+  const { repositoryId } = await garden.ask('openRepository', { folder: join(`${garden.home}-plugins`, 'tide-job-that-will') });
   await garden.ask('updateRepository', { repositoryId, test: 'npm run fail' });
   const reply = page.locator('.chat').getByRole('textbox', { name: 'Message' });
   await reply.fill('More');

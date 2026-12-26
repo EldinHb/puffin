@@ -106,7 +106,7 @@ export class Studio {
           if (manifest) findings.push(...leftOver(manifest, got.files));
           const isGood = !findings.some(({ level }) => level === 'error');
           const text = findings.map(({ level, where, message }) => `${level}${where && ` ${where}`}: ${message}`).join('\n') || 'Nothing is wrong. The user can install it.';
-          const all = manifest ? `${text}\n\n${givesNow(manifest)}` : text;
+          const all = [text, isGood && findings.length > 0 && 'Repair the warnings too: the user sees them beside the plugin.', manifest && givesNow(manifest)].filter(Boolean).join('\n\n');
           step('other', 'Check the plugin', all, isGood ? 'done' : 'failed');
           return all;
         },
@@ -116,7 +116,7 @@ export class Studio {
         description: 'Uses the plugin as it is in your folder now, with the made-up answers of example.json. “open” shows a panel (the .html file) with a picture of it, and says what is on it, with a number for all that can be clicked or typed in, and the errors of its code. “picture” shows you how the panel looks now, in light and dark: use it after every change of how something looks, and repair what is ugly, cut off or hard to read. “click” and “type” do something there. “run” has the code do a tool or a command. “theme” shows you the theme on pieces of Puffin, in light and dark. Use it after a change, to see that it works.',
         input: {
           do: z.enum(['open', 'look', 'picture', 'click', 'type', 'run', 'theme']),
-          file: z.string().nullable().default(null).describe('For “open”: the .html file.'),
+          file: z.string().nullable().default(null).describe('For “open”: the .html file. Without it, the first panel of the plugin.'),
           number: z.number().int().min(1).nullable().default(null).describe('For “click” and “type”: the number of the element, from the last look.'),
           text: z.string().max(10_000).nullable().default(null).describe('For “type”: what is in the field after it. Of a list: the choice.'),
           name: z.string().nullable().default(null).describe('For “run”: the name of the tool, or the id of the command.'),
@@ -144,7 +144,8 @@ export class Studio {
       const value = await this.previews().tryCode(chatId, name, input);
       return { text: typeof value === 'string' ? value : JSON.stringify(value ?? null, null, 2), isGood: true, picture: null };
     }
-    if (does === 'open' && !file) throw missing('file');
+    const first = does === 'open' && !file ? await this.firstPanel(chatId) : file;
+    if (does === 'open' && !first) throw missing('file');
     if ((does === 'click' || does === 'type') && number === null) throw missing('number');
     if (does === 'type' && text === null) throw missing('text');
     if (does === 'theme') {
@@ -152,8 +153,13 @@ export class Studio {
       if (!did) throw new ProblemError('invalid', 'plugin.json has no "theme".');
       return { picture: did.picture, text: did.problem ?? 'The picture has pieces of Puffin in this theme, in light at the left and in dark at the right. Do both look as the user asked, and good? The "parts" of a theme are not in it.', isGood: !did.problem };
     }
-    const { page, problem, errors, picture } = await this.previews().try(chatId, does === 'open' ? { do: does, file: file! } : does === 'look' || does === 'picture' ? { do: does } : does === 'click' ? { do: does, number: number! } : { do: does, number: number!, text: text! }, signal);
+    const { page, problem, errors, picture } = await this.previews().try(chatId, does === 'open' ? { do: does, file: first! } : does === 'look' || does === 'picture' ? { do: does } : does === 'click' ? { do: does, number: number! } : { do: does, number: number!, text: text! }, signal);
     return { picture, text: [problem, picture && 'The picture has the panel in light at the left and in dark at the right.', errors.length && `Errors of its code:\n${errors.join('\n')}`, page ? `On the panel now:\n${page}` : 'The panel is empty.'].filter(Boolean).join('\n\n'), isGood: !problem && !errors.length };
+  }
+
+  private async firstPanel(chatId: string): Promise<string | null> {
+    const { manifest } = checkPlugin(await readFolder(await this.workOf(this.studioOf(chatId).chat)), this.reserved);
+    return [...(manifest?.tabs ?? []), ...(manifest?.categories ?? [])].find(({ panel }) => panel)?.panel ?? null;
   }
 
   /** What the checker of any plugin does not say. With `isWhole` that is there too. */

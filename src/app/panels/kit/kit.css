@@ -77,7 +77,11 @@ th { text-align: left; font-size: var(--t-small); font-weight: 560; color: var(-
 th, td { padding: 6px 10px 6px 0; border-bottom: 1px solid var(--outline-variant); }
 
 p-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+p-row:has(> p-card) { align-items: stretch; gap: 12px; }
 p-card { display: flex; flex-direction: column; gap: 12px; padding: 16px 18px; border-radius: var(--r-l); background: var(--card); }
+/* In a plain box, which has no space of its own between them. */
+:where(div, section, form) > p-card + p-card { margin-top: 12px; }
+p-row > p-card + p-card { margin-top: 0; }
 p-badge { display: inline-block; padding: 1px 8px; border-radius: var(--r-full); font-size: var(--t-small); background: var(--surface-container-highest); }
 p-badge[kind=good] { background: var(--good-container); color: var(--on-good-container); }
 p-badge[kind=bad] { background: var(--bad-container); color: var(--on-bad-container); }
@@ -105,6 +109,9 @@ p-chart .bars dt { overflow: hidden; text-overflow: ellipsis; white-space: nowra
 p-chart .bars i { display: block; height: 12px; min-width: 2px; border-radius: 0 4px 4px 0; background: var(--primary); }
 p-chart .bars dd { margin: 0; font-variant-numeric: tabular-nums; text-align: right; }
 p-chart .bars > :is(dt, dd):hover { color: var(--primary); }
+p-chart .bars button { min-height: 0; padding: 0 6px; margin: 0 -6px; border-radius: var(--r-s); background: none; color: var(--primary); font: inherit; }
+p-chart .bars button:hover { text-decoration: underline; }
+p-chart .bars button[aria-pressed=true] { background: var(--secondary-container); color: var(--on-secondary-container); }
 p-chart svg { display: block; width: 100%; height: 180px; overflow: visible; }
 p-chart svg text { fill: var(--on-surface-variant); font-size: var(--t-small); font-variant-numeric: tabular-nums; }
 p-chart .grid { stroke: var(--outline-variant); stroke-width: 1; }

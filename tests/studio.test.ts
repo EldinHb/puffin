@@ -25,6 +25,8 @@ describe('what an agent can look up', () => {
   });
 
   test('a call says its right and its exact shape', () => {
+    // An agent puts a longer answer in a file, and then the user is asked whether it may read that.
+    for (const topic of TOPICS) expect(docsOf(topic, null, contracts).length, topic).toBeLessThan(12_000);
     const text = docsOf('calls', 'git.log', contracts);
     expect(text).toContain('It needs the right “git:read”');
     expect(text).toMatch(/after: string \| null/);
@@ -190,7 +192,7 @@ describe('a plugin that is made in Puffin', () => {
     writeFileSync(join(repository.folder, 'example.json'), JSON.stringify({ answers: [{ ask: 'puffin.messages', params: { chatId: 'a' }, gives: { messages: [{ from: 'user', text: 'made up', at: 1 }] } }] }));
     await eventually(() => expect(seen.at(-1)!.hash).not.toBe(before));
     expect(await ask('puffin', 'messages', { chatId: 'a' })).toEqual({ messages: [{ from: 'user', text: 'made up', at: 1 }] });
-    await expect(ask('puffin', 'messages', { chatId })).rejects.toThrow('There is no made-up answer');
+    await expect(ask('puffin', 'messages', { chatId })).rejects.toThrow('has “params” that fit. It was asked with {"chatId":');
 
     // The last good one stays, with what is wrong now. And back.
     const good = seen.at(-1)!.hash;

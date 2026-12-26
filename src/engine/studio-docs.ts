@@ -1,12 +1,12 @@
 import { z } from 'zod';
 import { core, type Contract } from '../plugin-api/index.ts';
-import { CORE, Manifest, PLUGIN_API, PRODUCT, Theme } from '../protocol/index.ts';
+import { BACKGROUNDS, BOXES, COLOUR_TOKENS, CORE, LEAVES, Manifest, PLUGIN_API, PRODUCT, Theme } from '../protocol/index.ts';
 import { openToOthers } from './plugin-gate.ts';
 
 // What an agent that makes a plugin can look up. The shapes come from the definitions that check the calls, so they
 // cannot say something else than what counts.
 
-export const TOPICS = ['start', 'manifest', 'panels', 'calls', 'code', 'agents', 'theme', 'preview'] as const;
+export const TOPICS = ['start', 'manifest', 'panels', 'calls', 'code', 'agents', 'theme', 'parts', 'preview'] as const;
 export type Topic = (typeof TOPICS)[number];
 
 /** What each call and topic is for. A test looks whether all are here. */
@@ -32,7 +32,7 @@ export const WORDS: Record<string, string> = {
   'files.remove': 'Removes a file. The user can bring it back.',
   'search.results': 'Searches in the text of files. The results come in parts.',
   'git.state': 'The branch, and which files changed. Again at every change.',
-  'git.log': 'Commits, the newest first, in parts of 30. `next` is what `after` has to be for the next part, and null at the end.',
+  'git.log': 'Commits, the newest first, in parts of 30 or more. `next` is what `after` has to be for the next part, and null at the end. When you stop before that, say on the panel until when it counts.',
   'git.branches': 'The branches.',
   'git.diff': 'What changed in one file.',
   'git.stage': 'Chooses which files go in the next commit, or not.',
@@ -116,6 +116,17 @@ export function typeOf(shape: Shape, room = ''): string {
   return shape.type ?? 'unknown';
 }
 
+/** That is by far the largest part, and has a topic of its own. A longer answer some agents put in a file, and then they ask to open that. */
+const withoutTheme = (shape: Shape): Shape => ({ ...shape, properties: { ...shape.properties, theme: { type: '{ … } // read “theme”' } } });
+
+/** Without what is the same again and again: the colours for light and dark, and the parts, which have a topic too. */
+function themeInShort(): Shape {
+  const shape = shapeOf(Theme, 'input');
+  return { ...shape, properties: { ...shape.properties, colours: { type: '{ light?: Colours, dark?: Colours }' }, parts: { type: '{ … } // read “parts”' } } };
+}
+
+const partType = (name: 'card' | 'button') => typeOf(shapeOf(Theme, 'input').properties!.parts!.properties![name]!);
+
 const CALLS = `Panels and code ask ${PRODUCT} everything through one object, \`puffin\`:
 
 - \`await puffin.call(plugin, name, params)\` asks something once. It never throws: it gives { ok: true, value } or { ok: false, problem: { message, fix } }.
@@ -146,7 +157,7 @@ The id in plugin.json has to stay as it is. Raise the version when you change so
 
   manifest: () => `plugin.json, as TypeScript. Leave out what you do not use. This is version ${PLUGIN_API} of the interface.
 
-${typeOf(shapeOf(Manifest, 'input'))}
+${typeOf(withoutTheme(shapeOf(Manifest, 'input')))}
 
 - "permissions": a right by its name, or with exactly which: { "right": "files:read", "paths": ["docs/*.md"] }, { "right": "files:write", "paths": […] }, { "right": "network", "hosts": ["api.example.com"] }, { "right": "commands", "commands": ["npm run size"] }. These four always have to say which.
 - "tabs": a screen beside the chat, with the .html file as "panel". "categories": an icon at the side, whose "panel" is the list there.
@@ -176,7 +187,7 @@ puffin/ is not a folder that you make: ${PRODUCT} puts it there. With the kit or
 - <p-tabs value="a"> with <button value="a">; it says "change", and has "value".
 - <p-badge>, <p-notice>: with kind="good" or kind="bad" (a notice only "bad"). <p-empty>: for when there is nothing yet, with a line and a button.
 - <p-icon name="add">: a Material Symbol.
-- <p-chart label="Sizes" unit="kB">: bars, or a line with kind="line". Give it data in code: chart.data = [{ name, value }].
+- <p-chart label="Sizes" unit="kB">: bars, or a line with kind="line". Give it data in code: chart.data = [{ name, value }]. With the attribute "chooses" each bar can be clicked: chart.addEventListener('choose', ({ detail }) => …), and detail is its place in chart.data. Then do not make a list of the same things beside it. A name is one line of text. Of more than about 30 bars nobody sees the rest: show the last ones, with a button for more.
 
 Rules: no colours or fonts of your own, but var(--…) of the kit, so that it follows the theme. Put data from others in the page with textContent and never with innerHTML. Say in the page what went wrong when a call gives a problem. Everything works with the keyboard, and in a narrow pane.`,
 
@@ -188,7 +199,7 @@ It is started when it is needed, and can be stopped at any moment. So keep with 
 
   agents: () => `What a plugin can give to the agents of the user, in "agent" of plugin.json:
 
-- "tools" need the right "agents:tools" and code. The code does it: puffin.on('<name>', async ({ input, chatId, places }) => text). "description" is for the agent: what it does and when to use it. With "onlyReads": true the user is not asked, and then the code cannot change, send, run, keep or show anything while it does it.
+- "tools" need the right "agents:tools" and code. A name has only letters and digits, such as findNote. The code does it: puffin.on('<name>', async ({ input, chatId, places }) => text). "description" is for the agent: what it does and when to use it. With "onlyReads": true the user is not asked, and then the code cannot change, send, run, keep or show anything while it does it.
   In plugin.json:
   "code": "code.js",
   "permissions": ["agents:tools"],
@@ -216,13 +227,23 @@ The user reads all these words before installing. Keep them short, and only abou
   ]
 }
 
-The first answer counts whose "ask" fits and whose "params" are all in the question. "gives" has to be exactly as a real answer: see “calls” with its name. Make answers that show the plugin well, and one that is empty or very long. Not needed for puffin.about, kept, keep, settings, copy, draft, notify and show. What is kept is gone when the preview closes.`,
+The first answer counts whose "ask" fits and whose "params" are all in the question. Leave "params" out unless you have several answers to the same question. In a preview there is one place, and its repositoryId is "example". "gives" has to be exactly as a real answer: see “calls” with its name. Make answers that show the plugin well, and one that is empty or very long. Not needed for puffin.about, kept, keep, settings, copy, draft, notify and show. What is kept is gone when the preview closes.`,
+
+  parts: () => `"parts" in "theme" changes the form of pieces of the window, such as { "card": { "radius": 4 } }. Colours do not belong here: a background is the name of one of the colours of the theme. Most themes need no parts.
+
+What holds other things: ${BOXES.join(', ')}. Each can have:
+${partType('card')}
+
+What has one text in it: ${LEAVES.join(', ')}. Each can have:
+${partType('button')}`,
 
   theme: () => `"theme" in plugin.json, as TypeScript:
 
-${typeOf(shapeOf(Theme, 'input'))}
+${typeOf(themeInShort())}
 
-A theme begins with "seed", one colour from which all others are made, for light and dark. That is often enough. Name other tokens only when the seed does not give what the user wants.
+Colours is any of these, each as "#1c7c8c": ${COLOUR_TOKENS.join(', ')}.
+
+A theme begins with "seed", one colour from which all others are made, for light and dark. For a calm look that is enough. But the seed only tints the backgrounds: they stay nearly white, or nearly black. When the user wants a real colour behind everything, such as deep blue, name every background in that mode: ${BACKGROUNDS.join(', ')}. Give them tones close to each other. When what can be clicked has another colour, make the seed the colour behind, and name "primary", "primary-container" and "secondary-container", each with its “on-”.
 
 Every user can have ${PRODUCT} in light and in dark, so a theme has to look good in both. "light" always has pale backgrounds with dark text, and "dark" deep ones with pale text. For a dark look, make "dark" as the user asked, and "light" a pale version in the same spirit. Never put the same colours in both.
 
