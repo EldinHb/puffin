@@ -66,6 +66,7 @@ test.each([
   ['in its place', 'echo more >> local.cfg'],
   ['as a new file', 'cat local.cfg > new && echo more >> new && mv new local.cfg'],
   ['with another name', 'mv local.cfg shown.cfg'],
+  ['copied', 'cp local.cfg shown.cfg'],
 ])('the user is asked by name when the agent changes such a file: %s', async (_, command) => {
   const one = await begun();
   does(command);
@@ -73,6 +74,7 @@ test.each([
   const text = await go(one);
   expect(text).toMatch(/(local|shown)\.cfg, which was in the copy before the agent began/);
   expect(text).not.toContain('built.js');
+  expect(notesOf(one).filter((note) => note.startsWith('The same as local.cfg'))).toHaveLength(command.startsWith('cp') ? 1 : 0);
   expect(pushed().filter((path) => /cfg|out/.test(path))).toHaveLength(1);
 });
 

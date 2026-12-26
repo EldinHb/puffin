@@ -168,7 +168,7 @@ const newRound = (units: Unit[]): Round => ({
 function notOfAgent({ asks, files }: Work): string | null {
   if (!asks) return `${someOf(files.map(({ path }) => path))}, of which Puffin cannot tell whether only the agent made it`;
   if (!asks.length) return null;
-  return `${someOf(asks)}, which ${asks.length === 1 ? 'was' : 'were'} in the copy before the agent began, or Puffin cannot tell. Such a file can come from your own folder, the setup or the tests`;
+  return `${someOf(asks)}, which ${asks.length === 1 ? 'was' : 'were'} in the copy before the agent began, ${asks.length === 1 ? 'is' : 'are'} the same as a file that was, or Puffin cannot tell. Such a file can come from your own folder, the setup or the tests`;
 }
 const someOf = (paths: string[]) => `${paths.slice(0, MOST_NAMED).join(', ')}${paths.length > MOST_NAMED ? ` and ${paths.length - MOST_NAMED} more` : ''}`;
 /** Nothing of it is on GitHub, and nothing can be on its way. */

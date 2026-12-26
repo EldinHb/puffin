@@ -620,6 +620,8 @@ export class Worktrees implements Copies {
       const here = last ? null : top;
       const without = await withoutListed(repository, here, { tree: now.tree, base: await treeOf(repository, base), known: (known && (await asksIn(known.repository, known.commit))) ?? [] }, listed);
       const alone = chat.byItself && await this.ownWork(repositoryId, here, without.tree, start, base, listed);
+      const alike = without.changed.filter(({ path, like }) => like && !(alone && alone.left.includes(path)));
+      const asks = [...new Set([...(alone ? alone.asks : []), ...alike.map(({ path }) => path)])].sort();
       const own = await this.withLinksBack(chat, repositoryId, alone?.tree ?? without.tree, { base });
       const ofAgent = await this.withoutSetup(chat, repositoryId, own, base);
       const { tree, hadSome } = await withoutSubmodules(repository, await this.withLinksBack(chat, repositoryId, ofAgent, { base, others: true }), base);
@@ -629,12 +631,12 @@ export class Worktrees implements Copies {
       const clashes = all.filter(isOpen).map(({ path }) => relative(worktree.folder, join(top, path)));
       if (!isDeepStrictEqual(clashes, shown?.clashes ?? [])) isNew = true;
       // Two parents that are the same would become one, so the base has a commit of its own.
-      const commit = await hiddenCommit(repository, tree, [head, await hiddenCommit(repository, await treeOf(repository, base), [base], 'Puffin: where this work began')], withClashes(withAsks('Puffin: a result', alone ? alone.asks : without.changed.map(({ path }) => path)), all));
+      const commit = await hiddenCommit(repository, tree, [head, await hiddenCommit(repository, await treeOf(repository, base), [base], 'Puffin: where this work began')], withClashes(withAsks('Puffin: a result', alone ? asks : without.changed.flatMap(({ path, like }) => (like ? [] : [path]))), all));
       await this.keep(chat.id, repositoryId, resultName(turn.id), commit);
       const files = await this.withClashing(one, await this.changes(one, await treeOf(repository, base), tree), clashes, commit);
       const gaps = [...new Set([...now.gaps.filter((gap) => gap !== 'staged'), ...(hadSome ? ['submodules' as const] : [])])];
       const named = (paths: string[]) => someOf(paths.map((path) => `${relative(worktree.folder, join(top, path))}${path.endsWith('/') ? '/' : ''}`));
-      const notes = [...notesOnListed({ left: without.left, changed: alone ? [] : without.changed }, named).map((note) => visible(note)), ...(alone ? await this.leftAlone(chat, one, alone, now.tree, base) : []), ...(await this.leftToSetup(one, own, ofAgent, base)), ...(await this.alsoOfSetup(chat, one, base, commit))];
+      const notes = [...notesOnListed({ left: without.left, changed: alone ? alike : without.changed }, named).map((note) => visible(note)), ...(alone ? await this.leftAlone(chat, one, alone, now.tree, base) : []), ...(await this.leftToSetup(one, own, ofAgent, base)), ...(await this.alsoOfSetup(chat, one, base, commit))];
       if (files.length || isOnlyThat || clashes.length) repositories.push({ repositoryId, files, ...(clashes.length && { clashes }), gaps, skippedHooks: await this.skippedHooks(repository), ...(notes.length && { notes }), message: await this.ownMessage(repository, commit, base) });
     }
     return { repositories, isNew, leftOut, branches, kept: others };

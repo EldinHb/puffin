@@ -111,6 +111,27 @@ test.each([
   expect(looks(begun)[1]!.at(-1)).toContain(`: ${name}.`);
 });
 
+test('a file that is written anew with the same words is not changed', async () => {
+  const begun = await begin(`cp local.cfg new; mv new local.cfg; touch setup.log; git add -f setup.log; ${EMPTY}`, settings);
+  expect(looks(begun)).toEqual([['changed .gitignore'], NOTES]);
+});
+
+test('a new file that is the same as one that Puffin copied is named as that', async () => {
+  write('.gitignore', `${read('.gitignore')}small.cfg\npublic.cfg\n`);
+  git('commit', '-qam', 'more');
+  write('small.cfg', 'on\n');
+  write('public.cfg', read('a.txt'));
+  const begun = await begin('cp local.cfg shown.txt; cat local.cfg > b.txt; cp small.cfg s.txt; cp public.cfg p.txt; cp setup.log l.txt; echo own > own.txt', { setup: SETUP, copies: ['local.cfg', 'small.cfg', 'public.cfg'] });
+  const notes = ['The same as local.cfg, which Puffin copied from your folder, so look whether others may see it: b.txt, shown.txt.'];
+  expect(looks(begun)).toEqual([['added l.txt', 'added own.txt', 'added p.txt', 'added s.txt', 'added shown.txt', 'changed b.txt'], notes]);
+  // Also when only what Puffin kept is there.
+  rmSync(copiesRoot, { recursive: true, force: true });
+  await begun.say('echo 1 > n.txt');
+  expect(looks(begun)[1]).toEqual(notes);
+  await begun.say('echo own > b.txt; echo own > shown.txt');
+  expect(looks(begun)[1]).toEqual([]);
+});
+
 test('what the agent itself made and git ignored is its own work', async () => {
   const begun = await begin('mkdir -p mine; echo 1 > mine/x.log; echo 2 > mine/y.txt', { setup: 'mkdir -p mine; echo setup > mine/s.log' });
   expect(looks(begun)).toEqual([['added mine/y.txt'], []]);

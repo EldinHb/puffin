@@ -1,4 +1,5 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import type { Stats } from 'node:fs';
 import { lstat, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -19,15 +20,21 @@ export interface Listed {
   number?: number;
   size?: number;
   time?: number;
+  /** The name that git gives its content. The same written anew, as Puffin itself does in a copy, is no change. */
+  oid?: string;
 }
 
-/** A file that was there before and that the agent changed or moved. */
-export type Changed = Pick<Listed, 'path' | 'of'>;
+/** A file that was there before and that the agent changed or moved. With `like` it is a new one that is the same as that one. */
+export type Changed = Pick<Listed, 'path' | 'of'> & { like?: string };
 
 const BEGIN = '\n{"listed":';
 const FIRST = '# Puffin: this was here before the agent began, so it is not its work.';
 const LAST = '# Puffin: until here.';
 const AT_ONCE = 200;
+/** Of a larger file only its number, size and time count, in bytes. */
+const MOST_READ = 1024 * 1024;
+/** Smaller ones are the same by chance, in bytes. */
+const LEAST_ALIKE = 16;
 
 /** For the message of the commit in which Puffin keeps how the copy began. */
 export const withListed = (message: string, listed: Listed[]) => `${message}\n${BEGIN}${JSON.stringify(listed)}}`;
@@ -48,6 +55,13 @@ async function eachOf<T, R>(all: T[], work: (one: T) => Promise<R>): Promise<R[]
 }
 
 const at = (top: string, path: string) => lstat(join(top, plain(path))).catch(() => null);
+
+/** As git does it for a file without filters. A repository has names of one length. */
+async function oidAt(top: string, path: string, on: Stats, format: string): Promise<string | undefined> {
+  if (!on.isFile() || on.size > MOST_READ) return undefined;
+  const bytes = await readFile(join(top, path)).catch(() => null);
+  return bytes ? createHash(format).update(`blob ${bytes.length}\0`).update(bytes).digest('hex') : undefined;
+}
 
 /** Finds what is listed at or around a path. */
 export function finder(listed: Listed[]) {
@@ -76,7 +90,7 @@ async function seenIn(top: string): Promise<{ ignored: string[]; others: string[
  * `copies` are the paths that Puffin copied from the folder of the user, also those that git does not ignore.
  */
 export async function listNow(top: string, known: Listed[], { copies, of, isNew }: { copies: string[]; of: Listed['of']; isNew: boolean }): Promise<Listed[]> {
-  const { ignored, others } = await seenIn(top);
+  const [{ ignored, others }, format] = await Promise.all([seenIn(top), git(top, ['rev-parse', '--show-object-format'])]);
   const isCopied = (path: string) => copies.some((one) => inOneCase(plain(path)) === inOneCase(one) || inOneCase(path).startsWith(`${inOneCase(one)}/`));
   const list = new Map(known.map((one) => [inOneCase(one.path), one]));
   const has = finder(known);
@@ -88,7 +102,9 @@ export async function listNow(top: string, known: Listed[], { copies, of, isNew 
     if (isKnown.has(one) && !isNew) return one;
     const on = await at(top, one.path);
     if (!on) return one;
-    return { path: one.path, of: one.of, number: on.ino, ...(!isFolder(one) && { size: on.size, time: on.mtimeMs }) };
+    if (isFolder(one)) return { path: one.path, of: one.of, number: on.ino };
+    const oid = await oidAt(top, one.path, on, format);
+    return { path: one.path, of: one.of, number: on.ino, size: on.size, time: on.mtimeMs, ...(oid && { oid }) };
   });
 }
 
@@ -123,7 +139,8 @@ export async function ignoredThen(repository: string, commit: string, exclude: s
 async function hasChanged(top: string, one: Listed): Promise<boolean> {
   if (isFolder(one) || one.of === 'unsure') return false;
   const on = await at(top, one.path);
-  return on !== null && (on.ino !== one.number || on.size !== one.size || on.mtimeMs !== one.time);
+  if (!on || (on.ino === one.number && on.size === one.size && on.mtimeMs === one.time)) return false;
+  return !one.oid || on.size !== one.size || (await oidAt(top, one.path, on, one.oid.length === 40 ? 'sha1' : 'sha256')) !== one.oid;
 }
 
 const textOf = (path: string) => readFile(path, 'utf8').catch(() => '');
@@ -172,7 +189,7 @@ export interface WithoutListed {
   tree: string;
   /** Not in it. Git would have added them, or the agent did. */
   left: Changed[];
-  /** In it, because the agent changed or moved them. */
+  /** In it, because the agent changed, moved or copied them. */
   changed: Changed[];
 }
 
@@ -186,6 +203,9 @@ export async function withoutListed(repository: string, top: string | null, { tr
   const find = finder(listed);
   const numbers = new Map(listed.flatMap((one) => (one.number === undefined ? [] : [[one.number, one]])));
   const wasKnown = new Set(known);
+  // What the project itself has is no secret.
+  const isInFirst = new Set([...first.values()].map(({ oid }) => oid));
+  const copied = new Map(listed.flatMap(({ path, of, oid, size = 0 }) => (of === 'copied' && oid && size >= LEAST_ALIKE && !isInFirst.has(oid) ? [[oid, path]] : [])));
   const folders = new Map<string, Promise<Listed | undefined>>();
   const folderAt = (path: string) => {
     const found = folders.get(path) ?? at(top!, path).then((on) => (on ? [numbers.get(on.ino)].find((one) => one && isFolder(one)) : undefined));
@@ -193,7 +213,7 @@ export async function withoutListed(repository: string, top: string | null, { tr
     return found;
   };
   const back = new Map<string, Entry | undefined>();
-  const [left, changed] = [new Map<string, Changed>(), [] as Changed[]];
+  const [left, changed] = [new Map<string, Changed>(), new Map<string, Changed>()];
   const leave = (path: string, name: string, { of }: Listed) => {
     back.set(path, undefined);
     left.set(name, { path: name, of });
@@ -201,12 +221,12 @@ export async function withoutListed(repository: string, top: string | null, { tr
   await eachOf([...now.keys()].filter((path) => !first.has(path)), async (path) => {
     const one = find(path);
     if (one) {
-      if (!isFolder(one) && (top ? await hasChanged(top, one) : wasKnown.has(path))) changed.push({ path, of: one.of });
+      if (!isFolder(one) && (top ? await hasChanged(top, one) : wasKnown.has(path))) changed.set(path, { path, of: one.of });
       else leave(path, one.path, one);
       return;
     }
     // In a copy that was made again it has another number.
-    const wasMoved = () => void (wasKnown.has(path) && changed.push({ path, of: 'before' }));
+    const wasMoved = () => void (wasKnown.has(path) && changed.set(path, { path, of: 'before' }));
     if (!top) return wasMoved();
     // Under another name.
     for (let up = dirname(path); up !== '.'; up = dirname(up)) {
@@ -217,14 +237,19 @@ export async function withoutListed(repository: string, top: string | null, { tr
     const old = on && numbers.get(on.ino);
     if (!old || isFolder(old)) return wasMoved();
     if (old.of === 'unsure') leave(path, path, old);
-    else changed.push({ path, of: old.of });
+    else changed.set(path, { path, of: old.of });
   });
+  // Under a new name, or in a file of the project.
+  for (const [path, { oid }] of now) {
+    const like = copied.get(oid);
+    if (like && !back.has(path) && (changed.get(path)?.of ?? 'before') === 'before') changed.set(path, { path, of: 'copied', like });
+  }
   if (top) {
-    const waiting = listed.filter((one) => !first.has(plain(one.path)) && !changed.some(({ path }) => path === one.path));
+    const waiting = listed.filter((one) => !first.has(plain(one.path)) && !changed.has(one.path));
     for (const { path, of } of await shownIn(top, waiting)) left.set(path, { path, of });
   }
   const inOrder = (all: Changed[]) => all.sort((a, b) => (a.path < b.path ? -1 : 1));
-  return { tree: back.size ? await withEntries(repository, tree, back) : tree, left: inOrder([...left.values()]), changed: inOrder(changed) };
+  return { tree: back.size ? await withEntries(repository, tree, back) : tree, left: inOrder([...left.values()]), changed: inOrder([...changed.values()]) };
 }
 
 /** What the card says about it. `named` makes some names of paths. */
@@ -240,7 +265,8 @@ export function notesOnListed({ left, changed }: Pick<WithoutListed, 'left' | 'c
     ...all(left, 'before', (them, were) => `Left out, because the agent did not make ${them}: ${them === 'it' ? 'it' : 'they'} ${were} in the copy before it began`),
     ...all(left, 'unsure', (them) => `Left out, because git ignored ${them} when this chat began and Puffin cannot tell who made or changed ${them}`),
     ...(folders.length ? [`What the agent made in ${folders.length === 1 ? 'this folder' : 'these folders'} stays in its copy: ${named(folders)}.`] : []),
-    ...all(changed, 'copied', () => 'With what Puffin copied from your folder, because the agent changed or moved it, so look whether others may see it'),
+    ...[...new Set(changed.flatMap(({ like }) => like ?? []))].map((like) => `The same as ${named([like])}, which Puffin copied from your folder, so look whether others may see it: ${named(changed.filter((one) => one.like === like).map(({ path }) => path))}.`),
+    ...all(changed.filter(({ like }) => !like), 'copied', () => 'With what Puffin copied from your folder, because the agent changed or moved it, so look whether others may see it'),
     ...all(changed, 'setup', (them) => `With what the setup made, because the agent changed or moved ${them}`),
     ...all(changed, 'before', (them, were) => `With what the agent did not make itself but changed or moved: ${them === 'it' ? 'it' : 'they'} ${were} in the copy before it began`),
   ];
