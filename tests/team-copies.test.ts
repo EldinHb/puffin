@@ -96,6 +96,13 @@ const isDone = ({ client, chatId }: Team) =>
     expect(client.chat(chatId).turns.at(-1)!.state).toBe('done');
   }, 280_000); // Many turns, on a computer that can be busy.
 
+/** For a command that has to wait: what it does until the test lets it go on. Time alone says nothing about who is first on a busy computer. */
+const gate = () => {
+  const file = join(home, 'go');
+  return { closed: `while [ ! -e '${file}' ]; do sleep 0.1; done`, open: () => writeFileSync(file, '') };
+};
+const comesIn = (team: Team, name: string) => eventually(() => expect(team.tasks()[name]!.takenInAt).not.toBeNull(), 100_000);
+
 async function openProject(settings: { test?: string; setup?: string; copies?: string[] } = {}) {
   const client = await online();
   await eventually(() => expect(client.state.agents).toHaveLength(1));
@@ -134,10 +141,13 @@ test('two workers in their own copies make one result, on top of what the chat h
 
 test('what clashes comes back to the one who was later, with markers, and is not taken in with them', async () => {
   const { client, projectId } = await openProject();
+  const { closed, open } = gate();
   const team = await together(client, projectId, {
     First: 'echo first > a.txt',
-    Later: 'sleep 1; echo later > a.txt THEN cat a.txt; printf "first\\nlater\\n" > a.txt',
+    Later: `${closed}; echo later > a.txt THEN cat a.txt; printf "first\\nlater\\n" > a.txt`,
   });
+  await comesIn(team, 'First');
+  open();
   await isDone(team);
   const later = heard.filter((text) => text.includes('You are Later'));
   expect(later).toHaveLength(2);
@@ -152,10 +162,13 @@ test('what clashes comes back to the one who was later, with markers, and is not
 
 test('each task is tested with what is there already, and what the tests leave behind is not taken in', async () => {
   const { client, projectId } = await openProject({ test: 'echo x > left-behind.txt; test ! -e one.txt || test ! -e two.txt || test -e both.txt', setup: 'echo set > set-up.txt; echo set >> a.txt' });
+  const { closed, open } = gate();
   const team = await together(client, projectId, {
     One: 'cat set-up.txt; echo one > one.txt',
-    Two: 'sleep 1; echo two > two.txt THEN echo both > both.txt',
+    Two: `${closed}; echo two > two.txt THEN echo both > both.txt`,
   });
+  await comesIn(team, 'One');
+  open();
   await isDone(team);
   // Each alone passes; together they do not.
   expect(heard.filter((text) => text.includes('The tests failed with your work and that of the others together'))).toHaveLength(1);
@@ -171,13 +184,15 @@ test('several repositories come together, and what the lead or its user changed 
   const { id: shopId } = firstOf(client, await openTrusted(client, shop));
   await client.ask('updateProject', { projectId, repositories: [{ repositoryId: firstOf(client, projectId).id, access: 'change' }, { repositoryId: shopId, access: 'change' }] });
   const before = [project, shop].map(wholeOf);
+  const { closed, open } = gate();
   const team = await together(client, projectId, {
     One: 'echo one > ../shop/one.txt; echo one >> b.txt',
-    Two: 'sleep 3; echo two > ../shop/two.txt',
+    Two: `${closed}; echo two > ../shop/two.txt`,
   }, { before: 'true' });
   // By hand in the copy of the lead, while the others work.
-  await eventually(() => expect(team.tasks().One!.takenInAt).not.toBeNull(), 100_000);
+  await comesIn(team, 'One');
   write('by-hand.txt', 'mine\n', team.copy('Lead'));
+  open();
   await isDone(team);
   expect([project, shop].map(wholeOf)).toEqual(before);
   expect(grouped(team)).toEqual({ garden: ['changed b.txt', 'added by-hand.txt'], shop: ['added one.txt', 'added two.txt'] });
@@ -297,7 +312,7 @@ test('after Stop at any step of taking a task in, the card has that task too', {
   const { client, projectId } = await openProject();
   for (let at = 1; ; at += EVERY) {
     const marked: unknown[] = [];
-    const work = { One: 'echo one > one.txt', Two: 'sleep 60' };
+    const work = { One: 'echo one > one.txt', Two: 'sleep 600' };
     const now = (atStep = { at, count: 0, work: () => Promise.resolve() });
     const team = await together(client, projectId, work, { before: 'echo zero > zero.txt' });
     now.work = async () => {
@@ -468,7 +483,7 @@ test('after Stop and a take that fails late, the board says that the task is in 
     return copies;
   });
   const { client, projectId } = await openProject();
-  const team = await together(client, projectId, { One: 'echo one > one.txt', Two: 'sleep 60' });
+  const team = await together(client, projectId, { One: 'echo one > one.txt', Two: 'sleep 600' });
   stopNow = async () => void (await client.ask('stopTurn', { chatId: team.chatId }));
   await eventually(() => expect(client.chat(team.chatId).chat.team!.state).toBe('stopped'), 60_000);
   await eventually(() => expect(filesIn(team)).toEqual(['added one.txt']), 60_000);
@@ -522,12 +537,14 @@ test('what the user writes right after Stop, while a task comes in, goes to the 
     return copies;
   });
   const { client, projectId } = await openProject();
-  const team = await together(client, projectId, { One: 'sleep 1; echo one > one.txt', Two: 'sleep 60' });
+  const { closed, open } = gate();
+  const team = await together(client, projectId, { One: `${closed}; echo one > one.txt`, Two: 'sleep 600' });
   atTake = async () => {
     await client.ask('stopTurn', { chatId: team.chatId });
     await client.ask('sendMessage', { chatId: team.chatId, text: 'echo later > later.txt' });
     expect(client.chat(team.chatId).chat.waiting).toHaveLength(1);
   };
+  open();
   await eventually(() => expect(filesIn(team)).toEqual(['added later.txt', 'added one.txt']), 60_000);
   expect(client.chat(team.chatId).chat.waiting).toEqual([]);
   expect(client.chat(team.chatId).chat.team!.state).toBe('stopped');

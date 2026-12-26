@@ -81,7 +81,10 @@ export const requests = {
   loadChat: { params: z.strictObject({ chatId: id }), result: nothing },
   /** A picture that a step or message names, as a `data:` address. Null when it is gone. */
   loadPicture: { params: z.strictObject({ pictureId: id }), result: z.object({ picture: z.string().nullable() }) },
-  /** While the agent works, the message waits in `chat.waiting` until the agent can take it. */
+  /**
+   * While the agent works, the message waits in `chat.waiting` until the agent can take it. While the plan for a team
+   * waits for an answer, the message goes to the agent at once, and the plan gets the state "expired": the agent can propose it again.
+   */
   sendMessage: { params: z.strictObject({ chatId: id, text, pointed: Pointed.optional(), messageId }), result: nothing },
   /** Takes a waiting message back and returns its text, and what the user pointed at with it. Refused with "already-delivered" when it is too late. */
   takeBackMessage: { params: z.strictObject({ chatId: id, messageId: id }), result: z.object({ text: z.string(), pointed: Pointed.optional() }) },

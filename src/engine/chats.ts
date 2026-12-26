@@ -262,7 +262,12 @@ export class Chats {
   async purge() {
     const before = Date.now() - KEEP_REMOVED;
     if (this.copies) {
-      for (const chat of this.store.removedChats(before)) await this.withCopies(chat, (copies) => copies.remove(chat));
+      for (const { id } of this.store.removedChats(before)) {
+        if (!this.store.isOpen) return;
+        // The user can have brought it back while the copies of another one went.
+        const chat = this.store.chat(id);
+        if (chat && chat.removedAt !== null && chat.removedAt < before) await this.withCopies(chat, (copies) => copies.remove(chat));
+      }
       if (!this.store.isOpen) return;
       await this.copies.empty(this.results!.tellSaved).catch((error: unknown) => logFault('emptying what was taken away', error));
       if (!this.store.isOpen) return;
@@ -684,10 +689,20 @@ export class Chats {
       this.startTurn(chat, waiting, { messageId });
       return;
     }
+    const card = this.running.has(chatId) && this.store.itemsOfTurn(this.store.lastTurn(chatId)!.id).find((item) => item.kind === 'team' && item.state === 'open');
     this.store.write(() => {
       this.store.putChat({ ...chat, waiting });
       if (messageId) this.store.setReceived(messageId, chatId);
+      if (card) this.writeInstead(card as TeamItem, waiting);
     });
+  }
+
+  /** The agent waits for the answer to its plan and hears nothing meanwhile. So what the user writes is the answer: not now. */
+  private writeInstead(card: TeamItem, waiting: WaitingMessage[]) {
+    const { resolve } = this.openItem({ ...card, itemId: card.id }, 'team');
+    this.store.putItem({ ...card, state: 'expired' });
+    this.deliver(this.store.lastTurn(card.chatId)!, waiting);
+    resolve(['The user did not say yes or no to this plan, and wrote this:', ...waiting.map(forAgent), `Answer that first. Nothing of the plan began, and its card is gone.${card.isMore ? ` ${this.teams!.goesOn(card.chatId)}` : ''} Propose it again, changed or not, when it still fits what the user wants.`].join('\n\n'));
   }
 
   takeBackMessage(chatId: string, messageId: string): Pick<WaitingMessage, 'text' | 'pointed'> {
@@ -705,17 +720,21 @@ export class Chats {
   }
 
   removeChat(chatId: string) {
-    const chat = this.chat(chatId);
+    this.chat(chatId);
     this.stop(chatId);
     this.results?.endTests(chatId);
-    this.store.removeChat({ ...chat, removedAt: Date.now() });
+    // Its team stopped just now.
+    this.store.removeChat({ ...this.store.chat(chatId)!, removedAt: Date.now() });
   }
 
   restoreChat(chatId: string) {
     const chat = this.store.chat(chatId);
     if (!chat) throw new ProblemError('not-found', 'This chat was removed too long ago to bring it back.');
-    if (this.changing.has(chatId)) throw new ProblemError('too-late', 'This chat was removed too long ago to bring it back.');
-    if (chat.removedAt !== null) this.store.restoreChat({ ...chat, removedAt: null });
+    if (chat.removedAt === null) return;
+    // Its copies are going. Short after it was removed, Puffin only looks at them.
+    if (this.changing.has(chatId) && chat.removedAt < Date.now() - KEEP_REMOVED) throw new ProblemError('too-late', 'This chat was removed too long ago to bring it back.');
+    this.store.restoreChat({ ...chat, removedAt: null });
+    this.teams?.pause(chatId, null); // An earlier version left it at work, with nobody in it.
   }
 
   /** A worker of a team, or the lead with everyone that was cut off. */
@@ -809,7 +828,11 @@ export class Chats {
       if (answer.limit !== undefined) this.store.putChat({ ...chat, limit: answer.limit === null ? null : used + answer.limit });
       said = [this.teams!.begin(this.chat(chat.id), item, answer), ...(text ? [`They also say: ${text}`] : [])].join('\n');
     });
-    resolve(said);
+    try {
+      if (answer && item.isMore) this.teams!.resume(item.chatId);
+    } finally {
+      resolve(said);
+    }
   }
 
   loadTaskDiff(params: Params<'loadTaskDiff'>) {

@@ -4,7 +4,7 @@ import { withoutMarks } from '../src/engine/agents/fake-team.ts';
 import { ScriptedCopies } from '../src/engine/scripted-copies.ts';
 import { TIMES } from '../src/engine/teams.ts';
 import type { AgentMessage, TeamItem } from '../src/protocol/index.ts';
-import { agentThat, eventually, naming, online, start, startChat, stop, type TestClient } from './engine-client.ts';
+import { agentThat, eventually, naming, online, start, startChat, stop, TestClient } from './engine-client.ts';
 
 // What keeps a team from talking without end, from hanging, and from doing a plan that turned out wrong.
 
@@ -388,4 +388,109 @@ test('a no to one more worker leaves the team as it is', async () => {
   await is('done');
   expect(answer).toBe('The user does not want more workers. The team goes on as it is now when your turn ends.\nThey say: Too many.');
   expect(client.chat(id).team!.workers.map(({ chat }) => chat.title)).not.toContain('Three');
+});
+
+/** One waits until it is let go, and Lead wants one more once it is asked. */
+function wantsMore() {
+  let letGo = () => {};
+  const free = new Promise<void>((done) => (letGo = done));
+  const answers: string[] = [];
+  plays = {
+    Reviewer: allIsWell,
+    One: async (hands) => {
+      await Promise.race([free, new Promise((done) => hands.signal.addEventListener('abort', done))]);
+      if (!hands.signal.aborted) handIn(hands);
+    },
+    Two: handIn,
+    Three: handIn,
+    Lead: async ({ team, text }) => {
+      if (!text.includes('One more')) return;
+      answers.push(await team.propose({ reason: 'For the texts.', workers: [{ name: 'Three', agent: null }], tasks: [{ title: 'C', text: 'Do C.', worker: 'Three', after: [] }], userAsked: false }));
+    },
+  };
+  return { answers, letGo };
+}
+const isOver = (client: TestClient, id: string) => eventually(() => expect(client.chat(id).turns.at(-1)!.state).toBe('done'));
+
+test('what the user writes while the card for more workers waits goes to the lead at once, and the lead can propose it again', async () => {
+  const { answers, letGo } = wantsMore();
+  const { client, id, team, is } = await begin({ One: ['A'], Two: ['B'] });
+  await isOver(client, id);
+  await client.ask('sendMessage', { chatId: id, text: 'One more, please' });
+  await eventually(() => expect(cards(client, id)).toHaveLength(2));
+  await client.ask('sendMessage', { chatId: id, text: 'What would Three do?', messageId: 'why' });
+  await eventually(() => expect(answers).toHaveLength(1));
+  expect(answers[0]).toContain('wrote this:\n\nWhat would Three do?\n\nAnswer that first.');
+  expect(answers[0]).toContain('The team goes on as it is now when your turn ends.');
+  expect(cards(client, id)[1]).toMatchObject({ state: 'expired', answer: null });
+  expect(client.chat(id).chat.waiting).toEqual([]);
+  expect(client.chat(id).items.filter((item) => item.kind === 'text' && item.from === 'user').at(-1)).toMatchObject({ text: 'What would Three do?', turnId: cards(client, id)[1]!.turnId });
+  expect(team().state).toBe('working');
+  await expect(yes(client, cards(client, id)[1]!)).rejects.toThrow('already answered');
+  // The same message a second time, after a lost connection, does nothing.
+  await client.ask('sendMessage', { chatId: id, text: 'What would Three do?', messageId: 'why' });
+  await isOver(client, id);
+  const count = client.chat(id).turns.length;
+  await client.ask('sendMessage', { chatId: id, text: 'One more then' });
+  await eventually(() => expect(cards(client, id)).toHaveLength(3));
+  expect(client.chat(id).turns).toHaveLength(count + 1);
+  await yes(client, cards(client, id)[2]!);
+  letGo();
+  await is('done');
+  expect(client.chat(id).team!.workers.map(({ chat }) => chat.title)).toContain('Three');
+});
+
+test('what the user writes while the first plan waits goes to the agent at once', async () => {
+  const client = await online();
+  const id = await startChat(client, planOf({ One: ['A'], Two: ['B'] }));
+  await eventually(() => expect(cards(client, id)).toHaveLength(1));
+  await client.ask('sendMessage', { chatId: id, text: 'Why two?' });
+  await isOver(client, id);
+  expect(client.texts(id).at(-1)).toContain('wrote this:\n\nWhy two?\n\nAnswer that first. Nothing of the plan began, and its card is gone. Propose it again');
+  expect([cards(client, id)[0]!.state, client.chat(id).chat.team, client.chat(id).turns.length]).toEqual(['expired', undefined, 1]);
+});
+
+test.each(['stopped by the user', 'stopped by the end of the engine'])('a yes to more workers lets a team go on that was %s', async (how) => {
+  const { answers, letGo } = wantsMore();
+  const { client: first, id } = await begin({ One: ['A'], Two: ['B'] });
+  let client = first;
+  await isOver(client, id);
+  if (how.includes('engine')) {
+    await client.ask('sendMessage', { chatId: id, text: 'One more, please' });
+    await eventually(() => expect(cards(client, id)).toHaveLength(2));
+    stop();
+    await start(0, agent, undefined, () => new ScriptedCopies(0));
+    client = await online(new TestClient());
+    await eventually(() => expect(client.state.agents).toHaveLength(1));
+    expect(cards(client, id)).not.toContainEqual(expect.objectContaining({ state: 'open' }));
+  } else await client.ask('stopTurn', { chatId: id });
+  await eventually(() => expect(client.chat(id).chat.team!.state).toBe('stopped'));
+  await eventually(async () => await client.ask('sendMessage', { chatId: id, text: 'One more now' }));
+  const open = () => cards(client, id).find(({ state }) => state === 'open');
+  await eventually(() => expect(open()).toBeDefined());
+  letGo();
+  await yes(client, open()!);
+  await eventually(() => expect(answers.at(-1)).toContain('The team was stopped, and goes on now.'));
+  await eventually(() => expect(client.chat(id).chat.team).toMatchObject({ state: 'done', problem: null }));
+  expect(client.chat(id).team!.tasks.every(({ takenInAt }) => takenInAt !== null)).toBe(true);
+});
+
+test('a chat with a team at work that is removed and brought back is stopped, and goes on with Continue at once', async () => {
+  const { letGo } = wantsMore();
+  const { One } = plays;
+  // A real agent takes a moment to stop.
+  plays.One = async (hands) => {
+    await One!(hands);
+    if (hands.signal.aborted) await new Promise((done) => setTimeout(done, 400));
+  };
+  const { client, id, team, is } = await begin({ One: ['A'], Two: ['B'] });
+  await eventually(() => expect(client.chat(id).team!.workers.some(({ turns }) => turns.at(-1)?.state === 'working')).toBe(true));
+  await client.ask('removeChat', { chatId: id });
+  await client.ask('restoreChat', { chatId: id });
+  await eventually(() => expect(client.state.chats.get(id)?.chat.team).toMatchObject({ state: 'stopped', problem: null }));
+  expect(client.status(id)).toBe('Stopped');
+  letGo();
+  await client.ask('continueChat', { chatId: id });
+  expect(team().state).toBe('working');
+  await is('done');
 });

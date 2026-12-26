@@ -16,6 +16,8 @@ export interface ToolsAround {
   /** Those that are on. */
   plugins(): PluginOfAgent[];
   chat(id: string): Chat | undefined;
+  /** A part of this team is lost, so it never goes on. */
+  isTeamBroken(itemId: string): boolean;
   /** Has its code do it. Refuses when it was turned off, or is another version by now. */
   do(plugin: PluginOfAgent, projectId: string, tool: PluginTool, given: unknown): Promise<unknown>;
 }
@@ -26,6 +28,7 @@ const GONE = 'Tools and instructions of plugins are not there';
 const OTHERWISE = 'Do it without them, or tell the user what is left to do.';
 const IN_TEAM = `${GONE} while a team works on this chat. They come back when the team is done. ${OTHERWISE}`;
 const TEAM_STOPPED = `${GONE} while the team of this chat is stopped. They come back when its work is done: the user can choose Continue, or accept or throw away its result. ${OTHERWISE}`;
+const TEAM_BROKEN = `${GONE} while the team of this chat is stopped. It cannot go on, because a part of it is lost. They come back when the user accepts or throws away its result. ${OTHERWISE}`;
 const NO_WAY = 'Do not try it another way, such as with a command.';
 
 export class PluginTools {
@@ -40,7 +43,9 @@ export class PluginTools {
     const whyNot = () => {
       const chat = this.around.chat(chatId);
       if (!chat || chat.byItself || chat.lead || turn.isWorker) return `${GONE} for you. ${OTHERWISE}`;
-      return !chat.team || chat.team.state === 'done' ? null : chat.team.state === 'stopped' ? TEAM_STOPPED : IN_TEAM;
+      if (!chat.team || chat.team.state === 'done') return null;
+      if (chat.team.state !== 'stopped') return IN_TEAM;
+      return this.around.isTeamBroken(chat.team.itemId) ? TEAM_BROKEN : TEAM_STOPPED;
     };
     if (whyNot()) return [];
     const all = this.around.plugins();

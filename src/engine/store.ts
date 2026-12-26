@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import type { Job } from './jobs.ts';
 import type { AgentProcess } from './leftovers.ts';
 import { PluginVersion, type OutsidePlugin } from './outside-plugins.ts';
-import { AgentMessage, Change, Chat, Item, Project, Prompt, Repository, Task, Turn, type Checkpoint, type NumberedChange, type Snapshot, ProblemError } from '../protocol/index.ts';
+import { AgentMessage, Change, Chat, Item, Problem, Project, Prompt, Repository, Task, Turn, type Checkpoint, type NumberedChange, type Snapshot, ProblemError } from '../protocol/index.ts';
 import { privateFile } from '../system/data-folder.ts';
 import { damaged, explained } from '../system/problems.ts';
 import { repositoryIn, upgradeChat, upgradeItem, upgradeProject, upgradeTurn } from './upgrade.ts';
@@ -163,6 +163,8 @@ const LAST_ITEMS = `${NOT_REWOUND} and (body ->> 'state' in ('open', 'partly-acc
 
 type StoredKind = 'project' | 'repository' | 'chat' | 'turn' | 'item' | 'task' | 'agentMessage';
 const BROKEN_TEAM = 'broken-team ';
+/** For a mark without words. */
+const BROKEN: Problem = { code: 'agent-failed', message: 'The database was damaged, and a part of this team could not be read. So Puffin stopped it, and cannot tell what is not done. What was not handed in is still in the copies of its workers.', fix: 'This team cannot go on. Accept or throw away the result, or write to the lead what is still to do.' };
 const IS_WORKER = `body ->> '$.lead.chatId'`;
 
 /** The database. Every write also adds the numbered change that windows follow. */
@@ -301,13 +303,14 @@ export class Store {
     return this.read(Task, `from task where chatId = ? and ${NOT_REMOVED} order by body ->> 'number'`, chatId);
   }
 
-  /** A part of what this team was at is lost with a damaged database, so it can never be done. */
-  isTeamBroken(itemId: string): boolean {
-    return this.setting(BROKEN_TEAM + itemId) !== null;
+  /** Set when a part of what this team was at is lost with a damaged database, so that it can never be done. */
+  brokenTeam(itemId: string): Problem | null {
+    const text = this.setting(BROKEN_TEAM + itemId);
+    return text === null ? null : text === '' ? BROKEN : Problem.parse(JSON.parse(text));
   }
 
-  setTeamBroken(itemId: string) {
-    this.setSetting(BROKEN_TEAM + itemId, '');
+  setTeamBroken(itemId: string, problem: Problem) {
+    this.setSetting(BROKEN_TEAM + itemId, JSON.stringify(problem));
   }
 
   putMessage(message: AgentMessage) {

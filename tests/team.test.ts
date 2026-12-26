@@ -270,7 +270,8 @@ test('after a crash nothing goes on by itself, and Continue finishes it', async 
   expect(client.chat(id).team!.tasks.every(({ takenInAt }) => takenInAt !== null)).toBe(true);
 });
 
-test('a team that lost a part of its tasks with a damaged database never goes on and is never done by itself', async () => {
+/** A chat of which the team lost a part of its tasks with a damaged database. */
+async function broken() {
   stop();
   await start(5);
   const before = await online();
@@ -287,12 +288,33 @@ test('a team that lost a part of its tasks with a damaged database never goes on
   await start();
   const client = await online(new TestClient());
   await eventually(() => expect(client.state.agents).toHaveLength(3));
-  await expect(client.ask('continueChat', { chatId: id })).rejects.toThrow('already finished');
   expect(teamOf(client, id)).toMatchObject({ state: 'stopped', problem: { message: expect.stringContaining('a part of this team could not be read') as unknown } });
+  return { client, id };
+}
+
+test('a team that lost a part of its tasks with a damaged database never goes on and is never done by itself', async () => {
+  const { client, id } = await broken();
+  await expect(client.ask('continueChat', { chatId: id })).rejects.toThrow('already finished');
   // That is what the user decides.
   await client.ask('acceptResult', { ...naming(resultOf(client, id)!) });
   expect(teamOf(client, id)?.state).toBe('done');
   expect(resultOf(client, id)).toMatchObject({ state: 'accepted', missing: ['what was lost with the damaged database'] });
+});
+
+test('a new team can take over from one that lost a part, and without it the old one says again where its work is', async () => {
+  const { client, id } = await broken();
+  const { problem } = teamOf(client, id)!;
+  const count = client.chat(id).turns.length;
+  await send(client, id, 'Now with a team again');
+  await until(client, id, 'Proposes a team');
+  const card = client.chat(id).items.findLast((item): item is TeamItem => item.kind === 'team')!;
+  expect(card.isMore).toBeFalsy();
+  await client.ask('answerTeam', yes(card));
+  await isDone(client, id);
+  await until(client, id, 'Ready to accept');
+  await rewind(client, id, count);
+  expect(teamOf(client, id)).toMatchObject({ state: 'stopped', problem });
+  await expect(client.ask('continueChat', { chatId: id })).rejects.toThrow('already finished');
 });
 
 test('a crash does not end a team because an earlier result was accepted', async () => {
