@@ -1,6 +1,7 @@
 import { ChildProcess, execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createSocket } from 'node:dgram';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { once } from 'node:events';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { homedir, hostname, platform, tmpdir, userInfo } from 'node:os';
@@ -393,6 +394,25 @@ puffin.on('try', async () => {
     kill.mockRestore();
     await closed;
     expect(isAlive(pid)).toBe(false);
+  });
+
+  test('an engine that is killed takes it along, also in an endless loop', async () => {
+    begin('');
+    const engine = spawn(process.execPath, ['--experimental-transform-types', '--no-warnings', '--input-type=module', '-e', `
+      import { PluginCodes } from ${JSON.stringify(join(import.meta.dirname, '../src/engine/plugin-code.ts'))};
+      import { Store } from ${JSON.stringify(join(import.meta.dirname, '../src/engine/store.ts'))};
+      const store = new Store(${JSON.stringify(mkdtempSync(join(folder, 'other-')))});
+      const code = "puffin.on('fine', () => 'fine'); puffin.on('loop', () => { for (;;); });";
+      const codes = new PluginCodes(store, { plugins: () => [{ manifest: ${JSON.stringify(manifest())}, hash: 'h' }], files: async () => new Map([['main.js', Buffer.from(code)]]), failed: async () => {}, changed() {} });
+      const from = ${JSON.stringify(from)};
+      await codes.do(from, 'fine', null);
+      void codes.do(from, 'loop', null);
+      setTimeout(() => console.log(store.processes()[0].pid), 300);
+    `], { stdio: ['ignore', 'pipe', 'inherit'] });
+    const pid = Number(String((await once(engine.stdout, 'data'))[0]));
+    expect(isAlive(pid)).toBe(true);
+    engine.kill('SIGKILL');
+    await eventually(() => expect(isAlive(pid)).toBe(false));
   });
 
   test('what a crash of the engine leaves is ended by the next one', async () => {

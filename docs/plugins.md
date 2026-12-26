@@ -47,6 +47,7 @@ Decided. **P6 is built:** the Studio, with its repository, documents, tools, pre
 
 - **The sandbox of macOS:** no file of the user, also not whether one exists, network, name lookup, other program or signal, and no list of programs or network cards. A test runs the same attacks without it, and then all of them work. Node's own permission mode lies inside it.
 - **A script of Puffin before the plugin starts** gives it its files from memory, so it does not even know its folder, and 15 modules of Node that reach nothing (`src/engine/plugin-inside.ts`). A program can ask the system for your login name, home folder and the name of your computer, and no sandbox stops that. So this script takes those ways away. **Weaker than the sandbox:** it is JavaScript against JavaScript. If someone gets past it, those names are what they get, and they could only go to a site that you agreed to.
+- **It never outlives the engine.** An engine that quits ends it first. When the engine crashes, a second thread in the process of the plugin sees within a second that its parent is gone and ends the process, also when the plugin is in an endless loop.
 
 What it says to the engine are lines of text, at most 200 a second and 2.5 MB each. More waits in its own process.
 
