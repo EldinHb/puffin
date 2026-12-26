@@ -56,7 +56,7 @@ test('the text of others comes between marks that they cannot know, once, and wi
   const { chatId } = await client.ask('startChat', { ...params, messageId: undefined });
   await settled(client, chatId, 1);
   expect(inputs.at(-1)!.prompt).not.toContain(mark);
-  expect(inputs.at(-1)!.tools!.map(({ name }) => name)).toEqual(['propose_it']);
+  expect(inputs.at(-1)!.tools!.map(({ name }) => name)).toEqual(['propose_it', 'propose_team']); // The second is Puffin's own.
 });
 
 test('a copy with the work of others has their commit, and nothing of the project starts in it', async () => {
