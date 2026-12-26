@@ -80,7 +80,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
     socketPath,
     key,
     build,
-    snapshot: () => ({ ...store.snapshot(), agents: chats.agentList(), plugins: plugins.list(), lowRoom: chats.lowRoom }),
+    snapshot: () => ({ ...store.snapshot(), agents: chats.agentList(), plugins: plugins.list(), lowRoom: chats.lowRoom, programs: [] }),
     lastSeq: () => store.lastSeq(),
     changesSince: (seq) => store.changesSince(seq),
     onConnected: () => {
@@ -150,6 +150,8 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
         chats.stop(chatId);
         return {};
       },
+      stopProgram: () => ({}),
+      stopPrograms: () => ({}),
       listKept: () => chats.listKept(),
       deleteKept: async ({ ids }) => {
         await chats.deleteKept(ids);

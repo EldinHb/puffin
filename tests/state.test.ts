@@ -27,7 +27,7 @@ const approval = (state: ApprovalItem['state'], number = 5): ApprovalItem => ({
   kind: 'approval', title: 'Run', detail: 'ls', note: null, reason: null, helper: null, address: null, repositoryId: null, always: null, forProject: false, state, allowed: null,
 });
 const snapshot = (extra: Partial<Snapshot> = {}): Snapshot => ({
-  projects: [], repositories: [], agents: [], chats: [chat('a'), chat('b')], turns: [], items: [], workers: [], tasks: [], plugins: [], prompts: [], lowRoom: null, ...extra,
+  projects: [], repositories: [], agents: [], chats: [chat('a'), chat('b')], turns: [], items: [], workers: [], tasks: [], plugins: [], prompts: [], lowRoom: null, programs: [], ...extra,
 });
 const start = (extra?: Partial<Snapshot>) => nextState(emptyState, { type: 'welcome', seq: 0, snapshot: snapshot(extra) });
 const change = (state: ClientState, ...changes: Change[]) =>
@@ -40,6 +40,16 @@ test('streamed text is added to its item and leaves the rest as it was', () => {
   expect(after.chats.get('a')!.items[0]).toBe(before.chats.get('a')!.items[0]);
   expect(after.chats.get('b')).toBe(before.chats.get('b'));
   expect(after.projects).toBe(before.projects);
+});
+
+test('what an agent left running is with its chat until nothing runs any more, also when the chat changes', () => {
+  const program = { id: 'web', chatId: 'a', command: 'npm run dev', startedAt: 1, ports: [] };
+  const before = start({ programs: [program] });
+  expect([before.chats.get('a')!.programs, before.chats.get('b')!.programs]).toEqual([[program], undefined]);
+  const listens = change(before, { type: 'programs', chatId: 'a', programs: [{ ...program, ports: [5173] }] }, { type: 'turn', turn: turn('working') });
+  expect(listens.chats.get('a')!.programs).toEqual([{ ...program, ports: [5173] }]);
+  expect(listens.chats.get('b')).toBe(before.chats.get('b'));
+  expect(change(listens, { type: 'programs', chatId: 'a', programs: [] }).chats.get('a')).not.toHaveProperty('programs');
 });
 
 test('a chat that is not loaded shows its status, and loading it brings the rest in order', () => {

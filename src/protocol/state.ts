@@ -2,7 +2,7 @@ import type { BridgeEvent } from './bridge.ts';
 import type { Change, Snapshot } from './messages.ts';
 import type { Problem } from './problem.ts';
 import type { Plugin } from './plugins.ts';
-import type { Agent, AgentMessage, ApprovalItem, AskItem, Chat, Item, LimitItem, LowRoom, Project, Prompt, PullRequestItem, Repository, ResultItem, ReviewItem, Task, Turn, Usage, WatchItem } from './records.ts';
+import type { Agent, AgentMessage, ApprovalItem, AskItem, Chat, Item, LimitItem, LowRoom, Program, Project, Prompt, PullRequestItem, Repository, ResultItem, ReviewItem, Task, Turn, Usage, WatchItem } from './records.ts';
 import { isSeenLater, statusOf, testsOf, type Status } from './status.ts';
 
 /** A chat as the window knows it. */
@@ -15,6 +15,8 @@ export interface ChatState {
   items: Item[];
   /** Only when it has, or had, a team (`chat.team`). */
   team?: TeamState;
+  /** What its agent left running, oldest first. Not there when nothing runs. */
+  programs?: Program[];
 }
 
 export interface TeamState {
@@ -162,11 +164,12 @@ function fromSnapshot(snapshot: Snapshot): ClientState {
 }
 
 /** A chat of which only the last things are known, with its team. */
-function withRecords(chat: Chat, all: Pick<Snapshot, 'turns' | 'items' | 'workers' | 'tasks'>): ChatState {
+function withRecords(chat: Chat, all: Pick<Snapshot, 'turns' | 'items' | 'workers' | 'tasks'> & Partial<Pick<Snapshot, 'programs'>>): ChatState {
   const only = <T extends { chatId: string }>(records: T[]) => records.filter(({ chatId }) => chatId === chat.id);
   const workers = all.workers.filter(({ lead }) => lead?.chatId === chat.id).map((worker) => withRecords(worker, all));
   const tasks = only(all.tasks).reduce(insertTask, []);
-  return { chat, loaded: false, turns: only(all.turns), items: only(all.items), ...((chat.team || workers.length || tasks.length) && { team: { workers, tasks, messages: null } }) };
+  const programs = only(all.programs ?? []);
+  return { chat, loaded: false, turns: only(all.turns), items: only(all.items), ...((chat.team || workers.length || tasks.length) && { team: { workers, tasks, messages: null } }), ...(programs.length && { programs }) };
 }
 
 function applyChange(state: ClientState, change: Change): ClientState {
@@ -189,6 +192,8 @@ function applyChange(state: ClientState, change: Change): ClientState {
       return { ...state, prompts: state.prompts.filter(({ id }) => id !== change.promptId) };
     case 'low-room':
       return { ...state, lowRoom: change.lowRoom };
+    case 'programs':
+      return updateChat(state, change.chatId, ({ programs: _, ...chat }) => ({ ...chat, ...(change.programs.length && { programs: change.programs }) }));
     case 'chat': {
       const { chat } = change;
       // A chat that is new to us is complete from here on: all its changes will follow.
