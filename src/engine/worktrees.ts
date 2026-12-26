@@ -10,7 +10,7 @@ import { cloneFiles, cloneFolder } from './clone.ts';
 import { clashesIn, clashesOf, inNewCopy, isOpen, namesOf, stillClashing, stillOpen, toAdd, unfinishedIn, withClashes, withSolved, type Clash } from './clashes.ts';
 import { HalfDoneError, type Accepted, type Copies, type Finished, type Quiet, type Recovered, type TellSaved, type Unsaid } from './copies.ts';
 import { gitPlacesOf, runsOwnHook } from './folder.ts';
-import { finder, hideListed, ignoredThen, listedIn, listNow, notesOnListed, withListed, withoutListed, type Elsewhere, type Large, type Listed, type Walked } from './from-before.ts';
+import { beginWalks, finder, forgetWalks, hideListed, ignoredThen, listedIn, listNow, notesOnListed, withListed, withoutListed, type Elsewhere, type Large, type Listed, type Walked } from './from-before.ts';
 import { capture, changedFiles, checkpointCommit, deleteCheckpoint, entriesOf, fillWorktree, git, GitError, gitFoldersOf, inOneCase, isBinaryText, isSameEntry, linkTo, orElse, putWorktree, replaceKept, repositoryOf, uncommittedIn, withEntries, withEntriesOf, withoutSubmodules, type Entry } from './git.ts';
 import type { Job, Put, SetUp, TeamPut } from './jobs.ts';
 import { countDays } from './days.ts';
@@ -41,7 +41,7 @@ const COMMIT_HOOKS = ['pre-commit', 'prepare-commit-msg', 'commit-msg', 'post-co
 
 /** Before the engine looks once more at what changed, in milliseconds. */
 const LOOK_AGAIN = 500;
-/** Places of large copied folders of which Puffin remembers what is in them. */
+/** Large copied folders in copies of which Puffin remembers what is in them. A team has a copy for each agent. */
 const MOST_WALKED = 8;
 
 const someOf = (paths: string[]) => `${paths.slice(0, 3).join(', ')}${paths.length > 3 ? ` and ${paths.length - 3} more` : ''}`;
@@ -400,6 +400,7 @@ export class Worktrees implements Copies {
       await bringRefs(await this.repositoryOf(one.repositoryId), top).catch((error: unknown) => logFault('bringing the branches of the user to a copy', error));
       this.began.set(top, new Set([...(await refsOf(top, 'refs/heads')).values()].map(({ commit }) => commit)));
     }
+    beginWalks(await this.allLarge(chat), this.walked);
     return gaps;
   }
 
@@ -457,6 +458,12 @@ export class Worktrees implements Copies {
       });
     }));
     return all.flat();
+  }
+
+  /** The large folders of all copies of a chat, for what is not about one of them. */
+  private async allLarge(chat: Chat): Promise<Large[]> {
+    const [first] = this.all(chat);
+    return first ? this.large(chat, first.repositoryId) : [];
   }
 
   async markSaid(chat: Chat, turn: Turn, unsaid: Unsaid[]) {
@@ -704,7 +711,6 @@ export class Worktrees implements Copies {
     const unsaid: Unsaid[] = [];
     const branches: Finished['branches'] = [];
     const others: Finished['kept'] = [];
-    const walked: Walked = new Map(this.walked);
     let isNew = false;
     await this.finishPut(chat);
     for (const one of this.all(chat)) {
@@ -746,7 +752,7 @@ export class Worktrees implements Copies {
       const known = before?.kind === 'result' ? await this.resultOf(chat, before, repositoryId).catch(() => null) : null;
       const { listed } = await this.listedOf(chat, repositoryId, last ? null : worktree);
       const here = last ? null : top;
-      const without = await withoutListed(repository, here, { tree: now.tree, base: await treeOf(repository, base), known: (known && (await asksIn(known.repository, known.commit))) ?? [] }, listed, { elsewhere: await this.elsewhere(chat, repositoryId), large: await this.large(chat, repositoryId), walked });
+      const without = await withoutListed(repository, here, { tree: now.tree, base: await treeOf(repository, base), known: (known && (await asksIn(known.repository, known.commit))) ?? [] }, listed, { elsewhere: await this.elsewhere(chat, repositoryId), large: await this.large(chat, repositoryId), walked: this.walked });
       const alone = chat.byItself && await this.ownWork(repositoryId, here, without.tree, start, base, listed);
       const alike = without.changed.filter(({ path, like }) => like && !(alone && alone.left.includes(path)));
       const asks = [...new Set([...(alone ? alone.asks : []), ...alike.map(({ path }) => path), ...without.unsure.files.filter((path) => !alone || !alone.left.includes(path))])].sort();
@@ -773,8 +779,7 @@ export class Worktrees implements Copies {
       if (news.length) unsaid.push({ repositoryId, notes: notesOnListed({ left: news, changed: [] }, nameOf, someOf).map((note) => visible(note)), paths: news });
       if (files.length || isOnlyThat || clashes.length) repositories.push({ repositoryId, files, ...(clashes.length && { clashes }), gaps, skippedHooks: await this.skippedHooks(repository), ...(notes.length && { notes }), message: await this.ownMessage(repository, commit, base) });
     }
-    for (const [key, walk] of walked) if (!this.walked.has(key) && (await walk)?.isWhole) this.walked.set(key, walk);
-    for (const key of [...this.walked.keys()].slice(0, -MOST_WALKED)) this.walked.delete(key);
+    await forgetWalks(await this.allLarge(chat), this.walked, MOST_WALKED);
     return { repositories, isNew, leftOut, unsaid, branches, kept: others };
   }
 
@@ -1410,7 +1415,9 @@ export class Worktrees implements Copies {
   private async tellLead(lead: Chat, worker: Chat, { repositoryId, worktree }: Mine, tree: string, base: string): Promise<boolean> {
     const { top } = worktree;
     const { repository, commit, listed } = await this.listedOf(worker, repositoryId, worktree);
-    const { left, changed } = await withoutListed(repository, top, { tree, base, known: [] }, listed, { elsewhere: await this.elsewhere(worker, repositoryId) });
+    const large = await this.large(worker, repositoryId);
+    const { left, changed } = await withoutListed(repository, top, { tree, base, known: [] }, listed, { elsewhere: await this.elsewhere(worker, repositoryId), large, walked: this.walked });
+    await forgetWalks(large, this.walked, MOST_WALKED);
     if (changed.length) {
       const ofLead = await this.listedOf(lead, repositoryId, this.mine(lead, repositoryId).worktree);
       const has = finder(ofLead.listed);
