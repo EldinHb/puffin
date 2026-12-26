@@ -171,7 +171,7 @@ export class ScriptedCopies implements Copies {
   }
 
   commitWork() {
-    return Promise.resolve('c0ffee1'.repeat(6).slice(0, 40));
+    return Promise.resolve({ commit: 'c0ffee1'.repeat(6).slice(0, 40), asks: [] });
   }
 
   async run({ folder }: Worktree, command: string, __: boolean | { opened: string[] }, signal: AbortSignal) {

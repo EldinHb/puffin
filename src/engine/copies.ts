@@ -47,8 +47,8 @@ export interface Copies {
   checkOpen(path: string): Promise<void>;
   /** Makes the copy a clean one of this commit, which is in the repository of the user. From here on only what changes after it is work of the agent. */
   placeAt(chat: Chat, commit: string): Promise<void>;
-  /** What this result of the first repository holds, as one commit on where its work began, in the name of the user. It is on no branch. Null when that is nothing. */
-  commitWork(chat: Chat, result: ResultItem, message: string): Promise<string | null>;
+  /** What this result of the first repository holds, as one commit on where its work began, in the name of the user. It is on no branch. Null when that is nothing. `asks` names what was in the copy before the agent began and is in it all the same. Null when nobody looked. */
+  commitWork(chat: Chat, result: ResultItem, message: string): Promise<{ commit: string; asks: string[] | null } | null>;
   /** Keeps how the copies are before the agent works in this turn. Returns what is not covered. */
   begin(chat: Chat, turn: Turn): Promise<Turn['checkpointGaps']>;
   /**

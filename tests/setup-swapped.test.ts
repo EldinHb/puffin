@@ -27,6 +27,8 @@ test.each([
   { name: 'writes the file anew', setup: TO_FILE, does: 'echo all of the agent > d', files: ['added d', 'deleted d/x.txt', 'deleted d/y.txt'], notes: [made('d'), withSetup('d/x.txt, d/y.txt')], is: { d: 'all of the agent' } },
   { name: 'goes on in a file of the folder', setup: TO_FOLDER, does: 'echo agent >> a.txt/x', files: ['added a.txt/x', 'deleted a.txt'], notes: [made('a.txt/x'), withSetup('a.txt')], is: { 'a.txt/x': 'setup\nagent' } },
   { name: 'makes a file in the folder', setup: TO_FOLDER, does: 'echo agent > a.txt/y', files: ['added a.txt/x', 'added a.txt/y', 'deleted a.txt'], notes: [withSetup('a.txt, a.txt/x')], is: { 'a.txt/x': 'setup', 'a.txt/y': 'agent' } },
+  { name: 'makes a file where the setup took a folder away', setup: 'rm -r d', does: 'echo agent > d', files: ['added d', 'deleted d/x.txt', 'deleted d/y.txt'], notes: [withSetup('d/x.txt, d/y.txt')], is: { d: 'agent' } },
+  { name: 'makes a folder where the setup took a file away', setup: 'rm a.txt', does: 'mkdir a.txt; echo agent > a.txt/y', files: ['added a.txt/y', 'deleted a.txt'], notes: [withSetup('a.txt')], is: { 'a.txt/y': 'agent' } },
 ])('the agent $name: that is on the card with what the setup did there, and Accept brings it', async ({ setup, does, files, notes, is }) => {
   const begun = await begin(does, { setup });
   expect(looks(begun)).toEqual([files, notes]);
@@ -68,4 +70,17 @@ test('a new file of the user in that folder wins from the setup, and is no work 
   expect(filesIn(begun)?.sort()).toEqual(['added m.txt', 'added n.txt']);
   expect(await accept(begun)).toMatchObject({ ok: true });
   expect(read('d/new.txt', join(project))).toBe('of the user\n');
+});
+
+test('a clash between a file and a folder names the place, and not the name that git made up', async () => {
+  const begun = await begin('echo agent >> d', { setup: TO_FILE });
+  write('d/new.txt', 'of the user\n');
+  git('add', '.');
+  git('commit', '-qm', 'mine');
+  const refused = await accept(begun);
+  expect(refused).toMatchObject({ ok: false, problem: { code: 'conflict', message: 'Newer commits on main clash with this work: d (a file on one side and a folder on the other). Nothing was changed.' } });
+  await begun.client.ask('solveConflict', naming(result(begun)));
+  // The agent has to find it.
+  await eventually(() => expect(begun.client.chat(begun.chatId).items.map((item) => ('text' in item ? item.text : '')).join('\n')).toMatch(/d~[0-9a-f]{40} \(that is the file d of one side: on the other side it is a folder\)/));
+  await eventually(() => expect(result(begun).problem?.message).toBe('One file still clashes with the newer commits: d (a file on one side and a folder on the other).'));
 });

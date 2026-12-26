@@ -3,7 +3,8 @@ import { platform, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Worktree } from '../protocol/index.ts';
 import { closedInGit } from './agents/places.ts';
-import { makeQuiet, ProcessTree, spawnRecorded } from './leftovers.ts';
+import { logFault } from './log.ts';
+import { endLooseIn, makeQuiet, ProcessTree, spawnWatched } from './leftovers.ts';
 import { realPath } from './paths.ts';
 import { freePorts, listeners, portOf } from './ports.ts';
 import { inRoom, wantedIn, type Sight, type Wanted } from './private.ts';
@@ -83,13 +84,17 @@ const withRoom = (env: NodeJS.ProcessEnv, more: Record<string, string>) => Objec
 async function run(store: Store, copy: Worktree, program: string, given: string[], env: NodeJS.ProcessEnv, signal: AbortSignal, isQuiet: boolean): Promise<Ran> {
   signal.throwIfAborted();
   let processes: ProcessTree | undefined;
+  let leave = () => {};
   let output = '';
   let isLate = false;
+  const since = Date.now();
   try {
-    const child = spawnRecorded(program, given, { cwd: copy.folder, env }, (pid) => {
+    const command = spawnWatched(program, given, { cwd: copy.folder, env }, (pid) => {
       if (isQuiet) makeQuiet(pid);
       processes = new ProcessTree(store, pid);
     });
+    const { child } = command;
+    leave = command.leave;
     child.stdin.end();
     child.stdout.setEncoding('utf8').on('data', (text: string) => (output = (output + text).slice(-KEPT)));
     const end = await new Promise<string>((resolve, reject) => {
@@ -104,13 +109,13 @@ async function run(store: Store, copy: Worktree, program: string, given: string[
       };
       const abort = () => finish(() => reject(new Error('It was stopped.')));
       signal.addEventListener('abort', abort, { once: true });
-      child.once('error', (error) => finish(() => reject(error)));
-      // Not "close": a server that was left behind would hold the output open.
-      child.once('exit', (exit, killedBy) => setTimeout(() => finish(() => resolve(killedBy ?? `exit code ${exit}`)), 50));
+      // Its last words can come a moment later. Not until the output closes: a server that was left behind holds that open.
+      command.code.then((exit) => setTimeout(() => finish(() => resolve(exit === null ? 'ended by something else' : `exit code ${exit}`)), 50), (error: Error) => finish(() => reject(error)));
     });
     return { hasWorked: end === 'exit code 0', end, output: isLate ? `${output}\nPuffin stopped this after half an hour.` : output };
   } finally {
-    await processes?.end();
+    await processes?.end(leave);
+    if (processes) await endLooseIn(store, realPath(copy.top), since).catch((error: unknown) => logFault('looking for what a command left behind', error));
   }
 }
 

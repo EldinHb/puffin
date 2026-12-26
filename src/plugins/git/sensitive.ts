@@ -13,7 +13,7 @@ const PLACES: [RegExp, string][] = [
   [/(^|\/)(\.husky|\.githooks|\.git-hooks|\.hooks|hooks)(\/|$)|(^|\/)(\.?lefthook|\.pre-commit)[^/]*$/i, 'a hook that starts by itself'],
   [/(^|\/)(CLAUDE|AGENTS|GEMINI|AGENTS\.override|CLAUDE\.local|copilot-instructions)\.md$|(^|\/)\.(claude|codex|agents|gemini|cursor|windsurf|cline|continue)(\/|$)|(^|\/)\.(cursorrules|windsurfrules|mcp\.json)$/i, 'what agents are told or start with'],
   [/(^|\/)\.(vscode|idea|devcontainer|zed)(\/|$)|(^|\/)\.devcontainer\.json$|\.code-workspace$/i, 'settings of an editor, which can start programs'],
-  [/(^|\/)(\.env|\.envrc|\.npmrc|\.yarnrc|\.pypirc|\.netrc|\.pnpmfile|\.gitattributes|\.gitmodules|\.gitconfig|\.lfsconfig|\.tool-versions|\.mise|mise\.toml|CODEOWNERS)[^/]*$/i, 'a setting that can hold a key, start something or decide who has to agree'],
+  [/(^|\/)(\.env|\.envrc|\.npmrc|\.yarnrc|\.pypirc|\.netrc|\.pnpmfile|\.gitattributes|\.gitignore|\.gitmodules|\.gitconfig|\.lfsconfig|\.tool-versions|\.mise|mise\.toml|CODEOWNERS)[^/]*$/i, 'a setting that can hold a key, start something or decide who has to agree'],
   [/\.(pem|key|p12|pfx|jks|keystore|kdbx|ppk|asc|gpg)$|(^|\/)id_(rsa|dsa|ecdsa|ed25519)[^/]*$|(^|\/)(credentials|secrets?)(\.[^/]*)?$/i, 'a file for keys'],
 ];
 

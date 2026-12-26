@@ -785,7 +785,9 @@ export async function entriesOf(repository: string, tree: string): Promise<Map<s
   }));
 }
 
-/** Those of `paths` that are a folder in one of `others`, or are in a folder that is a file there. No tree can have both. */
+export const isSameEntry = (one?: Entry, other?: Entry) => one?.oid === other?.oid && one?.mode === other?.mode;
+
+/** Those of `paths` that cannot be in one tree with `others`: they are a folder there, or lie in one that is a file there. */
 export function crossing(paths: Iterable<string>, others: Iterable<string>): Set<string> {
   const foldersOf = (path: string) => path.split('/').slice(0, -1).map((_, index, parts) => parts.slice(0, index + 1).join('/'));
   const files = new Set(others);
@@ -801,8 +803,7 @@ export function crossing(paths: Iterable<string>, others: Iterable<string>): Set
 export async function withEntriesOf(repository: string, tree: string, { from, before, instead, except }: { from: string; before: string; instead: string; except?: Set<string> }): Promise<string> {
   if (from === before) return tree;
   const [now, changed, old, base] = await Promise.all([tree, from, before, instead].map((one) => entriesOf(repository, one))) as [Map<string, Entry>, Map<string, Entry>, Map<string, Entry>, Map<string, Entry>];
-  const same = (one?: Entry, other?: Entry) => one?.oid === other?.oid && one?.mode === other?.mode;
-  const paths = [...new Set([...changed.keys(), ...old.keys()])].filter((path) => !except?.has(path) && !same(changed.get(path), old.get(path)) && same(now.get(path), changed.get(path)) && !same(now.get(path), base.get(path)));
+  const paths = [...new Set([...changed.keys(), ...old.keys()])].filter((path) => !except?.has(path) && !isSameEntry(changed.get(path), old.get(path)) && isSameEntry(now.get(path), changed.get(path)) && !isSameEntry(now.get(path), base.get(path)));
   const back = new Map(paths.map((path) => [path, base.get(path)]));
   // What stays can be in the way of more.
   const stuckIn = () => {

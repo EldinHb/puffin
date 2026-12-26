@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { ProblemError, toProblem, type ChangedRepository, type Chat, type FileDiff, type Item, type Params, type Problem, type ResultItem, type TestRun, type Turn, testsOf, visible } from '../protocol/index.ts';
-import { stillClashing } from './clashes.ts';
+import { nameInCopy, namesOf, stillClashing } from './clashes.ts';
 import { HalfDoneError, type Accepted, type Copies, type Finished, type TellSaved } from './copies.ts';
 import { logFault } from './log.ts';
 import { repository } from './repositories.ts';
@@ -304,7 +304,7 @@ export class Results {
     const clashing = accepted.flatMap((one) => (now.repositories.some(({ repositoryId, accepted: isKnown }) => repositoryId === one.repositoryId && !isKnown) ? (one.clashing ?? []) : []));
     this.store.write(() => {
       // Nothing else says so before the next result.
-      if (clashing.length) this.addStep(now.chatId, 'Go on from what was accepted', `What changed in the copy after this result clashes with what is on your branch now, in ${clashing.slice(0, 5).join(', ')}${clashing.length > 5 ? ` and ${clashing.length - 5} more` : ''}. Your branch and your folder are in order. Ask the agent to solve it when you go on.`);
+      if (clashing.length) this.addStep(now.chatId, 'Go on from what was accepted', `What changed in the copy after this result clashes with what is on your branch now, in ${namesOf(clashing)}. Your branch and your folder are in order. Ask the agent to solve it when you go on.`);
       // The chat went on without it, so the rest of it is over.
       if (now.state === 'replaced') {
         this.store.putItem({ ...now, repositories, ...(repositories.every(({ accepted }) => accepted) && { state: 'accepted' as const, acceptedAt: Date.now() }) });
@@ -327,7 +327,7 @@ export class Results {
     const clashes = await this.change(id.chatId, (chat) => this.copies.update(chat, () => this.toShow(id.chatId)));
     const { isPut } = await this.carryOut(id.chatId);
     if (!isPut || !clashes.length) return null;
-    const named = (hasMarkers: boolean) => clashes.filter((one) => one.hasMarkers === hasMarkers).map(({ path }) => path).join(', ');
+    const named = (hasMarkers: boolean) => clashes.filter((one) => one.hasMarkers === hasMarkers).map(({ path }) => nameInCopy(path)).join(', ');
     const [marked, others] = [named(true), named(false)];
     return [
       marked && `Newer commits change the same lines as your work, in ${marked}. They are in your copy now, with conflict markers. Solve the conflicts so that both changes keep working.`,
