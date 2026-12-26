@@ -5,7 +5,7 @@ import { visible, type BrowserEvent, type Page as Shown, type Reach, type Refuse
 import { hostOf, shownAddress } from './addresses.ts';
 import { fileName } from './file-name.ts';
 import { Hand } from './hand.ts';
-import { drawn, lookAt, type Ask } from './point.ts';
+import { drawn, lookAt, within, type Ask } from './point.ts';
 import { ASKED, NO_PASSKEYS, noPasskeys, WITHOUT } from './passkeys.ts';
 import type { Owner, Profile } from './profile.ts';
 
@@ -17,6 +17,10 @@ const ENDS = 3000;
 const MOST_REFUSALS = 5;
 const LONGEST_TEXT = 2000;
 const STILL_QUALITY = 85;
+/** How often a page is asked for a sign of life, in milliseconds. */
+const BEAT = 1000;
+/** After so many questions without an answer it hangs. Counted and not timed, so that sleep makes no difference. */
+const MISSES = 5;
 /** For what Chromium has to know before a pop-up loads, in milliseconds. */
 const READY = 1000;
 
@@ -75,6 +79,15 @@ export class Page implements Owner {
   /** The document that comes next is one that the user asked for. */
   private isByUser = false;
   private isNew = true;
+  /** Questions for a sign of life since the last answer. */
+  private missed = 0;
+  private isHanging = false;
+  /** What the user or the agent wanted last that needs the document of now to let go. A page that hangs then gets no say in it. */
+  private wish: (() => void) | null = null;
+  private ending: Promise<void> | null = null;
+  /** Its process ended, so there is no document. */
+  private isGone = false;
+  private beat?: NodeJS.Timeout;
   private isClosed = false;
 
   constructor(
@@ -127,8 +140,76 @@ export class Page implements Owner {
     });
     const trimmed = this.trim();
     this.ready = Promise.race([trimmed.catch(() => {}), sleep(READY)]);
+    this.beat = setInterval(this.askForLife, BEAT);
     await trimmed;
   }
+
+  // A page whose own code never stops does not leave, stop or answer. Chromium only notices that when the user clicks in it.
+
+  private readonly askForLife = () => {
+    // One that waits for the user in a dialog is not busy.
+    if (this.isGone || this.ending || (this.shown.dialog && this.shown.dialog.kind !== 'leave')) return void (this.missed = 0);
+    const answered = () => {
+      if (this.ending) return;
+      this.missed = 0;
+      this.wish = null; // It is free to do that by itself.
+      this.hangs(false);
+    };
+    void this.ask('Runtime.evaluate', { expression: '1' }).then(answered, answered); // An error is an answer too.
+    if (++this.missed > MISSES) this.hangs(true);
+  };
+
+  private hangs(isHanging: boolean) {
+    if (this.isHanging === isHanging) return;
+    this.isHanging = isHanging;
+    if (isHanging && this.wish) return this.leave(this.wish);
+    if (isHanging) this.hand?.hangs();
+    this.around.changed();
+  }
+
+  /** Does what the document of now can hold up. When that hangs, its process ends first. */
+  private leave(how: () => void) {
+    this.wish = how;
+    if (!this.isHanging && !this.ending) return how();
+    void this.end().then(() => !this.isClosed && this.wish === how && how());
+  }
+
+  private end(): Promise<void> {
+    const { page } = this;
+    return (this.ending ??= (async () => {
+      const gone = new Promise<void>((go) => page.once('render-process-gone', () => setImmediate(go)));
+      page.forcefullyCrashRenderer();
+      await Promise.race([gone, sleep(ENDS)]); // Only once it is gone, Electron can load again.
+      this.ending = null;
+      this.missed = 0;
+      this.isHanging = false;
+    })());
+  }
+
+  /** The user is done with a page that hangs. */
+  private readonly halt = () => {
+    this.wish = null;
+    this.wanted ??= this.page.getURL();
+    this.shown.problem = { code: 'offline', message: 'You stopped this page.', fix: 'It did not respond. Load it again to try once more.' };
+    this.around.changed();
+  };
+
+  /** Waits until the page answers, or until it is certain that it does not. */
+  private async heard() {
+    let hasAnswered = false;
+    void this.ask('Runtime.evaluate', { expression: '1' }).catch(() => {}).then(() => (hasAnswered = true));
+    await sleep(5);
+    while (!hasAnswered && !this.isHanging && !this.isGone && !this.shown.dialog && !this.isClosed) await sleep(50);
+  }
+
+  /** For an agent that opens an address: without a document there is nothing to follow. The empty one leaves the history again. */
+  private async revive() {
+    if (this.isHanging) await this.end();
+    this.isBlank = true;
+    await this.page.loadURL('about:blank');
+  }
+
+  private isBlank = false;
 
   isOf = (contents: WebContents | undefined) => contents === this.page;
 
@@ -139,7 +220,7 @@ export class Page implements Owner {
       id: this.id, projectId: this.projectId, chatId: this.chatId,
       address: shownAddress(address), title: visible(page.getTitle()).slice(0, 300), reach: this.reach,
       isLoading: page.isLoadingMainFrame(), canGoBack: page.navigationHistory.canGoBack(), canGoForward: page.navigationHistory.canGoForward(),
-      ...this.shown, refused: this.refusals[0]?.refused ?? null, alsoRefused: this.refusals.slice(1).map(({ refused }) => refused), agent: this.hand?.state ?? null, isPointing: this.isPointing, isSignedIn: await this.around.isSignedIn(address),
+      ...this.shown, isHanging: this.isHanging, refused: this.refusals[0]?.refused ?? null, alsoRefused: this.refusals.slice(1).map(({ refused }) => refused), agent: this.hand?.state ?? null, isPointing: this.isPointing, isSignedIn: await this.around.isSignedIn(address),
     };
   }
 
@@ -149,12 +230,17 @@ export class Page implements Owner {
     this.again = () => this.go(address, from);
     this.startReach = from;
     this.begin(address);
-    void this.page.loadURL(address).catch(() => {}); // `did-fail-load` says it too.
+    this.leave(() => void this.page.loadURL(address).catch(() => {})); // `did-fail-load` says it too.
   }
 
   step(to: 'back' | 'forward' | 'reload' | 'stop') {
     const { page } = this;
-    if (to === 'stop') return page.stop();
+    if (to === 'stop') {
+      if (this.isHanging) return this.leave(this.halt);
+      page.stop();
+      this.wish = this.halt; // It may be too busy to hear that.
+      return;
+    }
     this.answer(false); // It waits for an answer that nobody will give.
     if (to === 'reload' && this.wanted && this.shown.problem) return this.go(this.wanted);
     // Chromium wants to ask first whether it may send the form once more. Electron cannot ask that, and the page would hang.
@@ -162,9 +248,11 @@ export class Page implements Owner {
     this.again = () => this.step(to);
     this.startReach = 'computer';
     this.begin(null);
-    if (to === 'back') page.navigationHistory.goBack();
-    else if (to === 'forward') page.navigationHistory.goForward();
-    else page.reload();
+    this.leave(() => {
+      if (to === 'back') page.navigationHistory.goBack();
+      else if (to === 'forward') page.navigationHistory.goForward();
+      else page.reload();
+    });
   }
 
   place(at: (Rectangle & { radius: number }) | null) {
@@ -181,7 +269,7 @@ export class Page implements Owner {
   }
 
   async still(): Promise<string | null> {
-    const picture = await this.page.capturePage().catch(() => null);
+    const picture = await within(this.page.capturePage()).catch(() => null);
     return !picture || picture.isEmpty() ? null : `data:image/jpeg;base64,${picture.toJPEG(STILL_QUALITY).toString('base64')}`;
   }
 
@@ -217,6 +305,9 @@ export class Page implements Owner {
       contents: this.page,
       ask: this.ask,
       state: () => this.state(),
+      stuck: () => (this.isHanging ? 'hangs' : this.isGone ? 'gone' : null),
+      heard: () => this.heard(),
+      revive: () => this.revive(),
       go: (address) => this.go(address),
       isSignedIn: (address) => this.around.isSignedIn(address),
       reachOf: (url) => (this.isConfined ? Promise.resolve(this.profile.knownOf(hostOf(url))) : this.profile.reachOf(hostOf(url))),
@@ -295,12 +386,9 @@ export class Page implements Owner {
     this.step('reload');
     await sleep(ENDS);
     if (isThere || this.isClosed || page.getURL() !== address) return;
-    // It is so busy that it does not even leave. Only once it is gone, Electron can load it again.
-    const gone = new Promise<void>((go) => page.once('render-process-gone', () => setImmediate(go)));
-    page.forcefullyCrashRenderer();
-    await Promise.race([gone, sleep(ENDS)]);
-    if (this.isClosed) return;
-    this.go(address);
+    // It is so busy that it does not even leave.
+    await this.end();
+    if (!this.isClosed) this.go(address);
   }
 
   // What the profile asks.
@@ -446,7 +534,10 @@ export class Page implements Owner {
       return { action: 'deny' };
     });
     page.on('did-navigate', (_, address, code) => {
-      this.mayLeave = false;
+      this.mayLeave = this.isGone = false;
+      this.missed = 0;
+      this.isHanging = false;
+      if (!this.ending) this.wish = null;
       if (this.isByUser) this.isConfined = this.isByUser = false;
       this.stopped.clear();
       this.saidPasskey = false;
@@ -457,7 +548,8 @@ export class Page implements Owner {
       if (this.isNew && isWeb) {
         this.isNew = false;
         page.navigationHistory.clear(); // Nobody goes back to the empty page of the start.
-      }
+      } else if (this.isBlank && isWeb) page.navigationHistory.removeEntryAtIndex(page.navigationHistory.getActiveIndex() - 1);
+      if (isWeb) this.isBlank = false;
       // Until it is certain, it is far away.
       if (isWeb) {
         this.reach = 'internet';
@@ -516,11 +608,14 @@ export class Page implements Owner {
       if (this.isClosed) return;
       this.shown.dialog = this.onAnswer = null;
       this.isPointing = false;
+      this.isGone = true;
+      if (this.ending) return; // Puffin did that, and something else comes.
       this.shown.problem = { code: 'offline', message: 'This page crashed.', fix: 'Load it again.' };
       changed();
     });
     page.on('destroyed', () => {
       this.isClosed = true;
+      clearInterval(this.beat);
       this.around.closed();
     });
 
@@ -531,6 +626,7 @@ export class Page implements Owner {
         this.hand.note(`The page ${about.dialogType === 'confirm' ? 'asked, and Puffin answered no' : 'said'}: “${visible(about.messageText).slice(0, LONGEST_TEXT)}”`);
         return answer(false, '');
       }
+      if (this.wish) return answer(false, ''); // It does not keep who already left.
       this.onAnswer?.(false);
       this.onAnswer = (isYes) => answer(isYes, '');
       this.shown.dialog = { kind: about.dialogType === 'confirm' ? 'confirm' : 'alert', text: visible(about.messageText).slice(0, LONGEST_TEXT) };
@@ -565,17 +661,18 @@ export class Page implements Owner {
     this.around.changed();
     try {
       if (isOn) {
-        await this.ask('DOM.enable');
-        await this.ask('Overlay.enable');
+        await within(this.ask('DOM.enable'));
+        await within(this.ask('Overlay.enable'));
       }
       const line = { r: 60, g: 110, b: 240 };
-      await this.ask('Overlay.setInspectMode', { mode: isOn ? 'searchForNode' : 'none', highlightConfig: { showInfo: false, contentColor: { ...line, a: 0.25 }, paddingColor: { ...line, a: 0.25 }, borderColor: { ...line, a: 0.9 } } });
+      await within(this.ask('Overlay.setInspectMode', { mode: isOn ? 'searchForNode' : 'none', highlightConfig: { showInfo: false, contentColor: { ...line, a: 0.25 }, paddingColor: { ...line, a: 0.25 }, borderColor: { ...line, a: 0.9 } } }));
       if (!isOn) {
-        await this.ask('Overlay.disable');
-        await this.ask('DOM.disable');
+        await within(this.ask('Overlay.disable'));
+        await within(this.ask('DOM.disable'));
       }
     } catch {
-      this.isPointing = false; // The page is gone.
+      this.isPointing = false; // The page is gone, or does not answer.
+      this.around.changed();
     }
   }
 

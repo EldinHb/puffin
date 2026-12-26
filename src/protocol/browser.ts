@@ -38,6 +38,8 @@ export const Page = z.object({
   isSignedIn: z.boolean(),
   /** The page waits for an answer to this, and does nothing else until then. `answer` gives it. */
   dialog: z.object({ /** "leave": it says that something there is not saved. Yes leaves it. */ kind: z.enum(['alert', 'confirm', 'leave']), /** Written by the page. Empty for "leave". */ text: z.string() }).nullable(),
+  /** It does not respond for some seconds, because its own code keeps it busy. `step` with "reload" or "stop" ends that code first, and so does going elsewhere. */
+  isHanging: z.boolean(),
   /** The user chooses an element with the mouse, and their click does nothing in the page. */
   isPointing: z.boolean(),
   /** The agent of its chat uses it in this turn, or did until the user took it over by a click or a key. `giveBack` lets it go on, and so does the next message. */

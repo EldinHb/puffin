@@ -128,7 +128,7 @@ function Bar({ page, isFrozen, address, attempt }: BarProps) {
           </p>
         )}
       </form>
-      <button type="button" className="toggle" aria-pressed={isPointing} data-tip="Point at something to change it" disabled={!page?.address || !!page.problem} onClick={point}>
+      <button type="button" className="toggle" aria-pressed={isPointing} data-tip="Point at something to change it" disabled={!page?.address || !!page.problem || page.isHanging} onClick={point}>
         <Icon name="ads_click" />
         <span>Point</span>
       </button>
@@ -164,12 +164,26 @@ function Whose({ page }: { page: Page }) {
 
 /** What the page, its agent or Puffin has to say. It stands above the page, which cannot reach it there. */
 function Notes({ page }: { page: Page }) {
-  const { id: pageId, chatId, agent, dialog } = page;
+  const { id: pageId, chatId, agent, dialog, isHanging } = page;
   const name = useEngine(({ chats, agents }) => agents.find(({ id }) => id === chats.get(chatId ?? '')?.chat.agentId)?.name ?? 'The agent');
   const site = siteOf(page.address) || 'This page';
   const answer = (isYes: boolean) => tell('answer', { pageId, isYes });
+  const step = (to: 'reload' | 'stop') => {
+    tell('step', { pageId, to });
+    bodyOf(pageId)?.focus(); // The button goes away.
+  };
   return (
     <>
+      {isHanging && (
+        <Note text={`${site} does not respond.`} isAlert>
+          <button type="button" className="text" onClick={() => step('stop')}>
+            Stop the page
+          </button>
+          <button type="button" className="tonal" onClick={() => step('reload')}>
+            Reload
+          </button>
+        </Note>
+      )}
       {agent === 'uses' && (
         <Note text={`${name} is using this page.`}>
           <button type="button" className="text" onClick={() => chatId && void stopTurn(chatId)}>

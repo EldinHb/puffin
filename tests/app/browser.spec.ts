@@ -283,6 +283,73 @@ test('a page that crashes says so and loads again', async ({ web }) => {
   await expect.poll(() => web.state(page.id)).toMatchObject({ problem: null, isLoading: false, title: '/run' });
 });
 
+test('a page in an endless loop says so, and can be left, loaded again and stopped; nothing else waits for it', async ({ web }) => {
+  test.setTimeout(120_000);
+  const hangs = (id: string) => expect.poll(async () => (await web.state(id)).isHanging, { timeout: 15_000 }).toBe(true);
+  const isAt = (id: string, address: string) => expect.poll(() => web.state(id), { timeout: 15_000 }).toMatchObject({ address, isHanging: false, isLoading: false, problem: null });
+  const [plain, next, atOnce] = [web.at('/run?'), web.at('/next'), web.at('/run?for(;;);')];
+  const afterClick = web.at(`/run?${quoted('onclick = () => { for (;;); }')}`);
+  const { id: pageId } = await web.visit(plain);
+
+  // One that loops at once.
+  await web.ask('go', { pageId, address: atOnce });
+  await hangs(pageId);
+  const began = Date.now();
+  const other = await web.visit(plain);
+  await web.ask('still', { pageId: other.id });
+  await web.ask('close', { pageId: other.id });
+  expect(Date.now() - began).toBeLessThan(3000);
+  await web.ask('step', { pageId, to: 'back' });
+  await isAt(pageId, plain);
+  await web.ask('step', { pageId, to: 'forward' });
+  await hangs(pageId);
+  await web.ask('step', { pageId, to: 'stop' });
+  await expect.poll(() => web.state(pageId)).toMatchObject({ address: atOnce, isHanging: false, isLoading: false, problem: { message: 'You stopped this page.' } });
+  await web.ask('step', { pageId, to: 'reload' });
+  await hangs(pageId); // It is still the same page.
+  await web.ask('go', { pageId, address: next });
+  await isAt(pageId, next);
+
+  // One that loops after a click.
+  await web.ask('go', { pageId, address: afterClick });
+  await isAt(pageId, afterClick);
+  await web.click(pageId);
+  await hangs(pageId);
+  await web.ask('step', { pageId, to: 'reload' });
+  await isAt(pageId, afterClick);
+  expect(await web.inside(pageId, 'print.toString()')).toBe('() => {}'); // What Puffin takes from a page is gone in the new process too.
+
+  // What the user wants before Puffin noticed anything happens as well, and what they want last.
+  await web.click(pageId);
+  await web.ask('go', { pageId, address: plain });
+  await web.ask('go', { pageId, address: next });
+  await isAt(pageId, next);
+  await web.ask('go', { pageId, address: atOnce });
+  await expect.poll(async () => (await web.state(pageId)).address).toBe(atOnce);
+  await web.ask('step', { pageId, to: 'stop' });
+  await expect.poll(async () => (await web.state(pageId)).problem?.message, { timeout: 15_000 }).toBe('You stopped this page.');
+
+  // One that asks something over and over is not left by an answer.
+  await web.ask('go', { pageId, address: web.at('/run?for(;;)alert(1)') });
+  await expect.poll(async () => (await web.state(pageId)).dialog?.kind).toBe('alert');
+  await pause(7000);
+  expect((await web.state(pageId)).isHanging).toBe(false); // It waits for the user.
+  await web.ask('go', { pageId, address: next });
+  await isAt(pageId, next);
+
+  await web.ask('go', { pageId, address: atOnce });
+  await hangs(pageId);
+  await web.ask('close', { pageId });
+  await expect.poll(async () => (await web.ask('pages', {})).pages).toEqual([]);
+});
+
+test('a page that is only busy for a while says so no longer than that', async ({ web }) => {
+  const page = await web.visit(web.at(`/run?${quoted('onclick = () => { for (const end = Date.now() + 8000; Date.now() < end; ); document.title = "Done"; }')}`));
+  await web.click(page.id);
+  await expect.poll(async () => (await web.state(page.id)).isHanging, { timeout: 15_000 }).toBe(true);
+  await expect.poll(() => web.state(page.id), { timeout: 15_000 }).toMatchObject({ isHanging: false, title: 'Done', problem: null });
+});
+
 test('a certificate that nobody vouches for is refused, and the user can trust it on this computer only', async ({ web }) => {
   const secure = await serve(selfSigned());
   try {

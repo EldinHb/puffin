@@ -1,4 +1,4 @@
-import { Agent, site } from './browsing-agent.ts';
+import { Agent, site, numberOf } from './browsing-agent.ts';
 import { expect, pause, quoted, test, type Browsing } from './browsing.ts';
 
 // What an agent sees of how a page works, and the scripts that it runs there. Only on the own server, which
@@ -189,6 +189,39 @@ test('nothing of a script goes on after the turn, also when it keeps the page bu
   expect((await agent.over())[1]).toContain('The user uses the page now');
   await pause(500);
   expect(await web.inside(id, 'self.mine')).toBe(1);
+});
+
+test('an agent hears that a page does not respond, instead of waiting for it, and can open it again', async ({ web }) => {
+  test.setTimeout(150_000);
+  const agent = new Agent(web, 'full');
+  const button = own(web, `document.body.innerHTML = '<button>Water</button>'; onclick = () => { for (;;); }`);
+  const timed = async (...calls: [string, object?][]) => {
+    const began = Date.now();
+    return { answers: await agent.do(...calls), took: Date.now() - began };
+  };
+  const hangs = 'The page does not respond: its own code keeps it busy';
+
+  const atOnce = await timed(open(own(web, 'for (;;);')), ['read'], ['picture']);
+  for (const one of atOnce.answers) expect(one).toContain(hangs);
+  expect(atOnce.took).toBeLessThan(15_000);
+  expect((await agent.page()).isHanging).toBe(true);
+
+  // In the next turn the page is still busy, and an address ends that.
+  const again = await timed(['read'], open(button), ['errors']);
+  expect(again.answers[0]).toContain(hangs);
+  expect(again.answers[1]).toContain('button "Water"');
+  expect(again.answers[2]).toContain('No errors');
+  expect(again.took).toBeLessThan(15_000);
+  const { id } = await agent.page();
+  expect(await web.state(id)).toMatchObject({ address: button, isHanging: false });
+  await web.ask('step', { pageId: id, to: 'back' });
+  await expect.poll(async () => (await web.state(id)).address).toBe(own(web, 'for (;;);')); // The empty page in between is not in the history.
+
+  // Now it is busy again, and nobody noticed that yet.
+  const [, read] = await agent.do(open(button), ['read']);
+  const clicked = await timed(['read'], ['click', { number: numberOf(read!, 'Water') }], ['read']);
+  expect(clicked.answers.at(-1)).toContain(hangs);
+  expect(clicked.took).toBeLessThan(25_000);
 });
 
 /** Every way that a page has to send something, each to its own path. */

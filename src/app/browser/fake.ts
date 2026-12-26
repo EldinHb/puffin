@@ -99,7 +99,7 @@ export class FakeBrowser implements AnyBrowser {
       const one = this.one(pageId);
       if (to === 'stop') {
         clearTimeout(one.timer);
-        this.change(one, { isLoading: false });
+        this.change(one, { isLoading: false, ...(one.page.isHanging && { isHanging: false, problem: { code: 'offline', message: 'You stopped this page.', fix: 'It did not respond. Load it again to try once more.' } }) });
       } else if (to === 'reload') this.load(one);
       else if (one.history[one.at + (to === 'back' ? -1 : 1)]) {
         one.at += to === 'back' ? -1 : 1;
@@ -162,7 +162,7 @@ export class FakeBrowser implements AnyBrowser {
   }
 
   private add(projectId: string, chatId: string | null): Played {
-    const page: Page = { id: randomUUID(), projectId, chatId, address: '', title: '', reach: 'computer', isLoading: false, canGoBack: false, canGoForward: false, isSignedIn: false, isPointing: false, agent: null, dialog: null, refused: null, alsoRefused: [], problem: null };
+    const page: Page = { id: randomUUID(), projectId, chatId, address: '', title: '', reach: 'computer', isLoading: false, canGoBack: false, canGoForward: false, isSignedIn: false, isHanging: false, isPointing: false, agent: null, dialog: null, refused: null, alsoRefused: [], problem: null };
     const one = { page, history: [], at: -1, acts: new Map<string, () => void>() };
     this.pages.set(page.id, one);
     return one;
@@ -191,7 +191,7 @@ export class FakeBrowser implements AnyBrowser {
     const url = new URL(address);
     one.acts.clear();
     this.change(one, {
-      address: shownAddress(address), title: '', reach: reachOfName(hostOf(url)), isLoading: true, canGoBack: one.at > 0, canGoForward: one.at < one.history.length - 1, dialog: null, refused: null, alsoRefused: [], problem: null,
+      address: shownAddress(address), title: '', reach: reachOfName(hostOf(url)), isLoading: true, canGoBack: one.at > 0, canGoForward: one.at < one.history.length - 1, dialog: null, refused: null, alsoRefused: [], problem: null, isHanging: false,
     });
     if (address.includes('slow')) return; // Until it is stopped.
     one.timer = setTimeout(() => this.arrive(one, url), PACE);
@@ -216,6 +216,7 @@ export class FakeBrowser implements AnyBrowser {
       ...(has('alert') && dialog('alert', 'The roses need water.')),
       ...(has('confirm') && dialog('confirm', 'Remove this garden?')),
       ...(has('leave') && dialog('leave', '')),
+      isHanging: has('hang'),
       ...(has('offline') && { problem: { code: 'offline', message: `Nothing listens on ${url.host}.`, fix: null } }),
       ...(has('crash') && { problem: { code: 'offline', message: 'This page crashed.', fix: 'Load it again.' } }),
       refused: refusals[0] ?? null, alsoRefused: refusals.slice(1),

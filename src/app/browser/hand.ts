@@ -17,6 +17,8 @@ const AFTER = 2000;
 /** A page may use a click for five seconds, for example to ask for a file. */
 const FILE_AFTER = 6000;
 const LOADS_AT_MOST = 15_000;
+const HANGS = 'The page does not respond: its own code keeps it busy, for example in a loop that never ends. Nothing on it works until it is opened again with browser_open. If that is your code, repair it first.';
+const GONE = 'There is no page any more: it crashed, or the user stopped it because it did not respond. Open it again with browser_open.';
 const LONGEST_PART = 20_000;
 const LONGEST_NEWS = 4000;
 const MOST_NOTES = 50;
@@ -28,6 +30,12 @@ export interface Body {
   readonly contents: WebContents;
   readonly ask: Ask;
   state(): Promise<Shown>;
+  /** Once it answers, or once it is known that it does not. */
+  heard(): Promise<void>;
+  /** Why it can do nothing: its code never stops, or its process ended. */
+  stuck(): 'hangs' | 'gone' | null;
+  /** Gives a page that is stuck an empty document. */
+  revive(): Promise<void>;
   go(address: string): void;
   isSignedIn(address: string): Promise<boolean>;
   reachOf(url: URL): Promise<Reach>;
@@ -43,6 +51,8 @@ export interface Body {
 /** Stops a job with what the agent hears. */
 class Refusal extends Error {}
 class Taken extends Error {}
+
+const endOf = (signal: AbortSignal) => new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason as Error)));
 
 export class Hand {
   /** From the first job of a turn until the turn is over. */
@@ -66,6 +76,8 @@ export class Hand {
   /** Where the scripts of this turn ran. */
   private readonly scripted = new Set<string>();
   private script: AbortController | null = null;
+  /** Of the job of now. A script has its own end. */
+  private hang: AbortController | null = null;
   /** What the agent heard in this turn of how it can look further: the last failed request in an answer and in the errors, and whether it knows the tools. */
   private hinted = { failed: 0, inErrors: 0, tools: false };
   private leads: Wanted | null = null;
@@ -119,6 +131,11 @@ export class Hand {
     this.isTaken = true;
     this.script?.abort();
     this.body.changed();
+  }
+
+  /** The page stopped to respond, so the agent need not wait for the rest. */
+  hangs() {
+    if (!this.script) this.hang?.abort(new Refusal(HANGS));
   }
 
   giveBack() {
@@ -177,24 +194,36 @@ export class Hand {
     this.body.changed();
   }
 
-  private async start(job: BrowserJob, may: May, round: string, signal: AbortSignal): Promise<Did> {
+  private async start(job: BrowserJob, may: May, round: string, stop: AbortSignal): Promise<Did> {
     const { body } = this;
+    const hang = new AbortController();
+    const signal = AbortSignal.any([stop, hang.signal]);
     try {
       signal.throwIfAborted();
       if (round !== this.round) this.isTaken = false; // The user wrote since then.
       this.round = round;
       this.may = may;
       this.body.confine(may.isInSandbox && may.others !== 'act');
-      if (!this.isOn) await this.begin();
-      this.check(signal);
+      if (this.isOn) this.check(signal);
       const address = job.do === 'open' ? typedAddress(job.address) : body.contents.getURL();
+      await body.heard();
+      const stuck = body.stuck();
+      if (stuck && job.do !== 'open') throw new Refusal(stuck === 'hangs' ? HANGS : GONE);
+      if (stuck && /^https?:/.test(address)) {
+        const wanted = await this.wants('look', new URL(address));
+        if (wanted) return { type: 'wants', wanted };
+        await body.revive();
+      }
+      if (!this.isOn || stuck) await this.begin();
+      this.check(signal);
       if (!/^https?:/.test(address)) throw new Refusal(job.do === 'open' ? 'The browser only opens web pages.' : 'No page is open. Use browser_open first.');
       const what = whatOf(job);
       const wanted = await this.wants(what, new URL(address));
       if (wanted) return { type: 'wants', wanted };
       this.check(signal);
       this.leads = null;
-      const done = await this.do(job, address, signal);
+      this.hang = hang; // Only from here, because an address first ends what hung before it.
+      const done = await Promise.race([this.do(job, address, signal), endOf(hang.signal)]).finally(() => (this.hang = null));
       // It can have gone elsewhere meanwhile, where the agent may not look.
       const now = body.contents.getURL();
       if ((what === 'debug' || what === 'script') && hostIn(now) !== hostIn(address)) Object.assign(done, { page: '', small: null, about: null, said: ['The page went to another site meanwhile, so nothing of it comes back.'] });
@@ -203,7 +232,7 @@ export class Hand {
     } catch (error) {
       if (error instanceof Taken) return { type: 'taken' };
       if (error instanceof Refusal) return { type: 'failed', message: [...this.notes.splice(0), error.message].join(' ') };
-      if (signal.aborted) return { type: 'failed', message: 'It was stopped.' };
+      if (stop.aborted) return { type: 'failed', message: 'It was stopped.' };
       return { type: 'failed', message: `This did not work on this page: ${visible((error as Error).message).slice(0, 300)}` };
     }
   }
@@ -542,7 +571,7 @@ export class Hand {
     const small = await this.small();
     if (!ran) return { said: ['The page went to another address before the script gave an answer.'], small };
     if (ran.isLate) return { said: [`The script was not ready after ${time / 1000} seconds. Puffin stopped it, but what it waits for can still come. Open the page again to be rid of it.`], small };
-    return { page: ran.text, said: this.failed('failed'), small };
+    return { page: ran.text, said: [...this.failed('failed'), ...(body.stuck() === 'hangs' ? [HANGS] : [])], small };
   }
 
   private hear(name: string, params: object) {

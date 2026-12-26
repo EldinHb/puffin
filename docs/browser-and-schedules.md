@@ -59,6 +59,8 @@ It cannot reach a frame of another site or port, Puffin, files, or your sign-ins
 
 **After the turn nothing of it goes on.** When its time is over or you stop the turn, Puffin ends what runs. When the turn is over, a page in which a script ran is loaded again, also when it is too busy to leave; then its process is ended. What you took over stays as it is, with what the script left there, until you load it again. Service workers of that server end too, with what they kept to answer in its place. Storage and cookies stay, which the page could make as well.
 
+**A page that never stops.** Puffin asks each page for a sign of life every second. After five without an answer, not counting one that waits for you in a dialog, the bar says that the site does not respond, with *Reload* and *Stop the page*. Those, Back and a new address then end the process of the page first; what you chose before Puffin noticed happens at that moment. An agent hears it at once instead of waiting, and `browser_open` ends it too. Another page of the same site that opened it, or that it opened, can share its process and then has to be loaded again.
+
 **What each mode allows.** The engine decides this, so no agent's own Auto judges it. “Click” is typing too, and “once” is once per site.
 
 | | Own server | Another site | Where you signed in |

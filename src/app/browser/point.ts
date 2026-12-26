@@ -186,7 +186,7 @@ async function without<T>(page: WebContents, style: string, work: () => Promise<
 /** Of what is in view, or only of this part with some room around it. At most this wide. */
 export async function pictureOf(page: WebContents, { box, widest, room }: { box: Box | null; widest: number; room: number }): Promise<string | null> {
   const inside = (await within(page.executeJavaScriptInIsolatedWorld(999, [{ code: 'innerWidth' }]))) as number;
-  const view = await page.capturePage();
+  const view = await within(page.capturePage());
   if (view.isEmpty()) return null;
   const all = view.getSize();
   // It has the pixels of the screen, and the page measures in its own, which zooming changes too.
