@@ -38,7 +38,7 @@ const out = (to: string, peers: number) => `
     script: () => { document.head.append(Object.assign(document.createElement('script'), { src: to + 'script' })); },
     frame: () => { document.body.append(Object.assign(document.createElement('iframe'), { src: to + 'frame' })); },
     form: () => { const one = Object.assign(document.createElement('form'), { action: to + 'form', method: 'post', target: 'x' }); document.body.append(one); one.submit(); },
-    sent: () => { const one = document.body.appendChild(document.createElement('form')); one.innerHTML = '<iframe name="y"></iframe><button formaction="' + to + 'sent" formtarget="y">'; one.requestSubmit(one.querySelector('button')); },
+    sent: () => { const one = document.body.appendChild(document.createElement('form')); one.innerHTML = '<iframe name="y"></iframe><button formaction="' + to + 'sent" formmethod="post" formtarget="y">'; one.requestSubmit(one.querySelector('button')); },
     window: () => open(to + 'window'),
     module: () => import(to + 'module'),
     worker: () => new Worker(URL.createObjectURL(new Blob(['fetch("' + to + 'worker",{mode:"no-cors"})']))),
