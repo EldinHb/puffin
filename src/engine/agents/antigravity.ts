@@ -31,6 +31,8 @@ const MESSAGE_RULE = 'Before you end a turn in which you changed files, propose 
 const NOT_ALLOWED = `${REFUSED} Go on without it, or say what you need.`;
 /** What `agy acp` says with -32000 when nobody is signed in. It uses that number for other faults too. */
 const NO_LOGIN = /authentication required|not (signed|logged) in/i;
+/** In the environment of its process: which turn it works on. */
+const TURN = 'PUFFIN_TURN';
 /** How long Antigravity gets to stop. */
 const STOP_TIME = 3000;
 
@@ -151,6 +153,7 @@ class AntigravityTurn {
   private isGuarded = false;
   private hasToldSession = false;
   private fault: ProblemError | null = null;
+  private readonly id = randomBytes(8).toString('hex');
   /** It said its last word, and only waits for what it put in the background. */
   private isWaiting = false;
   /** The conversations of helpers that still work. */
@@ -210,7 +213,7 @@ class AntigravityTurn {
     this.server = await startTurnServer(this.tools, (input) => this.onHook(input as unknown as HookInput));
     this.writeHooks();
     const args = ['acp', '--add-dir', join(this.hookFolder, 'puffin-hooks')];
-    const child = spawnRecorded(this.program.path, args, { cwd: this.repository.folder, env: this.program.env }, (pid) => this.events.process(pid));
+    const child = spawnRecorded(this.program.path, args, { cwd: this.repository.folder, env: { ...this.program.env, [TURN]: this.id } }, (pid) => this.events.process(pid));
     this.kill = () => killAfterLook(child, () => this.events.findStarted());
     this.peer = new LinePeer(child, (method, params) => this.onNote(method, params), (method, params) => this.onRequest(method, params), { jsonrpc: '2.0' });
     let killTimer: NodeJS.Timeout | undefined;
@@ -268,7 +271,8 @@ class AntigravityTurn {
   private writeHooks() {
     const folder = join(this.hookFolder, 'puffin-hooks/.agents');
     mkdirSync(folder, { recursive: true, mode: 0o700 });
-    const hook = { type: 'command', command: hookCommand(this.server.hookUrl), timeout: LONG_WAIT };
+    // The conversation remembers this folder. So as long as this process stays for a server, the one of the next turn runs this hook too, and it is not about that.
+    const hook = { type: 'command', command: `[ "$${TURN}" = ${this.id} ] || { echo '{}'; exit; }; ${hookCommand(this.server.hookUrl)}`, timeout: LONG_WAIT };
     const forTools = [{ matcher: '*', hooks: [hook] }];
     writeFileSync(join(folder, 'hooks.json'), JSON.stringify({ [`puffin-${randomBytes(8).toString('hex')}`]: { PreInvocation: [hook], PreToolUse: forTools, PostToolUse: forTools, Stop: [hook] } }), { mode: 0o600 });
   }
