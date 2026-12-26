@@ -300,6 +300,7 @@ test('a task of a team shows the files that go with it: in the plan and in its t
   await expect(look).toHaveCount(0);
   await plan.getByRole('button', { name: /^Make the links/ }).press('Enter');
   await expect(look).toBeVisible();
+  await expect(plan).toContainText('Use beds in spring.png');
   // The other tasks do not name it.
   await plan.getByRole('button', { name: /^Draw the button/ }).press('Enter');
   await expect(look).toHaveCount(1);
@@ -307,9 +308,9 @@ test('a task of a team shows the files that go with it: in the plan and in its t
 
   await plan.getByRole('button', { name: 'Approve and start' }).click();
   await expect(page.getByText('The team finished 4 tasks')).toBeVisible({ timeout: 40_000 });
-  await page.keyboard.press('Meta+k');
-  await page.keyboard.type('Make the links');
-  await page.getByRole('option', { name: /^Make the links/ }).click();
-  await expect(page.locator('.pane').getByRole('button', { name: 'Look at beds in spring.png' }).filter({ visible: true })).toBeVisible();
+  await page.getByRole('button', { name: 'The team finished 4 tasks' }).press('Enter');
+  await page.locator('.fold-body .task', { has: page.getByText('Make the links', { exact: true }) }).press('Enter');
+  await expect(page.getByRole('region', { name: 'Task' }).getByRole('button', { name: 'Look at beds in spring.png' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Task' })).toContainText('Use beds in spring.png');
   await picture(garden, 'files-team-task');
 });

@@ -88,3 +88,11 @@ export const plainOutput = (text: string) =>
     .replace(/\u001B(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001B]*(?:\u0007|\u001B\\)?)/g, '')
     .replace(/\r+\n/g, '\n')
     .replace(/^.*\r(?=.)/gm, '');
+
+/** A text for an agent names a file by its whole path. For the user the name says enough. */
+export const withNames = (text: string, files: { id: string; name: string }[] = []) =>
+  files.reduce((now, { id, name }) => {
+    const end = `/${id}/${name}`.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    // A folder can have a space in its name, but none at its end: there another path begins.
+    return now.replace(new RegExp(`(?<![^\\s"'“‘\`(])(?:/[^\\n/"“”\`]*[^\\s/"“”\`])+?${end}`, 'g'), () => name);
+  }, text);

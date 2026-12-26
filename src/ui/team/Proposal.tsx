@@ -10,7 +10,7 @@ import { request, useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import { AgentMark } from '../components/Mark.tsx';
 import { Switch } from '../components/Switch.tsx';
-import { listed, plural } from '../lib/text.ts';
+import { listed, plural, withNames } from '../lib/text.ts';
 import { openMenu, type MenuItem } from '../shell/state.ts';
 import { AtWork } from './AtWork.tsx';
 import { useMade } from './follow.ts';
@@ -187,7 +187,7 @@ function PlanTask({ title, text, files, sub, children }: { title: string; text: 
         </span>
         <Icon name="chevron_right" />
       </button>
-      {isOpen && <p className="dim">{text}</p>}
+      {isOpen && <p className="dim">{withNames(text, files)}</p>}
       {isOpen && <FileButtons files={files} />}
     </li>
   );
