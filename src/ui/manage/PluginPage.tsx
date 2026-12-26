@@ -20,7 +20,7 @@ import { AddPlugin } from './AddPlugin.tsx';
 import { AddsList } from './AddsList.tsx';
 import { Found } from './Found.tsx';
 import { ADD, iconOf, turn } from './manage.ts';
-import { Repair } from './Repair.tsx';
+import { lookAgain, Repair, sayTaken } from './Repair.tsx';
 
 export function PluginPage({ tab }: { tab: Tab }) {
   const plugin = useEngine((state) => state.plugins.find(({ id }) => id === tab.about));
@@ -53,7 +53,7 @@ function About({ plugin }: { plugin: Plugin }) {
       {outside?.problem && !isRemoved && (
         <>
           <Notice problem={outside.problem} />
-          {/install it again/i.test(outside.problem.fix ?? '') && <Repair pluginId={plugin.id} name={manifest.name} outside={outside} />}
+          {/repair it/i.test(outside.problem.fix ?? '') && <Repair id={plugin.id} name={manifest.name} outside={outside} />}
         </>
       )}
       {outside?.stopped && !outside.problem && !isRemoved && <Notice problem={outside.stopped} />}
@@ -159,7 +159,9 @@ function Right({ text, items }: { text: string; items: string[] }) {
 }
 
 /** What it may do, its versions, where it came from, and how to be rid of it. */
-function FromOutside({ plugin: { id, manifest }, outside: { origin, versions, removed }, isMade }: { plugin: Plugin; outside: Outside; isMade: boolean }) {
+function FromOutside({ plugin: { id, manifest }, outside, isMade }: { plugin: Plugin; outside: Outside; isMade: boolean }) {
+  const { origin, versions, removed } = outside;
+  const looked = { id, name: manifest.name, outside };
   const [isCopied, copy] = useCopy(origin.address);
   const [problem, setProblem] = useProblem();
   const [proposal, setProposal] = useState<PluginProposal | null>(null);
@@ -288,14 +290,15 @@ function FromOutside({ plugin: { id, manifest }, outside: { origin, versions, re
           key={proposal.id}
           proposal={proposal}
           isKept={versions.some(({ hash }) => hash === proposal.hash)}
-          onDone={() => {
-            say(`${manifest.name} now uses version ${proposal.manifest!.version}`);
+          askedId={id}
+          onDone={(pluginId) => {
+            sayTaken(looked, proposal, pluginId);
             setProposal(null);
           }}
         />
       )}
       <div className="row">
-        {!isMade && <button type="button" className="tonal" aria-disabled={isBusy} onClick={() => void act('looking', async () => setProposal((await request('lookForUpdate', { pluginId: id })).proposal))}>
+        {!isMade && <button type="button" className="tonal" aria-disabled={isBusy} onClick={() => void act('looking', async () => setProposal(await lookAgain(looked)))}>
           Look for updates
         </button>}
         <button type="button" className="text" aria-disabled={isBusy} onClick={() => void act('other', () => request('removePlugin', { pluginId: id }), `${manifest.name} is removed`)}>

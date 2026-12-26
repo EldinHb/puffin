@@ -18,10 +18,10 @@ export interface LimitChoice {
   cannot: string | null;
 }
 
-/** `used` is what the chat already used. */
-export function limitChoices(now: number | null, used: number, why: string | null): LimitChoice[] {
+/** `used` is what the chat already used, and `more` another amount to offer. */
+export function limitChoices(now: number | null, used: number, why: string | null, more?: number): LimitChoice[] {
   if (why) return [{ limit: null, isNow: true, cannot: null }];
-  const all = [...new Set([...LIMITS, ...(now === null ? [] : [now])])].sort((a, b) => a - b);
+  const all = [...new Set([...LIMITS, ...(now === null ? [] : [now]), ...(more === undefined ? [] : [more])])].sort((a, b) => a - b);
   return [...all, null].map((limit) => ({ limit, isNow: limit === now, cannot: limit !== null && limit <= used ? 'This chat already used more.' : null }));
 }
 

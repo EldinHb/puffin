@@ -3,7 +3,7 @@ import type { Agent, ProposedWorker, TeamItem } from '../../protocol/index.ts';
 import { answer } from '../chat/actions.ts';
 import { effortItems, modelItems, shortName } from '../chat/Composer.tsx';
 import { Entering } from '../chat/Entering.tsx';
-import { LIMITS, limitName, money } from '../chat/limit.ts';
+import { limitChoices, limitItems, limitName, raised } from '../chat/limit.ts';
 import { totalUse } from '../chat/turns.ts';
 import { request, useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
@@ -54,9 +54,10 @@ function OpenProposal({ item }: { item: TeamItem }) {
   /** Undefined leaves the limit of the chat as it is. */
   const [limit, setLimit] = useState<number | null | undefined>(undefined);
   const [text, setText] = useState('');
-  const left = useMade((state) => {
+  const ofChat = useMade((state) => state.chats.get(chatId)?.chat.limit ?? null);
+  const used = useMade((state) => {
     const chat = state.chats.get(chatId);
-    return chat?.chat.limit == null ? null : Math.max(0, chat.chat.limit - (totalUse(chat)?.dollars ?? 0));
+    return (chat && totalUse(chat)?.dollars) ?? 0;
   });
   const there = useMade((state) => peopleBefore(state.chats.get(chatId), item));
   const setups = useMade((state) => state.chats.get(chatId)?.chat.repositories.flatMap(({ repositoryId }) => state.repositories.find(({ id }) => id === repositoryId)?.setup ?? []) ?? []);
@@ -90,15 +91,10 @@ function OpenProposal({ item }: { item: TeamItem }) {
     );
 
   // From the chat, until the user chooses something here.
-  const now = limit === undefined ? left : limit;
-  const amounts = [...new Set([...LIMITS, item.suggestedLimit])].sort((a, b) => a - b);
+  const now = limit === undefined ? ofChat : limit;
+  const offered = used < item.suggestedLimit ? item.suggestedLimit : raised({ limit: item.suggestedLimit, used });
   const pickLimit = (anchor: HTMLElement) =>
-    openMenu(anchor, 'Limit', [
-      { head: 'All together stop and ask me after' },
-      ...(left === null ? [] : [{ text: `${money(left)}, what is left in this chat`, checked: limit === undefined, run: () => setLimit(undefined) }]),
-      ...amounts.map((one): MenuItem => ({ text: money(one), checked: limit === one, run: () => setLimit(one) })),
-      { text: 'No limit', checked: now === null, run: () => setLimit(null) },
-    ]);
+    openMenu(anchor, 'Limit', limitItems(limitChoices(now, used, null, offered), null, setLimit));
 
   const facts = [
     isMore

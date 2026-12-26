@@ -54,6 +54,7 @@ test('without a name for git, Accept works in the project of a plugin, and nothi
   expect(await accept(begun)).toMatchObject({ ok: true });
   const last = () => gitIn(folder, 'log', '-1', '--format=%an <%ae> %cn');
   expect(last()).toBe('Puffin <puffin@localhost> Puffin');
+  expect(gitIn(folder, 'log', '-1', '--format=%s')).toBe('echo 1 > more.js');
   expect(gitIn(folder, 'show', 'main:more.js')).toBe('1');
   expect(readFileSync(own, 'utf8')).toBe(before);
 

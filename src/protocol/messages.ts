@@ -106,7 +106,7 @@ export const requests = {
   stopPrograms: { params: z.strictObject({ chatId: id }), result: nothing },
   /**
    * Null means no, and `text` can say what should differ; the agent hears it. `workers` names each one of the
-   * item. `limit` is what the chat and its team may use from now on, in dollars, or null for no limit;
+   * item. `limit` is for all that the chat and its team use, also before the team, in dollars, or null for no limit;
    * without it the limit of the chat stays as it is.
    */
   answerTeam: {

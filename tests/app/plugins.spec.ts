@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { weakText } from './contrast.ts';
@@ -115,6 +115,35 @@ test('what cannot be added says why and where, and what goes wrong gives a way o
   await expect(rights(garden)).toHaveAccessibleName('Add “Moss”?');
 });
 
+test('a damaged plugin is repaired, and another one in the same place is not taken for an update', async ({ garden }) => {
+  const { view, page } = garden;
+  const folder = mkdtempSync(join(tmpdir(), 'puffin-guest-'));
+  const write = (more: object) => writeFileSync(join(folder, 'plugin.json'), JSON.stringify({ id: 'guest', name: 'Guest', description: '', version: '1', api: 1, permissions: ['notify'], ...more }));
+  write({});
+  await add(garden, folder);
+  const own = join(garden.home, 'plugins', 'guest');
+  appendFileSync(join(own, readdirSync(own)[0]!, 'plugin.json'), ' ');
+  process.kill(garden.enginePid, 'SIGKILL');
+  await expect(view).toContainText('not as you agreed', { timeout: 20_000 });
+  await view.getByRole('button', { name: 'Look for updates' }).click();
+  // The same as Repair above it does.
+  await expect(view).not.toContainText('not as you agreed');
+  await expect(rights(garden)).toHaveCount(0);
+  await expect(view.getByRole('button', { name: 'Repair' })).toHaveCount(0);
+
+  write({ id: 'fern', name: 'Fern', version: '9' });
+  await view.getByRole('button', { name: 'Look for updates' }).click();
+  await expect(rights(garden)).toHaveAccessibleName('Add “Fern”?');
+  await expect(rights(garden)).toContainText('“Fern” is another plugin, and not an update of “Guest”');
+  await garden.settled();
+  expect.soft((await weakText(page)).weak).toEqual([]);
+  await rights(garden).getByRole('button', { name: 'Add' }).click();
+  await expect(rights(garden)).toHaveCount(0);
+  await garden.palette('plugins');
+  for (const name of ['Guest', 'Fern']) await expect(group(garden, 'Added').locator('.item').filter({ hasText: name })).toHaveCount(1);
+  rmSync(folder, { recursive: true });
+});
+
 test('a theme from a folder is chosen in Appearance, and gone when it is off; the window with rights keeps its own look', async ({ garden }) => {
   const { page } = garden;
   const folder = mkdtempSync(join(tmpdir(), 'puffin-loud-'));
@@ -189,7 +218,7 @@ test('a theme brings its own font: for titles, not for what has to be read as it
   await expect.poll(there).toEqual([]);
 });
 
-test('a plugin whose files changed in the folder of Puffin does not run, says so, and can be installed again or removed', async ({ garden }) => {
+test('a plugin whose files changed in the folder of Puffin does not run, says so, and can be repaired or removed', async ({ garden }) => {
   const from = await lookAtOwn(garden, []);
   await rights(garden).getByRole('button', { name: 'Add' }).click();
   await expect(garden.tab('Own')).toBeVisible();
@@ -198,7 +227,7 @@ test('a plugin whose files changed in the folder of Puffin does not run, says so
     writeFileSync(join(own, readdirSync(own)[0]!, 'plugin.json'), '{}');
     process.kill(garden.enginePid, 'SIGKILL'); // The next one looks at them again.
   };
-  const again = garden.view.getByRole('button', { name: 'Install it again' });
+  const again = garden.view.getByRole('button', { name: 'Repair', exact: true });
   damage('own');
   await garden.palette('plugins');
   await expect(group(garden, 'Added').locator('.item')).toContainText('Does not run');

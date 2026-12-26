@@ -7,28 +7,48 @@ import { useProblem } from '../lib/problems.ts';
 import { say } from '../shell/state.ts';
 import { Found } from './Found.tsx';
 
-/** Gets the files of a damaged plugin again. The same ones go straight in, and of others the user sees first what they are. */
-export function Repair({ pluginId, name, outside }: { pluginId: string; name: string; outside: Outside }) {
+interface Looked {
+  id: string;
+  name: string;
+  outside: Outside;
+}
+
+/** Looks where the plugin came from. When its files here are damaged and the same ones are there, they are put back, and there is nothing left to choose: null. */
+export async function lookAgain({ id, name, outside }: Looked): Promise<PluginProposal | null> {
+  const { proposal } = await request('lookForUpdate', { pluginId: id });
+  if (proposal.hash !== outside.hash || !proposal.mayInstall || proposal.needsYes) return proposal;
+  await request('installPlugin', { proposalId: proposal.id });
+  say(`${name} is repaired`);
+  keepFocus();
+  return null;
+}
+
+/** What had the focus can be gone with the damage. */
+function keepFocus() {
+  drawNow();
+  if (document.activeElement === document.body) focusTab();
+}
+
+/** What is said after the user took what was found. */
+export function sayTaken({ id, outside }: Looked, { manifest, hash, before }: PluginProposal, takenId: string) {
+  const { name, version } = manifest!;
+  say(takenId !== id && !before ? `${name} is added` : hash === outside.hash ? `${name} is repaired` : `${name} now uses version ${version}`);
+  keepFocus();
+}
+
+/** For a plugin whose files here are damaged. Other files than it had are not put in without a word: the user sees what they are. */
+export function Repair(plugin: Looked) {
   const [isBusy, setBusy] = useState(false);
   const [problem, setProblem] = useProblem();
   const [proposal, setProposal] = useState<PluginProposal | null>(null);
 
-  const done = (said: string) => {
-    say(said);
-    drawNow();
-    if (document.activeElement === document.body) focusTab(); // The button is gone.
-  };
   const repair = async () => {
     if (isBusy) return;
     setBusy(true);
     setProblem(null);
     setProposal(null);
     try {
-      const { proposal: found } = await request('lookForUpdate', { pluginId });
-      if (found.hash === outside.hash && found.mayInstall && !found.needsYes) {
-        await request('installPlugin', { proposalId: found.id });
-        done(`${name} is installed again`);
-      } else setProposal(found);
+      setProposal(await lookAgain(plugin));
     } catch (error) {
       setProblem(toProblem(error));
     }
@@ -38,11 +58,11 @@ export function Repair({ pluginId, name, outside }: { pluginId: string; name: st
   return (
     <>
       <button type="button" className="tonal own" aria-disabled={isBusy || undefined} onClick={() => void repair()}>
-        Install it again
+        Repair
       </button>
       {isBusy && <p role="status">Getting its files again…</p>}
       {problem && <Notice problem={problem} />}
-      {proposal && <Found key={proposal.id} proposal={proposal} onDone={() => done(`${name} now uses version ${proposal.manifest!.version}`)} />}
+      {proposal && <Found key={proposal.id} proposal={proposal} askedId={plugin.id} onDone={(takenId) => sayTaken(plugin, proposal, takenId)} />}
     </>
   );
 }

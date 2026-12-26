@@ -157,7 +157,7 @@ test('nothing gets out of a panel, and it keeps nothing', async ({ web, box }) =
 test('only the files that the user agreed to are loaded', async ({ web, box }) => {
   const hash = box.install('honest', { 'plugin.json': '{}', 'panel.html': 'hello' });
   writeFileSync(join(web.home, 'plugins/honest', hash, 'panel.html'), 'changed');
-  expect(await box.reply('open', { pluginId: 'honest', hash, file: 'panel.html', projectId: null, chatId: null })).toMatchObject({ ok: false, problem: { fix: 'Install it again.' } });
+  expect(await box.reply('open', { pluginId: 'honest', hash, file: 'panel.html', projectId: null, chatId: null })).toMatchObject({ ok: false, problem: { fix: 'Repair it on its page, or go to another version.' } });
   expect(await box.reply('open', { pluginId: '../honest', hash, file: 'panel.html', projectId: null, chatId: null })).toMatchObject({ ok: false });
   expect(await box.reply('open', { pluginId: 'nobody', hash, file: 'panel.html', projectId: null, chatId: null })).toMatchObject({ ok: false });
 });

@@ -53,5 +53,6 @@ test('what the settings take care of by now is not missing', () => {
 test('the limit that is proposed is always more than was used', () => {
   expect([{ limit: 5, used: 5.2 }, { limit: 5, used: 10 }, { limit: 2, used: 13.1 }].map(raised)).toEqual([10, 15, 17]);
   expect(limitChoices(15, 6, null).filter(({ cannot }) => !cannot).map(({ limit }) => limit)).toEqual([10, 15, 25, null]);
+  expect(limitChoices(null, 11, null, 15).filter(({ cannot }) => !cannot).map(({ limit }) => limit)).toEqual([15, 25, null]);
   expect(limitChoices(5, 0, 'No price')).toEqual([{ limit: null, isNow: true, cannot: null }]);
 });

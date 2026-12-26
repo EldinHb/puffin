@@ -184,10 +184,20 @@ export class Results {
     return this.isBehind(chatId) ? UNSEEN.problem : this.clashIn(repositories);
   }
 
-  /** For when the agent proposes no commit message: what the user asked. */
+  /**
+   * For when the agent proposes no commit message: what the user asked last, or the title of the chat. A turn that a
+   * team, a watch or a plugin began has their words where else those of the user are, and nobody wrote them for a commit.
+   * Empty in a chat that Puffin runs by itself, because the user asked nothing there.
+   */
   private subjectFor(turn: Turn): string {
-    const asked = this.store.itemsOfTurn(turn.id).find((item) => item.kind === 'text' && item.from === 'user');
-    return subjectFrom(asked?.kind === 'text' ? asked.text : this.store.chat(turn.chatId)!.title);
+    const chat = this.store.chat(turn.chatId)!;
+    if (chat.byItself) return '';
+    for (const { id, number, startedBy = 'user' } of this.store.turns(chat.id).reverse()) {
+      if (number > turn.number || startedBy !== 'user') continue;
+      const asked = this.store.itemsOfTurn(id).find((item) => item.kind === 'text' && item.from === 'user');
+      if (asked?.kind === 'text' && asked.text.trim()) return subjectFrom(asked.text);
+    }
+    return subjectFrom(chat.title);
   }
 
   /** Runs the tests of the repositories in the open result, unless they already ran. */

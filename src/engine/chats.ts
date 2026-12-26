@@ -817,6 +817,8 @@ export class Chats {
   answerTeam(ask: AskId, answer: Params<'answerTeam'>['answer'], text: string | null) {
     const { item, resolve } = this.openItem(ask, 'team');
     if (answer) this.teams!.check(item, answer);
+    const lead = this.chat(item.chatId);
+    if (answer?.limit != null && this.isAtLimit({ ...lead, limit: answer.limit })) throw new ProblemError('invalid', `This chat already used about $${this.usedOf(lead)!.dollars!.toFixed(2)}.`, 'Choose a higher limit.');
     let said = item.isMore
       ? [`The user does not want more workers. ${this.teams!.goesOn(item.chatId)}`, ...(text ? [`They say: ${text}`] : [])].join('\n')
       : `The user does not want this team.${text ? ` They say: ${text}` : ' Go on alone.'}`;
@@ -824,8 +826,7 @@ export class Chats {
       this.store.putItem({ ...item, state: 'answered', answer: { isStarted: answer !== null, text } });
       if (!answer) return;
       const chat = this.chat(item.chatId);
-      const used = this.usedOf(chat)?.dollars ?? 0;
-      if (answer.limit !== undefined) this.store.putChat({ ...chat, limit: answer.limit === null ? null : used + answer.limit });
+      if (answer.limit !== undefined) this.store.putChat({ ...chat, limit: answer.limit });
       said = [this.teams!.begin(this.chat(chat.id), item, answer), ...(text ? [`They also say: ${text}`] : [])].join('\n');
     });
     try {

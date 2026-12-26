@@ -243,7 +243,13 @@ test('one worker can be stopped and go on, and the lead hears it', async () => {
 test('one limit counts for everyone, and more of it lets the team go on', async () => {
   const client = await online();
   const { id, card } = await propose(client, 'Share a garden, with a team');
-  await client.ask('answerTeam', yes(card, { limit: 0.02 }));
+  // The number that the user chose is the one of the chat, with what it used before in it.
+  const used = client.chat(id).turns.at(-1)!.usage?.dollars ?? client.chat(id).chat.used?.dollars ?? 0;
+  expect(used).toBeGreaterThan(0);
+  expect(await client.request('answerTeam', yes(card, { limit: used / 2 }))).toMatchObject({ ok: false, problem: { fix: 'Choose a higher limit.' } });
+  const limit = used + 0.02;
+  await client.ask('answerTeam', yes(card, { limit }));
+  expect(client.chat(id).chat.limit).toBe(limit);
   await until(client, id, 'Stopped at its limit');
   expect(teamOf(client, id)?.state).toBe('stopped');
   await eventually(() => expect(running(client, id)).toHaveLength(0));
