@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
@@ -182,7 +182,8 @@ process.stdin.on('data', (piece) => (input += piece)).on('end', async () => {
   }
 
   readonly resolved: string[] = [];
-  private headOf = ({ from, head, headOid }: Pull) => gitIn(this.repos.get(from)!.git, 'for-each-ref', '--format=%(objectname)', `refs/heads/${head}`) || headOid;
+  /** Something can still ask when its test is over and the folder is gone. */
+  private headOf = ({ from, head, headOid }: Pull) => (existsSync(this.repos.get(from)!.git) && gitIn(this.repos.get(from)!.git, 'for-each-ref', '--format=%(objectname)', `refs/heads/${head}`)) || headOid;
   /** Another one as soon as anything is different. */
   private changedAt = (one: Pull) => createHash('sha256').update(JSON.stringify([one, this.headOf(one)])).digest('hex');
 

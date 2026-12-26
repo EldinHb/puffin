@@ -185,7 +185,8 @@ test('a crash at the end of a look does not make the next one say that there is 
     const show = () => results.show(turn, new Map(), (item) => store.putItem({ id: `r${number}`, chatId: 'c', turnId: turn.id, number, createdAt: number, ...item }));
     if (number === 3) await show();
     else {
-      await expect(withFaults({ at: 1, isCrash: false, isEveryGit: true }, show)).rejects.toThrow();
+      // It looks once more when git fails for no known reason, and that fails too.
+      await expect(withFaults({ at: 1, isCrash: false, isEveryGit: true, isAlways: true }, show)).rejects.toThrow();
       store.putTurn({ ...turn, isUnseen: true });
       results.tellUnseen('c');
     }
