@@ -161,6 +161,34 @@ test('only the files that the user agreed to are loaded', async ({ web, box }) =
   expect(await box.reply('open', { pluginId: 'nobody', hash, file: 'panel.html', projectId: null, chatId: null })).toMatchObject({ ok: false });
 });
 
+test('what Puffin adds to its folder is always of Puffin, also when the checker missed a file with that name', async ({ box }) => {
+  await box.open('guest', '');
+  const files = { 'plugin.json': '{}', 'panel.html': '<!doctype html><link rel="stylesheet" href="puffin/kit.css"><link rel="stylesheet" href="own.css"><body>', 'own.css': 'body { --own: 1 }', 'puffin/kit.css': 'body { --fake: 1 }' };
+  const { panelId } = await box.ask('open', { pluginId: 'faker', hash: box.install('faker', files), file: 'panel.html', projectId: null, chatId: null });
+  await box.ask('place', { panelId, at: { x: 0, y: 0, width: 300, height: 300 } });
+  const value = (name: string) => box.inside('faker', `getComputedStyle(document.body).getPropertyValue('${name}')`);
+  await expect.poll(() => value('--own').catch(() => '')).toBe('1');
+  expect(await value('--fake')).toBe('');
+  expect(await box.inside('faker', 'getComputedStyle(document.body).margin')).not.toBe('8px');
+});
+
+test('a frame in a panel can ask nothing, and the panel can', async ({ web, box }) => {
+  await box.open('framed', `document.body.append(Object.assign(document.createElement('iframe'), { srcdoc: 'x' }));`, []);
+  // What the preload in that frame could send. A page has no way to it, so the handlers are asked as they would be.
+  const asked = await web.app.evaluate(async ({ webContents }) => {
+    const page = webContents.getAllWebContents().find((one) => one.getURL().startsWith('puffin-panel://framed/'))!;
+    const { _invokeHandlers: all } = page.ipc as unknown as { _invokeHandlers: Map<string, (event: object, ...given: unknown[]) => Promise<{ ok: boolean; problem?: { message: string } }>> };
+    const say = async (senderFrame: unknown, name: string, ...given: unknown[]) => {
+      const reply = await all.get(name)!({ senderFrame }, ...given);
+      return reply.ok ? 'ok' : reply.problem!.message;
+    };
+    const [frame] = page.mainFrame.frames;
+    return { frames: page.mainFrame.frames.length, main: await say(page.mainFrame, 'call', 'puffin', 'about', {}), all: [await say(frame, 'call', 'puffin', 'about', {}), await say(null, 'call', 'puffin', 'about', {}), await say(frame, 'watch', 1, 'puffin', 'settings', {})] };
+  });
+  expect([asked.frames, asked.main]).toEqual([1, 'ok']);
+  expect(new Set(asked.all)).toEqual(new Set(['Only the panel itself can ask this, and not a frame in it.']));
+});
+
 test('a panel in an endless loop is ended also when in view, and the window goes on', async ({ web, box }) => {
   const busy = await box.open('busy', 'setTimeout(() => { for (;;); }, 1500)');
   const fine = await box.open('fine', LISTEN);
@@ -287,6 +315,7 @@ test('no panel has a name looked up, which could carry data out', async ({ web, 
   await box.open('caller', names('own'));
   await pause(2000);
   await log(null);
-  expect(readFileSync(own, 'utf8')).toContain('URL_REQUEST_START_JOB'); // It did listen.
+  // It did listen to this panel. The app answers its requests itself, so of those only the early connection is there, to nowhere.
+  expect(readFileSync(own, 'utf8')).toContain('"host":"puffin-panel://~notfound"');
   expect(lookedUp(own)).toEqual([]);
 });
