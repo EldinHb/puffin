@@ -279,6 +279,7 @@ export class Previews {
 
   private madeUp({ answers }: Version, key: string, given: unknown, shape: z.ZodType): unknown {
     const found = answers.find(({ ask, params }) => ask === key && isPartOf(params, given));
+    if (!found && answers.some(({ ask }) => ask === key)) throw new ProblemError('not-found', `No made-up answer for “${key}” has “params” that fit. It was asked with ${JSON.stringify(given).slice(0, 300)}.`, `Leave “params” out in ${EXAMPLE}, or give those that are asked.`);
     if (!found) throw new ProblemError('not-found', `There is no made-up answer for “${key}”.`, `Add one to ${EXAMPLE}. After installing, the real answer comes.`);
     const value = shape.safeParse(found.gives);
     if (!value.success) throw new ProblemError('invalid', `The made-up answer for “${key}” in ${EXAMPLE} is not as a real one. ${inShort(value.error)}`);
@@ -300,7 +301,7 @@ export class Previews {
   }
 
   /** Looks at a panel of the files as they are now, or does something in the one that it looked at. It has a page of its own, and not the one of the user. */
-  async try(chatId: string, job: { do: 'open'; file: string } | { do: 'look' | 'picture' } | { do: 'click'; number: number } | { do: 'type'; number: number; text: string }, signal: AbortSignal): Promise<StudioDid> {
+  async try(chatId: string, job: Pick<Extract<StudioJob, { do: 'theme' }>, 'do' | 'theme' | 'fonts'> | { do: 'open'; file: string } | { do: 'look' | 'picture' } | { do: 'click'; number: number } | { do: 'type'; number: number; text: string }, signal: AbortSignal): Promise<StudioDid> {
     const { hash } = await this.now(chatId);
     const { app } = this;
     if (!app) throw new ProblemError('offline', 'No window of Puffin is open, so there is no preview.');
@@ -318,6 +319,14 @@ export class Previews {
       signal.removeEventListener('abort', stop);
       this.trying.delete(id);
     }
+  }
+
+  /** A picture of pieces of Puffin in its theme. */
+  async tryTheme(chatId: string, signal: AbortSignal): Promise<StudioDid | null> {
+    const { manifest, files } = await this.now(chatId);
+    const { theme } = manifest;
+    if (!theme) return null;
+    return this.try(chatId, { do: 'theme', theme, fonts: (theme.fonts ?? []).map(({ name, file }) => ({ name, data: files.get(file)!.toString('base64') })) }, signal);
   }
 
   /** Has its code do a command or a tool, with made-up places. */

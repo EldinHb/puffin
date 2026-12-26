@@ -144,6 +144,17 @@ test('what a theme names is there, and what cannot be read is said before', asyn
   ]);
   manifest({ theme: { colours: { dark: { 'on-surface': '#444444', pane: '#333333' }, light: { pane: '#ffffff' } } } });
   expect(await wrong()).toBe('warning plugin.json: theme.colours.dark.on-surface: This has a contrast of 1.2 to 1 on pane, and needs 4.5. Puffin will use another tone.');
+  // Deep blue in some places, beside what a seed gives: that is nearly grey.
+  const blue = { 'surface': '#101a2b', 'surface-container-lowest': '#0c1524', 'surface-container-low': '#131f33', 'surface-container': '#17243a', 'surface-container-high': '#1b2a43', 'surface-container-highest': '#20304c', 'pane': '#142238', 'pane-2': '#1a2a43', 'raised': '#22344f' };
+  manifest({ theme: { seed: '#2b4a7d', colours: { dark: blue } } });
+  expect(await wrong()).toMatch(/^warning plugin.json: theme.colours.dark: Some backgrounds have a clear colour here, .*: card\.$/);
+  for (const dark of [{ ...blue, card: '#1c2d47' }, { pane: '#202020' }, { primary: '#f0c45b' }]) {
+    manifest({ theme: { seed: '#2b4a7d', colours: { dark } } });
+    expect(await wrong()).toBe('');
+  }
+  // A night look in light too: Puffin would make grey of it. And one line for each text, however many backgrounds it is on.
+  manifest({ theme: { colours: { light: { pane: '#0d192b', card: '#152742', surface: '#0b1526', outline: '#223344' } } } });
+  expect((await wrong()).split('\n')).toEqual([expect.stringContaining('The backgrounds in light are not light enough (surface, pane, card). Puffin makes them lighter'), expect.stringContaining('Some backgrounds have a clear colour'), expect.stringContaining('theme.colours.light.outline: This has a contrast of 1')]);
 });
 
 test('a file that is a second name of another one is only read, and copied by what is in it', async () => {
@@ -207,7 +218,7 @@ test('screens, commands and settings say what they show, and all that they name 
     [{ permissions: ['agents:words'] }, 'error plugin.json: agent.tools: Tools for agents need the right “agents:tools” in permissions.'],
     [{ permissions: ['agents:tools'] }, 'error plugin.json: agent.skills: Words for agents need the right “agents:words” in permissions.'],
     [{ agent: { tools: [{ ...good.agent.tools[0], name: 'go' }] } }, 'error plugin.json: agent.tools.0.name: Its code would have two things with the name “go”.'],
-    [{ agent: { tools: [{ ...good.agent.tools[0], name: 'a'.repeat(39) }] } }, 'error plugin.json: agent.tools.0.name: This has to be a name such as findNote'],
+    [{ agent: { tools: [{ ...good.agent.tools[0], name: 'a'.repeat(39) }] } }, 'error plugin.json: agent.tools.0.name: This name is too long. In this plugin it can be '],
     [{ agent: { tools: [{ ...good.agent.tools[0], name: 'find_note' }] } }, 'error plugin.json: agent.tools.0.name: This has to be a name such as findNote'],
     [{ agent: { tools: [{ ...good.agent.tools[0], description: 'a\u202eb' }] } }, 'error plugin.json: agent.tools.0.description: This has to be a text of 1,000 characters'],
     [{ agent: { tools: [{ ...good.agent.tools[0], input: [{ name: 'a', about: 'x\ny', type: 'text' }] }] } }, 'error plugin.json: agent.tools.0.input.0.about'],

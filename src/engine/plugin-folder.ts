@@ -1,5 +1,5 @@
 import type { z } from 'zod';
-import { fitsField, Manifest, NEED_WHICH, PLUGIN_API, PRODUCT, unreadable, visible, type Finding } from '../protocol/index.ts';
+import { fitsField, Manifest, NEED_WHICH, PLUGIN_API, PRODUCT, surfacesLeft, surfacesOfOther, unreadable, visible, type Finding } from '../protocol/index.ts';
 import { toolName } from './plugin-agents.ts';
 import { hashOf, isPlain, readFolder, shown, type PluginFiles } from '../system/plugin-files.ts';
 
@@ -189,7 +189,8 @@ function checkAgent({ agent, code, commands, permissions, id }: Manifest, files:
   if (tools.length && code === undefined) fault('tools', 'Only code can do this. Name it: "code": "main.js".');
   for (const [index, one] of tools.entries()) {
     const where = `tools.${index}`;
-    if (!/^[a-z][a-zA-Z0-9]*$/.test(one.name) || toolName(id, one.name).length > MOST_TOOL_NAME) fault(`${where}.name`, `This has to be a name such as findNote, of letters and digits only. “${toolName(id, 'name')}” can be ${MOST_TOOL_NAME} characters at most.`);
+    if (!/^[a-z][a-zA-Z0-9]*$/.test(one.name)) fault(`${where}.name`, 'This has to be a name such as findNote, of letters and digits only.');
+    else if (toolName(id, one.name).length > MOST_TOOL_NAME) fault(`${where}.name`, `This name is too long. In this plugin it can be ${MOST_TOOL_NAME - toolName(id, '').length} characters at most.`);
     if (tools.findIndex(({ name }) => name === one.name) !== index || commands.some((other) => other.runs && other.id === one.name)) fault(`${where}.name`, `Its code would have two things with the name “${shown(one.name)}”.`);
     line(`${where}.title`, one.title, 60);
     words(`${where}.description`, one.description, 1000);
@@ -239,8 +240,14 @@ function checkTheme({ theme }: Manifest, files: Map<string, Buffer>, say: (level
     if (!(['font', 'font-display', 'font-code'] as const).some((token) => theme.sizes[token]?.includes(name))) say('warning', where, `No size uses “${name}”. Name it in theme.sizes.font, font-display or font-code.`);
   }
   for (const mode of ['light', 'dark'] as const) {
-    const all = unreadable(theme.colours?.[mode] ?? {});
-    for (const { text, on, contrast, least } of all.slice(0, 10)) say('warning', `plugin.json: theme.colours.${mode}.${text}`, `This has a contrast of ${contrast} to 1 on ${on}, and needs ${least}. ${PRODUCT} will use another tone.`);
-    if (all.length > 10) say('warning', `plugin.json: theme.colours.${mode}`, `${all.length - 10} more texts have too little contrast.`);
+    const own = theme.colours?.[mode] ?? {};
+    const wrong = surfacesOfOther(own, mode === 'dark');
+    if (wrong.length) say('warning', `plugin.json: theme.colours.${mode}`, `The backgrounds in ${mode} are not ${mode} enough (${wrong.join(', ')}). ${PRODUCT} makes them ${mode}er, and then nothing looks as it was meant. ${mode === 'light' ? 'A dark look belongs in "dark". Give "light" pale backgrounds in the same spirit, with dark text.' : 'Give "dark" deep backgrounds, with pale text.'}`);
+    const left = surfacesLeft(own);
+    if (left.length) say('warning', `plugin.json: theme.colours.${mode}`, `Some backgrounds have a clear colour here, and the others are nearly grey beside them, because the seed only tints those. Give these a colour in the same spirit too: ${left.join(', ')}.`);
+    // Of each text only where it is worst.
+    const worst = new Map<string, ReturnType<typeof unreadable>[number]>();
+    for (const one of unreadable(own)) if (one.contrast < (worst.get(one.text)?.contrast ?? Infinity)) worst.set(one.text, one);
+    for (const { text, on, contrast, least } of [...worst.values()].slice(0, 10)) say('warning', `plugin.json: theme.colours.${mode}.${text}`, `This has a contrast of ${contrast} to 1 on ${on}, and needs ${least}. ${PRODUCT} will use another tone.`);
   }
 }

@@ -86,7 +86,7 @@ export const Shape = z.discriminatedUnion('is', [
 export type Shape = z.infer<typeof Shape>;
 
 /** The background of what holds other things. Every text of Puffin can be read on each. */
-const SURFACES = ['surface', 'surface-container-lowest', 'surface-container-low', 'surface-container', 'surface-container-high', 'surface-container-highest', 'pane', 'pane-2', 'card', 'raised'] as const;
+export const BACKGROUNDS = ['surface', 'surface-container-lowest', 'surface-container-low', 'surface-container', 'surface-container-high', 'surface-container-highest', 'pane', 'pane-2', 'card', 'raised'] as const;
 const ACCENTS = ['primary', 'primary-container', 'secondary', 'secondary-container', 'tertiary', 'tertiary-container', 'inverse-surface'] as const;
 const LINES = ['outline', 'outline-variant', 'primary', 'secondary', 'tertiary', 'on-surface'] as const;
 
@@ -113,9 +113,9 @@ const partOf = <const B extends readonly [string, ...string[]]>(backgrounds: B) 
   shadow: z.enum(['none', 'small', 'large']).optional(),
   font: z.enum(['font', 'font-display', 'font-code']).optional(),
 });
-const BoxPart = z.strictObject(partOf(SURFACES));
+const BoxPart = z.strictObject(partOf(BACKGROUNDS));
 const LeafPart = z.strictObject({
-  ...partOf([...SURFACES, ...ACCENTS]),
+  ...partOf([...BACKGROUNDS, ...ACCENTS]),
   size: from(11, 40).optional(),
   weight: from(300, 900).optional(),
   letters: z.enum(['as-is', 'capitals']).optional(),
@@ -123,9 +123,9 @@ const LeafPart = z.strictObject({
   spacing: from(-0.5, 2).optional(),
   height: from(20, 56).optional(),
   /** With the mouse on it. */
-  hover: z.strictObject(looks([...SURFACES, ...ACCENTS])).optional(),
+  hover: z.strictObject(looks([...BACKGROUNDS, ...ACCENTS])).optional(),
   /** The tab that is open, the row that is chosen. */
-  selected: z.strictObject(looks([...SURFACES, ...ACCENTS])).optional(),
+  selected: z.strictObject(looks([...BACKGROUNDS, ...ACCENTS])).optional(),
 });
 type Parts = Partial<Record<(typeof BOXES)[number], z.infer<typeof BoxPart>> & Record<(typeof LEAVES)[number], z.infer<typeof LeafPart>>>;
 
@@ -162,7 +162,7 @@ export function sizesCss({ sizes }: Pick<Theme, 'sizes'>): Partial<Record<SizeTo
   }));
 }
 
-const textOn = (background: string) => ((SURFACES as readonly string[]).includes(background) ? 'on-surface' : background === 'inverse-surface' ? 'inverse-on-surface' : `on-${background}`);
+const textOn = (background: string) => ((BACKGROUNDS as readonly string[]).includes(background) ? 'on-surface' : background === 'inverse-surface' ? 'inverse-on-surface' : `on-${background}`);
 const SHADOWS = { none: 'none', small: '0 1px 3px #0003', large: '0 6px 24px #0004' };
 const SELECTED = ':is([aria-selected="true"], [aria-pressed="true"], [aria-current]:not([aria-current="false"]), [data-selected])';
 
@@ -248,17 +248,30 @@ export function readable(given: Colours, { isDark, isMore }: { isDark: boolean; 
   const colours = { ...given };
   const far = isDark ? '#ffffff' : '#000000';
   const [text, line] = isMore ? [7, TEXT] : [TEXT, LINE];
-  for (const one of SURFACES) colours[one] = moved(colours[one], [far], SURFACE, [isDark ? '#000000' : '#ffffff']);
-  const surfaces = SURFACES.map((one) => colours[one]);
+  for (const one of BACKGROUNDS) colours[one] = moved(colours[one], [far], SURFACE, [isDark ? '#000000' : '#ffffff']);
+  const surfaces = BACKGROUNDS.map((one) => colours[one]);
   for (const one of ON_SURFACES) colours[one] = moved(colours[one], surfaces, text, [far]);
   colours.outline = moved(colours.outline, surfaces, line, [far]);
   for (const [one, behind] of PAIRS) colours[one] = moved(colours[one], [colours[behind]], text, ['#000000', '#ffffff']);
   return { colours, changed: COLOUR_TOKENS.filter((one) => colours[one] !== given[one]) };
 }
 
+/** The backgrounds that a theme sets too dark for light, or too light for dark. `readable` gives them another tone, with all that is on them. */
+export const surfacesOfOther = (colours: Partial<Colours>, isDark: boolean): ColourToken[] => BACKGROUNDS.filter((one) => colours[one] && contrastOf(colours[one], isDark ? '#ffffff' : '#000000') < SURFACE);
+
+/** The backgrounds that a theme leaves to the seed while it gives others a clear colour. A seed only tints, so those are nearly grey beside it. */
+export function surfacesLeft(colours: Partial<Colours>): ColourToken[] {
+  const isClear = (colour: string) => {
+    const all = [1, 3, 5].map((at) => parseInt(colour.slice(at, at + 2), 16) / 255);
+    const [most, least] = [Math.max(...all), Math.min(...all)];
+    return (most - least) / (1 - Math.abs(most + least - 1) || 1) > 0.25;
+  };
+  return BACKGROUNDS.some((one) => colours[one] && isClear(colours[one])) ? BACKGROUNDS.filter((one) => !colours[one]) : [];
+}
+
 /** What cannot be read in the colours that a theme sets itself, for who makes it. Only where it sets both. */
 export function unreadable(colours: Partial<Colours>): { text: ColourToken; on: ColourToken; contrast: number; least: number }[] {
-  const pairs = [...ON_SURFACES.flatMap((one) => SURFACES.map((on) => [one, on, TEXT] as const)), ...SURFACES.map((on) => ['outline', on, LINE] as const), ...PAIRS.map(([one, on]) => [one, on, TEXT] as const)];
+  const pairs = [...ON_SURFACES.flatMap((one) => BACKGROUNDS.map((on) => [one, on, TEXT] as const)), ...BACKGROUNDS.map((on) => ['outline', on, LINE] as const), ...PAIRS.map(([one, on]) => [one, on, TEXT] as const)];
   return pairs.flatMap(([one, on, least]) => {
     const [a, b] = [colours[one], colours[on]];
     const contrast = a && b ? contrastOf(a, b) : least;

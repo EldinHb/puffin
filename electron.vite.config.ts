@@ -35,6 +35,8 @@ export default defineConfig({
   main: {
     define,
     build: {
+      // Its files import each other in a way that only a bundler understands.
+      externalizeDeps: { exclude: ['@material/material-color-utilities'] },
       rollupOptions: { input: { app: 'src/app/main.ts', engine: 'src/engine/main.ts' } },
     },
   },
