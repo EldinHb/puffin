@@ -183,6 +183,30 @@ test('Stop stops all of them, the result names what is missing, and Continue goe
   await expect(result.last()).not.toContainText('Not in here yet');
 });
 
+test('removing a chat says what it stopped: a team, an agent, or nothing', async ({ garden }) => {
+  const { page } = garden;
+  const snack = page.locator('.snack.on');
+  const remove = (name: string) => page.locator('#side').getByRole('button', { name: new RegExp(`^${name}`) }).press('Delete');
+  await begin(garden, 'Share it with a team, slow');
+  await expect(row(garden, 'Draw the button')).toContainText('Waits for the review', { timeout: 20_000 });
+  await remove('Share it with a team');
+  await expect(snack).toContainText('is removed. Its team was stopped. Your files stay as they are.');
+  if (process.env.PUFFIN_SHOTS) await page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/team-removed.png` });
+  await snack.getByRole('button', { name: 'Undo' }).click();
+  await expect(row(garden, 'Make the links')).toContainText('Stopped');
+
+  await garden.palette('new chat');
+  await garden.say('A job');
+  await remove('A job');
+  await expect(snack).toContainText('“A job” is removed. Your files stay as they are.');
+
+  await garden.palette('new chat');
+  await garden.send('A slow job');
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
+  await remove('A slow job');
+  await expect(snack).toContainText('is removed. Its agent was stopped. Your files stay as they are.');
+});
+
 test('a stopped team goes back as a whole, and comes back stopped; what is accepted of it names what is not in it', async ({ garden }) => {
   const { page } = garden;
   await garden.say('A job, but first why it warns');

@@ -337,7 +337,9 @@ export async function keepAndRemove(chatId: string, leave: () => void): Promise<
 
 /** Offers to bring it back. */
 export async function removeNow(chatId: string, leave: () => void, about = 'Your files stay as they are.') {
-  const title = engineState().chats.get(chatId)?.chat.title ?? '';
+  const chat = engineState().chats.get(chatId);
+  const title = chat?.chat.title ?? '';
+  const stopped = chat?.chat.team?.state === 'working' ? 'Its team was stopped.' : chat && isWorking(chat) ? 'Its agent was stopped.' : null;
   const wasOpen = findTab('chat', chatId) !== undefined;
   try {
     await request('removeChat', { chatId });
@@ -354,7 +356,7 @@ export async function removeNow(chatId: string, leave: () => void, about = 'Your
       showSnack(toProblem(error).message);
     }
   };
-  showSnack(`“${title}” is removed. ${about}`, { name: `Bring back “${title}”`, run: () => void bringBack(), chatId });
+  showSnack(`“${title}” is removed. ${[stopped, about].filter(Boolean).join(' ')}`, { name: `Bring back “${title}”`, run: () => void bringBack(), chatId });
 }
 
 /** Answers something in a chat, and puts the focus back in the message box, because the button that had it is gone. */
