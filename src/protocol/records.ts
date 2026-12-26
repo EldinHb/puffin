@@ -104,6 +104,8 @@ export const Project = z.object({
   repositories: z.array(ProjectRepository).min(1),
   /** How the repositories fit together, in the user's words. Every agent in this project gets it. */
   notes: z.string().nullable().default(null),
+  /** It is a plugin that is being made here, with this id. Its chats have the preview and “Review and install”. */
+  studio: z.string().nullable().default(null),
 });
 export type Project = z.infer<typeof Project>;
 

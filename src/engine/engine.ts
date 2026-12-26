@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import type { EnginePlugin } from '../plugin-api/index.ts';
 import { ProblemError, toProblem } from '../protocol/index.ts';
+import { studioFolder } from '../system/data-folder.ts';
 import { explained } from '../system/problems.ts';
 import type { AgentAdapter } from './agents/agent.ts';
 import { Chats } from './chats.ts';
@@ -16,6 +17,7 @@ import { Queue } from './queue.ts';
 import { logFault } from './log.ts';
 import { EngineServer } from './server.ts';
 import { Store } from './store.ts';
+import { Studio } from './studio.ts';
 
 /** How often it looks again for an agent that has a problem, in milliseconds. */
 const AGENT_CHECK = 5000;
@@ -54,10 +56,12 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
   await moves.start();
   await chats.start(agents);
   const plugins = new Plugins(store, chats, moves, builtIn, kept);
-  chats.toolsFor = (chatId, turn) => plugins.tools(chatId, turn);
   queue.onDone = plugins.acted;
   plugins.start();
-  const outside = new OutsidePlugins(store, plugins, join(folder, 'plugins'), fetchPlugin, builtIn.map(({ manifest: { id, name } }) => ({ id, name })));
+  const reserved = builtIn.map(({ manifest: { id, name } }) => ({ id, name }));
+  const outside = new OutsidePlugins(store, plugins, join(folder, 'plugins'), fetchPlugin, reserved);
+  const studio = new Studio(store, (place) => chats.folderOf(place), outside, studioFolder(folder), reserved, Object.fromEntries(builtIn.map(({ manifest, contract }) => [manifest.id, contract])));
+  chats.toolsFor = (chatId, turn) => [...plugins.tools(chatId, turn), ...studio.toolsFor(chatId, turn)];
   await outside.start();
 
   let isReplaced = false;
@@ -237,6 +241,8 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
         return {};
       },
       lookAtPlugin: async ({ from, branch = null }) => ({ proposal: await outside.look({ from, branch }) }),
+      startStudio: async ({ name, from = null }) => ({ projectId: await studio.start({ name, from }) }),
+      lookAtStudio: async ({ chatId }) => ({ proposal: await studio.look(chatId) }),
       lookForUpdate: async ({ pluginId }) => ({ proposal: await outside.lookAgain(pluginId) }),
       installPlugin: async ({ proposalId }) => ({ pluginId: await outside.install(proposalId) }),
       usePluginVersion: async ({ pluginId, hash }) => ({ proposal: await outside.useVersion(pluginId, hash) }),
