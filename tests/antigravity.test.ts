@@ -94,14 +94,14 @@ process.stdin.on('end', () => process.exit()).on('data', (some) => {
   };
   expect(await turnWith('nothing', '')).toMatchObject({ code: null, sessions: ['talk', 'talk'] });
   // It can say that it is done without having looked at the message. That gets one more chance, and is never an answer.
-  expect(await turnWith('nothing', '', 1)).toMatchObject({ code: null });
-  expect(await turnWith('nothing', '', 2)).toMatchObject({ code: 'agent-failed', message: 'Antigravity ended without looking at your message.' });
+  expect(await turnWith('nothing', '', 1)).toMatchObject({ code: null, sessions: ['talk', 'talk'] });
+  expect(await turnWith('nothing', '', 2)).toMatchObject({ code: 'agent-failed', message: 'Antigravity ended without looking at your message.', sessions: [] }); // So Continue sends it again.
   expect(await turnWith('session/new', 'Authentication required')).toMatchObject({ code: 'agent-not-signed-in', sessions: [] });
   expect(await turnWith('session/set_config_option', 'Authentication required')).toMatchObject({ code: 'agent-not-signed-in', sessions: [] });
   expect(await turnWith('session/set_mode', 'The mode is not there')).toEqual({ code: 'agent-failed', message: 'Antigravity stopped: The mode is not there', sessions: [] });
 });
 
-test.skipIf(existsSync('/opt/homebrew/bin/agy') || existsSync('/usr/local/bin/agy')).each(['reaches it', 'is stopped'])('a message whose files are still being read while only a server is left %s', async (what) => {
+test.skipIf(existsSync('/opt/homebrew/bin/agy') || existsSync('/usr/local/bin/agy')).each(['reaches it', 'is stopped', 'goes again when nobody looked at it'])('a message whose files are still being read while only a server is left %s', async (what) => {
   vi.stubEnv('SHLVL', '1');
   vi.stubEnv('PATH', `${folder}/bin:/usr/bin:/bin`);
   vi.stubEnv('HOME', folder);
@@ -119,6 +119,7 @@ const hook = (hookEventName, more) => {
 };
 let rest = '';
 let first;
+let ignores = ${what.startsWith('goes again')};
 process.stdin.on('end', () => process.exit()).on('data', (some) => {
   const lines = (rest + some).split('\\n');
   rest = lines.pop();
@@ -131,7 +132,7 @@ process.stdin.on('end', () => process.exit()).on('data', (some) => {
       first = id;
       hook('PostToolUse', { toolCall: { id: '1', name: 'run_command', args: {} } });
       hook('Stop', { fullyIdle: false });
-    } else hook('PreInvocation'), [first, id].forEach((one) => say({ id: one, result: { stopReason: 'end_turn' } }));
+    } else (ignores ? (ignores = false) : hook('PreInvocation')), [first, id].forEach((one) => say({ id: one, result: { stopReason: 'end_turn' } }));
   }
 });
 `, 0o755);
@@ -153,7 +154,7 @@ process.stdin.on('end', () => process.exit()).on('data', (some) => {
   const turn: TurnInput = { prompt: 'Hello', repositories: [one], about: null, notes: null, innerProjects: [], modelId: 'gemini-4-neon', effortId: 'low', modeId: 'ask', session: null, isRewound: false, team: null, signal: stopped.signal, files };
   const problem = await new AntigravityAgent(join(folder, 'data')).run(turn, events).then(() => null, (error: ProblemError) => error.problem.code);
   expect(problem).toBe(what === 'is stopped' ? 'agent-failed' : null);
-  expect(readFileSync(join(folder, 'prompts'), 'utf8')).toBe(what === 'is stopped' ? 'Hello\n' : 'Hello\nSee /beds.png\n');
+  expect(readFileSync(join(folder, 'prompts'), 'utf8')).toBe({ 'is stopped': 'Hello\n', 'reaches it': 'Hello\nSee /beds.png\n' }[what] ?? 'Hello\nSee /beds.png\nSee /beds.png\n');
 });
 
 test('the price counts the cache apart, and is not guessed', () => {

@@ -209,7 +209,9 @@ class AntigravityTurn {
   private isWaiting = false;
   /** What the hook said about each step: with a server of an earlier turn there are two hooks, and both ask. */
   private readonly answers = new Map<string, Promise<object>>();
-  /** It began to work on what we said last. */
+  /** What we said last. */
+  private said = '';
+  /** It began to work on that. */
   private isHeard = false;
   /** Messages for it whose files are still being read. */
   private onTheirWay = 0;
@@ -390,7 +392,7 @@ class AntigravityTurn {
     for (;;) {
       signal.throwIfAborted();
       this.say(text);
-      await this.finish(text);
+      await this.finish();
       const plan = this.guard.modeId === 'plan' ? this.reader.takePlan() : null;
       const next: string[] = [];
       if (plan !== null) {
@@ -413,6 +415,7 @@ class AntigravityTurn {
   }
 
   private say(text: string) {
+    this.said = text;
     this.isLeft = false;
     this.isWaiting = false;
     this.isHeard = false;
@@ -440,19 +443,20 @@ class AntigravityTurn {
   }
 
   /** Waits until Antigravity is done with everything we said. */
-  private async finish(text: string) {
+  private async finish() {
     for (let isAgain = false; ; ) {
       const waited = this.latest!;
       const over = new AbortController();
       const { stopReason } = await Promise.race([waited, this.onlyServes(over.signal)]).finally(() => over.abort());
-      this.tellSession();
+      // Told before it looked, the message would count as read, and Continue would not send it again.
+      if (this.hasToldSession) this.tellSession();
       this.reader.ended(waited === this.latest ? stopReason : 'end_turn', this.turn.signal.aborted);
       if (waited !== this.latest) continue;
       if (this.isHeard) break;
       // It can say that it is done without having asked its model. Then nobody saw the message.
-      if (isAgain) throw new ProblemError('agent-failed', 'Antigravity ended without looking at your message.', 'Choose Continue to try again.');
+      if (isAgain) throw new ProblemError('agent-failed', 'Antigravity ended without looking at your message.', this.hasToldSession ? 'Send it again.' : 'Choose Continue to try again.');
       isAgain = true;
-      this.say(text);
+      this.say(this.said);
     }
     this.latest = null;
   }
@@ -502,7 +506,7 @@ class AntigravityTurn {
     else if (hasStopped && fullyIdle) this.busyHelpers.delete(conversationId);
     else this.busyHelpers.add(conversationId);
     // It works on our message, so its conversation has that. Told earlier, a refusal before this would lose the message.
-    if (!this.hasToldSession) this.tellSession();
+    if (!this.hasToldSession && !hasStopped) this.tellSession();
     if (conversationId === rootConversationId && artifactDirectoryPath) this.guard.notesFolder = artifactDirectoryPath;
     if (!toolCall) return {};
     const key = JSON.stringify([hookEventName, conversationId, toolCall]);
