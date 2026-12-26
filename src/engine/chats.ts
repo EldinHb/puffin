@@ -371,8 +371,9 @@ export class Chats {
     return isSignedOut(said.problem) ? said.problem : null;
   }
 
-  /** The turn ended before the agent did anything that the chat shows. After a restart that is not known any more. */
+  /** What the last turn said about files that it leaves out and that no card names. */
   leftOut = (chatId: string) => this.results?.leftIn(chatId) ?? null;
+  /** The turn ended before the agent did anything that the chat shows. After a restart that is not known any more. */
   didNothing = (turnId: string) => this.empty.has(turnId);
 
   /** What an agent can do by name in the folder where it starts for this project. */

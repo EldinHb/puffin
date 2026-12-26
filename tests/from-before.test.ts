@@ -2,8 +2,9 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { beforeEach, describe, expect, onTestFinished, test } from 'vitest';
+import { beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest';
 import { LIMITS } from '../src/engine/from-before.ts';
+import { Worktrees } from '../src/engine/worktrees.ts';
 import { eventually, folder as data, naming } from './engine-client.ts';
 import { beginIn, grouped } from './several-client.ts';
 import { accept, begin, copiesRoot, copy, filesIn, git, project, read, restart, result, results, settled, write, type Begun } from './worktree-client.ts';
@@ -161,12 +162,68 @@ describe('a folder that the user chose to copy', () => {
     expect(looks(begun)[1]).toHaveLength(notes.length);
   });
 
-  test('with too many files only the folder is known, and the card says so', async () => {
-    const most = LIMITS.files;
-    onTestFinished(() => void (LIMITS.files = most));
-    LIMITS.files = 2;
+  const most = { ...LIMITS };
+  function limit(to: Partial<typeof LIMITS>) {
+    onTestFinished(() => void Object.assign(LIMITS, most));
+    Object.assign(LIMITS, to);
+  }
+
+  test('with too many files only the folder is known', async () => {
+    limit({ files: 2 });
     const begun = await begin(EMPTY, inFolder);
-    expect(looks(begun)).toEqual([['changed .gitignore'], [MADE, left('secrets/'), 'What the agent made in these folders stays in its copy: out/, secrets/.', 'Puffin did not look inside this folder, because there is too much in it, so it does not know whether the agent took something from there: secrets/.']]);
+    expect(looks(begun)).toEqual([['changed .gitignore'], [MADE, left('secrets/'), 'What the agent made in these folders stays in its copy: out/, secrets/.']]);
+  });
+
+  test('with too many files what is moved or copied out of it is found by its content', async () => {
+    limit({ files: 2 });
+    const begun = await begin('mv secrets/a.txt moved.txt; cp secrets/deep/b.txt copy.txt; echo "of the agent itself" > own.txt; cp own.txt secrets/own.txt', inFolder);
+    const files = ['added copy.txt', 'added moved.txt', 'added own.txt'];
+    const notes = ['The same as files that Puffin copied from your folder, so look whether others may see them: copy.txt, moved.txt. Those are secrets/deep/b.txt, secrets/a.txt.'];
+    expect(looks(begun)).toEqual([files, notes]);
+    // Also what only the copy still has.
+    write('secrets/deep/c.txt', 'the user changed this one since\n');
+    await begun.say('cp secrets/deep/c.txt last.txt');
+    expect(looks(begun)[1]).toEqual(['The same as files that Puffin copied from your folder, so look whether others may see them: copy.txt, last.txt, moved.txt. Those are secrets/deep/b.txt, secrets/deep/c.txt, secrets/a.txt.']);
+    await begun.say('rm last.txt');
+    rmSync(copiesRoot, { recursive: true, force: true });
+    await begun.say('echo 1 > n.txt');
+    expect(looks(begun)).toEqual([['added copy.txt', 'added moved.txt', 'added n.txt', 'added own.txt'], notes]);
+  });
+
+  test('the note says so when there was no time to compare everything, or a part of it is gone', async () => {
+    limit({ files: 2, time: 0 });
+    const begun = await begin('cp secrets/a.txt shown.txt', inFolder);
+    const partly = 'Puffin could not compare this work with everything in secrets/, which it copied from your folder, so look whether something in it comes from there.';
+    expect(looks(begun)).toEqual([['added shown.txt'], [partly]]);
+    LIMITS.time = most.time;
+    await begun.say('echo "of the agent itself" > own.txt');
+    expect(looks(begun)[1]).toEqual([same('shown.txt', 'secrets/a.txt')]);
+    rmSync(join(project, 'secrets'), { recursive: true });
+    await begun.say('echo "and more of the agent" > more.txt');
+    expect(looks(begun)[1]).toEqual([same('shown.txt', 'secrets/a.txt'), partly]);
+  });
+
+  test('a large folder does not take the room of a small one', async () => {
+    limit({ files: 5 });
+    write('.gitignore', `${read('.gitignore')}aaa/\n`);
+    git('commit', '-qam', 'more');
+    for (const name of ['1', '2', '3', '4']) write(`aaa/${name}.txt`, `${PRIVATE}${name}\n`);
+    // Puffin only knows a file that is moved and changed when it is on the list itself.
+    const begun = await begin('echo more >> secrets/a.txt; mv secrets/a.txt shown.txt; cp aaa/1.txt one.txt', { ...inFolder, copies: ['aaa', 'secrets'] });
+    expect(looks(begun)).toEqual([['added one.txt', 'added shown.txt'], [same('one.txt', 'aaa/1.txt'), other('shown.txt')]]);
+  });
+
+  test('a folder in it that cannot be read stops nothing', async () => {
+    const begun = await begin('cp secrets/a.txt shown.txt; chmod 700 secrets/closed', { ...inFolder, setup: 'mkdir secrets/closed; chmod 000 secrets/closed' });
+    expect(looks(begun)).toEqual([['added shown.txt'], [same('shown.txt', 'secrets/a.txt')]]);
+  });
+
+  test('from a large folder in the copy of another repository', async () => {
+    limit({ files: 2 });
+    await begin('true', inFolder);
+    const begun = await beginIn([['shop', 'change']], 'cp secrets/a.txt ../shop/shown.txt');
+    expect(grouped(begun)).toEqual({ shop: ['added shown.txt'] });
+    expect(looks(begun)[1]).toEqual([same('shown.txt', 'secrets/a.txt in garden')]);
   });
 
   test('one file of a folder that git ignores as a whole', async () => {
@@ -179,8 +236,9 @@ const said = ({ client, chatId }: Begun) => client.chat(chatId).items.flatMap((i
 
 test('work of the agent in such a folder that is on no card is named in the chat, once, also after a restart', async () => {
   let begun = await begin('echo 1 > n.txt', settings);
-  await accepted(begun);
   tidy();
+  // Brings what the user committed into the copy.
+  await accepted(begun);
   await begun.say('echo mine > out/new.js');
   expect(results(begun)).toHaveLength(1);
   expect(said(begun)).toEqual([NOTES.join(' ')]);
@@ -194,7 +252,8 @@ test('work of the agent in such a folder that is on no card is named in the chat
   await begun.say('echo 2 > m.txt');
   expect(looks(begun)).toEqual([['added m.txt'], NOTES]);
   await begun.say('mv out other');
-  expect(said(begun).slice(1)).toEqual([`Left out, because the setup made it: other/. ${IN_FOLDER.replace('out/', 'other/')}`]);
+  expect(looks(begun)).toEqual([['added m.txt'], NOTES.map((note) => note.replace('out/', 'other/'))]);
+  expect(said(begun)).toHaveLength(1);
 });
 
 test('what the agent only adds to git by force is named in the chat, and not again after a card did', async () => {
@@ -214,7 +273,7 @@ test('what the agent moves or copies into the copy of another repository is name
   await begin('true', { ...settings, copies: ['local.cfg', 'other.cfg'] });
   const begun = await beginIn([['shop', 'change']], 'mv local.cfg ../shop/moved.txt; cp other.cfg ../shop/copied.txt; mv out ../shop/built; echo 1 > ../shop/n.txt');
   const FILES = ['added copied.txt', 'added moved.txt', 'added n.txt'];
-  const same = 'The same as other.cfg in garden, which Puffin copied from your folder, so look whether others may see it: copied.txt (from garden).';
+  const same = 'The same as other.cfg in garden, which Puffin copied from your folder, so look whether others may see it: copied.txt.';
   expect(grouped(begun)).toEqual({ shop: FILES });
   expect(looks(begun)[1]).toEqual([
     'Left out, because the setup made it: built/ (from garden).',
@@ -229,6 +288,52 @@ test('what the agent moves or copies into the copy of another repository is name
   // The user has seen them there.
   await begun.say('echo 3 > ../shop/m.txt; echo mine > ../shop/built/mine.js');
   expect(grouped(begun)).toEqual({ shop: ['changed m.txt'] });
+});
+
+test('a folder from the copy of another repository stays known when that copy is made again', async () => {
+  await begin('true', settings);
+  const begun = await beginIn([['shop', 'change']], 'mv out ../shop/built; echo 1 > ../shop/n.txt');
+  rmSync(copy(begun).top, { recursive: true });
+  await begun.say('mv ../shop/built ../shop/other; echo 2 > ../shop/m.txt');
+  expect(grouped(begun)).toEqual({ shop: ['added m.txt', 'added n.txt'] });
+  expect(looks(begun)[1]).toContain('Left out, because the setup made it: other/ (from garden).');
+});
+
+test('a copied file with other ends of lines than git keeps is known, also when the copy is gone', async () => {
+  write('.gitattributes', '* text=auto\n');
+  git('add', '.');
+  git('commit', '-qm', 'attributes');
+  write('local.cfg', 'the private words\r\nof the user\r\n');
+  const begun = await begin('cp local.cfg shown.txt', settings);
+  const notes = ['The same as local.cfg, which Puffin copied from your folder, so look whether others may see it: shown.txt.'];
+  expect(looks(begun)).toEqual([['added shown.txt'], notes]);
+  rmSync(copiesRoot, { recursive: true, force: true });
+  await begun.say('echo 1 > n.txt');
+  expect(looks(begun)).toEqual([['added n.txt', 'added shown.txt'], notes]);
+});
+
+test('after a rewind to before the step that said it, it is said again', async () => {
+  const begun = await begin('echo 1 > n.txt', settings);
+  tidy();
+  await accepted(begun);
+  await begun.say('echo mine > out/new.js');
+  expect(said(begun)).toHaveLength(1);
+  const { turns } = begun.client.chat(begun.chatId);
+  await begun.client.ask('rewind', { chatId: begun.chatId, turnId: turns.at(-1)!.id });
+  await eventually(() => expect(said(begun)).toEqual([]));
+  await begun.say('echo mine > out/new.js');
+  expect(said(begun)).toHaveLength(1);
+  await begun.say('echo more > out/more.js');
+  expect(said(begun)).toHaveLength(1);
+});
+
+test('when Puffin cannot remember that it said it, the turn keeps its result', async () => {
+  const spy = vi.spyOn(Worktrees.prototype, 'markSaid').mockRejectedValue(new Error('no room'));
+  onTestFinished(() => spy.mockRestore());
+  const begun = await begin(EMPTY, settings);
+  expect(spy).toHaveBeenCalled();
+  expect(looks(begun)).toEqual([['changed .gitignore'], NOTES]);
+  expect(begun.client.chat(begun.chatId).turns.at(-1)).toMatchObject({ state: 'done', problem: null });
 });
 
 test('what the agent itself made and git ignored is its own work', async () => {
