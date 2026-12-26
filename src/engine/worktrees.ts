@@ -9,8 +9,8 @@ import { cloneFiles, cloneFolder } from './clone.ts';
 import { clashesIn, clashesOf, inNewCopy, isOpen, namesOf, stillClashing, stillOpen, unfinishedIn, withClashes, withSolved, type Clash } from './clashes.ts';
 import { HalfDoneError, type Accepted, type Copies, type Finished, type Recovered, type TellSaved, type Unsaid } from './copies.ts';
 import { gitPlacesOf, runsOwnHook } from './folder.ts';
-import { finder, hideListed, ignoredThen, listedIn, listNow, notesOnListed, withListed, withoutListed, type Elsewhere, type Listed } from './from-before.ts';
-import { capture, changedFiles, checkpointCommit, deleteCheckpoint, entriesOf, fillWorktree, git, GitError, gitFoldersOf, isBinaryText, isSameEntry, linkTo, putWorktree, replaceKept, repositoryOf, uncommittedIn, withEntries, withEntriesOf, withoutSubmodules, type Entry } from './git.ts';
+import { finder, hideListed, ignoredThen, listedIn, listNow, notesOnListed, withListed, withoutListed, type Elsewhere, type Large, type Listed } from './from-before.ts';
+import { capture, changedFiles, checkpointCommit, deleteCheckpoint, entriesOf, fillWorktree, git, GitError, gitFoldersOf, inOneCase, isBinaryText, isSameEntry, linkTo, putWorktree, replaceKept, repositoryOf, uncommittedIn, withEntries, withEntriesOf, withoutSubmodules, type Entry } from './git.ts';
 import type { Job, Put, SetUp } from './jobs.ts';
 import { countDays } from './days.ts';
 import { deleteKept, digestOf, emptyKept, identityOf, ifMissing, isProven, isWithin, keptIn, keptPlaceOf, moveAside, stays, type About } from './kept.ts';
@@ -381,14 +381,37 @@ export class Worktrees implements Copies {
     return lists.flat();
   }
 
-  async markSaid(chat: Chat, unsaid: Unsaid[]) {
+  /** The folders that the user chose to copy and of which Puffin does not know each file, in all copies of the chat. */
+  private async large(chat: Chat, repositoryId: string): Promise<Large[]> {
+    const all = await Promise.all(this.all(chat).map(async (one) => {
+      const { top, folder } = one.worktree;
+      const { folder: ofUser, name, copies } = repositoryWith(this.store, one.repositoryId);
+      const isOther = one.repositoryId !== repositoryId;
+      const nameOf = (path: string) => (isOther ? `${nameIn(one.worktree, path)} in ${name}` : path);
+      const { listed } = await this.listedOf(chat, one.repositoryId, null);
+      const chosen = copies.map((path) => relative(top, join(folder, path)));
+      return listed.filter(({ path, of, source }) => of === 'copied' && path.endsWith('/') && source === undefined).map(({ path, time }): Large => {
+        // Only a part of it can be chosen.
+        const isAll = chosen.some((each) => inOneCase(path).startsWith(`${inOneCase(each)}/`));
+        const parts = isAll ? [] : chosen.filter((each) => inOneCase(each).startsWith(inOneCase(path)));
+        const places = (parts.length ? parts : [path.slice(0, -1)]).flatMap((part) => [
+          { at: join(ofUser, relative(folder, join(top, part))), path: part },
+          ...(this.hasWork(one.worktree) ? [{ at: join(top, part), path: part, until: time ?? 0 }] : []),
+        ]);
+        return { name: `${nameIn(one.worktree, path)}${isOther ? ` in ${name}` : ''}`, ...(isOther && { source: name }), nameOf, places };
+      });
+    }));
+    return all.flat();
+  }
+
+  async markSaid(chat: Chat, turn: Turn, unsaid: Unsaid[]) {
     for (const { repositoryId, paths } of unsaid) {
       const { repository, commit, listed } = await this.listedOf(chat, repositoryId, null);
       const names = new Map(paths.map(({ from, path }) => [from, path]));
       // From the copy of another repository it is not on this list yet.
       const own = new Set(listed.map(({ path }) => path));
-      const come = paths.filter(({ from }) => !own.has(from)).map(({ path, of, source }): Listed => ({ path, of, said: path, ...(source !== undefined && { source }) }));
-      if (commit) await this.keepListed(chat, repositoryId, repository, commit, [...listed.map((one) => (names.has(one.path) ? { ...one, said: names.get(one.path)! } : one)), ...come]);
+      const come = paths.filter(({ from }) => !own.has(from)).map(({ path, of, source, number }): Listed => ({ path, of, ...(number !== undefined && { number }), said: path, saidIn: turn.id, ...(source !== undefined && { source }) }));
+      if (commit) await this.keepListed(chat, repositoryId, repository, commit, [...listed.map((one) => (names.has(one.path) ? { ...one, said: names.get(one.path)!, saidIn: turn.id } : one)), ...come]);
     }
   }
 
@@ -641,10 +664,10 @@ export class Worktrees implements Copies {
       const known = before?.kind === 'result' ? await this.resultOf(chat, before, repositoryId).catch(() => null) : null;
       const { listed } = await this.listedOf(chat, repositoryId, last ? null : worktree);
       const here = last ? null : top;
-      const without = await withoutListed(repository, here, { tree: now.tree, base: await treeOf(repository, base), known: (known && (await asksIn(known.repository, known.commit))) ?? [] }, listed, await this.elsewhere(chat, repositoryId));
+      const without = await withoutListed(repository, here, { tree: now.tree, base: await treeOf(repository, base), known: (known && (await asksIn(known.repository, known.commit))) ?? [] }, listed, { elsewhere: await this.elsewhere(chat, repositoryId), large: await this.large(chat, repositoryId) });
       const alone = chat.byItself && await this.ownWork(repositoryId, here, without.tree, start, base, listed);
       const alike = without.changed.filter(({ path, like }) => like && !(alone && alone.left.includes(path)));
-      const asks = [...new Set([...(alone ? alone.asks : []), ...alike.map(({ path }) => path)])].sort();
+      const asks = [...new Set([...(alone ? alone.asks : []), ...alike.map(({ path }) => path), ...without.unsure.files.filter((path) => !alone || !alone.left.includes(path))])].sort();
       const own = await this.withLinksBack(chat, repositoryId, alone?.tree ?? without.tree, { base });
       const ofAgent = await this.withoutSetup(chat, repositoryId, own, base);
       const { tree, hadSome } = await withoutSubmodules(repository, await this.withLinksBack(chat, repositoryId, ofAgent, { base, others: true }), base);
@@ -659,9 +682,10 @@ export class Worktrees implements Copies {
       const files = await this.withClashing(one, await this.changes(one, await treeOf(repository, base), tree), clashes, commit);
       const gaps = [...new Set([...now.gaps.filter((gap) => gap !== 'staged'), ...(hadSome ? ['submodules' as const] : [])])];
       const nameOf = (path: string) => nameIn(worktree, path);
-      const notes = [...notesOnListed({ left: without.left, changed: alone ? alike : without.changed }, nameOf, someOf).map((note) => visible(note)), ...(alone ? await this.leftAlone(chat, one, alone, now.tree, base) : []), ...(await this.leftToSetup(one, own, ofAgent, base)), ...(await this.alsoOfSetup(chat, one, base, commit))];
-      const isUnsaid = new Map(listed.map((entry) => [entry.path, entry.said]));
-      const news = without.left.filter(({ from, path }) => isUnsaid.get(from) !== path);
+      const notes = [...notesOnListed({ ...without, changed: alone ? alike : without.changed }, nameOf, someOf).map((note) => visible(note)), ...(alone ? await this.leftAlone(chat, one, alone, now.tree, base) : []), ...(await this.leftToSetup(one, own, ofAgent, base)), ...(await this.alsoOfSetup(chat, one, base, commit))];
+      const inChat = new Set(this.store.turns(chat.id).map(({ id }) => id));
+      const saidAs = new Map(listed.flatMap(({ path, said, saidIn }) => (saidIn && inChat.has(saidIn) ? [[path, said]] : [])));
+      const news = without.left.filter(({ from, path }) => saidAs.get(from) !== path);
       if (news.length) unsaid.push({ repositoryId, notes: notesOnListed({ left: news, changed: [] }, nameOf, someOf).map((note) => visible(note)), paths: news });
       if (files.length || isOnlyThat || clashes.length) repositories.push({ repositoryId, files, ...(clashes.length && { clashes }), gaps, skippedHooks: await this.skippedHooks(repository), ...(notes.length && { notes }), message: await this.ownMessage(repository, commit, base) });
     }
