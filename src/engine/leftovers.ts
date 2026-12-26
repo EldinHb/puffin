@@ -110,10 +110,13 @@ export class ProcessTree {
   private readonly timer: NodeJS.Timeout;
   private looking: Promise<void> | null = null;
   private readonly mark: string | null;
+  /** The group in which the first one began, until nothing of it is left: from then on its number can belong to others. */
+  private group: number | null;
 
   constructor(private readonly store: Store, pid: number) {
     const leader = identify(pid);
     this.mark = marks.get(pid) ?? null;
+    this.group = leader && leader.group === pid ? pid : null;
     if (leader) this.keep({ ...leader, mark: this.mark });
     this.timer = setInterval(() => void this.look(), LOOK_EVERY);
   }
@@ -147,7 +150,9 @@ export class ProcessTree {
     const all = await listAll();
     if (!this.store.isOpen) return clearInterval(this.timer);
     const isSame = (one: Listed) => this.known.get(one.pid)?.started === one.started;
-    const ours = new Set(all.filter(isSame).map(({ pid }) => pid));
+    // Also when the first one is gone already: a command can end sooner than anybody looks.
+    if (!all.some(({ group }) => group === this.group)) this.group = null;
+    const ours = new Set(all.filter((one) => isSame(one) || one.group === this.group).map(({ pid }) => pid));
     const groups = new Set([...ours].filter((pid) => all.some((one) => one.pid === pid && one.group === pid)));
     for (const one of all) if (ours.has(one.pid) && this.known.has(one.group)) groups.add(one.group);
     for (let before = -1; before !== ours.size; ) {
@@ -168,6 +173,28 @@ export class ProcessTree {
     this.known.set(one.pid, whole);
     this.store.addProcess(whole);
   }
+}
+
+/**
+ * Ends what a command left behind in this folder without any tie to it, such as a server that makes itself loose.
+ * Nothing else leads to that but the folder in which it runs. A program in a terminal of the user has a parent.
+ */
+export async function endLooseIn(store: Store, folder: string, since: number) {
+  if (platform() !== 'darwin') return;
+  // It answers with an error when it may not look at some of them.
+  const listed = await new Promise<string>((done) => execFile('/usr/sbin/lsof', ['-nP', '-u', String(process.getuid!()), '-d', 'cwd', '-Fpn'], { maxBuffer: 64 << 20, timeout: 30_000 }, (_, output) => done(output)));
+  const there = new Set<number>();
+  let pid = 0;
+  for (const line of listed.split('\n')) {
+    if (line.startsWith('p')) pid = Number(line.slice(1));
+    else if (line.startsWith('n') && `${line.slice(1)}/`.startsWith(`${folder}/`)) there.add(pid);
+  }
+  if (!there.size) return;
+  // The system tells whole seconds.
+  const loose = (await listAll()).filter((one) => there.has(one.pid) && one.parent === 1 && Date.parse(one.started) > since - 1000).map(withoutParent);
+  if (!store.isOpen) return;
+  for (const one of loose) store.addProcess(one);
+  await endProcesses(store, loose);
 }
 
 /** After a crash: ends what the last engine wrote down, and what comes from it. */

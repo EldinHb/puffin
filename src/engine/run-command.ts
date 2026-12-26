@@ -3,7 +3,8 @@ import { platform, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Worktree } from '../protocol/index.ts';
 import { closedInGit } from './agents/places.ts';
-import { ProcessTree, spawnRecorded } from './leftovers.ts';
+import { logFault } from './log.ts';
+import { endLooseIn, ProcessTree, spawnRecorded } from './leftovers.ts';
 import { realPath } from './paths.ts';
 import { freePorts, listeners, portOf } from './ports.ts';
 import { inRoom, wantedIn, type Sight, type Wanted } from './private.ts';
@@ -83,6 +84,7 @@ async function run(store: Store, copy: Worktree, program: string, given: string[
   let processes: ProcessTree | undefined;
   let output = '';
   let isLate = false;
+  const since = Date.now();
   try {
     const child = spawnRecorded(program, given, { cwd: copy.folder, env }, (pid) => (processes = new ProcessTree(store, pid)));
     child.stdin.end();
@@ -106,6 +108,7 @@ async function run(store: Store, copy: Worktree, program: string, given: string[
     return { hasWorked: code === 0, output: isLate ? `${output}\nPuffin stopped this after half an hour.` : output };
   } finally {
     await processes?.end();
+    if (processes) await endLooseIn(store, realPath(copy.top), since).catch((error: unknown) => logFault('looking for what a command left behind', error));
   }
 }
 

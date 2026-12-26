@@ -66,7 +66,8 @@ The engine is a process of its own. After the app quits it finishes its turns, a
 | `clone.ts` | Copies that share their room on the disk |
 | `commits.ts` | Commits and merges without files |
 | `jobs.ts` | What the engine is doing, stored before it begins |
-| `run-command.ts` | Setup and tests, at most half an hour each |
+| `run-command.ts` | Setup and tests, at most half an hour each. What they leave running is ended, also when it made itself loose, as long as it works in the copy |
+| `own-work.ts` | What only the agent did, in a chat that Puffin runs by itself |
 | `refusals.ts`, `ports.ts` | What the sandbox of macOS says it refused, and what listens on the ports of this computer |
 
 A copy is `<copies>/<10 letters>/<name of the repository>`, with a git repository of its own, on a branch `puffin/<the same letters>` that only exists there. With several repositories they lie as the user's folders do, from the folder that holds them all, so `../web` keeps working. In the hidden commits (`refs/puffin/checkpoints/`) the first parent is the commit that the copy was at.

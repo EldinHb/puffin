@@ -14,6 +14,7 @@ import type { Job, Put, SetUp } from './jobs.ts';
 import { countDays } from './days.ts';
 import { deleteKept, digestOf, emptyKept, identityOf, ifMissing, isProven, isWithin, keptIn, keptPlaceOf, moveAside, stays, type About } from './kept.ts';
 import { logFault } from './log.ts';
+import { asksIn, beforeIn, lookBefore, ownWork, withAsks, withBefore, type OwnWork } from './own-work.ts';
 import { noteSaved } from './moves.ts';
 import { bring, bringRefs, isSound, keepOthers, makeRepository, refsOf } from './own-repository.ts';
 import { isInside, realPath } from './paths.ts';
@@ -318,15 +319,15 @@ export class Worktrees implements Copies {
   async commitWork(chat: Chat, result: ResultItem, message: string) {
     const { repositoryId } = result.repositories[0]!;
     const { repository, commit, base } = await this.resultOf(chat, result, repositoryId);
-    const tree = await treeOf(repository, commit);
-    return tree === (await treeOf(repository, base)) ? null : commitAsUser(repository, tree, base, message);
+    const [tree, asks] = await Promise.all([treeOf(repository, commit), asksIn(repository, commit)]);
+    return tree === (await treeOf(repository, base)) ? null : { commit: await commitAsUser(repository, tree, base, message), asks };
   }
 
   async begin(chat: Chat, turn: Turn): Promise<Turn['checkpointGaps']> {
     const gaps: Turn['checkpointGaps'] = [];
     await this.finishPut(chat);
     for (const one of this.all(chat)) {
-      gaps.push(...(await this.keepNow(chat, one, turn.id)).gaps.map((what) => ({ repositoryId: one.repositoryId, what })));
+      gaps.push(...(await this.keepNow(chat, one, turn.id, chat.byItself !== undefined)).gaps.map((what) => ({ repositoryId: one.repositoryId, what })));
       const { top } = one.worktree;
       await bringRefs(await this.repositoryOf(one.repositoryId), top).catch((error: unknown) => logFault('bringing the branches of the user to a copy', error));
       this.began.set(top, new Set([...(await refsOf(top, 'refs/heads')).values()].map(({ commit }) => commit)));
@@ -402,15 +403,28 @@ export class Worktrees implements Copies {
     return this.withoutSetup(chat, repositoryId, own, base, await withEntriesOf(repository, newer, { from: base, before: made, instead: made }));
   }
 
-  /** Keeps how a copy is now, with its commit as the first parent. */
-  private async keepNow(chat: Chat, { repositoryId, worktree }: Mine, id: string) {
+  /** Keeps how a copy is now, with its commit as the first parent. With `isAlone` also what is there before an agent that nobody looks at begins. */
+  private async keepNow(chat: Chat, { repositoryId, worktree }: Mine, id: string, isAlone = false) {
     const repository = await this.mend(chat, { repositoryId, worktree });
     const captured = await capture(worktree.top);
     const clashes = await this.openIn(chat, { repositoryId, worktree }, captured.tree);
-    const commit = await checkpointCommit(worktree.top, captured, withClashes('Puffin checkpoint', clashes));
+    const message = isAlone ? withBefore('Puffin checkpoint', await this.lookBefore(chat, repositoryId, worktree, captured.tree)) : 'Puffin checkpoint';
+    const commit = await checkpointCommit(worktree.top, captured, withClashes(message, clashes));
     await this.fetch(chat, repositoryId, worktree, commit);
     await this.keep(chat.id, repositoryId, id, commit);
     return { ...captured, commit, repository, clashes };
+  }
+
+  private async lookBefore(chat: Chat, repositoryId: string, worktree: Worktree, tree: string) {
+    const { top, branch } = worktree;
+    const repository = await this.repositoryOf(repositoryId);
+    const last = this.store.checkpointIn(repositoryId, chat.id);
+    // Nothing else says what of it is work of the agent.
+    const result = last?.id.startsWith(RESULT) ? last : null;
+    const head = (await commitAt(top, 'HEAD')) ?? (await commitAt(top, `refs/heads/${branch}`));
+    if (!head) throw cannot('The copy of this chat has no commit any more, so Puffin cannot say what changed.', 'Rewind the chat to an earlier message.');
+    const prior = await treeOf(repository, result?.commit ?? (await this.baseOf(chat, repositoryId, worktree, head)));
+    return lookBefore({ top, tree }, { repository, tree: prior }, (result && (await asksIn(repository, result.commit))) ?? []);
   }
 
   /** What still has to be solved in a copy with these files, of what was open the last time. With `isRight` the user says that all of it is. */
@@ -551,7 +565,8 @@ export class Worktrees implements Copies {
         continue;
       }
       const base = await this.baseOf(chat, repositoryId, worktree, head);
-      const own = await this.withLinksBack(chat, repositoryId, now.tree, { base });
+      const alone = chat.byItself && await this.ownWork(repositoryId, last ? null : top, now.tree, start, base);
+      const own = await this.withLinksBack(chat, repositoryId, alone?.tree ?? now.tree, { base });
       const ofAgent = await this.withoutSetup(chat, repositoryId, own, base);
       const { tree, hadSome } = await withoutSubmodules(repository, await this.withLinksBack(chat, repositoryId, ofAgent, { base, others: true }), base);
       const known = before?.kind === 'result' ? await this.resultOf(chat, before, repositoryId).catch(() => null) : null;
@@ -561,14 +576,27 @@ export class Worktrees implements Copies {
       const clashes = all.filter(isOpen).map(({ path }) => relative(worktree.folder, join(top, path)));
       if (!isDeepStrictEqual(clashes, shown?.clashes ?? [])) isNew = true;
       // Two parents that are the same would become one, so the base has a commit of its own.
-      const commit = await hiddenCommit(repository, tree, [head, await hiddenCommit(repository, await treeOf(repository, base), [base], 'Puffin: where this work began')], withClashes('Puffin: a result', all));
+      const commit = await hiddenCommit(repository, tree, [head, await hiddenCommit(repository, await treeOf(repository, base), [base], 'Puffin: where this work began')], withClashes(alone ? withAsks('Puffin: a result', alone.asks) : 'Puffin: a result', all));
       await this.keep(chat.id, repositoryId, resultName(turn.id), commit);
       const files = await this.withClashing(one, await this.changes(one, await treeOf(repository, base), tree), clashes, commit);
       const gaps = [...new Set([...now.gaps.filter((gap) => gap !== 'staged'), ...(hadSome ? ['submodules' as const] : [])])];
-      const notes = [...(await this.leftToSetup(one, own, ofAgent, base)), ...(await this.alsoOfSetup(chat, one, base, commit))];
+      const notes = [...(alone ? this.leftAlone(one, alone) : []), ...(await this.leftToSetup(one, own, ofAgent, base)), ...(await this.alsoOfSetup(chat, one, base, commit))];
       if (files.length || isOnlyThat || clashes.length) repositories.push({ repositoryId, files, ...(clashes.length && { clashes }), gaps, skippedHooks: await this.skippedHooks(repository), ...(notes.length && { notes }), message: await this.ownMessage(repository, commit, base) });
     }
     return { repositories, isNew, leftOut, branches, kept: others };
+  }
+
+  /** What the agent of a chat that Puffin runs by itself did, without what was in the copy before. */
+  private async ownWork(repositoryId: string, top: string | null, tree: string, start: { repository: string; commit: string; id: string } | null, base: string) {
+    const repository = await this.repositoryOf(repositoryId);
+    // The start of a turn, and not how the chat began.
+    const before = start && (await beforeIn(start.repository, start.commit));
+    return ownWork(repository, top, tree, start && before && (await treeOf(start.repository, start.commit)), before, await treeOf(repository, base));
+  }
+
+  private leftAlone({ worktree: { top, folder } }: Mine, { left }: OwnWork): string[] {
+    if (!left.length) return [];
+    return [visible(`Left out, because the agent did not change ${left.length === 1 ? 'it: it was' : 'them: they were'} in the copy before it began: ${someOf(left.map((path) => relative(folder, join(top, path))))}.`)];
   }
 
   /** Says which files of the user are not in a result because only the setup changed them. */
