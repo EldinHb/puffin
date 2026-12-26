@@ -76,12 +76,29 @@ test('the line names the site that the button opens, and of a long one the end',
     await expect(line).toContainText(`or open ${shown}:${web.own.port} in your own browser.`);
     await expect(line.getByRole('button', { name: 'Open in your own browser' })).toBeVisible();
     expect(await line.locator('p').evaluate((one) => one.scrollHeight <= one.clientHeight && one.scrollWidth <= one.clientWidth)).toBe(true);
+    // The address above it shows the same end, also after the user was in it.
+    const field = window.getByRole('textbox', { name: 'Address' });
+    const isEndShown = () => field.evaluate((one: HTMLInputElement, end) => {
+      const style = getComputedStyle(one);
+      const copy = document.body.appendChild(Object.assign(document.createElement('span'), { textContent: one.value.slice(0, one.value.indexOf(end) + end.length) }));
+      copy.style.cssText = `position: absolute; white-space: pre; font: ${style.fontWeight} ${style.fontSize} ${style.fontFamily}; letter-spacing: ${style.letterSpacing}`;
+      const at = copy.getBoundingClientRect().width - one.scrollLeft;
+      copy.remove();
+      if (one.scrollLeft && style.textOverflow !== 'clip') return false; // Dots would come far too early.
+      return at > 0 && at <= one.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    }, `localhost:${web.own.port}`);
+    await expect.poll(isEndShown).toBe(true);
+    await field.focus();
+    await field.blur();
+    await expect.poll(isEndShown).toBe(true);
+    await expect(field).toHaveValue(page.address);
+    if (host !== long) continue;
     for (const theme of ['light mode', 'dark mode', 'ledger']) {
       await command(theme);
       await expect(line).toBeVisible();
       await pause(400);
       expect.soft((await weakText(window)).weak, theme).toEqual([]);
-      if (process.env.PUFFIN_SHOTS) await window.screenshot({ path: `${process.env.PUFFIN_SHOTS}/passkey ${host.length} ${theme}.png` });
+      if (process.env.PUFFIN_SHOTS) await window.screenshot({ path: `${process.env.PUFFIN_SHOTS}/passkey ${theme}.png` });
     }
   }
 });

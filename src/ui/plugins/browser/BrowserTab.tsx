@@ -12,6 +12,7 @@ import { placeName } from '../where.ts';
 import { bodyOf, browse, keptPage, link, PAGE, pages, revive, tell } from './pages.ts';
 import { chosen, letGo, type Chosen } from './point.ts';
 import { PointCard } from './PointCard.tsx';
+import { useSiteInView } from './useSiteInView.ts';
 import { nameOfPage, portOf, siteOf } from './words.ts';
 
 /** A web page, which itself is a view of the app that lies over this tab. */
@@ -69,6 +70,7 @@ interface BarProps {
 function Bar({ page, isFrozen, address, attempt }: BarProps) {
   const [typed, setTyped] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
+  useSiteInView(input, typed ?? address);
   const step = (to: 'back' | 'forward' | 'reload' | 'stop') => page && void attempt(browse('step', { pageId: page.id, to }));
 
   const isPointing = isFrozen || page?.isPointing === true;
