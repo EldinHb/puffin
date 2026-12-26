@@ -83,7 +83,9 @@ test('the user says what they want, sees it beside the chat, and installs it', a
   await expect(view.getByRole('heading', { name: 'Share it' })).toBeVisible();
   await expect(view.getByRole('button', { name: 'Look for updates' })).toHaveCount(0);
   await garden.palette('open tide times');
-  await expect(garden.tab('Tide times').last()).toBeVisible();
+  // Its chat, its page and its panel each say which one they are.
+  await expect.poll(async () => (await page.getByRole('tab').allInnerTexts()).filter((name) => name.includes('Tide times')).sort()).toEqual(['Chat: Tide times', 'Plugin: Tide times', 'Preview: Tide times', 'Tide times']);
+  if (process.env.PUFFIN_SHOTS) await page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/names.png` });
 
   // Back to the same chat, from the page of the plugin.
   await page.locator('#side').getByRole('region', { name: 'Added' }).getByRole('button', { name: 'Tide times' }).click();
@@ -159,6 +161,20 @@ test('with something to solve the result is a card as any other, until it is sol
   await reply.press('Enter');
   await expect(title).toHaveText('The plugin changed', { timeout: 20_000 });
   await expect(button('Show the preview')).toBeVisible();
+});
+
+test('a file that the plugin names and that git ignores is said in the preview', async ({ garden }) => {
+  await make(garden);
+  write(garden, 'tide-times', '.gitignore', 'made.js\n');
+  write(garden, 'tide-times', 'made.js', 'export const tides = [];\n');
+  write(garden, 'tide-times', 'main.js', "import { tides } from './made.js';\ndocument.querySelector('h1').textContent = `It works ${tides.length}`;\n");
+  const found = garden.page.getByRole('region', { name: 'What Puffin found' });
+  await expect(found).toContainText('made.js', { timeout: 15_000 });
+  await expect(found).toContainText('This is no part of the plugin, and main.js names it.');
+  await expect(foot(garden)).toContainText('Not installed', { timeout: 20_000 });
+  await garden.settled();
+  expect((await weakText(garden.page)).weak).toEqual([]);
+  if (shots) await garden.page.screenshot({ path: `${shots}/left-out-preview.png` });
 });
 
 test('a saved change takes the place of what is in view, and nothing else moves', async ({ garden }) => {

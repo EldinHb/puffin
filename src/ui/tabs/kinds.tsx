@@ -16,7 +16,7 @@ import { close, openTab, type Tab } from '../panes/workspace.ts';
 import { keepFor, keptOf } from '../plugins/kept.ts';
 import { PluginTab } from '../plugins/PluginTab.tsx';
 import { tabTypeOf } from '../plugins/registry.ts';
-import { settingsPages } from '../settings/pages.ts';
+import { pluginOf, settingsPages } from '../settings/pages.ts';
 import { SettingsTab } from '../settings/SettingsTab.tsx';
 import { showSnack } from '../shell/state.ts';
 import { PREVIEW } from '../studio/names.ts';
@@ -49,7 +49,11 @@ const problemOf = (chat: ChatState | undefined) => (chat && hasResultProblem(cha
 const KINDS: Record<string, TabKind> = {
   chat: {
     icon: 'forum',
-    title: (about, state, tabId) => (about && state.chats.get(about)?.chat.title) || (choices.get()[tabId]?.studio ? 'New plugin' : 'New chat'),
+    title: (about, state, tabId) => {
+      const title = about && state.chats.get(about)?.chat.title;
+      if (!title) return choices.get()[tabId]?.studio ? 'New plugin' : 'New chat';
+      return studioOf(about, state) ? `Chat: ${title}` : title; // The plugin, its page and its panel often have that name too.
+    },
     subscribe: choices.subscribe,
     problem: (about, state) => problemOf(state.chats.get(about ?? '')),
     exists: (about, state) => about === null || state.chats.has(about),
@@ -89,13 +93,16 @@ const KINDS: Record<string, TabKind> = {
   },
   settings: {
     icon: 'settings',
-    title: (about, { plugins }) => settingsPages(plugins).find((page) => page.id === about)?.name ?? 'Settings',
+    title: (about, { plugins }) => {
+      const name = settingsPages(plugins).find((page) => page.id === about)?.name ?? 'Settings';
+      return pluginOf(about ?? '') === null ? name : `Settings: ${name}`;
+    },
     exists: (about, { plugins }) => settingsPages(plugins).some((page) => page.id === about),
     View: SettingsTab,
   },
   plugin: {
     icon: 'extension',
-    title: (about, state) => (about === ADD ? 'Add a plugin' : (state.plugins.find(({ id }) => id === about)?.manifest.name ?? '')),
+    title: (about, state) => (about === ADD ? 'Add a plugin' : `Plugin: ${state.plugins.find(({ id }) => id === about)?.manifest.name ?? ''}`),
     exists: (about, state) => about === ADD || state.plugins.some(({ id }) => id === about),
     View: PluginPage,
   },
