@@ -361,7 +361,7 @@ test('a rescue keeps the tasks and messages of a team, with its workers in their
   expect(store.tasks('lead')).toEqual([aTask(1, { handedInAt: 2, takenInAt: 3 }), aTask(2), aTask(3, { startedAt: null })]);
   expect(store.messages('lead')).toEqual([1, 2, 3].map(aMessage));
   expect(store.workers('lead').map(({ id }) => id)).toEqual(['worker']);
-  expect(store.isTeamBroken('plan')).toBe(false);
+  expect(store.brokenTeam('plan')).toBeNull();
 });
 
 test('what a record of a team was is also taken from the history of changes', () => {
@@ -371,7 +371,7 @@ test('what a record of a team was is also taken from the history of changes', ()
     db.exec(`update task set body = '{"chatId":"lead"}' where id = 'task-3'`);
   });
   expect(store.tasks('lead').map(({ title }) => title)).toEqual(['Task 1', 'Task 2', 'From the history']);
-  expect(store.isTeamBroken('plan')).toBe(false);
+  expect(store.brokenTeam('plan')).toBeNull();
 });
 
 test.each([
@@ -387,7 +387,7 @@ test.each([
   const { store, isComplete, team } = rescuedTeam(harm);
   expect(isComplete).toBe(false);
   expect(team).toMatchObject({ state: 'stopped', problem: { code: 'agent-failed', message: expect.stringContaining('Backend: /copies/worker/p') as unknown } });
-  expect(store.isTeamBroken('plan')).toBe(true);
+  expect(store.brokenTeam('plan')).toEqual(team!.problem);
 });
 
 test('of a team that was done, a lost task is only told as a loss', () => {

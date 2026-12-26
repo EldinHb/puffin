@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import type { Job } from './jobs.ts';
 import type { AgentProcess } from './leftovers.ts';
 import { PluginVersion, type OutsidePlugin } from './outside-plugins.ts';
-import { AgentMessage, Change, Chat, Item, Project, Prompt, Repository, Task, Turn, type Checkpoint, type NumberedChange, type Snapshot, ProblemError } from '../protocol/index.ts';
+import { AgentMessage, Change, Chat, Item, Problem, Project, Prompt, Repository, Task, Turn, type Checkpoint, type NumberedChange, type Snapshot, ProblemError } from '../protocol/index.ts';
 import { privateFile } from '../system/data-folder.ts';
 import { damaged, explained } from '../system/problems.ts';
 import { repositoryIn, upgradeChat, upgradeItem, upgradeProject, upgradeTurn } from './upgrade.ts';
@@ -301,13 +301,14 @@ export class Store {
     return this.read(Task, `from task where chatId = ? and ${NOT_REMOVED} order by body ->> 'number'`, chatId);
   }
 
-  /** A part of what this team was at is lost with a damaged database, so it can never be done. */
-  isTeamBroken(itemId: string): boolean {
-    return this.setting(BROKEN_TEAM + itemId) !== null;
+  /** Set when a part of what this team was at is lost with a damaged database, so that it can never be done. */
+  brokenTeam(itemId: string): Problem | null {
+    const text = this.setting(BROKEN_TEAM + itemId);
+    return text === null ? null : Problem.parse(JSON.parse(text));
   }
 
-  setTeamBroken(itemId: string) {
-    this.setSetting(BROKEN_TEAM + itemId, '');
+  setTeamBroken(itemId: string, problem: Problem) {
+    this.setSetting(BROKEN_TEAM + itemId, JSON.stringify(problem));
   }
 
   putMessage(message: AgentMessage) {

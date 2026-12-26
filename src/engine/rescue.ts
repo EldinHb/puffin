@@ -78,7 +78,7 @@ function save(from: string, folder: string) {
   const items = list('item', Item, (item) => upgradeItem(item, projectOf(item)));
   const tasks = list('task', Task);
   const messages = list('agentMessage', AgentMessage, undefined, 'agentMessage', { 'agent-message': 'message' });
-  const broken = new Set<string>();
+  const broken = new Map<string, Problem>();
   for (const chat of chats.values()) {
     const { team } = chat;
     if (!team || team.state === 'done') continue;
@@ -95,8 +95,9 @@ function save(from: string, folder: string) {
       workers.every(({ lead }) => lead!.taskId === null || tasks.has(lead!.taskId));
     if (isWhole) continue;
     onLoss();
-    broken.add(team.itemId);
-    chats.set(chat.id, { ...chat, team: { ...team, state: 'stopped', problem: brokenTeam(workers) } });
+    const problem = brokenTeam(workers);
+    broken.set(team.itemId, problem);
+    chats.set(chat.id, { ...chat, team: { ...team, state: 'stopped', problem } });
   }
   const trust = new Map(rows.trust.map((row) => [String(row.repositoryId ?? row.projectId), String(row.digest)]));
 
@@ -126,7 +127,7 @@ function save(from: string, folder: string) {
       keep(items, (item) => turns.has(item.turnId), (item) => store.putItem(item));
       keep(tasks, (task) => chats.has(task.chatId), (task) => store.putTask(task));
       keep(messages, (message) => chats.has(message.chatId), (message) => store.putMessage(message));
-      for (const itemId of broken) store.setTeamBroken(itemId);
+      for (const [itemId, problem] of broken) store.setTeamBroken(itemId, problem);
       for (const row of rows.session) if (chats.has(String(row.chatId))) store.setSession(String(row.chatId), String(row.id), row.isEarlier === 1);
       for (const row of rows.sessionBefore) if (chats.has(String(row.chatId))) store.putKeptSession(String(row.id), String(row.chatId), typeof row.session === 'string' ? row.session : null);
       for (const { name, value } of rows.setting) store.setSetting(String(name), String(value));
