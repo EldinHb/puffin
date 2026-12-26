@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { Plugin, PluginProposal } from './plugins.ts';
+import { FieldValue, From, Plugin, PluginProposal } from './plugins.ts';
 import { Problem } from './problem.ts';
 import { Access, Agent, AgentMessage, Brought, Chat, FileDiff, Item, Kept, LowRoom, Pointed, Project, ProjectRepository, Prompt, Repository, Source, Task, Turn, WorkerMode } from './records.ts';
 
@@ -214,6 +214,10 @@ export const requests = {
   agentCommands: { params: z.strictObject({ agentId: id, projectId: id }), result: z.object({ commands: z.array(z.object({ name: z.string(), description: z.string(), text: z.string() })) }) },
   /** Off: everything of it stops, and nothing of it is on the screen. What it kept is there when it is on again. */
   setPlugin: { params: z.strictObject({ pluginId: id, isOn: z.boolean() }), result: nothing },
+  /** One of `manifest.settings` of a plugin from outside. Null goes back to the default. */
+  setPluginField: { params: z.strictObject({ pluginId: id, field: id, value: FieldValue.nullable() }), result: nothing },
+  /** Something of this version ended that should not. The app says it. Three times in ten minutes and it is turned off, with the reason in `outside.stopped`. */
+  pluginFailed: { params: z.strictObject({ pluginId: id, hash: id, message: z.string().max(500) }), result: nothing },
   /**
    * Looks at a plugin in a folder (a whole path) or at a git address (https or ssh). Of the address it gets one commit,
    * which can take a minute. Nothing of it runs. What it finds can be installed for half an hour.
@@ -234,12 +238,12 @@ export const requests = {
   removePlugin: { params: z.strictObject({ pluginId: id, isForGood: z.boolean().default(false) }), result: nothing },
   undoRemovePlugin: { params: z.strictObject({ pluginId: id }), result: nothing },
   /** What `name` takes and gives is in the contract of the plugin. Refused with "plugin-off" when it is not on. */
-  callPlugin: { params: z.strictObject({ pluginId: id, name: id, params: z.unknown() }), result: z.object({ value: z.unknown() }) },
+  callPlugin: { params: z.strictObject({ pluginId: id, name: id, params: z.unknown(), from: From.optional() }), result: z.object({ value: z.unknown() }) },
   /**
    * Follows a topic of a plugin; its values come as "plugin" messages with this `watchId`, made by the
    * window. It ends with the connection. After a new one, ask again: the first value is complete.
    */
-  watchPlugin: { params: z.strictObject({ watchId: id, pluginId: id, topic: id, params: z.unknown() }), result: nothing },
+  watchPlugin: { params: z.strictObject({ watchId: id, pluginId: id, topic: id, params: z.unknown(), from: From.optional() }), result: nothing },
   unwatchPlugin: { params: z.strictObject({ watchId: id }), result: nothing },
   /** Send true each time the user comes back to the window: what follows the disk looks again at once. While it is hidden, nothing looks by itself. */
   setInView: { params: z.strictObject({ isInView: z.boolean() }), result: nothing },

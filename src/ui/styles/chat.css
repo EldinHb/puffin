@@ -14,7 +14,7 @@
 .chat > .scroll { flex: 1; min-height: 0; }
 .chat > .scroll:focus-visible { outline-offset: -2px; border-radius: 0 0 var(--r-pane) var(--r-pane); }
 
-/* However little a theme wants beside it, the scroll bar must not lie over a button. */
+/* A scroll bar that floats over the page never lies on a button, whatever the theme. */
 .col { max-width: 720px; margin: 0 auto; padding: 12px max(var(--pad), 12px) 20px; display: flex; flex-direction: column; gap: 16px; }
 .turn { display: flex; flex-direction: column; gap: 16px; }
 

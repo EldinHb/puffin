@@ -31,11 +31,13 @@ import { terminalWindow } from './plugins/terminal/index.ts';
 import { WorkArea } from './panes/WorkArea.tsx';
 import { followEngine } from './shell/follow.ts';
 import { followNotices } from './shell/notices.ts';
+import { showSnack } from './shell/state.ts';
 import { Connection, Overlays, Starting } from './shell/Overlays.tsx';
 import { Rail } from './shell/Rail.tsx';
 import { Sidebar } from './shell/Sidebar.tsx';
 import { followZoom } from './shell/zoom.ts';
 import { followFonts } from './theme/fonts.ts';
+import { followLookForPanels } from './theme/panels.ts';
 import { followAppearance } from './theme/theme.ts';
 
 const root = (id: string) => createRoot(document.getElementById(id)!);
@@ -44,6 +46,7 @@ const draw = (id: string, node: ReactNode) => root(id).render(<StrictMode>{node}
 addPlugins(filesWindow, searchWindow, terminalWindow, gitWindow, boardWindow, browserWindow, schedulesWindow);
 followAppearance();
 followFonts();
+followLookForPanels();
 followZoom();
 const over = root('over');
 over.render(<Starting />);
@@ -70,6 +73,7 @@ const start = () => {
   );
   flushSync(() => draw('work', <WorkArea />));
   focusInside(activeTab().id);
+  if (window.puffin.bare) showSnack(window.puffin.bare === 'crashed' ? 'The window crashed twice, so Puffin opened without the plugins you added' : 'Puffin opened without the plugins you added');
   draw('top', <Connection />);
   over.render(
     <StrictMode>

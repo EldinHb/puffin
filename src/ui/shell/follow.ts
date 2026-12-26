@@ -3,7 +3,7 @@ import { isUntouched } from '../chat/actions.ts';
 import { engineState, subscribe } from '../client.ts';
 import { close, setBlankTest, workspace } from '../panes/workspace.ts';
 import { kindOf } from '../tabs/kinds.tsx';
-import { say } from './state.ts';
+import { say, showSnack } from './state.ts';
 
 /** Closes tabs of things that are gone, such as a chat that was removed. */
 function closeGone() {
@@ -36,4 +36,7 @@ export function followEngine() {
   };
   follow();
   subscribe(follow);
+  window.puffin.onPanel((event) => {
+    if (event.type === 'copied') showSnack(`Copied by ${engineState().plugins.find(({ id }) => id === event.pluginId)?.manifest.name ?? 'a plugin'}`);
+  });
 }

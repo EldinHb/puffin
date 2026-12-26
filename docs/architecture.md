@@ -10,7 +10,7 @@ Decided 24 December 2026. "Proven" means a script in `spikes/` showed it. The re
 | **App**: Electron main | Windows, approval windows, browser views. Passes messages between window and engine |
 | **Window**: sandboxed page, React | Drawing, pane layout, drafts |
 | **Agents**: `claude`, `codex app-server`, `agy acp` | Their own login and chat memory. Children of the engine |
-| **Plugin panel**: sandboxed frame, own process | Nothing. One message port to the window |
+| **Plugin panel**: sandboxed view, own process | Nothing. It can only ask the app |
 
 Proven: the engine keeps working after the app quits, and its database is intact after a hard kill during writes. It stops itself when no window is open and nothing runs or is scheduled.
 
@@ -280,7 +280,7 @@ Each milestone is an app the user can use. Protocol changes come first; after th
 - **ACP for all three:** Claude Code and Codex would need a translator, and we would lose the hook that guards push.
 - **Engine inside Electron's main process:** agents die with the app, and a remote client means a rewrite.
 - **`<webview>`:** Electron advises against it, and it reloads when moved.
-- **Panels as native views:** they would cover menus; a sandboxed frame isolates as well.
+- **Panels as frames in the window:** a frame can take the keyboard and read what you type. A view cannot, but it covers menus, so a picture takes its place meanwhile, as with the browser.
 - **Outside plugins in the window:** no real boundary; they could imitate an approval.
 
 ## 13. Only the user can decide

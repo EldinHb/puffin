@@ -33,6 +33,8 @@ export function hasAllWeights(font: Uint8Array): boolean {
 
 let shown = '';
 let faces: FontFace[] = [];
+/** The same, for the panels of plugins. */
+export let fontFiles: { name: string; data: string; weight: string }[] = [];
 /** One did not come. It is asked again when the engine is back, and not at every change. */
 let hasFailed = false;
 let wasOnline = false;
@@ -52,16 +54,19 @@ function follow() {
   hasFailed = false;
   for (const face of faces) document.fonts.delete(face);
   faces = [];
+  fontFiles = [];
   if (!hash) return;
   for (const { name, file } of fonts) {
     void (async () => {
       try {
         const { data } = await request('loadPluginFont', { pluginId: plugin.id, hash, file });
         const font = Uint8Array.from(atob(data), (one) => one.charCodeAt(0));
-        const face = await new FontFace(name, font, hasAllWeights(font) ? { weight: '1 1000' } : {}).load();
+        const weight = hasAllWeights(font) ? '1 1000' : 'normal';
+        const face = await new FontFace(name, font, { weight }).load();
         if (shown !== next) return;
         document.fonts.add(face);
         faces.push(face);
+        fontFiles.push({ name, data, weight });
         lookNow.set((now) => ({ ...now })); // For what measures letters.
       } catch (error) {
         console.error(`The font ${name} of a theme cannot be used.`, error);

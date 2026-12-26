@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { ProblemError, visible, type Finding } from '../protocol/index.ts';
 import { git, GitError } from './git.ts';
-import { LEFT_OUT, MOST_BYTES, MOST_FILES, pathFault, shown, type PluginFiles } from './plugin-folder.ts';
+import { LEFT_OUT, MOST_BYTES, MOST_FILES, pathFault, shown, type PluginFiles } from '../system/plugin-files.ts';
 import { signIn, withoutPassword } from './push.ts';
 
 // Gets one commit of a plugin from an address that the user gave. No file of it is written out, so no

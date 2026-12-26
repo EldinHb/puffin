@@ -1,4 +1,4 @@
-import type { Manifest, Permission, Right } from './plugins.ts';
+import type { Manifest, Permission, Right, Screen } from './plugins.ts';
 import { PRODUCT } from './product.ts';
 
 // What a plugin wants, in plain words. The window shows it before the user agrees, and the engine uses
@@ -42,7 +42,10 @@ const SENDS: [Permission, string][] = [
 ];
 
 /** Files that often hold keys or passwords. Only the exact name gives one of these to a plugin. */
-const KEYS = /(^|\/)(\.env[^/]*|\.npmrc|\.netrc|\.pgpass|id_[a-z0-9]+|[^/]*(secret|credential|password|token)[^/]*|[^/]*\.(pem|key|p12|pfx|keystore|jks))$/i;
+const HOLDS_KEYS = /(^|\/)(\.env[^/]*|\.npmrc|\.netrc|\.pgpass|id_[a-z0-9]+|[^/]*(secret|credential|password|token)[^/]*|[^/]*\.(pem|key|p12|pfx|keystore|jks))$/i;
+
+/** Whether a file with this name often holds keys or passwords. */
+export const holdsKeys = (path: string) => HOLDS_KEYS.test(path);
 
 /** What it may do, by name, with exactly which. An empty list is all of it. */
 export function askedBy(rights: Right[]): Map<Permission, Set<string>> {
@@ -64,7 +67,7 @@ export function rightsOf({ permissions }: Pick<Manifest, 'permissions'>, before:
     const which = now.get(id);
     if (!which) return [];
     const items = [...which].map((one) => ({ text: id.startsWith('files:') ? inWords(one) : one, isNew: isNew(id, one) }));
-    return [{ id, text, isNew: isNew(id) || items.some((one) => one.isNew), isMarked: id.startsWith('files:') && [...which].some((one) => KEYS.test(one)), items }];
+    return [{ id, text, isNew: isNew(id) || items.some((one) => one.isNew), isMarked: id.startsWith('files:') && [...which].some((one) => HOLDS_KEYS.test(one)), items }];
   });
   const sends = [...(now.get('network') ?? [])].flatMap((host) =>
     SENDS.filter(([name]) => now.has(name)).map(([name, what]) => ({ text: `${what} to ${host}`, isNew: isNew(name) || isNew('network', host) })),
@@ -73,23 +76,28 @@ export function rightsOf({ permissions }: Pick<Manifest, 'permissions'>, before:
   return [...marked, ...lines.filter((one) => one.isMarked), ...lines.filter((one) => !one.isMarked)];
 }
 
-const inWords = (path: string) => (path === '**' ? 'every file, but none that often hold keys' : KEYS.test(path) && !path.includes('*') ? `${path}, which often holds keys` : path);
+const inWords = (path: string) => (path === '**' ? 'every file, but none that often hold keys' : HOLDS_KEYS.test(path) && !path.includes('*') ? `${path}, which often holds keys` : path);
+
+export const SCREEN_NAMES: Record<Screen, string> = { start: 'the start page', board: 'the board', files: 'Files', search: 'Search', git: 'Git' };
 
 export interface AddedLine {
-  kind: 'name' | 'theme' | 'category' | 'tab' | 'command' | 'settings';
+  kind: 'name' | 'theme' | 'layout' | 'category' | 'tab' | 'replaces' | 'block' | 'command' | 'settings';
   text: string;
   isNew: boolean;
 }
 
 /** What you will see of it in the app. */
 export function addsOf(manifest: Manifest, before: Manifest | null): AddedLine[] {
-  const linesOf = ({ name, theme, categories, tabs, commands, hasSettings }: Manifest): Omit<AddedLine, 'isNew'>[] => [
+  const linesOf = ({ name, theme, layout, categories, tabs, replaces, blocks, commands, settings, hasSettings }: Manifest): Omit<AddedLine, 'isNew'>[] => [
     { kind: 'name', text: `Its name in ${PRODUCT} is “${name}”` },
     ...(theme ? [{ kind: 'theme' as const, text: 'A theme that you can choose in Appearance' }] : []),
+    ...(layout ? [{ kind: 'layout' as const, text: 'Another layout, with its look or alone, that you can choose in Appearance' }] : []),
     ...categories.map((one) => ({ kind: 'category' as const, text: `“${one.name}” at the side` })),
     ...tabs.map((one) => ({ kind: 'tab' as const, text: `A tab “${one.name}”` })),
+    ...replaces.map((one) => ({ kind: 'replaces' as const, text: `A screen that you can put in the place of ${SCREEN_NAMES[one.screen]}` })),
+    ...blocks.flatMap(({ kinds, opens }) => kinds.map((kind) => ({ kind: 'block' as const, text: `A button on ${kind} blocks in answers. A click gives “${tabs.find(({ id }) => id === opens)?.name ?? opens}” the text of that block` }))),
     ...commands.map((one) => ({ kind: 'command' as const, text: `A command “${one.name}”` })),
-    ...(hasSettings ? [{ kind: 'settings' as const, text: 'A page in Settings' }] : []),
+    ...(hasSettings || settings.length ? [{ kind: 'settings' as const, text: 'A page in Settings' }] : []),
   ];
   const had = before && new Set(linesOf(before).map(({ kind, text }) => `${kind} ${text}`));
   return linesOf(manifest).map((one) => ({ ...one, isNew: had !== null && !had.has(`${one.kind} ${one.text}`) }));

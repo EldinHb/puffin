@@ -108,6 +108,7 @@ function apply() {
 /** Puts the tokens on the page, now and after every change. */
 export function followAppearance() {
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, parts];
+  if (window.puffin.bare) themeNow.set(null); // The one that was kept can be what went wrong. It is chosen still.
   findTheme();
   apply();
   appearance.subscribe(() => {

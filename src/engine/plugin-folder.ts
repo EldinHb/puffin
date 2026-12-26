@@ -1,26 +1,10 @@
-import { createHash } from 'node:crypto';
-import { constants } from 'node:fs';
-import { lstat, open, readdir } from 'node:fs/promises';
-import { join } from 'node:path';
 import type { z } from 'zod';
-import { Manifest, NEED_WHICH, PLUGIN_API, PRODUCT, unreadable, visible, type Finding } from '../protocol/index.ts';
+import { fitsField, Manifest, NEED_WHICH, PLUGIN_API, PRODUCT, unreadable, visible, type Finding } from '../protocol/index.ts';
+import { hashOf, isPlain, readFolder, shown, type PluginFiles } from '../system/plugin-files.ts';
 
-export const MOST_FILES = 2000;
-export const MOST_BYTES = 20 * 1024 * 1024;
-const MOST_DEEP = 20;
 const MOST_MANIFEST = 256 * 1024;
 const MOST_FONT = 2 * 1024 * 1024;
-/** Of git and of the Finder. They are no part of a plugin. */
-export const LEFT_OUT = new Set(['.git', '.DS_Store']);
 const OWN_FONTS = ['Google Sans Flex', 'Google Sans Code', 'Roboto Slab'];
-
-/** All files of a plugin, from a folder or from a commit. */
-export interface PluginFiles {
-  /** By path, with what is in them. */
-  files: Map<string, Buffer>;
-  /** Why it stopped reading. Then `files` is only a part. */
-  fault: Finding | null;
-}
 
 export interface PluginFolder {
   /** Null when it cannot be read. With an "error" in `findings` it does not load. */
@@ -48,6 +32,7 @@ export function checkPlugin({ files, fault }: PluginFiles, reserved: { id: strin
   if (manifest) {
     checkName(manifest, reserved, (where, message) => say('error', where, message));
     checkTheme(manifest, files, say);
+    checkAdds(manifest, files, say);
     checkRights(manifest, (where, message) => say('error', where, message));
   }
   return { manifest, findings, files, hash };
@@ -55,92 +40,7 @@ export function checkPlugin({ files, fault }: PluginFiles, reserved: { id: strin
 
 export const mayLoad = ({ manifest, findings, hash }: Pick<PluginFolder, 'manifest' | 'findings' | 'hash'>) => manifest !== null && hash !== '' && !findings.some(({ level }) => level === 'error');
 
-/** How it begins when the system did not let it, whatever is in there. */
-export const NOT_READ = 'Puffin could not read all of this folder';
-
 type Fault = (where: string, message: string) => void;
-
-/** Says what is wrong with the path of a file or folder. `seen` has those before it. */
-export function pathFault(path: string, seen: Map<string, string>): string | null {
-  const names = path.split('/');
-  if (names.length > MOST_DEEP + 1) return `Folders can be ${MOST_DEEP} deep at most.`;
-  if (seen.size > MOST_FILES * 3) return `A plugin can have ${MOST_FILES * 3} files and folders at most.`;
-  for (let end = 1; end <= names.length; end++) {
-    const name = names[end - 1]!;
-    if (!isPlain(name) || name.includes('\\') || ['', '.', '..'].includes(name)) return 'This name has characters in it that cannot be seen or that cause trouble.';
-    const at = names.slice(0, end).join('/');
-    // A Mac sees "A" and "a" as one file, and an accent in two ways.
-    const key = at.normalize('NFC').toLowerCase();
-    const known = seen.get(key);
-    if (known !== undefined && known !== at) return 'Another file has the same name, but for its capitals or accents.';
-    seen.set(key, at);
-  }
-  return null;
-}
-
-export async function readFolder(top: string): Promise<PluginFiles> {
-  const files = new Map<string, Buffer>();
-  let bytes = 0;
-  let fault: Finding | null = null;
-  const seen = new Map<string, string>();
-  const stop = (where: string, message: string) => {
-    fault = { level: 'error', where, message };
-    return false;
-  };
-  const read = async (path: string): Promise<boolean> => {
-    for (const name of (await readdir(join(top, path))).sort()) {
-      if (LEFT_OUT.has(name)) continue;
-      const at = path ? `${path}/${name}` : name;
-      const wrong = pathFault(at, seen);
-      if (wrong) return stop(shown(at), wrong);
-      const about = await lstat(join(top, at));
-      if (about.isDirectory()) {
-        if (!(await read(at))) return false;
-        continue;
-      }
-      if (!about.isFile()) return stop(shown(at), about.isSymbolicLink() ? 'This is a link. A plugin can only have files of its own.' : 'This is no ordinary file.');
-      if (files.size >= MOST_FILES) return stop(shown(at), `A plugin can have ${MOST_FILES} files at most.`);
-      // Not a link that took its place just now, and not more than is allowed when it grows.
-      const file = await open(join(top, at), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-      try {
-        const now = await file.stat();
-        if (!now.isFile()) return stop(shown(at), 'This is no ordinary file.');
-        if (bytes + now.size > MOST_BYTES) return stop(shown(at), `A plugin can be ${MOST_BYTES / 1024 / 1024} MB at most.`);
-        const text = Buffer.alloc(now.size);
-        let length = 0;
-        while (length < now.size) {
-          const { bytesRead } = await file.read(text, length, now.size - length, length);
-          if (!bytesRead) break;
-          length += bytesRead;
-        }
-        bytes += length;
-        files.set(at, text.subarray(0, length));
-      } finally {
-        await file.close();
-      }
-    }
-    return true;
-  };
-  try {
-    // Someone who chose a wrong folder does not have all of it read.
-    if ((await readdir(top)).includes('plugin.json')) await read('');
-  } catch (error) {
-    const { code } = error as NodeJS.ErrnoException;
-    stop('', code === 'ENOENT' || code === 'ENOTDIR' ? 'There is no such folder.' : `${NOT_READ} (${code ?? 'unknown'}).`);
-  }
-  return { files, fault };
-}
-
-/** On one line, and nothing in it that cannot be seen. */
-const isPlain = (name: string) => visible(name) === name && !/[\n\t]/.test(name);
-
-export const shown = (path: string) => visible(path).slice(0, 200);
-
-export function hashOf(files: Map<string, Buffer>): string {
-  const all = createHash('sha256');
-  for (const path of [...files.keys()].sort()) all.update(JSON.stringify([path, createHash('sha256').update(files.get(path)!).digest('hex')]));
-  return all.digest('hex');
-}
 
 function manifestOf(text: Buffer | undefined, fault: Fault): Manifest | null {
   if (!text) {
@@ -205,6 +105,48 @@ function checkName({ id, name, version }: Manifest, reserved: { id: string; name
   else if (looksLike.some((one) => glance(one.name) === glance(name)) || glance(name).includes(glance(PRODUCT))) fault('plugin.json: name', `“${name}” is, or looks like, the name of something of ${PRODUCT} itself. Choose another.`);
   else if (/\p{sc=Latin}[\p{sc=Cyrillic}\p{sc=Greek}\p{sc=Cherokee}\p{sc=Armenian}]|[\p{sc=Cyrillic}\p{sc=Greek}\p{sc=Cherokee}\p{sc=Armenian}]\p{sc=Latin}/u.test(name)) fault('plugin.json: name', 'A word in this mixes letters of two alphabets, so it can look like another word.');
   if (!/^\d{1,5}(\.\d{1,5}){0,2}$/.test(version)) fault('plugin.json: version', 'This has to be a version such as 1.0 or 2.1.3.');
+}
+
+/** What is drawn of it in the window: names that can be read, and screens that are there. */
+function checkAdds({ description, categories, tabs, commands, settings, hasSettings, replaces, blocks }: Manifest, files: Map<string, Buffer>, say: (level: Finding['level'], where: string, message: string) => void) {
+  const fault = (where: string, message: string) => say('error', `plugin.json: ${where}`, message);
+  const name = (where: string, text: string, most = 60) => {
+    if (!isPlain(text) || text.trim() !== text || text.length > most) fault(where, `This has to be one line of ${most} characters at most, without characters that cannot be seen.`);
+  };
+  const panel = (where: string, file: string | undefined) => {
+    if (file === undefined) fault(where, 'Say which page it shows, such as "panel": "main.html".');
+    else if (!files.has(file)) fault(where, `There is no file ${file}.`);
+  };
+  const opens = (where: string, tab: string) => {
+    if (!tabs.some(({ id }) => id === tab)) fault(where, `There is no tab “${shown(tab)}” in this plugin.`);
+  };
+  name('description', description, 300);
+  for (const [kind, all, most] of [['categories', categories, 3], ['tabs', tabs, 10], ['commands', commands, 30], ['settings', settings, 30]] as const) {
+    if (all.length > most) fault(kind, `This can be ${most} of them at most.`);
+    for (const [index, one] of all.entries()) {
+      name(`${kind}.${index}.name`, one.name);
+      if (!/^[a-zA-Z][\w-]{0,39}$/.test(one.id)) fault(`${kind}.${index}.id`, 'This has to be a name of letters, digits and - only, 40 at most.');
+      if (all.findIndex(({ id }) => id === one.id) !== index) fault(`${kind}.${index}.id`, `There are two with the name “${shown(one.id)}”.`);
+    }
+  }
+  for (const [index, one] of categories.entries()) panel(`categories.${index}`, one.panel);
+  for (const [index, one] of tabs.entries()) panel(`tabs.${index}`, one.panel);
+  for (const [index, one] of replaces.entries()) {
+    panel(`replaces.${index}`, one.panel);
+    if (replaces.findIndex(({ screen }) => screen === one.screen) !== index) fault(`replaces.${index}`, 'There are two for this screen.');
+  }
+  for (const [index, one] of blocks.entries()) opens(`blocks.${index}.opens`, one.opens);
+  for (const [index, one] of commands.entries()) {
+    if (one.opens !== undefined) opens(`commands.${index}.opens`, one.opens);
+    else say('warning', `plugin.json: commands.${index}`, 'This command does nothing. Say which tab it opens: "opens": "main".');
+  }
+  if (hasSettings) say('warning', 'plugin.json: hasSettings', 'This is only for what comes with Puffin. Name what the user can choose in “settings”.');
+  for (const [index, field] of settings.entries()) {
+    if (field.about !== undefined) name(`settings.${index}.about`, field.about, 200);
+    if (field.type === 'choice') for (const [at, choice] of field.choices.entries()) name(`settings.${index}.choices.${at}.name`, choice.name);
+    if (!fitsField(field, field.default)) fault(`settings.${index}.default`, 'This is no value that the user could choose here.');
+  }
+  for (const path of files.keys()) if (path.toLowerCase().startsWith('puffin/')) return say('error', shown(path), `The folder “puffin” is for what ${PRODUCT} adds. Choose another name.`);
 }
 
 function checkRights({ permissions }: Manifest, fault: Fault) {

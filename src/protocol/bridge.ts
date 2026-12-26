@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { BrowserEvent, BrowserMethod, BrowserParams, BrowserReply } from './browser.ts';
 import type { EngineMessage, Method, Params, Reply } from './messages.ts';
+import type { PanelEvent, PanelMethod, PanelParams, PanelReply } from './panels.ts';
 import type { Problem } from './problem.ts';
 
 /** What the window hears besides the engine's messages. */
@@ -39,6 +40,9 @@ export interface OpensTab {
   about: string;
 }
 
+/** Why the window goes without plugins from outside: it crashed twice while it opened, or the user held Shift. */
+export type Bare = 'crashed' | 'asked';
+
 /** What the window hears from the system. */
 export type SystemEvent =
   /** Whether the user can be looking at the window. */
@@ -49,6 +53,11 @@ export type SystemEvent =
 
 /** All the window can reach outside its own page. The preload puts it on `window.puffin`. */
 export interface Bridge {
+  /**
+   * Null as usual. Otherwise every plugin from outside is off in all that the engine says here, with the reason as its
+   * `problem`. Say so, and draw nothing of one that was kept from last time. It stays until Puffin is opened again.
+   */
+  readonly bare: Bare | null;
   /** Connects to the engine. Call it once, when the page starts. */
   listen(listener: (event: BridgeEvent) => void): void;
   /** Never throws. The changes a request makes arrive before its reply does. */
@@ -75,6 +84,10 @@ export interface Bridge {
   browse<M extends BrowserMethod>(method: M, params: BrowserParams<M>): Promise<BrowserReply<M>>;
   /** What changes in the browser. Call it once, and then ask for `pages`. */
   onBrowser(listener: (event: BrowserEvent) => void): void;
+  /** Asks something about the panels of plugins, which are in the app. Never throws. `src/protocol/panels.ts` has what there is. */
+  panel<M extends PanelMethod>(method: M, params: PanelParams<M>): Promise<PanelReply<M>>;
+  /** What happens to panels. Call it once. */
+  onPanel(listener: (event: PanelEvent) => void): void;
   /** Ends an engine that hangs and starts a new one. Does nothing while the engine answers. */
   restartEngine(): Promise<void>;
   /** With the problem "data-damaged": keeps the damaged file under another name and saves the chats that can be read. */

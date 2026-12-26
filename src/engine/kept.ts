@@ -163,7 +163,7 @@ export function otherKeptPlaces(folders: string[]): string[] {
 export const namesKeptPlace = (text: string) => /\/\.puffin-kept-\d+\b|\.git\/puffin-kept\b/.test(text);
 
 /** Moves a folder or file into a new folder inside `place`, which is on the same disk. Returns where it is now. */
-export async function moveAside(place: string, from: string, about: Pick<About, 'what' | 'kind'> & Partial<About>): Promise<string> {
+export async function moveAside(place: string, from: string, about: Pick<About, 'what' | 'kind'> & Partial<About>, /** With `copyFile` the file stays there too. */ bring: (from: string, to: string) => Promise<void> = rename): Promise<string> {
   const now = new Date();
   const folder = join(place, `${now.toISOString().slice(0, 19).replaceAll(':', '-')}-${randomUUID().slice(0, 8)}`);
   await mkdir(folder, { recursive: true, mode: 0o700 });
@@ -171,9 +171,9 @@ export async function moveAside(place: string, from: string, about: Pick<About, 
   await writeWhole(join(folder, 'about.json'), `${JSON.stringify(full, null, 2)}\n`);
   const to = join(folder, 'was');
   try {
-    await rename(from, to);
+    await bring(from, to);
   } catch (error) {
-    await rm(folder, { recursive: true, force: true }); // Only the list is in it.
+    await rm(folder, { recursive: true, force: true }); // Only the list is in it, and perhaps a part of a copy.
     throw error;
   }
   await flush(folder);

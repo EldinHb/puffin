@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, vi } from 'vitest';
+import { slab } from '../src/plugins/moss/files.ts';
 import { BOXES, COLOUR_TOKENS, contrastOf, LEAVES, partsCss, readable, sizesCss, Theme, unreadable, type Colours } from '../src/protocol/index.ts';
 import { ledger } from '../src/plugins/ledger/engine.ts';
 import { coloursFrom } from '../src/ui/theme/colour.ts';
@@ -113,6 +114,6 @@ test('a font says itself whether it has every weight', async () => {
   const { hasAllWeights } = await import('../src/ui/theme/fonts.ts');
   const font = (path: string) => hasAllWeights(readFileSync(join(import.meta.dirname, '../src', path)));
   expect(['google-sans-flex-latin-rond', 'google-sans-code-latin-wght', 'roboto-slab-latin-wght'].map((name) => font(`ui/theme/fonts/${name}-normal.woff2`))).toEqual([true, true, true]);
-  expect([font('plugins/moss/slab.woff2'), hasAllWeights(new Uint8Array(20)), hasAllWeights(new Uint8Array())]).toEqual([false, false, false]);
+  expect([hasAllWeights(new Uint8Array(Buffer.from(slab, 'base64'))), hasAllWeights(new Uint8Array(20)), hasAllWeights(new Uint8Array())]).toEqual([false, false, false]);
   vi.unstubAllGlobals();
 });

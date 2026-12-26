@@ -215,6 +215,14 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
         await plugins.set(pluginId, isOn);
         return {};
       },
+      setPluginField: ({ pluginId, field, value }) => {
+        plugins.setField(pluginId, field, value);
+        return {};
+      },
+      pluginFailed: async ({ pluginId, hash, message }) => {
+        await plugins.failed(pluginId, hash, message);
+        return {};
+      },
       lookAtPlugin: async ({ from, branch = null }) => ({ proposal: await outside.look({ from, branch }) }),
       lookForUpdate: async ({ pluginId }) => ({ proposal: await outside.lookAgain(pluginId) }),
       installPlugin: async ({ proposalId }) => ({ pluginId: await outside.install(proposalId) }),
@@ -228,7 +236,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
         return {};
       },
       loadPluginFont: async ({ pluginId, hash, file }) => ({ data: await outside.font(pluginId, hash, file) }),
-      callPlugin: async ({ pluginId, name, params }) => ({ value: await plugins.call(pluginId, name, params) }),
+      callPlugin: async ({ pluginId, name, params, from }) => ({ value: await plugins.call(pluginId, name, params, from) }),
       watchPlugin: async ({ watchId, ...what }, { send, watches }) => {
         await plugins.watch(watches, watchId, what, (value) => send({ type: 'plugin', watchId, value }), (error) => {
           if (!(error instanceof ProblemError)) logFault(`following ${what.pluginId}`, error);

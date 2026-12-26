@@ -7,7 +7,8 @@ import { countDays } from './days.ts';
 import { flush, KEEP_DAYS } from './kept.ts';
 import { logFault } from './log.ts';
 import { isInside, realPath } from './paths.ts';
-import { checkPlugin, hashOf, mayLoad, NOT_READ, readFolder, readPlugin, type PluginFiles, type PluginFolder } from './plugin-folder.ts';
+import { hashOf, NOT_READ, readFolder, type PluginFiles } from '../system/plugin-files.ts';
+import { checkPlugin, mayLoad, readPlugin, type PluginFolder } from './plugin-folder.ts';
 import { gitAddress, isSameAddress, type FetchPlugin } from './plugin-git.ts';
 import type { Plugins } from './plugins.ts';
 import type { Store } from './store.ts';
@@ -332,6 +333,9 @@ export class OutsidePlugins {
       hash: stored.hash,
       versions: versions.map(({ hash, manifest, commit, installedAt }) => ({ hash, version: manifest.version, commit, installedAt })),
       problem: removed ? null : await this.problemWith(version),
+      // The plugins themselves know these.
+      stopped: null,
+      settings: {},
       removed,
     };
     await this.plugins.putOutside(version.manifest, outside);

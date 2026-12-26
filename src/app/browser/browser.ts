@@ -5,6 +5,7 @@ import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { browserRequests, ProblemError, type BrowserEvent, type BrowserMethod, type BrowserParams, type BrowserResult, type Did, type Key, type PageWork, type Reach } from '../../protocol/index.ts';
 import { hostOf, typedAddress } from './addresses.ts';
+import { isTaken, keyOf } from '../taken-keys.ts';
 import type { LookUp } from './door.ts';
 import { Page } from './page.ts';
 import { deleteProfile, keptProfiles, Profile } from './profile.ts';
@@ -88,12 +89,11 @@ export class Browser implements AnyBrowser {
   /** Of the window, also while a page has the keyboard. */
   private taken: Key[] = [];
 
-  private takes({ type, isAutoRepeat, code, key, shift, control, alt: option, meta: command }: Input, pageId: string): boolean {
-    const has = this.taken.some((one) => (one.key.toLowerCase() === key.toLowerCase() || (option && one.code === code)) && one.shift === shift && one.control === control && one.option === option && one.command === command);
-    if (!has) return false;
-    if (type === 'keyDown' && !isAutoRepeat) {
+  private takes(input: Input, pageId: string): boolean {
+    if (!isTaken(this.taken, input)) return false;
+    if (input.type === 'keyDown' && !input.isAutoRepeat) {
       this.window.webContents.focus(); // First, so that the next key is of the window already.
-      this.tell({ type: 'key', pageId, code, key, shift, control, option, command });
+      this.tell({ type: 'key', pageId, ...keyOf(input) });
     }
     return true;
   }

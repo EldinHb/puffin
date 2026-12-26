@@ -1,13 +1,16 @@
 import { randomUUID as newId } from 'node:crypto';
-import { writeFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { copyFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import type { AgentTool, Contract, EngineHalf, EnginePlugin, Host, ToolTurn, TopicValue } from '../plugin-api/index.ts';
-import { ProblemError, type Change, type Item, type Manifest, type Outside, type Place, type Plugin, type Source, type Turn } from '../protocol/index.ts';
+import { core, type AgentTool, type Contract, type EngineHalf, type EnginePlugin, type Host, type ToolTurn, type TopicValue } from '../plugin-api/index.ts';
+import { CORE, fieldValues, fitsField, ProblemError, type Change, type FieldValue, type From, type Item, type Manifest, type Outside, type Place, type Plugin, type Source, type Turn } from '../protocol/index.ts';
 import { git, gitFoldersOf, repositoryOf, withOwnSettings } from './git.ts';
 import { isWithin, keptInGit, keptPlaceOf, moveAside } from './kept.ts';
 import { logFault } from './log.ts';
 import type { Chats } from './chats.ts';
 import type { Moves } from './moves.ts';
+import { PluginCore } from './plugin-core.ts';
+import { Gate } from './plugin-gate.ts';
 import { isInside, realPath } from './paths.ts';
 import { listeners, workingFolder } from './ports.ts';
 import { fetchTip, pushCommit, tipOf } from './push.ts';
@@ -19,6 +22,13 @@ export type Watches = Map<string, () => void>;
 
 /** The setting that holds the ids of the plugins that are off. */
 const OFF = 'plugins-off';
+/** And the one with why Puffin itself turned a version off, by plugin. */
+const STOPPED = 'plugins-stopped';
+/** Under which name what the user chose for a plugin is. A plugin cannot write there itself. */
+const FIELDS = '!settings';
+/** So many times within this time, in milliseconds, and Puffin turns it off. */
+const MOST_FAILURES = 3;
+const FAILURES_WITHIN = 10 * 60_000;
 
 /** What comes within this time counts as one, in milliseconds. */
 const TOGETHER = 50;
@@ -35,6 +45,11 @@ export class Plugins {
   private readonly plugins: EnginePlugin[];
   /** What is known of those from outside, by id. */
   private readonly outside = new Map<string, Outside>();
+  private readonly core: PluginCore;
+  /** What a plugin from outside wrote last, by plugin and file, so that only what somebody else wrote is kept. */
+  private readonly written = new Map<string, string>();
+  /** When something of a plugin ended that should not. */
+  private readonly failures = new Map<string, number[]>();
   private readonly onActed = new Set<() => void>();
   private readonly onUser = new Set<() => void>();
   private acting: NodeJS.Timeout | undefined;
@@ -52,6 +67,7 @@ export class Plugins {
     private readonly kept: string,
   ) {
     this.plugins = [...builtIn];
+    this.core = new PluginCore(store, ownKey);
   }
 
   start() {
@@ -69,6 +85,7 @@ export class Plugins {
 
   /** Every change of the engine. */
   saw(change: Change) {
+    if (['chat', 'turn', 'item'].includes(change.type)) this.core.saw();
     if (change.type === 'turn' || (change.type === 'item' && change.item.kind === 'step' && change.item.state !== 'working')) this.acted();
     if (change.type !== 'turn' && change.type !== 'chat') return;
     const chat = change.type === 'chat' ? change.chat : this.store.chat(change.turn.chatId);
@@ -130,7 +147,11 @@ export class Plugins {
     if (isOn && removed) throw new ProblemError('plugin-off', 'You removed this plugin.', 'Bring it back first.');
     if (isOn && problem) throw new ProblemError(problem.code, problem.message, problem.fix);
     const off = this.off().filter((other) => other !== id);
-    this.store.setSetting(OFF, JSON.stringify(isOn ? off : [...off, id]));
+    this.store.write(() => {
+      this.store.setSetting(OFF, JSON.stringify(isOn ? off : [...off, id]));
+      this.setStopped(id, null);
+    });
+    this.failures.delete(id);
     if (isOn && !this.halves.has(id)) this.turnOn(one);
     if (!isOn) await this.turnOff(id);
     this.tell(one);
@@ -139,6 +160,41 @@ export class Plugins {
   // ---- From outside ----
 
   readonly problemOf = (id: string) => this.outside.get(id)?.problem ?? null;
+
+  /** Something of this version ended that should not. One that goes on like this is turned off, until the user turns it on. */
+  async failed(id: string, hash: string, message: string) {
+    if (!this.halves.has(id) || this.outside.get(id)?.hash !== hash) return;
+    const now = Date.now();
+    const failures = [...(this.failures.get(id) ?? []).filter((at) => now - at < FAILURES_WITHIN), now];
+    this.failures.set(id, failures);
+    if (failures.length < MOST_FAILURES) return;
+    await this.set(id, false);
+    this.setStopped(id, { hash, message });
+    this.tell(this.find(id));
+  }
+
+  /** What the user chose in Settings for one from outside. */
+  setField(id: string, name: string, value: FieldValue | null) {
+    const one = this.find(id);
+    const field = this.outside.has(id) && one.manifest.settings.find((other) => other.id === name);
+    if (!field) throw new ProblemError('invalid', `${one.manifest.name} has no such setting.`);
+    if (value !== null && !fitsField(field, value)) throw new ProblemError('invalid', `This cannot be the value of “${field.name}”.`);
+    const chosen = this.fieldsOf(id);
+    if (value === null) delete chosen[name];
+    else chosen[name] = value;
+    this.store.setSetting(ownKey(id, FIELDS), JSON.stringify(chosen));
+    this.core.sawFields();
+    this.tell(one);
+  }
+
+  private fieldsOf = (id: string) => (json(this.store.setting(ownKey(id, FIELDS))) ?? {}) as Record<string, unknown>;
+
+  private stopped = () => (json(this.store.setting(STOPPED)) ?? {}) as Record<string, { hash: string; message: string }>;
+
+  private setStopped(id: string, why: { hash: string; message: string } | null) {
+    const { [id]: before, ...others } = this.stopped();
+    if (before || why) this.store.setSetting(STOPPED, JSON.stringify(why ? { ...others, [id]: why } : others));
+  }
 
   /** Stops it until it is put again. */
   rest = (id: string) => this.turnOff(id);
@@ -179,9 +235,12 @@ export class Plugins {
   /** It is on again when it comes back. */
   forgetOff(id: string) {
     this.store.setSetting(OFF, JSON.stringify(this.off().filter((other) => other !== id)));
+    this.setStopped(id, null);
   }
 
-  async call(id: string, name: string, params: unknown): Promise<unknown> {
+  /** `from` is a plugin from outside, and without it the window of Puffin asks. */
+  async call(id: string, name: string, params: unknown, from?: From): Promise<unknown> {
+    if (from) return this.callFor(from, id, name, params);
     const { one, half } = this.on(id);
     if (!Object.hasOwn(one.contract.calls, name)) throw new ProblemError('invalid', `${one.manifest.name} does not know “${name}”.`);
     const { params: takes, result } = one.contract.calls[name]!;
@@ -192,29 +251,34 @@ export class Plugins {
   }
 
   /** Values can come before this resolves. It ends with `watches`, with `unwatch`, or when the plugin is turned off. */
-  async watch(watches: Watches, watchId: string, { pluginId, topic, params }: { pluginId: string; topic: string; params: unknown }, send: (value: unknown) => void, ended: (error: unknown) => void) {
+  async watch(watches: Watches, watchId: string, { pluginId, topic, params, from }: { pluginId: string; topic: string; params: unknown; from?: From | undefined }, send: (value: unknown) => void, ended: (error: unknown) => void) {
+    if (from) return this.watchFor(from, watches, watchId, { pluginId, topic, params }, send, ended);
     const { one, half } = this.on(pluginId);
     if (!Object.hasOwn(one.contract.topics, topic)) throw new ProblemError('invalid', `${one.manifest.name} has no “${topic}”.`);
     if (watches.has(watchId)) throw new ProblemError('invalid', 'This is followed already.');
     const { params: takes, value } = one.contract.topics[topic]!;
     const given = checked(takes, params);
+    await this.follow(watches, watchId, [pluginId], (next, refuse) => half.topics[topic]!(given, next, refuse), (next) => send(value.parse(next)), ended);
+  }
 
-    const all = this.followed.get(pluginId)!;
+  /** `ids` are the plugins with which it ends. */
+  private async follow(watches: Watches, watchId: string, ids: string[], start: (send: (next: TopicValue<Contract, string>) => void, refuse: (error: unknown) => void) => ReturnType<EngineHalf<Contract>['topics'][string]>, send: (value: unknown) => void, ended: (error: unknown) => void) {
+    const all = ids.map((id) => this.followed.get(id)!);
     let hasEnded = false;
     let stop: (() => void) | null = null;
     const end = () => {
       if (hasEnded) return;
       hasEnded = true;
       watches.delete(watchId);
-      all.delete(end);
+      for (const one of all) one.delete(end);
       stop?.();
     };
     watches.set(watchId, end);
     this.windows.add(watches);
-    all.add(end);
+    for (const one of all) one.add(end);
     try {
-      stop = await half.topics[topic]!(given, (next: TopicValue<Contract, string>) => {
-        if (!hasEnded) send(value.parse(next));
+      stop = await start((next) => {
+        if (!hasEnded) send(next);
       }, (error) => {
         if (hasEnded) return;
         end();
@@ -225,6 +289,69 @@ export class Plugins {
       end();
       throw error;
     }
+  }
+
+  // ---- For plugins from outside ----
+
+  /** Only as long as it is on, and only for the version that the user agreed to. */
+  private askerOf(from: From) {
+    const { one } = this.on(from.pluginId);
+    if (this.outside.get(from.pluginId)?.hash !== from.hash) throw new ProblemError('plugin-off', `Another version of ${one.manifest.name} is in use now.`, 'Open it again.');
+    return { from, manifest: one.manifest, gate: new Gate(this.store, (place) => this.chats.folderOf(place), one.manifest, from) };
+  }
+
+  private async callFor(from: From, id: string, name: string, params: unknown): Promise<unknown> {
+    const asker = this.askerOf(from);
+    if (id === CORE) {
+      if (!Object.hasOwn(core.calls, name)) throw unknown(CORE, name);
+      const { params: takes, result, permission } = core.calls[name as keyof typeof core.calls];
+      if (permission) asker.gate.has(permission);
+      return result.parse(this.core.call(name, checked(takes, params), asker));
+    }
+    const { one, half } = this.on(id);
+    if (this.outside.has(id) || !Object.hasOwn(one.contract.calls, name)) throw unknown(id, name);
+    const asked = one.contract.calls[name]!;
+    const given = checked(asked.params, params);
+    const cut = await asker.gate.open(id, name, asked, given);
+    const writes = id === 'files' && name === 'write' ? (given as { place: Place; path: string; version: string | null }) : null;
+    const key = writes && JSON.stringify([from.pluginId, writes.place, writes.path]);
+    // What the user or an agent wrote stays for 14 days, and not each step of the plugin itself.
+    if (writes && writes.version !== null && this.written.get(key!) !== writes.version) await copyAside((await this.chats.folderOf(writes.place)).folder, writes.path, asker.manifest.name, this.kept);
+    const value = asked.result.parse(await half.calls[name]!(given));
+    if (writes) this.written.set(key!, (value as { version: string }).version);
+    this.tell(one);
+    return cut(value);
+  }
+
+  private async watchFor(from: From, watches: Watches, watchId: string, { pluginId, topic, params }: { pluginId: string; topic: string; params: unknown }, send: (value: unknown) => void, ended: (error: unknown) => void) {
+    const asker = this.askerOf(from);
+    if (watches.has(watchId)) throw new ProblemError('invalid', 'This is followed already.');
+    if (pluginId === CORE) {
+      if (!Object.hasOwn(core.topics, topic)) throw unknown(CORE, topic);
+      const { params: takes, permission } = core.topics[topic as keyof typeof core.topics];
+      if (permission) asker.gate.has(permission);
+      checked(takes, params);
+      return this.follow(watches, watchId, [from.pluginId], (next) => (topic === 'settings' ? this.core.settings(() => fieldValues(asker.manifest.settings, this.fieldsOf(from.pluginId)), next) : this.core.chats(asker, next)), send, ended);
+    }
+    const { one, half } = this.on(pluginId);
+    if (this.outside.has(pluginId) || !Object.hasOwn(one.contract.topics, topic)) throw unknown(pluginId, topic);
+    const asked = one.contract.topics[topic]!;
+    const given = checked(asked.params, params);
+    const cut = await asker.gate.open(pluginId, topic, asked, given);
+    // One after another, because looking at a value takes a moment.
+    let last = Promise.resolve();
+    const fail = (error: unknown) => {
+      if (!watches.has(watchId)) return;
+      watches.get(watchId)!();
+      ended(error);
+    };
+    await this.follow(watches, watchId, [pluginId, from.pluginId], (next, refuse) => half.topics[topic]!(given, next, refuse), (next) => {
+      const value = asked.value.parse(next);
+      last = last.then(async () => {
+        const left = await cut(value);
+        if (watches.has(watchId)) send(left);
+      }).catch(fail);
+    }, ended);
   }
 
   async close() {
@@ -369,7 +496,18 @@ export class Plugins {
 
   private shown({ manifest }: EnginePlugin): Plugin {
     const half = this.halves.get(manifest.id);
-    return { id: manifest.id, manifest, isOn: !!half, running: half?.running?.() ?? [], outside: this.outside.get(manifest.id) ?? null };
+    return { id: manifest.id, manifest, isOn: !!half, running: half?.running?.() ?? [], outside: this.outsideOf(manifest.id) };
+  }
+
+  private outsideOf(id: string): Outside | null {
+    const known = this.outside.get(id);
+    if (!known) return null;
+    const { settings: fields } = this.find(id).manifest;
+    const chosen = this.fieldsOf(id);
+    const outside = { ...known, settings: Object.fromEntries(Object.entries(chosen).filter(([name, value]) => fields.some((field) => field.id === name && fitsField(field, value)))) as Record<string, FieldValue> };
+    const why = this.stopped()[id];
+    if (why?.hash !== outside.hash) return outside; // Another version has a new chance.
+    return { ...outside, stopped: { code: 'command-failed', message: `Puffin turned this plugin off, because it went wrong three times in ten minutes. The last time: ${why.message}`, fix: 'Turn it on to try it again, or look for an update.' } };
   }
 
   private find(id: string): EnginePlugin {
@@ -390,6 +528,8 @@ export class Plugins {
   }
 }
 
+const unknown = (id: string, name: string) => new ProblemError('invalid', `There is no “${id}.${name}” for a plugin.`, 'Its author has to repair this.');
+
 /** The name of a setting that belongs to a plugin. */
 const ownKey = (id: string, key: string) => `plugin:${id}:${key}`;
 
@@ -402,13 +542,22 @@ const lookAtFiles = (top: string, args: string[], { input, signal }: { input?: s
   });
 
 /** Beside what Accept replaced. */
-export async function takeAway(folder: string, path: string, name: string, kept: string): Promise<string> {
+export const takeAway = (folder: string, path: string, name: string, kept: string) => putAside(folder, path, kept, { kind: 'removed-file', what: `Removed by the user, in ${name}.` });
+
+/** The same, and the file stays there too. One that is not there is not kept. */
+const copyAside = (folder: string, path: string, name: string, kept: string) =>
+  putAside(folder, path, kept, { kind: 'replaced', what: `Replaced by the plugin ${name}.` }, (from, to) => copyFile(from, to, constants.COPYFILE_FICLONE)).catch((error: unknown) => {
+    if (error instanceof ProblemError && error.problem.code === 'not-found') return;
+    throw error instanceof ProblemError ? new ProblemError('no-access', `Puffin could not keep what is in ${path} now, so nothing was changed.`, 'Change it yourself in the editor.') : error;
+  });
+
+async function putAside(folder: string, path: string, kept: string, about: Parameters<typeof moveAside>[2], bring?: Parameters<typeof moveAside>[3]): Promise<string> {
   try {
     if (!isWithin(folder, path)) throw new ProblemError('no-access', `${path} leads out of this folder. Nothing was changed.`);
     // The folder of git that all its worktrees share, because that is where the list of what is kept looks.
     const place = keptPlaceOf(kept, folder) ?? (await gitFoldersOf(folder).then(({ common }) => keptInGit(common), () => null));
     if (!place) throw new ProblemError('no-access', `Puffin has no place on this disk to keep ${path}. Nothing was changed.`, 'Remove it in the Finder or a terminal.');
-    return await moveAside(place, join(folder, path), { kind: 'removed-file', what: `Removed by the user, in ${name}.` });
+    return await moveAside(place, join(folder, path), about, bring);
   } catch (error) {
     const { code } = error as NodeJS.ErrnoException;
     if (code === 'EXDEV') throw new ProblemError('no-access', `${path} is on another disk than where Puffin keeps what is removed. Nothing was changed.`, 'Remove it in the Finder or a terminal.');

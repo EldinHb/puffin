@@ -152,3 +152,52 @@ test('a file that is a second name of another one is only read, and copied by wh
   linkSync(join(folder, 'a.txt'), join(folder, 'b.txt'));
   expect(mayLoad(await read())).toBe(true);
 });
+
+test('screens, commands and settings say what they show, and all that they name is there', async () => {
+  const icon = 'bar_chart';
+  const good = {
+    categories: [{ id: 'side', name: 'Sizes', icon, order: 5, panel: 'side.html' }],
+    tabs: [{ id: 'main', name: 'App size', icon, panel: 'pages/main.html' }],
+    commands: [{ id: 'show', name: 'Show it', icon, opens: 'main' }],
+    replaces: [{ screen: 'start', panel: 'side.html' }],
+    blocks: [{ kinds: ['mermaid', 'c++'], opens: 'main' }],
+    settings: [
+      { id: 'all', name: 'Show all', type: 'switch', default: true },
+      { id: 'most', name: 'At most', type: 'number', default: 3, min: 1, max: 9 },
+      { id: 'unit', name: 'Unit', type: 'choice', default: 'kB', choices: [{ value: 'kB', name: 'Kilobytes' }, { value: 'MB', name: 'Megabytes' }] },
+      { id: 'title', name: 'Title', about: 'Above the list.', type: 'text' },
+    ],
+    layout: { rail: ['files', 'moss.side'], hidden: ['search'], sidebar: 'right', density: 'compact' },
+  };
+  put({ 'side.html': '', 'pages/main.html': '' });
+  manifest(good);
+  expect(await wrong()).toBe('');
+
+  const [side, tab, command] = [good.categories[0]!, good.tabs[0]!, good.commands[0]!];
+  const bad: [object, string][] = [
+    [{ tabs: [{ ...tab, panel: 'gone.html' }] }, 'error plugin.json: tabs.0: There is no file gone.html.'],
+    [{ tabs: [{ ...tab, panel: undefined }] }, 'error plugin.json: tabs.0: Say which page it shows'],
+    [{ tabs: [{ ...tab, panel: '../main.html' }] }, 'error plugin.json: tabs.0.panel: This has to be an .html file in its folder.'],
+    [{ tabs: [tab, tab] }, 'error plugin.json: tabs.1.id: There are two with the name “main”.'],
+    [{ tabs: [{ ...tab, name: 'Size\u202e' }] }, 'error plugin.json: tabs.0.name: This has to be one line'],
+    [{ tabs: [{ ...tab, id: 'a.b' }] }, 'error plugin.json: tabs.0.id'],
+    [{ categories: [0, 1, 2, 3].map((one) => ({ ...side, id: `side${one}` })) }, 'error plugin.json: categories: This can be 3 of them at most.'],
+    [{ categories: [{ ...side, panel: undefined }] }, 'error plugin.json: categories.0'],
+    [{ commands: [{ ...command, opens: 'other' }] }, 'error plugin.json: commands.0.opens: There is no tab “other” in this plugin.'],
+    [{ commands: [{ ...command, opens: undefined }] }, 'warning plugin.json: commands.0: This command does nothing.'],
+    [{ replaces: [{ screen: 'approvals', panel: 'side.html' }] }, 'error plugin.json: replaces.0.screen: This has to be one of start, board, files, search, git.'],
+    [{ replaces: [good.replaces[0], good.replaces[0]] }, 'There are two for this screen.'],
+    [{ blocks: [{ kinds: ['mermaid'], opens: 'other' }] }, 'error plugin.json: blocks.0.opens'],
+    [{ settings: [{ id: 'most', name: 'At most', type: 'number', default: 30, max: 9 }] }, 'error plugin.json: settings.0.default'],
+    [{ settings: [{ ...good.settings[2], default: 'GB' }] }, 'error plugin.json: settings.0.default'],
+    [{ layout: { hidden: ['chats'] } }, 'error plugin.json: layout.hidden.0: This has to be a category that can be missed, so not chats, plugins, settings.'],
+    [{ description: 'x'.repeat(301) }, 'error plugin.json: description'],
+  ];
+  for (const [change, says] of bad) {
+    manifest({ ...good, ...change });
+    expect([says, await wrong()]).toEqual([says, expect.stringContaining(says)]);
+  }
+  manifest(good);
+  put({ 'Puffin/kit.js': '' });
+  expect(await wrong()).toContain('The folder “puffin” is for what Puffin adds.');
+});
