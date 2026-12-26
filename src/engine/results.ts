@@ -102,7 +102,7 @@ export class Results {
         this.setSeen(turn.chatId);
         if (proposed.size || isAboutUnseen(before.problem)) this.store.putItem({ ...before, problem: isAboutUnseen(before.problem) ? this.troubleOf(before) : before.problem, repositories: before.repositories.map((one) => ({ ...one, message: proposed.get(one.repositoryId) ?? one.message })) });
       });
-      await this.copies.markSaid(chat, made.unsaid ?? []);
+      await this.markSaid(chat, turn, made);
       return false;
     }
     const hasAccept = before && this.store.jobs().some((job) => job.kind === 'accept' && job.id === before.id);
@@ -124,8 +124,13 @@ export class Results {
       if (repositories.length) add({ kind: 'result', repositories, state: chat.byItself ? 'shown' : 'open', problem: this.clashIn(repositories), canBringBack: false });
     });
     // When the engine dies before this, the chat says it once more.
-    await this.copies.markSaid(chat, made.unsaid ?? []);
+    await this.markSaid(chat, turn, made);
     return made.isNew;
+  }
+
+  private async markSaid(chat: Chat, turn: Turn, { unsaid = [] }: Finished) {
+    // Then it is said once more, and that is no reason to lose the result.
+    await this.copies.markSaid(chat, turn, unsaid).catch((error: unknown) => logFault('remembering what a chat said about files that its result leaves out', error));
   }
 
   /** What the last turn said about files that it leaves out and that no card names. */

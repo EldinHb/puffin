@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { expect, onTestFinished, test, vi } from 'vitest';
+import { LIMITS } from '../src/engine/from-before.ts';
 import { Worktrees } from '../src/engine/worktrees.ts';
 import { eventually, stop } from './engine-client.ts';
 import { again, answerCard, answers, asked, cards, ended, pull, repo, rounds, thread, turns, watched, works, type Watched } from './watch-client.ts';
@@ -11,6 +12,7 @@ import { copiesRoot, git, gitIn, read, write } from './worktree-client.ts';
 
 // In a watch only what the agent itself made is pushed. What was in its copy before it began can be private.
 
+const most = { ...LIMITS };
 const PRIVATE = 'the private words of the user\n';
 const IN_FOLDER = 'What the agent made in this folder stays in its copy: out/.';
 const pushed = () => gitIn(repo.git, 'ls-tree', '-r', '--name-only', 'warm').split('\n');
@@ -119,6 +121,39 @@ test('a line that the agent takes out of .gitignore is asked, and what it hid do
   expect(notesOf(one)).toEqual(['Left out, because the setup made them: moved/, out/.', 'Left out, because Puffin copied it from your folder: local.cfg.', 'What the agent made in these folders stays in its copy: moved/, out/.']);
   expect(pushed()).not.toContain('local.cfg');
   expect(pushed()).not.toContain('moved/built.js');
+});
+
+test('what the agent makes in a folder that Puffin copied is its own work, also in the next turn', async () => {
+  const one = await begun({ test: 'test -e good.txt' });
+  write('conf/local.json', PRIVATE);
+  await one.client.ask('updateRepository', { repositoryId: one.repositoryId, copies: ['conf'] });
+  does('echo new > conf/new.json', 'echo fixed >> conf/new.json; echo 1 > good.txt');
+  thread('Do it.');
+  await ended(one.client, one.chatId, 1, 60_000);
+  expect(cards(one.client, one.chatId)).toEqual([]);
+  expect(filesOf(one)).toEqual(['conf/new.json', 'good.txt']);
+  expect(there('conf/new.json')).toBe('new\nfixed');
+  expect(notesOf(one).filter((note) => note.includes('new.json'))).toEqual([]);
+});
+
+test.each([
+  ['a file that was moved out of it and changed', most.time, null, 'mv big/f1.txt shown.txt; echo more >> shown.txt'],
+  ['the same as one of its files', most.time, 'The same as big/f1.txt, which Puffin copied from your folder, so look whether others may see it: shown.txt.'],
+  ['anything, when there was no time to compare', 0, 'Puffin could not compare this work with everything in big/, which it copied from your folder, so look whether something in it comes from there.'],
+])('with a copied folder that is too large to know each file, it asks about %s', async (_, time, note, act = 'cp big/f1.txt shown.txt') => {
+  onTestFinished(() => void Object.assign(LIMITS, most));
+  Object.assign(LIMITS, { files: 2, time });
+  const one = await begun();
+  write('.gitignore', `${read('.gitignore')}big/\n`);
+  git('commit', '-qam', 'big');
+  for (const name of ['f1', 'f2', 'f3']) write(`big/${name}.txt`, `${PRIVATE}${name}\n`);
+  await one.client.ask('updateRepository', { repositoryId: one.repositoryId, copies: ['big'] });
+  does(act);
+  thread('Do it.');
+  const card = await asked(one.client, one.chatId, 'sensitive');
+  expect(card.text).toContain('shown.txt');
+  expect(pushed()).not.toContain('shown.txt');
+  if (note) expect(notesOf(one)).toContain(note);
 });
 
 test('files of the project that the agent moves are its own work', async () => {
