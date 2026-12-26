@@ -71,7 +71,7 @@ Asked in the fixed window of the prototype, answered over a channel that no plug
 | `chats:status`, `chats:read` | See which chats are at work; read what is said in them | Two rights, because the second shows a lot |
 | `chats:draft` | Put text in your reply box | You send it |
 | `network`, with hosts | Talk to api.example.com | Exact names, no `*`. The engine asks, over HTTPS and without your sign-ins. The address that it really connects to is never a private one. A redirect is checked again and never goes to another host. Of its own headers only harmless ones go along, so no `Authorization` or `Cookie`. 20 s and 5 MB at most. It does not go through the proxy of a company |
-| `commands`, exactly | Run `npm run size` | In a chat's copy while its agent rests, in the strict sandbox for work alone: it sees only the copy and programs, and no network. 10 minutes, one at a time. What it changed comes on the open card, and a step names the plugin and the command. Without an open card the chat says that the next result has it |
+| `commands`, exactly | Run `npm run size` | In a chat's copy while its agent rests, in the strict sandbox for work alone: it sees only the copy and programs, and no network. 10 minutes, one at a time. What it changed comes on the open card, and a step names the plugin, the command and, when there are more, the repository. When nobody knows what it changed, that counts as changed. Without an open card the chat says that the next result has it |
 | `agents:tools`, `agents:words` | Give agents tools; give agents instructions | Section 4 |
 | `notify` | Send you notifications | |
 
@@ -99,7 +99,7 @@ Asked in the fixed window of the prototype, answered over a channel that no plug
 | A scheduled run | As its mode | As its mode; a question waits for you |
 | A worker, a lead until its team is done, a watch | None at first | None at first |
 
-This is looked at in each call: a lead whose team begins during its turn is refused from then on, with a sentence. Unlike these tools, the browser stays with the lead.
+This is looked at in each call: a lead whose team begins during its turn is refused from then on, with a sentence. When the team is stopped, the sentence names the way out: Continue, or accept or throw away its result. Unlike these tools, the browser stays with the lead.
 
 - **Puffin without added plugins** (after two crashes, or with Shift) counts in the engine too: `leaveOutPlugins`. No agent gets anything of them until Puffin is opened as usual.
 - **Words of a plugin never widen a mode**, and none can choose a mode.
@@ -122,7 +122,7 @@ This is looked at in each call: a lead whose team begins during its turn is refu
 - **Live preview** beside the chat. A saved change loads unseen and takes the place when it is ready, with what the panel kept. If it fails, the last good one stays with the error.
 - **It runs before you agreed to anything**, so it gets only made-up data, from an `example.json` that the agent writes. Until then the rights that it asks give it nothing, and `studio_try` reaches no real site. A right that `plugin.json` does not name is refused here too, so what is missing shows up early. **There is no “Use my project”:** “Review and install” takes what is in the copy of the chat, also before Accept, with the same window and one click back. So the preview never has anything real, and no agent sees real data through it.
 - **The agent knows the API and does not guess.** It gets `studio_docs` (made from the same definitions that check the calls), `studio_check` (manifest, rights too few or too many, contrast, imports), and `studio_try` (look, click, type and errors in the preview, and a picture of the panel in light and dark, side by side). The checker runs after every turn too. Install stays closed until it passes.
-- **What is in the plugin:** the files in the copy of the chat, without what git ignores, what came along from your folder and what the setup made. So `node_modules` can be there while you work. When the plugin names something that is left out, the preview, `studio_check` and the window with rights say so.
+- **What is in the plugin:** the files in the copy of the chat, without what git ignores, what came along from your folder and what the setup made. So `node_modules` can be there while you work. When the plugin names something that is left out, the preview, `studio_check` and the window with rights say so. They also say when a file of the plugin is as the setup left it, because Accept leaves that out.
 - **Without a name for git** its repository gets “Puffin” as the author, only there, so that Accept works for who never used git. Once you have a name in git, that one counts. Your own git settings never change.
 - **Only an agent that has the tools hears of them:** a worker of a team is told to ask its lead.
 - **Its code runs in the preview too,** in the same sandbox and with made-up answers. `studio_try` runs a tool or command of it. That takes the place of test files of the plugin's own, which would have needed a second way to run code.
