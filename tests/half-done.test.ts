@@ -23,9 +23,10 @@ const REFUSED: Record<string, (results: Results, store: Store) => Promise<unknow
     store.putChat({ ...store.chat('c')!, rewoundAt: 5 });
     return results.undoRewind('c', () => {});
   },
+  withCommand: (results) => results.withCommand('c', { plugin: 'p', text: 'true' }, () => Promise.resolve({ answer: null, changed: null })),
 };
 /** What only looks, belongs to an Accept or to a turn, or is a part of the others. */
-const OTHERS = ['constructor', 'isTesting', 'start', 'show', 'putKept', 'clashIn', 'isBehind', 'setSeen', 'tellUnseen', 'markUnseen', 'troubleOf', 'subjectFor', 'test', 'putTests', 'finishAccepts', 'endTests', 'goOn', 'diff', 'accept', 'checkWish', 'saveLate', 'settle', 'refresh', 'change', 'toShow', 'putCard', 'isPut', 'carryOut', 'showAgain', 'hasHidden', 'tellHidden', 'addStep', 'last', 'open', 'find', 'findOpen'];
+const OTHERS = ['constructor', 'isTesting', 'start', 'show', 'putKept', 'clashIn', 'isBehind', 'setSeen', 'tellUnseen', 'markUnseen', 'troubleOf', 'subjectFor', 'test', 'putTests', 'finishAccepts', 'endTests', 'goOn', 'diff', 'accept', 'checkWish', 'saveLate', 'settle', 'refresh', 'change', 'toShow', 'putCard', 'isPut', 'carryOut', 'showAgain', 'hasHidden', 'tellHidden', 'tellCommand', 'addStep', 'last', 'open', 'find', 'findOpen'];
 
 useHomes(undefined, 4);
 
