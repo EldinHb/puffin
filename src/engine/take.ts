@@ -98,8 +98,8 @@ export class AwayError extends ProblemError {
 
 /** The branch is open in a folder that Puffin cannot look into, so nobody knows what is there. */
 class ClosedError extends ProblemError {
-  constructor(folder: string, branch: string, how: string, fix: string) {
-    super('cannot-accept', `Puffin cannot look into ${folder}, where ${branch} is ${how}. Nothing was changed.`, `${fix}, then accept again.`);
+  constructor(folder: string, branch: string, how: string, fix: string, out: string | null) {
+    super('cannot-accept', `Puffin cannot look into ${folder}, where ${branch} is ${how}. Nothing was changed.`, `${fix}${out ? `, or ${out}` : ''}, then accept again.`);
   }
 }
 
@@ -740,74 +740,109 @@ interface Listed {
   folder: string;
   branch: string | null;
   isLocked: boolean;
+  /** Git does not say where it is, and does not find it by its path either. */
+  isNameless?: boolean;
+}
+
+/** The real path, as far as Puffin can look. */
+function realAsFar(path: string): string {
+  try {
+    return realPath(path);
+  } catch {
+    return join(realAsFar(dirname(path)), basename(path));
+  }
+}
+
+/** Where git itself keeps what it knows of each linked worktree, in the repository, with the folder of that. */
+async function ownFoldersOf(common: string): Promise<{ own: string; folder: string }[]> {
+  const room = join(common, 'worktrees');
+  return (await Promise.all(((await readdir(room).catch(ifMissing)) ?? []).map(async (name) => {
+    const own = join(room, name);
+    const file = await textIn(join(own, 'gitdir'));
+    return file ? [{ own, folder: realAsFar(dirname(resolve(own, file))) }] : [];
+  }))).flat();
 }
 
 /** All worktrees of a repository, with what git knows of them without going there. */
-async function worktreesOf(repository: string): Promise<Listed[]> {
+async function worktreesOf(repository: string, common: string): Promise<Listed[]> {
   const all: Listed[] = [];
   for (const line of (await git(repository, ['worktree', 'list', '--porcelain', '-z'])).split('\0')) {
     if (line.startsWith('worktree ')) all.push({ folder: line.slice('worktree '.length), branch: null, isLocked: false });
     else if (line.startsWith('branch refs/heads/')) all.at(-1)!.branch = line.slice('branch refs/heads/'.length);
     else if (/^locked( |$)/.test(line)) all.at(-1)!.isLocked = true;
   }
-  return all;
-}
-
-/** Where git itself keeps what it knows of a worktree, in the repository. */
-async function ownFolderOf(common: string, folder: string): Promise<string | null> {
-  const room = join(common, 'worktrees');
-  for (const name of (await readdir(room).catch(ifMissing)) ?? []) {
-    const file = await textIn(join(room, name, 'gitdir'));
-    if (file && dirname(resolve(room, name, file)) === folder) return join(room, name);
-  }
-  return null;
+  const named = all.filter(({ folder }) => folder);
+  if (named.length === all.length) return all;
+  // Git leaves out where one is that has a relative path, when it cannot look there.
+  const known = new Set(named.map(({ folder }) => realAsFar(folder)));
+  const others = (await ownFoldersOf(common)).filter(({ folder }) => !known.has(folder));
+  return [...named, ...(await Promise.all(others.map(async ({ own, folder }) => ({
+    folder,
+    branch: (await git(common, ['symbolic-ref', '--quiet', 'HEAD'], { env: { GIT_DIR: own } }).catch(nullIfNone))?.replace('refs/heads/', '') ?? null,
+    isLocked: await isThere(join(own, 'locked')),
+    isNameless: true,
+  }))))];
 }
 
 /** What this branch is there, for a folder that nobody can look into. Null when git says that it has another one. */
 async function howThere(common: string, { folder, branch: open }: Listed, branch: string): Promise<string | null> {
   if (open === branch) return 'open';
-  const own = await ownFolderOf(common, folder);
+  const real = realAsFar(folder);
+  const own = (await ownFoldersOf(common)).find((one) => one.folder === real)?.own;
   const what = own && (await comesBackTo(own, branch));
-  return what && `in the middle of a ${what}`;
+  return what ? `in the middle of a ${what}` : null;
 }
 
 /** Whether a folder is closed for Puffin. Otherwise it was only the moment, such as a git that did not start. */
 async function isClosed(folder: string, error: unknown): Promise<boolean> {
-  if (error instanceof GitError) return error.exitCode !== null || (await access(folder, constants.X_OK).then(() => false, () => true));
+  if (error instanceof GitError) return !error.hasNoAnswer || (await access(folder, constants.X_OK).then(() => false, () => true));
   return !['EMFILE', 'ENFILE', 'EAGAIN'].includes((error as NodeJS.ErrnoException).code ?? '');
+}
+
+/** How the user takes a worktree out of git's list, when git cannot look there either. Null when git does not do that. */
+async function wayOut({ folder, isLocked, isNameless }: Listed): Promise<string | null> {
+  if ((await exists(join(folder, '.git'))) || (isNameless && isLocked)) return null;
+  const path = /^[\w./-]+$/.test(folder) ? folder : `'${folder.replaceAll("'", `'\\''`)}'`;
+  // Git removes one that is not there. Of a folder that it does see and cannot look into, it only forgets it.
+  const remove = isNameless || (await exists(folder)) ? 'git worktree prune' : `git worktree remove ${path}`;
+  return `run \`${isLocked ? `git worktree unlock ${path} && ` : ''}${remove}\` in your project`;
 }
 
 /** Of a folder that is not there: how it can come back, and then it would be behind. Null when it was just deleted. */
 async function wayBack({ folder, isLocked }: Listed): Promise<string | null> {
   const [disk] = /^\/Volumes\/[^/]+/.exec(folder) ?? [];
-  if (disk && !(await isThere(disk))) return 'Connect its disk or remove that worktree';
-  return isLocked ? 'Put that folder back, or unlock and remove that worktree' : null;
+  if (disk && !(await isThere(disk))) return 'Connect its disk';
+  return isLocked ? 'Put that folder back' : null;
 }
 
 /** The folder where this branch is checked out, or null when it is nowhere. */
 async function folderWith(repository: string, branch: string): Promise<string | null> {
   const common = await commonOf(repository);
-  const all = await worktreesOf(repository);
+  const all = await worktreesOf(repository, common);
   // Of a submodule, the list does not name the folder itself.
   for (const folder of new Set([repository, ...all.map((one) => one.folder)])) {
     const listed = folder === repository ? undefined : all.find((one) => one.folder === folder);
     const how = () => listed && howThere(common, listed, branch);
-    let own: string | null;
+    let own: string;
     try {
       if (!(await isThere(folder))) {
         const fix = listed && (await wayBack(listed));
         const what = fix && (await how());
-        if (what) throw new ClosedError(folder, branch, what, fix);
+        if (what) throw new ClosedError(folder, branch, what, fix, await wayOut(listed));
         continue;
       }
-      own = await gitDirOf(folder).catch(nullIfNone);
+      const found = await gitDirOf(folder).catch(nullIfNone);
       // It lost its connection with the repository, another one took its place, or it has no files.
-      if (!own || (await commonOf(folder)) !== common || realPath((await git(folder, ['rev-parse', '--show-toplevel']).catch(nullIfNone)) ?? common) !== realPath(folder)) continue;
+      if (!found || (await commonOf(folder)) !== common || realPath((await git(folder, ['rev-parse', '--show-toplevel']).catch(nullIfNone)) ?? common) !== realPath(folder)) {
+        await isThere(join(folder, '.git')); // Git also says that there is no repository when it may not look for one.
+        continue;
+      }
+      own = found;
     } catch (error) {
       if (!listed || error instanceof ClosedError) throw error;
       const what = await how();
       if (!what) continue; // It has another branch, and nobody has to go in there.
-      throw (await isClosed(folder, error)) ? new ClosedError(folder, branch, what, 'Give Puffin access to it or remove that worktree') : error;
+      throw (await isClosed(folder, error)) ? new ClosedError(folder, branch, what, 'Give Puffin access to it', await wayOut(listed)) : error;
     }
     // During a rebase or a bisect the branch is not checked out, and git still comes back to it.
     const what = await comesBackTo(own, branch);
