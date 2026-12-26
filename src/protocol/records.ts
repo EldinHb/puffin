@@ -238,6 +238,18 @@ export const Kept = z.object({
 });
 export type Kept = z.infer<typeof Kept>;
 
+/** What an agent left running in its chat, such as a development server. It goes on after the turn, until the user stops it or the chat or its copy goes. */
+export const Program = z.object({
+  id,
+  chatId: id,
+  /** As it was started, for example `npm run dev`. What looks like a password in it is hidden. */
+  command: z.string(),
+  startedAt: z.number(),
+  /** On which it listens on this computer, lowest first, together with what it started itself. Empty when it listens on none, or not yet. The page is `http://localhost:<port>`. */
+  ports: z.array(z.number()),
+});
+export type Program = z.infer<typeof Program>;
+
 /** The disk is getting full while things are kept. Puffin never empties early by itself, so ask the user. In bytes. */
 export const LowRoom = z.object({ free: z.number(), /** At most this much comes free. */ kept: z.number() });
 export type LowRoom = z.infer<typeof LowRoom>;

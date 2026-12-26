@@ -708,7 +708,7 @@ export class Store {
     return Number(row!.next);
   }
 
-  snapshot(): Omit<Snapshot, 'agents' | 'plugins' | 'lowRoom'> {
+  snapshot(): Omit<Snapshot, 'agents' | 'plugins' | 'lowRoom' | 'programs'> {
     return {
       projects: this.projects(),
       repositories: this.repositories(),
