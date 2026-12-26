@@ -111,6 +111,11 @@ test.each([
   expect(looks(begun)[1]!.at(-1)).toContain(`: ${name}.`);
 });
 
+test('a file that is written anew with the same words is not changed', async () => {
+  const begun = await begin(`cp local.cfg new; mv new local.cfg; touch setup.log; git add -f setup.log; ${EMPTY}`, settings);
+  expect(looks(begun)).toEqual([['changed .gitignore'], NOTES]);
+});
+
 test('what the agent itself made and git ignored is its own work', async () => {
   const begun = await begin('mkdir -p mine; echo 1 > mine/x.log; echo 2 > mine/y.txt', { setup: 'mkdir -p mine; echo setup > mine/s.log' });
   expect(looks(begun)).toEqual([['added mine/y.txt'], []]);
