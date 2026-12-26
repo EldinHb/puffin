@@ -11,7 +11,7 @@ export function repositoryIn(project: Json): Json | null {
 export function upgradeProject(project: Json): Json {
   if (!('folder' in project)) return project;
   const { id, name, createdAt } = project;
-  return { id, name, createdAt, repositories: [{ repositoryId: id, access: 'change' }], notes: null };
+  return { id, name, createdAt, repositories: [{ repositoryId: id, access: 'change' }], notes: null, studio: null };
 }
 
 export function upgradeChat(chat: Json): Json {

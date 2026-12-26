@@ -91,11 +91,10 @@ const prefersContrast = matchMedia('(prefers-contrast: more)');
 const parts = new CSSStyleSheet();
 let partsNow = '';
 
-function apply() {
+/** Of the look in use, in this mode. */
+export function coloursNow(isDark: boolean): { colours: Colours; moved: number } {
   const now = appearance.get();
   const theme = themeNow.get();
-  const { mode } = now;
-  const isDark = mode === 'dark' || (mode === 'system' && prefersDark.matches);
   const isMore = prefersContrast.matches;
   let colours: Colours = coloursFrom({ seed: seedOf(now, theme), isDark, contrast: isMore ? 1 : 0 });
   const own = theme?.colours?.[isDark ? 'dark' : 'light'];
@@ -105,6 +104,14 @@ function apply() {
     colours = checked.colours;
     moved = checked.changed.length;
   }
+  return { colours, moved };
+}
+
+function apply() {
+  const { mode } = appearance.get();
+  const theme = themeNow.get();
+  const isDark = mode === 'dark' || (mode === 'system' && prefersDark.matches);
+  const { colours, moved } = coloursNow(isDark);
   const { density, sidebar } = arrangement();
   const root = document.documentElement;
   for (const [token, value] of Object.entries({ ...spaced(tokensOf(theme), density), ...colours })) root.style.setProperty(`--${token}`, value);

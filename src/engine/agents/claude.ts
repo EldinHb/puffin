@@ -36,7 +36,7 @@ import { hookScripts, hooksIn } from './claude-hooks.ts';
 import { isAllowed, placedRules, placeOf } from './claude-rules.ts';
 import { besideInstructions, checkedSettings, leftOutInstructions, modesTurnedOff, ownInstructions, ownServers, projectSettings, serversIn, settingsFolder } from './claude-settings.ts';
 import {
-  ADD_TOOL, approvalDetail, changedFile, describeTool, GIT_TOOL, helperName, hostOf, isBrowser, isProposal, leavesFolder, MESSAGE_TOOL, outputOf, PUSH_TOOL, ruleInWords, ruleText, reaches, readsKeys, type ToolInput,
+  ADD_TOOL, approvalDetail, asksItself, changedFile, describeTool, GIT_TOOL, helperName, hostOf, isProposal, leavesFolder, MESSAGE_TOOL, outputOf, PUSH_TOOL, ruleInWords, ruleText, reaches, readsKeys, type ToolInput,
 } from './claude-tools.ts';
 import { inParts } from './parts.ts';
 import { gitPlaces, withoutFollowing, type GitPlaces } from './places.ts';
@@ -827,7 +827,7 @@ class Guard {
 
 /** These ask the user by themselves, with what they really do. */
 const OURS = new Set([PUSH_TOOL, GIT_TOOL, ADD_TOOL]);
-const isOurs = (tool: string) => OURS.has(tool) || isProposal(tool) || isBrowser(tool);
+const isOurs = (tool: string) => OURS.has(tool) || isProposal(tool) || asksItself(tool);
 
 /** The first reason that one of the repositories gives. */
 async function firstOf(repositories: TurnRepository[], reasonFor: (repository: string) => Promise<string | null>): Promise<string | null> {

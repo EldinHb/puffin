@@ -186,6 +186,23 @@ export class FakeAgent implements AgentAdapter {
       return;
     }
 
+    // "plugin: moss_find {}" uses a tool of a plugin, and "plugin: ?" says which there are. The same for "studio: check".
+    if (/^(plugin|studio): /m.test(prompt)) {
+      for (const [, of, name, given] of prompt.matchAll(/^(plugin|studio): (\S+) ?(.*)$/gm)) {
+        const tool = tools.find((one) => one.name === `${of}_${name}`);
+        if (!tool) {
+          await say(tools.flatMap((one) => (one.name.startsWith(`${of}_`) ? [one.name] : [])).join(', ') || `There is no tool of a ${of} here.`);
+          continue;
+        }
+        const answer = await tool.call(z.object(tool.input).parse(JSON.parse(given || '{}')) as never).catch((error: unknown) => {
+          signal.throwIfAborted();
+          return (error as Error).message;
+        });
+        await say(typeof answer === 'string' ? answer : answer.text);
+      }
+      return;
+    }
+
     if (mode === 'plan') {
       await say('I look around first, and change nothing.');
       await step({ action: 'read', title: 'Read a file', detail: 'src/frost/warning.ts' }, null);

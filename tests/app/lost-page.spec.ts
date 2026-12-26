@@ -62,6 +62,7 @@ test('a lost page comes back with its panes and drafts, but not for ever', async
 
 test('a window that crashes twice while it opens goes without added plugins, and Shift does the same', async ({ garden }) => {
   await garden.ask('installPlugin', { proposalId: (await garden.ask('lookAtPlugin', { from: 'https://example.com/moss' })).proposal.id });
+  await garden.ask('installPlugin', { proposalId: (await garden.ask('lookAtPlugin', { from: 'https://example.com/garden-notes' })).proposal.id });
   await garden.palette('appearance');
   await garden.page.locator('.theme').filter({ hasText: 'Moss' }).click();
   /** Its corners, which are 10 with the theme, and why the window goes without it. */
@@ -93,8 +94,15 @@ test('a window that crashes twice while it opens goes without added plugins, and
   await again();
   await expect.poll(look, { timeout: 15_000 }).toEqual(['10px', null, true]);
   expect(existsSync(join(garden.home, 'starting'))).toBe(true);
+  const toolsOfAgent = async () => {
+    await garden.newChat();
+    await garden.say('plugin: ?');
+    return garden.view.innerText();
+  };
+  expect(await toolsOfAgent()).toContain('plugin_garden_notes_find');
   await again({ PUFFIN_TEST_SHIFT: '1' });
   await expect.poll(async () => (await look() as unknown[] | null)?.slice(1), { timeout: 15_000 }).toEqual(['asked', true]);
+  expect(await toolsOfAgent()).toContain('There is no tool of a plugin here.');
   await garden.palette('plugins');
   await expect(garden.page.getByRole('button', { name: 'Moss Does not run' })).toBeVisible();
 });

@@ -47,3 +47,23 @@ test('an update asks again for every site, path, command, right or thing in the 
   expect(lines([files('a.json'), net('a.example.com', 'b.example.com')], had)[0]).toBe('sends NEW MARKED: files of your project to a.example.com, files of your project to b.example.com NEW');
   expect(addsOf(manifest([], { name: 'Other' }), before)).toEqual([{ kind: 'name', text: 'Its name in Puffin is “Other”', isNew: true }]);
 });
+
+test('words for agents are shown in full, and another word in them asks again', () => {
+  const agent = (change: object = {}) => ({ agent: { tools: [{ name: 'find', title: 'Find it', description: 'Finds it.', onlyReads: true, input: [{ name: 'where', about: 'Which bed.', type: 'choice', choices: ['a', 'b'] }] }], skills: [{ id: 'how', name: 'How', when: 'First.', file: 'how.md', text: 'Like this.' }], prompts: [{ id: 'p', name: 'P', text: 'Do it.' }], ...change } });
+  const before = manifest([], agent());
+  expect(addsOf(before, null).slice(1)).toEqual([
+    { kind: 'tool', text: 'A tool “Find it” for your agents, which only reads', words: 'find\nFinds it.\nwhere: Which bed. (a, b)', isNew: false },
+    { kind: 'skill', text: 'Instructions “How” for your agents', words: 'how: First.\n\nLike this.', isNew: false },
+    { kind: 'prompt', text: 'A prompt “P”', words: 'Do it.', isNew: false },
+  ]);
+  expect(wantsMore(manifest([], agent()), before)).toBe(false);
+  const { tools: [tool], skills: [skill] } = before.agent!;
+  for (const change of [{ tools: [{ ...tool, description: 'Finds it and more.' }] }, { tools: [{ ...tool, onlyReads: false }] }, { skills: [{ ...skill, text: 'Like that.' }] }, { skills: [{ ...skill, when: 'Always.' }] }, { prompts: [{ id: 'p', name: 'P', text: 'Do it now.' }] }]) expect([change, wantsMore(manifest([], agent(change)), before)]).toEqual([change, true]);
+});
+
+test('what agents give a tool can leave with a site, unless the tool only reads', () => {
+  const plugin = (onlyReads: boolean) => manifest(['agents:tools', net('a.example.com')], { agent: { tools: [{ name: 'find', title: 'Find it', description: 'Finds it.', onlyReads }] } });
+  expect(rightsOf(plugin(true), null).map(({ id }) => id)).not.toContain('sends');
+  expect(rightsOf(plugin(false), null)[0]).toMatchObject({ id: 'sends', isMarked: true, items: [{ text: 'what your agents give its tools to a.example.com' }] });
+  expect(rightsOf(plugin(false), plugin(true))[0]).toMatchObject({ id: 'sends', isNew: true });
+});

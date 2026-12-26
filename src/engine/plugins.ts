@@ -7,6 +7,7 @@ import { CORE, fieldValues, fitsField, ProblemError, type Change, type FieldValu
 import { git, gitFoldersOf, repositoryOf, withOwnSettings } from './git.ts';
 import { isWithin, keptInGit, keptPlaceOf, moveAside } from './kept.ts';
 import { logFault } from './log.ts';
+import { PluginTools } from './plugin-agents.ts';
 import type { Chats } from './chats.ts';
 import type { Moves } from './moves.ts';
 import { PluginCodes } from './plugin-code.ts';
@@ -31,6 +32,9 @@ const FIELDS = '!settings';
 const MOST_FAILURES = 3;
 const FAILURES_WITHIN = 10 * 60_000;
 
+/** What a tool that only reads can ask of Puffin itself. Whoever adds a call has to think of it here. */
+const SEALED_CALLS = new Set(['about', 'kept', 'messages']);
+
 /** What comes within this time counts as one, in milliseconds. */
 const TOGETHER = 50;
 
@@ -48,6 +52,9 @@ export class Plugins {
   private readonly outside = new Map<string, Outside>();
   private readonly core: PluginCore;
   private readonly codes: PluginCodes;
+  private readonly agentTools: PluginTools;
+  /** Puffin was opened without those from outside. */
+  private areOut = false;
   /** Gives the files of one from outside, checked again. */
   private readonly files = new Map<string, () => Promise<Map<string, Buffer>>>();
   /** What a plugin from outside wrote last, by plugin and file, so that only what somebody else wrote is kept. */
@@ -77,17 +84,46 @@ export class Plugins {
       notice: (pluginId, text) => this.store.announce({ type: 'plugin-notice', pluginId, text }),
     });
     this.codes = new PluginCodes(store, {
-      plugins: () => this.plugins.flatMap(({ manifest }) => (this.outside.has(manifest.id) && this.halves.has(manifest.id) ? [{ manifest, hash: this.outside.get(manifest.id)!.hash }] : [])),
+      plugins: () => this.outsideOn(),
       files: (id) => this.files.get(id)!(),
-      call: (from, id, name, params) => this.callFor(from, id, name, params, true),
+      call: (from, id, name, params, isSealed) => this.callFor(from, id, name, params, true, isSealed),
       watch: (from, watches, watchId, what, send, ended) => this.watchFor(from, watches, watchId, what, send, ended),
       failed: (id, hash, message) => this.failed(id, hash, message),
       changed: (id) => this.halves.has(id) && this.tell(this.find(id)),
+    });
+    this.agentTools = new PluginTools({
+      plugins: () => this.outsideOn(),
+      chat: (id) => store.chat(id),
+      do: ({ manifest: { id }, hash }, projectId, { name, onlyReads }, given) => {
+        const from: From = { pluginId: id, hash, projectId, chatId: null };
+        this.askerOf(from); // The turn can be older than what the user chose since.
+        return this.codes.do(from, name, given, onlyReads);
+      },
     });
   }
 
   start() {
     for (const one of this.plugins) if (!this.off().includes(one.manifest.id)) this.turnOn(one);
+  }
+
+  /** Those from outside that are on. */
+  private outsideOn() {
+    return this.plugins.flatMap(({ manifest }) => (this.outside.has(manifest.id) && this.halves.has(manifest.id) ? [{ manifest, hash: this.outside.get(manifest.id)!.hash }] : []));
+  }
+
+  /** None from outside runs, or those that are on do again. */
+  async leaveOut(areOut: boolean) {
+    if (this.areOut === areOut) return;
+    this.areOut = areOut;
+    for (const one of [...this.plugins]) {
+      if (this.areOut !== areOut) return; // The other one was said meanwhile, and does the rest.
+      const { id } = one.manifest;
+      const outside = this.outside.get(id);
+      if (!outside) continue;
+      if (areOut) await this.turnOff(id);
+      else if (!this.halves.has(id) && !outside.problem && !outside.removed && !this.off().includes(id)) this.turnOn(one);
+      this.tell(one);
+    }
   }
 
   list(): Plugin[] {
@@ -154,7 +190,7 @@ export class Plugins {
 
   /** What the agent of this chat gets from all of them. */
   tools(chatId: string, turn: ToolTurn): AgentTool[] {
-    return [...this.halves].flatMap(([id, half]) => (half.tools?.(chatId, turn) ?? []).filter(({ name }) => name.startsWith('propose_') || (id === 'browser' && name.startsWith('browser_'))));
+    return [...[...this.halves].flatMap(([id, half]) => (half.tools?.(chatId, turn) ?? []).filter(({ name }) => name.startsWith('propose_') || (id === 'browser' && name.startsWith('browser_')))), ...this.agentTools.toolsFor(chatId, turn)];
   }
 
   async set(id: string, isOn: boolean) {
@@ -331,11 +367,13 @@ export class Plugins {
     return { from, manifest: one.manifest, gate: new Gate(this.store, (place) => this.chats.folderOf(place), one.manifest, from), isCode, stopped: this.stops.get(from.pluginId)!.signal };
   }
 
-  private async callFor(from: From, id: string, name: string, params: unknown, isCode = false): Promise<unknown> {
+  private async callFor(from: From, id: string, name: string, params: unknown, isCode = false, isSealed = false): Promise<unknown> {
     const asker = this.askerOf(from, isCode);
+    const sealed = () => new ProblemError('no-access', 'A tool that only reads cannot do this.', 'Its author can say in plugin.json that it does more, and then the user is asked.');
     if (id === CORE) {
       if (!Object.hasOwn(core.calls, name)) throw unknown(CORE, name);
       const { params: takes, result, permission } = core.calls[name as keyof typeof core.calls];
+      if (isSealed && !SEALED_CALLS.has(name)) throw sealed();
       if (permission) asker.gate.has(permission);
       return result.parse(await this.core.call(name, checked(takes, params), asker));
     }
@@ -343,6 +381,7 @@ export class Plugins {
     const { one, half } = this.on(id);
     if (this.outside.has(id) || !Object.hasOwn(one.contract.calls, name)) throw unknown(id, name);
     const asked = one.contract.calls[name]!;
+    if (isSealed && !asked.permission?.endsWith(':read')) throw sealed();
     const given = checked(asked.params, params);
     const cut = await asker.gate.open(id, name, asked, given);
     const writes = id === 'files' && name === 'write' ? (given as { place: Place; path: string; version: string | null }) : null;
@@ -393,6 +432,7 @@ export class Plugins {
 
   private turnOn(one: EnginePlugin) {
     const { id } = one.manifest;
+    if (this.areOut && this.outside.has(id)) return;
     this.followed.set(id, new Set());
     this.halves.set(id, one.start(this.hostOf(one)));
     if (this.outside.has(id)) this.codes.look();

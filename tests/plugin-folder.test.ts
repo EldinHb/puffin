@@ -162,6 +162,8 @@ test('screens, commands and settings say what they show, and all that they name 
     replaces: [{ screen: 'start', panel: 'side.html' }],
     blocks: [{ kinds: ['mermaid', 'c++'], opens: 'main' }],
     code: 'lib/main.js',
+    permissions: ['agents:tools', 'agents:words'],
+    agent: { tools: [{ name: 'find', title: 'Find it', description: 'Finds it.', input: [{ name: 'what', about: 'What to find.', type: 'text' }] }], skills: [{ id: 'how', name: 'How', when: 'Read it first.', file: 'how.md' }], prompts: [{ id: 'p', name: 'P', text: 'Do it.' }] },
     slots: [{ id: 'badge', where: 'category', category: 'side' }, { id: 'line', where: 'reply', opens: 'main' }, { id: 'end', where: 'result' }],
     settings: [
       { id: 'all', name: 'Show all', type: 'switch', default: true },
@@ -171,7 +173,7 @@ test('screens, commands and settings say what they show, and all that they name 
     ],
     layout: { rail: ['files', 'moss.side'], hidden: ['search'], sidebar: 'right', density: 'compact' },
   };
-  put({ 'side.html': '', 'pages/main.html': '', 'lib/main.js': '' });
+  put({ 'side.html': '', 'pages/main.html': '', 'lib/main.js': '', 'how.md': 'Like this.' });
   manifest(good);
   expect(await wrong()).toBe('');
 
@@ -194,14 +196,24 @@ test('screens, commands and settings say what they show, and all that they name 
     [{ settings: [{ ...good.settings[2], default: 'GB' }] }, 'error plugin.json: settings.0.default'],
     [{ code: 'gone.js' }, 'error plugin.json: code: There is no file gone.js.'],
     [{ code: '../main.js' }, 'error plugin.json: code: This has to be a .js file in its folder.'],
-    [{ code: undefined, commands: [] }, 'error plugin.json: slots.0: Only code can do this.'],
-    [{ code: undefined, slots: [] }, 'error plugin.json: commands.1.runs: Only code can do this.'],
+    [{ code: undefined, commands: [], agent: undefined }, 'error plugin.json: slots.0: Only code can do this.'],
+    [{ code: undefined, slots: [], agent: undefined }, 'error plugin.json: commands.1.runs: Only code can do this.'],
     [{ slots: [{ id: 'badge', where: 'category', category: 'other' }] }, 'error plugin.json: slots.0.category: There is no category “other” in this plugin.'],
     [{ slots: [good.slots[0], { ...good.slots[0], id: 'again' }] }, 'error plugin.json: slots.1: There are two for this category.'],
     [{ slots: [good.slots[1], good.slots[1]] }, 'error plugin.json: slots.1.id: There are two with the name “line”.'],
     [{ slots: ['a', 'b', 'c'].map((id) => ({ id, where: 'reply' })) }, 'error plugin.json: slots.2: A plugin can have 2 lines there at most.'],
     [{ slots: [{ id: 'line', where: 'reply', opens: 'other' }] }, 'error plugin.json: slots.0.opens: There is no tab “other” in this plugin.'],
     [{ slots: [{ id: 'line', where: 'approval' }] }, 'error plugin.json: slots.0'],
+    [{ permissions: ['agents:words'] }, 'error plugin.json: agent.tools: Tools for agents need the right “agents:tools” in permissions.'],
+    [{ permissions: ['agents:tools'] }, 'error plugin.json: agent.skills: Words for agents need the right “agents:words” in permissions.'],
+    [{ agent: { tools: [{ ...good.agent.tools[0], name: 'go' }] } }, 'error plugin.json: agent.tools.0.name: Its code would have two things with the name “go”.'],
+    [{ agent: { tools: [{ ...good.agent.tools[0], name: 'a'.repeat(39) }] } }, 'error plugin.json: agent.tools.0.name: This has to be a name such as findNote'],
+    [{ agent: { tools: [{ ...good.agent.tools[0], name: 'find_note' }] } }, 'error plugin.json: agent.tools.0.name: This has to be a name such as findNote'],
+    [{ agent: { tools: [{ ...good.agent.tools[0], description: 'a\u202eb' }] } }, 'error plugin.json: agent.tools.0.description: This has to be a text of 1,000 characters'],
+    [{ agent: { tools: [{ ...good.agent.tools[0], input: [{ name: 'a', about: 'x\ny', type: 'text' }] }] } }, 'error plugin.json: agent.tools.0.input.0.about'],
+    [{ agent: { skills: [{ ...good.agent.skills[0], file: 'gone.md' }] } }, 'error plugin.json: agent.skills.0.file: There is no file gone.md.'],
+    [{ agent: { skills: [{ ...good.agent.skills[0], text: 'Other words' }] } }, 'error plugin.json: agent.skills.0.text: Write this in how.md.'],
+    [{ agent: { prompts: [{ id: 'p', name: 'P', text: ' ' }] } }, 'error plugin.json: agent.prompts.0.text'],
     [{ layout: { hidden: ['chats'] } }, 'error plugin.json: layout.hidden.0: This has to be a category that can be missed, so not chats, plugins, settings.'],
     [{ description: 'x'.repeat(301) }, 'error plugin.json: description'],
   ];

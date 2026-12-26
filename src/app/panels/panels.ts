@@ -1,11 +1,12 @@
 import { protocol, session, type BrowserWindow, type Session } from 'electron';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { hashOf, readFolder } from '../../system/plugin-files.ts';
-import { panelRequests, ProblemError, type Key, type Problem, type PanelEvent, type PanelLook, type PanelMethod, type PanelParams, type PanelResult } from '../../protocol/index.ts';
+import { isPreview, panelRequests, ProblemError, type Key, type Problem, type PanelEvent, type PanelLook, type PanelMethod, type PanelParams, type PanelResult, type StudioDid, type StudioJob } from '../../protocol/index.ts';
 import type { EngineLink } from '../engine-link.ts';
 import { isTaken, keyOf } from '../taken-keys.ts';
 import { kitFile } from './kit/files.ts';
 import { Panel } from './panel.ts';
+import { Tries } from './try.ts';
 
 const SCHEME = 'puffin-panel';
 const MOST_PANELS = 30;
@@ -36,6 +37,16 @@ export class Panels {
   private readonly sessions = new Map<string, Promise<Session>>();
   private taken: Key[] = [];
   private look: PanelLook | null = null;
+  /** The same in the other mode, dark or light. */
+  private otherLook: PanelLook | null = null;
+  /** Those in which agents try what they made. */
+  private readonly tries = new Tries({
+    sessionOf: (id, hash) => this.sessionOf(id, hash), addressOf, engine: () => this.engine(),
+    looks: () => ({ now: this.look, other: this.otherLook }),
+    // Never visible. Without a place in the window the system draws nothing of it, and there is no picture.
+    attach: (view) => this.window.contentView.addChildView(view),
+    detach: (view) => !this.window.isDestroyed() && this.window.contentView.removeChildView(view),
+  });
 
   constructor(
     private readonly window: BrowserWindow,
@@ -61,6 +72,11 @@ export class Panels {
     for (const [id, { from }] of [...this.panels]) if (from.pluginId === pluginId && from.hash !== hash) this.end(id, { code: 'plugin-off', message: hash === null ? 'This plugin was turned off.' : 'Another version of this plugin is in use now.', fix: hash === null ? null : 'Open it again.' });
   }
 
+  try(job: StudioJob, tell: (id: string, did: StudioDid) => void) {
+    if (job.do === 'close') return this.tries.close(job.chatId);
+    void this.tries.work(job).then((did) => tell(job.id, did));
+  }
+
   /** The menu, for the panel in which the user is. False when there is none. */
   copy = (isCut: boolean) => [...this.panels.values()].some((one) => one.copy(isCut));
 
@@ -73,6 +89,7 @@ export class Panels {
   closeAll() {
     this.taken = [];
     for (const id of [...this.panels.keys()]) this.close(id);
+    this.tries.closeAll();
   }
 
   private readonly handlers: Handlers = {
@@ -80,7 +97,7 @@ export class Panels {
       const { pluginId, hash } = from;
       if (this.panels.size >= MOST_PANELS) throw new ProblemError('invalid', `There are ${MOST_PANELS} panels open.`, 'Close some first.');
       const own = await this.sessionOf(pluginId, hash);
-      const panel: Panel = new Panel(own, `${SCHEME}://${pluginId}/${file.split('/').map(encodeURIComponent).join('/')}`, from, { about, text }, this.engine, {
+      const panel: Panel = new Panel(own, addressOf(pluginId, file), from, { about, text }, this.engine, {
         takes: (input) => {
           if (!isTaken(this.taken, input)) return false;
           if (input.type === 'keyDown' && !input.isAutoRepeat) {
@@ -120,8 +137,9 @@ export class Panels {
       return {};
     },
     keys: ({ taken }) => ((this.taken = taken), {}),
-    look: (look) => {
+    look: ({ other, ...look }) => {
       this.look = look;
+      this.otherLook = other ? { ...look, isDark: !look.isDark, tokens: { ...look.tokens, ...other } } : null;
       for (const one of this.panels.values()) one.show(look);
       return {};
     },
@@ -153,7 +171,7 @@ export class Panels {
 
   private async prepare(key: string, pluginId: string, hash: string): Promise<Session> {
     // Exactly the files that the user agreed to, and from here on out of memory.
-    const { files } = await readFolder(join(this.folder, pluginId, hash));
+    const { files } = await readFolder(join(isPreview(pluginId) ? join(dirname(this.folder), 'previews') : this.folder, pluginId, hash));
     if (hashOf(files) !== hash) throw new ProblemError('not-found', 'The files of this plugin are not the ones that you agreed to.', 'Install it again.');
     const own = session.fromPartition(`panel-${key}`);
     own.protocol.handle(SCHEME, ({ url, method }) => {
@@ -177,6 +195,8 @@ export class Panels {
     return own;
   }
 }
+
+const addressOf = (pluginId: string, file: string) => `${SCHEME}://${pluginId}/${file.split('/').map(encodeURIComponent).join('/')}`;
 
 function decoded(path: string): string | null {
   try {

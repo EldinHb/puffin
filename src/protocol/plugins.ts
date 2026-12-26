@@ -88,6 +88,35 @@ export const Layout = z.strictObject({
 });
 export type Layout = z.infer<typeof Layout>;
 
+const ToolInput = z.discriminatedUnion('type', [
+  z.strictObject({ name: z.string(), about: z.string(), isOptional: z.boolean().default(false), type: z.literal('text') }),
+  z.strictObject({ name: z.string(), about: z.string(), isOptional: z.boolean().default(false), type: z.literal('number') }),
+  z.strictObject({ name: z.string(), about: z.string(), isOptional: z.boolean().default(false), type: z.literal('switch') }),
+  z.strictObject({ name: z.string(), about: z.string(), isOptional: z.boolean().default(false), type: z.literal('choice'), choices: z.array(z.string().min(1).max(100)).min(1).max(30) }),
+]);
+/** Its code does it: `puffin.on` with this name, which gets `{ input, chatId, places }` and returns the answer. */
+export const PluginTool = z.strictObject({
+  name: z.string(),
+  /** For the user, such as "Look up a flight". */
+  title: z.string(),
+  /** For the agent: what it does, and when to use it. */
+  description: z.string(),
+  /** It needs no question. Puffin holds it to that: this code cannot change, send, run or keep anything. */
+  onlyReads: z.boolean().default(false),
+  input: z.array(ToolInput).max(10).default([]),
+});
+export type PluginTool = z.infer<typeof PluginTool>;
+
+/** What agents get of it. All words in here are instructions for them, so the user reads them in full before agreeing. */
+export const ForAgents = z.strictObject({
+  tools: z.array(PluginTool).max(10).default([]),
+  /** Instructions that an agent reads when it needs them, such as how to make a release, or how to divide work over a team. */
+  skills: z.array(z.strictObject({ id, name: z.string(), /** When an agent has to read it. */ when: z.string(), file: z.string().max(200).regex(/^[\w-]+(\/[\w-]+)*\.md$/, 'an .md file in its folder'), /** What is in that file. Puffin puts it here. */ text: z.string().default('') })).max(10).default([]),
+  /** Beside the prompts of the user, who can change the text before sending it. */
+  prompts: z.array(z.strictObject({ id, name: z.string(), text: z.string() })).max(20).default([]),
+});
+export type ForAgents = z.infer<typeof ForAgents>;
+
 /** What a plugin says about itself. Only data, so it can be shown and checked before anything of it runs. */
 export const Manifest = z.strictObject({
   id: z.string().regex(/^[a-z][a-z0-9-]*$/),
@@ -126,6 +155,8 @@ export const Manifest = z.strictObject({
     /** A line at the reply box, or on the result of a chat. */
     z.strictObject({ where: z.enum(['reply', 'result']), id, opens: id.optional() }),
   ])).max(10).default([]),
+  /** Tools need the right `agents:tools`, and the rest `agents:words`. */
+  agent: ForAgents.optional(),
 });
 export type Manifest = z.infer<typeof Manifest>;
 
@@ -221,3 +252,40 @@ export const Plugin = z.object({
   outside: Outside.nullable().default(null),
 });
 export type Plugin = z.infer<typeof Plugin>;
+
+/**
+ * Plugin Studio: what the window and the app follow with `watchPlugin` under this name. "preview" with `{ chatId }` gives a
+ * StudioPreview. "work" is for the app, which answers with the call "did".
+ */
+export const STUDIO = 'studio';
+
+/** Whose panels a preview has: for `open` of a panel and for its fonts. Longer than the id of any plugin, so none can have it. */
+export const previewId = (chatId: string) => `preview-${chatId}`;
+export const isPreview = (pluginId: string) => /^preview-.{33,}$/.test(pluginId);
+
+/** The files of a chat as they can be shown now. Open its panels with this `pluginId` and `hash`, and close those of before once the new one is there. */
+export const StudioPreview = z.object({
+  pluginId: id,
+  /** The last version without an error. Null when there was none yet. */
+  hash: z.string().nullable(),
+  manifest: Manifest.nullable(),
+  /** Of the files as they are now, which can be newer than what is shown. */
+  findings: z.array(Finding),
+});
+export type StudioPreview = z.infer<typeof StudioPreview>;
+
+const job = { id, chatId: id, pluginId: id, hash: z.string() };
+const number = z.number().int().min(1);
+/** What the app does in a panel of a preview for an agent. */
+export const StudioJob = z.discriminatedUnion('do', [
+  z.object({ ...job, do: z.literal('open'), file: z.string() }),
+  z.object({ ...job, do: z.literal('look') }),
+  /** In light and dark, side by side. */
+  z.object({ ...job, do: z.literal('picture') }),
+  z.object({ ...job, do: z.literal('click'), number }),
+  z.object({ ...job, do: z.literal('type'), number, text: z.string() }),
+  z.object({ id, chatId: id, do: z.literal('close') }),
+]);
+export type StudioJob = z.infer<typeof StudioJob>;
+export const StudioDid = z.object({ /** What is on it now. */ page: z.string().max(50_000), problem: z.string().max(1000).nullable(), errors: z.array(z.string().max(1000)).max(50), /** A JPEG as a `data:` address. */ picture: z.string().max(600_000).nullable().default(null) });
+export type StudioDid = z.infer<typeof StudioDid>;

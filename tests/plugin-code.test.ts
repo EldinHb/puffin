@@ -163,7 +163,7 @@ describe.skipIf(platform() !== 'darwin')('what hostile code tries', () => {
     const around: Around = {
       plugins: () => [{ manifest: manifest(), hash: 'h' }],
       files: () => Promise.resolve(new Map([['main.js', Buffer.from(code)]])),
-      call: (...all) => calls?.(...all) ?? Promise.resolve({}),
+      call: (from, id, name, params) => calls?.(from, id, name, params) ?? Promise.resolve({}),
       watch: () => Promise.resolve(),
       failed: (_, __, message) => Promise.resolve(void failed.push(message)),
       changed: () => {},
@@ -215,6 +215,8 @@ puffin.on('try', async () => {
     await new Promise<void>((done) => udp.bind(0, '127.0.0.1', done));
     writeFileSync(join(folder, 'secret.txt'), 'SECRET');
     const code = `const tries = {
+  exists: () => !!require('fs').statSync(${JSON.stringify(join(folder, 'secret.txt'))}),
+  elsewhere: () => !!require('fs').statSync('/Library'),
   read: () => require('fs').readFileSync(${JSON.stringify(join(folder, 'secret.txt'))}, 'utf8'),
   list: () => require('fs').readdirSync(${JSON.stringify(folder)}).length > 0,
   write: () => require('fs').writeFileSync(${JSON.stringify(join(folder, 'made.txt'))}, 'x') ?? true,
@@ -236,7 +238,7 @@ puffin.on('try', async () => {
     });
     expect(await run('/usr/bin/sandbox-exec', ['-p', sandbox(program), program, '-e', code])).toEqual([]);
     expect(hits).toEqual([]);
-    expect(await run(program, ['-e', code])).toEqual(['read', 'list', 'write', 'http', 'udp', 'lookup', 'listen', 'start', 'signal', 'cards']);
+    expect(await run(program, ['-e', code])).toEqual(['exists', 'elsewhere', 'read', 'list', 'write', 'http', 'udp', 'lookup', 'listen', 'start', 'signal', 'cards']);
     expect(hits.sort()).toEqual(['http', 'udp']);
     web.close();
     udp.close();

@@ -66,9 +66,14 @@ export function Rights({ proposal, isKept, manifest, isBusy, problem, onYes, onC
           )}
           <h4>It adds</h4>
           <ul>
-            {adds.map(({ kind, text, isNew }) => (
+            {adds.map(({ kind, text, words, isNew }) => (
               <li key={`${kind} ${text}`}>
                 <Exact text={text} /> {isNew && <mark>New</mark>}
+                {words && (
+                  <pre>
+                    <Exact text={words} />
+                  </pre>
+                )}
               </li>
             ))}
           </ul>
