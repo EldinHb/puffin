@@ -48,7 +48,7 @@ import { makeQuiet, ProcessTree, type Command } from './leftovers.ts';
 import { logFault } from './log.ts';
 import { isInside, realPath } from './paths.ts';
 import { changedList, checkTogether } from './projects.ts';
-import { Programs } from './programs.ts';
+import { onlyServers, Programs } from './programs.ts';
 import { describePush, planPush, push, tellOwner, type PushRequest } from './push.ts';
 import { allowAddress, allowAlways, findRepository, openRepository, settingsIfTrusted, repository, trustedSettings, trustRepository } from './repositories.ts';
 import { Queue } from './queue.ts';
@@ -1676,7 +1676,17 @@ export class Chats {
       findStarted: async () => {
         await running.processes.at(-1)?.lookNow();
       },
-      staysFor: async () => !signal.aborted && this.maySee(store.chat(turn.chatId)) && ((await running.processes.at(-1)?.hasUnderAgent([...running.commands.values()])) ?? false),
+      staysFor: async (isServer = false) => {
+        if (signal.aborted || !this.maySee(store.chat(turn.chatId))) return false;
+        const found = (await running.processes.at(-1)?.underAgent([...running.commands.values()])) ?? [];
+        if (!found.length || (isServer && !(await onlyServers(found))) || signal.aborted || !store.isOpen) return false;
+        // The agent says no more of these, and at the end of the turn they would seem to be stopped.
+        for (const [key, { command }] of running.doing) {
+          const step = store.item(itemIds.get(key) ?? '');
+          if (command !== null && step?.kind === 'step') store.putItem({ ...step, state: 'done', about: 'This goes on after the turn.' });
+        }
+        return true;
+      },
       result: (files) => {
         flush();
         const { worksInFolder, repositories } = store.chat(turn.chatId)!;

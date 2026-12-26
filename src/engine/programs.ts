@@ -3,7 +3,7 @@ import { basename } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { isDeepStrictEqual, promisify } from 'node:util';
 import { visible, type Program } from '../protocol/index.ts';
-import { endLeftBehind, listAll, ProcessTree, type Command, type Listed } from './leftovers.ts';
+import { endLeftBehind, listAll, ProcessTree, startOf, type Command, type Listed } from './leftovers.ts';
 import { logFault } from './log.ts';
 import type { Store } from './store.ts';
 
@@ -29,7 +29,6 @@ export class Programs {
   private readonly found = new Map<string, Found[]>();
   private timer: NodeJS.Timeout | undefined;
   private looking: Promise<void> | null = null;
-  private isOver = false;
 
   constructor(
     private readonly store: Store,
@@ -54,9 +53,10 @@ export class Programs {
    */
   async takeUp(isThere: (chatId: string) => boolean): Promise<Map<string, Program[]>> {
     const before = this.saved();
+    for (const one of this.store.processes()) if (one.started !== startOf(one.started)) this.store.addProcess({ ...one, started: startOf(one.started) }); // Of an earlier version.
     const records = this.store.processes();
     const chats = Object.entries(before).filter(([chatId]) => isThere(chatId));
-    const staying = chats.map(([chatId, { pids }]) => ({ chatId, mine: records.filter((one) => pids.some(([pid, started]) => one.pid === pid && one.started === started)) }));
+    const staying = chats.map(([chatId, { pids }]) => ({ chatId, mine: records.filter((one) => pids.some(([pid, started]) => one.pid === pid && one.started === startOf(started))) }));
     const all = await listAll();
     for (const { chatId, mine } of staying) {
       const [first, ...others] = mine.filter((one) => all.some(({ pid, started }) => pid === one.pid && started === one.started));
@@ -64,6 +64,7 @@ export class Programs {
     }
     await this.look();
     await endLeftBehind(this.store, staying.flatMap(({ mine }) => mine));
+    this.save(); // What ended is told once.
     return new Map(chats.flatMap(([chatId, { programs }]) => {
       const gone = programs.filter(({ id }) => !this.of(chatId).some((one) => one.id === id));
       return gone.length ? [[chatId, gone]] : [];
@@ -96,9 +97,8 @@ export class Programs {
     return programs;
   }
 
-  /** When Puffin quits. */
+  /** When Puffin quits. If it stays after all, new ones are followed as before. */
   async end() {
-    this.isOver = true;
     clearTimeout(this.timer);
     await this.looking;
     await Promise.all([...this.trees.keys()].map((chatId) => this.stopAll(chatId)));
@@ -112,7 +112,7 @@ export class Programs {
 
   private lookIn(time: number) {
     clearTimeout(this.timer);
-    if (!this.isOver && this.store.isOpen && this.trees.size) this.timer = setTimeout(() => void this.look(), time).unref();
+    if (this.store.isOpen && this.trees.size) this.timer = setTimeout(() => void this.look(), time).unref();
   }
 
   private look(): Promise<void> {
@@ -200,7 +200,7 @@ export function foundIn(alive: Listed[]): { top: Listed; pids: number[] }[] {
 }
 
 const HIDDEN = '•••';
-const SECRET = String.raw`[\w-]*(?:token|secret|passw|pwd|api-?_?key|credential)[\w-]*`;
+const SECRET = String.raw`[\w-]*(?:token|secret|pass|pwd|key|auth|credential)[\w-]*`;
 
 /** As the user would write it, without the folder of the copy and without what looks like a password. */
 export function plain(command: string, program: string, folders: string[]): string {
@@ -211,7 +211,8 @@ export function plain(command: string, program: string, folders: string[]): stri
   text = text
     .replace(new RegExp(String.raw`(\b${SECRET}=)("[^"]*"|'[^']*'|\S+)`, 'gi'), `$1${HIDDEN}`)
     .replace(new RegExp(String.raw`(--?${SECRET}\s+)("[^"]*"|'[^']*'|\S+)`, 'gi'), `$1${HIDDEN}`)
-    .replace(/(:\/\/)[^\s/@]+@/g, `$1${HIDDEN}@`)
+    .replace(/(\s-u\s*[^\s:]+:)\S+/g, `$1${HIDDEN}`)
+    .replace(/(:\/\/)[^\s/]+@/g, `$1${HIDDEN}@`)
     .replace(/\b(?:sk-|gh[a-z]_|github_pat_|xox[a-z]-|eyJ|AKIA)[\w.-]+/g, HIDDEN)
     .replace(/(\bBearer\s+)\S+/gi, `$1${HIDDEN}`);
   text = visible(text.replace(/\s+/g, ' ').trim());
@@ -226,6 +227,12 @@ async function commandsOf(pids: number[]): Promise<Map<number, string>> {
     const [, pid, command] = /^\s*(\d+)\s+(.*)$/.exec(line) ?? [];
     return pid ? [[Number(pid), command!]] : [];
   }));
+}
+
+/** Whether each program among these waits on a port. */
+export async function onlyServers(listed: Listed[]): Promise<boolean> {
+  const ports = await portsOf(listed.map(({ pid }) => pid));
+  return foundIn(listed).every(({ pids }) => pids.some((pid) => ports.has(pid)));
 }
 
 /** On which ports each of these waits for a browser or another program. */

@@ -224,8 +224,9 @@ export interface TurnEvents {
   /**
    * Whether something that the agent began in a command goes on, may go on after the turn, and would end with the
    * agent. Then the adapter leaves the agent running at the end of its turn, and hears nothing of it any more. The engine ends it.
+   * With `isServer` only when each of them listens on a port: anything else in the background can be work that the agent waits for.
    */
-  staysFor(): Promise<boolean>;
+  staysFor(isServer?: boolean): Promise<boolean>;
   /** For the scripted agent in a chat without copies. The engine itself finds out what a real one changed. */
   result(files: ChangedFile[]): void;
   /**

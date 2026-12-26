@@ -18,7 +18,7 @@ export interface AgentProcess {
   pid: number;
   /** Its process group. An agent and what it starts have groups of their own. */
   group: number;
-  /** When it started, as the system tells it. */
+  /** When it started, as an ISO date: see `startOf`. */
   started: string;
   /** Only the program: its arguments may hold a password. */
   program: string;
@@ -34,7 +34,7 @@ const LONGEST_LOOK = 3000;
 
 const LOOK_EVERY = 500;
 const COLUMNS = ['-o', 'pid=,ppid=,pgid=,lstart=,comm='];
-const PS = { encoding: 'utf8', env: { LC_ALL: 'C', PATH: '/usr/bin:/bin' }, maxBuffer: 16 * 1024 * 1024 } as const;
+const PS = { encoding: 'utf8', env: { LC_ALL: 'C', TZ: 'UTC', PATH: '/usr/bin:/bin' }, maxBuffer: 16 * 1024 * 1024 } as const;
 
 export type Listed = AgentProcess & { parent: number };
 
@@ -47,10 +47,19 @@ export interface Command {
   isCut?: boolean;
 }
 
+/**
+ * Before, a start was written down as `ps` says it, in the time zone of that moment. Then the same process seemed to be
+ * another one when the user travelled. What is not a date stays as it is, and fits no process.
+ */
+export function startOf(started: string): string {
+  const at = Date.parse(started);
+  return Number.isNaN(at) ? started : new Date(at).toISOString();
+}
+
 function readList(output: string): Listed[] {
   return output.split('\n').flatMap((line) => {
     const [, pid, parent, group, started, program] = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+\s+\S+\s+\S+\s+\S+\s+\S+)\s+(.*)$/.exec(line) ?? [];
-    return pid ? [{ pid: Number(pid), parent: Number(parent), group: Number(group), started: started!, program: program!.trim() }] : [];
+    return pid ? [{ pid: Number(pid), parent: Number(parent), group: Number(group), started: startOf(`${started} UTC`), program: program!.trim() }] : [];
   });
 }
 
@@ -235,11 +244,11 @@ export class ProcessTree {
     return this.staying.size > 0;
   }
 
-  /** Whether something that the agent began in a command would end with the agent itself. */
-  async hasUnderAgent(commands: Command[]): Promise<boolean> {
+  /** What the agent began in a command and would end with the agent itself. */
+  async underAgent(commands: Command[]): Promise<Listed[]> {
     await this.lookNow();
     const all = (await listAll()).filter((one) => this.isKnown(one));
-    return this.isHeld(all, all.filter(({ pid }) => this.stays(pid, commands)).map(({ pid }) => pid));
+    return all.filter(({ pid }) => this.stays(pid, commands) && this.isHeld(all, [pid]));
   }
 
   /** What still runs of what stayed, and what that started since. The rest is forgotten. */

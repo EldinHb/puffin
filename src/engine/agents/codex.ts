@@ -100,6 +100,10 @@ interface UserConfig {
   mcp_servers?: Record<string, unknown> | null;
 }
 
+/** One `&` that puts something in the background. In a text it only means a remark too many. */
+const IN_BACK = /(?<![&>|<\\])&(?![&>\d])/;
+const ENDS_WITH_COMMAND = 'Codex ends everything that a command puts in the background with `&` as soon as that command returns, also with `nohup`. If it has to go on, run it again as an ordinary command and leave its session open. Do not say that it runs before you saw that it answers.';
+
 export class CodexAgent implements AgentAdapter {
   readonly worksAlone = true;
   /** It ends everything in the group of a command when that returns. Only what is still going on in a session lives on. */
@@ -506,6 +510,8 @@ class CodexTurn {
     if (this.added === null) await this.giveMessages();
     const command = this.guard.wall && call.tool_name === 'Bash' ? commandIn(call.tool_input.command) : null;
     const notes = command !== null ? (await Promise.all([...this.places.branches].map(([repository, branches]) => settleBranches(repository, branches, command).catch(() => [])))).flat() : [];
+    // It says so before the agent tells the user that something runs.
+    if (call.tool_name === 'Bash' && !this.turn.isAlone && !isMember(this.turn) && IN_BACK.test(commandIn(call.tool_input.command) ?? '')) notes.push(ENDS_WITH_COMMAND);
     return notes.length ? { hookSpecificOutput: { hookEventName, additionalContext: notes.join(' ') } } : {};
   }
 

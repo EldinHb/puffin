@@ -1,10 +1,12 @@
+import { execFileSync, spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, beforeEach, expect, test } from 'vitest';
-import { identify } from '../src/engine/leftovers.ts';
-import { foundIn, plain } from '../src/engine/programs.ts';
+import { identify, startOf } from '../src/engine/leftovers.ts';
+import { foundIn, plain, Programs } from '../src/engine/programs.ts';
+import { Store } from '../src/engine/store.ts';
 import { eventually, online, replaced, start, startChat, stop, TestClient, until } from './engine-client.ts';
 
 // What an agent leaves running, with real processes. The scripted agent starts them as a command of an agent does.
@@ -152,6 +154,49 @@ test('the next engine goes on with them after a crash, and the chat says which e
   expect(client.chat(chatId)).not.toHaveProperty('programs');
 });
 
+test('what ended while the engine was away is told once, also when nothing is left', async () => {
+  let client = await online();
+  const chatId = await startChat(client, ask(program('web')));
+  await until(client, chatId, 'Done');
+  const web = await pidOf('web');
+  await eventually(() => expect(running(client, chatId)).toHaveLength(1));
+  stop();
+  process.kill(web, 'SIGKILL');
+  await start();
+  for (let count = 0; count < 2; count++) {
+    client = await crash();
+    await client.ask('loadChat', { chatId });
+    await sleep(500);
+    expect(client.chat(chatId).items.filter((item) => item.kind === 'step' && item.title === 'Stopped a program')).toHaveLength(1);
+  }
+});
+
+test('in another time zone it is still the same process, also when an earlier version wrote it down', async () => {
+  const usual = process.env.TZ;
+  const store = new Store(place);
+  try {
+    process.env.TZ = 'Asia/Tokyo';
+    const one = spawn('sleep', ['60'], { detached: true, stdio: 'ignore' });
+    pids.push(one.pid!);
+    const known = identify(one.pid!)!;
+    expect(Math.abs(Date.parse(known.started) - Date.now())).toBeLessThan(5000);
+    // As that version read it: in the zone of the moment.
+    const old = execFileSync('/bin/ps', ['-o', 'lstart=', '-p', String(one.pid)], { encoding: 'utf8', env: { LC_ALL: 'C', TZ: process.env.TZ } }).trim();
+    expect(startOf(old)).toBe(known.started);
+    process.env.TZ = 'America/New_York';
+    expect(identify(one.pid!)).toEqual(known);
+    process.env.TZ = 'Asia/Tokyo';
+    store.addProcess({ ...known, started: old });
+    await new Programs(store, () => []).takeUp(() => false);
+    expect(isAlive(one.pid!)).toBe(false);
+    expect(store.processes()).toEqual([]);
+  } finally {
+    if (usual === undefined) delete process.env.TZ;
+    else process.env.TZ = usual;
+    store.close();
+  }
+});
+
 test('what a turn started that a crash broke off is ended', async () => {
   let client = await online();
   const chatId = await startChat(client, ask(program('web'), ...Array<string>(20).fill('sleep 5')));
@@ -201,6 +246,28 @@ test('they end when Puffin quits, and not when an engine of another version take
   await eventually(() => expect(said(client, chatId)).toMatchObject({ title: 'Stopped a program', about: 'Puffin stopped this when it quit.' }));
 });
 
+test('the engine stays when a window comes while it ends them, and follows new ones', async () => {
+  let client = await online();
+  const chatId = await startChat(client, ask(program('web', 'deaf')));
+  await until(client, chatId, 'Done');
+  const pid = await pidOf('web');
+  await eventually(() => expect(running(client, chatId)).toHaveLength(1));
+  client.close();
+  stop();
+  await start(0, undefined, 300);
+  await eventually(() => expect(read('web-heard')).toContain('SIGTERM')); // It takes two seconds more.
+  client = await online(new TestClient());
+  await eventually(() => expect(isAlive(pid)).toBe(false));
+  await sleep(1000);
+  expect(replaced).not.toHaveBeenCalled();
+  await client.ask('sendMessage', { chatId, text: ask(program('next')) });
+  await eventually(() => expect(running(client, chatId)).toHaveLength(1));
+  const next = await pidOf('next');
+  client.close();
+  await eventually(() => expect(replaced).toHaveBeenCalled());
+  expect(isAlive(next)).toBe(false);
+});
+
 test('without the folder, the words of the agent around it, and what looks like a password', () => {
   const at = '/Users/a/copies/x/garden';
   const cases: [string, string, string][] = [
@@ -210,6 +277,8 @@ test('without the folder, the words of the agent around it, and what looks like 
     [`/bin/zsh -c source /x/snapshot.sh 2>/dev/null || true && eval 'echo '\\''a'\\''' < /dev/null && pwd -P >| /tmp/y`, '/bin/zsh', `echo 'a'`],
     ['/x/server --api-key abc --password=def TOKEN=ghi --port 80', '/x/server', 'server --api-key ••• --password=••• TOKEN=••• --port 80'],
     ['/x/server postgres://me:pw@localhost/db sk-ant-1234', '/x/server', 'server postgres://•••@localhost/db •••'],
+    ['/bin/zsh -c KEY=abc DB_PASS="a b" PORT=3000 npm run dev -- --token x1 --auth=y1', '/bin/zsh', 'KEY=••• DB_PASS=••• PORT=3000 npm run dev -- --token ••• --auth=•••'],
+    ['/usr/bin/curl -u me:pw https://me:p@w@localhost/x', '/usr/bin/curl', 'curl -u me:••• https://•••@localhost/x'],
   ];
   for (const [command, name, shown] of cases) expect(plain(command, name, [at])).toBe(shown);
 });

@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { ProblemError, toProblem, type Agent, type AgentMode } from '../../protocol/index.ts';
 import { killAfterLook, spawnRecorded } from '../leftovers.ts';
 import { logFault } from '../log.ts';
@@ -60,12 +61,13 @@ interface HookInput {
   cwd?: string;
   toolCall?: { id: string; name: string; args: ToolInput };
   result?: unknown;
+  /** Of Stop: nothing goes on in the background. */
+  fullyIdle?: boolean;
 }
 
 export class AntigravityAgent implements AgentAdapter {
   readonly mixesVoices = true;
-  /** Its turn does not end while a command that it put in the background itself goes on. */
-  readonly leavesRunning = `${IN_BACKGROUND} Do not let the tool itself put it in the background: your turn would not end before it does.`;
+  readonly leavesRunning = `${IN_BACKGROUND} Do not let the tool itself put it in the background: then your turn ends only when it does, or when it is a server.`;
   private modelNames = new Map<string, string>();
   /** With our hook, a folder for each turn. */
   private readonly hooksFolder: string;
@@ -149,6 +151,12 @@ class AntigravityTurn {
   private isGuarded = false;
   private hasToldSession = false;
   private fault: ProblemError | null = null;
+  /** It said its last word, and only waits for what it put in the background. */
+  private isWaiting = false;
+  /** The conversations of helpers that still work. */
+  private readonly busyHelpers = new Set<string>();
+  /** The turn is over, and Antigravity only stays for a server. */
+  private isLeft = false;
   /** The last message that went to Antigravity. One during its work takes the place of the one before. */
   private latest: Promise<{ stopReason: string }> | null = null;
   /** The user said no to a question of Antigravity itself, which ends its work. */
@@ -218,6 +226,7 @@ class AntigravityTurn {
       await this.open();
       await this.talk();
       await this.events.findStarted();
+      if (this.isLeft) return;
       // Then it writes the last of its memory, and exits.
       this.peer.end();
       closeSoon();
@@ -231,9 +240,14 @@ class AntigravityTurn {
     } finally {
       clearTimeout(killTimer);
       signal.removeEventListener('abort', stop);
-      await this.kill();
-      this.server.close();
-      rmSync(this.hookFolder, { recursive: true, force: true });
+      if (!this.isLeft) await this.kill();
+      // As long as it is there, its hook has to say no.
+      const cleanUp = () => {
+        this.server.close();
+        rmSync(this.hookFolder, { recursive: true, force: true });
+      };
+      if (this.isLeft) void this.peer.closed.then(cleanUp);
+      else cleanUp();
     }
   }
 
@@ -256,7 +270,7 @@ class AntigravityTurn {
     mkdirSync(folder, { recursive: true, mode: 0o700 });
     const hook = { type: 'command', command: hookCommand(this.server.hookUrl), timeout: LONG_WAIT };
     const forTools = [{ matcher: '*', hooks: [hook] }];
-    writeFileSync(join(folder, 'hooks.json'), JSON.stringify({ [`puffin-${randomBytes(8).toString('hex')}`]: { PreInvocation: [hook], PreToolUse: forTools, PostToolUse: forTools } }), { mode: 0o600 });
+    writeFileSync(join(folder, 'hooks.json'), JSON.stringify({ [`puffin-${randomBytes(8).toString('hex')}`]: { PreInvocation: [hook], PreToolUse: forTools, PostToolUse: forTools, Stop: [hook] } }), { mode: 0o600 });
   }
 
   private checkAuto() {
@@ -334,6 +348,8 @@ class AntigravityTurn {
   }
 
   private say(text: string) {
+    this.isLeft = false;
+    this.isWaiting = false;
     this.latest = this.peer.call('session/prompt', { sessionId: this.sessionId, prompt: [{ type: 'text', text }] });
     this.latest.catch(() => {}); // Another one can take its place before anyone looks.
   }
@@ -342,7 +358,8 @@ class AntigravityTurn {
   private async finish() {
     for (;;) {
       const waited = this.latest!;
-      const { stopReason } = await waited;
+      const over = new AbortController();
+      const { stopReason } = await Promise.race([waited, this.onlyServes(over.signal)]).finally(() => over.abort());
       this.tellSession();
       this.reader.ended(waited === this.latest ? stopReason : 'end_turn', this.turn.signal.aborted);
       if (waited === this.latest) break;
@@ -350,8 +367,22 @@ class AntigravityTurn {
     this.latest = null;
   }
 
+  /**
+   * Its turn does not end while a command goes on that it put in the background itself. For a server that is for ever.
+   * So when it said its last word and a server is all that is left, the turn is over, and it only stays for that.
+   */
+  private async onlyServes(over: AbortSignal): Promise<{ stopReason: string }> {
+    for (;;) {
+      await sleep(1000, undefined, { signal: over, ref: false });
+      const isOver = () => this.isWaiting && !this.busyHelpers.size && !over.aborted;
+      if (!isOver() || !(await this.events.staysFor(true).catch(() => false)) || !isOver()) continue;
+      this.isLeft = true;
+      return { stopReason: 'end_turn' };
+    }
+  }
+
   private onNote(method: string, { update }: { update?: Update }) {
-    if (method !== 'session/update' || !update) return;
+    if (method !== 'session/update' || !update || this.isLeft) return;
     const { sessionUpdate, toolCallId, status } = update;
     const isWork = sessionUpdate === 'agent_message_chunk' || toolCallId !== undefined;
     // Its own hook runs first, so without that nothing has looked at what it does.
@@ -371,8 +402,14 @@ class AntigravityTurn {
     void this.kill();
   }
 
-  private async onHook({ hookEventName, conversationId, rootConversationId, artifactDirectoryPath, cwd, toolCall, result }: HookInput): Promise<object> {
+  private async onHook({ hookEventName, conversationId, rootConversationId, artifactDirectoryPath, cwd, toolCall, result, fullyIdle }: HookInput): Promise<object> {
+    // Its server ended, and it wants to work on that.
+    if (this.isLeft) return toolCall ? { decision: 'deny', reason: 'This turn is over.' } : { terminationBehavior: 'terminate' };
     this.isGuarded = true;
+    const hasStopped = hookEventName === 'Stop';
+    if (conversationId === rootConversationId) this.isWaiting = hasStopped && !fullyIdle;
+    else if (hasStopped && fullyIdle) this.busyHelpers.delete(conversationId);
+    else this.busyHelpers.add(conversationId);
     // It works on our message, so its conversation has that. Told earlier, a refusal before this would lose the message.
     if (!this.hasToldSession) this.tellSession();
     if (conversationId === rootConversationId && artifactDirectoryPath) this.guard.notesFolder = artifactDirectoryPath;
