@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import type { SavedElsewhere } from '../plugin-api/index.ts';
 import { ProblemError } from '../protocol/index.ts';
 import { branchOf, commitAsUser, commitAt, mergeCommits, mergeFrom, parentsOf, treeOf } from './commits.ts';
-import { asInput, git, hasOwnFilters, repositoryOf, settingsOf } from './git.ts';
+import { asInput, git, hasOwnFilters, nullIfNone, repositoryOf, settingsOf } from './git.ts';
 import { digestOf, isWithin, keptPlaceOf, linkNew, moveAside } from './kept.ts';
 import { logFault } from './log.ts';
 import type { Queue } from './queue.ts';
@@ -61,7 +61,7 @@ export class Moves {
     return this.inTop(repositoryId, async (top) => {
       const [branch, from] = await Promise.all([branchOf(top), headOf(top)]);
       if (!branch) throw new ProblemError('invalid', 'No branch is open, so there is nothing to pull into.', 'Switch to a branch first.');
-      const base = await git(top, ['merge-base', from, commit]).catch(() => null);
+      const base = await git(top, ['merge-base', from, commit]).catch(nullIfNone);
       if (base === commit) return [];
       let to = commit;
       if (base !== from) {
@@ -101,7 +101,7 @@ export class Moves {
         expected[path] = step ? step.new : now[path]!;
         source.digests[path] = step ? step.old : now[path]!;
         // Git may have forgotten what was staged long ago. The file itself is there.
-        const isKnown = !was || (await git(top, ['cat-file', '-e', was.oid]).then(() => true, () => false));
+        const isKnown = !was || (await git(top, ['cat-file', '-e', was.oid]).catch(nullIfNone)) !== null;
         return { path, from: to, to: isKnown ? was : to };
       }));
       return this.carryOut({ repositoryId, repository: top, branch: '', from, to: from, of: `${undo}-back`, files: { changes, now: expected, source } });

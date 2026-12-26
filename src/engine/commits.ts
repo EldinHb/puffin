@@ -1,6 +1,8 @@
 import { ProblemError } from '../protocol/index.ts';
-import { git, GitError, settingsOf, withOwnSettings, type Entry } from './git.ts';
+import { git, GitError, nullIfNone, settingsOf, withOwnSettings, type Entry } from './git.ts';
 import { shellEnv } from './shell-env.ts';
+
+export { nullIfNone };
 
 // Commits that the engine makes without touching a file.
 
@@ -74,12 +76,6 @@ export async function mergeFrom(repository: string, base: string, ours: string, 
   const [one, other] = await Promise.all([ours, theirs].map(async (tree) => hiddenCommit(repository, tree, [from])));
   return mergeCommits(repository, one!, other!);
 }
-
-/** Git looked and says that there is none. When it could not look, that is no answer. */
-export const nullIfNone = (error: unknown) => {
-  if (error instanceof GitError && (error.exitCode === 1 || error.isBroken)) return null;
-  throw error;
-};
 
 export const isAncestor = async (repository: string, one: string, of: string) => (await git(repository, ['merge-base', '--is-ancestor', one, of]).catch(nullIfNone)) !== null;
 

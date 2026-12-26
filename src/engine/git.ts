@@ -8,6 +8,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { ProblemError, visible, type ChangedFile, type Turn } from '../protocol/index.ts';
 import { cloneFiles } from './clone.ts';
 import { isInside, realPath } from './paths.ts';
+import { Places } from './places.ts';
 import { safePath, shellEnv } from './shell-env.ts';
 
 const REFS = 'refs/puffin/checkpoints';
@@ -18,7 +19,7 @@ const PAUSES = [0, 50, 100, 200, 400, 800];
 const CHANGED_MEANWHILE = /short read while indexing|file changed before we could read it|No such file or directory|Stale (NFS )?file handle|unable to (stat|index file)/i;
 
 /** What git says of a repository or an object that is not there, or that something wrote rubbish in. */
-const BROKEN = /not a git repository|must be run in a work tree|cannot use bare repository|not a valid object name|is corrupt|bad config|unknown repository extension|unexpected line in/i;
+const BROKEN = /not a git repository|must be run in a work tree|cannot use bare repository|not a valid (object|commit) name|is corrupt|bad config|unknown repository extension|unexpected line in/i;
 const FAILED_TO_LOOK = /Permission denied|Too many open files|Cannot allocate memory|out of memory|Input\/output error|temporarily unavailable|Interrupted|timed out|Device not configured|Stale/i;
 /** The system had no place for one more program, or for what this one needed. */
 const HAD_NO_PLACE = /Too many open files|Cannot allocate memory|out of memory|temporarily unavailable|cannot fork/i;
@@ -128,6 +129,11 @@ export const orElse = <T>(value: T) => (error: unknown): T => {
   if (error instanceof GitError && error.hasNoAnswer) throw error;
   return value;
 };
+/** Git looked and says that there is none. When it could not look, that is no answer. */
+export const nullIfNone = (error: unknown) => {
+  if (error instanceof GitError && (error.exitCode === 1 || error.isBroken)) return null;
+  throw error;
+};
 
 /** Commands that no hook goes with, so that there is nothing to turn off. */
 const RUNS_NO_HOOK = new Set(['rev-parse', 'config', 'init', 'check-ref-format', 'ls-files', 'diff-tree', 'cat-file', 'merge-base', 'rev-list', 'commit-tree', 'for-each-ref', 'pack-objects', 'unpack-objects', 'index-pack']);
@@ -175,29 +181,26 @@ async function hooksInSettings(folder: string, { env, isOurs, settings = [] }: G
 
 /**
  * How many run at the same time, for all chats together. Many places ask one thing for each file, and a system
- * that has to start thousands of programs at once refuses to start any, also those of the user.
+ * that has to start thousands of programs at once refuses to start any, also those of the user. What waits for
+ * another computer has places of its own, so that it never keeps an Accept or a look waiting.
  */
-const MOST_AT_ONCE = 24;
-let running = 0;
-const waiting: (() => void)[] = [];
-async function inTurn<T>(work: () => Promise<T>): Promise<T> {
-  if (running < MOST_AT_ONCE) running++;
-  else await new Promise<void>((go) => waiting.push(go)); // Who ends gives its place to the next.
-  try {
-    return await work();
-  } finally {
-    const next = waiting.shift();
-    if (next) next();
-    else running--;
-  }
-}
+const HERE = new Places(24);
+const OVER_THE_NETWORK = new Places(6);
+const placesFor = ([command, action]: string[]) =>
+  ['push', 'fetch', 'pull', 'clone', 'ls-remote'].includes(command!) || (command === 'lfs' && ['push', 'fetch', 'pull'].includes(action!)) ? OVER_THE_NETWORK : HERE;
 
 async function run(folder: string, args: string[], settings: [string, string][], { env, input, timeout, signal, isOurs, isWhole, isBytes, onText, seesAll }: GitOptions): Promise<string> {
   const caller = new Error(); // When git ends, the stack no longer says who asked.
   const shell = await shellEnv();
   const kept = ['HOME', 'USER', 'LOGNAME', 'TMPDIR', 'XDG_CONFIG_HOME'].flatMap((name) => (shell[name] ? [[name, shell[name]]] : []));
   const given = settings.flatMap(([key, value], index) => [[`GIT_CONFIG_KEY_${index}`, key], [`GIT_CONFIG_VALUE_${index}`, value]]);
-  return inTurn(() => new Promise((done, fail) => {
+  const began = Date.now();
+  const leave = await placesFor(args).take({ signal, timeout }).catch((error: Error) => {
+    throw new GitError(args[0]!, null, '', '', false, '', error.message);
+  });
+  // The time that it may take began when it was asked for.
+  const left = timeout && Math.max(1, timeout - (Date.now() - began));
+  return new Promise<string>((done, fail) => {
     const child = execFile(
       'git',
       args,
@@ -205,7 +208,7 @@ async function run(folder: string, args: string[], settings: [string, string][],
         cwd: folder,
         maxBuffer: 256 * 1024 * 1024,
         encoding: isBytes ? 'latin1' : 'utf8',
-        timeout,
+        timeout: left,
         signal,
         env: {
           ...Object.fromEntries([...kept, ...given]) as Record<string, string>,
@@ -244,7 +247,7 @@ async function run(folder: string, args: string[], settings: [string, string][],
     if (onText) child.stdout!.on('data', onText);
     child.stdin!.on('error', () => {}); // Git may stop before it read everything; its exit code tells.
     child.stdin!.end(input ?? '');
-  }));
+  }).finally(leave);
 }
 
 /** The top of the worktree this folder is in. Throws a "no-git" problem when there is none. */
@@ -339,7 +342,7 @@ export async function gitFoldersOf(folder: string): Promise<{ format: string; ow
   const ask = (...args: string[]) => git(folder, ['rev-parse', ...args]);
   const lines = (await ask('--show-object-format', '--absolute-git-dir', '--git-common-dir', '--show-toplevel').catch(() => '')).split('\n');
   // A name can have more than one line, and then nobody knows which is which.
-  const [format, own, common, top] = lines.length === 4 ? lines : await Promise.all([ask('--show-object-format'), ask('--absolute-git-dir'), ask('--git-common-dir'), ask('--show-toplevel').catch(() => null)]);
+  const [format, own, common, top] = lines.length === 4 ? lines : await Promise.all([ask('--show-object-format'), ask('--absolute-git-dir'), ask('--git-common-dir'), ask('--show-toplevel').catch(nullIfNone)]);
   return { format: format, own: realPath(own), common: realPath(resolve(folder, common)), top: top ? realPath(top) : null };
 }
 
@@ -741,7 +744,7 @@ export async function saveCheckpoint(repository: string, id: string, captured: C
 
 /** The commit alone, which nothing keeps yet. */
 export async function checkpointCommit(repository: string, { tree, staged }: Capture, message = 'Puffin checkpoint'): Promise<string> {
-  const head = await git(repository, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']).catch(orElse('')); // Without its commit it would look as if all of it is new.
+  const head = await git(repository, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']).catch(nullIfNone); // Without its commit it would look as if all of it is new.
   const parents = head ? ['-p', head] : [];
   if (staged) {
     parents.push('-p', await git(repository, ['commit-tree', staged, ...parents, '-m', 'Puffin checkpoint: what was staged']));
