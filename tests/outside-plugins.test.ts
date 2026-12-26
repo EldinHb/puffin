@@ -290,8 +290,7 @@ test('a start with a fresh database keeps plugins, and an older database gets th
   expect([next.one(), next.kept()]).toMatchObject([{ isOn: true, outside: { origin: { address: SIZE } } }, '1']);
   next.store.close();
   const db = new DatabaseSync(join(engine.top, 'puffin.db'));
-  const version = Number(db.prepare('pragma user_version').get()!.user_version);
-  db.exec(`drop table outsidePlugin; drop table pluginVersion; pragma user_version = ${version - 1}`);
+  db.exec(`drop table outsidePlugin; drop table pluginVersion; pragma user_version = 13`);
   db.close();
   const old = await start(engine.top);
   expect([old.one(), old.kept()]).toEqual([undefined, '1']);

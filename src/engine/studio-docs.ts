@@ -53,7 +53,7 @@ interface Offered {
 /** Everything that a plugin from outside can use. */
 export function offered(contracts: Record<string, Contract>): Offered[] {
   const open = new Set(openToOthers());
-  return Object.entries({ [CORE]: core as Contract, ...contracts }).flatMap(([id, { calls, topics }]) => [
+  return Object.entries({ [CORE]: core, ...contracts }).flatMap(([id, { calls, topics }]) => [
     ...Object.entries(calls).map(([name, { permission, params, result }]): Offered => ({ key: `${id}.${name}`, way: 'call', permission, params, gives: result })),
     ...Object.entries(topics).map(([name, { permission, params, value }]): Offered => ({ key: `${id}.${name}`, way: 'watch', permission, params, gives: value })),
   ]).filter(({ key }) => key.startsWith(`${CORE}.`) || open.has(key));
@@ -77,7 +77,7 @@ export function docsOf(topic: Topic, name: string | null, contracts: Record<stri
 }
 
 interface Shape {
-  type?: string;
+  type?: string | string[];
   const?: unknown;
   enum?: unknown[];
   anyOf?: Shape[];
@@ -99,6 +99,7 @@ export function typeOf(shape: Shape, room = ''): string {
   const some = shape.anyOf ?? shape.oneOf;
   if (some) return [...new Set(some.map((one) => typeOf(one, room)))].join(' | ');
   if (shape.allOf) return shape.allOf.map((one) => typeOf(one, room)).join(' & ');
+  if (Array.isArray(shape.type)) return shape.type.map((type) => typeOf({ ...shape, type }, room)).join(' | ');
   if (shape.type === 'array') {
     const inner = typeOf(shape.items ?? {}, room);
     return / [|&] /.test(inner) ? `(${inner})[]` : `${inner}[]`;
