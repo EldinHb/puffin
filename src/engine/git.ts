@@ -20,6 +20,8 @@ const CHANGED_MEANWHILE = /short read while indexing|file changed before we coul
 /** What git says of a repository or an object that is not there, or that something wrote rubbish in. */
 const BROKEN = /not a git repository|must be run in a work tree|cannot use bare repository|not a valid (object|commit) name|is corrupt|bad config|unknown repository extension|unexpected line in/i;
 const FAILED_TO_LOOK = /Permission denied|Too many open files|Cannot allocate memory|out of memory|Input\/output error|temporarily unavailable|Interrupted|timed out|Device not configured|Stale/i;
+/** The system had no place for one more program, or for what this one needed. */
+const HAD_NO_PLACE = /Too many open files|Cannot allocate memory|out of memory|temporarily unavailable|cannot fork/i;
 /** Only a warning of git, which then leaves out what is in there. */
 const CLOSED_FOLDER = /could not open directory '(.+?)\/?'/;
 
@@ -88,6 +90,8 @@ export class GitError extends Error {
   readonly closed: string | null;
   /** Git gave no reason that Puffin knows, so it may only have been the moment, such as a program that was killed. */
   readonly isUnexplained: boolean;
+  /** It did not start, was killed or got no place on the system. Then a failure says nothing about what was asked. */
+  readonly hasNoAnswer: boolean;
   /** As the system says it, so that everyone who knows that one knows this one. */
   readonly code?: 'ENOSPC';
 
@@ -113,6 +117,7 @@ export class GitError extends Error {
     if (isFull && (!known || UNSURE.test(known[1]))) this.code = 'ENOSPC';
     if (known?.[1] === FULL) this.code = 'ENOSPC';
     this.closed = CLOSED_FOLDER.exec(stderr)?.[1] ?? null;
+    this.hasNoAnswer = exitCode === null || HAD_NO_PLACE.test(stderr);
     this.isUnexplained = !known && !this.code && this.closed === null;
     this.reason = this.code ? FULL : this.closed !== null ? `The folder “${visible(this.closed)}” cannot be opened.` : known?.[1] ?? (this.isPassing ? 'Files kept changing while git read them.' : `“git ${command}” failed.`);
   }
