@@ -168,6 +168,9 @@ test.each([
   ['the browser alone', [NO_TEAMS, NO_PLUGINS], 11],
   ['the browser and plugins, without teams', [NO_TEAMS], 12],
   ['the browser and teams, without plugins', [NO_PLUGINS], 12],
+  ['the branch with teams', [NO_PLUGINS], 13],
+  ['the branch with plugins, before teams were there', [NO_TEAMS], 13],
+  ['the branch with plugins', [], 14],
 ])('data from %s opens with everything in it, and can keep all three', (_, missing, version) => {
   store.putChat(aChat('c', 'p'));
   const task = Task.parse({ id: 'task', chatId: 'c', number: 1, title: 'Water', text: 'Do it.', workerId: 'w', after: [], isReview: false, createdAt: 1, startedAt: null, question: null, handedInAt: null, summary: null, check: null, changes: [], takenInAt: null, findings: [], reviewedAt: null, droppedAt: null });

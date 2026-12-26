@@ -171,6 +171,7 @@ test('an agent of a team and one that Puffin runs by itself get nothing of plugi
   const namesOf = (chat: object, isWorker = false, permissions: unknown[] = ['agents:tools', 'agents:words']) =>
     new PluginTools({ plugins: () => [{ manifest: manifest(permissions), hash: 'h' }], chat: () => ({ id: 'c', projectId: 'p', repositories: [], ...chat }) as unknown as Chat, do: () => Promise.resolve('') }).toolsFor('c', { isWorker } as ToolTurn).length;
   expect([namesOf({}), namesOf({}, true), namesOf({ lead: {} }), namesOf({ byItself: {} }), namesOf({}, false, []), namesOf({}, false, ['agents:words'])]).toEqual([6, 0, 0, 0, 0, 1]);
+  expect(['working', 'stopped', 'done'].map((state) => namesOf({ team: { state } }))).toEqual([0, 0, 6]);
 });
 
 test('the played plugin for agents has no faults', async () => {

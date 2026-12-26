@@ -30,10 +30,11 @@ export class PluginTools {
 
   constructor(private readonly around: ToolsAround) {}
 
-  /** Of one turn. An agent of a team, and one that Puffin runs by itself, get nothing of plugins. */
+  /** Of one turn. An agent of a team, also its lead until the team is done, and one that Puffin runs by itself, get nothing of plugins. */
   toolsFor(chatId: string, turn: ToolTurn): AgentTool[] {
     const chat = this.around.chat(chatId);
-    if (!chat || chat.byItself || chat.lead || turn.isWorker) return [];
+    const isInTeam = chat?.lead || turn.isWorker || (chat?.team && chat.team.state !== 'done');
+    if (!chat || chat.byItself || isInTeam) return [];
     const all = this.around.plugins();
     const refused = new Set<string>();
     const tools = all.filter(({ manifest }) => manifest.permissions.includes('agents:tools')).flatMap((plugin) =>

@@ -94,7 +94,7 @@ Asked in the fixed window of the prototype, answered over a channel that no plug
 | Ask | Free | Asks each time. After a no, not again in that turn |
 | Accept edits, Auto | Free | Asks once per chat |
 | Full access | Free | Free |
-| A worker, a watch | None at first | None at first |
+| A worker, a lead until its team is done, a watch | None at first | None at first |
 
 - **Puffin without added plugins** (after two crashes, or with Shift) counts in the engine too: `leaveOutPlugins`. No agent gets anything of them until Puffin is opened as usual.
 - **Words of a plugin never widen a mode**, and none can choose a mode.
