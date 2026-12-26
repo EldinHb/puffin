@@ -1,3 +1,4 @@
+import type { Left } from './from-before.ts';
 import type { Closed, Ran } from './run-command.ts';
 import { ProblemError, type ChangedRepository, type Chat, type FileDiff, type Kept, type Problem, type Repository, type ResultItem, type Task, type Turn, type Worktree } from '../protocol/index.ts';
 
@@ -37,6 +38,7 @@ export interface Copies {
   refill(chat: Chat, repositoryId: string): Promise<void>;
   /** Call it after the first setup of a copy: what that changed does not count as work of the agent. Returns those files. */
   afterSetup(chat: Chat, repositoryId: string): Promise<string[]>;
+  markSaid(chat: Chat, turn: Turn, unsaid: Unsaid[]): Promise<void>;
   /** Whether the copy that the chat had is still there. */
   isThere(copy: Worktree): boolean;
   /** Runs a setup or test command in a copy. Rejects when `signal` aborts. In a sandbox it writes only in the copy, and reaches only this computer. With `opened` it finds nothing of the user either, but this: see `private.ts`. */
@@ -47,8 +49,8 @@ export interface Copies {
   checkOpen(path: string): Promise<void>;
   /** Makes the copy a clean one of this commit, which is in the repository of the user. From here on only what changes after it is work of the agent. */
   placeAt(chat: Chat, commit: string): Promise<void>;
-  /** What this result of the first repository holds, as one commit on where its work began, in the name of the user. It is on no branch. Null when that is nothing. */
-  commitWork(chat: Chat, result: ResultItem, message: string): Promise<string | null>;
+  /** What this result of the first repository holds, as one commit on where its work began, in the name of the user. It is on no branch. Null when that is nothing. `asks` names what was in the copy before the agent began and is in it all the same. Null when nobody looked. */
+  commitWork(chat: Chat, result: ResultItem, message: string): Promise<{ commit: string; asks: string[] | null } | null>;
   /** Keeps how the copies are before the agent works in this turn. Returns what is not covered. */
   begin(chat: Chat, turn: Turn): Promise<Turn['checkpointGaps']>;
   /**
@@ -82,15 +84,17 @@ export interface Copies {
   keepBranches(chat: Chat): Promise<{ repositoryId: string; name: string; as: string }[]>;
   /**
    * For a team: before a turn of a worker. A new task, and every review, begins with all that the lead has.
-   * With `isClean` it begins with nothing else, because the task before it was dropped.
+   * What the worker did for tasks that are `dropped` goes to what is kept, and all its other work stays. Returns
+   * the files in which that could not be told apart: those have both, as files that clash.
    */
-  startTask(worker: Chat, lead: Chat, task: Task, isClean: boolean): Promise<void>;
+  startTask(worker: Chat, lead: Chat, task: Task | null, dropped: string[]): Promise<string[]>;
   /**
    * Brings the work of the lead into the copies of a worker that handed in, and returns what clashes there
    * and what the worker itself changed. With `isRight` it heard of the clashes before, and handed in again:
-   * then a file without conflict markers is as it should be.
+   * then a file without conflict markers is as it should be. What is `dropped` goes as in `startTask`,
+   * and `ofDropped` are those of the clashes that came from that.
    */
-  bringUp(worker: Chat, lead: Chat, task: Task, isRight: boolean): Promise<{ clashes: string[]; changes: Task['changes'] }>;
+  bringUp(worker: Chat, lead: Chat, task: Task, isRight: boolean, dropped: string[]): Promise<{ clashes: string[]; ofDropped: string[]; changes: Task['changes'] }>;
   /** Call it before the tests run in the copies of a worker. What they leave behind goes before anyone works there or looks at them, also after a crash; what git does not ignore of it is kept, because someone can have made it. */
   beforeTests(worker: Chat, task: Task): Promise<void>;
   /**
@@ -137,6 +141,12 @@ export interface Accepted extends NonNullable<ChangedRepository['accepted']> {
   clashing?: string[];
 }
 
+export interface Unsaid {
+  repositoryId: string;
+  notes: string[];
+  paths: Left[];
+}
+
 export interface Finished {
   /** Only those that differ from the user's. `message` is that of the agent's own commit, when it made one for all of it. */
   repositories: (Pick<ChangedRepository, 'repositoryId' | 'files' | 'clashes' | 'gaps' | 'skippedHooks' | 'notes'> & { message: string | null })[];
@@ -144,6 +154,8 @@ export interface Finished {
   isNew: boolean;
   /** What changed in this turn in the copies that the chat may only read. It is not in the result. */
   leftOut: { repositoryId: string; paths: string[] }[];
+  /** What was in the copies before the agent began and is not in the result, with the notes about it, as far as the chat never said it. Call `markSaid` once it did. */
+  unsaid?: Unsaid[];
   /** Branches in the copies that got commits in this turn, which are not in the result. The user's own did not change. */
   branches: { repositoryId: string; names: string[] }[];
   /** The new `worktree.kept` of each copy. */

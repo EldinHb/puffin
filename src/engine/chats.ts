@@ -117,7 +117,7 @@ interface RunningTurn {
   /** When the agent last gave a sign of life. */
   aliveAt: number;
   /** Steps that are going on, by the agent's own key, and since when. */
-  doing: Map<string, { command: string | null; since: number }>;
+  doing: Map<string, { command: string | null; title: string; since: number }>;
 }
 
 type NewStep = Omit<StepItem, 'id' | 'chatId' | 'turnId' | 'number' | 'createdAt'>;
@@ -129,6 +129,8 @@ const stillChanging = () => new ProblemError('busy', 'Puffin is still changing t
 /** Chats and their turns: starting, stopping, answering, and storing what agents do. */
 export class Chats {
   private adapters: AgentAdapter[] = [];
+  /** An agent that said that nobody is signed in says that somebody is. */
+  onSignedIn: (agentId: string) => void = () => {};
   /** Turns in which nobody was signed in, before the agent did anything. */
   private readonly empty = new Set<string>();
   private readonly agents = new Map<string, { adapter: AgentAdapter; agent: Agent; /** How often in a row it said that nobody is signed in. */ noes: number }>();
@@ -142,6 +144,8 @@ export class Chats {
   private readonly changing = new Set<string>();
   /** Of those, where a message of the user waits instead of being refused. */
   private readonly held = new Set<string>();
+  /** Those of which the messages from that time go to the agent once their files were looked at. */
+  private readonly toSend = new Set<string>();
   /** Of those, where somebody has to look at the work afterwards. */
   private readonly toShow = new Set<string>();
   /** By chat: a copy that is made again because the user looks at it. */
@@ -214,9 +218,15 @@ export class Chats {
       this.held.delete(chatId);
       if (this.store.isOpen) {
         this.showLate(chatId);
-        this.sendHeld(chatId);
+        this.toSend.add(chatId);
+        this.sendLate(chatId);
       }
     }
+  }
+
+  /** What the user wrote while the copies were changing. Not while they are looked at: a turn cannot begin then, and this comes again after it. */
+  private sendLate(chatId: string) {
+    if (!this.changing.has(chatId) && this.toSend.delete(chatId)) this.sendHeld(chatId);
   }
 
   /** After a crash, or when a team stops while its lead does nothing. */
@@ -234,6 +244,7 @@ export class Chats {
     if (this.store.isOpen) {
       this.teams?.looked(id);
       this.showLate(id);
+      this.sendLate(id);
     }
     this.teams?.next(id); // It may be going on again.
   }
@@ -345,6 +356,7 @@ export class Chats {
     const agent = noes ? this.inDoubt(said, noes) : said;
     if (!noes && !agent.problem) this.rememberModels(agent);
     this.agents.set(agent.id, { adapter, agent, noes });
+    if (before?.noes && !said.problem) this.onSignedIn(agent.id);
     if (!isDeepStrictEqual(before?.agent, agent)) this.store.announce({ type: 'agent', agent: this.shown(agent) });
   }
 
@@ -359,6 +371,8 @@ export class Chats {
     return isSignedOut(said.problem) ? said.problem : null;
   }
 
+  /** What the last turn said about files that it leaves out and that no card names. */
+  leftOut = (chatId: string) => this.results?.leftIn(chatId) ?? null;
   /** The turn ended before the agent did anything that the chat shows. After a restart that is not known any more. */
   didNothing = (turnId: string) => this.empty.has(turnId);
 
@@ -418,7 +432,7 @@ export class Chats {
 
   /** True when nothing is going on, also not a turn that waits for the user. */
   isIdle(): boolean {
-    return this.running.size === 0 && !this.isBusy() && !this.teams?.isAnyAtWork();
+    return this.running.size === 0 && !this.isBusy() && !this.teams?.atWork().length;
   }
 
   private isBusy(): boolean {
@@ -434,9 +448,18 @@ export class Chats {
     return isTeam ? 'working' : 'still';
   }
 
+  /** Looks only at chats in which something can go on, however many there are. */
+  atWork(): Map<string, 'working' | 'asking'> {
+    const busy = new Set([...[...this.running.keys()].map((id) => this.store.chat(id)?.lead?.chatId ?? id), ...(this.teams?.atWork() ?? [])]);
+    return new Map([...busy].flatMap((id) => {
+      const now = this.now(id);
+      return now === 'still' ? [] : [[id, now] as const];
+    }));
+  }
+
   /** True when something goes on that does not wait for the user. */
   isWorking(): boolean {
-    return this.isBusy() || [...this.running.values()].some((turn) => turn.waiting.size === 0) || (this.running.size === 0 && !!this.teams?.isAnyAtWork());
+    return this.isBusy() || [...this.running.values()].some((turn) => turn.waiting.size === 0) || (this.running.size === 0 && !!this.teams?.atWork().length);
   }
 
   /** `read` gives what others wrote about its source. When that does not work, there is no chat. */
@@ -565,7 +588,7 @@ export class Chats {
   }
 
   /** What the agent made by itself in the last turn, as a commit for whoever sends it. */
-  async workOf(chatId: string, messageFor: (proposed: string) => string): Promise<{ commit: string; message: string; files: ChangedFile[] } | null> {
+  async workOf(chatId: string, messageFor: (proposed: string) => string): Promise<{ commit: string; message: string; files: ChangedFile[]; asks: string[] | null } | null> {
     const chat = this.chat(chatId);
     if (!chat.byItself) throw new ProblemError('invalid', 'The user accepts the work of this chat themselves.');
     const turn = this.store.lastTurn(chatId)!;
@@ -575,8 +598,8 @@ export class Chats {
     return this.change(chatId, async () => {
       const [{ files, message: proposed }] = result.repositories as [ChangedRepository];
       const message = messageFor(proposed);
-      const commit = await this.copies!.commitWork(chat, result, message);
-      return commit === null ? null : { commit, message, files };
+      const work = await this.copies!.commitWork(chat, result, message);
+      return work && { ...work, message, files };
     });
   }
 
@@ -737,7 +760,9 @@ export class Chats {
   answerTeam(ask: AskId, answer: Params<'answerTeam'>['answer'], text: string | null) {
     const { item, resolve } = this.openItem(ask, 'team');
     if (answer) this.teams!.check(item, answer);
-    let said = `The user does not want this team.${text ? ` They say: ${text}` : ' Go on alone.'}`;
+    let said = item.isMore
+      ? [`The user does not want more workers. ${this.teams!.goesOn(item.chatId)}`, ...(text ? [`They say: ${text}`] : [])].join('\n')
+      : `The user does not want this team.${text ? ` They say: ${text}` : ' Go on alone.'}`;
     this.store.write(() => {
       this.store.putItem({ ...item, state: 'answered', answer: { isStarted: answer !== null, text } });
       if (!answer) return;
@@ -1457,7 +1482,7 @@ export class Chats {
         begun();
         flush();
         if (given.state !== 'working') running.doing.delete(key);
-        else if (!running.doing.has(key)) running.doing.set(key, { command: given.action === 'command' ? (given.detail ?? given.title) : null, since: Date.now() });
+        else if (!running.doing.has(key)) running.doing.set(key, { command: given.action === 'command' ? (given.detail ?? given.title) : null, title: visible(given.title), since: Date.now() });
         const step = { ...given, title: visible(given.title), detail: given.detail && visible(given.detail), note: given.note ? visible(given.note) : null, helper: given.helper ? visible(given.helper) : null };
         const before = store.item(itemIds.get(key) ?? '');
         if (before?.kind === 'step') store.putItem({ ...before, ...step });

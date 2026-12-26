@@ -146,7 +146,7 @@ Only you make or change one; an agent has no tool for it. **A run is an ordinary
 | Asleep, off, or Puffin not running at the time | Due, and starts once afterwards; the page says “Meant for 09:00”. Three missed days are one run |
 | The last run still works, or waits for you | Due, and starts when that turn ends. Two never overlap. A result that you did not accept holds nothing up |
 | No copy possible: a folder without git, or a repository without a commit | Refused when it is saved or turned on. When it happens later: due, with the reason and the way out. A run never works in your own folder |
-| Agent missing or signed out, no trust, folder away | Due, with the reason and the way out. Starts when it is solved; an agent is looked at again every 5 minutes, and at once when you come back to the window or do something in a chat |
+| Agent missing or signed out, no trust, folder away | Due, with the reason and the way out. Starts when it is solved; an agent is looked at again every 5 minutes, and at once when you come back to the window or do something in a chat, or when Puffin hears that somebody signed in |
 | The project is gone | The schedule turns itself off and says why |
 | You change the time, or turn it on | Counts from now. Earlier times are not made up for |
 | You turn it off, remove it or change it while it starts | Counts until the moment that its chat is made |

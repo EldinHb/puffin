@@ -21,16 +21,20 @@ const run = (command: string, cwd: string, signal: AbortSignal) =>
 
 /** What the workers were told, in order. */
 let heard: string[] = [];
+/** What the reviewer finds, each time. */
+let reviews: { task: string; text: string }[][] = [];
 const teamAgent = agentThat(async ({ prompt, repositories: [{ folder }], team, signal }, events) => {
   events.session('talk');
   const text = withoutMarks(prompt ?? '');
   if (team?.role === 'reviewer') {
     events.text('seen', await run('cat *.txt', folder, signal));
-    team.review([]);
+    team.review(reviews.shift() ?? []);
   } else if (team?.role === 'worker') {
     heard.push(text);
-    const given = /Your task: .*?\n\n(.*)$/s.exec(text)?.[1];
-    if (given !== undefined) tasks.set(folder, given);
+    const [, title, given] = /Your task: (.*?)\n\n(.*)$/s.exec(text) ?? [undefined, /your task “(.*?)”/.exec(text)?.[1]];
+    if (given !== undefined) tasks.set(folder, given).set(`${folder} ${title}`, given);
+    // One that comes back can be another than the last.
+    else if (title !== undefined) tasks.set(folder, tasks.get(`${folder} ${title}`)!);
     const [first, then] = tasks.get(folder)!.split(' THEN ');
     events.text('output', (await run(given === undefined ? then! : first!, folder, signal)) || 'done');
     if (tasks.get(folder)!.includes('is not needed')) team.askLead('This is not needed. What now?');
@@ -39,13 +43,15 @@ const teamAgent = agentThat(async ({ prompt, repositories: [{ folder }], team, s
     team!.changeTasks({ add: [], drop: ['Ones task'], give: [] });
   } else if (text.startsWith('{')) {
     events.text('answer', await team!.propose(JSON.parse(text) as Plan));
-  } else if (text.startsWith('You lead a team')) events.text('told', 'It is together.');
+  } else if (text.includes('The user writes:')) events.text('output', (await run(text.split('The user writes:').at(-1)!, folder, signal)) || 'done');
+  else if (text.startsWith('You lead a team')) events.text('told', 'It is together.');
   else events.text('output', (await run(text, folder, signal)) || 'done');
 });
 const tasks = new Map<string, string>();
 
 beforeEach(async () => {
   heard = [];
+  reviews = [];
   tasks.clear();
   stop();
   await start(0, teamAgent, undefined, (store) => Object.assign(copiesOf(store), { isBusy: () => false })); // Not by how busy this one is now.
@@ -88,7 +94,7 @@ const isDone = ({ client, chatId }: Team) =>
     expect(client.chat(chatId).turns.at(-1)!.state).toBe('done');
   }, 280_000); // Many turns, on a computer that can be busy.
 
-async function openProject(settings: { test?: string; setup?: string } = {}) {
+async function openProject(settings: { test?: string; setup?: string; copies?: string[] } = {}) {
   const client = await online();
   await eventually(() => expect(client.state.agents).toHaveLength(1));
   const projectId = await openTrusted(client, project);
@@ -486,4 +492,64 @@ test('what a worker did for a task that is dropped does not come in with its nex
   const items = () => client.chat(team.chatId).team!.workers.find((one) => one.chat.title === 'One')!.items;
   await eventually(() => expect(items().length).toBeGreaterThan(0));
   expect(items()).toContainEqual(expect.objectContaining({ kind: 'step', title: 'Keep what was done for the dropped task', about: expect.stringContaining('wrong.txt') as string }));
+});
+
+test('nor under an earlier task of the same worker that the review sends back', async () => {
+  const { client, projectId } = await openProject();
+  const plan = JSON.parse(planOf({ One: 'echo is not needed > wrong.txt; echo wrong >> a.txt; echo wrong >> first.txt', Two: 'echo two > two.txt' })) as Plan;
+  plan.tasks.unshift({ title: 'First', text: 'echo first > first.txt THEN echo better >> first.txt', worker: 'One', after: [] });
+  reviews = [[{ task: 'First', text: 'It can be better.' }]];
+  const team = await together(client, projectId, JSON.stringify(plan), { withReview: true });
+  await isDone(team);
+  expect(filesIn(team)).toEqual(['added first.txt', 'added two.txt']);
+  expect(read('first.txt', team.copy('Lead'))).toBe('first\nbetter\n');
+  const { kept } = await client.ask('listKept', {});
+  expect(kept.filter(({ kind }) => kind === 'brought-back').flatMap(({ place }) => readdirSync(place)).sort()).toEqual(['a.txt', 'first.txt', 'wrong.txt']);
+});
+
+test('what the user writes right after Stop, while a task comes in, goes to the lead by itself', async () => {
+  stop();
+  let atTake = () => Promise.resolve();
+  await start(0, teamAgent, undefined, (store) => {
+    const copies = Object.assign(copiesOf(store), { isBusy: () => false });
+    const takeIn = copies.takeIn.bind(copies);
+    copies.takeIn = async (...given) => {
+      await atTake();
+      return takeIn(...given);
+    };
+    return copies;
+  });
+  const { client, projectId } = await openProject();
+  const team = await together(client, projectId, { One: 'sleep 1; echo one > one.txt', Two: 'sleep 60' });
+  atTake = async () => {
+    await client.ask('stopTurn', { chatId: team.chatId });
+    await client.ask('sendMessage', { chatId: team.chatId, text: 'echo later > later.txt' });
+    expect(client.chat(team.chatId).chat.waiting).toHaveLength(1);
+  };
+  await eventually(() => expect(filesIn(team)).toEqual(['added later.txt', 'added one.txt']), 60_000);
+  expect(client.chat(team.chatId).chat.waiting).toEqual([]);
+  expect(client.chat(team.chatId).chat.team!.state).toBe('stopped');
+});
+
+test('what was in the copies before the team began stays out of its result, and what a worker changed of it is named', async () => {
+  write('.gitignore', 'out/\n*.cfg\n');
+  git('add', '.');
+  git('commit', '-qm', 'ignore');
+  for (const name of ['local', 'other', 'third']) write(`${name}.cfg`, `the private words of the user in ${name}\n`);
+  const { client, projectId } = await openProject({ setup: 'mkdir -p out; echo built > out/app.js', copies: ['local.cfg', 'other.cfg', 'third.cfg'] });
+  const team = await together(client, projectId, {
+    One: 'echo "# nothing" > .gitignore; mv local.cfg shown.cfg; echo more >> other.cfg; echo mine > out/mine.js; mv out moved',
+    Two: 'echo two > two.txt; git add -f out/app.js third.cfg; cp third.cfg same.txt',
+  });
+  await isDone(team);
+  expect(filesIn(team)?.sort()).toEqual(['added other.cfg', 'added same.txt', 'added shown.cfg', 'added two.txt', 'changed .gitignore']);
+  expect(result(team).repositories[0]!.notes).toEqual([
+    'Left out, because the setup made it: out/.',
+    'Left out, because Puffin copied them from your folder: local.cfg, third.cfg.',
+    'What the agent made in this folder stays in its copy: out/.',
+    'The same as third.cfg, which Puffin copied from your folder, so look whether others may see it: same.txt.',
+    'With what Puffin copied from your folder, because the agent changed or moved it, so look whether others may see it: other.cfg, shown.cfg.',
+  ]);
+  // Nothing of it is lost.
+  expect(['moved/app.js', 'moved/mine.js'].map((path) => read(path, team.copy('One')))).toEqual(['built\n', 'mine\n']);
 });

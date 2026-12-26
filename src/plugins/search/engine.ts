@@ -96,6 +96,7 @@ function optionsFor({ text, isPattern, matchCase, wholeWord, only }: Question, i
   return [
     ...(isInGit ? ['--untracked'] : ['--no-index']),
     '--exclude-standard', '--no-textconv', '-I', '-n', '-z', '--color=always',
+    '--no-column', '--no-full-name', // The settings of the user can have these on.
     isPattern ? '-P' : '-F', ...(matchCase ? [] : ['-i']), ...(wholeWord ? ['-w'] : []),
     '-e', text, '--',
     ...(yes.length ? yes.map((one) => `:()${one}`) : ['.']),

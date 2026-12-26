@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
@@ -72,7 +72,9 @@ export class GitHubStandIn {
       request.setEncoding('utf8').on('data', (piece: string) => (text += piece));
       request.on('end', () => {
         const { args, input } = JSON.parse(text) as { args: string[]; input: string };
-        response.end(JSON.stringify(standIn.answer(args, input)));
+        // Something can still ask when its test is over and the folder is gone.
+        const isOver = [...standIn.repos.values()].some((repo) => !existsSync(repo.git));
+        response.end(JSON.stringify(isOver ? { code: 1, output: '', said: 'error connecting to api.github.com\n' } : standIn.answer(args, input)));
       });
     });
     const standIn = new GitHubStandIn(server);

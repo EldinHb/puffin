@@ -5,7 +5,7 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { RUNS_PROGRAM } from './folder.ts';
-import { git, GitError, lfsStorage, quoted, settingsOf, type Setting } from './git.ts';
+import { git, GitError, lfsStorage, orElse, quoted, settingsOf, type Setting } from './git.ts';
 import { largeFilesIn } from './lfs.ts';
 import { cloneFolder } from './clone.ts';
 import { writeWhole } from './kept.ts';
@@ -88,17 +88,21 @@ export interface Kept {
  * its copy, as hidden refs below `kept`. So it stays when the copy goes, and a new copy has it again.
  */
 export async function keepOthers(top: string, repository: string, branch: string, kept: string): Promise<Kept[]> {
-  const [here, theirs, before, known, stash] = await Promise.all([
-    refsOf(top, 'refs/heads', 'refs/tags'), refsOf(repository), refsOf(repository, kept), knownRefs(top), git(top, ['rev-list', '--walk-reflogs', 'refs/stash']).catch(() => ''),
-  ]);
+  const [here, theirs, before, known] = await Promise.all([refsOf(top, 'refs/heads', 'refs/tags', 'refs/stash'), refsOf(repository), refsOf(repository, kept), knownRefs(top)]);
+  const tip = here.get('refs/stash')?.commit;
+  here.delete('refs/stash');
+  // Without a stash there is no such ref. With one a failure is no answer, or what is kept of it would go.
+  let stash = tip ? (await git(top, ['rev-list', '--walk-reflogs', 'refs/stash'])).split('\n').filter(Boolean) : [];
+  // Git says nothing about a list that is gone or that it cannot read. Then the ones that it had stay.
+  if (tip && !stash.length) stash = [tip, ...[...before].flatMap(([ref, { commit }]) => (ref.startsWith(`${kept}/stash/`) && commit !== tip ? [commit] : []))];
   const tips = new Set([...theirs.values()].map(({ commit }) => commit));
-  const now = new Map(stash.split('\n').filter(Boolean).map((commit, index) => [`${kept}/stash/${index}`, commit]));
+  const now = new Map(stash.map((commit, index) => [`${kept}/stash/${index}`, commit]));
   for (const [name, { commit, leadsTo, isTag }] of here) {
     if (leadsTo || name === `refs/heads/${branch}` || tips.has(commit) || known.get(name) === commit) continue;
     // A tag can have words of its own, also on a commit that the user has.
     if (isTag) now.set(`${kept}/${name.slice('refs/'.length)}`, commit);
     // The user has it when it is below one of theirs. It fails when they do not know it at all.
-    else if ((await git(repository, ['rev-list', '--max-count=1', commit, '--not', '--branches', '--tags', '--remotes']).catch(() => commit)) !== '') now.set(`${kept}/${name.slice('refs/'.length)}`, commit);
+    else if ((await git(repository, ['rev-list', '--max-count=1', commit, '--not', '--branches', '--tags', '--remotes']).catch(orElse(commit))) !== '') now.set(`${kept}/${name.slice('refs/'.length)}`, commit);
   }
   const changed = [...now].filter(([ref, commit]) => before.get(ref)?.commit !== commit);
   await bring(top, repository, changed.map(([, commit]) => commit));

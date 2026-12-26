@@ -3,8 +3,9 @@ import { readlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { SavedElsewhere } from '../plugin-api/index.ts';
 import { ProblemError, type KeptCommit } from '../protocol/index.ts';
+import { namesOf } from './clashes.ts';
 import { branchOf, commitAsUser, commitAt, mergeCommits, mergeFrom, parentsOf, treeOf } from './commits.ts';
-import { asInput, git, hasOwnFilters, repositoryOf, settingsOf } from './git.ts';
+import { asInput, git, hasOwnFilters, nullIfNone, repositoryOf, settingsOf } from './git.ts';
 import { keepAndGoBack, type GoingBack } from './go-back.ts';
 import { digestOf, isWithin, keptPlaceOf, statOf } from './kept.ts';
 import { logFault } from './log.ts';
@@ -64,7 +65,7 @@ export class Moves {
     return this.inTop(repositoryId, async (top) => {
       const [branch, from] = await Promise.all([branchOf(top), headOf(top)]);
       if (!branch) throw new ProblemError('invalid', 'No branch is open, so there is nothing to pull into.', 'Switch to a branch first.');
-      const base = await git(top, ['merge-base', from, commit]).catch(() => null);
+      const base = await git(top, ['merge-base', from, commit]).catch(nullIfNone);
       if (base === commit) return { saved: [], leftOut: [] };
       let to = commit;
       let leftOut: KeptCommit[] = [];
@@ -233,9 +234,13 @@ export class Moves {
   }
 }
 
-/** As git does with a pull, so that `git reset ORIG_HEAD` goes back. */
+/** As git does with a pull, so that `git reset ORIG_HEAD` goes back. What is done stays done without it. */
 async function noteOld({ repository: top, note, from, to }: Take) {
-  if (note && (await headOf(top)) === to) await git(top, ['update-ref', 'ORIG_HEAD', from]).catch((error: unknown) => logFault('noting where a branch was', error));
+  try {
+    if (note && (await headOf(top)) === to) await git(top, ['update-ref', 'ORIG_HEAD', from]);
+  } catch (error) {
+    logFault('noting where a branch was', error);
+  }
 }
 
 /** What Accept says, for something that is no Accept. */
@@ -270,7 +275,7 @@ async function marksIn(top: string): Promise<Map<string, string>> {
 
 /** Git may have thrown away what was staged. Then it gets it again from the file that Puffin kept. */
 async function isInGit(top: string, { mode, oid, isOnlyNamed }: Entry, kept: string): Promise<boolean> {
-  if (isOnlyNamed || mode === A_REPOSITORY || (await git(top, ['cat-file', '-e', oid]).then(() => true, () => false))) return true;
+  if (isOnlyNamed || mode === A_REPOSITORY || (await git(top, ['cat-file', '-e', oid]).catch(nullIfNone)) !== null) return true;
   const file = statOf(kept);
   if (!file) return false;
   return (await git(top, ['hash-object', '-w', '--no-filters', ...(file.isSymbolicLink() ? ['--stdin'] : ['--', kept])], file.isSymbolicLink() ? { input: await readlink(kept) } : {})) === oid;
@@ -306,8 +311,7 @@ async function rebased(top: string, ours: string, theirs: string): Promise<{ to:
 }
 
 function inConflict(paths: string[]) {
-  const some = `${paths.slice(0, 3).join(', ')}${paths.length > 3 ? ` and ${paths.length - 3} more` : ''}`;
-  return new ProblemError('conflict', `Both sides changed the same lines in ${some}. Nothing was changed.`, 'Pull in a terminal, and solve it there.');
+  return new ProblemError('conflict', `Both sides changed the same lines in ${namesOf(paths)}. Nothing was changed.`, 'Pull in a terminal, and solve it there.');
 }
 
 /** Puffin starts no program that a repository names. Without it a file would come out as git keeps it. */

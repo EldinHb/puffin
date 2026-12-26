@@ -134,6 +134,8 @@ export interface Host {
   onActed(tell: () => void): () => void;
   /** Tells when the user comes back to the window, or writes or chooses something in a chat. Returns what ends it. */
   onUser(tell: () => void): () => void;
+  /** Tells when an agent that said that nobody is signed in says that somebody is, such as after signing in in a terminal. Returns what ends it. */
+  onSignedIn(tell: (agentId: string) => void): () => void;
   /** False while every window that follows something is hidden. `onActed` tells when that ends. */
   isInView(): boolean;
   /** `running` says something else now. After a call it is asked by itself. */
@@ -155,6 +157,8 @@ export interface Host {
     of(messageId: string): string | undefined;
     /** Whether an agent or its team works in it now, or all who are at it wait for the user in the middle of their turn. */
     now(chatId: string): 'still' | 'working' | 'asking';
+    /** The same for all chats at once: those that are not in it are still. For who asks about many. */
+    atWork(): Map<string, 'working' | 'asking'>;
     /**
      * `said` is what others wrote, for the agent. With `ofOthers` its repositories hold that commit, which has to
      * be in the repository of the user. Such a chat starts in the mode that asks most. With a `messageId` that
@@ -173,6 +177,8 @@ export interface Host {
     goOn(chatId: string, message: { text: string; source: Source; instructions?: string; commit?: string }): void;
     /** What the agent changed since that `commit`, as one commit in the name of the user, or null when nothing did. `message` makes the message of what the agent proposed. */
     work(chatId: string, message: (proposed: string) => string): Promise<Work | null>;
+    /** When `work` gives null: what the chat said about files that were in the copy before the agent began and that it leaves out, such as when the agent worked in there. */
+    leftOut(chatId: string): string | null;
     /** The tests of the project on what is in the copy, in the sandbox and without the user's keys and own files. Null when there are none. With `asksWhy` a failure says in `wants` what of the user was closed for them; that costs more. */
     runTests(chatId: string, asksWhy?: boolean): Promise<TestRun | null>;
     /** What the user opened for the agent and its tests in a chat that Puffin runs by itself. Rejects with a ProblemError for what cannot be, such as the whole home folder. */
@@ -203,6 +209,8 @@ export interface Work {
   commit: string;
   message: string;
   files: ChangedFile[];
+  /** Files in it that were in the copy before the agent began, such as private ones of the user, and that it changed. Ask the user before it goes anywhere. Null, or not there in what an earlier version kept, when nobody can tell. */
+  asks?: string[] | null;
 }
 
 /** A version of a file, and where Puffin has it now. */

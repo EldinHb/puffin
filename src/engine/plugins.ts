@@ -34,6 +34,7 @@ export class Plugins {
   private readonly told = new Map<string, string>();
   private readonly onActed = new Set<() => void>();
   private readonly onUser = new Set<() => void>();
+  private readonly onSignedIn = new Set<(agentId: string) => void>();
   private acting: NodeJS.Timeout | undefined;
   /** The windows that follow something. */
   private readonly windows = new Set<Watches>();
@@ -96,6 +97,10 @@ export class Plugins {
     this.acted();
     this.userActed();
   }
+
+  readonly signedIn = (agentId: string) => {
+    for (const tell of [...this.onSignedIn]) tell(agentId);
+  };
 
   /** The user is here, and did something. */
   userActed() {
@@ -238,6 +243,10 @@ export class Plugins {
         this.onUser.add(tell);
         return () => void this.onUser.delete(tell);
       },
+      onSignedIn: (tell) => {
+        this.onSignedIn.add(tell);
+        return () => void this.onSignedIn.delete(tell);
+      },
       changed: () => {
         if (this.halves.has(one.manifest.id)) this.tell(one); // Something of it can end after it was turned off.
       },
@@ -265,6 +274,7 @@ export class Plugins {
         get: (chatId) => store.chat(chatId),
         of: (messageId) => store.received(messageId) ?? undefined,
         now: (chatId) => this.chats.now(chatId),
+        atWork: () => this.chats.atWork(),
         start: (params, { said, ofOthers, title, schedule, mayStart } = {}) => this.chats.startChat(params, { ofOthers, title, schedule, mayStart, ...(said !== undefined && { read: () => Promise.resolve(said) }) }),
         cannotCopy: (projectId) => this.chats.cannotCopy(projectId),
         open: (params, { alone } = {}) => this.chats.openChat(params, alone),
@@ -273,6 +283,7 @@ export class Plugins {
         openFor: (chatId, places) => this.chats.openFor(chatId, places),
         stop: (chatId) => this.chats.stopTurn(chatId),
         signedOut: (agentId) => this.chats.signedOut(agentId),
+        leftOut: (chatId) => this.chats.leftOut(chatId),
         didNothing: (turnId) => this.chats.didNothing(turnId),
         afterTurn: (chatId) => {
           const turn = store.lastTurn(chatId);

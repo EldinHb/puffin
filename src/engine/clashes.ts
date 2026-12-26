@@ -2,7 +2,7 @@ import { basename, isAbsolute } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { ProblemError } from '../protocol/index.ts';
 import { sidesOf, type Merged } from './commits.ts';
-import { entriesOf, filesWith, git, isBinaryText, isLargeFile, withEntries, type Entry } from './git.ts';
+import { entriesOf, filesWith, git, isBinaryText, isLargeFile, linesWith, withEntries, type Entry } from './git.ts';
 
 // Which files still clash after newer commits came into a copy, until someone dealt with each of them.
 //
@@ -17,20 +17,41 @@ export interface Clash {
   markers: [line: string, most: number][];
   /** Of a merge that the agent began itself: git says when it is solved, for as long as the copy has that merge. */
   isOwn?: true;
+  /** It has no markers any more, but it is too large to tell whether that is enough. Git has to say it, or the user. */
+  isToAdd?: true;
   /** The user said that it is right as it is, and git keeps calling it open. */
   isSettled?: true;
+  /** It came from taking out what a worker of a team did for a dropped task, and not from the work of others. */
+  isOfDropped?: true;
   /** Dealt with. It stays in the list, because its markers can come back, such as from a stash. */
   isSolved?: true;
 }
 
 type Entries = Map<string, Entry>;
+const ofDropped = ({ isOfDropped }: Clash) => (isOfDropped ? { isOfDropped } : {});
 
 const MARKER = /^(<{7,}|\|{7,}|={7,}|>{7,})( .*)?$/;
 /** The only one of the markers that a text can have by itself, such as below a title. */
 const isMiddle = (line: string) => line.startsWith('=');
 
 const same = (one?: Entry, other?: Entry) => one?.oid === other?.oid && one?.mode === other?.mode;
-const textOf = (repository: string, entry?: Entry) => (entry && entry.mode !== '160000' ? git(repository, ['cat-file', 'blob', entry.oid], { isWhole: true }) : Promise.resolve(''));
+/** Git gives at most 256 MB at once. */
+const TOO_LARGE = 200 * 1024 * 1024;
+
+/**
+ * The text of a file. Of one that is too large only the lines that can be markers, because git puts those in a text of
+ * up to 1 GB. Whether that is a text at all is not known then.
+ */
+async function contentOf(repository: string, entry?: Entry): Promise<{ text: string; isTooLarge: boolean }> {
+  if (!entry || entry.mode === '160000') return { text: '', isTooLarge: false };
+  try {
+    return { text: await git(repository, ['cat-file', 'blob', entry.oid], { isWhole: true }), isTooLarge: false };
+  } catch (error) {
+    if (Number(await git(repository, ['cat-file', '-s', entry.oid]).catch(() => 0)) <= TOO_LARGE) throw error;
+    return { text: await linesWith(repository, entry.oid, '^(<{7}|[|]{7}|={7}|>{7})'), isTooLarge: true };
+  }
+}
+const textOf = async (repository: string, entry?: Entry) => (await contentOf(repository, entry)).text;
 
 function countMarkers(text: string) {
   const found = new Map<string, number>();
@@ -82,7 +103,7 @@ export async function clashesOf(repository: string, { tree, sides }: Merged, bef
   for (const clash of before) {
     for (const path of await placesOf(repository, tree, entries, clash)) {
       const added = clashes.get(path)?.markers.filter(([line]) => !clash.markers.some(([known]) => known === line)) ?? [];
-      clashes.set(path, { path, left: others.get(path) ?? entries.get(path)!, markers: others.has(path) ? [] : [...clash.markers, ...added] });
+      clashes.set(path, { path, left: others.get(path) ?? entries.get(path)!, markers: others.has(path) ? [] : [...clash.markers, ...added], ...ofDropped(clash) });
     }
   }
   return { tree: others.size ? await withEntries(repository, tree, others) : tree, clashes: [...clashes.values()] };
@@ -122,14 +143,16 @@ export async function unfinishedIn(top: string, tree: string, before: Clash[]): 
   const sides = sidesOf((await git(top, ['ls-files', '--unmerged', '-z'])).split('\0').filter(Boolean));
   if (!sides.size) return [];
   const { clashes } = await clashesOf(top, { tree, sides });
-  const open = await Promise.all(clashes.map(async ({ path, left, markers }) => {
+  const open = await Promise.all(clashes.map(async ({ path, left, markers }): Promise<boolean | 'to-add'> => {
     if (markers.length) return true;
     const { ours, theirs } = sides.get(path) ?? {};
-    const canHaveMarkers = ours && theirs && !(await Promise.all([ours, theirs].map((side) => textOf(top, side)))).some(isBinaryText);
+    const contents = await Promise.all([ours, theirs].map((side) => contentOf(top, side)));
+    if (contents.some(({ isTooLarge }) => isTooLarge)) return same(left, ours) || same(left, theirs) || 'to-add'; // Until git says that it is solved.
+    const canHaveMarkers = ours && theirs && !contents.some(({ text }) => isBinaryText(text));
     return !canHaveMarkers && (same(left, ours) || same(left, theirs));
   }));
   const isSettled = (clash: Clash) => before.some((one) => one.isSettled && one.path === clash.path && same(one.left, clash.left));
-  return clashes.flatMap((clash, index) => (open[index] ? [{ ...clash, isOwn: true as const, ...(isSettled(clash) && { isSettled: true as const }) }] : []));
+  return clashes.flatMap((clash, index) => (open[index] ? [{ ...clash, isOwn: true as const, ...(open[index] === 'to-add' && { isToAdd: true as const }), ...(isSettled(clash) && { isSettled: true as const }) }] : []));
 }
 
 const BEGIN = '\n{"clashes":';
@@ -142,7 +165,15 @@ export async function clashesIn(repository: string, commit: string): Promise<Cla
   return at < 0 ? [] : (JSON.parse(text.slice(at)) as { clashes: Clash[] }).clashes;
 }
 
-export const namesOf = (paths: string[]) => `${paths.slice(0, 5).join(', ')}${paths.length > 5 ? ` and ${paths.length - 5} more` : ''}`;
+/** Git puts `~` and a commit behind the name of a file when a folder of the other side has its place. */
+const ASIDE = /~[0-9a-f]{40}([0-9a-f]{24})?(_\d+)?$/;
+const withPlace = (path: string) => (ASIDE.test(path) ? `${path.replace(ASIDE, '')} (a file on one side and a folder on the other)` : path);
+/** The same for the agent, that finds the file in the copy under this name. */
+export const nameInCopy = (path: string) => (ASIDE.test(path) ? `${path} (that is the file ${path.replace(ASIDE, '')} of one side: on the other side it is a folder)` : path);
+export const namesOf = (paths: string[]) => `${paths.slice(0, 5).map(withPlace).join(', ')}${paths.length > 5 ? ` and ${paths.length - 5} more` : ''}`;
+/** For the card, about files that look solved while git does not say so. */
+export const toAdd = (paths: string[]) =>
+  `Git still lists ${namesOf(paths)} as not solved. Once ${paths.length === 1 ? 'it is right, add it' : 'they are right, add them'} in the copy with \`git add\`, or say that you solved ${paths.length === 1 ? 'it' : 'them'}.`;
 /** The same words on the card and at Accept. */
 export const stillClashing = (paths: string[]) =>
   new ProblemError('conflict', `${paths.length === 1 ? 'One file still clashes' : `${paths.length} files still clash`} with the newer commits: ${namesOf(paths)}.`, 'Let the agent go on, or solve it yourself in the copy. A file without conflict markers counts as solved when you change or delete it, or when you say that you solved it.');
@@ -153,4 +184,4 @@ export const withSolved = (now: Clash[], before: Clash[]): Clash[] => [
   ...before.flatMap(({ path, left, markers }) => (markers.length && !now.some((one) => one.path === path && isDeepStrictEqual(one.markers, markers)) ? [{ path, left, markers, isSolved: true as const }] : [])),
 ];
 /** For a copy that gets its files anew: git knows of no merge there. */
-export const inNewCopy = (clashes: Clash[]): Clash[] => clashes.filter(isOpen).map(({ path, left, markers }) => ({ path, left, markers }));
+export const inNewCopy = (clashes: Clash[]): Clash[] => clashes.filter(isOpen).map((clash) => ({ path: clash.path, left: clash.left, markers: clash.markers, ...ofDropped(clash) }));

@@ -120,6 +120,10 @@ export class ScriptedCopies implements Copies {
     return Promise.resolve();
   }
 
+  markSaid() {
+    return Promise.resolve();
+  }
+
   afterSetup() {
     return Promise.resolve([]);
   }
@@ -171,7 +175,7 @@ export class ScriptedCopies implements Copies {
   }
 
   commitWork() {
-    return Promise.resolve('c0ffee1'.repeat(6).slice(0, 40));
+    return Promise.resolve({ commit: 'c0ffee1'.repeat(6).slice(0, 40), asks: [] });
   }
 
   async run({ folder }: Worktree, command: string, __: boolean | { opened: string[] }, signal: AbortSignal) {
@@ -292,10 +296,10 @@ export class ScriptedCopies implements Copies {
   }
 
   startTask() {
-    return Promise.resolve();
+    return Promise.resolve([]);
   }
 
-  async bringUp(worker: Chat, lead: Chat) {
+  async bringUp(worker: Chat, lead: Chat): ReturnType<Copies['bringUp']> {
     await sleep(this.pace * 30);
     const copy = this.copy(worker.id);
     const title = copy.task.split('\n')[0]!;
@@ -303,7 +307,7 @@ export class ScriptedCopies implements Copies {
     const path = `src/${title.replaceAll(/\W+/g, '-')}.ts`;
     const changes: Task['changes'] = [{ repositoryId, files: [{ path, added: 12, removed: 0, change: 'added' }] }];
     copy.files = { [repositoryId]: changes[0]!.files };
-    return { clashes: this.goesWrong(copy, 'overlap') ? [path] : [], changes };
+    return { clashes: this.goesWrong(copy, 'overlap') ? [path] : [], ofDropped: [], changes };
   }
 
   takeIn(lead: Chat, worker: Chat) {

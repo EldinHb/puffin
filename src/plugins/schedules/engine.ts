@@ -100,6 +100,7 @@ class Schedules {
   private readonly waits = new Map<string, Waits>();
   private readonly endClock: () => void;
   private readonly endUser: () => void;
+  private readonly endSignedIn: () => void;
   private lookedAt = 0;
   /** When a due run may start, by schedule. After sleep that is a moment later, once for each run. */
   private readonly settles = new Map<string, { meantFor: Moment; at: number }>();
@@ -123,6 +124,9 @@ class Schedules {
     void this.look();
     this.endClock = clock.every(() => this.look());
     this.endUser = host.onUser(() => this.userIsHere());
+    this.endSignedIn = host.onSignedIn((agentId) => {
+      if (this.signIns.get(agentId)?.problem && this.signIns.delete(agentId)) void this.look();
+    });
   }
 
   /** They can have signed in, so an agent that said no is asked again. */
@@ -136,6 +140,7 @@ class Schedules {
     this.isStopped = true;
     this.endClock();
     this.endUser();
+    this.endSignedIn();
   }
 
   running(): string[] {
@@ -379,14 +384,16 @@ class Schedules {
   }
 
   /** The run that is not over. Not always the last one: the clock can have been set back since. */
-  private runningOf({ id }: Stored): Extract<Waits, { kind: 'run' }> | null {
-    const all = this.runsOf(id).map(({ chatId }) => ({ chatId, now: this.host.chats.now(chatId) }));
+  private runningOf({ id }: Stored, atWork = this.host.chats.atWork()): Extract<Waits, { kind: 'run' }> | null {
+    if (!atWork.size) return null;
+    const all = this.runsOf(id).map(({ chatId }) => ({ chatId, now: atWork.get(chatId) }));
     const run = all.find(({ now }) => now === 'working') ?? all.find(({ now }) => now === 'asking');
     return run ? { kind: 'run', chatId: run.chatId, isAsking: run.now === 'asking' } : null;
   }
 
   private working(): number {
-    return [...this.all.values()].filter((one) => this.runningOf(one)?.isAsking === false).length;
+    const atWork = this.host.chats.atWork();
+    return [...this.all.values()].filter((one) => this.runningOf(one, atWork)?.isAsking === false).length;
   }
 
   private runsOf(id: string): Run[] {
