@@ -52,6 +52,8 @@ test('after a copy is deleted, the next round has the work of the earlier one', 
   await ended(one.client, one.chatId, 2);
   expect([filesOf(one, 0), filesOf(one, 1)]).toEqual([['n.txt'], ['m.txt']]);
   expect([there('n.txt'), there('m.txt'), read('n.txt', copy(one as never).folder)]).toEqual(['1', '2', '1\n']);
+  // The agent proposed no message, and the words of the comments are not taken for one.
+  expect(gitIn(repo.git, 'log', '-2', '--format=%s', 'warm')).toMatch(/^(Work on the comments of pull request \d+\n?){2}$/);
 });
 
 test('a copy that is deleted within a round comes back with the work of that round and the earlier one', async () => {

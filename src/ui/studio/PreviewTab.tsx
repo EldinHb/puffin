@@ -11,6 +11,7 @@ import { useStore } from '../lib/store.ts';
 import { cx, plural } from '../lib/text.ts';
 import { AddsList } from '../manage/AddsList.tsx';
 import { PLUGIN } from '../manage/manage.ts';
+import { useOther } from '../manage/other.ts';
 import { Rights } from '../manage/Rights.tsx';
 import { isTabInView, openTab, workspace, type Tab } from '../panes/workspace.ts';
 import { openMenu, say } from '../shell/state.ts';
@@ -225,6 +226,7 @@ function Foot({ tab, value: { hash, manifest, findings } }: { tab: Tab; value: S
     }
     setDoing(null);
   };
+  const other = useOther(proposal);
   const review = () =>
     step('looking', async () => {
       const { proposal: found } = await request('lookAtStudio', { chatId });
@@ -258,6 +260,7 @@ function Foot({ tab, value: { hash, manifest, findings } }: { tab: Tab; value: S
       {proposal && (
         <Rights
           proposal={proposal}
+          other={other}
           isKept={false}
           manifest={proposal.manifest!}
           isBusy={doing !== null}

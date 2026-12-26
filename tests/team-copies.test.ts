@@ -149,6 +149,9 @@ test('what clashes comes back to the one who was later, with markers, and is not
   await comesIn(team, 'First');
   open();
   await isDone(team);
+  // The last turns of the lead begin with what its workers say. That is not what the commit is called.
+  expect(client.chat(team.chatId).turns.at(-1)!.startedBy).toBe('team');
+  expect(result(team).repositories[0]!.message).toBe('{"reason":"Side by');
   const later = heard.filter((text) => text.includes('You are Later'));
   expect(later).toHaveLength(2);
   expect(later[1]).toContain('Others changed the same lines meanwhile');

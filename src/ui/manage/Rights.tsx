@@ -5,10 +5,11 @@ import { FixedIcon } from '../components/Icon.tsx';
 import { showOver } from '../lib/focus.ts';
 import { enter } from '../lib/motion.ts';
 import { plural } from '../lib/text.ts';
+import { notUpdate } from './other.ts';
 import { addedWords, type Added } from './words.ts';
 
 /** The window that asks whether a plugin may do what it wants. It has the look of an approval, which no theme reaches. */
-export function Rights({ proposal, isKept, manifest, isBusy, problem, onYes, onClose }: { proposal: PluginProposal; isKept: boolean; manifest: Manifest; isBusy: boolean; problem: Problem | null; onYes: () => void; onClose: () => void }) {
+export function Rights({ proposal, other, isKept, manifest, isBusy, problem, onYes, onClose }: { proposal: PluginProposal; /** The plugin that this one could be taken for an update of. */ other: string | null; isKept: boolean; manifest: Manifest; isBusy: boolean; problem: Problem | null; onYes: () => void; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const no = useRef<HTMLButtonElement>(null);
   const { before, origin, commit } = proposal;
@@ -56,6 +57,11 @@ export function Rights({ proposal, isKept, manifest, isBusy, problem, onYes, onC
         )}
         {commit && <>, commit {commit.slice(0, 10)}</>}
       </p>
+      {other && (
+        <p className="more">
+          <Exact text={notUpdate(manifest.name, other)} />
+        </p>
+      )}
       <ReadAll label="What it may do, and what it adds">
         <div>
           {rights.filter(({ isMarked }) => isMarked).map((one) => (

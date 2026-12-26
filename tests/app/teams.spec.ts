@@ -55,10 +55,10 @@ test('the plan: who does what, how much they ask and the limit can be chosen, an
   await page.getByRole('button', { name: 'You approved the plan: 3 tasks, 2 agents' }).click();
   await expect(page.getByText('Backend: Fake Codex, Fake Codex Model')).toBeVisible();
   await expect(page.getByText('The team finished 3 tasks')).toBeVisible({ timeout: 40_000 });
-  await expect(page.locator('.composer:visible .use')).toContainText('of $10');
+  await expect(page.locator('.composer:visible .use')).toHaveText(/ of \$10$/);
 
   await propose(garden, 'Another team');
-  await expect(plan(garden).getByRole('button', { name: /^Limit: Stop at \$9\.\d\d/ })).toBeVisible();
+  await expect(plan(garden).getByRole('button', { name: 'Limit: Stop at $10', exact: true })).toBeVisible();
   await plan(garden).getByRole('textbox', { name: 'What should be different' }).fill('Only one agent');
   await plan(garden).getByRole('button', { name: 'Change the plan' }).click();
   await expect(page.getByText('You wanted another plan: “Only one agent”.')).toBeVisible();

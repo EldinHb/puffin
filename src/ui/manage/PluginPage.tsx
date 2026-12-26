@@ -135,7 +135,7 @@ function InPlaceOf({ plugin: { id, manifest } }: { plugin: Plugin }) {
 }
 
 /** What it may do, its versions, where it came from, and how to be rid of it. */
-function FromOutside({ plugin: { id, manifest }, outside: { origin, versions, removed }, isMade }: { plugin: Plugin; outside: Outside; isMade: boolean }) {
+function FromOutside({ plugin: { id, manifest }, outside: { origin, hash: inUse, versions, removed }, isMade }: { plugin: Plugin; outside: Outside; isMade: boolean }) {
   const [isCopied, copy] = useCopy(origin.address);
   const [problem, setProblem] = useProblem();
   const [proposal, setProposal] = useState<PluginProposal | null>(null);
@@ -267,8 +267,10 @@ function FromOutside({ plugin: { id, manifest }, outside: { origin, versions, re
           key={proposal.id}
           proposal={proposal}
           isKept={versions.some(({ hash }) => hash === proposal.hash)}
-          onDone={() => {
-            say(`${manifest.name} now uses version ${proposal.manifest!.version}`);
+          askedId={id}
+          onDone={(pluginId) => {
+            const { name, version } = proposal.manifest!;
+            say(pluginId !== id && !proposal.before ? `${name} is added` : proposal.hash === inUse ? `${name} is repaired` : `${name} now uses version ${version}`);
             setProposal(null);
           }}
         />

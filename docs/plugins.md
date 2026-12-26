@@ -110,7 +110,7 @@ This is looked at in each call: a lead whose team begins during its turn is refu
 2. **Agree.** Your yes counts for exactly that content, by its hash.
 3. **Copy** to `plugins/<id>/<hash>` in Puffin's data folder. At each start the hash is checked again; what was changed there does not load.
 
-- **Update:** only when you press “Look for updates”. Same rights and words: one click. Any new tool, call, host, path, command, right or word: the window again, with what is new marked. Until your yes the old version goes on.
+- **Update:** only when you press “Look for updates”. Same rights and words: one click. Any new tool, call, host, path, command, right or word: the window again, with what is new marked. Until your yes the old version goes on. When the files of the version in use are damaged, the same button puts them back. When the place now holds a plugin with another id, Puffin says that it is another plugin and not an update, and yours stays.
 - **Go back:** the last three versions stay, each with a copy of the plugin's own data from when it was replaced, which comes back too.
 - **Turn off** leaves no trace, and Puffin's own screens come back. **Remove** can be undone, and its data goes after 14 days.
 - **Whose is it?** An id belongs to the address it came from. The same id from elsewhere is refused, and so are ids and names of Puffin or of what is built in, also with lookalike letters.
