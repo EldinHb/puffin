@@ -64,6 +64,24 @@ test('the palette finds chats, settings and commands, and shows their pane keys'
   await expect(page.locator('dialog')).toHaveCount(0);
 });
 
+test('after the palette the caret is where it was, so you can go on typing', async ({ garden }) => {
+  const { page } = garden;
+  await garden.box.pressSequentially('Water the beds');
+  for (let step = 0; step < 4; step++) await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('Meta+k');
+  await page.keyboard.press('Escape');
+  await page.keyboard.type('new ');
+  await expect(garden.box).toHaveValue('Water the new beds');
+  await garden.palette('dark mode');
+  await page.keyboard.type('and old ');
+  await expect(garden.box).toHaveValue('Water the new and old beds');
+  await page.keyboard.press('Shift+Home');
+  await page.keyboard.press('Meta+k');
+  await page.keyboard.press('Escape');
+  await page.keyboard.type('All ');
+  await expect(garden.box).toHaveValue('All beds'); // What was selected still is.
+});
+
 test('a command that cannot be done now says why, and Enter does nothing else', async ({ garden }) => {
   const { page } = garden;
   await page.keyboard.press('Meta+k');

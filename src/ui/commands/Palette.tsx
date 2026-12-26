@@ -6,7 +6,7 @@ import { useEngine } from '../client.ts';
 import { Icon } from '../components/Icon.tsx';
 import type { IconName } from '../icons/icons.ts';
 import { iconNamed } from '../icons/named.ts';
-import { focusInside } from '../lib/focus.ts';
+import { focusInside, showOver } from '../lib/focus.ts';
 import { enter } from '../lib/motion.ts';
 import { useStore } from '../lib/store.ts';
 import { placed, placeOf } from '../lib/places.ts';
@@ -172,6 +172,7 @@ function useFound(query: string, plugins: ClientState['plugins']) {
 
 export function Palette() {
   const dialog = useRef<HTMLDialogElement>(null);
+  const hide = useRef(() => {});
   const list = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState('');
   const [chosenId, setChosenId] = useState<string | null>(null);
@@ -199,7 +200,7 @@ export function Palette() {
   const chosen = Math.max(rows[0]?.found.onlyBy ? -1 : 0, rows.findIndex(({ found }) => found.id === chosenId));
 
   useLayoutEffect(() => {
-    dialog.current!.showModal();
+    hide.current = showOver(dialog.current!);
     enter(dialog.current!, 'quick');
     const { agentId, projectId } = placeOfText();
     void lookForCommands(agentId, projectId);
@@ -221,7 +222,7 @@ export function Palette() {
     setChosenId(rows.at(index % rows.length)?.found.id ?? null);
   };
   const close = () => {
-    dialog.current!.close();
+    hide.current();
     paletteOpen.set(false); // Now, and not when the dialog says so later: the next Command K can come first.
   };
   const go = (row: Row | undefined) => {

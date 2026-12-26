@@ -21,6 +21,26 @@ export function focusInside(tabId: string) {
   (box ?? tabElement(tabId))?.focus({ preventScroll: true });
 }
 
+/**
+ * Shows a dialog over everything and returns what closes it. Closing gives the focus back to who had it, but Chromium
+ * leaves the caret in the dialog when that goes away at once, and then nothing that is typed arrives.
+ */
+export function showOver(dialog: HTMLDialogElement): () => void {
+  const before = document.activeElement;
+  const field = before instanceof HTMLTextAreaElement || (before instanceof HTMLInputElement && isEditingText()) ? before : null;
+  const range = [field?.selectionStart ?? null, field?.selectionEnd ?? null] as const;
+  const { anchorNode, anchorOffset, focusNode, focusOffset } = getSelection()!;
+  dialog.showModal();
+  return () => {
+    if (!dialog.open) return;
+    dialog.close();
+    if (document.activeElement !== before) return;
+    if (field) field.setSelectionRange(...range);
+    else if (isEditingText() && anchorNode?.isConnected && focusNode?.isConnected) getSelection()!.setBaseAndExtent(anchorNode, Math.min(anchorOffset, lengthOf(anchorNode)), focusNode, Math.min(focusOffset, lengthOf(focusNode)));
+  };
+}
+const lengthOf = (node: Node) => node.nodeValue?.length ?? node.childNodes.length;
+
 /** Whether keys such as Command Z belong to a text box. */
 export const isEditingText = () => document.activeElement?.matches('textarea, [contenteditable=true], input:not([type=range], [type=file], [type=checkbox])') ?? false;
 

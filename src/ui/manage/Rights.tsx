@@ -2,6 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from 
 import { PRODUCT, rightsOf, type Manifest, type PluginProposal, type Problem, type RightLine } from '../../protocol/index.ts';
 import { Exact, ReadAll } from '../chat/Exact.tsx';
 import { FixedIcon } from '../components/Icon.tsx';
+import { showOver } from '../lib/focus.ts';
 import { enter } from '../lib/motion.ts';
 import { plural } from '../lib/text.ts';
 import { addedWords, type Added } from './words.ts';
@@ -19,10 +20,10 @@ export function Rights({ proposal, isKept, manifest, isBusy, problem, onYes, onC
 
   useLayoutEffect(() => {
     const own = dialog.current!;
-    own.showModal();
+    const hide = showOver(own);
     no.current!.focus();
     enter(own, 'quick');
-    return () => own.close(); // Gives the focus back.
+    return hide;
   }, []);
 
   const cancel = (event: SyntheticEvent) => {
