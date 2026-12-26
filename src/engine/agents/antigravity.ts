@@ -10,7 +10,8 @@ import { IN_BACKGROUND, MODES, type AgentAdapter, type TurnEvents, type TurnInpu
 import { REFUSED } from './agent-guard.ts';
 import { antigravityFiles, hasConversation, hooksFor, notAsTrusted, userSettings } from './antigravity-files.ts';
 import { AntigravityGuard, type AgyCall } from './antigravity-guard.ts';
-import { checkAntigravity, findAntigravity, listModels, notSignedIn, readModels } from './antigravity-program.ts';
+import { checkAntigravity, findAntigravity, listModels, notSignedIn, readModels, TESTED } from './antigravity-program.ts';
+import { checkHook, type Subject } from './hook-check.ts';
 import { userRules } from './antigravity-rules.ts';
 import { AntigravityReader, bareId, type Update } from './antigravity-reader.ts';
 import { hookScripts } from './claude-hooks.ts';
@@ -19,9 +20,9 @@ import { instructionsFor, projectInstructions } from './codex-instructions.ts';
 import { inBase64 } from './given-files.ts';
 import { LinePeer, PeerEnded, RpcError } from './line-peer.ts';
 import { placesOf, type TurnPlaces } from './places.ts';
-import type { AgentProgram } from './program.ts';
+import { versionOf, type AgentProgram } from './program.ts';
 import { copyTools, isMember, type PuffinTool } from './puffin-tools.ts';
-import { hookCommand, LONG_WAIT, NOT_CHECKED, startTurnServer, type TurnServer } from './turn-server.ts';
+import { HOOK_KEY, HOOK_TARGET, hookCommand, LONG_WAIT, NOT_CHECKED, startTurnServer, type TurnServer } from './turn-server.ts';
 
 // Antigravity through `agy acp`, the one the user installed and signed in to. One turn is one process,
 // which resumes the conversation. It runs a hook of ours before each tool; see antigravity-guard.ts.
@@ -45,8 +46,14 @@ const DESCRIPTIONS: Record<string, string> = {
 };
 const AGY_MODES: AgentMode[] = MODES.map((mode) => ({ ...mode, description: DESCRIPTIONS[mode.id]!, onlyBetweenTurns: mode.id === 'auto', ...(mode.id === 'auto' && { notForWorkers: 'Nobody knows whether Antigravity would judge by what the lead says as if you said it.' }) }));
 
+/** This file is in the folder of the turn as long as it is in Auto. */
+const IN_AUTO = 'auto';
 /** For Antigravity only an answer is a no. */
 const REFUSE = `echo "{\\"decision\\":\\"deny\\",\\"reason\\":\\"${NOT_CHECKED}\\"}"`;
+/** In Auto a model judges, and it only does that when nothing asks. */
+const ALWAYS_ASK = `[ -n "$PUFFIN_TURN" ] && [ -e "$PUFFIN_TURN/${IN_AUTO}" ] && echo "{}" || echo "{\\"decision\\":\\"force_ask\\"}"`;
+/** A no to Stop would mean that it has to go on. */
+const MAY_STOP = 'echo "{}"';
 
 interface Session {
   sessionId?: string;
@@ -113,12 +120,58 @@ export class AntigravityAgent implements AgentAdapter {
       throw new ProblemError('not-trusted', `${changed} is not the same in the copy of this chat as in your own folder. Antigravity would use it, and you have only trusted yours.`, 'Accept the changes of this chat first, or put the file back as it was.');
     }
     const program = await findAntigravity();
+    await checkHook(this.dataFolder, { agentId: 'antigravity', name: NAME, version: await versionOf(program), tested: TESTED, subject: antigravitySubject(program, turn.modelId, (pid) => events.process(pid)) }, events);
     const places = await placesOf(turn);
     turn.signal.throwIfAborted();
     run = new AntigravityTurn(program, turn, events, places, this.dataFolder, join(this.hooksFolder, randomBytes(8).toString('hex')), modeId, this.modelNames.get(turn.modelId) ?? turn.modelId);
     await run.work();
   }
 }
+
+function writeHooksIn(place: string, url: string, isKilled = false) {
+  const folder = join(place, '.agents');
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  const hook = (refuse: string) => ({ type: 'command', command: hookCommand(url, refuse, true), timeout: LONG_WAIT });
+  const forTools = [{ matcher: '*', hooks: [hook(REFUSE)] }];
+  // When ours is ended with `kill -9`, Antigravity goes on without it. This one waits for nothing, and makes it ask us then.
+  const always = { matcher: '*', hooks: [{ type: 'command', command: ALWAYS_ASK, timeout: LONG_WAIT }] };
+  writeFileSync(join(folder, 'hooks.json'), JSON.stringify({ [`puffin-${randomBytes(8).toString('hex')}`]: { PreInvocation: [hook(REFUSE)], PreToolUse: [isKilled ? { matcher: '*', hooks: [{ type: 'command', command: 'kill -9 $$' }] } : forTools[0], always], PostToolUse: forTools, Stop: [hook(MAY_STOP)] } }), { mode: 0o600 });
+}
+
+/** For the check of a version that Puffin was not tested with. The settings there allow all commands, so only our hook holds one back. */
+export const antigravitySubject = ({ path, env }: AgentProgram, model: string, process: (pid: number) => void): Subject => ({
+  refusal: { decision: 'deny', reason: 'No.' },
+  standsKill: true,
+  model(url, body, command) {
+    if (!url.includes('enerateContent')) return null;
+    const isTitle = !body.includes('"functionDeclarations"');
+    const isAfter = body.includes('"functionResponse"');
+    const part = isTitle || isAfter ? { text: 'Done.' } : { functionCall: { name: 'run_command', args: { CommandLine: command, WaitMsBeforeAsync: 9000, toolSummary: 'Something' } } };
+    return { answer: `data: ${JSON.stringify({ candidates: [{ content: { role: 'model', parts: [part] }, index: 0, finishReason: 'STOP' }], modelVersion: 'x', responseId: 'r' })}\r\n\r\n`, isAfter };
+  },
+  async run({ room, modelUrl, hookUrl, isKilled, asked }) {
+    const settings = join(room, '.gemini/antigravity-cli');
+    mkdirSync(settings, { recursive: true });
+    writeFileSync(join(settings, 'settings.json'), JSON.stringify({ modelProvider: 'gemini', permissions: { allow: ['command(*)'] } }));
+    writeHooksIn(join(room, 'hooks'), hookUrl, isKilled);
+    const child = spawnRecorded(path, ['acp', '--add-dir', join(room, 'hooks')], { cwd: room, env: { ...env, ...HOOK_KEY, HOME: room, GEMINI_API_KEY: 'none', GOOGLE_GEMINI_BASE_URL: modelUrl } }, process);
+    try {
+      // It has to ask every time. As in a turn, a command that our hook did not see gets a no.
+      const answer = { outcome: { outcome: 'selected', optionId: isKilled ? 'reject' : 'allow' } };
+      const peer = new LinePeer(child, () => {}, (method) => {
+        if (method !== 'session/request_permission') return Promise.resolve(undefined);
+        if (isKilled) asked();
+        return Promise.resolve(answer);
+      }, { jsonrpc: '2.0' });
+      await peer.call('initialize', { protocolVersion: 1, clientInfo: { name: 'puffin', version: '0.1.0' }, clientCapabilities: {} });
+      const { sessionId } = await peer.call<Session>('session/new', { cwd: room, mcpServers: [] });
+      await peer.call('session/set_config_option', { sessionId, configId: 'model', value: model });
+      await peer.call('session/prompt', { sessionId, prompt: [{ type: 'text', text: 'Go.' }] });
+    } finally {
+      child.kill('SIGKILL');
+    }
+  },
+});
 
 /** With the sandbox on for one of them, all of it would have to be in there. */
 function checkSandbox({ repositories }: Pick<TurnInput, 'repositories'>) {
@@ -154,6 +207,10 @@ class AntigravityTurn {
   private fault: ProblemError | null = null;
   /** It said its last word, and only waits for what it put in the background. */
   private isWaiting = false;
+  /** What the hook said about each step: with a server of an earlier turn there are two hooks, and both ask. */
+  private readonly answers = new Map<string, Promise<object>>();
+  /** It began to work on what we said last. */
+  private isHeard = false;
   /** Messages for it whose files are still being read. */
   private onTheirWay = 0;
   /** The conversations of helpers that still work. */
@@ -213,7 +270,7 @@ class AntigravityTurn {
     this.server = await startTurnServer(this.tools, (input) => this.onHook(input as unknown as HookInput));
     this.writeHooks();
     const args = ['acp', '--add-dir', join(this.hookFolder, 'puffin-hooks')];
-    const child = spawnRecorded(this.program.path, args, { cwd: this.repository.folder, env: this.program.env }, (pid) => this.events.process(pid));
+    const child = spawnRecorded(this.program.path, args, { cwd: this.repository.folder, env: { ...this.program.env, PUFFIN_TURN: this.hookFolder, ...HOOK_KEY } }, (pid) => this.events.process(pid));
     this.kill = () => killAfterLook(child, () => this.events.findStarted());
     this.peer = new LinePeer(child, (method, params) => this.onNote(method, params), (method, params) => this.onRequest(method, params), { jsonrpc: '2.0' });
     let killTimer: NodeJS.Timeout | undefined;
@@ -264,16 +321,21 @@ class AntigravityTurn {
         throw new ProblemError('agent-failed', 'Antigravity did not go to the other mode.', 'Stop the turn and try again.');
       });
     }
+    this.nowIn(id);
+  }
+
+  private nowIn(id: string) {
     this.guard.modeId = id;
+    const mark = join(this.hookFolder, IN_AUTO);
+    if (id === 'auto') writeFileSync(mark, '', { mode: 0o600 });
+    else rmSync(mark, { force: true });
   }
 
   /** The name is another one every time: a hook of the project with the same name could turn ours off. */
   private writeHooks() {
-    const folder = join(this.hookFolder, 'puffin-hooks/.agents');
-    mkdirSync(folder, { recursive: true, mode: 0o700 });
-    const hook = { type: 'command', command: hookCommand(this.server.hookUrl, REFUSE), timeout: LONG_WAIT };
-    const forTools = [{ matcher: '*', hooks: [hook] }];
-    writeFileSync(join(folder, 'hooks.json'), JSON.stringify({ [`puffin-${randomBytes(8).toString('hex')}`]: { PreInvocation: [hook], PreToolUse: forTools, PostToolUse: forTools, Stop: [hook] } }), { mode: 0o600 });
+    writeHooksIn(join(this.hookFolder, 'puffin-hooks'), this.server.hookUrl);
+    writeFileSync(join(this.hookFolder, HOOK_TARGET), `url = "${this.server.hookUrl}"\n`, { mode: 0o600 });
+    this.nowIn(this.guard.modeId);
   }
 
   private checkAuto() {
@@ -328,7 +390,7 @@ class AntigravityTurn {
     for (;;) {
       signal.throwIfAborted();
       this.say(text);
-      await this.finish();
+      await this.finish(text);
       const plan = this.guard.modeId === 'plan' ? this.reader.takePlan() : null;
       const next: string[] = [];
       if (plan !== null) {
@@ -337,7 +399,7 @@ class AntigravityTurn {
         else {
           if (answer.modeId === 'auto') this.checkAuto();
           await this.setMode(answer.modeId);
-          this.guard.modeId = answer.modeId;
+          this.nowIn(answer.modeId);
           this.events.mode(answer.modeId);
           next.push(['I agree with the plan. Carry it out.', answer.text].filter(Boolean).join('\n\n'));
         }
@@ -353,6 +415,7 @@ class AntigravityTurn {
   private say(text: string) {
     this.isLeft = false;
     this.isWaiting = false;
+    this.isHeard = false;
     this.onTheirWay++;
     this.latest = this.partsOf(text).finally(() => {
       this.onTheirWay--;
@@ -377,14 +440,19 @@ class AntigravityTurn {
   }
 
   /** Waits until Antigravity is done with everything we said. */
-  private async finish() {
-    for (;;) {
+  private async finish(text: string) {
+    for (let isAgain = false; ; ) {
       const waited = this.latest!;
       const over = new AbortController();
       const { stopReason } = await Promise.race([waited, this.onlyServes(over.signal)]).finally(() => over.abort());
       this.tellSession();
       this.reader.ended(waited === this.latest ? stopReason : 'end_turn', this.turn.signal.aborted);
-      if (waited === this.latest) break;
+      if (waited !== this.latest) continue;
+      if (this.isHeard) break;
+      // It can say that it is done without having asked its model. Then nobody saw the message.
+      if (isAgain) throw new ProblemError('agent-failed', 'Antigravity ended without looking at your message.', 'Choose Continue to try again.');
+      isAgain = true;
+      this.say(text);
     }
     this.latest = null;
   }
@@ -428,6 +496,7 @@ class AntigravityTurn {
     // Its server ended, and it wants to work on that.
     if (this.isLeft) return toolCall ? { decision: 'deny', reason: 'This turn is over.' } : { terminationBehavior: 'terminate' };
     this.isGuarded = true;
+    this.isHeard ||= hookEventName === 'PreInvocation' && conversationId === rootConversationId;
     const hasStopped = hookEventName === 'Stop';
     if (conversationId === rootConversationId) this.isWaiting = hasStopped && !fullyIdle;
     else if (hasStopped && fullyIdle) this.busyHelpers.delete(conversationId);
@@ -436,6 +505,12 @@ class AntigravityTurn {
     if (!this.hasToldSession) this.tellSession();
     if (conversationId === rootConversationId && artifactDirectoryPath) this.guard.notesFolder = artifactDirectoryPath;
     if (!toolCall) return {};
+    const key = JSON.stringify([hookEventName, conversationId, toolCall]);
+    if (!this.answers.has(key)) this.answers.set(key, this.onTool({ hookEventName, conversationId, rootConversationId, cwd, toolCall, result }));
+    return this.answers.get(key)!;
+  }
+
+  private async onTool({ hookEventName, conversationId, rootConversationId, cwd, toolCall, result }: HookInput & Required<Pick<HookInput, 'toolCall'>>): Promise<object> {
     const call: AgyCall = { ...toolCall, id: bareId(toolCall.id), cwd: cwd ?? '', helper: conversationId === rootConversationId ? null : conversationId };
     if (hookEventName === 'PostToolUse') {
       if (call.name === 'invoke_subagent') this.reader.helperStarted(call, JSON.stringify(result ?? ''));
@@ -459,7 +534,11 @@ class AntigravityTurn {
       const id = bareId(toolCall.toolCallId!);
       const args = toolCall.rawInput ?? {};
       const call = this.guard.seenCall(id);
-      if (call) this.reader.start({ ...call, args }); // Another hook can have changed it.
+      if (!call) {
+        this.stopUnguarded();
+        return { outcome: { outcome: 'cancelled' } };
+      }
+      this.reader.start({ ...call, args }); // Another hook can have changed it.
       const allowed = await this.guard.onAsk(id, args);
       if (this.turn.signal.aborted) return { outcome: { outcome: 'cancelled' } };
       if (!allowed) this.wasRefused = true;

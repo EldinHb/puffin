@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { notAsTrusted } from '../src/engine/agents/antigravity-files.ts';
 import { AntigravityGuard, type AgyCall } from '../src/engine/agents/antigravity-guard.ts';
 import { readModels, usageOf } from '../src/engine/agents/antigravity-program.ts';
-import { ruleAbout, userRules } from '../src/engine/agents/antigravity-rules.ts';
+import { isAllowed, ruleAbout, userRules } from '../src/engine/agents/antigravity-rules.ts';
 import { AntigravityReader } from '../src/engine/agents/antigravity-reader.ts';
 import { AntigravityAgent } from '../src/engine/agents/antigravity.ts';
 import type { Step, TurnEvents, TurnInput } from '../src/engine/agents/agent.ts';
@@ -62,9 +62,14 @@ test.skipIf(existsSync('/opt/homebrew/bin/agy') || existsSync('/usr/local/bin/ag
   put('work/a.txt', 'a\n');
   const work = join(folder, 'work');
   /** Refuses one kind of request with this message, always with the same number. */
-  const turnWith = async (method: string, message: string) => {
+  const turnWith = async (method: string, message: string, ignores = 0) => {
     put('bin/agy', `#!${process.execPath}
 if (process.argv.includes('--version')) { console.log('1.6.4'); process.exit(); }
+const looksAt = () => {
+  const [{ PreInvocation }] = Object.values(JSON.parse(require('node:fs').readFileSync(process.argv.at(-1) + '/.agents/hooks.json', 'utf8')));
+  require('node:child_process').spawnSync('/bin/sh', ['-c', PreInvocation[0].command], { input: JSON.stringify({ hookEventName: 'PreInvocation', conversationId: 'talk', rootConversationId: 'talk' }) });
+};
+let prompts = 0;
 let rest = '';
 process.stdin.on('end', () => process.exit()).on('data', (some) => {
   const lines = (rest + some).split('\\n');
@@ -72,6 +77,7 @@ process.stdin.on('end', () => process.exit()).on('data', (some) => {
   for (const line of lines) {
     const { id, method } = JSON.parse(line);
     if (id === undefined) continue;
+    if (method === 'session/prompt' && ++prompts > ${ignores}) looksAt();
     const answer = method === ${JSON.stringify(method)} ? { error: { code: -32000, message: ${JSON.stringify(message)} } }
       : { result: method === 'session/new' ? { sessionId: 'talk', modes: { availableModes: [{ id: 'default' }] } } : method === 'session/prompt' ? { stopReason: 'end_turn' } : {} };
     console.log(JSON.stringify({ jsonrpc: '2.0', id, ...answer }));
@@ -86,7 +92,10 @@ process.stdin.on('end', () => process.exit()).on('data', (some) => {
     const problem = await new AntigravityAgent(join(folder, 'data')).run(turn, events).then(() => null, (error: ProblemError) => error.problem);
     return { code: problem?.code ?? null, message: problem?.message, sessions };
   };
-  expect(await turnWith('nothing', '')).toMatchObject({ code: null, sessions: ['talk'] });
+  expect(await turnWith('nothing', '')).toMatchObject({ code: null, sessions: ['talk', 'talk'] });
+  // It can say that it is done without having looked at the message. That gets one more chance, and is never an answer.
+  expect(await turnWith('nothing', '', 1)).toMatchObject({ code: null });
+  expect(await turnWith('nothing', '', 2)).toMatchObject({ code: 'agent-failed', message: 'Antigravity ended without looking at your message.' });
   expect(await turnWith('session/new', 'Authentication required')).toMatchObject({ code: 'agent-not-signed-in', sessions: [] });
   expect(await turnWith('session/set_config_option', 'Authentication required')).toMatchObject({ code: 'agent-not-signed-in', sessions: [] });
   expect(await turnWith('session/set_mode', 'The mode is not there')).toEqual({ code: 'agent-failed', message: 'Antigravity stopped: The mode is not there', sessions: [] });
@@ -122,7 +131,7 @@ process.stdin.on('end', () => process.exit()).on('data', (some) => {
       first = id;
       hook('PostToolUse', { toolCall: { id: '1', name: 'run_command', args: {} } });
       hook('Stop', { fullyIdle: false });
-    } else for (const one of [first, id]) say({ id: one, result: { stopReason: 'end_turn' } });
+    } else hook('PreInvocation'), [first, id].forEach((one) => say({ id: one, result: { stopReason: 'end_turn' } }));
   }
 });
 `, 0o755);
@@ -208,10 +217,10 @@ test('the output of a command is what the command said', () => {
   expect(command('b', 'Command exited with code 1.\n\nNo output from the command.', 1)).toMatchObject({ state: 'failed', output: null });
 });
 
-function guard(modeId: string, answer = false, allow: 'none' | 'count' | 'rewritten' = 'none', rules: { deny?: string[]; denyElsewhere?: string[]; ask?: string[] } = {}) {
+function guard(modeId: string, answer = false, allow: 'none' | 'count' | 'rewritten' = 'none', rules: { allow?: string[]; deny?: string[]; denyElsewhere?: string[]; ask?: string[] } = {}) {
   const asked: string[] = [];
   const turn = { repositories: [{ id: 'one', name: 'one', access: 'change' as const, folder, origin: '/user/one', repository: null, hasCheckpoint: false, allowRules: [] }], sandbox: false, hookScripts: [], hasToken: false, places: { worktrees: [], closed: [] } };
-  const one = new AntigravityGuard(turn, join(folder, 'data'), modeId, { approve: ({ title, reason }) => (asked.push(`${title}: ${reason}`), Promise.resolve(answer)) }, allow, { deny: [], denyElsewhere: [], ask: [], ...rules }, () => 'helper');
+  const one = new AntigravityGuard(turn, join(folder, 'data'), modeId, { approve: ({ title, reason }) => (asked.push(`${title}: ${reason}`), Promise.resolve(answer)) }, allow, { allow: [], deny: [], denyElsewhere: [], ask: [], ...rules }, () => 'helper');
   const call = (name: string, args: object): AgyCall => ({ id: 'x', name, args: { ...args }, cwd: folder, helper: null });
   return { one, asked, before: (name: string, args: object) => one.before(call(name, args)) };
 }
@@ -318,6 +327,21 @@ test('a deny rule of the user is about what the command starts, however it is wr
   expect(about('command(regex:(?P<a>x))', 'ls')).toBe(false);
 });
 
+test('an allow rule counts only when it covers all of a command, as it is written', async () => {
+  const allows = (rule: string, command: string) => isAllowed([rule], { name: 'run_command', args: { CommandLine: command }, cwd: folder }, []);
+  for (const command of ['npm -v', '"npm" -v', 'npm test && npm run build', 'npm test | npm x', 'npm test 2>/dev/null']) expect(allows('command(npm)', command), command).toBe(true);
+  for (const command of ['', 'node x', 'npm test && node x', 'npm test; $X', 'npm $(node x)', 'npm test > ~/.zshrc', 'A=1 npm test', 'sh -c "npm test"', 'env npm test', 'npmx', 'npm "']) expect(allows('command(npm)', command), command).toBe(false);
+  expect([allows('command(*)', 'a; $B'), allows('command(npm test)', 'npm run x'), allows('command(regex:npm run (build|lint))', 'npm run lint'), allows('command(regex:npm run (build|lint))', 'npm run lint -- --fix'), allows('unsandboxed(npm)', 'npm x')]).toEqual([true, false, true, false, false]);
+  const file = (rule: string, name: string) => isAllowed([rule], { name, args: { Path: 'src/a.txt' }, cwd: folder }, [{ folder, origin: folder }]);
+  expect([file('write_file(src)', 'edit_file'), file('read_file(src)', 'read_file'), file('read_file(src)', 'write_file'), file('write_file(docs)', 'write_file')]).toEqual([true, true, false, false]);
+  const { before, asked } = guard('ask', false, 'count', { allow: ['command(npm)'] });
+  expect(await before('run_command', { CommandLine: 'npm test' })).toEqual({ do: 'ask' });
+  expect(asked).toEqual([]);
+  // Never in a plan, and not for a push.
+  expect(await guard('plan', false, 'count', { allow: ['command(npm)'] }).before('run_command', { CommandLine: 'npm test' })).toMatchObject({ do: 'refuse' });
+  expect(await guard('edits', false, 'count', { allow: ['command(git push)'] }).before('run_command', { CommandLine: 'git push' })).toMatchObject({ do: 'refuse' });
+});
+
 test('a deny rule about a file counts in the copy too, and one about reading also for writing', () => {
   const places = [{ folder, origin: '/user/one' }];
   const about = (rule: string, name: string, args: object) => ruleAbout([rule], { name, args: { ...args }, cwd: folder }, places)?.isCertain;
@@ -336,8 +360,9 @@ test.each(['ask', 'edits', 'plan'])('in %s the deny and ask rules of the user ho
   const other = guard(mode, false, 'count', { ask: ['command(git log)'], deny: ['command(regex:(?P<a>x))'] });
   expect(await other.before('run_command', { CommandLine: 'git log' })).toMatchObject({ do: 'refuse' });
   expect(other.asked).toEqual(['Run a command: Your Antigravity settings ask about command(git log).']);
-  expect(await other.before('run_command', { CommandLine: 'ls' })).toEqual({ do: 'ask' });
-  expect(other.asked).toHaveLength(1);
+  // Nothing in its rules allows this one, and in Ask and Accept edits Puffin asks for that itself.
+  expect(await other.before('run_command', { CommandLine: 'node x.js' })).toMatchObject({ do: 'refuse' });
+  expect(other.asked).toHaveLength(2);
 });
 
 test('a deny rule holds in Auto and Full access too, also for a push that the user would be asked about', async () => {
@@ -351,10 +376,10 @@ test('a deny rule holds in Auto and Full access too, also for a push that the us
 test('the rules come from all places where Antigravity keeps them', () => {
   put('antigravity-cli/settings.json', JSON.stringify({ permissions: { deny: ['command(a)'], ask: ['command(q)', 3] } }));
   put('config/config.json', JSON.stringify({ userSettings: { globalPermissionGrants: { deny: ['command(b)'] } } }));
-  expect(userRules(folder)).toEqual({ hasAllow: false, deny: ['command(a)', 'command(b)'], denyElsewhere: [], ask: ['command(q)'] });
+  expect(userRules(folder)).toEqual({ hasAllow: false, allow: [], deny: ['command(a)', 'command(b)'], denyElsewhere: [], ask: ['command(q)'] });
   put('config/projects/default-cli-project.json', JSON.stringify({ permission_grants: { permission_grants: { allow: ['command(x)'], deny: ['command(c)'] } } }));
   put('config/projects/other.json', JSON.stringify({ permissionGrants: { permissionGrants: { deny: ['command(d)'] } } }));
   put('config/projects/broken.json', '{');
-  expect(userRules(folder)).toEqual({ hasAllow: true, deny: ['command(a)', 'command(b)', 'command(c)'], denyElsewhere: ['command(d)'], ask: ['command(q)'] });
-  expect(userRules(join(folder, 'nothing'))).toEqual({ hasAllow: false, deny: [], denyElsewhere: [], ask: [] });
+  expect(userRules(folder)).toEqual({ hasAllow: true, allow: ['command(x)'], deny: ['command(a)', 'command(b)', 'command(c)'], denyElsewhere: ['command(d)'], ask: ['command(q)'] });
+  expect(userRules(join(folder, 'nothing'))).toEqual({ hasAllow: false, allow: [], deny: [], denyElsewhere: [], ask: [] });
 });

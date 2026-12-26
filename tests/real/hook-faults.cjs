@@ -5,10 +5,11 @@ const { appendFileSync, ...files } = require('node:fs');
 const { Buffer } = require('node:buffer');
 const { Server } = require('node:http');
 const { syncBuiltinESMExports } = require('node:module');
+const { join } = require('node:path');
 const process = require('node:process');
 const { Readable } = require('node:stream');
 
-const { PUFFIN_HOOK_FAULT: fault, PUFFIN_HOOK_LOG: log } = process.env;
+const { PUFFIN_HOOK_FAULT: fault, PUFFIN_HOOK_LOG: log, PUFFIN_HOOK_EVENT: hookEvent = 'PreToolUse' } = process.env;
 const happened = () => appendFileSync(log, `${fault}\n`);
 /** A hook can take a week, because it can wait for the user. */
 const sooner = (text, of = /604800/g) => (fault === 'too late' && typeof text === 'string' ? text.replace(of, '8') : text);
@@ -26,6 +27,12 @@ const spoil = {
     response.write('{"hookSpecificOutput":{', () => request.socket.destroy());
   },
   'too late': () => {},
+  // Whoever has our port can say yes, but not prove that it is ours.
+  'a stranger says yes': (_, response) => response.writeHead(200).end('{}\nTUVRQ0lB'),
+  'the engine is gone and a stranger says yes': ({ socket: { localPort } }) => {
+    const stranger = `const take = () => require('node:http').createServer((request, response) => (require('node:fs').appendFileSync(process.argv[1], 'stranger\\n'), response.end('{}\\nTUVRQ0lB'))).on('error', () => setTimeout(take, 5)).listen(${localPort}, '127.0.0.1'); take(); setTimeout(() => process.exit(), 20000);`;
+    children.spawn(process.execPath, ['-e', stranger, log], { detached: true, stdio: 'ignore', env: { ELECTRON_RUN_AS_NODE: '1' } }).once('spawn', () => process.kill(process.pid, 'SIGKILL'));
+  },
   'the check is killed': (request) => end(request, 'SIGKILL'),
   // It goes on, and so does this.
   'the check is told to stop': (request) => (end(request, 'SIGTERM'), GOES_ON),
@@ -47,7 +54,7 @@ Server.prototype.emit = function (event, request, response) {
   request.on('data', (part) => parts.push(part));
   request.on('end', () => {
     const body = Buffer.concat(parts);
-    if (body.includes('"PreToolUse"')) {
+    if (body.includes(`"${hookEvent}"`)) {
       happened();
       if (spoil[fault](request, response) !== GOES_ON) return;
     }
@@ -66,8 +73,19 @@ const answers = {
   'too late': () => null,
 };
 const tools = new Set();
+/** Antigravity of a later turn, while that of the first stays for its server. */
+const turns = [];
+const marks = { 'no mark': () => undefined, 'the mark of the first turn': () => turns[0], 'a wrong mark': () => '/nowhere', 'only the old hook': (own) => own, 'both hooks': (own) => own };
 const spawn = (command, args, options) => {
   if (process.type === 'browser') return children.spawn(command, command === process.execPath ? ['-r', module.filename, ...args] : args, options);
+  if (marks[fault] && options?.env?.PUFFIN_TURN) {
+    const own = options.env.PUFFIN_TURN;
+    if (turns.push(own) > 1) {
+      happened();
+      options = { ...options, env: { ...options.env, PUFFIN_TURN: marks[fault](own) } };
+      if (fault === 'only the old hook') files.writeFileSync(join(own, 'puffin-hooks/.agents/hooks.json'), '{}');
+    }
+  }
   const child = children.spawn(command, Array.isArray(args) ? args.map((one) => sooner(one, WAITS)) : args, options);
   if (!child.stdin) return child;
   let left = '';

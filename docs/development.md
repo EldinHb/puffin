@@ -400,7 +400,7 @@ A project can be a part of its repository or a linked worktree. Worktrees that t
 | --- | --- |
 | Claude Code | Leaves it alone. Its own background tasks are off, because it ends those when it exits. In the sandbox `nohup` fails, and is not needed |
 | Codex | Kills the whole group when the command returns, so `&` does not work, and our hook tells it so right after such a command. A session that is still open goes on as long as Codex does, so its process stays for it (`events.staysFor`), and hears nothing more. That one holds the lock on the thread, so the next turn goes on in a fork. When the engine crashes or is replaced, Codex exits and takes the program along |
-| Antigravity | Leaves `&` alone when its output goes to a file. With a command that it puts in the background itself, its turn does not end before that command does. So its `Stop` hook tells that it only waits (`fullyIdle: false`), and when all that is left are servers, each on a port, Puffin ends the turn and leaves `agy` running for them. It is not asked anything any more: our hook stops it when it wants to go on |
+| Antigravity | Leaves `&` alone when its output goes to a file. With a command that it puts in the background itself, its turn does not end before that command does. So its `Stop` hook tells that it only waits (`fullyIdle: false`), and when all that is left are servers, each on a port, Puffin ends the turn and leaves `agy` running for them. It is not asked anything any more: our hook stops it when it wants to go on. The next turn is another `agy`, but the conversation still has the hook folder of the old one, so both hooks run. Each asks the turn that its process is of (`PUFFIN_TURN`), and both get the same answer. No hook is ever silent, because then an allow rule of the user would count |
 
 Each adapter says in `leavesRunning` how its agent has to do it. `tests/real/programs.spec.ts` proves this table with the real programs and a scripted model, so look there first after an update of one of them.
 
@@ -452,6 +452,7 @@ It implements `AgentAdapter` in `src/engine/agents/agent.ts`, and is added in `s
 | `codex-instructions.ts` | `AGENTS.md`, and what else the agent has to know |
 | `codex-program.ts` | Finding it, its version, and the price list |
 | `line-peer.ts`, `turn-server.ts`, `puffin-tools.ts`, `places.ts`, `program.ts` | For any agent: JSON messages over lines, our tools and hook over HTTP, those tools, git's closed files, finding a program |
+| `hook-check.ts` | For Codex and Antigravity: tries once whether the hook holds in a version that Puffin was not tested with (`TESTED`) |
 
 What to know before you change it:
 - What we give Codex when a thread starts replaces what the flags say. Our hook was silently gone that way, so `open` checks that Codex has it and trusts it.
@@ -469,14 +470,15 @@ What to know before you change it:
 | `antigravity.ts` | A turn: one `agy acp`, and as many messages as the user and a plan need |
 | `antigravity-guard.ts` | What asks, in each mode: from its tools to `agent-guard.ts`, and what our hook answers |
 | `antigravity-reader.ts` | From what it reports to text, steps, use and problems |
-| `antigravity-rules.ts` | The user's own rules from all three places where it keeps them, and which call a deny or ask rule is about |
+| `antigravity-rules.ts` | The user's own rules from all three places where it keeps them, which call a deny or ask rule is about, and whether an allow rule covers all of a call |
 | `antigravity-files.ts` | Its files in a project, the settings of the user, and the folder with our hook |
 | `antigravity-program.ts` | Finding it, its version, its models and the price list |
 
 What to know before you change it:
-- When a hook fails, `agy` goes on as if there was none. So the command of our hook says no by itself, and a call before the first step proves that it is there.
+- When a hook fails, `agy` goes on as if there was none. So the command of our hook says no by itself, and a call before the first step proves that it is there. Only `kill -9` ends it without a no. For that a second hook says `force_ask`, but not in Auto, where it would take the place of the model that judges. A fixed `ask` does not help, because an allow rule beats it, and `agy --settings` does nothing with `acp`.
 - Our hook has another name in each turn. A project can turn off a hook that has the same name.
-- The answer `ask` leaves the user's deny rules alone; `force_ask` overrules them, and it is needed when a hook of the project could rewrite the command. So `antigravity-rules.ts` judges deny rules itself, before anything else and again after a rewrite.
+- The answer `ask` leaves the user's deny rules alone; `force_ask` overrules them, and it is needed when a hook of the project could rewrite the command. So `antigravity-rules.ts` judges all rules itself, deny rules before anything else and again after a rewrite.
+- `agy` can say `end_turn` without having asked its model, for instance when a hook ended it. So `finish` sends a message again that got no `PreInvocation`, once, and then says that nobody looked at it. A turn is never done without that.
 - Rules can be in `antigravity-cli/settings.json`, in `config/config.json` (`userSettings.globalPermissionGrants`) and in `config/projects/*.json`.
 - A “no” to a question of `agy` itself ends its work, so Puffin sends a message after it to go on.
 - `session/new` leaves an empty conversation in the user's list. So the models come from `agy models`.

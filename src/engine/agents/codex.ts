@@ -1,4 +1,4 @@
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { ProblemError, toProblem, type Agent, type AgentMode, type AgentModel } from '../../protocol/index.ts';
@@ -16,15 +16,16 @@ import type { Wall } from './agent-guard.ts';
 import { commandIn } from './codex-commands.ts';
 import { CodexGuard, type HookCall } from './codex-guard.ts';
 import { instructionsFor } from './codex-instructions.ts';
-import { checkCodex, codexHome, findCodex, hasPrice, notSignedIn } from './codex-program.ts';
+import { checkCodex, codexHome, findCodex, hasPrice, notSignedIn, TESTED } from './codex-program.ts';
+import { checkHook, type Subject } from './hook-check.ts';
 import { CodexReader, type CodexEnd, type Note } from './codex-reader.ts';
 import { LinePeer, PeerEnded, RpcError } from './line-peer.ts';
 import { inParts } from './parts.ts';
 import { placesOf, withoutFollowing, type TurnPlaces } from './places.ts';
-import type { AgentProgram } from './program.ts';
+import { versionOf, type AgentProgram } from './program.ts';
 import { askTool, copyTools, gitTools, isMember, ONLY_MAIN } from './puffin-tools.ts';
 import { codexSubscription, type CodexUse, type Subscription } from './subscription.ts';
-import { hookCommand, LONG_WAIT, NOT_CHECKED, startTurnServer, type TurnServer } from './turn-server.ts';
+import { HOOK_KEY, hookCommand, LONG_WAIT, NOT_CHECKED, startTurnServer, type TurnServer } from './turn-server.ts';
 
 // Codex through `codex app-server`, the one the user installed and signed in to. One turn is one
 // process, which resumes the thread. Codex runs a hook of ours before each tool; see codex-guard.ts.
@@ -59,13 +60,14 @@ const CODEX_MODES: AgentMode[] = MODES.map((mode) => ({ ...mode, description: DE
 
 /** For Codex, 2 is a no. */
 const HOOK_COMMAND = hookCommand('$PUFFIN_HOOK', `echo "${NOT_CHECKED}" >&2; exit 2`);
-const HOOKS = {
-  // `onFailure` is for a hook that is killed. Codex does not document it, and says nothing when it does not know it: hook-faults.spec.ts does.
-  PreToolUse: [{ hooks: [{ type: 'command', command: HOOK_COMMAND, timeout: LONG_WAIT, onFailure: 'block' }] }],
-  PostToolUse: [{ hooks: [{ type: 'command', command: HOOK_COMMAND, timeout: LONG_WAIT }] }],
-};
+const hooksWith = (command: string) => ({
+  // `onFailure` is for a hook that is killed. Codex does not document it, and says nothing when it does not know it: hook-check.ts does.
+  PreToolUse: [{ hooks: [{ type: 'command', command, timeout: LONG_WAIT, onFailure: 'block' }] }],
+  PostToolUse: [{ hooks: [{ type: 'command', command, timeout: LONG_WAIT }] }],
+});
+const HOOKS = hooksWith(HOOK_COMMAND);
 /** The same as flags, so that Codex can say which fingerprint they have before a thread starts. */
-const HOOK_FLAGS = Object.entries(HOOKS).flatMap(([event, entries]) => {
+const flagsFor = (hooks: typeof HOOKS) => Object.entries(hooks).flatMap(([event, entries]) => {
   const fields = Object.entries(entries[0]!.hooks[0]!).map(([name, value]) => `${name}=${JSON.stringify(value)}`);
   return ['-c', `hooks.${event}=[{hooks=[{${fields.join(',')}}]}]`];
 });
@@ -181,6 +183,7 @@ export class CodexAgent implements AgentAdapter {
     });
     await inParts(turn, events, async (part, told) => {
       const found = await findCodex();
+      await checkHook(this.dataFolder, { agentId: 'codex', name: NAME, version: await versionOf(found), tested: TESTED, subject: codexSubject(found, turn.modelId, (pid) => told.process(pid)) }, told);
       const program = part.repositories.some(({ sandbox }) => sandbox) ? { ...found, env: withoutPushKeys(found.env) } : found;
       const places = await placesOf(part);
       part.signal.throwIfAborted();
@@ -194,6 +197,40 @@ export class CodexAgent implements AgentAdapter {
     });
   }
 }
+
+/** For the check of a version that Puffin was not tested with. Nothing but our hook holds a command back here. */
+export const codexSubject = ({ path, env }: AgentProgram, model: string, process: (pid: number) => void): Subject => ({
+  refusal: { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: 'No.' } },
+  standsKill: true,
+  model(url, body, command) {
+    if (!url.endsWith('/responses')) return null;
+    const isAfter = body.includes('"function_call_output"');
+    const item = isAfter
+      ? { type: 'message', role: 'assistant', id: 'm', content: [{ type: 'output_text', text: 'Done.' }] }
+      : { type: 'function_call', call_id: 'c', name: 'exec_command', arguments: JSON.stringify({ cmd: command }) };
+    const usage = { input_tokens: 1, output_tokens: 1, total_tokens: 2 };
+    const events = [{ type: 'response.created', response: { id: 'r' } }, { type: 'response.output_item.done', item }, { type: 'response.completed', response: { id: 'r', usage } }];
+    return { answer: events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(''), isAfter };
+  },
+  async run({ room, modelUrl, hookUrl, isKilled }) {
+    const hooks = isKilled ? hooksWith('kill -9 $$') : HOOKS;
+    writeFileSync(join(room, 'config.toml'), `model_provider = "puffin"\n[model_providers.puffin]\nname = "puffin"\nbase_url = "${modelUrl}"\nwire_api = "responses"\nrequest_max_retries = 0\nstream_max_retries = 0\n`);
+    const child = spawnRecorded(path, ['app-server', ...flagsFor(hooks)], { cwd: room, env: { ...env, CODEX_HOME: room, PUFFIN_HOOK: hookUrl, ...HOOK_KEY } }, process);
+    try {
+      let isDone = () => {};
+      const done = new Promise<void>((resolve) => (isDone = resolve));
+      const peer = new LinePeer(child, (method) => method === 'turn/completed' && isDone(), () => Promise.resolve(undefined));
+      await greet(peer);
+      const { data } = await peer.call<{ data: { hooks: HookInfo[] }[] }>('hooks/list', { cwds: [room] });
+      const state = Object.fromEntries(data.flatMap((one) => one.hooks).map((hook) => [hook.key, { trusted_hash: hook.currentHash }]));
+      const { thread } = await peer.call<Started>('thread/start', { cwd: room, model, approvalPolicy: 'never', sandbox: 'danger-full-access', config: { features: { hooks: true, unified_exec_tty: false }, hooks: { ...hooks, state } } });
+      await peer.call('turn/start', { threadId: thread.id, input: [{ type: 'text', text: 'Go.' }] });
+      await Promise.race([done, peer.closed]);
+    } finally {
+      child.kill('SIGKILL');
+    }
+  },
+});
 
 const greet = async (peer: LinePeer) => {
   await peer.call('initialize', { clientInfo: { name: 'puffin', title: 'Puffin', version: '0.1.0' }, capabilities: { experimentalApi: true, requestAttestation: false } });
@@ -283,7 +320,7 @@ class CodexTurn {
     ];
     this.server = await startTurnServer(tools, (input) => this.onHook(input as unknown as HookCall));
     const own = sandbox || this.guard.modeId === 'auto' ? withoutFollowing(this.program.env) : this.program.env;
-    const child = spawnRecorded(this.program.path, ['app-server', ...HOOK_FLAGS], { cwd: folder, env: { ...own, PUFFIN_HOOK: this.server.hookUrl } }, (pid) => this.events.process(pid));
+    const child = spawnRecorded(this.program.path, ['app-server', ...flagsFor(HOOKS)], { cwd: folder, env: { ...own, PUFFIN_HOOK: this.server.hookUrl, ...HOOK_KEY } }, (pid) => this.events.process(pid));
     this.peer = new LinePeer(child, (method, params) => this.onNote(method, params), (method, params) => this.onRequest(method, params));
     let killTimer: NodeJS.Timeout | undefined;
     const kill = () => killAfterLook(child, () => this.events.findStarted());

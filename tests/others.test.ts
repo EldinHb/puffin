@@ -121,7 +121,7 @@ test.each(['edits', 'ask', 'auto'])('in the mode %s a command that can run their
   for (const command of commands) await call(command);
   const once = [expect.stringMatching(/^npm test: The code in this copy is from someone else/)];
   expect(asked.splice(0)).toEqual(once);
-  const antigravity = new AntigravityGuard(turn, join(home, 'data'), modeId, events, 'count', { deny: [], denyElsewhere: [], ask: [] }, () => 'helper');
+  const antigravity = new AntigravityGuard(turn, join(home, 'data'), modeId, events, 'count', { allow: [], deny: [], denyElsewhere: [], ask: [] }, () => 'helper');
   for (const CommandLine of commands) await antigravity.before({ id: CommandLine, name: 'run_command', args: { CommandLine }, cwd: project, helper: null });
   expect(asked).toEqual(once);
 });

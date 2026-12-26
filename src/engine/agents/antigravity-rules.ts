@@ -8,12 +8,13 @@ import { readScript, type Word } from '../shell.ts';
 import { readJson, userSettings } from './antigravity-files.ts';
 import type { AgyCall } from './antigravity-guard.ts';
 
-// The user's own rules for Antigravity, such as command(npm test) or read_file(/secret). It judges allow
-// rules itself. Rules that deny or ask Puffin judges too, because our answer can take the place of them:
-// "force_ask" overrules a deny rule, and a yes of ours answers for an ask rule.
+// The user's own rules for Antigravity, such as command(npm test) or read_file(/secret). Puffin judges them,
+// because its answer takes the place of them: "force_ask" overrules them all, and a yes of ours answers for an ask rule.
 
 export interface UserRules {
   hasAllow: boolean;
+  /** Without those of another project of the user in Antigravity: which one counts here is not certain. */
+  allow: string[];
   deny: string[];
   /** Of another project of the user in Antigravity. Which one counts here is not certain. */
   denyElsewhere: string[];
@@ -22,13 +23,14 @@ export interface UserRules {
 
 /** From all three places where Antigravity keeps them: of the terminal, of all its apps, and of its projects. */
 export function userRules(home = join(homedir(), '.gemini')): UserRules {
-  const rules: UserRules = { hasAllow: false, deny: [], denyElsewhere: [], ask: [] };
+  const rules: UserRules = { hasAllow: false, allow: [], deny: [], denyElsewhere: [], ask: [] };
   const take = (found: unknown, isHere: boolean) => {
     const list = (name: string) => {
       const value = field(found, name);
       return Array.isArray(value) ? value.filter((rule): rule is string => typeof rule === 'string') : [];
     };
     rules.hasAllow ||= list('allow').length > 0;
+    if (isHere) rules.allow.push(...list('allow'));
     (isHere ? rules.deny : rules.denyElsewhere).push(...list('deny'));
     rules.ask.push(...list('ask'));
   };
@@ -68,6 +70,26 @@ export function ruleAbout(rules: string[], call: Pick<AgyCall, 'name' | 'args' |
     if (match === 'maybe') maybe ??= rule;
   }
   return maybe === null ? null : { rule: maybe, isCertain: false };
+}
+
+/**
+ * Whether the user's rules allow all of this call. A deny rule is about a call when any part of it fits, and an allow rule
+ * only when nothing is left over, so in doubt this says no and the user is asked.
+ */
+export function isAllowed(rules: string[], call: Pick<AgyCall, 'name' | 'args' | 'cwd'>, places: Place[]): boolean {
+  const { name, args } = call;
+  if (name !== 'run_command') return rules.some((rule) => !(name !== 'read_file' && /^\s*read_file\b/.test(rule)) && !/_url\b/.test(rule) && matches(rule, call, places) === 'yes');
+  const source = typeof args.CommandLine === 'string' ? args.CommandLine.trim() : '';
+  const targets = rules.flatMap((rule) => /^\s*command\s*(?:\(([^]*)\))?\s*$/.exec(rule)?.slice(1).map((target: string | undefined) => (target ?? '*').trim()) ?? []);
+  if (!source) return false;
+  if (targets.some((target) => target === '*' || target === source)) return true;
+  if (!isReadable(source)) return false;
+  // As it is written: what `sh -c` or `env` starts is not looked into, so those need a rule of their own.
+  const commands = readScript(source).commands.filter(({ words, files }) => words.length || files.length);
+  return commands.length > 0 && commands.every(({ words, writes }) => {
+    const said = words.map(({ text }) => text);
+    return writes.every(({ text }) => text === '/dev/null') && targets.some((target) => (target.startsWith('regex:') ? byPattern(target.slice('regex:'.length), true) : byWords(target))?.(said));
+  });
 }
 
 function matches(rule: string, { name, args, cwd }: Pick<AgyCall, 'name' | 'args' | 'cwd'>, places: Place[]): Match {
@@ -151,10 +173,10 @@ const byWords = (target: string) => {
 };
 
 /** The whole line, or its first words. Null when it is not a pattern that we can read. */
-function byPattern(pattern: string): ((words: string[]) => boolean) | null {
+function byPattern(pattern: string, isWhole = false): ((words: string[]) => boolean) | null {
   try {
     const whole = new RegExp(`^(?:${pattern})$`, 's');
-    return (words) => words.some((_, index) => whole.test(words.slice(0, index + 1).join(' ')));
+    return (words) => isWhole ? whole.test(words.join(' ')) : words.some((_, index) => whole.test(words.slice(0, index + 1).join(' ')));
   } catch {
     return null;
   }

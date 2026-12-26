@@ -5,7 +5,7 @@ import { AgentGuard, ONLY_PLANNING, OWN_DATA, PASS, REFUSED, UNREADABLE, type De
 import type { TurnEvents } from './agent.ts';
 import { ADD_TOOL, approvalDetail, asksItself, describeTool, isProposal, readsKeys, type ToolInput } from './claude-tools.ts';
 import { refusesFile } from './given-files.ts';
-import { ruleAbout, type UserRules } from './antigravity-rules.ts';
+import { isAllowed, ruleAbout, type UserRules } from './antigravity-rules.ts';
 import { commandIn, type PatchedFile } from './codex-commands.ts';
 import { ONLY_MAIN } from './puffin-tools.ts';
 
@@ -59,7 +59,7 @@ export function translated({ name, args }: Pick<AgyCall, 'name' | 'args'>): { to
   }
 }
 
-/** The check of Antigravity. Its own question can be skipped by a rule of the user, and a "no" to it ends the turn. So we ask in the hook where we can. */
+/** The check of Antigravity. A "no" to a question of its own ends the turn, so we ask in the hook where we can. */
 export class AntigravityGuard extends AgentGuard {
   private readonly seen = new Map<string, AgyCall>();
   /** Files with a plan or notes, which Antigravity keeps beside the conversation. */
@@ -71,7 +71,7 @@ export class AntigravityGuard extends AgentGuard {
     modeId: string,
     events: Pick<TurnEvents, 'approve'>,
     /**
-     * Whether the user's own allow rules can answer before us. "rewritten": they do not count, because a hook
+     * Whether the user's own allow rules count. "rewritten": they do not count, because a hook
      * of the project can change a command after ours has seen it, so that everything has to come past us again.
      */
     private readonly allowRules: 'none' | 'count' | 'rewritten',
@@ -97,8 +97,8 @@ export class AntigravityGuard extends AgentGuard {
       if (first.do === 'refuse') return first;
       const reason = known.wasAsked ? null : this.whyAskByRule(call);
       if (reason) return (await this.askFor(call, known, reason)) ? first : { do: 'refuse', reason: REFUSED };
-      // A rule of the user can still answer it, so then Antigravity asks. A "no" to that ends its turn.
-      const isLater = known.isAgreed || ['full', 'auto'].includes(this.modeId) || (this.allowRules === 'count' && this.modeId !== 'plan');
+      if (this.allowRules === 'count' && this.modeId !== 'plan') known.isAgreed ||= isAllowed(this.rulesOfUser.allow, { ...call, cwd: call.cwd || this.folder }, this.turn.repositories);
+      const isLater = known.isAgreed || ['full', 'auto'].includes(this.modeId);
       return isLater || (await this.agree(call.id, known)) ? first : { do: 'refuse', reason: REFUSED };
     });
     if (decision.do === 'refuse') return decision;

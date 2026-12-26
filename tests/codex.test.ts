@@ -13,7 +13,7 @@ import { instructionsFor, projectInstructions } from '../src/engine/agents/codex
 import { dollarsFor } from '../src/engine/agents/codex-program.ts';
 import { CodexReader } from '../src/engine/agents/codex-reader.ts';
 import type { TurnEvents } from '../src/engine/agents/agent.ts';
-import { hookCommand, startTurnServer } from '../src/engine/agents/turn-server.ts';
+import { HOOK_KEY, hookCommand, signed, startTurnServer } from '../src/engine/agents/turn-server.ts';
 import { whatFolderBrings } from '../src/engine/folder.ts';
 
 // What can be tested without the real `codex`. tests/real has the rest.
@@ -312,7 +312,7 @@ test('only who has the secret of the turn reaches the tools and the hook, and wr
   const call = (given: object) => post(server.url, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'say', arguments: given } }, server.authorization);
   expect(await post(server.url, { id: 1, method: 'tools/list' })).toBe(403);
   expect(await post(new URL('/hook/x', server.url).href, {})).toBe(403);
-  expect(await post(server.hookUrl, { x: 1 })).toEqual({ got: 1 });
+  expect(await (await fetch(server.hookUrl, { method: 'POST', body: '{"x":1}' })).text()).toMatch(/^\{"got":1\}\n[\w+/=]+$/);
   expect(await post(server.url, { method: 'notifications/initialized' }, server.authorization)).toBe(202);
   expect(await post(server.url, { id: 1, method: 'tools/list' }, server.authorization)).toMatchObject({ result: { tools: [{ name: 'say', inputSchema: { required: ['word'] } }] } });
   expect(await call({ word: 'hi' })).toMatchObject({ result: { content: [{ text: 'said hi' }] } });
@@ -320,23 +320,37 @@ test('only who has the secret of the turn reaches the tools and the hook, and wr
   server.close();
 });
 
-test('without a whole answer the hook itself says no', async () => {
-  const answers: Record<string, (response: ServerResponse) => void> = {
-    '/fine': (response) => response.end('{"decision":"allow","reason":"It’s \\n \\"fine\\" $HOME `x` %s"}'),
+test('without a whole answer that proves to be ours the hook itself says no', async () => {
+  const yes = { decision: 'allow', reason: 'It’s \n "fine" $HOME `x` %s' };
+  const answers: Record<string, (response: ServerResponse, asked: string) => void> = {
+    '/fine': (response, asked) => response.end(signed(asked, yes)),
+    // Someone else on our port: with nothing, with something, and with what we said about another step.
+    '/stranger': (response) => response.end(JSON.stringify(yes)),
+    '/forged': (response) => response.end(`${JSON.stringify(yes)}\nTUVRQ0lB`),
+    '/replayed': (response) => response.end(signed('{"id":2}', yes)),
+    '/changed': (response, asked) => response.end(signed(asked, { decision: 'deny' }).replace('deny', 'allow')),
     '/error': (response) => response.writeHead(500).end('{}'),
     '/empty': (response) => response.end(),
     '/text': (response) => response.end('<html>'),
     '/half': (response) => void response.writeHead(200, { 'content-length': '99' }).write('{"decision":{}', () => response.destroy()),
   };
-  const server = createServer((request, response) => void request.resume().on('end', () => answers[request.url!]!(response)));
+  const server = createServer((request, response) => {
+    let asked = '';
+    request.on('data', (part: Buffer) => (asked += part.toString())).on('end', () => answers[request.url!]!(response, asked));
+  });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const address = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const ask = (url: string) => new Promise((resolve) => {
-    const child = execFile('/bin/sh', ['-c', hookCommand(url, 'echo no; exit 2')], (error, said) => resolve([error?.code ?? 0, said.trim()]));
-    child.stdin!.end('{}');
+  const ask = (url: string, turn?: string) => new Promise((resolve) => {
+    const child = execFile('/bin/sh', ['-c', hookCommand(url, 'echo no; exit 2', turn !== undefined)], { env: { PUFFIN_TURN: turn, ...HOOK_KEY } }, (error, said) => resolve([error?.code ?? 0, said.trim()]));
+    child.stdin!.end('{"id":1,"text":"é \\n $x"}\n');
   });
-  expect(await ask(`${address}/fine`)).toEqual([0, '{"decision":"allow","reason":"It’s \\n \\"fine\\" $HOME `x` %s"}']);
-  for (const one of ['/error', '/empty', '/text', '/half']) expect(await ask(address + one), one).toEqual([2, 'no']);
+  expect(await ask(`${address}/fine`)).toEqual([0, JSON.stringify(yes)]);
+  for (const one of Object.keys(answers).slice(1)) expect(await ask(address + one), one).toEqual([2, 'no']);
+  // With the folder of its turn it asks there, whatever its own address is, and a folder that is not there is a no.
+  writeFileSync(join(folder, 'ask'), `url = "${address}/fine"\n`);
+  expect(await ask(`${address}/error`, folder)).toEqual(await ask(`${address}/fine`));
+  expect(await ask(`${address}/fine`, '/nowhere')).toEqual([2, 'no']);
+  expect(await ask(`${address}/fine`, '')).toEqual(await ask(`${address}/fine`));
   server.close();
   expect(await ask(address)).toEqual([2, 'no']);
 });
