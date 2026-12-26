@@ -113,3 +113,21 @@ test('a file with a message during the work reaches claude, with its picture', a
   expect(count(model.requests.findLast((one) => one.includes('Now this one') && one.includes('"tools":[{')), /"type":"image"/g)).toBe(1);
   expect(existsSync(join(folderOf(real), id, 'late.png'))).toBe(true);
 });
+
+for (const modeId of ['ask', 'plan']) {
+  test(`in the mode ${modeId} every agent reads the files of its chat without a question`, async ({ real, codex, antigravity }) => {
+    const scripts: [RealApp, (path: string) => Call, (script: (asked: { results: number }) => Call[] | string) => Promise<{ requests: string[] }>][] = [
+      [real, (path) => ({ name: 'Read', input: { file_path: path } }), (script) => real.openScripted(script)],
+      [codex, (path) => run(`cat '${path}'`), (script) => codex.openCodex(script)],
+      [antigravity, read, (script) => antigravity.openAntigravity(script)],
+    ];
+    await Promise.all(scripts.map(async ([one, reads, open]) => {
+      one.modeId = modeId;
+      const model = await open(({ results }) => (results ? 'Ready.' : [reads(added.at(added.notes))]));
+      const added = await addAll(one);
+      await one.start('Look at these.');
+      expect(await one.answerAll(false)).toEqual([]);
+      expect(JSON.stringify(model.requests)).toContain('KIWI');
+    }));
+  });
+}

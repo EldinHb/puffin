@@ -452,7 +452,7 @@ class CodexTurn {
     const end = new Promise<CodexEnd>((resolve) => (this.ended = resolve));
     const { turn } = await this.peer.call<{ turn: { id: string } }>('turn/start', {
       threadId: this.threadId,
-      input: await this.partsOf(own || READ_TEAM),
+      input: await this.partsOf(own || READ_TEAM, given),
       ...(effortId && { effort: effortId }),
       approvalPolicy,
       approvalsReviewer,
@@ -504,12 +504,12 @@ class CodexTurn {
     const messages = all.filter((one) => !apart(one).count);
     this.left.push(...all.filter((one) => !messages.includes(one)));
     if (!messages.length) return;
-    const input = (await Promise.all(messages.map(this.partsOf))).flat();
+    const input = (await Promise.all(messages.map((one) => this.partsOf(one)))).flat();
     await this.peer.call('turn/steer', { threadId: this.threadId, expectedTurnId: this.turnId, input }).catch(() => this.left.push(...messages));
   }
 
-  private readonly partsOf = async (text: string) => {
-    const files = (await this.turn.files?.namedIn(text)) ?? [];
+  private readonly partsOf = async (text: string, all = text) => {
+    const files = (await this.turn.files?.namedIn(all)) ?? [];
     return [asInput(text), ...files.flatMap(({ label, path }) => [asInput(label), { type: 'localImage', path }])];
   };
 

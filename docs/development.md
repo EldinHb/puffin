@@ -131,6 +131,20 @@ The setup command runs outside the sandbox, before the work of the agent is in t
 
 `tests/random.test.ts` lets the user, an editor, git and crashes come by chance, and checks that the last version of everything is still somewhere. Run it with `PUFFIN_RUNS=500 PUFFIN_SEED=1000` for more.
 
+## Files that the user adds
+
+`src/engine/files.ts` keeps them, `src/engine/agents/given-files.ts` says what an agent may do with them, and `src/app/stills.ts` makes pictures from a video.
+
+- **Where:** beside the data folder, for the same reason as the copies, one folder per chat. The agent reads those of its own chat without a question in every mode, and in the sandbox too. It cannot change them, and those of other chats are refused, by our check and by the sandbox. As with the data folder, without the sandbox a script that goes there by itself is not seen.
+- **The words name the files.** A message to an agent ends with the path, type and size of each. `turn.files.namedIn(text)` reads from such a text what goes along as a picture. So it also works for a text that waited, that was kept over a restart, or that Continue sends again. An adapter only has to put those in its own shape.
+- **Images** are always made anew with `sips`, 2000 pixels at most: HEIC becomes JPEG, a large PNG too. One image that an agent cannot read would break every next turn of its conversation. `sips` runs without a network and can only write in its own folder.
+- **Videos:** only Antigravity watches one itself, up to 15 MB and when Chromium could read it. The others get up to 12 pictures with their times, 36 in a message, and no sound. `about` in the message says so.
+- **All else,** also a PDF, goes by its path. Each agent opens a PDF with its own tools. Sent along, one that is damaged, locked or too long would be refused with the whole message, or break the conversation.
+- **Pictures from a video** come from a page of its own in the app: no network, no storage, no preload, 20 seconds at most, and gone afterwards.
+- **In a team** a file goes along when a text names its path, in a task or a message. The other gets a copy in the folder of its own chat, and the text names that one.
+- **They go** with the removed chat, after the same time. What was never sent goes after two days. After a start with a fresh database, the files of chats that could not be saved stay on the disk.
+- Limits: 10 files with a message, 500 MB each, 20 MB for what has no path. Schedules cannot have files.
+
 ## Using the engine from the UI
 
 `src/ui/client.ts` is all you need.

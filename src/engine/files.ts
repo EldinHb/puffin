@@ -1,12 +1,12 @@
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { constants, createWriteStream, existsSync, mkdirSync, realpathSync, renameSync } from 'node:fs';
-import { chmod, copyFile, lstat, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { constants, cpSync, createWriteStream, existsSync, mkdirSync, realpathSync, renameSync } from 'node:fs';
+import { chmod, lstat, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, extname, join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
-import { Attachment, ProblemError, type Params, type Stills } from '../protocol/index.ts';
+import { Attachment, ProblemError, type Chat, type Params, type Stills } from '../protocol/index.ts';
 import { logFault } from './log.ts';
 import { realPath } from './paths.ts';
 import type { GivenFile, GivenFiles } from './agents/given-files.ts';
@@ -72,8 +72,11 @@ export class Files {
       }
       const { size: bytes } = await stat(path);
       const type = await typeOf(path);
+      // What cannot be shown is only a file, whatever it says it is.
       const size = type.startsWith('image/') && type !== 'image/svg+xml' ? await sizeOf(path) : null;
-      const file: Attachment = { id, name, kind: size ? 'image' : type.startsWith('video/') ? 'video' : 'file', type, bytes, ...size };
+      const shown = size && (await smaller({ type, ...size }, path, SMALL).catch(() => null));
+      const isTurned = size && shown && size.width !== size.height && (await isOnItsSide(size, shown));
+      const file: Attachment = { id, name, kind: shown ? 'image' : type.startsWith('video/') ? 'video' : 'file', type, bytes, ...(shown && size && (isTurned ? { width: size.height, height: size.width } : size)) };
       this.store.putFile(file, null);
       return { file, video: file.kind === 'video' ? path : null };
     } catch (error) {
@@ -113,24 +116,46 @@ export class Files {
     return { picture: all[0] ? await read(all[0].path) : null, stills, path };
   }
 
-  /** An image as a PNG or JPEG of at most this many pixels, which every agent and window can read. */
-  private async smaller(id: string, most: number, canBePng = true): Promise<string> {
-    const path = this.pathOf(id);
+  private smaller(id: string, most: number, canBePng?: boolean): Promise<string> {
     const { file } = this.known(id);
+    const path = this.pathOf(id);
     if (!path) throw GONE(file.name);
-    const isPng = canBePng && (file.type === 'image/png' || file.type === 'image/gif' || file.type === 'image/webp');
-    const to = join(path, '..', 'made', `${most}.${isPng ? 'png' : 'jpg'}`);
-    if (existsSync(to)) return to;
-    const half = `${to}.${randomUUID()}.tmp`;
-    await mkdir(join(to, '..'), { recursive: true, mode: 0o700 });
-    try {
-      const smaller = Math.max(file.width ?? 0, file.height ?? 0) > most ? ['-Z', String(most)] : [];
-      await sips(['-s', 'format', isPng ? 'png' : 'jpeg', ...smaller, path, '--out', half], join(to, '..'));
-      await rename(half, to);
-    } finally {
-      await rm(half, { force: true });
+    return smaller(file, path, most, canBePng);
+  }
+
+  /** The files of a chat that a text names. */
+  namedOf = (chatId: string, text: string): Attachment[] => this.store.filesOf(chatId).filter(({ id, name }) => text.includes(join(this.ofChat(chatId), id, name)));
+
+  /**
+   * What someone in a team writes to another. Each only reads the files of its own chat, so a file that the text
+   * names is copied to theirs, and the text names that one. Written back, it is the first one again.
+   */
+  passOn<T extends string | null>(text: T, to: Chat): T | string {
+    if (text === null || !text.includes(this.folder)) return text;
+    const team = [to.lead?.chatId ?? to.id, ...this.store.workers(to.lead?.chatId ?? to.id).map(({ id }) => id)].filter((id) => id !== to.id);
+    let now: string = text;
+    for (const from of team) {
+      for (const file of this.namedOf(from, text)) {
+        const [first] = file.id.split('~');
+        const own = this.store.filesOf(to.id).find(({ id }) => id.split('~')[0] === first) ?? this.copyTo(to.id, from, file, `${first}~${to.id.slice(0, 8)}`);
+        if (own) now = now.replaceAll(join(this.ofChat(from), file.id, file.name), () => join(this.ofChat(to.id), own.id, own.name));
+      }
     }
-    return to;
+    return now;
+  }
+
+  private copyTo(chatId: string, from: string, file: Attachment, id: string): Attachment | null {
+    const place = join(this.ofChat(chatId), id);
+    try {
+      cpSync(join(this.ofChat(from), file.id), place, { recursive: true });
+      keepMark(join(this.ofChat(from), file.id, file.name), join(place, file.name));
+      const own = { ...file, id };
+      this.store.putFile(own, chatId);
+      return own;
+    } catch (error) {
+      logFault('giving a file to another agent', error);
+      return null;
+    }
   }
 
   /** For a turn of its agent. */
@@ -196,8 +221,24 @@ export class Files {
     await rm(join(this.folder, 'new', fileId), { recursive: true, force: true });
   }
 
-  /** Before the chat itself is deleted, so that a crash leaves nothing behind. */
-  removeOf = (chatId: string) => rm(this.ofChat(chatId), { recursive: true, force: true });
+  /** Those of chats that are deleted now. Returns what deletes them; after a crash before that, `purge` finds them. */
+  takeAway(chatIds: string[]): () => Promise<void> {
+    const away: string[] = [];
+    for (const id of chatIds) {
+      if (!existsSync(this.ofChat(id))) continue;
+      const place = join(this.folder, 'new', randomUUID());
+      try {
+        mkdirSync(join(this.folder, 'new'), { recursive: true, mode: 0o700 });
+        renameSync(this.ofChat(id), place);
+        away.push(place);
+      } catch (error) {
+        logFault('deleting the files of a chat', error);
+      }
+    }
+    return async () => {
+      for (const place of away) await rm(place, { recursive: true, force: true }).catch((error: unknown) => logFault('deleting the files of a chat', error));
+    };
+  }
 
   /** Takes away what was never sent. */
   async purge(before = Date.now() - UNSENT) {
@@ -281,27 +322,37 @@ async function copyIn(from: string, to: string, name: string) {
     if (about.isDirectory()) throw new ProblemError('invalid', `“${name}” is a folder.`, 'Add the files in it, or a zip of it.');
     if (!about.isFile()) throw new ProblemError('invalid', `“${name}” is not an ordinary file.`);
     if (about.size > MOST_BYTES) throw new ProblemError('invalid', `“${name}” is ${Math.ceil(about.size / 1024 / 1024)} MB, and a file can be 500 MB.`, 'Tell the agent where it is instead, or make it smaller.');
-    // At once on the same disk, and it takes no room there.
-    await copyFile(from, to, constants.COPYFILE_FICLONE_FORCE).catch(async () => {
-      const file = await open(from, constants.O_RDONLY | constants.O_NONBLOCK);
-      let bytes = 0;
-      const counted = async function* (parts: AsyncIterable<Buffer>) {
-        for await (const part of parts) {
-          bytes += part.length;
-          if (bytes > MOST_BYTES) throw new ProblemError('invalid', `“${name}” grew to more than 500 MB while Puffin copied it.`);
-          yield part;
-        }
-      };
-      try {
-        await pipeline(Readable.from(counted(file.createReadStream({ autoClose: false }))), createWriteStream(to, { mode: 0o600 }));
-      } finally {
-        await file.close();
+    const file = await open(from, constants.O_RDONLY | constants.O_NONBLOCK);
+    let bytes = 0;
+    const counted = async function* (parts: AsyncIterable<Buffer>) {
+      for await (const part of parts) {
+        bytes += part.length;
+        if (bytes > MOST_BYTES) throw new ProblemError('invalid', `“${name}” grew to more than 500 MB while Puffin copied it.`);
+        yield part;
       }
-    });
+    };
+    try {
+      await pipeline(Readable.from(counted(file.createReadStream({ autoClose: false }))), createWriteStream(to, { mode: 0o600 }));
+    } finally {
+      await file.close();
+    }
+    keepMark(from, to);
     await chmod(to, 0o600); // Not to be run, and not read-only, or it could not be removed.
   } catch (error) {
     throw cannot(error);
   }
+}
+
+/** That it came from the internet. Without it the system opens the copy with no question, for instance from a preview. */
+function keepMark(from: string, to: string) {
+  const xattr = (args: string[]) => execFileSync('/usr/bin/xattr', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 });
+  let mark: string;
+  try {
+    mark = xattr(['-p', 'com.apple.quarantine', from]).trim();
+  } catch {
+    return; // It has none.
+  }
+  xattr(['-w', 'com.apple.quarantine', mark, to]);
 }
 
 const BY_END: Record<string, string> = {
@@ -350,8 +401,67 @@ const sips = (args: string[], room: string) =>
   run('/usr/bin/sandbox-exec', ['-p', String.raw`(version 1)(allow default)(deny network*)(deny file-write*)(allow file-write* (subpath ${JSON.stringify(realpathSync(room))}) (regex #"^/private/var/folders/[^/]+/[^/]+/T/[^/]*[0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F]-[0-9A-F][0-9A-F][0-9A-F][0-9A-F]-[^/]*$") (literal "/dev/null"))`, '/usr/bin/sips', ...args], { timeout: LONGEST, killSignal: 'SIGKILL', env: { TMPDIR: room } });
 
 /** Null when the system cannot read it as an image. */
-async function sizeOf(path: string): Promise<{ width: number; height: number } | null> {
-  const said = await sips(['-g', 'pixelWidth', '-g', 'pixelHeight', path], join(path, '..', 'made')).then(({ stdout }) => stdout, () => '');
+async function sizeOf(path: string, room = join(path, '..', 'made')): Promise<{ width: number; height: number } | null> {
+  const said = await sips(['-g', 'pixelWidth', '-g', 'pixelHeight', path], room).then(({ stdout }) => stdout, () => '');
   const [width, height] = ['pixelWidth', 'pixelHeight'].map((name) => Number(new RegExp(`${name}: (\\d+)`).exec(said)?.[1] ?? 0));
   return width && height ? { width, height } : null;
+}
+
+/** An image as a PNG or JPEG of at most this many pixels, upright, which every agent and window can read. Kept beside it. */
+async function smaller({ type, width = 0, height = 0 }: Pick<Attachment, 'type' | 'width' | 'height'>, path: string, most: number, canBePng = true): Promise<string> {
+  const isPng = canBePng && ['image/png', 'image/gif', 'image/webp'].includes(type);
+  const room = join(path, '..', 'made');
+  const to = join(room, `${most}.${isPng ? 'png' : 'jpg'}`);
+  if (existsSync(to)) return to;
+  const half = `${to}.${randomUUID()}.tmp`;
+  await mkdir(room, { recursive: true, mode: 0o700 });
+  try {
+    await sips(['-s', 'format', isPng ? 'png' : 'jpeg', ...(Math.max(width, height) > most ? ['-Z', String(most)] : []), path, '--out', half], room);
+    if (!isPng) {
+      const { data, turn } = withoutNotes(await readFile(half));
+      await writeFile(half, data);
+      for (const how of TURNS[turn] ?? []) await sips([...how, half], room);
+    }
+    await rename(half, to);
+  } finally {
+    await rm(half, { force: true });
+  }
+  return to;
+}
+
+/** A camera writes the pixels as they come, with a number for how to turn them. The window knows that number, and models may not. */
+const TURNS: Record<number, string[][]> = {
+  2: [['-f', 'horizontal']], 3: [['-r', '180']], 4: [['-f', 'vertical']], 5: [['-r', '90'], ['-f', 'horizontal']], 6: [['-r', '90']], 7: [['-r', '270'], ['-f', 'horizontal']], 8: [['-r', '270']],
+};
+
+/** A JPEG without what the camera noted, such as where it was, and with how it has to be turned. */
+function withoutNotes(jpeg: Buffer): { data: Buffer; turn: number } {
+  const kept = [jpeg.subarray(0, 2)];
+  let turn = 1;
+  let at = 2;
+  while (at + 4 <= jpeg.length && jpeg[at] === 0xff && jpeg[at + 1] !== 0xda) {
+    const end = at + 2 + jpeg.readUInt16BE(at + 2);
+    const part = jpeg.subarray(at, end);
+    if (jpeg[at + 1] !== 0xe1) kept.push(part);
+    else if (part.toString('latin1', 4, 8) === 'Exif') turn = turnIn(part.subarray(10)) ?? turn;
+    at = end;
+  }
+  return { data: Buffer.concat([...kept, jpeg.subarray(at)]), turn };
+}
+
+function turnIn(notes: Buffer): number | null {
+  try {
+    const isLittle = notes.toString('latin1', 0, 2) === 'II';
+    const short = (at: number) => (isLittle ? notes.readUInt16LE(at) : notes.readUInt16BE(at));
+    const first = isLittle ? notes.readUInt32LE(4) : notes.readUInt32BE(4);
+    for (let index = 0; index < short(first); index++) if (short(first + 2 + index * 12) === 0x112) return short(first + 10 + index * 12);
+  } catch {
+    // It ends too early.
+  }
+  return null;
+}
+
+async function isOnItsSide({ width, height }: { width: number; height: number }, shown: string): Promise<boolean> {
+  const now = await sizeOf(shown, join(shown, '..'));
+  return now !== null && now.width > now.height !== width > height;
 }

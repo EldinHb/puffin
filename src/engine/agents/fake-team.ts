@@ -25,7 +25,7 @@ const planFor = (prompt: string): Plan => {
       { name: 'Frontend', agent: 'codex' },
     ],
     tasks: [
-      { title: 'Make the links', text: ['Give every garden a link that shows it to others.', ...plays.map((word) => `Play: ${word}.`)].join('\n'), worker: 'Backend', after: [] },
+      { title: 'Make the links', text: ['Give every garden a link that shows it to others.', ...plays.map((word) => `Play: ${word}.`), ...[...prompt.matchAll(/^- (\/.+?) \(\w+\//gm)].map(([, path]) => `Use ${path}`)].join('\n'), worker: 'Backend', after: [] },
       { title: 'Draw the button', text: 'Draw a button “Share” in the header of the garden.', worker: 'Frontend', after: isChain ? ['Make the links'] : [] },
       { title: 'Connect the two', text: 'Let the button copy the link.', worker: 'Frontend', after: ['Make the links', 'Draw the button'] },
     ],

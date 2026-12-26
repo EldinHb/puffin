@@ -4,9 +4,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { cleanName, Files } from '../src/engine/files.ts';
+import { Chats } from '../src/engine/chats.ts';
 import { Store } from '../src/engine/store.ts';
 import type { GivenFile } from '../src/engine/agents/given-files.ts';
-import type { TextItem } from '../src/protocol/index.ts';
+import type { Chat, TextItem } from '../src/protocol/index.ts';
+import { aChat } from './records.ts';
 import { png } from './png.ts';
 import { agentThat, eventually, folder, online, openTrusted, start, stop, type TestClient } from './engine-client.ts';
 
@@ -166,7 +168,7 @@ test('what was not sent goes after two days, what a chat has stays, and a broken
   expect([files.pathOf(left!.id), !!files.pathOf(sent!.id)]).toEqual([null, true]);
   // What an agent gets of a text that names one.
   expect(await files.forTurn('c', false).namedIn(`See ${sent!.id}`)).toEqual([]);
-  await files.removeOf('c');
+  await files.takeAway(['c'])();
   expect(files.pathOf(sent!.id)).toBeNull();
   store.close();
 });
@@ -197,4 +199,63 @@ test('an agent that cannot watch gets pictures, spread over the videos, and an i
   expect(prompts[0]).toContain('you get 7 pictures from it with this message');
   const about = (many: string) => `Claude Code sees ${many} from this video.`;
   expect(itemsOf(client, chatId)[0]!.files!.map((file) => file.about?.replace(/^Fake agent/, 'Claude Code'))).toEqual([about('7 pictures'), about('7 pictures'), about('7 pictures'), about('one picture'), expect.stringContaining('could not make pictures'), undefined]);
+});
+
+test('what someone in a team writes about a file is about their own copy of it, and back again', async () => {
+  const store = new Store(mine);
+  const files = new Files(store, join(mine, 'files'));
+  const [lead, one, two] = ['lead', 'one', 'two'].map((id) => ({ id, ...(id !== 'lead' && { lead: { chatId: 'lead' } }) }) as Chat) as [Chat, Chat, Chat];
+  store.chat = ((id: string) => [lead, one, two].find((chat) => chat.id === id));
+  store.workers = () => [one, two];
+  const from = make('logo.txt');
+  const mark = (path: string) => execFileSync('/usr/bin/xattr', ['-p', 'com.apple.quarantine', path], { encoding: 'utf8' }).trim();
+  execFileSync('/usr/bin/xattr', ['-w', 'com.apple.quarantine', '0081;66f0a1b2;Safari;', from]);
+  const { file } = await files.add({ file: { from } });
+  files.take('lead', [file.id]);
+  expect(mark(files.pathOf(file.id)!)).toBe(mark(from)); // The system still knows that it came from the internet.
+  const first = `Use ${files.pathOf(file.id)}, twice: ${files.pathOf(file.id)}`;
+  const toOne = files.passOn(first, one);
+  expect(toOne).not.toContain(files.ofChat('lead'));
+  expect(store.filesOf('one')).toMatchObject([{ name: 'logo.txt' }]);
+  expect(readFileSync(files.pathOf(store.filesOf('one')[0]!.id)!, 'utf8')).toBe('Hello');
+  expect(mark(files.pathOf(store.filesOf('one')[0]!.id)!)).toBe(mark(from));
+  expect(files.passOn(toOne, lead)).toBe(first);
+  const toTwo = files.passOn(toOne, two);
+  expect(toTwo).toContain(files.ofChat('two'));
+  expect(files.passOn(first, two)).toBe(toTwo); // Not a second copy.
+  // Someone who is not in it names nothing.
+  const other = { id: 'other' } as Chat;
+  store.workers = () => [];
+  expect(files.passOn(first, other)).toBe(first);
+  store.close();
+});
+
+test('the files of a chat are deleted with it, long after it was removed', async () => {
+  const store = new Store(mine);
+  const files = new Files(store, join(mine, 'files'));
+  const removed = aChat('gone', 'p', { removedAt: 1 });
+  for (const one of [removed, aChat('stays', 'p')]) store.putChat(one);
+  for (const id of ['gone', 'stays']) files.take(id, [(await files.add({ file: { from: make(`${id}.txt`) } })).file.id]);
+  const chats = new Chats(store, null, undefined, files);
+  const going = chats.purge();
+  expect(() => chats.restoreChat('gone')).toThrow('too long ago'); // Not a chat without its files.
+  await going;
+  expect(readdirSync(join(mine, 'files', 'new'))).toEqual([]);
+  expect([existsSync(files.ofChat('gone')), existsSync(files.ofChat('stays'))]).toEqual([false, true]);
+  expect([store.filesOf('gone'), store.filesOf('stays')]).toMatchObject([[], [{ name: 'stays.txt' }]]);
+  store.close();
+});
+
+test('a photo that was made with the camera on its side stands up', async () => {
+  // As a phone writes it: the pixels lie, and a number says how to turn them.
+  execFileSync('/usr/bin/sips', ['-s', 'format', 'jpeg', make('plain.png', png(400, 200)), '--out', join(mine, 'plain.jpg')]);
+  const plain = readFileSync(join(mine, 'plain.jpg'));
+  const notes = Buffer.from(['ffe10022', '457869660000', '49492a0008000000', '0100', '120103000100000006000000', '00000000'].join(''), 'hex');
+  const client = await online();
+  const file = await addTo(client, make('photo.jpg', Buffer.concat([plain.subarray(0, 2), notes, plain.subarray(2)])));
+  expect(file).toMatchObject({ kind: 'image', width: 200, height: 400 });
+  const { picture } = await client.ask('loadFile', { fileId: file.id, isLarge: true });
+  writeFileSync(join(mine, 'shown.jpg'), Buffer.from(picture!.split(',')[1]!, 'base64'));
+  const said = execFileSync('/usr/bin/sips', ['-g', 'pixelWidth', '-g', 'pixelHeight', join(mine, 'shown.jpg')], { encoding: 'utf8' });
+  expect(said).toMatch(/pixelWidth: 200\s+pixelHeight: 400/);
 });

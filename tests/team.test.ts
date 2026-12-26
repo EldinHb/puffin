@@ -1,3 +1,4 @@
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { expect, test } from 'vitest';
@@ -42,6 +43,24 @@ const messagesOf = async (client: TestClient, id: string) => {
   await eventually(() => expect(client.chat(id).team!.messages).not.toBeNull());
   return client.chat(id).team!.messages!;
 };
+
+test('a file that the lead names in a task goes to its worker, and to who reviews that task', async () => {
+  const client = await online();
+  const projectId = await openTrusted(client, folder);
+  const { file } = await client.ask('addFile', { file: { name: 'logo.txt', data: Buffer.from('Logo').toString('base64') } });
+  const { chatId: id } = await client.ask('startChat', { projectId, agentId: 'fake', modelId: 'fake-large', effortId: 'high', text: 'Share a garden, with a team', files: [file.id] });
+  await until(client, id, 'Proposes a team');
+  const card = cardOf(client, id);
+  expect(card.tasks.map(({ files }) => files)).toEqual([[file], undefined, undefined]);
+  await client.ask('answerTeam', yes(card));
+  await isDone(client, id);
+  expect(taskOf(client, id, 'Make the links').files).toEqual([file]);
+  const all = `${folder}-files`;
+  const [backend, frontend, reviewer] = client.chat(id).team!.workers.map(({ chat }) => chat.id);
+  const [copy] = readdirSync(join(all, backend!));
+  expect(readFileSync(join(all, backend!, copy!, 'logo.txt'), 'utf8')).toBe('Logo');
+  expect([frontend!, reviewer!].map((one) => (existsSync(join(all, one)) ? readdirSync(join(all, one)).length : 0))).toEqual([0, 1]);
+});
 
 test('a team starts after a yes, and its work becomes one result', async () => {
   const client = await online();
