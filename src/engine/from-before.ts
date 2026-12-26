@@ -42,8 +42,11 @@ export interface Elsewhere extends Listed {
   name: string;
 }
 
-/** A file that was there before and that the agent changed or moved. With `like` it is a new one that is the same as that one. */
-export type Changed = Pick<Listed, 'path' | 'of' | 'source'> & { like?: string };
+/**
+ * A file that was there before and that the agent changed or moved. With `like` it is a new one that is the same as
+ * that one. `isMoved` is on that very file, out of a large folder: it stays known when its content changes.
+ */
+export type Changed = Pick<Listed, 'path' | 'of' | 'source'> & { like?: string; isMoved?: true };
 
 /** What a result does not have, under its name now. `from` is its place on the list. */
 export type Left = Pick<Listed, 'path' | 'of' | 'source' | 'number'> & { from: string };
@@ -73,13 +76,14 @@ const BEGIN = '\n{"listed":';
 const FIRST = '# Puffin: this was here before the agent began, so it is not its work.';
 const LAST = '# Puffin: until here.';
 const AT_ONCE = 200;
+const FOLDERS_AT_ONCE = 50;
 /** Of a larger file only its number, size and time count, in bytes. */
 const MOST_READ = 1024 * 1024;
 /**
  * `files` it knows each one of: those inside folders that the user chose to copy, and all together those that it reads.
- * `time` is how long it looks in larger ones after a turn, in milliseconds.
+ * `time` is how long it looks in larger ones, in milliseconds. `chats` that do not work have those in their copies remembered.
  */
-export const LIMITS = { files: 1000, time: 3000 };
+export const LIMITS = { files: 1000, time: 3000, chats: 8 };
 /** Smaller ones are the same by chance, in bytes. */
 const LEAST_ALIKE = 16;
 
@@ -271,19 +275,28 @@ async function shownIn(top: string, listed: Listed[]): Promise<Listed[]> {
 /** A file that the new one can be the same as. */
 type Alike = Pick<Changed, 'like' | 'source'>;
 
-/** What is in the places of large folders. `real` is where a place really is. */
-export type Walked = Map<string, Promise<{ real: string; files: { path: string; size: number }[]; isWhole: boolean; isEarly?: boolean } | null>>;
+/** What is in the places of large folders. `real` is where a place really is. Null when there is nothing to look at. */
+export type Walked = Map<string, Promise<{ real: string; files: { path: string; size: number; number: number }[]; isWhole: boolean } | null>>;
 const keyOf = ({ at, copiedAt }: Place) => `${at} ${copiedAt}`;
+const placesOf = (large: Large[]) => large.flatMap(({ places }) => places);
 
-/** Begins to go through the folders of the user, which they can change at any time, so that nobody waits for it when the turn ends. */
-export function beginWalks(large: Large[], walked: Walked) {
-  for (const place of large.flatMap(({ places }) => places)) if (!place.isCopy) walked.set(keyOf(place), walk(place, Date.now() + LIMITS.time).then((has) => has && { ...has, isEarly: true }));
+/** Goes through the folders in copies before the agent works, so that a file that it moves out of them is known. `known` is from an earlier turn. */
+export async function walkCopies(large: Large[], known: Walked = new Map()): Promise<Walked> {
+  const walked: Walked = new Map();
+  for (const place of placesOf(large)) {
+    if (!place.isCopy) continue;
+    const before = await known.get(keyOf(place));
+    walked.set(keyOf(place), before?.isWhole ? Promise.resolve(before) : walk(place, Date.now() + LIMITS.time));
+  }
+  await Promise.all(walked.values());
+  return walked;
 }
 
-/** Leaves only what is worth remembering after a look, and `most` of that: what was copied into a copy does not change any more. */
-export async function forgetWalks(large: Large[], walked: Walked, most: number) {
-  for (const place of large.flatMap(({ places }) => places)) if (!place.isCopy || !(await walked.get(keyOf(place)))?.isWhole) walked.delete(keyOf(place));
-  for (const key of [...walked.keys()].slice(0, -most)) walked.delete(key);
+/** Begins with the folders of the user, for one look: they can change at any time. */
+export function walkTheirs(large: Large[], copies: Walked = new Map()): Walked {
+  const walked = new Map(copies);
+  for (const place of placesOf(large)) if (!place.isCopy) walked.set(keyOf(place), walk(place, Date.now() + LIMITS.time));
+  return walked;
 }
 
 const realOf = (path: string) => realpath(path).catch(() => null);
@@ -292,22 +305,23 @@ const realOf = (path: string) => realpath(path).catch(() => null);
 async function walk({ at, root, isCopy, copiedAt }: Place, end: number) {
   const [top, real] = await Promise.all([root, at].map(realOf));
   if (!top || !real || !isInside(top, real)) return null;
-  const files: { path: string; size: number }[] = [];
+  const files: { path: string; size: number; number: number }[] = [];
   let isWhole = true;
   const missed = () => void (isWhole = false);
   const add = async (path: string) => {
     const on = Date.now() < end ? await lstat(join(real, path)).catch(missed) : missed();
     // What changed in the copy since is of the agent.
-    if (on?.isFile() && !(isCopy && on.ctimeMs > copiedAt)) files.push({ path, size: on.size });
+    if (on?.isFile() && !(isCopy && on.ctimeMs > copiedAt)) files.push({ path, size: on.size, number: on.ino });
   };
   if ((await lstat(real).catch(missed))?.isFile()) await add('');
   else {
     const open = [''];
-    for (let folder = open.pop(); folder !== undefined; folder = open.pop()) {
+    // One after another takes ten times as long.
+    while (open.length) await Promise.all(open.splice(-FOLDERS_AT_ONCE).map(async (folder) => {
       const all = Date.now() < end ? await readdir(join(real, folder), { withFileTypes: true }).catch(missed) : missed();
       for (const one of all ?? []) if (one.isDirectory()) open.push(join(folder, one.name));
       await eachOf((all ?? []).filter((one) => one.isFile()), ({ name }) => add(join(folder, name)));
-    }
+    }));
   }
   return { real, files, isWhole };
 }
@@ -319,9 +333,7 @@ async function lookInside(large: Large[], sizes: Set<number>, format: string, wa
   const isWhole = await Promise.all(large.map(async ({ places, nameOf, source }) => {
     const all = await Promise.all(places.map(async (place) => {
       const key = keyOf(place);
-      const known = await walked.get(key);
-      // One that began with the turn can have had too little time on a busy computer.
-      if (!walked.has(key) || (known?.isEarly && !known.isWhole)) walked.set(key, walk(place, end));
+      if (!walked.has(key)) walked.set(key, walk(place, end));
       const has = await walked.get(key)!;
       // The agent can have put a link in its place since.
       if (!has || (await realOf(place.at)) !== has.real) return null;
@@ -389,6 +401,11 @@ export async function withoutListed(repository: string, top: string | null, { tr
     folders.set(path, found);
     return found;
   };
+  // In a large folder each file has a number too, as long as Puffin remembers them.
+  const inLarge = new Map<number, { source?: string }>();
+  for (const { places, source } of top ? large : []) {
+    for (const place of places) if (place.isCopy) for (const { number } of (await walked.get(keyOf(place)))?.files ?? []) inLarge.set(number, source === undefined ? {} : { source });
+  }
   const back = new Map<string, Entry | undefined>();
   const [left, changed] = [new Map<string, Left>(), new Map<string, Changed>()];
   const leave = (path: string, name: string, one: Listed) => {
@@ -396,6 +413,14 @@ export async function withoutListed(repository: string, top: string | null, { tr
     // One from another copy is not on this list yet.
     left.set(name, { path: name, of: one.of, ...('name' in one ? { from: name, number: one.number } : { from: one.path }), ...sourceOf(one) });
   };
+  const isMovedTo = (path: string, on: Stats | null) => {
+    const old = on && numbers.get(on.ino);
+    if (old && !isFolder(old) && old.of !== 'unsure') return changed.set(path, { path, of: old.of, ...sourceOf(old) });
+    const from = on && inLarge.get(on.ino);
+    return from && changed.set(path, { path, of: 'copied', isMoved: true, ...from });
+  };
+  // In a copy that was made again it has another number, and after a restart Puffin does not know those in large folders.
+  const wasMoved = (path: string) => void (wasKnown.has(path) && changed.set(path, { path, of: 'before' }));
   await eachOf([...now.keys()].filter((path) => !first.has(path)), async (path) => {
     const one = find(path);
     if (one?.like) {
@@ -406,9 +431,7 @@ export async function withoutListed(repository: string, top: string | null, { tr
       else leave(path, one.path, one);
     }
     if (one) return;
-    // In a copy that was made again it has another number.
-    const wasMoved = () => void (wasKnown.has(path) && changed.set(path, { path, of: 'before' }));
-    if (!top) return wasMoved();
+    if (!top) return wasMoved(path);
     // Under another name.
     for (let up = dirname(path); up !== '.'; up = dirname(up)) {
       const folder = await folderAt(up);
@@ -416,12 +439,16 @@ export async function withoutListed(repository: string, top: string | null, { tr
     }
     const on = await at(top, path);
     const old = on && numbers.get(on.ino);
-    if (!old || isFolder(old)) return wasMoved();
-    if (old.of === 'unsure') leave(path, path, old);
-    else changed.set(path, { path, of: old.of, ...sourceOf(old) });
+    if (old && !isFolder(old) && old.of === 'unsure') leave(path, path, old);
+    else if (!isMovedTo(path, on)) wasMoved(path);
+  });
+  // Over a file of the project.
+  await eachOf([...now].filter(([path, { oid, mode }]) => mode.startsWith('100') && first.has(path) && first.get(path)!.oid !== oid && !find(path)), async ([path]) => {
+    if (!top || !isMovedTo(path, await at(top, path))) wasMoved(path);
   });
   // Under a new name, or in a file of the project. Git can have it with other ends of lines than the disk.
-  const fresh = !copied.size && !large.length ? [] : [...now].filter(([path, { oid, mode }]) => mode.startsWith('100') && !isInFirst.has(oid) && !back.has(path) && (changed.get(path)?.of ?? 'before') === 'before');
+  const canBeNew = (one: Changed | undefined) => !one || one.of === 'before' || one.isMoved;
+  const fresh = !copied.size && !large.length ? [] : [...now].filter(([path, { oid, mode }]) => mode.startsWith('100') && !isInFirst.has(oid) && !back.has(path) && canBeNew(changed.get(path)));
   const inGit = !top && large.length && fresh.length ? await sizesOf(repository, fresh.map(([, { oid }]) => oid)) : null;
   const asked = await eachOf(fresh, async ([path, { oid }]) => {
     const on = top && (await at(top, path));
@@ -435,8 +462,9 @@ export async function withoutListed(repository: string, top: string | null, { tr
     const { path, oid, on, size } = one;
     const onDisk = on && sizes.has(size) ? await oidAt(top!, path, on, formatOf(oid)) : undefined;
     const like = [oid, onDisk].flatMap((each) => (each ? [copied.get(each) ?? found.get(each)] : [])).find((each) => each);
-    if (like) changed.set(path, { path, of: 'copied', ...like });
-    return !like && canBeAlike(one) ? [path] : [];
+    const was = changed.get(path);
+    if (like) changed.set(path, { path, of: 'copied', ...like, ...(was && { isMoved: true }) });
+    return !like && !was?.isMoved && canBeAlike(one) ? [path] : [];
   });
   const files = partly.length ? unlike.flat().sort() : [];
   if (top) {

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, rmSync, symlinkSync, truncateSync } from 'node:fs';
+import { existsSync, renameSync, rmSync, symlinkSync, truncateSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest';
@@ -225,6 +225,81 @@ describe('a folder that the user chose to copy', () => {
     rmSync(join(project, 'secrets'), { recursive: true });
     await begun.say(`rm -r secrets new.txt; ln -s ${join(project, '../elsewhere')} secrets`);
     expect(looks(begun)[1]!.filter((note) => note.startsWith('The same'))).toEqual([]);
+  });
+
+  /** The agent does this, and the user something else once it began. */
+  async function during(begun: Begun, does: string, meanwhile: () => void) {
+    const count = begun.client.chat(begun.chatId).turns.length;
+    await begun.client.ask('sendMessage', { chatId: begun.chatId, text: `touch ${data}/began; until [ -e ${data}/go ]; do sleep 0.05; done; ${does}` });
+    await eventually(() => expect(existsSync(join(data, 'began'))).toBe(true));
+    meanwhile();
+    write(join(data, 'go'), '', '/');
+    await settled(begun.client, begun.chatId, count + 1);
+    for (const name of ['began', 'go']) rmSync(join(data, name));
+  }
+  const NEWER = 'other and much longer private words of the user, from during the turn\n';
+  const FIRST = 'echo "a first line of work of the agent" > first.txt';
+
+  test('a file that is moved out of a large folder and changed is named, also after a restart', async () => {
+    limit({ files: 2 });
+    let begun = await begin('mv secrets/a.txt moved.txt; echo "and one more line" >> moved.txt; mv secrets/deep/b.txt same.txt; mv secrets/deep/c.txt sub/a.txt; echo "and one more" >> sub/a.txt', inFolder);
+    const files = ['added moved.txt', 'added same.txt', 'changed sub/a.txt'];
+    expect(looks(begun)).toEqual([files, [same('same.txt', 'secrets/deep/b.txt'), other('moved.txt, sub/a.txt')]]);
+    begun = await restart(begun.chatId);
+    for (const [at, name] of ['one.txt', 'two.txt'].entries()) {
+      await begun.say(`echo "work of the agent itself" > ${name}`);
+      expect(looks(begun)[1], String(at)).toEqual([same('same.txt', 'secrets/deep/b.txt'), expect.stringContaining('moved.txt, sub/a.txt')]);
+    }
+    await begun.say('echo "and changed" >> same.txt');
+    expect(looks(begun)[1]).toEqual([expect.stringContaining('moved.txt, same.txt, sub/a.txt')]);
+  });
+
+  test('a file is known when the user changes or adds it while the agent works', async () => {
+    limit({ files: 2 });
+    const begun = await begin(FIRST, inFolder);
+    await during(begun, `cp ${project}/secrets/a.txt changed.txt; cp ${project}/secrets/added.txt added.txt; mv secrets/a.txt moved.txt`, () => {
+      write('secrets/a.txt', NEWER);
+      write('secrets/added.txt', `${NEWER}and more\n`);
+    });
+    expect(looks(begun)).toEqual([['added added.txt', 'added changed.txt', 'added first.txt', 'added moved.txt'], [
+      'The same as files that Puffin copied from your folder, so look whether others may see them: added.txt, changed.txt. Those are secrets/added.txt, secrets/a.txt.',
+      other('moved.txt'),
+    ]]);
+  });
+
+  test('the folder of the user can be away when the turn begins', async () => {
+    limit({ files: 2 });
+    const begun = await begin(FIRST, inFolder);
+    write('secrets/a.txt', NEWER);
+    renameSync(join(project, 'secrets'), join(project, '../away'));
+    await during(begun, `cp ${project}/secrets/a.txt copy.txt`, () => renameSync(join(project, '../away'), join(project, 'secrets')));
+    expect(looks(begun)[1]).toEqual([same('copy.txt', 'secrets/a.txt')]);
+  });
+
+  test('a fault in going through the folder does not stop the turn', async () => {
+    limit({ files: 2 });
+    const begun = await begin(FIRST, inFolder);
+    vi.spyOn(Worktrees.prototype as unknown as { walkLarge: () => Promise<void> }, 'walkLarge').mockRejectedValueOnce(new Error('a fault'));
+    onTestFinished(() => void vi.restoreAllMocks());
+    await begun.say('cp secrets/a.txt copy.txt');
+    expect(looks(begun)).toEqual([['added copy.txt', 'added first.txt'], [same('copy.txt', 'secrets/a.txt')]]);
+  });
+
+  test('what is in the copy of a chat that works stays remembered, however many others work meanwhile', async () => {
+    limit({ files: 2, chats: 1 });
+    const begun = await begin(FIRST, inFolder);
+    const { projectId } = begun.client.chat(begun.chatId).chat;
+    await during(begun, 'mv secrets/a.txt moved.txt; echo "and one more line" >> moved.txt', () => {});
+    expect(looks(begun)[1]).toEqual([other('moved.txt')]);
+    const count = begun.client.chat(begun.chatId).turns.length;
+    await begun.client.ask('sendMessage', { chatId: begun.chatId, text: `until [ -e ${data}/go ]; do sleep 0.05; done; mv secrets/deep/b.txt more.txt; echo "and one more line" >> more.txt` });
+    for (const name of ['one', 'two', 'three']) {
+      const { chatId } = await begun.client.ask('startChat', { projectId, agentId: 'fake', modelId: 'fake-large', effortId: 'high', text: `echo ${name} > ${name}.txt` });
+      await settled(begun.client, chatId, 1);
+    }
+    write(join(data, 'go'), '', '/');
+    await settled(begun.client, begun.chatId, count + 1);
+    expect(looks(begun)[1]).toEqual([other('more.txt, moved.txt')]);
   });
 
   test('a link that leads out of the project is not followed', async () => {
