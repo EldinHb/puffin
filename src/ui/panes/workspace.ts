@@ -103,13 +103,16 @@ export const tabById = (id: string) => workspace.get().tabs.find((tab) => tab.id
 export const findTab = (kind: string, about: string | null) =>
   workspace.get().tabs.find((tab) => tab.kind === kind && tab.about === about);
 
-/** Whether it is on screen, in any pane. */
-export const isInView = (kind: string, about: string) => {
+/** The tabs that are on screen, one for each pane. */
+export function tabsInView(): Tab[] {
   const { layout, tabs } = workspace.get();
   const shown = shownIn(layout, area.get()).panes;
   const active = panesOf(layout.root).flatMap((pane) => (shown.has(pane.id) ? [pane.active] : []));
-  return tabs.some((tab) => tab.kind === kind && tab.about === about && active.includes(tab.id));
-};
+  return tabs.filter(({ id }) => active.includes(id));
+}
+
+/** Whether it is on screen, in any pane. */
+export const isInView = (kind: string, about: string) => tabsInView().some((tab) => tab.kind === kind && tab.about === about);
 
 /** Whether this tab can be seen now. */
 export const isTabInView = (id: string) => {

@@ -13,6 +13,7 @@ import { useStore } from '../lib/store.ts';
 import { canRunText, listed, plainOutput, plural } from '../lib/text.ts';
 import { canRead } from '../plugins/git/github.ts';
 import { draftPulls, useCall } from '../plugins/git/proposals.ts';
+import { PluginLines } from '../plugins/outside/slots.tsx';
 import { openRepositorySettings } from '../settings/open.ts';
 import { openMenu } from '../shell/state.ts';
 import { CommitMessage } from './CommitMessage.tsx';
@@ -32,8 +33,22 @@ const isBehind = (problem: Problem | null) => problem?.code === 'conflict' || pr
 
 const filesOf = ({ repositories }: ResultItem) => repositories.flatMap(({ files }) => files);
 
-/** What changed. It is a card while there is something to decide, and one line after that. */
+/** What changed, and below the newest one what plugins say about it. Their lines stay outside the card, where the user decides. */
 export function Result({ item }: { item: ResultItem }) {
+  const projectId = useEngine((state) => {
+    const chat = state.chats.get(item.chatId);
+    return chat?.items.findLast(({ kind }) => kind === 'result')?.id === item.id ? chat.chat.projectId : null;
+  });
+  return (
+    <>
+      <Outcome item={item} />
+      {projectId !== null && <PluginLines where="result" projectId={projectId} chatId={item.chatId} />}
+    </>
+  );
+}
+
+/** It is a card while there is something to decide, and one line after that. */
+function Outcome({ item }: { item: ResultItem }) {
   const count = plural(filesOf(item).length, 'changed file');
   switch (item.state) {
     case 'shown':

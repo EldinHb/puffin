@@ -1,6 +1,6 @@
 # Plugins from outside and Plugin Studio: the design of milestone 6
 
-Decided. **P4 is built:** code without a screen, sites, commands, slots. **P3 is built, except the screens of the window:** the manifest, panels in their box, the port, the rights at each call, the kit, and what happens when it goes wrong. **Before that:** what a theme may say, the checker of a folder, and Ledger as a folder (P1); looking, installing, versions, going back and removing (P2). Both without their screens. **Measured** means tried in hidden Electron 45.8.2 with hostile code of our own. It builds on the plugin API in [tools.md](tools.md).
+Decided. **P4 is built:** code without a screen, sites, commands, slots. **P3 is built:** the manifest, panels in their box, the port, the rights at each call, the kit, and what happens when it goes wrong. **Before that:** what a theme may say, the checker of a folder, and Ledger as a folder (P1); looking, installing, versions, going back and removing (P2). Both without their screens. **Measured** means tried in hidden Electron 45.8.2 with hostile code of our own. It builds on the plugin API in [tools.md](tools.md).
 
 **In one paragraph.** A plugin is a folder with a `plugin.json`. Small things (themes, commands, settings, badges, words for agents) are data, and Puffin draws them. Larger things are panels, in a process of their own. Its other code runs in a sealed process of the engine. Both can only ask Puffin, and get what you agreed to. In Orca, by its documentation, the workers of a plugin can do anything on the computer. Here no plugin can.
 
@@ -152,7 +152,7 @@ Asked in the fixed window of the prototype, answered over a channel that no plug
 | **P1** | Manifest, checker, themes, parts; Ledger as a folder | Window: Appearance from data | Parts and themes, with P3 |
 | **P2** | Look, install, versions, going back, removing | Window: Plugins, rights | **Yes** |
 | **P3** | Panels, port, kit, rights at each call, limits | Window: panel host, slots, layout, replacing | **Yes, before P5** |
-| **P4** | Code without a screen, network, commands | – | **Yes** |
+| **P4** | Code without a screen, network, commands | Window: badges, lines, commands, notifications | **Yes** |
 | **P5** | Tools and words for agents | Window: steps with a name | **Yes** |
 | **P6** | Studio: repository, preview, docs, tools | Window: preview, try on | The preview and “Use my project” |
 

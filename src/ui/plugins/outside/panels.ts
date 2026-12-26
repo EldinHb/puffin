@@ -1,8 +1,8 @@
-import { ProblemError, type PanelEvent, type PanelMethod, type PanelParams, type PanelResult } from '../../../protocol/index.ts';
-import { engineState } from '../../client.ts';
+import { ProblemError, type PanelEvent, type PanelMethod, type PanelParams, type PanelResult, type Plugin } from '../../../protocol/index.ts';
+import { engineState, onPluginNotice } from '../../client.ts';
 import { openNewChat } from '../../chat/actions.ts';
 import { addFromPlugin } from '../../chat/drafts.ts';
-import { tellOfPanel } from '../../shell/notices.ts';
+import { tellOfPlugin } from '../../shell/notices.ts';
 import { showSnack } from '../../shell/state.ts';
 import { passOn, takeKeys } from '../view-keys.ts';
 
@@ -43,8 +43,12 @@ function putInDraft(name: string, chatId: string | null, text: string) {
   showSnack(chat ? `${name} put text in your message in “${chat.title}”` : `${name} put text in a new message`);
 }
 
-/** Once, before the panes are drawn. */
-export function followPanels() {
+/** Once, before the panes are drawn. `placeOf` says where a notification of code without a screen leads. */
+export function followPanels(placeOf: (plugin: Plugin) => PanelPlace | null) {
+  onPluginNotice(({ pluginId, text }) => {
+    const plugin = engineState().plugins.find(({ id }) => id === pluginId);
+    if (plugin) tellOfPlugin(plugin.manifest.name, placeOf(plugin), text);
+  });
   takeKeys((taken) => tellPanel('keys', { taken }));
   window.puffin.onPanel((event) => {
     const one = shown.get(event.panelId);
@@ -57,7 +61,7 @@ export function followPanels() {
       case 'draft':
         return putInDraft(nameOfPlugin(event.pluginId), event.chatId, event.text);
       case 'notice':
-        return tellOfPanel(nameOfPlugin(event.pluginId), one?.opens ?? null, event.text);
+        return tellOfPlugin(nameOfPlugin(event.pluginId), one?.opens ?? null, event.text);
       case 'copied':
         return showSnack(`Copied by ${nameOfPlugin(event.pluginId)}`);
     }

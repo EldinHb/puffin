@@ -112,7 +112,8 @@ export class Stage {
 
   /** By where it will be, not by where its entrance is now. */
   private isCovered(x: number, y: number, width: number, height: number) {
-    return [...(this.isInSidebar ? [] : [this.sidebar]), ...this.over.children].some((one) => {
+    // In a narrow window a closed sidebar keeps its size, so its size says nothing.
+    return [!this.isInSidebar && side.get().isOpen && this.sidebar, ...this.over.children].some((one) => {
       if (!(one instanceof HTMLElement) || one.matches('.sr, .snack:not(.on)')) return false;
       const { offsetLeft: left, offsetTop: top, offsetWidth, offsetHeight } = one;
       return left < x + width && left + offsetWidth > x && top < y + height && top + offsetHeight > y;

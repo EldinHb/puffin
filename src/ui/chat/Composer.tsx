@@ -13,6 +13,7 @@ import { openMenu, type MenuItem } from '../shell/state.ts';
 import { attempt, modeOf, openFolder, problems, sendDraft, setLimit, setProblem, startChat, stopTurn, takeBack } from './actions.ts';
 import { choices, choose, draftFrom, drafts, lastChoice, newChatLimit, resolve, setDraft, type Start } from './drafts.ts';
 import { canRead, linkIn, nameOf as nameOfSource, takeAlong } from '../plugins/git/github.ts';
+import { PluginLines } from '../plugins/outside/slots.tsx';
 import { limitChoices, limitItems, limitName, money, whyNoLimit } from './limit.ts';
 import { splitModels } from './models.ts';
 import { MODE_ICONS, modeItems, nextMode } from './modes.ts';
@@ -179,6 +180,7 @@ export function ComposerNews({ tabId, chat }: { tabId: string; chat: ChatState |
         <Trust key={untrusted.id} repository={untrusted} other={chat ? undefined : wayOut} onDone={onTrusted} />
       )}
       {shown && <Notice problem={shown} />}
+      {chat && <PluginLines where="reply" projectId={chat.chat.projectId} chatId={chat.chat.id} />}
       {from && <p className="dim from">Some of this text is from the plugin {listed(from)}. Read it before you send it.</p>}
       {chat && chat.chat.waiting.length > 0 && <Waiting chat={chat} />}
       <OnItsWay chatKey={chat?.chat.id ?? tabId} waiting={chat?.chat.waiting} />

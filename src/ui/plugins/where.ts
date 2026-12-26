@@ -42,6 +42,12 @@ function whereOf({ projects, chats }: Pick<ClientState, 'projects' | 'chats'>, {
   return { project, chat: null, places: (project?.repositories ?? []).map(({ repositoryId }) => ({ kind: 'own', repositoryId })) };
 }
 
+/** Hears each time that it can be another one, except for what the engine says. */
+export function followWhere(listener: () => void) {
+  choice.subscribe(listener);
+  lastChoice.subscribe(listener);
+}
+
 export const whereNow = () => whereOf(engineState(), choice.get(), lastChoice.get().projectId);
 
 export function useWhere(): Where {

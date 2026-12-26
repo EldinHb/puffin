@@ -118,6 +118,19 @@
 .waiting .dim { flex: none; }
 .waiting .dim:last-child { padding-right: 14px; }
 
+/* What plugins say at the reply box and on a result: small, and always after the name of the plugin. */
+.pluginlines { display: flex; flex-wrap: wrap; gap: 2px 4px; min-width: 0; font-size: var(--t-small); }
+.foot > .pluginlines { padding: 0 8px 6px; }
+.pluginlines li { min-width: 0; max-width: 100%; }
+.pluginlines :is(button, .line) { display: flex; align-items: center; gap: 6px; max-width: 100%; min-height: 26px; padding: 2px 10px; border-radius: var(--r-full); color: var(--on-surface); }
+.pluginlines button { transition: background-color .2s; }
+.pluginlines button:hover { background: var(--surface-container-high); }
+.pluginlines .ic { flex: none; width: 16px; height: 16px; color: var(--on-surface-variant); }
+.pluginlines small { flex: none; max-width: 40%; color: var(--on-surface-variant); }
+.pluginlines :is(small, small + span) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pluginlines .good { color: var(--good); }
+.pluginlines .bad { color: var(--error); }
+
 /* One line that says what is wrong and what to do about it. */
 .notice { display: flex; gap: 8px; align-items: flex-start; font-size: var(--t-small); padding: 0 18px 8px; }
 .new .notice { padding: 10px 16px 0; }

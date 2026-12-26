@@ -14,7 +14,7 @@ export function BlockButtons({ code, language }: { code: string; language: strin
       if (!tab) return [];
       const name = `Open in ${tab.name}`;
       return (
-        <button key={`${plugin.id}.${opens}`} type="button" className="icon" aria-label={name} data-tip={name} onClick={() => openPanel(plugin, opens, code)}>
+        <button key={`${plugin.id}.${opens}`} type="button" className="icon" aria-label={name} data-tip={name} onClick={() => openPanel(plugin, opens, { text: code, isBeside: true })}>
           <Icon name={iconNamed(tab.icon)} />
         </button>
       );

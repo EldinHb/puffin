@@ -31,15 +31,15 @@ function isSeen(opens: Notice['opens']) {
   return isCategory(name) ? side.get().isOpen && side.get().category === name : isInView(name, opens.about);
 }
 
-/** The last thing that each panel told, by where it is. */
-const ofPanels = createStore<ReadonlyMap<string, News>>(new Map());
+/** The last thing that each plugin from outside told, by where it is. */
+const ofOutside = createStore<ReadonlyMap<string, News>>(new Map());
 let told = 0;
 
-/** What a panel wants the user to know. Who looks at Puffin gets it in the title bar. */
-export function tellOfPanel(name: string, opens: Exclude<Notice['opens'], { chatId: string }> | null, text: string) {
+/** What a plugin from outside wants the user to know. Who looks at Puffin gets it in the title bar. */
+export function tellOfPlugin(name: string, opens: Exclude<Notice['opens'], { chatId: string }> | null, text: string) {
   if (isFront || !opens) return showSnack(`${name}: ${text}`);
-  const id = `panel ${opens.pluginId}.${opens.tabId} ${opens.about}`;
-  ofPanels.set((now) => new Map(now).set(id, { id, key: `${++told}`, at: Date.now(), title: name, text, needsYou: false, opens }));
+  const id = `plugin ${opens.pluginId}.${opens.tabId} ${opens.about}`;
+  ofOutside.set((now) => new Map(now).set(id, { id, key: `${++told}`, at: Date.now(), title: name, text, needsYou: false, opens }));
 }
 
 /** What the plugins that are on have to tell. Null for one that does not know yet. */
@@ -65,7 +65,7 @@ export function followNotices() {
       all.push(...now);
     }
     const areOn = pluginsOn();
-    all.push(...[...ofPanels.get().values()].filter(({ opens }) => 'pluginId' in opens && areOn.some(({ id }) => id === opens.pluginId)));
+    all.push(...[...ofOutside.get().values()].filter(({ opens }) => 'pluginId' in opens && areOn.some(({ id }) => id === opens.pluginId)));
     return all;
   };
   const tell = () => {
@@ -82,7 +82,7 @@ export function followNotices() {
 
   for (const { news } of drawable()) news?.subscribe(follow);
   subscribe(follow);
-  ofPanels.subscribe(follow);
+  ofOutside.subscribe(follow);
   workspace.subscribe(follow);
   notices.subscribe(() => {
     if (!notices.get().isOn) window.puffin.notify(null);

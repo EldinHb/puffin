@@ -80,6 +80,11 @@ body.right.noside { grid-template-columns: var(--rail) minmax(0, 1fr) 0; }
   font-weight: 700;
   text-align: center;
 }
+/* What a plugin says on its own category is quieter than what waits for you. */
+.badge.of-plugin { background: var(--surface-container-highest); color: var(--on-surface); }
+.badge.of-plugin.good { background: var(--good-container); color: var(--on-good-container); }
+.badge.of-plugin.bad { background: var(--bad-container); color: var(--on-bad-container); }
+#rail .badge .ic { width: 12px; height: 17px; }
 
 #side {
   grid-area: 2 / 2;
