@@ -36,8 +36,9 @@ import { hookScripts, hooksIn } from './claude-hooks.ts';
 import { isAllowed, placedRules, placeOf } from './claude-rules.ts';
 import { besideInstructions, checkedSettings, leftOutInstructions, modesTurnedOff, ownInstructions, ownServers, projectSettings, serversIn, settingsFolder } from './claude-settings.ts';
 import {
-  ADD_TOOL, approvalDetail, asksItself, changedFile, describeTool, GIT_TOOL, helperName, hostOf, isProposal, leavesFolder, MESSAGE_TOOL, outputOf, PUSH_TOOL, ruleInWords, ruleText, reaches, readsKeys, type ToolInput,
+  ADD_TOOL, approvalDetail, asksItself, changedFile, describeTool, GIT_TOOL, helperName, hostOf, isProposal, leavesFolder, MESSAGE_TOOL, outputOf, pathOf, PUSH_TOOL, ruleInWords, ruleText, reaches, readsKeys, type ToolInput,
 } from './claude-tools.ts';
+import { inBase64, isGiven, refusesCommand, refusesFile } from './given-files.ts';
 import { inParts } from './parts.ts';
 import { gitPlaces, withoutFollowing, type GitPlaces } from './places.ts';
 import { ONLY_MAIN, answer, copyTools, gitTools, isMember, type PuffinTool } from './puffin-tools.ts';
@@ -158,7 +159,7 @@ export class ClaudeAgent implements AgentAdapter {
     const { signal } = input;
     const beside = besideOf(input);
     let added: string | null = null;
-    const messages = new MessageQueue();
+    const messages = new MessageQueue(input.files);
     const options = optionsFor(program, this.dataFolder, (pid) => events.process(pid), { ...input, modeId: mode.id, extras, places, alone });
     const guard = new Guard({ ...input, modeId: mode.id }, this.dataFolder, places, events, mode, {
       hasToken: hasToken && input.sandbox,
@@ -176,7 +177,7 @@ export class ClaudeAgent implements AgentAdapter {
       places.worktrees.push(path);
       guard.agreed.add(path);
       const { permissions } = options.settings as { permissions: object };
-      await turn.applyFlagSettings({ permissions: { ...permissions, additionalDirectories: [...beside, ...places.worktrees] } });
+      await turn.applyFlagSettings({ permissions: { ...permissions, additionalDirectories: [...beside, ...places.worktrees, ...(input.files ? [input.files.folder] : [])] } });
     };
     const tools = [
       ...(input.tools ?? []),
@@ -272,7 +273,7 @@ export class ClaudeAgent implements AgentAdapter {
         wasCut ||= signal.aborted; // Not when this report itself reaches the limit: then the work is done.
         reader.result(message, events);
         // A message that arrived too late for this answer starts another one by itself.
-        if (!signal.aborted && message.queued_turn_count) continue;
+        if (!signal.aborted && (message.queued_turn_count || messages.isBusy)) continue;
         if (!signal.aborted && added === null && events.takeMessages().map((text) => messages.add(text)).length) continue;
         isFinished = true;
         await events.findStarted();
@@ -397,7 +398,7 @@ async function placesFor(env: Record<string, string>, input: Work, extras: Extra
   };
 }
 
-type OfTurn = Pick<Work, 'repositories' | 'folder' | 'origin' | 'about' | 'notes' | 'hasCheckpoint' | 'sandbox' | 'modeId' | 'isAlone'> & { extras: Extras; places: Places; alone?: Alone };
+type OfTurn = Pick<Work, 'repositories' | 'folder' | 'origin' | 'about' | 'notes' | 'hasCheckpoint' | 'sandbox' | 'modeId' | 'isAlone' | 'files'> & { extras: Extras; places: Places; alone?: Alone };
 
 function optionsFor({ path, env }: ClaudeProgram, dataFolder: string, process: (pid: number) => void, turn?: OfTurn, extras = turn?.extras): Options {
   const [main, ...others] = turn?.repositories ?? [];
@@ -453,7 +454,7 @@ function optionsFor({ path, env }: ClaudeProgram, dataFolder: string, process: (
       ...(turn?.places.hasFilters && { includeGitInstructions: false }),
       permissions: { ...permissions, allow: [...allow, ...(hasSandbox || !turn ? [] : readable(turn.folder, permissions.additionalDirectories))], ask: strict('ask'),
         // Here and not as an option: that would also take skills from there as they are, with all that they allow themselves.
-        additionalDirectories: turn ? [...besideOf(turn), ...turn.places.worktrees] : [],
+        additionalDirectories: turn ? [...besideOf(turn), ...turn.places.worktrees, ...(turn.files ? [turn.files.folder] : [])] : [],
         deny: [...strict('deny'), ...hidden.flatMap((one) => [`Read(/${one}/**)`, `Edit(/${one}/**)`]), `Edit(/${root}/**)`] },
     } as Options['settings'],
     // When the user turned it on. Commands may write in the project; every network address is asked, and nothing leaves it.
@@ -474,12 +475,13 @@ function optionsFor({ path, env }: ClaudeProgram, dataFolder: string, process: (
           ...(isAlone && { allowedDomains: [], strictAllowlist: true, allowUnixSockets: [], allowMachLookup: [] }),
         },
         filesystem: {
-          denyRead: [...placed('denyRead'), ...hidden, ...(alone?.sight.closed ?? [])],
+          denyRead: [...placed('denyRead'), ...hidden, ...(alone?.sight.closed ?? []), ...(turn?.files ? [turn.files.all] : [])],
+          ...(turn?.files && { allowRead: [turn.files.folder] }),
           ...(turn && alone && { allowRead: [...alone.sight.open, turn.folder, ...turn.places.gitFolders, alone.room.folder] }),
           // Git's folder can be outside the project, for a part of a repository or a linked worktree.
           allowWrite: [...(turn?.places.gitFolders ?? []), ...(alone ? [alone.room.folder, CWD_FILES] : [])],
           // What git and `claude` would run later, outside the sandbox.
-          denyWrite: [...placed('denyWrite'), ...hidden, root, '.git/hooks', '.git/config', '.claude', '.mcp.json', ...(turn?.places.closed ?? [])],
+          denyWrite: [...placed('denyWrite'), ...hidden, ...(turn?.files ? [turn.files.all] : []), root, '.git/hooks', '.git/config', '.claude', '.mcp.json', ...(turn?.places.closed ?? [])],
         },
         credentials: {
           ...limits.credentials,
@@ -636,7 +638,7 @@ class Guard {
   private readonly allowed = new Map<string, string[]>();
 
   constructor(
-    private readonly turn: Pick<Work, 'repositories' | 'folder' | 'hasCheckpoint' | 'sandbox' | 'modeId' | 'isAlone'>,
+    private readonly turn: Pick<Work, 'repositories' | 'folder' | 'hasCheckpoint' | 'sandbox' | 'modeId' | 'isAlone' | 'files'>,
     private readonly dataFolder: string,
     private readonly places: Places,
     private readonly events: TurnEvents,
@@ -670,6 +672,8 @@ class Guard {
     this.asked.set(hook.tool_use_id, { reason: null, helper: hook.agent_id ? (hook.agent_type ?? 'helper agent') : null, cwd: hook.cwd });
     if (name === 'Bash') this.lastFolder = this.repositoryFor(name, input, hook.cwd).folder;
     if (this.mode.id === 'full' || name === 'ExitPlanMode' || name === 'AskUserQuestion') return {};
+    const path = name === 'Read' ? pathOf(this.turn.folder, input) : null;
+    if (path !== null && isGiven(this.turn.files, path)) return decide('allow');
     const reason = await this.mustAsk(name, input, hook.cwd).catch((error: unknown) => {
       logFault('checking what an agent wants to do', error);
       return 'Puffin could not check what this changes.';
@@ -764,6 +768,9 @@ class Guard {
     const closed = this.turn.repositories.find((one) => one.access === 'read' && changes(one.repository ?? one.folder));
     if (closed) return `The user lets you only read ${closed.name}. Change nothing in it.`;
     if (reaches(this.dataFolder, this.turn.folder, input) || (command !== null && namesKeptPlace(command)) || (file !== null && namesKeptPlace(file))) return 'This is Puffin’s own data. It is not for agents.';
+    const path = pathOf(this.turn.folder, input);
+    const given = (path !== null && refusesFile(this.turn.files, path, file !== null)) || (command !== null && refusesCommand(this.turn.files, command, cwd));
+    if (given) return given;
     if (input.isolation !== undefined) return 'Helper agents work in the same folder here. Leave out isolation.';
     if (!this.turn.sandbox || command === null) return null;
     if (input.dangerouslyDisableSandbox === true) return 'Commands cannot leave the sandbox here. Try it without that option.';
@@ -1003,12 +1010,20 @@ function problemFor(error: NonNullable<SDKAssistantMessage['error']>, text: stri
 
 /** What the user says, as the stream that the SDK reads. */
 class MessageQueue {
-  private readonly waiting: SDKUserMessage[] = [];
+  private readonly waiting: string[] = [];
+  private isMaking = false;
   private wake = () => {};
   private ended = false;
 
+  constructor(private readonly files?: Work['files']) {}
+
+  /** `claude` does not have everything yet: a picture takes a moment. */
+  get isBusy() {
+    return this.isMaking || this.waiting.length > 0;
+  }
+
   add(text: string) {
-    this.waiting.push({ type: 'user', message: { role: 'user', content: text }, parent_tool_use_id: null, priority: 'next' });
+    this.waiting.push(text);
     this.wake();
   }
 
@@ -1017,11 +1032,24 @@ class MessageQueue {
     this.wake();
   }
 
+  private async contentOf(text: string): Promise<SDKUserMessage['message']['content']> {
+    const files = (await this.files?.namedIn(text)) ?? [];
+    if (!files.length) return text;
+    const parts = await Promise.all(files.map(async (file) => [
+      { type: 'text' as const, text: file.label },
+      { type: 'image' as const, source: { type: 'base64' as const, media_type: file.type as 'image/png' | 'image/jpeg', data: await inBase64(file) } },
+    ]));
+    return [{ type: 'text', text }, ...parts.flat()];
+  }
+
   async *stream(): AsyncGenerator<SDKUserMessage> {
     while (!this.ended) {
       const next = this.waiting.shift();
-      if (next) yield next;
-      else await new Promise<void>((resolve) => (this.wake = resolve));
+      if (next !== undefined) {
+        this.isMaking = true;
+        const content = await this.contentOf(next).finally(() => (this.isMaking = false));
+        yield { type: 'user', message: { role: 'user', content }, parent_tool_use_id: null, priority: 'next' };
+      } else await new Promise<void>((resolve) => (this.wake = resolve));
     }
   }
 }

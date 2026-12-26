@@ -8,6 +8,7 @@ import { OTHERS_REASON, SENDS_REASON, THEIRS_REASON, type Always, type TurnEvent
 import { placeOf } from './claude-rules.ts';
 import { approvalDetail, describeTool, type ToolInput } from './claude-tools.ts';
 import { namesKeptPlace } from '../kept.ts';
+import { refusesCommand, refusesFile, type GivenFiles } from './given-files.ts';
 import { closedPlace, isNothing, ruleFor, whatItDoes, type PatchedFile } from './codex-commands.ts';
 import type { TurnPlaces } from './places.ts';
 
@@ -66,6 +67,7 @@ export interface GuardTurn {
   hasToken: boolean;
   /** As in `TurnInput`. */
   isAlone?: boolean;
+  files?: Pick<GivenFiles, 'folder' | 'all'>;
 }
 
 /**
@@ -134,7 +136,7 @@ export abstract class AgentGuard {
     return this.turn.repositories.filter(({ access }) => access === 'change');
   }
 
-  private does = (command: string, cwd: string) => whatItDoes(command, cwd, this.writable.map(({ folder }) => folder), this.rulesFor(command, cwd));
+  private does = (command: string, cwd: string) => whatItDoes(command, cwd, this.writable.map(({ folder }) => folder), this.rulesFor(command, cwd), this.turn.files?.folder);
 
   /** A worktree that Puffin made in this turn, after the user agreed. */
   addWorktree(path: string) {
@@ -198,6 +200,8 @@ export abstract class AgentGuard {
     const namesData = this.ownFolders.some((own) => command.split(own).slice(1).some((rest) => !/^[\w-]/.test(rest)));
     if (namesKeptPlace(command)) return OWN_DATA;
     if (namesData && !this.ownFolders.some((own) => isInside(own, cwd))) return OWN_DATA;
+    const given = refusesCommand(this.turn.files, command, cwd);
+    if (given) return given;
     const closed = this.turn.repositories.find(({ access, folder, repository }) => access === 'read' && changesIn(command, cwd, repository ?? folder));
     if (closed) return onlyRead(closed);
     if (!this.turn.sandbox) return null;
@@ -223,6 +227,8 @@ export abstract class AgentGuard {
   protected async change(call: Known, files: PatchedFile[], detail: string): Promise<Decision> {
     const paths = files.map(({ path }) => realPath(resolve(call.cwd, path)));
     if (paths.some(this.isOwnData)) return { do: 'refuse', reason: OWN_DATA };
+    const given = paths.map((path) => refusesFile(this.turn.files, path, true)).find((reason) => reason !== null);
+    if (given) return { do: 'refuse', reason: given };
     const closed = this.turn.repositories.find(({ access, folder, repository }) => access === 'read' && paths.some((path) => isInside(repository ?? folder, path)));
     if (closed) return { do: 'refuse', reason: onlyRead(closed) };
     call.at = this.repositoryAt(paths[0]!) ?? this.turn.repositories[0]!;

@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Bridge } from '../../src/protocol/index.ts';
 import { expect, test, type Puffin } from './driver.ts';
@@ -39,4 +39,29 @@ test('a video that is broken, or not one of a message, gives no pictures', async
   // And one after it works again.
   const good = await puffin.ask('addFile', { file: { from: join(FIXTURES, 'clip.mp4') } });
   expect((await stillsOf(puffin, good.video!)).pictures).toHaveLength(6);
+});
+
+test('the system shows a file of a message, and no other', async ({ puffin }) => {
+  const page = join(puffin.home, 'page.html');
+  mkdirSync(puffin.home, { recursive: true });
+  writeFileSync(page, '<h1>Hello</h1>');
+  const { file } = await puffin.ask('addFile', { file: { from: page } });
+  const { path } = await puffin.ask('loadFile', { fileId: file.id });
+  const preview = (fileId: string) => puffin.page.evaluate((id) => (window as unknown as { puffin: Bridge }).puffin.previewFile(id), fileId);
+  // Nothing comes on the screen of who runs this.
+  const shown = () => puffin.app.evaluate(() => (globalThis as { shown?: string[] }).shown);
+  await puffin.app.evaluate(({ BrowserWindow }) => {
+    const all: string[] = ((globalThis as { shown?: string[] }).shown = []);
+    const window = BrowserWindow.getAllWindows()[0]!;
+    window.previewFile = (one) => void all.push(one);
+  });
+  expect(await preview(file.id)).toBe(true);
+  expect(await shown()).toEqual([]); // The window is hidden.
+  await puffin.app.evaluate(({ BrowserWindow }) => void (BrowserWindow.getAllWindows()[0]!.isVisible = () => true));
+  expect(await preview(file.id)).toBe(true);
+  expect(await shown()).toEqual([realpathSync(path!)]);
+  expect(await preview('not-there')).toBe(false);
+  rmSync(path!);
+  expect(await preview(file.id)).toBe(false);
+  expect(await shown()).toHaveLength(1);
 });

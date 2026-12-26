@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { ApprovalItem, Bridge, BridgeEvent, Method, Params, Reply, Turn } from '../../src/protocol/index.ts';
+import type { ApprovalItem, Attachment, Bridge, BridgeEvent, Method, Params, Reply, Turn } from '../../src/protocol/index.ts';
 import { chatStatus, emptyState, nextState, repositoriesOf, type ChatState, type ClientState } from '../../src/protocol/index.ts';
 import { callsIn, closedEnv, FAKE_TOKEN } from './closed.ts';
 import { scriptedAntigravity } from './scripted-antigravity.ts';
@@ -26,6 +26,8 @@ export class RealApp {
   modeId: string | undefined;
   /** Other repositories for the project that `start` opens, by the name of their folder in the home. */
   beside: { name: string; access: 'change' | 'read'; sandbox?: boolean }[] = [];
+  /** Files for the first message, from `add`. */
+  files: string[] = [];
   /** Which agent, with its cheapest model. */
   agent = { agentId: 'claude', modelId: 'haiku', effortId: 'low' };
   /** The events in the order they arrived. */
@@ -172,6 +174,14 @@ export class RealApp {
     return reply.value;
   }
 
+  /** Adds a file for a message, as the window does. */
+  async add(path: string): Promise<Attachment> {
+    const { file, video } = await this.ask('addFile', { file: { from: path } });
+    if (video === null) return file;
+    const stills = await this.page.evaluate((one) => (globalThis as unknown as { puffin: Bridge }).puffin.stillsOf(one), video);
+    return (await this.ask('addStills', { fileId: file.id, stills })).file;
+  }
+
   /** The agent gets a copy of what is committed, and the ignored files that the user listed. Here that is everything. */
   async start(text: string, folder = this.project, limit?: number) {
     this.folder = folder;
@@ -190,7 +200,7 @@ export class RealApp {
     }
     if (this.beside.length) await this.ask('updateProject', { projectId, repositories });
     const agent = { ...this.agent, modeId: this.modeId };
-    ({ chatId: this.chatId } = await this.ask('startChat', { projectId, ...agent, text, limit }));
+    ({ chatId: this.chatId } = await this.ask('startChat', { projectId, ...agent, text, limit, ...(this.files.length && { files: this.files }) }));
     await expect.poll(() => this.state.chats.has(this.chatId)).toBe(true);
   }
 

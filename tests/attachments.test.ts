@@ -1,34 +1,18 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { deflateSync, crc32 } from 'node:zlib';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { cleanName, Files } from '../src/engine/files.ts';
 import { Store } from '../src/engine/store.ts';
+import type { GivenFile } from '../src/engine/agents/given-files.ts';
 import type { TextItem } from '../src/protocol/index.ts';
+import { png } from './png.ts';
 import { agentThat, eventually, folder, online, openTrusted, start, stop, type TestClient } from './engine-client.ts';
 
 let mine: string;
 beforeEach(() => void (mine = mkdtempSync(join(tmpdir(), 'puffin-files-'))));
 afterEach(() => rmSync(mine, { recursive: true, force: true }));
-
-/** A red picture. */
-export function png(width: number, height: number): Buffer {
-  const part = (type: string, data: Buffer) => {
-    const body = Buffer.concat([Buffer.from(type), data]);
-    const [size, sum] = [Buffer.alloc(4), Buffer.alloc(4)];
-    size.writeUInt32BE(data.length);
-    sum.writeUInt32BE(crc32(body));
-    return Buffer.concat([size, body, sum]);
-  };
-  const head = Buffer.alloc(13);
-  head.writeUInt32BE(width, 0);
-  head.writeUInt32BE(height, 4);
-  head.set([8, 2], 8);
-  const row = Buffer.concat([Buffer.from([0]), Buffer.alloc(width * 3, Buffer.from([255, 0, 0]))]);
-  return Buffer.concat([Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'), part('IHDR', head), part('IDAT', deflateSync(Buffer.concat(Array<Buffer>(height).fill(row)))), part('IEND', Buffer.alloc(0))]);
-}
 
 const make = (name: string, data: string | Buffer = 'Hello') => {
   writeFileSync(join(mine, name), data);
@@ -61,7 +45,7 @@ test('files go to the agent with the first message, one that waits, and one that
 
   const { chatId } = await client.ask('startChat', { projectId, agentId: 'fake', modelId: 'fake-large', effortId: null, text: 'A job', files: [picture.id, notes.id] }); // The scripted copies are for such a chat.
   await eventually(() => expect(prompts).toHaveLength(1));
-  const own = join(folder, 'files', chatId);
+  const own = join(realpathSync(`${folder}-files`), chatId);
   expect(prompts[0]).toContain(`- ${join(own, notes.id, 'notes.txt')} (text/plain, 5 bytes)`);
   expect(prompts[0]).toContain(join(own, picture.id, 'shot.png'));
   expect(readFileSync(join(own, notes.id, 'notes.txt'), 'utf8')).toBe('Hello');
@@ -113,7 +97,7 @@ test('what cannot be added says why, and leaves nothing', async () => {
   expect(await Promise.all(['folder', 'pipe', 'broken', 'large.bin', 'gone.txt', 'secret'].map((name) => refused(join(mine, name))))).toEqual([
     '“folder” is a folder.', '“pipe” is not an ordinary file.', '“broken” is not there any more.', '“large.bin” is 501 MB, and a file can be 500 MB.', '“gone.txt” is not there any more.', 'Puffin may not read “secret”.',
   ]);
-  expect(readdirSync(join(folder, 'files', 'new'))).toEqual([]);
+  expect(readdirSync(join(`${folder}-files`, 'new'))).toEqual([]);
 });
 
 test('a link gives a copy of what it leads to, and a name cannot lead elsewhere', async () => {
@@ -126,7 +110,7 @@ test('a link gives a copy of what it leads to, and a name cannot lead elsewhere'
   const pasted = await client.ask('addFile', { file: { name: '../../.zshrc', data: Buffer.from('x').toString('base64') } });
   expect(pasted.file.name).toBe('zshrc');
   await client.ask('removeFile', { fileId: pasted.file.id });
-  expect(existsSync(join(folder, 'files', 'new', pasted.file.id))).toBe(false);
+  expect(existsSync(join(`${folder}-files`, 'new', pasted.file.id))).toBe(false);
 });
 
 test.each([
@@ -180,7 +164,37 @@ test('what was not sent goes after two days, what a chat has stays, and a broken
   expect(readdirSync(join(mine, 'files', 'new'))).toEqual([left!.id]);
   await files.purge(Date.now() + 1000);
   expect([files.pathOf(left!.id), !!files.pathOf(sent!.id)]).toEqual([null, true]);
+  // What an agent gets of a text that names one.
+  expect(await files.forTurn('c', false).namedIn(`See ${sent!.id}`)).toEqual([]);
   await files.removeOf('c');
   expect(files.pathOf(sent!.id)).toBeNull();
   store.close();
+});
+
+test('an agent that cannot watch gets pictures, spread over the videos, and an image that is too large becomes smaller', async () => {
+  const [prompts, given]: [string[], GivenFile[][]] = [[], []];
+  stop();
+  await start(0, agentThat(async (input) => {
+    prompts.push(input.prompt!);
+    given.push(await input.files!.namedIn(input.prompt!));
+  }));
+  const client = await online();
+  await eventually(() => expect(client.state.agents).toHaveLength(1));
+  const projectId = await openTrusted(client, folder);
+  const video = async (name: string, many: number) => {
+    const { file } = await client.ask('addFile', { file: { from: make(name, Buffer.from('\0\0\0\x20ftypisom', 'latin1')) } });
+    const pictures = Array.from({ length: many }, (_, at) => ({ at, picture: 'data:image/jpeg;base64,/9j/' }));
+    return (await client.ask('addStills', { fileId: file.id, stills: { seconds: many || null, hasSound: false, pictures } })).file.id;
+  };
+  const ids = [await video('a.mp4', 12), await video('b.mp4', 12), await video('c.mp4', 12), await video('d.mp4', 1), await video('e.mp4', 0), (await addTo(client, make('wide.png', png(5000, 1000)))).id];
+  const { chatId } = await client.ask('startChat', { projectId, agentId: 'fake', modelId: 'fake-large', effortId: null, text: 'Watch', files: ids });
+  await done(client, chatId, 1);
+  const labels = given[0]!.map(({ label }) => label);
+  expect(labels.filter((label) => label.startsWith('a.mp4'))).toEqual([0, 2, 4, 6, 7, 9, 11].map((at) => `a.mp4, at ${at} seconds:`));
+  expect(labels).toHaveLength(7 * 3 + 1 + 1);
+  const wide = readFileSync(given[0]!.at(-1)!.path);
+  expect([wide.readUInt32BE(16), wide.readUInt32BE(20)]).toEqual([2000, 400]);
+  expect(prompts[0]).toContain('you get 7 pictures from it with this message');
+  const about = (many: string) => `Claude Code sees ${many} from this video.`;
+  expect(itemsOf(client, chatId)[0]!.files!.map((file) => file.about?.replace(/^Fake agent/, 'Claude Code'))).toEqual([about('7 pictures'), about('7 pictures'), about('7 pictures'), about('one picture'), expect.stringContaining('could not make pictures'), undefined]);
 });

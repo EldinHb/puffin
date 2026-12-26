@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Attachment, MOST_FILES } from '../../protocol/index.ts';
-import { request } from '../client.ts';
+import { engineState, request } from '../client.ts';
 import type { IconName } from '../icons/icons.ts';
 import { isRecord } from '../lib/check.ts';
 import { savedStore } from '../lib/saved.ts';
@@ -95,15 +95,15 @@ export function useLook({ id, kind, stills }: Attachment): Look | undefined {
   return look;
 }
 
-/** The system shows it: a page or a picture can come from others, so the window never opens the file itself. */
-export async function previewFile(file: Attachment) {
-  await showFileInFinder(file);
-}
+const cannotShow = () => showSnack(engineState().connection === 'online' ? 'This file is not there any more.' : 'There is no connection to the engine. Try again in a moment.');
 
-const GONE = 'This file is not there any more.';
+/** The system shows it: a page or a picture can come from others, so the window never opens the file itself. */
+export async function previewFile({ id }: Attachment) {
+  if (!(await window.puffin.previewFile(id))) cannotShow();
+}
 
 export async function showFileInFinder({ id }: Attachment) {
   const { path } = await request('loadFile', { fileId: id }).catch(() => ({ path: null }));
   if (path) await window.puffin.showInFinder(path);
-  else showSnack(GONE);
+  else cannotShow();
 }

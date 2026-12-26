@@ -1,7 +1,7 @@
 import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { closeToOthers, connectionKey, copiesFolder, openDataFolder, privateFile } from '../system/data-folder.ts';
+import { closeToOthers, connectionKey, copiesFolder, filesFolder, openDataFolder, privateFile } from '../system/data-folder.ts';
 import { AntigravityAgent } from './agents/antigravity.ts';
 import { ClaudeAgent } from './agents/claude.ts';
 import { CodexAgent } from './agents/codex.ts';
@@ -49,7 +49,7 @@ function cannotStart(error: unknown): never {
 try {
   openDataFolder(folder);
   // The umask stays that of the user, because agents, git and terminals get it from here. So each file of ours says itself that it is for this user only.
-  for (const place of [folder, copiesFolder(folder)]) closeToOthers(place);
+  for (const place of [folder, copiesFolder(folder), filesFolder(folder)]) closeToOthers(place);
 } catch (error) {
   cannotStart(error);
 }

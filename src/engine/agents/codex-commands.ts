@@ -1,5 +1,6 @@
 import { join, relative, resolve, sep } from 'node:path';
 import { RUNNERS, SHELLS } from '../guard.ts';
+import { isInside, realPath } from '../paths.ts';
 import { readScript, type Command, type Word } from '../shell.ts';
 import { leavesFolder, readsKeys, ruleInWords } from './claude-tools.ts';
 
@@ -52,7 +53,7 @@ export function commandIn(command: unknown): string | null {
 export type Does = 'reads' | 'edits' | 'other';
 
 /** What a command does at most. "edits" is only for files of these projects that no program runs by itself. */
-export function whatItDoes(source: string, cwd: string, projects: string[], rules: string[] = []): Does {
+export function whatItDoes(source: string, cwd: string, projects: string[], rules: string[] = [], /** With files that the user gave, to copy from. */ given?: string): Does {
   if (isNothing(source)) return 'reads';
   const { commands, complete } = read(source);
   if (!complete || !commands.length) return 'other';
@@ -60,7 +61,7 @@ export function whatItDoes(source: string, cwd: string, projects: string[], rule
   let at = cwd;
   for (const command of commands) {
     const [first, ...args] = command.words;
-    const one = command.words.length ? ofCommand(command, at, projects, rules) : 'reads';
+    const one = command.words.length ? ofCommand(command, at, projects, rules, given) : 'reads';
     const written = command.writes.filter(({ text, known }) => !(known && text === '/dev/null'));
     if (one === 'other' || !written.every((word) => isOurs(word, at, projects))) return 'other';
     if (one === 'edits' || written.length) does = 'edits';
@@ -71,7 +72,7 @@ export function whatItDoes(source: string, cwd: string, projects: string[], rule
   return does;
 }
 
-function ofCommand({ words, files }: Command, cwd: string, projects: string[], rules: string[]): Does {
+function ofCommand({ words, files }: Command, cwd: string, projects: string[], rules: string[], given?: string): Does {
   const [first, ...args] = words as [Word, ...Word[]];
   if (rules.some((rule) => covers(rule, words))) return 'reads';
   // A variable can be a key. A pattern names files, which is fine to read.
@@ -87,7 +88,8 @@ function ofCommand({ words, files }: Command, cwd: string, projects: string[], r
   if (program === 'sed') return ofSed(args, cwd, projects);
   if (!EDITORS.has(program)) return 'other';
   const paths = args.filter(({ text }) => !text.startsWith('-'));
-  return paths.length && paths.every((word) => isOurs(word, cwd, projects)) ? 'edits' : 'other';
+  const isSource = ({ text, known }: Word, index: number) => program === 'cp' && index < paths.length - 1 && known && given !== undefined && isInside(given, realPath(resolve(cwd, text)));
+  return paths.length && paths.every((word, index) => isOurs(word, cwd, projects) || isSource(word, index)) ? 'edits' : 'other';
 }
 
 function readsGit(texts: string[]): boolean {

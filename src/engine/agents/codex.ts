@@ -248,7 +248,7 @@ class CodexTurn {
     this.folder = folder;
     this.sandbox = turn.repositories.some((one) => one.sandbox);
     this.reader = new CodexReader(folder, others.map((one) => one.folder), events, turn.modelId, nameOf);
-    const given = { repositories: [...turn.repositories], sandbox: this.sandbox, places, hookScripts: this.scripts, hasToken: hasToken && this.sandbox, isAlone: turn.isAlone };
+    const given = { repositories: [...turn.repositories], sandbox: this.sandbox, places, hookScripts: this.scripts, hasToken: hasToken && this.sandbox, isAlone: turn.isAlone, files: turn.files };
     this.guard = new CodexGuard(given, dataFolder, modeId, events, (reviewer) => this.setReviewer(reviewer), (id) => this.reader.helperName(id));
   }
 
@@ -425,6 +425,8 @@ class CodexTurn {
       ...(this.alone ? [...all([':minimal', ...system, ...this.alone.sight.open], 'read'), ...all(this.alone.sight.closed.filter((one) => ![...folders, this.alone!.room.folder, ...this.alone!.sight.open].some((path) => isInside(one, path))), 'deny')] : all([':root'], 'read')),
       ...all([...(this.alone ? [this.alone.room.folder] : [':tmpdir', ':slash_tmp']), ...writable, ...gitFolders, ...ofWorktrees], 'write'),
       ...all([...closed, ...this.scripts, ...folders.flatMap((folder) => ['.codex', '.agents', '.claude', '.mcp.json'].map((name) => join(folder, name)))], 'read'),
+      // Of what is in another, the inner one counts.
+      ...(this.turn.files ? [...all([this.turn.files.all], 'deny'), ...all([this.turn.files.folder], 'read')] : []),
       ...all([...new Set([this.dataFolder, realPath(this.dataFolder), ...otherKeptPlaces(this.turn.repositories.map(({ origin }) => origin))]), ...(this.sandbox ? [...HIDDEN_PLACES, join(codexHome(this.program.env), 'auth.json')] : [])], 'deny'),
     ]);
   }
@@ -462,7 +464,7 @@ class CodexTurn {
     const end = new Promise<CodexEnd>((resolve) => (this.ended = resolve));
     const { turn } = await this.peer.call<{ turn: { id: string } }>('turn/start', {
       threadId: this.threadId,
-      input: [asInput(own || READ_TEAM)],
+      input: await this.partsOf(own || READ_TEAM),
       ...(effortId && { effort: effortId }),
       approvalPolicy,
       approvalsReviewer,
@@ -515,8 +517,14 @@ class CodexTurn {
     const messages = all.filter((one) => !apart(one).count);
     this.left.push(...all.filter((one) => !messages.includes(one)));
     if (!messages.length) return;
-    await this.peer.call('turn/steer', { threadId: this.threadId, expectedTurnId: this.turnId, input: messages.map(asInput) }).catch(() => this.left.push(...messages));
+    const input = (await Promise.all(messages.map(this.partsOf))).flat();
+    await this.peer.call('turn/steer', { threadId: this.threadId, expectedTurnId: this.turnId, input }).catch(() => this.left.push(...messages));
   }
+
+  private readonly partsOf = async (text: string) => {
+    const files = (await this.turn.files?.namedIn(text)) ?? [];
+    return [asInput(text), ...files.flatMap(({ label, path }) => [asInput(label), { type: 'localImage', path }])];
+  };
 
   private async onRequest(method: string, params: Record<string, unknown>): Promise<unknown> {
     const id = String(params.itemId);

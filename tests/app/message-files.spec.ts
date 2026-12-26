@@ -1,5 +1,5 @@
 import type { Locator } from '@playwright/test';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { weakText } from './contrast.ts';
 import { expect, test, type Puffin } from './driver.ts';
@@ -225,4 +225,34 @@ test('a message goes by itself once its video is looked at, but not when you typ
   await garden.finished();
   await expect(garden.view.locator('.msg.user')).toContainText('Look at this');
   await expect(garden.view.locator('.msg.user .shot')).toHaveCount(1);
+});
+
+test('a click has the system show the file, the menu says where it is, and one that is gone says so', async ({ garden }) => {
+  const { page } = garden;
+  const all = await made(garden);
+  await garden.app.evaluate(({ ipcMain }) => {
+    const shown = ((globalThis as unknown as { shown: string[] }).shown = []) as string[];
+    for (const name of ['preview-file', 'show-in-finder']) {
+      ipcMain.removeHandler(name);
+      ipcMain.handle(name, (_, path: string) => shown.push(`${name} ${path.split('/').at(-1)}`) > 0);
+    }
+  });
+  const shown = () => garden.app.evaluate(() => (globalThis as unknown as { shown: string[] }).shown);
+  await chooses(garden, [all.beds, all.page]);
+  await page.getByRole('button', { name: 'Add files' }).click();
+  await draft(garden).getByRole('button', { name: /^Look at page\.html/ }).press('Enter');
+  await expect.poll(shown).toEqual(['preview-file page.html']);
+  await garden.box.press('Enter');
+  await garden.finished();
+  const shot = garden.view.getByRole('button', { name: /^Look at beds in spring\.png/ });
+  await shot.click();
+  await expect.poll(shown).toHaveLength(2);
+  await shot.press('Shift+F10');
+  await page.getByRole('menuitem', { name: 'Show in Finder' }).press('Enter');
+  await expect.poll(shown).toEqual(['preview-file page.html', 'preview-file beds in spring.png', 'show-in-finder beds in spring.png']);
+  rmSync(`${garden.home}-files`, { recursive: true });
+  await shot.click();
+  await expect(page.locator('.snack')).toContainText('This file is not there any more.');
+  await page.reload();
+  await expect(shot).toContainText('Not there any more');
 });

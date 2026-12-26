@@ -4,6 +4,7 @@ import { isInside, realPath } from '../paths.ts';
 import { AgentGuard, ONLY_PLANNING, OWN_DATA, PASS, REFUSED, UNREADABLE, type Decision, type GuardTurn, type Known } from './agent-guard.ts';
 import type { TurnEvents } from './agent.ts';
 import { ADD_TOOL, approvalDetail, asksItself, describeTool, isProposal, readsKeys, type ToolInput } from './claude-tools.ts';
+import { refusesFile } from './given-files.ts';
 import { ruleAbout, type UserRules } from './antigravity-rules.ts';
 import { commandIn, type PatchedFile } from './codex-commands.ts';
 import { ONLY_MAIN } from './puffin-tools.ts';
@@ -154,7 +155,8 @@ export class AntigravityGuard extends AgentGuard {
 
   private async read(known: Known, call: AgyCall): Promise<Decision> {
     const path = realPath(resolve(known.cwd, text(call.args, 'Path')));
-    if (this.isOwnData(path)) return { do: 'refuse', reason: OWN_DATA };
+    const closed = this.isOwnData(path) ? OWN_DATA : refusesFile(this.turn.files, path, false);
+    if (closed) return { do: 'refuse', reason: closed };
     const reason = this.modeId === 'full' ? null : readsKeys(this.folder, 'Read', { path });
     if (reason && !(await this.askFor(call, known, reason))) return { do: 'refuse', reason: REFUSED };
     return agreed(known);

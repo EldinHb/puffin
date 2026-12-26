@@ -183,5 +183,6 @@ beforeEach(async () => {
 afterEach(() => {
   for (const client of clients.splice(0)) client.close();
   engine.close();
+  rmSync(`${folder}-files`, { recursive: true, force: true });
   rmSync(folder, { recursive: true, maxRetries: 5 }); // Something that was still going on can write a last file.
 });

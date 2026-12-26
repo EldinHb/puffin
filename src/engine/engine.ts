@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import type { EnginePlugin } from '../plugin-api/index.ts';
 import { isPreview, ProblemError, STUDIO, StudioDid, toProblem } from '../protocol/index.ts';
-import { studioFolder } from '../system/data-folder.ts';
+import { filesFolder, studioFolder } from '../system/data-folder.ts';
 import { explained } from '../system/problems.ts';
 import type { AgentAdapter } from './agents/agent.ts';
 import { Chats } from './chats.ts';
@@ -54,7 +54,7 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
   const store = new Store(folder);
   const queue = new Queue();
   const kept = join(folder, 'kept');
-  const files = new Files(store, join(folder, 'files'));
+  const files = new Files(store, filesFolder(folder));
   const chats = new Chats(store, typeof copies === 'function' ? copies(store, queue, kept) : copies, queue, files);
   const moves = new Moves(store, queue, kept);
   await moves.start();

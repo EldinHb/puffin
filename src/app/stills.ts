@@ -27,10 +27,19 @@ export function stillsOf(video: string, folder: string): Promise<Stills> {
   return now;
 }
 
+/** Only what the engine copied: the page of the window could name any file. Null for others, and when it is gone. */
+export function fileOf(named: string, folder: string): string | null {
+  try {
+    const path = realpathSync(named);
+    return path.startsWith(realpathSync(folder) + sep) && statSync(path).isFile() ? path : null;
+  } catch {
+    return null;
+  }
+}
+
 async function take(video: string, folder: string): Promise<Stills> {
-  // Only what the engine copied. The page of the window could name any file.
-  const path = realpathSync(video);
-  if (!path.startsWith(realpathSync(folder) + sep) || !statSync(path).isFile()) return NONE;
+  const path = fileOf(video, folder);
+  if (!path) return NONE;
   const own = session.fromPartition('video'); // In memory only.
   own.setPermissionRequestHandler((_, __, answer) => answer(false));
   own.setPermissionCheckHandler(() => false);

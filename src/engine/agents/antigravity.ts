@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { ProblemError, toProblem, type Agent, type AgentMode } from '../../protocol/index.ts';
 import { killAfterLook, spawnRecorded } from '../leftovers.ts';
 import { logFault } from '../log.ts';
@@ -14,6 +15,7 @@ import { AntigravityReader, bareId, type Update } from './antigravity-reader.ts'
 import { hookScripts } from './claude-hooks.ts';
 import type { ToolInput } from './claude-tools.ts';
 import { instructionsFor, projectInstructions } from './codex-instructions.ts';
+import { inBase64 } from './given-files.ts';
 import { LinePeer, PeerEnded, RpcError } from './line-peer.ts';
 import { placesOf, type TurnPlaces } from './places.ts';
 import type { AgentProgram } from './program.ts';
@@ -63,6 +65,7 @@ interface HookInput {
 }
 
 export class AntigravityAgent implements AgentAdapter {
+  readonly seesVideo = true;
   readonly mixesVoices = true;
   /** Its turn does not end while a command that it put in the background itself goes on. */
   readonly leavesRunning = `${IN_BACKGROUND} Do not let the tool itself put it in the background: your turn would not end before it does.`;
@@ -175,7 +178,7 @@ class AntigravityTurn {
     const allowRules = this.hasProjectHooks ? 'rewritten' : !letsGo && hasAllow ? 'count' : 'none';
     this.tools = folder === this.repository.origin ? (turn.tools ?? []) : [...(turn.tools ?? []), ...copyTools(events, turn, (added) => this.takeIn(added))];
     this.scripts = turn.repositories.flatMap(this.scriptsIn);
-    this.guard = new AntigravityGuard({ repositories: turn.repositories, sandbox: false, places, hookScripts: this.scripts, hasToken: false }, dataFolder, modeId, events, allowRules, rulesOfUser, (conversation) => this.reader.helperName(conversation));
+    this.guard = new AntigravityGuard({ repositories: turn.repositories, sandbox: false, places, hookScripts: this.scripts, hasToken: false, files: turn.files }, dataFolder, modeId, events, allowRules, rulesOfUser, (conversation) => this.reader.helperName(conversation));
     this.reader = new AntigravityReader(folder, this.beside, events, turn.modelId, modelName, this.guard.isNote);
   }
 
@@ -334,8 +337,18 @@ class AntigravityTurn {
   }
 
   private say(text: string) {
-    this.latest = this.peer.call('session/prompt', { sessionId: this.sessionId, prompt: [{ type: 'text', text }] });
+    this.latest = this.partsOf(text).then((prompt) => this.peer.call('session/prompt', { sessionId: this.sessionId, prompt }));
     this.latest.catch(() => {}); // Another one can take its place before anyone looks.
+  }
+
+  private async partsOf(text: string): Promise<object[]> {
+    const files = (await this.turn.files?.namedIn(text)) ?? [];
+    const parts = await Promise.all(files.map(async (file) => {
+      const data = await inBase64(file);
+      const given = file.kind === 'image' ? { type: 'image', mimeType: file.type, data } : { type: 'resource', resource: { uri: pathToFileURL(file.path).href, mimeType: file.type, blob: data } };
+      return [{ type: 'text', text: file.label }, given];
+    }));
+    return [{ type: 'text', text }, ...parts.flat()];
   }
 
   /** Waits until Antigravity is done with everything we said. */
