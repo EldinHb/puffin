@@ -285,3 +285,31 @@ test('rewinding gives the files back with the text, and undoing it takes them ou
   await expect(view.locator('.msg.user').last().locator('.shot img')).toBeVisible();
   await garden.finished();
 });
+
+test('a task of a team shows the files that go with it: in the plan and in its tab', async ({ garden }) => {
+  const { page } = garden;
+  const { beds } = await made(garden);
+  await chooses(garden, [beds]);
+  await page.getByRole('button', { name: 'Add files' }).click();
+  await expect(draft(garden).locator('img')).toHaveCount(1);
+  await garden.send('Share a garden with a team');
+
+  const plan = page.getByRole('region', { name: 'Plan for a team' });
+  await expect(plan).toBeVisible({ timeout: 20_000 });
+  const look = plan.getByRole('button', { name: 'Look at beds in spring.png' });
+  await expect(look).toHaveCount(0);
+  await plan.getByRole('button', { name: /^Make the links/ }).press('Enter');
+  await expect(look).toBeVisible();
+  // The other tasks do not name it.
+  await plan.getByRole('button', { name: /^Draw the button/ }).press('Enter');
+  await expect(look).toHaveCount(1);
+  await picture(garden, 'files-team-plan');
+
+  await plan.getByRole('button', { name: 'Approve and start' }).click();
+  await expect(page.getByText('The team finished 4 tasks')).toBeVisible({ timeout: 40_000 });
+  await page.keyboard.press('Meta+k');
+  await page.keyboard.type('Make the links');
+  await page.getByRole('option', { name: /^Make the links/ }).click();
+  await expect(page.locator('.pane').getByRole('button', { name: 'Look at beds in spring.png' }).filter({ visible: true })).toBeVisible();
+  await picture(garden, 'files-team-task');
+});
