@@ -10,11 +10,11 @@ let found: Promise<NodeJS.ProcessEnv> | undefined;
  * the engine and all that it starts also give new files the rights that they get there. Every git command waits for this.
  */
 export function shellEnv(): Promise<NodeJS.ProcessEnv> {
+  if (process.env.SHLVL) return Promise.resolve(envOfUser()); // Started from a terminal, with its umask.
   return (found ??= readShellEnv());
 }
 
 async function readShellEnv(): Promise<NodeJS.ProcessEnv> {
-  if (process.env.SHLVL) return envOfUser(); // Started from a terminal, with its umask.
   try {
     const { env, umask } = await shell.environment(envOfUser());
     // One that would close our own files to ourselves is not used, and a shell can also print none.
