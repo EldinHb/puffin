@@ -7,6 +7,7 @@ import { NOT_WITH } from './contract.ts';
 import { linesIn, type Line } from './diff-lines.ts';
 import { named, NotDone, type Address } from './github.ts';
 import { notSure } from './outward.ts';
+import { askAboutKeys } from './sensitive.ts';
 import { askOne, asText, noRepository } from './questions.ts';
 import { filesRead } from './read-facts.ts';
 import { OnePerItem, openItem, signed, type ItemId, type Tools } from './shared.ts';
@@ -195,7 +196,7 @@ export class Reviews {
   }
 
   /** `may` is there when nobody asked for it: it is asked at the last moment. */
-  post({ says, text, comments, ...id }: ItemId & { says: keyof typeof EVENTS; text: string; comments: { id: string; text: string }[] }, may?: () => boolean): Promise<{ url: string }> {
+  post({ says, text, comments, isMeant, ...id }: ItemId & { says: keyof typeof EVENTS; text: string; comments: { id: string; text: string }[]; isMeant?: boolean }, may?: () => boolean): Promise<{ url: string }> {
     const { host, github, during, out } = this.tools;
     return this.turns.run(id.itemId, () => during('posting a review', async () => {
       const item = openItem(host, id, 'review');
@@ -208,6 +209,7 @@ export class Reviews {
       });
       if (new Set(comments.map((one) => one.id)).size !== comments.length) throw new ProblemError('invalid', 'One of these comments is there twice.');
       if (!text.trim() && !(chosen.length || says === 'approve')) throw new ProblemError('invalid', 'There is nothing in this review.', 'Write a text, or tick a comment.');
+      await askAboutKeys(host, [text, ...chosen.map((one) => one.text)], isMeant);
       const { at, source: { number }, commit } = record;
       // As an earlier version noted it.
       const key = `sent:${id.itemId}`;

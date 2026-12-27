@@ -13,7 +13,7 @@ import {
   asShown, branchIn, checksOf, commentsOf, describe, errandOf, fewOf, hashOf, ifRefused, instructionsFor, isCheck, isOpen, isSolved, isHalf, isUnsent, KEY, LEFT, LEFT_OLDER, MARK, markOf, marksIn, messageFrom, newRound, noAgent, notOfAgent, notPlain, placeOf, placesIn, refFor, shown, threadsOf, unitOf, WHY, wordOf,
   type Before, type Kept, type Kind, type OwnPull, type Part, type Round, type Unit, type Why,
 } from './rounds.ts';
-import { keyIn, sensitiveIn } from './sensitive.ts';
+import { askAboutKeys, keyIn, sensitiveIn } from './sensitive.ts';
 import { checkPart, findItem, projectOf, signed, type AtOnce, type ItemId, type Tools } from './shared.ts';
 import { SignIns } from './sign-ins.ts';
 import { askFull, askMayWrite, askShort, nameOf, WATCH_QUESTIONS, type Pull, type Talk, type Written } from './watch-questions.ts';
@@ -33,7 +33,7 @@ export interface WatchPaces {
 }
 export const WATCH_PACES: WatchPaces = { tick: 10_000, short: 60_000, full: 15 * 60_000, quiet: 2 * 60_000 };
 
-type Answer = ItemId & { goOn: boolean; text: string | null; also: string[]; how?: 'as-asked' | 'keep' | 'myself'; answers?: { commentId: string; text: string }[] };
+type Answer = ItemId & { goOn: boolean; text: string | null; also: string[]; how?: 'as-asked' | 'keep' | 'myself'; answers?: { commentId: string; text: string }[]; isMeant?: boolean };
 
 const HOUR = 60 * 60_000;
 const LONGEST_PAUSE = 30 * 60_000;
@@ -172,6 +172,11 @@ export class Watching {
   private isGone = ({ own, chatId }: Kept) => (this.tools.host.chats.get(own ? (own.homeId ?? '') : chatId)?.removedAt ?? null) !== null;
 
   async answer({ open = [], ...answer }: Answer & { open?: string[] }) {
+    if (answer.goOn && answer.answers?.length && !answer.text) {
+      // Of what the agent wrote, the card said it already.
+      const known = this.answerable(answer).one.round?.answers.map(({ text }) => text) ?? [];
+      await askAboutKeys(this.tools.host, answer.answers.map(({ text }) => text).filter((text) => !known.includes(text)), answer.isMeant);
+    }
     if (!answer.goOn || !open.length) return this.take(answer);
     await this.tools.host.chats.openFor(this.answerable(answer).one.chatId, open);
     this.take(answer); // It can be answered or ended meanwhile.

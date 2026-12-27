@@ -51,6 +51,18 @@ test('the agent writes the pull request, the user changes it, and exactly the ac
   expect(repo.pulls).toHaveLength(1);
 });
 
+test('a key in the title or the commit message is asked about before anything goes', async () => {
+  const { client, item } = await drafted();
+  const drafts = textsOf(item);
+  const opens = (more: object) => client.call(plugin, 'openPulls', { ...naming(item), drafts, ...more });
+  await opens({ drafts: [{ ...drafts[0]!, title: 'With PASSWORD=mice-and-cheese' }] });
+  const shown = () => pullItems(client, item.chatId)[0]!;
+  await eventually(() => expect(shown().problem).toMatchObject({ code: 'has-key' }));
+  expect([shown().state, gitIn(repo.git, 'branch', '--list', 'warm'), repo.pulls.length]).toEqual(['open', '', 0]);
+  await opens({ drafts: [{ ...drafts[0]!, title: 'With PASSWORD=mice-and-cheese' }], isMeant: true });
+  expect(repo.pulls).toMatchObject([{ title: 'With PASSWORD=mice-and-cheese' }]);
+});
+
 test('when the agent writes nothing, the commit message is there; a dropped one can be asked again', async () => {
   const { client, chatId, result, item } = await drafted();
   expect(item.drafts[0]).toMatchObject({ title: 'Make it warm', text: SIGNATURE });

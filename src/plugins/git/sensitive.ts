@@ -1,5 +1,5 @@
 import type { Host } from '../../plugin-api/index.ts';
-import { KEYS } from '../../protocol/index.ts';
+import { KEYS, ProblemError, withoutKeys } from '../../protocol/index.ts';
 
 // What Puffin does not send by itself. An agent that worked on the texts of others can have been talked
 // into anything, and nobody sees this before it is there. So it rather stops once too often.
@@ -25,10 +25,23 @@ export const startsSomething = (path: string) => PLACES.some(([place]) => place.
 const BY_ITSELF = /^[+-]\s*"(pre|post)?(install|prepare|publish|pack|prepublishOnly|dependencies)"\s*:/;
 const SECRET_NAME = /TOKEN|SECRET|PASSW|CREDENTIAL|PRIVATE|KEY|COOKIE|_DSN|CONNECTION_STRING|DATABASE_URL|(^|_)PAT$/i;
 
+const LIKE_A_KEY = 'something that looks like a key or a password';
+
 /** Null when nothing is wrong with these words, or else what is, for the user. */
-export function keyIn(text: string, env: Record<string, string | undefined>): string | null {
+export const keyIn = (text: string, env: Record<string, string | undefined>): string | null => (withoutKeys(text) !== text ? LIKE_A_KEY : keyInCode(text, env));
+
+/** What the user sends themselves: they are asked once whether it is meant. */
+export async function askAboutKeys(host: Host, texts: string[], isMeant = false) {
+  if (isMeant) return;
+  const env = await host.env();
+  const found = texts.map((text) => keyIn(text, env)).find((one) => one !== null);
+  if (found) throw new ProblemError('has-key', `There is ${found} in it. Nothing was sent.`, 'Take it out, or send it as it is when that is what you mean.');
+}
+
+/** Code gives things a name like "token" all the time, so there only the shape of a key counts. */
+function keyInCode(text: string, env: Record<string, string | undefined>): string | null {
   const plain = text.replace(/\s+/g, '');
-  if (KEYS.some((one) => one.test(text))) return 'something that looks like a key or a password';
+  if (KEYS.some((one) => one.test(text))) return LIKE_A_KEY;
   const found = Object.entries(env).find(([name, value]) => value && value.length >= SHORTEST_SECRET && SECRET_NAME.test(name) && !/^[/~]|^\d+$|^(true|false)$/i.test(value) && [value, Buffer.from(value).toString('base64').replace(/=+$/, '')].some((one) => plain.includes(one.replace(/\s+/g, ''))));
   return found ? `the value of ${found[0]} on your computer` : null;
 }
@@ -62,5 +75,5 @@ export async function sensitiveIn(host: Host, top: string, before: string, after
     else if (/^[+-]/.test(line) && /\/(package|composer|deno)\.jsonc?"?$/.test(path) && BY_ITSELF.test(line)) return `${line.slice(1).trim().slice(0, 100)}: a script that runs by itself when somebody installs the project`;
     else if (line.startsWith('+')) added.push(line.slice(1));
   }
-  return keyIn(added.join('\n'), env);
+  return keyInCode(added.join('\n'), env);
 }

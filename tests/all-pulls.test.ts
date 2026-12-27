@@ -137,6 +137,16 @@ describe('by hand', () => {
     expect((await read(client)).said[1]).toMatchObject({ isMine: true, isByAgent: false });
   });
 
+  test('a reply with something like a key goes only when the user means it', async () => {
+    const one = pull(1, { threads: [thread('T1')] });
+    const { client } = await listed();
+    const given = { url: `${URL}1`, threadId: 'T1', sendId, text: `Use ghp_${'q7Zr'.repeat(9)}` };
+    expect(await refusal(client.call(plugin, 'reply', given))).toContain('looks like a key');
+    expect(one.threads![0]!.comments).toHaveLength(1);
+    await client.call(plugin, 'reply', { ...given, isMeant: true });
+    expect(one.threads![0]!.comments).toHaveLength(2);
+  });
+
   test('a reply that was on its way when the engine ended is not sent again', async () => {
     const one = pull(1, { threads: [thread('T1')] });
     const { client } = await listed();

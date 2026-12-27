@@ -19,9 +19,10 @@ import { Outward } from './outward.ts';
 import { Pulls } from './pulls.ts';
 import { askAccount, askIssues, askOne, askPulls, asText, readLink } from './questions.ts';
 import { Reviews } from './review.ts';
+import { askAboutKeys } from './sensitive.ts';
 import { AtOnce } from './shared.ts';
 import { Watching, WATCH_PACES, type WatchPaces } from './watch.ts';
-import { doPush, idOf, planOf, shownPlan } from './push.ts';
+import { doPush, idOf, messagesOf, planOf, shownPlan } from './push.ts';
 import { ask, backTo, busyIn, logOf, stateOf, upstreamOf, type Git } from './state.ts';
 
 /** In bytes, of one side of a diff. */
@@ -331,10 +332,11 @@ export const gitWith = (paces: Paces) => ({
           const plan = await planOf(host, top);
           return plan && shownPlan(host, top, repositoryId, plan);
         },
-        push: ({ repositoryId, planId }) => change(repositoryId, 'a push', async (top) => {
+        push: ({ repositoryId, planId, isMeant }) => change(repositoryId, 'a push', async (top) => {
           // The number is of exactly this. After a push, or any other change, there is no such plan any more.
           const plan = await planOf(host, top);
           if (!plan || idOf(repositoryId, plan) !== planId) throw new ProblemError('too-late', 'Something changed since you saw what this push would do. Nothing was pushed.', 'Look at it again.');
+          await askAboutKeys(host, [await messagesOf(host, top, plan)], isMeant);
           await doPush(own, host, top, plan);
           return {};
         }),

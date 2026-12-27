@@ -200,6 +200,11 @@ test('a push does exactly what was shown, once, and never with force', async () 
   commit('second');
   expect(await problem(client.call(g, 'push', { ...one, planId: plan.planId }))).toContain('Nothing was pushed');
   expect(pushes()).toEqual(['main start']);
+  git('commit', '-q', '--amend', '-m', 'PASSWORD=mice-and-cheese');
+  const withKey = (await client.call(g, 'planPush', one))!;
+  expect(await problem(client.call(g, 'push', { ...one, planId: withKey.planId }))).toContain('looks like a key');
+  expect(pushes()).toEqual(['main start']);
+  git('commit', '-q', '--amend', '-m', 'second');
   hook('pre-push', 'echo pushed >> ../pushes');
   git('tag', '-am', 'tag', 'v1');
   git('config', 'push.followTags', 'true');

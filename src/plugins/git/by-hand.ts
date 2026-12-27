@@ -1,6 +1,7 @@
 import { ProblemError } from '../../protocol/index.ts';
 import { named, NotDone, type Address } from './github.ts';
 import { notSure } from './outward.ts';
+import { askAboutKeys } from './sensitive.ts';
 import type { Tools } from './shared.ts';
 import { askFull, WATCH_QUESTIONS } from './watch-questions.ts';
 
@@ -12,8 +13,9 @@ const markOf = (sendId: string) => `<!-- puffin-user:${sendId} -->`;
 export class ByHand {
   constructor(private readonly tools: Tools, private readonly placeOf: (url: string) => { at: Address; number: number }) {}
 
-  async reply({ url, threadId, sendId, text }: { url: string; threadId: string; sendId: string; text: string }): Promise<{ url: string }> {
-    const { github, out } = this.tools;
+  async reply({ url, threadId, sendId, text, isMeant }: { url: string; threadId: string; sendId: string; text: string; isMeant?: boolean }): Promise<{ url: string }> {
+    const { github, host, out } = this.tools;
+    await askAboutKeys(host, [text], isMeant);
     const { at, number } = this.placeOf(url);
     const threads = async () => (await askFull(github, at, number)).talks;
     const thread = (await threads()).find(({ id }) => id === threadId);

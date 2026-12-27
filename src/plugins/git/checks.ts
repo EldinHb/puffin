@@ -1,4 +1,4 @@
-import { ProblemError, visible, type FailedCheck } from '../../protocol/index.ts';
+import { ProblemError, visible, withoutKeys, type FailedCheck } from '../../protocol/index.ts';
 import { named, type Address, type GitHub } from './github.ts';
 
 // The checks of a pull request that failed, with what they said, and whether they fail on the target branch
@@ -7,6 +7,8 @@ import { named, type Address, type GitHub } from './github.ts';
 const LONGEST_NAME = 100;
 /** In characters, of the end of what a check printed. */
 const LONGEST_SAID = 6000;
+/** Of a long log only the end is gone through for keys, and much less of that goes on. */
+const LONGEST_LOOKED = 200_000;
 /** Of so many the log is fetched. */
 const MOST_LOGS = 5;
 
@@ -73,5 +75,6 @@ async function saidBy(one: Context, log: Promise<string | null> | null): Promise
   // After the step that failed, GitHub still prints how it cleans up.
   const end = printed ? printed.lastIndexOf('##[error]') : -1;
   const text = (end === -1 ? printed : printed!.slice(0, printed!.indexOf('\n', end) + 1 || undefined)) || short.filter(Boolean).join('\n\n');
-  return visible(text.replace(/\r\n?/g, '\n')).trim().slice(-LONGEST_SAID) || null;
+  // A log can show a key, and the agent answers in public.
+  return visible(withoutKeys(text.slice(-LONGEST_LOOKED).replace(/\r\n?/g, '\n'))).trim().slice(-LONGEST_SAID) || null;
 }

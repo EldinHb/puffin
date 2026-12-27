@@ -41,9 +41,14 @@ export async function planOf(host: Host, top: string): Promise<Plan | null> {
   return { remote, address, branch, commit, target, tracking, known };
 }
 
+const rangeOf = ({ commit, known, remote }: Pick<Plan, 'commit' | 'known' | 'remote'>) => [commit, '--not', ...(known ? [known] : [`--remotes=${remote}`])];
+
+/** The messages of all commits that a push would add: everybody there can read those too. */
+export const messagesOf = (host: Host, top: string, plan: Pick<Plan, 'commit' | 'known' | 'remote'>) => host.git(top, ['log', '--format=%B', ...rangeOf(plan)]);
+
 export async function shownPlan(host: Host, top: string, repositoryId: string, plan: Plan) {
   const git: Git = (...args) => host.git(top, args);
-  const range = [plan.commit, '--not', ...(plan.known ? [plan.known] : [`--remotes=${plan.remote}`])];
+  const range = rangeOf(plan);
   const [commits, count] = await Promise.all([commitsIn(git, range), git('rev-list', '--count', ...range)]);
   return { planId: idOf(repositoryId, plan), address: plan.address, branch: plan.target.slice('refs/heads/'.length), isNewBranch: !plan.known, commits, more: Number(count) - commits.length };
 }

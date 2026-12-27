@@ -252,7 +252,7 @@ export const git = contract({
     giveUp: { permission: null, params: z.strictObject(one), result: z.object({ commits: z.array(KeptCommit) }) },
     /** Contacts nobody. Null when there is nothing to send. Never with force. */
     planPush: { permission: null, params: z.strictObject(one), result: PushPlan.nullable() },
-    push: { permission: null, params: z.strictObject({ ...one, planId: id }), result: nothing },
+    push: { permission: null, params: z.strictObject({ ...one, planId: id, /** As with `openPulls`, for the messages of the commits. */ isMeant: z.boolean().optional() }), result: nothing },
 
     /** From a link, or a number in this repository. */
     read: { permission: 'github:read', params: z.strictObject({ repositoryId: id.nullable(), link: z.string().min(1) }), result: z.object({
@@ -270,14 +270,14 @@ export const git = contract({
     /** The agent of the chat writes a title and text for each repository. A "pull-request" item follows. Only after Accept into a new branch. */
     draftPulls: { permission: null, params: z.strictObject({ ...item }), result: nothing },
     /** With the texts as the user left them. Sending it again opens only what is not open yet. */
-    openPulls: { permission: null, params: z.strictObject({ ...item, drafts: z.array(z.strictObject({ repositoryId: id, title: z.string().trim().min(1), text: z.string(), isDraft: z.boolean() })).min(1) }), result: nothing },
+    openPulls: { permission: null, params: z.strictObject({ ...item, drafts: z.array(z.strictObject({ repositoryId: id, title: z.string().trim().min(1), text: z.string(), isDraft: z.boolean() })).min(1), /** The user saw that something in it looks like a key ("has-key"), and means it. */ isMeant: z.boolean().optional() }), result: nothing },
     /** A new chat in a copy of the pull request, which reads and changes nothing. A "review" item follows. */
     startReview: { permission: null, params: z.strictObject({ ...one, number: z.number().int(), projectId: id, ...agent }), result: z.object({ chatId: id }) },
     /** One review with these comments. What is left out is not posted. */
     postReview: {
       permission: null,
       /** "outdated" for an approval when there is a newer commit: the agent looks again by itself. */
-      params: z.strictObject({ ...item, says: z.enum(['comment', 'approve', 'ask-changes']), text: z.string(), comments: z.array(z.strictObject({ id, text: z.string().trim().min(1) })) }),
+      params: z.strictObject({ ...item, says: z.enum(['comment', 'approve', 'ask-changes']), text: z.string(), comments: z.array(z.strictObject({ id, text: z.string().trim().min(1) })), /** The user saw that something in it looks like a key ("has-key"), and means it. */ isMeant: z.boolean().optional() }),
       result: z.object({ url: z.string() }),
     },
     /** The user does not want this "pull-request" or "review" item. What is on GitHub already stays there. */
@@ -296,7 +296,7 @@ export const git = contract({
      * a chat with `byItself`, of a watch that the user began with `watch`, it ends that watch.
      * `also`: from now on this person counts, in all pull requests of the repository, or only in this one for such a watch. `open`: of what the card `asksFor`, or another file, folder or `localhost:5432`, what the tests and the agent may read from now on in this pull request.
      */
-    answerWatch: { permission: null, params: z.strictObject({ ...item, goOn: z.boolean(), text: z.string().trim().min(1).nullable(), /** For "ready": the answers as the user left them. Without `text` a yes sends all of it; with it the agent works again. */ answers: z.array(z.strictObject({ commentId: id, text: z.string().trim().min(1) })).optional(), /** For "left": do what they ask, keep it and say why, or the user answers there themselves. */ how: z.enum(['as-asked', 'keep', 'myself']).optional(), also: z.array(z.string()).default([]), open: z.array(z.string().trim().min(1)).max(50).optional() }), result: nothing },
+    answerWatch: { permission: null, params: z.strictObject({ ...item, goOn: z.boolean(), text: z.string().trim().min(1).nullable(), /** For "ready": the answers as the user left them. Without `text` a yes sends all of it; with it the agent works again. */ answers: z.array(z.strictObject({ commentId: id, text: z.string().trim().min(1) })).optional(), /** As with `openPulls`, for those answers. */ isMeant: z.boolean().optional(), /** For "left": do what they ask, keep it and say why, or the user answers there themselves. */ how: z.enum(['as-asked', 'keep', 'myself']).optional(), also: z.array(z.string()).default([]), open: z.array(z.string().trim().min(1)).max(50).optional() }), result: nothing },
 
     /** What is not named stays. Say `YES` first for "by-itself" and "post". Turning it off stops what agents do there; what is being sent is finished. */
     setPulls: { permission: null, params: z.strictObject({ ...one, isOn: z.boolean().optional(), own: Own.optional(), reviews: PullSettings.shape.reviews.unwrap().optional(), comments: PullSettings.shape.comments.unwrap().optional() }), result: nothing },
@@ -313,7 +313,7 @@ export const git = contract({
     /** One of someone else, now, whatever the settings say. The user's own: `startReview`. */
     reviewPull: { permission: null, params: z.strictObject({ url: z.string() }), result: nothing },
     /** In the user's own words and name. `sendId` is one of the window, the same when it is tried again: then Puffin first looks whether it is there. The agent leaves this thread alone after it. */
-    reply: { permission: null, params: z.strictObject({ url: z.string(), threadId: id, sendId: z.string().regex(/^[\w-]{8,64}$/), text: z.string().trim().min(1).max(60_000) }), result: z.object({ url: z.string() }) },
+    reply: { permission: null, params: z.strictObject({ url: z.string(), threadId: id, sendId: z.string().regex(/^[\w-]{8,64}$/), text: z.string().trim().min(1).max(60_000), /** The user saw that something in it looks like a key ("has-key"), and means it. */ isMeant: z.boolean().optional() }), result: z.object({ url: z.string() }) },
     /** Marks a thread as solved, or opens it again. */
     solve: { permission: null, params: z.strictObject({ url: z.string(), threadId: id, isSolved: z.boolean() }), result: nothing },
   },

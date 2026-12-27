@@ -69,6 +69,9 @@ test('a review is proposed in a copy of their work, and only what the user ticks
   expect(item).toMatchObject({ source: { number: 38 }, text: `Nice.\n\n${SIGNATURE}`, state: 'open', comments: [{ path: 'long.txt', line: 2, side: 'new', code: 'line two' }, { line: 40, side: 'old', code: 'line 40' }, { path: 'b.txt', code: 'b' }] });
   expect(repo.pulls[0]!.reviews).toEqual([]);
 
+  expect(await refusal(client.call(plugin, 'postReview', { ...naming(item!), says: 'comment', text: 'Hello', comments: [{ id: item!.comments[1]!.id, text: 'Use SECRET=mice-and-cheese' }] }))).toContain('looks like a key');
+  expect(repo.pulls[0]!.reviews).toEqual([]);
+
   const { url } = await client.call(plugin, 'postReview', { ...naming(item!), says: 'ask-changes', text: 'My words', comments: [{ id: item!.comments[1]!.id, text: 'Why?' }] });
   expect(repo.pulls[0]!.reviews).toMatchObject([{ url, event: 'REQUEST_CHANGES', commit: headOid, comments: [{ path: 'long.txt', line: 40, side: 'LEFT', body: 'Why?' }], body: expect.stringMatching(/^My words\n\n<!-- puffin: review [\w-]+ -->$/) as string }]);
   expect(reviews(client, chatId)[0]).toMatchObject({ state: 'done', text: 'My words', posted: { url, comments: [item!.comments[1]!.id] } });

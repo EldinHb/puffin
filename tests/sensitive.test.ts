@@ -29,5 +29,7 @@ test('a key is found, also when a line tries to look like the head of a diff', a
   expect(await found({ 'b.txt': `++ b/x\n++ ${key}\n` })).toContain('looks like a key');
   expect(await found({ 'c.txt': 'my-own-value-1\n' }, { MY_TOKEN: 'my-own-value-1' })).toBe('the value of MY_TOKEN on your computer');
   expect(keyIn(Buffer.from('my-own-value-1').toString('base64'), { MY_TOKEN: 'my-own-value-1' })).toContain('MY_TOKEN');
+  for (const text of ['PASSWORD=mice-and-cheese', 'Authorization: Bearer abcdefgh12345678', 'https://ada:mice-and-cheese@example.com']) expect(keyIn(text, {}), text).toContain('looks like a key');
+  expect(keyIn('The token is read once, and the key of the map stays.', {})).toBeNull();
   expect(keyIn('Nothing special, /usr/bin and 12345678.', { SSH_KEY: '/usr/bin', A_TOKEN: '12345678' })).toBeNull();
 });
