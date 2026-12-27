@@ -231,9 +231,10 @@ export function openLater(anchor: HTMLElement) {
   });
   openMenu(anchor, 'Later', [
     ...(all.some(({ agentWaits }) => agentWaits) ? [{ head: 'The agent waits until you answer' }] : []),
-    choice('With the next summary', summary),
+    // In the afternoon the next summary is tomorrow, and on a Sunday the next week is. One moment has one name.
+    ...(summary < tomorrow ? [choice('Later today', summary)] : []),
     choice('Tomorrow', tomorrow),
-    choice('Next week', week),
+    ...(week > tomorrow ? [choice('Next week', week)] : []),
   ]);
 }
 

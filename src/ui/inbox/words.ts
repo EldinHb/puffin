@@ -86,8 +86,8 @@ export function shortWait(since: number, now: number): string {
   return count === 0 ? 'Now' : `${count} ${{ minute: 'min', hour: 'h', day: 'd' }[unit]}`;
 }
 
-/** "waits for 9 minutes" */
+/** "waits for 9 minutes", or "just now". */
 export function longWait(since: number, now: number): string {
   const [count, unit] = parts(since, now);
-  return count === 0 ? 'since just now' : `waits for ${count} ${unit}${count === 1 ? '' : 's'}`;
+  return count === 0 ? 'just now' : `waits for ${count} ${unit}${count === 1 ? '' : 's'}`;
 }

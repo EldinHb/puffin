@@ -136,7 +136,7 @@ function Line({ row }: { row: WaitingRow }) {
           </button>
         </div>
       )}
-      <div className="line">
+      <div className="bundle">
         {row.all.map((one) => (
           <button key={one.id} type="button" className="rowbtn" onClick={() => open(one)}>
             <Icon name={iconOf(one)} />

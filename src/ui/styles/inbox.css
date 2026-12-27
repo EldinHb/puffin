@@ -27,13 +27,13 @@
 .inbox .reply .input { flex: 1; min-width: 0; }
 
 /* Three or more of a kind */
-.line { display: flex; flex-direction: column; gap: 2px; }
-.line .rowbtn { min-height: 40px; padding: 6px 12px; border-radius: var(--r-m); justify-content: flex-start; }
-.line .rowbtn > .ic { width: 20px; height: 20px; flex: none; color: var(--on-surface-variant); }
-.line .rowbtn .t { flex: 1; min-width: 0; text-align: left; }
-.line .t > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.line .t b { font-weight: 520; }
-.line :is(small, time) { color: var(--on-surface-variant); }
-.line time { flex: none; font-size: var(--t-small); font-variant-numeric: tabular-nums; }
+.bundle { display: flex; flex-direction: column; gap: 2px; }
+.bundle .rowbtn { min-height: 40px; padding: 6px 12px; border-radius: var(--r-m); justify-content: flex-start; }
+.bundle .rowbtn > .ic { width: 20px; height: 20px; flex: none; color: var(--on-surface-variant); }
+.bundle .rowbtn .t { flex: 1; min-width: 0; text-align: left; }
+.bundle .t > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bundle .t b { font-weight: 520; }
+.bundle :is(small, time) { color: var(--on-surface-variant); }
+.bundle time { flex: none; font-size: var(--t-small); font-variant-numeric: tabular-nums; }
 
 @container (max-width: 520px) { .inbar kbd, .inbox .options kbd { display: none; } }

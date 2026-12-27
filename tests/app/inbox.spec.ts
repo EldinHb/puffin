@@ -114,7 +114,7 @@ test('Later takes it out of the number, Undo brings it back, and it is kept over
   await rows(garden).first().click();
   await readIt(garden);
   await garden.view.getByRole('button', { name: /^Later/ }).click();
-  await menu.getByRole('button', { name: /^Next week/ }).or(menu.getByRole('menuitem', { name: /^Next week/ })).first().press('Enter');
+  await menu.getByRole('button').or(menu.getByRole('menuitem')).last().press('Enter'); // Next week, except on a Sunday.
   await count(garden, 1);
   await garden.app.close();
   await garden.open();

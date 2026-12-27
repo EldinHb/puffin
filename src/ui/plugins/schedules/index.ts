@@ -14,6 +14,9 @@ const titleOf = (id: string) => {
 };
 const isUnsaved = (id: string) => keptOf(SCHEDULE, id) !== undefined;
 
+// The palette finds them, and a new one opens, also before the user looked at the list. It is quiet while the plugin is off.
+list.subscribe({}, () => {});
+
 export const schedulesWindow: WindowPlugin = {
   id: 'schedules',
   sidebars: { schedules: ScheduleList },
