@@ -1,6 +1,6 @@
 import { execFile, execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { constants, cpSync, createWriteStream, existsSync, mkdirSync, realpathSync, renameSync } from 'node:fs';
+import { constants, copyFileSync, createWriteStream, existsSync, linkSync, mkdirSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync } from 'node:fs';
 import { chmod, lstat, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, join, sep } from 'node:path';
 import { Readable } from 'node:stream';
@@ -19,6 +19,9 @@ const MOST_BYTES = 500 * 1024 * 1024;
 const MOST_PASTED = 20 * 1024 * 1024;
 /** How long a file waits for its message, in milliseconds. */
 const UNSENT = 2 * 24 * 3600_000;
+/** The files in the drafts of the window, and those that the user took out while an undo could still bring their message back. */
+const HELD = 'files-held';
+const OUT = 'files-out';
 /** In pixels, along the longest side. All agents take a picture of 2000. */
 const SMALL = 400;
 const LARGE = 2000;
@@ -52,6 +55,11 @@ export class Files {
   ) {
     this.folder = realPath(folder);
   }
+
+  /** Someone in a team does not get a file that another one names. */
+  onNotPassed: (to: Chat, file: Attachment) => void = () => {};
+  /** By chat and file, so that it is said once. */
+  private readonly notPassed = new Set<string>();
 
   /** All of a chat, for its agent to read. */
   ofChat = (chatId: string) => join(this.folder, chatId);
@@ -146,7 +154,12 @@ export class Files {
       for (const file of this.namedOf(from, text)) {
         const [first] = file.id.split('~');
         const own = this.store.filesOf(to.id).find(({ id }) => id.split('~')[0] === first) ?? this.copyTo(to.id, from, file, `${first}~${to.id.slice(0, 8)}`);
-        if (own) now = now.replaceAll(join(this.ofChat(from), file.id) + sep, () => join(this.ofChat(to.id), own.id) + sep);
+        const [there, here] = [join(this.ofChat(from), file.id) + sep, own && join(this.ofChat(to.id), own.id) + sep];
+        now = here ? now.replaceAll(there, () => here) : now.replaceAll(there + file.name, () => `“${file.name}” (Puffin could not copy this file for you, so you cannot read it)`);
+        const key = `${to.id} ${first}`;
+        if (own || this.notPassed.has(key)) continue;
+        this.notPassed.add(key);
+        this.onNotPassed(to, file);
       }
     }
     return now;
@@ -155,13 +168,14 @@ export class Files {
   private copyTo(chatId: string, from: string, file: Attachment, id: string): Attachment | null {
     const place = join(this.ofChat(chatId), id);
     try {
-      cpSync(join(this.ofChat(from), file.id), place, { recursive: true });
-      keepMark(join(this.ofChat(from), file.id, file.name), join(place, file.name));
+      rmSync(place, { recursive: true, force: true }); // Of a try that broke off.
+      copyAtOnce(join(this.ofChat(from), file.id), place);
       const own = { ...file, id };
       this.store.putFile(own, chatId);
       return own;
     } catch (error) {
       logFault('giving a file to another agent', error);
+      rmSync(place, { recursive: true, force: true });
       return null;
     }
   }
@@ -229,13 +243,47 @@ export class Files {
       if (of !== chatId && existsSync(from)) renameSync(from, join(own, file.id));
       this.store.putFile(file, chatId);
     }
+    this.setList(OUT, this.list(OUT).filter((id) => !ids.includes(id)));
     return all.map(({ file }) => file);
   }
 
   async remove({ fileId }: Params<'removeFile'>) {
-    if (this.store.file(fileId)?.chatId !== null) return;
-    this.store.removeFile(fileId);
-    await rm(join(this.folder, 'new', fileId), { recursive: true, force: true });
+    const known = this.store.file(fileId);
+    if (!known) return;
+    const use = known.chatId === null ? null : this.store.fileUse(fileId, known.chatId);
+    if (use === null) await this.delete(fileId, known.chatId);
+    else if (use === 'undo') this.setList(OUT, [...new Set([...this.list(OUT), fileId])]);
+  }
+
+  /** The files in the drafts of the window: they stay until it says that they are not in there any more. */
+  keep({ fileIds }: Params<'keepFiles'>) {
+    this.setList(HELD, [...new Set(fileIds)]);
+  }
+
+  /** After a new turn no undo brings back what the user went back over, so what they took out of it can go. */
+  async tidy(chatId: string) {
+    const all = this.list(OUT).flatMap((id) => (this.store.file(id)?.chatId === chatId ? [{ id, use: this.store.fileUse(id, chatId) }] : []));
+    this.setList(OUT, this.list(OUT).filter((id) => this.store.file(id) && !all.some((one) => one.id === id && one.use !== 'undo')));
+    for (const { id, use } of all) if (use === null) await this.delete(id, chatId);
+  }
+
+  /** At once for everyone. What the disk still has to do comes after that, and after a crash `purge` does it. */
+  private async delete(id: string, chatId: string | null) {
+    const from = join(this.folder, chatId ?? 'new', id);
+    const place = join(this.folder, 'new', randomUUID());
+    if (existsSync(from)) {
+      mkdirSync(join(this.folder, 'new'), { recursive: true, mode: 0o700 });
+      renameSync(from, place);
+    }
+    this.store.removeFile(id);
+    await rm(place, { recursive: true, force: true });
+  }
+
+  private list = (name: string) => JSON.parse(this.store.setting(name) ?? '[]') as string[];
+
+  private setList(name: string, ids: string[]) {
+    const text = JSON.stringify(ids);
+    if ((this.store.setting(name) ?? '[]') !== text) this.store.setSetting(name, text);
   }
 
   /** Those of chats that are deleted now. Returns what deletes them; after a crash before that, `purge` finds them. */
@@ -259,10 +307,20 @@ export class Files {
 
   /** Takes away what was never sent. */
   async purge(before = Date.now() - UNSENT) {
-    for (const { id, chatId } of this.store.unsentFiles(before)) {
-      await rm(join(this.folder, chatId ?? 'new', id), { recursive: true, force: true });
+    for (const { id } of this.store.unsentFiles(before)) {
       if (!this.store.isOpen) return;
-      this.store.removeFile(id);
+      // It can be sent, or in a draft again, since the list was made.
+      const now = this.store.file(id);
+      if (now && (now.chatId === null || !this.store.chat(now.chatId)) && !this.list(HELD).includes(id)) await this.delete(id, now.chatId);
+    }
+    for (const name of await readdir(this.folder).catch(() => [])) {
+      if (!this.store.isOpen) return;
+      if (name === 'new' || this.store.chat(name)) continue;
+      try {
+        rmdirSync(join(this.folder, name)); // Of a chat that did not start. Only an empty one.
+      } catch {
+        // There is something in it.
+      }
     }
     // Without a record it is of an `addFile` that a crash broke off.
     for (const id of await readdir(join(this.folder, 'new')).catch(() => [])) {
@@ -380,6 +438,26 @@ async function copyIn(from: string, to: string, name: string) {
     await chmod(to, 0o600); // Not to be run, and not read-only, or it could not be removed.
   } catch (error) {
     throw cannot(error);
+  }
+}
+
+/**
+ * A folder within Puffin's own, so on one disk, with the marks on its files. It never waits for the size of a file: on a
+ * disk that cannot share what is in two files, both are the same file. Nobody changes them.
+ */
+function copyAtOnce(from: string, to: string) {
+  mkdirSync(to, { recursive: true, mode: 0o700 });
+  for (const one of readdirSync(from, { withFileTypes: true })) {
+    const [there, here] = [join(from, one.name), join(to, one.name)];
+    if (one.isDirectory()) copyAtOnce(there, here);
+    else {
+      try {
+        copyFileSync(there, here, constants.COPYFILE_FICLONE_FORCE);
+      } catch {
+        rmSync(here, { force: true });
+        linkSync(there, here);
+      }
+    }
   }
 }
 

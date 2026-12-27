@@ -98,7 +98,7 @@ export const requests = {
   /**
    * Copies a file into Puffin, for a message that comes next. `from` is its full path, and `data` in base64 is for what has
    * none, such as something pasted (20 MB at most). A folder, a file above 500 MB and one that cannot be read are refused with a
-   * sentence. What is not sent within two days goes. For a video, `video` is the path to give to `window.puffin.stillsOf`;
+   * sentence. What is not sent within two days goes, unless `keepFiles` names it. For a video, `video` is the path to give to `window.puffin.stillsOf`;
    * then `addStills` with what comes of it, before the message is sent.
    */
   addFile: {
@@ -106,8 +106,10 @@ export const requests = {
     result: z.object({ file: Attachment, video: z.string().nullable() }),
   },
   addStills: { params: z.strictObject({ fileId: id, stills: Stills }), result: z.object({ file: Attachment }) },
-  /** The user took it out of a message that is not sent. Does nothing to one that was sent. */
+  /** The user took it out of a message that is not sent, or that they took back. Nothing happens to one that another message has. */
   removeFile: { params: z.strictObject({ fileId: id }), result: nothing },
+  /** The files in all drafts of the window, so that they stay as long as those do. Send it at every connection and when it changes. */
+  keepFiles: { params: z.strictObject({ fileIds: z.array(id).max(10_000) }), result: nothing },
   /**
    * To show a file. `picture` is a `data:` address of an image, or of the first picture from a video: at most 400 pixels, or 2000
    * with `isLarge`. `stills` are all from a video, with `isLarge`. `path` is for `showInFinder`, and null when the file is gone.

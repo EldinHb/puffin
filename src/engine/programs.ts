@@ -258,17 +258,20 @@ export async function onlyServers(listed: Listed[]): Promise<boolean> {
 
 /** What only runs one other program: npm and the like. */
 const RUNNER = /^(?:\S*\/)?(?:node\s+(?:\S*\/)?)?(?:npm|npx|pnpm|pnpx|yarn|bunx|bun run)(?:-cli)?(?:\.c?js)?(?:\s|$)/;
+/** What starts its server again when a file changes, with maybe something of its own beside it. */
+const RELOADER = /^(?:\S*\/)?(?:(?:node|bun|python[\d.]*)\s+(?:-\S+\s+)*)?(?:\S*\/)?(?:nodemon(?:\.js)?\s|next\s+dev\b|tsx\s+(?:watch\b|\S*--watch\b)|flask\s.*(?:--debug|--reload)\b|uvicorn\s.*--reload\b|dotnet(?:-watch\.dll|\s+watch)\b|dotnet\s.*dotnet-watch\.dll\b)|^(?:\S*\/)?node\s(?:-\S+\s+)*--watch\b/i;
 const DEBUGGED = /\s--inspect(?:-brk|-wait)?(?:[=\s]|$)/;
 
 /**
  * Work can have a server of its own, such as a test in a browser or a build. So it has to listen itself, or be a shell or
- * npm around the one that does. The port of a debugger does not count.
+ * npm around the one that does, or what starts that one again at every change. The port of a debugger does not count.
  */
 export function isServer(one: Listed, listed: Listed[], ports: Map<number, number[]>, commands: Map<number, string>): boolean {
   const command = commands.get(one.pid) ?? '';
   if (new Set(ports.get(one.pid)).size > (DEBUGGED.test(command) ? 1 : 0)) return true;
-  const [inside, ...others] = listed.filter(({ parent }) => parent === one.pid);
-  return inside !== undefined && !others.length && (isShell(one) || RUNNER.test(command)) && isServer(inside, listed, ports, commands);
+  const inside = listed.filter(({ parent }) => parent === one.pid);
+  const serves = (child: Listed) => isServer(child, listed, ports, commands);
+  return RELOADER.test(command) ? inside.some(serves) : inside.length === 1 && (isShell(one) || RUNNER.test(command)) && serves(inside[0]!);
 }
 
 /** On which ports each of these waits for a browser or another program. */

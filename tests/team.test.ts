@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { expect, test } from 'vitest';
@@ -60,6 +60,23 @@ test('a file that the lead names in a task goes to its worker, and to who review
   const [copy] = readdirSync(join(all, backend!));
   expect(readFileSync(join(all, backend!, copy!, 'logo.txt'), 'utf8')).toBe('Logo');
   expect([frontend!, reviewer!].map((one) => (existsSync(join(all, one)) ? readdirSync(join(all, one)).length : 0))).toEqual([0, 1]);
+});
+
+test('a file that Puffin cannot copy for a worker: the user and the lead hear it once, and the team goes on', async () => {
+  const client = await online();
+  const projectId = await openTrusted(client, folder);
+  const { file } = await client.ask('addFile', { file: { name: 'logo.txt', data: Buffer.from('Logo').toString('base64') } });
+  const { chatId: id } = await client.ask('startChat', { projectId, agentId: 'fake', modelId: 'fake-large', effortId: 'high', text: 'Share a garden, with a team', files: [file.id] });
+  await until(client, id, 'Proposes a team');
+  rmSync(join(`${folder}-files`, id, file.id), { recursive: true });
+  await client.ask('answerTeam', { ...yes(cardOf(client, id)), answer: { ...yes(cardOf(client, id)).answer, withReview: false } });
+  await isDone(client, id);
+  const steps = client.chat(id).items.flatMap((item) => (item.kind === 'step' && item.title.startsWith('Could not give') ? [[item.title, item.state]] : []));
+  expect(steps).toEqual([['Could not give logo.txt to “Backend”', 'failed']]);
+  const [backend] = client.chat(id).team!.workers;
+  const told = (await messagesOf(client, id)).filter(({ text }) => text.includes('could not copy the file'));
+  expect(told.map(({ from, to, text }) => [from, to, text])).toEqual([[null, [id], 'Puffin could not copy the file “logo.txt” for “Backend”, who works without it. The user knows. Tell “Backend” in words what is in it, if that helps.']]);
+  expect(backend!.items.some((item) => item.kind === 'text' && item.text.includes('logo.txt'))).toBe(true);
 });
 
 test('a team starts after a yes, and its work becomes one result', async () => {

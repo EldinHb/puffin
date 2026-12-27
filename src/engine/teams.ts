@@ -598,6 +598,11 @@ export class Teams {
     return this.store.workers(leadId).filter(({ lead }) => lead!.itemId === itemId);
   }
 
+  /** The lead gets it with its next message or step. */
+  tell(leadId: string, text: string) {
+    this.send({ chatId: leadId, from: null, to: [leadId], taskId: null, kind: 'message', text, needsAnswer: false });
+  }
+
   private send(message: Omit<AgentMessage, 'id' | 'number' | 'createdAt' | 'waitingFor'>) {
     const chat = this.store.chat(message.chatId)!;
     this.store.write(() => {

@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { ProblemError, toProblem, type ChangedRepository, type Chat, type FileDiff, type Item, type Params, type Problem, type ResultItem, type TestRun, type Turn, testsOf, visible } from '../protocol/index.ts';
+import { ProblemError, toProblem, type Attachment, type ChangedRepository, type Chat, type FileDiff, type Item, type Params, type Problem, type ResultItem, type TestRun, type Turn, testsOf, visible } from '../protocol/index.ts';
 import { nameInCopy, namesOf, stillClashing } from './clashes.ts';
 import { HalfDoneError, type Accepted, type Copies, type Finished, type TellSaved } from './copies.ts';
 import type { PluginCommand } from './jobs.ts';
@@ -192,11 +192,15 @@ export class Results {
   private subjectFor(turn: Turn): string {
     const chat = this.store.chat(turn.chatId)!;
     if (chat.byItself) return '';
+    let files: Attachment[] = [];
     for (const { id, number, startedBy = 'user' } of this.store.turns(chat.id).reverse()) {
       if (number > turn.number || startedBy !== 'user') continue;
       const asked = this.store.itemsOfTurn(id).find((item) => item.kind === 'text' && item.from === 'user');
       if (asked?.kind === 'text' && asked.text.trim()) return subjectFrom(asked.text);
+      if (asked?.kind === 'text' && asked.files?.length) files = asked.files;
     }
+    // The chat has its title from the first file, unless the user gave it another. That name can be private.
+    if (files.length && chat.title === titleFrom(files[0]!.name)) return files.length === 1 ? 'Work on the added file' : 'Work on the added files';
     return subjectFrom(chat.title);
   }
 
@@ -611,6 +615,12 @@ export class Results {
     if (this.open(id.chatId)?.id !== result.id) throw new ProblemError('already-answered', 'This result is not open any more.');
     return result;
   }
+}
+
+/** Of a chat, until the user gives it another. */
+export function titleFrom(text: string): string {
+  const line = text.trim().split('\n')[0]!.trim();
+  return line.length > 60 ? `${line.slice(0, 59).trimEnd()}…` : line;
 }
 
 /** The first line of what the user asked, cut off between two words when it is long. */

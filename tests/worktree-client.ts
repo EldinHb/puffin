@@ -108,13 +108,15 @@ export async function settled(client: TestClient, chatId: string, turns: number)
     });
 }
 
-export async function begin(text: string, settings: Partial<Params<'updateRepository'>> = {}, at = project): Promise<Begun> {
+export async function begin(text: string, settings: Partial<Params<'updateRepository'>> = {}, at = project, files: string[] = []): Promise<Begun> {
   const client = await online();
   await eventually(() => expect(client.state.agents).toHaveLength(1));
   const projectId = await openTrusted(client, at);
   if (Object.keys(settings).length) await client.ask('updateRepository', { repositoryId: firstOf(client, projectId).id, ...settings });
   const chatId = await changesNothing(async () => {
-    const { chatId } = await client.ask('startChat', { projectId, agentId: 'fake', modelId: 'fake-large', effortId: 'high', text });
+    const given: string[] = [];
+    for (const from of files) given.push((await client.ask('addFile', { file: { from } })).file.id);
+    const { chatId } = await client.ask('startChat', { projectId, agentId: 'fake', modelId: 'fake-large', effortId: 'high', text, ...(given.length && { files: given }) });
     await settled(client, chatId, 1);
     return chatId;
   });

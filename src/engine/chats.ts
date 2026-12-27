@@ -54,7 +54,7 @@ import { onlyServers, Programs } from './programs.ts';
 import { describePush, planPush, push, tellOwner, type PushRequest } from './push.ts';
 import { allowAddress, allowAlways, findRepository, openRepository, settingsIfTrusted, repository, trustedSettings, trustRepository } from './repositories.ts';
 import { Queue } from './queue.ts';
-import { Results } from './results.ts';
+import { Results, titleFrom } from './results.ts';
 import { newId, type Store } from './store.ts';
 import { fromAgents, Teams } from './teams.ts';
 import { explained } from '../system/problems.ts';
@@ -179,6 +179,13 @@ export class Chats {
   ) {
     this.programs = new Programs(store, (chatId) => (store.chat(chatId)?.repositories ?? []).flatMap(({ worktree, repositoryId }) => worktree?.folder ?? store.repository(repositoryId)?.folder ?? []), (chatId, programs) => this.sayEnded(chatId, programs, 'This ended after the turn. The agent hears of it with your next message.', 'ended'));
     if (copies) copies.stillRuns = (chatId) => this.programs.of(chatId).map(({ command }) => command);
+    if (files) files.onNotPassed = (to, { name }) => {
+      const lead = this.leadOf(to);
+      const turn = store.lastTurn(lead.id);
+      const who = to.lead ? `“${to.lead.name}”` : 'the lead';
+      if (turn) this.addItem(turn, { kind: 'step', action: 'other', title: `Could not give ${name} to ${who}`, detail: null, about: `Puffin could not copy this file for ${who}, so that agent works without it. Look whether the disk has room, then add the file again.`, note: null, helper: null, output: null, state: 'failed' });
+      if (to.lead) this.teams?.tell(lead.id, `Puffin could not copy the file “${name}” for ${who}, who works without it. The user knows. Tell ${who} in words what is in it, if that helps.`);
+    };
     this.results = copies && new Results(store, copies);
     this.teams = copies && new Teams(store, copies, {
       agents: () => this.agentList(),
@@ -1091,6 +1098,7 @@ export class Chats {
       if (messages) this.deliver(turn, messages);
       if (messageId) this.store.setReceived(messageId, chat.id);
     });
+    void this.files?.tidy(chat.id).catch((error: unknown) => logFault('deleting files that the user took out', error));
 
     const running: RunningTurn = { stop: new AbortController(), waiting: new Map(), setMode: null, addresses: new Set(), always: new Map(), messages: new Map(), subjects: new Map(), input: null, processes: [], isAtLimit: false, unseen: null, hasNews: false, hasShown: false, fault: null, isAwaited: false, aliveAt: Date.now(), doing: new Map(), commands: new Map() };
     this.running.set(chat.id, running);
@@ -1976,11 +1984,6 @@ const OPEN = { state: 'open' as const, allowed: null, forProject: false, helper:
 const NO_COPIES: Problem = { code: 'no-git', message: '', fix: null };
 
 const newMessage = (text: string, id: string = newId()): WaitingMessage => ({ id, text, createdAt: Date.now() });
-
-function titleFrom(text: string): string {
-  const line = text.trim().split('\n')[0]!.trim();
-  return line.length > 60 ? `${line.slice(0, 59).trimEnd()}…` : line;
-}
 
 const newTurn = (chatId: string, number: number): Turn => ({
   id: newId(),

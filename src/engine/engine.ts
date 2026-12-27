@@ -136,6 +136,10 @@ export async function startEngine({ folder, socketPath, key, build, agents, plug
         await files.remove(params);
         return {};
       },
+      keepFiles: (params) => {
+        files.keep(params);
+        return {};
+      },
       loadFile: (params) => files.load(params),
       loadPicture: ({ pictureId }) => ({ picture: store.picture(pictureId)?.data ?? null }),
       takeBackMessage: ({ chatId, messageId }) => chats.takeBackMessage(chatId, messageId),

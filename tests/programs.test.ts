@@ -300,6 +300,15 @@ test('work with a server of its own is no server, and neither is what a debugger
   expect(serves(node, [[1, [5173]]], [[1, 'node web.js']])).toBe(true);
 });
 
+test('what starts a server again at every change is around it, also with something of its own beside it', () => {
+  const one = (pid: number, parent: number, program = 'node') => ({ pid, parent, group: 1, program, started: '2026-12-26T10:00:00.000Z' });
+  const serves = (command: string, inside = 'node server.js', ports: [number, number[]][] = [[2, [3000]]]) => isServer(one(1, 0), [one(1, 0), one(2, 1), one(3, 1)], new Map(ports), new Map([[1, command], [2, inside], [3, 'beside it']]));
+  for (const command of ['node /p/node_modules/.bin/nodemon server.js', 'nodemon server.js', 'node /p/node_modules/.bin/next dev --turbopack', 'node /p/node_modules/.bin/tsx watch src/web.ts', '/usr/bin/python3 /p/.venv/bin/flask --app web run --debug', '/opt/Python.app/Contents/MacOS/Python -m uvicorn web:app --reload', '/usr/local/share/dotnet/dotnet watch run', 'dotnet /sdk/DotnetTools/dotnet-watch/dotnet-watch.dll run', 'node --watch server.js']) expect(serves(command), command).toBe(true);
+  for (const command of ['node /p/node_modules/.bin/playwright test', 'node /p/node_modules/.bin/next build', 'node build.js --watch', 'node /p/node_modules/.bin/vitest watch', 'dotnet test', 'python3 -m pytest', 'node test/nodemon-like.js']) expect(serves(command), command).toBe(false);
+  // It can start tests again too.
+  expect(serves('nodemon --exec playwright test', 'node playwright test', [])).toBe(false);
+});
+
 test('a server that the agent waited for: the chat says once that it ended, and nothing when the user stopped it', async () => {
   const waits = agentThat(async (_, events) => {
     const agent = spawnRecorded('/bin/sh', [], {}, (pid) => events.process(pid));

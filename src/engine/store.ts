@@ -507,6 +507,18 @@ export class Store {
     return this.db.prepare('select body from file where chatId = ?').all(chatId).map(({ body }) => Attachment.parse(JSON.parse(String(body))));
   }
 
+  /** Whether something of the chat names a file: "undo" when only a message does that an undo can bring back. */
+  fileUse(id: string, chatId: string): 'now' | 'undo' | null {
+    const chat = this.chat(chatId);
+    if (!chat) return null;
+    const leadId = chat.lead?.chatId ?? chatId;
+    const isIn = (from: string, ...values: (string | number)[]) => this.db.prepare(`select 1 from ${from} limit 1`).get(...values) !== undefined;
+    const inBody = 'chatId = ? and instr(body, ?)';
+    if (JSON.stringify(chat.waiting).includes(id) || this.prompt(chatId)?.includes(id) || isIn(`item where ${inBody} and ${NOT_REWOUND}`, chatId, id)) return 'now';
+    if (['task', 'agentMessage'].some((table) => isIn(`${table} where ${inBody}`, leadId, id))) return 'now';
+    return chat.rewoundAt !== null && isIn(`item where ${inBody} and turnId in (select id from turn where body ->> 'removedAt' = ?)`, chatId, id, chat.rewoundAt) ? 'undo' : null;
+  }
+
   /** Also those of a chat that could not start. */
   unsentFiles(before: number): { id: string; chatId: string | null }[] {
     const rows = this.db.prepare('select id, chatId from file where addedAt < ? and (chatId is null or chatId not in (select id from chat))').all(before);

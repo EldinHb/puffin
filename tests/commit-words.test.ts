@@ -1,8 +1,10 @@
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { expect, test } from 'vitest';
 import type { EnginePlugin, Host } from '../src/plugin-api/index.ts';
 import { Manifest, type Source } from '../src/protocol/index.ts';
-import { eventually, stop } from './engine-client.ts';
-import { accept, begin, git, result, settled, startReal, type Begun } from './worktree-client.ts';
+import { agentThat, eventually, start, stop } from './engine-client.ts';
+import { accept, begin, copiesOf, git, home, result, settled, startReal, type Begun } from './worktree-client.ts';
 
 // When the agent proposes no commit message, it is made of what the user wrote, and never of what others or Puffin did.
 
@@ -49,4 +51,30 @@ test('a scheduled run has the text of the schedule, which the user wrote', async
   await eventually(() => expect(client.state.chats.get(chatId)).toBeDefined());
   await settled(client, chatId, 1);
   expect(message({ client, chatId, say: () => Promise.resolve() })).toBe('echo run > run.txt');
+});
+
+test('a message with only a file does not put its name in a commit', async () => {
+  let count = 0;
+  stop();
+  await start(0, agentThat((input, events) => {
+    events.session('talk');
+    writeFileSync(join(input.repositories[0].folder, 'made.txt'), String(++count));
+    return Promise.resolve();
+  }), undefined, (store, queue) => copiesOf(store, queue));
+  const given = ['Salary of Kim 2027.txt', 'Other.txt'].map((name) => join(home, name));
+  for (const path of given) writeFileSync(path, 'Hello');
+  const one = await begin('', {}, undefined, given.slice(0, 1));
+  expect(one.client.chat(one.chatId).chat.title).toBe('Salary of Kim 2027.txt');
+  expect(message(one)).toBe('Work on the added file');
+  expect(message(await begin('', {}, undefined, given))).toBe('Work on the added files');
+  // The words of the user come first, and so does a title that they gave.
+  await one.client.ask('updateChat', { chatId: one.chatId, title: 'Pay round' });
+  await accept(one);
+  const { file } = await one.client.ask('addFile', { file: { from: given[1]! } });
+  await one.client.ask('sendMessage', { chatId: one.chatId, text: '', files: [file.id] });
+  await settled(one.client, one.chatId, 2);
+  expect(message(one)).toBe('Pay round');
+  await accept(one);
+  await one.say('Correct the sums');
+  expect(message(one)).toBe('Correct the sums');
 });

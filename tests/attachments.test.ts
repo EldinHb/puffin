@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
@@ -222,6 +222,113 @@ test('what was not sent goes after two days, what a chat has stays, and a broken
   expect(await files.forTurn('c', false).namedIn(`See ${sent!.id}`)).toEqual([]);
   await files.takeAway(['c'])();
   expect(files.pathOf(sent!.id)).toBeNull();
+  store.close();
+});
+
+test('what the user takes out is gone for the agent, unless something still has it or an undo can bring it back', async () => {
+  let goOn = () => {};
+  stop();
+  await start(0, agentThat(async (input, events) => {
+    events.session('talk');
+    if (input.prompt!.startsWith('Wait')) await new Promise<void>((resolve) => (goOn = resolve));
+  }));
+  const client = await online();
+  await eventually(() => expect(client.state.agents).toHaveLength(1));
+  const projectId = await openTrusted(client, folder);
+  const { chatId } = await client.ask('startChat', { projectId, agentId: 'fake', modelId: 'fake-large', effortId: null, text: 'Wait for a job' });
+  const [wrong, asked] = [await addTo(client, make('wrong.txt')), await addTo(client, make('asked.txt'))];
+  const isThere = async ({ id }: { id: string }) => existsSync(join(realpathSync(`${folder}-files`), chatId, id)) && (await client.ask('loadFile', { fileId: id })).path !== null;
+
+  await client.ask('sendMessage', { chatId, text: 'Look', files: [wrong.id], messageId: 'm' });
+  await client.ask('removeFile', { fileId: wrong.id });
+  expect(await isThere(wrong)).toBe(true); // The message still waits with it.
+  await client.ask('takeBackMessage', { chatId, messageId: 'm' });
+  await client.ask('removeFile', { fileId: wrong.id });
+  expect([await isThere(wrong), existsSync(join(realpathSync(`${folder}-files`), chatId, wrong.id))]).toEqual([false, false]);
+  goOn();
+  await done(client, chatId, 1);
+
+  await client.ask('sendMessage', { chatId, text: 'And this', files: [asked.id] });
+  await done(client, chatId, 2);
+  const goBack = () => client.ask('rewind', { chatId, turnId: client.chat(chatId).turns.at(-1)!.id });
+  await goBack();
+  await client.ask('removeFile', { fileId: asked.id });
+  await client.ask('undoRewind', { chatId });
+  expect([itemsOf(client, chatId).at(-1)!.files![0]!.id, await isThere(asked)]).toEqual([asked.id, true]);
+  await goBack();
+  await client.ask('removeFile', { fileId: asked.id });
+  await client.ask('sendMessage', { chatId, text: 'Without it' }); // From here on nothing brings that turn back.
+  await done(client, chatId, 2);
+  await eventually(async () => expect(await isThere(asked)).toBe(false));
+});
+
+test('the files in a draft stay as long as it does, and a file that is sent during the clean-up stays too', async () => {
+  let store = new Store(mine);
+  let files = new Files(store, join(mine, 'files'));
+  const add = async (name: string) => (await files.add({ file: { from: make(name) } })).file;
+  const [draft, left, late] = [await add('draft.txt'), await add('left.txt'), await add('late.txt')];
+  files.keep({ fileIds: [draft.id] });
+  store.close();
+  store = new Store(mine);
+  files = new Files(store, join(mine, 'files')); // The next start looks before the window is there.
+  store.chat = ((id: string) => (id === 'c' ? { id } : undefined)) as never;
+  const [first, ...others] = store.unsentFiles(Date.now() + 1000);
+  store.unsentFiles = () => [{ id: left.id, chatId: null }, ...[first!, ...others].filter(({ id }) => id !== left.id)];
+  const clean = files.purge(Date.now() + 1000);
+  files.take('c', [late.id]); // While the first one goes.
+  await clean;
+  expect([files.pathOf(left.id), !!files.pathOf(draft.id), !!files.pathOf(late.id)]).toEqual([null, true, true]);
+  files.keep({ fileIds: [] });
+  await files.purge(Date.now() + 1000);
+  expect(files.pathOf(draft.id)).toBeNull();
+  store.close();
+});
+
+test('the empty folder of a chat that did not start goes, and no other', async () => {
+  const store = new Store(mine);
+  const files = new Files(store, join(mine, 'files'));
+  store.chat = ((id: string) => (id === 'c' ? { id } : undefined)) as never;
+  for (const path of ['c', 'gone', 'full/x']) mkdirSync(join(mine, 'files', path), { recursive: true });
+  await files.purge();
+  expect(readdirSync(join(mine, 'files')).sort()).toEqual(['c', 'full']);
+  store.close();
+});
+
+test('a file for someone in a team that cannot be copied is told to the user and to the lead, once', async () => {
+  const store = new Store(mine);
+  const files = new Files(store, join(mine, 'files'));
+  const [lead, one] = ['lead', 'one'].map((id) => ({ id, ...(id !== 'lead' && { lead: { chatId: 'lead' } }) }) as Chat) as [Chat, Chat];
+  store.chat = ((id: string) => [lead, one].find((chat) => chat.id === id));
+  store.workers = () => [one];
+  const { file } = await files.add({ file: { from: make('logo.txt') } });
+  files.take('lead', [file.id]);
+  const said: string[] = [];
+  files.onNotPassed = (to, { name }) => said.push(`${to.id} ${name}`);
+  const text = `Use ${files.pathOf(file.id)} here.`;
+  writeFileSync(files.ofChat('one'), ''); // No folder can come there.
+  expect(files.passOn(text, one)).toBe('Use “logo.txt” (Puffin could not copy this file for you, so you cannot read it) here.');
+  files.passOn(text, one);
+  expect(said).toEqual(['one logo.txt']);
+  rmSync(files.ofChat('one'));
+  expect(files.passOn(text, one)).toContain(files.ofChat('one'));
+  store.close();
+});
+
+test('a large file for a team does not hold up the engine', async () => {
+  const store = new Store(mine);
+  const files = new Files(store, join(mine, 'files'));
+  const one = { id: 'one', lead: { chatId: 'lead' } } as Chat;
+  store.chat = ((id: string) => (id === 'one' ? one : { id }) as Chat);
+  store.workers = () => [one];
+  const path = make('large.bin');
+  truncateSync(path, 1);
+  const { file } = await files.add({ file: { from: path } });
+  files.take('lead', [file.id]);
+  writeFileSync(files.pathOf(file.id)!, Buffer.alloc(300 << 20, 7));
+  const began = performance.now();
+  files.passOn(`Use ${files.pathOf(file.id)}`, one);
+  expect(performance.now() - began).toBeLessThan(60);
+  expect(statSync(files.pathOf(store.filesOf('one')[0]!.id)!).size).toBe(300 << 20);
   store.close();
 });
 
