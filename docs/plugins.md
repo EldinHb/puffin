@@ -294,13 +294,21 @@ What Microsoft's documentation says, read on 27 December 2026:
 
 **Not proven until the user signs in for real:** that Entra takes a path together with a free port. The first page says so, and the other one tells everybody to register without a path. If it does not work, the exception above is the way in at Microsoft.
 
+**What Puffin sends to Microsoft,** in exactly this form. According to the feature owner, who read its code, another app of the user signs in this way with the same kind of registration, and it works there without a secret and without "Allow public client flows". That app uses the plain address, so it says nothing about ours with the path.
+
+- To `authorize`: `client_id`, `response_type=code`, `response_mode=query`, `redirect_uri`, `scope`, `state`, `code_challenge`, `code_challenge_method=S256` and `prompt=select_account`, so that you can choose between accounts. Puffin fills in `prompt` itself only at Microsoft; at another site it can be one of the `parameters`.
+- To `token`, as a form: `grant_type=authorization_code`, `client_id`, `scope`, `code`, `redirect_uri` and `code_verifier`. No secret, and no `Origin` header, because with that Microsoft takes it for a page in a browser.
+- `redirect_uri` is the very same text both times. The port is a random one from 49152 to 65535.
+
+**When the browser cannot reach the port,** such as through a firewall, you can paste the address where it ended on the page of the plugin. It goes through the same check as an answer on the port: site, path, port and `state` of this sign-in, once, and the code is only worth something with the verifier.
+
 ### Where the tokens are
 
 In `plugin-accounts.json` in Puffin's data folder, encrypted. A key of section 12 is encrypted by the app. That is not enough here, because Puffin also renews tokens while no window is open. So each sign-in gets a random key of its own (AES-256-GCM). The app encrypts that key with the Keychain when you sign in, and opens it when it connects. The engine has it in memory and writes new tokens with it.
 
 - **Each write** has a new random IV of 96 bits, because with the same key and the same IV twice AES-GCM gives its secrets away. What the tokens are bound to goes in as additional data, so an entry that was moved does not open.
 - **The file is written as a whole or not at all,** as in section 12: beside it first, flushed, then renamed.
-- **At sign-out, removal and a change of what it is bound to,** the entry goes with its locked key, and the engine lets go of the key and the tokens in its memory. A renewal that is on its way then stores nothing.
+- **At sign-out, removal and a change of what it is bound to,** the entry goes with its locked key, and the engine lets go of the key and the tokens in its memory. A renewal or a sign-in that is on its way then stores nothing.
 
 **A condition for all of this** is that nobody can look into the engine. So what section 12 says of it holds here too: no debugger (`noDebugger`), and never `NODE_OPTIONS` or `NODE_DEBUG` in the engine or the app (`src/system/node-settings.ts`). Without that, any program of yours could read the tokens.
 
@@ -312,7 +320,7 @@ In `plugin-accounts.json` in Puffin's data folder, encrypted. A key of section 1
 - **One renewal at a time** for each account. Other requests wait for it.
 - **Before it asks,** it writes down that a renewal began. **Before it uses the new token,** the new pair is on the disk. When the disk fails, the request fails too, and says so.
 - **After a crash halfway** it tries once more with the token that it has. Microsoft still takes that one. A site that withdraws the old one at once refuses, and then you sign in again. Puffin cannot prevent that.
-- **`invalid_grant`, or another refusal by the site,** means "Sign in again". Puffin then deletes the tokens and does not try again by itself. When the site cannot be reached or has a fault of its own (5xx, 429), the tokens stay, and it waits longer after each try.
+- **`invalid_grant`, `interaction_required`, or another refusal by the site,** means "Sign in again". Puffin then deletes the tokens and does not try again by itself. When the site cannot be reached or has a fault of its own (5xx, 429), the tokens stay, and it waits longer after each try.
 
 ### The page of the plugin
 
@@ -402,7 +410,7 @@ Its documents and the checker know `accounts`. The checker refuses a secret in `
 
 ### Tests
 
-Against a sign-in server of our own, on this computer: signing in, a wrong `state`, a wrong path, **every one of these also with the plain address,** the plain address where it is not allowed, the button in the explanation of AADSTS50011, a second answer, Cancel, the time limit, a taken port on one of the two addresses, mixed-up sites, rotation, a server that withdraws the old token, two requests at the same time, expiry, refusal, a full disk and a crash at each step of a renewal, an update that changes each bound part, and tokens in answers, errors, the log and the database, each field that a plugin may not fill, each part of an ID token that does not fit, an IV that is never the same, and sending without a click, with one click for two requests, and outside an allowed call. Of a tool that only fetches: each other method, account, key, site, header and call is refused, and a second call knows nothing of the first. The app tests use a stand-in for the browser. **Nothing goes to Microsoft.** The user tries that, and with it what is not proven above.
+Against a sign-in server of our own, on this computer. It takes exactly the requests above and refuses all else, such as a secret, an `Origin` or another `redirect_uri` the second time. No real ID is in the repository. It plays: signing in, a wrong `state`, a wrong path, **every one of these also with the plain address,** the plain address where it is not allowed, the button in the explanation of AADSTS50011, a second answer, an address that is pasted, Cancel, signing out while the tokens are on their way, the time limit, a taken port on one of the two addresses, mixed-up sites, rotation, a server that withdraws the old token, two requests at the same time, expiry, refusal, a full disk and a crash at each step of a renewal, an update that changes each bound part, and tokens in answers, errors, the log and the database, each field that a plugin may not fill, each part of an ID token that does not fit, an IV that is never the same, and sending without a click, with one click for two requests, and outside an allowed call. Of a tool that only fetches: each other method, account, key, site, header and call is refused, and a second call knows nothing of the first. The app tests use a stand-in for the browser. **Nothing goes to Microsoft.** The user tries that, and with it what is not proven above.
 
 ### Decisions of the feature owner
 
