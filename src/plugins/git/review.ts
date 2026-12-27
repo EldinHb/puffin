@@ -9,6 +9,7 @@ import { named, NotDone, type Address } from './github.ts';
 import { isAsSent, NoRoom, notSure, Otherwise, sourceOf } from './outward.ts';
 import { askAboutKeys } from './sensitive.ts';
 import { askOne, asText, noRepository } from './questions.ts';
+import { byItselfMark } from './pull-facts.ts';
 import { filesRead, onlyBase } from './read-facts.ts';
 import { mustName, OnePerItem, openItem, signed, type ItemId, type Tools } from './shared.ts';
 import { ask, type Git } from './state.ts';
@@ -24,6 +25,9 @@ export const REVIEW_QUERIES = {
     reviews(last: 100) { nodes { url body state viewerDidAuthor comments(first: ${MOST_COMMENTS}) { nodes { path body } } } } } } }`,
 };
 
+interface ReviewsThere {
+  repository: { pullRequest: { reviews: { nodes: ({ url: string; body: string; state: string; viewerDidAuthor: boolean; comments: { nodes: ({ path: string; body: string } | null)[] } } | null)[] } } | null } | null;
+}
 interface Asked {
   repositoryId: string;
   number: number;
@@ -202,6 +206,49 @@ export class Reviews {
     if (isNewer) await this.show(chatId);
   }
 
+  /** What a merge of this commit brings as the trunk is now, and null when that is too much or not sure. */
+  filesNow({ repositoryId, number, base, commit }: { repositoryId: string; number: number; base: string; commit: string }) {
+    const { host, own, topOf } = this.tools;
+    return this.tools.during('looking at a pull request again', async () => {
+      const top = await topOf(repositoryId);
+      const git: Git = (...args) => host.git(top, args);
+      const { base: { remote } } = await placesOf(host, top);
+      const refs = ['head-now', 'base-now'].map((name) => `refs/puffin/pulls/${number}/${name}`);
+      const [head, tip] = await host.inTurn(repositoryId, async () => {
+        await own.run(top, ['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules', remote, `+refs/pull/${number}/head:${refs[0]!}`, `+refs/heads/${base}:${refs[1]!}`]);
+        return (await git('rev-parse', ...refs.map((ref) => `${ref}^{commit}`))).trim().split('\n');
+      });
+      try {
+        const left = head === commit ? await onlyBase(git, tip!, commit) : null;
+        return left === null ? null : await filesRead(host, top, left, commit);
+      } finally {
+        for (const ref of refs) await ask(git, 'update-ref', '-d', ref);
+      }
+    });
+  }
+
+  /** The rules let Puffin approve exactly this commit: approvals.ts. No word of the agent goes along, and its card is done after it. */
+  approveByItself({ url, number, commit, at, facts, may, ...id }: ItemId & { url: string; number: number; commit: string; at: Address; facts: string[]; may: () => boolean }): Promise<string> {
+    const { host, github, during, out } = this.tools;
+    return this.turns.run(id.itemId, () => during('approving a pull request', async () => {
+      const { source, comments } = openItem(host, id, 'review');
+      const mark = byItselfMark(commit);
+      const sent = await out.send({
+        id: `approve:${url}:${commit}`, what: 'approve', url, by: 'itself',
+        may: () => may() && host.chats.item(id.itemId)?.kind === 'review',
+        about: { projectId: host.chats.get(id.chatId)?.projectId ?? null, chatId: id.chatId, source: sourceOf(source), url, commit, facts }, shown: (there) => ({ url: there }),
+        find: async () => {
+          const { repository } = await github.ask<ReviewsThere>(at, REVIEW_QUERIES.reviews, { owner: at.owner, name: at.name, number });
+          if (!repository?.pullRequest) throw noRepository(at);
+          return repository.pullRequest.reviews.nodes.find((one) => one?.viewerDidAuthor && one.body.includes(mark))?.url ?? null;
+        },
+        go: async (ticket) => (await github.send<{ html_url: string }>(ticket, at, 'POST', `repos/${named(at)}/pulls/${number}/reviews`, { commit_id: commit, event: EVENTS.approve, body: signed(this.signature(), mark) })).html_url,
+      });
+      host.chats.changeItem(id.itemId, { posted: { url: sent, comments: [] }, comments, problem: null, state: 'done' });
+      return sent;
+    }));
+  }
+
   /** `may` is there when nobody asked for it: it is asked at the last moment. */
   post({ says, commit: seen, text, comments, isMeant, ...id }: ItemId & { says: keyof typeof EVENTS; commit: string | null; text: string; comments: { id: string; text: string | null }[]; isMeant?: boolean }, may?: () => boolean): Promise<{ url: string }> {
     const { host, github, during, out } = this.tools;
@@ -223,7 +270,7 @@ export class Reviews {
       const mark = before ?? `<!-- puffin: review ${id.itemId} -->`;
       const body = signed(text, mark);
       const find = async () => {
-        const { repository } = await github.ask<{ repository: { pullRequest: { reviews: { nodes: ({ url: string; body: string; state: string; viewerDidAuthor: boolean; comments: { nodes: ({ path: string; body: string } | null)[] } } | null)[] } } | null } | null }>(at, REVIEW_QUERIES.reviews, { owner: at.owner, name: at.name, number });
+        const { repository } = await github.ask<ReviewsThere>(at, REVIEW_QUERIES.reviews, { owner: at.owner, name: at.name, number });
         if (!repository?.pullRequest) throw noRepository(at);
         const there = repository.pullRequest.reviews.nodes.find((one) => one?.viewerDidAuthor && one.body.includes(mark));
         if (!there) return null;

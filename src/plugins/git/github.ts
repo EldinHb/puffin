@@ -79,7 +79,7 @@ export class GitHub {
   }
 
   /** Changes something at GitHub, once. When it throws and `isCertain` is false, look first whether it happened. */
-  async send<T>(_: Ticket, { host }: Pick<Address, 'host'>, method: 'POST' | 'PATCH', path: string, body: object): Promise<T> {
+  async send<T>(_: Ticket, { host }: Pick<Address, 'host'>, method: 'POST' | 'PATCH' | 'PUT', path: string, body: object): Promise<T> {
     const ended = await this.run(['api', '--hostname', host, '--method', method, path, '--input', '-'], JSON.stringify(body));
     const answer = parsed(ended.output);
     if (ended.code === 0 && answer) return answer as T;

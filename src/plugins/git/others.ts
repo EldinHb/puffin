@@ -1,5 +1,5 @@
-import { ProblemError, toProblem, type Problem } from '../../protocol/index.ts';
-import { byGitHub, type Doing, type Place, type Worker } from './all-pulls.ts';
+import { ProblemError, toProblem, type Problem, type ReviewItem } from '../../protocol/index.ts';
+import { byGitHub, isChangedAfter, type Doing, type Place, type Worker } from './all-pulls.ts';
 import type { Chosen, PullSettings, PullsForAll } from './contract.ts';
 import type { Address } from './github.ts';
 import { IsPaused, NoRoom, Unsure } from './outward.ts';
@@ -70,11 +70,14 @@ export class Others implements Worker {
   private readonly list: () => Lists;
   private readonly atOnce: AtOnce;
   private readonly trial: Trial;
+  /** An agent is done with one. */
+  private readonly isRead: (url: string) => void;
   /** After something went wrong, in milliseconds. It doubles each time. */
   private readonly pause: number;
   private hasStopped = false;
 
-  constructor(tools: Tools, reviews: Reviews, list: () => Lists, atOnce: AtOnce, trial: Trial, pause: number) {
+  constructor(tools: Tools, reviews: Reviews, list: () => Lists, atOnce: AtOnce, trial: Trial, pause: number, isRead: (url: string) => void) {
+    this.isRead = isRead;
     this.tools = tools;
     this.reviews = reviews;
     this.list = list;
@@ -113,9 +116,19 @@ export class Others implements Worker {
       if (this.tools.out.isPaused() && !one.isByHand && state === 'begin') return { ...about, status: { is: 'paused' } };
       return { ...about, status: { is: state === 'begin' && !this.atOnce.has(one.url) ? 'turn' : 'reviews' } };
     }
+    // Whoever wrote it can count on an approval that nobody gave to this.
+    if (isChangedAfter(facts)) return { ...about, status: { is: 'changed-after' } };
     if (facts.head !== one.commit && one.looks >= MOST_LOOKS) return { ...about, status: { is: 'changed-often' } };
     if (isOpen) return { ...about, status: { is: 'reviewed', comments: item.comments.length } };
     return { ...about, status: byGitHub(facts) };
+  }
+
+  /** The card with what the agent said of this commit. Null when the user wants to see it first, or decided about it. */
+  cardOf(url: string, commit: string): ReviewItem | null {
+    const one = this.all.get(url);
+    if (one?.state !== 'read' || one.commit !== commit || one.isForUser || one.isByHand) return null;
+    const item = this.tools.host.chats.item(one.itemId ?? '');
+    return item?.kind === 'review' && item.state === 'open' ? item : null;
   }
 
   seen({ repositoryId, at }: Place, pulls: Facts[]) {
@@ -277,7 +290,8 @@ export class Others implements Worker {
     if (this.hasStopped || one?.chatId !== chatId || one?.state !== 'reading') return;
     if (item) {
       this.trial.said(url, one.commit!, { isClean, comments: item.comments.length });
-      return this.put({ ...one, agent: undefined, state: 'read', itemId: item.id, toPost: item.comments.length > 0 && this.mayPost(one), problem: null, troubles: 0 });
+      this.put({ ...one, agent: undefined, state: 'read', itemId: item.id, toPost: item.comments.length > 0 && this.mayPost(one), problem: null, troubles: 0 });
+      return this.isRead(url);
     }
     if (turn.state === 'stopped' && turn.stoppedBy === 'user') return this.put({ ...one, state: 'stopped', problem: null });
     if (turn.problem?.code === 'agent-at-limit') {

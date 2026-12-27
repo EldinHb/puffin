@@ -24,7 +24,7 @@ const KEEP = 30 * 24 * 60 * 60_000;
 const TELL_AFTER = 10 * 60_000;
 const NOT_KNOWN = 'Puffin does not know whether it arrived, because GitHub did not say so.';
 
-export type What = Exclude<Done['what'], 'merge' | 'command' | 'send' | 'run' | 'read'>;
+export type What = Exclude<Done['what'], 'command' | 'send' | 'run' | 'read'>;
 /** For the record. No words of others: see `sourceOf`. */
 export type About = Omit<DidOne, 'id' | 'what' | 'by'>;
 
@@ -116,6 +116,20 @@ export class Outward {
   isPaused = () => this.host.store.get(PAUSED) === true;
   /** Counts from this moment: only what is on its way is finished. */
   setPaused = (isPaused: boolean) => this.host.store.write({ [PAUSED]: isPaused });
+
+  /** What was sent of this, or began to be. It is there from before it goes, so a crash or a lost answer never makes it less. */
+  sent(what: What, of: (url: string) => boolean): { id: string; url: string; at: number; isByHand: boolean; isDone: boolean }[] {
+    return this.host.store.list(KEY).flatMap(({ key, value }) => {
+      const { what: is, url, at, isByHand, state } = value as Entry;
+      return is === what && url !== null && of(url) ? [{ id: key.slice(KEY.length), url, at, isByHand, isDone: state === 'done' }] : [];
+    });
+  }
+
+  /** GitHub shows that this one came, such as after the engine ended in the middle of it. */
+  arrived(id: string, result: unknown, more: Partial<About> = {}) {
+    const known = this.get(id);
+    this.settle(id, this.noteOf(id), more, known?.state === 'sending' ? { [KEY + id]: { ...known, state: 'done', result } satisfies Entry } : {});
+  }
 
   /** It was tried before, with other words. */
   hadOthers(id: string, words: string | undefined): boolean {

@@ -246,11 +246,11 @@ With agents on for a repository (`setPulls`), the same machine works on each ope
 - **New commits** are read again in a new chat, and the review of the old ones is put away. After three times that stops, and the user asks for the next one (`reviewPull`), which also works while everything is paused. A review that the user asked for always waits for them, also when comments go by themselves, and also when it is read again for newer commits before they answered.
 - **What goes out:** nothing, unless the user chose that comments are posted. Then only as a comment, never as an approval or a request for changes, and only while the newest commit is the one that was read. It waits for the user when it found nothing, or when its text has a link, HTML, a name with an @, words that close an issue, or something that looks like a key. That a review still has to go is written down, so a pause or a crash does not lose it.
 - **An approval is for one commit.** Right before it goes, Puffin asks GitHub for the newest one. When that is another, nothing is approved, and the agent looks again. GitHub has no way to refuse an approval by commit, so one that is pushed in that very second is not seen.
-- **Kept for later rules** (`read-facts.ts`): the commit that was read, and of each file both names, its kind, its lines and whether it is in LFS, as git on this computer says it; and what GitHub said at that moment. No rule uses it yet.
+- **Kept for later rules** (`read-facts.ts`): the commit that was read, and of each file both names, its kind, its lines and whether it is in LFS, as git on this computer says it; and what GitHub said at that moment. The rules below go by it.
 - The review and its chat are removed when the pull request is merged or closed; the chat stays in the list of removed ones as every other.
 
 ### What is safe to approve, and the trial
-`rules.ts` has the rules, and asks nobody. `trial.ts` keeps what they need to know of each pull request that an agent read, and what the user did with it. Nothing is approved in here.
+`rules.ts` has the rules, and asks nobody. `trial.ts` keeps what they need to know of each pull request that an agent read, and what the user did with it. Nothing is approved in here: see “Approving and merging by itself” below.
 - **All rules have to hold**, and what is not known does not hold. They go by what git says of the exact commit that was read, and by what GitHub says of it. The agent can only say no: it has to say that all is fine (`isFine` of `propose_review`), without a comment. Words in a pull request can get that out of an agent, and then all other rules still have to hold.
 - **What changed** comes from git here (`filesRead`), from the merge-base with the target branch to the commit, so exactly what a merge brings: both names, what each file is, and what a person does not see in the lines that came in. A file that is no text does not hold, also a picture, because the agent cannot read it. Above 1,000 lines Puffin does not look through them, and no rule allows more.
 - **Kinds of files** go by name and folder, and what is not surely something else is code: `.mdx`, `.svg`, and a `.txt` that is not in `docs`. So is what counts as text but runs when it is built: scripts and settings in a folder of documentation, templates, and a text with code that its builder runs.
@@ -259,6 +259,30 @@ With agents on for a repository (`setPulls`), the same machine works on each ope
 - **What is compared.** The facts of GitHub stay as they were at the moment when Puffin would have approved. Before that, a review of the user on that commit stops them too, except for the checks: their own comments would otherwise be in the way of the rules. Only a yes or a request for changes on the same commit counts, and a request for changes stays one. A pull request that is gone is asked about once more, because a yes and a merge can come between two looks.
 - **Whom the user approved** is asked once a day, and judged for the day on which the pull request was read.
 - Kept for 90 days, at most 200 for each repository.
+
+### Approving and merging by itself
+Both are off until the user turns them on for a project, after a yes. `approvals.ts` approves, `merges.ts` merges, and both send through `outward.ts` only.
+
+- **Asked again right before.** For an approval Puffin fetches the commit and the target branch again, reads the files again, and asks who worked on it, whom the user approved, and last of all the pull request itself (`askNow`). Then all rules are judged anew. For a merge it asks the pull request and the rights and settings of the repository. When a part of an answer is missing, nothing goes out. The click of the user on Merge goes the same way, and names the commit, the branch and the way that they saw.
+- **At the very last moment**, without a pause before the note that it goes, Puffin looks once more whether the user still wants it: the choice, the rules, the pause, the card of the review and the number of that day.
+- **One commit.** An approval has the commit with it. A merge does too, and GitHub refuses it when another one came.
+- **Once.** The errand is named after the pull request and the commit. After a crash or a lost answer Puffin looks for the approval by its mark, or whether the pull request is merged by the user with that commit, before it does anything.
+- **The number of a day** counts the errands from before they go, on the user's own day. So a crash, a lost answer or a restart never gives room for one more. What the user approves does not count.
+- **An approval has no word of the agent**, only the line that the user chose for what agents write, and a mark that nobody sees. By that mark it never counts as the user's own: it proves nothing in the trial, and makes nobody known.
+- **A review that the user asked for, or decided about,** is never approved by itself.
+- **Back to the trial.** When the rules change, before the new ones count. When somebody asks for changes in something that Puffin approved, at the latest when it is merged or closed. And when it is taken back: Puffin reads the messages of what came into the default branch after it, as the button of GitHub and `git revert` write them. One that was undone in other words is not noticed. Of each approval this happens once.
+- **Who counts for a merge:** a person who can write there, not the author, not the user and no bot, who approved the last commit, after it got the branch that it goes into now. A request for changes of anybody stops it.
+- **Never around a rule.** Only when GitHub says that nothing is in the way (`CLEAN` or `HAS_HOOKS`), so an owner who may go around a rule does not do so here. Not when GitHub merges it by itself, nor where the branch has a merge queue. When GitHub refuses, it comes to the user with the reason, and is tried again only when something is different.
+- **What is left:** between the last question and the act is a moment. Another commit in it cannot be merged. But GitHub takes an approval of an older commit, so such a pull request can look approved, and is then “Changed after the approval”. And when the target branch or a rule changes in that same moment, it is not seen.
+
+**To try on a test repository first**, with two accounts, before this counts as working on the real GitHub:
+1. The questions `Open`, `Now`, `Lately`, `Accounts`, `Approved` and `Yours`, and whether each part has the shape that `tests/github.ts` gives it.
+2. An approval by itself: the commit, the mark, and that a second engine does not send it again.
+3. A new commit after it, a request for changes, and a revert by the button and by `git revert`: approving stops.
+4. What `latestOpinionatedReviews` and `reviewDecision` say after an approval is dismissed, and without a rule that asks for reviews.
+5. A merge in each of the three ways, and one with another commit than the newest (409).
+6. As an owner with a rule that is not met: `mergeStateStatus` has to be `BLOCKED`, also with a ruleset that lets them go around it.
+7. A merge queue, auto-merge, and a branch that is behind.
 
 ## 8. Subscription and prompts
 
@@ -286,4 +310,4 @@ Watching comes last, because it uses all that is before it.
 
 ## 11. Left out
 
-Replacing in all files, choosing single lines for a commit, stash, history graph, force push, a view to solve conflicts, language services, editing in a copy, merging pull requests, GitLab, and answering to bots by itself. The terminal is there for most of these.
+Replacing in all files, choosing single lines for a commit, stash, history graph, force push, a view to solve conflicts, language services, editing in a copy, GitLab, and answering to bots by itself. The terminal is there for most of these.

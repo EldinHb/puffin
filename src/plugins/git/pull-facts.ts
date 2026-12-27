@@ -1,6 +1,8 @@
 import { visible } from '../../protocol/index.ts';
 import type { PullRequest } from './contract.ts';
+import type { Way } from './contract.ts';
 import { named, type Address, type GitHub } from './github.ts';
+import { noRepository } from './questions.ts';
 
 // Everything that Puffin has to know of the open pull requests of a repository, in one question for all of
 // them. What an approval and a merge will need is in it too, so that it is known from the start.
@@ -14,15 +16,18 @@ const AT_ONCE = 5;
 const FACTS = `number url title isDraft state createdAt updatedAt headRefName headRefOid baseRefName additions deletions changedFiles viewerDidAuthor reviewDecision isInMergeQueue
   author { login __typename } headRepository { nameWithOwner } autoMergeRequest { enabledAt } assignees(first: 20) { nodes { login } }
   reviewRequests(first: 20) { nodes { requestedReviewer { __typename ... on User { login } ... on Bot { login } ... on Team { slug } } } }
-  viewerLatestReview { state submittedAt commit { oid } }
-  latestOpinionatedReviews(first: 20) { nodes { state authorCanPushToRepository author { login __typename } commit { oid } } }
-  reviewThreads(first: 100) { pageInfo { hasNextPage } nodes { isResolved } } commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 1) { statusContextCount statusContextCountsByState { state count } checkRunCountsByState { state count } } } } } }`;
+  viewerLatestReview { state submittedAt url body commit { oid } }
+  latestOpinionatedReviews(first: 50) { pageInfo { hasNextPage } nodes { state submittedAt authorCanPushToRepository author { login __typename } commit { oid } } }
+  reviewThreads(first: 100) { pageInfo { hasNextPage } nodes { isResolved } } commits(last: 1) { nodes { commit { oid statusCheckRollup { state contexts(first: 1) { statusContextCount statusContextCountsByState { state count } checkRunCountsByState { state count } } } } } }`;
 
 const each = (count: number) => Array.from({ length: count }, (_, n) => n);
 export const FACTS_QUESTIONS = {
   open: (count: number) => `query Open($asks: String!, ${each(count).map((n) => `$owner${n}: String!, $name${n}: String!, $after${n}: String`).join(', ')}) { viewer { login }
     search(first: 100, type: ISSUE, query: $asks) { nodes { ... on PullRequest { url } } }
     ${each(count).map((n) => `r${n}: repository(owner: $owner${n}, name: $name${n}) { nameWithOwner defaultBranchRef { name } pullRequests(first: ${MOST}, after: $after${n}, states: OPEN, orderBy: { field: UPDATED_AT, direction: DESC }) { pageInfo { hasNextPage endCursor } nodes { ${FACTS} } } }`).join('\n')} }`,
+  now: `query Now($owner: String!, $name: String!, $number: Int!) { viewer { login } repository(owner: $owner, name: $name) { nameWithOwner defaultBranchRef { name } viewerPermission viewerDefaultMergeMethod mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed
+    pullRequest(number: $number) { ${FACTS} mergeStateStatus isMergeQueueEnabled mergedBy { login } mergeCommit { oid }
+      timelineItems(last: 1, itemTypes: [BASE_REF_CHANGED_EVENT]) { nodes { ... on BaseRefChangedEvent { createdAt } } } } } }`,
 };
 
 interface Person {
@@ -55,10 +60,10 @@ interface Node {
   autoMergeRequest: { enabledAt: string | null } | null;
   assignees: { nodes: ({ login: string } | null)[] };
   reviewRequests: { nodes: ({ requestedReviewer: { __typename: string; login?: string; slug?: string } | null } | null)[] } | null;
-  viewerLatestReview: { state: string; submittedAt: string | null; commit: { oid: string } | null } | null;
-  latestOpinionatedReviews: { nodes: ({ state: string; authorCanPushToRepository: boolean; author: Person | null; commit: { oid: string } | null } | null)[] } | null;
+  viewerLatestReview: { state: string; submittedAt: string | null; url: string; body: string; commit: { oid: string } | null } | null;
+  latestOpinionatedReviews: { pageInfo: { hasNextPage: boolean }; nodes: ({ state: string; submittedAt: string | null; authorCanPushToRepository: boolean; author: Person | null; commit: { oid: string } | null } | null)[] } | null;
   reviewThreads: { pageInfo: { hasNextPage: boolean }; nodes: ({ isResolved: boolean } | null)[] };
-  commits: { nodes: ({ commit: { statusCheckRollup: { state: string; contexts: { statusContextCount: number; statusContextCountsByState: Count[] | null; checkRunCountsByState: Count[] | null } } | null } } | null)[] };
+  commits: { nodes: ({ commit: { oid: string; statusCheckRollup: { state: string; contexts: { statusContextCount: number; statusContextCountsByState: Count[] | null; checkRunCountsByState: Count[] | null } } | null } } | null)[] };
 }
 
 /** One open pull request, as GitHub said it last. */
@@ -94,9 +99,11 @@ export interface Facts {
   asked: string[];
   asksYou: boolean;
   /** Of the user themselves, the last one. */
-  yours: { is: 'approved' | 'changes-asked' | 'comment'; commit: string | null; at: number } | null;
-  /** Who said yes or no last, each to one commit. */
-  verdicts: { login: string; isBot: boolean; isYes: boolean; canWrite: boolean; commit: string | null }[];
+  yours: { is: 'approved' | 'changes-asked' | 'comment'; commit: string | null; at: number; url: string; /** Puffin approved it, and nobody was asked. */ isByItself: boolean } | null;
+  /** Who said yes or no last, each to one commit. One that was taken back is not here. */
+  verdicts: { login: string; isBot: boolean; isYes: boolean; canWrite: boolean; commit: string | null; at: number }[];
+  /** There are more than Puffin reads, so one of those can be a no. */
+  hasMoreVerdicts: boolean;
   /** GitHub merges it by itself once it is approved. */
   mergesItself: boolean;
   /** Not in the newest answer, so this is how it was then. */
@@ -111,6 +118,9 @@ export interface Found {
 
 const CHECKS: Record<string, PullRequest['checks']> = { SUCCESS: 'passed', PENDING: 'running', EXPECTED: 'running', FAILURE: 'failed', ERROR: 'failed' };
 const YOURS: Record<string, 'approved' | 'changes-asked'> = { APPROVED: 'approved', CHANGES_REQUESTED: 'changes-asked' };
+/** At the end of an approval by Puffin itself, with its commit. It is no word of the user, so it never counts as one. */
+export const byItselfMark = (commit: string) => `<!-- puffin: approved by itself ${commit} -->`;
+export const isByItself = (body: string) => body.includes('<!-- puffin: approved by itself ');
 const person = (one: Person | null) => ({ login: one?.login ?? 'ghost', isBot: one?.__typename === 'Bot' });
 
 /** All must be on the same computer. */
@@ -139,15 +149,25 @@ export async function askOpen(github: GitHub, places: Address[]): Promise<Found>
   return found;
 }
 
+const DECIDED: Record<string, 'approved' | 'changes-asked'> = { APPROVED: 'approved', CHANGES_REQUESTED: 'changes-asked' };
+/** GitHub decides nothing where a repository needs no review. Then those who can write there do. */
+function decided(verdicts: Facts['verdicts']): 'approved' | 'changes-asked' | null {
+  const some = verdicts.filter(({ canWrite }) => canWrite);
+  return some.some(({ isYes }) => !isYes) ? 'changes-asked' : some.some(({ isBot }) => !isBot) ? 'approved' : null;
+}
+
 function factsOf(one: Node, { nameWithOwner: repository, defaultBranchRef }: { nameWithOwner: string; defaultBranchRef: { name: string } | null }, login: string, asks: Set<string>): Facts {
   const isMe = (name: string | undefined) => name?.toLowerCase() === login.toLowerCase();
   const asked = (one.reviewRequests?.nodes ?? []).flatMap((it) => it?.requestedReviewer ?? []);
   const { viewerLatestReview: yours } = one;
-  const rollup = one.commits.nodes[0]?.commit.statusCheckRollup;
+  const last = one.commits.nodes[0]?.commit;
+  // Of another commit they say nothing of this one.
+  const rollup = last?.oid === one.headRefOid ? last.statusCheckRollup : null;
+  const verdicts = (one.latestOpinionatedReviews?.nodes ?? []).flatMap((it) => (it && YOURS[it.state] ? [{ ...person(it.author), isYes: it.state === 'APPROVED', canWrite: it.authorCanPushToRepository, commit: it.commit?.oid ?? null, at: Date.parse(it.submittedAt ?? '') || 0 }] : []));
   return {
     repository, number: one.number, url: one.url, title: visible(one.title.replace(/\s+/g, ' ').trim()), author: person(one.author), isMine: one.viewerDidAuthor, isDraft: one.isDraft, createdAt: Date.parse(one.createdAt), updatedAt: Date.parse(one.updatedAt),
     branch: one.headRefName, base: one.baseRefName, trunk: defaultBranchRef?.name ?? null, head: one.headRefOid, from: one.headRepository?.nameWithOwner ?? null, lines: { added: one.additions, removed: one.deletions }, files: one.changedFiles,
-    review: one.reviewDecision === 'APPROVED' ? 'approved' : one.reviewDecision === 'CHANGES_REQUESTED' ? 'changes-asked' : asked.length ? 'asked' : 'none',
+    review: DECIDED[one.reviewDecision ?? ''] ?? (one.reviewDecision === null ? decided(verdicts) : null) ?? (asked.length ? 'asked' : 'none'),
     checks: CHECKS[rollup?.state ?? ''] ?? 'none',
     hasRun: rollup ? rollup.contexts.statusContextCount > 0 || (rollup.contexts.checkRunCountsByState ?? []).some(({ state, count }) => state === 'SUCCESS' && count > 0) : false,
     failedChecks: rollup && CHECKS[rollup.state] === 'failed' ? [rollup.contexts.statusContextCountsByState, rollup.contexts.checkRunCountsByState].map((some) => (some ?? []).map(({ state, count }) => `${count} ${state}`).sort().join(', ')).join('; ') : '',
@@ -155,8 +175,51 @@ function factsOf(one: Node, { nameWithOwner: repository, defaultBranchRef }: { n
     hasMoreThreads: one.reviewThreads.pageInfo.hasNextPage,
     asked: asked.flatMap(({ login: name, slug }) => name ?? slug ?? []),
     asksYou: !one.viewerDidAuthor && (asks.has(one.url) || asked.some(({ login: name }) => isMe(name)) || one.assignees.nodes.some((it) => isMe(it?.login))),
-    yours: yours?.submittedAt ? { is: YOURS[yours.state] ?? 'comment', commit: yours.commit?.oid ?? null, at: Date.parse(yours.submittedAt) } : null,
-    verdicts: (one.latestOpinionatedReviews?.nodes ?? []).flatMap((it) => (it ? [{ ...person(it.author), isYes: it.state === 'APPROVED', canWrite: it.authorCanPushToRepository, commit: it.commit?.oid ?? null }] : [])),
+    yours: yours?.submittedAt ? { is: YOURS[yours.state] ?? 'comment', commit: yours.commit?.oid ?? null, at: Date.parse(yours.submittedAt), url: yours.url, isByItself: isByItself(yours.body) } : null,
+    verdicts,
+    hasMoreVerdicts: one.latestOpinionatedReviews?.pageInfo.hasNextPage ?? true,
     mergesItself: one.autoMergeRequest !== null || one.isInMergeQueue,
+  };
+}
+
+/** One pull request at this moment, with what only a merge needs. */
+export interface Now {
+  login: string;
+  state: Node['state'];
+  facts: Facts;
+  mergedBy: string | null;
+  /** The commit that it became in its branch. */
+  merged: string | null;
+  /** The user can write there. */
+  canWrite: boolean;
+  /** How the repository merges, or null when it allows no way. */
+  way: Way | null;
+  /** As GitHub calls it. Only "CLEAN" and "HAS_HOOKS" need no way around a rule. */
+  mergeState: string;
+  hasQueue: boolean;
+  /** When it got another branch to go into. */
+  baseChangedAt: number | null;
+}
+
+const WAYS = { MERGE: 'merge', SQUASH: 'squash', REBASE: 'rebase' } as const;
+
+/** Right before something goes out by a rule. When a part of the answer is missing it throws, because then nothing is sure. */
+export async function askNow(github: GitHub, at: Address, number: number): Promise<Now> {
+  type Answer = {
+    viewer: { login: string };
+    repository: {
+      nameWithOwner: string; defaultBranchRef: { name: string } | null; viewerPermission: string | null; viewerDefaultMergeMethod: keyof typeof WAYS; mergeCommitAllowed: boolean; squashMergeAllowed: boolean; rebaseMergeAllowed: boolean;
+      pullRequest: (Node & { mergeStateStatus: string; isMergeQueueEnabled: boolean; mergedBy: { login: string } | null; mergeCommit: { oid: string } | null; timelineItems: { nodes: ({ createdAt?: string } | null)[] } }) | null;
+    } | null;
+  };
+  const { viewer: { login }, repository } = await github.ask<Answer>(at, FACTS_QUESTIONS.now, { owner: at.owner, name: at.name, number }, true);
+  const pull = repository?.pullRequest;
+  if (!pull) throw noRepository(at);
+  const allowed = { MERGE: repository.mergeCommitAllowed, SQUASH: repository.squashMergeAllowed, REBASE: repository.rebaseMergeAllowed };
+  const way = ([repository.viewerDefaultMergeMethod, 'MERGE', 'SQUASH', 'REBASE'] as const).find((one) => allowed[one]);
+  const changed = pull.timelineItems.nodes[0]?.createdAt;
+  return {
+    login, state: pull.state, facts: factsOf(pull, repository, login, new Set()), mergedBy: pull.mergedBy?.login ?? null, merged: pull.mergeCommit?.oid ?? null, canWrite: ['WRITE', 'MAINTAIN', 'ADMIN'].includes(repository.viewerPermission ?? ''),
+    way: way ? WAYS[way] : null, mergeState: pull.mergeStateStatus, hasQueue: pull.isMergeQueueEnabled, baseChangedAt: changed ? Date.parse(changed) : null,
   };
 }
