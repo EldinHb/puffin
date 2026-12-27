@@ -286,7 +286,12 @@ export const git = contract({
     },
     /** At once. What is being sent is finished first, so that nothing is half. */
     endWatch: { permission: null, params: z.strictObject({ url: z.string() }), result: nothing },
-    /** For a "watch" item. `goOn` false ends the watch. `also`: from now on this person counts for this pull request. `open`: of what the card `asksFor`, or another file, folder or `localhost:5432`, what the tests and the agent may read from now on in this watch. */
+    /**
+     * For a "watch" item. `goOn` false leaves only what the card is about to the user: the agent goes on with what comes later, and
+     * this comes back only when something changes in it. The agent stops with the whole pull request by `setPull` with "nothing". Only in
+     * a chat with `byItself`, of a watch that the user began with `watch`, it ends that watch.
+     * `also`: from now on this person counts, in all pull requests of the repository, or only in this one for such a watch. `open`: of what the card `asksFor`, or another file, folder or `localhost:5432`, what the tests and the agent may read from now on in this pull request.
+     */
     answerWatch: { permission: null, params: z.strictObject({ ...item, goOn: z.boolean(), text: z.string().trim().min(1).nullable(), /** For "ready": the answers as the user left them. Without `text` a yes sends all of it; with it the agent works again. */ answers: z.array(z.strictObject({ commentId: id, text: z.string().trim().min(1) })).optional(), /** For "left": do what they ask, keep it and say why, or the user answers there themselves. */ how: z.enum(['as-asked', 'keep', 'myself']).optional(), also: z.array(z.string()).default([]), open: z.array(z.string().trim().min(1)).max(50).optional() }), result: nothing },
 
     /** What is not named stays. Say `YES` first for "by-itself" and "post". Turning it off stops what agents do there; what is being sent is finished. */
