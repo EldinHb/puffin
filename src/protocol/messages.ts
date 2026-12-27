@@ -108,8 +108,12 @@ export const requests = {
   addStills: { params: z.strictObject({ fileId: id, stills: Stills }), result: z.object({ file: Attachment }) },
   /** The user took it out of a message that is not sent, or that they took back. Nothing happens to one that another message has. */
   removeFile: { params: z.strictObject({ fileId: id }), result: nothing },
-  /** The files in all drafts of the window, so that they stay as long as those do. Send it at every connection and when it changes. */
-  keepFiles: { params: z.strictObject({ fileIds: z.array(id).max(10_000) }), result: nothing },
+  /**
+   * The files in all drafts of one window, so that they stay as long as those do. `windowId` is an id that the window makes once and
+   * keeps. It replaces what that window sent before, and nothing of another. Send it at every connection, when it changes, and once
+   * a day: what a window did not send again for 30 days counts no more.
+   */
+  keepFiles: { params: z.strictObject({ windowId: id.max(200), fileIds: z.array(id).max(10_000) }), result: nothing },
   /**
    * To show a file. `picture` is a `data:` address of an image, or of the first picture from a video: at most 400 pixels, or 2000
    * with `isLarge`. `stills` are all from a video, with `isLarge`. `path` is for `showInFinder`, and null when the file is gone.

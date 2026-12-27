@@ -1180,12 +1180,14 @@ export class Chats {
       }, running);
       if (!isKept) for (const one of repositories) one.hasCheckpoint = false; // Then the agent asks more.
     }
+    const given = prompt && this.files ? await this.files.arrive(prompt, chat, signal) : prompt;
     signal.throwIfAborted();
+    if (given !== prompt && this.store.isOpen) this.store.setPrompt(chat.id, given);
     await this.programs.lookNow();
     const over = new AbortController();
     const givenNow = () => this.givenNow(turn, adapter, repositories, running, events, over.signal);
     try {
-      for (let tries = 1, unsent = prompt; ; tries++) {
+      for (let tries = 1, unsent = given; ; tries++) {
         const input: TurnInput = { ...givenNow(), prompt: unsent, session: this.store.session(turn.chatId), isRewound: this.store.isEarlierSession(turn.chatId) };
         running.input = input;
         running.aliveAt = Date.now();
@@ -1763,7 +1765,7 @@ export class Chats {
         const chat = store.chat(turn.chatId);
         if (signal.aborted || !chat) return [];
         const messages = chat.waiting;
-        const others = this.isInTeam(chat.id) ? (this.teams?.take(chat) ?? []) : [];
+        const others = this.isInTeam(chat.id) ? (this.teams?.take(chat, (text) => this.files?.isHere(text, chat) ?? true) ?? []) : [];
         if (!messages.length && !others.length) return [];
         flush();
         running.hasShown = true;
