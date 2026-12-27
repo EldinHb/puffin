@@ -10,7 +10,7 @@ import { markSeen, useEntrance } from '../../lib/motion.ts';
 import { useStore } from '../../lib/store.ts';
 import { cx, listed, plural, when } from '../../lib/text.ts';
 import { Confirm } from '../../shell/Confirm.tsx';
-import { SideScroll } from '../../shell/Sidebar.tsx';
+import { SideScroll, useIsShown } from '../../shell/Sidebar.tsx';
 import { openMenu, showSnack, type MenuItem } from '../../shell/state.ts';
 import { folderOf, nameOf, openFile } from '../files/files.ts';
 import { ProjectHead } from '../PlaceHead.tsx';
@@ -18,6 +18,7 @@ import { Refused, Slow } from '../Refused.tsx';
 import { pluginsOn } from '../registry.ts';
 import { newTerminal } from '../terminal/terminals.ts';
 import { useWhere } from '../where.ts';
+import { openAllPulls, PULLS } from './all-pulls.ts';
 import { AllCommits } from './AllCommits.tsx';
 import { Fold } from './Fold.tsx';
 import { GitHubLists } from './GitHubLists.tsx';
@@ -32,12 +33,25 @@ export function GitList() {
     <>
       <ProjectHead title="Git" project={project} />
       <SideScroll category="git.git">
+        {project && <PullsRow />}
         {all.map(({ repositoryId }, at) => (
           <Repository key={repositoryId} repositoryId={repositoryId} hasMore={all.length > 1} isLast={at === all.length - 1} />
         ))}
         {!project && <p className="dim pad">Your changes show up here once you have opened a folder.</p>}
       </SideScroll>
     </>
+  );
+}
+
+/** They are of all projects, so they are above the one in view. */
+function PullsRow() {
+  const isShown = useIsShown(PULLS, 'all');
+  return (
+    <button type="button" className={cx('item', isShown && 'cur')} aria-current={isShown || undefined} onClick={openAllPulls}>
+      <Icon name="merge" />
+      <span className="t">Pull requests</span>
+      <small>all projects</small>
+    </button>
   );
 }
 

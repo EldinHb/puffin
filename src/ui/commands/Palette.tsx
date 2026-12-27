@@ -113,6 +113,7 @@ function entries({ chats, projects, repositories, plugins, agents, prompts }: Kn
       },
     })),
     ...[...chats.values()]
+      .filter(({ chat }) => !chat.forPull)
       .sort((a, b) => b.chat.updatedAt - a.chat.updatedAt)
       .map(({ chat }) => ({
         id: `chat:${chat.id}`,

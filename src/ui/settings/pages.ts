@@ -13,7 +13,10 @@ export const SETTINGS = [
   { id: 'keys', name: 'Keyboard', icon: 'keyboard', also: 'shortcuts keys' },
 ] as const satisfies { id: string; name: string; icon: IconName; also: string }[];
 
-export type SettingsPage = (typeof SETTINGS)[number]['id'];
+/** What agents do with pull requests. It is of the plugin Git, so it goes with it. */
+const PULLS = { id: 'pulls', name: 'Pull requests', icon: 'merge', also: 'github agents review comments push answer allowed safe' } as const;
+
+export type SettingsPage = (typeof SETTINGS)[number]['id'] | typeof PULLS.id;
 
 export interface Page {
   id: string;
@@ -29,6 +32,6 @@ export const pluginOf = (page: string) => (page.startsWith(OF_PLUGIN) ? page.sli
 
 /** With one for each plugin from outside that has something to choose. */
 export const settingsPages = (plugins: Plugin[]): Page[] => [
-  ...SETTINGS,
+  ...SETTINGS.flatMap((page): Page[] => (page.id === 'projects' && plugins.some(({ id, isOn }) => id === 'git' && isOn) ? [page, PULLS] : [page])),
   ...plugins.flatMap(({ id, isOn, outside, manifest }) => (isOn && outside && manifest.settings.length ? [{ id: pageOf(id), name: manifest.name, icon: iconOf(manifest), also: 'plugin settings' }] : [])),
 ];

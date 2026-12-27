@@ -82,20 +82,5 @@ export async function takeAlong(tabId: string, address: string) {
 export const isOnWatch = (watch: Watch | undefined): watch is Watch => watch !== undefined && watch.state !== 'ended';
 export const watchOf = (all: Watch[] | undefined, url: string) => all?.findLast(({ source }) => source.url === url);
 
-const WATCHED: Record<Exclude<Watch['state'], 'ended'>, string> = { watching: 'Watched', working: 'An agent works on it', sending: 'Sending', 'needs-you': 'Needs you', paused: 'Watching is paused' };
-
 /** Who it is from, for a line. */
 export const nameOfAuthor = ({ author: { login, isBot }, isMine }: Pick<PullRequest, 'author' | 'isMine'>) => (isMine ? 'you' : isBot ? `${login} (bot)` : login);
-
-/** What matters most about a pull request now, in a few words. */
-export function gist({ isDraft, checks, review, openComments, isMine, state }: PullRequest, watch: Watch | undefined): string {
-  if (state !== 'open') return state === 'merged' ? 'Merged' : 'Closed';
-  if (isOnWatch(watch)) return WATCHED[watch.state as keyof typeof WATCHED];
-  if (!isMine) return review === 'asked' ? 'To review' : review === 'approved' ? 'Approved' : isDraft ? 'Draft' : '';
-  if (checks === 'failed') return 'Checks failed';
-  if (openComments) return openComments === 1 ? '1 comment' : `${openComments} comments`;
-  if (review === 'changes-asked') return 'Asks for changes';
-  if (review === 'approved') return 'Approved';
-  if (checks === 'running') return 'Checks run';
-  return isDraft ? 'Draft' : '';
-}

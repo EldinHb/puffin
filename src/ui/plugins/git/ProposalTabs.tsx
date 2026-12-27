@@ -27,7 +27,7 @@ export function isProposalThere(about: string): boolean {
 }
 
 /** The whole chat has to be here before an item in it can be shown. */
-function useItem(about: string) {
+export function useItem(about: string) {
   const [chatId] = partsOf(about);
   const item = useEngine((state) => itemOf(about, state));
   const mustLoad = useEngine((state) => state.connection === 'online' && !item && state.chats.get(chatId)?.loaded === false);

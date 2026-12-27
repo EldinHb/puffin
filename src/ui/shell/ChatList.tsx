@@ -47,7 +47,7 @@ function ProjectChats({ id, name, place }: { id: string; name: string; place: st
   // The ids as one text, so that streaming does not draw the list again.
   const ids = useMemo(
     () =>
-      withoutOldRuns([...chats.values()].filter(({ chat }) => chat.projectId === id))
+      withoutOldRuns([...chats.values()].filter(({ chat }) => chat.projectId === id && !chat.forPull))
         .sort((a, b) => b.chat.updatedAt - a.chat.updatedAt)
         .map(({ chat }) => chat.id),
     [chats, id],

@@ -49,7 +49,7 @@ function cardsOf(lead: ChatState, now: number): Card[] {
 /** Of one project, the newest chat first, so that no card moves because somebody wrote something. */
 export const boardOf = ({ chats }: Pick<ClientState, 'chats'>, projectId: string | undefined, now: number): Card[] =>
   [...chats.values()]
-    .filter(({ chat }) => chat.projectId === projectId)
+    .filter(({ chat }) => chat.projectId === projectId && !chat.forPull)
     .sort((a, b) => b.chat.createdAt - a.chat.createdAt)
     .flatMap((one) => cardsOf(one, now));
 

@@ -105,6 +105,7 @@ export interface Seen<V> {
 }
 
 const NOTHING: Seen<never> = { value: null, state: null };
+const nobody = () => () => {};
 /** Between leaving something and looking at it again, such as when a list is drawn anew. */
 const LINGER = 1000;
 
@@ -154,10 +155,10 @@ export function sharedTopic<C extends Contract, K extends keyof C['topics'] & st
     return one;
   };
   return {
-    /** Follows it for as long as the component is there. */
-    use: (params: TopicParams<C, K>): Seen<TopicValue<C, K>> => {
+    /** Follows it for as long as the component is there. Without `follows` it shows what was seen last. */
+    use: (params: TopicParams<C, K>, follows = true): Seen<TopicValue<C, K>> => {
       const one = of(params);
-      return useSyncExternalStore(one.subscribe, () => one.seen);
+      return useSyncExternalStore(follows ? one.subscribe : nobody, () => one.seen);
     },
     /** What was seen last, without following. */
     seen: (params: TopicParams<C, K>) => of(params).seen,

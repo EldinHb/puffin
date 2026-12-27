@@ -22,19 +22,25 @@ export async function endWatch(url: string) {
   if (await act(url, () => link.call('endWatch', { url }))) say('Stopped watching');
 }
 
+export type How = NonNullable<CallParams<typeof git, 'answerWatch'>['how']>;
+
 interface Answer {
   goOn: boolean;
   text?: string;
   also?: string[];
   open?: string[];
+  /** For a round that is ready: the answers as the user left them. */
+  answers?: { commentId: string; text: string }[];
+  /** For the point that is left. */
+  how?: How;
   /** Where the chat stops from now on, in dollars. */
   limit?: number;
 }
 
-export const answerWatch = (item: WatchItem, { goOn, text = '', also = [], open = [], limit }: Answer) =>
+export const answerWatch = (item: WatchItem, { goOn, text = '', also = [], open = [], answers, how, limit }: Answer) =>
   act(item.id, async () => {
     if (limit !== undefined) await request('updateChat', { chatId: item.chatId, limit });
-    await link.call('answerWatch', { ...naming(item), goOn, text: text.trim() || null, also, open });
+    await link.call('answerWatch', { ...naming(item), goOn, text: text.trim() || null, also, open, ...(answers && { answers }), ...(how && { how }) });
   });
 
 export const STATES: Record<Watch['state'], string> = {

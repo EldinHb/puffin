@@ -2,8 +2,10 @@ import type { TabType, WindowPlugin } from '../../../plugin-api/index.ts';
 import type { GitState } from '../../../plugins/git/contract.ts';
 import { engineState } from '../../client.ts';
 import { drawNow, focusInside } from '../../lib/focus.ts';
-import { showSide, showSnack } from '../../shell/state.ts';
+import { say, showSide, showSnack } from '../../shell/state.ts';
 import { whereNow } from '../where.ts';
+import { allPulls, openAllPulls, pause } from './all-pulls.ts';
+import { AllPulls } from './AllPulls.tsx';
 import { DiffTab } from './DiffTab.tsx';
 import { GitList } from './GitList.tsx';
 import { known, linkIn, nameOf, openSource, read } from './github.ts';
@@ -22,6 +24,11 @@ async function inOne(makesSense: (state: GitState) => boolean, run: (repositoryI
   const found = (await Promise.all(all.map(async (id) => ({ id, state: await stateSoon(id) })))).filter(({ state }) => state && makesSense(state));
   if (found.length === 1) run(found[0]!.id);
   else showSnack(found.length ? texts.more : texts.none);
+}
+
+async function pauseAll(isPaused: boolean) {
+  if (await pause(isPaused)) say(isPaused ? 'Pull requests are paused' : 'Pull requests go on');
+  else focusInside(openAllPulls().id);
 }
 
 /** By address. Its name is known once it was read. Each kind of tab needs an object of its own. */
@@ -45,14 +52,23 @@ export const gitWindow: WindowPlugin = {
       exists: (about) => engineState().repositories.some(({ id }) => id === about),
       View: DiffTab,
     },
+    pulls: { title: () => 'Pull requests', exists: (about) => about === 'all', View: AllPulls },
     issue: sourceTab(),
-    'pull-request': sourceTab(),
+    // By its number. The title is of someone else.
+    'pull-request': { ...sourceTab(), title: (url) => (known.get()[url] ? nameOf(known.get()[url]!) : 'From GitHub') },
     draft: { title: () => 'Pull request to open', exists: isProposalThere, View: DraftTab },
     review: { title: () => 'Review to post', exists: isProposalThere, View: ReviewTab },
   },
   commands: () => {
     const cannot = repositoriesNow().length ? null : 'Open a folder first.';
+    const all = allPulls.seen({}).value;
+    const isPaused = all?.isPaused;
+    const notOn = all && !all.places.some(({ settings }) => settings.isOn) ? 'Agents do not work on pull requests yet.' : null;
     return {
+      pulls: { cannot, run: () => focusInside(openAllPulls().id) },
+      // The list says what went wrong, and what the pause means.
+      'pause-pulls': { cannot: cannot ?? notOn ?? (isPaused ? 'They are paused already.' : null), run: () => void pauseAll(true) },
+      'resume-pulls': { cannot: cannot ?? notOn ?? (isPaused === false ? 'They are not paused.' : null), run: () => void pauseAll(false) },
       commit: { cannot, run: () => void inOne(({ files }) => files.length > 0, focusMessage, { none: 'There is nothing to commit.', more: 'Choose where to commit.' }) },
       push: { cannot, run: () => void inOne(({ unpushed }) => unpushed.length > 0, askPush, { none: 'There is nothing to push.', more: 'Choose which one to push.' }) },
       pull: { cannot, run: () => void inOne(({ upstream }) => upstream !== null, pull, { none: 'There is nothing to pull.', more: 'Choose which one to pull.' }) },

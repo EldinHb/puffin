@@ -79,7 +79,7 @@ function lookAt(state: ChatState): Waiting[] {
   const needs = needsOf(state);
   if (needs.length) return needs.map((item) => waitsOfItem(chat, item));
   const turn = turns.at(-1);
-  if (!turn) return [];
+  if (!turn || chat.forPull) return []; // What went wrong there is told with the pull request.
   const status = statusOf({ turn, need: undefined, result: items.findLast((item) => item.kind === 'result'), team: chat.team }).state;
   const one = (kind: WaitingKind): Waiting[] => [{ id: `${kind}:${chat.id}`, version: turn.id, kind, projectId: chat.projectId, chatId: chat.id, since: turn.endedAt ?? turn.startedAt, agentWaits: false }];
   if (status === 'needs-you') return one('stuck');

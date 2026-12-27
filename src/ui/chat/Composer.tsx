@@ -13,6 +13,7 @@ import { openMenu, type MenuItem } from '../shell/state.ts';
 import { attempt, modeOf, openFolder, problems, sendDraft, setLimit, setProblem, startChat, stopTurn, takeBack } from './actions.ts';
 import { choices, choose, draftFrom, drafts, lastChoice, newChatLimit, resolve, setDraft, type Start } from './drafts.ts';
 import { canRead, linkIn, nameOf as nameOfSource, takeAlong } from '../plugins/git/github.ts';
+import { PullLine } from '../plugins/git/PullPart.tsx';
 import { PluginLines } from '../plugins/outside/slots.tsx';
 import { chooseFiles, addFiles, filesIn } from './add-files.ts';
 import { DraftFiles } from './Files.tsx';
@@ -204,6 +205,7 @@ export function ComposerNews({ tabId, chat }: { tabId: string; chat: ChatState |
       {from && <p className="dim from">Some of this text is from the plugin {listed(from)}. Read it before you send it.</p>}
       {chat && chat.chat.waiting.length > 0 && <Waiting chat={chat} />}
       {chat && <Programs tabId={tabId} chat={chat} />}
+      {chat && <PullLine chat={chat} />}
       <OnItsWay chatKey={chat?.chat.id ?? tabId} waiting={chat?.chat.waiting} />
     </>
   );

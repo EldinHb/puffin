@@ -8,9 +8,9 @@ import { useIsShown } from '../../shell/Sidebar.tsx';
 import type { Seen } from '../link.ts';
 import { Slow } from '../Refused.tsx';
 import { Fold } from './Fold.tsx';
-import { accounts, gist, issues, isOnWatch, nameOf, nameOfAuthor, openSource, pulls, TABS, watches, watchOf } from './github.ts';
+import { accounts, issues, nameOf, nameOfAuthor, openSource, TABS } from './github.ts';
 
-/** The issues and pull requests of a repository, when it is on GitHub. Without them, what to do about it. */
+/** The issues of a repository, when it is on GitHub. Its pull requests are with those of all projects. Without them, what to do about it. */
 export function GitHubLists({ repositoryId }: { repositoryId: string }) {
   const { value } = accounts.use({ repositoryId });
   if (!value?.repository) {
@@ -25,14 +25,9 @@ export function GitHubLists({ repositoryId }: { repositoryId: string }) {
     );
   }
   return (
-    <>
-      <Fold id={`${repositoryId}/pulls`} name="Pull requests">
-        <Pulls repositoryId={repositoryId} />
-      </Fold>
-      <Fold id={`${repositoryId}/issues`} name="Issues">
-        <Issues repositoryId={repositoryId} />
-      </Fold>
-    </>
+    <Fold id={`${repositoryId}/issues`} name="Issues">
+      <Issues repositoryId={repositoryId} />
+    </Fold>
   );
 }
 
@@ -42,21 +37,6 @@ function Nothing({ seen: { value, state }, count, none }: { seen: Seen<{ problem
   if (problem) return <Notice problem={problem} />;
   if (!value) return <Slow text="Asking GitHub…" />;
   return !count && <p className="dim pad">{none}</p>;
-}
-
-function Pulls({ repositoryId }: { repositoryId: string }) {
-  const seen = pulls.use({ repositoryId });
-  const watched = watches.use({}).value?.watches;
-  const all = (seen.value?.pulls ?? []).filter(({ state, source }) => state === 'open' || isOnWatch(watchOf(watched, source.url)));
-  return (
-    <>
-      <Nothing seen={seen} count={all.length} none="No pull request is open." />
-      {all.map((pull) => {
-        const watch = watchOf(watched, pull.source.url);
-        return <Row key={pull.source.url} source={pull.source} by={nameOfAuthor(pull)} says={gist(pull, watch)} isUrgent={watch?.state === 'needs-you'} />;
-      })}
-    </>
-  );
 }
 
 const TYPE_FOR = 300;
@@ -81,11 +61,11 @@ function Issues({ repositoryId }: { repositoryId: string }) {
   );
 }
 
-function Row({ source, by, says, isUrgent = false }: { source: Source; by: string; says: string; isUrgent?: boolean }) {
+function Row({ source, by, says }: { source: Source; by: string; says: string }) {
   const isShown = useIsShown(TABS[source.kind], source.url);
   return (
     <button type="button" className={cx('item', isShown && 'cur')} aria-current={isShown || undefined} data-tip={`${nameOf(source)}: ${source.title}`} onClick={() => openSource(source)}>
-      <Icon name={source.kind === 'issue' ? 'adjust' : 'merge'} />
+      <Icon name="adjust" />
       <span className="t two">
         <span>{source.title}</span>
         <small>
@@ -93,7 +73,7 @@ function Row({ source, by, says, isUrgent = false }: { source: Source; by: strin
           {says && (
             <>
               {' '}
-              · <span className={cx(isUrgent && 'problem')}>{says}</span>
+              · {says}
             </>
           )}
         </small>
