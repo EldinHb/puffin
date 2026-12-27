@@ -475,7 +475,7 @@ class CodexTurn {
   }
 
   private goOn(): Next {
-    const ofUser = [...this.sent.flatMap((one) => one.ofUser), ...this.left];
+    const ofUser = this.unheard();
     return { prompt: [this.added, ...ofUser].join('\n\n'), ofUser };
   }
 
@@ -499,7 +499,7 @@ class CodexTurn {
           next.push(['I agree with the plan. Carry it out.', answer.text].filter(Boolean).join('\n\n'));
         }
       }
-      const messages = signal.aborted ? [] : [...this.left.splice(0), ...this.events.takeMessages()];
+      const messages = signal.aborted ? [] : [...this.unheard(), ...this.events.takeMessages()];
       next.push(...messages);
       ofUser.push(...messages);
       if (!next.length) return;
@@ -514,7 +514,8 @@ class CodexTurn {
     const { approvalPolicy, approvalsReviewer } = this.policy();
     const settings = { model: modelId, reasoning_effort: effortId, developer_instructions: null };
     const end = new Promise<CodexEnd>((resolve) => (this.ended = resolve));
-    this.sent.push({ text: own || READ_TEAM, ofUser });
+    const first = { text: own || READ_TEAM, ofUser };
+    this.sent.push(first);
     const { turn } = await this.peer.call<{ turn: { id: string } }>('turn/start', {
       threadId: this.threadId,
       input: await this.partsOf(own || READ_TEAM, given),
@@ -532,6 +533,7 @@ class CodexTurn {
       return await Promise.race([end, this.peer.closed.then(() => Promise.reject(new PeerEnded()))]);
     } finally {
       this.turnId = null;
+      if (this.sent.includes(first)) this.sent.splice(this.sent.indexOf(first), 1); // All of this turn was about it.
     }
   }
 
@@ -573,17 +575,24 @@ class CodexTurn {
     if (index >= 0) for (const text of this.sent.splice(index, 1)[0]!.ofUser) this.events.got(text);
   }
 
+  /** What it did not show to have when its turn ended. It goes with the next one. */
+  private unheard(): string[] {
+    return [...this.sent.splice(0).flatMap(({ ofUser }) => ofUser), ...this.left.splice(0)];
+  }
+
   private async giveMessages() {
     const all = this.turnId ? this.events.takeMessages() : [];
     // During a turn Codex takes only words of the user. What other agents say goes with the next one.
     const messages = all.filter((one) => !apart(one).count);
     this.left.push(...all.filter((one) => !messages.includes(one)));
     if (!messages.length) return;
-    const input = (await Promise.all(messages.map((one) => this.partsOf(one)))).flat();
-    if (this.turn.signal.aborted) return; // The engine still has them.
     const said = { text: messages[0]!, ofUser: messages };
     this.sent.push(said);
+    const input = (await Promise.all(messages.map((one) => this.partsOf(one)))).flat();
+    // Stopped, and then the engine still has them, or the turn of Codex ended and they went with the next one.
+    if (this.turn.signal.aborted || !this.sent.includes(said)) return;
     await this.peer.call('turn/steer', { threadId: this.threadId, expectedTurnId: this.turnId, input }).catch(() => {
+      if (!this.sent.includes(said)) return;
       this.sent.splice(this.sent.indexOf(said), 1);
       this.left.push(...messages);
     });

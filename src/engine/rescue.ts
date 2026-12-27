@@ -129,7 +129,7 @@ function save(from: string, folder: string) {
       keep(messages, (message) => chats.has(message.chatId), (message) => store.putMessage(message));
       for (const [itemId, problem] of broken) store.setTeamBroken(itemId, problem);
       for (const row of rows.session) if (chats.has(String(row.chatId))) store.setSession(String(row.chatId), String(row.id), row.isEarlier === 1);
-      for (const row of rows.sessionBefore) if (chats.has(String(row.chatId))) store.putKeptSession(String(row.id), String(row.chatId), typeof row.session === 'string' ? row.session : null);
+      for (const row of rows.sessionBefore) if (chats.has(String(row.chatId))) store.putKeptSession(String(row.id), String(row.chatId), typeof row.session === 'string' ? row.session : null, typeof row.prompt === 'string' ? row.prompt : null, row.isOfUser === 1);
       for (const { name, value } of rows.setting) store.setSetting(String(name), String(value));
       // At the start their files are compared with the hash, so what is wrong in here cannot run something.
       const versions = rows.pluginVersion.flatMap((row) => PluginVersion.safeParse(json(row.body)).data ?? []);
@@ -144,7 +144,11 @@ function save(from: string, folder: string) {
       }
       // An Accept that broke off holds git's lock, and only this knows how to finish it.
       for (const row of rows.job) if (json(row.body)) store.putJob(json(row.body) as Job);
-      for (const row of rows.prompt) if (chats.has(String(row.chatId))) store.setPrompt(String(row.chatId), String(row.text));
+      for (const row of rows.prompt) {
+        const chat = chats.get(String(row.chatId));
+        // Older data still has that of the turns that were rewound.
+        if (chat && (row.isOfUser !== undefined || chat.rewoundAt === null)) store.setPrompt(chat.id, String(row.text), row.isOfUser === 1);
+      }
       for (const row of rows.file) {
         const file = Attachment.safeParse(json(row.body)).data;
         if (file && chats.has(String(row.chatId))) store.putFile(file, String(row.chatId));

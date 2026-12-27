@@ -65,6 +65,8 @@ export interface Host {
   /** Goes on with a turn that broke off. As `start` it says false when the limit comes first; then the user is asked. */
   resume(chat: Chat): boolean;
   stop(chatId: string): void;
+  /** What the agent was told and does not have yet does not go to it any more. */
+  forget(chatId: string): void;
   isRunning(chatId: string): boolean;
   /** Since when the agent gives no sign of life, and what it is at. Null when it does not run, or waits for the user. */
   silence(chatId: string): { since: number; doing: { command: string | null; title: string; since: number }[] } | null;
@@ -426,7 +428,9 @@ export class Teams {
     });
     if (add.length || dropped.length) this.hasWork(leadId);
     for (const { id, workerId } of dropped) {
-      if (this.store.chat(workerId)!.lead!.taskId !== id || !this.host.isRunning(workerId)) continue;
+      if (this.store.chat(workerId)!.lead!.taskId !== id) continue;
+      this.host.forget(workerId);
+      if (!this.host.isRunning(workerId)) continue;
       this.freed.add(workerId);
       this.host.stop(workerId);
     }

@@ -247,7 +247,11 @@ test('a version of an agent that Puffin tried is a step, one that it could not t
   await play(5, 'stopped', null, { kind: 'text', from: 'user', text: 'Paint it' }, answer, { kind: 'text', from: 'user', text: 'In blue' }, unsent);
   await expect(view.locator('.told').last()).toContainText('Your last message is not sent yet. The turn ended before Codex got it.');
   await looks('not-sent');
-  await play(6, 'done', null, answer);
+  // Stop can also come before the agent did anything with the first one.
+  await play(6, 'stopped', null, { kind: 'text', from: 'user', text: 'And the door' }, unsent);
+  await expect(view.getByText('Your last message is not sent yet')).toHaveCount(1);
+  await looks('first-not-sent');
+  await play(7, 'done', null, answer);
   await expect(view).not.toContainText('not sent yet');
   await expect(view).toContainText('In blue');
   await expect(view.locator('.told')).toHaveCount(1);

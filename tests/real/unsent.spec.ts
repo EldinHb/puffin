@@ -1,8 +1,9 @@
 import { expect } from '@playwright/test';
-import { rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { delimiter, join } from 'node:path';
 import type { Item } from '../../src/protocol/index.ts';
 import { test, type RealApp } from './app.ts';
+import { standInsOf } from './closed.ts';
 import { run as runAgy } from './scripted-antigravity.ts';
 import { run } from './scripted-codex.ts';
 import { bash, type Asked, type Call } from './scripted-model.ts';
@@ -94,3 +95,70 @@ for (const [isDuring, isKilled] of [[true, false], [false, false], [true, true]]
     test(`antigravity: ${name}`, ({ antigravity: real }) => stopsAfter(real, (script) => real.openAntigravity(script), runAgy(WORK), isDuring, wait, isKilled));
   }
 }
+
+// The agent takes a message, and its turn ends before it showed to have that. What stands between Puffin and the real
+// program here makes that moment: it changes only the lines with this message.
+const HELD = 'The word is KIWI.';
+
+function between(real: RealApp, name: 'claude' | 'codex', toProgram: string, toPuffin = '') {
+  const program = process.env.PATH!.split(delimiter).map((folder) => join(folder, name)).find((path) => existsSync(path))!;
+  mkdirSync(standInsOf(real.home), { recursive: true });
+  writeFileSync(join(standInsOf(real.home), name), `#!${process.execPath}
+const { spawn } = require('node:child_process');
+const child = spawn(${JSON.stringify(realpathSync(program))}, process.argv.slice(2), { stdio: ['pipe', 'pipe', 'inherit'] });
+const lines = (from, each) => require('node:readline').createInterface({ input: from }).on('line', each);
+const send = (line) => child.stdin.write(line + '\\n');
+const tell = (line) => process.stdout.write(line + '\\n');
+let held = null;
+const { existsSync, writeFileSync } = require('node:fs');
+const isFirst = () => !existsSync(__filename + '-seen') && (writeFileSync(__filename + '-seen', ''), true); // Also after Continue.
+lines(process.stdin, (line) => {
+  if (line.includes(${JSON.stringify(HELD)}) && isFirst()) { ${toProgram} }
+  send(line);
+}).on('close', () => child.stdin.end());
+lines(child.stdout, (line) => { tell(line); ${toPuffin} });
+for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => child.kill(signal));
+child.on('exit', (code) => process.exit(code ?? 1));
+`, { mode: 0o755 });
+}
+
+async function endsBefore(real: RealApp, open: (script: Script) => Promise<{ requests: string[] }>, work: Call) {
+  const { requests } = await open(({ results }) => (results ? 'Ready.' : [work]));
+  await real.start('Go.');
+  void real.answerAll(true).catch(() => {});
+  await expect.poll(() => real.output(WORK), { timeout: 60_000 }).toContain('working');
+  await real.ask('sendMessage', { chatId: real.chatId, text: HELD });
+  return requests;
+}
+const timesIn = (request: string) => request.split(HELD).length - 1;
+
+// Later than it gets to end when nothing is left.
+test('claude: a message that goes to it just as it reports its end is still in this turn, once', async ({ real }) => {
+  between(real, 'claude', 'held = line; return;', `if (held !== null && line.includes('"type":"result"')) { const late = held; held = null; setTimeout(() => send(late), 4000); }`);
+  const requests = await endsBefore(real, (script) => real.openScripted(script), bash(WORK));
+  await real.until('Done');
+  expect(timesIn(requests.at(-1)!)).toBe(1);
+  expect(real.chat.turns).toHaveLength(1);
+  expect(real.chat.items.filter(isNotice)).toHaveLength(0);
+});
+
+test('claude: one that it never shows to have is said as not sent, and goes along with Continue', async ({ real }) => {
+  between(real, 'claude', 'return;');
+  const requests = await endsBefore(real, (script) => real.openScripted(script), bash(WORK));
+  await expect.poll(() => real.turn.state, { timeout: 60_000 }).toBe('failed');
+  expect(real.turn.problem?.message).toBe('Claude Code ended without looking at your message.');
+  expect(real.chat.items.filter(isNotice)).toHaveLength(1);
+  await real.ask('continueChat', { chatId: real.chatId });
+  await expect.poll(() => real.turn.number).toBe(2);
+  await real.until('Done');
+  expect(timesIn(requests.at(-1)!)).toBe(1);
+});
+
+test('codex: a message that it took, and that its turn ended without, goes with one more, once', async ({ codex: real }) => {
+  between(real, 'codex', 'tell(JSON.stringify({ id: JSON.parse(line).id, result: { turnId: JSON.parse(line).params.expectedTurnId } })); return;');
+  const requests = await endsBefore(real, (script) => real.openCodex(script), run(WORK));
+  await real.until('Done');
+  expect(timesIn(requests.at(-1)!)).toBe(1);
+  expect(real.chat.turns).toHaveLength(1);
+  expect(real.chat.items.filter(isNotice)).toHaveLength(0);
+});

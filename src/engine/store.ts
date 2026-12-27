@@ -120,6 +120,15 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
   '',
   // Files that the user gave to an agent. Without a chat until the message is sent.
   'create table if not exists file (id text primary key, chatId text, addedAt integer not null, body text not null) strict;',
+  // Going back brings what the agent did not have yet too, as it was before the turn. And of that text it is known whether something of the user is in it.
+  `
+  alter table prompt add column isOfUser integer not null default 0;
+  alter table sessionBefore add column prompt text;
+  alter table sessionBefore add column isOfUser integer not null default 0;
+  update sessionBefore set prompt = (select text from prompt where prompt.chatId = sessionBefore.id)
+    where id in (select id from chat where body ->> 'rewoundAt' is not null);
+  delete from prompt where chatId in (select id from chat where body ->> 'rewoundAt' is not null);
+  `,
 ];
 
 /** An app with a lower one does not open the database. See "What an older version can read" in docs/development.md. */
@@ -470,9 +479,14 @@ export class Store {
     return row ? String(row.text) : null;
   }
 
-  setPrompt(chatId: string, text: string | null) {
+  /** Whether something of the user is in it, so that the chat says that it is not sent. */
+  isPromptOfUser(chatId: string): boolean {
+    return this.db.prepare('select isOfUser from prompt where chatId = ?').get(chatId)?.isOfUser === 1;
+  }
+
+  setPrompt(chatId: string, text: string | null, isOfUser = false) {
     if (text === null) this.db.prepare('delete from prompt where chatId = ?').run(chatId);
-    else this.db.prepare('insert or replace into prompt (chatId, text) values (?, ?)').run(chatId, text);
+    else this.db.prepare('insert or replace into prompt (chatId, text, isOfUser) values (?, ?, ?)').run(chatId, text, Number(isOfUser));
   }
 
   /** All of which the name starts with this, by name. */
@@ -622,13 +636,19 @@ export class Store {
     return this.db.prepare('select isEarlier from session where chatId = ?').get(chatId)?.isEarlier === 1;
   }
 
-  /** Remembers the session of this moment under a name: a turn that begins, or the chat when it is rewound. */
+  /** Remembers the session of this moment, and what the agent does not have yet, under a name: a turn that begins, or the chat when it is rewound. */
   keepSession(name: string, chatId: string) {
-    this.putKeptSession(name, chatId, this.session(chatId));
+    this.putKeptSession(name, chatId, this.session(chatId), this.prompt(chatId), this.isPromptOfUser(chatId));
   }
 
-  putKeptSession(name: string, chatId: string, session: string | null) {
-    this.db.prepare('insert or replace into sessionBefore (id, chatId, session) values (?, ?, ?)').run(name, chatId, session);
+  putKeptSession(name: string, chatId: string, session: string | null, prompt: string | null, isOfUser: boolean) {
+    this.db.prepare('insert or replace into sessionBefore (id, chatId, session, prompt, isOfUser) values (?, ?, ?, ?, ?)').run(name, chatId, session, prompt, Number(isOfUser));
+  }
+
+  /** What the agent did not have yet is that of then again. */
+  bringPromptBack(name: string, chatId: string) {
+    const row = this.db.prepare('select prompt, isOfUser from sessionBefore where id = ?').get(name);
+    this.setPrompt(chatId, typeof row?.prompt === 'string' ? row.prompt : null, row?.isOfUser === 1);
   }
 
   /** Undefined when nothing was remembered, null when there was no session yet. */

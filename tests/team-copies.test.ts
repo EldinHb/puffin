@@ -28,8 +28,12 @@ let heard: string[] = [];
 let reviews: { task: string; text: string }[][] = [];
 const teamAgent = agentThat(async (input, events) => {
   const { prompt, repositories: [{ folder }], team, signal } = input;
-  events.session('talk');
   const text = withoutMarks(prompt ?? '');
+  if (team?.role === 'worker' && text.includes('SILENT')) {
+    heard.push(text);
+    return new Promise<never>((_, fail) => signal.addEventListener('abort', () => fail(new Error('Stopped.'))));
+  }
+  events.session('talk');
   if (team?.role === 'reviewer') {
     events.text('seen', await run('cat *.txt', folder, signal));
     team.review(reviews.shift() ?? []);
@@ -46,7 +50,7 @@ const teamAgent = agentThat(async (input, events) => {
     } else events.text('output', (await run(given === undefined ? then! : first!, folder, signal)) || 'done');
     if (tasks.get(folder)!.includes('is not needed')) team.askLead('This is not needed. What now?');
     else team.handIn('It is done.');
-  } else if (/asks: This is not needed/.test(text)) {
+  } else if (/asks: This is not needed|The user writes:\s*DROP/.test(text)) {
     team!.changeTasks({ add: [], drop: ['Ones task'], give: [] });
   } else if (text.startsWith('{')) {
     events.text('answer', await team!.propose(JSON.parse(text) as Plan));
@@ -518,6 +522,18 @@ test('what a worker did for a task that is dropped does not come in with its nex
   const items = () => client.chat(team.chatId).team!.workers.find((one) => one.chat.title === 'One')!.items;
   await eventually(() => expect(items().length).toBeGreaterThan(0));
   expect(items()).toContainEqual(expect.objectContaining({ kind: 'step', title: 'Keep what was done for the dropped task', about: expect.stringContaining('wrong.txt') as string }));
+});
+
+test('a task that is dropped before its worker had it does not go to the worker again', async () => {
+  const { client, projectId } = await openProject();
+  const plan = JSON.parse(planOf({ One: 'SILENT', Two: 'echo two > two.txt' })) as Plan;
+  plan.tasks.push({ title: 'The next', text: 'echo right > right.txt', worker: 'One', after: [] });
+  const team = await together(client, projectId, JSON.stringify(plan));
+  await eventually(() => expect(heard.filter((text) => text.includes('SILENT'))).toHaveLength(1));
+  await client.ask('sendMessage', { chatId: team.chatId, text: 'DROP' });
+  await isDone(team);
+  expect(heard.filter((text) => text.includes('SILENT'))).toHaveLength(1);
+  expect(heard.filter((text) => text.includes('Your task: The next'))).toHaveLength(1);
 });
 
 test('nor under an earlier task of the same worker that the review sends back', async () => {

@@ -445,6 +445,7 @@ export class Results {
       this.store.keepSession(chatId, chatId);
       const before = this.store.keptSession(turn.id);
       if (before !== undefined) this.store.setSession(chatId, before, true);
+      this.store.bringPromptBack(turn.id, chatId);
       // The result before it holds everything again.
       const last = this.last(chatId);
       if (last?.state === 'replaced' || (last?.state === 'open' && (isAboutUnseen(last.problem) || this.isBehind(chatId)))) this.store.putItem({ ...last, state: 'open', problem: this.troubleOf(last) });
@@ -465,6 +466,7 @@ export class Results {
       this.store.restoreTurns(chatId, rewoundAt);
       also(rewoundAt);
       this.store.setSession(chatId, this.store.keptSession(chatId) ?? null, true);
+      this.store.bringPromptBack(chatId, chatId);
       if (before && this.last(chatId)!.id !== before.id) this.store.putItem({ ...before, state: 'replaced', problem: null });
       if (this.isBehind(chatId)) this.tellUnseen(chatId);
       this.toShow(chatId);

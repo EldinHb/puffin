@@ -152,13 +152,14 @@ test('chats lose the limit that all new ones had, and no question about it stays
   }
   store.close();
   const db = new DatabaseSync(join(folder, 'puffin.db'));
-  db.exec('alter table process drop column mark; drop table task; drop table agentMessage; drop table picture; drop table outsidePlugin; drop table pluginVersion; drop index workerOfChat; pragma user_version = 8'); // As it was then.
+  db.exec('alter table prompt drop column isOfUser; alter table sessionBefore drop column prompt; alter table sessionBefore drop column isOfUser; alter table process drop column mark; drop table task; drop table agentMessage; drop table picture; drop table outsidePlugin; drop table pluginVersion; drop index workerOfChat; pragma user_version = 8'); // As it was then.
   db.close();
   store = new Store(folder);
   expect(chats.map(([id]) => [store.chat(id)!.limit, store.item(`of-${id}`)])).toMatchObject([[null, { state: 'answered', raisedTo: null }], [8, { state: 'open' }], [5.5, { state: 'open' }], [null, { state: 'open' }]]);
   expect(store.changesSince(0)).toBeNull();
 });
 
+const NO_KEPT = 'alter table prompt drop column isOfUser; alter table sessionBefore drop column prompt; alter table sessionBefore drop column isOfUser;';
 const NO_TEAMS = 'drop table task; drop table agentMessage; drop index workerOfChat;';
 const NO_PICTURES = 'drop table picture;';
 const NO_PLUGINS = 'drop table outsidePlugin; drop table pluginVersion;';
@@ -179,7 +180,7 @@ test.each([
   if (hasPictures) store.putPicture('x', 'c', 'data:');
   store.close();
   const db = new DatabaseSync(join(folder, 'puffin.db'));
-  db.exec(`${missing.join('')} pragma user_version = ${version}`);
+  db.exec(`${NO_KEPT} ${missing.join('')} pragma user_version = ${version}`);
   db.close();
   store = new Store(folder);
   expect(store.chat('c')).toBeDefined();
@@ -189,4 +190,21 @@ test.each([
   store.putPicture('new', 'c', 'data:');
   reopen();
   expect([store.task('new')?.id, store.picture('new')?.chatId, store.outsidePlugins()]).toEqual(['new', 'c', []]);
+});
+
+test('data from before that was rewound: what the agent did not have is there again after the undo, and not before', () => {
+  store.putChat(aChat('back', 'p', { rewoundAt: 5 }));
+  store.putChat(aChat('c', 'p'));
+  for (const id of ['back', 'c']) {
+    store.setPrompt(id, `In blue, ${id}`);
+    store.keepSession(id, id);
+  }
+  store.close();
+  const db = new DatabaseSync(join(folder, 'puffin.db'));
+  db.exec(`${NO_KEPT} pragma user_version = 17`);
+  db.close();
+  store = new Store(folder);
+  expect(['back', 'c'].map((id) => store.prompt(id))).toEqual([null, 'In blue, c']);
+  store.bringPromptBack('back', 'back');
+  expect(store.prompt('back')).toBe('In blue, back');
 });
