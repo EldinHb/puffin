@@ -262,7 +262,7 @@ test('what was used adds up over the messages of a turn', () => {
 
 test('a command that Antigravity itself puts in the background has no known end', () => {
   const known: (boolean | undefined)[] = [];
-  const events = { step: (_: string, { state }: Step, isEndKnown?: boolean) => state === 'done' && known.push(isEndKnown), alive: () => {} };
+  const events = { step: (_: string, { state }: Step, isEndKnown?: boolean) => state === 'done' && known.push(isEndKnown), alive: () => {}, chosenModel: () => {} };
   const one = new AntigravityReader(folder, [], events as unknown as TurnEvents, 'gemini-4-neon', 'Neon', () => false);
   for (const [id, rawOutput] of [['a', { output: 'Command exited with code 0.', exit_code: 0 }], ['b', { output: 'It goes on.' }], ['c', 'It goes on.']] as const) {
     one.start({ id, name: 'run_command', args: { CommandLine: 'git push' }, cwd: folder, helper: null });

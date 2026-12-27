@@ -36,17 +36,17 @@ test('a scheduled run is there when it went well, with what came of it, and only
     return chatId;
   };
   const quiet = await run('Read the errors', 'long', 'Done');
-  const busy = await run('Job: old packages', 'Fix the warning', 'Ready to accept');
+  const busy = await run('Look for old packages', 'A job', 'Ready to accept');
   await run('Fails', 'error', 'Failed');
   await client.ask('sendMessage', { chatId: quiet, text: 'long' });
   await until(client, quiet, 'Done');
 
   const all = [
-    { what: 'run', by: 'itself', project: { id: projectId }, chatId: busy, about: 'Job: old packages', facts: ['Its work waits for you.'] },
+    { what: 'run', by: 'itself', project: { id: projectId }, chatId: busy, about: 'Look for old packages', facts: ['Its work waits for you.'] },
     { what: 'run', by: 'itself', project: { id: projectId }, chatId: quiet, about: 'Read the errors', facts: ['It changed nothing.'] },
   ];
   expect((await client.ask('listDone', {})).all).toMatchObject(all);
-  expect(client.messages.flatMap((one) => (one.type === 'change' && one.change.type === 'done' ? [one.change.done.about] : []))).toEqual(['Read the errors', 'Job: old packages']);
+  expect(client.messages.flatMap((one) => (one.type === 'change' && one.change.type === 'done' ? [one.change.done.about] : []))).toEqual(['Read the errors', 'Look for old packages']);
   await eventually(() => expect(client.state.summary!.done).toBe(2));
   client.close();
   stop();

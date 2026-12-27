@@ -1775,9 +1775,9 @@ export class Chats {
         buffer = { itemId, text: buffer.text + piece };
         timer ??= setTimeout(flushLater, TEXT_INTERVAL);
       },
-      step: (key, given) => {
+      step: (key, given, isEndKnown) => {
         begun();
-        showStep(key, given);
+        showStep(key, given, isEndKnown);
       },
       ownStep: (key, given) => {
         running.aliveAt = Date.now();
