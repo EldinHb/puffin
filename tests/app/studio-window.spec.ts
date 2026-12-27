@@ -77,6 +77,7 @@ test('the user says what they want, sees it beside the chat, and installs it', a
   await expect(rights(garden)).toHaveAccessibleName('Add “Tide times”?');
   // Nothing of the plugin lies over the question.
   await expect.poll(async () => (await panels(garden)).map(({ isVisible }) => isVisible)).toEqual([false]);
+  await garden.asked(rights(garden));
   await rights(garden).getByRole('button', { name: 'Add' }).click();
   await expect(view.getByRole('heading', { name: 'Where you find it' })).toBeVisible();
   await expect(view).toContainText('In the + of each pane: “Tide times”');
@@ -123,6 +124,7 @@ test('the work of the chat is accepted before it is installed', async ({ garden 
   await garden.page.locator('#rail').getByRole('button', { name: /^Projects and chats/ }).click();
   await garden.waits('Plugin to look at');
   await foot(garden).getByRole('button', { name: 'Review and install' }).click({ timeout: 20_000 });
+  await garden.asked(rights(garden));
   await rights(garden).getByRole('button', { name: 'Add' }).click();
   await expect(garden.view.getByRole('heading', { name: 'Where you find it' })).toBeVisible();
   await expect(garden.page.locator('.chat')).toContainText('Accepted');
@@ -288,6 +290,7 @@ test('what a plugin tells agents is read before the yes, and its prompts carry i
   const asks = rights(garden);
   await expect(asks).toContainText('Use it before you change something that was decided earlier.');
   await expect(asks).not.toContainText('Tall plants go to the north');
+  await garden.asked(rights(garden));
   await asks.getByRole('button', { name: 'Add' }).press('Enter');
   // Not yet: it leads to what was not read.
   const unfold = asks.getByRole('button', { name: /^Read: Instructions “Planting plan”/ });
@@ -342,6 +345,7 @@ test('pictures', async ({ garden }) => {
   await expect(page.locator('.themesample')).toBeVisible();
   await take('theme');
   await foot(garden).getByRole('button', { name: 'Review and install' }).click();
+  await garden.asked(rights(garden));
   await rights(garden).getByRole('button', { name: 'Add' }).click();
   await expect(garden.view.getByRole('heading', { name: 'Share it' })).toBeVisible();
   await take('installed');

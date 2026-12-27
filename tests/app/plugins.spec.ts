@@ -30,6 +30,7 @@ async function lookAtOwn(garden: Puffin, permissions: unknown[], texts: string[]
 
 async function add(garden: Puffin, address: string) {
   await look(garden, address);
+  await garden.asked(rights(garden));
   await rights(garden).getByRole('button', { name: 'Add' }).click();
   await expect(rights(garden)).toHaveCount(0);
 }
@@ -55,6 +56,7 @@ test('a plugin is looked at, agreed to, updated, set back, removed and brought b
   await page.keyboard.press('Escape');
   await expect(asks).toHaveCount(0);
   await view.getByRole('button', { name: 'See what it wants' }).click();
+  await garden.asked(rights(garden));
   await asks.getByRole('button', { name: 'Add' }).click();
   await expect(garden.tab('App size')).toBeVisible();
   await expect(garden.tab('Add a plugin')).toHaveCount(0);
@@ -75,6 +77,7 @@ test('a plugin is looked at, agreed to, updated, set back, removed and brought b
   await expect(asks.getByRole('listitem').filter({ hasText: /^api\.example\.com/ }).locator('mark')).toHaveCount(1);
   await garden.settled();
   expect.soft((await weakText(page)).weak).toEqual([]);
+  await garden.asked(rights(garden));
   await asks.getByRole('button', { name: 'Update' }).click();
   await expect(view.getByRole('listitem').filter({ hasText: 'In use' })).toContainText('2.0');
   await view.getByRole('button', { name: 'Use version 1.0' }).click();
@@ -87,6 +90,7 @@ test('a plugin is looked at, agreed to, updated, set back, removed and brought b
   await expect(view).toContainText('App size 2.0 may do more than 1.0, which you use now.');
   await expect(view.getByRole('listitem').filter({ hasText: 'In use' })).toContainText('1.0');
   await view.getByRole('button', { name: 'See what it wants' }).click();
+  await garden.asked(rights(garden));
   await asks.getByRole('button', { name: 'Change' }).click();
   await expect(view.getByRole('listitem').filter({ hasText: 'In use' })).toContainText('2.0');
 
@@ -137,6 +141,7 @@ test('a damaged plugin is repaired, and another one in the same place is not tak
   await expect(rights(garden)).toContainText('“Fern” is another plugin, and not an update of “Guest”');
   await garden.settled();
   expect.soft((await weakText(page)).weak).toEqual([]);
+  await garden.asked(rights(garden));
   await rights(garden).getByRole('button', { name: 'Add' }).click();
   await expect(rights(garden)).toHaveCount(0);
   await garden.palette('plugins');
@@ -220,6 +225,7 @@ test('a theme brings its own font: for titles, not for what has to be read as it
 
 test('a plugin whose files changed in the folder of Puffin does not run, says so, and can be repaired or removed', async ({ garden }) => {
   const from = await lookAtOwn(garden, []);
+  await garden.asked(rights(garden));
   await rights(garden).getByRole('button', { name: 'Add' }).click();
   await expect(garden.tab('Own')).toBeVisible();
   const damage = (id: string) => {
@@ -287,6 +293,7 @@ test('what a plugin may read is said in whole sentences: one file, several, and 
   const reads = async (...paths: string[]) => {
     const folder = await lookAtOwn(garden, [{ right: 'files:read', paths }]);
     rmSync(folder, { recursive: true }); // Puffin has read it.
+    await garden.asked(rights(garden));
     await rights(garden).getByRole('button', { name: 'Add' }).click();
     await expect(right).toBeVisible();
   };
@@ -350,6 +357,7 @@ test('the window with rights goes round by keyboard, and keeps its answers in vi
     await inView();
     await goRound();
     // Agreeing goes to what was not read yet, and brings it in view.
+    await garden.asked(rights(garden));
     await yes.press('Enter');
     await expect(unread.first()).toBeFocused();
     await expect(unread.first()).toBeInViewport({ ratio: 0.9 });
@@ -358,6 +366,7 @@ test('the window with rights goes round by keyboard, and keeps its answers in vi
     await expect(asks).toHaveCount(0);
   }
   await garden.view.getByRole('button', { name: 'See what it wants' }).press('Enter');
+  await garden.asked(rights(garden));
   await unread.first().press('Enter');
   await unread.first().press('Enter'); // The other one: this one says “Fold” now.
   await yes.press('Enter');

@@ -3,7 +3,7 @@ import { isEntering } from '../lib/motion.ts';
 import { card, shownSince } from './inbox.ts';
 
 // A second click, or a key, that was meant for what stood there before does nothing to what stands there now.
-// This holds for everything in the Inbox, and for each card in a chat that asks something. Not for `data-steps`:
+// This holds for everything in the Inbox, for each card in a chat that asks something, and for the window with rights. Not for `data-steps`:
 // that only goes from one thing to another, and stands where no answer does.
 
 const LONG_ENOUGH = 400;

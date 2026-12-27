@@ -37,6 +37,7 @@ test('a folder is trusted once before anything runs, and the message waits in th
   // What it brings changes while you look: it says so and shows the new list.
   writeFileSync(join(folder, '.git/hooks/pre-push'), '#!/bin/sh\n', { mode: 0o755 });
   const yes = card.getByRole('button', { name: 'Trust this folder' });
+  await puffin.asked();
   await yes.click();
   await expect(card.getByRole('alert')).toContainText('The folder changed while you were looking.');
   await expect(card).toContainText('pre-push');
@@ -47,6 +48,7 @@ test('a folder is trusted once before anything runs, and the message waits in th
   await expect(card).toContainText('garden-planner');
   await expect(card).not.toContainText('pre-commit');
   await expect(puffin.box).toHaveValue('Print recipes on one page');
+  await puffin.asked();
   await yes.click();
   await expect(card).toHaveCount(0);
   await expect(puffin.box).toBeFocused();
