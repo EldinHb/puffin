@@ -21,10 +21,22 @@ function draw() {
   document.getElementById('work').innerHTML = S.beside ? pane(S.tab, view, 'left:0;right:50.4%;top:0;bottom:0', true) + pane({ kind: 'chat', of: 'question' }, waitingChat(), 'left:50.4%;right:0;top:0;bottom:0', false) : S.split ? pane({ kind: 'chat' }, chatView(), 'left:0;right:400px;top:0;bottom:0', false) + pane(S.tab, view, right, true) : pane(S.tab, view, 'inset:0', true);
   if (was === draw.what) document.querySelectorAll('.scroll').forEach((one, i) => (one.scrollTop = scrolls[i] ?? 0));
   placeAsks(was !== draw.what);
-  if (key) document.querySelector(`[data-key="${CSS.escape(key)}"]`)?.focus();
+  if (key === 'card') toCard();
+  else if (key) document.querySelector(`[data-key="${CSS.escape(key)}"]`)?.focus();
   if (S.consent) document.querySelector('.fullask')?.scrollIntoView({ block: 'nearest' });
   document.querySelector('#float dialog')?.remove();
   if (S.dialog) { document.getElementById('float').insertAdjacentHTML('beforeend', dialogView()); const own = document.querySelector('#float dialog'); own.showModal(); own.addEventListener('cancel', () => { S.dialog = null; }); }
+}
+
+/** The focus goes to the card. From the list it goes on to the main button, but only when that just opens something: a second Enter never decides. */
+function toCard(fromList) {
+  const main = document.querySelector('#work .col .filled');
+  if (fromList && /^(Look at|Open|Start with) /.test(main?.textContent ?? '')) return main.focus();
+  const card = document.querySelector('#work .col :is(.card, .approval)') ?? document.querySelector('#work .col');
+  if (!card) return;
+  card.tabIndex = -1;
+  card.dataset.key = 'card';
+  card.focus();
 }
 
 const go = (kind) => { S.tab = { kind }; S.cat = { pulls: 'git', settings: 'settings', rules: 'settings', projects: 'settings', notices: 'settings', chat: 'chats', plugin: 'plugins', inbox: 'inbox' }[kind]; S.consent = null; };
@@ -99,6 +111,7 @@ document.addEventListener('click', (event) => {
   if (!one) return;
   DO[one.dataset.do](one.dataset.arg, one);
   if (!document.querySelector('.menu')) draw();
+  if (one.dataset.do.startsWith('bundle')) toCard();
 });
 document.addEventListener('submit', (event) => {
   event.preventDefault();
@@ -131,7 +144,7 @@ document.addEventListener('keydown', (event) => {
     return;
   }
   if (!item || event.repeat) return;
-  if (inList && event.key === 'Enter') { event.preventDefault(); return document.querySelector('#work .col :is(.option, .answers button, .filled, .tonal, input)')?.focus(); }
+  if (inList && event.key === 'Enter') { event.preventDefault(); return toCard(true); }
   if (Date.now() - shownAt < 400) return;
   const did = { l: () => later(document.querySelector('[data-key=later-button]')), o: () => DO['open-place'](), r: () => document.querySelector('#work [data-words]')?.focus(), a: () => item.kind === 'approval' && DO.allow(), d: () => item.kind === 'approval' && DO.refuse() }[key] ?? (item.options?.[key - 1] && (() => DO.answer(item.options[key - 1][0])));
   if (!did) return;

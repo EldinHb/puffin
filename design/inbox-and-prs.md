@@ -49,7 +49,7 @@ The test: *is everything you need to judge it on this screen?*
 
 ## Thirty pull requests in an hour
 Picture: `inbox-flood-light-1440.png`. The number says **3**.
-- Three or more of one kind from one project are **one row and count as one**: "14 reviews to look at". It opens as a list with the agent's finding for each, and "Start with the first" goes through them.
+- Three or more of one kind from one project are **one row and count as one**: "14 reviews to look at". It opens as a list with the agent's finding for each, and "Start with the first" goes through them. A line you have begun stays one line until one is left.
 - **There is no "Approve all".**
 - Reviews make no chats in the list of chats. You reach what the agent read and did from the pull request.
 - Two agents review at a time; your own pull requests go first. The rest says "Waits for its turn".
@@ -67,7 +67,7 @@ Picture: `inbox-flood-light-1440.png`. The number says **3**.
 | --- | --- |
 | Control B, then I | Open the Inbox from anywhere, at the first row |
 | J, K, or arrows in the list | Next, previous |
-| Enter | From the list into the card |
+| Enter | From the list into the card: to its main button when that only opens something (a result, a pull request, a schedule), else to the card itself |
 | 1 to 9 | Choose that answer |
 | A, D | Allow once, don't allow. Only for an approval |
 | R | Write your own answer |
@@ -76,6 +76,7 @@ Picture: `inbox-flood-light-1440.png`. The number says **3**.
 
 - **Letters work only in the Inbox**, never while you type, never by holding a key, and not in the first 0.4 seconds of a new card.
 - **No letter** for Always allow, Approve, Push and answer, Merge and Post. Those need Enter on their button.
+- **A second Enter never decides.** On an approval, a question, a plan, or a button that sends something, such as Approve, Merge or Post, Enter from the list stops at the card: nobody allows or answers what they did not read.
 - Focus stays where it was, in the list or on the card. A screen reader hears "Allowed. Next: noor and the agent do not agree, 2 of 5".
 - F6 and Tab work as everywhere. Settings, Keyboard lists these keys. Command K gets "Inbox" and "Pause pull requests".
 
