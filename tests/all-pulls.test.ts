@@ -90,6 +90,23 @@ test.each([
   await eventually(() => expect(now().places[0]!.wrong).toBeNull());
 });
 
+test('more than one page of them stays current, and one that is too far down says since when', async () => {
+  const all = Array.from({ length: 53 }, (_, index) => pull(index + 1));
+  const { of, now } = await listed();
+  expect(now().pulls).toHaveLength(53);
+  Object.assign(all[52]!, { title: 'Another title', checks: 'FAILURE' });
+  await eventually(() => expect(of(53)).toMatchObject({ source: { title: 'Another title' }, checks: 'failed' }));
+  expect(of(53)!.asOf).toBeUndefined();
+  repo.tooFar = [53];
+  await eventually(() => expect(of(53)!.asOf).toBeGreaterThan(Date.now() - 60_000));
+  const { asOf } = of(53)!;
+  const at = now().places[0]!.lookedAt!;
+  await eventually(() => expect(now().places[0]!.lookedAt).toBeGreaterThan(at));
+  expect(of(53)!.asOf).toBe(asOf);
+  repo.tooFar = [];
+  await eventually(() => expect(of(53)!.asOf).toBeUndefined());
+}, 120_000);
+
 test('it asks nothing while nobody looks and agents are off, and goes on when they are on', async () => {
   pull(1);
   const { client, repositoryId } = await opened();
@@ -135,6 +152,17 @@ describe('by hand', () => {
     expect(one.threads![0]!.comments).toHaveLength(2);
     expect(one.threads![0]!.comments[1]!.body).toBe(`Because.\n\n<!-- puffin-user:${sendId} -->`);
     expect((await read(client)).said[1]).toMatchObject({ isMine: true, isByAgent: false });
+  });
+
+  test('a reply that is asked twice while GitHub is slow is there once', async () => {
+    const one = pull(1, { threads: [thread('T1')] });
+    const { client } = await listed();
+    github.holds = (name) => (/replies/.test(name) ? new Promise((go) => setTimeout(go, 400)) : undefined);
+    const reply = () => client.call(plugin, 'reply', { url: `${URL}1`, threadId: 'T1', sendId, text: 'Because.' });
+    const [first, second] = await Promise.all([reply(), reply()]);
+    expect(second).toEqual(first);
+    expect(one.threads![0]!.comments).toHaveLength(2);
+    github.holds = () => undefined;
   });
 
   test('a reply with something like a key goes only when the user means it', async () => {

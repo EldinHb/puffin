@@ -251,6 +251,65 @@ describe('by itself', () => {
     expect(commits()).toBe(2);
     expect(turns[1]!.prompt).toContain('Hello');
   });
+
+  test('it does not wait for a round that waits itself with nothing sent, and the round says why', async () => {
+    const on = await turnedOn();
+    const { client, home } = on;
+    works(async (input) => {
+      if (!input.isAlone) return;
+      write('a.txt', 'better\n', input.repositories[0].folder);
+      if (turns.length === 1) await client.call(plugin, 'pausePulls', { isPaused: true });
+      await answers(input, {});
+    });
+    says('Make it better.');
+    await eventually(() => expect(rounds(on)[0]).toMatchObject({ state: 'sending', isPaused: true, holdsChat: false }));
+    await client.ask('sendMessage', { chatId: home(), text: 'How far is it?' });
+    await eventually(() => expect(turns.at(-1)!.prompt).toContain('How far is it?'));
+    expect([commits(), client.chat(home()).chat.waiting]).toEqual([1, []]);
+    await client.call(plugin, 'pausePulls', { isPaused: false });
+    await ended(on);
+    expect(commits()).toBe(2);
+  });
+
+  test('the same while GitHub is away, but not when a part of the round is there', async () => {
+    const on = await turnedOn();
+    const { client, home } = on;
+    works(async (input) => {
+      if (!input.isAlone) return;
+      write('a.txt', `${turns.length}\n`, input.repositories[0].folder);
+      github.fail(turns.length === 1 ? /^Full$/ : /replies/, 'away', 100_000);
+      await answers(input, {});
+    });
+    says('Make it better.');
+    await eventually(() => expect(rounds(on)[0]).toMatchObject({ problem: { code: 'github-unavailable' }, holdsChat: false }));
+    await client.ask('sendMessage', { chatId: home(), text: 'How far is it?' });
+    await eventually(() => expect(turns.at(-1)!.prompt).toContain('How far is it?'));
+    github.faults.length = 0;
+    await ended(on);
+
+    says('And this.');
+    await eventually(() => expect(rounds(on)[1]).toMatchObject({ state: 'sending', pushed: {}, problem: { code: 'github-unavailable' }, holdsChat: true }));
+    const before = turns.length;
+    await client.ask('sendMessage', { chatId: home(), text: 'And now?' });
+    await sleep(400);
+    expect([turns.length, client.chat(home()).chat.waiting.map(({ text }) => text)]).toEqual([before, ['And now?']]);
+    github.faults.length = 0;
+    await eventually(() => expect(turns.at(-1)!.prompt).toContain('And now?'));
+  });
+
+  test('a thread that GitHub does not let Puffin solve stays open, and the round says so', async () => {
+    const on = await turnedOn();
+    works(fixes);
+    github.fail(/^Resolve$/, { status: 403, body: { message: 'Must have write access.' } });
+    const thread = says('Make it better.');
+    await ended(on);
+    expect(thread.resolved).toBe(false);
+    expect(rounds(on)[0]!.answers).toMatchObject([{ isResolved: false }]);
+    const { client, home } = on;
+    await client.ask('sendMessage', { chatId: home(), text: 'What was done?' });
+    await eventually(() => expect(turns).toHaveLength(2));
+    expect(turns[1]!.prompt).not.toContain('Its thread is solved');
+  });
 });
 
 describe('prepare, then ask me', () => {
@@ -502,6 +561,73 @@ describe('stopping it', () => {
     await eventually(() => expect(thread.resolved).toBe(true));
     await sleep(300);
     expect([commits(), thread.comments.length, turns.length]).toEqual([2, 2, 1]);
+  });
+
+  test('a round that the pause held before anything went asks after a restart, when the user wants to be asked now', async () => {
+    const on = await turnedOn();
+    works(async (input) => {
+      write('a.txt', 'better\n', input.repositories[0].folder);
+      await on.client.call(plugin, 'pausePulls', { isPaused: true });
+      await answers(input, {});
+    });
+    says('Make it better.');
+    await eventually(() => expect(rounds(on)[0]).toMatchObject({ state: 'sending' }));
+    await sleep(300);
+    stop();
+    await run();
+    const client = await online();
+    const one = await follow(client);
+    await eventually(() => expect(one()?.status).toEqual({ is: 'paused' }));
+    await client.call(plugin, 'setPulls', { repositoryId: on.repositoryId, isOn: true, own: 'prepare' });
+    await client.call(plugin, 'pausePulls', { isPaused: false });
+    await client.ask('loadChat', { chatId: one()!.chat!.chatId });
+    await asked({ ...on, client, one }, 'ready');
+    expect(commits()).toBe(1);
+  });
+
+  // 1 and 2 are looks at what came in meanwhile, and 3 is the one right before the answer goes.
+  test.each((['prepare', 'nothing'] as const).flatMap((own) => [1, 2, 3].map((at) => [own, at] as const)))('the user chooses “%s” during look %i of a round that is ready to go: nothing goes', async (own, at) => {
+    const on = await turnedOn();
+    works((input) => answers(input, { kind: 'answer', text: 'Because it is warmer.' }));
+    let looks = 0;
+    github.holds = (name) => (name === 'Full' && turns.length === 1 && ++looks === at ? on.client.call(plugin, 'setPull', { url: URL, own }).then(() => {}) : undefined);
+    const thread = says('Why?');
+    if (own === 'prepare') await asked(on, 'ready');
+    else await eventually(() => expect(itemsIn(on.client, homeOf(on)).find(({ kind }) => kind === 'round')).toMatchObject({ state: 'stopped' }));
+    await sleep(300);
+    expect([looks >= at, thread.comments.length, turns.length]).toEqual([true, 1, 1]);
+    github.holds = () => undefined;
+  });
+
+  test('the same for a push: chosen while Puffin asks the remote, nothing is pushed', async () => {
+    let looks = 0;
+    stop();
+    await run({
+      ...plugin,
+      start: (host) => plugin.start({ ...host, remote: { ...host.remote, tip: async (...place) => {
+        const there = await host.remote.tip(...place);
+        if (turns.length === 1 && looks++ === 0) await on.client.call(plugin, 'setPull', { url: URL, own: 'prepare' });
+        return there;
+      } } }),
+    });
+    const on = await turnedOn();
+    works(fixes);
+    says('Make it better.');
+    await asked(on, 'ready');
+    await sleep(300);
+    expect([looks, commits()]).toEqual([1, 1]);
+  });
+
+  test('an agent that is still at work when the user pauses is shown as at work', async () => {
+    const on = await turnedOn();
+    const go = waits();
+    says('Make it better.');
+    await eventually(() => expect(turns).toHaveLength(1));
+    await on.client.call(plugin, 'pausePulls', { isPaused: true });
+    await sleep(200);
+    expect(on.one()!.status).toMatchObject({ is: 'works' });
+    go();
+    await eventually(() => expect(on.one()!.status).toEqual({ is: 'paused' }));
   });
 
   test('a yes of the user goes out while it is paused', async () => {

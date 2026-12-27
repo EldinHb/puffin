@@ -860,6 +860,12 @@ export const RoundItem = z.object({
   askedAgain: z.array(z.string()),
   /** "ready": it waits for a yes. "stopped": a "watch" item says why. What was sent until then is in here. */
   state: z.enum(['working', 'ready', 'sending', 'done', 'stopped']),
+  /** The next three only count while it is "working" or "sending". Why it does not go on now; it tries again by itself. */
+  problem: Problem.nullable().optional(),
+  /** The user paused pull requests, so nothing of it goes out before Go on. */
+  isPaused: z.boolean().optional(),
+  /** What the user writes in this chat waits until the round is over. `problem` or `isPaused` says why that takes longer. */
+  holdsChat: z.boolean().optional(),
 });
 export type RoundItem = z.infer<typeof RoundItem>;
 

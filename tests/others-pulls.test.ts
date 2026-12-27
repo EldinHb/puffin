@@ -156,6 +156,20 @@ describe('reading', () => {
     await is(on, 'reviewed');
   });
 
+  test.each(['by itself', 'when the user asks'])('a review after an unexpected fault is not left as it is: %s', async (how) => {
+    theirs();
+    reviews();
+    github.fail(/^Accounts$/, { says: { data: { repository: { pullRequest: { headRepository: null } } } } });
+    const on = await turnedOn(how === 'by itself' ? {} : { isOn: false });
+    if (how !== 'by itself') {
+      await eventually(() => expect(on.one()).toBeDefined());
+      await on.client.call(plugin, 'reviewPull', { url: URL });
+      await eventually(() => expect(on.one()!.problem).not.toBeNull());
+      await on.client.call(plugin, 'reviewPull', { url: URL });
+    }
+    await is(on, 'reviewed');
+  });
+
   test('two are read at a time, and the others wait for their turn', async () => {
     const go = Promise.withResolvers<void>();
     works(async (input) => {

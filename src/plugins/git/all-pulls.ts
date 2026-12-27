@@ -42,6 +42,8 @@ export interface Worker {
   seen?(place: Place, pulls: Facts[]): void;
   /** The user chose something else, or let everything go on. */
   judge?(): void;
+  /** The user paused everything. */
+  paused?(): void;
 }
 
 export interface Place {
@@ -167,7 +169,10 @@ export class AllPulls {
   pause(isPaused: boolean) {
     this.tools.out.setPaused(isPaused);
     if (!isPaused) this.judge(); // What was true before the pause may not be so any more.
-    else this.changed();
+    else {
+      for (const worker of this.workers) worker.paused?.();
+      this.changed();
+    }
   }
 
   // ---- Looking ----
@@ -252,13 +257,14 @@ export class AllPulls {
     for (const [index, same] of byName.entries()) {
       const answer = found.repositories[index];
       for (const one of same) {
+        const before = one.lookedAt;
         Object.assign(one, { login: found.login, lookedAt: now, nextAt: now + (this.settingsOf(one.repositoryId).isOn ? this.paces.on : this.paces.seen) });
         if (!answer) {
           one.wrong = { is: 'other', until: null, problem: { code: 'not-found', message: `GitHub has no repository ${named(one.at)}, or does not show it to your account.`, fix: 'Look at the address with `git remote -v`, and with `gh auth status` which account is signed in.' } };
           continue;
         }
         Object.assign(one, { wrong: null, repository: answer.repository });
-        const pulls = [...answer.pulls, ...(await this.goneFrom(one, answer.pulls))];
+        const pulls = [...answer.pulls, ...(await this.goneFrom(one, answer.pulls, before))];
         this.facts.set(one.repositoryId, pulls);
         for (const worker of this.workers) worker.seen?.(one, pulls);
       }
@@ -266,16 +272,17 @@ export class AllPulls {
   }
 
   /** Those that were open a moment ago: merged, closed, or only further down than Puffin reads. */
-  private async goneFrom(place: Place, pulls: Facts[]): Promise<Facts[]> {
+  private async goneFrom(place: Place, pulls: Facts[], before: number | null): Promise<Facts[]> {
     const gone = (this.facts.get(place.repositoryId) ?? []).filter(({ url }) => !pulls.some((one) => one.url === url));
     if (!gone.length) return [];
     const now = await askShort(this.tools.github, gone.map(({ number }) => ({ at: place.at, number }))).catch(() => null);
-    if (!now) return gone; // The next look tells.
+    const asOf = (one: Facts): Facts => ({ ...one, asOf: one.asOf ?? before ?? Date.now() });
+    if (!now) return gone.map(asOf); // The next look tells.
     for (const [index, one] of gone.entries()) {
       const state = now[index]?.state;
       if (state === 'MERGED' || state === 'CLOSED') this.finish({ ...this.shown(place, one), status: { is: state === 'MERGED' ? 'merged' : 'closed' }, state: state === 'MERGED' ? 'merged' : 'closed', since: Date.now() });
     }
-    return gone.filter((_, index) => now[index]?.state === 'OPEN');
+    return gone.filter((_, index) => now[index]?.state === 'OPEN').map(asOf);
   }
 
   private finish(pull: AnyPull) {
@@ -339,7 +346,7 @@ export class AllPulls {
   alsoFrom = (repositoryId: string) => (this.tools.host.store.get(`pulls-from:${repositoryId}`) ?? []) as string[];
 
   private shown({ repositoryId }: Place, facts: Facts): AnyPull {
-    const { url, repository, number, title, author, isMine, isDraft, updatedAt, branch, base, head, lines, files, review, checks, openThreads, asksYou } = facts;
+    const { url, repository, number, title, author, isMine, isDraft, updatedAt, branch, base, head, lines, files, review, checks, openThreads, asksYou, asOf } = facts;
     const settings = this.settingsOf(repositoryId);
     const doing = this.workers.map((worker) => worker.doing(facts, settings)).find((one) => one !== null) ?? { status: byGitHub(facts), problem: null, chat: null, workId: null };
     const home = doing.chat ? null : this.homeOf(url);
@@ -349,7 +356,7 @@ export class AllPulls {
     this.changedAt.set(url, { is: doing.status.is, at: since });
     return {
       source: { kind: 'pull-request', url, repository, number, title }, repositoryId, author, isMine, isDraft, state: 'open', branch, base, updatedAt, head, lines, files, review, checks, openComments: openThreads, asksYou,
-      ...doing, chat, since, own: isMine ? this.ownOf(url, settings) : null,
+      ...doing, chat, since, own: isMine ? this.ownOf(url, settings) : null, ...(asOf && { asOf }),
     };
   }
 }

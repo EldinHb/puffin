@@ -10,7 +10,7 @@ import { isSame, named, NotDone, type Address } from './github.ts';
 import { IsPaused, Unsure } from './outward.ts';
 import type { Facts } from './pull-facts.ts';
 import {
-  asShown, branchIn, checksOf, commentsOf, describe, errandOf, fewOf, hashOf, ifRefused, instructionsFor, isCheck, isOpen, isSolved, isHalf, isUnsent, KEY, LEFT, LEFT_OLDER, MARK, markOf, marksIn, messageFrom, newRound, noAgent, notOfAgent, notPlain, placeOf, placesIn, refFor, shown, threadsOf, unitOf, WHY, wordOf,
+  asShown, branchIn, checksOf, commentsOf, describe, errandOf, fewOf, hashOf, ifRefused, instructionsFor, isCheck, isOpen, isSolved, isBegun, isHalf, isUnsent, KEY, LEFT, LEFT_OLDER, MARK, markOf, marksIn, messageFrom, newRound, noAgent, notOfAgent, notPlain, placeOf, placesIn, refFor, shown, threadsOf, unitOf, WHY, wordOf,
   type Before, type Kept, type Kind, type OwnPull, type Part, type Round, type Unit, type Why,
 } from './rounds.ts';
 import { askAboutKeys, keyIn, sensitiveIn } from './sensitive.ts';
@@ -88,6 +88,9 @@ export class Watching {
    * for each time that counts: otherwise somebody who keeps working in Puffin would never get the card.
    */
   private readonly hurried = new Map<string, 'waits' | 'tried'>();
+
+  /** By address: the user chose something else right before it went out. */
+  private readonly judgesAgain = new Set<string>();
 
   /** The rounds and reviews of the list that are going on. */
   private readonly atWork: AtOnce;
@@ -260,7 +263,8 @@ export class Watching {
     if (card) return { ...about, status: card.why === 'ready' ? { is: 'ready' } : card.why === 'left' ? { is: 'left', who } : { is: 'stopped', why: card.why } };
     if (problem) return { ...about, status: { is: 'trouble' } };
     if (round) {
-      if (this.tools.out.isPaused() && !round.isYes) return { ...about, status: { is: 'paused' } };
+      // An agent that is at work ends its turn.
+      if (this.isHeldByPause(round) && !(this.busy.has(facts.url) && (round.phase === 'agent' || round.phase === 'check'))) return { ...about, status: { is: 'paused' } };
       if (round.phase === 'sending') return { ...about, status: { is: 'sends' } };
       if (own && round.phase === 'begin' && !this.atWork.has(facts.url)) return { ...about, status: { is: 'turn' } };
       const checks = round.units.filter(({ kind }) => kind === 'check').length;
@@ -329,12 +333,28 @@ export class Watching {
     return own.homeId;
   }
 
+  /** Not while the round itself waits and nothing of it is out: that can take days. */
+  private holdsChat = ({ round, card, hasEnded, problem }: Kept) =>
+    round !== null && round.phase !== 'begin' && !card && !hasEnded && !(isUnsent(round) && (problem !== null || this.isHeldByPause(round)));
+  private isHeldByPause = (round: Round) => this.tools.out.isPaused() && !round.isYes;
+
+  /** The user paused everything. What waits for that says so. */
+  paused() {
+    for (const one of this.all.values()) if (one.own && !one.hasEnded) this.showWait(one);
+  }
+
+  /** Why its round waits is something else now. */
+  private showWait(one: Kept) {
+    this.rest(one);
+    if (one.round && this.tools.host.chats.item(one.round.itemId)) this.show(one);
+  }
+
   /** While a round is going on, what the user writes in their chat waits. */
   private rest(one: Kept) {
-    const { own, round, card, hasEnded, source: { url } } = one;
-    const isGoingOn = own?.homeId && round && round.phase !== 'begin' && !card && !hasEnded;
-    if (isGoingOn && !this.resting.has(url)) this.resting.set(url, this.tools.host.chats.rest(own.homeId!));
-    if (!isGoingOn) {
+    const { own, source: { url } } = one;
+    const holds = own?.homeId && this.holdsChat(one);
+    if (holds && !this.resting.has(url)) this.resting.set(url, this.tools.host.chats.rest(own.homeId!));
+    if (!holds) {
       this.resting.get(url)?.();
       this.resting.delete(url);
     }
@@ -354,7 +374,7 @@ export class Watching {
     // Not before its own turn began: it would stand in the one before.
     if (round && (hasTurn || own || host.chats.item(round.itemId)) && (!own || round.phase !== 'begin' || host.chats.item(round.itemId))) {
       put(round.itemId, {
-        kind: 'round', source, round: one.rounds + 1, comments: commentsOf(round.units), threads: threadsOf(round.units), ...(own && { mostRounds: one.mostRounds, workId: one.chatId, checks: checksOf(round.units) }), files: round.work?.files ?? [], tests: round.tests,
+        kind: 'round', source, round: one.rounds + 1, comments: commentsOf(round.units), threads: threadsOf(round.units), ...(own && { mostRounds: one.mostRounds, workId: one.chatId, checks: checksOf(round.units), problem: one.problem, isPaused: this.isHeldByPause(round), holdsChat: this.holdsChat(one) }), files: round.work?.files ?? [], tests: round.tests,
         pushed: round.push === 'done' && round.work ? { commit: round.work.commit, branch: one.branch, at: round.pushedAt! } : null,
         answers: round.answers.filter(({ number }) => unitOf(round, number).kind !== 'check').map(({ number, text }) => ({ commentId: unitOf(round, number).parts.at(-1)!.id, text: own && !round.sent[number] ? text : signed(text, signature), url: round.sent[number]?.url ?? null, isResolved: round.sent[number]?.isResolved ?? false })),
         askedAgain: Object.entries(round.askAgain ?? {}).flatMap(([login, isDone]) => (isDone ? [login] : [])), state: card?.why === 'ready' ? 'ready' : card || one.hasEnded ? 'stopped' : round.phase === 'sending' ? 'sending' : 'working',
@@ -445,14 +465,30 @@ export class Watching {
           this.save(one);
         }
       } catch (error) {
-        // The list of all goes on with it at once after the pause.
-        if (error instanceof IsPaused) one.nextAt = Date.now() + (one.own ? this.paces.full : this.paces.tick);
+        if (error instanceof IsPaused) this.heldBack(one);
         else if (!one.own || this.goesOn(one)) this.trouble(one, error);
       } finally {
         this.busy.delete(url);
         this.atWork.give(url);
+        if (this.judgesAgain.delete(url)) this.later(0);
       }
     })());
+  }
+
+  /** What did not go out is stored as that, or after a restart it would count as sent. */
+  private heldBack(one: Kept) {
+    if (this.stopping.signal.aborted) return;
+    const isPaused = this.tools.out.isPaused();
+    // The list of all goes on with it at once after the pause. Without one the user chose something else, so it is judged again now.
+    one.nextAt = !one.own ? Date.now() + this.paces.tick : isPaused ? Date.now() + this.paces.full : 0;
+    try {
+      if (one.own && !isPaused && !this.goesOn(one)) return this.putDown(one);
+      this.save(one);
+      if (!one.hasEnded) this.show(one);
+    } catch (fault) {
+      this.tools.host.fault('storing what a watch knows', fault);
+    }
+    if (one.own && !isPaused) this.judgesAgain.add(one.source.url);
   }
 
   /** The agent is signed in, as far as it knows itself. While it says no nothing starts, everything stays as it is, and it is asked again. */
@@ -832,6 +868,10 @@ export class Watching {
       return false;
     }
     // Hours can have gone by since the work was looked at: a pause, sleep, or a yes that came late.
+    if (!one.own && isUnsent(round) && (await this.full(one)).state !== 'OPEN') {
+      this.finish(one);
+      return false;
+    }
     if (one.own && isUnsent(round) && (await this.joins(one, round))) return true;
     if (one.own && isUnsent(round) && this.does(one) === 'prepare' && !round.isYes) {
       round.phase = 'check';
@@ -854,7 +894,12 @@ export class Watching {
   }
 
   /** Asked right before each thing goes out, because the user can turn it off while Puffin waits for an answer of GitHub. */
-  private mayStill = (one: Kept, round: Round) => () => one.round === round && !one.hasEnded;
+  private mayStill = (one: Kept, round: Round) => () => {
+    if (one.round !== round || one.hasEnded) return false;
+    if (!one.own || isBegun(round)) return true;
+    const does = this.does(one);
+    return does === 'by-itself' || (does === 'prepare' && round.isYes === true);
+  };
 
   private closeRound(one: Kept, round: Round) {
     this.show(one);
@@ -952,10 +997,11 @@ export class Watching {
         // Somebody wrote more in it since. That is for the next round, and it would be out of sight.
         const isLast = talk.said.at(-1)!.raw.includes(markOf(this.installation, round.id, number));
         if (!talk.canResolve || !isLast) continue;
-        await out.send({
+        const isTaken = await out.send({
           ...errand, what: 'solve', find: async () => ((await this.full(one)).talks.find(({ id }) => id === unit.talkId)?.isResolved || null),
           go: (ticket) => github.change(ticket, one.at, WATCH_QUESTIONS.resolve, { thread: unit.talkId }).then(() => true as const),
         }).catch(ifRefused);
+        if (!isTaken) continue; // It stays open, for the people there.
       }
       sent.isResolved = true;
       if (one.own) one.own.solved = [...new Set([...one.own.solved, unit.talkId])];
@@ -1037,6 +1083,7 @@ export class Watching {
       if (!this.goesOn(one)) {
         if (one.round || one.card) this.putDown(one);
       } else if (!one.card) one.nextAt = 0;
+      this.showWait(one);
     }
     this.later(0);
   }

@@ -400,6 +400,18 @@ test('merging it ends the watch, and turning it off stops the agent at once', as
   expect(rounds(client, next)).toEqual([]);
 });
 
+test('one that is merged while the agent works gets no push and no answer', async () => {
+  const { client, chatId } = await watched();
+  works(async (input) => {
+    pull.state = 'MERGED';
+    await fixes(input, undefined as never);
+  });
+  thread('Make it better.');
+  await eventually(() => expect(rounds(client, chatId)[0]).toMatchObject({ state: 'stopped' }));
+  await looks();
+  expect([turns.length, commits(), written()]).toEqual([1, 1, []]);
+});
+
 test('another account, a pull request of someone else, and an agent that cannot be held do nothing', async () => {
   pull.author = 'noor';
   expect(await refusal(watched())).toContain('Only your own');

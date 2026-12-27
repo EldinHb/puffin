@@ -6,6 +6,8 @@ import { named, type Address, type GitHub } from './github.ts';
 // them. What an approval and a merge will need is in it too, so that it is known from the start.
 
 const MOST = 50;
+/** Of the largest repositories the rest stays as it was, and says since when. */
+const MOST_PAGES = 6;
 /** In one question, so that GitHub has time for it. */
 const AT_ONCE = 5;
 
@@ -18,9 +20,9 @@ const FACTS = `number url title isDraft state createdAt updatedAt headRefName he
 
 const each = (count: number) => Array.from({ length: count }, (_, n) => n);
 export const FACTS_QUESTIONS = {
-  open: (count: number) => `query Open($asks: String!, ${each(count).map((n) => `$owner${n}: String!, $name${n}: String!`).join(', ')}) { viewer { login }
+  open: (count: number) => `query Open($asks: String!, ${each(count).map((n) => `$owner${n}: String!, $name${n}: String!, $after${n}: String`).join(', ')}) { viewer { login }
     search(first: 100, type: ISSUE, query: $asks) { nodes { ... on PullRequest { url } } }
-    ${each(count).map((n) => `r${n}: repository(owner: $owner${n}, name: $name${n}) { nameWithOwner pullRequests(first: ${MOST}, states: OPEN, orderBy: { field: UPDATED_AT, direction: DESC }) { nodes { ${FACTS} } } }`).join('\n')} }`,
+    ${each(count).map((n) => `r${n}: repository(owner: $owner${n}, name: $name${n}) { nameWithOwner pullRequests(first: ${MOST}, after: $after${n}, states: OPEN, orderBy: { field: UPDATED_AT, direction: DESC }) { pageInfo { hasNextPage endCursor } nodes { ${FACTS} } } }`).join('\n')} }`,
 };
 
 interface Person {
@@ -85,6 +87,8 @@ export interface Facts {
   verdicts: { login: string; isBot: boolean; isYes: boolean; canWrite: boolean; commit: string | null }[];
   /** GitHub merges it by itself once it is approved. */
   mergesItself: boolean;
+  /** Not in the newest answer, so this is how it was then. */
+  asOf?: number;
 }
 
 export interface Found {
@@ -99,18 +103,26 @@ const person = (one: Person | null) => ({ login: one?.login ?? 'ghost', isBot: o
 
 /** All must be on the same computer. */
 export async function askOpen(github: GitHub, places: Address[]): Promise<Found> {
-  const parts = each(Math.ceil(places.length / AT_ONCE)).map((n) => places.slice(n * AT_ONCE, (n + 1) * AT_ONCE));
   const found: Found = { login: '', repositories: [] };
-  for (const part of parts) {
-    const given = Object.fromEntries(part.flatMap(({ owner, name }, n) => [[`owner${n}`, owner], [`name${n}`, name]]));
-    // Of a team that is asked only this says whether the user is in it.
-    const answer = await github.ask<Record<string, unknown> & { viewer: { login: string }; search: { nodes: ({ url?: string } | null)[] } | null }>(places[0]!, FACTS_QUESTIONS.open(part.length), { asks: `is:pr is:open review-requested:@me ${part.map((at) => `repo:${named(at)}`).join(' ')}`, ...given });
-    const asks = new Set((answer.search?.nodes ?? []).flatMap((one) => one?.url ?? []));
-    found.login = answer.viewer.login;
-    for (const n of part.keys()) {
-      const one = answer[`r${n}`] as { nameWithOwner: string; pullRequests: { nodes: (Node | null)[] } } | null;
-      found.repositories.push(one && { repository: one.nameWithOwner, pulls: one.pullRequests.nodes.flatMap((node) => (node ? [factsOf(node, one.nameWithOwner, found.login, asks)] : [])) });
+  let left = places.map((at, index): { at: Address; index: number; after: string | null } => ({ at, index, after: null }));
+  for (let page = 0; left.length && page < MOST_PAGES; page++) {
+    const next: typeof left = [];
+    for (const part of each(Math.ceil(left.length / AT_ONCE)).map((n) => left.slice(n * AT_ONCE, (n + 1) * AT_ONCE))) {
+      const given = Object.fromEntries(part.flatMap(({ at, after }, n) => [[`owner${n}`, at.owner], [`name${n}`, at.name], [`after${n}`, after]]));
+      // Of a team that is asked only this says whether the user is in it.
+      const answer = await github.ask<Record<string, unknown> & { viewer: { login: string }; search: { nodes: ({ url?: string } | null)[] } | null }>(places[0]!, FACTS_QUESTIONS.open(part.length), { asks: `is:pr is:open review-requested:@me ${part.map(({ at }) => `repo:${named(at)}`).join(' ')}`, ...given });
+      const asks = new Set((answer.search?.nodes ?? []).flatMap((one) => one?.url ?? []));
+      found.login = answer.viewer.login;
+      for (const [n, { at, index }] of part.entries()) {
+        const one = answer[`r${n}`] as { nameWithOwner: string; pullRequests: { pageInfo: { hasNextPage: boolean; endCursor: string | null }; nodes: (Node | null)[] } } | null;
+        const known = found.repositories[index]?.pulls ?? [];
+        // One that moves up while Puffin turns the page comes twice.
+        const pulls = (one?.pullRequests.nodes ?? []).flatMap((node) => (node && !known.some(({ url }) => url === node.url) ? [factsOf(node, one!.nameWithOwner, found.login, asks)] : []));
+        found.repositories[index] = one && { repository: one.nameWithOwner, pulls: [...known, ...pulls] };
+        if (one?.pullRequests.pageInfo.hasNextPage) next.push({ at, index, after: one.pullRequests.pageInfo.endCursor });
+      }
     }
+    left = next;
   }
   return found;
 }

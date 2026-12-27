@@ -69,11 +69,13 @@ export interface Repo {
   runs?: Check[];
   /** Who can write there, beside the user. */
   writers: string[];
+  /** Numbers of open ones that are further down than Puffin reads. */
+  tooFar?: number[];
   issues: { number: number; title: string; body: string; author: string; comments: string[] }[];
 }
 
 /** What happens instead of the next answer to this kind of request. "lost": it is done, and nobody hears it. */
-type Fault = { at: RegExp; how: 'lost' | 'away' | { status: number; body: object } | 'signed-out'; times: number };
+type Fault = { at: RegExp; how: 'lost' | 'away' | { status: number; body: object } | /** An answer that nobody expects. */ { says: object } | 'signed-out'; times: number };
 
 const person = (login: string) => ({ login, __typename: login.endsWith('[bot]') ? 'Bot' : 'User' });
 const URL_OF = 'https://github.com';
@@ -165,6 +167,7 @@ process.stdin.on('data', (piece) => (input += piece)).on('end', async () => {
     if (fault && --fault.times <= 0) this.faults.splice(this.faults.indexOf(fault), 1);
     if (fault?.how === 'away') return { code: 1, output: '', said: 'error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com\n' };
     if (fault?.how === 'signed-out') return { code: 4, output: '', said: 'To get started with GitHub CLI, please run:  gh auth login\n' };
+    if (typeof fault?.how === 'object' && 'says' in fault.how) return done(fault.how.says);
     if (typeof fault?.how === 'object') return refused(fault.how.status, fault.how.body);
     const answer = isQuestion ? this.question(name, body.variables as never) : this.change(name, body as never);
     this.after(name);
@@ -241,8 +244,12 @@ process.stdin.on('data', (piece) => (input += piece)).on('end', async () => {
   }
 
   /** All open pull requests of some repositories. A name with an @ is a team, and "@garden" is one of the user. */
-  private open(given: { asks: string } & Record<string, string>) {
-    const count = (Object.keys(given).length - 1) / 2;
+  private open(given: { asks: string } & Record<string, string | null>) {
+    const count = Object.keys(given).filter((key) => key.startsWith('owner')).length;
+    const page = (n: number, all: Pull[]) => {
+      const from = Number(given[`after${n}`] ?? 0);
+      return { all: all.slice(from, from + 50), pageInfo: { hasNextPage: all.length > from + 50, endCursor: String(from + 50) } };
+    };
     const names = Array.from({ length: count }, (_, n) => `${given[`owner${n}`]}/${given[`name${n}`]}`);
     const isAsked = (one: Pull) => (one.asked ?? []).some((name) => name === this.me || name === '@garden');
     const all = names.map((at) => ({ at, repo: this.repos.get(at) }));
@@ -253,7 +260,10 @@ process.stdin.on('data', (piece) => (input += piece)).on('end', async () => {
       reviewRequests: { nodes: (one.asked ?? []).map((name) => ({ requestedReviewer: name.startsWith('@') ? { __typename: 'Team', slug: name.slice(1) } : person(name) })) }, viewerLatestReview: this.yoursIn(one), latestOpinionatedReviews: { nodes: [] },
       reviewThreads: { nodes: (one.threads ?? []).map(({ resolved }) => ({ isResolved: resolved })) }, commits: { nodes: [{ commit: { statusCheckRollup: this.stateOf(one) } }] },
     });
-    return done({ data: { viewer: { login: this.me }, search: { nodes: asks }, ...Object.fromEntries(all.map(({ at, repo }, n) => [`r${n}`, repo ? { nameWithOwner: at, pullRequests: { nodes: repo.pulls.filter(({ state }) => state === 'OPEN').map((one) => about(at, one)) } } : null])) } });
+    return done({ data: { viewer: { login: this.me }, search: { nodes: asks }, ...Object.fromEntries(all.map(({ at, repo }, n) => {
+      const { all: some, pageInfo } = page(n, repo?.pulls.filter(({ state, number }) => state === 'OPEN' && !repo.tooFar?.includes(number)) ?? []);
+      return [`r${n}`, repo ? { nameWithOwner: at, pullRequests: { pageInfo, nodes: some.map((one) => about(at, one)) } } : null];
+    })) } });
   }
 
   private yoursIn = ({ reviews }: Pull) => {

@@ -187,6 +187,8 @@ export const AnyPull = PullRequest.omit({ cannotWatch: true }).extend({
   problem: Problem.nullable(),
   /** The chat to open: the one that made it, or that has its review. `itemId` is the card that waits in it. */
   chat: z.object({ chatId: id, turnId: id.nullable(), itemId: id.nullable() }).nullable(),
+  /** GitHub did not say how it is since then, because the repository has more open ones than Puffin reads. Absent when this is new. */
+  asOf: z.number().optional(),
   /** The chat in which the agent works or read, closed off from the other. */
   workId: id.nullable(),
   /** For the user's own. `isChosen`: for this one apart, and not by the repository. */

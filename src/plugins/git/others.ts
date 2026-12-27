@@ -146,7 +146,7 @@ export class Others implements Worker {
     const { facts, place: { repositoryId, at } } = found;
     if (facts.isMine) throw new ProblemError('invalid', 'This is your own pull request.', 'Start a review of it from its tab.');
     const known = this.all.get(url);
-    if (known?.state === 'reading') return;
+    if (known?.state === 'reading' && this.busy.has(url)) return;
     this.put({ facts: null, chatId: null, commit: null, itemId: null, toPost: false, repositoryId, at, number: facts.number, ...known, url, looks: 0, cuts: 0, state: 'begin', isByHand: true, problem: null, troubles: 0, nextAt: 0 });
     this.goOn();
   }
@@ -180,7 +180,8 @@ export class Others implements Worker {
     for (const one of this.all.values()) {
       if (one.nextAt > Date.now() || this.busy.has(one.url)) continue;
       const isPaused = this.tools.out.isPaused();
-      if (one.state === 'begin' ? isPaused && !one.isByHand : isPaused || !(one.state === 'read' && one.toPost)) continue;
+      // One that is read and that nobody follows had a fault. What the agent said is still there.
+      if (one.state === 'begin' ? isPaused && !one.isByHand : one.state !== 'reading' && (isPaused || !(one.state === 'read' && one.toPost))) continue;
       if (this.atOnce.take(one.url)) this.kick(one);
     }
   }
