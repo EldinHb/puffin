@@ -86,6 +86,7 @@ const ALL: { number: number; title: string; by: string; status: PullStatus; chec
   { number: 40, title: 'Translate the names of the months', by: 'mila', status: { is: 'reviews' } },
   { number: 34, title: 'Another way to count the leaves, with a title that is so long that it does not fit in one line of a list, whichever window it is in', by: 'kim', status: { is: 'changed-often' } },
   { number: 33, title: 'Try a new parser', by: 'kim', status: { is: 'draft' } },
+  { number: 31, title: 'Ask the weather less often', by: 'kim', status: { is: 'agent-limit', agent: 'Fake agent', until: Date.now() + 2 * 60 * 60_000 } },
   { number: 32, title: 'Correct a word in the guide', by: 'mila', status: { is: 'posted' } },
 ];
 

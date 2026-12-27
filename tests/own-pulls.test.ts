@@ -1,16 +1,18 @@
 import { existsSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import type { AnyPull, PullSettings } from '../src/plugins/git/contract.ts';
 import { gitWith } from '../src/plugins/git/engine.ts';
+import { ballOf, inWords } from '../src/plugins/git/pull-status.ts';
 import type { TurnInput } from '../src/engine/agents/agent.ts';
-import type { ResultItem, RoundItem, WatchItem } from '../src/protocol/index.ts';
+import { inboxOf, type ResultItem, type RoundItem, type WatchItem } from '../src/protocol/index.ts';
 import { eventually, naming, online, stop, type TestClient } from './engine-client.ts';
 import { last, opened, refusal } from './github-client.ts';
 import type { Pull } from './github.ts';
 import { AT } from './github-client.ts';
-import { answers, commits, fixes, github, held, paces, plugin, pull, rare, repo, run, tip, turns, works } from './watch-client.ts';
+import { atLimit } from '../src/engine/agents/subscription.ts';
+import { answers, commits, fixes, github, held, paces, plugin, pull, rare, repo, run, tip, turns, twoAgents, works } from './watch-client.ts';
 import { git, gitIn, read, write } from './worktree-client.ts';
 
 // The user's own pull requests, with agents on: rounds on what others write and on checks that fail, by
@@ -631,6 +633,120 @@ test('while nobody is signed in to GitHub the Inbox has one row for it, whatever
   await eventually(() => expect(waits()).toHaveLength(1));
   github.faults.length = 0;
   await eventually(() => expect(waits()).toEqual([]));
+});
+
+describe('the agent is at its limit', () => {
+  const other = { agentId: 'codex', modelId: null, effortId: null };
+  async function full(end: number) {
+    await run(plugin, twoAgents);
+    const on = await turnedOn();
+    works((input, events) => (input.modelId !== 'fake-codex' && Date.now() < end ? Promise.reject(atLimit('Fake agent', '', end)) : fixes(input, events)));
+    const thread = says('Make it better.');
+    await eventually(() => expect(on.one()!.problem).toMatchObject({ code: 'agent-at-limit', until: end, fix: 'Puffin goes on by itself when that is over.' }));
+    expect(on.one()!.status).toEqual({ is: 'agent-limit', agent: 'Fake agent', until: end });
+    const rows = () => inboxOf(on.client.state, Date.now()).now.filter(({ kind }) => kind === 'agent-limit');
+    await eventually(() => expect(rows()).toHaveLength(1));
+    const chatId = on.one()!.workId!;
+    expect(rows()[0]!.all.map((one) => one.chatId)).toEqual([chatId]);
+    return { on, thread, rows, chats: [{ chatId, turnId: on.client.chat(chatId).turns.at(-1)!.id }] };
+  }
+
+  test('a round waits for the end without another turn, whatever the user chooses meanwhile, and goes on by itself', async () => {
+    const end = Date.now() + 15_000;
+    const { on, rows, chats } = await full(end);
+    expect(await on.client.ask('goOnLater', { chats, isOn: true })).toEqual({ refused: [] });
+    await eventually(() => expect(rows()).toEqual([]));
+    await on.client.call(plugin, 'setPullsForAll', { leavesPart: false }); // Everything is judged again.
+    await sleep(400);
+    expect(turns).toHaveLength(1);
+    await ended(on);
+    expect(Date.now()).toBeGreaterThanOrEqual(end);
+    expect([turns.length, commits()]).toEqual([2, 2]);
+  }, 60_000);
+
+  test('another agent does it when the user chooses that, and the row goes', async () => {
+    const { on, thread, rows, chats } = await full(Date.now() + 3600_000);
+    expect(await on.client.ask('goOnWith', { chats, ...other })).toEqual({ refused: [] });
+    await ended(on);
+    expect(turns.map(({ modelId }) => modelId === 'fake-codex')).toEqual([false, true]);
+    expect([thread.resolved, on.one()!.own!.agent?.agentId, rows()]).toEqual([true, 'codex', []]);
+    expect((await on.client.ask('goOnWith', { chats, ...other })).refused).toHaveLength(1);
+    expect(commits()).toBe(2);
+  });
+
+  test('without an end nothing tries for half an hour, then it goes on by itself; sooner when the agent works again', async () => {
+    const real = Date.now;
+    let later = 0;
+    const time = vi.spyOn(Date, 'now').mockImplementation(() => real() + later);
+    let isFull = true;
+    try {
+      const on = await turnedOn();
+      const mine = () => turns.filter(({ prompt }) => !prompt?.startsWith('job'));
+      works((input, events) => (isFull ? Promise.reject(atLimit('Fake agent', '', null)) : input.prompt?.startsWith('job') ? Promise.resolve() : fixes(input, events)));
+      const waits = async (tried: number) => {
+        await eventually(() => expect([mine().length, on.one()!.status]).toEqual([tried, { is: 'agent-limit', agent: 'Fake agent', until: null }]));
+        await sleep(500);
+        expect(mine()).toHaveLength(tried);
+      };
+      says('Make it better.');
+      await waits(1);
+      expect(inWords(on.one()!.status)).toBe('Waits for Fake agent, and tries again later');
+      later = 29 * 60_000;
+      await waits(1);
+      later = 31 * 60_000;
+      await waits(2); // Once, and it waits again.
+      isFull = false;
+      const { modelId } = mine()[0]!;
+      await on.client.ask('startChat', { projectId: on.projectId, agentId: 'fake', modelId, effortId: null, text: 'job' });
+      await ended(on);
+      expect([mine().length, commits()]).toEqual([3, 2]);
+    } finally {
+      time.mockRestore();
+    }
+  }, 60_000);
+
+  test('after a limit three chats of an agent work at a time, with those on pull requests; those of the user go first', async () => {
+    const end = Date.now() + 15_000;
+    const open: (() => void)[] = [];
+    const began: string[] = [];
+    const on = await turnedOn();
+    works(async (input, events) => {
+      if (Date.now() < end) throw atLimit('Fake agent', '', end);
+      const isJob = input.prompt === null; // It goes on with what was asked before.
+      began.push(isJob ? 'job' : 'round');
+      if (isJob) await new Promise<void>((done) => open.push(done));
+      else await fixes(input, events);
+    });
+    const chats: { chatId: string; turnId: string }[] = [];
+    for (let at = 0; at < 4; at++) {
+      const { chatId } = await on.client.ask('startChat', { projectId: on.projectId, agentId: 'fake', modelId: 'fake-large', effortId: 'high', text: `job ${at}` });
+      await eventually(() => expect(on.client.chat(chatId).turns.at(-1)?.problem?.code).toBe('agent-at-limit'));
+      chats.push({ chatId, turnId: on.client.chat(chatId).turns.at(-1)!.id });
+    }
+    expect(Date.now()).toBeLessThan(end);
+    await on.client.ask('goOnLater', { chats, isOn: true });
+    await eventually(() => expect(open).toHaveLength(3), 30_000);
+    says('Make it better.');
+    await eventually(() => expect(on.one()!.status).toEqual({ is: 'turn' }));
+    await sleep(500);
+    expect(began).toHaveLength(3);
+    open.shift()!();
+    await eventually(() => expect(open).toHaveLength(3));
+    expect(began.slice(3)).toEqual(['job']);
+    open.shift()!();
+    await ended(on);
+    expect(began.slice(4)).toEqual(['round']);
+    for (const done of open) done();
+  }, 90_000);
+
+  test('the words say until when, with the day when it is not today', () => {
+    const at = (days: number) => { const now = new Date(); return new Date(now.getFullYear(), now.getMonth(), now.getDate() + days, 18).getTime(); };
+    const said = (until: number) => inWords({ is: 'agent-limit', agent: 'Claude Code', until });
+    expect(said(at(0))).toBe('Waits for Claude Code until 18:00');
+    expect(said(at(2))).toMatch(/^Waits for Claude Code until [A-Z][a-z]{2} 18:00$/);
+    expect(said(at(20))).toMatch(/^Waits for Claude Code until \d+ [A-Z][a-z]+ 18:00$/);
+    expect(ballOf({ is: 'agent-limit', agent: 'Claude Code', until: null })).toBe('agent');
+  });
 });
 
 describe('stopping it', () => {

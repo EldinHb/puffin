@@ -22,6 +22,8 @@ export interface EngineHalf<C extends Contract> {
   inProject?(projectId: string): string[];
   /** The user removed this project, or brought it back. Then what `inProject` named is there again, but off. It is one step with the project itself, so it only stores and does not wait. */
   onProject?(projectId: string, change: 'removed' | 'restored'): void;
+  /** The user lets another agent do the work of this chat, which `open` made with `alone`, because its agent is at its limit. True when that happens now. Throws a ProblemError when that agent cannot. */
+  withOther?(chatId: string, to: { agentId: string; modelId: string; effortId: string | null }): boolean;
   /** The text of something on GitHub, for a chat that is about it. The agent gets it as what others wrote. */
   read?(source: Source): Promise<string>;
   /**
@@ -208,6 +210,10 @@ export interface Host {
     ask(chatId: string, text: string): void;
     /** Asks this agent now whether somebody is signed in. Null when somebody is, and otherwise what it says. What starts an agent by itself asks this first, and starts nothing while it says no. */
     signedOut(agentId: string): Promise<Problem | null>;
+    /** What the agent says while it takes no more with this model, as far as Puffin knows. `until` is when that is over, when it says so; without it, ask again in a few minutes: it is null when it is time for a try. Nobody is asked. */
+    fullNow(agentId: string, modelId: string): Problem | null;
+    /** False while enough chats of this agent go on after a limit. What starts an agent by itself waits then, and looks again in a moment. */
+    hasRoom(agentId: string): boolean;
     /** Whether this turn failed because nobody was signed in, before the agent did anything. False when that is not known. */
     didNothing(turnId: string): boolean;
     /** The last turn, once no agent is working in the chat, and its team is done or stopped. Also after a restart. */

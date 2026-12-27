@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { WatchItem } from '../../protocol/index.ts';
+import { type Problem, WatchItem } from '../../protocol/index.ts';
 
 // Who has the ball in a pull request, and the words for it. The list, its tab and the chats all read this.
 
@@ -33,6 +33,8 @@ export const PullStatus = z.discriminatedUnion('is', [
   z.object({ is: z.literal('reviews') }),
   z.object({ is: z.literal('turn') }),
   z.object({ is: z.literal('paused') }),
+  /** The agent takes no more until then, and Puffin goes on by itself after it. Null when the agent does not say when. */
+  z.object({ is: z.literal('agent-limit'), agent: z.string(), until: z.number().nullable() }),
   /** It tries again by itself. `problem` of the pull request says what is wrong. */
   z.object({ is: z.literal('trouble') }),
   // Waits for others
@@ -52,14 +54,25 @@ export type Ball = (typeof BALLS)[number];
 
 const BALL: Record<PullStatus['is'], Ball> = {
   left: 'you', ready: 'you', 'to-merge': 'you', reviewed: 'you', 'changed-often': 'you', stopped: 'you', before: 'you', comments: 'you', 'changes-asked': 'you', 'check-failed': 'you', 'asks-review': 'you',
-  works: 'agent', sends: 'agent', reviews: 'agent', turn: 'agent', paused: 'agent', trouble: 'agent',
+  works: 'agent', sends: 'agent', reviews: 'agent', turn: 'agent', paused: 'agent', 'agent-limit': 'agent', trouble: 'agent',
   'waits-review': 'others', checks: 'others', draft: 'others', others: 'others',
   posted: 'done', merged: 'done', closed: 'done',
 };
 export const ballOf = ({ is }: PullStatus): Ball => BALL[is];
 
+/** Of work that waits to try again. `agent` is the name of who does it. */
+export const heldBy = ({ code, until }: Problem, agent = 'the agent'): PullStatus => (code === 'agent-at-limit' ? { is: 'agent-limit', agent, until: until ?? null } : { is: 'trouble' });
+
 const plural = (number: number, one: string) => `${number} ${one}${number === 1 ? '' : 's'}`;
 const listed = (names: string[]) => new Intl.ListFormat('en-GB').format(names.length > 3 ? [...names.slice(0, 2), `${names.length - 2} others`] : names);
+
+/** "18:00" for today, "Mon 09:00" within a week, and else with the date. */
+function clock(time: number): string {
+  const at = new Date(time);
+  const isSoon = time - Date.now() < 6 * 24 * 60 * 60_000;
+  const day = at.toDateString() === new Date().toDateString() ? '' : `${at.toLocaleDateString('en-GB', isSoon ? { weekday: 'short' } : { day: 'numeric', month: 'long' })} `;
+  return `${day}${at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`;
+}
 
 const STOPPED: Record<WatchItem['why'], string> = {
   ready: 'Ready to push and answer',
@@ -104,6 +117,7 @@ export function inWords(status: PullStatus): string {
     case 'reviews': return 'Reviews it now';
     case 'turn': return 'Waits for its turn';
     case 'paused': return 'Paused';
+    case 'agent-limit': return status.until === null ? `Waits for ${status.agent}, and tries again later` : `Waits for ${status.agent} until ${clock(status.until)}`;
     case 'trouble': return 'Tries again by itself';
     case 'waits-review': return status.who.length ? `Waits for a review of ${listed(status.who)}` : 'Waits for a review';
     case 'checks': return 'Checks run now';

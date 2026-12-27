@@ -53,19 +53,22 @@ export const says = (problem: Problem | null) => (saysNo = problem);
 /** How often it was asked. */
 export let asks = 0;
 
-const agent = { ...agentThat(async (input, events) => {
+const agentOf = (id: 'fake' | 'codex') => ({ ...agentThat(async (input, events) => {
   turns.push(input);
   events.session('talk');
   await work(input, events);
   events.text('said', 'Done.');
 }, async () => {
   asks++;
-  return { ...(await new FakeAgent().describe()), problem: saysNo };
-}), worksAlone: true };
+  return { ...(await new FakeAgent(0, id).describe()), problem: saysNo };
+}), worksAlone: true });
+const agent = agentOf('fake');
+/** Both do what the test says. */
+export const twoAgents = [agent, agentOf('codex')];
 /** Two at the same time would both answer, and one would hide what the other misses. */
-export const run = (made = plugin) => {
+export const run = (made = plugin, agents: typeof agent | typeof twoAgents = agent) => {
   if (isOn) stop();
-  return start(0, agent, undefined, (store, queue) => copiesOf(store, queue), [made]);
+  return start(0, agents, undefined, (store, queue) => copiesOf(store, queue), [made]);
 };
 
 /** Not in the temporary folder, where Puffin does not push. */

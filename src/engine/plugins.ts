@@ -201,6 +201,8 @@ export class Plugins {
 
   inProject = (projectId: string) => [...this.halves.values()].flatMap((half) => half.inProject?.(projectId) ?? []);
 
+  withOther = (chatId: string, to: { agentId: string; modelId: string; effortId: string | null }) => [...this.halves.values()].some((half) => half.withOther?.(chatId, to) ?? false);
+
   onProject(projectId: string, change: 'removed' | 'restored') {
     for (const half of this.halves.values()) half.onProject?.(projectId, change);
   }
@@ -586,6 +588,8 @@ export class Plugins {
         openFor: (chatId, places) => this.chats.openFor(chatId, places),
         stop: (chatId) => this.chats.stopTurn(chatId),
         signedOut: (agentId) => this.chats.signedOut(agentId),
+        fullNow: (agentId, modelId) => this.chats.fullNow(agentId, modelId),
+        hasRoom: (agentId) => this.chats.hasRoom(agentId),
         leftOut: (chatId) => this.chats.leftOut(chatId),
         didNothing: (turnId) => this.chats.didNothing(turnId),
         afterTurn: (chatId) => {

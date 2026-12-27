@@ -236,6 +236,14 @@ test('when the turn of a worker fails, the lead lets it try again', async () => 
   expect((await messagesOf(client, id)).some(({ text }) => text.startsWith('The turn of Backend failed'))).toBe(true);
 });
 
+test('a team that stands still because an agent is at its limit says so, and until when', async () => {
+  const client = await online();
+  const id = await begin(client, 'Share a garden, with a team: uses up the limit');
+  await until(client, id, 'The team got stuck');
+  expect(client.chat(id).chat.team!.problem).toMatchObject({ code: 'agent-at-limit', message: 'Your Fake agent limit is reached.', fix: 'Choose Continue when it is over.', until: expect.any(Number) as number });
+  expect((await messagesOf(client, id)).find(({ text }) => text.startsWith('The turn of Backend failed'))!.text).toContain('does not help until that is over');
+});
+
 test('Stop stops everyone, Continue goes on, and the chat can do nothing else meanwhile', async () => {
   stop();
   await start(5);

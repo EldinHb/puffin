@@ -42,7 +42,7 @@ export function inPlace(before: WaitingRow[], now: WaitingRow[], isDone: (one: W
   return placed;
 }
 
-export function find({ now, later }: Inbox, there: ReadonlySet<string>, { rowId, one, row: was, place }: Choice): Found {
+export function find({ now, later }: Pick<Inbox, 'now' | 'later'>, there: ReadonlySet<string>, { rowId, one, row: was, place }: Choice): Found {
   for (const [rows, isLater] of [[now, false], [later, true]] as const) {
     const at = rows.findIndex((row) => (one ? has(row, one.id) : row.id === rowId));
     if (at < 0) continue;

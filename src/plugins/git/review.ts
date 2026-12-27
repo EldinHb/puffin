@@ -6,7 +6,7 @@ import { placesOf } from './address.ts';
 import { NOT_WITH } from './contract.ts';
 import { linesIn, type Line } from './diff-lines.ts';
 import { named, NotDone, type Address } from './github.ts';
-import { notSure } from './outward.ts';
+import { NoRoom, notSure } from './outward.ts';
 import { askAboutKeys } from './sensitive.ts';
 import { askOne, asText, noRepository } from './questions.ts';
 import { filesRead } from './read-facts.ts';
@@ -115,6 +115,7 @@ export class Reviews {
       });
       const base = await ask(git, 'merge-base', tip!, commit!);
       if (!base) throw new ProblemError('invalid', `This pull request has no history in common with ${pull.base}, or this repository has only a part of it.`, 'Run `git fetch --unshallow` in a terminal when it was cloned in part.');
+      if (isAlone && !host.chats.hasRoom(chat.agentId)) throw new NoRoom();
       const params = { ...chat, repositories: [{ repositoryId, access: 'read' as const }], text: `Review pull request ${number}`, source };
       const ofOthers = { commit: commit!, base };
       const files = isAlone ? await filesRead(host, top, base, commit!) : null;

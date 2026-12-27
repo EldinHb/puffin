@@ -4,6 +4,8 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import {
   addUsage,
+  answeredBy,
+  limitOf,
   Agent,
   ProblemError,
   toProblem,
@@ -11,6 +13,7 @@ import {
   withoutKeys,
   waitsForUser,
   MOST_FILES,
+  MOST_IN_VIEW,
   type ChangedFile,
   type ChangedRepository,
   type TestRun,
@@ -26,6 +29,7 @@ import {
   type Problem,
   type Program,
   type ProjectRepository,
+  type QuestionItem,
   type Repository,
   type Source,
   type Result,
@@ -34,12 +38,14 @@ import {
   type TeamItem,
   usedBy,
   type StepItem,
+  type TextItem,
   type Turn,
   type WaitingMessage,
   type Worktree,
 } from '../protocol/index.ts';
 import type { AgentTool, RoundFacts, ToolTurn } from '../plugin-api/index.ts';
 import { teamTools } from './agents/puffin-tools.ts';
+import { aboutAsks, aboutReply, answeredSince, askTools, inOneLine, openAsks, redo, reopen, replyTo, settle, undoSince } from './asks.ts';
 import { IN_BACKGROUND, type AgentAdapter, type Always, type Answer, type Plan, type PlanAnswer, type TeamCalls, type TurnEvents, type TurnInput, type TurnRepository } from './agents/agent.ts';
 import type { Copies } from './copies.ts';
 import { inWords, told, type Files } from './files.ts';
@@ -59,9 +65,16 @@ import { Queue } from './queue.ts';
 import { factsFor, factsInWords, forgetFacts, keepFacts, keepSubject, subjectsOf } from './round-facts.ts';
 import { Results, titleFrom } from './results.ts';
 import { isTooOld, newId, type Store } from './store.ts';
+import { aboutBefore } from './take-over.ts';
 import { fromAgents, Teams } from './teams.ts';
 import { explained } from '../system/problems.ts';
 
+/** What an agent may do by itself in each kind of mode, the least first. */
+const CAREFUL_FIRST: AgentMode['kind'][] = ['plan', 'ask', 'edits', 'auto', 'full'];
+/** How many chats of one agent go on by themselves after a limit at a time. Many at once would use up the new limit in a moment, and the computer. */
+const AT_ONCE = 3;
+/** How long nothing tries again by itself at a limit without an end. */
+const NO_END = 30 * 60_000;
 /** How soon the end of a turn is stored again when that failed, in milliseconds. */
 const END_AGAIN = 1000;
 /** Streamed text is stored and sent this often, not for every word. */
@@ -149,6 +162,8 @@ export class Chats {
   private adapters: AgentAdapter[] = [];
   /** An agent that said that nobody is signed in says that somebody is. */
   onSignedIn: (agentId: string) => void = () => {};
+  /** Gives the work of a chat that Puffin runs by itself to another agent. False when what runs it does not do that. */
+  onOther: ((chatId: string, to: { agentId: string; modelId: string; effortId: string | null }) => boolean) | null = null;
   /** Turns in which nobody was signed in, before the agent did anything. */
   private readonly empty = new Set<string>();
   private readonly agents = new Map<string, { adapter: AgentAdapter; agent: Agent; /** How often in a row it said that nobody is signed in. */ noes: number }>();
@@ -160,6 +175,8 @@ export class Chats {
   private isFinding = false;
   /** By chat: an agent does one turn at a time. */
   private readonly running = new Map<string, RunningTurn>();
+  /** Those that went on by themselves after a limit, each with its agent. */
+  private readonly wentOn = new Map<string, string>();
   /** Chats of which the engine itself is changing the copies, such as for Accept. */
   private readonly changing = new Set<string>();
   /** Of those, where a message of the user waits instead of being refused. */
@@ -437,6 +454,31 @@ export class Chats {
     return isSignedOut(said.problem) ? said.problem : null;
   }
 
+  /**
+   * What this agent says while it takes no more with this model, as far as Puffin knows, with the end when that is known.
+   * Without one it holds for a while after the last try, unless something worked since. Asking costs nothing.
+   */
+  fullNow(agentId: string, modelId: string): Problem | null {
+    const agent = this.agents.get(agentId)?.agent;
+    const same = this.store.chats().filter((chat) => chat.agentId === agentId && chat.modelId === modelId).map((chat) => ({ chat, turns: [this.store.lastTurn(chat.id)].flatMap((turn) => turn ?? []) }));
+    const turns = same.flatMap((one) => one.turns);
+    const lastOf = (some: Turn[]) => Math.max(0, ...some.map(({ endedAt }) => endedAt ?? 0));
+    const tried = lastOf(turns.filter(({ problem }) => problem?.code === 'agent-at-limit' && problem.until === undefined));
+    const isFresh = tried > Date.now() - NO_END && tried > lastOf(turns.filter(({ state }) => state === 'done'));
+    const full = agent && (limitOf({ agents: [agent], chats: same }, agentId, Date.now()) ?? (isFresh ? { until: null } : null));
+    return full ? new ProblemError('agent-at-limit', `${agent.name} is at its limit.`, null, full.until ?? undefined).problem : null;
+  }
+
+  /** False while a chat of the user waits for its turn after a limit, or as many of this agent work as may at a time then. */
+  hasRoom(agentId: string): boolean {
+    const waits = this.store.chatsThatGoOn().some(({ agentId: own, byItself, goesOn }) => !byItself && (goesOn!.with?.agentId ?? own) === agentId && goesOn!.at <= Date.now());
+    const isAfter = [...this.wentOn].some(([id, one]) => one === agentId && this.running.has(id));
+    return !waits && (!isAfter || this.goingOn(agentId) < AT_ONCE);
+  }
+
+  /** What went on by itself after a limit, and what Puffin runs by itself. */
+  private goingOn = (agentId: string) => [...this.running.keys()].filter((id) => this.wentOn.get(id) === agentId || (this.store.chat(id)?.byItself && this.store.chat(id)!.agentId === agentId)).length;
+
   /** What the last turn said about files that it leaves out and that no card names. */
   leftOut = (chatId: string) => this.results?.leftIn(chatId) ?? null;
   /** The turn ended before the agent did anything that the chat shows. After a restart that is not known any more. */
@@ -577,6 +619,8 @@ export class Chats {
     }
     const turn = { ...newTurn(chat.id, 1), state: 'done' as const, endedAt: Date.now() };
     this.store.write(() => {
+      // Its place is taken, so nobody waits for the end of its limit.
+      if (forPull) for (const one of this.store.chats()) if (one.forPull?.url === forPull.url && one.forPull.does === forPull.does) this.passed(one);
       this.store.putChat(chat);
       this.store.putTurn(turn);
       this.addItem(turn, { kind: 'text', from: 'user', text: params.text, source: params.source });
@@ -755,21 +799,64 @@ export class Chats {
     this.startTurn({ ...this.chat(chatId), updatedAt: Date.now() }, [newMessage(text)], { startedBy: 'puffin' });
   }
 
-  sendMessage({ chatId, text, files, pointed, messageId }: Params<'sendMessage'>) {
+  sendMessage({ chatId, text, files, pointed, messageId, repliesTo }: Params<'sendMessage'>) {
     if (messageId && this.store.received(messageId)) return;
-    const chat = { ...this.chat(chatId), updatedAt: Date.now() };
+    const chat = this.chat(chatId);
     checkIsOfUser(chat);
-    const waiting = [...chat.waiting, { ...newMessage(text, messageId), files: this.files?.take(chatId, files), pointed: this.withKept(chatId, pointed) }];
+    const asked = openAsks(this.store, chatId).find(({ id }) => id === repliesTo);
+    const blocks = this.running.has(chatId) ? answeredBy(this.store.itemsOfTurn(this.store.lastTurn(chatId)!.id)) : null;
+    const kept = chat.inView?.find(({ itemId }) => itemId === repliesTo);
+    if (repliesTo !== undefined && !asked && !kept && repliesTo !== blocks?.id) throw new ProblemError('not-found', 'What you reply to is not open any more.', 'Send it without that.');
+    const message: WaitingMessage = { ...newMessage(text, messageId), files: this.files?.take(chatId, files), pointed: this.withKept(chatId, pointed), ...(asked ? replyTo(asked) : kept && { repliesTo: { itemId: kept.itemId, text: kept.text } }) };
+    if (blocks && (repliesTo === undefined || repliesTo === blocks.id)) return this.answerInWords(blocks, message, messageId);
+    this.send(chatId, message, { messageId, also: () => asked && settle(this.store, asked, 'answered', { answer: { choices: [], text: text || null } }) });
+  }
+
+  /** `also` is stored together with it, or not at all. */
+  private send(chatId: string, message: WaitingMessage, { messageId, also }: { messageId?: string; also: () => void }) {
+    const chat = { ...this.chat(chatId), updatedAt: Date.now() };
+    const inView = chat.inView?.filter(({ itemId }) => itemId !== message.repliesTo?.itemId);
+    const now = { ...chat, inView: inView?.length ? inView : undefined };
+    const waiting = [...chat.waiting, message];
     if (!this.running.has(chatId) && !this.held.has(chatId) && !this.resting.has(chatId)) {
-      this.startTurn(chat, waiting, { messageId });
+      this.startTurn(now, waiting, { messageId, also });
       return;
     }
     const card = this.running.has(chatId) && this.store.itemsOfTurn(this.store.lastTurn(chatId)!.id).find((item) => item.kind === 'team' && item.state === 'open');
     this.store.write(() => {
-      this.store.putChat({ ...chat, waiting });
+      also();
+      this.store.putChat({ ...now, waiting });
       if (messageId) this.store.setReceived(messageId, chatId);
       if (card) this.writeInstead(card as TeamItem, waiting);
     });
+  }
+
+  /** The agent stands still for this question alone, so what the user writes is the answer. */
+  private answerInWords(item: QuestionItem, message: WaitingMessage, messageId?: string) {
+    const { resolve } = this.openItem({ ...item, itemId: item.id }, 'question');
+    const chat = this.chat(item.chatId);
+    const { text } = message;
+    this.store.write(() => {
+      this.store.putItem({ ...item, state: 'answered', answer: { choices: [], text: text || null } });
+      // The question shows the words, and no files.
+      if (message.files?.length || message.pointed) this.deliver(this.store.lastTurn(chat.id)!, [{ ...message, ...replyTo(item) }]);
+      this.store.putChat({ ...this.chat(chat.id), updatedAt: Date.now() });
+      if (messageId) this.store.setReceived(messageId, chat.id);
+    });
+    resolve({ choices: [], text: this.forAgent(chat, message) });
+  }
+
+  keepInView({ chatId, itemId, text }: Params<'keepInView'>) {
+    const chat = this.chat(chatId);
+    const others = (chat.inView ?? []).filter((one) => one.itemId !== itemId);
+    if (text === null) {
+      this.store.putChat({ ...chat, inView: others.length ? others : undefined });
+      return;
+    }
+    const item = this.store.item(itemId);
+    if (item?.kind !== 'text' || item.chatId !== chatId) throw new ProblemError('not-found', 'This message does not exist any more.');
+    if (others.length >= MOST_IN_VIEW) throw new ProblemError('invalid', `You already keep ${MOST_IN_VIEW} messages of this chat in view.`, 'Take one away first.');
+    this.store.putChat({ ...chat, inView: [...others, { itemId, text, keptAt: Date.now() }] });
   }
 
   /** The agent waits for the answer to its plan and hears nothing meanwhile. So what the user writes is the answer: not now. */
@@ -784,7 +871,11 @@ export class Chats {
     const chat = this.chat(chatId);
     const message = chat.waiting.find((one) => one.id === messageId);
     if (!message) throw new ProblemError('already-delivered', 'The agent already has this message.');
-    this.store.putChat({ ...chat, waiting: chat.waiting.filter((one) => one !== message) });
+    this.store.write(() => {
+      this.store.putChat({ ...chat, waiting: chat.waiting.filter((one) => one !== message) });
+      const asked = message.repliesTo && this.store.item(message.repliesTo.itemId);
+      if (asked?.kind === 'question' && asked.settled?.how === 'answered') reopen(this.store, asked);
+    });
     return { text: message.text, pointed: message.pointed, files: message.files };
   }
 
@@ -798,7 +889,7 @@ export class Chats {
     this.chat(chatId);
     for (const id of [chatId, ...this.roundsOf(chatId)]) this.endAll(id, 'chat');
     // Its team stopped just now.
-    for (const id of [chatId, ...this.roundsOf(chatId)]) this.store.removeChat({ ...this.store.chat(id)!, removedAt: Date.now(), wentWithProject: false });
+    for (const id of [chatId, ...this.roundsOf(chatId)]) this.store.removeChat({ ...this.store.chat(id)!, removedAt: Date.now(), wentWithProject: false, goesOn: undefined });
   }
 
   /** The closed chats in which another agent worked for this one. They are in no list, so they go and come back with it. */
@@ -810,7 +901,7 @@ export class Chats {
   }
 
   removeWith(projectId: string, removedAt: number) {
-    for (const { id } of this.chatsIn(projectId)) this.store.removeChat({ ...this.store.chat(id)!, removedAt, wentWithProject: true });
+    for (const { id } of this.chatsIn(projectId)) this.store.removeChat({ ...this.store.chat(id)!, removedAt, wentWithProject: true, goesOn: undefined });
   }
 
   /** Those that are too old are going already. */
@@ -877,6 +968,196 @@ export class Chats {
     if (last === undefined && !chat.waiting.length) throw new ProblemError('nothing-to-continue', 'There is nothing to go on with.', 'Send a message instead.'); // All of it was rewound.
     this.startTurn(chat, null, { startedBy: chat.lead && 'team' });
     if (!chat.lead) this.teams?.resume(chatId);
+  }
+
+  /** One that stands still because its agent is at its limit. */
+  private atLimit(chatId: string, turnId: string): { chat: Chat; turn: Turn } {
+    const chat = this.chat(chatId);
+    const turn = this.store.lastTurn(chatId);
+    if (turn?.id !== turnId || turn.state !== 'failed' || turn.problem?.code !== 'agent-at-limit') throw new ProblemError('already-answered', 'This chat already went on.');
+    return { chat, turn };
+  }
+
+  /** Does it for each, and gives those that could not. */
+  private each(chats: { chatId: string; turnId: string }[], act: (one: { chat: Chat; turn: Turn }) => void) {
+    return chats.flatMap(({ chatId, turnId }) => {
+      try {
+        act(this.atLimit(chatId, turnId));
+        return [];
+      } catch (error) {
+        if (!(error instanceof ProblemError)) logFault('going on with a chat', error);
+        return [{ chatId, problem: toProblem(explained(error)) }];
+      }
+    });
+  }
+
+  goOnLater(chats: { chatId: string; turnId: string }[], isOn: boolean) {
+    return this.each(chats, ({ chat, turn }) => {
+      const at = turn.problem!.until;
+      if (isOn && at === undefined) throw new ProblemError('invalid', 'This agent does not say when its limit is over.', 'Choose Continue when it is, or let another agent go on.');
+      this.store.putChat({ ...chat, goesOn: isOn ? { turnId: turn.id, at: at! } : undefined });
+    });
+  }
+
+  /** Of a chat that Puffin runs by itself: what runs it goes on at its own time, and nobody has to choose any more. */
+  private passed(chat: Chat) {
+    const turn = this.store.lastTurn(chat.id);
+    if (turn?.problem?.code === 'agent-at-limit' && turn.problem.until !== undefined) this.store.putChat({ ...chat, goesOn: { turnId: turn.id, at: turn.problem.until } });
+  }
+
+  async goOnWith({ chats, agentId, modelId, effortId }: Params<'goOnWith'>) {
+    // Asked now: a chat that went over and then fails is worse than one that waits a moment.
+    const signedOut = await this.signedOut(agentId);
+    if (signedOut) throw new ProblemError(signedOut.code, signedOut.message, signedOut.fix);
+    const agent = this.freeAgent(agentId);
+    const model = modelId ?? agent.defaultModelId;
+    if (model === null) throw new ProblemError('agent-unavailable', `${agent.name} has no model now.`, 'Choose another agent.');
+    const choice = this.choice(agentId, model, effortId, effortId !== null);
+    const now = Date.now();
+    const refused = this.each(chats, ({ chat, turn }) => {
+      if (chat.goesOn?.turnId === turn.id && chat.goesOn.with) throw new ProblemError('already-answered', 'You chose this already.');
+      if (chat.agentId === agentId) throw new ProblemError('invalid', `This is a chat of ${agent.name} already.`);
+      if (chat.byItself) {
+        if (!this.onOther?.(chat.id, { agentId, ...choice })) throw new ProblemError('invalid', 'The agent of this chat cannot be changed.', 'Stop what it does, and begin it again with another agent.');
+        return this.passed(this.chat(chat.id));
+      }
+      if (this.isAtLimit(chat)) throw new ProblemError('over-limit', 'This chat used what you allowed for it.', 'Raise its limit first.');
+      this.handedOver(chat, agent, choice, turn, 0); // Says it now when there is no mode for it.
+      this.checkIsFree(chat.id);
+      for (const one of this.repositoriesOf(chat)) if (canRead(one.folder)) trustedSettings(this.store, one);
+      this.store.putChat({ ...chat, goesOn: { turnId: turn.id, at: now, with: { agentId, ...choice } } });
+    });
+    this.goOnDue(now);
+    return refused;
+  }
+
+  /**
+   * Looks which chats go on by themselves now: a few at a time for each agent, those that wait longest first. There is no
+   * timer for a moment, so sleep and a restart need no care.
+   */
+  goOnDue(now: number) {
+    for (const id of this.wentOn.keys()) if (!this.running.has(id)) this.wentOn.delete(id);
+    const waiting = this.store.chatsThatGoOn().map((chat) => ({ chat, turn: this.store.lastTurn(chat.id) }));
+    for (const { chat, turn } of waiting.sort((a, b) => (a.turn?.startedAt ?? 0) - (b.turn?.startedAt ?? 0))) {
+      const { turnId, at, with: other } = chat.goesOn!;
+      const agentId = other?.agentId ?? chat.agentId;
+      if (turn?.id !== turnId) this.store.putChat({ ...chat, goesOn: undefined });
+      if (turn?.id !== turnId || at > now) continue;
+      if (chat.byItself) {
+        this.store.putChat({ ...chat, goesOn: undefined }); // What runs it goes on with it.
+        continue;
+      }
+      const again = this.limitSince(agentId, other?.modelId ?? chat.modelId, at);
+      if (again) {
+        this.waitAgain(chat, turn, other ? null : again, now);
+        continue;
+      }
+      if (this.goingOn(agentId) >= AT_ONCE) continue;
+      // Until its agent is found, and while the engine is at its copy, it waits for the next look.
+      if (!this.agents.has(agentId) || this.changing.has(chat.id) || this.commands.has(chat.id)) continue;
+      try {
+        if (other) this.goOnAs(chat, turn, other);
+        else this.continueChat(chat.id);
+        this.wentOn.set(chat.id, agentId);
+      } catch (error) {
+        if (!(error instanceof ProblemError)) logFault('going on after a limit', error);
+        // From here on it is a failure as any other, with what is wrong now.
+        this.store.write(() => {
+          this.store.putTurn({ ...turn, problem: toProblem(explained(error)) });
+          this.store.putChat({ ...this.store.chat(chat.id)!, goesOn: undefined, unread: turn.id });
+        });
+      }
+    }
+  }
+
+  /** The limit at which a chat with this agent and model ended since then. Another model can have a limit of its own. */
+  private limitSince(agentId: string, modelId: string, since: number): Problem | null {
+    const ends = this.store.chats().filter((chat) => chat.agentId === agentId && chat.modelId === modelId).flatMap(({ id }) => this.store.lastTurn(id) ?? []);
+    return ends.findLast(({ problem, endedAt }) => problem?.code === 'agent-at-limit' && (endedAt ?? 0) >= since)?.problem ?? null;
+  }
+
+  /** The limit came again before it was the turn of this chat. It waits for the new end; without one, or for another agent, it is in the Inbox again. */
+  private waitAgain(chat: Chat, turn: Turn, again: Problem | null, now: number) {
+    this.store.write(() => {
+      const problem = again ?? turn.problem!;
+      const isKnown = problem.until !== undefined && problem.until > now;
+      const { until, ...rest } = problem;
+      this.store.putTurn({ ...turn, problem: isKnown ? { ...rest, until } : rest });
+      this.store.putChat({ ...chat, goesOn: again && isKnown ? { turnId: turn.id, at: until! } : undefined, ...(!isKnown && { unread: turn.id }) });
+    });
+  }
+
+  private goOnAs(chat: Chat, turn: Turn, { agentId, ...choice }: NonNullable<NonNullable<Chat['goesOn']>['with']>) {
+    const { agent } = this.agent(agentId);
+    this.checkIsFree(chat.id);
+    const next = this.handedOver(chat, agent, this.choice(agentId, choice.modelId, choice.effortId), turn, 0);
+    const said = this.askedLast(next);
+    const unsent = this.store.prompt(chat.id);
+    const isOfUser = this.store.isPromptOfUser(chat.id);
+    if (unsent) this.store.setPrompt(chat.id, withoutKeys(unsent), isOfUser);
+    if (!this.startTurn(next, null, { said, also: () => this.store.handOver(chat.id, chat.agentId, null) })) return;
+    const from = next.tookOver!.before.at(-1)!.name;
+    const mode = agent.modes.find(({ id }) => id === next.modeId)?.name;
+    this.addItem(this.store.lastTurn(chat.id)!, { kind: 'step', action: 'other', title: `${agent.name} goes on`, detail: null, about: `${from} was at its limit, and you chose this. ${agent.name} gets what was said here, without what looks like a key, and works on in the same copy. It does not know what ${from} read and tried.${mode ? ` It works in ${mode}.` : ''} What you always allowed ${from} does not count for it.`, note: null, helper: null, output: null, state: 'done' });
+    this.teams?.resume(chat.id);
+  }
+
+  /** The mode of another agent that means the same, or else the next more careful one. Never one that may do more than the user chose. */
+  private sameMode(agent: Agent, modelId: string, kind: AgentMode['kind'] | undefined): string | null {
+    if (!agent.modes.length) return null;
+    const without = agent.models.find(({ id }) => id === modelId)?.withoutModes ?? [];
+    const has = agent.modes.filter(({ id }) => !without.some(({ modeId }) => modeId === id));
+    const most = kind === undefined ? CAREFUL_FIRST.length - 1 : CAREFUL_FIRST.indexOf(kind);
+    const order = CAREFUL_FIRST.slice(0, most + 1);
+    const found = (kind === undefined ? order : order.toReversed()).flatMap((one) => has.find((mode) => mode.kind === one) ?? [])[0];
+    if (!found) throw new ProblemError('invalid', `${agent.name} has no mode that is as careful as the one of this chat.`, 'Choose another mode in the chat first, or another agent.');
+    return found.id;
+  }
+
+  returnToAgent(chatId: string, agentId: string) {
+    const chat = this.chat(chatId);
+    checkIsOfUser(chat);
+    this.checkIsFree(chatId);
+    if (chat.team?.state === 'working') throw new ProblemError('busy', 'The team is still working.', 'Wait until it is done, or stop it first.');
+    const one = chat.tookOver?.before.findLast((before) => before.agentId === agentId);
+    if (!one || chat.agentId === agentId) throw new ProblemError('invalid', 'This agent did not work in this chat before.');
+    const agent = this.freeAgent(agentId);
+    const last = this.store.lastTurn(chatId);
+    const isThere = one.turn <= (last?.number ?? 0) && this.store.turns(chatId).some(({ number }) => number === one.turn);
+    if (!last || !isThere || !this.store.hasMemoryOf(chatId, agentId)) throw new ProblemError('outdated', `This chat went back to before ${agent.name} left it, so its memory does not fit any more.`, 'Go on with the agent of now, or start a new chat.');
+    const model = agent.models.some(({ id }) => id === one.modelId) ? one.modelId : agent.defaultModelId;
+    if (model === null) throw new ProblemError('agent-unavailable', `${agent.name} has no model now.`, 'Try again in a moment.');
+    // What it was asked last can have come after its memory.
+    const next = this.handedOver(chat, agent, this.choice(agentId, model, one.effortId), last, Math.max(one.turn - 1, 0));
+    this.store.write(() => {
+      this.store.handOver(chatId, chat.agentId, agentId);
+      this.store.putChat({ ...next, goesOn: undefined });
+    });
+  }
+
+  /** One that can begin now, for work of another agent. */
+  private freeAgent(agentId: string): Agent {
+    const { agent } = this.agent(agentId);
+    if (agent.problem) throw new ProblemError(agent.problem.code, agent.problem.message, agent.problem.fix);
+    const all = this.store.chats().map((chat) => ({ chat, turns: [this.store.lastTurn(chat.id)].flatMap((turn) => turn ?? []) }));
+    if (limitOf({ agents: [agent], chats: all }, agentId, Date.now())) throw new ProblemError('agent-at-limit', `${agent.name} is at its limit too.`, 'Choose another agent, or wait.');
+    return agent;
+  }
+
+  private handedOver(chat: Chat, agent: Agent, choice: Pick<Chat, 'modelId' | 'effortId'>, { number }: Turn, knows: number): Chat {
+    const { agentId, modelId, effortId } = chat;
+    const before = this.agents.get(agentId)?.agent;
+    const modeId = this.sameMode(agent, choice.modelId, before?.modes.find(({ id }) => id === chat.modeId)?.kind);
+    const others = (chat.tookOver?.before ?? []).filter((one) => one.agentId !== agentId && one.agentId !== agent.id);
+    return { ...chat, agentId: agent.id, ...choice, modeId, updatedAt: Date.now(), tookOver: { turn: number, knows, before: [...others, { agentId, name: before?.name ?? 'Another agent', modelId, effortId, turn: number }] } };
+  }
+
+  /** What the user asked last, for an agent that was not there. Without what never reached the one before: that goes along by itself. */
+  private askedLast(chat: Chat): string | undefined {
+    const texts = this.store.items(chat.id).filter((item): item is TextItem => item.kind === 'text' && item.from === 'user');
+    const unsent = this.store.prompt(chat.id) ?? '';
+    const last = texts.filter(({ turnId }) => turnId === texts.at(-1)?.turnId).filter(({ text }) => !text || !unsent.includes(text));
+    return joined(last.map((item) => [item.source && `(This began with ${item.source.kind === 'issue' ? 'issue' : 'pull request'} ${item.source.number} of ${item.source.repository}, ${item.source.url}. You do not have its text.)`, withoutKeys(this.forAgent(chat, item))].filter(Boolean).join('\n'))) ?? undefined;
   }
 
   /** The user stops this agent, and with it the team that it leads. */
@@ -1041,14 +1322,21 @@ export class Chats {
       this.teams!.checkRewind(chatId, turn);
       const said = this.store.itemsOfTurn(turnId).flatMap((item) => (item.kind === 'text' && item.from === 'user' ? [item] : []));
       await this.teams!.settled(chatId);
-      await results.rewind(chatId, turn, (now) => this.teams!.rewind(chatId, turn, now));
+      const answered = answeredSince(this.store, chatId, turn);
+      await results.rewind(chatId, turn, (now) => {
+        undoSince(this.store, chatId, turn, answered);
+        this.teams!.rewind(chatId, turn, now);
+      });
       const files = said.flatMap((item) => item.files ?? []).map((file) => ({ ...file, about: undefined }));
       return { text: said.flatMap(({ text }) => text || []).join('\n\n'), ...(files.length && { files }) };
     });
   }
 
   undoRewind(chatId: string) {
-    return this.change(chatId, (results) => results.undoRewind(chatId, (rewoundAt) => this.teams!.undoRewind(chatId, rewoundAt)));
+    return this.change(chatId, (results) => results.undoRewind(chatId, (rewoundAt) => {
+      redo(this.store, chatId);
+      this.teams!.undoRewind(chatId, rewoundAt);
+    }));
   }
 
   async keepBranches(chatId: string) {
@@ -1133,13 +1421,35 @@ export class Chats {
   }
 
   answerQuestion(ask: AskId, answer: Answer) {
-    const { item, resolve } = this.openItem(ask, 'question');
+    const later = this.laterItem(ask);
+    const { item, resolve } = later ? { item: later, resolve: null } : this.openItem(ask, 'question');
     const unknown = answer.choices.find((choice) => !item.options.some((option) => option.label === choice));
     if (unknown !== undefined) throw new ProblemError('invalid', `“${unknown}” is not one of the options.`);
     if (answer.choices.length > 1 && !item.multiple) throw new ProblemError('invalid', 'Choose one option.');
     if (!answer.choices.length && !answer.text) throw new ProblemError('invalid', 'Choose an option or write an answer.');
+    if (!resolve) {
+      this.send(item.chatId, { ...newMessage(inOneLine(answer)), ...replyTo(item) }, { also: () => settle(this.store, item, 'answered', { answer }) });
+      return;
+    }
     this.store.putItem({ ...item, state: 'answered', answer });
     resolve(answer);
+  }
+
+  /** The agent goes on as it said, so nobody has to tell it now. */
+  leaveQuestion(ask: AskId) {
+    const item = this.laterItem(ask);
+    if (!item) throw new ProblemError('invalid', 'The agent waits for an answer to this.');
+    settle(this.store, item, 'fine');
+  }
+
+  /** One that no agent waits for. Null for another one. */
+  private laterItem({ chatId, turnId, itemId }: AskId): QuestionItem | null {
+    const item = this.store.item(itemId);
+    if (item?.kind !== 'question' || item.meanwhile === undefined || item.chatId !== chatId || item.turnId !== turnId) return null;
+    this.chat(chatId);
+    const open = openAsks(this.store, chatId).find(({ id }) => id === itemId);
+    if (!open) throw new ProblemError('already-answered', 'This was already answered, or the agent does not need it any more.');
+    return open;
   }
 
   answerPlan(ask: AskId, answer: PlanAnswer) {
@@ -1183,7 +1493,7 @@ export class Chats {
   }
 
   /** Stores the chat with its new turn, and lets the agent begin. Null goes on with the last turn. False when the limit comes first. */
-  private startTurn(chat: Chat, messages: WaitingMessage[] | null, { messageId, startedBy, said, prompt: given, commit }: { messageId?: string; startedBy?: Turn['startedBy']; /** Text of others, for the agent. */ said?: string; /** Instead of the messages. */ prompt?: string; /** To begin on, in a clean copy. */ commit?: string } = {}): boolean {
+  private startTurn(chat: Chat, messages: WaitingMessage[] | null, { messageId, startedBy, said, prompt: given, commit, also }: { /** Stored together with the turn. */ also?: () => void; messageId?: string; startedBy?: Turn['startedBy']; /** Text of others, for the agent. */ said?: string; /** Instead of the messages. */ prompt?: string; /** To begin on, in a clean copy. */ commit?: string } = {}): boolean {
     this.checkIsFree(chat.id);
     const { adapter, agent } = this.agent(chat.agentId);
     // Whether somebody is signed in, only the turn itself can say.
@@ -1204,6 +1514,7 @@ export class Chats {
         return false;
       }
       this.store.write(() => {
+        also?.();
         this.store.putChat({ ...chat, waiting: messages ?? chat.waiting });
         if (messageId) this.store.setReceived(messageId, chat.id);
         this.askForMore(chat);
@@ -1215,7 +1526,10 @@ export class Chats {
     const isCarried = this.store.isPromptOfUser(chat.id);
     const isFirstOfUser = isCarried || (!!messages?.length && (startedBy ?? 'user') === 'user');
     this.store.write(() => {
-      this.store.putChat({ ...chat, rewoundAt: null });
+      also?.();
+      // Without a memory, such as after going back, it needs all of what was before.
+      const tookOver = chat.tookOver && this.store.session(chat.id) === null ? { ...chat.tookOver, knows: 0 } : chat.tookOver;
+      this.store.putChat({ ...chat, rewoundAt: null, goesOn: undefined, ...(tookOver && { tookOver }) });
       this.results?.goOn(chat.id);
       this.store.putTurn(turn);
       this.store.keepSession(turn.id, chat.id);
@@ -1286,7 +1600,7 @@ export class Chats {
   private maySee = (chat: Chat | undefined) => !!chat && chat.removedAt === null && !chat.lead && !chat.byItself && !chat.schedule;
 
   /** Keeps the code as it was, lets the agent work, and shows what the work changed, however it ended. */
-  private async work(turn: Turn, settings: Map<string, ProjectSettings>, prompt: string | null, adapter: AgentAdapter, running: RunningTurn, events: TurnEvents, commit?: string) {
+  private async work(turn: Turn, settings: Map<string, ProjectSettings>, prompt: string | null, adapter: AgentAdapter, running: RunningTurn, events: TurnEvents & { flush(): void }, commit?: string) {
     const { signal } = running.stop;
     const chat = this.store.chat(turn.chatId)!;
     const all = this.repositoriesOf(chat);
@@ -1424,11 +1738,16 @@ export class Chats {
   }
 
   /** What the user can change while a turn goes on, as it is now. */
-  private givenNow(turn: Turn, adapter: AgentAdapter, repositories: TurnRepository[], running: RunningTurn, events: TurnEvents, over: AbortSignal): Omit<TurnInput, 'prompt' | 'session' | 'isRewound'> {
+  private givenNow(turn: Turn, adapter: AgentAdapter, repositories: TurnRepository[], running: RunningTurn, events: TurnEvents & { flush(): void }, over: AbortSignal): Omit<TurnInput, 'prompt' | 'session' | 'isRewound'> {
     const chat = this.store.chat(turn.chatId)!;
     const { modelId, effortId, agentId, byItself, lead, repositories: listed } = chat;
     const { signal } = running.stop;
     const team = this.teamCalls(turn, running);
+    const ask = (item: Omit<QuestionItem, 'id' | 'chatId' | 'turnId' | 'number' | 'createdAt'>) => {
+      signal.throwIfAborted();
+      events.flush();
+      return this.addItem(turn, item).id;
+    };
     const now = repositories.map((one) => {
       const { sandbox, allowed } = repository(this.store, one.id);
       const access = listed.find(({ repositoryId }) => repositoryId === one.id)?.access ?? 'read'; // Taken out of the chat.
@@ -1436,7 +1755,7 @@ export class Chats {
     });
     return {
       repositories: now as [TurnRepository], ...this.around(turn, now, running), notes: this.notesFor(chat), modelId, effortId, modeId: this.modeOfTurn(turn, adapter), signal, isAlone: byItself !== undefined, opened: byItself?.open, nobodyAnswers: byItself !== undefined || lead !== undefined || this.isRun(turn), team, ...(!byItself && this.files && { files: this.files.forTurn(turn.chatId, adapter.seesVideo ?? false) }),
-      tools: [...(lead ? [] : this.toolsFor(turn.chatId, this.toolTurn(turn, AbortSignal.any([signal, over]), now, events))), ...teamTools(team)],
+      tools: [...(lead ? [] : this.toolsFor(turn.chatId, this.toolTurn(turn, AbortSignal.any([signal, over]), now, events))), ...(byItself || lead ? [] : askTools(this.store, chat.id, ask)), ...teamTools(team)],
     };
   }
 
@@ -1447,7 +1766,7 @@ export class Chats {
       const outer = repositories.find(({ id, origin }) => id !== one.id && isInside(origin, one.folder));
       return outer ? [{ folder: join(outer.folder, relative(outer.origin, one.folder)), settings: this.isOnPull(chat, outer.id) ? settingsIfTrusted(this.store, one).map(onlyForbids) : settingsIfTrusted(this.store, one) }] : [];
     });
-    const about = [aboutCopies(chat, repositories, running.subjects), this.maySee(chat) ? aboutPrograms(this.programs.of(chat.id), this.agent(chat.agentId).adapter.leavesRunning ?? IN_BACKGROUND) : 'What you leave running in the background is ended when your turn ends.'];
+    const about = [aboutCopies(chat, repositories, running.subjects), this.maySee(chat) ? aboutPrograms(this.programs.of(chat.id), this.agent(chat.agentId).adapter.leavesRunning ?? IN_BACKGROUND) : 'What you leave running in the background is ended when your turn ends.', chat.byItself || chat.lead ? null : aboutAsks(this.store, chat), chat.tookOver ? aboutBefore(chat.tookOver, this.store.turns(chat.id), this.store.items(chat.id)) : null];
     return { about: about.filter((text) => text !== null).join('\n\n'), innerProjects };
   }
 
@@ -1676,7 +1995,7 @@ export class Chats {
 
   private forAgent(chat: Chat, message: WaitingMessage): string {
     const files = message.files?.map((file) => ({ ...file, path: this.files?.pathOf(file.id) ?? null }));
-    return [withPointed(message), files && inWords(files, this.agentOf(chat))].filter(Boolean).join('\n\n');
+    return [message.repliesTo && aboutReply(this.store, message.repliesTo), withPointed(message), files && inWords(files, this.agentOf(chat))].filter(Boolean).join('\n\n');
   }
 
   /** What its files depend on. */
@@ -1690,7 +2009,7 @@ export class Chats {
     this.store.write(() => {
       const chat = this.store.chat(turn.chatId)!;
       this.store.putChat({ ...chat, waiting: chat.waiting.filter((one) => !messages.some(({ id }) => id === one.id)) });
-      for (const { text, files, source, pointed } of messages) this.addItem(turn, { kind: 'text', from: 'user', text, files: files && told(files, this.agentOf(chat)), source, pointed });
+      for (const { text, files, source, pointed, repliesTo } of messages) this.addItem(turn, { kind: 'text', from: 'user', text, files: files && told(files, this.agentOf(chat)), source, pointed, repliesTo });
     });
   }
 

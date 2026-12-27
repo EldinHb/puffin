@@ -20,7 +20,7 @@ interface Shown extends Inbox {
   there: ReadonlySet<string>;
 }
 
-export const inbox = createStore<Shown>({ now: [], later: [], count: 0, there: new Set() });
+export const inbox = createStore<Shown>({ now: [], whenTime: [], later: [], count: 0, there: new Set() });
 export const chosen = createStore<Choice | null>(null);
 
 const keyOf = ({ id, version }: Pick<Waiting, 'id' | 'version'>) => `${id} ${version}`;
@@ -70,11 +70,11 @@ function refresh() {
   const before = inbox.get();
   const now = isHeld ? inPlace(before.now, next.now, (one) => done.has(keyOf(one))) : next.now;
   const there = new Set([...next.now, ...next.later].flatMap(({ all }) => all.map(({ id }) => id)));
-  if (!isSame(before.now, now) || !isSame(before.later, next.later) || before.count !== next.now.length || there.size !== before.there.size || [...there].some((id) => !before.there.has(id)))
-    inbox.set({ now, later: next.later, count: next.now.length, there });
+  if (!isSame(before.now, now) || !isSame(before.whenTime, next.whenTime) || !isSame(before.later, next.later) || before.count !== next.now.length || there.size !== before.there.size || [...there].some((id) => !before.there.has(id)))
+    inbox.set({ now, whenTime: next.whenTime, later: next.later, count: next.now.length, there });
   lookAtShown();
   clearTimeout(timer);
-  const [soonest] = state.later.map(({ until }) => until).filter((until) => until > time).sort((a, b) => a - b);
+  const [soonest] = [...state.later.map(({ until }) => until), ...[...next.now, ...next.later].flatMap(({ all }) => all.flatMap(({ limit }) => limit?.until ?? []))].filter((until) => until > time).sort((a, b) => a - b);
   if (soonest) timer = setTimeout(refresh, Math.min(soonest - time + 50, LONGEST));
 }
 

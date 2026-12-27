@@ -7,8 +7,9 @@ import { byGitHub, type Doing, type Place } from './all-pulls.ts';
 import { askChecks, type Checks, type Failed } from './checks.ts';
 import { INSTEAD, MEANS, MOST_ROUNDS, NOT_WITH, type Chosen, type git as contract, type Own, type PullSettings, type PullsForAll } from './contract.ts';
 import { isSame, named, NotDone, SignInNeeded, type Address } from './github.ts';
-import { IsPaused, Unsure } from './outward.ts';
+import { IsPaused, NoRoom, Unsure } from './outward.ts';
 import type { Facts } from './pull-facts.ts';
+import { heldBy } from './pull-status.ts';
 import {
   asShown, branchIn, checksOf, commentsOf, describe, errandOf, fewOf, hashOf, ifRefused, instructionsFor, isCheck, isOpen, isSolved, isBegun, isHalf, isUnsent, KEY, LEFT, LEFT_OLDER, MARK, markOf, marksIn, messageFrom, newRound, noAgent, notOfAgent, notPlain, placeOf, placesIn, refFor, shown, threadsOf, unitOf, WHY, wordOf,
   type Before, type Kept, type Kind, type OwnPull, type Part, type Round, type Unit, type Why,
@@ -43,6 +44,8 @@ const MOST_CUTS = 2;
 const MOST_SIGNED_OUT = 5;
 /** What agents say after how to sign in. It is about a chat of the user: a watch has no such button. */
 const THEN_CONTINUE = 'Then choose Continue.';
+/** At the limit of the agent. */
+const BY_ITSELF = 'Puffin goes on by itself when that is over.';
 /** The same thread comes back this often before the user is asked. */
 const MOST_AGAIN = 2;
 const LONGEST_OUTPUT = 6000;
@@ -71,6 +74,7 @@ export interface OwnList {
   /** The chat that made it, when there is one. */
   homeOf(url: string): string | null;
   find(url: string): { facts: Facts } | undefined;
+  setOne(url: string, change: { agent: Chosen }): void;
   changed(): void;
 }
 
@@ -247,6 +251,13 @@ export class Watching {
     for (const { talkId } of units) one.again[talkId] = 0;
   }
 
+  /** Another agent does the rounds in which this chat works. That of a watch of its own stays. */
+  withOther(chatId: string, agent: Chosen): boolean {
+    const one = [...this.all.values()].find((it) => it.own && it.chatId === chatId && !it.hasEnded);
+    if (one) this.list().setOne(one.source.url, { agent });
+    return one !== undefined;
+  }
+
   /** What the window shows, and again at each change. */
   follow(send: (value: TopicValue<typeof contract, 'watches'>) => void) {
     const tell = () => send({ watches: [...this.all.values()].filter(({ own }) => !own).map(shown), means: MEANS, notWith: NOT_WITH });
@@ -260,7 +271,7 @@ export class Watching {
     const one = this.all.get(facts.url);
     if (!one || one.hasEnded || (one.own && !this.mayWork(one))) return null;
     const { round, card, own, problem, mostRounds } = one;
-    const { chats } = this.tools.host;
+    const { chats, agents } = this.tools.host;
     const chatId = own ? own.homeId : one.chatId;
     // A card that does not hold up the rest.
     const aside = own && [...Object.values(one.strangers), ...Object.values(own.asides)].map((id) => chats.item(id)).find((it) => isOpen(it));
@@ -268,7 +279,7 @@ export class Watching {
     const about = { problem, chat: chatId ? { chatId, turnId: item?.turnId ?? null, itemId: item?.id ?? null } : null, workId: (own && one.chatId) || null };
     const who = [...new Set((card ?? round)?.units.flatMap(({ kind, parts }) => (kind === 'check' ? [] : parts).map(({ author }) => author)) ?? [])];
     if (card) return { ...about, status: card.why === 'ready' ? { is: 'ready' } : card.why === 'left' ? { is: 'left', who } : { is: 'stopped', why: card.why } };
-    if (problem) return { ...about, status: { is: 'trouble' } };
+    if (problem) return { ...about, status: heldBy(problem, agents.get(chats.get(one.chatId)?.agentId ?? '')?.name) };
     if (round) {
       // An agent that is at work ends its turn.
       if (this.isHeldByPause(round) && !(this.busy.has(facts.url) && (round.phase === 'agent' || round.phase === 'check'))) return { ...about, status: { is: 'paused' } };
@@ -482,6 +493,7 @@ export class Watching {
         }
       } catch (error) {
         if (error instanceof IsPaused) this.heldBack(one);
+        else if (error instanceof NoRoom) Object.assign(one, { problem: null, nextAt: Date.now() + this.paces.tick }); // What is stored is what there was before this try.
         else if (!one.own || this.goesOn(one)) this.trouble(one, error);
       } finally {
         this.busy.delete(url);
@@ -515,7 +527,15 @@ export class Watching {
     if (one.hasEnded || this.stopping.signal.aborted) return false;
     if (!problem) {
       this.held.delete(url);
-      return true;
+      const { agentId, modelId } = chats.get(one.chatId)!;
+      const full = chats.fullNow(agentId, modelId);
+      if (!full && chats.hasRoom(agentId)) return true;
+      // A turn now would only fail, or be one too many.
+      delete one.signedOutAt;
+      Object.assign(one, full ? { problem: { ...full, fix: BY_ITSELF }, nextAt: full.until ?? Date.now() + 5 * this.paces.short } : { problem: null, nextAt: Date.now() + this.paces.tick });
+      this.save(one);
+      this.show(one);
+      return false;
     }
     this.held.add(url);
     delete one.signedOutAt; // This one is about the agent.
@@ -592,6 +612,7 @@ export class Watching {
     else delete one.signedOutAt;
     one.problem = toProblem(error);
     one.nextAt = Date.now() + Math.min(LONGEST_PAUSE, this.paces.short * 2 ** Math.min(Math.max(one.troubles, one.round?.signedOut ?? 0) - 1, 10));
+    if (one.problem.code === 'agent-at-limit' && one.problem.until !== undefined) one.nextAt = Math.max(one.nextAt, one.problem.until);
     try {
       this.save(one);
       this.show(one);
@@ -771,6 +792,8 @@ export class Watching {
   private async letWork(one: Kept, round: Round, message: { text: string; instructions: string; commit?: string }): Promise<boolean> {
     const { chats } = this.tools.host;
     round.turnBefore = (await chats.afterTurn(one.chatId)).id;
+    // Asked again: others can have begun while this one was fetched.
+    if (message.commit && !chats.hasRoom(chats.get(one.chatId)!.agentId)) throw new NoRoom();
     round.phase = 'agent';
     this.save(one);
     try {
@@ -812,6 +835,11 @@ export class Watching {
           return false;
         }
         throw new ProblemError(turn.problem.code, turn.problem.message, turn.problem.fix?.replace(THEN_CONTINUE, 'Puffin tries it again by itself.'));
+      }
+      if (turn.problem?.code === 'agent-at-limit') {
+        round.phase = 'begin';
+        const { code, message, until } = turn.problem;
+        throw new ProblemError(code, message, BY_ITSELF, until);
       }
       if (round.cuts >= MOST_CUTS) return this.ask(one, 'unclear', `The work was broken off ${MOST_CUTS + 1} times.${turn.problem ? ` The last time: ${turn.problem.message}` : ''}`);
       round.cuts++;

@@ -31,11 +31,12 @@ function nameOfItem(item: NeedsYouItem): string {
   }
 }
 
-export const nameOf = ({ kind, item, wait }: Waiting): string =>
-  item ? nameOfItem(item) : wait ? wait.title : kind === 'stuck' ? 'The team got stuck' : kind === 'failed' ? 'The agent could not finish this' : kind === 'cut' ? 'Stopped, because Puffin restarted' : 'Has answered';
+const agentName = (id: string) => engineState().agents.find((agent) => agent.id === id)?.name ?? 'The agent';
+export const nameOf = ({ kind, item, wait, limit }: Waiting): string =>
+  item ? nameOfItem(item) : wait ? wait.title : kind === 'stuck' ? 'The team got stuck' : kind === 'agent-limit' ? `${agentName(limit!.agentId)} is at its limit` : kind === 'failed' ? 'The agent could not finish this' : kind === 'cut' ? 'Stopped, because Puffin restarted' : 'Has answered';
 
 /** Of three or more. */
-const MANY: Record<WaitingKind, string> = {
+const MANY: Record<Exclude<WaitingKind, 'agent-limit'>, string> = {
   question: 'questions',
   approval: 'approvals',
   plan: 'plans to look at',
@@ -54,15 +55,15 @@ const MANY: Record<WaitingKind, string> = {
 };
 
 export const isLine = ({ all }: WaitingRow) => all.length > 1;
-export const titleOf = (row: WaitingRow) => (isLine(row) ? `${row.all.length} ${MANY[row.kind]}` : nameOf(row.all[0]!));
+export const titleOf = (row: WaitingRow) => (isLine(row) && row.kind !== 'agent-limit' ? `${row.all.length} ${MANY[row.kind]}` : nameOf(row.all[0]!));
 
 export const projectName = (id: string | null) => engineState().projects.find((project) => project.id === id)?.name ?? '';
 /** The chat, the schedule, or what else it is about. */
 export const aboutOf = ({ chatId, wait }: Waiting) => (wait ? wait.about : (engineState().chats.get(chatId ?? '')?.chat.title ?? ''));
-export const placeOf = (row: WaitingRow) => (isLine(row) ? projectName(row.projectId) : aboutOf(row.all[0]!));
+export const placeOf = (row: WaitingRow) => (isLine(row) ? (row.kind === 'agent-limit' ? `${row.all.length} chats wait` : projectName(row.projectId)) : aboutOf(row.all[0]!));
 
 const ICONS: Record<Exclude<WaitingKind, 'result' | 'plugin'>, IconName> = {
-  question: 'help', approval: 'shield', plan: 'checklist', team: 'checklist', repository: 'folder', limit: 'pause_circle', watch: 'error',
+  question: 'help', approval: 'shield', plan: 'checklist', team: 'checklist', repository: 'folder', limit: 'pause_circle', 'agent-limit': 'pause_circle', watch: 'error',
   stuck: 'error', failed: 'error', cut: 'pause_circle', answer: 'forum', 'pull-request': 'arrow_upward', review: 'checklist',
 };
 export function iconOf({ kind, item, wait }: Waiting): IconName {

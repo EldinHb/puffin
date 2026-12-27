@@ -147,6 +147,8 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
   create table if not exists done (id text primary key, at integer not null, body text not null) strict;
   create index if not exists doneAt on done (at);
   `,
+  // Nothing is different in the tables. A question can stay open after its turn, and an older app would let it expire, or show it as one that holds up the agent.
+  '',
 ];
 
 /** An app with a lower one does not open the database. See "What an older version can read" in docs/development.md. */
@@ -730,6 +732,21 @@ export class Store {
   setSession(chatId: string, id: string | null, isEarlier = false) {
     if (id === null) this.db.prepare('delete from session where chatId = ?').run(chatId);
     else this.db.prepare('insert or replace into session (chatId, id, isEarlier) values (?, ?, ?)').run(chatId, id, Number(isEarlier));
+  }
+
+  /** Another agent goes on, and cannot read any session of this chat, also not after going back. That of now is kept for when the first one comes back. */
+  handOver(chatId: string, from: string, backTo: string | null) {
+    const session = backTo === null ? null : (this.keptSession(`${chatId}/${backTo}`) ?? null);
+    this.putKeptSession(`${chatId}/${from}`, chatId, this.session(chatId), null, false);
+    this.db.prepare("update sessionBefore set session = null where chatId = ? and id not like '%/%'").run(chatId);
+    this.setSession(chatId, session);
+  }
+
+  hasMemoryOf = (chatId: string, agentId: string) => typeof this.keptSession(`${chatId}/${agentId}`) === 'string';
+
+  /** Those that go on by themselves at a time. */
+  chatsThatGoOn(): Chat[] {
+    return this.read(Chat, `from chat where body ->> 'goesOn' is not null and body ->> 'removedAt' is null order by rowid`);
   }
 
   /** True after a rewind, until the agent told its next session: the conversation went on after this one. */

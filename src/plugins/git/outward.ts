@@ -47,6 +47,8 @@ interface Entry {
 
 /** Agents do nothing in pull requests until the user says Go on, or not in this one any more. */
 export class IsPaused extends Error {}
+/** Enough chats of this agent go on after a limit. */
+export class NoRoom extends Error {}
 /** It went out twice, and GitHub neither said that it took it nor shows it. */
 export class Unsure extends Error {}
 

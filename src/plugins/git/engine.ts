@@ -414,6 +414,7 @@ export const gitWith = (paces: Paces) => ({
         trial: ({ repositoryId }, send) => trial.follow(repositoryId, send),
       },
       running: () => [...new Set([...busy].map(({ what }) => what)), ...watching.running(), ...pulls.running()],
+      withOther: (chatId, to) => watching.withOther(chatId, to) || others.withOther(chatId, to),
       inProject: (projectId) => [...watching.inProject(projectId), ...pulls.inProject(projectId)],
       onProject: (projectId, change) => {
         watching.onProject(projectId, change);

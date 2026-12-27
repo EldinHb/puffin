@@ -11,7 +11,8 @@ import type { ReviewItem } from '../src/protocol/index.ts';
 import { eventually, folder, naming, online, stop, type TestClient } from './engine-client.ts';
 import { agentIds, AT, callTool, last, opened, refusal } from './github-client.ts';
 import type { Pull } from './github.ts';
-import { github, plugin, repo, run, turns, works } from './watch-client.ts';
+import { github, plugin, repo, run, turns, twoAgents, works } from './watch-client.ts';
+import { atLimit } from '../src/engine/agents/subscription.ts';
 import { changesNothing, gitIn, home, project, read, write } from './worktree-client.ts';
 
 // Pull requests of others, with agents on: read once and again when they change, with nothing of them that
@@ -347,4 +348,22 @@ describe('pause, off and restart', () => {
     expect(read('a.txt', project)).not.toContain('glass');
     expect([...client.state.chats.values()].filter(({ chat }) => chat.forPull && chat.removedAt === null)).toHaveLength(1);
   });
+});
+
+test('at the limit of the agent a review waits, and another agent does it when the user chooses that', async () => {
+  await run(plugin, twoAgents);
+  const on = await turnedOn();
+  const end = Date.now() + 3600_000;
+  works((input) => (input.modelId !== 'fake-codex' ? Promise.reject(atLimit('Fake agent', '', end)) : callTool(input, 'propose_review', { text: 'I read it.', comments: [comment()] })));
+  theirs();
+  await eventually(() => expect(on.one()?.problem).toMatchObject({ code: 'agent-at-limit', until: end }));
+  expect(on.one()!.status).toEqual({ is: 'agent-limit', agent: 'Fake agent', until: end });
+  await aMoment();
+  expect(turns).toHaveLength(1);
+  const chatId = on.one()!.workId!;
+  await on.client.ask('loadChat', { chatId });
+  const chats = [{ chatId, turnId: on.client.chat(chatId).turns.at(-1)!.id }];
+  expect(await on.client.ask('goOnWith', { chats, agentId: 'codex', modelId: null, effortId: null })).toEqual({ refused: [] });
+  await is(on, 'reviewed');
+  expect(turns.map(({ modelId }) => modelId === 'fake-codex')).toEqual([false, true]);
 });

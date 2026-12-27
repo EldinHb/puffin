@@ -2,7 +2,7 @@ import type { BridgeEvent } from './bridge.ts';
 import type { Change, Snapshot } from './messages.ts';
 import type { Problem } from './problem.ts';
 import type { Plugin } from './plugins.ts';
-import type { Agent, AgentMessage, ApprovalItem, AskItem, Chat, Item, Later, LimitItem, LowRoom, Program, Project, Prompt, PullRequestItem, Repository, ResultItem, ReviewItem, Summary, Task, Turn, Usage, WatchItem } from './records.ts';
+import type { Agent, AgentMessage, ApprovalItem, AskItem, Chat, Item, Later, LimitItem, LowRoom, Program, Project, Prompt, PullRequestItem, QuestionItem, Repository, ResultItem, ReviewItem, Summary, Task, Turn, Usage, WatchItem } from './records.ts';
 import { isSeenLater, statusOf, testsOf, type Status } from './status.ts';
 
 /** A chat as the window knows it. */
@@ -147,15 +147,34 @@ export function needsOf(chat: ChatState): NeedsYouItem[] {
   const isOver = (last?.state === 'done' || isSeenLater(last)) && chat.chat.team?.state !== 'working';
   const own = items.filter((item): item is NeedsYouItem => {
     if (item.kind === 'limit' || item.kind === 'pull-request' || item.kind === 'review' || item.kind === 'watch') return item.state === 'open';
+    // While the agent goes on, nobody has to hurry.
+    if (isUnhurried(item)) return last?.state !== 'working' && chat.chat.team?.state !== 'working';
     if (item.kind === 'result') return item.state === 'partly-accepted' || (item.state === 'open' && isOver && testsOf(item) !== 'running');
     return waitsForUser(item);
   });
-  return [...teamAsks(chat), ...own];
+  // Its work may have to change with the answer.
+  return [...teamAsks(chat), ...own.filter((item) => item.kind !== 'result'), ...own.filter((item) => item.kind === 'result')];
 }
 
 /** Whether the agent waits for an answer to this during its turn. */
 export function waitsForUser(item: Item): item is AskItem {
-  return (item.kind === 'question' || item.kind === 'approval' || item.kind === 'plan' || item.kind === 'repository' || item.kind === 'team') && item.state === 'open';
+  return ((item.kind === 'question' && item.meanwhile === undefined) || item.kind === 'approval' || item.kind === 'plan' || item.kind === 'repository' || item.kind === 'team') && item.state === 'open';
+}
+
+/** An open question that the agent does not wait for. */
+export const isUnhurried = (item: Item): item is QuestionItem => item.kind === 'question' && item.meanwhile !== undefined && item.state === 'open';
+
+/** All that a chat asks and that is still open, for above its reply box: first what holds up the agent, then the oldest. No finished work. */
+export const asksOf = (chat: ChatState): NeedsYouItem[] => {
+  const open = [...needsOf(chat).filter(({ kind }) => kind !== 'result'), ...chat.items.filter(isUnhurried)];
+  const isHurried = (item: NeedsYouItem) => Number(waitsForUser(item));
+  return [...new Set(open)].sort((a, b) => isHurried(b) - isHurried(a) || a.createdAt - b.createdAt);
+};
+
+/** The question that a message of the user answers now: the only thing that holds up the agent. Never an approval. */
+export function answeredBy(items: Item[]): QuestionItem | null {
+  const [one, ...others] = items.filter(waitsForUser);
+  return one?.kind === 'question' && !others.length ? one : null;
 }
 
 function fromSnapshot(snapshot: Snapshot): ClientState {

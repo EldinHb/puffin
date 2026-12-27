@@ -2,9 +2,11 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, sy
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { ClaudeAgent } from '../src/engine/agents/claude.ts';
+import type { TurnEvents } from '../src/engine/agents/agent.ts';
+import { ClaudeAgent, TurnReader } from '../src/engine/agents/claude.ts';
 import { check, leftOutInstructions, notFromProject, ownServers } from '../src/engine/agents/claude-settings.ts';
 import { AGENT_FIELDS, cleaned, SKILL_FIELDS } from '../src/engine/agents/claude-extras.ts';
+import type { ProblemError } from '../src/protocol/index.ts';
 import { visible } from '../src/protocol/visible.ts';
 import { approvalDetail, describeTool, leavesFolder, outputOf, reaches, readsKeys, ruleInWords, ruleText } from '../src/engine/agents/claude-tools.ts';
 
@@ -223,4 +225,21 @@ test('instructions that are only in the folder of the user reach an agent in a c
   put(join(origin, 'CLAUDE.local.md'), 'only for me');
   expect(leftOutInstructions(origin, copy).map((text) => text.split('\n\n')[1])).toEqual(['of all my work', 'only for me']);
   expect(leftOutInstructions(origin, origin)).toEqual([]);
+});
+
+test('a limit of the subscription is one only when Claude Code says so, with its end when it knows that', () => {
+  const problem = (error: string, ...limits: object[]) => {
+    const reader = new TurnReader(folder, [], { text: () => {}, alive: () => {}, usage: () => {}, session: () => {} } as unknown as TurnEvents, null, (model) => model);
+    for (const one of limits) reader.limit(one as never);
+    reader.assistant({ message: { id: 'm', model: '<synthetic>', content: [{ type: 'text', text: 'Said by it.' }] }, parent_tool_use_id: null, error } as never);
+    try {
+      reader.result({ subtype: 'success', is_error: true, result: 'x', permission_denials: [], usage: {}, modelUsage: {} } as never, {} as TurnEvents);
+    } catch (error) {
+      return (error as ProblemError).problem;
+    }
+  };
+  expect(problem('rate_limit', { status: 'rejected', resetsAt: 1_800_000_000 })).toMatchObject({ code: 'agent-at-limit', message: 'Your Claude Code limit is reached. Said by it.', until: 1_800_000_000_000 });
+  expect(problem('rate_limit', { status: 'rejected' })).not.toHaveProperty('until');
+  for (const limits of [[], [{ status: 'allowed_warning', resetsAt: 5 }], [{ status: 'rejected', resetsAt: 5 }, { status: 'allowed' }]]) expect(problem('rate_limit', ...limits)).toMatchObject({ code: 'agent-failed', message: expect.stringContaining('too busy') as string });
+  expect(problem('billing_error')).toMatchObject({ code: 'agent-at-limit' });
 });

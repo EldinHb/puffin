@@ -31,7 +31,7 @@ export const callTool = async (input: TurnInput, name: string, params: object) =
 export const run = () => start(0, agent, undefined, (store, queue) => copiesOf(store, queue), [plugin]);
 export async function connected() {
   const client = await online();
-  await eventually(() => expect(client.state.agents).toHaveLength(1));
+  await eventually(() => expect(client.state.agents).not.toHaveLength(0));
   return client;
 }
 

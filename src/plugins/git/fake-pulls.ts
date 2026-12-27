@@ -43,8 +43,8 @@ export function fakePulls({ host, me, list, problem, watchOf, cardOf }: {
     if (watch?.state === 'ended') return { is: 'merged' };
     if (status.is === 'before' && taken.has(url)) return taken.get(url) ? { is: 'turn' } : { is: 'waits-review', who: ['noor'] };
     const played = reviewed.get(url) ?? status;
-    const isAtWork = ['works', 'reviews', 'turn'].includes(played.is);
-    if (isAtWork && isPaused()) return { is: 'paused' };
+    const isAtWork = ['works', 'reviews', 'turn', 'agent-limit'].includes(played.is);
+    if (isAtWork && played.is !== 'agent-limit' && isPaused()) return { is: 'paused' };
     if (isOn || reviewed.has(url)) return played;
     if (isMine) return isAtWork || played.is === 'before' || played.is === 'left' || played.is === 'ready' ? { is: 'comments', comments: 2 } : played;
     return isAtWork || played.is === 'reviewed' || played.is === 'changed-often' ? { is: 'asks-review' } : played;
