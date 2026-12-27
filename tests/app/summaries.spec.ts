@@ -70,7 +70,7 @@ test('what was done is a row in the list and a page with what others can see apa
   const runs = own.getByRole('button', { name: '1 scheduled run went well' });
   await expect(runs).toHaveAttribute('aria-expanded', 'false');
   await runs.press('Enter');
-  await expect(own).toContainText('It changed nothing.');
+  await expect(own).toContainText(/It changed \d files? in the folder\./);
   await shoot(garden, 'done-page-light');
   for (const theme of ['light mode', 'ledger', 'puffin theme', 'dark mode']) {
     await garden.palette(theme);

@@ -300,9 +300,9 @@ export function openLater(anchor: HTMLElement) {
     text,
     sub: timeBack(until),
     run: () =>
-      void deal(() => putLater(all, until), `Comes back ${moment(until)}`, place).then((isDone) => {
+      void deal(() => putLater(all, until), `Comes back ${moment(until, 'long')}`, place).then((isDone) => {
         if (!isDone) return;
-        showSnack(`Comes back ${moment(until)}`, {
+        showSnack(`Comes back ${moment(until, 'long')}`, {
           name: `Bring back “${name}” in the Inbox`,
           run: () => void putLater(all, null).catch((error: unknown) => showSnack(toProblem(error).message)),
         });

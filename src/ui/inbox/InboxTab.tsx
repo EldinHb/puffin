@@ -76,7 +76,7 @@ function Empty() {
       <h2>Nothing waits for you</h2>
       {hasDone ? (
         <p>
-          {since} agents did {summary.done ? plural(summary.done, 'thing') : 'nothing'} without you.{summary.isOn && ` The next summary comes ${moment(summary.next)}.`}
+          {since} agents did {summary.done ? plural(summary.done, 'thing') : 'nothing'} without you.{summary.isOn && ` The next summary comes ${moment(summary.next, 'long')}.`}
         </p>
       ) : (
         <p>Questions of agents, approvals and finished work come here, from every chat. You can answer most of them here.</p>
