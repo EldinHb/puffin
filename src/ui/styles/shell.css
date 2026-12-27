@@ -138,6 +138,7 @@ body.right.noside { grid-template-columns: var(--rail) minmax(0, 1fr) 0; }
 .item .running { width: 16px; height: 16px; opacity: .8; }
 .item .problem { color: var(--error); }
 .item .working { color: var(--primary); font-weight: 600; }
+.item .needed { color: var(--tertiary); font-weight: 600; }
 
 #side .projecthead { display: flex; align-items: center; justify-content: space-between; gap: 4px; padding-block: 0; padding-right: 4px; }
 #side .projecthead .icon { flex: none; }
@@ -150,13 +151,6 @@ body.right.noside { grid-template-columns: var(--rail) minmax(0, 1fr) 0; }
 .chatrow:has(.icon:is(:hover, :focus-visible, [aria-expanded=true])) .item, .chatrow:hover .item { padding-right: 36px; }
 .chatrow:is(:hover, :focus-within) small { display: none; }
 .rename { min-height: var(--row); padding: 3px 12px; background: var(--surface-container-lowest); }
-
-.needs { background: var(--tertiary-container); color: var(--on-tertiary-container); border-radius: var(--r-l); padding: 6px 4px; }
-#side .needs > h3 { color: inherit; padding: 4px 10px; }
-.needs .item { padding: 5px 10px; border-radius: var(--r-m); }
-.needs .item .ic, .needs small { color: inherit; }
-.needs b { font-weight: 600; }
-.needs .t :is(b, small) { overflow: hidden; text-overflow: ellipsis; display: block; line-height: 1.35; }
 
 /* Pane keys */
 .keystrip {

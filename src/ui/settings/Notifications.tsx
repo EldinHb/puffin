@@ -8,7 +8,7 @@ export function Notifications() {
   return (
     <>
       <h2>Notifications</h2>
-      <p className="dim">When an agent needs you, is done or has failed, and you are not looking at that chat. Also when a schedule cannot start. It says only the name and what is needed, without a sound.</p>
+      <p className="dim">For chats that you started: when the agent needs you, is done or has failed, and you are not looking at that chat. It says only the name and what is needed, without a sound. Scheduled runs, watches and teams send none. What needs you there is in the Inbox.</p>
       <div className="setting">
         <span>Show notifications</span>
         <Switch isOn={isOn} label="Show notifications" onChange={(next) => notices.set({ isOn: next })} />

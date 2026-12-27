@@ -356,6 +356,7 @@ export const gitWith = (paces: Paces) => ({
         watches: (_, send) => watching.follow(send),
       },
       running: () => [...new Set([...busy].map(({ what }) => what)), ...watching.running()],
+      waits: () => watching.waiting(),
       inProject: (projectId) => watching.inProject(projectId),
       onProject: (projectId, change) => watching.onProject(projectId, change),
       stop: () => {

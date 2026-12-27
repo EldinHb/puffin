@@ -1,5 +1,5 @@
 import { Access, Source, type Agent, type AgentModel, type ClientState, type Project, type ProjectRepository } from '../../protocol/index.ts';
-import { isRecord, isTextList } from '../lib/check.ts';
+import { isRecord, isTextList, isTextRecord } from '../lib/check.ts';
 import { savedStore } from '../lib/saved.ts';
 import { ownProjects } from '../lib/places.ts';
 import { setFiles } from './files.ts';
@@ -9,9 +9,7 @@ import { setPoint } from './pointed.ts';
 // What the user typed but did not send, and what a new chat will start with. Kept over a restart.
 
 /** By chat, or by tab for a chat that has not started. */
-export const drafts = savedStore<Record<string, string>>('drafts', {}, (saved) =>
-  isRecord(saved) && Object.values(saved).every((text) => typeof text === 'string') ? (saved as Record<string, string>) : null,
-);
+export const drafts = savedStore<Record<string, string>>('drafts', {}, (saved) => (isTextRecord(saved) ? saved : null));
 
 const without = <T>(all: Record<string, T>, key: string): Record<string, T> =>
   Object.fromEntries(Object.entries(all).filter(([one]) => one !== key));

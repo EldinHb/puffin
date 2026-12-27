@@ -3,7 +3,6 @@ import {
   addUsage,
   chatStatus,
   emptyState,
-  needsYou,
   nextState,
   readLines,
   type ApprovalItem,
@@ -15,7 +14,7 @@ import {
   type TextItem,
   type Turn,
 } from '../src/protocol/index.ts';
-import { aChat, aTurn } from './records.ts';
+import { aChat, aTurn, needsYou } from './records.ts';
 
 const chat = (id: string): Chat => aChat(id, 'p');
 const turn = (state: Turn['state'], number = 1): Turn => aTurn(`turn-${number}`, 'a', { number, state, endedAt: null });
@@ -27,7 +26,7 @@ const approval = (state: ApprovalItem['state'], number = 5): ApprovalItem => ({
   kind: 'approval', title: 'Run', detail: 'ls', note: null, reason: null, helper: null, address: null, repositoryId: null, always: null, forProject: false, state, allowed: null,
 });
 const snapshot = (extra: Partial<Snapshot> = {}): Snapshot => ({
-  projects: [], repositories: [], agents: [], chats: [chat('a'), chat('b')], turns: [], items: [], workers: [], tasks: [], plugins: [], prompts: [], lowRoom: null, programs: [], ...extra,
+  projects: [], repositories: [], agents: [], chats: [chat('a'), chat('b')], turns: [], items: [], workers: [], tasks: [], plugins: [], prompts: [], lowRoom: null, programs: [], later: [], summary: null, ...extra,
 });
 const start = (extra?: Partial<Snapshot>) => nextState(emptyState, { type: 'welcome', seq: 0, snapshot: snapshot(extra) });
 const change = (state: ClientState, ...changes: Change[]) =>

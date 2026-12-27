@@ -56,6 +56,13 @@ export class Puffin {
     await expect.poll(isStill).toBe(true);
   }
 
+  /** Until this asks something and stands there long enough to be read. An answer before that would be meant for what was there before. */
+  async asked(card = this.view.locator('.approval, .card.ask, .teamplan').last()) {
+    await expect(card).toBeVisible({ timeout: 30_000 });
+    await this.settled();
+    await this.page.waitForTimeout(450);
+  }
+
   /** The fake agent stops writing after these words, until they change or `goOn`. */
   holdAfter(words: string) {
     writeFileSync(join(this.home, 'hold'), words);
@@ -83,6 +90,7 @@ export class Puffin {
     await this.page.getByRole('button', { name: 'Choose a folder' }).click();
     await expect(this.page.getByRole('button', { name: `Project: ${name}` })).toBeVisible();
     if (!isTrusted) return;
+    await this.asked();
     await this.view.getByRole('button', { name: 'Trust this folder' }).click();
     await expect(this.view.locator('.trust')).toHaveCount(0);
   }
@@ -209,6 +217,34 @@ export class Puffin {
       }
       expect(seen.size).toBe(count);
     }
+  }
+
+  /** The window of a test never really has the focus. What is in view in front of the user is seen. */
+  async inFront(isFront = true) {
+    await this.app.evaluate(({ BrowserWindow }, name) => void BrowserWindow.getAllWindows()[0]!.emit(name), isFront ? 'focus' : 'blur');
+  }
+
+  /** What waits for the user, in the list of the Inbox. */
+  get waiting(): Locator {
+    return this.page.locator('#side').getByRole('region', { name: 'Needs you' });
+  }
+
+  category(name: string | RegExp): Locator {
+    return this.page.locator('#rail').getByRole('button', { name });
+  }
+
+  /** Looks in the Inbox whether this waits for the user. Then the sidebar and the focus are as they were. */
+  async waits(text: string, does = true, look?: () => Promise<void>) {
+    const focused = await this.page.evaluateHandle(() => document.activeElement);
+    const before = this.page.locator('#rail button[aria-expanded=true]');
+    const name = (await before.count()) ? (await before.getAttribute('data-tip'))! : 'Inbox';
+    await this.category(/^Inbox/).click();
+    await expect(this.waiting).toBeVisible();
+    if (does) await expect(this.waiting).toContainText(text);
+    else await expect(this.waiting).not.toContainText(text);
+    await look?.();
+    await this.category(new RegExp(`^${name}`)).click(); // The open one closes the sidebar.
+    await focused.evaluate((one) => one instanceof HTMLElement && one.focus({ preventScroll: true }));
   }
 
   tab(name: string): Locator {

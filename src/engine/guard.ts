@@ -58,7 +58,15 @@ const maybe = (reason: string): Sending => ({ kind: 'maybe', reason });
 const unclear = (reason: string): Sending => ({ kind: 'unclear', reason });
 const UNKNOWN_SCRIPT = unclear('It runs a script that is only known when it runs.');
 const UNKNOWN_PROGRAM = unclear('The program it runs is only known when it runs.');
+/** The purpose of such a program is to reach another computer. */
+const REACHES = unclear('It can send something to another computer.');
 const CAN_SEND = maybe('It can send data to another computer.');
+
+/** For the record of what was done: why this command counts as sending, or null. Without a server on this computer, and without what nobody can read. */
+export function sentBy(command: string): string | null {
+  const sending = sendsSomething(command);
+  return sending && (sending.kind !== 'unclear' || sending.reason === REACHES.reason) ? sending.reason : null;
+}
 
 /** What this command sends, or null when it sends nothing that we can see. */
 export function sendsSomething(source: string, depth = 0): Sending | null {
@@ -111,7 +119,7 @@ function ofWords(words: Word[], command: Command, depth: number): Sending | null
     const isHere = !isUnclear && places.length > 0 && places.every(({ text, known }) => known && /^(https?:\/\/)?(localhost|127\.0\.0\.1|\[::1\])([:/?#]|$)/i.test(text));
     return isHere ? unclear(CAN_SEND.reason) : CAN_SEND; // Such as a server under test.
   }
-  if (SENDERS.has(program)) return ['hub', 'tea'].includes(program) ? { kind: 'post', reason: 'It can post something.' } : unclear('It can send something to another computer.');
+  if (SENDERS.has(program)) return ['hub', 'tea'].includes(program) ? { kind: 'post', reason: 'It can post something.' } : REACHES;
   if (PUBLISHERS.has(program)) {
     const names = rest.filter(({ text, known }) => !known || !text.startsWith('-')).slice(0, 4);
     if (names.some(({ text }) => PUBLISHING.has(text)) || (names[0] && !names[0].known)) return maybe('It can publish something.');

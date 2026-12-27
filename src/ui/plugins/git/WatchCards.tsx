@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import type { Item, ResultItem, RoundItem, WatchItem } from '../../../protocol/index.ts';
 import { openChanges } from '../../changes/open.ts';
+import { useAnswering, useTyped } from '../../chat/answering.ts';
 import { Entering } from '../../chat/Entering.tsx';
 import { money, raised } from '../../chat/limit.ts';
 import { Markdown } from '../../chat/markdown/Markdown.tsx';
@@ -127,7 +128,8 @@ const WITHOUT_WORDS: WatchItem['why'][] = ['stranger', 'unknown-send', 'signed-o
 export function WatchCard({ item }: { item: WatchItem }) {
   const { why, state, asksFor = [] } = item;
   const { isBusy, problem } = useCall(item.id);
-  const [text, setText] = useState('');
+  const { isInbox, give: carryOut } = useAnswering();
+  const [text, setText] = useTyped(item.id);
   const [open, setOpen] = useState<string[]>([]);
   const chat = useEngine((all) => all.chats.get(item.chatId));
   const authors = [...new Set(item.comments.map(({ author }) => author))];
@@ -143,11 +145,14 @@ export function WatchCard({ item }: { item: WatchItem }) {
   }
   const isStranger = why === 'stranger';
   const limit = why === 'limit' && chat?.chat.limit != null ? raised({ limit: chat.chat.limit, used: totalUse(chat)?.dollars ?? 0 }) : undefined;
-  const give = (goOn: boolean, also: string[] = []) => void answerWatch(item, { goOn, text, also, open, ...(goOn && limit !== undefined && { limit }) });
+  const give = (goOn: boolean, also: string[] = []) => {
+    const work = () => answerWatch(item, { goOn, text, also, open, ...(goOn && limit !== undefined && { limit }) }); // What went wrong stands in the card.
+    return isInbox ? carryOut(item.chatId, work, goOn ? 'It goes on' : 'Stopped watching') : work();
+  };
   const goOnText = limit !== undefined ? `Go on, up to ${money(limit)}` : open.length ? `Open ${open.length === 1 ? 'it' : open.length} and go on` : why === 'sensitive' && !text.trim() ? 'Send it as it is' : 'Go on';
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (!isBusy) give(true, isStranger ? authors : []);
+    if (!isBusy) void give(true, isStranger ? authors : []);
   };
 
   return (
@@ -186,14 +191,14 @@ export function WatchCard({ item }: { item: WatchItem }) {
               ))}
             </fieldset>
           )}
-          {!WITHOUT_WORDS.includes(why) && <input className="input" aria-label="What the agent should know" placeholder="Say how to go on, if you like" value={text} onChange={(event) => setText(event.target.value)} />}
+          {!WITHOUT_WORDS.includes(why) && <input className="input" {...(isInbox && { 'data-letter': 'R', 'aria-keyshortcuts': 'R' })} aria-label="What the agent should know" placeholder="Say how to go on, if you like" value={text} onChange={(event) => setText(event.target.value)} />}
           {isStranger && <p className="dim">When you let it, later comments of {listed(authors)} on this pull request count too.</p>}
           {problem && <Notice problem={problem} />}
           <div className="row">
             <button className="filled" aria-disabled={isBusy || undefined}>
               {isStranger ? `Work on comments of ${listed(authors)}` : goOnText}
             </button>
-            <button type="button" className="text" aria-disabled={isBusy || undefined} onClick={() => give(isStranger)}>
+            <button type="button" className="text" aria-disabled={isBusy || undefined} onClick={() => void give(isStranger)}>
               {isStranger ? 'Do nothing with it' : 'Stop watching'}
             </button>
           </div>

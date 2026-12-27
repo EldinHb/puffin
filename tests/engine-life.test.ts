@@ -6,8 +6,8 @@ import type { TurnEvents, TurnInput } from '../src/engine/agents/agent.ts';
 import { FakeAgent } from '../src/engine/agents/fake.ts';
 import { readSettings } from '../src/engine/folder.ts';
 import { Store } from '../src/engine/store.ts';
-import { needsYou, ProblemError, type Agent } from '../src/protocol/index.ts';
-import { aChat, aProject, aRepository, aTurn } from './records.ts';
+import { ProblemError, type Agent } from '../src/protocol/index.ts';
+import { aChat, aProject, aRepository, aTurn, needsYou } from './records.ts';
 import { agentThat, eventually, firstOf, folder, naming, online, openTrusted, replaced, start, startChat, stop, TestClient, until } from './engine-client.ts';
 
 test('nothing runs in a folder before it is trusted, and trust is only for what was shown', async () => {

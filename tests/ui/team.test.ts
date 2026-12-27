@@ -46,7 +46,7 @@ const task = (id: string, more: Partial<Task> = {}) =>
 const result = (state: ResultItem['state']) => ResultItem.parse({ id: 'res', chatId: 'lead', turnId: 't', number: 2, createdAt: 2, kind: 'result', repositories: [], state, problem: null, canBringBack: false });
 const stateWith = (state: Team['state'], tasks: Task[], items: Item[] = []) =>
   nextState(emptyState, { type: 'welcome', seq: 0, snapshot: {
-    projects: [], repositories: [], agents: [], plugins: [], prompts: [], lowRoom: null, programs: [], tasks, items,
+    projects: [], repositories: [], agents: [], plugins: [], prompts: [], lowRoom: null, programs: [], tasks, items, later: [], summary: null,
     chats: [aChat('lead', 'p', { team: { itemId: 'card', state, problem: null, messages: 0 } })],
     workers: [aChat('w', 'p', { lead: { chatId: 'lead', itemId: 'card', name: 'Backend', isReviewer: false, taskId: null } })],
     turns: [aTurn('t', 'lead')],

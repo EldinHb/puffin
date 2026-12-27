@@ -53,6 +53,7 @@ async function addThemes(garden: Puffin, themes = THEMES) {
     await garden.view.getByRole('textbox', { name: 'Address of the plugin' }).fill(folder);
     await garden.page.keyboard.press('Enter');
     const asks = garden.page.getByRole('dialog', { name: `Add “${name}”?` });
+    await garden.asked(asks);
     await asks.getByRole('button', { name: 'Add' }).click();
     await expect(asks).toHaveCount(0);
     rmSync(folder, { recursive: true });

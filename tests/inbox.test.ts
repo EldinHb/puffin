@@ -1,0 +1,140 @@
+import { expect, test } from 'vitest';
+import { chatStatus, inboxOf, type ChatState, type Item, type Plugin, type PluginWait, type Waiting } from '../src/protocol/index.ts';
+import { laterTimes, timeBack } from '../src/ui/inbox/later.ts';
+import { after, choiceOf, find, inPlace, step, type Found } from '../src/ui/inbox/places.ts';
+import { aChat, aTurn } from './records.ts';
+
+let number = 0;
+/** Enough of an item for the list. It is asked at this time. */
+const item = (kind: Item['kind'], chatId: string, at: number, more: object = {}) =>
+  ({ id: `${chatId}-${kind}-${++number}`, chatId, turnId: `${chatId}-t`, number, createdAt: at, kind, state: 'open', title: 'Run a command', repositories: [], problem: null, workers: [], ...more }) as unknown as Item;
+const chat = (id: string, items: Item[], { state = 'working', project = 'p', ...more }: { state?: 'working' | 'done' | 'failed' | 'stopped'; project?: string } & Partial<ChatState['chat']> = {}): ChatState => ({
+  chat: aChat(id, project, more),
+  loaded: true,
+  turns: [aTurn(`${id}-t`, id, { state, startedAt: 1, endedAt: state === 'working' ? null : 7 })],
+  items,
+});
+const wait = (id: string, more: Partial<PluginWait> = {}): PluginWait => ({ id, version: '1', since: 3, projectId: 'p', title: 'Cannot start', about: 'Packages', problem: { code: 'agent-not-signed-in', message: 'Nobody is signed in.', fix: null }, note: null, opens: { tabId: 'schedule', about: id }, ...more });
+const plugin = (waits: PluginWait[], more: object = {}) => ({ id: 'schedules', isOn: true, waits, ...more }) as unknown as Plugin;
+const state = (chats: ChatState[], plugins: Plugin[] = [], later: { id: string; version: string; until: number }[] = []) => ({ chats: new Map(chats.map((one) => [one.chat.id, one])), plugins, later });
+const rows = (...args: Parameters<typeof state>) => inboxOf(state(...args), 100).now;
+const kinds = (...args: Parameters<typeof state>) => rows(...args).map(({ kind }) => kind);
+
+test('everything that waits is there: agents that stand still first, then finished work, the oldest first within a kind', () => {
+  const chats = [
+    chat('done', [item('result', 'done', 2)], { state: 'done' }),
+    chat('says', [], { state: 'done', unread: 'says-t' }),
+    chat('fails', [], { state: 'failed', unread: 'fails-t' }),
+    { ...chat('cut', [], { state: 'stopped', unread: 'cut-t' }), turns: [aTurn('cut-t', 'cut', { state: 'stopped', stoppedBy: 'engine' })] },
+    chat('stuck', [], { state: 'done', team: { itemId: 'x', state: 'stopped', problem: { code: 'internal', message: 'It got no further.', fix: null }, messages: 0 } }),
+    chat('young', [item('question', 'young', 9)]),
+    chat('old', [item('question', 'old', 4)]),
+    ...(['approval', 'plan', 'team', 'repository'] as const).map((kind) => chat(kind, [item(kind, kind, 5)])),
+    ...(['limit', 'watch', 'pull-request', 'review'] as const).map((kind) => chat(kind, [item(kind, kind, 5)], { state: 'done' })),
+  ];
+  expect(rows(chats, [plugin([wait('s')])]).map(({ kind, all }) => `${kind} ${all[0]!.chatId ?? all[0]!.id}`)).toEqual([
+    'question old', 'question young', 'approval approval', 'plan plan', 'team team', 'repository repository', 'limit limit', 'watch watch', 'stuck stuck', 'failed fails', 'cut cut', 'plugin schedules:s', 'result done', 'answer says', 'pull-request pull-request', 'review review',
+  ]);
+  // No second status: a chat that says it needs the user is in here, and the other way round.
+  for (const one of chats) if (chatStatus(one).state === 'needs-you') expect(kinds([one])).toHaveLength(1);
+});
+
+test('an answer that was seen, a later turn and a plugin that is off or came from others are not there', () => {
+  expect(kinds([chat('a', [], { state: 'done' }), chat('b', [], { state: 'working', unread: 'before' }), chat('c', [], { state: 'stopped', unread: 'c-t' })])).toEqual([]);
+  expect(kinds([], [plugin([wait('s')], { isOn: false }), plugin([wait('s')], { outside: {} })])).toEqual([]);
+  expect(inboxOf(state([chat('a', [], { state: 'done', unread: 'a-t' })]), 100, ({ kind }) => kind === 'answer').now).toEqual([]);
+});
+
+test('what happens again while it was put away is there again: a team that got stuck, and a sign-in that is gone', () => {
+  const stuck = (stoppedAt: number) => chat('a', [], { state: 'done', team: { itemId: 'x', state: 'stopped', problem: { code: 'internal', message: 'It got no further.', fix: null }, stoppedAt, messages: 0 } });
+  const again = (before: ReturnType<typeof state>, now: ReturnType<typeof state>) => {
+    const later = inboxOf(before, 10).now[0]!.all.map(({ id, version }) => ({ id, version, until: 50 }));
+    return [before, now].map((one) => inboxOf({ ...one, later }, 10).now.length);
+  };
+  expect(again(state([stuck(3)]), state([stuck(4)]))).toEqual([0, 1]);
+  expect(again(state([], [plugin([wait('s')])]), state([], [plugin([wait('s', { since: 4 })])]))).toEqual([0, 1]);
+});
+
+test('three of a kind in one project are one line and count as one; two are not, and other projects stand apart', () => {
+  const ask = (id: string, at: number, project = 'p') => chat(id, [item('approval', id, at)], { project });
+  expect(rows([ask('a', 1), ask('b', 2)])).toHaveLength(2);
+  const [line, other] = rows([ask('c', 3), ask('a', 1), ask('b', 2), ask('x', 4, 'q')]);
+  expect(line).toMatchObject({ id: 'many:approval:p', since: 1, all: [{ chatId: 'a' }, { chatId: 'b' }, { chatId: 'c' }] });
+  expect(other!.all).toHaveLength(1);
+});
+
+test('a line that was there stays one line and counts as one, until one thing is left', () => {
+  const asks = ['a', 'b', 'c', 'd'].map((id, at) => chat(id, [item('approval', id, at)]));
+  const lines = new Set(rows(asks).map(({ id }) => id));
+  const left = (count: number) => inboxOf(state(asks.slice(-count)), 100, undefined, lines).now.map(({ id, all }) => [id, all.length]);
+  expect([left(3), left(2)]).toEqual([[['many:approval:p', 3]], [['many:approval:p', 2]]]);
+  expect(left(1)).toEqual([[rows(asks.slice(-1))[0]!.id, 1]]);
+});
+
+test('what was put away counts from its time on, or as soon as the thing itself is another one', () => {
+  const one = chat('a', [], { state: 'done', unread: 'a-t' });
+  const { id, version } = rows([one])[0]!.all[0]!;
+  const at = (now: number, asked = version) => inboxOf(state([one], [], [{ id, version: asked, until: 50 }]), now);
+  expect([at(49).now.length, at(49).later.length]).toEqual([0, 1]);
+  expect([at(50).now.length, at(50).later.length]).toEqual([1, 0]);
+  expect([at(49, 'before').now.length, at(49, 'before').later.length]).toEqual([1, 0]);
+});
+
+test('streaming in one chat does not look through another again', () => {
+  const [a, b] = [chat('a', [item('question', 'a', 1)]), chat('b', [item('question', 'b', 2)])];
+  const before = rows([a, b])[0]!.all[0];
+  expect(rows([a, { ...b }])[0]!.all[0]).toBe(before);
+});
+
+// ---- Where things stand ----
+
+const list = (...ids: string[]) => rows(ids.map((id, index) => chat(id, [item(id.startsWith('q') ? 'question' : 'approval', id, index)], { project: id })));
+const there = (all: ReturnType<typeof list>) => new Set(all.flatMap((row) => row.all.map(({ id }) => id)));
+const names = (all: ReturnType<typeof list>) => all.map((row) => row.all.map(({ chatId }) => chatId).join('+'));
+const found = (all: ReturnType<typeof list>, place: number, one?: Waiting): Found => find({ now: all, later: [] }, there(all), one ? { ...choiceOf(all, place)!, one } : choiceOf(all, place)!);
+
+test('while the user is in the list nothing moves: what comes is added below, and what goes stays', () => {
+  const before = list('b', 'c');
+  const now = [...list('q'), before[1]!];
+  expect(names(inPlace(before, now, () => false))).toEqual(['b', 'c', 'q']);
+  expect(names(inPlace(before, now, ({ chatId }) => chatId === 'b'))).toEqual(['c', 'q']);
+});
+
+test('what is shown stays shown when it is settled elsewhere, and Next goes to what took its place', () => {
+  const before = list('a', 'b', 'c');
+  const now = [before[0]!, before[2]!];
+  const gone = find({ now, later: [] }, there(now), choiceOf(before, 1)!);
+  expect(gone).toMatchObject({ isGone: true, one: { chatId: 'b' } });
+  expect(step(gone, 1)?.one?.chatId).toBe('c');
+  expect(step(gone, -1)?.one?.chatId).toBe('a');
+});
+
+test('after an answer the next one is there: what took its place, the one before at the end, and nothing after the last', () => {
+  const all = list('a', 'b', 'c');
+  expect(after(found(all, 0), all.slice(1))?.one?.chatId).toBe('b');
+  expect(after(found(all, 2), all.slice(0, 2))?.one?.chatId).toBe('b');
+  expect(after(found(all, 0), [])).toBeNull();
+});
+
+test('a line opens on its list, then goes through its things and on to the next row', () => {
+  const many = rows([...['a', 'b', 'c'].map((id, index) => chat(id, [item('approval', id, index)])), chat('z', [item('plan', 'z', 9)])]);
+  const line = choiceOf(many, 0)!;
+  expect(line.one).toBeNull();
+  const [a, , c] = many[0]!.all;
+  expect(step(found(many, 0, a), 1)?.one?.chatId).toBe('b');
+  expect(step(found(many, 0, c), 1)?.one?.chatId).toBe('z');
+  // Two are left, so it is no line any more. The next of them is shown all the same.
+  const left = rows(['b', 'c'].map((id, index) => chat(id, [item('approval', id, index)])));
+  const was = found(many, 0, a);
+  expect(after({ ...was, row: { ...was.row, all: [a!, ...left.flatMap(({ all }) => all)] } }, left)?.one?.chatId).toBe('b');
+});
+
+test('Later is the next summary, tomorrow at nine or Monday at nine, on the clock of here', () => {
+  const at = (day: number, hour: number, minute = 0) => new Date(2026, 11, day, hour, minute).getTime();
+  // Friday 25 December 2026.
+  expect(laterTimes(at(25, 8))).toEqual({ summary: at(25, 9), tomorrow: at(26, 9), week: at(28, 9) });
+  expect(laterTimes(at(25, 9)).summary).toBe(at(25, 14));
+  expect(laterTimes(at(25, 14, 1)).summary).toBe(at(26, 9));
+  expect(laterTimes(at(28, 8)).week).toBe(at(35, 9)); // On a Monday it is the next one.
+  expect([at(25, 14), at(28, 9), at(35, 9)].map((time) => timeBack(time, at(25, 8)))).toEqual(['Today, 14:00', 'Monday, 09:00', 'Monday 4 January, 09:00']);
+});

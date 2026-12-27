@@ -30,6 +30,7 @@ test('it only runs in a copy: without git or a commit it is refused, and one tha
   await client.call(part, 'turn', { scheduleId, isOn: true });
   const values = await client.watch(part, 'list', {});
   const shown = () => values.at(-1)!.schedules[0]!;
+  const inInbox = () => client.state.plugins.find(({ id }) => id === part.manifest.id)!.waits ?? [];
   const save = () => client.call(part, 'save', written).then(() => 'It worked.', (error: Error) => error.message);
 
   renameSync(`${project}/.git`, `${project}/../git-away`);
@@ -41,11 +42,13 @@ test('it only runs in a copy: without git or a commit it is refused, and one tha
   git('init', '-q');
   expect(await save()).toBe('A schedule needs a copy to work in, and garden has no commit yet.');
   await eventually(() => expect(shown().due?.waits).toMatchObject({ problem: { code: 'no-commits', fix: 'Make a first commit.' } }));
+  expect(inInbox()).toMatchObject([{ title: 'Cannot start', problem: { code: 'no-commits' }, note: expect.stringMatching(/^Meant for /) as unknown }]);
   expect([inputs, client.state.chats.size, read('b.txt')]).toEqual([[], 0, 'b\n']);
 
   git('add', '.');
   git('commit', '-qm', 'first');
   await eventually(() => expect(client.state.chats.size).toBe(1));
+  await eventually(() => expect(inInbox()).toEqual([]));
   const [chat] = [...client.state.chats.values()];
   await eventually(() => expect(chat && client.state.chats.get(chat.chat.id)!.chat.worksInFolder).toBe(false));
   await eventually(() => expect(inputs).toHaveLength(1));
