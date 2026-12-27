@@ -21,10 +21,9 @@ export function ThreadReply({ url, thread: { id, can, isSolved }, login, onChang
   const name = login ? `Reply as ${login}` : 'Reply';
 
   const send = async (isMeant = false, isNew = false) => {
-    if (!isBusy && text.trim() && (await (isNew ? sendAsNew(url, id) : sendReply(url, id, isMeant)))) {
-      say('Sent');
-      await onChanged();
-    }
+    if (isBusy || !text.trim()) return;
+    if (await (isNew ? sendAsNew(url, id) : sendReply(url, id, isMeant))) say('Sent');
+    await onChanged(); // Also when it did not go: an earlier try can be there.
   };
   const submit = (event: FormEvent) => {
     event.preventDefault();

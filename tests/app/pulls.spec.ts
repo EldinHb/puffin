@@ -30,7 +30,7 @@ test('before agents work on them the list says what they would do, and after one
   const { view } = garden;
   await openAll(garden);
   await expect(view).toContainText('Nothing is approved or merged by itself');
-  await expect(view).toContainText('11 of yours are open, 5 wait for your review');
+  await expect(view).toContainText('11 of yours are open, 6 wait for your review');
   await expect(view.getByRole('button', { name: 'Pause pull requests' })).toHaveCount(0);
   await expect(view).toContainText('Turn it on, and agents start on these 4 now, two at a time.');
   // It is of use without agents too.
@@ -216,6 +216,7 @@ test('an answer that is left out does not go, and with nothing left there is not
   await watch(garden, 'Close the windows when it rains');
   const card = view.getByRole('region', { name: 'Ready to push and answer' });
   const tick = card.getByRole('checkbox', { name: 'Send the answer to noor' });
+  await garden.asked();
   await tick.press(' ');
   await expect(card.getByRole('textbox', { name: 'Answer to noor' })).toHaveCount(0);
   await page.reload();
@@ -238,6 +239,7 @@ test('when a first try came through, what was written after it stays, and goes a
   await box.press('Meta+Enter');
   await expect(plan).toContainText('is on GitHub already, with the words of your first try');
   await expect(plan).not.toContainText('This was not sent. Try again.');
+  await expect(plan.getByRole('article', { name: 'Reply by you' }).last()).toContainText('What I wrote first.');
   await expect(box).toHaveValue('Better than my first try');
   if (process.env.PUFFIN_SHOTS) await page.screenshot({ path: `${process.env.PUFFIN_SHOTS}/pulls first try.png` });
   await plan.getByRole('button', { name: 'Send it as a new reply' }).press('Enter');

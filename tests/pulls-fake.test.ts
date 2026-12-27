@@ -21,7 +21,7 @@ test('the played list has everybody with the ball, and what the calls change', a
   await client.call(plugin, 'setPulls', { repositoryId, isOn: true });
   expect([is(42), is(43), is(39)]).toEqual(['works', 'before', 'reviewed']);
   await client.call(plugin, 'pausePulls', { isPaused: true });
-  expect([now().isPaused, is(42), is(39)]).toEqual([true, 'paused', 'reviewed']);
+  expect([now().isPaused, is(42), is(45), is(39)]).toEqual([true, 'works', 'paused', 'reviewed']); // Who is at work finishes first.
   const { url } = now().pulls.find(({ source }) => source.number === 45)!.source;
   const read = () => client.call(plugin, 'read', { repositoryId, link: url });
   const [first] = (await read()).threads;
