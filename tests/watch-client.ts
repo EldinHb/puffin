@@ -5,7 +5,7 @@ import type { TurnEvents, TurnInput } from '../src/engine/agents/agent.ts';
 import { FakeAgent } from '../src/engine/agents/fake.ts';
 import type { Problem, RoundItem, WatchItem } from '../src/protocol/index.ts';
 import { gitWith } from '../src/plugins/git/engine.ts';
-import { agentThat, eventually, naming, online, start, stop, type TestClient } from './engine-client.ts';
+import { agentThat, eventually, isOn, naming, online, start, stop, type TestClient } from './engine-client.ts';
 import type { GitHubStandIn, Pull, Repo } from './github.ts';
 import { agentIds, AT, callTool, gitHubOnPath, github as before, opened } from './github-client.ts';
 import { copiesOf, git, gitIn, home, project, write } from './worktree-client.ts';
@@ -15,6 +15,21 @@ import { copiesOf, git, gitIn, home, project, write } from './worktree-client.ts
 /** Fast enough for a test. */
 export const paces = { look: 50, again: 50, pause: 1, watch: { tick: 20, short: 40, full: 200, quiet: 30 }, list: { on: 60, seen: 60, again: 60 } };
 export const plugin = gitWith(paces);
+/** As for a user: the look that misses nothing comes much later than a test waits. */
+export const rare = (list: Partial<typeof paces.list> = {}) => gitWith({ ...paces, watch: { ...paces.watch, full: 600_000 }, list: { ...paces.list, ...list } });
+/** The answers to this are made at once, and come as soon as `go` is called. */
+export function held(name: string, isIt = () => true) {
+  let go = () => {};
+  const isThere = new Promise<void>((there) => {
+    github.holds = (one) => {
+      if (one !== name || !isIt()) return undefined;
+      github.holds = () => undefined;
+      there();
+      return new Promise<void>((over) => (go = over));
+    };
+  });
+  return { isThere, go: () => go() };
+}
 
 export let github: GitHubStandIn;
 export let repo: Repo;
@@ -47,7 +62,11 @@ const agent = { ...agentThat(async (input, events) => {
   asks++;
   return { ...(await new FakeAgent().describe()), problem: saysNo };
 }), worksAlone: true };
-export const run = (made = plugin) => start(0, agent, undefined, (store, queue) => copiesOf(store, queue), [made]);
+/** Two at the same time would both answer, and one would hide what the other misses. */
+export const run = (made = plugin) => {
+  if (isOn) stop();
+  return start(0, agent, undefined, (store, queue) => copiesOf(store, queue), [made]);
+};
 
 /** Not in the temporary folder, where Puffin does not push. */
 let remotes: string;

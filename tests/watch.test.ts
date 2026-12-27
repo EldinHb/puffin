@@ -6,7 +6,7 @@ import { expect, test } from 'vitest';
 import { gitWith } from '../src/plugins/git/engine.ts';
 import { eventually, online, stop } from './engine-client.ts';
 import { refusal } from './github-client.ts';
-import { answerCard, answers, asked, cards, comment, commits, ended, fixes, github, paces, plugin, project, pull, pushByOther, repo, rounds, run, thread, tip, turns, watched, works, written } from './watch-client.ts';
+import { answerCard, answers, asked, cards, comment, commits, ended, fixes, github, held, paces, plugin, project, pull, pushByOther, rare, repo, rounds, run, thread, tip, turns, watched, works, written } from './watch-client.ts';
 import { git, gitIn, home, write } from './worktree-client.ts';
 import { wholeOf } from './whole-of.ts';
 
@@ -86,6 +86,34 @@ test('only people who can write there count, and the user can add one', async ()
   expect(turns[0]!.prompt).not.toContain('Buy this.');
   expect(pull.requests ?? []).toEqual([]);
 });
+
+// With the paces of the other tests the long look, every 200 ms, would hide these two.
+test('a comment in the same second as the one before, right after a look, does not wait for the long look', async () => {
+  await run(rare());
+  const { client, chatId } = await watched();
+  await looks();
+  github.moment = new Date(Math.floor(Date.now() / 1000) * 1000); // GitHub counts in whole seconds.
+  const look = held('Full');
+  thread('Buy this.', 'stranger');
+  await look.isThere;
+  thread('Make it warm.');
+  look.go();
+  await ended(client, chatId);
+  expect(turns[0]!.prompt).toContain('Make it warm.');
+});
+
+test('somebody whom the user lets count while Puffin asks about somebody else does not wait for the next look', async () => {
+  await run(gitWith({ ...paces, watch: { ...paces.watch, short: 8000, full: 600_000 } }));
+  const { client, chatId } = await watched();
+  thread('Consider this.', 'robot[bot]');
+  const card = await asked(client, chatId, 'stranger');
+  const look = held('MayWrite');
+  thread('Buy this.', 'stranger');
+  await look.isThere;
+  await answerCard(client, card, { also: ['robot[bot]'] });
+  look.go();
+  await ended(client, chatId, 1, 7500);
+}, 60_000);
 
 test('a round and a card show the whole thread, also a long one, and the answer goes to its first comment', async () => {
   const one = thread('Why so cold?', 'stranger');

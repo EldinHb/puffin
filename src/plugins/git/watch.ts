@@ -51,6 +51,13 @@ const MOST_JOINS = 5;
 
 const LONGEST_ANSWER = 1500;
 
+/**
+ * GitHub says in whole seconds when a pull request changed. What comes in right after a look can have the same time
+ * as what was seen, so such a look does not count as the last one. The rest is for a clock that is not quite right.
+ */
+const SAME_MOMENT = 10_000;
+const isJustBefore = (askedAt: number, { updatedAt }: Pull) => askedAt - Date.parse(updatedAt) < SAME_MOMENT;
+
 /** What the user chose in the list of all pull requests, and what is known there. */
 export interface OwnList {
   settingsOf(repositoryId: string): PullSettings;
@@ -604,15 +611,19 @@ export class Watching {
   }
 
   private async full(one: Kept): Promise<Pull> {
+    const askedAt = Date.now();
     const pull = await askFull(this.tools.github, one.at, one.number);
+    if (one.own && isJustBefore(askedAt, pull)) one.own.facts = ''; // So the next look at the list comes back to it.
     if (pull.login !== one.account) throw new ProblemError('github-unavailable', `\`gh\` is signed in as ${pull.login}, and this pull request is of ${one.account}.`, `Run \`gh auth switch --user ${one.account}\` in a terminal. Puffin notices it by itself.`);
     return pull;
   }
 
   private async look(one: Kept): Promise<boolean> {
+    this.wait(one); // First, because the user can want it sooner while this waits for GitHub.
+    const askedAt = Date.now();
     const pull = await this.full(one);
     const now = Date.now();
-    Object.assign(one, { lookedAt: now, fullAt: now, short: { updatedAt: pull.updatedAt, state: pull.state, headRefOid: pull.head }, problem: null, troubles: 0 });
+    Object.assign(one, { lookedAt: now, fullAt: now, short: isJustBefore(askedAt, pull) ? null : { updatedAt: pull.updatedAt, state: pull.state, headRefOid: pull.head }, problem: null, troubles: 0 });
     if (pull.state !== 'OPEN' || one.isEnding) {
       this.finish(one);
       return false;
@@ -624,7 +635,6 @@ export class Watching {
     }
     const { units, strangers } = await this.newIn(one, pull);
     for (const [name, said] of strangers) this.tellStranger(one, name, said);
-    this.wait(one);
     if (!units.length) {
       one.quiet = null;
       this.save(one);
@@ -733,13 +743,14 @@ export class Watching {
       return talk && !isSolved(one, talk) && parts.every((part) => talk.said.some(({ id, hash }) => id === part.id && hash === part.hash));
     };
     round.units = round.units.filter(isStill);
+    round.answers = []; // Of the work before this. One of a point that is gone could not be shown.
     if (!round.units.length) {
       one.round = null;
       return true;
     }
     await this.checkPlace(one, pull);
     round.head = await host.remote.fetch(one.repositoryId, placeOf(one), `${refFor(one)}/head`);
-    Object.assign(round, { answers: [], work: null, tests: null, isReminded: false, isFixing: false, hasToFix: false, isYes: false, toSay: null });
+    Object.assign(round, { work: null, tests: null, isReminded: false, isFixing: false, hasToFix: false, isYes: false, toSay: null });
     const about = round.units.map((unit) => describe(unit)).join('\n\n---\n\n');
     return this.letWork(one, round, { text: about, instructions: instructionsFor(one, round), commit: round.head });
   }
@@ -1061,8 +1072,11 @@ export class Watching {
       const own = one.own!;
       Object.assign(one.source, { title: facts.title });
       if (!this.goesOn(one)) continue;
-      if (own.homeId && (one.round || one.card) && !isHalf(one) && this.tools.host.chats.get(own.homeId)?.removedAt !== null) this.putDown(one); // It begins again, in a new chat.
-      const now = hashOf([facts.updatedAt, facts.head, facts.checks]);
+      if (own.homeId && (one.round || one.card) && !isHalf(one) && this.tools.host.chats.get(own.homeId)?.removedAt !== null) {
+        this.putDown(one); // It begins again, in a new chat.
+        own.facts = '';
+      }
+      const now = hashOf([facts.updatedAt, facts.head, facts.checks, facts.failedChecks]);
       if (own.facts === now) continue;
       own.facts = now;
       if (one.card) this.lookAgain(one, own, one.card);
@@ -1388,7 +1402,10 @@ export class Watching {
         if (!(error instanceof ProblemError) && !this.stopping.signal.aborted) this.tools.host.fault('looking again at a pull request', error);
       } finally {
         this.busy.delete(url);
-        if (!one.card) this.later(0);
+        if (!one.card) {
+          one.nextAt = 0;
+          this.later(0);
+        }
       }
     })());
   }

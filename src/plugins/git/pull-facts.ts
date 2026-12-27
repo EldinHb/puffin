@@ -16,7 +16,7 @@ const FACTS = `number url title isDraft state createdAt updatedAt headRefName he
   reviewRequests(first: 20) { nodes { requestedReviewer { __typename ... on User { login } ... on Bot { login } ... on Team { slug } } } }
   viewerLatestReview { state submittedAt commit { oid } }
   latestOpinionatedReviews(first: 20) { nodes { state authorCanPushToRepository author { login __typename } commit { oid } } }
-  reviewThreads(first: 100) { pageInfo { hasNextPage } nodes { isResolved } } commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 1) { statusContextCount checkRunCountsByState { state count } } } } } }`;
+  reviewThreads(first: 100) { pageInfo { hasNextPage } nodes { isResolved } } commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 1) { statusContextCount statusContextCountsByState { state count } checkRunCountsByState { state count } } } } } }`;
 
 const each = (count: number) => Array.from({ length: count }, (_, n) => n);
 export const FACTS_QUESTIONS = {
@@ -28,6 +28,10 @@ export const FACTS_QUESTIONS = {
 interface Person {
   login: string;
   __typename: string;
+}
+interface Count {
+  state: string;
+  count: number;
 }
 interface Node {
   number: number;
@@ -54,7 +58,7 @@ interface Node {
   viewerLatestReview: { state: string; submittedAt: string | null; commit: { oid: string } | null } | null;
   latestOpinionatedReviews: { nodes: ({ state: string; authorCanPushToRepository: boolean; author: Person | null; commit: { oid: string } | null } | null)[] } | null;
   reviewThreads: { pageInfo: { hasNextPage: boolean }; nodes: ({ isResolved: boolean } | null)[] };
-  commits: { nodes: ({ commit: { statusCheckRollup: { state: string; contexts: { statusContextCount: number; checkRunCountsByState: { state: string; count: number }[] | null } } | null } } | null)[] };
+  commits: { nodes: ({ commit: { statusCheckRollup: { state: string; contexts: { statusContextCount: number; statusContextCountsByState: Count[] | null; checkRunCountsByState: Count[] | null } } | null } } | null)[] };
 }
 
 /** One open pull request, as GitHub said it last. */
@@ -81,6 +85,8 @@ export interface Facts {
   checks: PullRequest['checks'];
   /** One of them did something. GitHub also says that all passed when each of them was skipped. */
   hasRun: boolean;
+  /** While one has failed: how many there are of each state, so that a second one that fails is noticed. */
+  failedChecks: string;
   openThreads: number;
   /** There are more than Puffin reads, so one of those can be open too. */
   hasMoreThreads: boolean;
@@ -144,6 +150,7 @@ function factsOf(one: Node, { nameWithOwner: repository, defaultBranchRef }: { n
     review: one.reviewDecision === 'APPROVED' ? 'approved' : one.reviewDecision === 'CHANGES_REQUESTED' ? 'changes-asked' : asked.length ? 'asked' : 'none',
     checks: CHECKS[rollup?.state ?? ''] ?? 'none',
     hasRun: rollup ? rollup.contexts.statusContextCount > 0 || (rollup.contexts.checkRunCountsByState ?? []).some(({ state, count }) => state === 'SUCCESS' && count > 0) : false,
+    failedChecks: rollup && CHECKS[rollup.state] === 'failed' ? [rollup.contexts.statusContextCountsByState, rollup.contexts.checkRunCountsByState].map((some) => (some ?? []).map(({ state, count }) => `${count} ${state}`).sort().join(', ')).join('; ') : '',
     openThreads: one.reviewThreads.nodes.filter((thread) => thread && !thread.isResolved).length,
     hasMoreThreads: one.reviewThreads.pageInfo.hasNextPage,
     asked: asked.flatMap(({ login: name, slug }) => name ?? slug ?? []),

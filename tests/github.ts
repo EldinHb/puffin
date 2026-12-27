@@ -96,6 +96,8 @@ export class GitHubStandIn {
   after: (name: string) => void = () => {};
   /** The answer is made, and goes out when this is over. */
   holds: (name: string) => Promise<void> | undefined = () => undefined;
+  /** Everything changed in this second, as GitHub says it. */
+  moment: Date | null = null;
   private count = 50;
   /** Where git reads that the address of GitHub leads to this disk. */
   settings = ['--global'];
@@ -266,7 +268,7 @@ process.stdin.on('data', (piece) => (input += piece)).on('end', async () => {
     const all = names.map((at) => ({ at, repo: this.repos.get(at) }));
     const asks = all.flatMap(({ at, repo }) => (repo?.pulls ?? []).filter((one) => one.state === 'OPEN' && isAsked(one) && given.asks.includes(`repo:${at}`)).map((one) => ({ url: urlOf(at, one) })));
     const about = (at: string, one: Pull) => ({
-      number: one.number, url: urlOf(at, one), title: one.title, isDraft: one.draft, state: one.state, createdAt: one.at ?? AT, updatedAt: new Date(Date.parse(AT) - parseInt(this.changedAt(one).slice(0, 6), 16)).toISOString(), headRefName: one.head, headRefOid: this.headOf(one), baseRefName: one.base, additions: 3, deletions: 1, changedFiles: 2,
+      number: one.number, url: urlOf(at, one), title: one.title, isDraft: one.draft, state: one.state, createdAt: one.at ?? AT, updatedAt: this.changedAt(one), headRefName: one.head, headRefOid: this.headOf(one), baseRefName: one.base, additions: 3, deletions: 1, changedFiles: 2,
       viewerDidAuthor: one.author === this.me, reviewDecision: one.decision ?? null, isInMergeQueue: false, author: person(one.author), headRepository: { nameWithOwner: one.from }, autoMergeRequest: one.mergesItself ? { enabledAt: AT } : null, assignees: { nodes: [] },
       reviewRequests: { nodes: (one.asked ?? []).map((name) => ({ requestedReviewer: name.startsWith('@') ? { __typename: 'Team', slug: name.slice(1) } : person(name) })) }, viewerLatestReview: this.yoursIn(one), latestOpinionatedReviews: { nodes: one.reviews.filter(({ event }) => event !== 'COMMENT').map(({ author, event, commit }) => ({ state: STATES[event], authorCanPushToRepository: true, author: person(author), commit: { oid: commit } })) },
       reviewThreads: { pageInfo: { hasNextPage: false }, nodes: (one.threads ?? []).map(({ resolved }) => ({ isResolved: resolved })) }, commits: { nodes: [{ commit: { statusCheckRollup: this.stateOf(one) } }] },
@@ -285,7 +287,8 @@ process.stdin.on('data', (piece) => (input += piece)).on('end', async () => {
     const runs = (one.runs ?? []).filter(({ of }) => !of || of === this.headOf(one));
     const state = one.checks ?? (runs.some(({ conclusion }) => conclusion !== 'SUCCESS') ? 'FAILURE' : runs.length ? 'SUCCESS' : null);
     const count = one.checks ? Number(one.checks !== 'SKIPPED') : runs.filter(({ conclusion }) => conclusion === 'SUCCESS').length;
-    return state && { state: state === 'SKIPPED' ? 'SUCCESS' : state, contexts: { statusContextCount: 0, checkRunCountsByState: [{ state: count ? 'SUCCESS' : 'SKIPPED', count: count || 1 }] } };
+    const failed = one.checks ? 0 : runs.length - count;
+    return state && { state: state === 'SKIPPED' ? 'SUCCESS' : state, contexts: { statusContextCount: 0, statusContextCountsByState: [], checkRunCountsByState: [{ state: count ? 'SUCCESS' : 'SKIPPED', count: count || 1 }, ...(failed ? [{ state: 'FAILURE', count: failed }] : [])] } };
   };
   private allRuns = (at: string) => [...(this.repos.get(at)?.runs ?? []), ...(this.repos.get(at)?.pulls ?? []).flatMap(({ runs = [] }) => runs)];
   private rollup = (at: string, runs: Check[]) => ({ statusCheckRollup: runs.length ? { contexts: { nodes: runs.map((one) => {
@@ -298,7 +301,7 @@ process.stdin.on('data', (piece) => (input += piece)).on('end', async () => {
   readonly resolved: string[] = [];
   private headOf = ({ from, head, headOid }: Pull) => gitIn(this.repos.get(from)!.git, 'for-each-ref', '--format=%(objectname)', `refs/heads/${head}`) || headOid;
   /** Another one as soon as anything is different. */
-  private changedAt = (one: Pull) => createHash('sha256').update(JSON.stringify([one, this.headOf(one)])).digest('hex');
+  private changedAt = (one: Pull) => (this.moment ?? new Date(Date.parse(AT) - parseInt(createHash('sha256').update(JSON.stringify([one, this.headOf(one)])).digest('hex').slice(0, 9), 16))).toISOString();
 
   /** As GitHub gives the first and the last 60 of a thread. */
   private within = (all: object[]) => ({ start: { nodes: all.slice(0, 1) }, comments: { totalCount: all.length, nodes: all.slice(-60) } });

@@ -136,9 +136,15 @@ export async function start(pace = 0, agent?: AgentAdapter | AgentAdapter[], idl
   const copies = new ScriptedCopies(pace);
   const agents = agent ? [agent].flat() : (['fake', 'codex', 'antigravity'] as const).map((id) => new FakeAgent(pace, id, copies));
   engine = await startEngine({ folder, socketPath: join(folder, 'engine.sock'), key: KEY, build: 'test', agents, plugins, fetchPlugin, copies: real ?? copies, idleTime, onDone: replaced });
+  isOn = true;
 }
+/** Whether one runs that nobody stopped. */
+export let isOn = false;
 
-export const stop = () => engine.close();
+export const stop = () => {
+  isOn = false;
+  return engine.close();
+};
 
 /** An agent of which a test writes the turn itself. */
 export function agentThat(run: AgentAdapter['run'], describe = () => new FakeAgent().describe()): AgentAdapter {

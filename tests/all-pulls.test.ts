@@ -19,7 +19,7 @@ const thread = (id: string, resolved = false) => ({ id, resolved, path: 'a.txt',
 
 const facts: Facts = {
   repository: AT, number: 1, url: '', title: '', author: { login: 'sam', isBot: false }, isMine: true, isDraft: false, createdAt: 0, updatedAt: 0, branch: 'b', base: 'main', trunk: 'main', head: 'c', from: AT, lines: { added: 1, removed: 1 }, files: 1,
-  review: 'none', checks: 'none', hasRun: false, openThreads: 0, hasMoreThreads: false, asked: [], asksYou: false, yours: null, verdicts: [], mergesItself: false,
+  review: 'none', checks: 'none', hasRun: false, failedChecks: '', openThreads: 0, hasMoreThreads: false, asked: [], asksYou: false, yours: null, verdicts: [], mergesItself: false,
 };
 test.each<[string, Partial<Facts>, string]>([
   ['a draft', { isDraft: true, openThreads: 2 }, 'draft'],

@@ -10,7 +10,7 @@ import { eventually, naming, online, stop, type TestClient } from './engine-clie
 import { last, opened, refusal } from './github-client.ts';
 import type { Pull } from './github.ts';
 import { AT } from './github-client.ts';
-import { answers, commits, fixes, github, paces, plugin, pull, repo, run, tip, turns, works } from './watch-client.ts';
+import { answers, commits, fixes, github, held, paces, plugin, pull, rare, repo, run, tip, turns, works } from './watch-client.ts';
 import { git, gitIn, read, write } from './worktree-client.ts';
 
 // The user's own pull requests, with agents on: rounds on what others write and on checks that fail, by
@@ -26,6 +26,11 @@ function says(body: string, author = 'noor', to: Pull = pull) {
 }
 const replies = (thread: ReturnType<typeof says>, body: string, author = 'noor') => thread.comments.push({ id: `r${++count}`, author, body, at: now() });
 const plain = (body: string) => body.replace(/\s*<!--.*-->/, '');
+
+const LOG = '2026-12-27T10:00:00.0000000Z ok 1\n2026-12-27T10:00:01.0000000Z \u001b[31mnot ok 2: the pond is empty\u001b[0m\n2026-12-27T10:00:01.0000000Z ##[error]Process completed with exit code 1.\n2026-12-27T10:00:02.0000000Z Cleaning up\n';
+const fails = (name: string, more: object = {}) => (pull.runs = [...(pull.runs ?? []), { name, conclusion: 'FAILURE', log: LOG, at: now(), of: tip(), ...more }]);
+/** An answer to all that this turn is about: what comes in between two questions to GitHub is there one turn later. */
+const answersAll = (input: TurnInput) => answers(input, ...[...input.prompt!.matchAll(/^(?:Comment|Failed check) (\d+),? /gm)].map(([, number]) => ({ comment: Number(number) })));
 
 interface On {
   client: TestClient;
@@ -101,6 +106,23 @@ describe('by itself', () => {
     expect(turns[1]!.prompt).toContain('And this.');
     expect([first.comments.length, second!.comments.length]).toEqual([1, 2]);
     expect(gitIn(repo.git, 'show', 'warm:a.txt')).toBe('better');
+  });
+
+  test('a point that is solved after the work was cut off holds nothing up, also when GitHub does not give the branch at first', async () => {
+    const on = await turnedOn();
+    const head = tip();
+    const [thread, other] = [says('Make it better.'), says('Not this.')];
+    works(async (input, events) => {
+      if (turns.length > 1) return fixes(input, events);
+      await answers(input, { comment: 1 }, { comment: 2, kind: 'answer' });
+      other.resolved = true;
+      gitIn(repo.git, 'update-ref', '-d', 'refs/heads/warm');
+      throw new Error('Cut off');
+    });
+    await eventually(() => expect(rounds(on)[0]?.comments).toHaveLength(1));
+    gitIn(repo.git, 'update-ref', 'refs/heads/warm', head);
+    await ended(on);
+    expect([turns.length, thread.comments.length, other.comments.length]).toEqual([2, 2, 1]);
   });
 
   test('a comment that is written otherwise before the push is worked on as it is now', async () => {
@@ -413,9 +435,6 @@ describe('from before', () => {
 });
 
 describe('checks', () => {
-  const LOG = '2026-12-27T10:00:00.0000000Z ok 1\n2026-12-27T10:00:01.0000000Z \u001b[31mnot ok 2: the pond is empty\u001b[0m\n2026-12-27T10:00:01.0000000Z ##[error]Process completed with exit code 1.\n2026-12-27T10:00:02.0000000Z Cleaning up\n';
-  const fails = (name: string, more: object = {}) => (pull.runs = [...(pull.runs ?? []), { name, conclusion: 'FAILURE', log: LOG, at: now(), of: tip(), ...more }]);
-
   test('a failed check is a round, with the end of what it printed, and the next failure is the next round', async () => {
     const on = await turnedOn();
     works(async (input) => {
@@ -473,10 +492,10 @@ describe('checks', () => {
     says('One more.');
     works(async (input) => {
       write('a.txt', 'best\n', input.repositories[0].folder);
-      await answers(input, { comment: 1 }, { comment: 2 });
+      await answersAll(input);
     });
     await ended(on, 2);
-    expect(rounds(on)[1]!.checks).toMatchObject([{ name: 'deploy' }]);
+    expect(rounds(on)[1]).toMatchObject({ comments: [{}], checks: [{ name: 'deploy' }] });
   });
 
   test('the user can let the agent look at such a check too', async () => {
@@ -494,6 +513,108 @@ describe('checks', () => {
     fails('test');
     expect((await asked(on, 'unclear')).note).toBe('The machine of GitHub is full.');
     expect(pull.comments).toEqual([]);
+  });
+});
+
+// With the paces of the other tests the long look, every 200 ms, would hide all of these.
+describe('nothing waits for the long look', () => {
+  /** GitHub counts in whole seconds. */
+  const inOneSecond = () => (github.moment = new Date(Math.floor(Date.now() / 1000) * 1000));
+
+  test('a comment in the same second as the one before, right after a look', async () => {
+    await run(rare());
+    const on = await turnedOn();
+    inOneSecond();
+    const look = held('Full');
+    const first = says('Make it better.', 'stranger');
+    await look.isThere;
+    const second = says('Make it warm.');
+    look.go();
+    await ended(on);
+    expect([first.comments.length, second.comments.length]).toEqual([1, 2]);
+    // A change of long ago is looked at once.
+    github.moment = new Date(Date.now() - 60_000);
+    await sleep(300);
+    const looks = () => github.calls.filter((name) => name === 'Full').length;
+    const before = looks();
+    await sleep(300);
+    expect(looks()).toBe(before);
+  });
+
+  test('a second check that fails, while the first one is for the user', async () => {
+    repo.runs = [{ name: 'deploy', conclusion: 'FAILURE' }];
+    await run(rare());
+    const on = await turnedOn();
+    fails('deploy');
+    await asked(on, 'check');
+    const asks = (name: string) => github.calls.filter((one) => one === name).length;
+    const looks = asks('Full');
+    github.moment = new Date(Date.now() - 60_000); // For GitHub a check does not change the pull request.
+    await eventually(() => expect(asks('Full')).toBeGreaterThan(looks));
+    const lists = asks('Open');
+    await eventually(() => expect(asks('Open')).toBeGreaterThan(lists + 2));
+    expect(turns).toHaveLength(0);
+    fails('test');
+    await ended(on);
+    expect(rounds(on)[0]!.checks).toMatchObject([{ name: 'test' }]);
+  });
+
+  test('what comes in while a round waits for the yes of the user is worked on at once', async () => {
+    await run(rare());
+    const on = await turnedOn('prepare');
+    says('Make it better.');
+    const card = await asked(on, 'ready');
+    works((input) => answers(input, { comment: 2, kind: 'answer', text: 'Because.' }));
+    says('Why?');
+    await eventually(() => expect(cards(on).find(({ id }) => id === card.id)!.state).toBe('dropped'));
+    await answer(on, await asked(on, 'ready'));
+    await ended(on);
+  });
+
+  test('a round whose chat the user removed begins again', async () => {
+    await run(rare());
+    const on = await turnedOn('prepare');
+    says('Make it better.');
+    await asked(on, 'ready');
+    const chatId = on.home();
+    await on.client.ask('removeChat', { chatId });
+    await eventually(() => expect(turns).toHaveLength(2));
+    await eventually(() => expect(on.home()).not.toBe(chatId));
+    await asked(on, 'ready');
+  });
+
+  test('what the user does while the list is being asked is in the next look at it, and that comes at once', async () => {
+    await run(rare({ on: 600_000, seen: 600_000 }));
+    const thread = says('Make it better.');
+    const { client } = await opened();
+    const one = await follow(client);
+    await eventually(() => expect(one()!.status).toEqual({ is: 'comments', comments: 1 }));
+    const look = held('Open');
+    await client.call(plugin, 'setPullsForAll', { leavesPart: false });
+    await look.isThere;
+    await client.call(plugin, 'solve', { url: URL, threadId: thread.id, isSolved: true });
+    look.go();
+    await eventually(() => expect(one()!.status.is).not.toBe('comments'));
+  });
+
+  test('a comment that comes in between the two questions of a look joins the round of the check that failed', async () => {
+    pull.runs = [{ name: 'lint', conclusion: 'FAILURE' }]; // From before, so each look asks about the checks too.
+    await run(rare());
+    const on = await turnedOn();
+    works(async (input) => {
+      if (turns.length === 1) await expect(answers(input, { comment: 1 }, { comment: 2 })).rejects.toThrow('no comment 2');
+      write('a.txt', 'better\n', input.repositories[0].folder);
+      await answersAll(input);
+    });
+    const look = held('Full');
+    pull.title = 'Keep it warmer';
+    await look.isThere;
+    fails('test');
+    const thread = says('Make it better.');
+    look.go();
+    await ended(on);
+    expect(rounds(on)[0]).toMatchObject({ comments: [{}], checks: [{ name: 'test' }] });
+    expect([turns.length, thread.comments.length]).toEqual([2, 2]);
   });
 });
 

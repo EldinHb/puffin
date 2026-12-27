@@ -152,6 +152,7 @@ Switched on per pull request, and only for the user's own. The engine does every
 - **How often:** every minute while something happened in the last hour, every five minutes otherwise. That is at most 60 questions an hour, of the 5,000 points that GitHub gives.
 - **Slower after an error:** the pause doubles each time, up to 30 minutes. `gh` does not pass on `Retry-After`, so we cannot follow that.
 - **A full look** every 15 minutes, at the start of the engine and after sleep, in case the short question misses something.
+- **Nothing should have to wait for that full look.** GitHub gives the time of a change in whole seconds, so what comes in right after a look can have the same time as what Puffin saw. A look within ten seconds of the last change is therefore followed by another one. A check that fails does not change that time at all, so in the list Puffin compares how many checks are in each state while one has failed. What the user or the list asks for while an answer of GitHub is on its way is asked once more after it. Only one thing does wait for the full look: a check that failed on the target branch too and no longer does. The tests for this put the full look out of reach (`rare` in `tests/watch-client.ts`), because with the fast paces of the others it would hide such a fault.
 - **Two minutes of quiet** after the last comment before the agent starts, so that a review of ten comments is one round. A review that is not sent yet cannot be seen, which is right.
 
 ### Never twice

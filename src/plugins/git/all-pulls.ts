@@ -247,6 +247,9 @@ export class AllPulls {
   /** All on one computer. */
   private async lookAt(places: Place[]) {
     const { github } = this.tools;
+    // Who asks for a look meanwhile puts 0 there, and gets one more: this answer can be from before.
+    for (const one of places) one.nextAt = Date.now() + this.paces.again;
+    const next = (one: Place, time: number) => (one.nextAt === 0 ? 0 : time);
     // Two folders can be of the same repository.
     const byName = [...Map.groupBy(places, ({ at }) => named(at).toLowerCase()).values()];
     const found = await askOpen(github, byName.map(([one]) => one!.at)).catch((error: unknown) => error as Error);
@@ -255,14 +258,14 @@ export class AllPulls {
     if (found instanceof Error) {
       if (!(found instanceof ProblemError)) this.tools.host.fault('looking at pull requests', found);
       const wrong = await this.wrongOf(found, places[0]!.at);
-      for (const one of places) Object.assign(one, { wrong, nextAt: wrong.is === 'limit' ? (wrong.until ?? now + LIMITED) : now + this.paces.again });
+      for (const one of places) Object.assign(one, { wrong, nextAt: wrong.is === 'limit' ? (wrong.until ?? now + LIMITED) : next(one, now + this.paces.again) });
       return;
     }
     for (const [index, same] of byName.entries()) {
       const answer = found.repositories[index];
       for (const one of same) {
         const before = one.lookedAt;
-        Object.assign(one, { login: found.login, lookedAt: now, nextAt: now + (this.settingsOf(one.repositoryId).isOn ? this.paces.on : this.paces.seen) });
+        Object.assign(one, { login: found.login, lookedAt: now, nextAt: next(one, now + (this.settingsOf(one.repositoryId).isOn ? this.paces.on : this.paces.seen)) });
         if (!answer) {
           one.wrong = { is: 'other', until: null, problem: { code: 'not-found', message: `GitHub has no repository ${named(one.at)}, or does not show it to your account.`, fix: 'Look at the address with `git remote -v`, and with `gh auth status` which account is signed in.' } };
           continue;
